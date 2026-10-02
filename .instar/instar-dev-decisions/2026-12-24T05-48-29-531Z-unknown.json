@@ -1,0 +1,37 @@
+{
+  "ts": "2026-12-24T05:48:29.531Z",
+  "slug": "unknown",
+  "headCommit": "22ea1e3e811ea1b429c3a06c7d4cde1de81c9a6f",
+  "suggestedTier": 2,
+  "declaredTier": null,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "irreversibility: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator",
+    "migration / fleet-rollout surface: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator (fleet migration machinery)",
+    "new capability: new route (router.<verb>() added",
+    "new capability: new config key added"
+  ],
+  "belowFloor": false,
+  "files": 6,
+  "loc": 284,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "scripts/blocking-decision-surfaces-baseline.json",
+      "src/core/EvolutionManager.ts",
+      "src/core/PostUpdateMigrator.ts",
+      "src/core/types.ts",
+      "src/server/routes.ts",
+      "src/templates/hooks/session-start.sh"
+    ],
+    "addedLines": 282,
+    "deletedLines": 2
+  },
+  "causalAutopsy": null,
+  "constitutionalReview": {
+    "status": "unavailable",
+    "reason": "not-recorded"
+  },
+  "classClosure": null,
+  "verdict": "pass"
+}
