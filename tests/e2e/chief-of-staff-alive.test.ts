@@ -100,6 +100,10 @@ describe('Chief of Staff E2E (feature is alive)', () => {
       expect(Array.isArray(r.body.projects)).toBe(true);
       expect(r.body.projects.map((p: { conversationKey: string }) => p.conversationKey)).toEqual([CK]);
       expect(r.body.projects[0].goal).toBe('Ship the thing');
+      expect(r.body.projects[0]).toMatchObject({
+        lastProgressAt: null, lastProgressKind: null, waitingOn: [], stalledSince: null,
+        progressCheckedAt: null, progressEvidenceComplete: false,
+      });
 
       const unlock = await request(server.getApp()).post('/dashboard/unlock').send({ pin: '424242' }).expect(200);
       const preview = await request(server.getApp()).post('/chief-of-staff/project-binding-preview')
