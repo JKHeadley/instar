@@ -97,6 +97,38 @@ afterEach(() => {
 });
 
 describe('gemini reviewer — invocation', () => {
+  it('starts the child and the legacy retry in a private empty directory', async () => {
+    const cwdLog = path.join(tmpDir, 'cwd.log');
+    writeFakeGemini(
+      `pwd -P >> "${cwdLog}"\n` +
+      'test -z "$(ls -A)" || exit 2\n' +
+      'case "$1" in --skip-trust) echo "Unknown arguments: skip-trust" >&2; exit 1;; esac\n' +
+      "echo 'Verdict: CLEAN'",
+    );
+    expect((await review()).status).toBe('ok');
+    const [cwd, retryCwd] = fs.readFileSync(cwdLog, 'utf-8').trim().split('\n');
+    expect(path.dirname(cwd)).toBe(fs.realpathSync(os.tmpdir()));
+    expect(path.basename(cwd)).toMatch(/^instar-gemini-review-/);
+    expect(retryCwd).toBe(cwd);
+    expect(fs.existsSync(cwd)).toBe(false);
+  });
+
+  it('refuses a configured temporary root inside the project before spawning Gemini', async () => {
+    writeFakeGemini("echo 'Verdict: CLEAN'");
+    const insideProject = path.join(tmpDir, 'scratch');
+    fs.mkdirSync(insideProject);
+    const provider = new GeminiCliIntelligenceProvider({ geminiPath: fakeGeminiPath, workingDirectory: tmpDir, skipTrust: true });
+    vi.stubEnv('TMPDIR', insideProject);
+    vi.stubEnv('TEMP', insideProject);
+    vi.stubEnv('TMP', insideProject);
+    try {
+      await expect(provider.evaluate('PROMPT')).rejects.toThrow('temporary directory outside the working folder');
+      expect(loggedCalls()).toEqual([]);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
   it('passes --skip-trust on the gemini call (scoped via the factory option)', async () => {
     writeFakeGemini("echo 'Verdict: CLEAN'");
     const r = await review();

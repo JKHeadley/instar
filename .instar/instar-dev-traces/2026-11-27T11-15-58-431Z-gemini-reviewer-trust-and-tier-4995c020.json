@@ -1,0 +1,24 @@
+{
+  "version": 2,
+  "slug": "gemini-reviewer-trust-and-tier",
+  "sessionId": "87da9bff-10ca-490e-9a58-ffee3663eba8",
+  "timestamp": "2026-11-27T11:15:58.431Z",
+  "artifactPath": "upgrades/side-effects/gemini-reviewer-trust-and-tier.md",
+  "artifactSha256": "076590eb4f28131648a1097a69900a811fd9080ac7c391756cfff466f0f447bd",
+  "coveredFiles": [
+    "src/core/GeminiCliIntelligenceProvider.ts",
+    "src/core/crossModelReviewer.ts",
+    "src/providers/adapters/gemini-cli/transport/geminiSpawn.ts",
+    "tests/unit/gemini-reviewer-trust-and-tier.test.ts",
+    "upgrades/next/gemini-reviewer-trust-and-tier.md",
+    "upgrades/side-effects/gemini-reviewer-trust-and-tier.eli16.md",
+    "upgrades/side-effects/gemini-reviewer-trust-and-tier.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Keep the Gemini review trust flag out of the server working folder",
+  "eli16Path": "upgrades/side-effects/gemini-reviewer-trust-and-tier.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/gemini-reviewer-trust-and-tier.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

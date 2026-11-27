@@ -61,3 +61,7 @@ No agent-authored-artifact defect — not applicable (TypeScript runtime code). 
 **Independent read of the artifact: concur**
 
 Concur with the review. Verified: `spawnGeminiAndWait` resolves on non-zero exit, so the old-CLI retry runs before the capacity policy and flips `skipTrust` before `continue` (cannot fire twice, `attempt` untouched); the only production site passing `geminiSkipTrust` is the gemini reviewer entry, and other gemini argv builders are untouched; the circuit breaker never rewrites `err.message`, and neither measured stderr contains a `classifyRateLimit` trigger; the exit-55 check matches the provider's own message prefix, so it is independent of the stderr slice; `classifyGeminiReviewFailure` is called only from the gemini entry and `aggregateRoundOutcomes` treats `reason` as opaque. Ran the 7 new tests (pass) and `tsc --noEmit` (exit 0). No defects found.
+
+## Reviewer working directory
+
+The provider creates a fresh private temporary directory before passing the trust flag. The transport sets it as the child process working directory on every attempt, including retries that omit the flag. The provider refuses to start when the temporary root is inside the server’s working directory or a project directory supplied by its caller. The directory is removed when the call finishes. Regular Gemini calls keep their existing working directory behavior. This limits workspace discovery at startup. Access to files elsewhere is still governed by the CLI and the operating system.

@@ -4,7 +4,7 @@
 
 ## The problem in one breath
 
-When Instar reviews a spec, it asks outside models (GPT through codex, Gemini through the gemini CLI) for a second opinion. The Gemini reviewer had failed every single time, and each failure was recorded as a plain "error" with no findings. Two things were actually going on. Newer versions of the gemini CLI refuse to run in a folder you have not marked as trusted, and the reviewer runs it from a neutral scratch folder. And once that is out of the way, Google refuses the login itself: the free "Gemini Code Assist for individuals" tier no longer supports this client.
+When Instar reviews a spec, it asks outside models (GPT through codex, Gemini through the gemini CLI) for a second opinion. The Gemini reviewer had failed every single time, and each failure was recorded as a plain "error" with no findings. Two things were actually going on. Newer versions of the gemini CLI refuse to run in a folder you have not marked as trusted, and the reviewer previously inherited the agent server’s working folder. And once that is out of the way, Google refuses the login itself: the free "Gemini Code Assist for individuals" tier no longer supports this client.
 
 ## What already exists
 
@@ -13,7 +13,7 @@ When Instar reviews a spec, it asks outside models (GPT through codex, Gemini th
 
 ## What this adds
 
-The Gemini reviewer now passes `--skip-trust`, the gemini CLI's own flag for "trust this folder for this one run". It is switched on only for the reviewer's call, not for anything else in Instar that uses gemini, and it changes no global setting. The two Gemini failures now get their own names: `gemini-untrusted-folder` for the trust refusal and `gemini-tier-unsupported` for the account cut-off. Everything else is classified as before.
+The Gemini reviewer now passes `--skip-trust`, the gemini CLI's own flag for "trust this folder for this one run". The reviewer starts in a fresh private temporary folder. This is switched on only for the reviewer's call, not for anything else in Instar that uses gemini, and it changes no global setting. The two Gemini failures now get their own names: `gemini-untrusted-folder` for the trust refusal and `gemini-tier-unsupported` for the account cut-off. Everything else is classified as before.
 
 One extra safeguard: older gemini versions (we checked 0.35.0) do not know the flag and refuse to start when they see it. Those versions also do not have the trust check, so if the CLI says it does not know the flag, the call is retried once without it.
 

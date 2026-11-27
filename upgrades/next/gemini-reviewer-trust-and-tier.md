@@ -12,3 +12,7 @@ If your agent uses Gemini for spec review, a failure now tells you why. "Untrust
 
 ## Evidence
 tests/unit/gemini-reviewer-trust-and-tier.test.ts drives reviewer → factory → provider → a fake gemini that logs argv and replays the measured 0.67.0 stderr. 5 of its 7 tests fail on the original code; each of the two mappings, the reviewer opt-in, the provider flag and the old-CLI retry was removed in turn and its test failed.
+
+## UX Impact
+
+Gemini spec reviews start in an empty temporary folder, away from the agent server's working files. The review still receives the spec text and reports the same sign-in and trust errors when Gemini cannot run.

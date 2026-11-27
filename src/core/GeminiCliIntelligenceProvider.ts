@@ -30,6 +30,10 @@
  * and wire the parse — the provider usage-contract test pins this contract.
  */
 
+import { mkdtempSync, realpathSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, isAbsolute, join, relative, sep } from 'node:path';
+import { SafeFsExecutor } from './SafeFsExecutor.js';
 import type { IntelligenceProvider, IntelligenceOptions } from './types.js';
 import { resolveCliModelFlag } from '../providers/adapters/gemini-cli/models.js';
 import {
@@ -61,10 +65,8 @@ export interface GeminiCliIntelligenceProviderOptions {
   /** Absolute path to the `gemini` CLI binary. */
   geminiPath: string;
   /**
-   * Retained for API compatibility with the other providers' factories.
-   * Gemini one-shot judgment calls don't depend on cwd content (the prompt
-   * carries the full context), so this is currently unused — but the factory
-   * forwards it, so it is accepted.
+   * The caller's project directory. Used to keep a trusted temporary review
+   * outside the project. Ordinary evaluations inherit their previous cwd.
    */
   workingDirectory?: string;
   /** Optional override for the captured-output byte cap (per stream). */
@@ -94,17 +96,46 @@ export class GeminiCliIntelligenceProvider implements IntelligenceProvider {
   private readonly maxOutputBytes: number | undefined;
   private readonly capacityPolicy: GeminiCapacityPolicyConfig | undefined;
   private readonly skipTrust: boolean;
+  private readonly workingDirectory: string | undefined;
 
   constructor(options: GeminiCliIntelligenceProviderOptions) {
     this.geminiPath = options.geminiPath;
     this.skipTrust = options.skipTrust === true;
     this.maxOutputBytes = options.maxOutputBytes;
     this.capacityPolicy = options.capacityPolicy;
-    // options.workingDirectory is intentionally not stored — one-shot judgment
-    // calls carry their full context in the prompt and don't read cwd content.
+    this.workingDirectory = options.workingDirectory;
   }
 
   async evaluate(prompt: string, options?: IntelligenceOptions): Promise<string> {
+    if (!this.skipTrust) return this.evaluateInDirectory(prompt, options);
+
+    // The opt-in can trust only a fresh directory owned by this invocation.
+    const root = realpathSync(tmpdir());
+    for (const folder of [process.cwd(), this.workingDirectory]) {
+      if (!folder) continue;
+      const project = realpathSync(folder);
+      if (dirname(project) === project) continue; // A filesystem root is not a project boundary.
+      const fromProject = relative(project, root);
+      if (!isAbsolute(fromProject) && fromProject !== '..' && !fromProject.startsWith(`..${sep}`)) {
+        throw new Error('Gemini reviewer needs a temporary directory outside the working folder');
+      }
+    }
+    const cwd = mkdtempSync(join(root, 'instar-gemini-review-'));
+    try {
+      return await this.evaluateInDirectory(prompt, options, cwd);
+    } finally {
+      try {
+        SafeFsExecutor.safeRmSync(cwd, {
+          recursive: true, force: true, operation: 'GeminiCliIntelligenceProvider:review-directory',
+        });
+      } catch (err) {
+        // @silent-fallback-ok: logged, and cleanup cannot hide the CLI outcome.
+        console.warn('[gemini-review] temporary directory cleanup failed:', err);
+      }
+    }
+  }
+
+  private async evaluateInDirectory(prompt: string, options?: IntelligenceOptions, cwd?: string): Promise<string> {
     const model = resolveCliModelFlag(options?.model);
     let currentModel = model;
     const gate = getGeminiCapacityGate();
@@ -132,6 +163,7 @@ export class GeminiCliIntelligenceProvider implements IntelligenceProvider {
     const result = await spawnGeminiAndWait(this.geminiPath, args, {
       timeoutMs: options?.timeoutMs ?? DEFAULT_TIMEOUT_MS,
       env: childEnv,
+      cwd,
       ...(this.maxOutputBytes !== undefined ? { maxOutputBytes: this.maxOutputBytes } : {}),
     }).catch((err: Error & { stderr?: string }) => {
       // Generous stderr slice so the circuit breaker's rate-limit classifier

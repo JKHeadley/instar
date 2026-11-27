@@ -1586,11 +1586,8 @@ const geminiReviewer: SupportedReviewerFramework = {
     // Build (or accept an injected) provider. The factory wraps it in the
     // account-global circuit breaker, so a rate-limited review degrades the
     // same way every other instar LLM call does.
-    // `geminiSkipTrust`: the reviewer runs gemini headless from a cwd it never
-    // asked the operator to trust, and gemini >= ~0.40 refuses that with exit
-    // 55. Trusting the cwd for THIS call only is safe here because the review
-    // is a pure prompt -> text read (`--approval-mode default`, no workspace
-    // action) — and it is scoped to this provider, not set globally.
+    // Gemini headless needs a trusted directory. The provider creates an empty
+    // private directory for this opt-in, including compatibility retries.
     const provider =
       args.providerOverride ??
       buildIntelligenceProvider({ framework: 'gemini-cli', geminiSkipTrust: true });
