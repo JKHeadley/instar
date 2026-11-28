@@ -19,3 +19,7 @@ There is no pilot. First, a throwaway test agent replays our past stalls and a s
 ## Main trade-offs
 
 It costs some quota to check waits often. Justin's view is that waiting too long between checks wastes far more. The judge can wake projects and mark steps done, so it is tested against what the old stopgap would have done before it runs on real projects. Other agents get it only after Echo's results pass the usual review.
+
+## How it gets built
+
+It's built in small pieces, each switched off until it's ready. The first piece only stores each project's milestones and waits, and lets the owner read them back. Nothing yet acts on them. Later pieces add the wait checks, the judge, and the wake-ups for stalled projects. The full set gets tested on a throwaway test agent before it goes on any real project.

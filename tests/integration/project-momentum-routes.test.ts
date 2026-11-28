@@ -1,0 +1,67 @@
+/**
+ * Project Momentum read route over real HTTP (docs/specs/project-momentum-registry-additions.md §7).
+ * Off ⇒ 503; bearer ⇒ the owner view; an incomplete union ⇒ couldNotCheck, never an empty "fine".
+ */
+import { describe, it, expect } from 'vitest';
+import express from 'express';
+import request from 'supertest';
+import { mountProjectMomentumRoutes } from '../../src/server/projectMomentumRoutes.js';
+import type { MomentumUnionRead } from '../../src/core/ProjectMomentumUnion.js';
+
+const KEY = 'telegram:150870';
+const TOKEN = 'test-token';
+
+function app(opts: { enabled: boolean; read: MomentumUnionRead }) {
+  const a = express();
+  const router = express.Router();
+  mountProjectMomentumRoutes(router, {
+    enabled: () => opts.enabled,
+    readUnion: () => opts.read,
+    bearerOk: (req) => req.header('authorization') === `Bearer ${TOKEN}`,
+  });
+  a.use(router);
+  return a;
+}
+
+const node = {
+  origin: 'm1',
+  data: {
+    recordType: 'milestone-node', writerRole: 'project-session', conversationKey: KEY, recordKey: 'milestone-node:a', op: 'put',
+    hlc: { physical: 1, logical: 0, node: 'm1' },
+    body: { conversationKey: KEY, nodeId: 'a', parentId: null, title: 'Root goal', result: 'done thing', check: { type: 'pr-merged', spec: '1' }, target: '2026-11-29T19:00:00Z', forecast: 'soon', status: 'active', confidence: 'high', dependsOn: [] },
+  },
+};
+
+describe('GET /work/projects/:key/momentum', () => {
+  it('answers 503 when the feature is off', async () => {
+    const res = await request(app({ enabled: false, read: { complete: true, entries: [] } })).get(`/work/projects/${KEY}/momentum`).set('Authorization', `Bearer ${TOKEN}`);
+    expect(res.status).toBe(503);
+    expect(res.body.error).toBe('project-momentum-off');
+  });
+
+  it('refuses an invalid conversation key', async () => {
+    const res = await request(app({ enabled: true, read: { complete: true, entries: [] } })).get('/work/projects/bogus/momentum').set('Authorization', `Bearer ${TOKEN}`);
+    expect(res.status).toBe(400);
+  });
+
+  it('refuses an unknown caller', async () => {
+    const res = await request(app({ enabled: true, read: { complete: true, entries: [] } })).get(`/work/projects/${KEY}/momentum`);
+    expect(res.status).toBe(403);
+  });
+
+  it('gives the bearer caller the folded state', async () => {
+    const res = await request(app({ enabled: true, read: { complete: true, entries: [node] } })).get(`/work/projects/${KEY}/momentum`).set('Authorization', `Bearer ${TOKEN}`);
+    expect(res.status).toBe(200);
+    expect(res.body.complete).toBe(true);
+    expect(res.body.momentum.nodes).toHaveLength(1);
+    expect(res.body.momentum.nodes[0].runnable).toBe(true);
+    expect(res.headers['cache-control']).toBe('no-store');
+  });
+
+  it('says couldNotCheck when the union read is incomplete, rather than reporting nothing', async () => {
+    const res = await request(app({ enabled: true, read: { complete: false, entries: [], reason: 'peer-stream-incomplete' } })).get(`/work/projects/${KEY}/momentum`).set('Authorization', `Bearer ${TOKEN}`);
+    expect(res.status).toBe(200);
+    expect(res.body.complete).toBe(false);
+    expect(res.body.couldNotCheck).toEqual(['peer-stream-incomplete']);
+  });
+});

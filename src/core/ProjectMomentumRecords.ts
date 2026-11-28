@@ -1,0 +1,324 @@
+/**
+ * Project Momentum record kind `project-momentum-record`
+ * (docs/specs/project-momentum-registry-additions.md §1, §3.1, §4.1).
+ *
+ * This file is pure: types, bounded validators, deterministic record keys and builders.
+ * It does no I/O. Every record except `momentum-state` is immutable and event-keyed by
+ * conversationKey plus a per-record id. Writers never replace another writer's record.
+ *
+ * Signal only: nothing in this file makes a decision. Validators refuse malformed or
+ * over-cap input and name the limit. They never truncate silently (§1 Bounds).
+ */
+import crypto from 'node:crypto';
+import type { StoreFieldSchema, StoreValidateContext, ReplicatedOp } from './ReplicatedRecordEnvelope.js';
+import type { HlcTimestamp } from './HybridLogicalClock.js';
+import { isValidConversationKey } from './ChiefOfStaffStore.js';
+
+export const PROJECT_MOMENTUM_RECORD_KIND = 'project-momentum-record';
+export const PROJECT_MOMENTUM_STORE_KEY = 'projectMomentum';
+
+/** Who wrote a record. Stamped by the server from the route, never taken from the body (§1). */
+export type MomentumWriterRole = 'project-session' | 'judge' | 'server' | 'origin-runner' | 'chief-of-staff' | 'scheduler';
+
+export type MomentumRecordType =
+  | 'milestone-node'
+  | 'momentum-wait'
+  | 'wait-judgment'
+  | 'done-judgment'
+  | 'check-result'
+  | 'stop-record'
+  | 'priority-suggestion'
+  | 'priority-suggestion-verdict'
+  | 'momentum-override'
+  | 'momentum-spend'
+  | 'momentum-freshness'
+  | 'wake-intent'
+  | 'momentum-state';
+
+/** Which writer roles may produce each record type. Anything else is refused at validation. */
+export const WRITERS_BY_TYPE: Readonly<Record<MomentumRecordType, ReadonlyArray<MomentumWriterRole>>> = {
+  'milestone-node': ['project-session'],
+  'momentum-wait': ['project-session'],
+  'wait-judgment': ['judge', 'project-session'], // project-session only under a server-recorded outage (§5.3), enforced by the route
+  'done-judgment': ['judge', 'project-session'],
+  'check-result': ['server', 'origin-runner'],
+  'stop-record': ['server'],
+  'priority-suggestion': ['chief-of-staff'],
+  'priority-suggestion-verdict': ['server'],
+  'momentum-override': ['judge', 'scheduler', 'server'],
+  'momentum-spend': ['server'],
+  'momentum-freshness': ['server'],
+  'wake-intent': ['server'],
+  'momentum-state': ['server'],
+};
+
+/** Session-writable types. Every other type is refused on every session write route (§7). */
+export const SESSION_WRITABLE_TYPES: ReadonlySet<MomentumRecordType> = new Set(['milestone-node', 'momentum-wait']);
+
+export type NodeStatus = 'planned' | 'active' | 'done' | 'dropped';
+export type CheckType = 'pr-merged' | 'ci-green' | 'command' | 'doc-published' | 'owner-confirms';
+export type EvidenceType = 'pr' | 'ci-run' | 'queue-booking' | 'test-slot' | 'message-ref' | 'quota-reading' | 'commitment';
+export type WaitReason = 'quota-throttle' | 'external' | 'internal-turn' | 'other-evidenced';
+export type AccountableParty = 'owner' | 'outside-party' | 'other-project' | 'shared-resource' | 'token-pacing';
+
+export const EVIDENCE_TYPES: ReadonlyArray<EvidenceType> = ['pr', 'ci-run', 'queue-booking', 'test-slot', 'message-ref', 'quota-reading', 'commitment'];
+const CHECK_TYPES: ReadonlyArray<CheckType> = ['pr-merged', 'ci-green', 'command', 'doc-published', 'owner-confirms'];
+const NODE_STATUSES_SESSION: ReadonlyArray<NodeStatus> = ['planned', 'active', 'dropped']; // `done` is derived, never written (§3.1)
+const WAIT_REASONS: ReadonlyArray<WaitReason> = ['quota-throttle', 'external', 'internal-turn', 'other-evidenced'];
+const ACCOUNTABLE: ReadonlyArray<AccountableParty> = ['owner', 'outside-party', 'other-project', 'shared-resource', 'token-pacing'];
+
+/** Field caps, the same order of magnitude as the Chief of Staff's own field caps. */
+export const MOMENTUM_FIELD_CAPS = {
+  id: 64,
+  title: 200,
+  result: 1000,
+  objective: 1000,
+  note: 1000,
+  checkSpec: 1000,
+  forecastText: 300,
+  dependsOn: 32,
+  holds: 64,
+  evidence: 16,
+  evidenceRef: 300,
+} as const;
+
+export interface MomentumCheck {
+  type: CheckType;
+  /** For `command`, the command line. For the others, the reference it reads (a PR number, a doc id). */
+  spec: string;
+  /** For `command`, the artifact the check proves (§5.2: the tested artifact is the one the accepted check names). */
+  artifact?: string;
+}
+
+export interface MilestoneNodeRevision {
+  conversationKey: string;
+  nodeId: string;
+  parentId: string | null;
+  title: string;
+  result: string;
+  check: MomentumCheck;
+  target: string;
+  forecast: string;
+  status: Exclude<NodeStatus, 'done'>;
+  confidence: 'low' | 'medium' | 'high';
+  dependsOn: string[];
+  doneItemId?: string;
+}
+
+export interface EvidenceRef { type: EvidenceType; ref: string }
+
+export interface MomentumWait {
+  conversationKey: string;
+  waitId: string;
+  objective: string;
+  accountableParty: AccountableParty;
+  reason: WaitReason;
+  holds: string[];
+  evidence: EvidenceRef[];
+  note?: string;
+  reviewDeadline: string;
+}
+
+export class MomentumValidationError extends Error {
+  constructor(readonly field: string, readonly limit: string) {
+    super(`project-momentum: ${field} refused (${limit})`);
+  }
+}
+
+const ID_RE = /^[A-Za-z0-9_.:-]{1,64}$/;
+const CONTROL_RE = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/;
+
+function text(v: unknown, field: string, max: number, required = true): string | undefined {
+  if (v === undefined || v === null) {
+    if (required) throw new MomentumValidationError(field, 'required');
+    return undefined;
+  }
+  if (typeof v !== 'string') throw new MomentumValidationError(field, 'must be a string');
+  if (v.length > max) throw new MomentumValidationError(field, `at most ${max} characters`);
+  if (CONTROL_RE.test(v)) throw new MomentumValidationError(field, 'no control characters');
+  if (required && v.trim() === '') throw new MomentumValidationError(field, 'must not be empty');
+  return v;
+}
+
+function id(v: unknown, field: string): string {
+  if (typeof v !== 'string' || !ID_RE.test(v)) throw new MomentumValidationError(field, 'an id of 1 to 64 letters, digits or . _ : -');
+  return v;
+}
+
+function oneOf<T extends string>(v: unknown, field: string, allowed: ReadonlyArray<T>): T {
+  if (typeof v !== 'string' || !(allowed as ReadonlyArray<string>).includes(v)) {
+    throw new MomentumValidationError(field, `one of ${allowed.join(', ')}`);
+  }
+  return v as T;
+}
+
+function isoTime(v: unknown, field: string): string {
+  if (typeof v !== 'string' || v.length > 40 || !Number.isFinite(Date.parse(v))) throw new MomentumValidationError(field, 'an ISO date-time');
+  return v;
+}
+
+function idList(v: unknown, field: string, max: number): string[] {
+  if (v === undefined) return [];
+  if (!Array.isArray(v)) throw new MomentumValidationError(field, 'must be a list');
+  if (v.length > max) throw new MomentumValidationError(field, `at most ${max} entries`);
+  const out = v.map((x, i) => id(x, `${field}[${i}]`));
+  if (new Set(out).size !== out.length) throw new MomentumValidationError(field, 'no duplicates');
+  return out;
+}
+
+function conversationKey(v: unknown): string {
+  if (!isValidConversationKey(v)) throw new MomentumValidationError('conversationKey', 'a valid conversation key');
+  return v;
+}
+
+/** Validate a session-written node revision. Throws MomentumValidationError naming the limit. */
+export function validateNodeRevision(raw: unknown): MilestoneNodeRevision {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new MomentumValidationError('node', 'must be an object');
+  const r = raw as Record<string, unknown>;
+  if ('checkAccepted' in r) throw new MomentumValidationError('checkAccepted', 'derived by the judge, never written by a session');
+  if (r.status === 'done') throw new MomentumValidationError('status', 'done is derived, never written by a session');
+  const c = r.check;
+  if (!c || typeof c !== 'object' || Array.isArray(c)) throw new MomentumValidationError('check', 'must be an object');
+  const cr = c as Record<string, unknown>;
+  const check: MomentumCheck = {
+    type: oneOf(cr.type, 'check.type', CHECK_TYPES),
+    spec: text(cr.spec, 'check.spec', MOMENTUM_FIELD_CAPS.checkSpec) as string,
+  };
+  const artifact = text(cr.artifact, 'check.artifact', MOMENTUM_FIELD_CAPS.evidenceRef, false);
+  if (artifact !== undefined) check.artifact = artifact;
+  if (check.type === 'command' && !check.artifact) throw new MomentumValidationError('check.artifact', 'required for a command check');
+  const nodeId = id(r.nodeId, 'nodeId');
+  const dependsOn = idList(r.dependsOn, 'dependsOn', MOMENTUM_FIELD_CAPS.dependsOn);
+  if (dependsOn.includes(nodeId)) throw new MomentumValidationError('dependsOn', 'a node cannot depend on itself');
+  const node: MilestoneNodeRevision = {
+    conversationKey: conversationKey(r.conversationKey),
+    nodeId,
+    parentId: r.parentId === null || r.parentId === undefined ? null : id(r.parentId, 'parentId'),
+    title: text(r.title, 'title', MOMENTUM_FIELD_CAPS.title) as string,
+    result: text(r.result, 'result', MOMENTUM_FIELD_CAPS.result) as string,
+    check,
+    target: isoTime(r.target, 'target'),
+    forecast: text(r.forecast, 'forecast', MOMENTUM_FIELD_CAPS.forecastText) as string,
+    status: oneOf(r.status, 'status', NODE_STATUSES_SESSION) as Exclude<NodeStatus, 'done'>,
+    confidence: oneOf(r.confidence, 'confidence', ['low', 'medium', 'high'] as const),
+    dependsOn,
+  };
+  if (r.doneItemId !== undefined) node.doneItemId = id(r.doneItemId, 'doneItemId');
+  if (node.parentId === nodeId) throw new MomentumValidationError('parentId', 'a node cannot be its own parent');
+  return node;
+}
+
+/** Validate a session-written wait. Evidence comes from the closed typed list only (§4.1). */
+export function validateWait(raw: unknown): MomentumWait {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new MomentumValidationError('wait', 'must be an object');
+  const r = raw as Record<string, unknown>;
+  if (!Array.isArray(r.evidence)) throw new MomentumValidationError('evidence', 'must be a list');
+  if (r.evidence.length > MOMENTUM_FIELD_CAPS.evidence) throw new MomentumValidationError('evidence', `at most ${MOMENTUM_FIELD_CAPS.evidence} entries`);
+  const evidence: EvidenceRef[] = r.evidence.map((e, i) => {
+    if (!e || typeof e !== 'object' || Array.isArray(e)) throw new MomentumValidationError(`evidence[${i}]`, 'must be an object');
+    const er = e as Record<string, unknown>;
+    return {
+      type: oneOf(er.type, `evidence[${i}].type`, EVIDENCE_TYPES),
+      ref: text(er.ref, `evidence[${i}].ref`, MOMENTUM_FIELD_CAPS.evidenceRef) as string,
+    };
+  });
+  const holds = idList(r.holds, 'holds', MOMENTUM_FIELD_CAPS.holds);
+  if (holds.length === 0) throw new MomentumValidationError('holds', 'must name at least one node');
+  const wait: MomentumWait = {
+    conversationKey: conversationKey(r.conversationKey),
+    waitId: id(r.waitId, 'waitId'),
+    objective: text(r.objective, 'objective', MOMENTUM_FIELD_CAPS.objective) as string,
+    accountableParty: oneOf(r.accountableParty, 'accountableParty', ACCOUNTABLE),
+    reason: oneOf(r.reason, 'reason', WAIT_REASONS),
+    holds,
+    evidence,
+    reviewDeadline: isoTime(r.reviewDeadline, 'reviewDeadline'),
+  };
+  const note = text(r.note, 'note', MOMENTUM_FIELD_CAPS.note, false);
+  if (note !== undefined) wait.note = note;
+  return wait;
+}
+
+/**
+ * Acceptance hash over (result, check, doneItemId) (§5.2). Any revision that changes it
+ * clears the judge's acceptance, and a check-result counts only when bound to the same hash.
+ */
+export function acceptanceHash(node: Pick<MilestoneNodeRevision, 'result' | 'check' | 'doneItemId'>): string {
+  const canon = JSON.stringify([node.result, node.check.type, node.check.spec, node.check.artifact ?? null, node.doneItemId ?? null]);
+  return crypto.createHash('sha256').update(canon).digest('hex');
+}
+
+/** Deterministic, event-keyed record key: never shared between two writers' records. */
+export function momentumRecordKey(type: MomentumRecordType, conversationKey: string, parts: ReadonlyArray<string>): string {
+  const h = crypto.createHash('sha256');
+  h.update(`project-momentum\u0000${type}\u0000${conversationKey}`);
+  for (const p of parts) h.update(`\u0000${p}`);
+  return `${type}:${h.digest('hex').slice(0, 40)}`;
+}
+
+const KNOWN = ['recordType', 'writerRole', 'conversationKey', 'body'] as const;
+
+/**
+ * Envelope-level schema for the journal. The route layer has already validated the body
+ * shape for session-written types. Here the type, the writer role per type and the
+ * conversation key are re-checked on every replica, so a peer can't land a record that a
+ * route would have refused.
+ */
+export const projectMomentumStoreSchema: StoreFieldSchema = {
+  knownFields: KNOWN as unknown as ReadonlyArray<string>,
+  validate(raw: Readonly<Record<string, unknown>>, ctx: StoreValidateContext): Record<string, unknown> | null {
+    void ctx;
+    if (raw.op === 'delete') return null; // momentum records are never deleted; compaction is additive (§1 Retention)
+    const type = raw.recordType;
+    if (typeof type !== 'string' || !(type in WRITERS_BY_TYPE)) return null;
+    const writer = raw.writerRole;
+    if (typeof writer !== 'string' || !WRITERS_BY_TYPE[type as MomentumRecordType].includes(writer as MomentumWriterRole)) return null;
+    if (!isValidConversationKey(raw.conversationKey)) return null;
+    const body = raw.body;
+    if (!body || typeof body !== 'object' || Array.isArray(body)) return null;
+    try {
+      if (type === 'milestone-node') validateNodeRevision(body);
+      if (type === 'momentum-wait') validateWait(body);
+    } catch {
+      return null;
+    }
+    if ((body as Record<string, unknown>).conversationKey !== undefined && (body as Record<string, unknown>).conversationKey !== raw.conversationKey) return null;
+    if (typeof raw.recordKey !== 'string' || !raw.recordKey.startsWith(`${type}:`)) return null;
+    return { recordType: type, writerRole: writer, conversationKey: raw.conversationKey, body };
+  },
+};
+
+export function buildMomentumRecordData(args: {
+  type: MomentumRecordType;
+  writerRole: MomentumWriterRole;
+  conversationKey: string;
+  recordKey: string;
+  body: Record<string, unknown>;
+}) {
+  return (hlc: HlcTimestamp, origin: string, observed?: HlcTimestamp): Record<string, unknown> | null => {
+    if (!WRITERS_BY_TYPE[args.type].includes(args.writerRole)) return null;
+    return {
+      recordType: args.type,
+      writerRole: args.writerRole,
+      conversationKey: args.conversationKey,
+      body: args.body,
+      recordKey: args.recordKey,
+      hlc,
+      op: 'put' as ReplicatedOp,
+      origin,
+      ...(observed !== undefined ? { observed } : {}),
+    };
+  };
+}
+
+/** The feature switch: off unless explicitly true (spec §10). No development-agent default. */
+export function projectMomentumEnabled(config: unknown): boolean {
+  const pm = (config as { projectMomentum?: { enabled?: unknown } } | null | undefined)?.projectMomentum;
+  return pm?.enabled === true;
+}
+
+export const PROJECT_MOMENTUM_KIND_REGISTRATION = {
+  kind: PROJECT_MOMENTUM_RECORD_KIND,
+  store: PROJECT_MOMENTUM_STORE_KEY,
+  schema: projectMomentumStoreSchema,
+} as const;

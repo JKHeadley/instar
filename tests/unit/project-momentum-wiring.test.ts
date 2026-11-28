@@ -1,0 +1,90 @@
+/**
+ * Wiring-integrity tests for Project Momentum step 1, slice S1 (docs/specs/project-momentum-registry-additions.md §1).
+ * A part whose wiring is silently dropped passes its own unit tests but fails here.
+ */
+import { describe, it, expect } from 'vitest';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { ReplicatedKindRegistry } from '../../src/core/ReplicatedRecordEnvelope.js';
+import { JOURNAL_KINDS, DEFAULT_RETENTION } from '../../src/core/CoherenceJournal.js';
+import { RECONCILER_ALLOWLIST } from '../../src/core/ReplicatedStoreReconcilerWiring.js';
+import { PROJECT_MOMENTUM_KIND_REGISTRATION, PROJECT_MOMENTUM_RECORD_KIND, PROJECT_MOMENTUM_STORE_KEY } from '../../src/core/ProjectMomentumRecords.js';
+import { projectMomentumJournalFiles } from '../../src/core/BackupManager.js';
+import { createMomentumUnionReader } from '../../src/core/ProjectMomentumUnion.js';
+import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
+
+const ROOT = path.join(__dirname, '..', '..');
+const read = (p: string) => fs.readFileSync(path.join(ROOT, p), 'utf-8');
+
+describe('Project Momentum wiring — SOURCE', () => {
+  it('CoherenceJournal carries the kind in every per-kind table with never-delete retention', () => {
+    expect(JOURNAL_KINDS).toContain(PROJECT_MOMENTUM_RECORD_KIND);
+    expect(DEFAULT_RETENTION[PROJECT_MOMENTUM_RECORD_KIND as keyof typeof DEFAULT_RETENTION]).toEqual({ maxFileBytes: 8 * 1024 * 1024, rotateKeep: 0 });
+    expect((read('src/core/CoherenceJournal.ts').match(/'project-momentum-record'/g) ?? []).length).toBeGreaterThanOrEqual(8);
+  });
+
+  it('server.ts registers the kind, gates the store on the feature switch and hands the union reader to the server', () => {
+    const src = read('src/commands/server.ts');
+    expect(src).toContain('replicatedKindRegistry.register(PROJECT_MOMENTUM_KIND_REGISTRATION)');
+    expect(src).toContain('if (_projectMomentumOn) s = { ...s, projectMomentum: { enabled: true } };');
+    expect(src).toContain('return _projectMomentumOn ||');
+    expect(src).toContain('projectMomentumUnion: _projectMomentumUnion');
+  });
+
+  it('the applier flag path, the reconciler allowlist and the routes name the store', () => {
+    expect(read('src/core/JournalSyncApplier.ts')).toContain("'project-momentum-record': 'multiMachine.stateSync.projectMomentum'");
+    expect(RECONCILER_ALLOWLIST[PROJECT_MOMENTUM_STORE_KEY]).toMatch(/ProjectMomentumRecords/);
+    const routes = read('src/server/routes.ts');
+    expect(routes).toContain('mountProjectMomentumRoutes(router, {');
+    expect(routes).toContain('enabled: () => projectMomentumEnabled(ctx.config)');
+    expect(read('src/server/AgentServer.ts')).toContain('projectMomentumUnion: options.projectMomentumUnion ?? null');
+  });
+
+  it('the config migration carries the starting values and never writes enabled', () => {
+    const src = read('src/core/PostUpdateMigrator.ts');
+    expect(src).toContain("config.json: Project Momentum starting values added");
+    expect(src).toContain('maxDailyCents: 300');
+    const block = src.slice(src.indexOf('// Project Momentum (docs/specs/project-momentum-registry-additions.md §4.2'), src.indexOf("Project Momentum starting values added"));
+    expect(block).not.toMatch(/enabled\s*:/);
+  });
+});
+
+describe('Project Momentum wiring — FUNCTIONAL', () => {
+  it('the kind registry accepts the registration', () => {
+    const reg = new ReplicatedKindRegistry();
+    expect(() => reg.register(PROJECT_MOMENTUM_KIND_REGISTRATION)).not.toThrow();
+  });
+
+  it('backup lists every momentum journal file and nothing else', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pm-backup-'));
+    const j = path.join(dir, 'state', 'coherence-journal');
+    fs.mkdirSync(j, { recursive: true });
+    for (const n of ['m1.project-momentum-record.jsonl', 'm1.project-momentum-record.17000.jsonl', 'm1.work-card-record.jsonl']) fs.writeFileSync(path.join(j, n), '');
+    expect(projectMomentumJournalFiles(dir)).toEqual(['state/coherence-journal/m1.project-momentum-record.17000.jsonl', 'state/coherence-journal/m1.project-momentum-record.jsonl']);
+    SafeFsExecutor.safeRmSync(dir, { recursive: true, force: true, operation: 'tests/unit/project-momentum-wiring.test.ts' });
+  });
+
+  it('the union reader reports an incomplete own read and a failed read, never an empty success', () => {
+    const peers = { peerStreamsReadComplete: () => true, loadAllOriginRecords: () => new Map() };
+    const incomplete = createMomentumUnionReader({ journal: { flush: () => {}, readKindComplete: () => ({ complete: false, entries: [] }) }, peers, selfMachineId: 'm1' })();
+    expect(incomplete).toMatchObject({ complete: false, reason: 'own-journal-incomplete' });
+    const failed = createMomentumUnionReader({ journal: { flush: () => {}, readKindComplete: () => { throw new Error('disk'); } }, peers, selfMachineId: 'm1' })();
+    expect(failed).toMatchObject({ complete: false, reason: 'read-failed' });
+    const peerGap = createMomentumUnionReader({ journal: { flush: () => {}, readKindComplete: () => ({ complete: true, entries: [] }) }, peers: { ...peers, peerStreamsReadComplete: () => false }, selfMachineId: 'm1' })();
+    expect(peerGap).toMatchObject({ complete: false, reason: 'peer-stream-incomplete' });
+  });
+
+  it('the union reader merges own and peer records with their envelope fields', () => {
+    const own = { data: { recordType: 'milestone-node', origin: 'm1', recordKey: 'k1' } };
+    const peerRec = { origin: 'm2', data: { recordType: 'momentum-wait' }, envelope: { recordKey: 'k2', hlc: { physical: 2, logical: 0, node: 'm2' }, op: 'put' } };
+    const r = createMomentumUnionReader({
+      journal: { flush: () => {}, readKindComplete: () => ({ complete: true, entries: [own] }) },
+      peers: { peerStreamsReadComplete: () => true, loadAllOriginRecords: () => new Map([['m2', [peerRec]]]) },
+      selfMachineId: 'm1',
+    })();
+    expect(r.complete).toBe(true);
+    expect(r.entries.map((e) => e.origin)).toEqual(['m1', 'm2']);
+    expect(r.entries[1].data.recordKey).toBe('k2');
+  });
+});
