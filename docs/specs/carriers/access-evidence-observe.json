@@ -1,0 +1,19 @@
+{
+  "generatedAt": "2026-11-28T21:49:57.000Z",
+  "slug": "access-evidence-observe",
+  "source": "commitment registry replicas of the owning machines (CMT-050: M5 m_a8048693; CMT-2279: Studio m_9a4a7b73), read on the Laptop; same fields as scripts/refresh-carrier-ledger.mjs",
+  "carriers": {
+    "CMT-050": {
+      "status": "pending",
+      "owner": "agent",
+      "blockedOn": "none",
+      "excerpt": "Build it behind tonight's sign-in stack: separate acceptance evidence for (1) current portal rename access checked before contacting support and (2) authorized bounded credential recovery that keeps existing access; redirect-URI capability stays separately scoped. Notify echo-topic-10000000001 and Project Alignment when it ships or stalls."
+    },
+    "CMT-2279": {
+      "status": "delivered",
+      "owner": "agent",
+      "blockedOn": "none",
+      "excerpt": "Reopened as tracked work. Owner: echo-identity-and-security-levels. Deliver it or bring Justin one clear decision."
+    }
+  }
+}

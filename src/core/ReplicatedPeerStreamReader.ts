@@ -350,6 +350,36 @@ export class ReplicatedPeerStreamReader {
   // ── The snapshot-serve seam (replaces loadOwnEntries: () => ({})) ──────────
 
   /**
+   * Raw PEER replica entries for `store`, grouped by origin machine (`entry.machine`, which
+   * the applier bound to the authenticated sender), each origin's entries strictly after
+   * `afterSeq(origin)`, ascending and deduped by seq. Never includes this machine's own
+   * stream or a quarantined incarnation. For a store that keeps its own per-origin stream
+   * position and applies entries in stream order (ActionEvidenceStore,
+   * docs/specs/access-evidence-observe.md §2). Each entry is still raw: the caller runs its
+   * own replica-envelope validation.
+   */
+  loadPeerEntriesAfter(store: string, afterSeq: (origin: string) => number): Map<string, JournalEntry[]> {
+    const out = new Map<string, JournalEntry[]>();
+    const reg = this.registry.getByStore(store);
+    if (!reg) return out;
+    const kind = reg.kind as JournalKind;
+    const seen = new Map<string, Set<number>>();
+    for (const entry of this.readKindEntries(this.peerStreamFiles(kind))) {
+      if (entry.kind !== kind || typeof entry.machine !== 'string' || entry.machine === this.selfMachineId) continue;
+      if (typeof entry.seq !== 'number' || entry.seq <= afterSeq(entry.machine)) continue;
+      let s = seen.get(entry.machine);
+      if (!s) { s = new Set(); seen.set(entry.machine, s); }
+      if (s.has(entry.seq)) continue;
+      s.add(entry.seq);
+      const list = out.get(entry.machine) ?? [];
+      list.push(entry);
+      out.set(entry.machine, list);
+    }
+    for (const list of out.values()) list.sort((a, b) => a.seq - b.seq);
+    return out;
+  }
+
+  /**
    * The OWN-stream raw entries for `store`, keyed by contributing journal kind — the
    * single-origin snapshot input (§6). `origin` MUST be this machine (single-origin,
    * §6.1); a request for any other origin returns `{}` (we only serve what we

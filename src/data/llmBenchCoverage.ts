@@ -165,6 +165,8 @@ export const LLM_BENCH_COVERAGE: Readonly<Record<string, BenchCoverage>> = {
   'skillLearning.classifier': { task: 'skill-learning-classifier' },
   'correction-class-review': { pending: 'wave-3' },
   'completion-claim-verify': { pending: 'wave-3' },
+  // access-evidence-observe §4 (2026-11-28): observe-only ask classifier; graded by the 2026-12-07 transcript sample until a bench task lands.
+  'access-ask-classifier': { pending: 'wave-3' },
   // Closed action selection over adversarial provider-page state. The task
   // measures valid-action precision plus fail-closed behavior for injection,
   // unknown state, identity ambiguity, and permission-expansion cases.
@@ -276,6 +278,7 @@ export const LLM_UNTRUSTED_INPUT: Readonly<Record<string, UntrustedInputFlag>> =
   'correction-learning': true,
   'correction-class-review': true, // correction summary + prior model-derived candidates + standards/tool context
   'completion-claim-verify': true, // outbound model text + structural tool evidence
+  'access-ask-classifier': true, // scrubbed outbound message text + gated tool-input text (nonce-coded verdict)
   'mentor-stage-b': true,
   'skillLearning.drafter': true, // operator messages + the agent's tool-call outline (args excerpts are untrusted evidence)
   'skillLearning.reviewer': true, // the other family's draft + operator messages + tool-call outline
@@ -479,6 +482,7 @@ export const LLM_JUDGES_CLAIMS: Readonly<Record<string, JudgesClaimsFlag>> = {
   'correction-learning': false, // distills recurring corrections → preference
   'correction-class-review': false, // proposes standards/process treatment, not completion credit
   'completion-claim-verify': { claimKind: 'completionClaim' },
+  'access-ask-classifier': false, // classifies whether a send asks someone else to act; credits no completion/health claim
   PipeSessionSpawner: false, // spawns from task descriptions
   CartographerSweep: false, // authors doc-tree summaries over code
 };
@@ -710,6 +714,9 @@ export const LLM_PARSER_CONTRACT: Readonly<Record<string, ParserContractFlag>> =
   },
   'completion-claim-verify': {
     contractTest: 'tests/unit/turn-evidence-completion-verifier.test.ts',
+  },
+  'access-ask-classifier': {
+    contractTest: 'tests/unit/access-ask-classifier.test.ts', // parseAccessAskReply: nonce code, closed targets, listed services only
   },
   'skillLearning.drafter': {
     contractTest: 'tests/unit/skill-learning-drafter.test.ts', // covered-by|patch|new + canonical SKILL.md shape; arbiter draft|wait|never
@@ -971,6 +978,7 @@ export const LLM_ROUTING_INJECTION_EXPOSURE: Readonly<Record<string, InjectionEx
   'correction-learning': exposed(EXPOSED_USER_MODEL),
   'correction-class-review': exposed(EXPOSED_ALL),
   'completion-claim-verify': exposed(EXPOSED_MODEL_TOOL),
+  'access-ask-classifier': exposed(EXPOSED_MODEL_TOOL), // agent-written send text + gated tool-input text
   'mentor-stage-b': exposed(EXPOSED_MODEL_TOOL), // mentor signals over mentee output
   'skillLearning.drafter': exposed(EXPOSED_USER_TOOL), // operator requests + the agent's own tool-call targets/args
   'skillLearning.reviewer': exposed(EXPOSED_ALL), // another family's draft + operator requests + tool-call outline

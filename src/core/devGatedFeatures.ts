@@ -933,6 +933,18 @@ export const DEV_GATED_FEATURES: DevGatedFeature[] = [
     justification: 'Ships dryRun:true: dev agents exercise record serialization and merge decisions without applying peer state. Replicates only scrubbed closed-enum lifecycle fields and observations, never raw correction learning; no external egress beyond the operator-owned encrypted mesh.',
   },
   {
+    name: 'actionEvidenceStateSync',
+    configPath: 'multiMachine.stateSync.actionEvidence.enabled',
+    description: 'Access evidence records (docs/specs/access-evidence-observe.md) replicate across the agent machine pool as the action-evidence kind, with tombstones for revocation.',
+    justification: 'References only: the validator refuses credential-shaped values and over-long fields, and the receiver re-checks them; records are owner-private and reach only this agent\'s own paired machines over the encrypted mesh. A replica is remote-advisory and never authorizes an action. enabled:false stops emission at the next write.',
+  },
+  {
+    name: 'accessEvidence',
+    configPath: 'accessEvidence.enabled',
+    description: 'Access evidence slice 1: the evidence store and routes, a one-line evidence note at the External Operation Gate hook and the outbound review, observation rows, and an observe-only ask classifier.',
+    justification: 'Observe-only: no gate or review decision changes (tested byte-identical); the hook adds one informational line only when records exist. The classifier runs off the send path on its own LlmQueue instance, background lane, capped at classifierDailyCapCents (default 50) per day, so it takes no other feature\'s budget; past the cap sends are recorded unclassified. enabled:false stops every writer at the next read; stored files are inert.',
+  },
+  {
     name: 'a2aInboundIdLedger',
     configPath: 'threadline.inboundIdLedger.enabled',
     description: 'Durable A2A inbound message-id ledger: records receipt + hand-off per (sender, id); a verified no-reply row suppresses a resend, every other resend is delivered with a resent-copy notice.',

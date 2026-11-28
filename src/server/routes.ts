@@ -47,6 +47,7 @@ const stampProfileConfirmation = notificationStamper('src/server/routes.ts', 'pr
 import { mountNotificationRoutes } from './notificationRoutes.js';
 import { mountDiskStewardRoutes, type DiskStewardRouteDeps } from './diskStewardRoutes.js';
 import { mountOwnedRepoRoutes, type OwnedRepoRouteDeps } from './ownedRepoRoutes.js';
+import { mountAccessEvidenceRoutes, accessEvidenceField, readAccessRequestFields, sessionNameOf as accessSessionNameOf, type AccessEvidenceRouteDeps } from './accessEvidenceRoutes.js';
 import { mountOwnerRecordRoutes, type OwnerRecordRouteDeps } from './ownerRecordRoutes.js';
 import { jobReportChoice } from '../messaging/notificationCategories.js';
 import { verifiedReplyEnvelope, requireTelegramDelivery, isQuietReceipt } from '../messaging/NotificationSelectivityGate.js';
@@ -2202,6 +2203,8 @@ export interface RouteContext {
   /** Disk Steward (docs/specs/disk-steward.md); null when turned off. Read lazily. */
   diskSteward?: (() => DiskStewardRouteDeps | null) | null;
   ownedRepos?: (() => OwnedRepoRouteDeps | null) | null;
+  /** Access evidence slice 1 (docs/specs/access-evidence-observe.md): the store and observer; null while off (routes 503). */
+  accessEvidence?: (() => AccessEvidenceRouteDeps | null) | null;
   ownerRecord?: (() => OwnerRecordRouteDeps | null) | null;
   /** Work Board (docs/specs/work-board-asks.md): the runtime, null while off. Read lazily. */
   workBoard?: (() => import('../core/WorkBoardRuntime.js').WorkBoardRuntime | null) | null;
@@ -3385,6 +3388,12 @@ export function createRoutes(ctx: RouteContext): Router {
   mountNotificationRoutes(router, ctx, headers => lifelineIngressGuard.evaluate(headers as import('node:http').IncomingHttpHeaders, 'telegram-forward').verified);
   mountDiskStewardRoutes(router, () => ctx.diskSteward?.() ?? null);
   mountOwnedRepoRoutes(router, () => ctx.ownedRepos?.() ?? null);
+  mountAccessEvidenceRoutes(router, () => ctx.accessEvidence?.() ?? null, {
+    peers: () => ctx.resolvePeerUrls?.() ?? [],
+    authToken: () => ctx.config.authToken,
+    peerUrlAllowlist: () => (ctx.config.multiMachine as { peerUrlAllowlist?: string[] } | undefined)?.peerUrlAllowlist,
+    recordRopeResult: () => ctx.recordRopeResult ?? undefined,
+  });
   mountOwnerRecordRoutes(router, () => ctx.ownerRecord?.() ?? null);
   // ── Work Board, phase 1 (docs/specs/work-board-asks.md §4/§7) ──
   const workBoardOwnerKey = (): string | null => {
@@ -5275,6 +5284,12 @@ export function createRoutes(ctx: RouteContext): Router {
        * only ever sees the overrides — a systematically unflattering sample.
        */
       toneAdvisoryComplied?: string;
+      /**
+       * Access evidence (docs/specs/access-evidence-observe.md §4), observe-only: filled with the
+       * final review's rule and decision id so the observer can record whether B17 was cited.
+       * Never read by this function; it changes no verdict.
+       */
+      accessToneOutcome?: { rule: string | null; decisionRef: string | null };
     },
   ): Promise<OutboundEvaluation> {
     // ── Fold hold (context-budget-layered-summaries §10) — first, on every channel ──
@@ -5886,6 +5901,10 @@ export function createRoutes(ctx: RouteContext): Router {
         }
       }
 
+      if (options.accessToneOutcome) {
+        options.accessToneOutcome.rule = result.rule || null;
+        options.accessToneOutcome.decisionRef = result.decisionRef ?? null;
+      }
       // Structured observability: log every decision the authority made. This is
       // the "why I blocked" log — over-block audits read this. Invalid-rule
       // citations (authority drift) and budgetExceeded fail-opens are logged so
@@ -6151,6 +6170,12 @@ export function createRoutes(ctx: RouteContext): Router {
       liveArtefactSignals?: boolean;
       /** A resend nobody can react to (a sentinel redrive); see evaluateOutbound. */
       noReactionPossible?: boolean;
+      /**
+       * Access evidence (observe-only): the action this send is about and whether it asks someone
+       * else to act. When absent they are read from the request body, top-level or in `metadata`.
+       */
+      actionRef?: import('../core/AccessEvidenceObserver.js').ActionRefInput | null;
+      requestKind?: string | null;
     },
   ): Promise<boolean> {
     // ── Self-Violation Signal (OBSERVE-ONLY) ──────────────────────────
@@ -6193,7 +6218,39 @@ export function createRoutes(ctx: RouteContext): Router {
       /* @silent-fallback-ok — observe-only; a detector error never affects delivery */
     });
 
-    const decision = await evaluateOutbound(text, channel, options);
+    // ── Access evidence (docs/specs/access-evidence-observe.md §4), observe-only ──
+    const accessDeps: AccessEvidenceRouteDeps | null = (() => {
+      try { return ctx.accessEvidence?.() ?? null; } catch { return null; } // @silent-fallback-ok — off or unwired ⇒ the review runs exactly as before
+    })();
+    const accessToneOutcome: { rule: string | null; decisionRef: string | null } = { rule: null, decisionRef: null };
+    const decision = await evaluateOutbound(text, channel, accessDeps ? { ...options, accessToneOutcome } : options);
+    if (accessDeps) {
+      // After the verdict: one attempt row, then the classifier off the send path. The verdict and
+      // its body are unchanged; every JSON answer of this request gains the informational field.
+      let field: ReturnType<typeof accessEvidenceField> | null = null;
+      try {
+        const fromBody = readAccessRequestFields((res as { req?: { body?: unknown } }).req?.body);
+        const obs = accessDeps.observer.observeMessage({
+          decisionPoint: 'outbound',
+          route: channel,
+          conversationKey: options.topicId !== undefined ? String(options.topicId) : (options.attributionConversation ?? null),
+          verdict: decision.ok ? 'pass' : decision.reason,
+          text,
+          owner: accessDeps.owner(),
+          actionRef: options.actionRef ?? fromBody.actionRef,
+          requestKind: options.requestKind ?? fromBody.requestKind,
+          b17Cited: accessToneOutcome.rule === 'B17_FALSE_BLOCKER',
+          correlationId: accessToneOutcome.decisionRef,
+        });
+        field = obs.accessEvidence ? accessEvidenceField(obs.accessEvidence, null) : null;
+      } catch { /* @silent-fallback-ok — observe-only; a failure never affects the send */ }
+      const plainJson = res.json.bind(res);
+      res.json = ((body: unknown) => plainJson(
+        body && typeof body === 'object' && !Array.isArray(body)
+          ? { ...(body as Record<string, unknown>), accessEvidence: field }
+          : body,
+      )) as typeof res.json;
+    }
     if (!decision.ok) {
       res.status(decision.status).json(decision.body);
       return true;
@@ -38682,6 +38739,42 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
     if (!service || !mutability || !reversibility || !description) {
       return res.status(400).json({ error: 'service, mutability, reversibility, and description are required' });
     }
+    // ── Access evidence (docs/specs/access-evidence-observe.md §4): observe-only ──
+    // Every exit below answers through answerGate, so one observation runs per call, on the
+    // machine that received it (a request forwarded from a peer is not observed again), and the
+    // answer gains the informational `accessEvidence` field. The decision object itself is never
+    // touched: action and reason stay byte-identical. Off or unwired ⇒ today's answer exactly.
+    const accessDeps: AccessEvidenceRouteDeps | null = (() => {
+      try { return ctx.accessEvidence?.() ?? null; } catch { return null; } // @silent-fallback-ok — an unreadable feature handle means today's answer, unchanged
+    })();
+    const accessForwarded = !!req.get(TRUST_ADMISSION_FORWARDED_HEADER);
+    let accessObserved = false;
+    const observeGateRun = (verdict: string, proxiedTo: string | null) => {
+      if (!accessDeps || accessObserved) return null;
+      accessObserved = true;
+      try {
+        const obs = accessDeps.observer.observeGate({
+          conversationKey: sessionName ? String(sessionName) : accessSessionNameOf(req),
+          service: String(service),
+          mutability: String(mutability),
+          toolName: typeof req.body.tool_name === 'string' ? req.body.tool_name : null,
+          toolInput: req.body.tool_input,
+          verdict,
+          owner: accessDeps.owner(),
+          description: typeof description === 'string' ? description : null,
+          proxiedTo,
+          forwardedFromPeer: accessForwarded,
+        });
+        return accessEvidenceField(obs.accessEvidence, String(service));
+      } catch { // @silent-fallback-ok — observe-only; the decision goes out unchanged
+        return accessEvidenceField(null, String(service));
+      }
+    };
+    const answerGate = (decision: object, proxiedTo: string | null = null) => {
+      const action = (decision as { action?: unknown }).action;
+      const field = observeGateRun(typeof action === 'string' ? action : 'none', proxiedTo);
+      return res.json(field ? { ...decision, accessEvidence: field } : decision);
+    };
     try {
       // ── I13: revivalMode side-effect gate (PROMISE-BEACON-ESCALATION-SPEC §3.0) ──
       // A session revived to follow through on a dead promise carries no new
@@ -38704,7 +38797,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
             const fresh = revalAt > 0 && (Date.now() - revalAt) <= ttlMs
               && blocking.revalidatedBy === String(sessionName);
             if (!fresh) {
-              return res.json({
+              return answerGate({
                 action: 'block',
                 reason: `This session was revived to follow through on an open promise (${blocking.id}) and is in status-only mode. Revalidate first: POST /commitments/${blocking.id}/revalidate with a restated current-intent summary, then retry.`,
                 classification: { riskLevel: 'high', mutability, reversibility },
@@ -38726,13 +38819,13 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
       if (!ctx.trustAccountPath && typeof req.body.tool_name === 'string'
         && ((ctx.config as { trustJourney?: { legacyImportedAt?: string } }).trustJourney?.legacyImportedAt
           || fs.existsSync(path.join(ctx.config.stateDir, 'state', 'trust-legacy-kinds.json')))) {
-        return res.json({ action: 'block', reason: 'Trust settings are unavailable on this machine right now, so this action is refused. It can run once the agent server has restarted cleanly.', llmEvaluated: false, evaluatedAt: new Date().toISOString() });
+        return answerGate({ action: 'block', reason: 'Trust settings are unavailable on this machine right now, so this action is refused. It can run once the agent server has restarted cleanly.', llmEvaluated: false, evaluatedAt: new Date().toISOString() });
       }
       if (ctx.trustAccountPath && typeof req.body.tool_name === 'string') {
         const { decision: adm, ask } = await ctx.trustAccountPath.admit(req.body.tool_name, req.body.tool_input ?? {});
         const now = new Date().toISOString();
         if (adm.verdict === 'not-gated' || adm.verdict === 'proceed' || adm.verdict === 'proceed-once') {
-          return res.json({ action: 'proceed', reason: adm.verdict === 'not-gated' ? `not gated (${adm.why})` : adm.verdict === 'proceed-once' ? 'approved once by the person' : `the person set this kind to ${adm.level}`, trust: adm, llmEvaluated: false, evaluatedAt: now });
+          return answerGate({ action: 'proceed', reason: adm.verdict === 'not-gated' ? `not gated (${adm.why})` : adm.verdict === 'proceed-once' ? 'approved once by the person' : `the person set this kind to ${adm.level}`, trust: adm, llmEvaluated: false, evaluatedAt: now });
         }
         // Decision 13: only the serving-lease holder admits a governed effect; another machine forwards
         // the call to it once (never bouncing), with a time limit inside the hook's own abort.
@@ -38750,16 +38843,21 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
                 body: JSON.stringify(req.body),
               }).finally(() => clearTimeout(t));
               const body = await fr.json() as Record<string, unknown>;
-              if (fr.ok && typeof body.action === 'string') return res.json({ ...body, handledBy: 'holder-proxy' });
+              if (fr.ok && typeof body.action === 'string') {
+                // The receiving machine's accessEvidence replaces any the holder sent (one count per call).
+                const { accessEvidence: _holderAccessEvidence, ...holderBody } = body;
+                void _holderAccessEvidence;
+                return answerGate({ ...(accessDeps ? holderBody : body), handledBy: 'holder-proxy' }, holderUrl);
+              }
             } catch { /* @silent-fallback-ok: the holder did not answer in time; this call waits (fails closed) below */ }
           }
         }
         if (adm.verdict === 'ask') {
           const st = ask && (ask.status === 'sent' || ask.status === 'awaiting-acceptance' || ask.status === 'undelivered') ? ask.status : 'other';
-          return res.json({ action: 'ask', reason: askSentence(adm.why, st, ask && 'message' in ask ? ask.message : undefined), trust: adm, ...(ask && 'requestId' in ask ? { requestId: ask.requestId } : {}), llmEvaluated: false, evaluatedAt: now });
+          return answerGate({ action: 'ask', reason: askSentence(adm.why, st, ask && 'message' in ask ? ask.message : undefined), trust: adm, ...(ask && 'requestId' in ask ? { requestId: ask.requestId } : {}), llmEvaluated: false, evaluatedAt: now });
         }
         if (adm.verdict === 'refused') {
-          return res.json({ action: 'block', reason: 'The person set this kind of action to "Don\'t do this", so it is refused. Only the person can change that setting.', trust: adm, llmEvaluated: false, evaluatedAt: now });
+          return answerGate({ action: 'block', reason: 'The person set this kind of action to "Don\'t do this", so it is refused. Only the person can change that setting.', trust: adm, llmEvaluated: false, evaluatedAt: now });
         }
         // legacy: today's gate decision, unchanged.
       }
@@ -38771,8 +38869,9 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
         itemCount,
         userRequest,
       });
-      res.json(decision);
+      answerGate(decision);
     } catch (err) {
+      observeGateRun('error', null);
       res.status(500).json({ error: err instanceof Error ? operatorError(err, res.app?.locals?.stateDir) : 'Evaluation failed' });
     }
   });
@@ -45784,14 +45883,37 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
         body,
         options,
       );
+      // ── Access evidence (docs/specs/access-evidence-observe.md §4), observe-only ──
+      // This route runs no outbound review: one attempt row with verdict `none`, the
+      // classifier off the send path, and an informational field on the answer.
+      let accessField: ReturnType<typeof accessEvidenceField> | null | undefined;
+      try {
+        const accessDeps = ctx.accessEvidence?.() ?? null;
+        if (accessDeps) {
+          const fields = readAccessRequestFields(req.body);
+          const obs = accessDeps.observer.observeMessage({
+            decisionPoint: 'agent-send',
+            route: '/messages/send',
+            conversationKey: accessSessionNameOf(req) ?? (typeof from?.session === 'string' ? from.session : null),
+            idempotencyKey: typeof result?.messageId === 'string' ? result.messageId : null,
+            verdict: 'none',
+            text: `${String(subject)}\n${String(body)}`,
+            owner: accessDeps.owner(),
+            actionRef: fields.actionRef,
+            requestKind: fields.requestKind,
+          });
+          accessField = obs.accessEvidence ? accessEvidenceField(obs.accessEvidence, null) : null;
+        }
+      } catch { accessField = undefined; } // @silent-fallback-ok — observe-only; the send's answer is unchanged
+      const withAccess = <T extends object>(b: T): T => (accessField === undefined ? b : { ...b, accessEvidence: accessField });
       // Honest outcome (messages-send-cross-machine-honest): a cross-machine
       // send that could not leave this machine is a failure, not a 201. The body
       // carries failureReason + a plain-language notice the session can relay.
       if (result.phase === 'failed' && result.delivered === false) {
-        res.status(502).json({ ...result, error: result.failureReason ?? 'delivery failed' });
+        res.status(502).json(withAccess({ ...result, error: result.failureReason ?? 'delivery failed' }));
         return;
       }
-      res.status(201).json(result);
+      res.status(201).json(withAccess(result));
     } catch (err) {
       res.status(400).json({ error: err instanceof Error ? operatorError(err, res.app?.locals?.stateDir) : 'Send failed' });
     }
@@ -47695,6 +47817,43 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
         return;
       }
       resolvedPriority = priority as MessagePriority;
+    }
+
+    // ── Access evidence (docs/specs/access-evidence-observe.md §4), observe-only ──
+    // This route runs no outbound review. The observation runs at the first successful JSON
+    // answer, so it sits after every check of the route: one attempt row with verdict `none`,
+    // the classifier off the send path, and an informational field on that answer. A send my
+    // own mesh handler forwarded here was observed on the machine that received it.
+    if (!forwardedRequest) {
+      let relayAccessDeps: AccessEvidenceRouteDeps | null = null;
+      try { relayAccessDeps = ctx.accessEvidence?.() ?? null; } catch { relayAccessDeps = null; } // @silent-fallback-ok — off or unwired ⇒ the route answers exactly as before
+      if (relayAccessDeps) {
+        const accessDeps = relayAccessDeps;
+        const plainJson = res.json.bind(res);
+        let accessObserved = false;
+        res.json = ((answer: unknown) => {
+          if (accessObserved || res.statusCode >= 400 || !answer || typeof answer !== 'object' || Array.isArray(answer)) return plainJson(answer);
+          accessObserved = true;
+          let field: ReturnType<typeof accessEvidenceField> | null = null;
+          try {
+            const fields = readAccessRequestFields(req.body);
+            const messageId = (answer as { messageId?: unknown }).messageId;
+            const obs = accessDeps.observer.observeMessage({
+              decisionPoint: 'agent-send',
+              route: '/threadline/relay-send',
+              conversationKey: typeof threadId === 'string' && threadId ? threadId : (typeof originSessionName === 'string' ? originSessionName : accessSessionNameOf(req)),
+              idempotencyKey: typeof messageId === 'string' ? messageId : null,
+              verdict: 'none',
+              text: typeof message === 'string' ? message : '',
+              owner: accessDeps.owner(),
+              actionRef: fields.actionRef,
+              requestKind: fields.requestKind,
+            });
+            field = obs.accessEvidence ? accessEvidenceField(obs.accessEvidence, null) : null;
+          } catch { /* @silent-fallback-ok — observe-only; the answer is unchanged but for the field */ }
+          return plainJson({ ...(answer as Record<string, unknown>), accessEvidence: field });
+        }) as typeof res.json;
+      }
     }
 
     // THREAD-TOPIC-LINKAGE-SPEC.md: validate the optional originTopicId early.

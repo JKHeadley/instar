@@ -31,23 +31,30 @@ set -euo pipefail
 #   --tone-reason "<why>"      Why the nudge is wrong here.
 #   --tone-decision-ref <REF>  The decisionRef from the 422.
 TONE_ACK=""; TONE_REASON=""; TONE_COMPLIED=""; TONE_REF=""
+# slack-reply-feature: access-evidence-flags (--action-ref <record id>, --request-kind delegated-ask)
+ACTION_REF=""; REQUEST_KIND=""
 while [ $# -gt 0 ]; do
   case "$1" in
-    --tone-ack|--tone-reason|--tone-complied|--tone-decision-ref)
+    --tone-ack|--tone-reason|--tone-complied|--tone-decision-ref|--action-ref|--request-kind)
       [ $# -ge 2 ] || { echo "Error: $1 needs a value" >&2; exit 1; }
       case "$1" in
         --tone-ack) TONE_ACK="$2" ;;
         --tone-reason) TONE_REASON="$2" ;;
         --tone-complied) TONE_COMPLIED="$2" ;;
         --tone-decision-ref) TONE_REF="$2" ;;
+        --action-ref) ACTION_REF="$2" ;;
+        --request-kind) REQUEST_KIND="$2" ;;
       esac
       shift 2 ;;
+    --help-flags)
+      echo "flags: --tone-ack --tone-reason --tone-complied --tone-decision-ref --action-ref --request-kind --native-reference --help-flags"
+      exit 0 ;;
     *) break ;;
   esac
 done
 # Rule ids are charset-clamped and a decision ref must have the router's shape, so nothing
 # shell- or JSON-hostile rides the metadata. Empty when no reaction was given.
-TONE_META=$(TONE_ACK="$TONE_ACK" TONE_REASON="$TONE_REASON" TONE_COMPLIED="$TONE_COMPLIED" TONE_REF="$TONE_REF" python3 -c '
+TONE_META=$(TONE_ACK="$TONE_ACK" TONE_REASON="$TONE_REASON" TONE_COMPLIED="$TONE_COMPLIED" TONE_REF="$TONE_REF" ACTION_REF="$ACTION_REF" REQUEST_KIND="$REQUEST_KIND" python3 -c '
 import json, os, re
 clamp = lambda v: re.sub(r"[^A-Z0-9_]", "", v)[:64]
 m = {}
@@ -60,6 +67,11 @@ if os.environ["TONE_COMPLIED"]:
 ref = os.environ["TONE_REF"]
 if len(ref) <= 128 and re.fullmatch(r"[db]-(?:[A-Za-z0-9_]{1,64}-)?[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}", ref):
     m["toneAdvisoryDecisionRef"] = ref
+aref = re.sub(r"[^a-f0-9]", "", os.environ["ACTION_REF"])[:24]
+if aref:
+    m["actionRef"] = aref
+if os.environ["REQUEST_KIND"] == "delegated-ask":
+    m["requestKind"] = "delegated-ask"
 print(json.dumps(m) if m else "")
 ' 2>/dev/null || true)
 

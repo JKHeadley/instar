@@ -4378,6 +4378,15 @@ export interface InstarConfig {
    * developmentAgent gate decides (measure-only). The tuner has its OWN explicit flag, never
    * dev-gated, because extra ticks spend real quota.
    */
+  /**
+   * Access evidence, slice 1 (docs/specs/access-evidence-observe.md §6): the store, routes,
+   * informational surfacing, observer and observe-only ask classifier. Omitted `enabled`
+   * resolves through the dev gate. `classifierDailyCapCents` caps the classifier's own queue.
+   */
+  accessEvidence?: {
+    enabled?: boolean;
+    classifierDailyCapCents?: number;
+  };
   /** docs/specs/ecosystem-idea-pipeline.md. Omitted `enabled` resolves through the dev gate. */
   ecosystemIdeas?: {
     enabled?: boolean;
