@@ -1,0 +1,23 @@
+{
+  "version": 2,
+  "slug": "feedback-promotion-revoked-display",
+  "sessionId": "d46b6499-411b-4e0b-8c2c-ea0fa7c75309",
+  "timestamp": "2026-11-28T20:28:02.068Z",
+  "artifactPath": "upgrades/side-effects/feedback-promotion-revoked-display.md",
+  "artifactSha256": "2db449ba1ea2c979e3f458efbddf22f44ec496ef1825bfd6ed4224a78dd445cf",
+  "coveredFiles": [
+    ".instar/instar-dev-decisions/2026-11-28T20-27-59-529Z-feedback-promotion-revoked-display.json",
+    "docs/eli16/feedback-promotion-revoked-display.eli16.md",
+    "src/server/routes.ts",
+    "tests/integration/feedback-consumer-promotion-proposal.test.ts",
+    "upgrades/next/feedback-promotion-revoked-display.md",
+    "upgrades/side-effects/feedback-promotion-revoked-display.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Review binding after the commit: covers every PR path including its decision records.",
+  "eli16Path": "docs/eli16/feedback-promotion-revoked-display.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/feedback-promotion-revoked-display.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}
