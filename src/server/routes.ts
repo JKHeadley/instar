@@ -6738,7 +6738,7 @@ export function createRoutes(ctx: RouteContext): Router {
     // (`bearerMatches`): byte-identical to the inline check it replaced.
     const isAuthed = bearerMatches(req, ctx.config.authToken);
     if (isAuthed) {
-      if (ctx.config.authToken && req.query.requestStarts === '1' && ctx.requestStartSnapshot) {
+      if (ctx.config.authToken && ctx.requestStartSnapshot && req.query?.requestStarts === '1') {
         base.requestStarts = ctx.requestStartSnapshot();
       }
       const claudeKey = activeClaudeKeyHealth()?.status();

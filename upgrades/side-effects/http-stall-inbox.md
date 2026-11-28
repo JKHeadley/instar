@@ -74,3 +74,7 @@ Concur with the review of 3564c0ef2212ed54336f3e58f453c98cb99441ff against 3c150
 The inbox counts file-read or JSON parse failures and logs one warning when the count first becomes nonzero or changes. A clean scan resets the count. The warning contains only the count and fixed text. Repeated reads of an unchanged degraded inbox avoid diagnostic writes to disk. The skip annotation points to this aggregate warning, and the silent-fallback limit stays at 493.
 
 The verifier found the missing diagnostic on the refreshed head, separately from the earlier test fixture failures. The regression checks both the fallback ratchet and the count-only warning while verifying the valid envelope still returns. Codex inbox_review independently read the correction and concurred on the source and fixture.
+
+## Health callers without a query object
+
+The shared integration suite exposed that some authenticated health callers provide no query object. The readback now checks that tracing is wired and reads the optional query safely. A configured valid bearer credential and explicit query value are still required to get request starts. The default health payload remains available without either tracing or a query object.
