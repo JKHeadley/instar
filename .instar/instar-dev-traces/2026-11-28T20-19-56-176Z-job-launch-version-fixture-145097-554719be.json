@@ -1,0 +1,19 @@
+{
+  "version": 2,
+  "slug": "job-launch-version-fixture-145097",
+  "sessionId": "e894d554-8cae-4606-bba0-244d656f2be7",
+  "timestamp": "2026-11-28T20:19:56.176Z",
+  "artifactPath": "upgrades/side-effects/job-launch-version-fixture-145097.md",
+  "artifactSha256": "3757c027935bbf1f352d9174495931d57d839d45c60cf9fb858aeee6590b4623",
+  "coveredFiles": [
+    "tests/e2e/job-launch-lifecycle.test.ts",
+    "upgrades/side-effects/job-launch-version-fixture-145097.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Test-only change to a fake CLI script. The real version policy stays the same.",
+  "eli16Path": "upgrades/side-effects/job-launch-version-fixture-145097.md",
+  "sideEffectsPath": "upgrades/side-effects/job-launch-version-fixture-145097.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}
