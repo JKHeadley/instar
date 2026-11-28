@@ -1,0 +1,50 @@
+{
+  "version": 3,
+  "slug": "project-anchor-batch-review",
+  "sessionId": "559b0c03-cadb-4294-9ea6-3ed1a043b221",
+  "timestamp": "2026-11-28T16:56:09.012Z",
+  "artifactPath": "upgrades/side-effects/project-anchor-batch-review.md",
+  "artifactSha256": "7bf2aaf3004c231cb3e3204cf90e26c86df8c55c52895414abab1c50f45c0893",
+  "specPath": "docs/specs/project-anchor-batch-confirmation.md",
+  "coveredFiles": [
+    "dashboard/index.html",
+    "docs/specs/project-anchor-batch-confirmation.eli16.md",
+    "docs/specs/project-anchor-batch-confirmation.md",
+    "docs/specs/reports/project-anchor-preview-convergence.md",
+    "docs/specs/reports/project-anchor-preview-evidence/after-1280.png",
+    "docs/specs/reports/project-anchor-preview-evidence/after-390.png",
+    "src/core/ProjectAnchorBatchReview.ts",
+    "src/core/ProjectAnchorProposalProvider.ts",
+    "src/server/routes.ts",
+    "tests/integration/project-anchor-review.test.ts",
+    "tests/unit/project-anchor-batch-review.test.ts",
+    "tests/unit/project-anchor-proposal-provider.test.ts",
+    "upgrades/next/project-anchor-batch-review.md",
+    "upgrades/side-effects/project-anchor-batch-review.md"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "New authenticated dashboard preview reads verified project evidence. It is read-only and requires an explicit pilot manifest.",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "toolchain": {
+    "reviewSkills": [
+      {
+        "name": "spec-converge",
+        "outcome": "converged",
+        "verified": false,
+        "iterations": 2
+      }
+    ],
+    "convergence": {
+      "reportPath": "docs/specs/reports/project-anchor-preview-convergence.md",
+      "iterations": 2,
+      "verified": true
+    }
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "The preview is a one-shot user-driven read or selection refresh. It has no self-triggered loop, write, delivery or background retry."
+  }
+}

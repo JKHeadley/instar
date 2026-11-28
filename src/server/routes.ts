@@ -148,6 +148,7 @@ import { withUnknownProducerOrigin } from '../messaging/telegram-origin/OriginDe
  */
 
 import { Router } from 'express';
+import { createProjectAnchorProposalProvider, readProjectAnchorProposalManifest, isProjectAnchorBatchSelection } from '../core/ProjectAnchorProposalProvider.js';
 import { FOLD_PROBE_PLACE_PREFIX } from '../users/MemoryPrivacy.js';
 import { readShadowFolds, summarizeShadowFolds } from '../monitoring/foldShadowLog.js';
 import { loadJobsDetailed } from '../scheduler/JobLoader.js';
@@ -26661,6 +26662,71 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
     const items = ctx.initiativeTracker.list({ kind: 'project' });
     res.json({ items, count: items.length });
   });
+
+  const previewProjectAnchors = async (req: ExpressRequest, res: ExpressResponse) => {
+    res.setHeader('Cache-Control', 'no-store');
+    if (ctx.verifyDashboardOperatorSession?.(req.get('X-Instar-Operator-Session')) !== true) {
+      res.status(403).json({ error: 'dashboard-operator-session-required' });
+      return;
+    }
+    const refreshing = req.method === 'POST';
+    if (refreshing && refuseUnsupportedFields(res, req.body, ['selection'])) return;
+    const selection: unknown = req.body?.selection;
+    if (refreshing && (!Array.isArray(selection) || selection.length > 2 || !selection.every(isProjectAnchorBatchSelection) ||
+      new Set(selection.map(item => item.projectId)).size !== selection.length)) {
+      res.status(400).json({ error: 'invalid-project-purpose-selection' });
+      return;
+    }
+    const tracker = ctx.initiativeTracker;
+    const telegram = ctx.telegram;
+    const owner = telegram?.getVerifiedOwner();
+    if (!tracker || !telegram || owner === undefined) {
+      res.status(503).json({ error: 'project-purpose-review-unavailable' });
+      return;
+    }
+    const candidates = await readProjectAnchorProposalManifest(
+      path.join(ctx.config.stateDir, 'local', 'project-anchor-proposals.json'),
+    );
+    if (candidates === null || candidates.reduce((count, project) => count + project.sources.length, 0) > 2) {
+      res.status(503).json({ error: 'project-purpose-review-unavailable' });
+      return;
+    }
+    const projects = tracker.list({ kind: 'project' });
+    const confinement = new TeamConfinement(ctx.config.stateDir);
+    const provider = createProjectAnchorProposalProvider({
+      readCandidates: () => candidates,
+      readProject: projectId => {
+        const project = projects.find(item => item.id === projectId);
+        const topic = project?.telegramTopicId;
+        if (!project || project.status !== 'active' || !topic || !/^[1-9]\d*$/.test(topic) ||
+          projects.filter(item => String(item.telegramTopicId) === String(topic)).length !== 1) return null;
+        const conversationKey = `telegram:${topic}`;
+        if (confinement.isConfined(conversationKey) !== false) return null;
+        return { projectId, title: project.title, projectVersion: project.version ?? 1, conversationKey };
+      },
+      readVerifiedOwnerText: source => {
+        if (confinement.isConfined(source.conversationKey) !== false) return null;
+        const topic = Number(source.conversationKey.slice('telegram:'.length));
+        const messageId = Number(source.messageId);
+        const at = Date.parse(source.at);
+        const { entry, unreadable } = telegram.findTopicMessage(topic, messageId, at);
+        return !unreadable && entry?.fromUser === true && entry.forwarded === false &&
+          entry.telegramUserId === owner && Date.parse(entry.timestamp) === at ? entry.text : null;
+      },
+    });
+    try {
+      res.json(refreshing && Array.isArray(selection) ? provider.refresh(selection) : provider.initial());
+    } catch (error) {
+      if (error instanceof Error && ['project-anchor-source-unavailable', 'duplicate-project-in-anchor-review'].includes(error.message)) {
+        res.status(409).json({ error: error.message });
+        return;
+      }
+      throw error;
+    }
+  };
+  router.get('/projects/alignment-anchor-review', (req, res, next) => { void previewProjectAnchors(req, res).catch(next); });
+  // @write-domain:none — recomputes a preview without mutating project or agent state.
+  router.post('/projects/alignment-anchor-review', (req, res, next) => { void previewProjectAnchors(req, res).catch(next); });
 
   router.get('/projects/:id', async (req, res) => {
     if (!ctx.initiativeTracker) {
