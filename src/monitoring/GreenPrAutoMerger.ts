@@ -110,6 +110,8 @@ export interface MergeRunResult {
    * `armedHead` and reconciliation can compare it to the PR's final head.
    */
   armedHead?: string;
+  /** fix-classification §2: for `deferred:rate-limited`, GitHub's reported reset time (ms), when known. */
+  retryAt?: number;
   /** Set when the watcher hard-killed the child at the deadline. */
   deadlineKilled?: boolean;
 }
@@ -260,6 +262,8 @@ export interface GreenPrState {
   identity?: { login: string | null; resolvedAt: number };
   /** Episodes that gave up (surfaced via attention), for the aggregate. */
   attentionLines?: string[];
+  /** fix-classification §2: GitHub rate-limited the account; no attempt before this time (ms). */
+  rateLimitedUntil?: number;
   /**
    * merge-line-author-eligibility: listed PRs the ownership filter refused on the
    * last fresh list (fork / author-mismatch / ownership-unknown). Rebuilt each tick.
@@ -391,7 +395,20 @@ export function freshState(): GreenPrState {
 // 'refused:main-red' is here too: that refusal is about main, and a newer PR verified against the
 // current main head (often the one fixing main) can still merge, so the oldest refused PR must not
 // end the tick (independent review of #2981, 2026-11-08).
-const PASS_ON = new Set(['episode-not-eligible', 'gave-up-rearm-exhausted', 'deferred:checks-pending', 'refused:main-red']);
+const PASS_ON = new Set(['episode-not-eligible', 'gave-up-rearm-exhausted', 'deferred:checks-pending', 'refused:main-red',
+  // fix-classification §2: a change-class refusal is this PR's own, so the next-oldest PR gets its turn.
+  // deferred:rate-limited is deliberately absent: it is about the account, so it ends the tick.
+  'refused:change-class-policy', 'refused:change-class-transient']);
+
+/** fix-classification §2: a change-class refusal's re-read key (head and labels). */
+function changeClassKey(target: PrSummary): string {
+  return `${target.headRefOid}|${[...(target.labels ?? [])].sort().join(',')}`;
+}
+const CHANGE_CLASS_POLICY_REREAD_MS = 15 * 60_000;
+const CHANGE_CLASS_BACKOFF_FLOOR_MS = 5 * 60_000;
+const CHANGE_CLASS_BACKOFF_CEILING_MS = 60 * 60_000;
+const RATE_LIMIT_FALLBACK_MS = 15 * 60_000;
+const RATE_LIMIT_CEILING_MS = 60 * 60_000;
 
 /** Oldest (lowest number) first, as `selectOldest` picks. */
 export function orderOldestFirst<T extends { number: number }>(prs: T[]): T[] {
@@ -1062,6 +1079,8 @@ export class GreenPrAutoMerger extends EventEmitter {
    */
   private async act(target: PrSummary, state: GreenPrState, floor: 'local' | 'actions' = 'actions'): Promise<ActResult> {
     const skip = (outcome: string): ActResult => ({ acted: false, outcome });
+    // fix-classification §2: a rate limit is the account's, so no PR is attempted until the reset.
+    if (state.rateLimitedUntil && this.deps.now() < state.rateLimitedUntil) return skip('deferred:rate-limited');
     // Identity contract (R4): verify gh login matches expectedGhLogin (TTL cached).
     const idOk = await this.identityOk(state);
     if (idOk !== 'ok') {
@@ -1079,6 +1098,10 @@ export class GreenPrAutoMerger extends EventEmitter {
       }
       ep = re;
       state.episodes[target.number] = ep;
+    }
+    // fix-classification §2: a change-class refusal is re-read sooner when the PR's head or labels change.
+    if (ep?.lastOutcome?.startsWith('refused:change-class-') && ep.changeClassKey !== undefined && ep.changeClassKey !== changeClassKey(target)) {
+      ep.nextEligibleAt = undefined;
     }
     if (!episodeEligible(ep, this.deps.now())) return skip('episode-not-eligible');
 
@@ -1174,6 +1197,11 @@ export class GreenPrAutoMerger extends EventEmitter {
     // — the exact inverse of intent. Do NOT do that (mergerunner-auto-arm-
     // handoff Blocker B).
     const outcome = result.outcome === 'merged' && !result.confirmedMerged ? 'error:merge-unconfirmed' : result.outcome;
+    if (outcome === 'deferred:rate-limited') {
+      const now = this.deps.now();
+      const until = typeof result.retryAt === 'number' && result.retryAt > now ? result.retryAt : now + RATE_LIMIT_FALLBACK_MS;
+      state.rateLimitedUntil = Math.min(until, now + RATE_LIMIT_CEILING_MS);
+    }
     this.recordOutcome(state, target, outcome, result.armedHead);
     // `act()` returns "did the watcher perform a real, intended terminal action"
     // — NOT "did the PR merge." Both `merged` (immediate) and `armed`
@@ -1234,6 +1262,32 @@ export class GreenPrAutoMerger extends EventEmitter {
       ep.lastAttemptAt = this.deps.now();
       state.episodes[target.number] = ep;
       this.deps.audit({ kind: 'green-pr-automerge', event: 'needs-independent-review', pr: target.number, head: target.headRefOid });
+      return;
+    }
+
+    // fix-classification §2: neither refusal consumes the ladder's attempts or reaches gave-up.
+    if (outcome === 'refused:change-class-policy' || outcome === 'refused:change-class-transient') {
+      const ep: Episode = state.episodes[target.number] ?? { pr: target.number, headRefOid: target.headRefOid, attempts: 0, rearmEpisodes: 0, state: 'active' };
+      const now = this.deps.now();
+      if (outcome === 'refused:change-class-policy') {
+        ep.nextEligibleAt = now + CHANGE_CLASS_POLICY_REREAD_MS;
+        ep.changeClassBackoffMs = undefined;
+      } else {
+        const backoff = ep.lastOutcome === 'refused:change-class-transient' && ep.changeClassBackoffMs
+          ? Math.min(ep.changeClassBackoffMs * 2, CHANGE_CLASS_BACKOFF_CEILING_MS) : CHANGE_CLASS_BACKOFF_FLOOR_MS;
+        ep.changeClassBackoffMs = backoff;
+        ep.nextEligibleAt = now + backoff;
+      }
+      ep.lastOutcome = outcome;
+      ep.lastAttemptAt = now;
+      ep.changeClassKey = changeClassKey(target);
+      state.episodes[target.number] = ep;
+      this.deps.audit({ kind: 'green-pr-automerge', event: outcome, pr: target.number });
+      return;
+    }
+    if (outcome === 'deferred:rate-limited') {
+      // The account's, not this PR's: no episode change and no backoff (the tick-wide wait is set in afterRun).
+      this.deps.audit({ kind: 'green-pr-automerge', event: outcome, pr: target.number, until: state.rateLimitedUntil });
       return;
     }
 

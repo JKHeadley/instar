@@ -17,6 +17,8 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 import { installedSafeMergePath } from '../core/installedSafeMerge.js';
+import { execFile } from 'node:child_process';
+import { ChangeClassProjector, checkOutcomeFromResult, type CheckOutcome } from './changeClassProjector.js';
 import { createAuthenticatedGitHubCliRuntimeResolver } from '../core/githubRuntime.js';
 import { PROTECTED_PATH_PREFIXES } from '../monitoring/greenPrAutomergeWiring.js';
 import { DegradationReporter } from '../monitoring/DegradationReporter.js';
@@ -496,11 +498,37 @@ export interface StatusReconcilerWiringOpts {
   /** Test overrides. */
   gh?: GhRunner;
   floorExports?: SafeMergeFloorExports;
+  /** fix-classification §2: the change-class check; null switches the projection's verdict off (tests). */
+  changeClassCheck?: ((pr: number) => Promise<CheckOutcome>) | null;
 }
 
 export type StatusReconcilerWiringResult =
   | { reconciler: StatusReconciler; floorGate: FloorGate; reason: null }
   | { reconciler: null; floorGate: null; reason: 'no-source-checkout' | 'no-gh-login' | 'no-safe-merge-floor' };
+
+/** fix-classification §2: run the installed `safe-merge --check-only <pr>` and read its result line. */
+export function installedChangeClassCheck(repo: string, stateDir: string, safeMergePath: string = installedSafeMergePath(), resolveEnv?: () => NodeJS.ProcessEnv | null): (pr: number) => Promise<CheckOutcome> {
+  const runtime = resolveEnv ? null : createAuthenticatedGitHubCliRuntimeResolver({ stateDir });
+  return async (pr: number) => {
+    let env: NodeJS.ProcessEnv | null = null;
+    try { env = resolveEnv ? resolveEnv() : runtime!().env; } catch { env = null; } // @silent-fallback-ok — no GitHub identity: no verdict, so nothing is mirrored
+    if (!env) return { verdict: { state: 'unknown', reason: 'no GitHub identity' }, requests: 0, rateLimited: false };
+    const clean: NodeJS.ProcessEnv = { ...env };
+    delete clean.INSTAR_MERGE_FLOOR; // a human's manual override never reaches the server's own reads
+    const out = await new Promise<string>((resolve) => {
+      execFile(process.execPath, [safeMergePath, '--check-only', String(pr), '--repo', repo], { env: clean, timeout: 120_000, maxBuffer: 8 * 1024 * 1024 },
+        (_err, stdout) => resolve(String(stdout ?? ''))); // a refusal exits 1; its result line is what counts
+    });
+    let result: Record<string, unknown> | null = null;
+    for (const line of out.split('\n').reverse()) {
+      const m = line.match(/safe-merge-result:\s*(\{.*\})/);
+      if (!m) continue;
+      try { result = JSON.parse(m[1]) as Record<string, unknown>; } catch { result = null; } // @silent-fallback-ok — unparseable is "no verdict"
+      break;
+    }
+    return checkOutcomeFromResult(result);
+  };
+}
 
 export async function buildStatusReconciler(opts: StatusReconcilerWiringOpts): Promise<StatusReconcilerWiringResult> {
   if (!fs.existsSync(path.join(opts.repoPath, '.git')) || !fs.existsSync(path.join(opts.repoPath, 'scripts', 'safe-merge.mjs'))) {
@@ -535,11 +563,16 @@ export async function buildStatusReconciler(opts: StatusReconcilerWiringOpts): P
     signal: opts.signal,
     audit,
   };
+  // fix-classification §2: the installed safe-merge judges, as `--check-only` in a child process,
+  // so the projection never imports the judge and the event loop never waits on GitHub.
+  // Under test runners the default is off (as the reaper's is): a test that wants the verdict passes a check.
+  const changeClassCheck = opts.changeClassCheck === undefined ? (process.env.VITEST ? null : installedChangeClassCheck(opts.repo, opts.stateDir)) : opts.changeClassCheck;
+  const projector = changeClassCheck ? new ChangeClassProjector({ check: changeClassCheck, now: () => Date.now(), log: audit }) : null;
   const reconciler = new StatusReconciler({
     repo: opts.repo, agentLogin: login, operatorGhLogin: opts.operatorGhLogin, ...(opts.liveOperatorGhLogin ? { liveOperatorGhLogin: opts.liveOperatorGhLogin } : {}), machineId: opts.machineId,
     postStatuses: opts.postStatuses, localVerifyEnabled: opts.localVerifyEnabled,
     actionsFloor: floor.actionsFloor, evaluate: floor.evaluate,
-  }, seams, floorGate, opts.service);
+  }, seams, floorGate, opts.service, projector);
   return { reconciler, floorGate, reason: null };
 }
 
