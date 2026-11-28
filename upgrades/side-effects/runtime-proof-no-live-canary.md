@@ -1,0 +1,75 @@
+# Side-Effects Review — two registry articles state that no recurring delivery canary runs
+
+**Version / slug:** `runtime-proof-no-live-canary`
+**Date:** `2026-11-28`
+**Author:** `echo (Telegram Parity, asked by the Chief of Staff on 2026-11-28 because Design Standards, which owns the registry, is paused)`
+**Second-pass reviewer:** `independent read-only reviewer subagent (see the Second-pass review section)`
+
+## Summary of the change
+
+Two articles of `docs/STANDARDS-REGISTRY.md` said the delivery canary was live. The main one, *Runtime End-to-End Proof — the canary standard*, said the G4 delivery canary was live on the originating fleet. On 2026-11-28 the job lists of all five of the originating agent's machines (`GET /jobs?scope=pool`, 4 of 4 peers answered) held no delivery-canary job. The canary was an agent-home script (`.instar/scripts/delivery-canary.mjs`); it is still on the Studio but nothing schedules it. The only shipped recurring prober, `src/core/RopeRecoveryProber.ts`, dials links already marked dead, is off on the fleet and runs dry on a development agent.
+
+The article's Rule, Merged-into, In-practice and Applied-through fields now say so, keep the countdown `STD-SUBCOUNTDOWN-runtime-probe-generalization` (2026-12-21) unchanged, and name the app send round-trip probe (Telegram Parity) as the tracked remedy. The sibling article *A Refusal Stays a Refusal* made the same claim in its Merged-into and Applied-through fields; both now say the canary no longer runs; its Applied-through field names the same countdown and its Merged-into field points to *Runtime End-to-End Proof*. Both articles are in the Building family, so its area audit is re-recorded in the same commit (`docs/audits/runtime-proof-no-live-canary-building-2026-11-28.json`).
+
+## Decision-point inventory
+
+None. Documentation and audit data only; no code path, gate or lint changes.
+
+## 1. Over-block
+
+Nothing new is refused. The countdown lint reads the same countdown and date.
+
+## 2. Under-block
+
+Not applicable: no check is added or removed. The article now admits a gap that already existed.
+
+## 3. Level-of-abstraction fit
+
+The correction lives in the two articles that made the claim, at the same altitude. The real fix, a recurring probe, is separate work tracked under the existing countdown.
+
+## 4. Signal vs authority compliance
+
+- [x] No authority changes. The edit is text an owner approves on GitHub.
+
+## 4b. Judgment-point check
+
+There are no competing signals.
+
+## 5. Interactions
+
+- **`lint-documented-only-countdown.mjs`:** exit 0; the countdown is unchanged.
+- **`lint-standard-code-backreference.mjs`:** exit 0; the cited files are unchanged (`RopeRecoveryProber.ts` and `ropeProbeContract.ts` were already cited).
+- **`generate-standards-hierarchy.mjs --check`:** exit 0.
+- **`standards-coverage-ratchet`:** the Building area hash changes, so the family audit is re-recorded in the same commit.
+
+## 6. External surfaces
+
+People and agents reading the registry see the corrected article. No runtime behaviour, owner screen or message changes.
+
+## 6b. Operator-surface quality
+
+Not applicable: there is no operator UI.
+
+## 7. Multi-machine posture
+
+Repository text only, so it is machine-independent.
+
+## 8. Rollback cost
+
+Revert the commit; the article and the audit record return to their prior state.
+
+## Evidence pointers
+
+- `GET /jobs?scope=pool` from the M5, 2026-11-28 about 18:08Z: `peersQueried 4, peersOk 4`, zero mentions of `delivery-canary`. The Studio's own `GET /jobs`: 108 jobs, none a delivery canary.
+- The Studio files API shows `.instar/scripts/delivery-canary.mjs` (modified 2026-11-26) and `delivery-canary.sh`; the script only prints its summary, and no run record for it exists in the Studio's `.instar/logs`, `logs` or `.instar/state`.
+- `src/core/RopeRecoveryProber.ts:209` opens a check only on a dead link; `src/commands/server.ts` (U4.3 block) gates it with `resolveDevAgentGate` and defaults `recoveryProbeDryRun` to true.
+- `upgrades/side-effects/instrument-semantic-liveness.md:31-33` (2026-08-01) is the last in-repo reference to the agent-home canary (it shows the script existed, not that it ran).
+
+## Second-pass review
+
+**Reviewer:** independent-verifier (claude-code subagent), read-only, launched by the Telegram Parity session with no part in writing the change. It worked from the diff in the worktree only.
+**Verdict:** CONCUR, after four rounds.
+- Round 1, NOT CONCUR: four wording findings (the canary existed as an agent-home script; "only shipped prober" overstated, the lease hand-back check is one-shot, `src/commands/server.ts:31740-31758`; the Merged-into sentence contradicted the Rule; unverifiable spec dates). All fixed.
+- Round 2, CONCUR on the article, plus the sibling article *A Refusal Stays a Refusal* (lines 653 and 658) making the same claim. Fixed.
+- Round 3, NOT CONCUR on these notes only (they still said one article; the audit was not yet written; one pointer overstated). Fixed.
+- Round 4, CONCUR: `auditSha256`, `convergenceSha256` and `areaSha256` match the files and `standards-coverage.mjs --json`; the floor stays 34/40; `standards-coverage.mjs --check` fails only on the direction guard for the two edited articles, which needs the operator's approving review on the commit. Prober facts confirmed at `src/core/RopeRecoveryProber.ts:209`, `src/core/devAgentGate.ts:44`, `src/commands/server.ts:7718,7731`.
