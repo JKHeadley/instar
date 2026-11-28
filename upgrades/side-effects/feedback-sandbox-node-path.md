@@ -36,3 +36,6 @@ The existing credential-dropping test pins its `PATH` by passing an unresolvable
 2. **Callers.** The canary and the executor test run now find node and npm in the re-allowed install. depsCache's non-sandboxed install now uses the running install's npm, which matches the cache key's ABI stamp.
 3. **Fail-closed edge (N1, not blocking, follow-up).** If the running node is a real binary inside a fenced region, `confinedNodeBinDir` would prefer a node the profile still denies. The canary then fails closed; nothing is opened. This does not arise on the Studio. Hardening for later: prepend only when the root is re-allowed, with a fenced-case test.
 4. **Canary must-fail probes are not weakened.** They are judged by effects that trusted code observes, never by which node ran.
+
+**Main-merge re-read (2026-11-28):** echo-pipeline-strategy re-read the merge of main after the first head failed Local Verify on an unrelated timing assertion in codex-cli-provider-execjson. CONCUR at staged tree `44ea78e3b1757457233f93b1c748cb3337c817f4`: the fix is line-for-line unchanged from the concurred head `e36b3791`.
+
