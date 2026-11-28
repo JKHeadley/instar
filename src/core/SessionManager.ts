@@ -1,3 +1,5 @@
+import type { RoutineCodexPlacementContext } from './routineCodexPlacement.js';
+import { accountFrameworkMismatch, type AccountFrameworkLookup } from './accountFrameworkMatch.js';
 import { neutralizeTerminalControls, sanitizeTypedText } from './terminalControlBytes.js';
 import { assertBrowserMcpProfilesSafe } from './BrowserMcpProfileGuard.js';
 /**
@@ -1256,7 +1258,7 @@ export class SessionManager extends EventEmitter {
    * account with room to launch under, a refusal when every pool Codex account
    * is at its wall, or null for the default login as before. Unset → today.
    */
-  private codexSpawnAccountResolver?: () => { configHome: string; accountId: string } | { refused: string } | null;
+  private codexSpawnAccountResolver?: (context?: RoutineCodexPlacementContext) => { configHome: string; accountId: string; validUntil?: number } | { refused: string } | null;
   /** Every Codex account home the pool knows. A Codex conversation relaunched under one
    *  account's home is looked for in these (and the default home) first. Unset → default home only. */
   private codexAccountHomesResolver?: () => string[];
@@ -2316,6 +2318,23 @@ rm()  { "${shimRunner}" rm  "$@"; }
   }
 
   /**
+   * Framework of a pool account, by id or by config home (null = not a pool account / unknown).
+   * Wired at boot from the subscription pool. Used to refuse a caller-supplied account whose
+   * framework differs from the session being started (2026-11-28 Mama topic 144319: a Codex
+   * topic respawned tagged with a Claude account and landed on the Codex sign-in menu).
+   */
+  private accountFrameworkLookup: AccountFrameworkLookup | null = null;
+
+  setAccountFrameworkLookup(lookup: AccountFrameworkLookup | null): void {
+    this.accountFrameworkLookup = lookup;
+  }
+
+  /** A one-line reason when a caller-supplied account or home is of another framework (see accountFrameworkMatch). */
+  private explicitAccountFrameworkMismatch(framework: string, accountId: string | undefined, configHome: string | undefined): string | null {
+    return accountFrameworkMismatch(this.accountFrameworkLookup, framework, accountId, configHome);
+  }
+
+  /**
    * The pool account a new Claude session is pinned to, or null. While Always available's code is the
    * agent's Claude sign-in it overrides the pool (create-agent-accounts-and-always-on §B.4): the session
    * runs on that code, so it is not tagged with a pool account it doesn't use.
@@ -2326,7 +2345,7 @@ rm()  { "${shimRunner}" rm  "$@"; }
     return this.spawnAccountResolver(ctx);
   }
 
-  setCodexSpawnAccountResolver(resolver: () => { configHome: string; accountId: string } | { refused: string } | null): void {
+  setCodexSpawnAccountResolver(resolver: (context?: RoutineCodexPlacementContext) => { configHome: string; accountId: string; validUntil?: number } | { refused: string } | null): void {
     this.codexSpawnAccountResolver = resolver;
   }
 
@@ -2340,8 +2359,8 @@ rm()  { "${shimRunner}" rm  "$@"; }
    * login. Throws a `codex-accounts-walled` refusal — before any tmux session
    * exists — when every pool Codex account is at its wall.
    */
-  private codexHeadlessPlacement(): { configHome: string; accountId: string } | null {
-    const decision = this.codexSpawnAccountResolver?.() ?? null;
+  private codexHeadlessPlacement(context?: RoutineCodexPlacementContext): { configHome: string; accountId: string; validUntil?: number } | null {
+    const decision = this.codexSpawnAccountResolver?.(context) ?? null;
     if (decision && 'refused' in decision) {
       const err = new Error(decision.refused) as Error & { code?: string };
       err.code = 'codex-accounts-walled';
@@ -2363,7 +2382,7 @@ rm()  { "${shimRunner}" rm  "$@"; }
    * account's current slot when re-pointing is enabled AND the ledger knows it; otherwise the
    * enrollment `configHome` unchanged (today's behavior). Sync + fail-open (the gate never throws).
    */
-  private resolvePinnedSpawnHome(pinned: { configHome: string; accountId: string }): string {
+  resolvePinnedSpawnHome(pinned: { configHome: string; accountId: string }): string {
     if (!this.credentialLocationGate) return pinned.configHome;
     return this.credentialLocationGate.slotForAccount(pinned.accountId, pinned.configHome);
   }
@@ -5147,6 +5166,10 @@ rm()  { "${shimRunner}" rm  "$@"; }
     // claude-code session under a chosen pool account's config home and tag it,
     // so auto-swap can move it when that account walls. No-op unless the resolver
     // is wired (pinSessionsToPool enabled) and returns an account.
+    const codexPlacementContext = {
+      model: resolveModelForFramework(headlessFramework, launchModel ?? 'balanced'),
+      routine: !options.jobSlug && !options.sessionId && !options.resumeSessionId && !options.codexAllowMcpTools,
+    };
     const pinnedAccount = options.accountPin
       ? options.accountPin
       : headlessFramework === 'claude-code'
@@ -5156,13 +5179,17 @@ rm()  { "${shimRunner}" rm  "$@"; }
             sessionName: tmuxSession,
           }) ?? null)
         : headlessFramework === 'codex-cli' && !options.codexLocalProvider
-          ? this.codexHeadlessPlacement()
+          ? this.codexHeadlessPlacement(codexPlacementContext)
           : null;
     if (pinnedAccount) {
       // Census #6: pin to the account's CURRENT slot per the ledger gate, not its enrollment home.
       const pinnedHome = this.resolvePinnedSpawnHome(pinnedAccount);
       if (headlessFramework === 'codex-cli') {
         headlessSpec.envOverrides.CODEX_HOME = pinnedHome;
+        if ('validUntil' in pinnedAccount) {
+          headlessSpec.argv.splice(2, 0, '-c', 'cli_auth_credentials_store="file"');
+          for (const key of ['OPENAI_API_KEY', 'OPENAI_BASE_URL', 'OPENAI_ORG_ID', 'OPENAI_PROJECT_ID', 'INSTAR_DISABLE_RULE1_OPENAI']) headlessSpec.envOverrides[key] = '';
+        }
       } else {
         headlessSpec.envOverrides.CLAUDE_CONFIG_DIR = pinnedHome;
         this.ensurePinnedHomeInteractiveReady(pinnedHome, 'headless pin');
@@ -5211,6 +5238,19 @@ rm()  { "${shimRunner}" rm  "$@"; }
         headlessSpec.envOverrides.CLAUDE_CONFIG_DIR ?? process.env.CLAUDE_CONFIG_DIR));
     }
     try {
+      // Origin-token preparation above can await. Recheck the LIVE policy/account/home
+      // after it, immediately before the synchronous launch; a queued choice is not authority.
+      if (pinnedAccount && 'validUntil' in pinnedAccount) {
+        const current = this.codexHeadlessPlacement(codexPlacementContext);
+        if (!current || !current.validUntil || Date.now() >= current.validUntil
+          || typeof pinnedAccount.validUntil !== 'number' || Date.now() >= pinnedAccount.validUntil
+          || current.accountId !== pinnedAccount.accountId
+          || this.resolvePinnedSpawnHome(current) !== headlessSpec.envOverrides.CODEX_HOME) {
+          const error = new Error('routine-codex-placement: account placement changed before launch') as Error & { code?: string };
+          error.code = 'codex-accounts-walled';
+          throw error;
+        }
+      }
       // §B in-flight marker: this spawn is EXCLUDED from §A async conversion
       // (its synchronous timing is part of the spawn contract) but still funnels
       // through withSyncOp so a drift during the blocking spawn is classed as an
@@ -5306,6 +5346,7 @@ rm()  { "${shimRunner}" rm  "$@"; }
       }
     } catch (err) {
       this.revokeOriginSession(sessionId);
+      if ((err as { code?: string } | null)?.code === 'codex-accounts-walled') throw err;
       throw new Error(`Failed to create tmux session: ${this.originSpawnError(err)}`);
     }
 
@@ -7771,6 +7812,11 @@ rm()  { "${shimRunner}" rm  "$@"; }
     return alive;
   }
 
+  /** Current registry state without a subprocess. Unverified rows remain tracked. */
+  listRecordedRunningSessions(): Session[] {
+    return this.state.listSessions({ status: 'running' });
+  }
+
   /**
    * Every tmuxSession name SessionManager has ever known (any status — running,
    * completed, failed, killed). Backs the OrphanProcessReaper's exact-id orphan
@@ -8561,6 +8607,15 @@ rm()  { "${shimRunner}" rm  "$@"; }
     //     Local models keep their local provider and do not select a paid login.
     //   • No-op unless the resolver is wired (pinSessionsToPool) and returns an
     //     account → default-login behavior is exactly unchanged when off.
+    // Framework match: a caller-supplied account (SessionRefresh, an account swap or a stale-login
+    // refresh) from ANOTHER framework is dropped, and placement re-selects for this session's own
+    // framework, as if no account had been passed. The session still starts; it never launches a
+    // Codex pane under a Claude account (or the reverse).
+    const accountMismatch = this.explicitAccountFrameworkMismatch(framework, options?.subscriptionAccountId, options?.configHome);
+    if (accountMismatch && options) {
+      console.warn(`[SessionManager] ${tmuxSession}: dropped a caller-supplied account for a ${framework} session (${accountMismatch}); re-selecting placement for ${framework}`);
+      options = { ...options, configHome: undefined, subscriptionAccountId: undefined };
+    }
     const explicitConfigHome = options?.configHome;
     if (framework === CODEX_CLI_FRAMEWORK && options?.subscriptionAccountId && !explicitConfigHome) {
       throw new Error('A Codex account pin requires its config home; refusing a tag without a matching launch home.');
@@ -9535,9 +9590,16 @@ rm()  { "${shimRunner}" rm  "$@"; }
    */
   injectPasteNotification(tmuxSession: string, notification: string): string {
     const FILE_THRESHOLD = 500;
+    const inject = (text: string): void => {
+      if (this.injectMessage(tmuxSession, text) === false) {
+        // Marker absence is not submission evidence when nothing was pasted.
+        // The observed wrapper already maps a thrown refusal to `stuck`.
+        throw new Error('Notification input was refused');
+      }
+    };
 
     if (notification.length <= FILE_THRESHOLD) {
-      this.injectMessage(tmuxSession, notification);
+      inject(notification);
       return notification;
     }
 
@@ -9547,11 +9609,11 @@ rm()  { "${shimRunner}" rm  "$@"; }
     // notification must never be lost.
     const filepath = writePrivatePasteFile(notification);
     if (!filepath) {
-      this.injectMessage(tmuxSession, notification);
+      inject(notification);
       return notification;
     }
     const ref = `[paste] Content notification saved to ${filepath} — read it to see the details.`;
-    this.injectMessage(tmuxSession, ref);
+    inject(ref);
     return ref;
   }
 
@@ -10898,6 +10960,17 @@ rm()  { "${shimRunner}" rm  "$@"; }
       // @silent-fallback-ok — no session / no id means ownership is unproven
       return false;
     }
+    return this.matchesOwnedTmuxSession(name, out);
+  }
+
+  async ownsLiveTmuxSessionAsync(name: string): Promise<boolean> {
+    const result = await this.tmuxExecCoalesced('verify-owned-session', name, [
+      'show-environment', '-t', `=${name}`, 'INSTAR_SESSION_ID',
+    ]);
+    return result.state === 'success' && this.matchesOwnedTmuxSession(name, result.stdout.trim());
+  }
+
+  private matchesOwnedTmuxSession(name: string, out: string): boolean {
     if (!out.startsWith('INSTAR_SESSION_ID=')) return false;
     const id = out.slice('INSTAR_SESSION_ID='.length);
     return /^[a-zA-Z0-9_-]+$/.test(id) && this.state.getSession(id)?.tmuxSession === name;

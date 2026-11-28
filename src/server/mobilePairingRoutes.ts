@@ -1,3 +1,4 @@
+import { recordMobileChatServingRefusal } from './mobileChatServingAudit.js';
 import { telegramTopicKnown } from '../messaging/telegramTopicKnown.js';
 import { maskInbound } from '../messaging/inboundCredentialMask.js';
 import { credentialScrubEnabledReader } from '../core/outputCredentialScrub.js';
@@ -134,6 +135,8 @@ export interface MobilePairingDeps {
   telegramOwnerPresent?: () => boolean;
   /** Whether this machine holds the serving lease (single machine: true). */
   holdsLease?: () => boolean;
+  /** Read-only lease diagnosis sampled after an app chat preflight refusal. */
+  leaseFreshness?: () => unknown;
   /** Raise one attention item (pairing paused by wrong codes). */
   raiseAttention?: (title: string, body: string) => void;
   reportDegradation?: (what: string, err: unknown) => void;
@@ -861,6 +864,10 @@ export class MobilePairingService {
   }
 
   holdsLease(): boolean { return this.deps.holdsLease?.() ?? true; }
+
+  recordChatServingRefusal(): void {
+    recordMobileChatServingRefusal({ readFreshness: this.deps.leaseFreshness });
+  }
 
   /**
    * The ONE request-id store for every app mutation on this machine (Telegram chat route and the
@@ -1630,6 +1637,14 @@ export function createMobilePairingRouter(svc: MobilePairingService, deps: Mobil
     verifyOperatorSession: (token) => poolCtx?.verifyDashboardOperatorSession?.(token) === true,
     telegramConfigured: () => !!poolCtx?.telegram,
     approvalChat: async () => (poolCtx?.telegram?.botIdentity ? poolCtx.telegram.botIdentity() : null),
+    outboxWiring: () => {
+      const app = poolCtx?.appConversations;
+      // This is the same initialized native service/request store used by the mounted
+      // conversation/media routes, not merely a configured feature flag.
+      const text = svc.nativeOn && !!app?.store && !!app?.deps.requests
+        && app.deps.requests === svc.chatRequests();
+      return { text, media: text && !!app?.media };
+    },
   });
 
   router.post('/mobile/pairing-codes', async (req: Request, res: Response) => {
@@ -1709,12 +1724,14 @@ export function createMobilePairingRouter(svc: MobilePairingService, deps: Mobil
       res.json({ devices: own ? [publicDeviceView(own, machine, svc)] : [] });
       return;
     }
-    const local = svc.devices.list().map((d) => publicDeviceView(d, machine, svc));
+    const showBuild = principalOf(req).kind === 'token' || devicePersonOf(req)?.role === 'owner';
+    const local = svc.devices.list().map((d) => publicDeviceView(d, machine, svc, showBuild));
     // Pairing outcome notice §3.6: this machine's recent link outcomes, owner callers only.
     const outcomes = svc.outcomes ? { pairingOutcomes: svc.outcomes.outcomes() } : {};
     if (req.query.scope !== 'pool' || !poolCtx) { res.json({ devices: local, ...outcomes }); return; }
     const pool = await fetchPoolDevices(poolCtx);
-    const devices = [...local, ...pool.rows].sort((a, b) => String(b.pairedAt).localeCompare(String(a.pairedAt)));
+    const peers = showBuild ? pool.rows : pool.rows.map(({ appBuild: _appBuild, ...row }) => row);
+    const devices = [...local, ...peers].sort((a, b) => String(b.pairedAt).localeCompare(String(a.pairedAt)));
     res.json({ devices, pool: { failed: pool.failed }, ...outcomes });
   });
 
@@ -1837,6 +1854,7 @@ export function createMobilePairingRouter(svc: MobilePairingService, deps: Mobil
     if (!d) { res.status(404).json({ error: 'unknown-device' }); return; }
     res.json({
       status: d.status, deviceName: d.deviceName, approvedAt: d.approvedAt ?? null,
+      ...(d.status === 'active' && devicePersonOf(req)?.role === 'owner' && d.appBuild ? { appBuild: d.appBuild } : {}),
       // A pending dashboard-path phone (§4.4) tells the operator where the code is.
       ...(d.status === 'pending' && svc.isDashboardPending(d.id) ? { approval: d.role === 'team' ? 'inviter' : 'dashboard' } : {}),
       // Approve instead of a code (mobile-pairing-approve §3.5): this route is the waiting phone's status poll.
@@ -2124,6 +2142,8 @@ export function createMobilePairingRouter(svc: MobilePairingService, deps: Mobil
         ? { token: b.token, provider, notifyTokenHash: b.notifyTokenHash, revision }
         : { token: b.token, provider, environment: b.environment as 'sandbox' | 'production', notifyTokenHash: b.notifyTokenHash, revision };
     }
+    // Build is optional display metadata. An out-of-contract value cannot break push registration.
+    if (typeof b.appBuild === 'string' && /^[0-9]{1,12}(?:\.[0-9]{1,12}){0,2}$/.test(b.appBuild)) reg.appBuild = b.appBuild;
     let r: ReturnType<typeof svc.devices.setPush>;
     try { r = svc.devices.setPush(p.deviceId, reg); } catch (err) {
       deps.reportDegradation?.('MobilePush.registryWrite', err);
@@ -2301,7 +2321,11 @@ export function createMobilePairingRouter(svc: MobilePairingService, deps: Mobil
     // answer authority-bearing buttons use). An agent set up without ownerUserId still has an owner.
     const ownerId = tg?.getVerifiedOwner?.() ?? tg?.getOwnerUserId?.();
     if (!tg || !ingest || !ownerId) { res.status(503).json({ error: 'chat-unavailable', detail: 'This agent has no Telegram owner to speak as.' }); return; }
-    if (!svc.holdsLease()) { res.status(409).json({ error: 'not-serving', detail: 'Messages aren\'t being received right now. Try again shortly or use Telegram.' }); return; }
+    if (!svc.holdsLease()) {
+      svc.recordChatServingRefusal();
+      res.status(409).json({ error: 'not-serving', detail: 'Messages aren\'t being received right now. Try again shortly or use Telegram.' });
+      return;
+    }
     const t = Date.now();
     const recent = (chatRate.get(p.deviceId) ?? []).filter((x) => t - x < 60_000);
     if (recent.length >= 20) { chatRate.set(p.deviceId, recent); res.status(429).json({ error: 'too-many-requests' }); return; }
@@ -2572,7 +2596,7 @@ export function personFields(d: DeviceRecord, svc: MobilePairingService): Record
   return { role: p.role, personName: p.ok ? p.name : null, ...(p.ok ? {} : { unassigned: true }) };
 }
 
-function publicDeviceView(d: DeviceRecord, machine: string | null, svc?: MobilePairingService): Record<string, unknown> {
+function publicDeviceView(d: DeviceRecord, machine: string | null, svc?: MobilePairingService, showBuild = false): Record<string, unknown> {
   // A ledger revocation row wins for a browser at once, everywhere (dashboard-conversations-browser-device §4.6).
   let status: DeviceRecord['status'] = d.status;
   if (isBrowserDevice(d) && status !== 'revoked' && svc?.keyLedger && d.browserPublicKey) {
@@ -2583,6 +2607,7 @@ function publicDeviceView(d: DeviceRecord, machine: string | null, svc?: MobileP
     id: d.id, deviceName: d.deviceName, label: d.label, pairedAt: d.pairedAt, status, ...(svc ? personFields(d, svc) : {}),
     ...(isBrowserDevice(d) ? { client: 'browser', lastSeenAt: d.lastSeenAt ?? null, ...(svc && !svc.browserOn() ? { switchedOff: true } : {}) } : {}),
     ...(showFingerprint && d.fingerprint ? { fingerprint: d.fingerprint } : {}),
+    ...(showBuild && status === 'active' && d.appBuild ? { appBuild: d.appBuild } : {}),
     ...(d.approvedAt ? { approvedAt: d.approvedAt } : {}), ...(d.revokedAt ? { revokedAt: d.revokedAt } : {}),
     // The app enrolled on that machine's own computer: not an owner phone for another machine's first-phone rule.
     ...(d.localBinding ? { localInstall: true } : {}),
@@ -2796,6 +2821,8 @@ export const DEVICE_ALLOWLIST: DeviceRule[] = (() => {
     { method: 'GET', re: /^\/mobile\/conversation-graph\/roots$/, statuses: active, body: 'none', ownerOnly: true, ownBucket: 30, bucket: 'conversation-graph-reads' },
     { method: 'GET', re: /^\/mobile\/conversation-graph\/nodes\/[a-z0-9_-]{1,2048}$/, statuses: active, body: 'none', ownerOnly: true, ownBucket: 30, bucket: 'conversation-graph-reads' },
     { method: 'GET', re: /^\/mobile\/conversation-graph\/nodes\/[a-z0-9_-]{1,2048}\/destinations$/, statuses: active, body: 'none', ownerOnly: true, ownBucket: 30, bucket: 'conversation-graph-reads' },
+    // The phone tree (work-front-doors stage 2; hierarchy v3 §7.4): owner only, like roots and nodes. A member keeps the flat list.
+    { method: 'GET', re: /^\/mobile\/conversation-graph\/tree$/, statuses: active, body: 'none', ownerOnly: true, ownBucket: 30, bucket: 'conversation-graph-reads' },
     { method: 'GET', re: /^\/mobile\/conversation-graph\/(pending|changes\/[a-z0-9_.:%-]{8,480})$/, statuses: active, body: 'none', ownerOnly: true, ownBucket: 30, bucket: 'conversation-graph-reads' },
     { method: 'POST', re: /^\/mobile\/conversation-graph\/forget-header\/(discover|ensure)$/, statuses: active, body: 'json', ownerOnly: true, ownBucket: 20, bucket: 'conversation-graph-changes' },
     { method: 'GET', re: /^\/mobile\/conversation-graph\/erasures\/[A-Za-z0-9_-]{8,160}$/, statuses: active, ownerOnly: true, ownBucket: 20, bucket: 'conversation-graph-changes' },
@@ -2830,7 +2857,7 @@ export const DEVICE_ALLOWLIST: DeviceRule[] = (() => {
     { method: 'GET', re: /^\/mobile\/conversations$/, statuses: active, conversationRef: true },
     // Imported Claude/ChatGPT history (import-from-claude-chatgpt §B.3, §D): the owner's app only, never a
     // browser device or a team member. Kept on this machine; the routes read raw for the owner.
-    { method: 'GET', re: /^\/mobile\/imported-history\/(conversations|projects)$/, statuses: active, body: 'none', ownerOnly: true, ownBucket: 60, bucket: 'imported-reads' },
+    { method: 'GET', re: /^\/mobile\/imported-history\/(conversations|projects|capabilities)$/, statuses: active, body: 'none', ownerOnly: true, ownBucket: 60, bucket: 'imported-reads' },
     { method: 'GET', re: /^\/mobile\/imported-history\/conversations\/imported(:|%3a)(claude|chatgpt)(:|%3a)[a-z0-9_.:%-]{1,240}$/, statuses: active, body: 'none', ownerOnly: true, ownBucket: 60, bucket: 'imported-reads' },
     { method: 'GET', re: /^\/mobile\/imported-history\/search$/, statuses: active, body: 'none', ownerOnly: true, ownBucket: 30, bucket: 'imported-reads' },
     { method: 'POST', re: /^\/mobile\/imported-history\/(preview|apply|facts)$/, statuses: active, body: 'json', ownerOnly: true, ownBucket: 6, bucket: 'imported-import' },
