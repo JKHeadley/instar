@@ -27,6 +27,8 @@ import type {
 } from '../core/types.js';
 import { validJobDependencyPath } from '../core/JobDependency.js';
 import { THINKING_MODES, type ThinkingMode } from '../core/topicProfileValidation.js';
+import { ADVISOR_MODELS } from '../core/advisorModel.js';
+import type { LaunchAdvisorModel } from '../core/types.js';
 import type { IntelligenceFramework } from '../core/intelligenceProviderFactory.js';
 import {
   readLockFile,
@@ -100,6 +102,8 @@ const ALLOWED_FRONTMATTER_KEYS: ReadonlySet<string> = new Set([
   'leanContext',
   // Per-job thinking mode (job-launch-intent-record §1) — decorative here; the manifest is authority.
   'thinkingMode',
+  // Per-job advisor model (job-advisor-model) — decorative here like thinkingMode; the manifest is authority.
+  'advisorModel',
   'enabled',
   'tags',
   'unrestrictedTools',
@@ -174,6 +178,8 @@ export interface PerSlugManifest {
   leanContext?: boolean;
   /** Per-job thinking mode (job-launch-intent-record §1). Validated against the closed enum. */
   thinkingMode?: ThinkingMode;
+  /** Per-job advisor model (job-advisor-model). Validated against ADVISOR_MODELS. */
+  advisorModel?: LaunchAdvisorModel;
   expectedDurationMinutes: number;
   enabled: boolean;
   catchUpPolicy?: 'skip' | 'run-once' | 'ask';
@@ -818,6 +824,9 @@ export function validateManifest(raw: unknown, sourceLabel?: string): PerSlugMan
   }
   if (j.thinkingMode !== undefined && !(THINKING_MODES as readonly unknown[]).includes(j.thinkingMode)) {
     throw new Error(`${prefix}: "thinkingMode" must be one of ${THINKING_MODES.join(', ')}`);
+  }
+  if (j.advisorModel !== undefined && !(ADVISOR_MODELS as readonly unknown[]).includes(j.advisorModel)) {
+    throw new Error(`${prefix}: "advisorModel" must be one of ${ADVISOR_MODELS.join(', ')}`);
   }
   if (j.leanContext !== undefined && typeof j.leanContext !== 'boolean') {
     throw new Error(`${prefix}: "leanContext" must be a boolean`);
@@ -1545,6 +1554,7 @@ function manifestToJobDefinition(
     frameworkModel: manifest.frameworkModel,
     leanContext: manifest.leanContext,
     ...(manifest.thinkingMode !== undefined ? { thinkingMode: manifest.thinkingMode } : {}),
+    ...(manifest.advisorModel !== undefined ? { advisorModel: manifest.advisorModel } : {}),
     enabled: manifest.enabled,
     catchUpPolicy: manifest.catchUpPolicy,
     requiredPaths: manifest.requiredPaths,

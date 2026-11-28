@@ -16,6 +16,7 @@ import { Cron } from 'croner';
 import type { JobDefinition, JobPriority, ModelTier } from '../core/types.js';
 import { validJobDependencyPath } from '../core/JobDependency.js';
 import { THINKING_MODES } from '../core/topicProfileValidation.js';
+import { ADVISOR_MODELS } from '../core/advisorModel.js';
 import { loadAgentMdJobs, type AgentMdLoadResult, type LoadProblem } from './AgentMdJobLoader.js';
 
 const VALID_PRIORITIES: JobPriority[] = ['critical', 'high', 'medium', 'low'];
@@ -429,6 +430,10 @@ export function validateJob(job: unknown, index?: number): void {
   // Per-job thinking mode (job-launch-intent-record §1): closed enum, fails at load.
   if (j.thinkingMode !== undefined && !(THINKING_MODES as readonly unknown[]).includes(j.thinkingMode)) {
     throw new Error(`${prefix}: "thinkingMode" must be one of ${THINKING_MODES.join(', ')}`);
+  }
+  // Per-job advisor model (job-advisor-model): closed enum, fails at load.
+  if (j.advisorModel !== undefined && !(ADVISOR_MODELS as readonly unknown[]).includes(j.advisorModel)) {
+    throw new Error(`${prefix}: "advisorModel" must be one of ${ADVISOR_MODELS.join(', ')}`);
   }
 
   if (j.requiredPaths !== undefined && (!Array.isArray(j.requiredPaths) || j.requiredPaths.length > 32
