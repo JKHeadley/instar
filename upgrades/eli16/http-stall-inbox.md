@@ -5,3 +5,5 @@ Opening the inbox makes the server read all stored messages so it can sort and f
 The server also keeps the last 128 starts for the routes being investigated. An authenticated health request can show which route started and when. The trace stays on the machine and resets when the server restarts. It records route names and timing without storing message contents, credentials, or raw query values.
 
 No archive step is needed to use the fix. The inbox still searches the same store and returns the same filters, sort order, and pages. The trace will help the next time a monitored route stalls on a server that recovers without restarting.
+
+If an envelope file cannot be read, the inbox still returns the messages it could open. The server logs how many files it skipped. It repeats the warning only when the count changes or a clean scan ends the episode.

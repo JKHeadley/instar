@@ -48,6 +48,7 @@ interface CachedRetryEntry {
 
 export class MessageStore implements IMessageStore {
   private readonly basePath: string;
+  private lastInboxSkipCount = 0;
   private retryInboxCache = new Map<string, CachedRetryEntry>();
 
   constructor(basePath: string) {
@@ -656,26 +657,38 @@ export class MessageStore implements IMessageStore {
     try {
       files = await fs.promises.readdir(storeDir);
     } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return [];
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+        this.lastInboxSkipCount = 0;
+        return [];
+      }
       throw error;
     }
 
     const names = files.filter(file => file.endsWith('.json'));
     const envelopes: MessageEnvelope[] = [];
+    let skippedEnvelopes = 0;
     for (let offset = 0; offset < names.length; offset += MESSAGE_SCAN_BATCH) {
       const batch = names.slice(offset, offset + MESSAGE_SCAN_BATCH);
       const results = await Promise.all(batch.map(async file => {
         try {
           const data = await fs.promises.readFile(path.join(storeDir, file), 'utf8');
           return JSON.parse(data) as MessageEnvelope;
-        } catch {
-          // The directory can change during the scan. Skip missing and corrupt files.
+        } catch { // @silent-fallback-ok: counted here and reported as one count-only warning below
+          skippedEnvelopes++;
           return null;
         }
       }));
       for (const envelope of results) {
         if (envelope) envelopes.push(envelope);
       }
+    }
+    const previousInboxSkipCount = this.lastInboxSkipCount;
+    this.lastInboxSkipCount = skippedEnvelopes;
+    // A persistent unreadable file should not trigger synchronous diagnostics
+    // on every inbox poll. Report the onset of a degraded scan and count changes.
+    if (skippedEnvelopes > 0 && skippedEnvelopes !== previousInboxSkipCount) {
+      // The legacy degradation reporter performs synchronous disk I/O.
+      console.warn(`[MessageStore] Skipped ${skippedEnvelopes} inbox envelope file(s) that could not be read or parsed`);
     }
     return envelopes;
   }

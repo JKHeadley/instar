@@ -68,3 +68,9 @@ The focused suites passed 60 unit, 75 integration, and 95 lifecycle tests. The l
 **Reviewer:** Codex inbox_review
 
 Concur with the review of 3564c0ef2212ed54336f3e58f453c98cb99441ff against 3c1501ac1a064d142bac502802d3c0fcec0c88ba. The reviewer examined all 12 changed paths and found no blocking defects. This binding commit removes the report's Markdown hard-break spaces and adds review evidence and release text. The operational code and test blobs are identical to the reviewed commit.
+
+## Skipped inbox envelopes
+
+The inbox counts file-read or JSON parse failures and logs one warning when the count first becomes nonzero or changes. A clean scan resets the count. The warning contains only the count and fixed text. Repeated reads of an unchanged degraded inbox avoid diagnostic writes to disk. The skip annotation points to this aggregate warning, and the silent-fallback limit stays at 493.
+
+The verifier found the missing diagnostic on the refreshed head, separately from the earlier test fixture failures. The regression checks both the fallback ratchet and the count-only warning while verifying the valid envelope still returns. Codex inbox_review independently read the correction and concurred on the source and fixture.

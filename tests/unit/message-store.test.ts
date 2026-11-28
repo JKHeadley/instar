@@ -308,6 +308,8 @@ describe('MessageStore', () => {
       const envelope = makeEnvelope();
       await store.save(envelope);
       fs.writeFileSync(path.join(tmpDir, 'store', 'corrupt.json'), '{');
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      fs.writeFileSync(path.join(tmpDir, 'store', 'second-corrupt.json'), '{');
       const syncDirectoryRead = vi.spyOn(fs, 'readdirSync');
       const syncFileRead = vi.spyOn(fs, 'readFileSync');
       const asyncDirectoryRead = vi.spyOn(fs.promises, 'readdir');
@@ -317,7 +319,13 @@ describe('MessageStore', () => {
         expect(await result).toEqual([envelope]);
         expect(syncDirectoryRead).not.toHaveBeenCalled();
         expect(syncFileRead).not.toHaveBeenCalled();
+        expect(await store.queryInbox(envelope.message.to.agent)).toEqual([envelope]);
+        expect(warn).toHaveBeenCalledTimes(1);
+        expect(warn).toHaveBeenCalledWith(
+          '[MessageStore] Skipped 2 inbox envelope file(s) that could not be read or parsed',
+        );
       } finally {
+        warn.mockRestore();
         syncDirectoryRead.mockRestore();
         syncFileRead.mockRestore();
         asyncDirectoryRead.mockRestore();
