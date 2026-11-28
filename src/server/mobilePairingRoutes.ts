@@ -84,7 +84,7 @@ import {
   checkSignedFiles, claimMediaUploads, mediaRecordTooLarge, mirrorMediaToTelegram, preflightMediaAttachments, publishMediaMessage, signedFileHashParts,
   type SignedAttachment, type TelegramMediaMirrorTarget,
 } from './mobileMediaSend.js';
-import { isExactStopMessage } from '../core/MessageSentinel.js';
+import { exactStopPhrases, isExactStopMessage } from '../core/MessageSentinel.js';
 import type { AppAttachment } from '../core/appMediaTypes.js';
 import type { MediaMessageEvent, MessageEvent } from '../core/AppConversationStore.js';
 import { UserManager } from '../users/UserManager.js';
@@ -1867,6 +1867,9 @@ export function createMobilePairingRouter(svc: MobilePairingService, deps: Mobil
       // People and roles §3.1: whose phone this is (`unassigned` when the person was removed).
       person: personView(svc.personOfDevice(d)),
       ...standingView(svc, d),
+      // The canonical exact stop set the server admits stops by (web-chat-durable-outbox): an approved phone
+      // holds a saved exact stop for a new Send instead of replaying it. The same list the browser status carries.
+      ...(d.status === 'active' ? { stopPhrases: exactStopPhrases() } : {}),
     });
   });
 
