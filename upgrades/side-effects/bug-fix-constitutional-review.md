@@ -172,6 +172,14 @@ metadata/unit tests distinguish requestedModelTier from actualModel (unknown). T
 that was machine-unresolved was manually reconciled to the governing sign-off list; no machine
 citation-resolution success is claimed for that historical response.
 
+**Owner-fix second pass (2026-11-28):** echo-pipeline-strategy, an independent read-only reader, CONCUR on staged tree `877558d1e1697722fc5360cfdba8b5eab62ccf5d`. It covered:
+- rule 7 rewritten as a refusal condition;
+- the reviewer's MINOR ISSUES definition widened to cover both rule 7 cases (F1), and unavailable context reported under MINOR ISSUES (N1);
+- the new assertions;
+- the main merge resolution in `scripts/instar-dev-precommit.js` `writeDecisionAudit`: main's version kept, plus this PR's `constitutionalReview` parameter.
+
+The pinned reviewer-prompt SHA-256s were then updated from the real output, a hash-only change the reader pre-cleared.
+
 ## Actual installed-consumer review
 
 Inventory found the Mini using the exact d0fe838db default writer in all three roots and
@@ -210,3 +218,23 @@ The combined integration run exposed a corruption fixture that could leave valid
 ### Fresh second-pass concurrence
 
 The independent security reviewer reread all eight assessments, both integration appendices, and both proof records. Verdict: "Fresh artifact-level concurrence. No concern raised." The reviewed material had SHA-25613134ab7515a4b1e84f7f9ebf512b650686e108892bfdcbfc6a0d82f141ad4ac before appending this receipt. The reviewer confirmed the six safety rules, trusted-context boundary and rejection assertion remain intact, and that historical validation is distinguished from the pending integration/E2E runs. This is artifact concurrence, not release clearance.
+
+## Owner review and rule 7 correction (2026-11-28, Feedback Reports, area owner)
+
+The Chief of Staff named Feedback Reports this PR's owner on 2026-11-27, because its author session is gone. Review of `src/feedback-factory/execute/reviewRules.ts` and its wiring:
+
+**Defect found, now fixed.** Rule 7, "Constitutional alignment", was phrased as an assessment duty ("independently assess the actual change…"). `reviewRuleLines` puts every rule under the refusal lead-ins:
+- the reviewer reads "Refuse (SERIOUS ISSUES) when any of these holds:";
+- the worker reads "Your change will be refused by an independent reviewer if any of these hold:".
+
+As a refusal condition, an assessment duty reads as always holding, or as holding whenever governing context is unavailable. A reviewer could then refuse every fix, and once practice mode is off the pipeline would stall.
+
+Rule 7 is now a condition: the change conflicts with a named binding rule from the trusted governing rule book. A value-based concern with no rule conflict is a MINOR ISSUE, never a refusal on its own. Unavailable context is stated, and is neither a refusal nor a clean constitutional verdict. The assessment duty stays in the reviewer's output section ("Constitutional assessment: …"), where it belongs.
+
+The pinned reviewer-prompt SHA-256s in `execute-review-rules-shared.test.ts` change with this text, as they must. A new test pins that rule 7 is a condition, not an instruction.
+
+**Checked and fine.**
+- The governing context fits: the constitution is about 94 KB, against the 256 KB `CONTEXT_BUDGET_BYTES`.
+- Its source is the trusted installed package, never the candidate tree, and its integrity hash is checked.
+
+**Behaviour change noted (acceptable).** A reviewer prompt larger than 256 KB is now refused as context-incomplete (`omittedLoadBearing`), where before it was sent untruncated. That fits "never silently degrade", and a feedback fix diff that large is not expected.

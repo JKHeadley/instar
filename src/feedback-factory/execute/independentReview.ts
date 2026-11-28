@@ -150,7 +150,7 @@ export function buildExecutorReviewPrompt(input: ExecutorReviewPromptInput): str
     'Refuse (SERIOUS ISSUES) when any of these holds:',
     ...reviewRuleLines(input.kind),
     '',
-    'MINOR ISSUES means merge-safe nits only (naming, a comment, a redundant line). CLEAN means nothing to raise.',
+    'MINOR ISSUES means merge-safe concerns only: nits (naming, a comment, a redundant line), a value-based constitutional concern with no rule conflict (rule 7), or governing context being unavailable (rule 7). CLEAN means nothing to raise.',
     '',
     'Produce a SHORT report (under 300 words):',
     input.verdictNonce

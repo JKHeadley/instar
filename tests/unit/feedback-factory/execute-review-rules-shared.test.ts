@@ -21,6 +21,21 @@ describe('shared independent-review rules', () => {
     }
   });
 
+  it('rule 7 is a refusal condition (a named binding-rule conflict), not an instruction that always holds', () => {
+    // Every rule sits under "Refuse (SERIOUS ISSUES) when any of these holds". A rule phrased as an
+    // assessment duty would read as always holding and refuse every fix (owner review of #3383).
+    for (const kind of ['fix', 'spec'] as const) {
+      const rule7 = reviewRuleLines(kind).find((l) => l.startsWith('7. **Constitutional alignment**'))!;
+      expect(rule7).toMatch(/the change conflicts with a binding rule/);
+      expect(rule7).toMatch(/value-based concern with no rule conflict is a MINOR ISSUE, never a refusal/);
+      expect(rule7).toMatch(/unavailable, say so and report it under MINOR ISSUES: that is neither a refusal nor a clean constitutional verdict/);
+      // The reviewer's MINOR definition must name the rule 7 cases, or "MINOR" contradicts it and SERIOUS wins.
+      const prompt = buildExecutorReviewPrompt({ ...reviewBase, kind });
+      expect(prompt).toMatch(/MINOR ISSUES means merge-safe concerns only: .*value-based constitutional concern with no rule conflict \(rule 7\)/);
+      expect(rule7).not.toMatch(/^7\. \*\*Constitutional alignment\*\* — independently assess/);
+    }
+  });
+
   it('a fix worker prompt states every reviewer rule line verbatim, with the refusal lead-in and practical guidance', () => {
     const p = worker(false);
     expect(p).toContain('Your change will be refused by an independent reviewer if any of these hold:');
@@ -57,5 +72,5 @@ describe('shared independent-review rules', () => {
   });
 });
 
-const FIX_PROMPT_SHA256 = '0bf8e7c9038b06c2da226e2e3569ab654b921fa8e7e9e229931db41b0efa8263';
-const SPEC_PROMPT_SHA256 = '2233061fe86508987655f2310a714b67b001271866a7f11050a2db63afa5d904';
+const FIX_PROMPT_SHA256 = '08f185b6f62699d29918a8c9d729ae6d8dc9ed4068bba8ac0a1e38faf8e049cb';
+const SPEC_PROMPT_SHA256 = '3fa5c5826c0478e4e8835deeb3dedbd7030894aa974960ab8465b323afc003d0';
