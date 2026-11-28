@@ -28,12 +28,12 @@
   "sideEffectsPath": "upgrades/side-effects/http-stall-inbox.md",
   "secondPass": "true",
   "reviewerConcurred": true,
-  "reviewedHead": "3564c0ef2212ed54336f3e58f453c98cb99441ff",
-  "reviewedBase": "3c1501ac1a064d142bac502802d3c0fcec0c88ba",
+  "reviewedHead": "a74a3f9fbb468b1d715bd7be2c98a2aa54b21947",
+  "reviewedBase": "95305b7efcf6de48718fc77f1d49d85df92625f3",
   "causalAutopsy": {
     "origin": "latent",
     "relatedPrs": [],
     "notes": "The inbox body scan synchronously listed and read every envelope on the HTTP thread."
   },
-  "bindingNote": "The binding commit includes the release note in its required upgrade-guide format. Implementation and test blobs match the reviewed tree."
+  "bindingNote": "Codex inbox_review independently concurred after the final merge on exact tree e63172b3cd8695e1fdcdb82a40afde3947eba4c9. The 14-path diff against main is byte-identical to the prior reviewed diff. The binding commit changes only this trace."
 }
