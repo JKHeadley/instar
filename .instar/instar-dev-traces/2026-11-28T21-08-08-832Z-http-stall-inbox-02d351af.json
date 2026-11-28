@@ -9,10 +9,12 @@
     ".instar/instar-dev-decisions/2026-11-28T17-18-46-384Z-http-stall-inbox.json",
     ".instar/instar-dev-decisions/2026-11-28T17-19-49-335Z-http-stall-inbox.json",
     ".instar/instar-dev-decisions/2026-11-28T21-07-55-172Z-http-stall-inbox.json",
+    ".instar/instar-dev-decisions/2026-11-28T21-08-51-023Z-http-stall-inbox.json",
     ".instar/instar-dev-traces/2026-11-28T17-18-07-420Z-http-stall-inbox-ff597c1c.json",
     ".instar/instar-dev-traces/2026-11-28T17-19-01-641Z-http-stall-inbox-63337564.json",
     ".instar/instar-dev-traces/2026-11-28T17-21-20-657Z-http-stall-inbox-498a8b68.json",
     ".instar/instar-dev-traces/2026-11-28T21-05-12-049Z-http-stall-inbox-f4da7d8f.json",
+    ".instar/instar-dev-traces/2026-11-28T21-08-08-832Z-http-stall-inbox-02d351af.json",
     "src/data/awareness/http-stall-diagnostics.md",
     "src/messaging/MessageStore.ts",
     "src/server/AgentServer.ts",
@@ -29,5 +31,15 @@
   "eli16Path": "upgrades/eli16/http-stall-inbox.md",
   "sideEffectsPath": "upgrades/side-effects/http-stall-inbox.md",
   "secondPass": "true",
-  "reviewerConcurred": true
+  "reviewerConcurred": true,
+  "reviewedHead": "e88bb2576e2ae28ea8feaea97c5c246149ea5c15",
+  "reviewedBase": "4057aaf059bd07b02c6dae7045668c420b51039b",
+  "bindingNote": "Codex inbox_review independently concurred on all 18 paths after the final main merge. Only this trace changes in the binding commit.",
+  "causalAutopsy": {
+    "origin": "new-code",
+    "relatedPrs": [
+      4057
+    ],
+    "notes": "The asynchronous inbox file reader skipped unreadable records without an inline explanation or observable count."
+  }
 }
