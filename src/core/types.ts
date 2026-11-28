@@ -54,6 +54,9 @@ export type LaunchThinkingMode = 'off' | 'low' | 'medium' | 'high' | 'max';
  *  Mirrors ADVISOR_MODELS in core/frameworkSessionLaunch. */
 export type LaunchAdvisorModel = 'opus' | 'sonnet' | 'haiku' | 'fable';
 
+/** The per-job Code Mode setting (job-code-mode). Mirrors CODE_MODE_SETTINGS in core/jobCodeMode. */
+export type LaunchCodeMode = 'on' | 'off';
+
 /**
  * Launch intent record (docs/specs/job-launch-intent-record.md §2/§4, D5 — FROZEN field names,
  * published through GET /jobs/:slug/history). Defined here, in the dependency-free type module,
@@ -74,6 +77,13 @@ export type LaunchFeature =
     requestedValue: LaunchAdvisorModel;
     value: string;
     channel: 'argv';
+  }
+  | {
+    /** job-code-mode: CLAUDE_CODE_EXPERIMENTAL_CODE_MODE=1 in an interactive Claude Code launch. */
+    feature: 'codeMode';
+    requestedValue: LaunchCodeMode;
+    value: string;
+    channel: 'env';
   };
 /** A requested launch feature that was NOT sent. `requestedValue` is omitted for `invalid`. */
 export type LaunchDrop =
@@ -87,13 +97,20 @@ export type LaunchDrop =
     feature: 'advisorModel';
     requestedValue?: LaunchAdvisorModel;
     reason: 'not-supported' | 'invalid';
+  }
+  | {
+    /** job-code-mode: `headless-lane` = Code Mode cannot start under `claude -p` (the interactive
+     *  reroute was refused or unavailable); `not-supported` = not Claude Code. */
+    feature: 'codeMode';
+    requestedValue?: LaunchCodeMode;
+    reason: 'not-supported' | 'headless-lane' | 'invalid';
   };
 /** The run row's / session's launch record. The row's own framework/model are the only copy of those. */
 export interface JobRunLaunch {
   /** Parsed semver (≤64 chars), or 'unknown' until/unless the async probe patches it. */
   cliVersion: string;
   /** The validated requested value only — never raw text. */
-  requested: { thinkingMode?: LaunchThinkingMode; advisorModel?: LaunchAdvisorModel };
+  requested: { thinkingMode?: LaunchThinkingMode; advisorModel?: LaunchAdvisorModel; codeMode?: LaunchCodeMode };
   /** ≤8 entries. */
   applied: LaunchFeature[];
   /** ≤8 entries. */
@@ -615,6 +632,9 @@ export interface JobDefinition {
   /** Per-job advisor model (docs/specs/job-advisor-model.md): Claude Code launches get
    *  `--advisor <model>`; other engines record it as not supported. Absent → no advisor. */
   advisorModel?: LaunchAdvisorModel;
+  /** Per-job Code Mode (docs/specs/job-code-mode.md): `on` launches a Claude Code job on the
+   *  interactive job lane with Code Mode switched on; elsewhere it is recorded as not applied. */
+  codeMode?: LaunchCodeMode;
   /** Explicit missed-work handling after a verified lease promotion. Absent means ask. */
   catchUpPolicy?: 'skip' | 'run-once' | 'ask';
   /** Explicit project-relative prerequisites. Never interpreted as commands. */
