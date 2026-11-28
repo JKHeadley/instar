@@ -107,8 +107,8 @@ export function bodyProblem(text) {
 // ── projection text and offsets ─────────────────────────────────────────────────────────────────
 
 export const blockText = (block) => block.runs.map((r) => r.text).join('');
-/** The projection: every block's text, joined by "\n" (render.ts). */
-export const projectionOf = (blocks) => blocks.map(blockText).join('\n');
+/** Keep absolute offsets for visible blocks, including when the page omits leading settings. */
+export const projectionOf = (blocks) => ' '.repeat(blocks[0]?.start ?? 0) + blocks.map(blockText).join('\n');
 
 /**
  * A point inside a block → projection offset. `runLengths` are the block's run text lengths in
@@ -613,7 +613,7 @@ export const LINK_WORDS = Object.freeze({
   stepsTitle: 'On your iPhone',
   steps: Object.freeze([
     Object.freeze({ text: 'Open Instar on your iPhone.' }),
-    Object.freeze({ text: 'Tap ', button: 'People', after: '.' }),
+    Object.freeze({ text: 'Tap Agents, select this agent, then scroll down to ', button: 'People', after: '.' }),
     Object.freeze({ text: 'Tap ', button: 'Link a computer', after: '.' }),
     Object.freeze({ text: 'Scan the code on this screen.' }),
     Object.freeze({ text: 'Check that the code on your phone matches the one here, tap ', button: 'Link for 30 days', after: ', then confirm with Face ID.' }),

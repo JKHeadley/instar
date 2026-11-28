@@ -67,6 +67,10 @@ Executed collection matched all seventeen baseline identities exactly once. Focu
 
 **Independent read of the artifact:** Final digest-bound concurrence is recorded separately after these bytes freeze. The reviewer independently confirmed all fifteen registration blocks, file-local fixture boundaries, all thirteen frozen hashes, and the cold-history selection caveat. No final digest concurrence is claimed within these bytes.
 
+**Main-merge second pass (2026-11-28):** echo-pipeline-strategy, an independent read-only reader, CONCUR on staged tree `e60db4679592617df8f920423b8e9c2f706c5bc1`, merged with main 3c1501ac.
+- It is still a pure move: main has not touched the original file since the merge-base, every line of main's file appears in the two split files, and the 14 `it()` names match with no overlap.
+- The note is at `upgrades/next/`, the side-effects note is under `upgrades/side-effects/`, and only the PR's paths and its trace differ from main.
+
 ## Evidence pointers
 
 The ignored build-state recovery-split directory holds static-equivalence.json, focused-manifest.json, collection and execution receipts. The static receipt binds every original registration block and fixture prefix to its source hash. Historical analysis lives in the saved-profile build-state directory and is explicitly separated from fresh measurements.
