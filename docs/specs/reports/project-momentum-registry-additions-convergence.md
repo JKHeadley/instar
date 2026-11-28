@@ -76,6 +76,14 @@ Tier 2. The spec grew from about 150 to about 400 lines. Six of the six allowed 
 
 These all go to the build's own review (the /instar-dev side-effects review and the second-pass reviewer), which must cover them explicitly.
 
+**Independent read of those fixes (15:01 PT, a fresh reviewer, checked against the code).** It confirmed six of the fixes as written and found problems in five more. One fix was wrong outright: the stopgap can't derive a turn-end episode key, because it never sees turn-end events. All six problems were fixed in the spec before the build:
+- Command checks get a new sandbox wrapper for Codex-bound projects and a refused-paths floor. Claude-bound checks run unsandboxed, as the session already does.
+- The episode key is now the conversation key plus the stopgap's own idle-start time, matched within one interval. Inbox deduplication of wakes is new build work.
+- A separate `momentum-freshness` record replaces Momentum-written check-events, which would have broken the Chief of Staff's scheduling and progress baseline. The existing restart backoff is kept, with no Momentum-specific backoff.
+- The follow-up asks `settle()` to mark the attempt lost.
+- Coverage gives overdue time worked out on the server, so the stopgap doesn't compare clocks across machines.
+- Spend takeover uses a new complete-read gate, and the loss bound is stated as one block per crashed holder.
+
 **Precision items, not iterated:**
 - The Standards-Conformance Gate's remaining Judgment Within Floors flags on starting values: 50/10s, 10-cent blocks, 40% reserve, 30-minute ceiling, breaker 10, couldn't-check 3. Each has a named arbiter, and the brakes can only tighten.
 - An older peer ignores the new kind until it upgrades. That is acceptable, because Momentum turns on only once every peer advertises the capability.
