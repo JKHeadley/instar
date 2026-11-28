@@ -27,3 +27,9 @@ Revert the stylesheet change and publish through the normal release process. The
 ## Evidence
 
 Sixteen headless browser cases used the exact candidate CSS with saved dashboard assets and synthetic data. All three controls reached a 44-pixel vertical centerline hit target at 390 pixels in both themes, including populated Files and Inside where applicable. The three browser processes exited cleanly with zero page errors or application writes. These receipts cover the browser fixtures.
+
+## Refreshed Settings browser proof
+
+The headless 390 px check used a disposable server with synthetic data. Files and Inside rendered their data-unavailable states. The three visible controls each measured 89 × 44 CSS pixels by hit testing. The measurement covers those controls in the synthetic states.
+
+Reviewer: echo-pipeline-strategy (Pipeline Strategy session, Studio), independent check, 2026-11-28. The proof carries to reviewed merge tree c53311e344111ecc5b1e99e4e2fab8bf8c212ac1.
