@@ -43,3 +43,9 @@ Set `security.pinBudget.poolWide` to false, or revert. `pin-share.json` can stay
 
 ## Class-Closure Declaration
 - `unbounded-self-action`: closure n/a. The store's write retry is bounded to once a second, and only while a PIN check runs.
+
+## Second-pass review
+
+**Reviewer:** Pipeline Strategy, independent read-only review on November 28, 2026. **Verdict:** CONCUR on the heartbeat delta. References 33c81f1b-1efa-4490-909c-2ea6a5f1ccbc and 0c1a4a3f-5e4a-43e9-be76-2082127b285c.
+
+The reviewer independently reconstructed merge baseline `7b3963f3` from published `63aa2662` and main `3c1501ac`, then concurred on preview `cb0e8405`. The stable patch ID matches the correction reviewed on `719b4a42`. The two PIN heartbeat fields retain their exact values. This review covers the one-line reorder. Earlier independent reviews above cover the original branch scope. The separate Codex test failures are outside this reviewer’s concurrence.
