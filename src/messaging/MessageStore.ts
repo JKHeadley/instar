@@ -38,7 +38,7 @@ import { isSafeFileId, MAX_FILE_ID_BYTES } from '../core/safeFileId.js';
 
 const DIRS = ['store', 'index', 'dead-letter', 'pending', 'threads', 'threads/archive', 'drop', 'outbound'];
 
-const RETRY_SCAN_BATCH = 16;
+const MESSAGE_SCAN_BATCH = 16;
 
 interface CachedRetryEntry {
   revision: string;
@@ -271,7 +271,7 @@ export class MessageStore implements IMessageStore {
   }
 
   async queryInbox(agentName: string, filter?: MessageFilter): Promise<MessageEnvelope[]> {
-    const envelopes = this.readAllEnvelopes();
+    const envelopes = await this.readInboxEnvelopes();
 
     let results = envelopes.filter(e => {
       // Match messages addressed to this agent (or broadcast)
@@ -326,8 +326,8 @@ export class MessageStore implements IMessageStore {
     const names = files.filter(file => file.endsWith('.json'));
     const nextCache = new Map<string, CachedRetryEntry>();
     const entries: RetryInboxEntry[] = [];
-    for (let offset = 0; offset < names.length; offset += RETRY_SCAN_BATCH) {
-      const batch = names.slice(offset, offset + RETRY_SCAN_BATCH);
+    for (let offset = 0; offset < names.length; offset += MESSAGE_SCAN_BATCH) {
+      const batch = names.slice(offset, offset + MESSAGE_SCAN_BATCH);
       const results = await Promise.all(batch.map(file => this.readRetryEntry(storeDir, file)));
       for (const [index, cached] of results.entries()) {
         if (!cached) continue;
@@ -648,6 +648,36 @@ export class MessageStore implements IMessageStore {
       else if (t.status === 'stale') stale++;
     }
     return { active, resolved, stale };
+  }
+
+  private async readInboxEnvelopes(): Promise<MessageEnvelope[]> {
+    const storeDir = path.join(this.basePath, 'store');
+    let files: string[];
+    try {
+      files = await fs.promises.readdir(storeDir);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return [];
+      throw error;
+    }
+
+    const names = files.filter(file => file.endsWith('.json'));
+    const envelopes: MessageEnvelope[] = [];
+    for (let offset = 0; offset < names.length; offset += MESSAGE_SCAN_BATCH) {
+      const batch = names.slice(offset, offset + MESSAGE_SCAN_BATCH);
+      const results = await Promise.all(batch.map(async file => {
+        try {
+          const data = await fs.promises.readFile(path.join(storeDir, file), 'utf8');
+          return JSON.parse(data) as MessageEnvelope;
+        } catch {
+          // The directory can change during the scan. Skip missing and corrupt files.
+          return null;
+        }
+      }));
+      for (const envelope of results) {
+        if (envelope) envelopes.push(envelope);
+      }
+    }
+    return envelopes;
   }
 
   private readAllEnvelopes(): MessageEnvelope[] {

@@ -304,6 +304,26 @@ describe('MessageStore', () => {
   // ── Inbox & Outbox Queries ─────────────────────────────────────
 
   describe('inbox queries', () => {
+    it('yields during the inbox scan and skips files that cannot be parsed', async () => {
+      const envelope = makeEnvelope();
+      await store.save(envelope);
+      fs.writeFileSync(path.join(tmpDir, 'store', 'corrupt.json'), '{');
+      const syncDirectoryRead = vi.spyOn(fs, 'readdirSync');
+      const syncFileRead = vi.spyOn(fs, 'readFileSync');
+      const asyncDirectoryRead = vi.spyOn(fs.promises, 'readdir');
+      try {
+        const result = store.queryInbox(envelope.message.to.agent);
+        expect(asyncDirectoryRead).toHaveBeenCalledWith(path.join(tmpDir, 'store'));
+        expect(await result).toEqual([envelope]);
+        expect(syncDirectoryRead).not.toHaveBeenCalled();
+        expect(syncFileRead).not.toHaveBeenCalled();
+      } finally {
+        syncDirectoryRead.mockRestore();
+        syncFileRead.mockRestore();
+        asyncDirectoryRead.mockRestore();
+      }
+    });
+
     it('returns messages addressed to the agent', async () => {
       const envelope = makeEnvelope({ to: { agent: 'my-agent', session: 'best', machine: 'local' } });
       await store.save(envelope);

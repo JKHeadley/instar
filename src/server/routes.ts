@@ -1315,6 +1315,10 @@ export function parseTrustChange(raw: unknown): import('../core/trustJourney/Tru
 }
 
 export interface RouteContext {
+  requestStartSnapshot?: () => {
+    timeOriginMs: number;
+    entries: Array<{ id: number; route: string; startedMs: number; pool: boolean }>;
+  };
   plannedRestartLeaseAdmission?: (request: { requestedBy: string; requestedAt: string }) => 'ready' | 'wait' | 'not-applicable';
 
   ownerNeedsCandidate?: import('./needsRoutes.js').NeedsDeps['ownerCardCandidate'];
@@ -6734,6 +6738,9 @@ export function createRoutes(ctx: RouteContext): Router {
     // (`bearerMatches`): byte-identical to the inline check it replaced.
     const isAuthed = bearerMatches(req, ctx.config.authToken);
     if (isAuthed) {
+      if (ctx.config.authToken && req.query.requestStarts === '1' && ctx.requestStartSnapshot) {
+        base.requestStarts = ctx.requestStartSnapshot();
+      }
       const claudeKey = activeClaudeKeyHealth()?.status();
       if (claudeKey) base.claudeKey = claudeKey;
       const claudeUsage = activeUsageLimitWatch()?.status();
