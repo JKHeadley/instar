@@ -22254,7 +22254,7 @@ for sql_spec in \\
     fi
   fi
 done
-+
+
 # 'gh pr merge' watch-exit-merge gate — closes the PR #539 class.
 # Justin merged #539 on 'gh run watch' exit code (= success), but 'watch'
 # returns 0 on workflow COMPLETION regardless of conclusion; meanwhile the

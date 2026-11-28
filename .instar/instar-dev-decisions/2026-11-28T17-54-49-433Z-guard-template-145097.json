@@ -1,0 +1,76 @@
+{
+  "ts": "2026-11-28T17:54:49.433Z",
+  "slug": "guard-template-145097",
+  "headCommit": "3c1501ac1a064d142bac502802d3c0fcec0c88ba",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "irreversibility: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator",
+    "migration / fleet-rollout surface: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator (fleet migration machinery)"
+  ],
+  "belowFloor": true,
+  "files": 2,
+  "loc": 4,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/init.ts",
+      "src/core/PostUpdateMigrator.ts"
+    ],
+    "addedLines": 2,
+    "deletedLines": 2
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "The change removes an invalid standalone command from each template. It keeps the safety branch intact and has a regression for both writers.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-11-28T17-48-40-746Z-guard-template-145097-7800469d.json",
+      "hash": "ebb747562b8640e7853f6e975440a834c46a039d",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/guard-template-145097.md",
+      "hash": "a5896398de6dc281aae31948f02e70b215268f2b",
+      "stagedHash": "a5896398de6dc281aae31948f02e70b215268f2b"
+    },
+    "spec": null,
+    "template": "a33b7e354c2b936bb350305efddc4de1f6e1d658",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "Second-pass review": {
+        "present": true,
+        "chars": 238
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/commands/init.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "3d6ec2a23629a024eb7acf467a3006cb8107131a",
+        "stagedBlob": "da2d7f2f69a7259d29e3c72aa9700c924c3eb140"
+      },
+      {
+        "path": "src/core/PostUpdateMigrator.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "17f615a4246e32e3eedae38f296a05608b14498a",
+        "stagedBlob": "264d45758755c15e6c751794df0350a149354c24"
+      }
+    ]
+  }
+}
