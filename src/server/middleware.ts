@@ -1022,6 +1022,9 @@ export function requestTimeout(
     let done = false;
     const timer = setTimeout(() => {
       if (!done && !res.headersSent) {
+        // A handler that finishes later can overwrite res.statusCode before its own send fails,
+        // so record the deadline where it cannot be overwritten.
+        res.locals.requestTimedOut = true;
         res.status(408).json({
           error: 'Request timeout',
           timeoutMs,

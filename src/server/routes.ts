@@ -22986,7 +22986,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
     } finally {
       if (linksProject) projectTopicCreates.delete(projectId);
       // If the request deadline answered first, the caller saw a bare 408 without the topic id.
-      if (linksProject && projectTopicId !== undefined && res.statusCode === 408) {
+      if (linksProject && projectTopicId !== undefined && res.locals?.requestTimedOut === true) {
         DegradationReporter.getInstance().report({
           feature: 'routes.telegramProjectTopic',
           primary: 'Return the created project topic id to the caller',

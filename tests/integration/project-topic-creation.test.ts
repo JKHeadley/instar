@@ -6,7 +6,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { InitiativeTracker } from '../../src/core/InitiativeTracker.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
-import { authMiddleware } from '../../src/server/middleware.js';
+import { authMiddleware, requestTimeout } from '../../src/server/middleware.js';
+import { DegradationReporter } from '../../src/monitoring/DegradationReporter.js';
 import { createRoutes, type RouteContext } from '../../src/server/routes.js';
 
 const dirs: string[] = [];
@@ -20,7 +21,7 @@ afterEach(() => {
   }
 });
 
-async function fixture() {
+async function fixture(opts: { timeoutMs?: number } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'project-topic-'));
   dirs.push(dir);
   const tracker = new InitiativeTracker(dir);
@@ -32,6 +33,7 @@ async function fixture() {
   const holdsLease = vi.fn(() => true);
   const app = express();
   app.use(express.json());
+  if (opts.timeoutMs !== undefined) app.use(requestTimeout(opts.timeoutMs));
   app.use(authMiddleware(() => 'fixture-bearer', 'echo'));
   app.use(createRoutes({
     config: { projectName: 'echo', projectDir: dir, stateDir: dir, port: 0, sessions: {}, scheduler: {} },
@@ -53,6 +55,9 @@ describe('Telegram project topic creation', () => {
     expect(result.status).toBe(201);
     expect(result.body).toMatchObject({ topicId: 90101, projectId: 'momentum', projectVersion: 2, messageSent: true });
     expect(boundWhenSent).toEqual(['90101']);
+    const readBack = await request(app).get('/projects/momentum').set(headers);
+    expect(readBack.status).toBe(200);
+    expect(JSON.stringify(readBack.body)).toContain('"telegramTopicId":"90101"');
     expect(tracker.get('momentum')?.telegramTopicId).toBe('90101');
     find.mockReturnValue(90101);
     const replay = await request(app).post(endpoint).set(headers).send(input);
@@ -159,6 +164,46 @@ describe('Telegram project topic creation', () => {
     const result = await request(app).post(endpoint).set(headers).send(input);
     expect(result.status).toBe(409);
     expect(tracker.get('momentum')?.telegramTopicId).toBeUndefined();
+  });
+
+  it('records the exact topic id when a late success finishes after the request deadline', async () => {
+    const { app, tracker, create } = await fixture({ timeoutMs: 40 });
+    const report = vi.spyOn(DegradationReporter.getInstance(), 'report');
+    let finished!: () => void;
+    const done = new Promise<void>(resolve => { finished = resolve; });
+    create.mockImplementation(async () => {
+      await new Promise(r => setTimeout(r, 120));
+      return { topicId: 90103, reused: false, name: input.name };
+    });
+    report.mockImplementation(() => { finished(); });
+    const result = await request(app).post(endpoint).set(headers).send(input);
+    expect(result.status).toBe(408);
+    await done;
+    expect(tracker.get('momentum')?.telegramTopicId).toBe('90103');
+    expect(report.mock.calls.at(-1)?.[0]).toMatchObject({ feature: 'routes.telegramProjectTopic' });
+    expect(String(report.mock.calls.at(-1)?.[0].reason)).toContain('topic 90103');
+    expect(String(report.mock.calls.at(-1)?.[0].reason)).toContain('binding saved');
+    report.mockRestore();
+  });
+
+  it('records the exact topic id when a late refusal follows the request deadline', async () => {
+    const { app, tracker, create, holdsLease } = await fixture({ timeoutMs: 40 });
+    const report = vi.spyOn(DegradationReporter.getInstance(), 'report');
+    let finished!: () => void;
+    const done = new Promise<void>(resolve => { finished = resolve; });
+    create.mockImplementation(async () => {
+      await new Promise(r => setTimeout(r, 120));
+      holdsLease.mockReturnValue(false);
+      return { topicId: 90104, reused: false, name: input.name };
+    });
+    report.mockImplementation(() => { finished(); });
+    const result = await request(app).post(endpoint).set(headers).send(input);
+    expect(result.status).toBe(408);
+    await done;
+    expect(tracker.get('momentum')?.telegramTopicId).toBeUndefined();
+    expect(String(report.mock.calls.at(-1)?.[0].reason)).toContain('topic 90104');
+    expect(String(report.mock.calls.at(-1)?.[0].reason)).toContain('binding not saved');
+    report.mockRestore();
   });
 
   it('keeps ordinary creation working without a project link', async () => {

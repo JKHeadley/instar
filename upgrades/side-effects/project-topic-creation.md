@@ -7,7 +7,7 @@
 
 ## Summary of the change
 
-`POST /telegram/topics` accepts two optional fields, `projectId` and `projectVersion`. When both are present the route checks that the project is an active registry project, that this machine holds the shared write lease, and that the version is current, all before Telegram is called. After Telegram returns a new topic it re-checks the lease and writes `telegramTopicId` through the registry's existing version-checked `InitiativeTracker.update(..., { ifMatch })`. Success, and the first message, come only after that write. Every failure after the topic exists returns the exact `topicId`. A same-name existing conversation is never adopted. Callers that omit both fields are unchanged. Files: `src/server/routes.ts`, `src/core/InitiativeTracker.ts` (a failed JSON save now restores the prior in-memory record), `src/server/middleware.ts` (`/telegram/topics` gets the 120 s outbound-messaging request budget), `tests/integration/project-topic-creation.test.ts`, `src/data/awareness/project-topic-creation.md`, `docs/specs/project-topic-creation.md`. Tier 1: 4 files, about 120 added lines in the route and test; one review pass; first commit attempt.
+`POST /telegram/topics` accepts two optional fields, `projectId` and `projectVersion`. When both are present the route checks that the project is an active registry project, that this machine holds the shared write lease, and that the version is current, all before Telegram is called. After Telegram returns a new topic it re-checks the lease and writes `telegramTopicId` through the registry's existing version-checked `InitiativeTracker.update(..., { ifMatch })`. Success, and the first message, come only after that write. Every failure after the topic exists returns the exact `topicId`. A same-name existing conversation is never adopted. Callers that omit both fields are unchanged. Files: `src/server/routes.ts`, `src/core/InitiativeTracker.ts` (a failed JSON save now restores the prior in-memory record), `src/server/middleware.ts` (`/telegram/topics` gets the 120 s outbound-messaging request budget, and the request-timeout middleware sets `res.locals.requestTimedOut` when it answers with 408), `tests/integration/project-topic-creation.test.ts`, `src/data/awareness/project-topic-creation.md`, `docs/specs/project-topic-creation.md`. Tier 1: 4 files, about 120 added lines in the route and test; one review pass; first commit attempt.
 
 ## Decision-point inventory
 
@@ -54,7 +54,7 @@ Success needs the binding read back from the store (`project-topic-binding-not-s
 
 ## 7c. First-message delivery and request deadline
 
-`messageSent` now reflects real delivery for every caller of the route: a quiet selectivity receipt reports `messageSent: false` with `firstMessageHeld: true` (before, any resolved send reported true, ordinary callers included). The route's request budget rises from the default to the 120 s outbound-messaging budget, and a project creation that finishes after a 408 records its topic id through the degradation reporter.
+`messageSent` now reflects real delivery for every caller of the route: a quiet selectivity receipt reports `messageSent: false` with `firstMessageHeld: true` (before, any resolved send reported true, ordinary callers included). The route's request budget rises from the default to the 120 s outbound-messaging budget, and a project creation that finishes after a 408 records its topic id through the degradation reporter. The deadline is read from `res.locals.requestTimedOut`, which the middleware sets, because a late handler overwrites `res.statusCode` before its own send fails. The flag is new and read only by this route; other routes are unaffected.
 
 ## 8. Rollback cost
 
@@ -71,3 +71,5 @@ Reviewer 2, re-read of 7ff597ea: concern raised — (a) a quiet receipt was repo
 ## Class-Closure Declaration
 
 - `unbounded-self-action` — closure: `n/a`. The only new notify is one degradation report per `POST /telegram/topics` request that finished after its 408. It is a one-shot, caller-driven report, not a self-triggered loop.
+
+Reviewer 2, final re-read of 8d99d0b17f: concern raised — a late handler overwrote `res.statusCode`, so the post-408 report never fired and a created topic could be lost; should-fix: no read-back through the normal project endpoint. Disposition: the deadline is now an independent middleware flag; two tests mount the production `requestTimeout` middleware and cover a late success and a late refusal (both shown failing on the old check); the success test reads the binding back through `GET /projects/:id`.
