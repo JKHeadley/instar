@@ -1,0 +1,38 @@
+{
+  "version": 2,
+  "slug": "http-stall-inbox",
+  "sessionId": "4e9c6ad3-af44-403b-b53d-0957d7e3aa57",
+  "timestamp": "2026-11-28T17:21:20.657Z",
+  "artifactPath": "upgrades/side-effects/http-stall-inbox.md",
+  "artifactSha256": "0c5f5a1ffd7b32419985e5221be67b517372bb4ea31025d2148faaf871f356fb",
+  "coveredFiles": [
+    ".instar/instar-dev-decisions/2026-11-28T17-18-46-384Z-http-stall-inbox.json",
+    ".instar/instar-dev-decisions/2026-11-28T17-19-49-335Z-http-stall-inbox.json",
+    ".instar/instar-dev-traces/2026-11-28T17-18-07-420Z-http-stall-inbox-ff597c1c.json",
+    ".instar/instar-dev-traces/2026-11-28T17-19-01-641Z-http-stall-inbox-63337564.json",
+    ".instar/instar-dev-traces/2026-11-28T17-21-20-657Z-http-stall-inbox-498a8b68.json",
+    "src/data/awareness/http-stall-diagnostics.md",
+    "src/messaging/MessageStore.ts",
+    "src/server/AgentServer.ts",
+    "src/server/routes.ts",
+    "tests/e2e/messaging-multi-agent.test.ts",
+    "tests/unit/message-store.test.ts",
+    "upgrades/eli16/http-stall-inbox.md",
+    "upgrades/next/http-stall-inbox.md",
+    "upgrades/side-effects/http-stall-inbox.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Read-only inbox I/O and authenticated process-local diagnostics can be reverted without migrating state.",
+  "eli16Path": "upgrades/eli16/http-stall-inbox.md",
+  "sideEffectsPath": "upgrades/side-effects/http-stall-inbox.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "reviewedHead": "3564c0ef2212ed54336f3e58f453c98cb99441ff",
+  "reviewedBase": "3c1501ac1a064d142bac502802d3c0fcec0c88ba",
+  "causalAutopsy": {
+    "origin": "latent",
+    "relatedPrs": [],
+    "notes": "The inbox body scan synchronously listed and read every envelope on the HTTP thread."
+  }
+}
