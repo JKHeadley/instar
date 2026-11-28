@@ -1,0 +1,65 @@
+{
+  "ts": "2026-11-28T20:27:59.529Z",
+  "slug": "feedback-promotion-revoked-display",
+  "headCommit": "95305b7efcf6de48718fc77f1d49d85df92625f3",
+  "suggestedTier": 1,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 1,
+  "loc": 2,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/server/routes.ts"
+    ],
+    "addedLines": 1,
+    "deletedLines": 1
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "One read-only status field: revoked only when revokedAt is set.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-11-28T20-27-24-405Z-feedback-promotion-revoked-display-1cea926b.json",
+      "hash": "a57f4642ff372947408dd4ab2e3b0ff47ffa1fcb",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/feedback-promotion-revoked-display.md",
+      "hash": "8e78067ed003becc8c656ddb8d64a0362ab5a3f2",
+      "stagedHash": "8e78067ed003becc8c656ddb8d64a0362ab5a3f2"
+    },
+    "spec": null,
+    "template": "a33b7e354c2b936bb350305efddc4de1f6e1d658",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "Second-pass review": {
+        "present": true,
+        "chars": 764
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/server/routes.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "7c3720eb3757413e112f2f8236ac84a9f4b3ba58",
+        "stagedBlob": "590686755afb7c8fb56f66073bb8a91f8dea5e00"
+      }
+    ]
+  }
+}
