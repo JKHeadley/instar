@@ -22814,13 +22814,14 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
     res.json({ topicId: id, provenance: creationProvenance.get(id) });
   });
 
+  const projectTopicCreates = new Set<string>();
   router.post('/telegram/topics', async (req, res) => {
     if (!ctx.telegram) {
       res.status(503).json({ error: 'Telegram not configured' });
       return;
     }
 
-    const { name, color, firstMessage, kind } = req.body;
+    const { name, color, firstMessage, kind, projectId, projectVersion } = req.body ?? {};
     // identity-security-creation-provenance: an optional citation of the operator message this
     // conversation is started from. Checked before anything is created; a refusal creates nothing.
     const onBehalfOf = parseOnBehalfOf(req.body?.onBehalfOf);
@@ -22862,14 +22863,66 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
       return;
     }
 
+    const linksProject = projectId !== undefined || projectVersion !== undefined;
+    if (linksProject && (kind === 'issue' || typeof projectId !== 'string' || !initiativeIdRe.test(projectId)
+      || !Number.isSafeInteger(projectVersion) || projectVersion < 1)) {
+      return void res.status(400).json({ error: 'project-topic-requires-id-and-version' });
+    }
+    const tracker = ctx.initiativeTracker;
+    if (linksProject && (!tracker || (ctx.coordinator?.enabled && !ctx.coordinator.holdsLease()))) {
+      return void res.status(503).json({ error: 'project-topic-registry-unavailable' });
+    }
+    if (linksProject && projectTopicCreates.has(projectId)) {
+      return void res.status(409).json({ error: 'project-topic-creation-in-progress' });
+    }
+
     // Color is optional — defaults to green (9367192)
     const iconColor = typeof color === 'number' ? color : 9367192;
 
+    let projectTopicId: number | undefined;
+    let projectBindingCommitted = false;
+    if (linksProject) projectTopicCreates.add(projectId);
     try {
+      if (linksProject) {
+        const project = tracker!.get(projectId);
+        if (!project || project.kind !== 'project' || project.status !== 'active') {
+          return void res.status(409).json({ error: 'project-topic-project-not-active' });
+        }
+        if (project.telegramTopicId) {
+          const existingId = ctx.telegram.findTopicIdByName(name.trim());
+          if (existingId === undefined || String(existingId) !== String(project.telegramTopicId)) {
+            return void res.status(409).json({ error: 'project-topic-already-bound', topicId: project.telegramTopicId });
+          }
+          // A replay never re-sends the first message (it may have been delivered before a lost reply).
+          // Say so explicitly, so a caller recovering from project-topic-follow-up-failed sends it itself.
+          return void res.json({ topicId: existingId, name: name.trim(), created: false,
+            reused: true, messageSent: false, group: 'main', projectId, projectVersion: project.version,
+            ...(typeof firstMessage === 'string' && firstMessage.trim() ? { firstMessageNotSent: true } : {}) });
+        }
+        if ((project.version ?? 1) !== projectVersion) {
+          return void res.status(409).json({ error: 'project-topic-version-changed' });
+        }
+      }
       // An issue topic goes to the agent's issues group when one is configured
       // (docs/specs/telegram-issues-group.md); otherwise the main group, as before.
       const space = kind === 'issue' && ctx.telegram.hasIssuesGroup?.() === true ? 'issues' : 'main';
       const topic = await ctx.telegram.findOrCreateForumTopic(name.trim(), iconColor, { origin: 'user', space });
+
+      let boundProjectVersion: number | undefined;
+      if (linksProject) {
+        projectTopicId = topic.topicId;
+        // A name match is not proof that an existing conversation belongs to this project.
+        // Return its exact identifier for explicit reconciliation through the project registry.
+        if (topic.reused) {
+          return void res.status(409).json({ error: 'project-topic-existing-conversation', topicId: topic.topicId });
+        }
+        if (ctx.coordinator?.enabled && !ctx.coordinator.holdsLease()) {
+          return void res.status(503).json({ error: 'project-topic-binding-pending', topicId: topic.topicId, projectId });
+        }
+        const updated = await tracker!.update(projectId, { telegramTopicId: String(topic.topicId), ifMatch: projectVersion });
+        boundProjectVersion = updated.version;
+        projectBindingCommitted = true;
+      }
 
       // Send initial message if provided — goes through sendToTopic so it's
       // properly logged to JSONL + TopicMemory. This ensures new sessions
@@ -22901,9 +22954,21 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
         messageSent,
         group: space,
         provenance: citation && citation.ok ? 'linked-message' : 'source-unknown',
+        ...(linksProject ? { projectId, projectVersion: boundProjectVersion } : {}),
       });
     } catch (err) {
+      if (projectTopicId !== undefined) {
+        // The topic exists in Telegram; report its exact id so a repair never opens a second chat.
+        if (!projectBindingCommitted && err instanceof Error && err.name === 'OccVersionMismatchError') {
+          return void res.status(409).json({ error: 'project-topic-version-changed', topicId: projectTopicId, projectId,
+            currentVersion: (err as Error & { currentVersion?: number }).currentVersion });
+        }
+        return void res.status(503).json({ error: projectBindingCommitted ? 'project-topic-follow-up-failed' : 'project-topic-binding-pending',
+          topicId: projectTopicId, projectId });
+      }
       res.status(500).json({ error: operatorError(err, res.app?.locals?.stateDir) });
+    } finally {
+      if (linksProject) projectTopicCreates.delete(projectId);
     }
   });
 

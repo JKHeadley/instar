@@ -1,0 +1,27 @@
+# Starting a project chat that is already filed under its project
+
+## What this is
+
+When an agent opens a new Telegram chat for a project, it currently has to do two separate things: create the chat, then tell the project list which chat belongs to the project. If the second step is missed, the chat exists but never shows up under its project on the owner's phone. That is exactly what happened with the Project Momentum chat earlier this week.
+
+This change lets the agent do both in one request. It passes the project's name in the list and the version it last read, and the server creates the chat and files it under the project before saying "done".
+
+## What already exists
+
+The chat-creation request already exists and is used for issue chats and ordinary chats. The project list already has a safe way to update a record that refuses the change if someone else edited the record in between. This change reuses both rather than adding anything new.
+
+## What is new
+
+The server now checks, before it creates anything in Telegram, that the project exists and is active, that this machine is the one currently allowed to write to the shared project list, and that the version is still current. Only then does it create the chat. Right after, it checks again that it is still the writing machine and files the chat under the project. Only after that does it send the chat's first message and report success.
+
+## Safeguards in plain terms
+
+- A chat with the same name is never assumed to belong to the project. Names can collide, so the server reports the existing chat's number instead and leaves the decision to an explicit, checked update.
+- If anything goes wrong after the chat was created, the reply always includes that exact chat number, so a retry never opens a second chat.
+- If someone else changed the project record at the same moment, the server reports a conflict and the current version rather than overwriting.
+- Asking again for a project that is already filed returns the same chat, and says clearly if the first message never went out.
+- Ordinary and issue chats work exactly as before. Chief of Staff monitoring is not touched.
+
+## What a reader needs to decide
+
+Nothing for the owner. This is agent-side plumbing, reversible by reverting the change, with no data migration.

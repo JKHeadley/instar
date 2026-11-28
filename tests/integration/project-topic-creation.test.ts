@@ -1,0 +1,129 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import express from 'express';
+import request from 'supertest';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { InitiativeTracker } from '../../src/core/InitiativeTracker.js';
+import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
+import { authMiddleware } from '../../src/server/middleware.js';
+import { createRoutes, type RouteContext } from '../../src/server/routes.js';
+
+const dirs: string[] = [];
+const headers = { Authorization: 'Bearer fixture-bearer', 'X-Instar-Request': '1' };
+const input = { name: 'Project Momentum', projectId: 'momentum', projectVersion: 1 };
+const endpoint = '/telegram/topics';
+
+afterEach(() => {
+  for (const dir of dirs.splice(0)) {
+    SafeFsExecutor.safeRmSync(dir, { recursive: true, force: true, operation: 'project-topic-creation-test' });
+  }
+});
+
+async function fixture() {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'project-topic-'));
+  dirs.push(dir);
+  const tracker = new InitiativeTracker(dir);
+  await tracker.create({ id: 'momentum', kind: 'project', title: 'Project Momentum',
+    description: 'Verify project creation.', phases: [{ id: 'phase', name: 'Proof' }] });
+  const create = vi.fn(async () => ({ topicId: 90101, reused: false, name: input.name }));
+  const find = vi.fn((): number | undefined => undefined);
+  const send = vi.fn(async () => undefined);
+  const holdsLease = vi.fn(() => true);
+  const app = express();
+  app.use(express.json());
+  app.use(authMiddleware(() => 'fixture-bearer', 'echo'));
+  app.use(createRoutes({
+    config: { projectName: 'echo', projectDir: dir, stateDir: dir, port: 0, sessions: {}, scheduler: {} },
+    startTime: new Date(), scheduler: null, initiativeTracker: tracker,
+    telegram: { findOrCreateForumTopic: create, findTopicIdByName: find, sendToTopic: send },
+    coordinator: { enabled: true, holdsLease },
+    sessionManager: { listRunningSessions: () => [] },
+    state: { get: () => undefined, getCoherenceJournal: () => undefined },
+  } as unknown as RouteContext));
+  return { app, tracker, create, find, send, holdsLease };
+}
+
+describe('Telegram project topic creation', () => {
+  it('binds the new topic before reporting success and replays an exact binding', async () => {
+    const { app, tracker, create, find } = await fixture();
+    const result = await request(app).post(endpoint).set(headers).send(input);
+    expect(result.status).toBe(201);
+    expect(result.body).toMatchObject({ topicId: 90101, projectId: 'momentum', projectVersion: 2 });
+    expect(tracker.get('momentum')?.telegramTopicId).toBe('90101');
+    find.mockReturnValue(90101);
+    const replay = await request(app).post(endpoint).set(headers).send(input);
+    expect(replay.status).toBe(200);
+    expect(replay.body).toMatchObject({ topicId: 90101, reused: true, projectVersion: 2 });
+    expect(create).toHaveBeenCalledTimes(1);
+  });
+
+  it('rejects invalid input, stale versions and a non-holder before creating a topic', async () => {
+    const { app, create, holdsLease } = await fixture();
+    expect((await request(app).post(endpoint).set(headers).send({ ...input, kind: 'issue' })).status).toBe(400);
+    expect((await request(app).post(endpoint).set(headers).send({ ...input, projectVersion: 8 })).status).toBe(409);
+    holdsLease.mockReturnValue(false);
+    expect((await request(app).post(endpoint).set(headers).send(input)).status).toBe(503);
+    expect(create).not.toHaveBeenCalled();
+  });
+
+  it('refuses to adopt an existing topic from a name match', async () => {
+    const { app, tracker, create, send } = await fixture();
+    create.mockResolvedValue({ topicId: 90101, reused: true, name: input.name });
+    const result = await request(app).post(endpoint).set(headers).send({ ...input, firstMessage: 'Hello' });
+    expect(result.status).toBe(409);
+    expect(result.body).toEqual({ error: 'project-topic-existing-conversation', topicId: 90101 });
+    expect(tracker.get('momentum')?.telegramTopicId).toBeUndefined();
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it('reports the exact orphan topic if the registry changes during creation', async () => {
+    const { app, tracker, create, send } = await fixture();
+    create.mockImplementation(async () => {
+      await tracker.update('momentum', { title: 'New title' });
+      return { topicId: 90101, reused: false, name: input.name };
+    });
+    const result = await request(app).post(endpoint).set(headers).send({ ...input, firstMessage: 'Hello' });
+    expect(result.status).toBe(409);
+    expect(result.body).toEqual({ error: 'project-topic-version-changed', topicId: 90101, projectId: 'momentum', currentVersion: 2 });
+    expect(tracker.get('momentum')?.telegramTopicId).toBeUndefined();
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it('reports a pending bind with the exact topic when the lease is lost during creation', async () => {
+    const { app, tracker, create, holdsLease, send } = await fixture();
+    create.mockImplementation(async () => {
+      holdsLease.mockReturnValue(false);
+      return { topicId: 90102, reused: false, name: input.name };
+    });
+    const result = await request(app).post(endpoint).set(headers).send({ ...input, firstMessage: 'Hello' });
+    expect(result.status).toBe(503);
+    expect(result.body).toEqual({ error: 'project-topic-binding-pending', topicId: 90102, projectId: 'momentum' });
+    expect(tracker.get('momentum')?.telegramTopicId).toBeUndefined();
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it('reports a bound topic whose first message failed, and says so on replay', async () => {
+    const { app, tracker, create, find, send } = await fixture();
+    send.mockRejectedValueOnce(new Error('telegram down'));
+    const first = await request(app).post(endpoint).set(headers).send({ ...input, firstMessage: 'Hello' });
+    expect(first.status).toBe(503);
+    expect(first.body).toEqual({ error: 'project-topic-follow-up-failed', topicId: 90101, projectId: 'momentum' });
+    expect(tracker.get('momentum')?.telegramTopicId).toBe('90101');
+    find.mockReturnValue(90101);
+    const replay = await request(app).post(endpoint).set(headers).send({ ...input, firstMessage: 'Hello' });
+    expect(replay.status).toBe(200);
+    expect(replay.body).toMatchObject({ topicId: 90101, reused: true, messageSent: false, firstMessageNotSent: true });
+    expect(create).toHaveBeenCalledTimes(1);
+    expect(send).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps ordinary creation working without a project link', async () => {
+    const { app, tracker, create } = await fixture();
+    const result = await request(app).post(endpoint).set(headers).send({ name: 'Ordinary conversation' });
+    expect(result.status).toBe(201);
+    expect(result.body).not.toHaveProperty('projectId');
+    expect(tracker.get('momentum')?.telegramTopicId).toBeUndefined();
+    expect(create).toHaveBeenCalledOnce();
+  });
+});
