@@ -34,5 +34,6 @@
     "origin": "latent",
     "relatedPrs": [],
     "notes": "The inbox body scan synchronously listed and read every envelope on the HTTP thread."
-  }
+  },
+  "bindingNote": "The binding commit includes the release note in its required upgrade-guide format. Implementation and test blobs match the reviewed tree."
 }
