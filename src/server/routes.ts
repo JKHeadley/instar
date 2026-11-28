@@ -22913,14 +22913,25 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
         projectTopicId = topic.topicId;
         // A name match is not proof that an existing conversation belongs to this project.
         // Return its exact identifier for explicit reconciliation through the project registry.
-        if (topic.reused) {
+        // A name match is not ownership, and a fresh id already filed under another
+        // record (a stale or hand-entered binding) must not be bound twice.
+        if (topic.reused || tracker!.list({ kind: 'project' }).some(item =>
+          item.id !== projectId && String(item.telegramTopicId) === String(topic.topicId))) {
           return void res.status(409).json({ error: 'project-topic-existing-conversation', topicId: topic.topicId });
         }
         if (ctx.coordinator?.enabled && !ctx.coordinator.holdsLease()) {
           return void res.status(503).json({ error: 'project-topic-binding-pending', topicId: topic.topicId, projectId });
         }
         const updated = await tracker!.update(projectId, { telegramTopicId: String(topic.topicId), ifMatch: projectVersion });
-        boundProjectVersion = updated.version;
+        // The durable store can hand back a competing row without raising (a lost TaskFlow
+        // revision race is logged, not thrown). Success needs the binding read back from it.
+        const durable = tracker!.get(projectId);
+        if (String(updated.telegramTopicId) !== String(topic.topicId)
+          || String(durable?.telegramTopicId) !== String(topic.topicId)) {
+          return void res.status(409).json({ error: 'project-topic-binding-not-saved', topicId: topic.topicId, projectId,
+            currentVersion: durable?.version });
+        }
+        boundProjectVersion = durable?.version ?? updated.version;
         projectBindingCommitted = true;
       }
 

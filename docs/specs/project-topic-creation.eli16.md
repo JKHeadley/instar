@@ -20,6 +20,8 @@ The server now checks, before it creates anything in Telegram, that the project 
 - If anything goes wrong after the chat was created, the reply always includes that exact chat number, so a retry never opens a second chat.
 - If someone else changed the project record at the same moment, the server reports a conflict and the current version rather than overwriting.
 - Asking again for a project that is already filed returns the same chat, and says clearly if the first message never went out.
+- Success is only reported after the server reads the filing back from storage, and a chat number already filed under another project is refused.
+- One known gap remains, shared with every change to the project list: a machine that loses its writing rights mid-save can still finish that save. It is tracked as its own fix.
 - Ordinary and issue chats work exactly as before. Chief of Staff monitoring is not touched.
 
 ## What a reader needs to decide

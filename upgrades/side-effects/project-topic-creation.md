@@ -3,14 +3,15 @@
 **Version / slug:** `project-topic-creation`
 **Date:** `2026-11-28`
 **Author:** `echo (Jobs, Projects and One Source of Truth session)`
-**Second-pass reviewer:** `independent reader subagent (correctness review of route, spec, test); concurred, no blockers`
+**Second-pass reviewer:** `fresh Claude reader (concurred) and fresh Codex GPT-family reader (concern raised on 596a4fea; addressed below, re-read on the new head)`
 
 ## Summary of the change
 
-`POST /telegram/topics` accepts two optional fields, `projectId` and `projectVersion`. When both are present the route checks that the project is an active registry project, that this machine holds the shared write lease, and that the version is current, all before Telegram is called. After Telegram returns a new topic it re-checks the lease and writes `telegramTopicId` through the registry's existing version-checked `InitiativeTracker.update(..., { ifMatch })`. Success, and the first message, come only after that write. Every failure after the topic exists returns the exact `topicId`. A same-name existing conversation is never adopted. Callers that omit both fields are unchanged. Files: `src/server/routes.ts`, `tests/integration/project-topic-creation.test.ts`, `src/data/awareness/project-topic-creation.md`, `docs/specs/project-topic-creation.md`. Tier 1: 4 files, about 120 added lines in the route and test; one review pass; first commit attempt.
+`POST /telegram/topics` accepts two optional fields, `projectId` and `projectVersion`. When both are present the route checks that the project is an active registry project, that this machine holds the shared write lease, and that the version is current, all before Telegram is called. After Telegram returns a new topic it re-checks the lease and writes `telegramTopicId` through the registry's existing version-checked `InitiativeTracker.update(..., { ifMatch })`. Success, and the first message, come only after that write. Every failure after the topic exists returns the exact `topicId`. A same-name existing conversation is never adopted. Callers that omit both fields are unchanged. Files: `src/server/routes.ts`, `src/core/InitiativeTracker.ts` (a failed JSON save now restores the prior in-memory record), `tests/integration/project-topic-creation.test.ts`, `src/data/awareness/project-topic-creation.md`, `docs/specs/project-topic-creation.md`. Tier 1: 4 files, about 120 added lines in the route and test; one review pass; first commit attempt.
 
 ## Decision-point inventory
 
+- `InitiativeTracker.update()` JSON save failure — modify — restores the previous in-memory record and rethrows, instead of leaving an unsaved value visible.
 - `POST /telegram/topics` project-link validation — add — refuses a malformed, inactive, stale-version or lease-less project link before any remote effect. Ordinary callers pass through untouched.
 
 ---
@@ -21,7 +22,7 @@ A caller that previously sent a stray `projectVersion` or `projectId: null` alon
 
 ## 2. Under-block
 
-The in-process guard serialises same-project creates on one machine only; across machines the two lease checks plus the version check carry the guarantee. A small window remains between the second lease check and the registry write. `PATCH /initiatives/:id` has no lease gate, so a standby machine could still write the same record independently; the version check catches that within a store. These are pre-existing properties of the registry, not introduced here.
+The lease checks do not fence the write. An asynchronous TaskFlow write can commit after the lease moves, and `ifMatch` compares against the process-local copy, so a new holder with a stale copy could accept an old version. Every existing registry write has this property, and `PATCH /initiatives/:id` has no lease check at all. Fencing by lease epoch belongs in the registry write layer and is tracked separately <!-- tracked: CMT-2393 -->. A replay of a project whose topic was renamed, or shares a name with another topic, returns 409 with the exact topic id rather than an idempotent 200: safe, not idempotent.
 
 ## 3. Level-of-abstraction fit
 
@@ -47,6 +48,10 @@ New optional request fields and new typed error codes on one authenticated route
 
 Lease-gated write to the shared registry: the creating machine must hold the shared write lease both before Telegram is called and before the bind, so a standby cannot bind. The binding then replicates through the registry's normal path. **Status surfaces:** none changed.
 
+## 7b. Durability
+
+Success needs the binding read back from the store (`project-topic-binding-not-saved` otherwise), and a JSON save failure no longer leaves the unsaved value in memory, so a retry cannot turn an undurable write into a successful replay.
+
 ## 8. Rollback cost
 
 Revert the commit. Bindings already written are ordinary registry `telegramTopicId` values, identical to what `PATCH /initiatives/:id` writes, so no data repair is needed.
@@ -54,3 +59,5 @@ Revert the commit. Bindings already written are ordinary registry `telegramTopic
 ## Second-pass review
 
 Reviewer: independent reader subagent. Concur with the review. Its one should-fix (a replay after a failed first message silently dropped the message) is applied: the replay now reports `firstMessageNotSent`, covered by a test.
+
+Reviewer 2: fresh Codex (GPT family), read-only, exact head 596a4fea. Concern raised: (1) a lost TaskFlow race could report success without a saved binding; (2) the lease does not fence the write; (3) a fresh id already held by another project was not checked; (4) a failed JSON save left the binding in memory so a retry replayed it; should-fix: duplicate-name replay, fixture misses the TaskFlow path. Disposition: (1) fixed by read-back check and test; (3) fixed, check restored, with test; (4) fixed in InitiativeTracker.update with a test that fails without the fix; (2) shared by every registry write, documented and tracked as CMT-2393; duplicate-name replay is safe (409 with exact id) and documented; the TaskFlow return path is covered by a test that simulates a returned row without the binding. A re-read of the new head is required before merge.

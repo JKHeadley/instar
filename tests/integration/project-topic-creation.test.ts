@@ -118,6 +118,28 @@ describe('Telegram project topic creation', () => {
     expect(send).toHaveBeenCalledTimes(1);
   });
 
+  it('refuses a fresh topic id that another project already holds', async () => {
+    const { app, tracker, send } = await fixture();
+    await tracker.create({ id: 'other', kind: 'project', title: 'Other', description: 'Holds a stale binding.',
+      phases: [{ id: 'phase', name: 'Proof' }] });
+    await tracker.update('other', { telegramTopicId: '90101' });
+    const result = await request(app).post(endpoint).set(headers).send({ ...input, firstMessage: 'Hello' });
+    expect(result.status).toBe(409);
+    expect(result.body).toEqual({ error: 'project-topic-existing-conversation', topicId: 90101 });
+    expect(tracker.get('momentum')?.telegramTopicId).toBeUndefined();
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it('does not report success when the store hands back a row without the binding', async () => {
+    const { app, tracker, send } = await fixture();
+    const before = tracker.get('momentum')!;
+    vi.spyOn(tracker, 'update').mockResolvedValueOnce({ ...before, version: 2 });
+    const result = await request(app).post(endpoint).set(headers).send({ ...input, firstMessage: 'Hello' });
+    expect(result.status).toBe(409);
+    expect(result.body).toMatchObject({ error: 'project-topic-binding-not-saved', topicId: 90101, projectId: 'momentum' });
+    expect(send).not.toHaveBeenCalled();
+  });
+
   it('keeps ordinary creation working without a project link', async () => {
     const { app, tracker, create } = await fixture();
     const result = await request(app).post(endpoint).set(headers).send({ name: 'Ordinary conversation' });
