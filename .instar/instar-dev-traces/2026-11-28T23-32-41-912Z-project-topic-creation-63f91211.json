@@ -1,0 +1,27 @@
+{
+  "version": 2,
+  "slug": "project-topic-creation",
+  "sessionId": "7b52ea5f-28c8-4ac5-8573-a7871281c3ca",
+  "timestamp": "2026-11-28T23:32:41.912Z",
+  "artifactPath": "upgrades/side-effects/project-topic-creation.md",
+  "artifactSha256": "697bf0196a4fc8b3d85984d18a18e36574a689d61100ff114c9fbe66e4fab0da",
+  "coveredFiles": [
+    ".instar/instar-dev-traces/2026-11-28T23-26-54-951Z-project-topic-creation-e5864c3c.json",
+    ".instar/instar-dev-traces/2026-11-28T23-28-27-741Z-project-topic-creation-27e7c1ff.json",
+    "docs/specs/project-topic-creation.eli16.md",
+    "docs/specs/project-topic-creation.md",
+    "src/data/awareness/project-topic-creation.md",
+    "src/server/middleware.ts",
+    "src/server/routes.ts",
+    "tests/integration/project-topic-creation.test.ts",
+    "upgrades/next/project-topic-creation.md",
+    "upgrades/side-effects/project-topic-creation.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Opt-in fields on one route, accurate delivery reporting, a longer request budget for the route, and a failed-save rollback in the project registry; a revert fully undoes it",
+  "eli16Path": "docs/specs/project-topic-creation.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/project-topic-creation.md",
+  "secondPass": "true",
+  "reviewerConcurred": false
+}

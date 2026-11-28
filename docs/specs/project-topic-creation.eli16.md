@@ -22,6 +22,8 @@ The server now checks, before it creates anything in Telegram, that the project 
 - Asking again for a project that is already filed returns the same chat, and says clearly if the first message never went out.
 - Success is only reported after the server reads the filing back from storage, and a chat number already filed under another project is refused.
 - One known gap remains, shared with every change to the project list: a machine that loses its writing rights mid-save can still finish that save. It is tracked as its own fix.
+- The reply now says a first message was sent only when it really appeared in the chat; a message the quiet-notification rules held back is reported as held.
+- Creating a chat gets the same longer time allowance as sending a message, and if it still finishes too late the chat number is written to the agent's problem log, so nobody opens a second chat by retrying blind.
 - Ordinary and issue chats work exactly as before. Chief of Staff monitoring is not touched.
 
 ## What a reader needs to decide

@@ -7,7 +7,7 @@
 
 ## Summary of the change
 
-`POST /telegram/topics` accepts two optional fields, `projectId` and `projectVersion`. When both are present the route checks that the project is an active registry project, that this machine holds the shared write lease, and that the version is current, all before Telegram is called. After Telegram returns a new topic it re-checks the lease and writes `telegramTopicId` through the registry's existing version-checked `InitiativeTracker.update(..., { ifMatch })`. Success, and the first message, come only after that write. Every failure after the topic exists returns the exact `topicId`. A same-name existing conversation is never adopted. Callers that omit both fields are unchanged. Files: `src/server/routes.ts`, `src/core/InitiativeTracker.ts` (a failed JSON save now restores the prior in-memory record), `tests/integration/project-topic-creation.test.ts`, `src/data/awareness/project-topic-creation.md`, `docs/specs/project-topic-creation.md`. Tier 1: 4 files, about 120 added lines in the route and test; one review pass; first commit attempt.
+`POST /telegram/topics` accepts two optional fields, `projectId` and `projectVersion`. When both are present the route checks that the project is an active registry project, that this machine holds the shared write lease, and that the version is current, all before Telegram is called. After Telegram returns a new topic it re-checks the lease and writes `telegramTopicId` through the registry's existing version-checked `InitiativeTracker.update(..., { ifMatch })`. Success, and the first message, come only after that write. Every failure after the topic exists returns the exact `topicId`. A same-name existing conversation is never adopted. Callers that omit both fields are unchanged. Files: `src/server/routes.ts`, `src/core/InitiativeTracker.ts` (a failed JSON save now restores the prior in-memory record), `src/server/middleware.ts` (`/telegram/topics` gets the 120 s outbound-messaging request budget), `tests/integration/project-topic-creation.test.ts`, `src/data/awareness/project-topic-creation.md`, `docs/specs/project-topic-creation.md`. Tier 1: 4 files, about 120 added lines in the route and test; one review pass; first commit attempt.
 
 ## Decision-point inventory
 
@@ -52,6 +52,10 @@ Lease-gated write to the shared registry: the creating machine must hold the sha
 
 Success needs the binding read back from the store (`project-topic-binding-not-saved` otherwise), and a JSON save failure no longer leaves the unsaved value in memory, so a retry cannot turn an undurable write into a successful replay.
 
+## 7c. First-message delivery and request deadline
+
+`messageSent` now reflects real delivery for every caller of the route: a quiet selectivity receipt reports `messageSent: false` with `firstMessageHeld: true` (before, any resolved send reported true, ordinary callers included). The route's request budget rises from the default to the 120 s outbound-messaging budget, and a project creation that finishes after a 408 records its topic id through the degradation reporter.
+
 ## 8. Rollback cost
 
 Revert the commit. Bindings already written are ordinary registry `telegramTopicId` values, identical to what `PATCH /initiatives/:id` writes, so no data repair is needed.
@@ -61,3 +65,9 @@ Revert the commit. Bindings already written are ordinary registry `telegramTopic
 Reviewer: independent reader subagent. Concur with the review. Its one should-fix (a replay after a failed first message silently dropped the message) is applied: the replay now reports `firstMessageNotSent`, covered by a test.
 
 Reviewer 2: fresh Codex (GPT family), read-only, exact head 596a4fea. Concern raised: (1) a lost TaskFlow race could report success without a saved binding; (2) the lease does not fence the write; (3) a fresh id already held by another project was not checked; (4) a failed JSON save left the binding in memory so a retry replayed it; should-fix: duplicate-name replay, fixture misses the TaskFlow path. Disposition: (1) fixed by read-back check and test; (3) fixed, check restored, with test; (4) fixed in InitiativeTracker.update with a test that fails without the fix; (2) shared by every registry write, documented and tracked as CMT-2393; duplicate-name replay is safe (409 with exact id) and documented; the TaskFlow return path is covered by a test that simulates a returned row without the binding. A re-read of the new head is required before merge.
+
+Reviewer 2, re-read of 7ff597ea: concern raised — (a) a quiet receipt was reported as a sent first message; (b) a production request timeout could drop the topic id; should-fix: duplicate check skipped task records, awareness note could cause a duplicate resend, tests miss production persistence. Disposition: (a) fixed, with test; (b) route moved to the messaging budget and late completion recorded with the exact id; duplicate check now covers all records, with a task-record test; awareness note now says to check the topic history before resending; success test now sends a first message and asserts the binding was saved before the send. Production TaskFlow persistence remains covered by the read-back check and the simulated-row test, not by a live TaskFlow conflict.
+
+## Class-Closure Declaration
+
+- `unbounded-self-action` — closure: `n/a`. The only new notify is one degradation report per `POST /telegram/topics` request that finished after its 408. It is a one-shot, caller-driven report, not a self-triggered loop.

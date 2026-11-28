@@ -22915,7 +22915,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
         // Return its exact identifier for explicit reconciliation through the project registry.
         // A name match is not ownership, and a fresh id already filed under another
         // record (a stale or hand-entered binding) must not be bound twice.
-        if (topic.reused || tracker!.list({ kind: 'project' }).some(item =>
+        if (topic.reused || tracker!.list().some(item =>
           item.id !== projectId && String(item.telegramTopicId) === String(topic.topicId))) {
           return void res.status(409).json({ error: 'project-topic-existing-conversation', topicId: topic.topicId });
         }
@@ -22952,9 +22952,12 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
         console.error(`[topic-creation-provenance] could not record topic ${topic.topicId}: ${err instanceof Error ? err.message : String(err)}`);
       }
       let messageSent = false;
+      let firstMessageHeld = false;
       if (firstMessage && !topic.reused) {
-        await withNotificationEnvelope(stampNotification(), async () => (ctx.telegram)!.sendToTopic(topic.topicId, firstMessage));
-        messageSent = true;
+        // A quiet receipt means the selectivity gate recorded the text without posting it.
+        const receipt = await withNotificationEnvelope(stampNotification(), async () => (ctx.telegram)!.sendToTopic(topic.topicId, firstMessage));
+        messageSent = !isQuietReceipt(receipt);
+        firstMessageHeld = !messageSent;
       }
 
       res.status(topic.reused ? 200 : 201).json({
@@ -22963,11 +22966,13 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
         created: !topic.reused,
         reused: topic.reused,
         messageSent,
+        ...(firstMessageHeld ? { firstMessageHeld: true } : {}),
         group: space,
         provenance: citation && citation.ok ? 'linked-message' : 'source-unknown',
         ...(linksProject ? { projectId, projectVersion: boundProjectVersion } : {}),
       });
     } catch (err) {
+      if (res.headersSent) return; // the request deadline already answered; finally records the topic id
       if (projectTopicId !== undefined) {
         // The topic exists in Telegram; report its exact id so a repair never opens a second chat.
         if (!projectBindingCommitted && err instanceof Error && err.name === 'OccVersionMismatchError') {
@@ -22980,6 +22985,16 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
       res.status(500).json({ error: operatorError(err, res.app?.locals?.stateDir) });
     } finally {
       if (linksProject) projectTopicCreates.delete(projectId);
+      // If the request deadline answered first, the caller saw a bare 408 without the topic id.
+      if (linksProject && projectTopicId !== undefined && res.statusCode === 408) {
+        DegradationReporter.getInstance().report({
+          feature: 'routes.telegramProjectTopic',
+          primary: 'Return the created project topic id to the caller',
+          fallback: 'Record the topic id here after the request deadline answered first',
+          reason: `project ${projectId} topic ${projectTopicId} finished after the request timeout (binding ${projectBindingCommitted ? 'saved' : 'not saved'})`,
+          impact: 'Look the topic up with GET /projects/:id before retrying, so a second chat is not opened.',
+        });
+      }
     }
   });
 

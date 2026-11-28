@@ -28,7 +28,7 @@ async function fixture() {
     description: 'Verify project creation.', phases: [{ id: 'phase', name: 'Proof' }] });
   const create = vi.fn(async () => ({ topicId: 90101, reused: false, name: input.name }));
   const find = vi.fn((): number | undefined => undefined);
-  const send = vi.fn(async () => undefined);
+  const send = vi.fn(async (): Promise<unknown> => ({ messageId: 1 }));
   const holdsLease = vi.fn(() => true);
   const app = express();
   app.use(express.json());
@@ -46,10 +46,13 @@ async function fixture() {
 
 describe('Telegram project topic creation', () => {
   it('binds the new topic before reporting success and replays an exact binding', async () => {
-    const { app, tracker, create, find } = await fixture();
-    const result = await request(app).post(endpoint).set(headers).send(input);
+    const { app, tracker, create, find, send } = await fixture();
+    const boundWhenSent: Array<string | undefined> = [];
+    send.mockImplementation(async () => { boundWhenSent.push(tracker.get('momentum')?.telegramTopicId); return { messageId: 7 }; });
+    const result = await request(app).post(endpoint).set(headers).send({ ...input, firstMessage: 'Hello' });
     expect(result.status).toBe(201);
-    expect(result.body).toMatchObject({ topicId: 90101, projectId: 'momentum', projectVersion: 2 });
+    expect(result.body).toMatchObject({ topicId: 90101, projectId: 'momentum', projectVersion: 2, messageSent: true });
+    expect(boundWhenSent).toEqual(['90101']);
     expect(tracker.get('momentum')?.telegramTopicId).toBe('90101');
     find.mockReturnValue(90101);
     const replay = await request(app).post(endpoint).set(headers).send(input);
@@ -138,6 +141,24 @@ describe('Telegram project topic creation', () => {
     expect(result.status).toBe(409);
     expect(result.body).toMatchObject({ error: 'project-topic-binding-not-saved', topicId: 90101, projectId: 'momentum' });
     expect(send).not.toHaveBeenCalled();
+  });
+
+  it('reports a quietly held first message as not sent', async () => {
+    const { app, send } = await fixture();
+    send.mockResolvedValueOnce({ delivered: false, recorded: true, quietId: 'q1', topicId: 90101 });
+    const result = await request(app).post(endpoint).set(headers).send({ ...input, firstMessage: 'Hello' });
+    expect(result.status).toBe(201);
+    expect(result.body).toMatchObject({ topicId: 90101, messageSent: false, firstMessageHeld: true });
+  });
+
+  it('refuses a fresh topic id that a task record already holds', async () => {
+    const { app, tracker } = await fixture();
+    await tracker.create({ id: 'some-task', kind: 'task', title: 'Task', description: 'Holds a stale binding.',
+      phases: [{ id: 'phase', name: 'Proof' }] });
+    await tracker.update('some-task', { telegramTopicId: '90101' });
+    const result = await request(app).post(endpoint).set(headers).send(input);
+    expect(result.status).toBe(409);
+    expect(tracker.get('momentum')?.telegramTopicId).toBeUndefined();
   });
 
   it('keeps ordinary creation working without a project link', async () => {
