@@ -162,6 +162,7 @@ sleep 120
 
     const env: NodeJS.ProcessEnv = {};
     for (const k of ['PATH', 'HOME', 'TMPDIR', 'LANG', 'LC_ALL', 'SHELL', 'USER', 'LOGNAME', 'TERM']) if (process.env[k] !== undefined) env[k] = process.env[k];
+    env.INSTAR_TEST_JOB_LAUNCH_VERSION_PROBE_SCALE = '5';
     env.INSTAR_TEST_REGISTRY_DIR = path.join(temporary, 'registry');
     env.npm_config_cache = path.join(temporary, 'npm-cache');
     child = spawn(process.execPath, [CLI, 'server', 'start', '--foreground', '--no-telegram', '--dir', project], { cwd: project, env, stdio: ['ignore', 'pipe', 'pipe'] });
@@ -244,13 +245,13 @@ sleep 120
     const patched = await until(async () => {
       const r = (await history())?.[0];
       return r?.launch?.cliVersion === '2.1.322' ? r : undefined;
-    }, 15_000);
+    }, 20_000);
     expect(patched, 'no cliVersion 2.1.322 on the launch record').toBeDefined();
     // Whole-row check: apart from launch.cliVersion (and completion fields, which the scheduler may have
     // written meanwhile), the patched row equals the first observed row.
     const strip = (r: Row) => { const { result, completedAt, durationSeconds, outputSummary, error, ...rest } = r as Record<string, unknown>; void result; void completedAt; void durationSeconds; void outputSummary; void error; return rest; };
     expect(strip(patched as Row)).toEqual(strip({ ...firstRow!, launch: { ...firstRow!.launch!, cliVersion: '2.1.322' } } as Row));
-  }, 20_000);
+  }, 25_000);
 
   // The other side of the boundary, on the same production boot: the pin above must not have
   // removed the gate. Last in the file, and the gate stays closed to the end: the scheduler books
