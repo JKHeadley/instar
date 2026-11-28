@@ -1,0 +1,18 @@
+{
+  "version": 2,
+  "slug": "dashboard-mobile-grid-overflow",
+  "sessionId": "559b0c03-cadb-4294-9ea6-3ed1a043b221",
+  "timestamp": "2026-11-28T21:32:47.059Z",
+  "artifactPath": "upgrades/side-effects/dashboard-mobile-grid-overflow.md",
+  "artifactSha256": "b04e0f2c8d1530a4ae3ed52361f1bc9869a5bb91c82b42a2b15076cecdf3e72b",
+  "coveredFiles": [
+    "dashboard/index.html"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One reversible CSS grid sizing change in the existing mobile media rule. It changes no API, state or decision surface.",
+  "eli16Path": "docs/specs/dashboard-mobile-grid-overflow.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/dashboard-mobile-grid-overflow.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}
