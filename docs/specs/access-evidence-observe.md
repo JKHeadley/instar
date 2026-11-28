@@ -24,7 +24,7 @@ On 2026-11-23 an agent asked a vendor's support team to rename a client-facing a
 2. use an authorized recovery route before asking for a credential;
 3. stop asking for a repeat Threadline approval.
 
-The third belongs to Identity and Security Levels (CMT-2279). <!-- tracked: CMT-2279 -->
+The third shipped in Identity and Security Levels' CMT-2279 (delivered 2026-11-27).
 
 Today nothing durable records what an agent has already proved it can do on an account. What exists is close, but different. The outbound review already has a held-access rule (B17, with `detectOperatorErrand` and `buildAgentReach`, `routes.ts:5437-5457`). It tells "asking the operator for access I already hold" from a genuine ask, using the browser-profile accounts, their vault entry names and an in-memory view of the other machines (sibling-machine-reach). That rule covers held access, and asks aimed at the operator. It does not cover proved actions ("I checked, and this account can rename this app"), and it does not cover asks to a vendor or another third party. The Playwright Profile Registry (`src/core/PlaywrightProfileRegistry.ts:64-90`) records which identity a browser profile holds, its vault entry names, its `loginMethod` and its `lastVerifiedAt`. It never records whether that account can perform an operation on a resource. It is also per-machine by design (`WriteDomainRegistry.ts:1039`). Nothing shows a session, at the moment it asks, which actions it has already proved. And nothing measures how often an ask was unnecessary, so a later enforcement step would have no evidence to rest on.
 
@@ -41,11 +41,11 @@ Slice 1 makes the evidence durable, shows it at the two places every ask already
 - the awareness entry.
 
 **Out of this slice:**
-- **Slice 2** (CMT-050, review by 2026-12-04, merge by 2026-12-07). <!-- tracked: CMT-050 --> It covers:
+- **Slice 2** (CMT-2065, review by 2026-12-04, merge by 2026-12-07). <!-- tracked: CMT-2065 --> It covers:
   - the authorized credential-recovery flow (the shared attempt reservation, recorded provider floors, bounded retry, the vault readback);
   - writing `completion-readback` evidence automatically from known tool results for the services the recovery flow touches.
-- **The team audience:** sharing a record with a teammate through the signed sharing boundary. It is reviewed at the 2026-12-07 recurring review, once the team layer serves records like this one. <!-- tracked: CMT-050 -->
-- **A later slice, gated by the recurring model review:** any enforcement, the fenced dispatch lease and operation claim, holding ambiguous sends, and the Telegram and Slack live proofs that fleet promotion needs. None of these can be judged until slice 1's observations exist. <!-- tracked: CMT-050 -->
+- **The team audience:** sharing a record with a teammate through the signed sharing boundary. It is reviewed at the 2026-12-07 recurring review, once the team layer serves records like this one. <!-- tracked: CMT-2065 -->
+- **A later slice, gated by the recurring model review:** any enforcement, the fenced dispatch lease and operation claim, holding ambiguous sends, and the Telegram and Slack live proofs that fleet promotion needs. None of these can be judged until slice 1's observations exist. <!-- tracked: CMT-2065 -->
 
 ## Design
 
@@ -78,7 +78,7 @@ There is one live record per key (account reference, service, operation, resourc
 - `claimed`: the record carries a `toolResultRef` (`transcript:<sessionName>/<toolUseId>`). The reference is stored but not checked in slice 1; the review reads it when it samples.
 - `unverified`: no reference.
 
-Machine-checked levels are slice 2 work. <!-- tracked: CMT-050 --> Both need parts that do not exist today:
+Machine-checked levels are slice 2 work. <!-- tracked: CMT-2065 --> Both need parts that do not exist today:
 - `execution-matched` needs a PostToolUse result reporter, plus a log entry written at every exit of `/operations/evaluate`. Today only the legacy `evaluate()` path logs (`ExternalOperationGate.ts:467`), nothing ever writes `succeeded` (`:128`), and the hook is PreToolUse only.
 - `result-attested` needs per-service result adapters.
 
@@ -169,7 +169,7 @@ Neither checkpoint's decision changes. There is a test proving each decision obj
 - The classifier receives the tool name and the text fields of the tool input, scrubbed by the existing credential scrubber and capped at 4,000 characters.
 - They are classed with the ask classes, under decision point `gate-send`.
 
-This is how the 23 November vendor ask, sent by email or a support tool, is observed. A tool send carries no action key in slice 1: the hook has no field for the action being asked about, and the tool input does not name one. So `gate-send` asks are classed at service level at most (`ask-service-evidence`), never `ask-covered-*`. The coverage list names `gate-send` per service. Linking a tool send to an exact action is part of the enforcement step's design. <!-- tracked: CMT-050 -->
+This is how the 23 November vendor ask, sent by email or a support tool, is observed. A tool send carries no action key in slice 1: the hook has no field for the action being asked about, and the tool input does not name one. So `gate-send` asks are classed at service level at most (`ask-service-evidence`), never `ask-covered-*`. The coverage list names `gate-send` per service. Linking a tool send to an exact action is part of the enforcement step's design. <!-- tracked: CMT-2065 -->
 
 A holder-proxied call is observed once, on the machine that received it, with `proxiedTo` set. On the holder, a request carrying `TRUST_ADMISSION_FORWARDED_HEADER` (`routes.ts:38747-38754`) is not observed again. The `accessEvidence` field in the answer is always the receiving machine's, and it replaces any field spread from the holder's body (`:38755`), so the pool sum counts each call once. The lookup key is the classified `service`. The response gains an informational `accessEvidence` field. It lists that service's fresh records for the account owner, each with only `id`, the enum fields, freshness, origin and verification, plus `operation` and `resourceScope` escaped and wrapped as untrusted data. A service-only match is a discovery hint and never counts as coverage.
 
@@ -205,7 +205,7 @@ Callers that pass nothing are still covered by the classifier, which finds asks 
   - `confidence`;
   - `askCount`: the number of distinct asks it found.
 
-  It is not merged into the tone gate's call, which would shift that gate's judgment. Feeding this record into `agentReach`, so that B17 could see proved actions, would change the gate's decisions. It belongs to the enforcement step after the review, not to slice 1. <!-- tracked: CMT-050 --> A failure, a timeout or a cap refusal records `unclassified`, with the reason counted.
+  It is not merged into the tone gate's call, which would shift that gate's judgment. Feeding this record into `agentReach`, so that B17 could see proved actions, would change the gate's decisions. It belongs to the enforcement step after the review, not to slice 1. <!-- tracked: CMT-2065 --> A failure, a timeout or a cap refusal records `unclassified`, with the reason counted.
 - **Known cases go in the test set:** the 23 November vendor rename ask, the password ask, and the same two asks worded differently. Status messages that are not asks are the contrast cases.
 
 **Observation counters.** Each checkpoint run first writes one content-free attempt row to `logs/access-evidence-observations/YYYY-MM-DD.jsonl` (mode 0600, kept 120 days), synchronously, before the classifier is scheduled. It is not written to the sampled provenance log. An attempt row holds:
@@ -415,10 +415,8 @@ Named cleanup after a revert: delete `state/action-evidence.json`, `state/action
 - **The evidence for the 2026-12-07 decision:** the observation counts are proxied-on-read. At each recurring review, the reviewer saves the pool summary it read, with its `unavailable` list, as a dated document. So a machine rebuilt later cannot erase the evidence a decision rested on.
 - **The awareness entry and the hook:** `unified`. Every machine gets them on update.
 
-> **Carriers (frozen excerpts — the work the deferral markers in this spec point at):** <!-- tracked: CMT-050 -->
-> Ledger: `docs/specs/carriers/access-evidence-observe.json`, generated from the owning machines' registry replicas (CMT-050 on the M5, CMT-2279 on the Studio).
+> **Carrier (frozen excerpt — the work every deferral marker in this spec points at):** <!-- tracked: CMT-2065 -->
+> Ledger: `docs/specs/carriers/access-evidence-observe.json`, generated by `node scripts/refresh-carrier-ledger.mjs access-evidence-observe CMT-2065` on the Laptop (m_cc2ec651), which owns CMT-2065 (the id also names unrelated commitments on other machines, for example the Studio's "work-front-doors stage 2 review". `GET /commitments/CMT-2065` returns the local record and ignores `?origin=`, so read it only on the Laptop, or from the Laptop's replica file `commitment-replicas/m_cc2ec651a91f03f85abb19bfe5e7e8f7.json` elsewhere, and run the refresh script only on the Laptop). Item (1)'s machine-checked levels include slice 2's automatic `completion-readback` evidence from known tool results. The script keeps the first 400 characters; the full commitment also lists (4) linking a gate-send to an exact action and (5) feeding records into agentReach for B17. It is beaconed with the review due 2026-12-04 and the merge due 2026-12-07.
 >
-> **CMT-050** — "Build it behind tonight's sign-in stack: separate acceptance evidence for (1) current portal rename access checked before contacting support and (2) authorized bounded credential recovery that keeps existing access; redirect-URI capability stays separately scoped. Notify echo-topic-10000000001 and Project Alignment when it ships or stalls."
->
-> **CMT-2279** — "Reopened as tracked work. Owner: echo-identity-and-security-levels. Deliver it or bring Justin one clear decision."
+> **CMT-2065** — "Access evidence slice 2 and later steps: review by 2026-12-04, merge by 2026-12-07. Covers: (1) slice 2: authorized bounded credential recovery that keeps existing access, and machine-checked evidence levels; (2) the team audience: sharing a record with a teammate through the signed sharing boundary, reviewed at the 2026-12-07 recurring review; (3) the enforcement step after the recurring model re"
 

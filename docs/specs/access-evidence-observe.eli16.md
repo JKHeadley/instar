@@ -43,3 +43,5 @@ The agent keeps a list of browser profiles, one per account. Each entry records 
 ## What you need to decide
 
 Nothing. The design is already approved. This slice ships to development agents only and records notes without changing any decision.
+
+What comes next (slice 2, the team audience, any enforcement, and the live Telegram and Slack proofs) is tracked as one dated follow-up, CMT-2065 on the Laptop: review by 4 December, merge by 7 December.

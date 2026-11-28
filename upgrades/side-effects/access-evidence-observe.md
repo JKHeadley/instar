@@ -150,3 +150,10 @@ These are left as minor and recorded:
 None of them changes a decision or risks a secret.
 
 **Compile-fix review (2026-11-28 05:40 PT):** a fresh read-only Claude sub-agent reviewed the isLateDerived helper, the move to `accessEvidenceBoot.ts` and its tests against the old server.ts logic. Verdict: concur, no MUST-FIX. Both minor points were taken: the wiring check now also asserts the boot gate, and the empty machine id difference is recorded above.
+
+### Delta review (post-review gate fixes, 2026-11-28 13:59–14:06 PT)
+**Delta reviewer:** a fresh read-only Claude sub-agent, given only the diff from the reviewed tree 619a33f6 and the questions, not the author's conclusions. It ran three rounds: CONCERNS, CONCERNS, then CONCUR.
+
+An independent read-only review of the changes made after tree 619a33f6 found the test fixes correct and stronger than before, the SafeFsExecutor and CLAUDE_CODE_FRAMEWORK substitutions equivalent in behaviour, the Rule 3 exemption accurate, and every deferral marker backed by the live, beaconed, dated CMT-2065, with the cross-machine id collision disclosed. It concurs.
+
+Resolved on the way: the hand-built carrier ledger was replaced by a script-generated one for the new CMT-2065, which carries slice 2 and every later step (decision by the Chief of Staff). The CMT-2279 marker was dropped, because that work was delivered on 2026-11-27. The spec's `?origin=` lookup advice was corrected. The override-log line actually used for the earlier commit was committed. The audited orphan-deferral override (spec line ~199, the file name `deferral-floor.ts`) was confirmed as a genuine false positive. One nit remains, disclosed in the spec: CMT-2065's own text covers `completion-readback` only under "machine-checked evidence levels".

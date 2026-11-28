@@ -66,7 +66,13 @@ function bodies(): Array<Record<string, unknown>> {
 }
 // The LAST body with text is the send: telegram-reply.sh first posts an outbound-advisory preflight
 // (its text comes from a here-string, so it carries a trailing newline), then the real send.
-const sendBody = () => bodies().filter((b) => typeof b.text === 'string').at(-1) ?? {};
+const sendBody = () => {
+  // Fail loudly if the script never made the real send: otherwise the preflight body would stand in
+  // for it and the negative tests (clamp/drop, no metadata) would pass without proving anything.
+  const urls = fs.existsSync(path.join(dir, 'urls')) ? fs.readFileSync(path.join(dir, 'urls'), 'utf8').split('\n').filter(Boolean) : [];
+  if (!urls.some((u) => !u.endsWith('/messaging/preflight'))) throw new Error('the relay script made no real send');
+  return bodies().filter((b) => typeof b.text === 'string').at(-1) ?? {};
+};
 
 describe('telegram-reply.sh', () => {
   it('--help-flags lists the access-evidence flags and sends nothing', async () => {

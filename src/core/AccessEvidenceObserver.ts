@@ -618,9 +618,10 @@ function isActionRefInput(v: unknown): v is ActionRefInput {
 
 // ── The observer ─────────────────────────────────────────────────────────────
 
-// RULE 3: EXEMPT — this is NOT a provider/CLI state-detector. AccessEvidenceObserver reads no
-// provider output or terminal state: it records, observe-only, what the agent's own gate and send
-// routes decided, against the agent's own access-evidence records.
+// RULE 3: EXEMPT — this is NOT a provider/CLI state-detector. AccessEvidenceObserver parses no
+// provider output or terminal state and decides nothing: it records, observe-only, what the agent's
+// own gate and send routes decided, its own evidence snapshot, and the agent's own ask-classifier
+// LLM judgment (covered by the bench and decision-quality checks, not upstream state parsing).
 export class AccessEvidenceObserver {
   private readonly logDir: string;
   private readonly evidence: ActionEvidenceLookup;

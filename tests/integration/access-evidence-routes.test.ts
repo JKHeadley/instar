@@ -111,7 +111,7 @@ function makeApp(opts: { accessOn: boolean; ctl: Ctl; machineId?: string; peers?
     startTime: new Date(),
   } as Record<string, unknown>;
   Object.defineProperty(ctx, 'trustAccountPath', {
-    get: () => (ctl.trust ? { admit: async () => ({ decision: ctl.trust, ask: ctl.ask }), bindDevices: () => {}, deviceListing: () => [] } : undefined),
+    get: () => (ctl.trust ? { admit: async () => ({ decision: ctl.trust, ask: ctl.ask }), bindDevices: () => {} } : undefined),
   });
   Object.defineProperty(config, 'trustJourney', { get: () => (ctl.legacyImported ? { legacyImportedAt: '2026-11-01T00:00:00Z' } : undefined), enumerable: false });
   const app = express();
