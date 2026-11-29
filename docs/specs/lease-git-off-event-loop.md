@@ -80,14 +80,25 @@ Everything else proceeds exactly as today, including the existing refusal of a h
 
 **A verified git re-sign counts as renewal freshness.** With liveness on, the presumed-dead check (`leaseLiveness.ts` around 136-151) treats a holder as alive when a router receipt or a renewal observation is fresh. Today only a tunnel observation stamps renewal freshness (`freshObservedMonoMs`, `LeaseCoordinator.ts` around 717). A renewal that arrives through git never does. So a claimant that has already pulled a holder's renewal can still judge that holder presumed dead or not renewing, and claim a lease the holder signed and is still inside. Whether that happens depends only on whether the claimant saw the renewal before or during its write.
 
-This spec closes that gap at its source. Whenever the coordinator reads a lease from the git store (`effectiveView` over `store.read()`, and the observed record of a `stale-renewal` refusal), it stamps `freshObservedMonoMs[holder]` with the current monotonic time if all of these hold:
+This spec closes that gap with a separate, narrowly read piece of evidence. Stamping git observations into `freshObservedMonoMs` itself would change at least four other readers, and the review found each one: the Chief of Staff's `holderFresh` command check, the `holder-not-renewing` takeover (which today fails closed without a tunnel stamp), the solo-captain `allPeersPresumedGone` input, and the boot-hold dead set. So git observations get their own map, `gitRenewalObservedMonoMs`.
+
+**When it is stamped.** Whenever the coordinator reads a lease from the git store (`effectiveView` over `store.read()`, and the observed record of a `stale-renewal` refusal), it stamps `gitRenewalObservedMonoMs[holder]` with the current monotonic time only if all of these hold:
+- the holder is not this machine;
 - the record's signature verifies;
 - it is unexpired;
-- its nonce is higher than the last nonce the coordinator saw from that holder.
+- this process has already seen an earlier record from that holder, and this record is newer by the existing `(epoch, nonce)` comparison, through the same `lastObservedNonce` and `lastObservedNonceEpoch` maps the tunnel fold-in uses.
 
-The stamp means exactly what a tunnel observation's stamp means: "a new signed renewal from this holder was seen now". It lapses through the existing `failoverThresholdMs` window, and it is also never honoured past the record's own `expiresAt`. A record that is merely re-read, with no higher nonce, stamps nothing, so a holder that stops renewing still goes stale on schedule. Nothing about this is persisted. After a restart, the first read of a still-unexpired renewal stamps it again, so a restart cannot turn a refused claim into a successful one.
+The first record seen from a holder after a restart only sets the baseline and stamps nothing. A first read proves who signed the record, not that the holder signed anything recently. So a restart cannot manufacture liveness, and an acquisition-only git copy on a tunnel machine stamps nothing.
 
-**A refusal ends the attempt.** When the store returns `stale-renewal`, `acquireIfEligible` returns false instead of retrying in its loop. Its next tick decides from a view that already contains the renewal, with the renewal stamped as fresh. There is no separate hold. `peerTakeoverEligible()`, the hint that wakes acquisition on a fast pull, reads the same stamped freshness, so it stops waking acquisition for a holder whose git renewals are fresh.
+**Who reads it.** One reader treats it as alive-evidence, and one treats it as a veto. Nothing else reads it.
+- **The presumed-dead check** in `leaseLiveness.peerDead` treats a holder as alive when `gitRenewalObservedMonoMs` is within `failoverThresholdMs` **and** the stamped record has not expired. The expiry lives in the same map entry and is checked against the wall clock. Only this new path uses that wall-clock check; tunnel freshness stays as it is.
+- **The `holder-not-renewing` takeover** treats a fresh git stamp as a **veto**: a holder with a fresh git stamp is not "not renewing". A git stamp never starts or feeds that takeover's clock, so on git-only machines that takeover stays closed exactly as today.
+
+`freshObservedMonoMs`, `freshRenewalWithin`, `lastRenewalObservedMono`, the Chief of Staff's `holderFresh`, `allPeersPresumedGone`, the solo-captain hold and the boot-hold dead set are all unchanged. A source-scan test pins `gitRenewalObservedMonoMs` to its two readers.
+
+**A refusal ends the attempt.** When the store returns `stale-renewal`, `acquireIfEligible` returns false instead of retrying in its loop. The refusal's observed record has the higher nonce, so it stamps the git map, as long as the record from the decision had already set a baseline for that holder. The next tick then decides from a view that contains the renewal. `peerTakeoverEligible()`, the hint that wakes acquisition on a fast pull, reads the presumed-dead result, so it stops waking acquisition for that holder too.
+
+**The remaining residual.** After a claimant restart, it needs to see two git records from a holder before the git map can vouch for that holder. Until then, a claim decided on a presumed-dead verdict over an unexpired record is possible, exactly as today. The in-write refusal still catches a renewal that arrives during the claim's own pull.
 
 `casWrite`'s result type gains an optional `reason` field, which carries `stale-renewal`.
 
@@ -129,7 +140,8 @@ All four sites are inside `try` blocks today, so a thrown failure reaches the ex
 ## 3. Security and lease safety
 
 - **No new authority, no new surface.** No route, no config read at runtime, no new git verb. The diagnosis is log lines and in-memory counters.
-- **The claim fix only refuses or delays.** It adds one refusal condition and one more source of renewal freshness: a verified, unexpired, higher-nonce git re-sign. It adds no git operation, and it never allows a write that is refused today. The worst case is slower failover from a holder that signed a renewal and then died, which now waits for the presumed-dead window to lapse, exactly as it would if the renewal had arrived over the tunnel. It runs only on the eligibility-decided claim. It never refuses a reclaim of this machine's own lease, and never acts on a record whose signature fails. At worst, a claim is delayed by one tick, and only when a validly signed, later re-sign of the same lease exists.
+- **The claim fix only refuses or delays.** It adds one refusal condition and one piece of alive-evidence, the git renewal map. Only the presumed-dead check reads that map, and it can only veto the not-renewing takeover. It adds no git operation, never allows a write that is refused today, and changes no other reader of liveness or freshness, including the Chief of Staff's command check.
+- **Failover delay, stated precisely.** A refusal ends one attempt. A git stamp then keeps a holder from being presumed dead for at most `failoverThresholdMs` after the last observed re-sign, and never past that re-sign's expiry. A holder that signed a renewal and then died is therefore claimable once its git stamp lapses or its lease expires, whichever comes first, just as it would be if the renewal had arrived over the tunnel. It runs only on the eligibility-decided claim. It never refuses a reclaim of this machine's own lease, and never acts on a record whose signature fails. At worst, a claim is delayed by one tick, and only when a validly signed, later re-sign of the same lease exists.
 - **The merge fix keeps each holder's latest re-sign.** It never changes the epoch. Between two holders at the same epoch, which should not occur, the winner is decided by machine id instead of signature bytes.
 - **Signatures.** The claim check verifies the committed record before refusing on it. Today's read path (`effectiveView` over `store.read()`) does not verify, and this spec does not change that. Anyone who can write to the git remote could already hold off claims with a higher epoch.
 
@@ -150,9 +162,15 @@ All four sites are inside `try` blocks today, so a thrown failure reaches the ex
   - A higher committed epoch is refused, as today.
 - **Claim fix (unit, coordinator).**
   - A refusal ends the call with no claim.
-  - Case 1, renewal seen before deciding: a verified, unexpired, higher-nonce git re-sign stamps renewal freshness, and the holder is not presumed dead, so there is no claim.
+  - Case 1, renewal seen before deciding, with a baseline already set: a verified, unexpired, newer git re-sign stamps the git map, the holder is not presumed dead, and there is no claim.
+  - The first record after a restart sets the baseline only, and stamps nothing.
+  - An acquisition-only git copy stamps nothing.
+  - This machine's own records never stamp.
+  - A fresh git stamp vetoes `holder-not-renewing`, but cannot open that takeover where no tunnel stamp exists.
+  - `freshRenewalWithin`, the Chief of Staff's `holderFresh` check, `allPeersPresumedGone` and the boot-hold dead set behave exactly as before for the same inputs.
+  - A source scan pins the git map to its two readers.
   - Case 2, renewal seen during the write: the claim is refused, and the next tick sees the stamped renewal and makes no claim.
-  - A restart between the two passes still ends in no claim.
+  - After a restart, the residual is stated: the in-write refusal still catches a renewal that arrives in the claim's own pull.
   - A re-read with no higher nonce stamps nothing, and a holder that stops renewing becomes presumed dead on today's schedule.
   - An expired record (a tombstone or a run-out window) stamps nothing, and the lease is claimable on expiry.
   - A record with a bad signature stamps nothing.
@@ -196,7 +214,7 @@ Every test file touched is run whole on the exact pushed tree before a test-line
 | Claim refusal on a later re-sign | invariant; basis: irreversible-consequence; evidence: a claim written over a re-sign its decision did not see takes a live holder's lease, so two machines can both act as holder | refuse when same epoch, same holder, higher nonce, valid signature, holder not this machine |
 | Claim refusal freshness field | invariant; basis: enumerable-domain; evidence: nonces rise strictly per holder and are signed (LeaseCoordinator nextNonce; tombstone comment "strictly > our last renewal nonce"), while expiry can move either way (renewToTtlNow shortens it, a tombstone sets it to now) | nonce, never expiry |
 | Claim refusal scope | invariant; basis: external-constraint; evidence: consent, handback, decommission and contested-win paths act once on an authorized or named claim (handback spends its token first), and the coordinator's view can be newer than git on tunnel machines | only acquireIfEligible passes expected; never refuses this machine's own lease; never refuses on an older committed record |
-| Git re-sign as renewal freshness | invariant; basis: irreversible-consequence; evidence: presumed-dead with liveness on is router receipt or renewal freshness (leaseLiveness.ts), and only tunnel observations stamp freshness today, so a claimant can take a lease the holder signed and is still inside | stamp freshObservedMonoMs on a verified, unexpired, higher-nonce git re-sign; lapses on today's window and never past the record's expiry |
+| Git re-sign as alive-evidence | invariant; basis: irreversible-consequence; evidence: presumed-dead with liveness on is router receipt or renewal freshness (leaseLiveness.ts), and only tunnel observations count today, so a claimant can take a lease the holder signed and is still inside; freshObservedMonoMs has other readers (ChiefOfStaffActionProtocol holderFresh, holder-not-renewing, allPeersPresumedGone, boot hold), so git evidence must not enter it | separate gitRenewalObservedMonoMs, stamped only on a verified, unexpired, newer record after a baseline, never for self; read only by presumed-dead (alive within failoverThresholdMs and before the record's expiry) and as a veto on holder-not-renewing |
 | Refusal ends the call | invariant; basis: irreversible-consequence; evidence: acquireIfEligible retries a lost claim in the same loop, so a refusal must end the call or the retry can claim | return false on stale-renewal |
 | Same-epoch lease order in mergeLease | invariant; basis: irreversible-consequence; evidence: the signature-bytes tie can keep an older re-sign (a long window the coordinator shortened, or a tombstoned lease), and a pairwise rule can diverge across three replicas | total order: epoch, holder, nonce, signature |
 | Blocking diagnosis | judgment-candidate; floor: no diagnosis; arbiter: accumulators with no threshold, a ring of 32 named entries over 1 s, covered fraction logged | changes nothing the server does |
@@ -216,7 +234,7 @@ Every test file touched is run whole on the exact pushed tree before a test-line
 
 1. The scope is the diagnosis, the claim fix, the merge tie fix and the spawn timeouts. The async lease write moves to CMT-083 (dedicated lease ref, draft due 2026-12-04). Decided (CoS 338b098e).
 2. The diagnosis changes no verdict and no recovery. Decided.
-3. The claim fix runs only on `acquireIfEligible`. It refuses only on a validly signed, higher-nonce re-sign of the same lease by another holder. A verified, unexpired, higher-nonce git re-sign stamps renewal freshness, as a tunnel observation does. A refusal ends the call. The claim's commit and push are unchanged; the post-comparison race, the rejected-claim commit and the lost acknowledgment go to CMT-083. Decided.
+3. The claim fix runs only on `acquireIfEligible`. It refuses only on a validly signed, higher-nonce re-sign of the same lease by another holder. A verified, unexpired, newer git re-sign seen after a baseline stamps a separate git renewal map. Only the presumed-dead check reads it, and it can only veto the not-renewing takeover. A refusal ends the call. The claim's commit and push are unchanged; the post-comparison race, the rejected-claim commit and the lost acknowledgment go to CMT-083. Decided.
 4. `mergeLease` uses a total order: epoch, holder, nonce, signature. Decided.
 5. The spawn calls carry an attempt id and get a 10 s client timeout. The attempt id decides the result. There is no recheck sleep and no late kill. Decided (CoS ea5bedff).
 6. Everything ships on, with no switch, because each part only adds logging, refuses an unsafe action, or bounds an unbounded call. Decided.
@@ -233,7 +251,7 @@ Every test file touched is run whole on the exact pushed tree before a test-line
 - **graduation criterion:** not applicable: no switch to graduate. A review on 2026-12-15, registered as a tracked commitment when the PR merges, counts three things on development agents:
   - diagnosis lines on logged gaps;
   - `stale-renewal` refusals, each logged with the refused-against holder and nonce and the decision reason (`current-lease-expired`, `holder-presumed-dead`, `holder-not-renewing`), counted per reason. The next `acquireIfEligible` decision line also carries the nonce it decided on, so a reviewer can check that each refusal was followed by a pass that did not claim, or by a claim at a later lease state;
-  - renewal-freshness stamps taken from git, by holder.
+  - git renewal stamps, by holder, and presumed-dead verdicts they prevented.
 - **fleet:** on at release, with the rest of the release.
 - **ladder:** not applicable: on-by-default lease safety and diagnosis fixes with no switch.
 

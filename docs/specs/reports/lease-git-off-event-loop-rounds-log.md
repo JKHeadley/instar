@@ -64,3 +64,10 @@
 - internal sec: 2 DESIGN safety (push -u fallback skips lease; inspected undefined on half-failed pull -> force overwrite) + 1 DESIGN (reset failure outcome).
 - internal dec: 2 DESIGN (forced push safety; proof-of-life no end) + 3 PREC; counts frontloaded 6, cheap 0, cleared 2, rejected 1.
 - Revision 4 (95f801724): remove push expectation and reset; pure refusal; hold until refused-against record's signed expiresAt; nothing held for expired record; result reason field; three shared-copy hazards moved to CMT-083 as first requirements.
+## NARROW round 4 (04:39-04:46 PT), commit 95f801724
+- SCG: 6 flags (spawn cutoffs; ring thresholds; absent id; rejected claim merged later [CMT-083]; maturation diagnosis; spawn evidence bar).
+- codex: 3 DESIGN (hold obsolete after shortening; one-tick bound false; spawn timeout enforcement) + PREC test wording.
+- fable: 2 DESIGN (hold bound misstated/symptom, liveness-signal alternative; claimant who already saw renewal still claims) + PREC.
+- internal dec: 1 DESIGN safety (hold depends on timing; feed git re-sign into freshness) + PREC (CMT-083 requirements in §7; three things). Counts frontloaded 6, cheap 0, cleared 5, rejected 1.
+- internal sec: NO DESIGN; PREC (verifier dep; peerTakeoverEligible hint; restart; split by reason; reuse INSTAR_SESSION_ID).
+- Revision 5 (fabd04ceb, 84e83e72b): verified unexpired higher-nonce git re-sign stamps freshObservedMonoMs; refusal ends call; no hold; SIGKILL-enforced spawn bounds + real tmux drill; INSTAR_SESSION_ID identity; verifier dependency; §7 CMT-083 requirements.
