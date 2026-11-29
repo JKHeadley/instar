@@ -1,0 +1,81 @@
+{
+  "ts": "2026-11-29T18:48:56.515Z",
+  "slug": "throwaway-feedback-off",
+  "headCommit": "454e8e8ab12842ca8e0c52f7ee872b0491ac17a7",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 3,
+  "loc": 41,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/core/Config.ts",
+      "src/core/ThrowawayAgentGuard.ts",
+      "src/core/types.ts"
+    ],
+    "addedLines": 41,
+    "deletedLines": 0
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Throwaway agents keep feedback off the real webhook: one guard decision plus its use in loadConfig; a revert fully undoes it, no state.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-11-29T18-28-02-845Z-throwaway-feedback-off-b8547bf8.json",
+      "hash": "3269b633fe644eca2208946e5fb13d09506b3ae3",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/throwaway-feedback-off.md",
+      "hash": "409f9998fba4d3043fe97cb5c0ed9aa697c5b4bf",
+      "stagedHash": "409f9998fba4d3043fe97cb5c0ed9aa697c5b4bf"
+    },
+    "spec": null,
+    "template": "a33b7e354c2b936bb350305efddc4de1f6e1d658",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "Second-pass review": {
+        "present": true,
+        "chars": 667
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/core/Config.ts",
+        "added": 8,
+        "deleted": 0,
+        "baseBlob": "79b6b1caa3c053076ddea8a991fdfacbef463582",
+        "stagedBlob": "5511eab6b9abb3511b84c6338614e9961c2f85b6"
+      },
+      {
+        "path": "src/core/ThrowawayAgentGuard.ts",
+        "added": 31,
+        "deleted": 0,
+        "baseBlob": "ca67fc020e342950885f9a8070111a6ad44f1ee8",
+        "stagedBlob": "2e71f77d49c2434d4fdb1fddd1c3aee6eceb5b94"
+      },
+      {
+        "path": "src/core/types.ts",
+        "added": 2,
+        "deleted": 0,
+        "baseBlob": "8dce23e267657fe723521aefa8f998434976fb9b",
+        "stagedBlob": "b92e4c6811c38cbc031e66549cbb21854b92a3ce"
+      }
+    ]
+  }
+}

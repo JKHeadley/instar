@@ -44,3 +44,25 @@ describe('loadConfig — test-agent leak guard fields', () => {
     expect(c.autostart?.autoInstall).toBe(false);
   });
 });
+
+describe('loadConfig — throwaway agents keep feedback off the real webhook (2026-11-29)', () => {
+  // agent() makes a temp-folder project, which is itself a throwaway location.
+  it('turns feedback forwarding off for a temp-folder agent even when its config enables it', () => {
+    const c = loadConfig(agent({ feedback: { enabled: true, webhookUrl: 'https://example.com/fb' } }));
+    expect(c.feedback?.enabled).toBe(false);
+    expect(c.feedback?.webhookUrl).toBe('https://example.com/fb');
+  });
+
+  it('turns it off by default for a temp-folder agent with no feedback block', () => {
+    expect(loadConfig(agent({})).feedback?.enabled).toBe(false);
+  });
+
+  it('honours an explicit feedback.allowOnThrowawayAgent: true', () => {
+    expect(loadConfig(agent({ feedback: { enabled: true, allowOnThrowawayAgent: true } })).feedback?.enabled).toBe(true);
+  });
+
+  it('does not treat allowOnThrowawayAgent as truthy unless it is exactly true', () => {
+    expect(loadConfig(agent({ feedback: { enabled: true, allowOnThrowawayAgent: 'yes' } })).feedback?.enabled).toBe(false);
+  });
+});
+

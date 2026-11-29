@@ -15,6 +15,7 @@ import { DegradationReporter } from '../monitoring/DegradationReporter.js';
 import os from 'node:os';
 import type { InstarConfig, SessionManagerConfig, JobSchedulerConfig, FeedbackConfig, AgentType } from './types.js';
 import { CANONICAL_FEEDBACK_URL } from './canonicalFeedback.js';
+import { throwawayFeedbackDecision, readThrowawayRecord } from './ThrowawayAgentGuard.js';
 import { resolveFrameworkAlias } from './frameworkFacts.js';
 import { agentRegistryPath } from './AgentRegistryPaths.js';
 
@@ -1332,6 +1333,13 @@ export function loadConfig(projectDir?: string): InstarConfig {
       webhookUrl: CANONICAL_FEEDBACK_URL,
       feedbackFile: path.join(stateDir, 'feedback.json'),
       ...fileConfig.feedback,
+      // A throwaway (temp folder, recorded expiry, or .instar/test-deploys/) never forwards to the
+      // real webhook unless its config opts in with feedback.allowOnThrowawayAgent: true.
+      ...(throwawayFeedbackDecision({
+        projectDir: resolvedProjectDir,
+        record: readThrowawayRecord(resolvedProjectDir),
+        allowOnThrowawayAgent: (fileConfig.feedback as { allowOnThrowawayAgent?: boolean } | undefined)?.allowOnThrowawayAgent,
+      }).off ? { enabled: false } : {}),
     },
     dispatches: fileConfig.dispatches,
     updates: fileConfig.updates,

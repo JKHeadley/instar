@@ -1718,6 +1718,8 @@ export interface FeedbackConfig {
   version?: string;
   /** Shared secret for HMAC-SHA256 request signing. Generated during init. */
   sharedSecret?: string;
+  /** A throwaway agent (temp folder, recorded expiry, .instar/test-deploys/) keeps feedback off unless this is true. */
+  allowOnThrowawayAgent?: boolean;
 }
 
 export interface UpdateInfo {
