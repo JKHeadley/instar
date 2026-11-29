@@ -906,9 +906,12 @@ esac`);
       expect(logRows().pop()).toMatchObject({ via: 'bridge', cmd: 'typesecretedit', exit: 0 });
     });
 
-    it('keeps a secret that has no trailing newline (printf %s) when carrying it through the bridge', () => {
+    it('keeps a secret that has no trailing newline when the Linux UUID source is unavailable', () => {
+      stub('cat', `if [ "$1" = /proc/sys/kernel/random/uuid ]; then exit 1; fi
+exec /bin/cat "$@"`);
+      stub('uuidgen', 'echo 0C650C54-A4F1-4598-A03E-F596A1F2772A');
       const r = nd(['typesecret'], { STUB_SESSION: '0' }, 'no-newline-secret');
-      expect(r.status).toBe(0);
+      expect(r.status, r.stderr).toBe(0);
       expect(fs.existsSync(path.join(stubDir, 'bridge-input-file-exists'))).toBe(false);
       expect(fs.readFileSync(path.join(stubDir, 'controller-input.hash'), 'utf-8').trim())
         .toBe(createHash('sha256').update('no-newline-secret').digest('hex'));

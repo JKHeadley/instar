@@ -631,10 +631,11 @@ drive() {
   local secret_pipe="" read_secret="" pipe_setup="" pipe_send="" pipe_cleanup="" controller
   case "${1:-}" in
     typesecret|typesecretedit)
-      secret_pipe="$(cat /proc/sys/kernel/random/uuid 2>/dev/null)"
-      case "$secret_pipe" in
-        ''|*[!a-f0-9-]*) refuse 1 "ERR bridge-unavailable: cannot create a private input pipe name" ;;
-      esac
+      # WSL exposes this through procfs. The macOS test host supplies uuidgen instead.
+      secret_pipe="$(cat /proc/sys/kernel/random/uuid 2>/dev/null || uuidgen 2>/dev/null)"
+      secret_pipe="$(lower "$secret_pipe")"
+      [[ "$secret_pipe" =~ ^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$ ]] ||
+        refuse 1 "ERR bridge-unavailable: cannot create a private input pipe name"
       secret_pipe="instar-ndrive-input-$secret_pipe"
       read_secret=$(cat <<'PS'
 function Read-BoundedSecret([IO.TextReader]$reader) {

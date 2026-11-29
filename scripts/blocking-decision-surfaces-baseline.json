@@ -156,7 +156,7 @@
     },
     {
       "path": "src/templates/scripts/browser/ndrive.sh",
-      "sha256": "4ad42426e4498f692036b25b4723d91ad8cabaaf2734992fd133e1c535758125",
+      "sha256": "2c2e5fb7b7203271ed23e3e1a7ef7ee6faf70825a217933a36f4fa797f25aab7",
       "reason": "normal-chrome-cross-platform: the WSL wrapper for native-drive.ps1 (the Instar entry point on Windows); it refuses only its own bad arguments (no powershell.exe, the operator's Chrome profile folder, a non-local or malformed profile path, a non-URL in a url slot, a non-chrome.exe executable, an unattended-machine override with no operator record) or an unsafe moment (canfocus before invoke, or a missing or mismatched expected host or origin for owned file-picker commands), and gates no message, session or other agent action"
     },
     {
