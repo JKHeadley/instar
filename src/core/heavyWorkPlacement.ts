@@ -13,7 +13,7 @@
 import type { MachineCapacity } from './types.js';
 import { PlacementExecutor, type PlacementDecision } from './PlacementExecutor.js';
 import {
-  PendingHeavyWork, effectivePending, freshLoadPerCore, staleAdmittingLoadPerCore, heavyFit, inferWorkWeight, profileOf,
+  PendingHeavyWork, effectivePending, freshLoadPerCore, heavyFit, inferWorkWeight, profileOf,
   type WorkWeight,
 } from './machineResourceProfile.js';
 
@@ -80,7 +80,7 @@ export function previewPlacement(o: {
       ? 'offline'
       : o.workWeight === 'heavy'
         ? fit.reason
-        : lpc === null ? (staleAdmittingLoadPerCore(m, nowMs) !== null ? 'load-stale-ok' : 'load-unknown') : 'fits';
+        : lpc === null ? 'load-unknown' : 'fits';
     return {
       machineId: m.machineId,
       nickname: m.nickname ?? null,

@@ -27938,7 +27938,8 @@ export async function startServer(options: StartOptions): Promise<void> {
                 // is out of the line (with a notice), even when its overall verdict is only elevated.
                 const memReason = peerMemoryReason(cap);
                 if (memReason) return { eligible: false, reason: 'memory-pressure', score: null, memoryReason: memReason };
-                const fit = heavyFit(cap, effectivePending(cap, heavyReservations.count(machineId)));
+                // CMT-2082: only this seam admits a stale-but-admitting reading (session placement stays fresh-only).
+                const fit = heavyFit(cap, effectivePending(cap, heavyReservations.count(machineId)), Date.now(), 0, { staleAdmitting: true });
                 return { eligible: fit.eligible, reason: fit.reason, score: fit.loadPerCore,
                   smallPeerHeadroom: fit.profile.reason === 'below-floor' && fit.headroom === 'headroom' };
               },

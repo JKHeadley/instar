@@ -181,10 +181,19 @@ export type HeavyHeadroom = 'headroom' | 'busy' | 'load-unknown';
  * above the floor's limit. `load-unknown` when no fresh per-core load exists —
  * never treated as idle.
  */
-export function heavyHeadroom(m: MachineCapacity, pendingHeavy = 0, nowMs: number = Date.now(), extraLoadPerCore = 0): HeavyHeadroom {
+/**
+ * Options for the heavy-work readers. `staleAdmitting` (CMT-2082) lets a reading up to two
+ * minutes old whose own verdict admitted count; ONLY the Local Verify peer seam passes it.
+ * Session placement and every other caller keep the fresh-only rule (load-unknown is never idle).
+ */
+export interface HeavyFitOptions {
+  staleAdmitting?: boolean;
+}
+
+export function heavyHeadroom(m: MachineCapacity, pendingHeavy = 0, nowMs: number = Date.now(), extraLoadPerCore = 0, opts: HeavyFitOptions = {}): HeavyHeadroom {
   if (m.loadVerdict === 'saturated' || m.loadVerdict === 'impaired') return 'busy';
-  // CMT-2082: a reading up to two minutes old whose own verdict admitted still counts.
-  const pc = freshLoadPerCore(m, nowMs) ?? staleAdmittingLoadPerCore(m, nowMs);
+  // CMT-2082: at the Local Verify peer seam only, a reading up to two minutes old whose own verdict admitted still counts.
+  const pc = freshLoadPerCore(m, nowMs) ?? (opts.staleAdmitting === true ? staleAdmittingLoadPerCore(m, nowMs) : null);
   if (pc === null) return 'load-unknown';
   // `extraLoadPerCore`: per-core load the caller has already sent this machine and its
   // report has not caught up with yet (agent-sessions-placed-by-load §1b burst spreading).
@@ -224,11 +233,11 @@ export function peerMemoryReason(m: MachineCapacity): string | null {
 }
 
 /** Fit for a heavy item: heavy-capable AND fresh headroom. Light/standard work is never filtered by size. */
-export function heavyFit(m: MachineCapacity, pendingHeavy = 0, nowMs: number = Date.now(), extraLoadPerCore = 0): MachineFit {
+export function heavyFit(m: MachineCapacity, pendingHeavy = 0, nowMs: number = Date.now(), extraLoadPerCore = 0, opts: HeavyFitOptions = {}): MachineFit {
   const profile = profileOf(m);
-  const headroom = heavyHeadroom(m, pendingHeavy, nowMs, extraLoadPerCore);
+  const headroom = heavyHeadroom(m, pendingHeavy, nowMs, extraLoadPerCore, opts);
   const freshPc = freshLoadPerCore(m, nowMs);
-  const loadPerCore = freshPc ?? staleAdmittingLoadPerCore(m, nowMs);
+  const loadPerCore = freshPc ?? (opts.staleAdmitting === true ? staleAdmittingLoadPerCore(m, nowMs) : null);
   if (!profile.heavyCapable) return { eligible: false, reason: 'machine-too-small', profile, headroom, loadPerCore };
   if (headroom === 'busy') return { eligible: false, reason: 'machine-busy', profile, headroom, loadPerCore };
   if (headroom === 'load-unknown') return { eligible: false, reason: 'load-unknown', profile, headroom, loadPerCore };

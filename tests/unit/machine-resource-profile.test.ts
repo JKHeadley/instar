@@ -206,6 +206,16 @@ describe('stale-but-admitting reading (CMT-2082): a missed heartbeat is not an u
     return { ...r, loadReport: { ...r.loadReport!, verdict: reportVerdict, ...extra } } as MachineCapacity;
   };
 
+  // Only the Local Verify peer seam passes this option; every other caller stays fresh-only.
+  const PEER = { staleAdmitting: true } as const;
+
+  it('without the peer-seam option a stale-but-admitting row stays load-unknown (session placement unchanged)', () => {
+    const r = stale(89_000, 'ok');
+    expect(heavyHeadroom(r, 0, NOW)).toBe('load-unknown');
+    expect(heavyFit(r, 0, NOW)).toMatchObject({ eligible: false, reason: 'load-unknown', loadPerCore: null });
+    expect(heavyFit(r, 0, NOW, 0, { staleAdmitting: false })).toMatchObject({ eligible: false, reason: 'load-unknown' });
+  });
+
   it('the bound is two minutes, beside the one-minute fresh bound', () => {
     expect(LOAD_REPORT_STALE_OK_MS).toBe(120_000);
   });
@@ -215,31 +225,31 @@ describe('stale-but-admitting reading (CMT-2082): a missed heartbeat is not an u
     expect(r.loadVerdict).toBe('unknown');
     expect(freshLoadPerCore(r, NOW)).toBeNull();
     expect(staleAdmittingLoadPerCore(r, NOW)).toBe(0.4);
-    expect(heavyHeadroom(r, 0, NOW)).toBe('headroom');
-    expect(heavyFit(r, 0, NOW)).toMatchObject({ eligible: true, reason: 'load-stale-ok', loadPerCore: 0.4 });
+    expect(heavyHeadroom(r, 0, NOW, 0, PEER)).toBe('headroom');
+    expect(heavyFit(r, 0, NOW, 0, PEER)).toMatchObject({ eligible: true, reason: 'load-stale-ok', loadPerCore: 0.4 });
   });
 
   it('both edges: exactly 60 s is still fresh (fits); 60.001 s and exactly 120 s admit stale; 120.001 s is unknown', () => {
-    expect(heavyFit(stale(60_000, 'ok'), 0, NOW)).toMatchObject({ eligible: true, reason: 'fits' });
+    expect(heavyFit(stale(60_000, 'ok'), 0, NOW, 0, PEER)).toMatchObject({ eligible: true, reason: 'fits' });
     expect(staleAdmittingLoadPerCore(stale(60_000, 'ok'), NOW)).toBeNull();
-    expect(heavyFit(stale(60_001, 'ok'), 0, NOW)).toMatchObject({ eligible: true, reason: 'load-stale-ok' });
-    expect(heavyFit(stale(120_000, 'ok'), 0, NOW)).toMatchObject({ eligible: true, reason: 'load-stale-ok' });
-    expect(heavyFit(stale(120_001, 'ok'), 0, NOW)).toMatchObject({ eligible: false, reason: 'load-unknown' });
-    expect(heavyFit(stale(150_000, 'ok'), 0, NOW)).toMatchObject({ eligible: false, reason: 'load-unknown' });
+    expect(heavyFit(stale(60_001, 'ok'), 0, NOW, 0, PEER)).toMatchObject({ eligible: true, reason: 'load-stale-ok' });
+    expect(heavyFit(stale(120_000, 'ok'), 0, NOW, 0, PEER)).toMatchObject({ eligible: true, reason: 'load-stale-ok' });
+    expect(heavyFit(stale(120_001, 'ok'), 0, NOW, 0, PEER)).toMatchObject({ eligible: false, reason: 'load-unknown' });
+    expect(heavyFit(stale(150_000, 'ok'), 0, NOW, 0, PEER)).toMatchObject({ eligible: false, reason: 'load-unknown' });
   });
 
   it('an elevated report admits when the number fits; a stale busy number is busy', () => {
-    expect(heavyFit(stale(89_000, 'elevated'), 0, NOW)).toMatchObject({ eligible: true, reason: 'load-stale-ok' });
-    expect(heavyFit(stale(89_000, 'elevated', 1.4), 0, NOW)).toMatchObject({ eligible: false, reason: 'machine-busy' });
+    expect(heavyFit(stale(89_000, 'elevated'), 0, NOW, 0, PEER)).toMatchObject({ eligible: true, reason: 'load-stale-ok' });
+    expect(heavyFit(stale(89_000, 'elevated', 1.4), 0, NOW, 0, PEER)).toMatchObject({ eligible: false, reason: 'machine-busy' });
   });
 
   it("the report's own saturated, impaired or unknown verdict never admits (the row verdict is unknown either way)", () => {
     for (const v of ['saturated', 'impaired', 'unknown'] as const) {
       expect(staleAdmittingLoadPerCore(stale(89_000, v), NOW)).toBeNull();
-      expect(heavyFit(stale(89_000, v), 0, NOW)).toMatchObject({ eligible: false, reason: 'load-unknown' });
+      expect(heavyFit(stale(89_000, v), 0, NOW, 0, PEER)).toMatchObject({ eligible: false, reason: 'load-unknown' });
     }
     // A fresh saturated row is busy as before (the pre-existing row-verdict line).
-    expect(heavyFit(row({ lpc: 0.4, loadVerdict: 'saturated' }), 0, NOW)).toMatchObject({ eligible: false, reason: 'machine-busy' });
+    expect(heavyFit(row({ lpc: 0.4, loadVerdict: 'saturated' }), 0, NOW, 0, PEER)).toMatchObject({ eligible: false, reason: 'machine-busy' });
   });
 
   it("the same stale report's refusals ride with its number: short of memory, refusing work, heavy work pending", () => {
@@ -250,17 +260,17 @@ describe('stale-but-admitting reading (CMT-2082): a missed heartbeat is not an u
     expect(staleAdmittingLoadPerCore(stale(89_000, 'ok', 0.4, { admissionEnforced: false, acceptingWork: false }), NOW)).toBe(0.4);
     expect(staleAdmittingLoadPerCore(stale(89_000, 'ok', 0.4, { heavyPending: 0, memoryPressured: false }), NOW)).toBe(0.4);
     for (const extra of [{ memoryPressured: true }, { admissionEnforced: true, acceptingWork: false }, { heavyPending: 2 }]) {
-      expect(heavyFit(stale(89_000, 'ok', 0.4, extra), 0, NOW)).toMatchObject({ eligible: false, reason: 'load-unknown' });
+      expect(heavyFit(stale(89_000, 'ok', 0.4, extra), 0, NOW, 0, PEER)).toMatchObject({ eligible: false, reason: 'load-unknown' });
     }
   });
 
   it('fresh first: a fresh reading reads fits and the stale read is never a second source', () => {
-    expect(heavyFit(row({ lpc: 0.4 }), 0, NOW)).toMatchObject({ eligible: true, reason: 'fits' });
+    expect(heavyFit(row({ lpc: 0.4 }), 0, NOW, 0, PEER)).toMatchObject({ eligible: true, reason: 'fits' });
     expect(staleAdmittingLoadPerCore(row({ lpc: 0.4 }), NOW)).toBeNull();
   });
 
   it('an offline row never admits on a stale reading', () => {
     expect(staleAdmittingLoadPerCore({ ...stale(89_000, 'ok'), online: false }, NOW)).toBeNull();
-    expect(heavyFit({ ...stale(89_000, 'ok'), online: false }, 0, NOW).eligible).toBe(false);
+    expect(heavyFit({ ...stale(89_000, 'ok'), online: false }, 0, NOW, 0, PEER).eligible).toBe(false);
   });
 });
