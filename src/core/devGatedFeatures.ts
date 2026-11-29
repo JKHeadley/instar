@@ -486,6 +486,12 @@ export const DEV_GATED_FEATURES: DevGatedFeature[] = [
     justification: 'Coordinates between the operator\'s OWN machines only — no external egress; when dark/single-machine the election returns "speak" unconditionally (byte-for-byte today\'s behavior) and never engages below 2 online machines; a verdict only WITHHOLDS a duplicate send (the safe direction), never fabricates one. No destructive action, no third-party spend. Operator directive 2026-06-13 topic 13481.',
   },
   {
+    name: 'deferRoleRestartOnSelfLapse',
+    configPath: 'multiMachine.deferRoleRestartOnSelfLapse',
+    description: 'Deferred role restart after a pure serving-lease self-lapse (docs/specs/lease-lapse-deferred-role-restart.md): the demote keeps every safety effect but skips the restart while the lease still names this machine and nobody else holds it, within a bounded paused-time budget.',
+    justification: 'Changes only WHEN this machine\'s own role restart happens after its own fence trips; the fence (holdsLease false) and the scheduler pause are unchanged, so no authority is granted. Refused whenever any awake-boot actor lacks a live role gate; a verified takeover, relinquish or exhausted budget restarts as today; an explicit false restores the shipped path byte for byte. No external egress, no spend. Approved by the Chief of Staff 2026-11-28 (e28792e5).',
+  },
+  {
     name: 'writeAdmission',
     configPath: 'multiMachine.writeAdmission.enabled',
     description: 'Standby-write reconciliation — ownership-scoped write admission + typed refusal (docs/specs/standby-write-reconciliation.md). Replaces the blanket lease-boolean standby guard with a per-domain, synchronous in-memory admission decision.',

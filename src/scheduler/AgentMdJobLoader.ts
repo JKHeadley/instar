@@ -28,7 +28,8 @@ import type {
 import { validJobDependencyPath } from '../core/JobDependency.js';
 import { THINKING_MODES, type ThinkingMode } from '../core/topicProfileValidation.js';
 import { ADVISOR_MODELS } from '../core/advisorModel.js';
-import type { LaunchAdvisorModel } from '../core/types.js';
+import { CODE_MODE_SETTINGS } from '../core/jobCodeMode.js';
+import type { LaunchAdvisorModel, LaunchCodeMode } from '../core/types.js';
 import type { IntelligenceFramework } from '../core/intelligenceProviderFactory.js';
 import {
   readLockFile,
@@ -104,6 +105,8 @@ const ALLOWED_FRONTMATTER_KEYS: ReadonlySet<string> = new Set([
   'thinkingMode',
   // Per-job advisor model (job-advisor-model) — decorative here like thinkingMode; the manifest is authority.
   'advisorModel',
+  // Per-job Code Mode (job-code-mode) — decorative here; the manifest is authority.
+  'codeMode',
   'enabled',
   'tags',
   'unrestrictedTools',
@@ -180,6 +183,8 @@ export interface PerSlugManifest {
   thinkingMode?: ThinkingMode;
   /** Per-job advisor model (job-advisor-model). Validated against ADVISOR_MODELS. */
   advisorModel?: LaunchAdvisorModel;
+  /** Per-job Code Mode (job-code-mode). Validated against CODE_MODE_SETTINGS. */
+  codeMode?: LaunchCodeMode;
   expectedDurationMinutes: number;
   enabled: boolean;
   catchUpPolicy?: 'skip' | 'run-once' | 'ask';
@@ -827,6 +832,9 @@ export function validateManifest(raw: unknown, sourceLabel?: string): PerSlugMan
   }
   if (j.advisorModel !== undefined && !(ADVISOR_MODELS as readonly unknown[]).includes(j.advisorModel)) {
     throw new Error(`${prefix}: "advisorModel" must be one of ${ADVISOR_MODELS.join(', ')}`);
+  }
+  if (j.codeMode !== undefined && !(CODE_MODE_SETTINGS as readonly unknown[]).includes(j.codeMode)) {
+    throw new Error(`${prefix}: "codeMode" must be one of ${CODE_MODE_SETTINGS.join(', ')}`);
   }
   if (j.leanContext !== undefined && typeof j.leanContext !== 'boolean') {
     throw new Error(`${prefix}: "leanContext" must be a boolean`);
@@ -1555,6 +1563,7 @@ function manifestToJobDefinition(
     leanContext: manifest.leanContext,
     ...(manifest.thinkingMode !== undefined ? { thinkingMode: manifest.thinkingMode } : {}),
     ...(manifest.advisorModel !== undefined ? { advisorModel: manifest.advisorModel } : {}),
+    ...(manifest.codeMode !== undefined ? { codeMode: manifest.codeMode } : {}),
     enabled: manifest.enabled,
     catchUpPolicy: manifest.catchUpPolicy,
     requiredPaths: manifest.requiredPaths,

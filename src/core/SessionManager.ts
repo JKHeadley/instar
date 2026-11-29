@@ -123,6 +123,8 @@ import {
   computeGrokInteractiveOptIn,
   clampThinkingMode,
   clampAdvisorModel,
+  clampCodeMode,
+  interactiveLaunchRunsCodeMode,
   type LaunchIntentOutcome,
 } from './frameworkSessionLaunch.js';
 import { createCliVersionReader, defaultCliVersionReaderDeps, CLI_VERSION_UNKNOWN, type CliVersionReader } from './cliVersionReader.js';
@@ -2453,11 +2455,12 @@ rm()  { "${shimRunner}" rm  "$@"; }
   /** The default login's first-run answers are checked once per process. */
   private defaultHomeFirstRunChecked = false;
 
-  private ensurePinnedHomeInteractiveReady(configHome: string | null, lane: string): void {
+  private ensurePinnedHomeInteractiveReady(configHome: string | null, lane: string, codeModeConsent = false): void {
     // projectDir is what makes the folder-trust acknowledgement specific to the
     // directory this session will actually launch in — without it the home can
     // read as ready and still die at "Do you trust the files in this folder?".
-    const ready = ensureClaudeFirstRunAnswered(configHome, this.config.projectDir);
+    // codeModeConsent (job-code-mode) also pre-answers Code Mode's one-time consent screen.
+    const ready = ensureClaudeFirstRunAnswered(configHome, this.config.projectDir, codeModeConsent ? { codeModeConsent: true } : undefined);
     if (ready.patched) {
       console.log(`[SessionManager] ${lane}: made ${configHome} interactive-ready (${ready.reason})`);
     } else if (ready.reason !== 'already interactive-ready') {
@@ -4862,6 +4865,13 @@ rm()  { "${shimRunner}" rm  "$@"; }
      * sends `--advisor <model>`; any other launch records it as `not-supported`. Absent → unchanged.
      */
     advisorModel?: import('./types.js').LaunchAdvisorModel;
+    /**
+     * Per-job Code Mode (docs/specs/job-code-mode.md). `on` sends a Claude Code job to the
+     * interactive job lane (Code Mode never starts under `claude -p`), pre-answers its login's
+     * one-time Code Mode consent, and adds CLAUDE_CODE_EXPERIMENTAL_CODE_MODE=1. When the lane
+     * refuses (cap or memory pressure) the job runs headless, recorded `headless-lane`.
+     */
+    codeMode?: import('./types.js').LaunchCodeMode;
   }): Promise<Session> {
     if (options.cwd !== undefined) {
       const worktreesRoot = path.resolve(this.config.projectDir, '.worktrees');
@@ -5095,9 +5105,19 @@ rm()  { "${shimRunner}" rm  "$@"; }
     if (options.confinedTools && options.requireToolConfinement && headlessFramework !== 'claude-code') {
       throw new Error(`confined-tools-unavailable: this job's tool list cannot be applied on ${headlessFramework}, so it was not started`);
     }
-    if (await this.shouldRerouteToInteractive(headlessFramework)) {
+    // job-code-mode: a Code Mode job asks for the interactive lane itself, whatever the
+    // subscription-path mode; the same capacity/memory gate below still decides.
+    // A confined spawn starts the CLI from an emptied environment (applyClaudeConfinement), so the
+    // switch could not reach it: such a job is recorded not-supported and keeps its usual lane.
+    const codeModeWantsInteractive = interactiveLaunchRunsCodeMode(headlessFramework) && !options.confinement
+      && clampCodeMode(options.codeMode).mode === 'on';
+    const subscriptionReroute = await this.shouldRerouteToInteractive(headlessFramework);
+    if (codeModeWantsInteractive || subscriptionReroute) {
       const gate = this.evaluateRerouteGate(options.name,
-        options.jobSlug && options.triggeredBy?.startsWith('scheduler:') ? 'scheduled-job' : options.confinement ? 'confined' : 'ordinary');
+        options.jobSlug && options.triggeredBy?.startsWith('scheduler:') ? 'scheduled-job' : options.confinement ? 'confined' : 'ordinary',
+        // job-code-mode: a Code Mode job asking for the lane on its own (no subscription-path
+        // reroute in force) is not the June-15 reroute, so its refusal is reported as such.
+        codeModeWantsInteractive && !subscriptionReroute ? 'code-mode' : 'subscription-path');
       if (gate.allow) {
         return await this.spawnReroutedInteractive({
           sessionId,
@@ -5135,6 +5155,8 @@ rm()  { "${shimRunner}" rm  "$@"; }
       ...(options.thinkingMode !== undefined ? { thinkingMode: options.thinkingMode } : {}),
       // Per-job advisor model (job-advisor-model): Claude Code only; others record not-supported.
       ...(options.advisorModel !== undefined ? { advisorModel: options.advisorModel } : {}),
+      // Per-job Code Mode (job-code-mode): never starts headless; the builder records why.
+      ...(options.codeMode !== undefined ? { codeMode: options.codeMode } : {}),
     });
     const headlessLaunchCapture: { launch?: JobRunLaunch } = {};
 
@@ -5387,7 +5409,7 @@ rm()  { "${shimRunner}" rm  "$@"; }
         // After the blanking: the narrow memory-session token is the session's only credential.
         ...(options.memorySessionToken ? ['-e', `INSTAR_AUTH_TOKEN=${options.memorySessionToken}`] : []),
         ...headlessSpec.argv,
-      ], options.advisorModel), tmuxSession, sessionId);
+      ], options.advisorModel, options.codeMode), tmuxSession, sessionId);
 
       // Increase tmux scrollback buffer for dashboard history support
       try {
@@ -5530,7 +5552,11 @@ rm()  { "${shimRunner}" rm  "$@"; }
     this.confinedRerouteReserve = () => { try { return active() === true; } catch { return false; } }; // @silent-fallback-ok: an unreadable switch reserves nothing (the pre-reserve behaviour)
   }
 
-  private evaluateRerouteGate(spawnName: string, kind: 'scheduled-job' | 'confined' | 'ordinary' = 'ordinary'): { allow: boolean } {
+  private evaluateRerouteGate(
+    spawnName: string,
+    kind: 'scheduled-job' | 'confined' | 'ordinary' = 'ordinary',
+    requester: 'subscription-path' | 'code-mode' = 'subscription-path',
+  ): { allow: boolean } {
     const mode = this.config.subscriptionPathMode ?? 'off';
     const reroutedCount = this.countReroutedInteractiveSessions();
     const pressure = this.currentMemoryPressure();
@@ -5545,6 +5571,20 @@ rm()  { "${shimRunner}" rm  "$@"; }
     const why = reroutedCount >= admissionCap
       ? `rerouted-session cap reached (${reroutedCount}/${admissionCap})`
       : `host memory pressure is ${pressure} (${this.memoryPressureEvidence()})`;
+    if (requester === 'code-mode') {
+      // job-code-mode: the job runs headless without Code Mode this time (its launch record says
+      // `headless-lane`). Internal only, and NOT counted toward the F6 "reroute is dead" alarm:
+      // no subscription-path reroute was in force, so there is nothing to be dead.
+      DegradationReporter.getInstance().report({
+        feature: 'SessionManager.codeModeJobLane',
+        primary: 'run a Code Mode job on the interactive job lane',
+        fallback: 'ran headless without Code Mode',
+        reason: `Interactive lane unavailable: ${why}`,
+        impact: `Job "${spawnName}" ran without Code Mode this time`,
+        internalOnly: true,
+      });
+      return { allow: false };
+    }
     if (mode === 'force') {
       // Loud refusal — force-mode has no headless fallback. Report AND throw.
       DegradationReporter.getInstance().report({
@@ -5642,6 +5682,8 @@ rm()  { "${shimRunner}" rm  "$@"; }
   }): Promise<Session> {
     const { sessionId, tmuxSession, options, binaryPath, launchModel, resolvedCwd, workTreeFencingToken, shimDir } = args;
     const lifetimeMinutes = this.config.subscriptionReroutedLifetimeMinutes ?? 45;
+    // job-code-mode: this launch switches Code Mode on, so its login's consent must be answered.
+    const codeModeOn = clampCodeMode(options.codeMode).mode === 'on' && !options.confinement;
 
     // ── Completion sentinel (spec O1, "the crux") ──
     // An interactive REPL never exits on task success, and the default
@@ -5685,6 +5727,9 @@ rm()  { "${shimRunner}" rm  "$@"; }
       ...(options.thinkingMode !== undefined ? { thinkingMode: options.thinkingMode } : {}),
       // Per-job advisor model (job-advisor-model) on the rerouted job lane.
       ...(options.advisorModel !== undefined ? { advisorModel: options.advisorModel } : {}),
+      // Per-job Code Mode (job-code-mode): the interactive builder adds the env switch. Not for a
+      // confined spawn, whose emptied environment would drop it (the record backstop says so).
+      ...(options.codeMode !== undefined && !options.confinement ? { codeMode: options.codeMode } : {}),
     });
     const reroutedLaunchCapture: { launch?: JobRunLaunch } = {};
 
@@ -5743,7 +5788,14 @@ rm()  { "${shimRunner}" rm  "$@"; }
       // Census #6: pin to the account's CURRENT slot per the ledger gate, not its enrollment home.
       const pinnedHome = this.resolvePinnedSpawnHome(pinnedAccount);
       launchSpec.envOverrides.CLAUDE_CONFIG_DIR = pinnedHome;
-      this.ensurePinnedHomeInteractiveReady(pinnedHome, 'interactive-reroute pin');
+      this.ensurePinnedHomeInteractiveReady(pinnedHome, 'interactive-reroute pin', codeModeOn);
+    } else if (codeModeOn && !process.env.VITEST) {
+      // job-code-mode: the default login must carry the Code Mode consent before every such
+      // launch (not just the first), or the session waits at the consent screen. This answers a
+      // superset of the one-time first-run check below, so it also counts as that check. Skipped
+      // under vitest for the same reason as below: the default login is the operator's real home.
+      this.defaultHomeFirstRunChecked = true;
+      this.ensurePinnedHomeInteractiveReady(process.env.CLAUDE_CONFIG_DIR || null, 'default login (Code Mode)', true);
     } else if (!this.defaultHomeFirstRunChecked && !options.confinement && !process.env.VITEST) {
       // (Skipped under vitest: the default login is the operator's real home, and a
       // test's temp project dir must never land in their ~/.claude.json.)
@@ -5874,7 +5926,7 @@ rm()  { "${shimRunner}" rm  "$@"; }
         // After the blanking, as on the headless lane: the memory-session token is the only credential.
         ...(options.memorySessionToken ? ['-e', `INSTAR_AUTH_TOKEN=${options.memorySessionToken}`] : []),
         ...launchSpec.argv,
-      ], options.advisorModel), tmuxSession, sessionId);
+      ], options.advisorModel, options.codeMode), tmuxSession, sessionId);
 
       try {
         withSyncOp(() => execFileSync(this.config.tmuxPath, [
@@ -5915,7 +5967,10 @@ rm()  { "${shimRunner}" rm  "$@"; }
       completionPatterns: [sentinel],
       // A confined caller's own bound is its contract (the canary 10 min, a build its lease).
       // A triage session (omitAuthEnv) has its own bound too (job-cost-reduction §5.6.2: 2× expected, ≤30 min).
-      maxLifetimeMinutes: omitAuth ? (options.maxDurationMinutes ?? lifetimeMinutes) : lifetimeMinutes,
+      // job-code-mode: a Code Mode job runs here by its own choice, so it keeps at least its
+      // declared duration rather than being cut at the reroute lane's default cap.
+      maxLifetimeMinutes: omitAuth ? (options.maxDurationMinutes ?? lifetimeMinutes)
+        : codeModeOn ? Math.max(lifetimeMinutes, options.maxDurationMinutes ?? 0) : lifetimeMinutes,
       ...(confinement ? { confinedConfigHome: launchSpec.envOverrides.CLAUDE_CONFIG_DIR ?? defaultClaudeConfigHome() } : {}),
       ...this.threadlineTransportTag(reroutedThreadline),
     };
@@ -5936,7 +5991,7 @@ rm()  { "${shimRunner}" rm  "$@"; }
     // readiness (callers expect the Session back promptly; the ready-gate is
     // ~90s worst-case). Reuses the EXISTING ready-wait + inject machinery.
     const readyTimeout = options.resumeSessionId ? 120_000 : 90_000;
-    this.injectAfterReady(tmuxSession, promptWithSentinel, readyTimeout).catch((err) => {
+    this.injectAfterReady(tmuxSession, promptWithSentinel, readyTimeout, codeModeOn).catch((err) => {
       // @silent-fallback-ok — fire-and-forget error log for the background
       // ready-wait+inject (mirrors handleReadyAndInject's .catch). injectAfterReady
       // already DegradationReporter-reports a genuine delivery failure internally;
@@ -6061,12 +6116,29 @@ rm()  { "${shimRunner}" rm  "$@"; }
    * delivery is best-effort — the monitor loop's lifetime cap bounds a dead
    * REPL, and the job reruns cleanly on its next trigger).
    */
-  private async injectAfterReady(tmuxSession: string, prompt: string, readyTimeout: number): Promise<void> {
+  private async injectAfterReady(tmuxSession: string, prompt: string, readyTimeout: number, codeMode = false): Promise<void> {
     const ready = await this.waitForClaudeReadyWithRetry(tmuxSession, readyTimeout);
     if (ready) {
       await new Promise((r) => setTimeout(r, 1000));
       this.injectMessage(tmuxSession, prompt);
       return;
+    }
+    // job-code-mode: if a Code Mode launch is still at Code Mode's consent screen, the seeded
+    // consent keys did not match this Claude Code version. Name that, so the cause is not lost.
+    if (codeMode) {
+      const pane = this.captureOutput(tmuxSession, 60) ?? '';
+      if (/code mode/i.test(pane) && /(turn on|accept|caveat|enable)/i.test(pane)) {
+        DegradationReporter.getInstance().report({
+          feature: 'SessionManager.codeModeJobLane',
+          primary: 'start a Code Mode job with its login consent pre-answered',
+          fallback: 'session is waiting at the Code Mode consent screen',
+          reason: 'the seeded Code Mode consent keys did not satisfy this Claude Code version (CODE_MODE_CONSENT_FLAGS in core/jobCodeMode)',
+          impact: `Code Mode job session ${tmuxSession} did not start; it ends at its lifetime cap and the job reruns on its next trigger`,
+          internalOnly: true,
+        });
+        // Do not type the prompt into the consent screen: Enter there would answer it blindly.
+        return;
+      }
     }
     // Not ready in time. If tmux is still alive, best-effort inject anyway
     // (prompt-detection false negative). If it's gone, the spawn crashed during
@@ -7516,6 +7588,7 @@ rm()  { "${shimRunner}" rm  "$@"; }
     requestedThinkingMode: unknown,
     tmuxArgs: string[],
     requestedAdvisorModel?: unknown,
+    requestedCodeMode?: unknown,
   ): string[] {
     try {
       const applied = outcome.applied ?? [];
@@ -7524,9 +7597,15 @@ rm()  { "${shimRunner}" rm  "$@"; }
       // future launch path that never handles it still says so, so a requested advisor is never
       // silently absent from the record.
       const advisorHandled = [...applied, ...(outcome.dropped ?? [])].some((e) => e.feature === 'advisorModel');
-      const dropped = advisorClamp.model && !advisorHandled
+      const droppedAdv = advisorClamp.model && !advisorHandled
         ? [...(outcome.dropped ?? []), { feature: 'advisorModel' as const, requestedValue: advisorClamp.model, reason: 'not-supported' as const }]
         : outcome.dropped ?? [];
+      // job-code-mode backstop: a launch that never handled a requested `on` (a confined spawn)
+      // says so too.
+      const codeModeHandled = [...applied, ...droppedAdv].some((e) => e.feature === 'codeMode');
+      const dropped = clampCodeMode(requestedCodeMode).mode === 'on' && !codeModeHandled
+        ? [...droppedAdv, { feature: 'codeMode' as const, requestedValue: 'on' as const, reason: 'not-supported' as const }]
+        : droppedAdv;
       const binaryAt = tmuxArgs.indexOf(binaryPath);
       const launchArgv = binaryAt >= 0 ? tmuxArgs.slice(binaryAt) : [];
       const env = new Map<string, string>();
@@ -7567,6 +7646,7 @@ rm()  { "${shimRunner}" rm  "$@"; }
         requested: {
           ...(clamp.mode ? { thinkingMode: clamp.mode } : {}),
           ...(advisorClamp.model ? { advisorModel: advisorClamp.model } : {}),
+          ...(clampCodeMode(requestedCodeMode).mode ? { codeMode: clampCodeMode(requestedCodeMode).mode } : {}),
         },
         applied: applied.map((a) => ({ ...a })),
         dropped: dropped.map((d) => ({ ...d })),

@@ -154,6 +154,7 @@ import { loadJobsDetailed } from '../scheduler/JobLoader.js';
 import { JobCoverageMonitor } from '../core/JobCoverageMonitor.js';
 import { isLoopbackPeer } from '../core/desktopTransport.js';
 import { DESKTOP_CHECK_FAILED_REASON, desktopProbeUnavailableReason } from '../core/DesktopProbeReadiness.js';
+import { desktopPeerCheckReason } from './desktopPeerRopeFetch.js';
 import { mountTelegramOriginRoutes, sendOriginHoldResponse } from './telegramOriginRoutes.js';
 import { PR_LINK_REPLY_ROUTES, createSelfLoginReader, prLinkReviewMiddleware } from '../messaging/prLinkReviewRequest.js';
 import { createAuthenticatedGhExec } from '../core/githubRuntime.js';
@@ -2123,7 +2124,7 @@ export interface RouteContext {
   desktopTargetSigningKey?: (machineId: string) => string | null;
   /** Other pool machines a pool status read should ask. */
   desktopTargets?: () => string[];
-  desktopProbePeer?: (machineId: string) => Promise<{ machineId: string; label: string; ready: boolean; unavailableReason?: string }>;
+  desktopProbePeer?: (machineId: string) => Promise<{ machineId: string; label: string; ready: boolean; unavailableReason?: string; checkFailure?: string }>;
   /** Guided setup: reachable with desktop off, because it is how desktop comes on. */
   desktopSetupTarget?: import('../core/DesktopSetupTarget.js').DesktopSetupTarget | null;
   desktopSetupPeerCall?: (machineId: string, body: Record<string, unknown>) => Promise<Record<string, unknown>>;
@@ -16287,12 +16288,17 @@ export function createRoutes(ctx: RouteContext): Router {
       .filter(peer => peer.machineId !== target.machineId && /^m_[a-f0-9]{32}$/.test(peer.machineId))
       .slice(0, 7);
     const peerMachines = await Promise.all(knownPeers.map(async peer => {
+      const checkStarted = Date.now();
       try {
         if (!ctx.desktopMeshBroker || !ctx.desktopProbePeer) throw new Error('desktop-peer-unavailable');
         // The pool's name wins: a peer's own copy of the registry can lag a rename.
-        const probed = await ctx.desktopProbePeer(peer.machineId);
+        const { checkFailure, ...probed } = await ctx.desktopProbePeer(peer.machineId);
+        // The peer answered, but could not check its own desktop: log its fixed word, never show it.
+        if (checkFailure) console.warn(`[desktop] ${peer.machineId} could not check its own desktop: ${checkFailure} after ${Date.now() - checkStarted} ms`);
         return { ...probed, label: verifiedEntityName(peer.machineId, peer.nickname) ?? probed.label };
-      } catch {
+      } catch (error) {
+        // The viewer shows one plain sentence; the log keeps the fixed reason and the time taken.
+        console.warn(`[desktop] could not check ${peer.machineId}: ${desktopPeerCheckReason(error)} after ${Date.now() - checkStarted} ms`);
         return { machineId: peer.machineId, label: peer.nickname || 'Other machine', ready: false,
           unavailableReason: DESKTOP_CHECK_FAILED_REASON };
       }
@@ -20500,6 +20506,8 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
     // Queue controls: a hold with `blockMerge` also applies the merge-side [HOLD] marker, through
     // the same function POST /green-pr-automerge/hold calls (read at call time: the watcher is late-bound).
     ...(ctx.greenPrAutoMerger ? { applyMergeHold: (pr: number, reason: string) => ctx.greenPrAutoMerger!.applyHold(pr, reason) } : {}),
+    // docs/specs/local-verify-peer-drain.md: a running or queued borrowed-helper slice counts as "machine in use" in the drain answer.
+    helperBusy: () => ctx.localVerifyHelper?.get()?.busyNow() === true,
   });
 
   // ── borrowed-machine helper role (local-verify-borrowed-unit-slices B) ──
@@ -23846,6 +23854,8 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
     return effectiveDisplay(currentAgentDisplay({ liveConfig: ctx.liveConfig, config: ctx.config as unknown as Record<string, unknown> }), override);
   };
   const ORIGIN_LOOKUP_BUDGET_MS = 750;
+  // The agent name the origin line starts with, as in the Telegram and Slack footers.
+  const originAgentName = ctx.config.projectName ?? 'agent';
   const joinTelegramOrigin = async (topicId: number, rows: ReadonlyArray<Record<string, unknown>>,
     _unused: null): Promise<Array<Record<string, unknown>>> => {
     const display = telegramOriginDisplay(topicId);
@@ -23876,17 +23886,17 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
       if (m.fromUser !== false) return { ...m };
       const hit = found?.get(String(m.messageId));
       let origin: DeviceOriginRow;
-      if (found === null) origin = deviceOriginRow(null, display, !(store && chatId) ? 'not-found' : lookupFailure);
-      else if (!hit) origin = deviceOriginRow(null, display, 'not-found');
-      else if (hit.state === 'ambiguous') origin = deviceOriginRow(null, display, 'ambiguous');
-      else if (hit.state !== 'found' || !hit.producer) origin = deviceOriginRow(null, display, 'not-retained');
+      if (found === null) origin = deviceOriginRow(null, display, !(store && chatId) ? 'not-found' : lookupFailure, originAgentName);
+      else if (!hit) origin = deviceOriginRow(null, display, 'not-found', originAgentName);
+      else if (hit.state === 'ambiguous') origin = deviceOriginRow(null, display, 'ambiguous', originAgentName);
+      else if (hit.state !== 'found' || !hit.producer) origin = deviceOriginRow(null, display, 'not-retained', originAgentName);
       else {
         const p = hit.producer as Partial<TelegramOriginProducer>;
         const evidence = p.machine && p.harness && p.model ? validateMessageOriginEvidence(originEvidenceFromProducer({
           producerKind: p.producerKind ?? 'session', originMachineId: String(p.originMachineId ?? ''), originMachineName: String(p.originMachineName ?? ''),
           harnessName: p.harnessName ?? null, machine: p.machine, harness: p.harness, model: p.model,
         } as TelegramOriginProducer, now)) : null;
-        origin = evidence ? deviceOriginRow(evidence, display) : deviceOriginRow(null, display, 'not-retained');
+        origin = evidence ? deviceOriginRow(evidence, display, 'not-recorded', originAgentName) : deviceOriginRow(null, display, 'not-retained', originAgentName);
       }
       return { ...m, origin };
     });
@@ -24025,7 +24035,15 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
         }, TOPIC_HISTORY_POOL_TIMEOUT_MS);
         const b = (r.ok ? r.result : null) as Record<string, unknown> | null;
         if (!b || b.ok !== true) { res.status(r.ok ? 400 : 502).json({ error: `That machine could not return the row (${String(b?.reason ?? r.reason ?? 'refused')})` }); return; }
-        const msgs = Array.isArray(b.messages) ? (b.messages as Array<Record<string, unknown>>).map((m) => ({ ...m, machine })) : [];
+        // A peer's origin row is re-checked and its display and line rebuilt here, as on the pool page read.
+        const display = telegramOriginDisplay(topicId);
+        const msgs = Array.isArray(b.messages) ? (b.messages as Array<Record<string, unknown>>)
+          .filter((m) => m !== null && typeof m === 'object' && !Array.isArray(m)).map((m) => {
+          const out: Record<string, unknown> = { ...m, machine };
+          if (m.fromUser !== false || !(isDevice || req.query.includeOrigin === '1')) delete out.origin;
+          else out.origin = validateDeviceOriginRow(m.origin, display, originAgentName) ?? deviceOriginRow(null, display, 'other-machine', originAgentName);
+          return out;
+        }) : [];
         res.json({ topicId, machine, via: 'signed', messages: isDevice ? stripViewSignatures(msgs) : msgs, rowTruncated: b.rowTruncated });
       } catch (err) {
         const reason = operatorError(err, ctx.config.stateDir);
@@ -24104,7 +24122,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
         const m = rows[i];
         if (m.machine === self) { rows[i] = ownByKey.get(keyOf(m)) ?? m; continue; }
         if (m.fromUser !== false) { delete m.origin; continue; }
-        m.origin = validateDeviceOriginRow(m.origin, display) ?? deviceOriginRow(null, display, 'other-machine');
+        m.origin = validateDeviceOriginRow(m.origin, display, originAgentName) ?? deviceOriginRow(null, display, 'other-machine', originAgentName);
         const mine = ownByKey.get(keyOf(m)) as Record<string, unknown> | undefined;
         if (mine && (mine.origin as { recorded?: unknown } | undefined)?.recorded !== true && (m.origin as { recorded?: unknown }).recorded === true) mine.origin = m.origin;
       }

@@ -22,6 +22,20 @@ describe('File search and image preview are alive on the production boot path', 
   let server: AgentServer;
   let app: ReturnType<AgentServer['getApp']>;
   const auth = () => ({ Authorization: `Bearer ${AUTH}` });
+  // The route caps a walk at a wall-time budget and says so with truncated:true. On a
+  // loaded machine that honest early stop can return before the tiny fixture tree is
+  // walked, so ask again while the server reports truncation and only assert on a
+  // complete walk. This also stops a truncated empty answer from passing the
+  // never-the-key-file check without the key file ever being looked at.
+  async function completeSearch(q: string) {
+    let res = await request(app).get('/api/files/search').query({ q }).set(auth());
+    for (let attempt = 1; attempt < 5 && res.status === 200 && res.body.truncated === true; attempt++) {
+      res = await request(app).get('/api/files/search').query({ q }).set(auth());
+    }
+    expect(res.status).toBe(200);
+    expect(res.body.truncated).toBe(false);
+    return res;
+  }
 
   beforeAll(async () => {
     tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'file-search-e2e-'));
@@ -49,11 +63,9 @@ describe('File search and image preview are alive on the production boot path', 
   });
 
   it('search answers 200 with the file from an unopened folder, and never the key file', async () => {
-    const res = await request(app).get('/api/files/search').query({ q: 'diagram' }).set(auth());
-    expect(res.status).toBe(200);
+    const res = await completeSearch('diagram');
     expect(res.body.results.map((r: { path: string }) => r.path)).toEqual(['docs/img/diagram.png']);
-    const key = await request(app).get('/api/files/search').query({ q: 'identity' }).set(auth());
-    expect(key.status).toBe(200);
+    const key = await completeSearch('identity');
     expect(key.body.results).toEqual([]);
   });
 
