@@ -44,7 +44,7 @@ export interface ChecksRuntimeDeps {
  * config directories; a tool must resolve inside the tree's own node_modules.
  */
 export function commandPathGuards(agentHome: string): { workspaceAllowed: (cwd: string) => boolean; resolveInTree: (cwd: string, rel: string) => string | null; toolBin: (cwd: string, tool: string) => string | null } {
-  const real = (p: string): string | null => { try { return fs.realpathSync(p); } catch { return null; } };
+  const real = (p: string): string | null => { try { return fs.realpathSync(p); } catch { /* @silent-fallback-ok — an unresolvable path is null by contract, and every guard below treats null as refused (fail-closed) */ return null; } };
   const inside = (child: string, parent: string): boolean => { const r = path.relative(parent, child); return r === '' || (!r.startsWith('..') && !path.isAbsolute(r)); };
   return {
     workspaceAllowed: (cwd) => {

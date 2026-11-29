@@ -22,6 +22,7 @@
  * - The artifact is hashed from its real path inside the tree. Output is scrubbed of credentials and clamped.
  */
 import crypto from 'node:crypto';
+import { momentumDegradationReporter } from './momentumDegradationReporter.js';
 import { planCommandCheck, buildCheckEnv, classifyFailure, readTestCount, type PlannedCommand } from './MomentumCommandPolicy.js';
 
 export const COMMAND_MIN_INTERVAL_MS = 30 * 60_000;
@@ -71,7 +72,7 @@ export function parseCommandSpec(spec: string): { argv: string[] } | null {
   try {
     const v = JSON.parse(spec) as unknown;
     return Array.isArray(v) && v.every((x) => typeof x === 'string') ? { argv: v as string[] } : null;
-  } catch { return null; }
+  } catch { /* @silent-fallback-ok — a spec that is not JSON is null by contract, the same as a non-argv array; the caller records the check as couldn't-check */ return null; }
 }
 
 export class MomentumCommandRunner {
@@ -136,7 +137,8 @@ export class MomentumCommandRunner {
     let exec: CommandExecution | null | undefined;
     try {
       exec = await this.d.withTestSlot(plan.lane, Math.max(1, plan.testFiles.length), () => this.d.execute(bin, plan, env, COMMAND_TIMEOUT_MS)) as CommandExecution | null | undefined;
-    } catch {
+    } catch (err) {
+      momentumDegradationReporter.report({ feature: 'ProjectMomentum.checks.runner', primary: 'Run the command check in the sandbox test slot', fallback: 'Record the check as could-not-check (runner-error)', reason: `command runner threw: ${err instanceof Error ? err.message : String(err)}`, impact: 'This command check gives no pass or fail this time; it counts as could-not-check and is retried after the run floor.' });
       exec = undefined;
     }
     if (exec === undefined) return this.couldNot(node, 'runner-error');

@@ -69,8 +69,10 @@ describe('ChiefOfStaffStore — schema (both sides of each boundary)', () => {
     expect(() => entry(buildGraduation('2026-11-23', { restarts: 3 }, 'pass'), hlc(8))).not.toThrow();
     expect(() => entry(buildLastTick('m_a', iso(T0)), hlc(9))).not.toThrow();
   });
-  it('rejects an unknown recordType, a bad conversation key, and a path-shaped machine', () => {
+  it('keeps a bounded unknown recordType as a bare record (forward-compatible, CMT-2419); rejects a malformed one, a bad conversation key, and a path-shaped machine', () => {
+    expect(chiefOfStaffRecordStoreSchema.validate({ recordType: 'bogus', recordKey: 'bogus:1' }, ctx())).toEqual({ recordType: 'bogus' });
     expect(chiefOfStaffRecordStoreSchema.validate({ recordType: 'bogus' }, ctx())).toBeNull();
+    expect(chiefOfStaffRecordStoreSchema.validate({ recordType: 'Bogus!' }, ctx())).toBeNull();
     expect(chiefOfStaffRecordStoreSchema.validate({ recordType: 'tree', conversationKey: '../etc', parentConversationKey: null }, ctx())).toBeNull();
     expect(chiefOfStaffRecordStoreSchema.validate({ recordType: 'last-tick', machine: '../x', tickAt: iso(T0) }, ctx())).toBeNull();
     expect(buildTreePut('not-a-key', null)(hlc(1), 'm_a')).toBeNull();

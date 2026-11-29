@@ -645,6 +645,7 @@ export const projectMomentumStoreSchema: StoreFieldSchema = {
       if (type === 'wait-judgment') validatedBody = validateWaitJudgmentBody(writer, body);
       if (isS12RecordType(type)) validatedBody = validateS12Body(type, body);
     } catch {
+      // @silent-fallback-ok — a body that fails its validator is refused by contract: the validator returns null and the envelope refuses the row (null drops it)
       return null;
     }
     if ((body as Record<string, unknown>).conversationKey !== undefined && (body as Record<string, unknown>).conversationKey !== raw.conversationKey) return null;

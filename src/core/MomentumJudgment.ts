@@ -92,7 +92,7 @@ export function buildWaitJudgmentPrompt(i: WaitJudgmentInput): string {
 function extractJson(raw: string): Record<string, unknown> | null {
   const m = /\{[\s\S]*\}/.exec(raw.trim());
   if (!m) return null;
-  try { const j = JSON.parse(m[0]); return j && typeof j === 'object' && !Array.isArray(j) ? j as Record<string, unknown> : null; } catch { return null; }
+  try { const j = JSON.parse(m[0]); return j && typeof j === 'object' && !Array.isArray(j) ? j as Record<string, unknown> : null; } catch { /* @silent-fallback-ok — strict parse: a model answer that is not JSON is null by contract, and the caller treats it as couldn't-check */ return null; }
 }
 
 const DISPOSITIONS: ReadonlySet<string> = new Set(['blocks', 'not-blocking', 'couldnt-check']);

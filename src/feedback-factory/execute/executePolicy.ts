@@ -568,12 +568,33 @@ export function confinedCacheEnv(tmpDir: string): Record<string, string> {
   };
 }
 
-export function confinedEnv(parent: NodeJS.ProcessEnv, extra: Record<string, string>): Record<string, string> {
+/**
+ * The directory holding the running Node binary, by its real path: the one install
+ * `nodeInstallReadAllows` re-opens to reads inside the sandbox. Confined commands must find `node`
+ * and `npm` there first. Otherwise a PATH entry such as /opt/homebrew/bin can resolve `node` through
+ * a symlink into a DIFFERENT install under the read-denied home, and every probe fails with
+ * "node: command not found" (Studio, 2026-11-28: server on runtime node v24, /opt/homebrew/bin/node
+ * linked to runtime v22; the executor's first live start stopped profile-unenforceable).
+ */
+export function confinedNodeBinDir(nodeExecPath: string = process.execPath): string | null {
+  try {
+    return path.dirname(fs.realpathSync(nodeExecPath));
+  } catch { /* @silent-fallback-ok: no real path, keep the inherited PATH unchanged */
+    return null;
+  }
+}
+
+export function confinedEnv(parent: NodeJS.ProcessEnv, extra: Record<string, string>, nodeExecPath: string = process.execPath): Record<string, string> {
   const keep = ['PATH', 'HOME', 'LANG', 'LC_ALL', 'TERM', 'SHELL', 'USER', 'LOGNAME', 'NODE_OPTIONS_SAFE'];
   const out: Record<string, string> = {};
   for (const key of keep) {
     const value = parent[key];
     if (typeof value === 'string' && !isCredentialEnvName(key)) out[key] = value;
+  }
+  const nodeBin = confinedNodeBinDir(nodeExecPath);
+  if (nodeBin) {
+    const rest = (out.PATH ?? '').split(path.delimiter).filter((entry) => entry && entry !== nodeBin);
+    out.PATH = [nodeBin, ...rest].join(path.delimiter);
   }
   for (const [key, value] of Object.entries(extra)) {
     if (isCredentialEnvName(key)) continue;
