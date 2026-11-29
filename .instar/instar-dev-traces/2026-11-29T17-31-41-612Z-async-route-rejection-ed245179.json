@@ -1,0 +1,25 @@
+{
+  "version": 2,
+  "slug": "async-route-rejection",
+  "sessionId": "7aa05388-4869-49b6-9ee6-267f220e6d7a",
+  "timestamp": "2026-11-29T17:31:41.612Z",
+  "artifactPath": "upgrades/side-effects/async-route-rejection.md",
+  "artifactSha256": "e93e320cc8b5f062c988eb424b512840d3d7e57efa5ff311dcf5231e36a528d4",
+  "coveredFiles": [
+    ".instar/instar-dev-decisions/2026-11-29T17-31-27-513Z-async-route-rejection.json",
+    "docs/specs/async-route-rejection.eli16.md",
+    "src/server/AgentServer.ts",
+    "src/server/asyncRouteErrors.ts",
+    "src/server/routes.ts",
+    "tests/unit/async-route-rejection.test.ts",
+    "upgrades/next/async-route-rejection.md",
+    "upgrades/side-effects/async-route-rejection.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Small reversible bug fix: a revert fully undoes it. It routes rejected async route handlers to the existing errorHandler (Express 5 native behavior) and adds a body check to one route. No state, no config, no published interface beyond a 500 or 400 where the server used to crash.",
+  "eli16Path": "docs/specs/async-route-rejection.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/async-route-rejection.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

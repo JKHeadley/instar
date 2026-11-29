@@ -332,6 +332,7 @@ export const COHERENCE_MANIFEST_EXCLUSIONS: CoherenceManifestExclusion[] = [
   { configPath: 'multiMachine.coherenceJournal.enabled', reason: 'content-free local lifecycle journal; a mixed pool degrades to no-journal on one side, not a data guarantee the guard owns' },
   { configPath: 'multiMachine.meshTransport.recoveryProbeEnabled', reason: 'per-machine transport self-heal probe; its own U4.3 episode alarm owns its skew' },
   { configPath: 'multiMachine.secretSync.enabled', reason: 'receive-only by default + per-machine sealed keys; a non-receiver simply re-enters a secret, no silent data-loss' },
+  { configPath: 'multiMachine.deferRoleRestartOnSelfLapse', reason: 'per-process restart timing after this machine\'s own fence trips; the fenced lease is the coherence authority, not this flag' },
   { configPath: 'multiMachine.seamlessness.ws3OneVoice', reason: 'per-machine speaker-election posture; the single-negotiator lease is the coherence authority, not this flag' },
   { configPath: 'multiMachine.writeAdmission.enabled', reason: 'per-machine write-admission gate (ships typed-refusal); a mixed pool degrades to the legacy standby-read-only boolean, not silent loss' },
   { configPath: 'multiMachine.seamlessness.ws41DurableAck', reason: 'durable remote-ack: a non-participant degrades to today\'s in-memory ack, surfaced by its own route' },
@@ -367,8 +368,10 @@ export const MC_VALUE_MAX = 32;
 export const MC_FLAGS_BYTES_MAX = 2048;
 /** the §3.2 alarm marker sub-budget. */
 export const MC_MARKER_BYTES_MAX = 1536;
-/** whole coherenceAdvert block. */
-export const MC_BLOCK_BYTES_MAX = 3584;
+/** the lead's signed `verifier` sub-block (test-machine-version-self-heal, "Advert extension"). */
+export const MC_VERIFIER_BYTES_MAX = 1536;
+/** whole coherenceAdvert block: fixed fields + flags, the alarm marker, and the verifier block. */
+export const MC_BLOCK_BYTES_MAX = 3584 + MC_VERIFIER_BYTES_MAX;
 /** alarm marker rowIdentityHashes clamp (>= any ratchet-passing manifest's row count). */
 export const MC_MARKER_ROWS_MAX = 72;
 /** per-row identity hash length (truncated, hex). */
