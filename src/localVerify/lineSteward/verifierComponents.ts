@@ -22,25 +22,8 @@ import path from 'node:path';
 import { computePolicyHash } from '../policy.js';
 import { VERIFIER_ROOTS, installedVerifierDir, localImportGraph } from '../verifierVersion.js';
 
-/** The six components the lead compares. Every value fits the advert field alphabet. */
-export interface VerifierComponents {
-  /** The RUNNING instar version (ProcessIntegrity.runningVersion), never the disk version. */
-  instarVersion: string;
-  /** `process.version` of the server, which is the Node the run child is spawned with. */
-  nodeVersion: string;
-  /** The `vh3:` content hash the admission test compares (verifierVersion.ts). */
-  verifierVersion: string;
-  /** The lane/inventory/harness policy hash (policy.ts). */
-  policyHash: string;
-  /** sha256 over the protected-path VALUE the server passes the child. */
-  protectedHash: string;
-  /** sha256 over the verifier import-graph file list and per-file hashes (files only; no Node, policy or protected list). */
-  verifierManifestHash: string;
-}
-
-export const VERIFIER_COMPONENT_KEYS = Object.freeze([
-  'instarVersion', 'nodeVersion', 'verifierVersion', 'policyHash', 'protectedHash', 'verifierManifestHash',
-] as const satisfies readonly (keyof VerifierComponents)[]);
+export { VERIFIER_COMPONENT_KEYS, COMPONENT_VALUE_RE, parseVerifierComponents, type VerifierComponents } from '../../core/verifierAdvertShape.js';
+import type { VerifierComponents } from '../../core/verifierAdvertShape.js';
 
 /** The cause set a component comparison yields (spec "Cause set"). */
 export type SkewCause = 'instar-version' | 'node' | 'policy' | 'protected-path' | 'verifier-files' | 'components-unavailable';
@@ -130,19 +113,3 @@ export function compareVerifierComponents(lead: VerifierComponents | null | unde
 export function componentsAdmit(lead: VerifierComponents, peer: VerifierComponents): boolean {
   return lead.verifierVersion === peer.verifierVersion && lead.policyHash === peer.policyHash;
 }
-
-/** Every component is a string in the advert alphabet; a foreign shape reads as absent. */
-export function parseVerifierComponents(raw: unknown): VerifierComponents | null {
-  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
-  const r = raw as Record<string, unknown>;
-  const out: Partial<VerifierComponents> = {};
-  for (const k of VERIFIER_COMPONENT_KEYS) {
-    const v = r[k];
-    if (typeof v !== 'string' || !COMPONENT_VALUE_RE.test(v)) return null;
-    out[k] = v;
-  }
-  return out as VerifierComponents;
-}
-
-/** One alphabet for every component and advert value field (spec: `[A-Za-z0-9:._-]{1,64}`). */
-export const COMPONENT_VALUE_RE = /^[A-Za-z0-9:._-]{1,64}$/;

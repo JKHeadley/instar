@@ -37,7 +37,7 @@ import {
   MC_BLOCK_BYTES_MAX,
   type CoherenceConfigView,
 } from './machineCoherenceManifest.js';
-import { clampVerifierAdvert, type VerifierAdvertBlock } from '../localVerify/lineSteward/verifierAdvert.js';
+import { clampVerifierAdvert, type VerifierAdvertBlock } from './verifierAdvertShape.js';
 
 /** The guard's own resolved posture on a machine (spec §3.2 N2; feeds the §3.4 election). */
 export type CoherenceGuardPosture = 'live' | 'dry-run' | 'dark';
