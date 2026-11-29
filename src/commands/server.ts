@@ -61,6 +61,7 @@ import { createHmac } from 'node:crypto';
 import fs from 'node:fs';
 import { classifyWindowsDesktopBootstrapError, writeWindowsDesktopBootstrapStatus,
   type WindowsDesktopBootstrapStatus } from '../core/WindowsDesktopBootstrapStatus.js';
+import { prepareWslInteropForServer } from '../core/WslInteropSocket.js';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -37156,6 +37157,11 @@ export async function startServer(options: StartOptions): Promise<void> {
     if (process.platform === 'linux' && /microsoft|wsl/i.test(os.release())) {
       let bootstrapStatus: WindowsDesktopBootstrapStatus = { state: 'off' };
       if (config.remoteDesktop?.enabled === true && config.remoteDesktop.frontMachineId) {
+        // A systemd user service starts without WSL_INTEROP, and at WSL boot the
+        // interop socket can appear a few seconds later. Set it for this process
+        // (and so for the installer and every later Windows call) first.
+        // One statement on purpose: this function sits at TypeScript's control-flow size limit.
+        await prepareWslInteropForServer();
         try {
           execFileSync(process.execPath,
             [path.resolve(__dirname, '../../scripts/install-windows-desktop-companion.mjs'), '--enable'],
