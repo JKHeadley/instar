@@ -1370,9 +1370,9 @@ Prioritization Queue feature page). Development-agent gated; 503 when dark.
 - `GET /work-queue` — the current deterministic ranked list of normalized work items.
 - `POST /work-queue/rescore` — recompute the ranking from live sources (pure compute, no durable writes).
 
-## Maintenance and observability reads
+## Maintenance and observability routes
 
-See the Maintenance and observability read routes reference page for what each field means.
+See the Maintenance and observability routes reference page for what each field means.
 
 - `GET /rate-limit/status` — RateLimitSentinel active throttle recoveries.
 - `GET /write-admission` — write-admission mode, counters and recent refusals (503 when dark).

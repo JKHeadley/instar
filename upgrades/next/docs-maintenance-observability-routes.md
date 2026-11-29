@@ -13,4 +13,4 @@ None.
 
 ## Evidence
 
-The docs-coverage check counts the eight routes as documented.
+The docs-coverage check counts the eight routes as documented. The coverage-floor failure this answered was main CI run 41856339980 on 2026-11-04 (`route 54% < 55%`); the route percentage is not re-measured at this head.
