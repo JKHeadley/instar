@@ -1,0 +1,83 @@
+{
+  "ts": "2026-11-29T06:38:04.196Z",
+  "slug": "feedback-canary-base-refs-native-abi",
+  "headCommit": "9ab1069c6bfacfbb4029bf1a16f21a0b14dee8c6",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "safety-invariant proximity: src/core/SafeGitExecutor.ts matches SafeGitExecutor (destructive-git funnel)"
+  ],
+  "belowFloor": true,
+  "files": 3,
+  "loc": 59,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/core/SafeGitExecutor.ts",
+      "src/feedback-factory/execute/depsCache.ts",
+      "src/feedback-factory/execute/executorPorts.ts"
+    ],
+    "addedLines": 56,
+    "deletedLines": 3
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Executor canary: attempt clones pin main at the base (narrow update-ref carve-out) and native binaries must load under the server node; a revert fully undoes it.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-11-29T06-28-31-628Z-feedback-canary-base-refs-native-abi-0afcf655.json",
+      "hash": "91454b86867a3655efbb3fb7e03ad9f969fb8242",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/feedback-canary-base-refs-native-abi.md",
+      "hash": "25af68dbbe5b8bb840bdbc45a914f0d1698d9b1c",
+      "stagedHash": "25af68dbbe5b8bb840bdbc45a914f0d1698d9b1c"
+    },
+    "spec": null,
+    "template": "a33b7e354c2b936bb350305efddc4de1f6e1d658",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "Second-pass review": {
+        "present": true,
+        "chars": 796
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/core/SafeGitExecutor.ts",
+        "added": 14,
+        "deleted": 0,
+        "baseBlob": "6edb49001ae391d5fb5360b14b397d1d34a1836d",
+        "stagedBlob": "471d16b817ed56d72b915c4832bf7950f5cb2cfd"
+      },
+      {
+        "path": "src/feedback-factory/execute/depsCache.ts",
+        "added": 35,
+        "deleted": 3,
+        "baseBlob": "ba8df1e884e5f475767587235a5a84062b8ff5f9",
+        "stagedBlob": "cd3114330ed937db17c3652dc8a9b0f7bd669edc"
+      },
+      {
+        "path": "src/feedback-factory/execute/executorPorts.ts",
+        "added": 7,
+        "deleted": 0,
+        "baseBlob": "95091a2ff2d19f2b93d23bdcf3b88dc6745cb774",
+        "stagedBlob": "686fe3078d29101928d8b799ae9befde1487e6f5"
+      }
+    ]
+  }
+}

@@ -25,7 +25,7 @@
  * never re-probes the host).
  */
 
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -481,15 +481,20 @@ describe('geminiReviewer registry entry', () => {
     const bin = path.join(dir, 'codex');
     fs.writeFileSync(bin, '#!/bin/sh\necho "codex-cli 0.165.0"\n', { mode: 0o755 });
     const codexEntry = SUPPORTED_REVIEWER_FRAMEWORKS.find((f) => f.id === 'codex-cli')!;
-    let invokedModel: unknown;
-    const r = await codexEntry.review({
-      promptText: 'PROMPT', timeoutMs: 1000,
-      detectionOverride: { available: true, framework: 'codex-cli', model: 'gpt-6-astra', binaryPath: bin },
-      codexModelOverride: override,
-      providerOverride: { evaluate: async (_prompt, options) => { invokedModel = options?.model; return 'Verdict: CLEAN'; } },
-    });
-    expect(invokedModel).toBe(older);
-    expect(r).toMatchObject({ status: 'ok', model: older });
-    SafeFsExecutor.safeRmSync(dir, { recursive: true, force: true, operation: 'tests/unit/crossModelReviewer-piece3.test.ts:old-cli-cleanup' });
+    vi.stubEnv('INSTAR_CODEX_VERSION_PROBE_SCALE', '5');
+    try {
+      let invokedModel: unknown;
+      const r = await codexEntry.review({
+        promptText: 'PROMPT', timeoutMs: 1000,
+        detectionOverride: { available: true, framework: 'codex-cli', model: 'gpt-6-astra', binaryPath: bin },
+        codexModelOverride: override,
+        providerOverride: { evaluate: async (_prompt, options) => { invokedModel = options?.model; return 'Verdict: CLEAN'; } },
+      });
+      expect(invokedModel).toBe(older);
+      expect(r).toMatchObject({ status: 'ok', model: older });
+    } finally {
+      vi.unstubAllEnvs();
+      SafeFsExecutor.safeRmSync(dir, { recursive: true, force: true, operation: 'tests/unit/crossModelReviewer-piece3.test.ts:old-cli-cleanup' });
+    }
   });
 });
