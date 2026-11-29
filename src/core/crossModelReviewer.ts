@@ -1284,6 +1284,13 @@ export function __resetClaudeHardeningPreflightCache(): void {
 
 // ── Supported-reviewer registry (the extension point) ───────────────────
 
+/** One model attempt inside a single family review (§C). */
+export interface ReviewAttempt {
+  model: string;
+  reason: string;
+  detail?: string;
+}
+
 export interface ReviewerResult {
   /** Outcome class for the cross-model pass. */
   status: 'ok' | 'degraded' | 'unavailable';
@@ -1299,6 +1306,16 @@ export interface ReviewerResult {
   reason?: string;
   /** The flag string that gets written to frontmatter + the report banner. */
   flag: string;
+  /**
+   * Plain-language failure detail rendered ONLY from fixed templates and validated
+   * fields (spec cross-model-reviewer-resolution-and-model §B): never copied
+   * provider text, so it can sit in a committed convergence report.
+   */
+  detail?: string;
+  /** Every model attempt this review made, in order (§C). */
+  attempts?: ReviewAttempt[];
+  /** Distinct effective models the account refused in this review (§C/§D). */
+  refusedModels?: string[];
   /**
    * Is this a CROSS-MODEL (non-Claude) reviewer result (REVIEWER-DOOR-REWIRING §5)?
    * Populated at construction from the framework registry. `aggregateRoundOutcomes`
@@ -1482,7 +1499,6 @@ const codexReviewer: SupportedReviewerFramework = {
     // below 0.166.0; judgeRoutedFeedbackReview accepts either id of that size.
     const baseModel = args.codexModelOverride ? resolveCliModelFlag(tier) : detection.model ?? resolveCliModelFlag(REVIEW_MODEL_TIER);
     const model = detection.binaryPath ? await codexModelForCliAsync(baseModel, detection.binaryPath, 'keep') : baseModel;
-    const tag = `cross-model:codex-cli:${model}`;
 
     // Fail-loud model canary (Piece 3): NEVER silently review with a
     // tier-word model — a fall-through 'capable' is a dead reviewer.
@@ -1517,39 +1533,65 @@ const codexReviewer: SupportedReviewerFramework = {
       };
     }
 
-    let raw: string;
-    try {
-      const lease = await routineCodexReviewLease(args.reviewerConfig, model);
-      raw = await provider.evaluate(args.promptText, {
-        ...(lease ? { accountOverride: lease.accountOverride, launchGuard: lease.launchGuard,
-          requiredRoute: { framework: CODEX_CLI_FRAMEWORK as typeof CODEX_CLI_FRAMEWORK, modelId: model } } : {}),
-        // The concrete id the canary checked and the outcome reports, so the
-        // strictly pinned call runs exactly the model this review is recorded as.
-        model: model as typeof tier,
-        strictModelPin: true,
-        timeoutMs: args.timeoutMs,
-        attribution: { component: 'crossModelReviewer' }, // attribution for /metrics/features
-      });
-    } catch (err) {
-      const reason = classifyReviewFailure(err);
-      return {
-        status: 'degraded',
-        framework: 'codex-cli',
-        model,
-        reason,
-        flag: `cross-model-review: codex-cli:${model} (degraded: ${reason})`,
-        crossFamily: true,
-      };
+    // One bounded retry onto the other reviewer-grade tier when the account
+    // refuses the model (§C): balanced <-> capable, through the same older-CLI
+    // mapping and canary; skipped when it resolves to the model that just failed.
+    const attempts: ReviewAttempt[] = [];
+    const refusedModels: string[] = [];
+    let currentModel = model;
+    let currentTier: 'balanced' | 'capable' = tier;
+    let raw: string | null = null;
+    for (let attempt = 0; attempt < 2 && raw === null; attempt++) {
+      try {
+        const lease = await routineCodexReviewLease(args.reviewerConfig, currentModel);
+        raw = await provider.evaluate(args.promptText, {
+          ...(lease ? { accountOverride: lease.accountOverride, launchGuard: lease.launchGuard,
+            requiredRoute: { framework: CODEX_CLI_FRAMEWORK as typeof CODEX_CLI_FRAMEWORK, modelId: currentModel } } : {}),
+          // The concrete id the canary checked and the outcome reports, so the
+          // strictly pinned call runs exactly the model this review is recorded as.
+          model: currentModel as typeof tier,
+          strictModelPin: true,
+          timeoutMs: args.timeoutMs,
+          attribution: { component: 'crossModelReviewer' }, // attribution for /metrics/features
+        });
+      } catch (err) {
+        const classified = classifyReviewFailureDetailed(err, { model: currentModel });
+        attempts.push({ model: currentModel, reason: classified.reason, detail: classified.detail });
+        const degraded = (): ReviewerResult => ({
+          status: 'degraded',
+          framework: 'codex-cli',
+          model: currentModel,
+          reason: classified.reason,
+          detail: classified.detail,
+          attempts: [...attempts],
+          ...(refusedModels.length ? { refusedModels: [...refusedModels] } : {}),
+          flag: `cross-model-review: codex-cli:${currentModel} (degraded: ${classified.reason})`,
+          crossFamily: true,
+        });
+        if (classified.reason !== 'model-unsupported') return degraded();
+        if (!refusedModels.includes(currentModel)) refusedModels.push(currentModel);
+        if (attempt === 1) return degraded();
+        const otherTier: 'balanced' | 'capable' = currentTier === 'balanced' ? 'capable' : 'balanced';
+        const otherBase = resolveCliModelFlag(otherTier);
+        const other = detection.binaryPath ? await codexModelForCliAsync(otherBase, detection.binaryPath, 'keep') : otherBase;
+        if (!isConcreteReviewerModel(other) || other === currentModel || refusedModels.includes(other)) return degraded();
+        currentModel = other;
+        currentTier = otherTier;
+      }
     }
+    // The loop returns on every failure, so raw is a string here.
+    const replyText: string = raw ?? '';
+    const ranTag = `cross-model:codex-cli:${currentModel}`;
 
-    const parsed = parseReviewerReply(raw, tag);
+    const parsed = parseReviewerReply(replyText, ranTag);
     return {
       status: 'ok',
       framework: 'codex-cli',
-      model,
+      model: currentModel,
       verdict: parsed.verdict,
       findings: [parsed],
-      flag: `cross-model-review: codex-cli:${model}`,
+      ...(attempts.length ? { attempts, refusedModels: [...refusedModels] } : {}),
+      flag: `cross-model-review: codex-cli:${currentModel}`,
       crossFamily: true,
     };
   },
@@ -1611,12 +1653,13 @@ const geminiReviewer: SupportedReviewerFramework = {
         attribution: { component: 'crossModelReviewer' }, // attribution for /metrics/features
       });
     } catch (err) {
-      const reason = classifyReviewFailure(err);
+      const { reason, detail } = classifyReviewFailureDetailed(err, { model });
       return {
         status: 'degraded',
         framework: 'gemini-cli',
         model,
         reason,
+        detail,
         flag: `cross-model-review: gemini-cli:${model} (degraded: ${reason})`,
         crossFamily: true,
       };
@@ -1709,12 +1752,16 @@ const claudeReviewer: SupportedReviewerFramework = {
           ? args.claudeProviderFactory()
           : buildIntelligenceProvider({ framework: 'claude-code' }));
     } catch (err) {
-      const reason = err instanceof ClaudeForbiddenError ? 'claude-forbidden' : classifyReviewFailure(err);
+      const classified = err instanceof ClaudeForbiddenError
+        ? { reason: 'claude-forbidden', detail: 'claude headless door forbidden here' }
+        : classifyReviewFailureDetailed(err, { model });
+      const reason = classified.reason;
       return {
         status: 'degraded',
         framework: 'claude-code',
         model,
         reason,
+        detail: classified.detail,
         flag: `clean-door-anthropic-review: claude-code:${model} (degraded: ${reason})`,
         crossFamily: false,
       };
@@ -1741,12 +1788,13 @@ const claudeReviewer: SupportedReviewerFramework = {
         attribution: { component: 'crossModelReviewer' },
       });
     } catch (err) {
-      const reason = classifyReviewFailure(err);
+      const { reason, detail } = classifyReviewFailureDetailed(err, { model });
       return {
         status: 'degraded',
         framework: 'claude-code',
         model,
         reason,
+        detail,
         flag: `clean-door-anthropic-review: claude-code:${model} (degraded: ${reason})`,
         crossFamily: false,
       };
@@ -1971,12 +2019,13 @@ const grokReviewer: SupportedReviewerFramework = {
       }
       raw = result.text;
     } catch (err) {
-      const reason = classifyReviewFailure(err);
+      const { reason, detail } = classifyReviewFailureDetailed(err, { model });
       return {
         status: 'degraded',
         framework: 'grok-build',
         model,
         reason,
+        detail,
         flag: `cross-model-review: grok-build:${model} (degraded: ${reason})`,
         crossFamily: true,
       };
@@ -2255,51 +2304,97 @@ export function detectAllCrossModelReviewers(
 
 // ── Failure classification ──────────────────────────────────────────────
 
+/** A classified provider failure: the coarse class plus a templated, copy-free detail (§B). */
+export interface ReviewFailureClassification {
+  reason: string;
+  detail: string;
+}
+
+// The exact wordings codex-cli 0.171.0 and gemini 0.71.1 emit (captured 2026-11-28).
+// They are used only to CHOOSE a class; no matched text is ever rendered.
+const CODEX_MODEL_UNSUPPORTED_RE = /model is not supported when using codex with a chatgpt account/i;
+const GEMINI_CLIENT_RETIRED_RE = /no longer supported for gemini code assist|migrate to the antigravity/i;
+
+/** The `message` field of a codex `{"type":"error"}` JSON line inside an error text, or null. */
+function codexJsonErrorMessage(text: string): string | null {
+  const start = text.indexOf('{"type":"error"');
+  if (start < 0) return null;
+  const end = text.indexOf('}', start);
+  if (end < 0) return null;
+  try {
+    const parsed = JSON.parse(text.slice(start, end + 1)) as { message?: unknown };
+    return typeof parsed.message === 'string' ? parsed.message : null;
+  } catch {
+    return null;
+  }
+}
+
+/** A numeric exit status carried by the error object or named in its message, else null. */
+function errorExitStatus(err: unknown): number | null {
+  if (err && typeof err === 'object') {
+    for (const key of ['exitCode', 'status', 'code'] as const) {
+      const v = (err as Record<string, unknown>)[key];
+      if (typeof v === 'number' && Number.isInteger(v)) return v;
+    }
+  }
+  const msg = err instanceof Error ? err.message : String(err);
+  const m = /\bexit(?:ed)?\s+(\d{1,3})\b/i.exec(msg);
+  return m ? Number(m[1]) : null;
+}
+
+/**
+ * Map a provider rejection into a coarse `degraded` reason AND a detail that is
+ * safe to commit: the detail is one of a closed set of templates filled with
+ * validated fields (the model id the reviewer passed, the error class name, the
+ * exit status, a diagnostic tag). Provider text is matched to pick the class and
+ * never rendered (spec cross-model-reviewer-resolution-and-model §B).
+ */
+export function classifyReviewFailureDetailed(err: unknown, context: { model?: string } = {}): ReviewFailureClassification {
+  const model = context.model && /^[A-Za-z0-9._-]{1,64}$/.test(context.model) ? context.model : 'unknown';
+  const name = err instanceof Error ? err.constructor.name : '';
+  if (name === 'GrokQuotaError' || name === 'QuotaError') {
+    return { reason: 'weekly-pool-exhausted', detail: 'weekly usage pool exhausted' };
+  }
+  if (name === 'GrokRateLimitError' || name === 'RateLimitError') {
+    return { reason: 'rate-limited', detail: 'rate limited by the provider' };
+  }
+
+  const msg = err instanceof Error ? err.message : String(err);
+  const lower = msg.toLowerCase();
+  const jsonMessage = codexJsonErrorMessage(msg);
+  if (CODEX_MODEL_UNSUPPORTED_RE.test(jsonMessage ?? '') || CODEX_MODEL_UNSUPPORTED_RE.test(msg)) {
+    return { reason: 'model-unsupported', detail: `codex refused model ${model} on this account` };
+  }
+  if (GEMINI_CLIENT_RETIRED_RE.test(msg)) {
+    return { reason: 'client-retired', detail: 'gemini client retired by the vendor' };
+  }
+  if (/weekly.?limit|out of usage/.test(lower)) {
+    return { reason: 'weekly-pool-exhausted', detail: 'weekly usage pool exhausted' };
+  }
+  if (/circuit breaker|rate.?limit|usage limit|quota|429|too many requests/.test(lower)) {
+    return { reason: 'rate-limited', detail: 'rate limited by the provider' };
+  }
+  if (/timed out|timeout|etimedout|killed/.test(lower)) {
+    return { reason: 'timeout', detail: 'provider call timed out' };
+  }
+  const exit = errorExitStatus(err);
+  let tag = '';
+  if (/enoent|command not found|no such file/.test(lower)) tag = ', binary-not-found';
+  else if (/eacces|permission denied/.test(lower)) tag = ', permission-denied';
+  else if (jsonMessage !== null) tag = ', codex-json-error';
+  const safeName = /^[A-Za-z0-9_$]{1,64}$/.test(name) ? name : 'Error';
+  return { reason: 'error', detail: `provider error (${safeName}, exit ${exit === null ? 'none' : exit}${tag})` };
+}
+
 /**
  * Map a provider rejection into a coarse `degraded` reason. The provider
  * surfaces timeouts, non-zero exits, and (via the circuit breaker) rate
  * limits as thrown Errors; we classify on the message text the same way the
- * rate-limit classifier does.
+ * rate-limit classifier does. The detail-carrying form is
+ * `classifyReviewFailureDetailed`.
  */
 export function classifyReviewFailure(err: unknown): string {
-  // ROUND-19: branch on the error TYPE before falling back to its message.
-  //
-  // The grok adapter already types weekly-pool exhaustion as a terminal
-  // QuotaError, and this function then re-derived a class by string-matching
-  // the message — throwing the type away. Measured: the two wordings grok's own
-  // regex was written for ("weekly limit reached for your plan", "you are out
-  // of usage for this week") both round-tripped to `error`, indistinguishable
-  // from a crash or a missing binary, while "rate limit exceeded" correctly
-  // gave `rate-limited` (the control proving this function CAN say something
-  // else). So the one stall class the spec calls unique to grok — the invisible
-  // weekly wall — reached the operator as a generic failure, and nothing marked
-  // the family terminal, so the next review retried straight back into it.
-  const name = err instanceof Error ? err.constructor.name : '';
-  if (name === 'GrokQuotaError' || name === 'QuotaError') return 'weekly-pool-exhausted';
-  if (name === 'GrokRateLimitError' || name === 'RateLimitError') return 'rate-limited';
-
-  const msg = err instanceof Error ? err.message : String(err);
-  const lower = msg.toLowerCase();
-  if (/weekly.?limit|out of usage/.test(lower)) {
-    // Message-shaped fallback, deliberately NARROW: only the two wordings grok
-    // actually emits for a weekly-pool wall. The first draft also matched
-    // `usage limit`, which reclassified a pre-existing documented behaviour
-    // ("usage limit reached" → rate-limited) that an existing test pins. A
-    // rate limit clears on its own and a weekly wall does not, so widening the
-    // wall's net to swallow an ambiguous phrase trades one misdiagnosis for
-    // another — the exact shape this fix exists to remove.
-    return 'weekly-pool-exhausted';
-  }
-  // `usage limit` stays HERE, where it was: it is ambiguous, the pre-existing
-  // behaviour classified it as rate-limited, and a documented behaviour should
-  // not change as a side effect of adding a narrower class beside it.
-  if (/circuit breaker|rate.?limit|usage limit|quota|429|too many requests/.test(lower)) {
-    return 'rate-limited';
-  }
-  if (/timed out|timeout|etimedout|killed/.test(lower)) {
-    return 'timeout';
-  }
-  return 'error';
+  return classifyReviewFailureDetailed(err).reason;
 }
 
 // ── Reviewer reply parsing ──────────────────────────────────────────────
@@ -3038,6 +3133,89 @@ export interface FrameworkActivationObservation {
   ts?: string;
   /** framework id → was it available/active at observation time. */
   frameworks: Record<string, boolean>;
+  /** framework id → why it is recorded inactive (an outcome class), when known (§D). */
+  reasons?: Record<string, string>;
+}
+
+/** The result classes a review outcome record may carry (§D). */
+export type FrameworkOutcomeResult =
+  | 'ok' | 'model-unsupported' | 'client-retired' | 'weekly-pool-exhausted' | 'rate-limited' | 'timeout' | 'error';
+
+/**
+ * One real review's outcome for one framework (§D). Written beside the detection
+ * observations in the same history file; `wasNonClaudeFrameworkActiveWithin`
+ * ignores it (no `frameworks` object), so it can never lift the mandate.
+ */
+export interface FrameworkOutcomeRecord {
+  kind: 'outcome';
+  ts: string;
+  framework: string;
+  /** One convergence; minted by /spec-converge and passed to every round. */
+  runId?: string;
+  specHash?: string;
+  result: FrameworkOutcomeResult;
+  model?: string;
+  /** Distinct effective models the account refused in this review. */
+  refusedModels?: string[];
+}
+
+const ACTIVATION_HISTORY_LOCK_TRIES = 40;
+const ACTIVATION_HISTORY_LOCK_WAIT_MS = 50;
+const ACTIVATION_HISTORY_LOCK_STALE_MS = 10_000;
+
+/**
+ * Hold an exclusive lock file for the whole read-modify-write of the history
+ * (§D): two concurrent writers must neither drop an in-window activation (which
+ * would lift the mandate) nor drop a recovery `ok`. Bounded wait; a lock older
+ * than ten seconds is treated as abandoned.
+ */
+function withActivationHistoryLock<T>(file: string, fn: () => T): T {
+  const lockPath = `${file}.lock`;
+  let fd: number | null = null;
+  for (let attempt = 0; attempt < ACTIVATION_HISTORY_LOCK_TRIES && fd === null; attempt++) {
+    try {
+      fd = fs.openSync(lockPath, 'wx');
+    } catch {
+      try {
+        const age = Date.now() - fs.statSync(lockPath).mtimeMs;
+        if (age > ACTIVATION_HISTORY_LOCK_STALE_MS) {
+          // Rename first: only one waiter wins the rename, so a fresh lock made by
+          // another waiter in between is never removed by mistake.
+          const stale = `${lockPath}.stale-${process.pid}-${Date.now()}`;
+          fs.renameSync(lockPath, stale);
+          SafeFsExecutor.safeUnlinkSync(stale, { operation: 'crossModelReviewer:stale-activation-history-lock' });
+          continue;
+        }
+      } catch { /* lock vanished between attempts */ }
+      const until = Date.now() + ACTIVATION_HISTORY_LOCK_WAIT_MS;
+      while (Date.now() < until) { /* bounded spin; the writer is tiny and synchronous */ }
+    }
+  }
+  try {
+    return fn();
+  } finally {
+    if (fd !== null) {
+      try { fs.closeSync(fd); } catch { /* already closed */ }
+      try { SafeFsExecutor.safeUnlinkSync(lockPath, { operation: 'crossModelReviewer:release-activation-history-lock' }); } catch { /* already removed */ }
+    }
+  }
+}
+
+function appendActivationHistoryLine(file: string, entry: string): void {
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  withActivationHistoryLock(file, () => {
+    let lines: string[] = [];
+    try {
+      lines = fs.readFileSync(file, 'utf-8').split('\n').filter((l) => l.trim().length > 0);
+    } catch {
+      // first write
+    }
+    lines.push(entry);
+    if (lines.length > ACTIVATION_HISTORY_MAX_LINES) {
+      lines = lines.slice(-ACTIVATION_HISTORY_MAX_LINES);
+    }
+    fs.writeFileSync(file, lines.join('\n') + '\n', 'utf-8');
+  });
 }
 
 /** Max JSONL lines retained in the activation-history file. */
@@ -3064,22 +3242,93 @@ export function recordFrameworkActivationObservation(
   observation: FrameworkActivationObservation,
 ): void {
   const file = activationHistoryPath(stateDir);
-  fs.mkdirSync(path.dirname(file), { recursive: true });
   const entry = JSON.stringify({
+    kind: 'observation',
     ts: observation.ts ?? new Date().toISOString(),
     frameworks: observation.frameworks,
+    ...(observation.reasons && Object.keys(observation.reasons).length ? { reasons: observation.reasons } : {}),
   });
-  let lines: string[] = [];
+  appendActivationHistoryLine(file, entry);
+}
+
+/** Record one real review's outcome for one framework (§D). */
+export function recordFrameworkOutcome(
+  stateDir: string,
+  outcome: Omit<FrameworkOutcomeRecord, 'kind' | 'ts'> & { ts?: string },
+): void {
+  const file = activationHistoryPath(stateDir);
+  const entry = JSON.stringify({
+    kind: 'outcome',
+    ts: outcome.ts ?? new Date().toISOString(),
+    framework: outcome.framework,
+    ...(outcome.runId ? { runId: outcome.runId } : {}),
+    ...(outcome.specHash ? { specHash: outcome.specHash } : {}),
+    result: outcome.result,
+    ...(outcome.model ? { model: outcome.model } : {}),
+    ...(outcome.refusedModels && outcome.refusedModels.length ? { refusedModels: outcome.refusedModels } : {}),
+  });
+  appendActivationHistoryLine(file, entry);
+}
+
+function readOutcomeRecords(stateDir: string): FrameworkOutcomeRecord[] {
+  const out: FrameworkOutcomeRecord[] = [];
+  let raw = '';
   try {
-    lines = fs.readFileSync(file, 'utf-8').split('\n').filter((l) => l.trim().length > 0);
+    raw = fs.readFileSync(activationHistoryPath(stateDir), 'utf-8');
   } catch {
-    // No file yet — first observation.
+    return out;
   }
-  lines.push(entry);
-  if (lines.length > ACTIVATION_HISTORY_MAX_LINES) {
-    lines = lines.slice(-ACTIVATION_HISTORY_MAX_LINES);
+  for (const line of raw.split('\n')) {
+    if (!line.trim()) continue;
+    try {
+      const parsed = JSON.parse(line) as Partial<FrameworkOutcomeRecord>;
+      if (parsed.kind === 'outcome' && typeof parsed.framework === 'string' && typeof parsed.result === 'string' && typeof parsed.ts === 'string') {
+        out.push(parsed as FrameworkOutcomeRecord);
+      }
+    } catch {
+      // malformed line: skip, as the activation reader does
+    }
   }
-  fs.writeFileSync(file, lines.join('\n') + '\n', 'utf-8');
+  return out;
+}
+
+/** The latest review outcome per framework, or an empty map (§D). */
+export function latestFrameworkOutcomes(stateDir: string): Record<string, FrameworkOutcomeRecord> {
+  const latest: Record<string, FrameworkOutcomeRecord> = {};
+  for (const rec of readOutcomeRecords(stateDir)) {
+    const prev = latest[rec.framework];
+    if (!prev || rec.ts >= prev.ts) latest[rec.framework] = rec;
+  }
+  return latest;
+}
+
+/**
+ * Why a framework counts as inactive from its latest outcome (§D): a retired
+ * client, or an account that refused at least two distinct effective models.
+ * One refused model (e.g. a `--codex-model sol` run) is never enough. Null when
+ * the framework is not inactive by outcome.
+ */
+export function frameworkInactiveReason(outcome: FrameworkOutcomeRecord | undefined): string | null {
+  if (!outcome) return null;
+  if (outcome.result === 'client-retired') return 'client-retired';
+  if (outcome.result === 'model-unsupported' && (outcome.refusedModels?.length ?? 0) >= 2) return 'model-unsupported';
+  return null;
+}
+
+/**
+ * Should round 2+ of THIS convergence skip a family (§D)? Only when an outcome
+ * with the same runId already shows that family retired or refused on two
+ * distinct effective models in this convergence; other convergences on the
+ * machine never change the decision.
+ */
+export function runSkipReason(stateDir: string, runId: string, framework: string): string | null {
+  for (const rec of readOutcomeRecords(stateDir)) {
+    if (rec.runId === runId && rec.framework === framework) {
+      const reason = frameworkInactiveReason(rec);
+      if (reason) return reason;
+    }
+  }
+  return null;
 }
 
 /**
