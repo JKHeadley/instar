@@ -37,6 +37,8 @@ export interface LineStewardRouteDeps {
   fences: () => FenceStore | null;
   config: () => ResolvedSelfHealConfig;
   selfMachineId: string;
+  /** The peer half's view (pending repair, last wait, local attempts); null on the lead or when the updater seams are absent. */
+  peerView?: () => unknown;
   /** The Local Verify service's own peer-status fields, when the service was built. */
   servicePeerStatus: () => Record<string, unknown> | null;
   lease?: { holdsLease(): boolean; holderMachineId(): string | null; leaseEpoch(): number | null };
@@ -123,7 +125,7 @@ export function registerLineStewardRoutes(router: Router, d: LineStewardRouteDep
     if (!steward) { next(); return; }
     const ext = steward.selfExtension();
     const base = d.servicePeerStatus();
-    res.json({ ...(base ?? {}), ...ext, enabled: base ? (base.enabled as boolean) : ext.enabled, serviceBuilt: base !== null });
+    res.json({ ...(base ?? {}), ...ext, enabled: base ? (base.enabled as boolean) : ext.enabled, serviceBuilt: base !== null, steward: d.peerView?.() ?? null });
   });
 
   router.post('/local-verify/peer/probe', (req: Request, res: Response) => {

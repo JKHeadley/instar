@@ -88,6 +88,9 @@ const BLOCKED_PATH_PREFIXES = new Set([
   // Line Steward fence records (test-machine-version-self-heal A2): a record is meaningful only beside
   // the config it binds to; a restored or synced foreign copy must never become a fence.
   'state/local-verify/peer-fences.json',
+  // Line Steward peer half (Part B): a staged repair describes this machine's own shadow install.
+  'state/local-verify/steward-pending.json',
+  'state/local-verify/steward-attempts.json',
   // SelfActionGovernor durable admission-state snapshot + telemetry aggregates
   // (unified-self-action-backpressure FD14/INT7-3): per-machine count-window
   // state. Backups replicate to paired machines, where a RECENT foreign

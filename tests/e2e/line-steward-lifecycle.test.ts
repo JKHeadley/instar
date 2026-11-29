@@ -54,21 +54,30 @@ afterEach(() => {
 interface Instance { machineId: string; stateDir: string; live: LiveConfig; runtime: LineStewardRuntime; url: string; sent: Array<{ session: string; subject: string; body: string }>; identity: import('../../src/core/MachineIdentity.js').MachineIdentity; setPeers: (l: Array<{ machineId: string; url: string }>) => void }
 
 /** The machine id is the real identity's (generated); `label` only names the temp dir. */
-async function instance(o: { label: string; lead: () => { holder: string; epoch: number }; now: () => number; runningVersion?: string; capacityOf?: (id: string) => import('../../src/core/types.js').MachineCapacity | null; memoryOf?: (id: string) => string | null; knownPeers?: Array<import('../../src/core/MachineIdentity.js').MachineIdentity> }): Promise<Instance> {
-  const home = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), `ls-e2e-${o.label}-`)));
-  dirs.push(home);
+async function instance(o: { label: string; lead: () => { holder: string; epoch: number }; now: () => number; runningVersion?: string; capacityOf?: (id: string) => import('../../src/core/types.js').MachineCapacity | null; memoryOf?: (id: string) => string | null; knownPeers?: Array<import('../../src/core/MachineIdentity.js').MachineIdentity>;
+  /** Reuse an earlier instance's home (the "same machine after a restart" shape); the identity is read back, not regenerated. */
+  home?: string;
+  /** The verifier files this machine runs (a modified copy makes a real fingerprint skew). */
+  verifierDir?: string;
+  /** Peer half: the updater seams; absent ⇒ lead half only. */
+  updater?: Parameters<typeof buildLineSteward>[0]['updater'];
+  applyExact?: Parameters<typeof buildLineSteward>[0]['applyExact'];
+  drained?: () => boolean;
+}): Promise<Instance> {
+  const home = o.home ?? fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), `ls-e2e-${o.label}-`)));
+  if (!o.home) dirs.push(home);
   const stateDir = path.join(home, '.instar');
   fs.mkdirSync(path.join(stateDir, 'state', 'local-verify'), { recursive: true });
   fs.mkdirSync(path.join(stateDir, 'logs'), { recursive: true });
   // A real machine identity, so the peer's probe answers and the lead's advert block are signed with real keys,
   // and the other machine's identity registered as a paired peer so its signatures verify here.
   const ids = new MachineIdentityManager(stateDir);
-  const identity = await ids.generateIdentity({ name: o.label });
+  const identity = o.home ? ids.loadIdentity() : await ids.generateIdentity({ name: o.label });
   for (const known of o.knownPeers ?? []) new IdentityStore({ stateDir }).apply({ identity: known, scope: 'remote', actor: 'test-pair', path: 'pair' });
   const machineId = identity.machineId;
   const sent: Instance['sent'] = [];
   const peersRef: { list: Array<{ machineId: string; url: string }> } = { list: [] };
-  fs.writeFileSync(path.join(stateDir, 'config.json'), JSON.stringify({
+  if (!o.home) fs.writeFileSync(path.join(stateDir, 'config.json'), JSON.stringify({
     projectName: 'echo', developmentAgent: true, authToken: AUTH,
     monitoring: { localVerify: { enabled: true, peer: { enabled: true }, operatorSession: 'echo-chief-of-staff', selfHeal: { tickMs: 60_000, closeHysteresisMs: 60_000 } } },
   }, null, 2));
@@ -88,10 +97,15 @@ async function instance(o: { label: string; lead: () => { holder: string; epoch:
     service: () => ({
       peersInfo: () => ({ configured: [] }),
       peerStatus: () => ({ enabled: live.get<boolean>('monitoring.localVerify.peer.enabled', false) === true, inFlight: null, verifierVersion: runtime.steward.selfExtension().verifier?.verifierVersion ?? 'vh3:unknown', policyHash: runtime.steward.selfExtension().verifier?.policyHash ?? '0'.repeat(64), slotBusy: false }),
+      drained: () => o.drained?.() ?? true,
+      setStewardPause: () => {},
     }),
     send: async (session, subject, body) => { sent.push({ session, subject, body }); return { phase: 'delivered' }; },
     attention: () => {}, audit: () => {}, meshSignedRead: null, poolMachines: () => [machineId],
-    verifierDir: installedVerifierDir(), now: o.now,
+    verifierDir: o.verifierDir ?? installedVerifierDir(), now: o.now,
+    ...(o.updater ? { updater: o.updater } : {}),
+    ...(o.applyExact ? { applyExact: o.applyExact } : {}),
+    peerUrl: (id) => peersRef.list.find((p) => p.machineId === id)?.url ?? null,
   });
   // Memory pressure comes from the pool registry in production; the test injects it through the deps the wiring built.
   if (o.memoryOf) (runtime.steward as unknown as { d: { memoryReason: (id: string) => string | null } }).d.memoryReason = o.memoryOf;
@@ -218,5 +232,87 @@ describe('Line Steward lifecycle (two instances over real HTTP)', () => {
     const cls = classifyMachine({ fetched: parseFetchedPeerStatus(200, { enabled: true, serviceBuilt: true, verifierVersion: 'vh3:' + 'f'.repeat(32), policyHash: 'e'.repeat(64) }), breakerOpen: false, lead: lead.runtime.steward.selfExtension().verifier, memoryReason: null, verifierHold: false });
     expect(cls.causes).toEqual(['components-unavailable']);
     expect(cls.reasons.map((r) => r.code)).toEqual(['skew:components-unavailable']);
+  });
+  it('peer half: a machine whose verifier files and version differ heals itself to the lead\'s exact version, reserving every step with the lead, and reports repaired after its restart', async () => {
+    let nowMs = Date.parse('2026-11-29T06:00:00Z');
+    const now = () => nowMs;
+    const leadRef = { holder: '', epoch: 12 };
+    let leadBlockRef: () => import('../../src/localVerify/lineSteward/verifierAdvert.js').VerifierAdvertBlock | null = () => null;
+    const calls: Array<Record<string, unknown>> = [];
+    let committed: ((v: string) => void) | null = null;
+    let peerVersion = '1.3.2133';
+    let holds: unknown[] = [];
+    const updater = {
+      requestStewardRestart: async (version: string, opts: { reason: string; episodeId: string }) => { calls.push({ kind: 'restart', version, ...opts }); committed?.(version); return { requested: true, deferred: false }; },
+      setRestartCommittedListener: (fn: ((v: string) => void) | null) => { committed = fn; },
+      rollback: async () => { calls.push({ kind: 'rollback' }); peerVersion = '1.3.2133'; return { ok: true }; },
+    };
+    let leadRowAtInstall: Array<[string, string, string]> | null = null;
+    const applyExact = async (version: string, opts: { reason: string; episodeId?: string }) => {
+      // What the lead's row holds at the moment the install starts: the reservation must already be there.
+      leadRowAtInstall = (lead.runtime.steward.view().skew.open[peer.machineId]?.attempts ?? []).map((a) => [a.kind, a.outcome, a.reason] as [string, string, string]);
+      calls.push({ kind: 'install', version, ...opts }); peerVersion = version; committed?.(version); return { ok: true, previousVersion: '1.3.2133', newVersion: version, restartRequested: true };
+    };
+    const capacityOf = (id: string) => (id === leadRef.holder ? ({ coherenceAdvert: { verifier: leadBlockRef() ?? undefined } } as unknown as import('../../src/core/types.js').MachineCapacity) : null);
+    const peer = await instance({ label: 'peer2', lead: () => leadRef, now, runningVersion: peerVersion, updater, applyExact, drained: () => holds.length === 0, capacityOf });
+    const lead = await instance({ label: 'lead2', lead: () => leadRef, now, runningVersion: '1.3.2140', knownPeers: [peer.identity] });
+    // The peer runs an OLDER build: its live components (what its probe answers and its steward compares) carry the
+    // older version and a different verifier hash, as an older install's files would. After the "restart" the same home
+    // computes its components fresh from the installed files, which then equal the lead's.
+    const pristine = (await peer.runtime.componentsReady)!;
+    const skewed = { ...pristine, instarVersion: '1.3.2133', verifierVersion: 'vh3:' + '9'.repeat(32), verifierManifestHash: '8'.repeat(64) };
+    (peer.runtime.steward as unknown as { d: { selfComponents: () => unknown } }).d.selfComponents = () => skewed;
+    (peer.runtime.peer as unknown as { d: { selfComponents: () => unknown } }).d.selfComponents = () => skewed;
+    new IdentityStore({ stateDir: peer.stateDir }).apply({ identity: lead.identity, scope: 'remote', actor: 'test-pair', path: 'pair' });
+    leadRef.holder = lead.machineId;
+    let beat = 0;
+    leadBlockRef = () => lead.runtime.advertBlock(++beat);
+    lead.setPeers([{ machineId: peer.machineId, url: peer.url }]);
+    peer.setPeers([{ machineId: lead.machineId, url: lead.url }]);
+    const m_peer = peer.machineId;
+    const auth = { Authorization: `Bearer ${AUTH}` };
+
+    // 1. The lead's probe sees the skew and opens a row (causes: the version; the files follow it).
+    await lead.runtime.steward.tick();
+    const row = lead.runtime.steward.view().skew.open[m_peer];
+    expect(row).toBeDefined();
+    expect(row.causes).toEqual(['instar-version']);
+    // The machine is OUT of line: the verifier hash differs.
+    expect(lead.runtime.steward.view().episodes.machines[m_peer].open!.reasons.map((r) => r.code)).toEqual(['skew:instar-version']);
+
+    // 2. The peer's steward: three agreeing beats of the lead's signed block, then a run is in flight → it waits, admission closed.
+    holds = [{ name: 'local-verify:pr-9' }];
+    for (let i = 0; i < 3; i++) { await peer.runtime.peer!.tick(); nowMs += 60_000; }
+    expect(peer.runtime.peer!.view().lastWaiting).toBe('draining');
+    expect(calls).toEqual([]);
+
+    // 3. Drained: reservation reaches the lead over HTTP (signed with the peer's real key), then the install, then the committed restart.
+    holds = [];
+    const r = await peer.runtime.peer!.tick();
+    expect(r).toMatchObject({ acted: true, action: 'installed-restart-requested' });
+    expect(calls.map((c) => c.kind)).toEqual(['install']);
+    expect(calls[0]).toMatchObject({ version: '1.3.2140', reason: 'line-steward', episodeId: row.episodeId });
+    // The wait was reported too (one record per change of reason), and the reservation was ON THE LEAD when the install started.
+    expect(leadRowAtInstall).toEqual([['waiting', 'waiting', 'waiting:draining'], ['reservation', 'waiting', 'install-staged']]);
+    const peerStatus = await request(peer.url).get('/local-verify/peer-status').set(auth).expect(200);
+    expect(peerStatus.body.steward.pending).toMatchObject({ episodeId: row.episodeId, targetVersion: '1.3.2140', committed: true });
+
+    // 4. "Restart": the same home comes back on the lead's version with the pristine verifier files.
+    peer.runtime.stop();
+    nowMs += 30_000;
+    const peerAfter = await instance({ label: 'peer2', home: path.dirname(peer.stateDir), lead: () => leadRef, now, runningVersion: peerVersion, updater, applyExact, drained: () => holds.length === 0, capacityOf });
+    peerAfter.setPeers([{ machineId: lead.machineId, url: lead.url }]);
+    expect(peerAfter.machineId).toBe(m_peer);
+    await peerAfter.runtime.peer!.tick(); // the post-boot re-check runs first
+    expect(peerAfter.runtime.peer!.view().pending).toBeNull();
+    expect(calls.map((c) => c.kind)).toEqual(['install']); // no rollback: the live components match the lead's
+    const after = lead.runtime.steward.view().skew.open[m_peer];
+    expect(after.attempts.filter((a) => a.kind !== 'waiting').map((a) => [a.kind, a.outcome, a.reason])).toEqual([['reservation', 'waiting', 'install-staged'], ['outcome', 'ok', 'repaired-match']]);
+    // 5. The lead's next tick sees matching components and closes the row: back in line, no alarm ever sent.
+    //    (A real restart keeps the machine's address; here the restarted instance listens on a new port.)
+    lead.setPeers([{ machineId: m_peer, url: peerAfter.url }]);
+    nowMs += 60_000; await lead.runtime.steward.tick();
+    expect(lead.runtime.steward.view().skew.open[m_peer]).toBeUndefined();
+    expect(lead.sent.filter((m) => m.subject.includes('out of the verify line'))).toEqual([]);
   });
 });

@@ -3470,6 +3470,24 @@
         "maxRecords": 16,
         "note": "At most 16 active records (the seventeenth is refused and alarmed); lifted records leave the file for the audit log. Machine-local justification: the record binds to this machine's own config bit (physical-credential-locality of the verifier role)."
       }
+    },
+    {
+      "category": "local-verify-steward-peer",
+      "description": "Line Steward peer half state (docs/specs/test-machine-version-self-heal.md Part B): the one pending repair this machine has staged (episode, lead epoch, target version, the fence records to lift inside the committed restart, whether the restart committed), read back after boot to re-check or roll back; and this machine's bounded local attempt log (reservations, outcomes, waits), the fallback budget source when the lead's skew row cannot be read. Machine-local by construction: it describes an install staged on this machine's own shadow directory; a copy on another machine would describe nothing real. Excluded from backup for the same reason.",
+      "scope": "machine-local",
+      "freshness": "live",
+      "conflictShape": "single-writer",
+      "transport": "none",
+      "paths": [
+        "state/local-verify/steward-pending.json",
+        "state/local-verify/steward-attempts.json"
+      ],
+      "grandfathered": false,
+      "retention": {
+        "class": "fixed-cardinality",
+        "maxRecords": 50,
+        "note": "One pending repair at a time (cleared after the post-boot re-check); the attempt log keeps the newest 50 entries. Machine-local justification: physical-credential-locality of the shadow install and the verifier role config bit."
+      }
     }
   ]
 }

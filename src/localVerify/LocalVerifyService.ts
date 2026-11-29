@@ -916,6 +916,16 @@ export class LocalVerifyService {
   private readonly seams: LocalVerifyServiceSeams;
   /** Late-bound rule (b) source (the AutoUpdater is wired after the service is built). */
   setUpdatePendingProvider(fn: (() => UpdatePendingState | null) | null): void { this.updateProvider = fn; }
+  /** test-machine-version-self-heal B2: the Line Steward closes admission through the same pause the updater uses. */
+  setStewardPause(fn: (() => boolean) | null): void { this.stewardPause = fn; }
+  /**
+   * B2 drain: no run in flight or starting, no peer run, no foreign suite holder. Read by the steward AFTER its
+   * pause is set, so nothing can be admitted between the two (the pause is not folded in here, unlike slotBusy).
+   */
+  drained(): boolean {
+    return !this.inFlight && !this.starting && this.peerState.current?.state !== 'running' && this.seams.foreignSuiteHolders().length === 0;
+  }
+  private stewardPause: (() => boolean) | null = null;
   private readonly now: () => number;
   private readonly policyHash: string;
   private readonly queue: QueueEntry[] = [];
@@ -4199,7 +4209,9 @@ export class LocalVerifyService {
     const plannedRestartPause = restart.pending && (restart.deferredDelivery === true
       || (restart.pendingSinceMs !== null
         && decideUpdatePause({ pending: true, pendingSinceMs: restart.pendingSinceMs, otherBlockers: false }, now, VERIFY_RESTART_HOLD_MS)));
-    const paused = decideUpdatePause(state, now) || plannedRestartPause;
+    let stewardPaused = false;
+    try { stewardPaused = this.stewardPause?.() === true; } catch { stewardPaused = false; } // @silent-fallback-ok — an erroring steward never pauses the line by accident
+    const paused = decideUpdatePause(state, now) || plannedRestartPause || stewardPaused;
     if (this.pausedSince !== null) {
       const dt = Math.max(0, now - this.pausedSince);
       for (const e of this.queue) if (e.kind !== 'main') e.pausedMs = (e.pausedMs ?? 0) + dt;

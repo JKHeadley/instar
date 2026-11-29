@@ -19,6 +19,7 @@ import { installedVerifierDir } from '../verifierVersion.js';
 import { resolveSelfHealConfig, type ResolvedSelfHealConfig, type SelfHealConfigBlock } from './config.js';
 import { FenceStore, type FenceConfigPort } from './fenceStore.js';
 import { LineSteward } from './LineSteward.js';
+import { PeerSteward } from './PeerSteward.js';
 import type { LineStewardRouteDeps } from './lineStewardRoutes.js';
 import { createLineEpisodesPullHandler, parseLineEpisodesPullAnswer } from './lineEpisodesPull.js';
 import { buildVerifierAdvert, componentsOfAdvert, processBootId, verifyVerifierAdvert, type VerifierAdvertBlock } from './verifierAdvert.js';
@@ -43,7 +44,21 @@ export interface LineStewardWiringOpts {
     peersInfo(): { configured: Array<{ machineId: string; healthy: boolean; openUntil: string | null }> };
     peerStatus(): Record<string, unknown>;
     verifierHeld?: () => boolean;
+    /** B2 drain: no run in flight or starting, no peer run, no foreign suite holder (read after the pause is set). */
+    drained?: () => boolean;
+    /** B2: the steward's admission close rides the updater's pause. */
+    setStewardPause?: (fn: (() => boolean) | null) => void;
   } | null;
+  /** Peer half (PR 2): the updater seams; absent ⇒ the peer half does not run (lead half still does). */
+  updater?: {
+    requestStewardRestart: (version: string, opts: { reason: string; episodeId: string }) => Promise<{ requested: boolean; deferred: boolean }>;
+    setRestartCommittedListener: (fn: ((version: string) => void) | null) => void;
+    rollback: () => Promise<{ ok: boolean; detail?: string }>;
+  };
+  /** This machine's own memory pressure (machine care); true ⇒ the peer half applies nothing. */
+  selfMemoryHold?: () => boolean;
+  /** The URL this machine reaches another machine's server at (the pool's own addresses). */
+  peerUrl?: (machineId: string) => string | null;
   /** The agent-message sender; `delivered`/`read` is sent. */
   send: (session: string, subject: string, body: string) => Promise<{ phase?: string } | null | undefined>;
   attention: (key: string, detail: Record<string, unknown>) => void;
@@ -61,6 +76,10 @@ export interface LineStewardWiringOpts {
 
 export interface LineStewardRuntime {
   steward: LineSteward;
+  /** The peer half; null when the updater seams were not passed. */
+  peer: PeerSteward | null;
+  /** The lead's accepted block as this machine sees it (null on the lead itself). */
+  leadBlock: () => VerifierAdvertBlock | null;
   fences: FenceStore;
   routeDeps: LineStewardRouteDeps;
   /** The lead's signed block for this machine's heartbeat, or null when no components/signer yet. */
@@ -210,11 +229,13 @@ export function buildLineSteward(o: LineStewardWiringOpts): LineStewardRuntime {
     enabled,
   });
 
+  const peerRef: { peer: PeerSteward | null } = { peer: null };
   const routeDeps: LineStewardRouteDeps = {
     steward: () => (enabled() ? steward : null),
     fences: () => fences,
     config,
     selfMachineId: o.machineId,
+    peerView: () => peerRef.peer?.view() ?? null,
     servicePeerStatus: () => o.service()?.peerStatus() ?? null,
     ...(o.lease ? { lease: o.lease } : {}),
     ...(o.verifyOperatorSession ? { verifyOperatorSession: o.verifyOperatorSession } : {}),
@@ -238,6 +259,45 @@ export function buildLineSteward(o: LineStewardWiringOpts): LineStewardRuntime {
 
   const pullHandler = createLineEpisodesPullHandler({ selfMachineId: o.machineId, view: () => (enabled() ? steward.view() : null) });
 
+  // ── Peer half (spec Part B) ──
+  const leadUrl = (): string | null => { const h = o.lease?.holderMachineId() ?? null; return h && h !== o.machineId && o.peerUrl ? o.peerUrl(h) : null; };
+  const peer: PeerSteward | null = o.updater && o.lease ? new PeerSteward({
+    stateDir: o.stateDir, machineId: o.machineId, config, now, lease: o.lease,
+    leadBlock, selfComponents: () => components, installedVersion: o.installedVersion, runningVersion: o.runningVersion,
+    fences, memoryHold: () => o.selfMemoryHold?.() === true,
+    drained: () => {
+      const svc = o.service();
+      if (!svc) return true; // no service: nothing can be running here
+      if (svc.drained) return svc.drained();
+      const st = svc.peerStatus() as { inFlight?: unknown };
+      return !st.inFlight;
+    },
+    setPause: (on) => { o.service()?.setStewardPause?.(on ? () => true : null); },
+    applyExact: async (version, opts) => {
+      if (!o.applyExact) return { ok: false, reason: 'updater-unavailable' };
+      const r = await o.applyExact(version, opts) as { ok?: boolean; reason?: string; detail?: string; restartRequested?: boolean } | null;
+      return { ok: r?.ok === true, ...(r?.reason ? { reason: r.reason } : {}), ...(r?.detail ? { detail: r.detail } : {}), ...(r?.restartRequested !== undefined ? { restartRequested: r.restartRequested } : {}) };
+    },
+    requestRestart: (opts) => o.updater!.requestStewardRestart(o.runningVersion() ?? '0.0.0', opts),
+    rollback: () => o.updater!.rollback(),
+    readLeadRow: async () => {
+      const url = leadUrl();
+      if (!url) return null;
+      const r = await call(`${url}/local-verify/skew`, { method: 'GET' });
+      if (!r || r.status !== 200 || !r.body || typeof r.body !== 'object') return null;
+      const b = r.body as { skew?: { open?: Record<string, import('./lineState.js').SkewRow> }; episodes?: { historyNotRecovered?: boolean } };
+      return { row: b.skew?.open?.[o.machineId] ?? null, historyNotRecovered: b.episodes?.historyNotRecovered === true };
+    },
+    postAttempt: (body) => { const url = leadUrl(); return url ? call(`${url}/local-verify/skew/${encodeURIComponent(o.machineId)}/attempt`, { method: 'POST', body: JSON.stringify(body) }) : Promise.resolve(null); },
+    signer,
+    selfStatus: () => { const e = steward.selfExtension(); return { bootedAt: e.bootedAt, liftedAt: e.liftedAt }; },
+    noteLifted: () => steward.noteLifted(),
+    setQuiesced: (v) => steward.setQuiesced(v),
+    audit: o.audit, attention: o.attention, enabled,
+  }) : null;
+  peerRef.peer = peer;
+  if (peer && o.updater) o.updater.setRestartCommittedListener((version) => peer.onRestartCommitted(version));
+
   const advertBlock = (beatSeq: number): VerifierAdvertBlock | null => {
     if (!components || !signer) return null;
     if (!(o.lease ? o.lease.holdsLease() : true)) return null; // only the lead advertises a verifier block
@@ -249,8 +309,9 @@ export function buildLineSteward(o: LineStewardWiringOpts): LineStewardRuntime {
   };
 
   let timer: ReturnType<typeof setInterval> | null = null;
+  let peerTimer: ReturnType<typeof setInterval> | null = null;
   return {
-    steward, fences, routeDeps, advertBlock, pullHandler, componentsReady, config, enabled,
+    steward, peer, leadBlock, fences, routeDeps, advertBlock, pullHandler, componentsReady, config, enabled,
     start() {
       if (timer) return;
       const rec = fences.recoverAtBoot();
@@ -259,7 +320,13 @@ export function buildLineSteward(o: LineStewardWiringOpts): LineStewardRuntime {
       const tickMs = config().tickMs;
       timer = setInterval(() => { void steward.tick().catch((err) => o.audit({ event: 'line-steward-tick-error', error: err instanceof Error ? err.constructor.name : 'Error' })); }, tickMs);
       timer.unref();
+      if (peer) {
+        // The peer half starts once the components exist (its first tick runs the post-boot re-check).
+        void componentsReady.then(() => { void peer.tick().catch((err) => o.audit({ event: 'peer-steward-tick-error', error: err instanceof Error ? err.constructor.name : 'Error' })); });
+        peerTimer = setInterval(() => { void peer.tick().catch((err) => o.audit({ event: 'peer-steward-tick-error', error: err instanceof Error ? err.constructor.name : 'Error' })); }, tickMs);
+        peerTimer.unref();
+      }
     },
-    stop() { if (timer) { clearInterval(timer); timer = null; } },
+    stop() { if (timer) { clearInterval(timer); timer = null; } if (peerTimer) { clearInterval(peerTimer); peerTimer = null; } },
   };
 }

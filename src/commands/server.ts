@@ -27946,7 +27946,20 @@ export async function startServer(options: StartOptions): Promise<void> {
             runningVersion: () => ProcessIntegrity.getInstance()?.runningVersion ?? config.version ?? null,
             installedVersion: () => { try { return getInstarVersion(); } catch { return null; } }, // @silent-fallback-ok — the installed version is advisory in the advert
             capacityOf: (machineId) => _resourcePoolRegistryRef?.getCapacity(machineId) ?? null,
-            service: () => localVerifyService ? { peersInfo: () => localVerifyService!.peersInfo(), peerStatus: () => localVerifyService!.peerStatus() as unknown as Record<string, unknown>, verifierHeld: () => localVerifyService!.snapshot().verifierHold !== null } : null,
+            service: () => localVerifyService ? {
+              peersInfo: () => localVerifyService!.peersInfo(), peerStatus: () => localVerifyService!.peerStatus() as unknown as Record<string, unknown>,
+              verifierHeld: () => localVerifyService!.snapshot().verifierHold !== null,
+              drained: () => localVerifyService!.drained(),
+              setStewardPause: (fn) => localVerifyService!.setStewardPause(fn),
+            } : null,
+            // Peer half (test-machine-version-self-heal Part B): the updater seams, this machine's memory hold and the pool's addresses.
+            updater: {
+              requestStewardRestart: (version, opts) => autoUpdater.requestStewardRestart(version, opts),
+              setRestartCommittedListener: (fn) => autoUpdater.setRestartCommittedListener(fn),
+              rollback: async () => { const r = await updateChecker.rollback(); return { ok: r.success, detail: r.message }; },
+            },
+            selfMemoryHold: () => { const p = _machineLoadSampler?.memoryPressure() ?? null; return !!p && p !== 'normal'; },
+            peerUrl: (machineId) => (_resolvePeerUrls?.() ?? []).find((p) => p.machineId === machineId)?.url ?? null,
             send: (session, subject, body) => messageRouter.send(
               { agent: config.projectName, session: 'server', machine: lvMachineId },
               { agent: config.projectName, session, machine: 'local' },

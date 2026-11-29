@@ -103,6 +103,90 @@ afterEach(() => {
   SafeFsExecutor.safeRmSync(tmp, { recursive: true, force: true, operation: 'tests/integration/line-steward-routes.test.ts' });
 });
 
+describe('peer half wiring (Part B)', () => {
+  const updaterSeams = () => {
+    const calls: Array<Record<string, unknown>> = [];
+    let committed: ((v: string) => void) | null = null;
+    return {
+      calls,
+      seams: {
+        requestStewardRestart: async (version: string, opts: { reason: string; episodeId: string }) => { calls.push({ kind: 'restart', version, ...opts }); committed?.(version); return { requested: true, deferred: false }; },
+        setRestartCommittedListener: (fn: ((v: string) => void) | null) => { committed = fn; },
+        rollback: async () => { calls.push({ kind: 'rollback' }); return { ok: true }; },
+      },
+    };
+  };
+
+  it('without the updater seams there is no peer half; with them the lead itself stays in standby', async () => {
+    expect(runtime.peer).toBeNull();
+    runtime.stop();
+    const u = updaterSeams();
+    runtime = build({ updater: u.seams });
+    await runtime.componentsReady;
+    expect(runtime.peer).not.toBeNull();
+    expect(await runtime.peer!.tick()).toEqual({ acted: false, waiting: 'standby' }); // m_self holds the lease
+    const r = await request(app(runtime)).get('/local-verify/peer-status').set(auth()).expect(200);
+    expect(r.body.steward).toMatchObject({ pending: null, lastWaiting: 'standby', paused: false });
+  });
+
+  it('a peer closes admission through the service seam, waits for the drain, installs the lead\'s exact version and lifts inside the committed restart', async () => {
+    runtime.stop();
+    const u = updaterSeams();
+    const pauses: Array<boolean> = [];
+    let holds: unknown[] = [{ name: 'local-verify:pr-1' }];
+    let nowMs = Date.parse('2026-11-29T20:00:00Z');
+    // The lead's block: a signed advert is what the wiring accepts; here the lead's components are this machine's
+    // own with a newer version, carried through capacityOf as the pool registry does.
+    const { buildVerifierAdvert } = await import('../../src/localVerify/lineSteward/verifierAdvert.js');
+    const { loadMachineSigner } = await import('../../src/core/AppRecordSignatures.js');
+    const { MachineIdentityManager } = await import('../../src/core/MachineIdentity.js');
+    const { IdentityStore } = await import('../../src/core/IdentityStore.js');
+    // The lead is a real identity on its own state dir, registered here as a paired peer; its signer is loaded
+    // the way the wiring loads this machine's own.
+    const leadHome = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'ls-routes-lead-')));
+    const leadStateDir = path.join(leadHome, '.instar');
+    fs.mkdirSync(path.join(leadStateDir, 'state'), { recursive: true });
+    const leadIdentity = await new MachineIdentityManager(leadStateDir).generateIdentity({ name: 'lead' });
+    new IdentityStore({ stateDir }).apply({ identity: leadIdentity, scope: 'remote', actor: 'test-pair', path: 'pair' });
+    const leadSigner = loadMachineSigner(leadStateDir)!;
+    const m_lead = leadIdentity.machineId;
+    lease = { holds: false, holder: m_lead, epoch: 3 };
+    let beat = 0;
+    let leadComponents: import('../../src/core/verifierAdvertShape.js').VerifierComponents | null = null;
+    const leadBlock = () => leadComponents ? buildVerifierAdvert({ components: leadComponents, leaseEpoch: 3, bootId: 'b1', beatSeq: ++beat, issuedAt: new Date(nowMs).toISOString(), signer: leadSigner }) : null;
+    let currentBlock: ReturnType<typeof leadBlock> = null;
+    runtime = build({
+      updater: u.seams, now: () => nowMs,
+      runningVersion: () => '1.3.2133', installedVersion: () => '1.3.2133',
+      capacityOf: (id) => (id === m_lead ? ({ coherenceAdvert: { verifier: currentBlock ?? undefined } } as unknown as import('../../src/core/types.js').MachineCapacity) : null),
+      service: () => ({
+        peersInfo: () => ({ configured: [] }),
+        peerStatus: () => ({ enabled: true, inFlight: null, slotBusy: false }),
+        drained: () => holds.length === 0,
+        setStewardPause: (fn) => pauses.push(fn !== null),
+      }),
+      applyExact: async (version, opts) => { applied.push({ version, reason: opts.reason }); return { ok: true, previousVersion: '1.3.2133', newVersion: version, restartRequested: false }; },
+    });
+    const self = await runtime.componentsReady;
+    leadComponents = { ...self!, instarVersion: '1.3.2140', verifierVersion: 'vh3:' + 'f'.repeat(32), verifierManifestHash: 'e'.repeat(64) };
+    // Three agreeing beats, then the idle point: admission closed, but a run is in flight.
+    for (let i = 0; i < 3; i++) { currentBlock = leadBlock(); await runtime.peer!.tick(); nowMs += 60_000; }
+    expect(runtime.peer!.view().lastWaiting).toBe('draining');
+    expect(pauses).toEqual([true]);
+    expect(applied).toEqual([]);
+    // Drained: the install runs with the steward's reason; the committed restart lifts (nothing to lift here) and the pending record is written.
+    holds = [];
+    currentBlock = leadBlock();
+    const r = await runtime.peer!.tick();
+    expect(r).toMatchObject({ acted: true, action: 'installed-restart-deferred' });
+    expect(applied).toEqual([{ version: '1.3.2140', reason: 'line-steward' }]);
+    const status = await request(app(runtime)).get('/local-verify/peer-status').set(auth()).expect(200);
+    expect(status.body.steward.pending).toMatchObject({ targetVersion: '1.3.2140', previousVersion: '1.3.2133', committed: false, installless: false });
+    expect(fs.existsSync(path.join(stateDir, 'state', 'local-verify', 'steward-pending.json'))).toBe(true);
+    SafeFsExecutor.safeRmSync(leadHome, { recursive: true, force: true, operation: 'tests/integration/line-steward-routes.test.ts' });
+  });
+});
+
 describe('gate', () => {
   it('applies on a development agent with a peer block, and not on a fleet agent without one', () => {
     expect(lineStewardApplies({ developmentAgent: true }, { peer: { enabled: true } }, false)).toBe(true);
