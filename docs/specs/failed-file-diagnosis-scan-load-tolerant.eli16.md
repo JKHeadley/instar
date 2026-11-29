@@ -1,0 +1,7 @@
+# The failed-file diagnosis test no longer fails just because the test machine is busy
+
+When a peer machine helps diagnose a failed test file, it later checks whether its own helper process is still running. It does this by reading the computer's process list with the `ps` command, under two limits from the real code: the list must arrive within 2 seconds and fit in 8 MiB. A test checks both limits. A list of 100,000 lines must be read and the missing helper retired, and a list of 500,000 lines, too big to read, must leave the state as unknown.
+
+To produce those lists, the test put a small stand-in `ps` program first on the search path. That stand-in was itself a Node.js program, so each time it had to start Node before printing anything. On a quiet machine that takes a fraction of a second, but on a test machine running fourteen other test processes it sometimes took more than the 2-second limit. The 100,000-line case then saw "unknown" instead of "retired" and failed. Between 28 and 29 November that happened on four unrelated changes (#4057, #4071, #4040, #4104), and each time a real change was held back for nothing.
+
+The fix changes only the stand-in. The test now writes the list to a file in advance, and the stand-in is a two-line shell script that hands that file to `/bin/cat`, which starts almost instantly. The list sizes, the 2-second and 8 MiB limits, and every check stay exactly as they were; only the stand-in's start-up time is gone. Nothing outside this one test file changes, and a plain revert undoes it.

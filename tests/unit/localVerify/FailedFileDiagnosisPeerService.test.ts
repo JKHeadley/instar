@@ -126,10 +126,16 @@ describe('peer failed-file diagnosis lifecycle', () => {
       const state = JSON.parse(fs.readFileSync(statePath, 'utf8'));
       state.current.pid = null;
       fs.writeFileSync(statePath, JSON.stringify(state));
-      // Exercise the real execFile stream limits with a deterministic ps executable.
+      // Exercise the real execFile stream limits (8 MiB buffer, 2 s timeout) with a deterministic ps
+      // executable. The output is written ahead of time and served by /bin/cat: a node script that
+      // generated it had to cold-start inside the 2 s budget, which a busy verifier misses (the
+      // 100000-row case failed unrelated PRs #4057, #4071, #4040 and #4104 on 28-29 Nov with the scan
+      // read as unknown). The rows and both limits are unchanged; only the fake's start-up cost is.
       const bin = path.join(h.root, 'bin');
       fs.mkdirSync(bin);
-      fs.writeFileSync(path.join(bin, 'ps'), `#!${process.execPath}\nprocess.stdout.write(' 9999 9999 /bin/sleep\\n'.repeat(${rows}));\n`, { mode: 0o700 });
+      const psOutput = path.join(h.root, 'ps-output.txt');
+      fs.writeFileSync(psOutput, ' 9999 9999 /bin/sleep\n'.repeat(rows));
+      fs.writeFileSync(path.join(bin, 'ps'), `#!/bin/sh\nexec /bin/cat ${JSON.stringify(psOutput)}\n`, { mode: 0o700 });
       const previousPath = process.env.PATH;
       process.env.PATH = `${bin}${path.delimiter}${previousPath ?? ''}`;
       try {
