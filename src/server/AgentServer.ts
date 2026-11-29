@@ -1,3 +1,5 @@
+import { performance } from 'node:perf_hooks';
+import { RingBuffer } from '../messaging/slack/RingBuffer.js';
 import { pendingUpdateRestartTarget, readRestartRequestFile, replaceRestartRequestFile, withRestartRequestFileAsync } from '../core/restartRequestFile.js';
 import { workBoardEnabled } from '../core/WorkCardStore.js';
 // Governed by (docs/STANDARDS-REGISTRY.md cites this file as enforcement of):
@@ -3114,6 +3116,29 @@ export class AgentServer {
       // token type, minted only by POST /dashboard/session/step-up).
       (req: Request) => this.dashboardStepUpSessions.verify(req.get('X-Instar-Step-Up') ?? undefined),
     ));
+    // Capture the routes under investigation before their first filesystem call.
+    // Fixed route keys keep request data, path parameters and credentials out.
+    const stallRoutes = new Set([
+      'GET /sessions', 'GET /chief-of-staff', 'GET /needs', 'GET /docs',
+      'GET /messages/inbox', 'GET /messages/dead-letter', 'GET /conversations',
+      'POST /review/evaluate',
+    ]);
+    const requestStarts = new RingBuffer<{
+      id: number; route: string; startedMs: number; pool: boolean;
+    }>(128);
+    let requestSequence = 0;
+    this.app.use((req, _res, next) => {
+      const route = `${req.method} ${req.path.toLowerCase().replace(/\/$/, '')}`;
+      if (stallRoutes.has(route)) {
+        requestStarts.push({
+          id: ++requestSequence,
+          route,
+          startedMs: performance.now(),
+          pool: route === 'GET /sessions' && req.query.scope === 'pool',
+        });
+      }
+      next();
+    });
     // Per-path request-timeout overrides for LLM-backed / third-party routes
     // (outbound messaging + the standards-conformance gate). The map and its
     // matching logic are the single source of truth in middleware.ts so a
@@ -6796,6 +6821,7 @@ export class AgentServer {
         { ...cadenceRaw, enabled: true },
       ) : null);
     const routeCtx: import('./routes.js').RouteContext = {
+      requestStartSnapshot: () => ({ timeOriginMs: performance.timeOrigin, entries: requestStarts.toArray() }),
       plannedRestartLeaseAdmission: options.plannedRestartLeaseAdmission,
       windowLifecycleNow: options.windowLifecycleNow,
       windowRunLivenessAuthority,
