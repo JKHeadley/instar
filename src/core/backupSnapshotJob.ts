@@ -89,3 +89,39 @@ export function createBackupSnapshotInWorker(options: BackupSnapshotWorkerOption
     worker.once('exit', (code) => settle(new Error(`backup snapshot worker exited (code ${code}) before reporting a snapshot`)));
   });
 }
+
+/**
+ * POST /backups, off the server's main thread (2026-11-29 Studio freeze).
+ *
+ * The route used to call BackupManager.createSnapshot('manual') directly on the
+ * request thread. On the Mac Studio's large state directory that synchronous copy
+ * held the event loop until the supervisor's six health checks failed and it
+ * restarted the server (11:27:49 PT, the last log line before the restart was the
+ * copy's own "Skipping blocked file in directory copy"). Every agent's
+ * instructions say to take a backup before a risky change, so any session doing
+ * that could freeze its server.
+ *
+ * Now the copy runs in the same worker as the hourly feedback checkpoint. One
+ * manual snapshot is in flight at a time: a second request while one is copying
+ * receives that same snapshot rather than starting another copy.
+ */
+let manualSnapshotInFlight: Promise<BackupSnapshot> | null = null;
+
+export function createManualSnapshotOffThread(
+  options: { stateDir: string; config?: Partial<BackupConfig> },
+  create: (o: BackupSnapshotWorkerOptions) => Promise<BackupSnapshot> = createBackupSnapshotInWorker,
+): Promise<BackupSnapshot> {
+  if (manualSnapshotInFlight) return manualSnapshotInFlight;
+  let pending: Promise<BackupSnapshot>;
+  try {
+    pending = create({ stateDir: options.stateDir, config: options.config, trigger: 'manual' });
+  } catch (error) {
+    return Promise.reject(error instanceof Error ? error : new Error(String(error)));
+  }
+  const tracked = pending.finally(() => { if (manualSnapshotInFlight === tracked) manualSnapshotInFlight = null; });
+  manualSnapshotInFlight = tracked;
+  return tracked;
+}
+
+/** Test seam: forget any in-flight manual snapshot. */
+export function __resetManualSnapshotInFlight(): void { manualSnapshotInFlight = null; }

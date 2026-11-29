@@ -14,6 +14,20 @@ Changes:
 - `cachedKeyLookup` (new, same file) wraps the key lookup with a 30 s per-machine cache. `src/commands/server.ts` uses it for the Chief of Staff loop's `verifyRenewal`.
 - Tests in `tests/unit/ChiefOfStaffStore.test.ts`.
 
+### Bundled: POST /backups off the main thread (CoS 3e4bc209)
+
+- `src/core/backupSnapshotJob.ts`: new `createManualSnapshotOffThread`, which runs the manual snapshot through the existing `createBackupSnapshotInWorker` (the hourly feedback checkpoint's worker since 2026-11-13). One manual snapshot is in flight at a time; a concurrent request gets the same promise.
+- `src/server/routes.ts`: POST /backups awaits it instead of calling `BackupManager.createSnapshot('manual')` on the request thread.
+- `tests/unit/manual-backup-off-thread.test.ts`.
+- Evidence: the Studio froze about 90 s and was restarted by its supervisor at 11:28 PT. The last log line before the silence was BackupManager's `Skipping blocked file in directory copy` (11:27:49), from a manual POST /backups.
+- Not changed: the drain's rare promotion and failover snapshots (`FeedbackDrainBackupCadence.afterPromotion/afterFailover`) stay synchronous. They run only on an ownership change, and converting them needs their callers made async. The CLI `instar backup` runs in its own process and cannot block a server.
+- Side effects:
+  - the route's response now waits for the worker, so its latency is the copy time, as before, but other requests are served meanwhile;
+  - a concurrent second request returns the first snapshot (same id) instead of a second one;
+  - the staging step still runs on the request thread, as for the hourly checkpoint: `stageSqliteFiles` walks the whole included tree to find the SQLite files and clones only those (`BackupManager.ts:858-875`). The hourly path already accepts that walk, and it is far cheaper than the full copy;
+  - manual snapshots now use staged point-in-time SQLite copies, as hourly ones do: a write-ahead log written after staging is left out, and a file that vanishes mid-copy is tolerated (`BackupManager.ts:621-659`). This is more consistent than before;
+  - a manual and an hourly snapshot can run at once without colliding: snapshot directories are claimed with an exclusive `mkdirSync`, staging directories come from `mkdtempSync`, and pruning skips any snapshot without a manifest. One edge remains, shared with the CLI: `sweepStaleStaging` removes staging directories older than one hour, so a copy running past an hour could lose its staging directory to the other snapshot's sweep.
+
 ## Decision-point inventory
 
 - Operator lease liveness (`deriveLeaseExpiry`): modify, in cost only. It reaches the same decision, newest valid renewal plus lease hours, with fewer verifications.
@@ -73,6 +87,7 @@ No new judgment point. "Newest valid renewal" is an invariant, unchanged.
 
 - **The lease derivation: unified,** unchanged. Every machine derives the lease from the same replicated union with the same rule.
 - **The key cache: machine-local by nature, not a feature surface.** It is a 30 s in-process memo of a file read.
+- **Backups: machine-local by design**, unchanged. Each machine snapshots its own state directory; only where the copy runs changes.
 - No notices, durable state or URLs.
 
 ---
@@ -102,3 +117,17 @@ Findings and handling:
 - **Wiring confirmed.** `storeMod` and `meshIdMgr` are in scope, and the cache is created once outside the closure.
 
 48 of 48 tests pass in `tests/unit/ChiefOfStaffStore.test.ts`; tsc is clean.
+
+
+**Second reviewer (bundled backup change):** independent general-purpose reviewer subagent (fresh context; read `backupSnapshotJob.ts`, `backupSnapshot.worker.ts`, `BackupManager.ts` and the route), 2026-11-29 11:38 PT.
+
+**Verdict:** Concur with the review.
+
+Findings and handling:
+- Manual-trigger safety confirmed: the worker carries no trigger logic, pruning ignores the trigger, and the manifest shape is unchanged.
+- No concurrency collisions with the hourly snapshot. The one-hour staging-sweep edge is recorded above.
+- Single-flight is acceptable: the shared snapshot started no earlier than the second request, and no caller needs a new id.
+- The production worker path is the same as the hourly one, and the worker file is in the build.
+- Artifact corrections made: the staging walk is described accurately, the staged-SQLite consistency change is noted, and the sweep edge is recorded.
+
+27 of 27 tests pass (`manual-backup-off-thread` plus `BackupManager-staged-sources`); tsc is clean.

@@ -8488,9 +8488,11 @@ export function createRoutes(ctx: RouteContext): Router {
 
   router.post('/backups', async (_req, res) => {
     try {
-      const { BackupManager } = await import('../core/BackupManager.js');
-      const manager = new BackupManager(ctx.config.stateDir, ctx.config.backup);
-      const snapshot = manager.createSnapshot('manual');
+      // The bulk copy runs in a worker thread: on a large state directory the
+      // synchronous copy held the event loop until the supervisor restarted the
+      // server (2026-11-29 Studio, 11:27 PT). See backupSnapshotJob.ts.
+      const { createManualSnapshotOffThread } = await import('../core/backupSnapshotJob.js');
+      const snapshot = await createManualSnapshotOffThread({ stateDir: ctx.config.stateDir, config: ctx.config.backup });
       res.json(snapshot);
     } catch (err) {
       res.status(500).json({ error: err instanceof Error ? operatorError(err, res.app?.locals?.stateDir) : 'Backup failed' });
