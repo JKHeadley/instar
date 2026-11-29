@@ -21347,7 +21347,7 @@ try:
 except Exception:
     pass
 sys.stdout.buffer.write(buf)" 2>/dev/null | curl -s -m 3 -X POST "http://localhost:\${PC_PORT}/hooks/post-compact" \\
-  -H "Authorization: Bearer \$INSTAR_AUTH_TOKEN" -H "X-Instar-AgentId: \$INSTAR_AGENT_ID" -H 'Content-Type: application/json' \\
+  -H "Authorization: Bearer \$INSTAR_AUTH_TOKEN" -H 'Content-Type: application/json' \\
   -H "X-Instar-Session-Id: \$INSTAR_SESSION_ID" --data-binary @- >/dev/null 2>&1
 exit 0
 `;
@@ -21426,7 +21426,7 @@ if [ -n "\$SOURCE_UNKNOWN" ] && [ -n "\$INSTAR_AUTH_TOKEN" ]; then
   [ -z "\$SU_PORT" ] && SU_PORT=\$(grep -oE '"port"[[:space:]]*:[[:space:]]*[0-9]+' "\$CB_CONFIG_FILE" 2>/dev/null | head -1 | grep -oE '[0-9]+' | head -1)
   if [ -n "\$SU_PORT" ]; then
     curl -s -m 2 -X POST "http://localhost:\${SU_PORT}/hooks/events" \\
-      -H "Authorization: Bearer \$INSTAR_AUTH_TOKEN" -H "X-Instar-AgentId: \$INSTAR_AGENT_ID" -H 'Content-Type: application/json' \\
+      -H "Authorization: Bearer \$INSTAR_AUTH_TOKEN" -H 'Content-Type: application/json' \\
       -d "{\\"event\\":\\"SessionStartSourceUnknown\\",\\"sessionId\\":\\"\${INSTAR_SESSION_ID:-}\\"}" >/dev/null 2>&1 &
   fi
 fi

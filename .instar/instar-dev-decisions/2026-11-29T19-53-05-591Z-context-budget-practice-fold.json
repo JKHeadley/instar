@@ -1,0 +1,91 @@
+{
+  "ts": "2026-11-29T19:53:05.591Z",
+  "slug": "context-budget-practice-fold",
+  "headCommit": "9e615a84769f4f0b9804b8f1d3f7c0b255820ee2",
+  "suggestedTier": 2,
+  "declaredTier": 2,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "irreversibility: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator",
+    "migration / fleet-rollout surface: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator (fleet migration machinery)"
+  ],
+  "belowFloor": false,
+  "files": 1,
+  "loc": 4,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/core/PostUpdateMigrator.ts"
+    ],
+    "addedLines": 2,
+    "deletedLines": 2
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "The practice fold uses a session-bound prompt signal to end an active fold, with no persistent context change.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-11-29T19-50-35-645Z-context-budget-practice-fold-745d1e50.json",
+      "hash": "99be41325677572e3dff2b131639dcca2c213cca",
+      "staged": false
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/context-budget-practice-fold.md",
+      "hash": "39f5f02db987bbe2ae7f804aac72b9afd3853c3e",
+      "stagedHash": "39f5f02db987bbe2ae7f804aac72b9afd3853c3e"
+    },
+    "spec": {
+      "path": "docs/specs/context-budget-layered-summaries.md",
+      "hash": "d9b62412a051afef04abb0e18b3047c3c81b8e3c",
+      "stagedHash": "d9b62412a051afef04abb0e18b3047c3c81b8e3c",
+      "staged": false,
+      "convergenceReport": {
+        "path": "docs/specs/reports/context-budget-layered-summaries-convergence.md",
+        "stagedHash": "0db6e4dff7a5c2cf592d5afd5413728e0be48c4e"
+      }
+    },
+    "template": "a33b7e354c2b936bb350305efddc4de1f6e1d658",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 231
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 213
+      },
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": {
+        "present": true,
+        "chars": 251
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 222
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 184
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 103
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/core/PostUpdateMigrator.ts",
+        "added": 2,
+        "deleted": 2,
+        "baseBlob": "cd8ca3401ae16432ce49318e366c0d6421ab70c3",
+        "stagedBlob": "94da2e6032bb0c5484748f41beb9d27b696ab34b"
+      }
+    ]
+  }
+}

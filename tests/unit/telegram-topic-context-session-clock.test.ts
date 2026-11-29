@@ -63,7 +63,7 @@ describe('telegram-topic-context.sh — session-clock query injection', () => {
     expect(fs.existsSync(receipt)).toBe(false);
     expect(run('<pasted_content id="1">\n[telegram:42] next turn\n</pasted_content id="1">').status).toBe(0);
     expect(JSON.parse(fs.readFileSync(receipt, 'utf8'))).toEqual({ event: 'ForegroundFoldPrompt', session_id: 'native', foregroundProof: '0'.repeat(48) });
-    fs.unlinkSync(marker);
+    SafeFsExecutor.safeRmSync(marker, { operation: 'test: clear fold marker' });
     expect(JSON.parse(run(handoff).stdout)).toMatchObject({ decision: 'block' });
   });
 
