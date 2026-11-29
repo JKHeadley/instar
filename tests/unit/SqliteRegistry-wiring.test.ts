@@ -36,6 +36,10 @@ const SRC = path.join(REPO_ROOT, 'src');
 
 /** The 15 long-lived (process-lifetime) SQLite stores — the registry allowlist. */
 const LONG_LIVED_STORES = [
+  'src/import/HistoryAcquisition.ts',
+  'src/import/AcquisitionWorkerLease.ts',
+  // Native Mac capture receipt store (#3393): registers its handle (registerSqliteHandle); process-lifetime.
+  'src/import/nativeCaptureReceiver.ts',
   'src/core/GraphWitnessService.ts',
   'src/core/StopGateDb.ts',
   'src/core/FeatureRegistry.ts',
@@ -112,6 +116,7 @@ const LONG_LIVED_STORES = [
  * each documented as a transient (closes itself) or a non-owning helper.
  */
 const TRANSIENT_SKIP: Record<string, string> = {
+  'src/import/ImportedHistoryStore.ts': 'withWriter registers its transaction-scoped writer-lock handle, then unregisters and closes it in finally',
   'src/core/GraphCustodyRetiredRoles.ts': 'Opens a retired role database briefly to purge or verify it, then closes it in the same call.',
   'src/messaging/telegram-origin/OriginStoreBackend.ts': 'worker-owned outbox handle is owned and registered by PendingRelayStore; archive handles close in finally',
   'src/messaging/telegram-origin/OriginEvidenceSpool.ts': 'worker opens one evidence transaction and closes its handle in finally',
@@ -119,6 +124,7 @@ const TRANSIENT_SKIP: Record<string, string> = {
   'src/messaging/telegram-origin/OriginStore.ts': 'parent-thread addon hold: opens one :memory: database and closes it at once, only to keep better-sqlite3 loaded while store workers exit',
   'src/server/routes.ts': 'readonly per-request open — closed per request, not process-lifetime',
   'src/memory/NativeModuleHealer.ts': 'generic ABI-heal helper — owns no handle (a comment mentions new Database)',
+  'src/core/InstarWorktreeManager.ts': 'The checkout probe opens an in-memory database in a child process and immediately closes it. The parent owns no handle.',
   'src/core/UpdateChecker.ts': 'candidate startup probe opens an in-memory database in a child process and closes it in finally',
   'src/recovery/RecoveryRuntimeSlot.ts': 'bounded copied-runtime qualification opens only an in-memory database in its isolated child process, closes it before success, and the parent owns no handle',
 };
