@@ -16,6 +16,12 @@ On 2026-11-29 at 13:07, attempt `feedback-66f8c06c…:a6` ended `gate:related-te
 - The head check ran a named test file, so it skipped the model and passed.
 - Following imports back from the changed file finds 13 related test files, so "no tests" was not a true empty set.
 
+## Release note
+The release note's `## Evidence` section was added after the pre-push gate asked for it. It restates the reproduction above and adds three observations, each from a recorded source:
+- **The empty failure list:** the `execute:related-tests-failed` audit event for a6, which records `failures: []`, in `.instar/logs/feedback-triage.jsonl` at 21:07:59Z.
+- **`numTotalTests: 0` and `success: true`:** a6's saved related report, `report.json` in the attempt's reports folder, moved to `state/feedback-factory/execute/trash` when the attempt ended.
+- **The 11 passing test files:** the Mac Mini focused-run outputs, 13:41 to 13:45 PT on transfer commit 92e082f442: 2 + 3 + 3 unit files, 2 integration and 1 end-to-end, each `Test Files … passed`.
+
 ## Questions
 1. **Over-block:** none added; this only narrows a block.
 2. **Under-block:**
