@@ -120,6 +120,8 @@ Because this is a total order on records, any number of replicas merging any num
 - a same-holder fixture where the older record has the larger signature, which must lose;
 - three same-epoch records (two from holder A, one from holder B) merged in every order.
 
+**Signatures and nonces in the merge.** `mergeLease` does not verify signatures, today or after this change. A same-holder, same-epoch record with a forged higher nonce would win the merge, and the reader then refuses to act on it, because the claim check and the git renewal map both verify. That is the same exposure as today's forged higher epoch: anyone who can write to the remote can already do that. The nonce is restart-safe. `nextNonce()` is the larger of its counter plus one and wall-clock milliseconds, seeded from this machine's own verified lease. It is not the registry `syncSequence` that round 7 found going backwards.
+
 **Mixed pool.** An un-upgraded machine still breaks ties by signature, so until the whole pool runs this release, the same conflict can resolve differently on an old machine. The fix is complete once every machine has it. Until then it removes the problem on upgraded machines, which is where git-sync conflicts are resolved for their own copies.
 
 ### 2.4 The four untimed spawn calls
