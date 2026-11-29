@@ -96,6 +96,9 @@ D has its own ladder entry, `monitoring.diskSteward.topicWorktreeMeasure` in `sr
 5. **Missing tests.** Added: squash with merge commit present (agrees) and absent (could not verify), a PR merged into another branch (unmerged), unreadable sessions directory, null machine id, the `.instar/worktrees` command line, and a removal failure with no listener (proves `'reclaim-failed'` cannot throw). The server-wiring paths (end-event keep-while-tmux-alive, the start-time call site, trailer signing after a restart) stay covered by the unit tests of the methods they call; the live proof is the test-agent rung in the maturation plan.
 6. **Minor, fixed:** the `.worktrees` measurement in the disk-steward child now passes the shared link roots; pane folders compare by `realpath`; one unreadable session id keeps its lock instead of aborting the whole start-time release; the `machineId` getter moved above `releaseForSession`'s doc comment. Kept reasons `deps-lock-differs`, `detached` and `eval-error` are named here as the measurement's own reasons (more specific than the spec's `unmarked-deps`).
 
+**Repair-lane second pass (2026-11-28):** echo-pipeline-strategy, an independent read and a re-read of the dissent on the `listAllPaneCwds` connect errors, CONCUR at staged tree `edf1b9f79ddda6cb34098fd26416d2bdb54e2467`, subject to the focused test passing after the main merge.
+- Only `no server running`, or `error connecting to … (No such file or directory)`, now reads as no panes. Every other connect error is unknown (null), so the reclaimer keeps every lock.
+- The new test `tests/unit/session-pane-census-connect-errors.test.ts` drives the real method.
 
 ## Evidence pointers
 
