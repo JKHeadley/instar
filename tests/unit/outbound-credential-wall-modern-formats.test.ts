@@ -265,24 +265,48 @@ describe('test 5 — adversarial timing: the new patterns stay linear', () => {
     expect(NEW).toHaveLength(2);
   });
 
-  it('near-miss repeated prefixes scan fast (no backtracking)', () => {
+  // Load-tolerant budgets. A backtracking regression shows up in how the cost GROWS with the
+  // input, not in one absolute wall-clock number: on a busy verifier (main 70780484, 2026-11-28,
+  // 14 test processes sharing the Studio) the jwt pattern took 407 ms against a 250 ms cap on a
+  // tree where nothing had changed. Each pattern is timed on the input and on its first half, best
+  // of three runs each; a linear pattern scales by about 2×, a quadratic one by about 4×. The
+  // growth ratio is what catches a regression; the absolute cap stays only as a generous backstop
+  // against a pattern that is slow at every size, and it must never be tightened to track machine
+  // speed again.
+  const bestOf = (n: number, f: () => number) => Math.min(...Array.from({ length: n }, f));
+  const growth = (re: RegExp, input: string) => {
+    const half = input.slice(0, Math.floor(input.length / 2));
+    byKind(re, input); // warm the engine once, untimed: a cold first pass inflates whichever size runs first
+    const full = bestOf(5, () => byKind(re, input));
+    const part = bestOf(5, () => byKind(re, half));
+    // Under about 2 ms the timer's resolution and scheduler noise dominate the ratio: treat as linear
+    // (such a pattern cannot be quadratic at this size and still finish in 2 ms).
+    return { full, part, ratio: part >= 2 ? full / part : 1 };
+  };
+  const GROWTH_CAP = 3; // linear ≈ 2, quadratic ≈ 4
+  const expectLinear = (kind: string, re: RegExp, input: string, backstopMs: number) => {
+    const g = growth(re, input);
+    expect(g.ratio, `${kind}: cost grew ${g.ratio.toFixed(2)}× from half to full input (${g.part.toFixed(1)} → ${g.full.toFixed(1)} ms); quadratic backtracking`).toBeLessThan(GROWTH_CAP);
+    expect(g.full, `${kind} took ${g.full.toFixed(0)} ms at full size, past the ${backstopMs} ms backstop`).toBeLessThan(backstopMs);
+  };
+
+  it('near-miss repeated prefixes scan linearly (no backtracking)', () => {
     const skNearMiss = (`sk-proj-${'a'.repeat(30)} `).repeat(25_000);
     const patNearMiss = (`github_pat_${'a'.repeat(30)} `).repeat(25_000);
     for (const p of NEW) {
-      expect(byKind(new RegExp(p.regex.source, 'gd'), skNearMiss)).toBeLessThan(500);
-      expect(byKind(new RegExp(p.regex.source, 'gd'), patNearMiss)).toBeLessThan(500);
+      expectLinear(`${p.kind} on sk near-miss`, new RegExp(p.regex.source, 'gd'), skNearMiss, 3_000);
+      expectLinear(`${p.kind} on pat near-miss`, new RegExp(p.regex.source, 'gd'), patNearMiss, 3_000);
     }
   });
 
-  it('a 64 KB unbroken run WITH interior word boundaries stays within every pattern budget', () => {
+  it('a 64 KB unbroken run WITH interior word boundaries scales linearly for every pattern', () => {
     // The input class is part of the contract: a pure alphanumeric run is
     // vacuous (interior \b never fires); hyphens ignite quadratic patterns.
     const run = ('a'.repeat(20) + '-').repeat(Math.ceil(65_536 / 21)).slice(0, 65_536);
     // This fixture found two pre-existing quadratic patterns (jwt and
     // url-embedded-credential); both are now capped, so NO pattern is exempt.
     for (const p of DURABLE_SECRET_PATTERNS) {
-      const ms = byKind(new RegExp(p.regex.source, 'gd'), run);
-      expect(ms, `${p.kind} took ${ms.toFixed(0)}ms`).toBeLessThan(250);
+      expectLinear(p.kind, new RegExp(p.regex.source, 'gd'), run, 2_500);
     }
   });
 

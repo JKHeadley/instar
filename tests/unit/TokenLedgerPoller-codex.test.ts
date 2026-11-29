@@ -179,22 +179,37 @@ describe('TokenLedger.scanCodexRolloutsAsync — FS walk + cwd attribution', () 
     const usage = JSON.stringify({ type: 'event_msg', payload: { type: 'token_count', info: { total_token_usage: { total_tokens: 77 } } } });
     const noise = JSON.stringify({ type: 'noise', payload: { value: 'x'.repeat(200) } }) + '\n';
     fs.writeFileSync(file, `${meta}\n${noise.repeat(100_000)}${usage}`);
-    let ticks = 0;
-    let maxGap = 0;
-    let lastTick = performance.now();
-    const timer = setInterval(() => {
-      const now = performance.now();
-      maxGap = Math.max(maxGap, now - lastTick);
-      lastTick = now;
-      ticks++;
-    }, 5);
-    try {
+    // Load-tolerant responsiveness check. The regression this guards is a synchronous parse that
+    // blocks the loop for the whole file (hundreds of ms to seconds on this input). A busy verifier
+    // stretches EVERY timer gap, including an idle one (main 70780484, 2026-11-28: 131 ms against
+    // a 50 ms cap with 14 test processes on the Studio), so the gap during the scan is judged
+    // against an idle baseline measured by the same timer in the same run, with the old 50 ms as
+    // the floor and a generous absolute backstop that only a true blocking parse reaches.
+    const sampleGaps = async (work: () => Promise<void>) => {
+      let ticks = 0;
+      let maxGap = 0;
+      let lastTick = performance.now();
+      const timer = setInterval(() => {
+        const now = performance.now();
+        maxGap = Math.max(maxGap, now - lastTick);
+        lastTick = now;
+        ticks++;
+      }, 5);
+      try {
+        await work();
+        await new Promise(resolve => setTimeout(resolve, 10));
+      } finally { clearInterval(timer); }
+      return { ticks, maxGap };
+    };
+    const idle = await sampleGaps(() => new Promise(resolve => setTimeout(resolve, 150)));
+    const scan = await sampleGaps(async () => {
       expect((await ledger.scanCodexRolloutsAsync({ codexHome })).ingested).toBe(1);
-      await new Promise(resolve => setTimeout(resolve, 10));
-      expect(ticks).toBeGreaterThanOrEqual(2);
-      expect(maxGap).toBeLessThan(50);
-      expect(ledger.codexSummary().totalTokens).toBe(77);
-    } finally { clearInterval(timer); }
+    });
+    expect(scan.ticks).toBeGreaterThanOrEqual(2);
+    const allowed = Math.max(50, 4 * idle.maxGap);
+    expect(scan.maxGap, `event-loop gap during the scan was ${scan.maxGap.toFixed(0)} ms; idle baseline in this run ${idle.maxGap.toFixed(0)} ms, allowed ${allowed.toFixed(0)} ms`).toBeLessThan(allowed);
+    expect(scan.maxGap, `a ${scan.maxGap.toFixed(0)} ms gap is a blocking parse at any load`).toBeLessThan(2_000);
+    expect(ledger.codexSummary().totalTokens).toBe(77);
   }, 20_000);
 
   it('picks up a same-size rewrite whose mtime is preserved', async () => {

@@ -34,6 +34,15 @@ const crypt = (self: string): LeaseCrypto => ({
   },
 });
 const TTL = 60_000;
+// The long-outage case does fixed work (about 2h of simulated lease traffic with real ed25519
+// signing, ~15 s on an idle Studio). Its budget is not a property of the code under test, so it
+// scales with the contention this process is running under: the 1-minute load average per CPU,
+// read once at load time. On an idle machine the budget is the old 90 s; under a 14-process
+// verifier load (main 70780484, 2026-11-28, where the run took 284 s) it grows, up to 6× (9 min).
+// A hang still fails at the scaled budget; the logical assertions in the test are unchanged.
+const LOAD_PER_CPU = os.loadavg()[0] / Math.max(1, os.cpus().length);
+const LOAD_FACTOR = Math.min(6, Math.max(1, 1 + LOAD_PER_CPU));
+const LONG_OUTAGE_BUDGET_MS = Math.round(90_000 * LOAD_FACTOR);
 const PULL = 1_000;
 
 describe('the restart loop, through the real coordinator', () => {
@@ -366,7 +375,7 @@ describe('the restart loop, through the real coordinator', () => {
     }
     expect(restartsByRound.slice(-3)).toEqual([0, 0, 0]);
     expect([live.aaa.lc.holdsLease(), live.bbb.lc.holdsLease()].filter(Boolean)).toHaveLength(1);
-  }, 90_000); // simulates ~2h of lease traffic with real ed25519 signing: ~15s locally, past the 10s CI default
+  }, LONG_OUTAGE_BUDGET_MS); // simulates ~2h of lease traffic with real ed25519 signing: ~15s on an idle machine, past the 10s CI default
 
   it('a running machine whose lease lapsed names a peer holding at its number, and stops renewing', async () => {
     const h = await boot('aaa');
