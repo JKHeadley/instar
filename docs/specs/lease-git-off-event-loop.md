@@ -35,7 +35,7 @@ The in-flight marker (`withSyncOp`) cannot help. The detector's interval callbac
 A new module, `BlockingIntervalLog`, keeps two things in memory:
 
 - **Per-tick accumulators.** For each kind (`git-network`, `git-local`, `tmux`) and each caller label, the total time and count of synchronous subprocess calls since the detector's last tick, with no lower threshold. Caller labels come from a fixed set of call sites, so this is bounded, and no caller's time is ever reported without its name.
-- **A ring of the 32 most recent named entries over 1 second.** Each entry holds the kind, a caller label, the start and end on the monotonic clock (wall clock for the log), and the outcome.
+- **A ring of every call over 1 second since the detector's last tick, up to 256 entries.** Each entry holds the kind, a caller label, the start and end on the monotonic clock (wall clock for the log), and the outcome.
 
 `SafeGitExecutor.execSync` and `readSync` are wrapped to write both, and so are the existing tmux `withSyncOp` sites. Async calls write neither, because they do not block the thread. `GitSyncManager.gitExec` today passes the same `operation` string for every call. It now takes a caller label from its caller, for example `lease.casWrite.push` or `registry-sync.push`.
 
@@ -70,7 +70,7 @@ Because this is a total order on records, any number of replicas merging any num
 
 **Different holders at one epoch.** The merge does not decide who won an epoch. The compare-and-swap at write time did, and a contested tie is resolved by `advanceEpochForContestedWin` moving to a higher epoch, which the merge then keeps on epoch alone. Until then the machine-id rule only has to make every machine keep the same record.
 
-**Mixed pool.** An un-upgraded machine still breaks ties by signature. Until the whole pool runs this release, an old machine resolving a conflict can republish an older re-sign of the same lease. That is bounded: the holder's next re-sign has a higher nonce and supersedes it within one renew interval, and the coordinator acts on its own fresh renewals through `selfIssued` either way. The fix is complete once every machine has it.
+**Mixed pool.** An un-upgraded machine still breaks ties by signature. Until the whole pool runs this release, an old machine resolving a conflict can republish an older re-sign of the same lease. When the holder keeps renewing, its next re-sign supersedes that record within one renew interval. After a tombstone, or while the holder is partitioned, no later re-sign may come, and the older record can stand until it expires. That is today's behaviour on every machine, not something this change introduces. The release goes to the whole pool together, which closes it.
 
 ### 2.3 The four untimed spawn calls
 
@@ -83,7 +83,7 @@ Only a timeout error takes the new path. Any other tmux error keeps today's hand
 - **The value equals this attempt's id.** tmux created this spawn's session slowly, and the spawn continues as a success.
 - **Anything else** (absent session, a different id, or the lookup itself timed out) means creation is **unconfirmed**. The spawn returns the existing "Failed to create tmux session" error to its caller, so the caller's existing failure handling runs, and it logs the outcome as `unconfirmed`, not as a definite failure.
 
-**Resolving an unconfirmed spawn, off the thread.** For each unconfirmed spawn, one async check runs 30 seconds later through the async tmux path, never blocking the thread. If a session with that name now carries this attempt's `INSTAR_SESSION_ID`, it is this attempt's late session, nobody adopted it, and it is killed and logged as `spawn-late-created`. Because the check matches the attempt id, it can never kill a different spawn's session under the same name, which is why there is no name-only late kill. If no session with this attempt's id exists, the attempt is logged as `spawn-failed`. Either way the outcome ends known, and nothing waits on the thread beyond the two bounded tmux calls.
+There is no recheck and no late kill. Session names are stable per topic or job (`tmuxNameFor`), and a session could be adopted after this spawn gave up, so killing anything later could hit a session someone now owns. If tmux creates the session after an unconfirmed spawn, the existing duplicate-session handling deals with it on the next spawn for that name, as it does with any orphan today. The `unconfirmed` log line names the attempt id, so such a session can be traced to its spawn.
 
 All four sites are inside `try` blocks today, so a thrown failure reaches the existing failure path.
 
@@ -110,11 +110,10 @@ All four sites are inside `try` blocks today, so a thrown failure reaches the ex
   - A wrapper that ignores `SIGTERM` and sleeps 30 seconds stands in for `tmux new-session`, with a prompt identity lookup. The thread resumes within 10 seconds plus a 500 ms margin, measured by a 100 ms timer.
   - A stalled `show-environment` alone resumes within 5 seconds plus the margin.
   - Both stalled together resume within 15 seconds plus the margin.
-  - A wrapper that creates the session at 12 seconds is logged `spawn-late-created` and killed by the async check. A same-name session from another attempt is left alone.
+  - A wrapper that creates the session at 12 seconds is logged `unconfirmed` with its attempt id, and nothing is killed.
 - **Spawn (unit, fake tmux):**
   - A timeout where the session carries this attempt's id continues.
-  - A same-name session with another id, none, or a timed-out lookup is unconfirmed, and the async check resolves it.
-  - The async check kills only a session carrying this attempt's id.
+  - A same-name session with another id, none, or a timed-out lookup is logged `unconfirmed`, returns the existing error, and nothing is killed.
   - A non-timeout tmux error keeps today's path.
 
 Every test file touched is run whole on the exact pushed tree before a test-line slot is requested.
@@ -136,9 +135,9 @@ Every test file touched is run whole on the exact pushed tree before a test-line
 | decision point | classification | detail |
 |---|---|---|
 | Same-epoch lease order in mergeLease | invariant; basis: irreversible-consequence; evidence: the signature-bytes tie can keep an older re-sign (a long window the coordinator shortened, or a tombstoned lease), and a pairwise rule can diverge across three replicas | total order: epoch, holder, nonce, signature |
-| Blocking diagnosis | judgment-candidate; floor: no diagnosis; arbiter: per-kind and per-caller accumulators with no threshold, a ring of 32 timed entries over 1 s (a 44 s freeze holds at most about eight such calls), covered fraction logged | changes nothing the server does |
+| Blocking diagnosis | judgment-candidate; floor: no diagnosis; arbiter: per-kind and per-caller accumulators with no threshold, a ring of up to 256 timed entries over 1 s since the last tick, with a wrap count, covered fraction logged | changes nothing the server does |
 | Line thresholds | judgment-candidate; floor: no line; arbiter: every synchronous network git call gets start and end lines, and local calls get an end line over 2 s | server process only |
-| Spawn client timeout | judgment-candidate; floor: today's unbounded wait; arbiter: 10 s creation and 5 s lookup, each SIGKILL-enforced (worst case 15 s on the thread, a quarter of the roughly 60 s supervisor window), then the attempt id decides success or unconfirmed; an async check 30 s later resolves unconfirmed, killing only this attempt's session | four new-session calls |
+| Spawn client timeout | judgment-candidate; floor: today's unbounded wait; arbiter: 10 s creation and 5 s lookup, each SIGKILL-enforced (worst case 15 s on the thread, a quarter of the roughly 60 s supervisor window), then the attempt id decides success or unconfirmed; no recheck and no late kill | four new-session calls |
 | Spawn attempt identity | invariant; basis: enumerable-domain; evidence: the session either carries this attempt's id or it does not; a creation-time check cannot tell same-second or concurrent same-name sessions apart | INSTAR_SESSION_ID, already set at creation |
 
 ## Multi-machine posture
@@ -164,9 +163,17 @@ Every test file touched is run whole on the exact pushed tree before a test-line
 ## Maturation plan
 
 - **dark-window:** the diagnosis is dark on the fleet until the 2026-12-15 review. The merge fix and the spawn bounds ship on, because they only keep the newest record or bound an unbounded call.
-- **test-agent-live:** a spawn on a throwaway agent with a tmux wrapper that delays `new-session` past 10 s, and a `resolveRegistryConflict` run on two real clones.
+- **test-agent-live:**
+  - a throwaway agent with the diagnosis on, where a deliberately slow synchronous git call (a wrapper that sleeps 20 seconds) freezes the thread, and the logged diagnosis names that call and its covered fraction;
+  - a spawn on a throwaway agent with a tmux wrapper that delays `new-session` past 10 s;
+  - a `resolveRegistryConflict` run on two real clones.
 - **dev-agent-live:** Echo's Studio and M5 from release. Check the first diagnosis line on the next logged gap.
-- **graduation criterion:** the diagnosis graduates when development agents show at least one logged gap carrying a diagnosis line, with no measurable event-loop overhead (p99 event-loop delay on the Studio within 5 percent of the week before). A review on 2026-12-15, registered as a tracked commitment when the PR merges, decides it and also counts two things on development agents:
+- **graduation criterion:** the diagnosis graduates when all of these hold:
+  - the test-agent drill names the induced slow call correctly;
+  - a unit benchmark shows the wrapping adds under 50 microseconds per synchronous call, which is direct, not inferred from load-sensitive latency;
+  - development agents have logged diagnosis lines on real gaps, and a reviewer has checked at least one against the server log around it.
+
+  A review on 2026-12-15, registered as a tracked commitment when the PR merges, decides it and also counts two things on development agents:
   - diagnosis lines on logged gaps;
   - same-holder same-epoch registry conflicts and which record was kept.
 - **fleet:** the merge fix and spawn bounds at release; the diagnosis when the 2026-12-15 review graduates it.
