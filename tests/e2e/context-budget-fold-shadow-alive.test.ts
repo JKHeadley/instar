@@ -124,7 +124,16 @@ describe('the shadow fold runner on the production trigger path', () => {
       base: {
         coordinator: d.coordinator, holds: d.holds, inbound: d.inbound, nextCheckInAt: d.nextCheckInAt, messages: d.messages,
         archivedEntryIds: d.archivedEntryIds, artifactSignals: d.artifactSignals, packetInputs: d.packetInputs, intelligence: d.intelligence,
-        sessionOps: { exists: () => true, workState: async () => 'idle', hasLiveToolShell: () => false, hasActiveSubagents: () => false, pendingInjection: () => false, inject: () => { setTimeout(() => hooks.emit('Stop', { instar_session_id: SESSION.instarSessionId, last_assistant_message: HANDOFF_REPLY }), 5); return true; } },
+        sessionOps: { exists: () => true, workState: async () => 'idle', hasLiveToolShell: () => false, hasActiveSubagents: () => false, pendingInjection: () => false, inject: (_session, request) => {
+          const records = [
+            { type: 'user', uuid: 'handoff-request', parentUuid: 'e-last', message: { content: request } },
+            { type: 'assistant', uuid: 'handoff-reply', parentUuid: 'handoff-request', message: { id: 'handoff-message', stop_reason: 'end_turn', content: [{ type: 'text', text: HANDOFF_REPLY }] } },
+            { type: 'system', subtype: 'stop_hook_summary', uuid: 'handoff-stop', parentUuid: 'handoff-reply' },
+          ];
+          fs.appendFileSync(transcript, records.map((record) => JSON.stringify(record)).join('\n') + '\n');
+          setTimeout(() => hooks.emit('Stop', { instar_session_id: SESSION.instarSessionId }), 5);
+          return true;
+        } },
         archive: { spansForMessage: () => ['span-a'], readSpan: () => [{ entryId: 'e1', messageIds: [3], fields: { text: 'Never cut an operator quote.' }, meta: { kind: 'user-message' } }] },
         ledger: { liveContextTokens: () => 400_000, lagging: () => false, turnsLastHour: () => 40 },
         packetTokens: () => 2_000,
