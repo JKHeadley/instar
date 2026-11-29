@@ -26,10 +26,10 @@ describe('Project Momentum wiring — SOURCE', () => {
 
   it('server.ts registers the kind, gates the store on the feature switch and hands the union reader to the server', () => {
     const src = read('src/commands/server.ts');
-    expect(src).toContain('replicatedKindRegistry.register(PROJECT_MOMENTUM_KIND_REGISTRATION)');
-    expect(src).toContain('if (_projectMomentumOn) s = { ...s, projectMomentum: { enabled: true } };');
-    expect(src).toContain('return _projectMomentumOn ||');
-    expect(src).toContain('projectMomentumUnion: _projectMomentumUnion');
+    expect(src).toContain("replicatedKindRegistry.register((await import('../core/ProjectMomentumRecords.js')).PROJECT_MOMENTUM_KIND_REGISTRATION);");
+    expect(src).toContain("withProjectMomentumStore(_stateSyncStoresResolvedBeforeMomentum, _projectMomentumOn)");
+    expect(read('src/server/projectMomentumRuntime.ts')).toContain('if (!on) return resolved;');
+    expect(src).toContain('projectMomentumUnion: _pm.union');
   });
 
   it('the applier flag path, the reconciler allowlist and the routes name the store', () => {
@@ -114,10 +114,12 @@ describe('Project Momentum wiring — S2 write routes', () => {
 describe('Project Momentum wiring — S3 wait-check service', () => {
   it('server.ts builds the runtime only with the union reader and passes both services to the server', () => {
     const src = read('src/commands/server.ts');
-    expect(src).toContain('if (_projectMomentumUnion) {');
-    expect(src).toContain("startProjectMomentumRuntime(_projectMomentumUnion, {");
+    expect(src).toContain("startProjectMomentumForServer(() => ({");
+    const rt = read('src/server/projectMomentumRuntime.ts');
+    expect(rt).toContain('if (!a.journal || !projectMomentumEnabled(a.deps.config)) return { freshAt: null, applyWakeRequest: undefined };');
+    expect(rt).toContain('const rt = await startProjectMomentumRuntime(union, a.deps);');
     expect(src).toContain('holdsLease: () => (leaseCoordinatorRef ? leaseCoordinatorRef.holdsLease() : true), cosLoop: () => _cosLoop');
-    expect(src).toContain('projectMomentumWaitCheck: _projectMomentumWaitCheck, projectMomentumJudge: _projectMomentumJudge');
+    expect(src).toContain('projectMomentumWaitCheck: _pm.waitCheck, projectMomentumJudge: _pm.judge');
   });
   it('the runtime runs both services on Momentum’s own LlmQueue and spend ledger, and starts them', () => {
     const src = read('src/server/projectMomentumRuntime.ts');
@@ -161,7 +163,7 @@ describe('Project Momentum wiring — S5 typed checks', () => {
     expect(rt).toContain("type: 'check-result', writerRole, conversationKey: key");
     const srv = read('src/commands/server.ts');
     expect(srv).toContain('ownerOf: (k) => sessionOwnershipRegistry?.ownerOf(k) ?? null, runningSessions: () => sessionManager.listRunningSessions(),');
-    expect(srv).toContain('projectMomentumChecks: _projectMomentumChecks');
+    expect(srv).toContain('projectMomentumChecks: _pm.checks');
   });
   it('the checks runtime always sandboxes, resolves real paths, and asks for a test slot for every run', () => {
     const c = read('src/server/projectMomentumChecksRuntime.ts');
@@ -190,7 +192,7 @@ describe('Project Momentum wiring — S5 typed checks', () => {
     expect(rt).toContain('applyWakeRequest: cap.applyWakeRequest');
     const s = read('src/commands/server.ts');
     expect(s).toContain("subscribeStop: (cb) => { hookEventReceiver.on('Stop', cb as never); }");
-    expect(s).toContain('_projectMomentumApplyWake = _pmRt.applyWakeRequest;');
+    expect(s).toContain('onReady: (pm) => { _projectMomentumFreshAt = pm.freshAt; _projectMomentumApplyWake = pm.applyWakeRequest; }');
     expect(s).toContain('projectMomentumApplyWake: _projectMomentumApplyWake');
     // The Chief of Staff inject executor runs the shared receiving-side gate (dedupe + mid-turn drop), the real one.
     expect(s).toContain('const { MomentumWakeLedger, gateInject } = await import(\'../core/MomentumWakeLedger.js\');');

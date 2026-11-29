@@ -1,0 +1,255 @@
+{
+  "ts": "2026-11-29T06:53:54.426Z",
+  "slug": "lease-lapse-deferred-role-restart",
+  "headCommit": "df270771c9a3d4344aac07110be80b324084e440",
+  "suggestedTier": 2,
+  "declaredTier": 2,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "new capability: new exported class / subsystem added"
+  ],
+  "belowFloor": false,
+  "files": 18,
+  "loc": 1124,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/server.ts",
+      "src/core/GitLeaseStore.ts",
+      "src/core/HttpLeaseTransport.ts",
+      "src/core/LeaseCoordinator.ts",
+      "src/core/LeaseLapseRecorder.ts",
+      "src/core/MultiMachineCoordinator.ts",
+      "src/core/WriteAdmission.ts",
+      "src/core/awakeBootIngress.ts",
+      "src/core/devGatedFeatures.ts",
+      "src/core/leaseWireErrorClass.ts",
+      "src/core/machineCoherenceManifest.ts",
+      "src/core/pollFollowsLeaseLive.ts",
+      "src/core/roleFollowRestart.ts",
+      "src/core/types.ts",
+      "src/data/awareness/lease-lapse-deferred-restart.md",
+      "src/data/awareness/server-restart-and-boot-readiness.md",
+      "src/data/feature-ladders.json",
+      "src/testing/selfActionRegistry.ts"
+    ],
+    "addedLines": 1088,
+    "deletedLines": 36
+  },
+  "causalAutopsy": null,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "guard",
+    "guardEvidence": {
+      "enforcementType": "ratchet",
+      "citation": "src/testing/selfActionRegistry.ts#role-restart-deferral",
+      "howCaught": "Control-loop edge: lease lapse -> demote -> deferral hold or hand-back -> role restart -> new process. Steady-state bound: under a lease that flaps for ever with no other holder, the real RoleRestartDeferral plus the real decideRoleRestart throttle emits at most one role restart per 15 minutes (the shipped path's own floor; a deferral writes no request and no stamp). Settling brake: the per-episode paused-time budget hands each flapping episode back to the restart path after one grace, and the durable ROLE_RESTART_MIN_INTERVAL_MS stamp bounds the rate; ratchet tests/unit/self-action-convergence.test.ts drives it for four hours."
+    }
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Lease safety and fleet-wide restart behaviour: a revert alone does not undo a wrong deferral on live agents, so the full converged-spec chain applies",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-11-29T06-52-23-618Z-lease-lapse-deferred-role-restart-f5476b72.json",
+      "hash": "a420febf107969acc446324422817c3a4c18e910",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/lease-lapse-deferred-role-restart.md",
+      "hash": "680cb0d70218e3820e7559824da85d257f1b597e",
+      "stagedHash": "680cb0d70218e3820e7559824da85d257f1b597e"
+    },
+    "spec": {
+      "path": "docs/specs/lease-lapse-deferred-role-restart.md",
+      "hash": "f73092be066810000b1e0094b1edcb1356cb3815",
+      "stagedHash": "f73092be066810000b1e0094b1edcb1356cb3815",
+      "staged": true,
+      "convergenceReport": {
+        "path": "docs/specs/reports/lease-lapse-deferred-role-restart-convergence.md",
+        "stagedHash": "cd4526354f20c1e85c0fc8fcf07f71e343ff088e"
+      }
+    },
+    "template": "a33b7e354c2b936bb350305efddc4de1f6e1d658",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 401
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 807
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 293
+      },
+      "4. Signal vs authority compliance": {
+        "present": true,
+        "chars": 663
+      },
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 285
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 838
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 343
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 534
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 372
+      },
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 36
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 133
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 2192
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/commands/server.ts",
+        "added": 83,
+        "deleted": 22,
+        "baseBlob": "25baeeaf8926bb3ec421fb5d6f96a991bdd2e090",
+        "stagedBlob": "de55834710db9cec1cdbb55c6f6c7f7e5879e46f"
+      },
+      {
+        "path": "src/core/GitLeaseStore.ts",
+        "added": 12,
+        "deleted": 1,
+        "baseBlob": "f3a06faa72bbd3acffb2a79ace710d95ab7f2bfb",
+        "stagedBlob": "31ec1af6288249e52dea08e6c304e43d092acddf"
+      },
+      {
+        "path": "src/core/HttpLeaseTransport.ts",
+        "added": 26,
+        "deleted": 0,
+        "baseBlob": "18e5e09c2df45f97440f40cd99017897799f296e",
+        "stagedBlob": "5b26f99c9b7b767fd638aff68a69390bd684e6b9"
+      },
+      {
+        "path": "src/core/LeaseCoordinator.ts",
+        "added": 96,
+        "deleted": 6,
+        "baseBlob": "cff407f3d9780e5c20ba4a07d99ae5b46da77549",
+        "stagedBlob": "34c300946c4dd37ee2358b1fcef8bf84fd374f9c"
+      },
+      {
+        "path": "src/core/LeaseLapseRecorder.ts",
+        "added": 288,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "02dc2019e210fc6624afe14f4e5e6507e539777f"
+      },
+      {
+        "path": "src/core/MultiMachineCoordinator.ts",
+        "added": 107,
+        "deleted": 5,
+        "baseBlob": "eb0535ced63291a294a73e23b40aafbab10570dd",
+        "stagedBlob": "32401a50ce8190a5859c01c58ca7d393bc75e831"
+      },
+      {
+        "path": "src/core/WriteAdmission.ts",
+        "added": 31,
+        "deleted": 0,
+        "baseBlob": "6151daab1f5b17dd945c1a2f4528b37d09a2d2fa",
+        "stagedBlob": "8c08215552d74363f34828d0d0dc9ab3927133d3"
+      },
+      {
+        "path": "src/core/awakeBootIngress.ts",
+        "added": 65,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "2149a21463c87da65e258044d2b15a3616ca36c2"
+      },
+      {
+        "path": "src/core/devGatedFeatures.ts",
+        "added": 6,
+        "deleted": 0,
+        "baseBlob": "a3b257020a361678258bf9168ba9a2e5e023cb00",
+        "stagedBlob": "96ababdcfaf7ac6e51f964caba70652b1a74c40b"
+      },
+      {
+        "path": "src/core/leaseWireErrorClass.ts",
+        "added": 17,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "aa5a60dfdc2ddd3a903c27f662df5c4d11a535d9"
+      },
+      {
+        "path": "src/core/machineCoherenceManifest.ts",
+        "added": 1,
+        "deleted": 0,
+        "baseBlob": "da888544b4a79fbea5ff1db6af8260fad73d72a4",
+        "stagedBlob": "9aca0325e453ab60f3c436b46d02d589eb0f8430"
+      },
+      {
+        "path": "src/core/pollFollowsLeaseLive.ts",
+        "added": 14,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "2de82aa93919ccd16b1b44b8f19c64c9dcee9f7d"
+      },
+      {
+        "path": "src/core/roleFollowRestart.ts",
+        "added": 265,
+        "deleted": 0,
+        "baseBlob": "41d6c7c68fa952962f05e2313eea7dd556703e75",
+        "stagedBlob": "d7852628ce34ebe75b53d42389c9a4f3906f0ffa"
+      },
+      {
+        "path": "src/core/types.ts",
+        "added": 9,
+        "deleted": 0,
+        "baseBlob": "464c026ec72c270dcf1134872676aa34bb698850",
+        "stagedBlob": "1f9b7c98c77d4ece982a48e5ee91df38ce3e7434"
+      },
+      {
+        "path": "src/data/awareness/lease-lapse-deferred-restart.md",
+        "added": 6,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "bae92f14c5c5f14af6d8f2b9ed1053b4fb9b4c99"
+      },
+      {
+        "path": "src/data/awareness/server-restart-and-boot-readiness.md",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "d99220dd3bd79e1f13a5f0997b576b4e168bfbd9",
+        "stagedBlob": "3e8506c4a96e5b6d7a9142dce8d479cefa17df24"
+      },
+      {
+        "path": "src/data/feature-ladders.json",
+        "added": 2,
+        "deleted": 1,
+        "baseBlob": "eb3737d0dec73434ea07e20ea8f5d4fc6feb1f77",
+        "stagedBlob": "1cf8706f45590a7f4c66077dec21ab64fbf32359"
+      },
+      {
+        "path": "src/testing/selfActionRegistry.ts",
+        "added": 59,
+        "deleted": 0,
+        "baseBlob": "983c57e625d1671b40daaad1245990d032fb551d",
+        "stagedBlob": "68a1f807136c4bb480ee9218e0ff374d6e8f96f8"
+      }
+    ]
+  }
+}

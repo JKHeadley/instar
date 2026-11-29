@@ -8,6 +8,7 @@
  */
 import type { InstarConfig, IntelligenceProvider } from '../core/types.js';
 import type { MomentumUnionRead } from '../core/ProjectMomentumUnion.js';
+import { projectMomentumEnabled } from '../core/ProjectMomentumRecords.js';
 import { buildBoundedContext, buildStructuredSha256Identity } from '../core/JudgmentProvenanceLog.js';
 import { DP_MOMENTUM_WAIT_CHECK, DP_MOMENTUM_WAIT_JUDGMENT, DP_MOMENTUM_DONE_JUDGMENT, DP_MOMENTUM_PRIORITY_SUGGESTION } from '../data/provenanceCoverage.js';
 
@@ -305,4 +306,54 @@ export async function startProjectMomentumRuntime(union: () => MomentumUnionRead
   const suggestionTimer = setInterval(() => { suggestions.tick().catch(() => { /* @silent-fallback-ok: the next pass (every 15 minutes) retries; an assessment is marked only once its card is open */ }); }, 15 * 60_000);
   suggestionTimer.unref?.();
   return { waitCheck, judge, checks, freshAt: cap.freshAt, applyWakeRequest: cap.applyWakeRequest };
+}
+
+/**
+ * The server's one Project Momentum entry point. It builds the complete union read (this machine's journal plus every
+ * peer stream for the kind) and, when that exists, starts the runtime. It is kept out of server.ts main() so that body
+ * stays within TypeScript's control-flow analysis limit. Nothing is built unless the journal runs and
+ * `projectMomentum.enabled` is true; every field is then undefined or null, exactly as before.
+ */
+export async function startProjectMomentumForServer(args: () => {
+  journal: unknown;
+  registry: unknown;
+  selfMachineId: string;
+  /** Called once with the started runtime's freshness getter and wake applier (server.ts keeps them module-level). */
+  onReady?: (pm: { freshAt: ((key: string) => number | null) | null; applyWakeRequest: ((key: string, plan: import('../core/MomentumStopgapBridge.js').WakeRequestPlan) => { outcome: string }) | undefined }) => void;
+  deps: ProjectMomentumRuntimeDeps;
+}): Promise<{
+  union?: () => MomentumUnionRead;
+  waitCheck?: import('../core/MomentumWaitCheckService.js').MomentumWaitCheckService;
+  judge?: import('../core/MomentumJudgeService.js').MomentumJudgeService;
+  checks?: import('../core/MomentumCheckService.js').MomentumCheckService;
+  freshAt: ((key: string) => number | null) | null;
+  applyWakeRequest: ((key: string, plan: import('../core/MomentumStopgapBridge.js').WakeRequestPlan) => { outcome: string }) | undefined;
+}> {
+  const a = args();
+  if (!a.journal || !projectMomentumEnabled(a.deps.config)) return { freshAt: null, applyWakeRequest: undefined };
+  const { createMomentumUnionReader } = await import('../core/ProjectMomentumUnion.js');
+  const { ReplicatedPeerStreamReader } = await import('../core/ReplicatedPeerStreamReader.js');
+  const peers = new ReplicatedPeerStreamReader({ stateDir: a.deps.config.stateDir, registry: a.registry as never, selfMachineId: a.selfMachineId, autoRebuild: true });
+  const union = createMomentumUnionReader({ journal: a.journal as never, peers: peers as never, selfMachineId: a.selfMachineId });
+  const rt = await startProjectMomentumRuntime(union, a.deps);
+  a.onReady?.({ freshAt: rt.freshAt, applyWakeRequest: rt.applyWakeRequest });
+  return { union, waitCheck: rt.waitCheck, judge: rt.judge, checks: rt.checks, freshAt: rt.freshAt, applyWakeRequest: rt.applyWakeRequest };
+}
+
+/**
+ * Whether the server resolves the `project-momentum-record` store: the journal runs, `projectMomentum.enabled` is true,
+ * and `multiMachine.stateSync.projectMomentum.enabled` is not false (the kill switch). Kept here so server.ts main()
+ * carries one declaration rather than a condition chain.
+ */
+export function projectMomentumStoreOn(journal: unknown, config: InstarConfig, stores: { projectMomentum?: { enabled?: boolean } } | null | undefined): boolean {
+  return !!journal && projectMomentumEnabled(config) && stores?.projectMomentum?.enabled !== false;
+}
+
+/**
+ * Adds the `project-momentum-record` store to the resolved state-sync stores when Momentum's store is on. With it off
+ * the resolved stores pass through unchanged (the same object), so the off state is identical.
+ */
+export function withProjectMomentumStore<T extends object>(resolved: T | undefined, on: boolean): T | undefined {
+  if (!on) return resolved;
+  return { ...(resolved ?? {}), projectMomentum: { enabled: true } } as unknown as T;
 }

@@ -68,3 +68,16 @@ Reviewer: independent code-review subagent with no author context, reading only.
 - Second read: CONCUR. The front's dedupe, the throw guard, the ratchet count (493) and the no-empty-catch-blocks result all check out. Behaviour is unchanged on every path, and the test covers the dedupe, the window and a throwing reporter.
 
 Concur: second-pass reviewer, 2026-11-29 07:38 PT.
+
+## Merge of origin/main (same PR)
+
+origin/main was merged in. There were two conflicts:
+
+- `feature-ladders.json`: both entries kept.
+- `server.ts`: main's `lineSteward` key kept.
+
+Main's `_stateSyncStoresResolved` resolver sits right at TypeScript's TS2563 control-flow limit. So the Momentum store now joins after main's unchanged resolver, through `withProjectMomentumStore()`. The store switch is `projectMomentumStoreOn()`, and the union and runtime start through `startProjectMomentumForServer()`. With Momentum off, main's resolved stores pass through as the same object. This was found by bisecting eight hunks; tsc on the merged tree was clean at 07:53.
+
+Reviewers: one independent read of the pure merge (CONCUR: scope clean, no main key lost). A second independent read of the refactor (CONCUR 08:01: behaviour equivalent, the edge case is impossible, no circular import, the source-string tests still match).
+
+The main-side split of that resolver is owned separately (Chief of Staff, due 1 Dec).
