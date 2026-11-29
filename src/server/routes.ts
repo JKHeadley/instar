@@ -94,6 +94,7 @@ import { planSelfJudgment } from '../core/MomentumSelfJudge.js';
 import { checkResultsFor, latestOutageRecord } from '../core/MomentumJudgeService.js';
 import { writeEnvAllowlist } from './projectMomentumChecksRuntime.js';
 import { mountProjectMomentumStopgapRoutes } from './projectMomentumStopgapRoutes.js';
+import { readPurposeReview } from '../core/MomentumPurposeReview.js';
 import { projectMomentumEnabled } from '../core/ProjectMomentumRecords.js';
 import { projectTapPort } from './workProjectActions.js';
 import { isOwnerAppDevice, mountImportedHistoryRoutes } from './importedHistoryRoutes.js';
@@ -3557,6 +3558,11 @@ export function createRoutes(ctx: RouteContext): Router {
       return w === 'idle' ? 'idle' : w === 'working' ? 'running' : 'unknown';
     },
     apply: (key, plan) => (ctx.projectMomentumApplyWake ? ctx.projectMomentumApplyWake(key, plan) : { outcome: 'disabled' }),
+    priorities: ctx.chiefOfStaffLoop ? () => {
+      const reg = ctx.chiefOfStaffLoop!.priorityRegister();
+      return { ...reg, projects: ctx.chiefOfStaffLoop!.projectsSummary().map((p) => ({ conversationKey: p.conversationKey, title: p.title })) };
+    } : undefined,
+    purposeReview: () => readPurposeReview((ctx.liveConfig?.get<string | undefined>('projectMomentum.purposeReview.dir', undefined)) ?? (ctx.config as { projectMomentum?: { purposeReview?: { dir?: string } } }).projectMomentum?.purposeReview?.dir ?? null, Date.now()),
   });
   // Project Momentum (docs/specs/project-momentum-registry-additions.md §7): the read-only momentum view, off by default.
   mountProjectMomentumRoutes(router, {

@@ -9,7 +9,7 @@
 import type { InstarConfig, IntelligenceProvider } from '../core/types.js';
 import type { MomentumUnionRead } from '../core/ProjectMomentumUnion.js';
 import { buildBoundedContext, buildStructuredSha256Identity } from '../core/JudgmentProvenanceLog.js';
-import { DP_MOMENTUM_WAIT_CHECK, DP_MOMENTUM_WAIT_JUDGMENT, DP_MOMENTUM_DONE_JUDGMENT } from '../data/provenanceCoverage.js';
+import { DP_MOMENTUM_WAIT_CHECK, DP_MOMENTUM_WAIT_JUDGMENT, DP_MOMENTUM_DONE_JUDGMENT, DP_MOMENTUM_PRIORITY_SUGGESTION } from '../data/provenanceCoverage.js';
 
 export interface ProjectMomentumRuntimeDeps {
   config: InstarConfig;
@@ -32,6 +32,8 @@ export interface ProjectMomentumRuntimeDeps {
   cosClaim: ((input: { conversationKey: string; action: 'restart-inject'; payload: { text: string } }) => Promise<{ outcome: string; reason?: string }>) | null;
   /** The transcript checkpoint source, when transcript replication is on (stop-record references). */
   checkpointSource: () => { state(sessionId: string): { seq: number; toOffset: number } | null } | null;
+  /** The Work Board runtime (S8's one daily owner card), or null when the board is off. */
+  workBoard?: () => { svc: import('../core/WorkBoardService.js').WorkBoardService } | null;
   /** Codex turn-end capture: the newest rollout for a conversation since a session start (default: a read-only lookup). */
   codexRolloutFor?: (conversationId: string, sinceMs: number, tmuxSession?: string) => string | null;
 }
@@ -201,5 +203,64 @@ export async function startProjectMomentumRuntime(union: () => MomentumUnionRead
     machineId: d.selfMachineId,
     latestRolloutPath: d.codexRolloutFor ?? ((lookup) => (c: string, since: number, tmux?: string) => (tmux ? lookup.latestRolloutPath(c, since, tmux) : null))(new MomentumRolloutLookup(d.config.stateDir)),
   });
+  // Daily priority suggestions (§2, §2a): one judge-lane call a day on the lease holder, one owner card, verdicts read back.
+  const { MomentumPrioritySuggestionService } = await import('../core/MomentumPrioritySuggestionService.js');
+  const { priorityCardOps } = await import('./momentumPriorityCard.js');
+  const { readPurposeReview } = await import('../core/MomentumPurposeReview.js');
+  const { foldProjectMomentum } = await import('../core/ProjectMomentumFold.js');
+  const { latestFreshness } = await import('../core/MomentumCaptureService.js');
+  const pacific = (fmt: Intl.DateTimeFormatOptions) => new Intl.DateTimeFormat('en-CA', { timeZone: (d.config as { timezone?: string }).timezone || 'America/Los_Angeles', ...fmt });
+  const suggestions = new MomentumPrioritySuggestionService({
+    enabled: () => d.liveConfig.get<boolean>('projectMomentum.enabled', false) === true,
+    holdsLease: () => d.holdsLease(),
+    readUnion: union,
+    write: (r) => {
+      if (!d.emitter) return { outcome: 'disabled' };
+      const recordKey = _pmRecords.momentumRecordKey(r.type, r.conversationKey, r.keyParts);
+      return d.emitter.emit(_pmRecords.PROJECT_MOMENTUM_STORE_KEY, recordKey, _pmRecords.buildMomentumRecordData({ type: r.type, writerRole: r.writerRole, conversationKey: r.conversationKey, recordKey, body: r.body })) as { outcome: string };
+    },
+    register: () => {
+      const cos = d.cosLoop() as unknown as { priorityRegister?: () => { available: boolean; priorities: Map<string, import('../core/MomentumPriorityRegister.js').PriorityRecord> }; projectsSummary?: () => Array<{ conversationKey: string; title: string }> } | null;
+      if (!cos?.priorityRegister || !cos.projectsSummary) throw new Error('chief-of-staff-unavailable');
+      return { ...cos.priorityRegister(), projects: cos.projectsSummary().map((p) => ({ conversationKey: p.conversationKey, title: p.title })) };
+    },
+    purposeReview: () => readPurposeReview(d.liveConfig.get<string | undefined>('projectMomentum.purposeReview.dir', undefined) ?? null, Date.now()),
+    reviewConfigured: () => !!d.liveConfig.get<string | undefined>('projectMomentum.purposeReview.dir', undefined),
+    evidence: (k, entries) => {
+      const r = { entries };
+      const v = foldProjectMomentum(k, r.entries, Date.now());
+      const out: string[] = [];
+      const late = v.nodes.filter((n) => n.status !== 'done' && Date.parse(n.target) < Date.now());
+      // Categories, not counts: the evidence fingerprint behind a refusal must not change with a count.
+      if (late.length) out.push('steps past their target');
+      if (v.waits.length) out.push('open waits');
+      const f = latestFreshness(r.entries, k);
+      if (f && (f.verdict === 'stalled' || f.verdict === 'drifting')) out.push(`Momentum's last assessment: ${String(f.verdict)}`);
+      return out;
+    },
+    ask: async (prompt) => {
+      if (!d.intelligence) return { kind: 'refused', why: 'no-intelligence' };
+      // Its own component, so its six-a-day budget counts only these calls (never the judge's own), inside the
+      // Momentum queue's daily cap. An admission refusal or a provider error is temporary: the service retries it.
+      try {
+        const text = await _pmQueue.enqueueMetered({
+        component: 'momentum-priority', estimatedInputTokens: 6_000, maxOutputTokens: 600, estimatedCostCents: 5,
+        hourly: { requests: 6 }, daily: { requests: 6, inputTokens: 60_000, outputTokens: 6_000, costCents: 50 },
+        run: async (signal, reportUsage) => d.intelligence!.evaluate(prompt, { model: 'balanced', temperature: 0, maxTokens: 600, signal, attribution: { component: 'momentum-priority' },
+          onUsage: (u) => reportUsage({ inputTokens: u.inputTokens ?? 0, outputTokens: u.outputTokens ?? 0 }),
+          provenance: { decisionPoint: DP_MOMENTUM_PRIORITY_SUGGESTION, promptId: 'momentum-priority-suggestion-v1', optionsPresented: ['suggestions', 'none', 'couldnt-check'],
+            context: buildBoundedContext({ promptIdentitySha256: buildStructuredSha256Identity(prompt), promptChars: prompt.length, judgmentKind: 'priority' }) } }),
+        }) as unknown as string | null;
+        return typeof text === 'string' ? { kind: 'answer', text } : { kind: 'refused', why: 'empty' };
+      } catch (e) {
+        return { kind: 'refused', why: String((e as Error)?.message ?? e).slice(0, 80) }; // @silent-fallback-ok: retried by the service, up to its daily try limit, then recorded as couldn't-check
+      }
+    },
+    ...priorityCardOps(() => d.workBoard?.()?.svc ?? null),
+    localDate: () => pacific({ year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date()),
+    localHour: () => Number(pacific({ hour: '2-digit', hourCycle: 'h23' }).format(new Date())),
+  });
+  const suggestionTimer = setInterval(() => { suggestions.tick().catch(() => { /* @silent-fallback-ok: the next pass (every 15 minutes) retries; an assessment is marked only once its card is open */ }); }, 15 * 60_000);
+  suggestionTimer.unref?.();
   return { waitCheck, judge, checks, freshAt: cap.freshAt, applyWakeRequest: cap.applyWakeRequest };
 }

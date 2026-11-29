@@ -8,6 +8,8 @@ import request from 'supertest';
 import { mountProjectMomentumStopgapRoutes } from '../../src/server/projectMomentumStopgapRoutes.js';
 import type { MomentumUnionEntry } from '../../src/core/ProjectMomentumFold.js';
 import type { WakeRequestPlan } from '../../src/core/MomentumStopgapBridge.js';
+import express2 from 'express';
+import { mountProjectMomentumStopgapRoutes as mount2 } from '../../src/server/projectMomentumStopgapRoutes.js';
 
 const KEY = 'telegram:150870';
 const TOKEN = 'test-token';
@@ -87,3 +89,29 @@ describe('stopgap routes', () => {
     expect((await request(app({ entries: [node] })).post(`/work/projects/${KEY}/momentum/wake-request`).set(auth).send({ idleStartMs: 'soon' })).status).toBe(400);
   });
 });
+
+describe('priority register route', () => {
+  function regApp(opts: { available: boolean; throws?: boolean; review?: boolean }) {
+    const a = express2(); const router = express2.Router();
+    mount2(router, {
+      enabled: () => true, ready: () => true, bearerOk: (req) => req.header('authorization') === `Bearer ${TOKEN}`,
+      readUnion: () => ({ complete: true, entries: [] }), intervalMs: 3 * MIN, turnState: async () => 'idle', apply: () => ({ outcome: 'noop' }),
+      priorities: () => { if (opts.throws) throw new Error('x'); return { available: opts.available, priorities: new Map([['telegram:1', { conversationKey: 'telegram:1', priority: 'high', confirmedAt: '2026-11-28T10:00:00.000Z' }]]), projects: [{ conversationKey: 'telegram:1', title: 'A' }, { conversationKey: 'telegram:2', title: 'B' }] }; },
+      purposeReview: () => (opts.review ? { folder: 'alignment-20261128', reviewedAt: NOW, results: new Map([['telegram:2', { conversationKey: 'telegram:2', id: 'b', rating: 'drifting', verdict: 'partly', nextDeliverable: null, source: 'alignment-20261128/b.json', reviewedAt: NOW }]]) } : null),
+      now: () => NOW,
+    });
+    a.use(router); return a;
+  }
+  it('lists each project with its priority and latest purpose-review rating', async () => {
+    const r = await request(regApp({ available: true, review: true })).get('/work/projects/momentum/priorities').set(auth);
+    expect(r.status).toBe(200);
+    expect(r.body.rows.map((x: { label: string }) => x.label)).toEqual(['High (set 2026-11-28)', 'Normal (not set)']);
+    expect(r.body.rows[1].purposeReview).toMatchObject({ rating: 'drifting', source: 'alignment-20261128/b.json' });
+  });
+  it('before PR 3678 every row says not available yet; an unreadable register is 503', async () => {
+    expect((await request(regApp({ available: false })).get('/work/projects/momentum/priorities').set(auth)).body.rows[0].label).toBe('priority not available yet');
+    expect((await request(regApp({ available: true, throws: true })).get('/work/projects/momentum/priorities').set(auth)).status).toBe(503);
+    expect((await request(regApp({ available: true })).get('/work/projects/momentum/priorities')).status).toBe(401);
+  });
+});
+

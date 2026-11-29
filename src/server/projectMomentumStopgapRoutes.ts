@@ -12,6 +12,8 @@
 import type { Router, Request, Response } from 'express';
 import type { MomentumUnionRead } from '../core/ProjectMomentumUnion.js';
 import { enrolledKeys, coverage, planWakeRequest, type WakeRequestPlan } from '../core/MomentumStopgapBridge.js';
+import { registerRows, type PriorityRecord } from '../core/MomentumPriorityRegister.js';
+import type { PurposeReview } from '../core/MomentumPurposeReview.js';
 
 export interface StopgapRouteDeps {
   /** The feature flag. */
@@ -25,6 +27,10 @@ export interface StopgapRouteDeps {
   turnState: (conversationKey: string) => Promise<'running' | 'idle' | 'unknown'>;
   /** Apply a plan: write the episode (open), close the open wake intent (already-woken), or leave it to the wake pass. */
   apply: (key: string, plan: WakeRequestPlan) => { outcome: string };
+  /** The priority register (§2): bound projects and PR 3678's owner-confirmed priorities. Throws when unreadable. */
+  priorities?: () => { available: boolean; priorities: Map<string, PriorityRecord>; projects: Array<{ conversationKey: string; title: string }> };
+  /** The newest daily purpose review (§2a), or null. */
+  purposeReview?: () => PurposeReview | null;
   now?: () => number;
 }
 
@@ -48,6 +54,21 @@ export function mountProjectMomentumStopgapRoutes(router: Router, d: StopgapRout
     if (!d.enabled()) { res.json({ enabled: false, heartbeatAgeMs: null, projects: [] }); return; }
     const read = gate(req, res); if (!read) return;
     res.json({ enabled: true, ...coverage(read.entries, now()) });
+  });
+  // The priority register (§2, §2a): each bound project's owner-set priority and its latest purpose-review rating.
+  router.get('/work/projects/momentum/priorities', (req, res) => {
+    if (!d.bearerOk(req)) { res.status(401).json({ error: 'unauthorized' }); return; }
+    if (!d.enabled()) { res.status(503).json({ error: 'momentum-off' }); return; }
+    if (!d.priorities) { res.status(503).json({ error: 'chief-of-staff-unavailable' }); return; }
+    let reg: ReturnType<NonNullable<StopgapRouteDeps['priorities']>>;
+    try { reg = d.priorities(); } catch { res.status(503).json({ error: 'priorities-unreadable' }); return; } // @silent-fallback-ok: answered as couldn't-read, never as "not set"
+    let review: PurposeReview | null = null;
+    try { review = d.purposeReview ? d.purposeReview() : null; } catch { review = null; } // @silent-fallback-ok: no purpose review shows as none
+    const rows = registerRows(reg.projects, reg.priorities, reg.available).map((r) => {
+      const pr = review?.results.get(r.conversationKey) ?? null;
+      return { ...r, purposeReview: pr ? { rating: pr.rating, verdict: pr.verdict, source: pr.source, reviewedAt: new Date(pr.reviewedAt).toISOString() } : null };
+    });
+    res.json({ available: reg.available, purposeReview: review ? { folder: review.folder, reviewedAt: new Date(review.reviewedAt).toISOString() } : null, rows });
   });
   router.post('/work/projects/:key/momentum/wake-request', async (req, res) => {
     if (!d.bearerOk(req)) { res.status(401).json({ error: 'unauthorized' }); return; }

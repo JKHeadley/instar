@@ -37218,6 +37218,7 @@ export async function startServer(options: StartOptions): Promise<void> {
         ownerOf: (k) => sessionOwnershipRegistry?.ownerOf(k) ?? null, runningSessions: () => sessionManager.listRunningSessions(),
         subscribeStop: (cb) => { hookEventReceiver.on('Stop', cb as never); }, cosClaim: (i) => (_cosProtocol ? _cosProtocol.claim(i) as never : Promise.resolve({ outcome: 'disabled', reason: 'chief-of-staff-unavailable' })),
         checkpointSource: () => _transcriptCheckpointSource,
+        workBoard: () => _workBoardRuntime,
       });
       _projectMomentumFreshAt = _pmRt.freshAt;
       _projectMomentumApplyWake = _pmRt.applyWakeRequest;

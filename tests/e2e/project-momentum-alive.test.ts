@@ -83,6 +83,8 @@ describe('Project Momentum — production wiring', () => {
     expect(wake.status).toBe(200);
     expect(wake.body.action).toBe('open-episode');
     expect(entries.some((e) => e.data.recordType === 'stop-record')).toBe(true);
+    // The priority register route is mounted; with no Chief of Staff in this boot it answers 503, never "not set".
+    expect((await request(app).get('/work/projects/momentum/priorities').set(auth)).status).toBe(503);
   });
 
   it('off: the read route is 503, the enrolled list is empty, and the wake request is 503', async () => {

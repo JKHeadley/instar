@@ -298,6 +298,14 @@ export function validateSpendBlock(b: unknown): Record<string, unknown> {
 /** Agent-wide Momentum state under the agent-wide key: the judge outage (§5.3) or a tripwire trip (§10). */
 export function validateOutageState(b: unknown): Record<string, unknown> {
   const o = b as Record<string, unknown>;
+  if (o && typeof o === 'object' && o.kind === 'priority-assessment') {
+    // S8: the day's priority assessment ran (one card per assessment; none on a day with nothing to suggest).
+    const okA = typeof o.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(o.date) && typeof o.at === 'string' && Number.isFinite(Date.parse(o.at))
+      && typeof o.suggested === 'number' && Number.isInteger(o.suggested) && o.suggested >= 0 && o.suggested <= 20 && typeof o.couldNotCheck === 'boolean'
+      && (o.reviewFolder === undefined || o.reviewFolder === null || (typeof o.reviewFolder === 'string' && /^alignment-\d{8}$/.test(o.reviewFolder)));
+    if (!okA) throw new MomentumValidationError('body', 'a priority assessment');
+    return { kind: 'priority-assessment', date: o.date, at: o.at, suggested: o.suggested, couldNotCheck: o.couldNotCheck, reviewFolder: o.reviewFolder ?? null };
+  }
   if (o && typeof o === 'object' && o.kind === 'heartbeat') {
     // The lease holder's Momentum pass heartbeat (S7): the stopgap resumes waking when it goes missing.
     const okH = typeof o.at === 'string' && Number.isFinite(Date.parse(o.at)) && typeof o.passComplete === 'boolean' && (o.machine === undefined || (typeof o.machine === 'string' && o.machine.length <= 128));
@@ -316,6 +324,24 @@ export function validateOutageState(b: unknown): Record<string, unknown> {
     && (o.event === 'opened' || o.event === 'closed' || o.event === 'update') && typeof o.at === 'string' && Number.isFinite(Date.parse(o.at));
   if (!ok) throw new MomentumValidationError('body', 'a judge outage state');
   return { kind: 'judge-outage', streak: o.streak, openSince: o.openSince, lastProbeAt: o.lastProbeAt, frozen: o.frozen, outageId: o.outageId, event: o.event, at: o.at };
+}
+
+/** S8 priority suggestion and verdict records (§2), strictly shaped. */
+export function validatePriorityBody(type: 'priority-suggestion' | 'priority-suggestion-verdict', b: unknown): Record<string, unknown> {
+  const o = b as Record<string, unknown>;
+  const pr = (v: unknown) => v === 'high' || v === 'normal' || v === 'low';
+  const s = (v: unknown, max: number) => typeof v === 'string' && v.length > 0 && v.length <= max;
+  const n = (v: unknown) => typeof v === 'number' && Number.isFinite(v);
+  if (!o || typeof o !== 'object') throw new MomentumValidationError('body', 'an object');
+  if (!isValidConversationKey(o.conversationKey)) throw new MomentumValidationError('conversationKey', 'a project conversation key');
+  if (type === 'priority-suggestion') {
+    if (!(Number.isInteger(o.order) && (o.order as number) >= 1 && (o.order as number) <= 20 && (o.concernKey === undefined || s(o.concernKey, 32)) && s(o.id, 64) && typeof o.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(o.date) && pr(o.from) && pr(o.to) && o.from !== o.to && s(o.why, 300) && n(o.evidenceAt) && s(o.cardId, 80)
+      && (o.reviewSource === null || o.reviewSource === undefined || s(o.reviewSource, 200))
+      && (o.reviewFolder === null || o.reviewFolder === undefined || (typeof o.reviewFolder === 'string' && /^alignment-\d{8}$/.test(o.reviewFolder))))) throw new MomentumValidationError('body', 'a priority suggestion');
+    return { conversationKey: o.conversationKey, id: o.id, date: o.date, order: o.order, from: o.from, to: o.to, why: o.why, evidenceAt: o.evidenceAt, cardId: o.cardId, concernKey: o.concernKey ?? null, reviewSource: o.reviewSource ?? null, reviewFolder: o.reviewFolder ?? null };
+  }
+  if (!(s(o.suggestionId, 64) && pr(o.to) && (o.verdict === 'yes' || o.verdict === 'no') && n(o.at))) throw new MomentumValidationError('body', 'a priority verdict');
+  return { conversationKey: o.conversationKey, suggestionId: o.suggestionId, to: o.to, verdict: o.verdict, at: o.at };
 }
 
 /** S6 server records (§6, §5.3), strictly shaped: anything else is refused, and only known fields replicate. */
@@ -372,6 +398,7 @@ export const projectMomentumStoreSchema: StoreFieldSchema = {
       if (type === 'momentum-wait') validatedBody = validateWait(body) as unknown as Record<string, unknown>;
       if (type === 'momentum-spend') validatedBody = validateSpendBlock(body);
       if (type === 'momentum-freshness' || type === 'stop-record' || type === 'wake-intent') validatedBody = validateServerCaptureBody(type, body);
+      if (type === 'priority-suggestion' || type === 'priority-suggestion-verdict') validatedBody = validatePriorityBody(type, body);
       if (type === 'momentum-state' && raw.conversationKey === MOMENTUM_AGENT_KEY) validatedBody = validateOutageState(body);
     } catch {
       return null;

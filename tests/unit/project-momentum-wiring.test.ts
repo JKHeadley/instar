@@ -197,5 +197,18 @@ describe('Project Momentum wiring — S5 typed checks', () => {
     // The read-only lookup never opens the store for writing.
     expect(read('src/core/MomentumRolloutLookup.ts')).toContain('{ readonly: true, fileMustExist: true }');
   });
+
+  it('S8: the runtime starts the daily suggestion service under its own component; server.ts passes the Work Board; routes read the register and the purpose review', () => {
+    const rt = read('src/server/projectMomentumRuntime.ts');
+    expect(rt).toContain('const suggestions = new MomentumPrioritySuggestionService({');
+    expect(rt).toContain("decisionPoint: DP_MOMENTUM_PRIORITY_SUGGESTION");
+    expect(rt).toContain("component: 'momentum-priority', estimatedInputTokens: 6_000");
+    expect(rt).toContain('...priorityCardOps(() => d.workBoard?.()?.svc ?? null),');
+    expect(read('src/commands/server.ts')).toContain('workBoard: () => _workBoardRuntime,');
+    const r = read('src/server/routes.ts');
+    expect(r).toContain('const reg = ctx.chiefOfStaffLoop!.priorityRegister();');
+    expect(r).toContain('purposeReview: () => readPurposeReview(');
+    expect(read('src/core/ChiefOfStaffLoop.ts')).toContain("(COS_RECORD_TYPES as ReadonlyArray<string>).includes('project-priority')");
+  });
 });
 
