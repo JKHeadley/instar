@@ -65,6 +65,6 @@ Revert the one test file.
 
 ## Second-pass review
 
-**Reviewer:** an independent read-only reviewer subagent with no author context, on the exact staged tree: CONCUR, nothing blocking. It traced the during-stall reply (evidence write rejected at 2 s and spooled, admission-side call rejected around the 4 s watchdog, hold execution-admission-unavailable), confirmed the watchdog still fires because a deadline miss leaves the request pending, that a slow first request on generation 2 cannot add a restart, that nothing re-sends the held reply on its own, and that the 35 s wait covers the 30 s startup cap. Its one wording point (when the held reply returns) was applied.
+**Reviewer:** an independent read-only reviewer subagent with no author context, on the exact staged tree: CONCUR, nothing blocking. It traced the during-stall reply (evidence write rejected at 2 s and spooled, admission-side call rejected around the 4 s watchdog, hold execution-admission-unavailable), confirmed the watchdog still fires because a deadline miss leaves the request outstanding, that a slow first request on generation 2 cannot add a restart, that nothing re-sends the held reply on its own, and that the 35 s wait covers the 30 s startup cap. Its one wording point (when the held reply returns) was applied.
 
 Before it, Codex CLI (a different model family) ran three rounds: assertions intact, timings deterministic, the cause stated as likely, and the 409 claim narrowed to deadlines that block recording or admission.

@@ -1,0 +1,20 @@
+{
+  "version": 2,
+  "slug": "origin-worker-recovery-deflake",
+  "sessionId": "66be2d17-3b94-4ce5-83a5-bf1ae3e5ed9a",
+  "timestamp": "2026-11-29T08:28:12.721Z",
+  "artifactPath": "upgrades/side-effects/origin-worker-recovery-deflake.md",
+  "artifactSha256": "122d51d57919920bd9742ec8e7899b88947462e2e2d524f9a91a3726a1d8aa27",
+  "coveredFiles": [
+    "docs/specs/origin-worker-recovery-deflake.eli16.md",
+    "tests/integration/telegram-origin-worker-recovery.test.ts",
+    "upgrades/side-effects/origin-worker-recovery-deflake.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Test-only: one integration case uses the production request deadline instead of 200 ms; no product code changes.",
+  "eli16Path": "docs/specs/origin-worker-recovery-deflake.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/origin-worker-recovery-deflake.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}
