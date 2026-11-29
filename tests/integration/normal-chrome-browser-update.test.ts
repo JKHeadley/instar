@@ -12,7 +12,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { PostUpdateMigrator, NORMAL_CHROME_BROWSER_CLAUDEMD_SECTION_V1, NORMAL_CHROME_BROWSER_CLAUDEMD_HEADING, NORMAL_CHROME_BROWSER_CLAUDEMD_HEADING_V1, NORMAL_CHROME_BROWSER_CLAUDEMD_HEADING_V2, NORMAL_CHROME_BROWSER_CLAUDEMD_SECTION_V2, NORMAL_CHROME_BROWSER_SKILL_APPENDIX_HEADING, NORMAL_CHROME_BROWSER_SKILL_MARKER, NORMAL_CHROME_BROWSER_SKILL_OLD_LINUX_HEADING } from '../../src/core/PostUpdateMigrator.js';
 import { BROWSER_SCRIPT_NAMES } from '../../src/commands/init.js';
-import { NORMAL_CHROME_BROWSER_SKILL_CONTENT } from '../../src/data/builtinSkillContent.js';
+import { NORMAL_CHROME_BROWSER_SKILL_CONTENT, NORMAL_CHROME_BROWSER_WINDOWS_PICKER_MARKER, NORMAL_CHROME_BROWSER_WINDOWS_PICKER_NOTE } from '../../src/data/builtinSkillContent.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 
 const V1_FIXTURE = path.resolve(process.cwd(), 'tests/fixtures/skills/normal-chrome-browser-v1.md');
@@ -77,6 +77,25 @@ describe('PostUpdateMigrator.migrate() — normal-Chrome browser (macOS + Window
     for (const doc of ['CLAUDE.md', 'AGENTS.md']) {
       expect(count(readAwareness(projectDir, doc), NORMAL_CHROME_BROWSER_CLAUDEMD_HEADING), doc).toBe(1);
     }
+  });
+
+  it('adds the picker guidance once to a current installed skill with local edits', () => {
+    const current = NORMAL_CHROME_BROWSER_SKILL_CONTENT.replace(NORMAL_CHROME_BROWSER_WINDOWS_PICKER_NOTE, '')
+      .replace(/\n/g, '\r\n') + '\r\n## My notes\r\n\r\nkeep this\r\n';
+    fs.writeFileSync(skillPath(), current);
+    const migrator = new PostUpdateMigrator({
+      projectDir, stateDir: path.join(projectDir, '.instar'), port: 4042,
+      hasTelegram: false, projectName: 'old-agent',
+    });
+
+    migrator.migrate();
+    const migrated = fs.readFileSync(skillPath(), 'utf8');
+    expect(migrated.startsWith(current)).toBe(true);
+    expect(count(migrated, NORMAL_CHROME_BROWSER_WINDOWS_PICKER_MARKER)).toBe(1);
+    expect(migrated).toContain(NORMAL_CHROME_BROWSER_WINDOWS_PICKER_NOTE.replace(/\n/g, '\r\n'));
+
+    migrator.migrate();
+    expect(fs.readFileSync(skillPath(), 'utf8')).toBe(migrated);
   });
 
   it('an agent-edited skill copy keeps its edits and gains the Windows appendix exactly once across runs', () => {
