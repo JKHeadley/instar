@@ -19,8 +19,16 @@ import fs from 'node:fs';
  */
 import type { MeshRpcClientResult } from './MeshRpcClient.js';
 
-export type SignedReadKind = 'transcript' | 'list' | 'historyPool';
-export const SIGNED_READ_KINDS: readonly SignedReadKind[] = ['transcript', 'list', 'historyPool'];
+export type SignedReadKind = 'transcript' | 'list' | 'historyPool' | 'lineEpisodes';
+export const SIGNED_READ_KINDS: readonly SignedReadKind[] = ['transcript', 'list', 'historyPool', 'lineEpisodes'];
+/** The kinds that HAVE a bearer route to fall back to; `lineEpisodes` never does. */
+export const BEARER_FALLBACK_KINDS: readonly SignedReadKind[] = ['transcript', 'list', 'historyPool'];
+
+/**
+ * The first release that serves `line-episodes-pull` (test-machine-version-self-heal A3). The
+ * kind has NO bearer fallback: a peer below this version reads as unrecoverable, which is safe.
+ */
+export const LINE_EPISODES_PULL_MIN_VERSION = '1.3.2134';
 
 /**
  * The first release that serves `session-transcript-pull` and the pool shape of
@@ -162,6 +170,7 @@ export class SignedReadCapability {
       transcript: !!m?.get('transcript') && 'signedAt' in m.get('transcript')!,
       list: !!m?.get('list') && 'signedAt' in m.get('list')!,
       historyPool: !!m?.get('historyPool') && 'signedAt' in m.get('historyPool')!,
+      lineEpisodes: !!m?.get('lineEpisodes') && 'signedAt' in m.get('lineEpisodes')!,
     };
   }
 
@@ -170,7 +179,7 @@ export class SignedReadCapability {
     const out: Array<{ machineId: string; kinds: SignedReadKind[] }> = [];
     for (const machineId of memberIds) {
       const cap = this.signedCapable(machineId);
-      const kinds = SIGNED_READ_KINDS.filter((k) => !cap[k]);
+      const kinds = BEARER_FALLBACK_KINDS.filter((k) => !cap[k]);
       if (kinds.length) out.push({ machineId, kinds });
     }
     return out;

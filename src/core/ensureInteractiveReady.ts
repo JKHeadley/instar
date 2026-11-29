@@ -31,6 +31,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { CODE_MODE_CONSENT_FLAGS } from './jobCodeMode.js';
 
 /**
  * The interactive first-launch flags `claude auth login` (headless) never
@@ -76,6 +77,13 @@ export interface EnsureInteractiveReadyOptions {
    * the account was just selected, so its home is expected to exist).
    */
   requireExistingHome?: boolean;
+  /**
+   * job-code-mode: also pre-answer Claude Code's one-time Code Mode consent
+   * (CODE_MODE_CONSENT_FLAGS). Set only for a launch whose job asked for Code
+   * Mode, so a login's consent is never answered for a session that does not
+   * use it. Like the onboarding flags, these are local acknowledgements only.
+   */
+  codeModeConsent?: boolean;
 }
 
 function errMsg(err: unknown): string {
@@ -133,7 +141,10 @@ export function ensureInteractiveReady(
       existing = parsed as Record<string, unknown>;
     }
 
-    const missing = INTERACTIVE_ONBOARDING_FLAGS.filter((f) => existing[f] !== true);
+    const wanted: readonly string[] = opts?.codeModeConsent
+      ? [...INTERACTIVE_ONBOARDING_FLAGS, ...CODE_MODE_CONSENT_FLAGS]
+      : INTERACTIVE_ONBOARDING_FLAGS;
+    const missing = wanted.filter((f) => existing[f] !== true);
 
     // The per-project folder-trust entry. Kept separate from `missing` because
     // it lives under `projects`, not at the top level, and because its absence
@@ -246,11 +257,12 @@ export function ensureBypassPromptSkipped(settingsDir: string): EnsureInteractiv
 export function ensureClaudeFirstRunAnswered(
   configHome: string | null,
   projectDir: string,
+  opts?: { codeModeConsent?: boolean },
 ): EnsureInteractiveReadyResult {
   const home = configHome && configHome.trim() ? configHome.trim() : null;
   const jsonDir = home ?? os.homedir();
   const settingsDir = home ?? path.join(os.homedir(), '.claude');
-  const json = ensureInteractiveReady(jsonDir, { projectDir });
+  const json = ensureInteractiveReady(jsonDir, { projectDir, ...(opts?.codeModeConsent ? { codeModeConsent: true } : {}) });
   const settings = ensureBypassPromptSkipped(settingsDir.startsWith('~')
     ? path.join(os.homedir(), settingsDir.slice(1))
     : settingsDir);

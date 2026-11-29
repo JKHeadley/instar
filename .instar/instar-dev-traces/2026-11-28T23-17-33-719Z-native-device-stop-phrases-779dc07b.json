@@ -1,0 +1,19 @@
+{
+  "version": 2,
+  "slug": "native-device-stop-phrases",
+  "sessionId": "64262d20-8231-456e-b179-a66117cbc144",
+  "timestamp": "2026-11-28T23:17:33.719Z",
+  "artifactPath": "upgrades/side-effects/native-device-stop-phrases.md",
+  "artifactSha256": "2d3a44279f42b5144fad1128da3fb122a96f590dad1cc98f63874fcc06f1845e",
+  "coveredFiles": [
+    "src/server/mobilePairingRoutes.ts",
+    "tests/integration/mobile-pairing-routes.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One read-only response field on the phone's own status route plus its test; no decision, state or migration.",
+  "eli16Path": "docs/specs/native-device-stop-phrases.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/native-device-stop-phrases.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}
