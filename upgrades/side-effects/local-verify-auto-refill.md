@@ -51,6 +51,8 @@ I dissented on the previous head (`64ad550c5`): the automatic offer skipped the 
 
 Non-blocking notes: the watcher's review precheck and its wait for a stable head are still not applied to automatic offers; GitHub often reports mergeability as unknown just after a push, which costs one two-minute backoff; a view with the two fields absent and the waiters-ahead refusal of an automatic offer have no dedicated case; five live waiters that keep answering without being admitted or removed can keep a sixth from being offered automatically until they go stale. The section below is an earlier reviewer's account of the change before the correction.
 
+**Repair-lane second pass (2026-11-28):** echo-pipeline-strategy, CONCUR at staged tree `5189782e70bce35ff62bfbdf4c87f655378cf910` (41 of 41). The automatic refill ships off (`monitoring.localVerify.waitingAutoRefill`, absent means off). When it is on, it uses the live queue cap, stops during a non-healthy main or the red hold, and offers only the head its owner was refused; a replacement head needs a fresh offer.
+
 ## Second-pass review
 **Reviewer:** /root/distributed_train.
 

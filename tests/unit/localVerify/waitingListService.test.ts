@@ -51,7 +51,7 @@ const redMain = (h: string): VerifyRunResult => ({
   failures: [{ file: FILE, lane: 'unit', failed: 1, message: 'expected 495 to be less than or equal to 494' }],
 });
 
-function setup(opts: { views: Record<number, PrView>; stateDir?: string; startAt?: number }) {
+function setup(opts: { views: Record<number, PrView>; stateDir?: string; startAt?: number; autoRefill?: boolean }) {
   const stateDir = opts.stateDir ?? fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'lvwait-')));
   if (!opts.stateDir) {
     dirs.push(stateDir);
@@ -103,6 +103,8 @@ function setup(opts: { views: Record<number, PrView>; stateDir?: string; startAt
     const input = inputOf(i);
     await finish(i, ok(record({ pr: input.pr, headSha: input.headSha })));
   };
+  // The automatic refill ships off; these tests exercise it switched on unless a case says otherwise.
+  if (opts.autoRefill !== false) svc.setWaitingAutoRefillEnabled(() => true);
   return { svc, stateDir, seams, open, spawned, finish, finishCurrent, inputOf, audit, prQueue, advance: (ms: number) => { t += ms; }, now: () => t };
 }
 
@@ -182,6 +184,32 @@ describe('Local Verify waiting list (fb-7fde7f49-8ee)', () => {
     expect(s.svc.snapshot().waiting.find((w) => w.pr === 50)).toEqual(before);
     expect(s.audit().find((row) => row.event === 'waiting-auto-offer' && row.pr === 50))
       .toMatchObject({ result: 'queue-full' });
+  });
+
+  it('never refills automatically while the switch is off (the shipped default)', async () => {
+    const s = setup({ views: views(50), autoRefill: false });
+    await fill(s);
+    await s.svc.request(50);
+    await s.finishCurrent();
+    await s.svc.tick();
+    expect(s.prQueue()).not.toContain(50);
+    expect(s.svc.snapshot().waiting.map((w) => w.pr)).toEqual([50]);
+    expect(s.audit().some((e) => e.event === 'waiting-auto-offer')).toBe(false);
+  });
+
+  it('refills only the head that was refused; a replacement head waits for a fresh offer', async () => {
+    const v = views(50);
+    const s = setup({ views: v });
+    await fill(s);
+    await s.svc.request(50);
+    v[50] = view(50, { headRefOid: head(50, 1) }); // a new push after the refusal
+    await s.finishCurrent();
+    await s.svc.tick();
+    expect(s.prQueue()).not.toContain(50);
+    expect(s.svc.snapshot().waiting.map((w) => w.pr)).toEqual([50]);
+    expect(s.audit().find((e) => e.event === 'waiting-auto-offer' && e.pr === 50)).toMatchObject({ result: 'waiting-ineligible' });
+    // The owner's own offer of the new head is an ordinary request and is admitted.
+    expect(await s.svc.request(50)).toMatchObject({ ok: true });
   });
 
   it('does not refill after coordinator ownership is lost during the current-head read', async () => {
@@ -300,6 +328,61 @@ describe('Local Verify waiting list (fb-7fde7f49-8ee)', () => {
     await s.svc.tick();
     expect(s.prQueue()).toEqual([9, 10, 11, 55, 56, 57, 50, 51, 52, 53]);
     expect(s.svc.snapshot().waiting.map((w) => w.pr)).toEqual([54]);
+  });
+
+  it.each([31, 9, 0, -1, 10.5, '30'])('falls back and audits invalid cap %j once', async (cap) => {
+    const s = setup({ views: views(50, 60) });
+    s.svc.setQueueCap(() => cap);
+    await fill(s);
+    for (const pr of [50, 60]) {
+      expect(await s.svc.request(pr)).toMatchObject({ ok: false, code: 'queue-full' });
+    }
+    expect(s.audit().filter(({ event }) => event === 'invalid-queue-cap')).toEqual([
+      expect.objectContaining({ fallback: CAP, maximum: 30 }),
+    ]);
+  });
+
+  it('audits again after an invalid setting returns to its default', async () => {
+    const s = setup({ views: views(50, 60, 70) });
+    let cap: number | undefined = 31;
+    s.svc.setQueueCap(() => cap);
+    await fill(s);
+    expect(await s.svc.request(50)).toMatchObject({ ok: false, code: 'queue-full' });
+    cap = undefined;
+    expect(await s.svc.request(60)).toMatchObject({ ok: false, code: 'queue-full' });
+    cap = 31;
+    expect(await s.svc.request(70)).toMatchObject({ ok: false, code: 'queue-full' });
+    expect(s.audit().filter(({ event }) => event === 'invalid-queue-cap')).toHaveLength(2);
+  });
+
+  it('admits up to the configured maximum of thirty', async () => {
+    const extra = Array.from({ length: 21 }, (_, index) => 50 + index);
+    const s = setup({ views: views(...extra) });
+    s.svc.setQueueCap(() => 30);
+    await fill(s);
+    for (const pr of extra.slice(0, 20)) {
+      expect(await s.svc.request(pr)).toMatchObject({ ok: true, status: 'queued' });
+    }
+    expect(s.prQueue()).toHaveLength(30);
+    expect(await s.svc.request(70)).toMatchObject({ ok: false, code: 'queue-full' });
+  });
+
+  it('reads an increased cap live and drains excess admissions after the cap is lowered', async () => {
+    const prViews = views(50, 60, 70);
+    const s = setup({ views: prViews });
+    await fill(s);
+    let cap = CAP + 2;
+    s.svc.setQueueCap(() => cap);
+    expect(await s.svc.request(50, { explicit: true })).toMatchObject({ ok: true, status: 'queued' });
+    expect(await s.svc.request(60, { explicit: true })).toMatchObject({ ok: true, status: 'queued' });
+    cap = CAP;
+    expect(await s.svc.request(70, { explicit: true })).toMatchObject({ ok: false, code: 'queue-full' });
+    expect(s.prQueue().slice(-2)).toEqual([50, 60]);
+    expect(s.prQueue()).toHaveLength(CAP + 2);
+    const restarted = setup({ views: prViews, stateDir: s.stateDir });
+    await restarted.svc.restoreQueue();
+    expect(restarted.prQueue()).toEqual(expect.arrayContaining([50, 60]));
+    expect(await restarted.svc.request(70, { explicit: true })).toMatchObject({ ok: false, code: 'queue-full' });
   });
 
   it('the oldest waiter is admitted first; a newer PR does not take the freed slot', async () => {
