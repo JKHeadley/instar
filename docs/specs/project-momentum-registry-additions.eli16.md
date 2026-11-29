@@ -1,0 +1,25 @@
+# Project Momentum, step 1 — the plain version
+
+## What this is
+
+Justin wants every Instar project to keep moving at the fastest pace our quota allows. In his words, a project should slow down or pause for only two reasons. One is that Token Pacing is holding it back because quota is short and other projects rank higher. The other is a strong reason outside the project, like waiting on someone else. Today nothing writes down why a project is waiting, how far it is from its goal, or how it ranks against the others. So a project can drift or sit idle, and nobody can tell whether that's justified.
+
+This step adds three records to each project, plus a way of checking them.
+
+1. **A priority register.** Projects get High, Normal or Low from the owner, through another change that's still in progress. This step shows those levels in one list. Once a day, the Chief of Staff sends the owner one summary card of suggested changes. Each suggestion is recorded with the owner's yes or no, so a refused one doesn't keep coming back.
+2. **A milestone tree.** The end goal sits at the top, broken down into steps of about two hours near the bottom. Each step has an aggressive target and an honest forecast, says what it produces, and says how that will be checked. The tree is filled in as work gets closer.
+3. **Wait records.** Whenever a project waits, it writes down what it's waiting for, the evidence, and when it'll look again. Every few minutes the server checks whether the thing each wait depends on has changed. Most checks need no model at all. When one does, a small, fast model does it. Justin asked for this to be the standard for all waiting.
+
+An independent judge, built the same way as the one autonomous sessions use, decides whether a wait is real and whether a step is really done. If the judge can't be reached, the project makes the call itself and records it, and the judge reviews it later. A project can only mark its own step done when the step's own check passes.
+
+## What changes for people
+
+There is no pilot. First, a throwaway test agent replays our past stalls and a set of tricky cases. Then the system goes onto every Echo project the same day, and we adjust it as we learn. Today a simple script wakes idle sessions every 15 minutes. That's the stopgap, and it keeps watching projects until the new checks prove they cover the same ground. The Work page shows each project's next step, its target and forecast, and any wait in plain words. Every number in the design is a starting value. The part of the system responsible for it can change it in a specific case and must record why. The safety brakes can only be tightened, and the judge can't change the number that decides when its own work gets reviewed.
+
+## Main trade-offs
+
+It costs some quota to check waits often. Justin's view is that waiting too long between checks wastes far more. The judge can wake projects and mark steps done, so it is tested against what the old stopgap would have done before it runs on real projects. Other agents get it only after Echo's results pass the usual review.
+
+## How it gets built
+
+It's built in small pieces, each switched off until it's ready. The first piece only stores each project's milestones and waits, and lets the owner read them back. The second lets a project's own session write them. It has to prove who it is with a pass the server gave it when it started, and it can only write to its own project. Nothing yet acts on them. Later pieces add the wait checks, the judge, and the wake-ups for stalled projects. The full set gets tested on a throwaway test agent before it goes on any real project.

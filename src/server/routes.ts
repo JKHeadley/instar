@@ -85,6 +85,10 @@ import { registerWorkBoardRoutes, performOwnerTap, type WorkBoardRouteDeps } fro
 import { answerPhoneCardCreate, phoneCardPrecheck } from './phoneWorkCards.js';
 import { telegramTopicKnown } from '../messaging/telegramTopicKnown.js';
 import { mountProjectsRoutes } from './workProjectsRoutes.js';
+import { mountProjectMomentumRoutes } from './projectMomentumRoutes.js';
+import { mountProjectMomentumWriteRoutes } from './projectMomentumWriteRoutes.js';
+import { foldProjectMomentum } from '../core/ProjectMomentumFold.js';
+import { projectMomentumEnabled } from '../core/ProjectMomentumRecords.js';
 import { projectTapPort } from './workProjectActions.js';
 import { isOwnerAppDevice, mountImportedHistoryRoutes } from './importedHistoryRoutes.js';
 import { mountProjectAppsRoutes } from './projectAppsRoutes.js';
@@ -2208,6 +2212,7 @@ export interface RouteContext {
   /** Disk Steward (docs/specs/disk-steward.md); null when turned off. Read lazily. */
   diskSteward?: (() => DiskStewardRouteDeps | null) | null;
   ownedRepos?: (() => OwnedRepoRouteDeps | null) | null;
+  projectMomentumUnion?: (() => import('../core/ProjectMomentumUnion.js').MomentumUnionRead) | null;
   ownerRecord?: (() => OwnerRecordRouteDeps | null) | null;
   /** Work Board (docs/specs/work-board-asks.md): the runtime, null while off. Read lazily. */
   workBoard?: (() => import('../core/WorkBoardRuntime.js').WorkBoardRuntime | null) | null;
@@ -3530,6 +3535,45 @@ export function createRoutes(ctx: RouteContext): Router {
     ...(ctx.chiefOfStaffLoop ? { checkNow: (key: string, by: 'owner-tap' | 'chief-of-staff') => ctx.chiefOfStaffLoop!.checkNow(key, by) } : {}),
   });
   ctx.projectAppsRuntime?.()?.setWorkInvalidator(_projectsRoute.invalidate);
+  // Project Momentum (docs/specs/project-momentum-registry-additions.md §7): the read-only momentum view, off by default.
+  mountProjectMomentumRoutes(router, {
+    enabled: () => projectMomentumEnabled(ctx.config),
+    syncOn: () => (ctx.config as { multiMachine?: { stateSync?: { projectMomentum?: { enabled?: boolean } } } }).multiMachine?.stateSync?.projectMomentum?.enabled !== false,
+    readUnion: () => (ctx.projectMomentumUnion ? ctx.projectMomentumUnion() : { complete: false, entries: [], reason: 'read-failed' }),
+    // An agent with no auth token configured has no bearer: never hand every caller the neutral view.
+    bearerOk: (req) => !!ctx.config.authToken && bearerMatches(req, ctx.config.authToken),
+  });
+  // Project Momentum write routes (spec §7 Write): the session's own server-minted bind token, bound to its project.
+  mountProjectMomentumWriteRoutes(router, {
+    enabled: () => projectMomentumEnabled(ctx.config),
+    lookups: {
+      verifyBindToken: (token) => (ctx.conversationBindAuth ? ctx.conversationBindAuth.verify(token) : null),
+      runningSession: (tmux) => { const s = ctx.sessionManager.listRunningSessions().find((x) => x.tmuxSession === tmux); return s ? { startedAt: s.startedAt } : null; },
+      conversationKeyForId: (id) => {
+        if (id > 0) return `telegram:${id}`;
+        try {
+          const d = ctx.conversationRegistry?.resolve(id);
+          // The descriptor's `key` is the prefixed `app:<uuid>` form the Chief of Staff binds (its `conversationKey` is the bare uuid).
+          return d && d.platform === 'app' ? d.key : null;
+        } catch { return null; } // @silent-fallback-ok — an unresolved id is not this session's conversation, and the write is refused
+      },
+      bindingFor: (key) => {
+        if (!ctx.chiefOfStaffLoop) throw new Error('chief-of-staff-unavailable');
+        return ctx.chiefOfStaffLoop.bindingSummary(key);
+      },
+    },
+    projectEdges: (key) => {
+      const read = ctx.projectMomentumUnion ? ctx.projectMomentumUnion() : null;
+      if (!read || !read.complete) return null;
+      const view = foldProjectMomentum(key, read.entries);
+      return new Map(view.nodes.map((n) => [n.nodeId, [...n.dependsOn]]));
+    },
+    emit: (store, recordKey, build) => {
+      if (!ctx.replicatedRecordEmitter) return { outcome: 'disabled' };
+      const r = ctx.replicatedRecordEmitter.emit(store, recordKey, build) as { outcome: string; seq?: number };
+      return { outcome: r.outcome, ...(r.seq !== undefined ? { seq: r.seq } : {}) };
+    },
+  });
   mountProjectAppsRoutes(router, {
     runtime: () => ctx.projectAppsRuntime?.() ?? null,
     enabled: () => projectAppsEnabled(ctx.config),

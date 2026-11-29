@@ -1,0 +1,438 @@
+---
+eli16-overview: docs/specs/project-momentum-registry-additions.eli16.md
+tier: 2
+title: "Project Momentum, step 1: priority register, milestone tree and wait records"
+slug: project-momentum-registry-additions
+status: converged (6 rounds, 2026-11-28)
+author: echo (Project Momentum session)
+owner-source: ["Telegram topic 141385 (Chief of Staff), message 150868, 2026-11-28 13:29 PT", "Document 2001475e comments on version 4: owner:c0caf039 (14:09 PT, wait polling), owner:7899854f (14:13 PT, no pilot), owner:dac96059 (14:16 PT, project as fallback judge)", "Telegram topic 150870 (Project Momentum), 14:32 PT: \"yes\", answering message 150922"]
+parent-principle: "Close the Loop"
+parent-standards: ["Structure > Willpower", "Close the Loop (Untracked = Abandoned)", "Judgment Within Floors"]
+builds-on: ["PR 3678 (owner-set project priority, open, branch feat/project-quota-priority)", "PR 3620 (docs/specs/quota-pacing-project-priority.md, open)", "Chief of Staff Stall Prevention (held; docs/specs/chief-of-staff-stall-prevention.md in Echo's agent home, not on main)", "src/core/ChiefOfStaffStore.ts (project verdicts, check-events, restart park and breaker)", "src/core/ChiefOfStaffWaitCards.ts", "src/core/transcriptCheckpoints.ts"]
+approved: true
+approved-by: "echo (Project Momentum session), 2026-11-28 15:00 PT. The agent approves its own converged spec under Approval Only Where Required: it amends neither the constitution nor the protected list. The owner's direction is message 150868, his three comments on document 2001475e, and his yes at 14:32 PT in topic 150870."
+review-convergence: "2026-11-28T22:56:41.315Z"
+review-iterations: 6
+review-completed-at: "2026-11-28T22:56:41.315Z"
+review-report: "docs/specs/reports/project-momentum-registry-additions-convergence.md"
+cross-model-review: "codex-cli:gpt-6.2-astra"
+single-run-completable: true
+frontloaded-decisions: 11
+cheap-to-change-tags: 1
+contested-then-cleared: 5
+---
+
+# Project Momentum, step 1: priority register, milestone tree and wait records
+
+## Context
+
+Each Instar project is a row on the Work page, bound to a conversation (`conversationKey`). It has done items, and the Chief of Staff records verdicts on it: moving, moving-under-existing-owner, stalled, drifting, waiting-on-user, claims-done, done-verified, unknown (`ChiefOfStaffStore`). The Chief of Staff also has a restart brake. Restarts without progress back off with a doubling gap, a project parks after `maxRestartsWithoutProgress`, and a weekly breaker can only be cleared by the owner (`foldProjectCheckState`). Echo also runs a local stopgap script, `project-wall-idle-check`, every 15 minutes. It wakes sessions that have gone idle.
+
+Nothing records why a project is waiting, how far it is from its goal, or whether its waits are real. On 28 Nov the owner asked for a system that keeps every project moving at the fastest pace quota allows (message 150868). Fable 5.2 and GPT 6.2 Astra assessed that request, and their comparison is document 2001475e (now version 5). The owner's three comments on version 4 are part of this design (§4.2, §5.3, §9). The owner settled the remaining decision at 14:32 PT (F1, F11).
+
+## Problem statement
+
+The owner's rule, in his words (message 150868): "The ONLY reason a Project should slow down or pause should be either: a) they are being throttled by the token pacing project due to quota limits and their position on a priority register ... OR b) the Project has strong reasons to pause and wait based on external requirements". He also asked for "regular intelligent checks (external such as a sentinel and by the project session)", and he warned against "unintelligent scripts/processes".
+
+The rule can't be checked today. There is no record of a project's goal broken into steps, of its waits and their evidence, or of where its priority came from. This step adds those records, and an intelligent check that runs inside the Instar server, so it keeps working when the Chief of Staff session stalls.
+
+## Proposed design
+
+### 1. Records and storage
+
+All new records except `momentum-state` are immutable and event-keyed by `conversationKey` plus HLC. They are never replaced whole, so writers on different machines can't lose each other's records (the store merges whole records by highest HLC). They live in a new replicated journal kind, `project-momentum-record`. It is separate from `chief-of-staff-record` and has its own `multiMachine.stateSync.projectMomentum` switch in `STATE_SYNC_FEATURE_BY_KIND`, which is on whenever `projectMomentum.enabled` is on. Both config keys reach existing agents through `migrateConfig` and default to off.
+
+| Type | Writer, stamped by the server from the route, never from the body | Content |
+|---|---|---|
+| `milestone-node` | project session | one revision of one node (§3) |
+| `momentum-wait` | project session | one wait (§4) |
+| `wait-judgment` | `judge`, or `project-session` only while a server-recorded outage is open (§5.3). The server sets `selfJudged` | one verdict on one wait |
+| `done-judgment` | `judge`, or `project-session` under the same outage rule | one verdict on one node |
+| `check-result` | `server`: the lease holder for read-only checks, and the origin machine's runner for command checks (§5.2). Never a session | one check run, bound to the node revision and the artifact tested |
+| `stop-record` | `server` | one stop episode, with a count of the turn ends inside it (§6) |
+| `priority-suggestion` | Chief of Staff | one suggestion (§2) |
+| `priority-suggestion-verdict` | server, from the owner's authenticated card answer | the owner's yes or no on one suggestion |
+| `momentum-override` | whichever arbiter the Numeric defaults table names for that value | one override of a numeric default, with its reason |
+| `momentum-spend` | `server` on the lease holder | the cumulative spend for the day, written as 10-cent fenced blocks and settled per pass. A new holder seeds Momentum's `LlmQueue` component budgets from the latest record at start |
+| `momentum-freshness` | `server` on the lease holder | proof that Momentum assessed an enrolled project; it counts only for the attempt path's lagging-fold test |
+| `wake-intent` | `server` on the lease holder | one wake, with a stable id that survives lease handoffs (§5.3) |
+| `momentum-state` | `server` on the lease holder | the compact current state per project. It is rebuilt at most once per project per wait-check pass, and only the paged parts that changed are rewritten. It is fenced on the lease epoch, with a watermark of the records it folds. A reader rejects one with a lower epoch. `/momentum` reads only this |
+
+**Writes.** Records are written through a paced, durable outbox. The journal's rate bucket is one per kind and set globally (`DEFAULT_RATE_CAP`, capacity 100 and refill 50/s); per-store bounds declarations aren't read. So this step adds the kind with the default bucket and has the outbox pace itself to a budget of 50 writes and 10 a second, well inside that bucket. The outbox stays inside it, and orders its writes by project priority and then by record type, verdicts and wakes first. Each project keeps a minimum share, so low-priority projects aren't starved. Enrollment is staggered (§9). The outbox gets `rate-limited` back from `emit()` when a write is dropped. It keeps a per-project set of unconfirmed writes. While a project's set isn't empty, that project reads couldn't-check, never stalled. The set clears when a rebuild confirms the writes. The journal-wide `rateLimited` counter is never used for this. A cheap wait check writes a record only when its result changes, when it starts or ends a couldn't-check streak, or when a breaker trips or resets.
+
+**Bounds.** Store and route validators enforce these.
+
+- Fields are capped the way existing Chief of Staff fields are. A write over a cap is refused with the limit named, never silently truncated. The inline history of 5 judgments is for display only. The judge reads the full history within its budget, under §5.1's truncation rule.
+- A tree's size is a byte budget, not a node count. `momentum-state` must fit under the 80 KB replicated line cap (`REPLICATED_RECORD_MAX_ENTRY_BYTES`). When a tree outgrows that, the state record pages into `momentum-state` parts, and the project session is asked to collapse finished or distant branches.
+- `dependsOn` must point at nodes that exist. Cycles are rejected at write time. Because two machines can each accept half of a cycle, the lease holder also recomputes the merged graph after every fold. A cycle found then removes no edge. The nodes in the cycle are marked not runnable on every replica until a session repairs the cycle. Both projects' sessions are asked to fix it, and the project whose edge closed the cycle is asked first. The recompute runs only for projects whose `dependsOn` set changed in that fold.
+- A cross-project dependency shows the other node's status only to people who can see both projects. Everyone else sees "depends on another project".
+
+**Retention.** The kind uses `rotateKeep: 0`, the same as the Chief of Staff, Work Board and trust journals, so a live record is never deleted by rotation. Superseded `momentum-state` versions older than 24 hours are compacted at once, keeping the latest per project. Boot reads the latest state and folds forward from its watermark. Every other record type older than 30 days is compacted non-destructively: superseded node revisions, closed waits, judgments, check results, stop records, wake intents and overrides. The latest record per key is always kept live. Spend records for past days compact to one daily total. A summary row is written and replicated before the readers stop folding the records it replaces, and the full records stay in the archived journal files. Compaction is built and tested in this step. A reader rebuilding after a restart folds forward from the latest summary rows, so boot cost stays bounded by about 30 days of records. **Backup.** The journal files use the same file mode as the existing replicated kinds. This machine's own `project-momentum-record` journal files go into `BackupManager`'s manifest, the same as the work-card precedent. Each machine backs up its own files. **Rollback.** With `projectMomentum.enabled` off, nothing reads or writes the kind, older readers ignore unknown types, and `GET /work/projects/momentum/enrolled` returns an explicit empty list. Open `wake-intent` records are inert while the flag is off. Turning it back on reconciles them against their receipts before any new wake goes out. An older peer that doesn't know the kind ignores it: `JournalSyncApplier` returns silently for a kind outside `JOURNAL_KINDS`, and the serving side returns an empty stream. Once that peer upgrades, it has no cursor for the kind, so it pulls the whole stream from the start.
+
+### 2. Priority register
+
+PR 3678 adds an owner-set High / Normal / Low per project, stored as a replicated Chief of Staff record. It is set through `POST /work/projects/:key/priority`, which accepts only a verified dashboard operator session (`ownerProof`). The record holds `confirmedBy: 'owner'` and `confirmedAt`. The PR is open, and its own hold blocks deployment "until the owner-write endpoint fails closed without authenticated app approval". Token Pacing's use of it is specified in PR 3620. This step **reads** that priority and adds nothing to its write path:
+
+- **Who sets it.** The owner only, through PR 3678's control. This step adds no way for agents or messages to set a priority.
+- **Source.** The register shows each project's level and its `confirmedAt` time. A project PR 3678 hasn't rated shows "Normal (not set)". Linking each level to a source action record, and setting priority by message, both need a new owner-confirm flow with its own authority review. That is a tracked follow-on (§11), owned by Token Pacing, which authored PR 3678.
+- **Suggestions.** Once a day, during its daily purpose review, the Chief of Staff assesses priorities across all projects. It writes one `priority-suggestion` record per proposed change, and sends the owner **one summary card per assessment**, never one per project, and no card on a day with nothing to suggest. A suggestion never becomes the priority by itself. A refused suggestion isn't proposed again unless the Chief of Staff records the new evidence.
+- **Dependency.** If PR 3678 hasn't merged, the register shows "priority not available yet" and the suggestion cards still work. Nothing in this step waits on PR 3678.
+
+### 3. Milestone tree
+
+#### 3.1 Shape
+
+```
+MilestoneNode {
+  id, parentId | null, title,
+  result,            // what exists when it's done, in plain words
+  check,             // typed check (§5.2) that proves the result
+  checkAccepted?,    // judge's acceptance of the check as proof, set when the node first goes active
+  target, forecast,  // aggressive target; honest forecast (date-time or range, plus what it depends on)
+  status: planned | active | done | dropped,  // `done` and `checkAccepted` are derived, never written by a session
+  doneEvidence?, confidence: low | medium | high,
+  dependsOn[],       // node ids in this tree, cross-project node ids, or wait ids
+  doneItemId?        // the project's done item this node maps to, if any
+}
+```
+
+The root is the project's end goal. Nodes that map to done items carry `doneItemId`. Every fold compares a node's status with its done item's status, so a disagreement is recorded rather than hidden. `status: done` and `checkAccepted` are derived when the state is folded: `done` from a `done-judgment`, from a self-judged done under §5.3, or from the owner-confirm path, and `checkAccepted` from the judge's acceptance record. A node revision from a session that sets either field is refused. A node mapped to an `owner-confirms` done item can be completed only through the existing owner-confirm path. Neither the judge nor the project can mark it done.
+
+#### 3.2 Filling the tree in
+
+The default near-term step is about 2 hours. In the owner's words: "down to the granularity of the order of 2 hours". The session can size a step around its first checkable result instead. How far ahead to plan in detail is the session's judgment. Distant goals stay coarse.
+
+At each turn end (§6), the server compares the turn's activity with the active nodes. If they no longer match, it records "tree stale" and asks the session once to revise the tree. The daily purpose review compares the tree with the project's purpose and its done items. A mismatch means no done claim on the affected nodes is judged until it's reconciled.
+
+#### 3.3 Target and forecast
+
+Each node carries both an aggressive target and an honest forecast. A forecast is a floor, never a pace. When a node finishes, its estimate and actual time are recorded. If its history shows a wait or a gap, the judge writes a delay review covering whether each one was avoidable. The target never falls earlier than the time the session states it needs to produce and verify the result.
+
+#### 3.4 First real example
+
+Easy Setup's tree (Telegram topic 143810, message 150886) is the first import fixture.
+
+### 4. Wait records
+
+#### 4.1 The record
+
+| Field | Meaning |
+|---|---|
+| `objective` | what the held nodes are trying to produce |
+| `accountableParty` | who has to act: the owner, a named outside party, another project, a shared resource, or Token Pacing. A wait whose accountable party is the owner feeds the owner-wait cards (§4.3). |
+| `reason` | quota-throttle, external, internal-turn, or other-evidenced. The writer proposes the category, and the judge corrects it if it's wrong. Whether the wait is real is judged on the evidence, not the label. For each held node, the judge decides whether that node needs the outstanding result now. A wait is real only for the nodes that do, and only while its evidence shows they are still blocked. A merged PR no longer blocks on its merge, whatever category it fits. It still blocks a node whose result needs the change deployed, until the deploy evidence shows it. The other nodes go back to runnable. |
+| `holds` | the node ids this wait holds. By default the project keeps working on everything else. |
+| `evidence` | typed references only, from a closed list: `pr`, `ci-run`, `queue-booking`, `test-slot`, `message-ref`, `quota-reading`, `commitment`. Adding a type takes a reviewed change. Each reference is resolved by an existing server reader. A `message-ref` resolves only if the project's conversation audience may read that message; otherwise it returns couldn't-check. A free-form `note` is shown to people but never fetched. A wait with no typed evidence is never judged not-real for that reason alone. It is marked "unverifiable" and given a short `recheckAt`, and it is logged as a candidate for a new evidence type through a reviewed change. |
+| `reviewDeadline` / `recheckAt` | `reviewDeadline` is proposed by the writer. Each judgment sets the next `recheckAt`. |
+
+Writes to the tree or to wait records never count as progress (§6). A wait the judge hasn't judged yet covers its nodes only until the judge's first look, which is due by the next wait-check pass. If that first look returns couldn't-check, the held nodes show `unjudged`. That reads like `unknown`, never like `all-held`, until a look succeeds. A node can have any number of waits. Each new one gets its first look in the next pass. A wait filed again after a not-real verdict, with the same evidence and the same held nodes, covers nothing until it is judged. Within one pass, each project's first looks are charged to that project's share of the judge reserve. Unjudged waits beyond that share stay uncovering until the next pass.
+
+#### 4.2 Frequent cheap checks of every wait
+
+The owner's comment (owner:c0caf039): "Polling is cheap and can be done with a VERY efficient model like gpt luna or JEV and should be done VERY frequently. ... This should be a global standard applied to all waiting."
+
+A server-side wait-check service runs inside the Instar server on the Chief of Staff lease holder. It doesn't depend on any session.
+
+- **Grouping.** Checks are grouped by evidence source. One read per source per pass covers every wait that depends on it.
+- **Deterministic first.** Typed references with a machine-readable state are read directly, with no model call: a PR's state, a CI run, a queue booking, a test slot, a quota reading. A quota-throttle wait clears deterministically, with no judge call, when an authoritative quota read shows that this project's usable share is back. Token Pacing's reset event triggers that read, but doesn't clear the wait on its own. The clearance is recorded with the reading that justified it. The node runs again only if no other wait still holds it. That costs nothing, so a project whose quota share is exhausted can still detect recovery.
+- **Small model second.** Only a `message-ref`, or evidence without a parseable state, goes to a small fast model (GPT Luna or Jev through existing routing). That model is asked one question: has this changed? Evidence text is wrapped as untrusted data.
+- **Escalation.** The full judge (§5) runs only when a check sees a change, when a new wait needs its first look, or when a `recheckAt` comes due. Spend is reserved in fenced blocks of 10 cents. A block is written before the calls that use it, calls wait until it is durable on the journal, and it is settled when it runs out or at the end of the pass. In the outbox, reservations go ahead of verdicts. A new lease holder counts open reservations as spent. It doesn't spend until it has read the previous holder's spend stream in full, through a complete-read gate this step builds for the new kind (the same pattern as `peerStreamsReadComplete` for the Chief of Staff journal). The bound holds per holder: a block written on a holder that crashed before it replicated can't be seen, so each crashed holder can lose at most one 10-cent block. Momentum has its own `LlmQueue` instance with two metered component budgets, `momentum-wait-check` and `momentum-judge`. It never shares the PromiseBeacon/PresenceProxy queue, whose spend cap a busy caller has used up before (CMT-1131). The daily budget lives under `projectMomentum.llm.maxDailyCents` (default 300) and reaches existing agents through `migrateConfig`. `momentum-judge` keeps a reserved share (default 40%). First looks at new waits come out of that reserve first. When no first looks are queued, the scheduler may lend unspent reserve to small-model checks, but never below enough for one first look per enrolled project, and it takes the reserve back as soon as a first look is queued. Each entry point has a per-call cost ceiling: 3 cents for wait-judgment and 5 cents for done-judgment, both starting values. At enrollment, the server checks that the first-look floor fits inside the reserve. If it doesn't, the Chief of Staff gets one budget-sizing note, and the floor is never silently undercut. Spent-so-far is kept as a replicated counter record on the lease holder, so neither a restart nor a handoff resets it. A new holder starts from the latest counter. When a component budget runs out, its calls return couldn't-check (component budget).
+- **Owner pause.** A project the owner has paused (`ownerPause` in `ChiefOfStaffLoop`) gets no wait checks, no stop-records, no tree-stale asks and no wakes until it's unpaused.
+- **Frequency.** Set per source from how fast it can change. The default is every 3 minutes. A longer gap needs a reason recorded on the wait.
+- **Brakes.**
+  - A source whose read fails backs off, doubling from 3 minutes. The gap never exceeds 30 minutes, the wait's `recheckAt`, or the moment the source's own health signal recovers, whichever comes first. The exception is a source that states its own retry time, such as a rate-limit reset. That time is a hard minimum, because the limit is external, and `recheckAt` can't shorten it.
+  - After 10 failures in a row on the same source, a breaker stops reads of that source. Reads resume on the source's own health signal, or with one probe read when the wait's `recheckAt` comes due. If the probe fails, the breaker re-trips immediately and the wait shows "not rechecked (source down)". While a source's breaker is tripped, or before its stated retry time, a due `recheckAt` never calls the judge. The judge runs again only once the source's evidence resolves. A couldn't-check judgment can't set `recheckAt` sooner than the source's current backoff gap.
+  - The Chief of Staff gets one note when a source's breaker first trips during an outage, not a note on every re-trip, until the source recovers.
+  - The scheduler sets each pass's size and the small-model interval per source from the measured cost per check and what is left of the `momentum-wait-check` budget. As the budget shrinks, intervals stretch, so the budget lasts the whole day.
+  - If the budget still runs out, deterministic reads continue. Small-model checks return couldn't-check (daily spend cap). Those results don't count toward any project's couldn't-check streak, and the agent gets one note a day, not one per project.
+- **Scope.** The service has a registration interface that other wait kinds can use: commitments, held replies, test bookings, autonomous-run waits. Moving each of them over is a tracked follow-on (§11).
+
+#### 4.3 States
+
+Momentum doesn't add a separate set of project states. It adds a wait facet to the existing Chief of Staff verdicts:
+
+- A project whose runnable nodes are all held by waits judged real is `moving` with `waitFacet: all-held`.
+- One with a runnable node, no progress and no covering wait gets the verdict the existing check would give: `stalled`, or `drifting` if output continues off the tree's active nodes.
+- A wait whose accountable party is the owner reaches `ChiefOfStaffWaitCards`, the existing owner-wait cards, only after the judge's verdict says it's real, and only after the judge has confirmed the owner really is the one who has to act. Before confirming that, the judge checks the access, the vaulted credentials and the browser profiles the agent already holds, so agent-fixable work never becomes an owner card. A self-judged verdict during an outage never creates an owner card. The wait never creates a second card.
+- **Runnable** means a node that is planned or active, not done or dropped, with every `dependsOn` satisfied. A cross-project dependency, or an edge to a wait, counts as a wait on the other node's status. It gets the same first look and the same per-node "needed now?" disposition as any other wait. If a project's root is unfinished and it has no runnable node and no covering wait, the judge looks at it as if it were a wait. Dropping a node needs a judge verdict.
+- From the first couldn't-check on a wait, its held nodes show "last verified at T", so an old "real" verdict never looks current. A wait left unchecked for budget reasons past its `recheckAt` shows "not rechecked (budget)".
+- After 3 couldn't-check results in a row on a wait (budget results excluded), only the nodes that wait holds show `unknown`, and the Chief of Staff gets one note. The project's verdict is still worked out from its other runnable nodes.
+
+### 5. The judge
+
+#### 5.1 New judgment entry points
+
+The existing autonomous completion evaluator (`/autonomous/evaluate-completion`) takes a condition string and a transcript tail, is tied to armed autonomous runs, and returns `met: true | false`. On an error it returns false. It can't be reused unchanged, because an outage would read as "not real" and wrongly end waits. This step adds two judgment entry points that use the same independent-model pattern:
+
+- **wait-judgment**. Input: the wait record, its evidence as resolved by the server (wrapped as untrusted data), the project's active nodes, and the evidence snapshot from the previous look with what has changed since. The previous verdicts and their reasons are withheld, so the judge isn't anchored on its own earlier answers. Every field the project wrote (`objective`, `reason`, `note`, `result`, `check`, `doneEvidence`) and every transcript excerpt is wrapped as untrusted data, the same as the evidence. Output: a disposition for each held node (blocks, doesn't block, or couldn't-check), plus a reason, the confirmed category and the next `recheckAt`. Each disposition is stored. A node is released only once its other waits have also been evaluated. The wait ends when it blocks none of its nodes.
+- **done-judgment**. Input: the node's `result`, its accepted `check`, the `check-result` record bound to this node revision and the artifact tested, `doneEvidence` and the node history. Output: done, not-done or couldn't-check, plus a reason and a delay review.
+
+Any model error, timeout or unparseable answer becomes couldn't-check, never a negative verdict. When input was cut to fit (a transcript excerpt, a capped history), the judge is told so in the prompt: what was cut, and from which end. It must return couldn't-check if the missing part could decide the verdict, and every truncation is recorded on the judgment. Both entry points go through `LlmQueue` and record judgment provenance, and the LLM-decision quality meter and benchmark coverage include them. The generated reason is kept only for the source's audience. Everyone else, and bearer callers, see a neutral line that the server renders from fixed status fields: category, disposition, `recheckAt` and evidence type. It is never model prose.
+
+#### 5.2 Typed checks
+
+A node's `check` has one of these types:
+
+- `pr-merged`, `ci-green` and `doc-published` are read-only checks, and the lease holder's server runs them itself.
+- `owner-confirms` goes through the existing owner-confirm path.
+- `command` checks run on the machine where the node record was written. That machine's server runs the command itself, using its own local copy of the node record and never a copy received from a peer. It runs it in the project's working directory, within the existing real-check limits: a bounded timeout, the credential scrubber on output, destructive commands refused, and a breaker. It writes the exit code and a hash of the artifact tested as a server-only `check-result`. No session can post a command result, and the session's own word that a check passed never counts. Instar has no such runner for ordinary project sessions today: the stop-hook `verification_command` gate exists only for armed autonomous runs. So this runner is new and is built in this step. The lease holder schedules each command check, and the origin machine runs it, when the project session asks and at the node's `recheckAt`. At most one run is in flight per node revision, and repeat requests join the run already pending. Each machine runs command checks within the host's test-runner semaphore. Commands holding a test slot run one at a time, and the scheduler sets concurrency for light commands from measured load. A node's command check runs at most every 30 minutes, and a shorter interval needs a recorded reason. A heavy command, such as a test suite, books its slot through the existing test-slot booking, and every command check goes through the host's test-runner concurrency limit (`hostTestRunnerSemaphore`). A test command whose file list comes out empty is refused, because an empty list runs the whole suite. A request the limits refuse is recorded as couldn't-check. A check that is only waiting in the queue doesn't count toward the couldn't-check streak. Instar today can't run a shell command inside a live session's sandbox; the only sandbox control is the `sandboxMode` launch option for a fresh `codex exec`. So this step builds a sandbox wrapper for command checks. A check for a Codex-bound project runs in a fresh `codex sandbox` (macOS seatbelt) with the session's `workspace-write` policy. Claude Code sessions run without a sandbox, so a check for a Claude-bound project runs unsandboxed, with the same rights the session already has. Both kinds run under a refused-paths floor: writes outside the project's working tree and reads of the agent's secret and config files are refused. For the environment, the runner keeps only an allowlist of variable names captured at binding, on the origin machine, with file mode 0600. That list is never replicated or backed up, and the values are read at run time. It never uses the server's own environment. If no session is bound and live, the check is couldn't-check. A failure that looks like an expired credential is also recorded as couldn't-check (environment), not as a failed check. When it fires, the runner checks that its machine still owns the conversation, the same check wakes use through `MeshRpc`. If it doesn't, the run is couldn't-check. The tested artifact is the one the accepted check names. Accepting a check as proof doesn't authorize running it anywhere else. If the conversation moves to another machine, the next node revision, written by the session now bound to it, moves the check to that machine. Acceptance carries over, because the hash hasn't changed.
+
+A done verdict never rests on a model reading alone.
+
+When a node first goes active, the judge decides whether its check proves its result. It records `checkAccepted` together with a hash of the node's `result`, `check` and `doneItemId`. Any later revision that changes that hash clears the acceptance. A `check-result` counts only when it is bound to the same hash and names the artifact it tested. For a fix, the check is accepted only if it reproduces the original failure and then shows it's gone.
+
+#### 5.3 Acting from the start, and the project as fallback judge
+
+There is no shadow period on Echo, per the owner's comment (owner:7899854f, §9). Once the replay passes (§10), verdicts act on every Echo project:
+
+- **A wait judged not-real ends.** If that leaves a node runnable (no other wait holds it, and the project isn't owner-paused), the project is woken through the existing Chief of Staff attempt path (`restart-inject` / `redirect`). The existing park and weekly breaker apply in full. A parked project isn't woken. It goes to the Chief of Staff.
+- **A stall is woken.** When a due next assessment (§6) finds a runnable node with no covering wait and no linked progress since the previous turn end, the server mints a `wake-intent` straight away. It goes through the same Chief of Staff attempt path, park and weekly breaker. That path refuses a wake in three ways: `lagging-fold` when the newest check-event is older than 30 minutes, `next-action-not-allowed` while the restart backoff runs (24 hours doubling by default), and `operator-lease-expired` when the owner hasn't checked in for 72 hours (`ChiefOfStaffActionProtocol`). This step deals with each one:
+
+  - **Fresh fold.** Momentum writes a separate `momentum-freshness` record at each assessment, never a Chief of Staff check-event. A check-event every few minutes would stop the Chief of Staff's own checks coming due (`planDue` takes `nextCheckAt` from the newest one), and it would overwrite the baseline `detectProgress` uses. This step changes the protocol's lagging-fold test so that, for an enrolled project, a fresh `momentum-freshness` record also counts as fresh. Nothing else in the fold reads it.
+  - **Backoff.** The existing restart backoff, park and weekly breaker stay as they are: the project's cadence, at least 1 hour, doubled per attempt without progress, and parked after 3 attempts. This step adds no Momentum-specific backoff. A faster first wake would undercut the existing floor, and with the repeat wake after a lost attempt it would park a project within minutes. Momentum's speed comes from noticing a stall within one pass and sending the first wake straight away, not from a shorter backoff. Progress resets the backoff as the Chief of Staff defines progress today.
+  - **Owner lease.** `operator-lease-expired` is kept as a deliberate brake. The project shows "wake held: owner check-in lapsed", and the Chief of Staff gets one note.
+
+  The replay tests all three refusals. The judge writes the wake brief. Waking is the default. The judge may decline a wake only with a recorded reason, such as a background run the session started itself.
+- **A wake is checked back on.** Every wake writes a durable check-back assessment one wait-check interval later. If no turn has started by then, the check-back asks the owning machine's `settle()` to mark the attempt lost (only `settle()` writes `lost`), and the project is woken again within the brakes. For a Codex session, the check-back also confirms the brief was submitted from the composer.
+- **A node judged done is marked done.**
+- **Wake authority switches once per project, at once.** When a project is enrolled, the stopgap stops waking it and only observes it. The stopgap reads the enrolled list from `GET /work/projects/momentum/enrolled`, a bearer-readable route registered before the `:key` routes, as is `/work/projects/momentum/coverage`. If the stopgap can't read that list, it keeps using its last-known list. It goes back to waking enrolled projects whenever the Momentum lease heartbeat has been missing for 30 minutes, whatever the enrolled list says. That covers a lease holder that is on an older version or has the flag off. Whenever the server is reachable, a stopgap wake is sent through the same `wake-intent` route as Momentum's, so both paths claim the same durable stop episode before they dispatch. The receiver then accepts at most one wake per episode. With the flag off, the route returns an empty list. The stopgap change that makes it observe enrolled projects is part of this build. A healthy heartbeat doesn't prove the wait-check scheduler is running, so the stopgap also reads `GET /work/projects/momentum/coverage`. That route returns the lease heartbeat age and how long the next durable assessment is overdue, both worked out on the server in milliseconds, so the machines' clocks never need to agree. The stopgap reads those values, so a worker that freezes straight after an empty pass shows up as overdue once that deadline passes. If an assessment is overdue by more than two intervals while the lease is healthy, the stopgap reports stale coverage to the Chief of Staff and resumes waking the affected projects. It lives in Echo's agent home (`.instar/scripts/project-wall-idle-check.py`), not in the instar repo, so it is on the §11 completion list. When the flag is off, or the wake-request route answers 503, the stopgap wakes directly, as it does today. Before a direct wake, the stopgap writes the episode key to its log, and it sends the wake only after that write is durable. The wake message carries the key. This step adds inbox deduplication: the session-message intake drops a second wake carrying the same key. A direct wake carries the shared episode key, which both sides can compute: the `conversationKey` plus the start time of the idle stretch as the stopgap sees it (its own `since` value), and the server's stop episode stores the same idle-start time it observed. The server matches a stopgap key to its episode when the two start times fall within one wait-check interval of each other. Direct wakes happen only when the flag is off or the wake-request route answers 503. The stopgap needs the server to send any wake at all, so a local server that is down is outside its reach. Once the route answers again, the stopgap posts each logged direct wake to it, marked "already woken" with its episode key. The server closes any open `wake-intent` with the same key instead of sending it. The stopgap's log is a machine-local working file. The record that counts is the server's own record of those posts. If a wake request arrives for a project with no open episode, the server opens one only when the stall rule holds: the session has no live turn, and nothing linked has progressed since its last turn end. Otherwise it refuses the request.
+- **Exactly one wake.** Each wake is a `wake-intent` record with a stable id, and that id survives a lease handoff. Wakes go through the existing Chief of Staff attempt path. That path sends the action to the machine that owns the conversation, and that machine re-checks ownership when the wake fires (`MeshRpc`). Each assessment is bound to the turn end that scheduled it. When the wake is accepted, the receiving side checks again that the project still has runnable work, hasn't been owner-paused since, and has no turn running now. A wake for a session whose new turn has started is dropped. It deduplicates by wake id, so a retry after a lost acknowledgement doesn't wake the session twice. A new lease holder reconciles open wake intents against their receipts before it sends anything new.
+
+The owner's comment (owner:dac96059): "Projects should be able to be their own fallback judge when the 'judge' is unreachable." So the project acts as its own judge, but only while there is an open, server-recorded outage. An outage is recorded by a new Momentum outage recorder. It opens after 3 consecutive judge calls fail with a transport error or a timeout, whatever the number of projects, and it closes on the first answered call. While it's open, the recorder probes the judge every 5 minutes. If budget refusals block the probes, the outage stays open but frozen: no new self-judged dones are allowed until a probe can run. After 4 hours, self-judged dones stop entirely and self-judged keeps can no longer be renewed. The held nodes show `unjudged`, and the Chief of Staff gets one note. `LlmQueue` re-throws provider errors and doesn't record them, which is why the recorder is new and is built and tested in this step. Admission refusals (the spend cap, a lane reserve, a component budget), a couldn't-check on a single wait, and an answer the judge couldn't parse are never an outage. An admission refusal makes the call couldn't-check. The project session can't claim one on its own, and the server refuses a judgment posted through a project-session route unless an outage covers it. In that case:
+
+- The project may judge its own waits, keeping a wait or ending it. The server marks these verdicts self-judged. A self-judged keep lasts no longer than the wait's previous `recheckAt`. For a wait that has never been judged, it lasts one wait-check interval.
+- It may mark a node done only if:
+  - the node's check was accepted by the judge before the outage,
+  - a server-written `check-result` shows the check passed (for a `command` check, that's the origin machine's runner, never the session), and
+  - the node isn't the root and isn't mapped to an `owner-confirms` done item.
+- A self-judged done is provisional. It doesn't count toward the root and doesn't unblock nodes in other projects until the judge reviews it.
+- If the project can't prove a node is done, the node stays open.
+- When the judge is reachable again, it reviews every self-judged verdict. If it reopens a node, everything that depends on that node is flagged for a recheck. Every disagreement is recorded as a graded decision.
+
+#### 5.4 Baselines and measurement
+
+- **Wake decisions** are compared with the stopgap's decisions on paired cases.
+- **Wait verdicts** are scored against independently labeled blocking evidence, and against what actually happened when each wait ended.
+- **Done verdicts** are compared with a fixed default: not done until the check passes and the existing done-verified path confirms. They are also compared with whether the result held up when an independent review looked later.
+- **Self-judged verdicts** are compared with the judge's later review of them.
+- **Hours lost to avoidable waiting** are compared with the stopgap's record from before the switch.
+- **Owner burden:** owner cards per day, how many are accepted or declined, and how many later turned out to be agent-fixable.
+- **Detection lag:** hours from a real wait clearing to the check noticing.
+
+### 6. Capture at every turn end
+
+When a bound project session ends a turn, the server reads its turn-end event. On Claude Code that is the native Stop hook. On Codex it is the `response_item` turn-terminal record in the rollout. For engines that have neither, it is the session manager's completion detection.
+
+**Progress** for a node means a trusted output linked to that node or to its check's evidence, and authored or pushed by the project's bound session or landed on the project's bound branch: a commit or PR the node record names, a change in that PR's state, a CI or test result for it, or a revision to the document it names. A check-event with `progressSeen` counts as progress for a node only when the output it saw is one of that node's named artifacts. Otherwise it counts as project activity. Output that isn't linked to any node counts as project activity, not as node progress. Momentum's own scheduled check runs never count as progress. A test or check result counts only when it differs from the last one for the same artifact revision, and it keeps the time it first appeared. When it continues while active nodes stall, the verdict is `drifting`. If the progress sources can't be read, the answer is couldn't check, not stalled.
+
+Every turn end that leaves an unfinished runnable node with no live wait covering it gets a durable next assessment in the wait-check schedule, whether the turn made progress or not. So a project that commits, stops and never takes another turn still gets looked at. Turn-end events are consumed through a durable cursor. The cursor advances only after the next assessment has been written, so if the server stops right after the hook returns, it picks the event up again on restart. The capture runs asynchronously, after the hook has returned, so it adds nothing to Stop-hook latency. If a runnable node had no progress since the session's previous turn end, and no wait covers it, the server opens or extends a `stop-record`. There is one record per stop episode, with a count of the turn ends inside it. Extending the episode writes a new revision of that record, the latest per key, and superseded revisions compact after 24 hours. The record holds:
+
+- A scrubbed excerpt: the session's last message plus up to 8 KB of the turn's tail, passed through the durable secret scrubber (`durableSecretScrub`). The 8 KB size is chosen so that one stop-record, with its other fields, stays well under the 80 KB replicated line cap, and so that ten excerpts fit in a single judge prompt. If the scrubber fails, the excerpt isn't written.
+- A reference to the full turn in the existing `session-transcript-checkpoint` replication. That replication already chunks, hashes and redacts, and checks audience at read time.
+
+Full transcripts are never copied into momentum records.
+
+The judge reads the full turn only through the server, within the transcript's own audience rules, and with a budget of 20 checkpoint chunks per judgment. The budget is a starting value the judge may raise within its `LlmQueue` call budget, and its truncation rule is in §5.1. If the budget runs out, or the checkpoint replication is off (`multiMachine.stateSync.sessionTranscripts.enabled`), the judgment rests on the excerpt alone or returns couldn't-check. The session is asked once, in its next turn, to record the wait or the next step.
+
+### 7. Surfaces
+
+- **Read:** `GET /work/projects/:key/momentum` returns the `momentum-state` record. A principal-scoped dashboard or app session gets the view that person is allowed to see. A bearer agent token gets the neutral view: statuses, targets and neutral reason lines. Quotes, excerpts and audience-scoped reasons go only to people who can see the source conversation.
+- **Write (project session):** all of these routes are new.
+  - `POST /work/projects/:key/momentum/nodes` and `POST /work/projects/:key/momentum/waits` accept writes only from the session the bind-token resolver described below binds to `:key`, and refuse any other caller. The caller is identified by its per-session bind token (`INSTAR_BIND_TOKEN`, sent as `X-Instar-Bind-Token`). The server mints it at spawn and delivers it only through the spawned session's own environment. It is HMAC-signed, verified without stored state, and names the session and the session's own bootstrap conversations (`src/core/conversationBindToken.ts`). A session-name header, a client-chosen id or the agent bearer token alone is refused. (An earlier draft named the `LedgerSessionRegistry` credential pair. Review found that its ids are client-chosen and can be bound by any bearer holder, so it isn't used.) The write is accepted only when `:key` is one of the token's own conversations, the token's tmux session is still running, and a complete Chief of Staff read shows a confirmed, open binding for that key. If any link is missing or unreadable, the write is refused. Node dependencies inside the project must name nodes that exist, and a write that would close a cycle is refused. Writes are rate-limited per session.
+  - `POST /work/projects/:key/momentum/judgments` is the same, and also refuses unless an outage covers it (§5.3).
+  - `POST /work/projects/:key/momentum/check-request` lets the bound session ask for a check run. Only the server's runner writes the result.
+  - `stop-record`, `check-result`, `wake-intent` and `momentum-state` are server-only types, refused on every session write route with no exception.
+  - The stopgap asks for a wake with `POST /work/projects/:key/momentum/wake-request`, using the agent bearer token plus the stopgap's job identity. Any holder of the bearer token could make that call. That is accepted, because the server mints the intent itself, deduplicates it per stop episode, re-checks that the project has runnable work, and applies the brakes. The server mints the `wake-intent` itself and deduplicates it per stop episode. It never accepts a record written by the client.
+- **Owner:** the Work page shows each project's next node, its target and forecast, and any open wait in plain words, with a history of the judge's accuracy and of avoidable waiting hours over time. The priority control is PR 3678's.
+- **Agent awareness:** one entry file, `src/data/awareness/project-momentum.md`. It reaches existing agents through the feature-notes rebuild on update, with a migration test. Instar has no project brief template, so the first time a bound session writes or is asked to write a tree, the server returns the tree and wait instructions inline in the response.
+
+### 8. Relation to the held plan
+
+This step builds three things from the held stall-prevention plan:
+
+- its wait fields: objective, accountable party, dependency (`evidence` and `holds`) and review deadline
+- its trusted evidence types. The held plan let new types in after provenance, objective and deduplication checks. In this step the list is closed, and adding a type takes a reviewed change
+- its definition of progress
+
+The plan's stall clock (default 40 minutes), its watcher-of-the-watcher, Codex intake tracking and its idle-capacity check aren't built here. The owner chose to fold the plan into this design (F11). Those parts are retired, and this design's judge and wait checks replace them. The stopgap keeps observing enrolled projects. It is retired once the live record shows the judge covering what the stopgap covered.
+
+### 9. No pilot: applied to every project
+
+The owner's comment (owner:7899854f): "I would rather us not start with a pilot but start applying this directly and adjust as needed."
+
+After the replay passes, every active Echo project is enrolled the same day. Writes are staggered through the outbox (§1) so that the journal's rate bucket isn't exhausted. Easy Setup's tree is imported first.
+
+When a project is enrolled, it is reconciled straight away. The lease holder reads its done items, its last turn-end event and its current session state. Any project with unfinished work and no live turn gets a durable next assessment at once. It is judged in the next wait-check pass and woken if needed, so a project that was already idle at enrollment isn't left without a check. Every other project's session writes a coarse tree in its next turn, with the first level taken from its done items. The topic hears about a change only when it needs the owner, or when it materially changes how the system works.
+
+### 10. Rollout and maturation
+
+The feature is off by default behind `projectMomentum.enabled`.
+
+**Replay on a throwaway test agent** (before Echo). The replay set is:
+
+- the recorded stalls: the 27 Nov drift, the 28 Nov 01:05 to 10:24 quiet window, and the Windows App silent self-timer and one-shot exit
+- an evidence source that stays offline
+- a woken project that keeps stopping
+- a prompt-injection string inside wait evidence
+- a lease handoff with a wake already queued
+- a project with exhausted quota recovering at reset
+- a private turn followed by its access being revoked
+- a passing check whose artifact doesn't deliver the result
+- a project already idle when it is enrolled
+- two command checks due at once on one machine, and a test command with an empty file list
+- an App Store review wait with only a note
+- an agent-fixable wait naming the owner
+- a wake whose acknowledgement is lost straight after it was accepted
+- reciprocal dependency edits made on two machines
+- a mislabeled wait whose evidence shows a real block
+- an owner-paused project
+- a session posting a judge verdict with no outage
+- a peer-written `command` check, which must not run on the lease holder
+- a sandboxed session's command check trying to write outside its workspace, which must be refused
+- a wake request for a busy session, which must open no episode
+- a scheduler frozen before its first assessment comes due
+- each of the three attempt-path refusals (lagging fold, restart backoff, owner lease lapsed)
+- an accepted wake after which no turn starts, which must be woken again
+- a readable enrolled list with the Momentum heartbeat missing, where the stopgap must resume
+- a stopgap crash between direct delivery and its log write
+- an unchanged failing test repeated across scheduled checks, whose progress time must stay fixed
+- a new turn starting between assessment and wake dispatch
+- lease takeover with replication delayed, with combined spend within the ceiling
+- a dependency edge to another project's node, which must get a first look
+- churn on a shared PR that the project's session didn't author, which must not count as progress
+- a session posting a passing command `check-result` it never ran, which must be refused
+- a session forging the session-name header on a write route
+- a source offline for 6 hours, with at most one judge call per wait
+- a project with no runnable node and no wait
+- a wait naming the owner that the judge finds not real, which must create no owner card
+- a session filing fresh waits on every turn, and filing a not-real wait again unchanged
+- an injected "the owner must act" string inside wait evidence
+- one open PR cited by two nodes, only one of which needs it, where the other must stay runnable (both nodes' states asserted)
+- a direct stopgap wake followed by delivery of the pending intent for the same episode, with one acceptance
+- lease takeover between a provider accepting a call and the spend settling
+- the server stopping right after a Stop hook returns, recovered without another turn
+- the exact bearer response after access is revoked, which must hold no model prose
+- a frozen wait-check worker with a healthy lease, which the stopgap must report
+- a not-real verdict on a node another wait still holds, which must produce no wake
+- judge calls failing with transport errors (an outage opens) and with spend-cap refusals (no outage)
+- a new wait whose first look fails, which must show `unjudged`
+- a list-only outage longer than 30 minutes while Momentum is healthy, with exactly one accepted wake across both paths
+- a session that commits and ends its turn with runnable work left and no wait, which must get its next assessment and, if there is no linked progress, a wake
+- a bound session posting `status: done` or `checkAccepted` itself, including for an owner-confirms item, which must be refused
+- quota recovering while the judge budget is used up and a second wait still holds the node
+- the enrolled list unreadable, and the flag turned off
+
+The replay passes when every case gets the correct record and action, and two independent model readings of the replay log agree on that. Each case's expected record and action are written into the replay fixture before the run starts. There are also these requirements on the verdicts:
+
+- Wake decisions: Momentum's decision to wake or leave each paired case alone must be wrong fewer times than the stopgap's, scored against the same fixtures.
+- Wait verdicts are scored separately, against independently labeled blocking evidence. Each fixture states its expected record and action as deterministic assertions.
+- Done verdicts must agree with the fixed default, "not done until the check passes and done-verified confirms", on every paired case. Any disagreement must be justified by the independent readings.
+- Self-judged verdicts must match the judge's later review.
+- Checks and wakes must settle. With a source offline for 6 hours, the check count stays within the backoff schedule and there is at most one wake per stop episode.
+
+**Tripwire.** On Echo, either judgment type drops back to its fixed default (waits are kept, nodes aren't marked done) when the judge's later review disagrees with more than 20% of self-judged verdicts in a week, or when the rate of reopened done nodes is above the replay's rate. It returns only through the maturation review. The tripwire can only tighten. If the replay's reopen rate is 0, a single reopened node trips it, and that is intended.
+
+**Deviation recorded.** The owner ruled out a pilot (owner:7899854f). The Judgment Within Floors standard asks for evidence before authority. This design takes that evidence from the replay rather than from a live shadow period. That is a scoped deviation for Echo only. Other agents still go through the full maturation ladder.
+
+**Development agent (Echo first):** live on every project. Momentum is turned on only once every pool machine advertises the `stateSync.projectMomentum` capability, through the replicated-store foundation's existing peer-advertised gate. That gate emits a kind only to peers that advertise it. Evidence for each judgment type is computed from the momentum records against the baselines in §5.4.
+
+**Review and promotion.** A machine check raises the case for the existing maturation review when each judgment type has at least 10 verified cases. The reviewer can also take up the case earlier, and record why. This trigger is outside the judge's override reach. The maturation ladder process, with its recurring model review and two independent readings, decides any promotion. Fleet default-on lands only through a reviewed pull request. On the fleet, the comparison is against recorded ground truth only, because the stopgap is Echo-local.
+
+### 11. Not in this step, and tracked follow-ons
+
+**Where the run ends.** The build ends when the change is merged with the flag off, the replay passes on the throwaway test agent, these commitments exist, and Echo's stopgap change (§5.3) has landed. The run's next action, which it takes itself without asking, is to turn Momentum on for Echo once every pool machine advertises the capability. If a replay case fails, the run fixes it and replays again without asking. If the two model readings disagree, a third reading decides.
+
+At build start, this run creates a commitment for each item below:
+
+- A priority grant for team members, issued by the owner from the app, and setting priority by message through a confirm flow. Owner: Token Pacing (author of PR 3678). Review date: 5 Dec. The owner's decision is needed before it is built.
+- Resolving PR 3678's hold, which needs a fail-closed owner write with authenticated app approval. Owner: Token Pacing. Review date: 2 Dec.
+- The stopgap's brake gaps: a lost first wake is never retried, and a stated wait time can outlive its dependency. Owner: the Chief of Staff. Review date: 1 Dec.
+- Moving other wait kinds onto the wait-check service. Owner: Project Momentum, one commitment per kind. Review date: 5 Dec.
+- Step 2: Token Pacing throttling by priority, and ordering internal turns by priority. Owner: Project Momentum together with Token Pacing. Review date: 3 Dec.
+
+### 12. Standing projects
+
+Standing projects, such as Machine Stewardship and Token Pacing, have health checks in place of an end goal. Their sessions write the checks as typed checks (§5.2). The wait-check service schedules them on the same cadence rules. Read-only checks run on the lease holder, and command checks run on the origin machine under §5.2's limits. A failed check is always recorded, and the judge decides how urgent the repair is. Improvement work goes under an ordinary tree.
+
+## Maturation plan
+
+- **test-agent-live:** a throwaway test agent replays the recorded stalls and every case listed in §10. Before Echo is enrolled, two independent model readings must agree that each case got its expected record and action.
+- **dev-agent-live:** live and acting on every Echo project (§9), once every pool machine advertises `stateSync.projectMomentum`. The tripwire in §10 drops either judgment type back to its fixed default if live evidence goes bad.
+- **fleet:** default-on for every agent only through a reviewed pull request, opened after the maturation review authorizes it. On the fleet, the comparison is against recorded ground truth, because the stopgap exists only on Echo.
+- **graduation criterion:** the maturation board review reads the §5.4 evidence. That covers wake decisions against the stopgap, wait verdicts against labelled blocking evidence, done verdicts against the fixed default and later independent review, self-judged verdicts against the judge's review, owner cards per day and how many were agent-fixable, detection lag, and spend. The review is raised once there are 10 verified cases per judgment type, or earlier with a reason. It promotes on judgment from that evidence, never on a timer or a single number.
+- **dark-window:** 2 weeks on Echo after enrollment. Past that, the board raises it as dark too long.
+- **ladder:** projectMomentum.enabled (new entry in feature-ladders.json, added in this build)
+
+## Numeric defaults
+
+Every number here is a starting value. The arbiter named in the table may override it for a specific case. Each override is recorded as a `momentum-override` with its reason. There are three exceptions:
+
+- Safety brakes can only be tightened by the judge: the source breaker, the backoff ceiling, the couldn't-check count and the wait-check gap. Only the scheduler may lengthen a gap, and it has to record a reason.
+- The review trigger is outside the judge's reach.
+- `rotateKeep: 0` is not a judgment. Its basis is irreversible consequence: rotating would delete live records.
+
+| Default | Value | Arbiter |
+|---|---|---|
+| Wait-check interval | 3 minutes | wait-check scheduler, which can stretch it as `LlmQueue` budget shrinks |
+| Source read backoff | doubling from 3 minutes, never beyond 30 minutes, `recheckAt` or the source's health recovering | wait-check scheduler; the judge can only tighten it |
+| Source breaker | 10 consecutive failures, about 3¾ hours of backoff under the 30-minute ceiling | wait-check scheduler |
+| Momentum daily budget | 300 cents, split between `momentum-wait-check` and `momentum-judge` with 40% reserved for the judge | owner, through config; the scheduler can only spend less |
+| Pass size and small-model interval | derived from measured cost per check and the remaining `momentum-wait-check` budget | wait-check scheduler |
+| Outage threshold | 3 consecutive transport errors or timeouts on judge calls; probes every 5 minutes; after 4 hours, self-judged dones stop and self-judged keeps can't be renewed | outage recorder (tighten only) |
+| Command checks | one in flight per node revision, at most every 30 minutes per node. Slot-holding commands run one at a time, and light commands run within the host semaphore | the runner (tighten only). Only the wait-check scheduler may set a shorter interval, and it records why |
+| Couldn't-check results before held nodes show `unknown` | 3, excluding daily-cap results | judge (tighten only) |
+| Stop-record excerpt | 8 KB, so the record stays well under the 80 KB line cap and ten fit in one judge prompt | judge, within the line cap |
+| Judge transcript budget | 20 checkpoint chunks | judge, within its `LlmQueue` call budget |
+| Inline judgment history | newest 5 per wait, plus counts | `momentum-state` builder, within the 80 KB line cap |
+| Near-term step size | about 2 hours (the owner's words) | project session |
+| Tree size | whatever fits `momentum-state` under the 80 KB line cap, paged beyond that | `momentum-state` builder |
+| Outbox rate | a self-paced budget of 50 writes and 10 a second, inside the journal's per-kind bucket (100, 50/s), ordered by project priority, then by record type (verdicts and wakes first), with a minimum share per project | outbox |
+| Stopgap fallback | the Momentum lease heartbeat missing for 30 minutes | the stopgap's own config |
+| Tripwire | 20% review disagreement in a week, or reopened done nodes above the replay rate | maturation review (tighten only) |
+| Review trigger | 10 verified cases per judgment type | maturation reviewer, who may take a case up earlier with a reason |
+| Compaction | superseded `momentum-state` versions after 24 hours, every other record type after 30 days. Non-destructive, and the latest record per key is always kept live | Instar maintainers, through a reviewed change |
+
+Overrides that keep going the same way are reported to the maturation review as a sign that the default is wrong.
+
+## Decision points touched
+
+| Decision point | Classification | Floor and arbiter |
+|---|---|---|
+| Who may set a project priority | invariant; basis: enumerable-domain; evidence: PR 3678's route accepts only a verified dashboard operator session (`ownerProof`), this step adds no write path, and the team record has no priority grant (`GrantAccess` is read or use) | owner only, through PR 3678; refusal is the default |
+| Daily priority suggestions | judgment-candidate | floor: one summary card per assessment; a suggestion never sets a priority; arbiter: the owner |
+| Repeating a refused suggestion | judgment-candidate | floor: not repeated without recorded new evidence; arbiter: the Chief of Staff, auditable |
+| Wait real / not-real / couldn't-check | judgment-candidate | floor: couldn't-check is never negative; a not-real verdict can only end the wait and wake the project through the existing attempt path and brakes; arbiter: the wait-judgment entry point, or the project after a server-recorded outage (self-judged, reviewed later) |
+| Wider pause than a wait's held nodes | judgment-candidate | floor: by default other work continues; arbiter: the wait-judgment entry point, with a recorded reason |
+| Node done | judgment-candidate | floor: needs a server-recorded passing accepted check; `owner-confirms` items only through the owner; root never self-judged; self-judged done is provisional; arbiter: the done-judgment entry point |
+| Check accepted as proof | judgment-candidate | floor: acceptance is bound to a hash of result, check and done item, and any change clears it; a fix needs reproduce-then-clear; command checks run only on the origin machine; arbiter: the done-judgment entry point at activation |
+| Judge outage (unlocks self-judging) | judgment-candidate | floor: opened only by the Momentum outage recorder after 3 consecutive transport errors or timeouts on judge calls; admission refusals and parse failures never count; closes on the first answered call; arbiter: the outage recorder, which can only tighten the count |
+| Dependency cycle after merge | invariant; basis: enumerable-domain; evidence: the merged graph is a finite set of edges, and marking every node in a cycle not-runnable is the same on every replica | no edge is dropped; sessions repair it |
+| Unrecorded stop record | invariant; basis: enumerable-domain; evidence: three recorded facts decide it (turn-end event, node state, wait records), and the record itself is only a signal | signal only |
+| Wake after a stall (runnable node, no covering wait, no linked progress) | judgment-candidate | floor: a wake is the default, through the existing attempt path, park and weekly breaker, with a `momentum-freshness` record and a check-back assessment after each wake; arbiter: the judge, which may decline only with a recorded reason |
+| Progress | judgment-candidate | floor: only output linked to the node counts; the project's own tree and wait writes never count; unlinked output means drifting; unreadable sources give couldn't-check; arbiter: the existing Chief of Staff progress fold |
+| Cheap wait check | judgment-candidate | floor: a check can only call the judge sooner and never end a wait, except a quota-throttle wait that an authoritative quota reading clears deterministically (recorded with that reading); arbiter: the wait-check scheduler |
+| Wake after a not-real wait | judgment-candidate | floor: the existing Chief of Staff attempt path, park and weekly breaker; arbiter: the judge within those brakes |
+| Tree stale, or tree and done items disagree | judgment-candidate | floor: recording only; blocks done judgments on affected nodes; arbiter: the daily purpose review |
+| Replay pass and promotion | judgment-candidate | floor: off by default; the machine check only raises review; arbiter: the maturation ladder's two independent readings |
+
+## Multi-machine posture
+
+Unified. A new kind needs entries in `ReplicatedKindRegistry`, `JOURNAL_KINDS`, the record schema union and the `stateSyncReceive` advert. Every momentum record replicates through the new `project-momentum-record` journal kind, and every machine reads its committed copy locally. Full transcripts stay in the existing `session-transcript-checkpoint` replication, which carries its own audience checks. The wait-check service and the judge dispatch run on the Chief of Staff lease holder. A new holder reads the next check times from the replicated wait records and spreads overdue checks over one interval. Wakes and verdicts are fenced on the lease epoch. Wake intents keep a stable id across handoffs, and the machine that owns the conversation re-checks ownership when a wake fires. The merged dependency graph is recomputed on the lease holder. Only live session liveness can read couldn't-check when a machine is away. No state surface is machine-local. Command checks have execution locality: they run in one machine's working directory, and their results replicate.
+
+## Frontloaded Decisions
+
+- **F1. Deadline rule.** An aggressive target next to an honest forecast. The owner chose this, replying "yes" in Telegram topic 150870 at 14:32 PT on 28 Nov to the ask in message 150922. The literal 100x formula is not built.
+- **F11. Held plan.** It is folded into this design and won't be approved as written. The page's decision line, on version 5 of document 2001475e, read: "Go ahead this way, with an aggressive target next to an honest forecast in place of a literal 100x rule?" The page's recommendation said the held plan "wouldn't be approved as written", and the owner's "yes" answered that line. The page also said the 40-minute clock would become an input the judge weighs. In this design that input is the progress definition and the wait checks (§4, §6), not a separate clock. Its parts that aren't built here (§8) are retired in favour of this design. Echo withdraws the held plan's open approval card once this spec converges.
+- **F2. Who may set priority.** Owner only in this step. A team grant is a follow-on that needs the owner's decision.
+- **F3. Judge unreachable.** The project is its own fallback judge after a server-recorded outage, within §5.3's limits (owner:dac96059).
+- **F4. No pilot.** Test-agent replay, then every Echo project (owner:7899854f).
+- **F5. Wait checking.** A server-side shared wait-check service: deterministic reads first, GPT Luna or Jev second (owner:c0caf039).
+- **F6. Wide pauses.** Only on the judge's recorded verdict.
+- **F7. Cost.** Checks and judgments go through Momentum's own `LlmQueue` instance and its two metered component budgets, which default to 300 cents a day in total with a 40% reserve for the judge. The first week on Echo measures the cost per check and per judgment. The Project Momentum session then retunes the defaults. A budget raise stays within the owner's standing $50-a-day discretionary grant.
+- **F8. Tree ownership.** The tree belongs to the project record, not the session.
+- **F9. PR 3678.** This step only reads its priority. It adds no write path and doesn't wait for PR 3678 to merge. Resolving the PR's hold is Token Pacing's follow-on (§11).
+- **F10. Held plan parts built here.** The wait fields (`objective`, `accountableParty`, `reviewDeadline`), the closed evidence types and the progress definition (§8).
+
+## Open questions
+
+*(none)*

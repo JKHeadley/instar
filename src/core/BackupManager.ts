@@ -357,6 +357,19 @@ export function workCardJournalFiles(stateDir: string): string[] {
   }
 }
 
+/** The `project-momentum-record` journal files held on this machine (live + archives), relative to the state dir (docs/specs/project-momentum-registry-additions.md §1 Backup). Same shape as the work-card precedent. */
+export function projectMomentumJournalFiles(stateDir: string): string[] {
+  const dir = 'state/coherence-journal';
+  try {
+    return fs.readdirSync(path.join(stateDir, dir))
+      .filter((n) => /^[\w-]+\.project-momentum-record(\.\d+)?\.jsonl$/.test(n))
+      .sort()
+      .map((n) => `${dir}/${n}`);
+  } catch { // @silent-fallback-ok: no journal directory means there are no momentum records to back up
+    return [];
+  }
+}
+
 function expandGlob(stateDir: string, entry: string): string[] {
   if (!entry.includes('*')) return [entry];
   const starIdx = entry.indexOf('*');
@@ -515,6 +528,8 @@ export class BackupManager {
     // a single-wildcard entry cannot select, so they are listed here. No files ⇒ nothing added.
     for (const f of workCardJournalFiles(this.stateDir)) if (!expanded.includes(f)) expanded.push(f);
     for (const f of trustJourneyBackupFiles(this.stateDir)) if (!expanded.includes(f)) expanded.push(f);
+    // Project Momentum (docs/specs/project-momentum-registry-additions.md §1 Backup): trees, waits and judgments.
+    for (const f of projectMomentumJournalFiles(this.stateDir)) if (!expanded.includes(f)) expanded.push(f);
     return expanded;
   }
 

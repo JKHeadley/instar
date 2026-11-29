@@ -644,7 +644,7 @@ export function buildWriteDomainRegistry(opts: { machineId: string | null }): Wr
     story: {
       logical: 'ws2x-replicated',
       onSharedGitSyncedPath: false,
-      note: 'per-origin coherence-journal streams (project-app-record kind for the project apps; chief-of-staff-record kind for POST /work/projects/check, docs/specs/work-door-project-rows.md §3.2), replicated by journal sync and folded from the union on every machine; dev-gated, dark on the fleet',
+      note: 'per-origin coherence-journal streams (project-app-record kind for the project apps; chief-of-staff-record kind for POST /work/projects/check, docs/specs/work-door-project-rows.md §3.2; project-momentum-record kind for POST /work/projects/:key/momentum/{nodes,waits}, docs/specs/project-momentum-registry-additions.md §7), replicated by journal sync and folded from the union on every machine; dev-gated, dark on the fleet',
     },
   });
 
