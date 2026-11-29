@@ -1,0 +1,246 @@
+/**
+ * The Chief of Staff loop's Project Momentum S12a seams (docs/specs/project-momentum-s12-states.md §1, §6, §7):
+ * the wait facet applied before the judge call, the progress evidence ids on a check-event, Momentum's linked-change
+ * entries, the repeat-wake floor through the one CheckStateConfig helper, and its clamped config keys.
+ * Every seam is faked; the store and folds are the real ones.
+ */
+import { describe, it, expect } from 'vitest';
+import type { HlcTimestamp } from '../../src/core/HybridLogicalClock.js';
+import { chiefOfStaffRecordStoreSchema, buildBindingPut, buildRenewal, buildIntent, buildOutcome, deriveIntentKey, foldLinkedProgress, type UnionEntry } from '../../src/core/ChiefOfStaffStore.js';
+import {
+  ChiefOfStaffLoop, CHIEF_OF_STAFF_LOOP_DEFAULTS, clampLoopConfig, clampMomentumPacing, checkStateConfigFor, progressEvidenceIds, MOMENTUM_PACING_DEFAULTS,
+  type ChiefOfStaffLoopDeps, type EvidenceBundle, type JudgeOutput, type MomentumFacetInput,
+} from '../../src/core/ChiefOfStaffLoop.js';
+
+const CK = 'telegram:141014';
+const T0 = Date.parse('2026-11-10T08:05:00Z');
+const H = 3_600_000;
+const iso = (ms: number) => new Date(ms).toISOString();
+const ctx = () => ({ countDroppedField: () => {}, countJailReject: () => {} });
+
+class FakeJournal {
+  entries: UnionEntry[] = []; clock = 1; seq = 0;
+  emit(origin: string) {
+    return (recordKey: string, build: (hlc: HlcTimestamp, origin: string) => Record<string, unknown> | null) => {
+      const hlc: HlcTimestamp = { physical: ++this.clock, logical: 0, node: origin };
+      const data = build(hlc, origin); if (!data) return { outcome: 'dropped' };
+      const v = chiefOfStaffRecordStoreSchema.validate(data, ctx()); if (!v) return { outcome: 'dropped:schema' };
+      this.entries.push({ data: { ...v, recordKey, hlc, op: 'put', origin }, origin }); return { outcome: 'emitted', seq: ++this.seq };
+    };
+  }
+}
+
+interface World { j: FakeJournal; now: number; bundle: Partial<EvidenceBundle>; judge: JudgeOutput | null; judgeCalls: number; claims: string[] }
+const world = (over: Partial<World> = {}): World => ({ j: new FakeJournal(), now: T0, bundle: {}, judge: { verdict: 'stalled', citedIds: ['run'], reason: 'quiet' }, judgeCalls: 0, claims: [], ...over });
+function bundle(w: World): EvidenceBundle {
+  return { conversationKey: CK, items: [{ id: 'run', source: 'run', ageMs: 1000, value: 'none', unknown: false }], netDiffLines: 0, mergedPrsSinceLastCheck: 0, doneItems: { pr: 'fail' }, liveSession: true, conversationTail: [], lastOwnerMessageAt: null, lastAgentMessageAt: null, overdueCommitments: 0, ...w.bundle };
+}
+function loop(w: World, extra: Partial<ChiefOfStaffLoopDeps> = {}): ChiefOfStaffLoop {
+  const config = clampLoopConfig({ ...CHIEF_OF_STAFF_LOOP_DEFAULTS });
+  return new ChiefOfStaffLoop({
+    now: () => w.now, machineId: 'm_a', enabled: () => true, holdsLease: () => true, config: () => config,
+    journal: { emit: w.j.emit('m_a'), loadUnion: () => w.j.entries.slice() },
+    verifyRenewal: (r) => String(r.machineSignature).startsWith('sig:'),
+    gather: async () => bundle(w),
+    judge: async () => { w.judgeCalls++; return w.judge; },
+    protocol: {
+      claim: async ({ action }: { action: string }) => { w.claims.push(action); return { outcome: 'started', runId: 'r' }; },
+      standDown: () => null, settleOpenIntent: async () => 'lost', operatorLeaseLive: () => true,
+    } as unknown as ChiefOfStaffLoopDeps['protocol'],
+    mirrorInitiativeStatus: () => {}, sendNote: async () => {}, sendImmediate: async () => {}, statusUrl: () => null, localHour: () => 3,
+    ...extra,
+  });
+}
+function bind(w: World) {
+  w.j.emit('m_a')(`binding:${CK}`, buildBindingPut({ conversationKey: CK, goal: 'Ship the thing', checkCadenceHours: 24, doneDefinition: [{ id: 'pr', kind: 'deterministic', text: 'PR merged' }], linked: { repos: ['o/r'], branches: ['b'] }, confirmedBy: 'owner', confirmedAt: iso(T0 - H) } as never));
+  w.j.emit('m_a')(`renewal:${T0}`, buildRenewal({ renewedAt: iso(T0 - H), renewedVia: 'telegram', principal: 'owner:1', machine: 'm_a', machineSignature: 'sig:good' }));
+}
+function attempt(w: World, seq: number, at: number): string {
+  const k = deriveIntentKey(CK, 1, seq)!;
+  w.j.emit('m_a')(k, buildIntent({ conversationKey: CK, action: 'restart-inject', leaseEpoch: 1, sequence: seq, claimedAt: iso(at), machine: 'm_a', holderSignature: 's' }));
+  w.j.emit('m_b')(`${k}:outcome:executing`, buildOutcome({ intentKey: k, transition: 'executing', writer: 'ownership-machine', machine: 'm_b', at: iso(at) }));
+  w.j.emit('m_b')(`${k}:outcome:started`, buildOutcome({ intentKey: k, transition: 'started', writer: 'ownership-machine', machine: 'm_b', at: iso(at), runId: `r${seq}` }));
+  return k;
+}
+const checkEvents = (w: World) => w.j.entries.filter((e) => e.data.recordType === 'check-event').map((e) => e.data);
+
+describe('S12 pacing config keys (§7, F1)', () => {
+  it('defaults: floor 1 h, 10 floor wakes and 14 fix wakes a week', () => {
+    expect(clampMomentumPacing({}, 1)).toEqual({ repeatWakeFloorHours: 1, floorWakesPerWeek: 10, fixWakesPerWeek: 14 });
+    expect(clampMomentumPacing(null, 1)).toEqual({ ...MOMENTUM_PACING_DEFAULTS });
+  });
+  it('clamps the floor to [minCadenceHours, 24 h]', () => {
+    expect(clampMomentumPacing({ repeatWakeFloorHours: 0.5 }, 1).repeatWakeFloorHours).toBe(1);
+    expect(clampMomentumPacing({ repeatWakeFloorHours: 1 }, 2).repeatWakeFloorHours).toBe(2); // never below the minimum cadence
+    expect(clampMomentumPacing({ repeatWakeFloorHours: 24 }, 1).repeatWakeFloorHours).toBe(24);
+    expect(clampMomentumPacing({ repeatWakeFloorHours: 25 }, 1).repeatWakeFloorHours).toBe(24);
+    expect(clampMomentumPacing({ repeatWakeFloorHours: 'two' }, 1).repeatWakeFloorHours).toBe(1);
+  });
+  it('clamps the weekly caps to [0, 28], and 0 is a real cap', () => {
+    expect(clampMomentumPacing({ floorWakesPerWeek: 0, fixWakesPerWeek: 0 }, 1)).toMatchObject({ floorWakesPerWeek: 0, fixWakesPerWeek: 0 });
+    expect(clampMomentumPacing({ floorWakesPerWeek: -1, fixWakesPerWeek: 29 }, 1)).toMatchObject({ floorWakesPerWeek: 0, fixWakesPerWeek: 28 });
+    expect(clampMomentumPacing({ floorWakesPerWeek: 28 }, 1).floorWakesPerWeek).toBe(28);
+  });
+});
+
+describe('checkStateConfigFor: the one CheckStateConfig builder (§7)', () => {
+  const cfg = clampLoopConfig({});
+  it('no Momentum input: no floor, exactly the Chief of Staff\'s own pacing, with the per-project jitter', () => {
+    const c = checkStateConfigFor(cfg, { checkCadenceHours: 24 }, CK, null);
+    expect(c).toMatchObject({ checkCadenceHours: 24, maxRestartsWithoutProgress: cfg.maxRestartsWithoutProgress, breakerRestartsPerWeek: cfg.breakerRestartsPerWeek, momentum: null });
+    expect(typeof c.jitter).toBe('number');
+    expect(checkStateConfigFor(cfg, { checkCadenceHours: 24 }, CK, null).jitter).toBe(c.jitter);
+  });
+  it('an enrolled project gets the clamped floor', () => {
+    expect(checkStateConfigFor(cfg, { checkCadenceHours: 24 }, CK, { repeatWakeFloorHours: 30, floorWakesPerWeek: 40 }).momentum).toEqual({ floorHours: 24, floorWakesPerWeek: 28 });
+    expect(checkStateConfigFor(cfg, { checkCadenceHours: 24 }, CK, {}).momentum).toEqual({ floorHours: 1, floorWakesPerWeek: 10 });
+  });
+  it('the cadence is floored at the minimum and falls back to the default', () => {
+    expect(checkStateConfigFor(cfg, undefined, CK, null).checkCadenceHours).toBe(cfg.defaultCadenceHours);
+    expect(checkStateConfigFor(clampLoopConfig({ minCadenceHours: 6 }), { checkCadenceHours: 2 }, CK, null).checkCadenceHours).toBe(6);
+  });
+});
+
+describe('progressEvidenceIds (§6)', () => {
+  const item = (id: string, source: EvidenceBundle['items'][number]['source'], value: unknown, conversation = false) => ({ id, source, ageMs: 0, value, unknown: value === null, ...(conversation ? { conversation: true } : {}) });
+  const b = (over: Partial<EvidenceBundle>): EvidenceBundle => ({ conversationKey: CK, items: [], netDiffLines: 0, mergedPrsSinceLastCheck: 0, doneItems: {}, liveSession: null, conversationTail: [], lastOwnerMessageAt: null, lastAgentMessageAt: null, overdueCommitments: null, ...over });
+  it('names a linked repo\'s merged PRs and a done item that flipped to pass', () => {
+    expect(progressEvidenceIds(b({ items: [item('prs:o/r', 'prs', 2), item('prs:o/s', 'prs', 0)], doneItems: { a: 'pass', c: 'pass' } }), null, 20, { a: 'fail', c: 'pass' })).toEqual(['prs:o/r', 'done:a']);
+  });
+  it('names the diff items only when the net diff grew past its threshold', () => {
+    const at = (net: number) => progressEvidenceIds(b({ items: [item('diff:o/r:b', 'diff', net)], netDiffLines: net }), { netDiffHighWater: 10 } as never, 20, null);
+    expect(at(29)).toEqual([]);
+    expect(at(30)).toEqual(['diff:o/r:b']);
+  });
+  it('S4: merged PRs whose numbers the read listed are named pr:<N>, the id a Momentum node names its PR by', () => {
+    expect(progressEvidenceIds(b({ items: [item('prs:JKHeadley/instar', 'prs', 2)], mergedPrNumbers: [4078, 4100] }), null, 20, null)).toEqual(['pr:4078', 'pr:4100']);
+  });
+  it('never a conversation item, and no done-item credit without a durable baseline', () => {
+    expect(progressEvidenceIds(b({ items: [item('tail', 'owner-message', 3, true)], doneItems: { a: 'pass' } }), null, 20, null)).toEqual([]);
+  });
+});
+
+describe('ChiefOfStaffLoop — the wait facet before the judge (§1)', () => {
+  const facet = (f: MomentumFacetInput['facet']) => (): MomentumFacetInput => ({ facet: f, coveredNodes: ['n1'], uncoveredNodes: f ? [] : ['n2'] });
+  it('every runnable node covered: the check records moving with the facet, costs no judge call and restarts nothing', async () => {
+    const w = world(); bind(w);
+    await loop(w, { momentumFacet: facet('all-held') }).tick();
+    expect(w.judgeCalls).toBe(0); expect(w.claims).toEqual([]);
+    expect(checkEvents(w)).toHaveLength(1);
+    expect(checkEvents(w)[0]).toMatchObject({ verdict: 'moving', waitFacet: 'all-held', note: 'all steps waiting' });
+  });
+  it('an uncovered runnable node keeps the Chief of Staff\'s own assessment: the judge runs and may restart', async () => {
+    const w = world(); bind(w);
+    await loop(w, { momentumFacet: facet(null) }).tick();
+    expect(w.judgeCalls).toBe(1); expect(w.claims).toEqual(['restart-inject']);
+    expect(checkEvents(w)[0]).not.toHaveProperty('waitFacet');
+  });
+  it('the owner facet is S12b\'s: in S12a it is not applied before the judge', async () => {
+    const w = world(); bind(w);
+    await loop(w, { momentumFacet: facet('owner') }).tick();
+    expect(w.judgeCalls).toBe(1);
+  });
+  it('a finished checklist still goes first: the done path, never the facet', async () => {
+    const w = world({ bundle: { doneItems: { pr: 'pass' } } }); bind(w);
+    await loop(w, { momentumFacet: facet('all-held') }).tick();
+    expect(checkEvents(w)[0]).toMatchObject({ verdict: 'done-verified' });
+    expect(checkEvents(w)[0]).not.toHaveProperty('waitFacet');
+  });
+  it('a throwing or absent facet read leaves the judge running as before', async () => {
+    const w = world(); bind(w);
+    await loop(w, { momentumFacet: () => { throw new Error('union'); } }).tick();
+    expect(w.judgeCalls).toBe(1);
+  });
+  it('a progress check of an enrolled project records the ids it saw as progress', async () => {
+    const w = world({ judge: { verdict: 'moving', citedIds: ['run'], reason: 'pr merged' }, bundle: { mergedPrsSinceLastCheck: 1, items: [{ id: 'run', source: 'run', ageMs: 1000, value: 'none', unknown: false }, { id: 'prs:o/r', source: 'prs', ageMs: 0, value: 1, unknown: false }] } }); bind(w);
+    await loop(w, { momentumPacing: () => ({}) }).tick();
+    expect(checkEvents(w)[0]).toMatchObject({ progressSeen: true, progressEvidenceIds: ['prs:o/r'] });
+    expect(checkEvents(w)[0]).not.toHaveProperty('progressEvidenceTruncated');
+  });
+  it('with Momentum off (or the project not enrolled) the check-event carries no progress ids: byte-identical to before', async () => {
+    for (const extra of [{}, { momentumPacing: () => null }, { momentumPacing: () => { throw new Error('union'); } }] as Array<Partial<ChiefOfStaffLoopDeps>>) {
+      const w = world({ judge: { verdict: 'moving', citedIds: ['run'], reason: 'pr merged' }, bundle: { mergedPrsSinceLastCheck: 1, mergedPrNumbers: [4078], items: [{ id: 'run', source: 'run', ageMs: 1000, value: 'none', unknown: false }, { id: 'prs:o/r', source: 'prs', ageMs: 0, value: 1, unknown: false }] } }); bind(w);
+      await loop(w, extra).tick();
+      expect(checkEvents(w)[0]).toMatchObject({ progressSeen: true });
+      expect(checkEvents(w)[0]).not.toHaveProperty('progressEvidenceIds');
+      expect(checkEvents(w)[0]).not.toHaveProperty('progressEvidenceTruncated');
+    }
+  });
+  it('B1: when the facet ends, the judge looks again even on unchanged evidence (the facet\'s moving is never carried forward)', async () => {
+    const w = world(); bind(w);
+    let f: MomentumFacetInput | null = { facet: 'all-held', coveredNodes: ['n1'], uncoveredNodes: [] };
+    const l = loop(w, { momentumFacet: () => f });
+    await l.tick();
+    expect(w.judgeCalls).toBe(0);
+    f = null; w.now += 27 * H; // the next check is due (past the cadence and its jitter); the evidence (and so its hash) is unchanged
+    await l.tick();
+    expect(w.judgeCalls).toBe(1);
+    expect(checkEvents(w).map((e) => e.verdict)).toEqual(['moving', 'stalled']);
+    expect(w.claims).toEqual(['restart-inject']);
+  });
+});
+
+describe('ChiefOfStaffLoop.recordLinkedProgress (§7)', () => {
+  const change = (n = 1, at = T0 - H) => ({ changeKey: n.toString(16).padStart(64, '0'), firstObservedAt: iso(at) });
+  it('no confirmed binding: nothing to pace, nothing written', () => {
+    const w = world();
+    expect(loop(w).recordLinkedProgress(CK, change())).toEqual({ outcome: 'no-project' });
+    expect(w.j.entries).toEqual([]);
+  });
+  it('the feature off: disabled, nothing written', () => {
+    const w = world(); bind(w); const before = w.j.entries.length;
+    expect(loop(w, { enabled: () => false }).recordLinkedProgress(CK, change())).toEqual({ outcome: 'disabled' });
+    expect(w.j.entries).toHaveLength(before);
+  });
+  it('writes once per change key, bound to the binding, attributed to the attempt it was first observed after', () => {
+    const w = world(); bind(w);
+    const k1 = attempt(w, 1, T0 - 3 * H); attempt(w, 2, T0); // the second attempt is after the change
+    const l = loop(w);
+    expect(l.recordLinkedProgress(CK, change(1, T0 - H))).toEqual({ outcome: 'emitted' });
+    expect(l.recordLinkedProgress(CK, change(1, T0 - H))).toEqual({ outcome: 'emitted' });
+    const recs = w.j.entries.filter((e) => e.data.event === 'linked-progress');
+    expect(recs).toHaveLength(1);
+    expect(recs[0].data).toMatchObject({ by: 'project-momentum', attemptKey: k1, firstObservedAt: iso(T0 - H) });
+    expect(foldLinkedProgress(w.j.entries, CK, null)).toHaveLength(1);
+  });
+  it('a change before any attempt is attributed to none', () => {
+    const w = world(); bind(w);
+    loop(w).recordLinkedProgress(CK, change(2, T0 - 5 * H));
+    expect(w.j.entries.find((e) => e.data.event === 'linked-progress')!.data.attemptKey).toBeNull();
+  });
+});
+
+describe('ChiefOfStaffLoop — the repeat-wake floor through every fold (§7)', () => {
+  it('an enrolled project: the next attempt is allowed one hour after the previous one, once a linked change is in', () => {
+    const w = world(); bind(w);
+    attempt(w, 1, T0 - 2 * H);
+    const on = loop(w, { momentumPacing: () => ({}) });
+    expect(on.actionGate(CK).nextActionAllowedAt).toBe(iso(T0 - 2 * H + 24 * H)); // no change yet
+    on.recordLinkedProgress(CK, { changeKey: 'e'.repeat(64), firstObservedAt: iso(T0 - H) });
+    expect(on.actionGate(CK).nextActionAllowedAt).toBe(iso(T0 - H));
+    expect(on.projectsSummary()[0].nextActionAllowedAt).toBe(iso(T0 - H));
+  });
+  it('not enrolled, or Momentum off (no pacing input): the full cadence, the change ignored', () => {
+    const w = world(); bind(w);
+    attempt(w, 1, T0 - 2 * H);
+    loop(w, { momentumPacing: () => ({}) }).recordLinkedProgress(CK, { changeKey: 'e'.repeat(64), firstObservedAt: iso(T0 - H) });
+    expect(loop(w, { momentumPacing: () => null }).actionGate(CK).nextActionAllowedAt).toBe(iso(T0 - 2 * H + 24 * H));
+    expect(loop(w).actionGate(CK).nextActionAllowedAt).toBe(iso(T0 - 2 * H + 24 * H));
+    expect(loop(w, { momentumPacing: () => { throw new Error('union'); } }).actionGate(CK).nextActionAllowedAt).toBe(iso(T0 - 2 * H + 24 * H));
+  });
+});
+
+describe('ChiefOfStaffLoop.progressActivity (§6)', () => {
+  it('lists each check\'s recorded progress ids and truncation, oldest first; a check without them is left out', async () => {
+    const w = world({ judge: { verdict: 'moving', citedIds: ['run'], reason: 'pr merged' }, bundle: { mergedPrsSinceLastCheck: 1, items: [{ id: 'run', source: 'run', ageMs: 1000, value: 'none', unknown: false }, { id: 'prs:o/r', source: 'prs', ageMs: 0, value: 1, unknown: false }] } }); bind(w);
+    const l = loop(w, { momentumPacing: () => ({}) });
+    await l.tick();
+    expect(l.progressActivity(CK)).toEqual([{ at: T0, ids: ['prs:o/r'], truncated: false }]);
+    expect(l.progressActivity('telegram:999')).toEqual([]);
+  });
+  it('an unreadable journal is null (the drift label is then couldn\'t-check), never "no activity"', () => {
+    const w = world();
+    const l = loop(w, { journal: { emit: w.j.emit('m_a'), loadUnion: () => { throw new Error('disk'); } } });
+    expect(l.progressActivity(CK)).toBeNull();
+  });
+});

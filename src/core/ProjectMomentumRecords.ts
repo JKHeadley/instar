@@ -39,7 +39,50 @@ export type MomentumRecordType =
   | 'momentum-spend'
   | 'momentum-freshness'
   | 'wake-intent'
-  | 'momentum-state';
+  | 'momentum-state'
+  // S12 (docs/specs/project-momentum-s12-states.md, Version gate): server-only, each with its own body validator,
+  // written only while every pool machine advertises `stateSync.projectMomentumS12`.
+  | S12RecordType;
+
+/** The record types S12 adds. None is session-writable; each is written only under the version gate. */
+export const S12_RECORD_TYPES = [
+  'owner-card', 'cos-request', 'cos-request-ack', 'machine-away', 'resource-registry', 'source-probe',
+  'fix-episode', 'fix-unresolved', 'remedy-not-started', 'fix-wake-delivered', 'handoff-ack', 'owner-reported-done',
+] as const;
+export type S12RecordType = typeof S12_RECORD_TYPES[number];
+export function isS12RecordType(t: unknown): t is S12RecordType { return typeof t === 'string' && (S12_RECORD_TYPES as ReadonlyArray<string>).includes(t); }
+
+/**
+ * The capability every pool machine must advertise (in its capacity heartbeat's `stateSyncReceive`) before any S12
+ * record type is written. `stateSync.projectMomentum` is advertised by parts 1 to 9 too, so it is not enough: an older
+ * peer's receive validator refuses an unknown record type and stalls its stream.
+ */
+export const PROJECT_MOMENTUM_S12_CAPABILITY = 'projectMomentumS12';
+
+/**
+ * The version gate (s12, Version gate): open only when every pool machine, this one included, advertises the S12
+ * capability. A machine with no advert at all (an older build, or never heard from) closes it. Re-read before every
+ * write of an S12 record type, so a join or an in-place rollback stops new writes at once.
+ */
+export function s12GateOpen(machines: ReadonlyArray<{ machineId: string; stateSyncReceive?: Record<string, boolean> | null }>, self: { machineId: string; advertises: boolean }): boolean {
+  if (!self.advertises) return false;
+  return machines.every((m) => m.machineId === self.machineId || m.stateSyncReceive?.[PROJECT_MOMENTUM_S12_CAPABILITY] === true);
+}
+
+/**
+ * A writer that refuses an S12 record type while the gate is closed (the gate is re-read on every call). Every other
+ * record type passes through unchanged.
+ */
+export function gatedMomentumWrite<R extends { type: string }>(gateOpen: () => boolean, write: (r: R) => { outcome: string }): (r: R) => { outcome: string } {
+  return (r) => {
+    if (isS12RecordType(r.type)) {
+      let open = false;
+      try { open = gateOpen() === true; } catch { open = false; } // @silent-fallback-ok: an unreadable pool closes the gate (no new record type is written)
+      if (!open) return { outcome: 'gated:projectMomentumS12' };
+    }
+    return write(r);
+  };
+}
 
 /** Which writer roles may produce each record type. Anything else is refused at validation. */
 export const WRITERS_BY_TYPE: Readonly<Record<MomentumRecordType, ReadonlyArray<MomentumWriterRole>>> = {
@@ -56,6 +99,18 @@ export const WRITERS_BY_TYPE: Readonly<Record<MomentumRecordType, ReadonlyArray<
   'momentum-freshness': ['server'],
   'wake-intent': ['server'],
   'momentum-state': ['server'],
+  'owner-card': ['server'],
+  'cos-request': ['server'],
+  'cos-request-ack': ['server'],
+  'machine-away': ['server'],
+  'resource-registry': ['server'],
+  'source-probe': ['server'],
+  'fix-episode': ['server'],
+  'fix-unresolved': ['server'],
+  'remedy-not-started': ['server'],
+  'fix-wake-delivered': ['server'],
+  'handoff-ack': ['server'],
+  'owner-reported-done': ['server'],
 };
 
 /** Session-writable types. Every other type is refused on every session write route (§7). */
@@ -364,10 +419,13 @@ export function validateServerCaptureBody(type: 'momentum-freshness' | 'stop-rec
     const optStr = (v: unknown, max: number) => v === undefined || v === null || str(v, max);
     const optNum = (v: unknown) => v === undefined || v === null || num(v);
     if (!(num(o.at) && num(o.lastTurnEndAt) && str(o.verdict, 20) && ids(o.stalledNodes, 200) && numOrNull(o.nextAssessmentAt) && fpOk && optStr(o.eventId, 64) && optNum(o.baseLastTurnEndAt) && optNum(o.reassessStep))) throw new MomentumValidationError('body', 'a freshness record');
+    // s12 §6: the drift label could not be decided (an over-bound progress id set). Optional; an older reader drops it.
+    if (o.driftLabel !== undefined && o.driftLabel !== null && o.driftLabel !== 'couldnt-check') throw new MomentumValidationError('driftLabel', 'couldnt-check');
     return {
       conversationKey: o.conversationKey, at: o.at, lastTurnEndAt: o.lastTurnEndAt, verdict: o.verdict, stalledNodes: o.stalledNodes, nextAssessmentAt: o.nextAssessmentAt,
       ...(o.fingerprints ? { fingerprints: o.fingerprints } : {}), ...(o.baseFingerprints ? { baseFingerprints: o.baseFingerprints } : {}), ...(o.turnFingerprints ? { turnFingerprints: o.turnFingerprints } : {}),
       eventId: o.eventId ?? null, baseLastTurnEndAt: o.baseLastTurnEndAt ?? null, reassessStep: o.reassessStep ?? 0,
+      ...(o.driftLabel === 'couldnt-check' ? { driftLabel: 'couldnt-check' } : {}),
     };
   }
   if (type === 'stop-record') {
@@ -380,6 +438,183 @@ export function validateServerCaptureBody(type: 'momentum-freshness' | 'stop-rec
   const states = ['minted', 'sent', 'turn-started', 'lost', 'declined', 'refused'];
   if (!(str(o.id, 64) && str(o.episodeKey, 200) && num(o.attempt) && num(o.mintedAt) && num(o.checkBackAt) && typeof o.state === 'string' && states.includes(o.state) && (o.reason === null || o.reason === undefined || str(o.reason, 200)) && (o.refusedAt === undefined || num(o.refusedAt)) && (o.sentAt === undefined || num(o.sentAt)))) throw new MomentumValidationError('body', 'a wake intent');
   return { conversationKey: o.conversationKey, id: o.id, episodeKey: o.episodeKey, attempt: o.attempt, mintedAt: o.mintedAt, checkBackAt: o.checkBackAt, state: o.state, reason: o.reason ?? null, ...(o.refusedAt !== undefined ? { refusedAt: o.refusedAt } : {}), ...(o.sentAt !== undefined ? { sentAt: o.sentAt } : {}) };
+}
+
+// ── S12: judge answers on wait-judgment records (docs/specs/project-momentum-s12-states.md §0) ──────────────────
+
+export const OWNER_CONFIRM_VALUES = ['confirmed', 'not-confirmed', 'couldnt-check'] as const;
+export const OWNER_ACTION_KINDS = ['approval', 'credential', 'instruction'] as const;
+export const OWNER_APPROVAL_OPERATIONS = ['spend', 'accept-terms', 'other'] as const;
+export const FIX_KINDS = ['book-through-queue', 'handoff-to-owning-session', 'safeguard-in-own-scope'] as const;
+export const SECURITY_CATEGORIES = ['credentials', 'permissions-and-trust', 'gates-and-sentinels', 'network-exposure', 'none'] as const;
+export type OwnerConfirm = typeof OWNER_CONFIRM_VALUES[number];
+export type FixKind = typeof FIX_KINDS[number];
+export type SecurityCategory = typeof SECURITY_CATEGORIES[number];
+
+/** Size caps on the judge's answers (s12 Fixed limits: `fixStep` and the one instruction line at most 200 characters). */
+export const S12_ANSWER_CAPS = { instruction: 200, fixStep: 200, service: 80, termsRef: 200, amountCents: 10_000_000, expectedMinutes: 24 * 60 } as const;
+
+export interface OwnerAction { kind: typeof OWNER_ACTION_KINDS[number]; service: string; instruction?: string; operation?: typeof OWNER_APPROVAL_OPERATIONS[number]; amountCents?: number; termsRef?: string }
+export interface AgentFixable { fixKind: FixKind; fixStep: string; expectedMinutes: number; securityCategory: SecurityCategory }
+/** The judge's structured answers on one wait-judgment (s12 §0). Every field optional: an absent answer is unanswered. */
+export interface WaitJudgmentAnswers {
+  ownerConfirm?: OwnerConfirm;
+  /** With `not-confirmed` only: who really has to act. */
+  correctedAccountableParty?: AccountableParty;
+  ownerAction?: OwnerAction;
+  /** null is the judge's explicit "not agent-fixable". */
+  agentFixable?: AgentFixable | null;
+}
+/** The answer fields; any of them on a record not written by the judge is refused (they count only from the judge). */
+export const WAIT_JUDGMENT_ANSWER_FIELDS = ['ownerConfirm', 'correctedAccountableParty', 'ownerAction', 'agentFixable'] as const;
+
+/** A service name as the inventory and the evidence name it: no URL, no path, no account. */
+const SERVICE_RE = /^[A-Za-z0-9][A-Za-z0-9._ -]{0,79}$/;
+
+function lineText(v: unknown, field: string, max: number): string {
+  const t = text(v, field, max) as string;
+  if (/[\r\n]/.test(t)) throw new MomentumValidationError(field, 'one line');
+  return t;
+}
+
+/** Validate the owner action (closed lists and caps). The judge never supplies a URL, a target or an account: any other key is refused. */
+export function validateOwnerAction(raw: unknown): OwnerAction {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new MomentumValidationError('ownerAction', 'an object');
+  const o = raw as Record<string, unknown>;
+  const allowed = new Set(['kind', 'service', 'instruction', 'operation', 'amountCents', 'termsRef']);
+  for (const k of Object.keys(o)) if (!allowed.has(k)) throw new MomentumValidationError(`ownerAction.${k}`, 'not a field the judge may answer');
+  const kind = oneOf(o.kind, 'ownerAction.kind', OWNER_ACTION_KINDS);
+  if (typeof o.service !== 'string' || !SERVICE_RE.test(o.service)) throw new MomentumValidationError('ownerAction.service', `a service name of at most ${S12_ANSWER_CAPS.service} characters`);
+  const out: OwnerAction = { kind, service: o.service };
+  if (kind === 'instruction') out.instruction = lineText(o.instruction, 'ownerAction.instruction', S12_ANSWER_CAPS.instruction);
+  else if (o.instruction !== undefined) throw new MomentumValidationError('ownerAction.instruction', 'only for an instruction');
+  if (kind === 'approval') {
+    out.operation = oneOf(o.operation, 'ownerAction.operation', OWNER_APPROVAL_OPERATIONS);
+    if (out.operation === 'spend') {
+      if (typeof o.amountCents !== 'number' || !Number.isInteger(o.amountCents) || o.amountCents < 0 || o.amountCents > S12_ANSWER_CAPS.amountCents) throw new MomentumValidationError('ownerAction.amountCents', 'whole cents, required for a spend');
+      out.amountCents = o.amountCents;
+    }
+    if (out.operation === 'accept-terms') out.termsRef = lineText(o.termsRef, 'ownerAction.termsRef', S12_ANSWER_CAPS.termsRef);
+  } else if (o.operation !== undefined) throw new MomentumValidationError('ownerAction.operation', 'only for an approval');
+  if (out.operation !== 'spend' && o.amountCents !== undefined) throw new MomentumValidationError('ownerAction.amountCents', 'only for a spend');
+  if (out.operation !== 'accept-terms' && o.termsRef !== undefined) throw new MomentumValidationError('ownerAction.termsRef', 'only for accepting terms');
+  return out;
+}
+
+/** Validate the agent-fixable answer (closed lists and caps); null is a valid "not agent-fixable". */
+export function validateAgentFixable(raw: unknown): AgentFixable | null {
+  if (raw === null) return null;
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new MomentumValidationError('agentFixable', 'an object or null');
+  const o = raw as Record<string, unknown>;
+  for (const k of Object.keys(o)) if (!['fixKind', 'fixStep', 'expectedMinutes', 'securityCategory'].includes(k)) throw new MomentumValidationError(`agentFixable.${k}`, 'not a field the judge may answer');
+  const expected = o.expectedMinutes;
+  if (typeof expected !== 'number' || !Number.isFinite(expected) || expected <= 0 || expected > S12_ANSWER_CAPS.expectedMinutes) throw new MomentumValidationError('agentFixable.expectedMinutes', `a number of minutes, 1 to ${S12_ANSWER_CAPS.expectedMinutes}`);
+  return {
+    fixKind: oneOf(o.fixKind, 'agentFixable.fixKind', FIX_KINDS),
+    fixStep: lineText(o.fixStep, 'agentFixable.fixStep', S12_ANSWER_CAPS.fixStep),
+    expectedMinutes: expected,
+    securityCategory: oneOf(o.securityCategory, 'agentFixable.securityCategory', SECURITY_CATEGORIES),
+  };
+}
+
+/**
+ * The answers a body carries, validated. Throws on the first out-of-list or over-cap answer (the receive path drops the
+ * whole record); `lenient` drops each bad answer instead and names it (the judge-output parser: an invalid answer is
+ * unanswered, never a card).
+ */
+export function validateWaitJudgmentAnswers(raw: Record<string, unknown>, opts: { lenient?: boolean } = {}): { answers: WaitJudgmentAnswers; dropped: string[] } {
+  const answers: WaitJudgmentAnswers = {};
+  const dropped: string[] = [];
+  const attempt = (field: string, fn: () => void) => {
+    if (raw[field] === undefined) return;
+    try { fn(); } catch (e) { if (!opts.lenient) throw e; dropped.push(field); }
+  };
+  attempt('ownerConfirm', () => { answers.ownerConfirm = oneOf(raw.ownerConfirm, 'ownerConfirm', OWNER_CONFIRM_VALUES); });
+  attempt('correctedAccountableParty', () => {
+    if (answers.ownerConfirm !== 'not-confirmed') throw new MomentumValidationError('correctedAccountableParty', 'only with ownerConfirm not-confirmed');
+    answers.correctedAccountableParty = oneOf(raw.correctedAccountableParty, 'correctedAccountableParty', ACCOUNTABLE);
+  });
+  attempt('ownerAction', () => {
+    if (answers.ownerConfirm !== 'confirmed') throw new MomentumValidationError('ownerAction', 'only for a confirmed owner wait');
+    answers.ownerAction = validateOwnerAction(raw.ownerAction);
+  });
+  attempt('agentFixable', () => { answers.agentFixable = validateAgentFixable(raw.agentFixable); });
+  return { answers, dropped };
+}
+
+/**
+ * The wait-judgment body validator (s12 §0), on write and on receive. Only the structured answers are checked, against
+ * their closed lists and caps, and they count only from the judge, so any answer on a record whose writer is not
+ * `judge` refuses the record. Every other field passes through as before S12 (a refused record stalls a peer stream).
+ */
+export function validateWaitJudgmentBody(writerRole: string, b: unknown): Record<string, unknown> {
+  if (!b || typeof b !== 'object' || Array.isArray(b)) throw new MomentumValidationError('body', 'an object');
+  const o = b as Record<string, unknown>;
+  // Only the new answer fields are checked strictly. The base fields keep the shape every earlier build accepted (the
+  // fold already ignores a malformed one): refusing a legitimately judge-written record would stall an older stream.
+  const hasAnswer = WAIT_JUDGMENT_ANSWER_FIELDS.some((f) => o[f] !== undefined);
+  if (hasAnswer && writerRole !== 'judge') throw new MomentumValidationError('answers', 'owner and fix answers come only from the judge');
+  if (hasAnswer) validateWaitJudgmentAnswers(o);
+  return o;
+}
+
+// ── S12 server-only record bodies ─────────────────────────────────────────────────────────────────────────────
+
+const HEX32_RE = /^[0-9a-f]{32}$/;
+const HEX64_RE = /^[0-9a-f]{64}$/;
+const MACHINE_RE = /^[\w-]{1,64}$/;
+type FieldCheck = (v: unknown) => boolean;
+const req = (f: FieldCheck) => ({ f, optional: false });
+const opt = (f: FieldCheck) => ({ f, optional: true });
+const isNum = (v: unknown) => typeof v === 'number' && Number.isFinite(v) && v >= 0;
+const isInt = (min: number, max: number) => (v: unknown) => typeof v === 'number' && Number.isInteger(v) && v >= min && v <= max;
+const isStr = (max: number) => (v: unknown) => typeof v === 'string' && v.length > 0 && v.length <= max && !CONTROL_RE.test(v);
+const isOneOf = (list: ReadonlyArray<string>) => (v: unknown) => typeof v === 'string' && list.includes(v);
+const isId = (v: unknown) => typeof v === 'string' && ID_RE.test(v);
+const isLineage = (v: unknown) => typeof v === 'string' && HEX32_RE.test(v);
+const isIdList = (max: number) => (v: unknown) => Array.isArray(v) && v.length <= max && v.every(isId);
+
+/** One field table per S12 record type: only these fields are kept, each checked; a missing required field refuses the record. */
+const S12_BODY_FIELDS: Readonly<Record<S12RecordType, Record<string, { f: FieldCheck; optional: boolean }>>> = {
+  'owner-card': { cardId: req(isStr(120)), lineage: req(isLineage), waitId: req(isStr(80)), waitRevision: req(isStr(200)), service: req((v) => typeof v === 'string' && SERVICE_RE.test(v)), state: req(isOneOf(['open', 'closed'])), instruction: opt(isStr(S12_ANSWER_CAPS.instruction)), closeReason: opt(isOneOf(['wait-ended', 'ineligible', 'parked', 'owner-paused', 'feature-off'])), at: req(isNum) },
+  'cos-request': { requestId: req(isId), kind: req(isOneOf(['approval', 'credential', 'escalation'])), cause: opt(isOneOf(['owner-approval', 'owner-credential', 'security-category', 'fix-unresolved', 'handoff-failed', 'handoff-unacknowledged', 'horizon', 'unknown', 'cap-reached', 'owner-not-confirmed'])), service: opt((v) => typeof v === 'string' && SERVICE_RE.test(v)), operation: opt(isOneOf(OWNER_APPROVAL_OPERATIONS)), amountCents: opt(isInt(0, S12_ANSWER_CAPS.amountCents)), termsRef: opt(isStr(S12_ANSWER_CAPS.termsRef)), lineage: req(isLineage), sendAttempts: req(isInt(0, 3)), state: req(isOneOf(['pending', 'sent', 'send-failed', 'fallback-note', 'withdrawn'])), at: req(isNum) },
+  'cos-request-ack': { requestId: req(isId), at: req(isNum) },
+  'machine-away': { machineId: req((v) => typeof v === 'string' && MACHINE_RE.test(v)), firstFailedAt: req(isNum), joinedAt: opt(isNum), at: req(isNum) },
+  'resource-registry': {
+    entries: req((v) => Array.isArray(v) && v.length <= 64 && v.every((e) => {
+      const r = e as Record<string, unknown> | null;
+      if (!r || typeof r !== 'object' || !isId(r.resourceId) || !isStr(40)(r.kind)) return false;
+      const probes = r.probes as Record<string, unknown> | null; const owners = r.owners as Record<string, unknown> | null;
+      return !!probes && typeof probes === 'object' && Object.entries(probes).every(([k, p]) => isOneOf(FIX_KINDS)(k) && isStr(80)(p))
+        && !!owners && typeof owners === 'object' && Object.entries(owners).every(([k, c]) => isOneOf(FIX_KINDS)(k) && isValidConversationKey(c));
+    })),
+    digest: req((v) => typeof v === 'string' && HEX64_RE.test(v)), at: req(isNum),
+  },
+  'source-probe': { lineage: req(isLineage), sourceId: req(isStr(200)), slot: req(isInt(0, Number.MAX_SAFE_INTEGER)), outcome: req(isOneOf(['failed', 'ok'])), reason: opt(isStr(120)), at: req(isNum) },
+  'fix-episode': { episodeId: req(isId), lineage: req(isLineage), fixKind: req(isOneOf(FIX_KINDS)), resourceId: req(isId), deadline: req(isNum), probe: req(isStr(80)), registryDigest: req((v) => typeof v === 'string' && HEX64_RE.test(v)), affectedNodes: req(isIdList(MOMENTUM_FIELD_CAPS.holds)), at: req(isNum) },
+  'fix-unresolved': { lineage: req(isLineage), reason: req(isOneOf(['unlisted-resource', 'ambiguous-resource', 'no-typed-evidence', 'security-category', 'invalid-answer', 'recheck-unresolved'])), episodeId: opt(isId), at: req(isNum) },
+  'remedy-not-started': { lineage: req(isLineage), reason: req(isOneOf(['cap-reached', 'fix-unresolved'])), episodeId: opt(isId), at: req(isNum) },
+  'fix-wake-delivered': { episodeId: req(isId), at: req(isNum) },
+  'handoff-ack': { episodeId: req(isId), at: req(isNum) },
+  'owner-reported-done': { cardId: req(isStr(120)), lineage: req(isLineage), at: req(isNum) },
+};
+
+/** Validate an S12 server-only record body against its own field table. Only the listed fields replicate. */
+export function validateS12Body(type: S12RecordType, b: unknown): Record<string, unknown> {
+  if (!b || typeof b !== 'object' || Array.isArray(b)) throw new MomentumValidationError('body', 'an object');
+  const o = b as Record<string, unknown>;
+  const fields = S12_BODY_FIELDS[type];
+  const out: Record<string, unknown> = {};
+  if (o.conversationKey !== undefined) {
+    if (!isValidConversationKey(o.conversationKey)) throw new MomentumValidationError('conversationKey', 'a project conversation key');
+    out.conversationKey = o.conversationKey;
+  }
+  for (const [k, spec] of Object.entries(fields)) {
+    if (o[k] === undefined || o[k] === null) { if (!spec.optional) throw new MomentumValidationError(k, 'required'); continue; }
+    if (!spec.f(o[k])) throw new MomentumValidationError(k, `not a valid ${type} field`);
+    out[k] = o[k];
+  }
+  return out;
 }
 
 export const projectMomentumStoreSchema: StoreFieldSchema = {
@@ -406,6 +641,9 @@ export const projectMomentumStoreSchema: StoreFieldSchema = {
       if (type === 'momentum-freshness' || type === 'stop-record' || type === 'wake-intent') validatedBody = validateServerCaptureBody(type, body);
       if (type === 'priority-suggestion' || type === 'priority-suggestion-verdict') validatedBody = validatePriorityBody(type, body);
       if (type === 'momentum-state' && raw.conversationKey === MOMENTUM_AGENT_KEY) validatedBody = validateOutageState(body);
+      // S12 §0: the judge's answers are checked on receive too; an out-of-list answer drops the whole record.
+      if (type === 'wait-judgment') validatedBody = validateWaitJudgmentBody(writer, body);
+      if (isS12RecordType(type)) validatedBody = validateS12Body(type, body);
     } catch {
       return null;
     }

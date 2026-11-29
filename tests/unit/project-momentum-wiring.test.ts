@@ -9,7 +9,7 @@ import path from 'node:path';
 import { ReplicatedKindRegistry } from '../../src/core/ReplicatedRecordEnvelope.js';
 import { JOURNAL_KINDS, DEFAULT_RETENTION } from '../../src/core/CoherenceJournal.js';
 import { RECONCILER_ALLOWLIST } from '../../src/core/ReplicatedStoreReconcilerWiring.js';
-import { PROJECT_MOMENTUM_KIND_REGISTRATION, PROJECT_MOMENTUM_RECORD_KIND, PROJECT_MOMENTUM_STORE_KEY } from '../../src/core/ProjectMomentumRecords.js';
+import { PROJECT_MOMENTUM_KIND_REGISTRATION, PROJECT_MOMENTUM_RECORD_KIND, PROJECT_MOMENTUM_STORE_KEY, PROJECT_MOMENTUM_S12_CAPABILITY } from '../../src/core/ProjectMomentumRecords.js';
 import { projectMomentumJournalFiles } from '../../src/core/BackupManager.js';
 import { createMomentumUnionReader } from '../../src/core/ProjectMomentumUnion.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
@@ -47,6 +47,36 @@ describe('Project Momentum wiring — SOURCE', () => {
     expect(src).toContain('maxDailyCents: 300');
     const block = src.slice(src.indexOf('// Project Momentum (docs/specs/project-momentum-registry-additions.md §4.2'), src.indexOf("Project Momentum starting values added"));
     expect(block).not.toMatch(/enabled\s*:/);
+  });
+});
+
+describe('Project Momentum S12a wiring — SOURCE (docs/specs/project-momentum-s12-states.md)', () => {
+  it('server.ts hands the Chief of Staff loop the facet and the pacing, and starts the runtime with the version gate', () => {
+    const src = read('src/commands/server.ts');
+    expect(src).toContain('momentumFacet: (k) => (_projectMomentumFacet ? _projectMomentumFacet(k) : null),');
+    expect(src).toContain('momentumPacing: (k) => (_projectMomentumPacing ? _projectMomentumPacing(k) : null),');
+    expect(src).toContain('_projectMomentumFacet = _pmRt.facet;');
+    expect(src).toContain('_projectMomentumPacing = _pmRt.pacing;');
+    expect(src).toContain('s12GateOpen: () => _pmS12.s12GateOpen(');
+    // The advert uses the capability's literal name; it must match the constant every gate reads.
+    expect(src).toContain(`if (out.projectMomentum === true) out.${PROJECT_MOMENTUM_S12_CAPABILITY} = true;`);
+  });
+  it('the runtime gates the probe writes and passes the Chief of Staff seams into capture', () => {
+    const src = read('src/server/projectMomentumRuntime.ts');
+    expect(src).toContain('writeProbe: _pmRecords.gatedMomentumWrite(() => d.s12GateOpen?.() === true,');
+    expect(src).toContain('recordLinkedProgress: (k, c) =>');
+    expect(src).toContain('cosActivity: (k) =>');
+    expect(src).toContain('return { waitCheck, judge, checks, freshAt: cap.freshAt, applyWakeRequest: cap.applyWakeRequest, facet, pacing };');
+  });
+  it('every fold of a project\'s pacing in the loop goes through the one CheckStateConfig helper', () => {
+    const src = read('src/core/ChiefOfStaffLoop.ts');
+    const folds = (src.match(/foldProjectCheckState\(/g) ?? []).length;
+    expect(folds).toBe(9);
+    expect((src.match(/foldProjectCheckState\([^;]*this\.stateCfg\(cfg, /g) ?? []).length).toBe(folds);
+  });
+  it('the config migration carries the new pacing keys (clamped in code)', () => {
+    const src = read('src/core/PostUpdateMigrator.ts');
+    expect(src).toContain('repeatWakeFloorHours: 1, floorWakesPerWeek: 10, fixWakesPerWeek: 14');
   });
 });
 

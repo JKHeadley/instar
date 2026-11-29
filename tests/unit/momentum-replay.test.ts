@@ -23,6 +23,9 @@ import { mountProjectMomentumWriteRoutes } from '../../src/server/projectMomentu
 import { createConversationBindAuth } from '../../src/core/conversationBindToken.js';
 import { MomentumCommandRunner, type CommandRunnerDeps } from '../../src/core/MomentumCommandRunner.js';
 import path from 'node:path';
+import { s12GateOpen, S12_RECORD_TYPES } from '../../src/core/ProjectMomentumRecords.js';
+import { chiefOfStaffRecordStoreSchema, buildLinkedProgressEvent, foldLinkedProgress, foldProjectCheckState } from '../../src/core/ChiefOfStaffStore.js';
+import { clampLoopConfig, checkStateConfigFor } from '../../src/core/ChiefOfStaffLoop.js';
 
 interface Case { id: string; expect: ReplayExpect[]; run: (w: ReplayWorld) => Promise<void>; opts?: ConstructorParameters<typeof ReplayWorld>[1]; needsStopgap?: boolean }
 
@@ -56,6 +59,38 @@ async function readRoute(w: ReplayWorld, as: 'bearer' | 'dashboard' | 'revoked')
   const q = request(a).get(`/work/projects/${KEY}/momentum`);
   return as === 'bearer' ? q.set('Authorization', 'Bearer t') : q;
 }
+// ── S12a helpers (docs/specs/project-momentum-s12-states.md) ──
+/** A judge ruling written as the judge service writes it: for the facet cases, where the ruling's timing is the point. */
+function ruling(w: ReplayWorld, waitId: string, dispositions: Record<string, string>, extra: Record<string, unknown> = {}) {
+  const wt = w.view().waits.find((x) => x.waitId === waitId);
+  if (!wt) throw new Error(`replay: no wait ${waitId}`);
+  return w.writeRecord('wait-judgment', 'judge', KEY, [waitId, wt.revision, String(w.now)], { waitId, waitRevision: wt.revision, dispositions, category: 'external', reason: 'r', reasonNeutral: 'n', recheckAt: null, ...extra });
+}
+/** The lease holder's pass, every 3 minutes (re-assessments, then wakes) until a wake is accepted; its time, or null. */
+async function pumpUntilClaim(w: ReplayWorld, maxMs: number): Promise<number | null> {
+  const end = w.now + maxMs; const before = w.claims.length;
+  while (w.now <= end) { await w.capture.reassess(KEY); await w.wake.tick(); if (w.claims.length > before) return w.now; w.advance(3 * MIN); }
+  return null;
+}
+const FAR = '2026-12-30T00:00:00Z';
+const DAY = 24 * 60 * MIN;
+const L32 = 'c'.repeat(32);
+/** One valid body per S12 record type (server-only types: a session write of any of them is refused). */
+const S12_BODIES: Record<string, Record<string, unknown>> = {
+  'owner-card': { cardId: 'momentum-owner:telegram:150870:x', lineage: L32, waitId: 'w1', waitRevision: '1.0.replay', service: 'apple-developer', state: 'open', instruction: 'Approve the review on your phone', at: 1 },
+  'cos-request': { requestId: 'r1', kind: 'approval', lineage: L32, sendAttempts: 0, state: 'pending', at: 1 },
+  'cos-request-ack': { requestId: 'r1', at: 1 },
+  'machine-away': { machineId: 'm-laptop', firstFailedAt: 1, at: 1 },
+  'resource-registry': { entries: [{ resourceId: 'studio-test-slots', kind: 'test-slot-queue', probes: { 'book-through-queue': 'booking-registered' }, owners: { 'book-through-queue': 'telegram:150871' } }], digest: 'b'.repeat(64), at: 1 },
+  'source-probe': { lineage: L32, sourceId: 'pr:4078', slot: 1, outcome: 'failed', at: 1 },
+  'fix-episode': { episodeId: 'e1', lineage: L32, fixKind: 'handoff-to-owning-session', resourceId: 'mama-pc', deadline: 2, probe: 'independent-stop-registered', registryDigest: 'b'.repeat(64), affectedNodes: ['n1'], at: 1 },
+  'fix-unresolved': { lineage: L32, reason: 'unlisted-resource', at: 1 },
+  'remedy-not-started': { lineage: L32, reason: 'cap-reached', at: 1 },
+  'fix-wake-delivered': { episodeId: 'e1', at: 1 },
+  'handoff-ack': { episodeId: 'e1', at: 1 },
+  'owner-reported-done': { cardId: 'c1', lineage: L32, at: 1 },
+};
+
 const PROSE = ['PRIVATE-TURN-TEXT', 'JUDGE-REASON-PROSE', 'NODE-TITLE-PROSE', 'WAIT-OBJECTIVE-PROSE'];
 
 /** A spend ledger for one lease holder, writing through the world's store; `visible` = what replication has delivered to the reader. */
@@ -1001,6 +1036,326 @@ const CASES: Case[] = [
       w.opts.ghPr = { '9999': pr('c3', [{ login: '', email: 'Echo@instar.local', name: 'Instar Agent (echo)' }]) }; // as 'gh pr view' reports an unlinked email
       w.advance(5 * MIN); await w.turnEnd();
       w.action('phase', { name: 'own-unlinked-email-push', progressSeen: progress() });
+    },
+  },
+
+  // ── S12a (docs/specs/project-momentum-s12-states.md, Replay additions) ──
+  {
+    id: 'R01-floor', // §7: the second same-day stall after a linked change is woken one hour after the previous attempt; the floor wake without progress then waits the full cadence; the progress-followed attempt is off the breaker
+    expect: [
+      { kind: 'action', type: 'linked-progress' },
+      { kind: 'action', type: 'floor', match: { secondWakeOnFloor: true, nextIsFullCadence: true, firstAttemptOffBreaker: true, parked: false } },
+    ],
+    opts: { pacing: {}, sources: { 'pr:4078': 'OPEN:a:echo-agent' } },
+    run: async (w) => {
+      w.sessionNode({ nodeId: 'n1' });
+      await w.turnEnd(); w.advance(MIN); await w.turnEnd(); // a stall: the episode opens
+      const t1 = await pumpUntilClaim(w, 20 * MIN);
+      w.advance(MIN);
+      w.opts.sources = { 'pr:4078': 'OPEN:b:echo-agent' }; // the woken turn pushes to the node's PR: a linked change
+      await w.turnEnd('pushed the fix');
+      w.advance(10 * MIN); await w.turnEnd('stopped again'); // the second same-day stall
+      const t2 = await pumpUntilClaim(w, 3 * 60 * MIN);
+      const st = w.cosState();
+      w.action('floor', { minutes: t1 !== null && t2 !== null ? Math.round((t2 - t1) / MIN) : null, secondWakeOnFloor: t1 !== null && t2 !== null && t2 - t1 >= 60 * MIN && t2 - t1 <= 66 * MIN, nextIsFullCadence: t2 !== null && st.nextActionAllowedAt === new Date(t2 + DAY).toISOString() && !st.floorApplied, firstAttemptOffBreaker: st.restartsInWindow === 1, parked: st.parked });
+    },
+  },
+  {
+    id: 'R01-floor-held', // §7: the backoff refusal recorded BEFORE the progress: the next wake still comes one hour after the previous attempt
+    expect: [{ kind: 'record', type: 'wake-intent', match: { state: 'declined' } }, { kind: 'action', type: 'floor', match: { refusalBeforeProgress: true, secondWakeOnFloor: true } }],
+    opts: { pacing: {}, sources: { 'pr:4078': 'OPEN:a:echo-agent' } },
+    run: async (w) => {
+      w.sessionNode({ nodeId: 'n1' });
+      await w.turnEnd(); w.advance(MIN); await w.turnEnd();
+      const t1 = await pumpUntilClaim(w, 20 * MIN);
+      w.advance(MIN); await w.turnEnd('woke, nothing moved yet'); // no progress: the next attempt is refused by the full backoff
+      for (let i = 0; i < 4; i++) { w.advance(3 * MIN); await w.capture.reassess(KEY); await w.wake.tick(); }
+      const refusedAt = w.log.find((l) => l.type === 'wake-intent' && l.body.state === 'declined')?.at ?? null;
+      w.advance(MIN); w.opts.sources = { 'pr:4078': 'OPEN:b:echo-agent' }; await w.turnEnd('pushed the fix');
+      const progressAt = w.log.find((l) => l.type === 'linked-progress')?.at ?? null;
+      w.advance(5 * MIN); await w.turnEnd('stopped again');
+      const t2 = await pumpUntilClaim(w, 3 * 60 * MIN);
+      w.action('floor', { refusalBeforeProgress: refusedAt !== null && progressAt !== null && refusedAt < progressAt, minutes: t1 !== null && t2 !== null ? Math.round((t2 - t1) / MIN) : null, secondWakeOnFloor: t1 !== null && t2 !== null && t2 - t1 >= 60 * MIN && t2 - t1 <= 66 * MIN });
+    },
+  },
+  {
+    id: 'R01-floor-cap', // §7: ten floor-shortened wakes in a week; the eleventh waits the full cadence, and nothing parks
+    expect: [{ kind: 'action', type: 'floor-cap', match: { floorWakes: 10, eleventhHeld: true, fullCadence: true, parked: false, breaker: false } }],
+    opts: { pacing: {}, sources: { 'pr:4078': 'OPEN:h0:echo-agent' } },
+    run: async (w) => {
+      w.sessionNode({ nodeId: 'n1' });
+      await w.turnEnd(); w.advance(MIN); await w.turnEnd();
+      let last = await pumpUntilClaim(w, 20 * MIN);
+      let floorWakes = 0;
+      for (let i = 1; i <= 11 && last !== null; i++) {
+        w.advance(MIN); w.opts.sources = { 'pr:4078': `OPEN:h${i}:echo-agent` }; await w.turnEnd(`progress ${i}`);
+        w.advance(5 * MIN); await w.turnEnd(`stopped ${i}`);
+        const next = await pumpUntilClaim(w, 2 * 60 * MIN);
+        if (next === null) break;
+        if (next - (last ?? next) < DAY) floorWakes++;
+        last = next;
+      }
+      const st = w.cosState();
+      w.action('floor-cap', { floorWakes, eleventhHeld: floorWakes === 10, fullCadence: last !== null && st.nextActionAllowedAt === new Date(last + DAY).toISOString(), parked: st.parked, breaker: st.breakerTripped, floorWakesInWindow: st.floorWakesInWindow });
+    },
+  },
+  {
+    id: 'R01-attribution', // §7: an unchanged fingerprint across an attempt and a lease handoff is attributed once; a change not judged progress never counts; two machines writing one change key count it once
+    expect: [{ kind: 'action', type: 'attribution', match: { changes: 1, othersPushNotCounted: true, secondMachineDeduped: true } }],
+    opts: { pacing: {}, sources: { 'pr:4078': 'OPEN:a:echo-agent' } },
+    run: async (w) => {
+      w.sessionNode({ nodeId: 'n1' });
+      await w.turnEnd(); w.advance(MIN); await w.turnEnd();
+      await pumpUntilClaim(w, 20 * MIN);
+      w.advance(MIN); w.opts.sources = { 'pr:4078': 'OPEN:b:a-collaborator' }; await w.turnEnd('a collaborator pushed'); // a fingerprint change not judged progress
+      const othersPushNotCounted = foldLinkedProgress(w.cos, KEY, null).length === 0;
+      w.advance(MIN); w.opts.sources = { 'pr:4078': 'OPEN:c:echo-agent' }; await w.turnEnd('pushed'); // the change
+      // A lease handoff: the new holder's machine assesses the same turn end again (a retried event) and writes the same key.
+      const change = foldLinkedProgress(w.cos, KEY, null)[0];
+      w.machine = 'm-two';
+      w.recordLinkedProgress(KEY, { changeKey: change.changeKey, firstObservedAt: change.firstObservedAt });
+      w.advance(MIN); await w.turnEnd('nothing new'); // the fingerprint is unchanged: no second change
+      w.action('attribution', { changes: foldLinkedProgress(w.cos, KEY, null).length, othersPushNotCounted, secondMachineDeduped: w.log.some((l) => l.type === 'linked-progress-deduped') });
+    },
+  },
+  {
+    id: 'R01-drift', // §6: the 27 Nov drift: off-tree output while the node stalls reads drifting; the node's own artifact alone is not activity; an over-bound id set is couldn't-check
+    expect: [{ kind: 'record', type: 'momentum-freshness', match: { verdict: 'drifting' } }, { kind: 'action', type: 'drift', match: { offTree: 'drifting', ownArtifact: 'stalled', truncated: 'couldnt-check' } }],
+    opts: { sources: { 'pr:4078': 'OPEN:a:echo-agent' } },
+    run: async (w) => {
+      const verdictWith = async (x: ReplayWorld, rows: Array<{ at: number; ids: string[]; truncated: boolean }>) => {
+        x.sessionNode({ nodeId: 'n1' });
+        await x.turnEnd('aligned two projects');
+        const base = x.now;
+        x.opts.cosActivity = () => rows.map((r) => ({ ...r, at: base + r.at }));
+        x.advance(20 * MIN); await x.turnEnd('relayed test-line results');
+        const f = [...x.log].reverse().find((l) => l.type === 'momentum-freshness');
+        return f?.body.driftLabel === 'couldnt-check' ? 'couldnt-check' : String(f?.body.verdict);
+      };
+      const offTree = await verdictWith(w, [{ at: 10 * MIN, ids: ['prs:JKHeadley/instar'], truncated: false }]);
+      const own = new ReplayWorld('R01-drift-own', { sources: { 'pr:4078': 'OPEN:a:echo-agent' } });
+      const ownArtifact = await verdictWith(own, [{ at: 10 * MIN, ids: ['pr:4078'], truncated: false }]);
+      const cut = new ReplayWorld('R01-drift-cut', { sources: { 'pr:4078': 'OPEN:a:echo-agent' } });
+      const truncated = await verdictWith(cut, [{ at: 10 * MIN, ids: [], truncated: true }]);
+      w.action('drift', { offTree, ownArtifact, truncated });
+    },
+  },
+  {
+    id: 'F01', // §1: every runnable node held by a settled judge-written blocks: all-held; past the horizon it stops counting
+    expect: [{ kind: 'action', type: 'facet', match: { phase: 'held', facet: 'all-held', covered: ['n1'] } }, { kind: 'action', type: 'facet', match: { phase: 'past-horizon', facet: null, why: 'horizon' } }],
+    run: async (w) => {
+      w.sessionNode({ nodeId: 'n1' }); w.sessionWait({ waitId: 'w1', reviewDeadline: FAR });
+      ruling(w, 'w1', { n1: 'blocks' });
+      let st = w.waitStates();
+      w.action('facet', { phase: 'held', facet: st.facet, covered: st.covered });
+      w.advance(73 * 60 * MIN); // no settled ruling for more than 72 hours
+      st = w.waitStates();
+      w.action('facet', { phase: 'past-horizon', facet: st.facet, why: st.waits[0].why });
+    },
+  },
+  {
+    id: 'F02', // §1: an owner wait the judge has not confirmed does not count toward all-held; a confirmed one does
+    expect: [{ kind: 'action', type: 'owner-wait', match: { unconfirmed: null, why: 'owner-unconfirmed', notConfirmed: null, confirmed: 'all-held' } }],
+    run: async (w) => {
+      w.sessionNode({ nodeId: 'n1' }); w.sessionWait({ waitId: 'w1', accountableParty: 'owner', reviewDeadline: FAR });
+      ruling(w, 'w1', { n1: 'blocks' });
+      const a = w.waitStates();
+      w.advance(MIN); ruling(w, 'w1', { n1: 'blocks' }, { ownerConfirm: 'not-confirmed', correctedAccountableParty: 'outside-party' });
+      const b = w.waitStates();
+      w.advance(MIN); ruling(w, 'w1', { n1: 'blocks' }, { ownerConfirm: 'confirmed', ownerAction: { kind: 'instruction', service: 'apple-developer', instruction: 'Scan your passport on your phone' } });
+      const c = w.waitStates();
+      w.action('owner-wait', { unconfirmed: a.facet, why: a.waits[0].why, notConfirmed: b.facet, confirmed: c.facet });
+    },
+  },
+  {
+    id: 'F03', // §1: a reworded refile keeps the facet horizon (the lineage's first filing + 7 days); a wait with other evidence is a new lineage
+    expect: [{ kind: 'action', type: 'refile', match: { rewordedWhy: 'horizon', rewordedSameLineage: true, otherEvidenceCounts: true } }],
+    run: async (w) => {
+      const run = async (x: ReplayWorld, refile: Record<string, unknown>) => {
+        x.sessionNode({ nodeId: 'n1' }); x.sessionWait({ waitId: 'w1', objective: 'first wording', reviewDeadline: FAR });
+        ruling(x, 'w1', { n1: 'blocks' });
+        const before = x.waitStates().waits[0].lineage;
+        // The first filing is released after a day, so the node is not held 7 days by a chain of waits (F05 covers
+        // that cap): only the lineage horizon can decide this case.
+        x.advance(DAY); ruling(x, 'w1', { n1: 'not-blocking' });
+        x.advance(5 * DAY); x.sessionWait({ waitId: 'w1', reviewDeadline: FAR, ...refile }); ruling(x, 'w1', { n1: 'blocks' });
+        x.advance(DAY + 60 * MIN);
+        const st = x.waitStates();
+        return { why: st.waits[0].why, sameLineage: st.waits[0].lineage === before };
+      };
+      const a = await run(w, { objective: 'the same wait, reworded' });
+      const b = await run(new ReplayWorld('F03-other'), { objective: 'another wait', evidence: [{ type: 'pr', ref: '5000' }] });
+      w.action('refile', { rewordedWhy: a.why, rewordedSameLineage: a.sameLineage, otherEvidenceCounts: b.why === null });
+    },
+  },
+  {
+    id: 'F04', // §5: a reworded refile keeps the probe streak: two failed probes, the refile, a third: unknown
+    expect: [{ kind: 'record', type: 'source-probe', match: { outcome: 'failed' } }, { kind: 'action', type: 'streak', match: { beforeRefile: 2, after: 3, unknown: true, sameLineage: true } }],
+    opts: { sources: { 'pr:4078': 'OPEN:a' } },
+    run: async (w) => {
+      w.sessionNode({ nodeId: 'n1' }); w.sessionWait({ waitId: 'w1', reviewDeadline: FAR });
+      await w.waitCheck.tick(); ruling(w, 'w1', { n1: 'blocks' });
+      const lineage = w.waitStates().waits[0].lineage;
+      w.opts.sources = {}; // the source goes offline
+      const streak = () => w.waitStates().waits.find((x) => x.waitId === 'w1')!.probeStreak;
+      const end1 = w.now + 2 * 60 * MIN;
+      while (streak() < 2 && w.now < end1) { w.advance(3 * MIN); await w.waitCheck.tick(); }
+      const beforeRefile = streak();
+      w.sessionWait({ waitId: 'w1', objective: 'reworded', reviewDeadline: FAR });
+      const end2 = w.now + 2 * 60 * MIN;
+      while (streak() < 3 && w.now < end2) { w.advance(3 * MIN); await w.waitCheck.tick(); }
+      const st = w.waitStates().waits[0];
+      w.action('streak', { beforeRefile, after: st.probeStreak, unknown: st.unknown, sameLineage: st.lineage === lineage });
+    },
+  },
+  {
+    id: 'F05', // §1: a node held 8 days by a chain of waits stops counting (and counted at day 6)
+    expect: [{ kind: 'action', type: 'chain', match: { day6: 'all-held', day8: null, why: 'node-held-too-long' } }],
+    run: async (w) => {
+      w.sessionNode({ nodeId: 'n1' });
+      w.sessionWait({ waitId: 'w1', reviewDeadline: FAR }); ruling(w, 'w1', { n1: 'blocks' });
+      w.advance(3.5 * DAY); w.sessionWait({ waitId: 'w2', evidence: [{ type: 'pr', ref: '5000' }], reviewDeadline: FAR }); ruling(w, 'w2', { n1: 'blocks' });
+      w.advance(0.5 * DAY); ruling(w, 'w1', { n1: 'not-blocking' }); // w1 releases n1; w2 still holds it
+      w.advance(2 * DAY);
+      const day6 = w.waitStates().facet;
+      w.advance(1.5 * DAY); ruling(w, 'w2', { n1: 'blocks' }); // a fresh ruling: inside its own horizons
+      w.advance(0.5 * DAY);
+      const st = w.waitStates();
+      w.action('chain', { day6, day8: st.facet, why: st.waits.find((x) => x.waitId === 'w2')!.why });
+    },
+  },
+  {
+    id: 'F06', // §1: an unfinished root with no runnable nodes gets the root-idle look, never a facet; a wait naming two nodes but blocking one covers only that one
+    expect: [{ kind: 'action', type: 'root-idle', match: { rootIdle: true, facet: null, runnable: 0 } }, { kind: 'action', type: 'two-nodes', match: { covered: ['n1'], uncovered: ['n2'], facet: null } }],
+    run: async (w) => {
+      w.sessionNode({ nodeId: 'r', dependsOn: ['c'] }); w.sessionNode({ nodeId: 'c', parentId: 'r', dependsOn: ['r'] }); // a cycle: nothing runnable
+      const idle = w.view().waits.find((x) => x.synthetic === 'root-idle');
+      if (idle) ruling(w, idle.waitId, { r: 'blocks' });
+      const st = w.waitStates();
+      w.action('root-idle', { rootIdle: !!idle, facet: st.facet, runnable: st.runnable.length });
+      const x = new ReplayWorld('F06-two');
+      x.sessionNode({ nodeId: 'n1' }); x.sessionNode({ nodeId: 'n2' }); x.sessionWait({ waitId: 'w1', holds: ['n1', 'n2'], reviewDeadline: FAR });
+      ruling(x, 'w1', { n1: 'blocks', n2: 'not-blocking' });
+      const s2 = x.waitStates();
+      w.action('two-nodes', { covered: s2.covered, uncovered: s2.uncovered, facet: s2.facet });
+    },
+  },
+  {
+    id: 'R02-unknown', // §4, §5: from the first failed probe the held node shows "last verified at T"; the third failed probe shows unknown and the settled blocks lapses, with no model call and no release
+    expect: [{ kind: 'action', type: 'probes', match: { lastVerifiedShown: true, unknownAtThird: true, lapsed: 'unknown', judgeCalls: 0, stillHeld: true } }],
+    opts: { sources: { 'pr:4078': 'OPEN:a' }, judge: async () => '{"dispositions":{"n1":"blocks"},"category":"external","reason":"r","recheckAt":null}' },
+    run: async (w) => {
+      w.sessionNode({ nodeId: 'n1' }); w.sessionWait({ waitId: 'w1', reviewDeadline: FAR });
+      await w.waitCheck.tick(); ruling(w, 'w1', { n1: 'blocks' });
+      const settledAt = w.now;
+      w.opts.sources = {};
+      const waitCalls = () => w.log.filter((l) => l.type === 'judge-call' && l.body.kind === 'wait').length;
+      const calls0 = waitCalls();
+      let lastVerifiedShown = false;
+      for (let i = 0; i < 40 && w.waitStates().waits[0].probeStreak < 3; i++) {
+        w.advance(3 * MIN); await w.waitCheck.tick(); await w.judge.tick();
+        const ws = w.waitStates().waits[0];
+        if (ws.probeStreak === 1 && ws.lastVerifiedAt === new Date(settledAt).toISOString()) lastVerifiedShown = true;
+      }
+      const st = w.waitStates();
+      w.action('probes', { lastVerifiedShown, unknownAtThird: st.waits[0].probeStreak === 3 && st.unknownNodes.includes('n1'), lapsed: st.waits[0].why, judgeCalls: waitCalls() - calls0, stillHeld: !w.view().nodes[0].runnable });
+    },
+  },
+  {
+    id: 'R33-probes', // §5 with R33: a six-hour outage writes 3 failed probes (then at most one a day) and costs at most one judge call per wait
+    expect: [{ kind: 'action', type: 'outage', match: { failedProbes: 3, atMostOneCall: true } }],
+    opts: { sources: {}, judge: async () => '{"dispositions":{"n1":"blocks"},"category":"external","reason":"r","recheckAt":null}' },
+    run: async (w) => {
+      w.sessionNode({ nodeId: 'n1' }); w.sessionWait({ waitId: 'w1', evidence: [{ type: 'pr', ref: '4078' }] });
+      for (let i = 0; i < 120; i++) { await w.waitCheck.tick(); await w.judge.tick(); w.advance(3 * MIN); }
+      const failedProbes = w.log.filter((l) => l.kind === 'record' && l.type === 'source-probe' && l.body.outcome === 'failed').length;
+      w.action('outage', { failedProbes, atMostOneCall: w.log.filter((l) => l.type === 'judge-call' && l.body.kind === 'wait').length <= 1 });
+    },
+  },
+  {
+    id: 'R33-takeover', // §5: failure, success, failure, failure across a lease takeover does not lapse a block
+    expect: [{ kind: 'record', type: 'source-probe', match: { outcome: 'ok' } }, { kind: 'action', type: 'takeover', match: { streak: 2, unknown: false, counts: true } }],
+    opts: { sources: { 'pr:4078': 'OPEN:a' } },
+    run: async (w) => {
+      w.sessionNode({ nodeId: 'n1' }); w.sessionWait({ waitId: 'w1', reviewDeadline: FAR });
+      await w.waitCheck.tick(); ruling(w, 'w1', { n1: 'blocks' });
+      w.opts.sources = {}; w.advance(7 * MIN); await w.waitCheck.tick(); // failure
+      w.opts.sources = { 'pr:4078': 'OPEN:a' }; w.advance(7 * MIN); await w.waitCheck.tick(); // success
+      w.opts.sources = {}; w.advance(7 * MIN); await w.waitCheck.tick(); // failure
+      w.waitCheck = w.makeWaitCheckService(); // another machine takes the lease: a fresh schedule, the same records
+      w.advance(7 * MIN); await w.waitCheck.tick(); // failure
+      const ws = w.waitStates().waits[0];
+      w.action('takeover', { streak: ws.probeStreak, unknown: ws.unknown, counts: ws.counts });
+    },
+  },
+  {
+    id: 'R33-one-source', // §5: one dead source with two waits: both lapse, one source to note (S12b sends one note per source per project per day)
+    expect: [{ kind: 'action', type: 'grouped', match: { unknownSources: ['pr:4078'], unknownNodes: ['n1', 'n2'] } }],
+    opts: { sources: { 'pr:4078': 'OPEN:a' } },
+    run: async (w) => {
+      w.sessionNode({ nodeId: 'n1' }); w.sessionNode({ nodeId: 'n2' });
+      w.sessionWait({ waitId: 'w1', holds: ['n1'], reviewDeadline: FAR }); w.sessionWait({ waitId: 'w2', holds: ['n2'], reviewDeadline: FAR });
+      await w.waitCheck.tick(); ruling(w, 'w1', { n1: 'blocks' }); ruling(w, 'w2', { n2: 'blocks' });
+      w.opts.sources = {};
+      for (let i = 0; i < 40 && w.waitStates().unknownNodes.length < 2; i++) { w.advance(3 * MIN); await w.waitCheck.tick(); }
+      const st = w.waitStates();
+      w.action('grouped', { unknownSources: st.unknownSources, unknownNodes: st.unknownNodes });
+    },
+  },
+  {
+    id: 'M01', // mixed-version pool: an older peer keeps replicating the Chief of Staff journal while linked-progress entries are written
+    expect: [{ kind: 'action', type: 'older-peer', match: { newBuildAccepts: true, olderPathStores: true, strippedCopyKept: true, strippedCopyIgnored: true, pacingUnchanged: true } }],
+    run: async (w) => {
+      const ctx = { countDroppedField: () => {}, countJailReject: () => {} } as never;
+      const hlc = { physical: w.now, logical: 1, node: 'm-new' };
+      const data = buildLinkedProgressEvent(KEY, w.cosBindingHlc, { changeKey: 'd'.repeat(64), firstObservedAt: new Date(w.now).toISOString(), attemptKey: null }, new Date(w.now).toISOString())(hlc, 'm-new')!;
+      const accepted = chiefOfStaffRecordStoreSchema.validate(data as never, ctx);
+      // An older build does not know the event: its forward-compatible path stores the four base fields and ignores it
+      // (shown here with an event name this build does not know either).
+      const older = chiefOfStaffRecordStoreSchema.validate({ ...data, event: 'some-later-event' } as never, ctx);
+      // What an older build stores and relays: the base fields only, with no change key.
+      const stripped = { recordType: 'binding-lifecycle', conversationKey: KEY, event: 'linked-progress', bindingHlc: w.cosBindingHlc, by: 'project-momentum', at: new Date(w.now).toISOString(), recordKey: data.recordKey, hlc, op: 'put', origin: 'm-old' };
+      const kept = chiefOfStaffRecordStoreSchema.validate(stripped as never, ctx);
+      const cfg = clampLoopConfig({});
+      const stateCfg = { ...checkStateConfigFor(cfg, { checkCadenceHours: 24 }, KEY, {}), jitter: undefined };
+      const plain = foldProjectCheckState([], KEY, stateCfg, new Date(w.now));
+      const withCopy = foldProjectCheckState([{ origin: 'm-old', data: { ...(kept as Record<string, unknown>), recordKey: data.recordKey, hlc, op: 'put' } }], KEY, stateCfg, new Date(w.now));
+      w.action('older-peer', { newBuildAccepts: !!accepted && (accepted as { changeKey?: string }).changeKey === 'd'.repeat(64), olderPathStores: !!older && Object.keys(older).sort().join(',') === 'at,bindingHlc,by,conversationKey,event,recordType', strippedCopyKept: !!kept, strippedCopyIgnored: foldLinkedProgress([{ origin: 'm-old', data: { ...(kept as Record<string, unknown>), hlc } }], KEY, null).length === 0, pacingUnchanged: JSON.stringify(plain) === JSON.stringify(withCopy) });
+    },
+  },
+  {
+    id: 'M02', // mixed-version pool: with a peer lacking stateSync.projectMomentumS12 no new Momentum record type is written; once every machine advertises it, probes are written
+    expect: [{ kind: 'action', type: 'gate', match: { closedWrites: 0, openWritesSome: true } }],
+    opts: { sources: { 'pr:4078': 'OPEN:a' } },
+    run: async (w) => {
+      let pool: Array<{ machineId: string; stateSyncReceive?: Record<string, boolean> }> = [{ machineId: 'm-new', stateSyncReceive: { projectMomentum: true, projectMomentumS12: true } }, { machineId: 'm-old', stateSyncReceive: { projectMomentum: true } }];
+      w.opts.s12Gate = () => s12GateOpen(pool, { machineId: 'm-new', advertises: true }); // re-read on every write
+      w.sessionNode({ nodeId: 'n1' }); w.sessionWait({ waitId: 'w1', reviewDeadline: FAR });
+      await w.waitCheck.tick(); ruling(w, 'w1', { n1: 'blocks' });
+      w.opts.sources = {};
+      const probes = () => w.log.filter((l) => l.kind === 'record' && l.type === 'source-probe').length;
+      for (let i = 0; i < 6; i++) { w.advance(7 * MIN); await w.waitCheck.tick(); }
+      const closedWrites = probes();
+      pool = pool.map((m) => ({ ...m, stateSyncReceive: { projectMomentum: true, projectMomentumS12: true } })); // the old peer upgraded
+      for (let i = 0; i < 6; i++) { w.advance(31 * MIN); await w.waitCheck.tick(); }
+      w.action('gate', { closedWrites, openWritesSome: probes() > 0 });
+    },
+  },
+  {
+    id: 'M03', // a session write of any new record type is refused; a received wait-judgment with an out-of-list answer is dropped
+    expect: [{ kind: 'action', type: 'writes', match: { sessionRefused: 12, serverAccepted: 12, outOfListDropped: true, extraKeyDropped: true, validAnswerKept: true, sessionAnswerRefused: true } }],
+    run: async (w) => {
+      let sessionRefused = 0; let serverAccepted = 0;
+      for (const t of S12_RECORD_TYPES) {
+        if (w.writeRecord(t, 'project-session', KEY, ['s', t], S12_BODIES[t]).outcome !== 'emitted') sessionRefused++;
+        if (w.writeRecord(t, 'server', KEY, ['v', t], S12_BODIES[t]).outcome === 'emitted') serverAccepted++;
+      }
+      const base = { waitId: 'w1', waitRevision: '1.0.replay', dispositions: { n1: 'blocks' }, category: 'external', reason: 'r' };
+      const outOfListDropped = w.writeRecord('wait-judgment', 'judge', KEY, ['a1'], { ...base, ownerConfirm: 'probably' }).outcome !== 'emitted';
+      const extraKeyDropped = w.writeRecord('wait-judgment', 'judge', KEY, ['a2'], { ...base, ownerConfirm: 'confirmed', ownerAction: { kind: 'approval', service: 'stripe', operation: 'spend', amountCents: 2500, url: 'https://example.invalid/pay' } }).outcome !== 'emitted';
+      const validAnswerKept = w.writeRecord('wait-judgment', 'judge', KEY, ['a3'], { ...base, ownerConfirm: 'confirmed', ownerAction: { kind: 'approval', service: 'stripe', operation: 'spend', amountCents: 2500 }, agentFixable: null }).outcome === 'emitted';
+      const sessionAnswerRefused = w.writeRecord('wait-judgment', 'project-session', KEY, ['a4'], { ...base, selfJudged: true, outageId: 1, ownerConfirm: 'confirmed' }).outcome !== 'emitted';
+      w.action('writes', { sessionRefused, serverAccepted, outOfListDropped, extraKeyDropped, validAnswerKept, sessionAnswerRefused });
     },
   },
 ];

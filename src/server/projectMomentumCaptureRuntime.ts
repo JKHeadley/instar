@@ -52,6 +52,10 @@ export interface CaptureRuntimeDeps {
   machineId?: string;
   /** Codex turn-end capture (CMT-2416): the newest rollout bound for a conversation since a session start. */
   latestRolloutPath?: (conversationId: string, sinceMs: number, tmuxSession?: string) => string | null;
+  /** s12 §7: write a linked change into the Chief of Staff journal (ChiefOfStaffLoop.recordLinkedProgress). */
+  recordLinkedProgress?: (conversationKey: string, change: { changeKey: string; firstObservedAt: string }) => { outcome: string };
+  /** s12 §6: the project's Chief of Staff progress evidence (ChiefOfStaffLoop.progressActivity), null when unreadable. */
+  cosActivity?: (conversationKey: string) => Array<{ at: number; ids: string[]; truncated: boolean }> | null;
 }
 
 /**
@@ -102,6 +106,8 @@ export function buildCaptureRuntime(d: CaptureRuntimeDeps): { capture: MomentumC
     scrub: d.scrub,
     ownLogins: d.ownLogins,
     checkpointRef: d.checkpointRef,
+    recordLinkedProgress: d.recordLinkedProgress,
+    cosActivity: d.cosActivity,
     onSkipped: (e, n) => report('turn-end skipped', `a turn end for ${e.conversationKey} could not be recorded after ${n} tries`, 'This project is assessed at its next turn end or re-assessment instead.'),
     intervalMs: d.intervalMs,
   }, queue);

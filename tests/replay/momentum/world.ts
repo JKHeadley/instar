@@ -17,8 +17,10 @@ import { captureFingerprints } from '../../../src/server/projectMomentumCaptureR
 import { foldProjectMomentum, type MomentumUnionEntry } from '../../../src/core/ProjectMomentumFold.js';
 import type { ReplayLogLine } from '../../../src/core/MomentumReplay.js';
 import { execFileSync } from 'node:child_process';
-import { foldProjectCheckState, type UnionEntry as CosUnionEntry } from '../../../src/core/ChiefOfStaffStore.js';
-import { clampLoopConfig } from '../../../src/core/ChiefOfStaffLoop.js';
+import { foldProjectCheckState, chiefOfStaffRecordStoreSchema, buildLinkedProgressEvent, linkedProgressRecordKey, foldLinkedProgress, type UnionEntry as CosUnionEntry } from '../../../src/core/ChiefOfStaffStore.js';
+import { clampLoopConfig, checkStateConfigFor } from '../../../src/core/ChiefOfStaffLoop.js';
+import { computeWaitStates } from '../../../src/core/MomentumWaitStates.js';
+import { gatedMomentumWrite } from '../../../src/core/ProjectMomentumRecords.js';
 
 /** The installed stopgap script (Echo's agent home); its cases skip with a reason where it isn't present (CI). */
 export const STOPGAP_SCRIPT = process.env.MOMENTUM_STOPGAP_SCRIPT ?? '';
@@ -51,6 +53,15 @@ export interface WorldOptions {
   smallModel?: (p: string) => Promise<string>;
   /** False = the judge's spend ledger refuses (the daily budget is used up). */
   judgeBudget?: () => boolean;
+  /**
+   * S12 §7: the project is Momentum-enrolled with Momentum on, so the Chief of Staff's pacing carries the repeat-wake
+   * floor (the real `checkStateConfigFor` with these keys) and capture writes linked changes into its journal.
+   */
+  pacing?: { repeatWakeFloorHours?: number; floorWakesPerWeek?: number };
+  /** S12 §6: the Chief of Staff checks' progress evidence the capture reads for the drift label (null = unreadable). */
+  cosActivity?: () => Array<{ at: number; ids: string[]; truncated: boolean }> | null;
+  /** S12 version gate: does every pool machine advertise `stateSync.projectMomentumS12`? Default yes. */
+  s12Gate?: () => boolean;
 }
 
 export class ReplayWorld {
@@ -67,7 +78,7 @@ export class ReplayWorld {
   readonly capture: MomentumCaptureService;
   readonly wake: MomentumWakeService;
   readonly judge: MomentumJudgeService;
-  readonly waitCheck: MomentumWaitCheckService;
+  waitCheck: MomentumWaitCheckService;
   readonly refused: Array<{ type: string; reason: string }> = [];
   /**
    * The Chief of Staff's journal as far as pacing reads it: an intent and its `executing` and `started` outcomes per
@@ -80,8 +91,29 @@ export class ReplayWorld {
   private cosSeq = 0;
   cosState() {
     const cfg = clampLoopConfig({});
+    if (this.opts.pacing) return foldProjectCheckState(this.cos, KEY, { ...checkStateConfigFor(cfg, { checkCadenceHours: cfg.defaultCadenceHours }, KEY, this.opts.pacing), jitter: undefined }, new Date(this.now));
     return foldProjectCheckState(this.cos, KEY, { checkCadenceHours: cfg.defaultCadenceHours, maxRestartsWithoutProgress: cfg.maxRestartsWithoutProgress, breakerRestartsPerWeek: cfg.breakerRestartsPerWeek }, new Date(this.now));
   }
+  /** The binding the replay's Chief of Staff journal is pinned to (linked changes carry it). */
+  readonly cosBindingHlc = { physical: T0 - 86_400_000, logical: 0, node: 'cos' };
+  /**
+   * S12 §7: Momentum writes a linked change into the Chief of Staff journal, through the store's real validator, keyed
+   * by its change key (so two machines writing one change write one record), attributed to the attempt it fell in.
+   */
+  recordLinkedProgress(conversationKey: string, change: { changeKey: string; firstObservedAt: string }): { outcome: string } {
+    if (!this.opts.pacing) return { outcome: 'disabled' };
+    if (foldLinkedProgress(this.cos, conversationKey, null).some((l) => l.changeKey === change.changeKey)) { this.action('linked-progress-deduped', { changeKey: change.changeKey }); return { outcome: 'emitted' }; }
+    const attempts = this.cos.filter((e) => e.data.recordType === 'intent').map((e) => ({ key: String(e.data.recordKey), at: Date.parse(String(e.data.claimedAt)) })).filter((a) => a.at <= Date.parse(change.firstObservedAt)).sort((a, b) => a.at - b.at);
+    const hlc = { physical: this.now, logical: ++this.cosSeq, node: this.machine === 'replay' ? 'cos' : this.machine };
+    const data = buildLinkedProgressEvent(conversationKey, this.cosBindingHlc, { ...change, attemptKey: attempts.length ? attempts[attempts.length - 1].key : null }, new Date(this.now).toISOString())(hlc, hlc.node);
+    const ok = data ? chiefOfStaffRecordStoreSchema.validate(data as never, { countDroppedField: () => {}, countJailReject: () => {} } as never) : null;
+    if (!data || !ok) { this.action('cos-refused', { type: 'linked-progress' }); return { outcome: 'dropped:invalid' }; }
+    this.cos.push({ origin: hlc.node, data: { ...ok, recordKey: linkedProgressRecordKey(conversationKey, change.changeKey), hlc, op: 'put', origin: hlc.node } } as never);
+    this.action('linked-progress', { changeKey: change.changeKey, firstObservedAt: change.firstObservedAt, attemptKey: attempts.length ? attempts[attempts.length - 1].key : null });
+    return { outcome: 'emitted' };
+  }
+  /** S12 §1: the facet the Chief of Staff loop would read for this project now. */
+  waitStates() { return computeWaitStates(this.view(), this.entries, this.now); }
   /** The protocol's gate for a claim: next-action-not-allowed while the backoff runs; parked is the loop's (isParked). */
   cosClaim(): { outcome: string; reason?: string } {
     const st = this.cosState();
@@ -121,6 +153,8 @@ export class ReplayWorld {
       scrub: (t) => ({ text: t.replace(/sk-[A-Za-z0-9]+/g, '[REDACTED]') }), checkpointRef: () => null, intervalMs: 3 * MIN, now: () => this.now,
       ownLogins: () => new Set(['echo-agent', 'echo@instar.local']),
       isOwnerPaused: () => !!this.opts.paused,
+      recordLinkedProgress: (k, c) => this.recordLinkedProgress(k, c),
+      cosActivity: () => (this.opts.cosActivity ? this.opts.cosActivity() : []),
     }, this.queue);
     this.wake = this.makeWakeService();
     const jdeps: MomentumJudgeServiceDeps = {
@@ -132,9 +166,19 @@ export class ReplayWorld {
       write: (r) => write(r as never, r.type === 'momentum-state' ? 'server' : 'judge'),
       tripwire: () => ({ wait: { tripped: false, since: null, why: null }, done: { tripped: false, since: null, why: null } }),
       outageSnapshot: null, now: () => this.now,
+      s12GateOpen: () => (this.opts.s12Gate ? this.opts.s12Gate() : true),
       onNodeReleased: (k) => { this.action('node-released', { conversationKey: k }); void this.capture.released(k); },
     } as MomentumJudgeServiceDeps;
     this.judge = new MomentumJudgeService(jdeps);
+    this.readers = readers;
+    this.waitCheck = this.makeWaitCheckService();
+  }
+
+  private readers: Record<string, (ref: string) => Promise<unknown>> = {};
+  /** A wait-check service on this world (the lease holder's); a second one models another machine taking over (fresh in-memory schedule). */
+  makeWaitCheckService(): MomentumWaitCheckService {
+    const write = (r: { type: string; conversationKey: string; keyParts: string[]; body: Record<string, unknown> }) => this.writeRecord(r.type, 'server', r.conversationKey, r.keyParts, r.body);
+    const readers = this.readers;
     const wdeps: MomentumWaitCheckServiceDeps = {
       enabled: () => true, holdsLease: () => this.opts.holdsLease !== false, readUnion: () => this.union(),
       isOwnerPaused: () => !!this.opts.paused,
@@ -143,8 +187,10 @@ export class ReplayWorld {
       smallModel: async (p) => (this.opts.smallModel ? this.opts.smallModel(p) : '{"answer":"still-waiting","why":"no reply"}'),
       spend: { reserve: () => true, charge: () => {}, settleAll: () => {}, reset: () => {} },
       now: () => this.now,
+      // S12 §5: probe records, an S12 type, through the real version gate.
+      writeProbe: gatedMomentumWrite(() => (this.opts.s12Gate ? this.opts.s12Gate() : true), (r: { type: 'source-probe'; conversationKey: string; keyParts: string[]; body: Record<string, unknown> }) => write(r)),
     } as MomentumWaitCheckServiceDeps;
-    this.waitCheck = new MomentumWaitCheckService(wdeps);
+    return new MomentumWaitCheckService(wdeps);
   }
 
   /** A wake service on this world (the lease holder's by default); a second one models another machine taking over. */

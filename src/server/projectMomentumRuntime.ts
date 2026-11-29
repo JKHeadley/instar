@@ -38,7 +38,18 @@ export interface ProjectMomentumRuntimeDeps {
   workBoard?: () => { svc: import('../core/WorkBoardService.js').WorkBoardService } | null;
   /** Codex turn-end capture: the newest rollout for a conversation since a session start (default: a read-only lookup). */
   codexRolloutFor?: (conversationId: string, sinceMs: number, tmuxSession?: string) => string | null;
+  /**
+   * The S12 version gate (docs/specs/project-momentum-s12-states.md, Version gate): true only while every pool machine
+   * advertises `stateSync.projectMomentumS12`. Re-read before every write of an S12 record type. Absent: closed.
+   */
+  s12GateOpen?: () => boolean;
 }
+
+/** The Chief of Staff loop's S12 entry points, read through the loose `cosLoop()` handle. */
+type CosS12 = {
+  recordLinkedProgress?: (k: string, c: { changeKey: string; firstObservedAt: string }) => { outcome: string };
+  progressActivity?: (k: string) => Array<{ at: number; ids: string[]; truncated: boolean }> | null;
+} | null | undefined;
 
 export async function startProjectMomentumRuntime(union: () => MomentumUnionRead, d: ProjectMomentumRuntimeDeps): Promise<{
   waitCheck: import('../core/MomentumWaitCheckService.js').MomentumWaitCheckService;
@@ -46,6 +57,10 @@ export async function startProjectMomentumRuntime(union: () => MomentumUnionRead
   checks: import('../core/MomentumCheckService.js').MomentumCheckService;
   freshAt: (key: string) => number | null;
   applyWakeRequest: (key: string, plan: import('../core/MomentumStopgapBridge.js').WakeRequestPlan) => { outcome: string };
+  /** s12 §1: a project's wait facet for the Chief of Staff loop (null when off, not enrolled or unreadable). */
+  facet: (key: string) => import('../core/ChiefOfStaffLoop.js').MomentumFacetInput | null;
+  /** s12 §7: the repeat-wake floor's pacing keys for an enrolled project while Momentum is on, else null. */
+  pacing: (key: string) => import('../core/ChiefOfStaffLoop.js').MomentumPacingInput | null;
 }> {
     const { MomentumWaitCheckService } = await import('../core/MomentumWaitCheckService.js');
     const { createEvidenceReaders } = await import('../core/MomentumEvidenceReaders.js');
@@ -118,6 +133,12 @@ export async function startProjectMomentumRuntime(union: () => MomentumUnionRead
             context: buildBoundedContext({ promptIdentitySha256: buildStructuredSha256Identity(prompt), promptChars: prompt.length }) } }),
       }) : null,
       log: (m) => console.log(m),
+      // s12 §5: the lease holder's probe records, an S12 record type: written only under the version gate.
+      writeProbe: _pmRecords.gatedMomentumWrite(() => d.s12GateOpen?.() === true, (r: { type: 'source-probe'; conversationKey: string; keyParts: string[]; body: Record<string, unknown> }) => {
+        if (!d.emitter) return { outcome: 'disabled' };
+        const recordKey = _pmRecords.momentumRecordKey(r.type, r.conversationKey, r.keyParts);
+        return d.emitter.emit(_pmRecords.PROJECT_MOMENTUM_STORE_KEY, recordKey, _pmRecords.buildMomentumRecordData({ type: r.type, writerRole: 'server', conversationKey: r.conversationKey, recordKey, body: r.body })) as { outcome: string };
+      }),
     });
     waitCheck.start();
 
@@ -161,6 +182,8 @@ export async function startProjectMomentumRuntime(union: () => MomentumUnionRead
         return evaluateTripwire({ ...tripwireInputsFromUnion(r.complete ? r.entries : [], Date.now()), replayReopenRate: 0, clearedAt: { wait: cleared?.wait ? Date.parse(cleared.wait) : null, done: cleared?.done ? Date.parse(cleared.done) : null }, now: Date.now() });
       },
       outageSnapshot: _pmOutageSeed,
+      // s12 §4: the budget-skip record is S12 behaviour, written only under the version gate.
+      s12GateOpen: () => d.s12GateOpen?.() === true,
     });
     judge.start();
   // Typed checks (§5.2): command checks on the origin machine, read-only checks on the lease holder.
@@ -241,6 +264,9 @@ export async function startProjectMomentumRuntime(union: () => MomentumUnionRead
     nextActionAllowedAt: (k) => { const cos = d.cosLoop() as unknown as { actionGate?: (k: string) => { nextActionAllowedAt: string | null } } | null; const t = cos?.actionGate?.(k).nextActionAllowedAt; return t ? Date.parse(t) : null; },
     intervalMs: 180_000,
     machineId: d.selfMachineId,
+    // s12 §7 and §6: linked changes go into the Chief of Staff journal; its progress evidence feeds the drift label.
+    recordLinkedProgress: (k, c) => { const cos = d.cosLoop() as unknown as CosS12; return cos?.recordLinkedProgress ? cos.recordLinkedProgress(k, c) : { outcome: 'disabled' }; },
+    cosActivity: (k) => { const cos = d.cosLoop() as unknown as CosS12; return cos?.progressActivity ? cos.progressActivity(k) : null; },
     latestRolloutPath: d.codexRolloutFor ?? ((lookup) => (c: string, since: number, tmux?: string) => (tmux ? lookup.latestRolloutPath(c, since, tmux) : null))(new MomentumRolloutLookup(d.config.stateDir)),
   });
   _pmReassess = (k) => { void cap.capture.released(k).catch(() => { /* @silent-fallback-ok: the scheduled assessment still runs */ }); };
@@ -304,5 +330,37 @@ export async function startProjectMomentumRuntime(union: () => MomentumUnionRead
   });
   const suggestionTimer = setInterval(() => { suggestions.tick().catch(() => { /* @silent-fallback-ok: the next pass (every 15 minutes) retries; an assessment is marked only once its card is open */ }); }, 15 * 60_000);
   suggestionTimer.unref?.();
-  return { waitCheck, judge, checks, freshAt: cap.freshAt, applyWakeRequest: cap.applyWakeRequest };
+  // s12 §1 and §7: what the Chief of Staff loop reads from Momentum. Both re-read `projectMomentum.enabled` live, so
+  // turning the feature off returns the loop to its own assessment and its full-cadence pacing at once.
+  const { computeWaitStates, clampWaitStateLimits } = await import('../core/MomentumWaitStates.js');
+  const { enrolledKeys } = await import('../core/MomentumStopgapBridge.js');
+  const pmOn = () => d.liveConfig.get<boolean>('projectMomentum.enabled', false) === true;
+  const facet = (key: string): import('../core/ChiefOfStaffLoop.js').MomentumFacetInput | null => {
+    if (!pmOn()) return null;
+    const r = union();
+    if (!r.complete) return null; // an incomplete read is no facet: the Chief of Staff's own assessment stands
+    const now = Date.now();
+    const view = foldProjectMomentum(key, r.entries, now);
+    if (view.nodes.length === 0) return null;
+    const st = computeWaitStates(view, r.entries, now, clampWaitStateLimits(d.liveConfig.get<Record<string, unknown> | undefined>('projectMomentum.waitStates', undefined) as never));
+    return { facet: st.facet, coveredNodes: st.covered, uncoveredNodes: st.uncovered };
+  };
+  // The enrolled set is read at most once a minute: the loop folds its pacing on every action gate and summary read.
+  let enrolled: { at: number; keys: Set<string> } | null = null;
+  const pacing = (key: string): import('../core/ChiefOfStaffLoop.js').MomentumPacingInput | null => {
+    if (!pmOn()) return null;
+    const now = Date.now();
+    if (!enrolled || now - enrolled.at > 60_000) {
+      const r = union();
+      if (!r.complete) return null; // unreadable: the full cadence, the safe side
+      enrolled = { at: now, keys: new Set(enrolledKeys(r.entries, now)) };
+    }
+    if (!enrolled.keys.has(key)) return null;
+    return {
+      repeatWakeFloorHours: d.liveConfig.get<unknown>('projectMomentum.repeatWakeFloorHours', undefined),
+      floorWakesPerWeek: d.liveConfig.get<unknown>('projectMomentum.floorWakesPerWeek', undefined),
+      fixWakesPerWeek: d.liveConfig.get<unknown>('projectMomentum.fixWakesPerWeek', undefined),
+    };
+  };
+  return { waitCheck, judge, checks, freshAt: cap.freshAt, applyWakeRequest: cap.applyWakeRequest, facet, pacing };
 }

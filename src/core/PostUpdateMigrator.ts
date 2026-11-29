@@ -19580,6 +19580,8 @@ An agent created in a temporary folder (\`/tmp\`, \`/private/tmp\`, \`/var/folde
         waitCheck: { intervalSeconds: 180, backoffCeilingSeconds: 1800, breakerFailures: 10, unknownAfterCouldNotCheck: 3 },
         commandChecks: { minIntervalSeconds: 1800 },
         outage: { consecutiveFailures: 3, probeSeconds: 300, selfJudgeMaxHours: 4 },
+        // S12 §7 (docs/specs/project-momentum-s12-states.md, F1): the repeat-wake floor and its weekly caps (clamped in code).
+        repeatWakeFloorHours: 1, floorWakesPerWeek: 10, fixWakesPerWeek: 14,
       };
       let added = false;
       for (const [k, v] of Object.entries(defaults)) {

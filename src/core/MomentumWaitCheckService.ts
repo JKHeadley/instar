@@ -21,6 +21,7 @@ import { buildChangePrompt, parseChangeAnswer, fingerprintOf } from './MomentumS
 import { DEFAULT_WAIT_CHECK, type WaitCheckConfig } from './MomentumWaitSchedule.js';
 import type { MomentumSpendLedger } from './MomentumSpendLedger.js';
 import { LlmQueueAdmissionError } from '../monitoring/LlmQueue.js';
+import { planProbeWrites, probeRows, settledByLineage, waitLineage, rawRevisions } from './MomentumWaitStates.js';
 
 /** Booked per small-model call against the spend blocks (the provider reports tokens, not cost). */
 export const WAIT_CHECK_CALL_CENTS = 0.25;
@@ -41,6 +42,12 @@ export interface MomentumWaitCheckServiceDeps {
   maxSourcesPerPass?: number;
   now?: () => number;
   log?: (msg: string) => void;
+  /**
+   * s12 §5: write one `source-probe` record (server-written). Wrap it in the version gate (`gatedMomentumWrite`): it is
+   * an S12 record type, written only while every pool machine advertises `stateSync.projectMomentumS12`. Absent: no
+   * probe records (the streak never starts, so nothing reads unknown from probes).
+   */
+  writeProbe?: (r: { type: 'source-probe'; conversationKey: string; keyParts: string[]; body: Record<string, unknown> }) => { outcome: string };
 }
 
 export interface MomentumWaitCheckStatus {
@@ -136,6 +143,8 @@ export class MomentumWaitCheckService {
         this.d.spend?.settleAll(); // settle open blocks at the end of every pass
       }
       const { outcomes, outageNotes } = passResult;
+      // s12 §5: only the lease holder probes, and it records what each read showed, per wait lineage.
+      if (this.d.writeProbe && passResult.reads?.size) this.recordProbes(read.entries, projects, passResult.reads, now);
       const unreadable = skipped.some((s) => s.reason === 'pause-unreadable');
       // A pass that had to skip projects it couldn't classify is not complete: "no outcomes" must never read as "nothing waiting".
       this.status = { lastPassAt: now, lastPassComplete: !unreadable, lastReason: unreadable ? 'pause-unreadable' : null, outcomes, outageNotes, skipped };
@@ -146,6 +155,27 @@ export class MomentumWaitCheckService {
       return this.status;
     } finally {
       this.ticking = false;
+    }
+  }
+
+  /** Plan and write this pass's probe records (each write re-reads the version gate inside `writeProbe`). Never fails the pass. */
+  private recordProbes(entries: ReadonlyArray<import('./ProjectMomentumFold.js').MomentumUnionEntry>, projects: Array<{ conversationKey: string; waits: ReadonlyArray<import('./ProjectMomentumFold.js').FoldedWait>; ownerPaused: boolean }>, reads: Map<string, { ok: boolean; reason?: string }>, now: number): void {
+    const slot = Math.floor(now / (this.d.cfg ?? DEFAULT_WAIT_CHECK).intervalMs);
+    for (const p of projects) {
+      if (p.ownerPaused) continue;
+      try {
+        const raws = rawRevisions(entries, p.conversationKey);
+        const waits = p.waits.filter((w) => !w.standing.ended).map((w) => ({ lineage: waitLineage(w, raws), sourceIds: w.evidence.map((e) => sourceId(e, p.conversationKey)) }));
+        if (!waits.length) continue;
+        const plan = planProbeWrites({ conversationKey: p.conversationKey, waits, reads, rows: probeRows(entries, p.conversationKey), settled: settledByLineage(entries, p.conversationKey), now, slot });
+        for (const w of plan) {
+          const r = this.d.writeProbe!({ type: 'source-probe', conversationKey: p.conversationKey, keyParts: w.keyParts, body: w.body });
+          if (r.outcome !== 'emitted' && !r.outcome.startsWith('gated')) this.d.log?.(`[project-momentum] probe record not written for ${p.conversationKey}: ${r.outcome}`);
+          if (r.outcome.startsWith('gated')) return; // the gate is closed: nothing more this pass
+        }
+      } catch (e) {
+        this.d.log?.(`[project-momentum] probe records skipped for ${p.conversationKey}: ${(e as Error)?.message ?? 'error'}`); // @silent-fallback-ok: a probe record is display and pacing input; the next pass writes it
+      }
     }
   }
 

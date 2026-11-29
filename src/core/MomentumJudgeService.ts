@@ -26,6 +26,7 @@ import type { MomentumSpendLedger } from './MomentumSpendLedger.js';
 import type { TripwireState } from './MomentumSelfJudge.js';
 import { MOMENTUM_AGENT_KEY } from './ProjectMomentumRecords.js';
 import { judgmentsFor } from './MomentumJudgmentFold.js';
+import { BUDGET_SKIP_REASON } from './MomentumWaitStates.js';
 
 /** The probe sent while an outage is open: the smallest call that proves the judge answers. */
 export const JUDGE_PROBE_PROMPT = 'Reply with exactly this JSON and nothing else: {"verdict":"accepted","reason":"probe"}';
@@ -38,6 +39,8 @@ export const UNREADABLE_LOOKS_BEFORE_OBJECTIVE_ONLY = 3;
 export const OBJECTIVE_ONLY_RECHECK_MS = 60 * 60_000;
 /** How soon another objective-only look may follow one on the same wait revision. */
 export const OBJECTIVE_ONLY_REPEAT_MS = 24 * 3_600_000;
+/** s12 §4: the couldn't-check reason a budget skip records ("not rechecked (budget)"); it never counts toward §5. */
+export { BUDGET_SKIP_REASON };
 
 export interface JudgeRecord { type: 'wait-judgment' | 'done-judgment' | 'momentum-state'; conversationKey: string; recordKeyParts: string[]; body: Record<string, unknown> }
 
@@ -59,6 +62,11 @@ export interface MomentumJudgeServiceDeps {
   now?: () => number;
   maxCallsPerPass?: number;
   intervalMs?: number;
+  /**
+   * s12 version gate: the budget-skip couldn't-check record (§4) is S12 behaviour, so it is written only while every pool
+   * machine advertises `stateSync.projectMomentumS12` (re-read before each write). Absent or false: not written.
+   */
+  s12GateOpen?: () => boolean;
 }
 
 export interface JudgePassResult { judged: number; couldNotCheck: number; skipped: Array<{ what: string; why: string }>; outage: OutageSnapshot }
@@ -281,7 +289,8 @@ export class MomentumJudgeService {
           continue;
         }
         const history = judgmentsFor(read.entries, key, w.waitId, revision, now);
-        const judgeRecs = history.filter((j) => !j.selfJudged);
+        // A budget skip record (s12 §4) is display only: it never counts as a look, toward a streak, or toward §5.
+        const judgeRecs = history.filter((j) => !j.selfJudged && j.couldNotCheckReason !== BUDGET_SKIP_REASON);
         const lastJudge = judgeRecs[judgeRecs.length - 1] ?? null;
         const lastSelf = [...history].reverse().find((j) => j.selfJudged) ?? null;
         const reviewedAfterSelf = !!lastSelf && judgeRecs.some((j) => !j.couldNotCheck && compareHlcLike(j.hlc, lastSelf.hlc) > 0);
@@ -312,8 +321,23 @@ export class MomentumJudgeService {
         const objectiveAllowed = !judgeRecs.some((j) => !j.couldNotCheck && !j.objectiveOnly) && (!lastObjective || now - lastObjective.hlc.physical >= OBJECTIVE_ONLY_REPEAT_MS);
         const unreadable = noReading && (unreadableStreak < UNREADABLE_LOOKS_BEFORE_OBJECTIVE_ONLY || !objectiveAllowed);
         const ans: AskResult = unreadable ? { kind: 'failed', why: 'evidence-unreadable' } : await this.ask(prompt, 'wait', WAIT_JUDGMENT_MAX_CENTS);
-        if (ans.kind === 'skipped') { result.skipped.push({ what: `wait ${key}/${w.waitId}`, why: ans.why }); continue; }
-        const parsed = ans.kind === 'failed' ? { ok: false as const, reason: ans.why } : parseWaitJudgment(ans.raw, w.holds);
+        if (ans.kind === 'skipped') {
+          result.skipped.push({ what: `wait ${key}/${w.waitId}`, why: ans.why });
+          // s12 §4: a settled wait left unchecked for budget reasons past its recheckAt shows "not rechecked (budget)".
+          // One couldn't-check record (reason budget) per missed recheck; it never counts toward the unknown streak.
+          if ((ans.why === 'no-spend-block' || ans.why === 'admission-refused') && recheckDue && lastJudge && !lastJudge.couldNotCheck && !lastJudge.objectiveOnly) {
+            // One per missed recheck: none yet since the standing settled ruling (its recheckAt is set with it).
+            const already = history.some((j) => j.couldNotCheckReason === BUDGET_SKIP_REASON && compareHlcLike(j.hlc, lastJudge.hlc) > 0);
+            let gateOpen = false;
+            try { gateOpen = this.d.s12GateOpen?.() === true; } catch { gateOpen = false; } // @silent-fallback-ok: a closed gate writes nothing; the recheck stays due
+            if (!already && gateOpen) {
+              const dispositions = Object.fromEntries(w.holds.map((n) => [n, 'couldnt-check' as Disposition]));
+              this.d.write({ type: 'wait-judgment', conversationKey: key, recordKeyParts: [w.waitId, revision, 'budget', String(now)], body: { waitId: w.waitId, waitRevision: revision, dispositions, category: w.reason, couldNotCheck: BUDGET_SKIP_REASON, recheckAt: null } });
+            }
+          }
+          continue;
+        }
+        const parsed = ans.kind === 'failed' ? { ok: false as const, reason: ans.why } : parseWaitJudgment(ans.raw, w.holds, { accountableParty: w.accountableParty });
         if (!parsed.ok) {
           // Couldn't-check is recorded (it counts toward the `unknown` streak), keeps every node held, and rechecks on backoff.
           let k = 0; for (let i = judgeRecs.length - 1; i >= 0 && judgeRecs[i].couldNotCheck; i--) k++;
@@ -327,7 +351,10 @@ export class MomentumJudgeService {
         const objectiveOnly = noReading;
         const asked = parsed.recheckAt && Date.parse(parsed.recheckAt) > now ? parsed.recheckAt : null;
         const recheckAt = objectiveOnly ? new Date(Math.min(asked ? Date.parse(asked) : Infinity, now + OBJECTIVE_ONLY_RECHECK_MS)).toISOString() : asked;
-        const wrote = this.d.write({ type: 'wait-judgment', conversationKey: key, recordKeyParts: [w.waitId, revision, String(now)], body: { waitId: w.waitId, waitRevision: revision, dispositions: parsed.dispositions, category: parsed.category, reason: parsed.reason, reasonNeutral: neutralWaitLine({ ...parsed, recheckAt }, w.evidence.map((e) => e.type)), recheckAt, ...(objectiveOnly ? { objectiveOnly: true } : {}) } });
+        // s12 §0: the judge's structured answers ride on the same record (validated again by the store on write and receive).
+        // S12a does not yet ask for them: buildWaitJudgmentPrompt carries no held-access inventory (S12b), so a judge reply
+        // normally has none, and an owner wait never counts toward all-held in S12a (it needs a confirmed ownerConfirm).
+        const wrote = this.d.write({ type: 'wait-judgment', conversationKey: key, recordKeyParts: [w.waitId, revision, String(now)], body: { waitId: w.waitId, waitRevision: revision, dispositions: parsed.dispositions, category: parsed.category, reason: parsed.reason, reasonNeutral: neutralWaitLine({ ...parsed, recheckAt }, w.evidence.map((e) => e.type)), recheckAt, ...(objectiveOnly ? { objectiveOnly: true } : {}), ...(parsed.answers ?? {}) } });
         result.judged += 1;
         if (wrote.outcome === 'emitted' && Object.values(parsed.dispositions).includes('not-blocking')) released.add(key);
       }

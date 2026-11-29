@@ -1481,6 +1481,9 @@ let _transcriptCopyIngest: ((sender: string, entries: Array<{ data: Record<strin
 /** Project Momentum: the transcript checkpoint source (for stop-record references) and the freshness getter the Chief of Staff gate reads. */
 let _transcriptCheckpointSource: { state(sessionId: string): { seq: number; toOffset: number } | null } | null = null;
 let _projectMomentumFreshAt: ((key: string) => number | null) | null = null;
+/** Project Momentum S12 (docs/specs/project-momentum-s12-states.md §1, §7): the wait facet and the repeat-wake floor the Chief of Staff loop reads. */
+let _projectMomentumFacet: ((key: string) => import('../core/ChiefOfStaffLoop.js').MomentumFacetInput | null) | null = null;
+let _projectMomentumPacing: ((key: string) => import('../core/ChiefOfStaffLoop.js').MomentumPacingInput | null) | null = null;
 let _projectMomentumApplyWake: ((key: string, plan: import('../core/MomentumStopgapBridge.js').WakeRequestPlan) => { outcome: string }) | undefined;
 // Unread (mobile-unread-messages §3.3): the read-marker store and, once the server is up, its service.
 let _readMarkerStore: import('../core/ConversationReadMarkers.js').ConversationReadMarkerStore | null = null;
@@ -6878,6 +6881,9 @@ export async function startServer(options: StartOptions): Promise<void> {
         // kind we'd silently drop (the named skew-failure mode).
         if (stores?.[store]?.enabled === true) out[store] = true;
       }
+      // Project Momentum S12's version gate (PROJECT_MOMENTUM_S12_CAPABILITY): this build validates every S12 record type,
+      // so it advertises it whenever it receives the Momentum kind at all.
+      if (out.projectMomentum === true) out.projectMomentumS12 = true;
       return out;
     };
 
@@ -32271,6 +32277,8 @@ export async function startServer(options: StartOptions): Promise<void> {
               };
               const loop = new loopMod.ChiefOfStaffLoop({
                 momentumFreshAt: (k) => (_projectMomentumFreshAt ? _projectMomentumFreshAt(k) : null),
+                momentumFacet: (k) => (_projectMomentumFacet ? _projectMomentumFacet(k) : null),
+                momentumPacing: (k) => (_projectMomentumPacing ? _projectMomentumPacing(k) : null),
                 now: () => Date.now(), machineId: meshSelfId, enabled: cosEnabled, holdsLease: () => cosLease.holdsLease(), config: cosCfg,
                 journal: { emit: (recordKey, build) => { const r = cosEmitter.emit(storeMod.CHIEF_OF_STAFF_STORE_KEY, recordKey, build); return { outcome: r.outcome, ...(r.seq !== undefined ? { seq: r.seq } : {}) }; }, loadUnion: () => protocol['d'].journal.loadUnion(), loadUnionComplete: cosLoadUnionComplete, loadUnionCompleteReadOnly: () => cosLoadUnionComplete(false), creationSourceVersion: () => creationPlacementSourceVersion(config.stateDir, cosJournal.streamStatuses().filter(s => s.kind === storeMod.CHIEF_OF_STAFF_RECORD_KIND)), awaitDurable: (seq) => protocol['d'].journal.awaitDurable(seq) },
                 verifyRenewal: (r) => { const m = String(r.machine ?? ''); const pem = meshIdMgr.getSigningPublicKeyPem(m); const canonical = `cos-renewal:${r.renewedAt}:${r.renewedVia}:${r.principal}:${m}`; return pem ? idMod.verify(canonical, String(r.machineSignature ?? ''), pem) : false; },
@@ -37213,7 +37221,13 @@ export async function startServer(options: StartOptions): Promise<void> {
     let _projectMomentumJudge: import('../core/MomentumJudgeService.js').MomentumJudgeService | undefined;
     let _projectMomentumChecks: import('../core/MomentumCheckService.js').MomentumCheckService | undefined;
     if (_projectMomentumUnion) {
+      const _pmS12 = await import('../core/ProjectMomentumRecords.js');
       const _pmRt = await (await import('../server/projectMomentumRuntime.js')).startProjectMomentumRuntime(_projectMomentumUnion, {
+        // The S12 version gate, re-read on every write of an S12 record type: every pool machine must advertise it.
+        s12GateOpen: () => _pmS12.s12GateOpen(
+          (machinePoolRegistry?.getCapacities() ?? []).map((c) => ({ machineId: c.machineId, stateSyncReceive: c.seamlessnessFlags?.stateSyncReceive ?? null })),
+          { machineId: _meshSelfId ?? 'local', advertises: selfStateSyncReceive()[_pmS12.PROJECT_MOMENTUM_S12_CAPABILITY] === true },
+        ),
         sessionWorkState: (tmux: string) => sessionManager.checkSessionWorkState(tmux),
         config, liveConfig, holdsLease: () => (leaseCoordinatorRef ? leaseCoordinatorRef.holdsLease() : true), cosLoop: () => _cosLoop,
         localVerify: () => localVerifyService, subscriptionPool, commitmentTracker, topicMemory, intelligence: sharedIntelligence,
@@ -37224,6 +37238,8 @@ export async function startServer(options: StartOptions): Promise<void> {
         workBoard: () => _workBoardRuntime,
       });
       _projectMomentumFreshAt = _pmRt.freshAt;
+      _projectMomentumFacet = _pmRt.facet;
+      _projectMomentumPacing = _pmRt.pacing;
       _projectMomentumApplyWake = _pmRt.applyWakeRequest;
       _projectMomentumWaitCheck = _pmRt.waitCheck;
       _projectMomentumJudge = _pmRt.judge;

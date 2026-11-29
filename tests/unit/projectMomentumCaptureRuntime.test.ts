@@ -138,3 +138,16 @@ describe('projectMomentumCaptureRuntime wiring', () => {
   });
 });
 
+
+describe('projectMomentumCaptureRuntime wiring — S12 deps reach the capture service', () => {
+  it('the linked-change writer and the Chief of Staff activity read are the capture service\'s own deps, not no-ops', () => {
+    const recordLinkedProgress = () => ({ outcome: 'emitted' });
+    const cosActivity = () => [];
+    const { d } = deps({ recordLinkedProgress, cosActivity });
+    const rt = buildCaptureRuntime(d);
+    const inner = (rt.capture as unknown as { d: { recordLinkedProgress?: unknown; cosActivity?: unknown } }).d;
+    expect(inner.recordLinkedProgress).toBe(recordLinkedProgress);
+    expect(inner.cosActivity).toBe(cosActivity);
+    rt.stop();
+  });
+});

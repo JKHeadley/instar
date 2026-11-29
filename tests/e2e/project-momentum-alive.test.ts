@@ -87,6 +87,9 @@ describe('Project Momentum — production wiring', () => {
     const { app, entries } = boot(true);
     const view = await request(app).get(`/work/projects/${KEY}/momentum`).set(auth);
     expect(view.status).toBe(200);
+    // S12a (docs/specs/project-momentum-s12-states.md §1, §4, §5): the wait states ride on the read, structural only for the bearer.
+    expect(view.body.states).toMatchObject({ conversationKey: KEY, unknownSources: [] });
+    expect(Array.isArray(view.body.states.waits)).toBe(true);
     expect((await request(app).get('/work/projects/momentum/enrolled').set(auth)).body).toEqual({ enabled: true, keys: [KEY] });
     const cov = await request(app).get('/work/projects/momentum/coverage').set(auth);
     expect(cov.status).toBe(200);

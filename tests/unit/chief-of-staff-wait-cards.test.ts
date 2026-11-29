@@ -493,3 +493,26 @@ describe('Chief of Staff wait cards — wiring (the loop calls sync; never on th
     expect(src).toContain('board: () => _workBoardRuntime?.svc ?? null,');
   });
 });
+
+describe('Chief of Staff wait cards — a Project Momentum wait facet never clears a card (s12 §1)', () => {
+  it('a moving check that carries a facet leaves the card open; a plain moving check closes it', () => {
+    const t = rig();
+    t.check('waiting-on-user');
+    expect(t.sync().opened).toEqual([waitCardId(CK)]);
+    t.advance(60_000);
+    t.add(buildCheckEvent({ conversationKey: CK, verdict: 'moving', evidenceHash: 'x'.repeat(64), evidenceIds: [], progressSeen: false, machine: 'm_a', at: new Date(t.now()).toISOString(), note: 'all steps waiting', doneItems: { p1: 'fail' }, waitFacet: 'all-held' }));
+    expect(t.sync().closed).toEqual([]);
+    expect(t.card()!.card.done).toBeFalsy();
+    t.check('moving', 'PR 1 opened');
+    expect(t.sync().closed).toEqual([waitCardId(CK)]);
+  });
+  it('the wait identity carries across a facet check (the owner wait is still owed)', () => {
+    const t = rig();
+    t.check('waiting-on-user', 'Please approve.');
+    const before = resolveOwnerNeedsWaitIdentity(t.cos, CK, { revision: 'd1', action: 'approve' });
+    t.advance(60_000);
+    t.add(buildCheckEvent({ conversationKey: CK, verdict: 'moving', evidenceHash: 'x'.repeat(64), evidenceIds: [], progressSeen: false, machine: 'm_a', at: new Date(t.now()).toISOString(), note: 'all steps waiting', waitFacet: 'all-held' }));
+    t.check('waiting-on-user', 'Please approve.');
+    expect(resolveOwnerNeedsWaitIdentity(t.cos, CK, { revision: 'd1', action: 'approve' })?.episode).toBe(before?.episode);
+  });
+});

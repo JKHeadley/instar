@@ -221,3 +221,58 @@ describe('MomentumJudgeService', () => {
   });
 });
 
+
+describe('S12: budget skips and structured answers', () => {
+  it('§4: a settled wait whose recheck is missed for budget writes one couldn\'t-check record (reason budget), once per missed recheck', async () => {
+    const { foldProjectMomentum } = await import('../../src/core/ProjectMomentumFold.js');
+    const entries: MomentumUnionEntry[] = [rec('milestone-node', nodeBody()), rec('momentum-wait', waitBody())];
+    const revision = foldProjectMomentum(KEY, entries, NOW).waits[0].revision;
+    entries.push(rec('wait-judgment', { waitId: 'w1', waitRevision: revision, dispositions: { n1: 'blocks' }, category: 'internal-turn', reason: 'CI running', recheckAt: '2026-11-29T00:30:00Z' }, 'judge'));
+    const written: JudgeRecord[] = [];
+    const gate = true;
+    const svc = new MomentumJudgeService({
+      enabled: () => true, holdsLease: () => true, readUnion: () => ({ complete: true, entries }), lastPass: () => null,
+      evidenceFor: () => [{ type: 'pr', ref: '4078', state: 'open', changedSinceLastLook: false }],
+      judge: async () => { throw new Error('never asked'); },
+      spend: { reserve: () => false, charge: () => {} },
+      write: (r) => { written.push(r); entries.push(rec(r.type, r.body, r.type === 'momentum-state' ? 'server' : 'judge')); return { outcome: 'emitted' }; },
+      tripwire: () => ({ wait: { tripped: false, since: null, why: null }, done: { tripped: false, since: null, why: null } }),
+      outageSnapshot: null, now: () => NOW, s12GateOpen: () => gate,
+    });
+    await svc.runPass(); await svc.runPass();
+    const budget = written.filter((w) => w.type === 'wait-judgment' && w.body.couldNotCheck === 'budget');
+    expect(budget).toHaveLength(1);
+    expect(budget[0].body).toMatchObject({ dispositions: { n1: 'couldnt-check' }, recheckAt: null });
+  });
+  it('§4 under the version gate: with a peer lacking stateSync.projectMomentumS12 (or no gate wired) the budget record is not written', async () => {
+    const { foldProjectMomentum } = await import('../../src/core/ProjectMomentumFold.js');
+    for (const gate of [() => false, undefined, () => { throw new Error('pool'); }]) {
+      const entries: MomentumUnionEntry[] = [rec('milestone-node', nodeBody()), rec('momentum-wait', waitBody())];
+      const revision = foldProjectMomentum(KEY, entries, NOW).waits[0].revision;
+      entries.push(rec('wait-judgment', { waitId: 'w1', waitRevision: revision, dispositions: { n1: 'blocks' }, category: 'internal-turn', reason: 'CI running', recheckAt: '2026-11-29T00:30:00Z' }, 'judge'));
+      const written: JudgeRecord[] = [];
+      const svc = new MomentumJudgeService({
+        enabled: () => true, holdsLease: () => true, readUnion: () => ({ complete: true, entries }), lastPass: () => null,
+        evidenceFor: () => [{ type: 'pr', ref: '4078', state: 'open', changedSinceLastLook: false }],
+        judge: async () => { throw new Error('never asked'); }, spend: { reserve: () => false, charge: () => {} },
+        write: (r) => { written.push(r); return { outcome: 'emitted' }; },
+        tripwire: () => ({ wait: { tripped: false, since: null, why: null }, done: { tripped: false, since: null, why: null } }),
+        outageSnapshot: null, now: () => NOW, ...(gate ? { s12GateOpen: gate } : {}),
+      });
+      await svc.runPass();
+      expect(written.filter((w) => w.type === 'wait-judgment')).toEqual([]);
+    }
+  });
+  it('a budget skip on a first look writes nothing (the first look is still owed)', async () => {
+    const { svc, written } = setup({ spend: { reserve: () => false, charge: () => {} }, lastPass: () => null });
+    await svc.runPass();
+    expect(written.filter((w) => w.type === 'wait-judgment')).toEqual([]);
+  });
+  it('§0: the judge\'s structured answers ride on the wait-judgment record; owner answers only for an owner wait', async () => {
+    const { svc, written } = setup({ judge: async (_p, kind) => (kind === 'wait' ? '{"dispositions":{"n1":"blocks"},"category":"external","reason":"r","recheckAt":null,"ownerConfirm":"confirmed","agentFixable":null}' : '{"verdict":"accepted","reason":"a"}') });
+    await svc.runPass();
+    const body = written.find((w) => w.type === 'wait-judgment')!.body;
+    expect(body).toMatchObject({ agentFixable: null });
+    expect(body).not.toHaveProperty('ownerConfirm'); // the wait's accountable party is a shared resource
+  });
+});

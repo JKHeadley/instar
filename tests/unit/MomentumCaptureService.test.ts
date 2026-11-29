@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { MomentumCaptureService, MomentumWakeService, sourceProgressed, authorToken, linkedSources, openEpisode, latestFreshness, wakeBrief, claimVerdict, boundSourceId, MAX_WAKE_ATTEMPTS, type CaptureRecord, type CaptureDeps, type WakeDeps } from '../../src/core/MomentumCaptureService.js';
+import { MomentumCaptureService, MomentumWakeService, sourceProgressed, authorToken, linkedSources, openEpisode, latestFreshness, wakeBrief, claimVerdict, boundSourceId, MAX_WAKE_ATTEMPTS, linkedChangeKey, unlinkedActivity, type CaptureRecord, type CaptureDeps, type WakeDeps } from '../../src/core/MomentumCaptureService.js';
 import { MomentumTurnEndQueue } from '../../src/core/MomentumTurnEndQueue.js';
 import type { MomentumUnionEntry } from '../../src/core/ProjectMomentumFold.js';
 
@@ -574,5 +574,109 @@ describe('ladder evidence rows (feature-ladders projectMomentum)', () => {
       for (let i = 0; i < 3; i++) { await r2.capture.reassess(K); await r2.wake.tick(); r2.advance(M); }
       expect(rows().filter((r) => r.reason === 'wake-refused').length - before).toBeLessThanOrEqual(new Set(r2.log.filter((l) => l.type === 'wake-intent' && l.body.state === 'refused').map((l) => l.body.id)).size);
     } finally { setFeatureEvidenceLog(null); }
+  });
+});
+
+
+describe('S12 §7: linked changes into the Chief of Staff journal', () => {
+  it('the change key is stable across machines and turn retries, and differs for another change', () => {
+    const a = linkedChangeKey(KEY, new Map([['pr:1', 'OPEN:b:h'], ['ci-run:9', 'done']]));
+    expect(linkedChangeKey(KEY, new Map([['ci-run:9', 'done'], ['pr:1', 'OPEN:b:h']]))).toBe(a);
+    expect(linkedChangeKey(KEY, new Map([['pr:1', 'OPEN:c:h']]))).not.toBe(a);
+    expect(linkedChangeKey('telegram:1', new Map([['pr:1', 'OPEN:b:h'], ['ci-run:9', 'done']]))).not.toBe(a);
+    expect(a).toMatch(/^[0-9a-f]{64}$/);
+  });
+  it('a progress turn end writes one linked change at the turn\'s time; a stalled turn writes none', async () => {
+    const s = store([node({ check: { type: 'pr-merged', spec: '4081' } })]);
+    let fp = 'OPEN:a:me';
+    const changes: Array<{ changeKey: string; firstObservedAt: string }> = [];
+    const { svc, q } = capture(s, { readFingerprints: async (ids) => new Map(ids.map((id) => [id, fp])), recordLinkedProgress: (_k, c) => { changes.push(c); return { outcome: 'emitted' }; } });
+    q.append(turnEnd(T0)); q.append(turnEnd(T0 + MIN));
+    await svc.drain();
+    expect(changes).toEqual([]);
+    fp = 'OPEN:b:me';
+    q.append(turnEnd(T0 + 2 * MIN));
+    await svc.drain();
+    expect(changes).toEqual([{ changeKey: linkedChangeKey(KEY, new Map([['pr:4081', 'OPEN:b:me']])), firstObservedAt: new Date(T0 + 2 * MIN).toISOString() }]);
+  });
+  it('a fingerprint change that is not judged progress (someone else\'s push) writes nothing', async () => {
+    const s = store([node({ check: { type: 'pr-merged', spec: '4081' } })]);
+    let fp = 'OPEN:a:me';
+    let n = 0;
+    const { svc, q } = capture(s, { readFingerprints: async (ids) => new Map(ids.map((id) => [id, fp])), recordLinkedProgress: () => { n++; return { outcome: 'emitted' }; } });
+    q.append(turnEnd(T0)); await svc.drain();
+    fp = 'OPEN:b:someone-else';
+    q.append(turnEnd(T0 + MIN)); await svc.drain();
+    expect(n).toBe(0);
+  });
+  it('a refused write retries the turn end; disabled or no project does not', async () => {
+    for (const [outcome, consumed] of [['dropped:rate-limited', 0], ['disabled', 1], ['no-project', 1]] as const) {
+      const s = store([node({ check: { type: 'pr-merged', spec: '4081' } })]);
+      let fp = 'OPEN:a:me';
+      const { svc, q } = capture(s, { readFingerprints: async (ids) => new Map(ids.map((id) => [id, fp])), recordLinkedProgress: () => ({ outcome }) });
+      q.append(turnEnd(T0)); await svc.drain();
+      fp = 'OPEN:b:me';
+      q.append(turnEnd(T0 + MIN));
+      expect(await svc.drain()).toBe(consumed);
+    }
+  });
+});
+
+describe('S12 §6: unlinked activity for the drift label', () => {
+  it('counts the Chief of Staff\'s progress evidence newer than the previous turn end that no node names', () => {
+    const named = new Set(['pr:4081', 'done:a']);
+    const rows = [{ at: 5, ids: ['prs:o/r'], truncated: false }, { at: 15, ids: ['pr:4081'], truncated: false }, { at: 20, ids: ['done:a', 'prs:o/r'], truncated: false }];
+    expect(unlinkedActivity(rows, 10, named)).toEqual({ at: [20], couldNotCheck: false });
+    expect(unlinkedActivity(rows, 20, named)).toEqual({ at: [], couldNotCheck: false });
+  });
+  it('a truncated id set or an unreadable journal is couldn\'t-check', () => {
+    expect(unlinkedActivity([{ at: 15, ids: [], truncated: true }], 10, new Set())).toEqual({ at: [], couldNotCheck: true });
+    expect(unlinkedActivity(null, 10, new Set())).toEqual({ at: [], couldNotCheck: true });
+  });
+  it('off-tree activity while the node stalls reads drifting; the node\'s own artifact alone reads stalled (the Chief of Staff\'s real id formats)', async () => {
+    for (const [ids, verdict] of [[['prs:JKHeadley/instar'], 'drifting'], [['diff:JKHeadley/instar:feat/x'], 'drifting'], [['pr:4081'], 'stalled'], [['pr:4081', 'pr:5000'], 'drifting']] as const) {
+      const s = store([node({ check: { type: 'pr-merged', spec: '4081' } })]);
+      const { svc, q } = capture(s, { readFingerprints: async (i) => new Map(i.map((id) => [id, 'OPEN:a:me'])), cosActivity: () => [{ at: T0 + 30_000, ids: [...ids], truncated: false }] });
+      q.append(turnEnd(T0)); q.append(turnEnd(T0 + MIN));
+      await svc.drain();
+      expect(s.written.filter((w) => w.type === 'momentum-freshness').at(-1)!.body.verdict).toBe(verdict);
+    }
+  });
+  it('a truncated set keeps the stall and labels the drift couldn\'t-check', async () => {
+    const s = store([node({ check: { type: 'pr-merged', spec: '4081' } })]);
+    const { svc, q } = capture(s, { readFingerprints: async (i) => new Map(i.map((id) => [id, 'OPEN:a:me'])), cosActivity: () => [{ at: T0 + 30_000, ids: [], truncated: true }] });
+    q.append(turnEnd(T0)); q.append(turnEnd(T0 + MIN));
+    await svc.drain();
+    expect(s.written.filter((w) => w.type === 'momentum-freshness').at(-1)!.body).toMatchObject({ verdict: 'stalled', driftLabel: 'couldnt-check' });
+  });
+});
+
+describe('S12 §7: a wake held by the backoff follows the recomputed next-action time', () => {
+  const held = async (nextAfterRefusal: number) => {
+    const s = store([node()]);
+    const { svc, q } = capture(s);
+    q.append(turnEnd(T0)); q.append(turnEnd(T0 + MIN)); await svc.drain();
+    let next = T0 + 24 * 60 * MIN; let now = T0 + MIN; let n = 0;
+    // A fresh freshness record each tick, so only the hold decides.
+    const w = new MomentumWakeService({ enabled: () => true, holdsLease: () => true, readUnion: () => ({ complete: true, entries: s.entries }), write: s.write, claim: async () => (++n === 1 ? { outcome: 'rejected', reason: 'next-action-not-allowed' } : { outcome: 'started' }), isOwnerPaused: () => false, isParked: () => false, nextActionAllowedAt: () => next, reassess: async () => { s.write({ type: 'momentum-freshness', conversationKey: KEY, keyParts: ['freshness'], body: { ...latestFreshness(s.entries, KEY)!, at: now } }); return true; }, intervalMs: 3 * MIN, now: () => now });
+    expect(await w.tick()).toMatchObject({ refused: 1 });
+    next = nextAfterRefusal;
+    const at = async (t: number) => { now = t; const a = await w.tick(); const b = await w.tick(); return (a?.sent ?? 0) + (b?.sent ?? 0); }; // a stale assessment is refreshed on the first tick
+    return { at };
+  };
+  it('the floor pulls a held intent forward: it goes out at the recomputed time', async () => {
+    const h = await held(T0 + 61 * MIN);
+    expect(await h.at(T0 + 60 * MIN)).toBe(0);
+    expect(await h.at(T0 + 61 * MIN)).toBe(1);
+  });
+  it('the 30-minute floor still holds when the recomputed time is sooner than it', async () => {
+    const h = await held(T0 + 5 * MIN);
+    expect(await h.at(T0 + 20 * MIN)).toBe(0);
+    expect(await h.at(T0 + 31 * MIN)).toBe(1);
+  });
+  it('no floor (the next action stays a day out): held for the full backoff', async () => {
+    const h = await held(T0 + 24 * 60 * MIN);
+    expect(await h.at(T0 + 61 * MIN)).toBe(0);
+    expect(await h.at(T0 + 24 * 60 * MIN)).toBe(1);
   });
 });

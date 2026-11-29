@@ -138,3 +138,35 @@ describe('MomentumWaitCheckService', () => {
   });
 });
 
+
+describe('S12 §5: the lease holder\'s source-probe records', () => {
+  const nodeRec: MomentumUnionEntry = { origin: 'm1', data: { recordType: 'milestone-node', writerRole: 'project-session', conversationKey: KEY, recordKey: 'milestone-node:1', op: 'put', hlc: { physical: 1, logical: 0, node: 'm1' }, body: { conversationKey: KEY, nodeId: 'n1', parentId: null, title: 't', result: 'r', check: { type: 'pr-merged', spec: '1' }, target: '2026-11-30T00:00:00Z', forecast: 'f', status: 'active', confidence: 'medium', dependsOn: [] } } };
+  it('a failed read writes one probe record for the wait\'s lineage, through the given (gated) writer', async () => {
+    const written: Array<{ type: string; body: Record<string, unknown> }> = [];
+    const svc = new MomentumWaitCheckService(deps({
+      readUnion: () => ({ complete: true, entries: [nodeRec, waitRec([{ type: 'pr', ref: '1' }])] }),
+      deterministicReaders: { pr: async () => ({ ok: false, reason: 'offline' }) },
+      writeProbe: (r) => { written.push(r); return { outcome: 'emitted' }; },
+    }));
+    await svc.tick();
+    expect(written).toHaveLength(1);
+    expect(written[0]).toMatchObject({ type: 'source-probe', body: { sourceId: 'pr:1', outcome: 'failed', reason: 'offline', at: NOW } });
+    expect(String(written[0].body.lineage)).toMatch(/^[0-9a-f]{32}$/);
+  });
+  it('a healthy read with no failure before it writes nothing; no writer, nothing at all', async () => {
+    const written: unknown[] = [];
+    await new MomentumWaitCheckService(deps({ readUnion: () => ({ complete: true, entries: [nodeRec, waitRec([{ type: 'pr', ref: '1' }])] }), writeProbe: (r) => { written.push(r); return { outcome: 'emitted' }; } })).tick();
+    expect(written).toEqual([]);
+    const s = await new MomentumWaitCheckService(deps({ deterministicReaders: { pr: async () => ({ ok: false, reason: 'offline' }) } })).tick();
+    expect(s.lastPassComplete).toBe(true);
+  });
+  it('a closed version gate stops the pass\'s probe writes and never fails the pass', async () => {
+    let calls = 0;
+    const s = await new MomentumWaitCheckService(deps({
+      readUnion: () => ({ complete: true, entries: [nodeRec, waitRec([{ type: 'pr', ref: '1' }])] }),
+      deterministicReaders: { pr: async () => ({ ok: false, reason: 'offline' }) },
+      writeProbe: () => { calls++; return { outcome: 'gated:projectMomentumS12' }; },
+    })).tick();
+    expect(calls).toBe(1); expect(s.lastPassComplete).toBe(true);
+  });
+});

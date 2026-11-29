@@ -86,7 +86,7 @@ export async function runWaitCheckPass(args: {
   cfg?: WaitCheckConfig;
   /** Upper bound on sources read this pass (from the budget); most urgent first. */
   maxSources?: number;
-}): Promise<{ outcomes: WaitCheckOutcome[]; outageNotes: string[] }> {
+}): Promise<{ outcomes: WaitCheckOutcome[]; outageNotes: string[]; reads: Map<string, { ok: boolean; reason?: string }> }> {
   const cfg = args.cfg ?? DEFAULT_WAIT_CHECK;
   const now = args.now;
   const outageNotes: string[] = [];
@@ -132,6 +132,8 @@ export async function runWaitCheckPass(args: {
   const changed = new Set<string>();
   const quotaUsable = new Set<string>();
   const failedNow = new Set<string>();
+  // Every source read this pass and how it went (s12 §5: the lease holder's `source-probe` records come from these).
+  const reads = new Map<string, { ok: boolean; reason?: string }>();
   for (const { id } of reading) {
     const g = bySource.get(id)!;
     let r: SourceReading;
@@ -146,6 +148,7 @@ export async function runWaitCheckPass(args: {
       r = { ok: false, reason: `reader-error:${(e as Error).message ?? 'unknown'}`.slice(0, 120) };
     }
     const s = args.state.sources.get(id)!;
+    reads.set(id, r.ok ? { ok: true } : { ok: false, reason: r.reason });
     if (r.ok) {
       const prev = args.state.fingerprints.get(id);
       if (prev !== undefined && prev !== r.fingerprint) changed.add(id);
@@ -184,5 +187,5 @@ export async function runWaitCheckPass(args: {
       outcomes.push({ conversationKey: p.conversationKey, waitId: w.waitId, judgeNow, quotaClear, couldNotCheck, notReadThisPass, record });
     }
   }
-  return { outcomes, outageNotes };
+  return { outcomes, outageNotes, reads };
 }
