@@ -57,3 +57,10 @@
 - internal dec: NO DESIGN; gates all ok; 2 PREC (record for review; stale dark-window text). Counts frontloaded 6, cheap 0, cleared 5.
 - internal sec: 2 DESIGN safety (same-call retry claims anyway on presumed-dead; rejected claim commit later merged by GitSync.sync wins on epoch — today's code).
 - Revision 3 (fefd1e865 amended): refusal = proof of life, end call; claim push --force-with-lease to inspected commit; undo rejected claim commit via reset --keep when HEAD is exactly it; tests (b)(c)(d); old-rule rationale corrected; review record.
+## NARROW round 3 (04:34-04:38 PT), commit ab5b54645
+- SCG: 7 flags (rejected claim under another commit still publishable; nonce proves later sign not liveness now; spawn cutoffs; absent id; ring thresholds; spawn evidence bar fake tmux; gate saw truncated text).
+- codex: 3 DESIGN (claim under appended commit; force-with-lease permits rewrite; ambiguous push outcome) + PREC.
+- fable: 2 DESIGN (force semantics/ancestry; proof-of-life unbounded/over-broad) + 5 PREC.
+- internal sec: 2 DESIGN safety (push -u fallback skips lease; inspected undefined on half-failed pull -> force overwrite) + 1 DESIGN (reset failure outcome).
+- internal dec: 2 DESIGN (forced push safety; proof-of-life no end) + 3 PREC; counts frontloaded 6, cheap 0, cleared 2, rejected 1.
+- Revision 4 (95f801724): remove push expectation and reset; pure refusal; hold until refused-against record's signed expiresAt; nothing held for expired record; result reason field; three shared-copy hazards moved to CMT-083 as first requirements.

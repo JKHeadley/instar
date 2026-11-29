@@ -78,11 +78,16 @@ These paths have no next pass, and the holder's liveness is not what they decide
 
 Everything else proceeds exactly as today, including the existing refusal of a higher committed epoch. A committed lease that is older than `expected` never refuses. On machines with the tunnel medium, the coordinator's view folds in tunnel observations and can legitimately be newer than the git copy.
 
-**A refusal ends the attempt, and holds until the re-sign's own expiry.** `acquireIfEligible` retries a lost claim within the same call (its `while (true)` loop). On that second pass, `canAcquire` could still say `holder-presumed-dead` or `holder-not-renewing`, because a git renewal moves neither the registry `lastSeen` nor `freshObservedMonoMs`. So a refusal alone would be undone a moment later.
+**A verified git re-sign counts as renewal freshness.** With liveness on, the presumed-dead check (`leaseLiveness.ts` around 136-151) treats a holder as alive when a router receipt or a renewal observation is fresh. Today only a tunnel observation stamps renewal freshness (`freshObservedMonoMs`, `LeaseCoordinator.ts` around 717). A renewal that arrives through git never does. So a claimant that has already pulled a holder's renewal can still judge that holder presumed dead or not renewing, and claim a lease the holder signed and is still inside. Whether that happens depends only on whether the claimant saw the renewal before or during its write.
 
-When the store returns `stale-renewal`, the coordinator ends the call and returns false. If the refused-against record is still unexpired, the coordinator also stops treating that holder as claimable on presumed-dead or not-renewing grounds until that record's signed `expiresAt` has passed. This rests on what the record proves: the decision used stale state, and the holder signed a later record that is still in force.
+This spec closes that gap at its source. Whenever the coordinator reads a lease from the git store (`effectiveView` over `store.read()`, and the observed record of a `stale-renewal` refusal), it stamps `freshObservedMonoMs[holder]` with the current monotonic time if all of these hold:
+- the record's signature verifies;
+- it is unexpired;
+- its nonce is higher than the last nonce the coordinator saw from that holder.
 
-After that expiry, today's rules apply unchanged: an expired lease is claimable. If the refused-against record is already expired (a tombstone, or a shortened window that has run out), nothing is held, and the next tick may claim on expiry as today. The hold is one timestamp per holder, replaced by each later refusal, and it never outlives a signed expiry.
+The stamp means exactly what a tunnel observation's stamp means: "a new signed renewal from this holder was seen now". It lapses through the existing `failoverThresholdMs` window, and it is also never honoured past the record's own `expiresAt`. A record that is merely re-read, with no higher nonce, stamps nothing, so a holder that stops renewing still goes stale on schedule. Nothing about this is persisted. After a restart, the first read of a still-unexpired renewal stamps it again, so a restart cannot turn a refused claim into a successful one.
+
+**A refusal ends the attempt.** When the store returns `stale-renewal`, `acquireIfEligible` returns false instead of retrying in its loop. Its next tick decides from a view that already contains the renewal, with the renewal stamped as fresh. There is no separate hold.
 
 `casWrite`'s result type gains an optional `reason` field, which carries `stale-renewal`.
 
@@ -92,7 +97,7 @@ After that expiry, today's rules apply unchanged: an expired lease is claimable.
 - a rejected claim commit stays in the local branch, and a later `GitSync.sync()` can merge it and win on epoch;
 - a push whose acknowledgment is lost has an unknown outcome.
 
-Round 3 showed that fixing these on the shared working copy brings new risks. A forced push with an expectation can overwrite history after a half-failed pull, the `push -u` fallback skips the expectation, and a reset can fail or race. They are now the first requirements of CMT-083, where a claim built and pushed from a dedicated lease ref avoids them by construction. This spec closes the larger, more common gap: a claim decided on a stale view of a holder that renewed.
+Round 3 showed that fixing these on the shared working copy brings new risks. A forced push with an expectation can overwrite history after a half-failed pull, the `push -u` fallback skips the expectation, and a reset can fail or race. They are now the first requirements of CMT-083, where a claim built and pushed from a dedicated lease ref avoids them by construction. This spec closes the larger, more common gap: a claim decided on a stale view of a holder that renewed, whether the claimant saw the renewal before deciding or during its write.
 
 ### 2.3 Same-epoch ties: one total order, latest re-sign wins
 
@@ -110,9 +115,9 @@ Because this is a total order on records, any number of replicas merging any num
 
 Each of the four `new-session` calls now:
 - carries a unique attempt id as a session environment variable (`new-session -e INSTAR_SPAWN_ATTEMPT=<uuid>`, supported since tmux 3.0; installed machines run 3.x);
-- gets a client timeout of 10 seconds.
+- gets a client timeout of 10 seconds, enforced with `killSignal: 'SIGKILL'`, so a client that ignores `SIGTERM` still returns control to the thread.
 
-Only a timeout error takes the new path. Any other tmux error keeps today's handling. On a timeout, the spawn runs `show-environment -t =<name> INSTAR_SPAWN_ATTEMPT`, with the same 5-second limit as other tmux calls:
+Only a timeout error takes the new path. Any other tmux error keeps today's handling. On a timeout, the spawn runs `show-environment -t =<name> INSTAR_SPAWN_ATTEMPT`, with a 5-second limit, also enforced with `SIGKILL`. The worst case on the thread is therefore 15 seconds. That is far below the roughly 60 seconds of failed health checks after which the supervisor restarts the server.
 
 - **The value equals this attempt's id.** tmux created this spawn's session slowly, and the spawn continues as a success.
 - **Anything else** (absent session, a different id, or a session from before the id existed) **means the spawn failed** with the existing "Failed to create tmux session" error. A session from someone else, including a same-name session from another spawn, is never mistaken for this one.
@@ -124,7 +129,7 @@ All four sites are inside `try` blocks today, so a thrown failure reaches the ex
 ## 3. Security and lease safety
 
 - **No new authority, no new surface.** No route, no config read at runtime, no new git verb. The diagnosis is log lines and in-memory counters.
-- **The claim fix only refuses.** It adds one refusal condition and a hold that ends at a signed expiry. It adds no git operation, and it never allows a write that is refused today. It runs only on the eligibility-decided claim. It never refuses a reclaim of this machine's own lease, and never acts on a record whose signature fails. At worst, a claim is delayed by one tick, and only when a validly signed, later re-sign of the same lease exists.
+- **The claim fix only refuses or delays.** It adds one refusal condition and one more source of renewal freshness: a verified, unexpired, higher-nonce git re-sign. It adds no git operation, and it never allows a write that is refused today. The worst case is slower failover from a holder that signed a renewal and then died, which now waits for the presumed-dead window to lapse, exactly as it would if the renewal had arrived over the tunnel. It runs only on the eligibility-decided claim. It never refuses a reclaim of this machine's own lease, and never acts on a record whose signature fails. At worst, a claim is delayed by one tick, and only when a validly signed, later re-sign of the same lease exists.
 - **The merge fix keeps each holder's latest re-sign.** It never changes the epoch. Between two holders at the same epoch, which should not occur, the winner is decided by machine id instead of signature bytes.
 - **Signatures.** The claim check verifies the committed record before refusing on it. Today's read path (`effectiveView` over `store.read()`) does not verify, and this spec does not change that. Anyone who can write to the git remote could already hold off claims with a higher epoch.
 
@@ -144,20 +149,26 @@ All four sites are inside `try` blocks today, so a thrown failure reaches the ex
   - `expected = null` behaves exactly as today.
   - A higher committed epoch is refused, as today.
 - **Claim fix (unit, coordinator).**
-  - A refusal while the holder was presumed dead or not renewing ends the call with no claim.
-  - The holder is not claimable on presumed-dead or not-renewing grounds until the refused-against record's expiry, and is claimable on expiry right after it.
-  - A refusal against an already-expired record (a tombstone or a run-out window) holds nothing, and the next tick may claim on expiry.
+  - A refusal ends the call with no claim.
+  - Case 1, renewal seen before deciding: a verified, unexpired, higher-nonce git re-sign stamps renewal freshness, and the holder is not presumed dead, so there is no claim.
+  - Case 2, renewal seen during the write: the claim is refused, and the next tick sees the stamped renewal and makes no claim.
+  - A restart between the two passes still ends in no claim.
+  - A re-read with no higher nonce stamps nothing, and a holder that stops renewing becomes presumed dead on today's schedule.
+  - An expired record (a tombstone or a run-out window) stamps nothing, and the lease is claimable on expiry.
+  - A record with a bad signature stamps nothing.
   - A consent handover during an active renewal still succeeds, because the consent paths pass `null`.
   - A source scan pins that only `acquireIfEligible` passes `expected`.
 - **Claim fix (integration, real git with a local bare remote).**
   - (a) The holder renews at epoch N before the claimant's pull, while the claimant decided on the pre-renewal view: refused.
   - The holder still holds in case (a).
-  - The test log records that a renewal pushed after the comparison is still rejected by today's non-fast-forward rule. The later-merge and lost-acknowledgment hazards are named as CMT-083 requirements and not asserted here.
+  - (b) The holder's renewal is acknowledged by the remote after the claimant's comparison. The claimant's push is then rejected as non-fast-forward, and the remote's lease is the holder's renewal.
+  - The later-merge and lost-acknowledgment hazards are named as CMT-083 requirements and not asserted here.
 - **`mergeLease` (unit).**
   - A same-holder fixture where the older record has the larger signature: the older record loses.
   - Three same-epoch records (two from holder A with different nonces, one from holder B), merged in all six orders, give one winner.
   - A shortened window with a higher nonce beats the longer window with a lower one.
   - `resolveRegistryConflict` with two re-signs keeps the higher nonce.
+- **Spawn (real tmux, throwaway agent):** a wrapper script that ignores `SIGTERM` and sleeps 30 seconds stands in for `tmux new-session`. The thread resumes within 10 seconds plus a small margin, measured by a 100 ms timer. The same check runs for `show-environment`.
 - **Spawn (unit, fake tmux):**
   - A timeout where the session carries this attempt's id continues.
   - A same-name session with another id, or none, fails.
@@ -185,7 +196,8 @@ Every test file touched is run whole on the exact pushed tree before a test-line
 | Claim refusal on a later re-sign | invariant; basis: irreversible-consequence; evidence: a claim written over a re-sign its decision did not see takes a live holder's lease, so two machines can both act as holder | refuse when same epoch, same holder, higher nonce, valid signature, holder not this machine |
 | Claim refusal freshness field | invariant; basis: enumerable-domain; evidence: nonces rise strictly per holder and are signed (LeaseCoordinator nextNonce; tombstone comment "strictly > our last renewal nonce"), while expiry can move either way (renewToTtlNow shortens it, a tombstone sets it to now) | nonce, never expiry |
 | Claim refusal scope | invariant; basis: external-constraint; evidence: consent, handback, decommission and contested-win paths act once on an authorized or named claim (handback spends its token first), and the coordinator's view can be newer than git on tunnel machines | only acquireIfEligible passes expected; never refuses this machine's own lease; never refuses on an older committed record |
-| Refusal hold | invariant; basis: irreversible-consequence; evidence: acquireIfEligible retries a lost claim in the same call, and presumed-dead or not-renewing signals do not move on a git renewal, so without a hold the refusal is undone on the next pass; the hold ends at the refused-against record's signed expiresAt, after which today's expiry rule applies | end the call; hold presumed-dead and not-renewing claims until that expiry; nothing held for an expired record |
+| Git re-sign as renewal freshness | invariant; basis: irreversible-consequence; evidence: presumed-dead with liveness on is router receipt or renewal freshness (leaseLiveness.ts), and only tunnel observations stamp freshness today, so a claimant can take a lease the holder signed and is still inside | stamp freshObservedMonoMs on a verified, unexpired, higher-nonce git re-sign; lapses on today's window and never past the record's expiry |
+| Refusal ends the call | invariant; basis: irreversible-consequence; evidence: acquireIfEligible retries a lost claim in the same loop, so a refusal must end the call or the retry can claim | return false on stale-renewal |
 | Same-epoch lease order in mergeLease | invariant; basis: irreversible-consequence; evidence: the signature-bytes tie can keep an older re-sign (a long window the coordinator shortened, or a tombstoned lease), and a pairwise rule can diverge across three replicas | total order: epoch, holder, nonce, signature |
 | Blocking diagnosis | judgment-candidate; floor: no diagnosis; arbiter: accumulators with no threshold, a ring of 32 named entries over 1 s, covered fraction logged | changes nothing the server does |
 | Line thresholds | judgment-candidate; floor: no line; arbiter: every synchronous network git call gets start and end lines, and local calls get an end line over 2 s | server process only |
@@ -204,7 +216,7 @@ Every test file touched is run whole on the exact pushed tree before a test-line
 
 1. The scope is the diagnosis, the claim fix, the merge tie fix and the spawn timeouts. The async lease write moves to CMT-083 (dedicated lease ref, draft due 2026-12-04). Decided (CoS 338b098e).
 2. The diagnosis changes no verdict and no recovery. Decided.
-3. The claim fix runs only on `acquireIfEligible`. It refuses only on a validly signed, higher-nonce re-sign of the same lease by another holder. A refusal ends the call and holds presumed-dead and not-renewing claims until the refused-against record's signed expiry. The claim's commit and push are unchanged; the post-comparison race, the rejected-claim commit and the lost acknowledgment go to CMT-083. Decided.
+3. The claim fix runs only on `acquireIfEligible`. It refuses only on a validly signed, higher-nonce re-sign of the same lease by another holder. A verified, unexpired, higher-nonce git re-sign stamps renewal freshness, as a tunnel observation does. A refusal ends the call. The claim's commit and push are unchanged; the post-comparison race, the rejected-claim commit and the lost acknowledgment go to CMT-083. Decided.
 4. `mergeLease` uses a total order: epoch, holder, nonce, signature. Decided.
 5. The spawn calls carry an attempt id and get a 10 s client timeout. The attempt id decides the result. There is no recheck sleep and no late kill. Decided (CoS ea5bedff).
 6. Everything ships on, with no switch, because each part only adds logging, refuses an unsafe action, or bounds an unbounded call. Decided.
@@ -218,10 +230,10 @@ Every test file touched is run whole on the exact pushed tree before a test-line
 - **dark-window:** not applicable: every part ships on, because each one only logs, refuses an unsafe claim, keeps each holder's latest re-sign, or bounds an unbounded call.
 - **test-agent-live:** the claim-fix integration test on two coordinators sharing a real bare remote, and a spawn on a throwaway agent with a tmux wrapper that delays `new-session` past 10 s.
 - **dev-agent-live:** Echo's Studio and M5 from release. Check the first diagnosis line on the next logged gap, and the stale-renewal refusal count.
-- **graduation criterion:** not applicable: no switch to graduate. A review on 2026-12-15, registered as a tracked commitment when the PR merges, counts two things on development agents:
+- **graduation criterion:** not applicable: no switch to graduate. A review on 2026-12-15, registered as a tracked commitment when the PR merges, counts three things on development agents:
   - diagnosis lines on logged gaps;
   - `stale-renewal` refusals, each logged with the refused-against holder and nonce. The next `acquireIfEligible` decision line also carries the nonce it decided on, so a reviewer can check that each refusal was followed by a pass that did not claim, or by a claim at a later lease state;
-  - holds that ran to their expiry without the holder renewing again, which would show a holder that really did stop.
+  - renewal-freshness stamps taken from git, by holder.
 - **fleet:** on at release, with the rest of the release.
 - **ladder:** not applicable: on-by-default lease safety and diagnosis fixes with no switch.
 
@@ -231,6 +243,7 @@ Every test file touched is run whole on the exact pushed tree before a test-line
 - **Changing the sleep/stall verdict from the diagnosis.** Deferred. It needs operating-system suspend evidence, and on macOS the clock behaviour during sleep could not be measured during review. The diagnosis alone answers the question the 09:05 freeze left open.
 - **Byte-for-byte expected-lease check.** Rejected for the claim fix: tunnel-medium machines legitimately decide from a view newer than git.
 - **Freshness by expiry.** Rejected in narrow round 1: a shortened window and a tombstone are newer but expire sooner.
+- **Holding claims until the refused-against record's expiry (narrow revision 4).** Rejected in narrow round 4. The hold depended on when the claimant saw the renewal, did not survive a restart, and could outlive a later shortening. Treating a verified git re-sign as renewal freshness fixes the cause instead.
 - **Binding the claim push to the inspected commit and undoing a rejected claim commit (narrow revision 3).** Rejected in narrow round 3, and moved to CMT-083: on the shared working copy, a forced push with an expectation can overwrite history after a half-failed pull, the `push -u` fallback skips the expectation, and a reset can fail or race.
 - **Applying the check on the consent and decommission paths.** Rejected in narrow round 1: those paths act once on an authorized takeover, so a refusal would just fail the handover.
 - **Sunset:** none. These are permanent fixes.
@@ -239,5 +252,9 @@ Every test file touched is run whole on the exact pushed tree before a test-line
 
 - Post-Mortem reads the diagnosis lines when a freeze or a lease lapse is next investigated, alongside the PR 4106 lease-lapse records.
 - The Chief of Staff receives the stale-renewal refusal count at the 2026-12-15 review.
-- CMT-083 (owner Echo, draft due 2026-12-04) carries the async lease write, starting from revision 7 and round 7's findings.
+- CMT-083 (owner Echo, draft due 2026-12-04) carries the async lease write, starting from revision 7 and round 7's findings. Its first requirements are:
+  - the git-sync job pushing this machine's sequence number backwards;
+  - a renewal reaching the remote after a claim's comparison;
+  - a rejected claim commit that a later sync merges and publishes;
+  - a claim push whose acknowledgment is lost.
 - Throughput owns the test line. The drills use throwaway agents and no shared test-line slot.
