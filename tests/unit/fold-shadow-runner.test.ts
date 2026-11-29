@@ -122,6 +122,31 @@ describe('runShadowFoldOnStop', () => {
     expect(h.events.filter((e) => e.startsWith('model FoldAudit'))).toHaveLength(1);
   });
 
+  it('an armed wait is cancelled when the inject fails or throws; the arm happens before the inject', async () => {
+    for (const mode of ['false', 'throw'] as const) {
+      const h = harness();
+      const order: string[] = [];
+      let cancelled = 0;
+      h.d.session.armTurnWait = async () => { order.push('arm'); return { reply: new Promise<string | null>(() => undefined), cancel: () => { cancelled++; } }; };
+      h.d.session.inject = async () => { order.push('inject'); if (mode === 'throw') throw new Error('tmux gone'); return false; };
+      await runSampled(h.d).catch(() => null);
+      expect(order).toEqual(['arm', 'inject']);
+      expect(cancelled).toBe(1);
+      expect(listFoldMarkers(h.stateDir)).toEqual([]);
+    }
+  });
+
+  it('an unknown transcript boundary aborts before any inject', async () => {
+    const h = harness();
+    let injected = 0;
+    h.d.session.armTurnWait = async () => { throw new Error('reply-boundary-unknown'); };
+    h.d.session.inject = async () => { injected++; return true; };
+    const row = await runSampled(h.d);
+    expect(row).toMatchObject({ outcome: 'aborted', reason: 'reply-boundary-unknown' });
+    expect(injected).toBe(0);
+    expect(listFoldMarkers(h.stateDir)).toEqual([]);
+  });
+
   it('switch off, another engine or a non-topic key ⇒ nothing at all', async () => {
     const h = harness();
     expect(await runShadowFoldOnStop({ ...h.d, enabled: () => false }, SESSION)).toBeNull();
