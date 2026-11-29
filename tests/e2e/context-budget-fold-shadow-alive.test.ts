@@ -145,7 +145,7 @@ describe('the shadow fold runner on the production trigger path', () => {
         }, hasLiveToolShell: () => false, hasActiveSubagents: () => false, pendingInjection: () => false, inject: (_session, request) => {
           submitted = true;
           if (foreground) return true;
-          const wrapped = '<pasted_content id="1">\n' + request + '\n</pasted_content id="1">';
+          const wrapped = '\n\n<pasted_content id="e190">\n' + request + '\n</pasted_content id="e190">\n';
           const records = [
             { type: 'data-flow-records' },
             { type: 'user', uuid: 'handoff-request', parentUuid: 'e-last', message: { content: wrapped } },

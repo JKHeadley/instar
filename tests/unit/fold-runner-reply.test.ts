@@ -150,6 +150,8 @@ describe('handoffRequestId reads only the generated first line', () => {
       return findHandoffReply(tail, 'F-r1', null, request, expectedParent).text;
     };
     expect(read(wrap(request))).toBe('HANDOFF');
+    expect(read('\n\n' + wrap(request) + '\n')).toBe('HANDOFF');
+    expect(read(request + '\n')).toBe('');
     expect(read(wrap(request, '2'))).toBe('');
     expect(read(wrap(request + '\nunsolicited text'))).toBe('');
     expect(read(wrap(request) + '\nextra text')).toBe('');

@@ -1,0 +1,18 @@
+{
+  "version": 2,
+  "slug": "context-budget-practice-fold",
+  "sessionId": "537bc337-3b86-4f09-bd72-54936138c4f7",
+  "timestamp": "2026-11-29T23:55:01.514Z",
+  "artifactPath": "upgrades/side-effects/context-budget-practice-fold.md",
+  "artifactSha256": "0341fe82e989669f373169a488c9cc348bbdc800f40904a68222323cf9dadb6c",
+  "specPath": "docs/specs/context-budget-layered-summaries.md",
+  "coveredFiles": [
+    "src/core/PostUpdateMigrator.ts",
+    "src/monitoring/foldShadowRunnerBoot.ts"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "The change recognizes outer whitespace in a native paste wrapper while preserving the exact handoff body and parent.",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

@@ -22597,7 +22597,7 @@ if [ "\$HOOK_FRAMEWORK" = "claude-code" ] && [[ "\$HOOK_INPUT" == *"[internal: c
   CB_REQUEST_FOLD=\$(printf '%s' "\$HOOK_INPUT" | python3 -c '
 import json, re, sys
 prompt = json.load(sys.stdin).get("prompt", "")
-request = re.match(r"(?:<pasted_content id=\\x22[A-Za-z0-9_-]+\\x22>\\r?\\n)?\\[internal: context-budget handoff request, fold ([A-Za-z0-9_-]+), request ", prompt)
+request = re.match(r"(?:<pasted_content id=\\x22[A-Za-z0-9_-]+\\x22>\\r?\\n)?\\[internal: context-budget handoff request, fold ([A-Za-z0-9_-]+), request ", prompt.lstrip())
 if request:
     print(request.group(1))
 ' 2>/dev/null)
@@ -22616,7 +22616,7 @@ try:
     marker = json.load(open(sys.argv[1]))
     event = json.load(sys.stdin)
     prompt = event["prompt"]
-    envelope = re.match(r"(?:<pasted_content id=\\x22[A-Za-z0-9_-]+\\x22>\\r?\\n)?\\[telegram:(\\d+)(?:\\s|\\])", prompt)
+    envelope = re.match(r"(?:<pasted_content id=\\x22[A-Za-z0-9_-]+\\x22>\\r?\\n)?\\[telegram:(\\d+)(?:\\s|\\])", prompt.lstrip())
     session = event["session_id"]
     proof = marker["foregroundProof"]
     if re.fullmatch(r"[0-9a-f]{48}", proof) and envelope and envelope.group(1) == marker["topicKey"] and re.fullmatch(r"[A-Za-z0-9_-]{1,128}", session):

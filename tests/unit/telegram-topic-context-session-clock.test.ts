@@ -61,10 +61,10 @@ describe('telegram-topic-context.sh — session-clock query injection', () => {
     expect(run(handoff).stdout).toBe('');
     expect(run('[telegram:99] other topic').stdout).toBe('');
     expect(fs.existsSync(receipt)).toBe(false);
-    expect(run('<pasted_content id="1">\n[telegram:42] next turn\n</pasted_content id="1">').status).toBe(0);
+    expect(run('\n\n<pasted_content id="1">\n[telegram:42] next turn\n</pasted_content id="1">\n').status).toBe(0);
     expect(JSON.parse(fs.readFileSync(receipt, 'utf8'))).toEqual({ event: 'ForegroundFoldPrompt', session_id: 'native', foregroundProof: '0'.repeat(48) });
     SafeFsExecutor.safeRmSync(marker, { operation: 'test: clear fold marker' });
-    expect(JSON.parse(run(handoff).stdout)).toMatchObject({ decision: 'block' });
+    expect(JSON.parse(run('\n\n<pasted_content id="e190">\n' + handoff + '\n</pasted_content id="e190">\n').stdout)).toMatchObject({ decision: 'block' });
   });
 
   it('the generated hook is syntactically valid bash (guards against a template-escaping slip)', () => {

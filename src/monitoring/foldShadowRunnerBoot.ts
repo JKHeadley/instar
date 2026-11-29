@@ -91,7 +91,7 @@ async function readTail(file: string, max: number): Promise<string | null> {
 
 /** Claude Code wraps long terminal pastes in a single, paired envelope. */
 function unwrapHandoffPaste(text: string): string {
-  const paste = /^<pasted_content id="([A-Za-z0-9_-]+)">\r?\n([\s\S]*)\r?\n<\/pasted_content id="\1">(?![\s\S])/.exec(text);
+  const paste = /^<pasted_content id="([A-Za-z0-9_-]+)">\r?\n([\s\S]*)\r?\n<\/pasted_content id="\1">(?![\s\S])/.exec(text.trim());
   return paste?.[2] ?? text;
 }
 

@@ -1,0 +1,99 @@
+{
+  "ts": "2026-11-29T23:57:43.425Z",
+  "slug": "context-budget-practice-fold",
+  "headCommit": "dd6473d969a8df8ce91b8960d85a7d4030473b1e",
+  "suggestedTier": 2,
+  "declaredTier": 2,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "irreversibility: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator",
+    "migration / fleet-rollout surface: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator (fleet migration machinery)"
+  ],
+  "belowFloor": false,
+  "files": 2,
+  "loc": 6,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/core/PostUpdateMigrator.ts",
+      "src/monitoring/foldShadowRunnerBoot.ts"
+    ],
+    "addedLines": 3,
+    "deletedLines": 3
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "The change recognizes outer whitespace in a native paste wrapper while preserving the exact handoff body and parent.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-11-29T23-55-01-514Z-context-budget-practice-fold-20f5c9c2.json",
+      "hash": "8c07c15c25e8ecc9159e348d0cb2008cdf430faf",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/context-budget-practice-fold.md",
+      "hash": "e4d52fd94303a327b883e900df173f3b8b834d2f",
+      "stagedHash": "e4d52fd94303a327b883e900df173f3b8b834d2f"
+    },
+    "spec": {
+      "path": "docs/specs/context-budget-layered-summaries.md",
+      "hash": "d9b62412a051afef04abb0e18b3047c3c81b8e3c",
+      "stagedHash": "d9b62412a051afef04abb0e18b3047c3c81b8e3c",
+      "staged": false,
+      "convergenceReport": {
+        "path": "docs/specs/reports/context-budget-layered-summaries-convergence.md",
+        "stagedHash": "0db6e4dff7a5c2cf592d5afd5413728e0be48c4e"
+      }
+    },
+    "template": "a33b7e354c2b936bb350305efddc4de1f6e1d658",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 231
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 213
+      },
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": {
+        "present": true,
+        "chars": 251
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 222
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 184
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 103
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/core/PostUpdateMigrator.ts",
+        "added": 2,
+        "deleted": 2,
+        "baseBlob": "94da2e6032bb0c5484748f41beb9d27b696ab34b",
+        "stagedBlob": "9ffd63f24bd6fd600ae7ae66cb04d907da2ac7c6"
+      },
+      {
+        "path": "src/monitoring/foldShadowRunnerBoot.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "7bbad4d6aa899bad73edbb6c4d285be35286e5b8",
+        "stagedBlob": "3841f29bca33e0319d92ef35db840fe176c52fe3"
+      }
+    ]
+  }
+}

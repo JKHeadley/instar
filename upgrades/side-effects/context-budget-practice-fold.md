@@ -45,3 +45,9 @@ The Studio's Claude Code 2.1.332 session emitted Stop before writing the final a
 A known Bash background task can lose its completion notice. Its stale start ceases to block shadow practice after 15 minutes only when a fresh process check reports no tool shell. Unknown starts and other task types remain blocking. The live process and helper checks remain active.
 
 The independent second pass found that the general process probe could report false without observing a pane. The fold now requests a strict result. Missing, malformed, ambiguous, or unobserved pane PIDs leave task evidence unknown. The reviewer concurred after the correction.
+
+## Native paste whitespace
+
+The third Studio practice reached injection on the correct duration parent. The matcher missed Claude Code's blank lines outside the paired paste wrapper. It now trims only the text it tries as a wrapper. The extracted request still has to match exactly and an unwrapped request keeps its original bytes. The prompt hook tolerates leading whitespace when recognizing a stale handoff or a Telegram envelope.
+
+The independent second pass confirmed that only the outer envelope is normalized, exact request-body and parent checks still apply, and the stale-prompt regression exercises the padded wrapper. Fresh-install hook registration is tracked by Easy Setup.
