@@ -1,0 +1,42 @@
+{
+  "version": 3,
+  "slug": "test-machine-version-self-heal-lead",
+  "sessionId": "374bb5ad-c885-45ea-943f-5043cf97b8bf",
+  "timestamp": "2026-11-29T05:38:36.624Z",
+  "artifactPath": "upgrades/side-effects/test-machine-version-self-heal-lead.md",
+  "artifactSha256": "4107052cced35e3236800abed2f37a81bd14fb2cb912d098b41c7d75c3c1768b",
+  "specPath": "docs/specs/test-machine-version-self-heal.md",
+  "coveredFiles": [
+    "src/core/machineCoherenceAdvert.ts",
+    "src/core/verifierAdvertShape.ts",
+    "src/data/stageBCertifiedSet.ts",
+    "src/localVerify/lineSteward/verifierAdvert.ts",
+    "src/localVerify/lineSteward/verifierComponents.ts",
+    "upgrades/side-effects/test-machine-version-self-heal-lead.md"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "Follow-up to the lead-half commit: the advert block shape moves to a pure core module so the Stage-B certified closure stays out of the Local Verify policy tree; no behaviour change, same spec",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "toolchain": {
+    "buildSkill": {
+      "name": "instar-dev",
+      "version": "2a81a1438e62",
+      "verified": true
+    },
+    "reviewSkills": [
+      {
+        "name": "spec-converge",
+        "outcome": "converged",
+        "verified": false,
+        "iterations": 6
+      }
+    ],
+    "convergence": {
+      "reportPath": "docs/specs/reports/test-machine-version-self-heal-convergence.md",
+      "iterations": 6,
+      "verified": true
+    }
+  }
+}

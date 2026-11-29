@@ -29,14 +29,10 @@ describe('META: Stale version reporting prevention', () => {
       'utf-8',
     );
 
-    // The health endpoint block should use ProcessIntegrity, not ctx.config.version
-    // Find the health endpoint section
-    const healthStart = routesSrc.indexOf("router.get('/health'");
-    const healthEnd = routesSrc.indexOf("router.get('/'", healthStart + 1);
-    const healthBlock = routesSrc.slice(healthStart, healthEnd > 0 ? healthEnd : healthStart + 5000);
-
-    // Should reference ProcessIntegrity
-    expect(healthBlock).toContain('ProcessIntegrity');
+    // Read the full route registration so added diagnostics cannot hide the version logic.
+    const healthRoute = routesSrc.match(/^  router\.get\('\/health', [\s\S]*?^  \}\);$/m);
+    expect(healthRoute?.[0]).toContain('const integrity = ProcessIntegrity.getInstance();');
+    expect(healthRoute?.[0]).toContain('base.version = integrity.runningVersion;');
   });
 
   it('routes.ts imports ProcessIntegrity', () => {

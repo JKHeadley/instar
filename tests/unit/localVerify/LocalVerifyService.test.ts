@@ -1497,6 +1497,27 @@ describe('rule (b): a pending update pauses NEW starts so the queue cannot hold 
     expect(s.spawned).toHaveLength(2);
   });
 
+  it('the Line Steward\'s pause closes new starts through the same seam and releases them when cleared', async () => {
+    const s = setup({ views: { 1: view(), 2: view({ headRefOid: sha('c') }) } });
+    let paused = true;
+    s.svc.setStewardPause(() => paused);
+    await s.svc.request(1);
+    await s.svc.tick();
+    expect(s.spawned).toHaveLength(0); // admission closed: the steward is at its idle point
+    expect(s.svc.restartHolds(4 * 3_600_000)).toEqual([]); // nothing in flight: drained
+    paused = false;
+    await s.svc.tick();
+    await s.flush();
+    expect(s.spawned).toHaveLength(1);
+    // A steward pause that throws never pauses the line by accident.
+    s.svc.setStewardPause(() => { throw new Error('steward gone'); });
+    await s.svc.request(2);
+    await s.finish(0, ok(record()));
+    await s.svc.tick();
+    await s.flush();
+    expect(s.spawned).toHaveLength(2);
+  });
+
   it('starts are not paused when something else delays the restart anyway', async () => {
     const s = setup({ views: { 1: view() } });
     s.svc.setUpdatePendingProvider(() => pending({ otherBlockers: true }));

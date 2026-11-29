@@ -58,6 +58,7 @@ import type { DiagnosisPeerClient, DiagnosisPeerRequest } from './failedFileDiag
 import { MainHealth, MAIN_HEALTH_LIMITS, MAIN_VERIFY_LIMITS, releaseCollapsesInto, type CommitInfo, decideMainEnqueue, decideMainErrorRetry, decideMainHeadEnqueue, decideMainRearmAfterGreen, noteHeadSuperseded, oldestUnverifiedAfterGreen, supersededAtFor, type MainHealthSnapshot } from './mainHealth.js';
 import { isMergeEligible } from '../../scripts/local-verify-floor.mjs';
 import { IMPORT_RELATED_RERUN, LOCAL_VERIFY_DEADLINES, LOCAL_VERIFY_LIMITS, computePolicyHash } from './policy.js';
+import { readPeerDrain, type PeerDrainView } from './peerDrain.js';
 import { boundedHead } from '../core/boundedInput.js';
 import { WaitingList, type Waiter } from './waitingList.js';
 import { OPERATOR_QUEUE_LIMITS, OperatorQueueStore, bootReason, holdReminderDue, isValidTime, safeIso, type OperatorRecord, type SavedQueueEntry } from './operatorQueue.js';
@@ -256,11 +257,13 @@ export const QUEUE_PRIORITY = Object.freeze({ main: MAIN_VERIFY_LIMITS.priority,
  */
 export const THROUGHPUT_AGING_MS = 90 * 60_000;
 
+const MAX_QUEUE_CAP = 30;
+
 /** The queue cap an entry of this priority is admitted under: labelled throughput work gets a bounded overflow. */
-export function capFor(priority: number): number {
+export function capFor(priority: number, queueCap: number = LOCAL_VERIFY_LIMITS.queueCap): number {
   return priority === QUEUE_PRIORITY.mergeThroughput
-    ? LOCAL_VERIFY_LIMITS.queueCap + LOCAL_VERIFY_LIMITS.throughputOverflow
-    : LOCAL_VERIFY_LIMITS.queueCap;
+    ? queueCap + LOCAL_VERIFY_LIMITS.throughputOverflow
+    : queueCap;
 }
 
 /** The stored priority for a PR entry, from its labels. */
@@ -914,6 +917,16 @@ export class LocalVerifyService {
   private readonly seams: LocalVerifyServiceSeams;
   /** Late-bound rule (b) source (the AutoUpdater is wired after the service is built). */
   setUpdatePendingProvider(fn: (() => UpdatePendingState | null) | null): void { this.updateProvider = fn; }
+  /** test-machine-version-self-heal B2: the Line Steward closes admission through the same pause the updater uses. */
+  setStewardPause(fn: (() => boolean) | null): void { this.stewardPause = fn; }
+  /**
+   * B2 drain: no run in flight or starting, no peer run, no foreign suite holder. Read by the steward AFTER its
+   * pause is set, so nothing can be admitted between the two (the pause is not folded in here, unlike slotBusy).
+   */
+  drained(): boolean {
+    return !this.inFlight && !this.starting && this.peerState.current?.state !== 'running' && this.seams.foreignSuiteHolders().length === 0;
+  }
+  private stewardPause: (() => boolean) | null = null;
   private readonly now: () => number;
   private readonly policyHash: string;
   private readonly queue: QueueEntry[] = [];
@@ -1036,6 +1049,8 @@ export class LocalVerifyService {
   private failFastEnabled: (() => boolean) | null = null;
   /** `monitoring.localVerify.importRelatedRerun`, read live when a run starts or is dispatched. Absent ⇒ off. */
   private importRelatedRerunEnabled: (() => boolean) | null = null;
+  private queueCapSetting: (() => unknown) | null = null;
+  private warnedInvalidQueueCap = false;
   private namedFlakeRetryEnabled: (() => boolean) | null = null;
   private runLogsSweptAt = 0;
   /** `monitoring.localVerify.likelyFailingFirst`, read live at the start of each verify this machine runs. Absent ⇒ off. */
@@ -1140,6 +1155,7 @@ export class LocalVerifyService {
       }, {
         now: this.now, mode: () => this.peerRoleOn() ? mode() : 'off',
         fullVerifyBusy: () => this.isDiagnosisCapacityBusy(), updatePending: () => this.notePause(),
+        draining: () => { const d = this.peerDraining(); if (d) this.noteDrainRefusal('peer-diagnose', null); return d; },
         prView: (pr) => this.seams.prView(pr), baseHead: (ref) => this.seams.baseHead?.(ref) ?? Promise.resolve(null),
         isPrOpen: (pr) => this.seams.isPrOpen(pr), spawnRun: (arg) => this.seams.spawnRun(arg),
         currentLease: () => { const live = this.leaseState(); return { holdsLease: live.holds, holderMachineId: live.holder, leaseEpoch: live.epoch }; },
@@ -1244,6 +1260,26 @@ export class LocalVerifyService {
 
   /** Late-bind the live `monitoring.localVerify.importRelatedRerun` switch (spec local-verify-import-related-rerun.md). */
   setImportRelatedRerunEnabled(fn: (() => boolean) | null): void { this.importRelatedRerunEnabled = fn; }
+
+  setQueueCap(fn: () => unknown): void { this.queueCapSetting = fn; }
+
+  private queueCap(): number {
+    const value = this.queueCapSetting?.();
+    const valid = typeof value === 'number' && Number.isInteger(value)
+      && value >= LOCAL_VERIFY_LIMITS.queueCap && value <= MAX_QUEUE_CAP;
+    if (value === undefined || valid) {
+      this.warnedInvalidQueueCap = false;
+    } else if (!this.warnedInvalidQueueCap) {
+      this.warnedInvalidQueueCap = true;
+      this.audit({
+        event: 'invalid-queue-cap',
+        setting: 'monitoring.localVerify.queueCap',
+        fallback: LOCAL_VERIFY_LIMITS.queueCap,
+        maximum: MAX_QUEUE_CAP,
+      });
+    }
+    return valid ? value : LOCAL_VERIFY_LIMITS.queueCap;
+  }
 
   setNamedFlakeRetryEnabled(fn: () => boolean): void { this.namedFlakeRetryEnabled = fn; }
 
@@ -1561,7 +1597,7 @@ export class LocalVerifyService {
       // push ordinary entries that were legitimately queued below the cap out of the queue.
       // +1: the run interrupted by the restart comes back at the head on top of a full overflow.
       // Entries an operator front or release admitted over the cap are restored too (their own bounded overflow).
-      if (this.prQueueLength() >= capFor(QUEUE_PRIORITY.mergeThroughput) + 1 + this.operatorRestoreAllowance()) { drops['queue-full']++; continue; }
+      if (this.prQueueLength() >= capFor(QUEUE_PRIORITY.mergeThroughput, MAX_QUEUE_CAP) + 1 + this.operatorRestoreAllowance()) { drops['queue-full']++; continue; }
       const entry: QueueEntry = {
         id: crypto.randomBytes(6).toString('hex'), pr: e.pr, headSha: e.headSha,
         // The saved base, never the PR view's `baseRefOid`: that is the base as of the PR's last
@@ -2009,18 +2045,19 @@ export class LocalVerifyService {
     // Queue controls: an operator front or release admits into a full queue within its own
     // bounded overflow, and below the cap it does not wait behind the waiting list.
     const operatorAdmit = opts.operator && this.queueControlsOn() ? opts.operator : null;
+    const queueCap = this.queueCap();
     let operatorOverCap = false;
     // A pushed head re-queued in its kept place replaces an entry that was already admitted:
     // it is never refused for capacity (it would otherwise lose its place while the overflow is in use).
     if (operatorAdmit) {
-      if (!keptPlace && this.prQueueLength() >= LOCAL_VERIFY_LIMITS.queueCap) {
+      if (!keptPlace && this.prQueueLength() >= queueCap) {
         if (this.operatorOverflowUsed() >= OPERATOR_QUEUE_LIMITS.overflow) {
           this.audit({ event: 'operator-overflow-full', pr, by: operatorAdmit, used: this.operatorOverflowUsed(), max: OPERATOR_QUEUE_LIMITS.overflow });
           return { ok: false, code: 'overflow-full' };
         }
         operatorOverCap = true;
       }
-    } else if (!keptPlace && this.prQueueLength() >= LOCAL_VERIFY_LIMITS.queueCap) {
+    } else if (!keptPlace && this.prQueueLength() >= queueCap) {
       // A queue full of HELD entries must not refuse the repair that would release them: a
       // repair candidate is admitted past the cap while the hold is active. There is no
       // second cap: candidates past it are bounded only by the open PRs that touch, name
@@ -2035,7 +2072,7 @@ export class LocalVerifyService {
       const agedWaiter = !replayPriority && !repair && requestedPriority !== QUEUE_PRIORITY.mergeThroughput
         && this.waiterAged(pr);
       const throughput = !replayPriority && !repair && (requestedPriority === QUEUE_PRIORITY.mergeThroughput || agedWaiter)
-        && this.prQueueLength() < capFor(QUEUE_PRIORITY.mergeThroughput);
+        && this.prQueueLength() < capFor(QUEUE_PRIORITY.mergeThroughput, queueCap);
       if (!repair && !throughput) {
         // fb-7fde7f49-8ee: the refusal keeps a place in line (replays keep their own durable admission).
         const w = replayPriority ? null : this.waiting.refused(pr);
@@ -2052,11 +2089,11 @@ export class LocalVerifyService {
       // eligible cannot hold a slot empty. A labelled throughput PR, a replay and the one-shot
       // red→green failure re-run are admitted exactly as before (nothing would offer the re-run
       // again); a repair needs a red `main`, when the list reserves nothing.
-      const ahead = this.waitingAhead(pr);
+      const ahead = this.waitingAhead(pr, queueCap);
       if (ahead.length > 0) {
         const w = this.waiting.refused(pr);
         this.audit({ event: 'queue-full-waiting', pr, firstRefusedAt: w.firstRefusedAt, refusals: w.refusals,
-          waitPosition: ahead.length + 1, ahead: ahead.slice(0, 5).map((x) => x.pr), freeSlots: LOCAL_VERIFY_LIMITS.queueCap - this.prQueueLength() });
+          waitPosition: ahead.length + 1, ahead: ahead.slice(0, 5).map((x) => x.pr), freeSlots: queueCap - this.prQueueLength() });
         return { ok: false, code: 'queue-full' };
       }
     }
@@ -2116,10 +2153,10 @@ export class LocalVerifyService {
    * `main` is not healthy (nothing is offered then) or nothing is queued (the verifier must
    * never sit idle for a reservation), or when there are more free slots than waiters ahead.
    */
-  private waitingAhead(pr: number): Waiter[] {
+  private waitingAhead(pr: number, queueCap: number): Waiter[] {
     if (!this.health.isHealthy() || this.prQueueLength() === 0) return [];
     const ahead = this.waiting.liveAhead(pr);
-    return ahead.length >= LOCAL_VERIFY_LIMITS.queueCap - this.prQueueLength() ? ahead : [];
+    return ahead.length >= queueCap - this.prQueueLength() ? ahead : [];
   }
 
   /** Service tick: the waiting clock follows `main` health; idle waiters drop; closed or merged PRs leave (bounded batch). */
@@ -2596,8 +2633,13 @@ export class LocalVerifyService {
     if (this.peerState.current?.attemptId === req.attemptId || this.peerState.results.some((r) => r.attemptId === req.attemptId)) {
       return { ok: true, attemptId: req.attemptId };
     }
+    // docs/specs/local-verify-peer-drain.md D2: a drained machine refuses before anything else can
+    // happen, in particular before the diagnosis preempt (a refused offer never kills a running diagnosis).
+    if (this.peerDraining()) { this.noteDrainRefusal('peer-run', req.attemptId); return refuse('peer-busy'); }
     if (this.failedFileDiagnosisPeer?.busy() && !await this.failedFileDiagnosisPeer.preempt('peer-full-verify')) return refuse('peer-busy');
-    const busy = () => !!this.inFlight || !!this.starting || this.peerState.current?.state === 'running' || this.seams.foreignSuiteHolders().length > 0 || !!this.blockedBy;
+    // The drain is part of busy(), so every later re-check (after the PR read, the preempt and the
+    // small-peer headroom wait) refuses a drain written while this offer was awaiting.
+    const busy = () => !!this.inFlight || !!this.starting || this.peerState.current?.state === 'running' || this.seams.foreignSuiteHolders().length > 0 || !!this.blockedBy || this.peerDraining();
     if (busy()) return refuse('peer-busy');
     // Short of memory: back-pressure (the coordinator offers the PR again later or elsewhere).
     // Its own heartbeat already says so; this catches a coordinator reading an older report.
@@ -2628,7 +2670,8 @@ export class LocalVerifyService {
     if (this.peerState.tombstones[req.attemptId] !== undefined) return refuse('attempt-cancelled');
     if (this.peerState.current?.attemptId === req.attemptId) return { ok: true, attemptId: req.attemptId };
     // A diagnostic may have been admitted while the PR read was in flight.
-    // Reclaim it before this full verify records intent or starts its child.
+    // Reclaim it before this full verify records intent or starts its child (never for a drained machine).
+    if (this.peerDraining()) { this.noteDrainRefusal('peer-run', req.attemptId); return refuse('peer-busy'); }
     if (this.failedFileDiagnosisPeer?.busy() && !await this.failedFileDiagnosisPeer.preempt('peer-full-verify')) return refuse('peer-busy');
     if (!this.peerRoleOn() || this.stopped) return refuse('peer-disabled');
     const leaseAfterPreempt = this.leaseState();
@@ -2719,9 +2762,96 @@ export class LocalVerifyService {
     return anc === true;
   }
 
+  // ── Peer drain (docs/specs/local-verify-peer-drain.md) ──
+  /** The current drain episode, kept in memory only (never written back into the drain record). */
+  private drainEpisode: { setAt: string | null; refused: number; heldAttempt: string | null; auditedKinds: Set<string> } | null = null;
+  /** The lapse already audited for this record (one `peer-drain-lapsed` line per record). */
+  private drainLapseAudited: string | null = null;
+
+  /** The drain record as of now, read from disk (no cache: a write is seen by the very next decision). */
+  peerDrainView(): PeerDrainView | null {
+    const read = readPeerDrain(this.cfg.stateDir, this.now());
+    if (!read.view && read.lapsedAt && this.drainLapseAudited !== read.lapsedAt) {
+      this.drainLapseAudited = read.lapsedAt;
+      this.endDrainEpisode('lapsed');
+      this.audit({ event: 'peer-drain-lapsed', lapsedAt: read.lapsedAt });
+    }
+    if (read.view && (!this.drainEpisode || this.drainEpisode.setAt !== read.view.setAt)) {
+      // A drain set again over an existing one (to extend it) closes the old episode with its counters first.
+      if (this.drainEpisode) this.endDrainEpisode('replaced');
+      this.drainEpisode = { setAt: read.view.setAt, refused: 0, heldAttempt: this.peerState.current?.state === 'running' ? this.peerState.current.attemptId : null, auditedKinds: new Set() };
+    }
+    return read.view;
+  }
+
+  peerDraining(): boolean { return this.peerDrainView() !== null; }
+
+  private noteDrainRefusal(kind: 'peer-run' | 'peer-diagnose' | 'helper-slice', attemptId: string | null): void {
+    // Every refusal is counted; only the first of each kind per episode is written to the log (a coordinator
+    // working from a stale status can retry every tick). The total goes out in peer-drain-ended.
+    if (this.drainEpisode) {
+      this.drainEpisode.refused++;
+      if (this.drainEpisode.auditedKinds.has(kind)) return;
+      this.drainEpisode.auditedKinds.add(kind);
+    }
+    this.audit({ event: 'peer-drain-refused', kind, ...(attemptId ? { attemptId } : {}) });
+  }
+
+  /** How the run held when the drain began ended up: finished, cancelled, still running, or none. */
+  private heldRunOutcome(attemptId: string | null): 'none' | 'finished' | 'cancelled' | 'running' {
+    if (!attemptId) return 'none';
+    if (this.peerState.current?.attemptId === attemptId && this.peerState.current.state === 'running') return 'running';
+    if (this.peerState.tombstones[attemptId] !== undefined) return 'cancelled';
+    if (this.peerState.results.some((r) => r.attemptId === attemptId)) return 'finished';
+    return 'none';
+  }
+
+  private endDrainEpisode(how: 'lifted' | 'lapsed' | 'replaced'): void {
+    const ep = this.drainEpisode;
+    if (!ep) return;
+    this.drainEpisode = null;
+    const durationMs = ep.setAt ? Math.max(0, this.now() - Date.parse(ep.setAt)) : null;
+    this.audit({ event: 'peer-drain-ended', how, durationMs, refusedWhileDraining: ep.refused, heldRunOutcome: this.heldRunOutcome(ep.heldAttempt) });
+  }
+
+  /** The state directory the drain record lives under (the route writes it; the service reads it). */
+  stateDirForDrain(): string { return this.cfg.stateDir; }
+  /** The drain route's audit lines go to the same Local Verify log. */
+  auditDrain(event: Record<string, unknown>): void { this.audit(event); }
+
+  /** Called by the drain route after a lift, so the episode's counters are written once. */
+  notePeerDrainLifted(): void { this.endDrainEpisode('lifted'); }
+
+  /**
+   * What the drain route and the owner need: the drain, the run this machine holds, and everything
+   * else that is using the machine. The window is open when `draining` is set, `holdsRun` is null and
+   * `localBusy` is false (docs/specs/local-verify-peer-drain.md D3).
+   */
+  peerDrainStatus(): { draining: PeerDrainView | null; holdsRun: { attemptId: string; pr: number } | null; localBusy: boolean; busyReasons: string[]; isLeaseHolder: boolean; episode: { refusedWhileDraining: number } | null } {
+    const cur = this.peerState.current;
+    const reasons: string[] = [];
+    if (this.inFlight) reasons.push('local-suite-run');
+    if (this.starting) reasons.push('starting-run');
+    if (this.seams.foreignSuiteHolders().length > 0) reasons.push('foreign-suite-holder');
+    if (this.notePause()) reasons.push('restart-pause');
+    if (this.failedFileDiagnosisPeer?.busy()) reasons.push('diagnosis-run');
+    const draining = this.peerDrainView();
+    const lease = this.leaseState();
+    return {
+      draining,
+      holdsRun: cur && cur.state === 'running' ? { attemptId: cur.attemptId, pr: cur.pr } : null,
+      localBusy: reasons.length > 0,
+      busyReasons: reasons,
+      isLeaseHolder: !!this.leaseView && lease.holds,
+      episode: this.drainEpisode ? { refusedWhileDraining: this.drainEpisode.refused } : null,
+    };
+  }
+
   /** Peer side: `GET /local-verify/peer-status`. */
   peerStatus(): PeerStatus & { enabled: boolean } {
     const cur = this.peerState.current;
+    // One read of the drain record per status, so slotBusy and the draining field always agree.
+    const drain = this.peerDrainView();
     const trial = this.smallPeerPolicy(this.cfg.machineId);
     return {
       ...(this.managesSmallPeer(trial) && trial && this.trialPolicyCurrent(trial) ? { smallPeerTrial: trial } : {}),
@@ -2729,7 +2859,8 @@ export class LocalVerifyService {
       inFlight: cur && cur.state === 'running' ? { attemptId: cur.attemptId, pr: cur.pr } : null,
       verifierVersion: this.cfg.verifierVersion,
       policyHash: this.policyHash,
-      slotBusy: !!this.inFlight || !!this.starting || this.seams.foreignSuiteHolders().length > 0 || this.notePause(),
+      slotBusy: !!this.inFlight || !!this.starting || this.seams.foreignSuiteHolders().length > 0 || this.notePause() || drain !== null,
+      ...(drain ? { draining: drain } : {}),
       ...(this.peerSignerKeyHash() ? { signerKeyHash: this.peerSignerKeyHash()! } : {}),
       // Borrowed helpers: this machine's helper events, its helpers and whether it wants the baseline results (absent with no helper).
       ...(this.borrowedCall('peer-status', (s) => s.peerStatusExtras(), {}) as Pick<PeerStatus, 'helperEvents' | 'wantsBaseline' | 'helpers'>),
@@ -3082,11 +3213,14 @@ export class LocalVerifyService {
           h.statusAt = this.now();
           h.status = st;
           if (!st) { this.peerFailure(peer, h, 'status-unreachable'); continue; }
+          // A disabled peer answered: reachable, so it clears the breaker; it takes no work (below).
+          if (st.enabled === false) { noteSuccess(h); continue; }
           this.borrowedCall('peer-status-read', (b) => b.onPeerStatus(peer, { ...(st.helperEvents ? { helperEvents: st.helperEvents } : {}), ...(st.wantsBaseline ? { wantsBaseline: true as const } : {}), ...(st.helpers ? { helpers: st.helpers } : {}) }), undefined);
         }
         const st = h.status;
         const trial = this.smallPeerPolicy(peer.machineId);
         if (trial && JSON.stringify(parseSmallPeerTrialPolicy(st?.smallPeerTrial)) !== JSON.stringify(trial)) continue;
+        if (st?.enabled === false) continue; // fenced: never offered work, never a skew row (the Line Steward names the fence)
         this.notePeerSkew(peer.machineId, h);
         if (!st || st.inFlight || st.slotBusy || st.verifierVersion !== this.cfg.verifierVersion || st.policyHash !== this.policyHash) continue;
         if (!this.peerPinned(peer.machineId, st.signerKeyHash)) continue; // SEC-113 D1: never burn a run whose answer could not be verified
@@ -4171,7 +4305,9 @@ export class LocalVerifyService {
     const plannedRestartPause = restart.pending && (restart.deferredDelivery === true
       || (restart.pendingSinceMs !== null
         && decideUpdatePause({ pending: true, pendingSinceMs: restart.pendingSinceMs, otherBlockers: false }, now, VERIFY_RESTART_HOLD_MS)));
-    const paused = decideUpdatePause(state, now) || plannedRestartPause;
+    let stewardPaused = false;
+    try { stewardPaused = this.stewardPause?.() === true; } catch { stewardPaused = false; } // @silent-fallback-ok — an erroring steward never pauses the line by accident
+    const paused = decideUpdatePause(state, now) || plannedRestartPause || stewardPaused;
     if (this.pausedSince !== null) {
       const dt = Math.max(0, now - this.pausedSince);
       for (const e of this.queue) if (e.kind !== 'main') e.pausedMs = (e.pausedMs ?? 0) + dt;
@@ -5090,7 +5226,7 @@ export class LocalVerifyService {
       seen.add(r.pr);
       // Skipped at the ordinary cap BEFORE asking (an overflow is audited and left failed, as
       // before). Below the cap the re-run is not held back by the waiting list (fb-7fde7f49-8ee).
-      if (this.prQueueLength() >= LOCAL_VERIFY_LIMITS.queueCap) {
+      if (this.prQueueLength() >= this.queueCap()) {
         this.audit({ event: 'rerun-after-green-overflow', pr: r.pr, headSha: r.headSha });
         continue;
       }
@@ -5633,7 +5769,7 @@ export class LocalVerifyService {
     if (this.operatorPresent(pr)) placed = 'already-placed';
     else if (this.waiting.get(pr)) placed = 'waiting-list'; // placed there before a restart: its place is kept
     else if (h.entry) {
-      const full = this.prQueueLength() >= LOCAL_VERIFY_LIMITS.queueCap;
+      const full = this.prQueueLength() >= this.queueCap();
       if (full && this.operatorOverflowUsed() >= OPERATOR_QUEUE_LIMITS.overflow) {
         // The queue and its operator overflow are full: the head of the waiting list, so it takes the next free place.
         // The waiting list holds only the change number, so what the saved entry carried (a re-test
@@ -5971,7 +6107,7 @@ export class LocalVerifyService {
       const heldMs = h.takenAt !== undefined ? Math.max(0, this.now() - h.takenAt) : 0;
       let placed = 'already-placed';
       if (!this.operatorPresent(r.pr) && !this.waiting.get(r.pr)) {
-        if (h.entry && this.prQueueLength() < LOCAL_VERIFY_LIMITS.queueCap) {
+        if (h.entry && this.prQueueLength() < this.queueCap()) {
           this.queue.push(this.entryFromSaved(r.pr, h.entry, heldMs));
           placed = 'queue';
         } else if (h.entry || h.waiter) {
