@@ -1,0 +1,43 @@
+{
+  "version": 3,
+  "slug": "lease-git-off-event-loop",
+  "sessionId": "7aa05388-4869-49b6-9ee6-267f220e6d7a",
+  "timestamp": "2026-11-29T14:38:42.786Z",
+  "artifactPath": "upgrades/side-effects/lease-git-off-event-loop.md",
+  "artifactSha256": "d4ef8e990be4f88480f803320b892a333575b8adfd70314de1ca677b4a793378",
+  "specPath": "docs/specs/lease-git-off-event-loop.md",
+  "coveredFiles": [
+    "docs/specs/carriers/lease-git-off-event-loop.json",
+    "docs/specs/lease-git-off-event-loop.eli16.md",
+    "docs/specs/lease-git-off-event-loop.md",
+    "docs/specs/reports/lease-git-off-event-loop-convergence.md",
+    "docs/specs/reports/lease-git-off-event-loop-rounds-log.md",
+    "src/commands/server.ts",
+    "src/core/BlockingIntervalLog.ts",
+    "src/core/InFlightSyncOpMarker.ts",
+    "src/core/SafeGitExecutor.ts",
+    "src/core/SessionManager.ts",
+    "src/core/SleepWakeDetector.ts",
+    "src/core/devGatedFeatures.ts",
+    "src/core/mergeRegistry.ts",
+    "src/data/feature-ladders.json",
+    "tests/unit/SleepWakeDetector-blocking-diagnosis.test.ts",
+    "tests/unit/blocking-interval-log.test.ts",
+    "tests/unit/bounded-new-session.test.ts",
+    "tests/unit/mergeRegistry.test.ts",
+    "upgrades/next/lease-git-off-event-loop.md",
+    "upgrades/side-effects/lease-git-off-event-loop.md"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "Touches session spawn (lifecycle) and the lease registry merge; spec converged over 13 rounds",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "toolchain": {
+    "convergence": {
+      "reportPath": "docs/specs/reports/lease-git-off-event-loop-convergence.md",
+      "iterations": 13,
+      "verified": true
+    }
+  }
+}
