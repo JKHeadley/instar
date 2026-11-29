@@ -68,7 +68,7 @@ function harness(o: { handoffReply?: string | null; noJudge?: boolean; clean?: b
     stateDir, enabled: () => true, now: () => Date.now(),
     coordinator,
     holds: { write: (t, f) => { holds.add(`${t}/${f}`); events.push('hold'); return true; }, release: (t, f) => { if (holds.delete(`${t}/${f}`)) events.push('hold-released'); } },
-    inbound: { holdForFold: (_t, f) => { inboundHeld.add(f); events.push('inbound-held'); return true; }, releaseFold: (f) => { if (inboundHeld.delete(f)) events.push('inbound-released'); }, waiting: () => 0 },
+    inbound: { holdForFold: (_t, f) => { inboundHeld.add(f); events.push('inbound-held'); return true; }, releaseFold: (f) => { inboundHeld.delete(f); events.push('inbound-released'); }, waiting: () => 0 },
     session: {
       exists: () => true, paneIdle: async () => (o.clean === false ? false : true), liveToolShell: () => false, liveHelpers: () => false, pendingInjection: () => false,
       inject: async (_s, text) => { events.push(`inject ${text.slice(0, 40)}`); return true; },

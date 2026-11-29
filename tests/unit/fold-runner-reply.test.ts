@@ -138,6 +138,25 @@ describe('lastAssistantText with a request marker', () => {
 });
 
 describe('handoffRequestId reads only the generated first line', () => {
+  it('accepts the exact request inside the Claude Code paste envelope with the original parent', () => {
+    const request = buildHandoffRequest({ foldId: 'F', requestId: 'F-r1', messages: [] });
+    const wrap = (text: string, closeId = '1') => `<pasted_content id="1">\n${text}\n</pasted_content id="${closeId}">`;
+    const read = (text: string, expectedParent = 'baseline') => {
+      lastUuid = 'baseline';
+      const requestRecord = user([{ type: 'text', text }]);
+      const reply = saidOnly('HANDOFF');
+      const stop = JSON.stringify({ type: 'system', subtype: 'stop_hook_summary', uuid: 'complete', parentUuid: lastUuid });
+      const tail = [requestRecord, reply, stop, ''].join('\n');
+      return findHandoffReply(tail, 'F-r1', null, request, expectedParent).text;
+    };
+    expect(read(wrap(request))).toBe('HANDOFF');
+    expect(read(wrap(request, '2'))).toBe('');
+    expect(read(wrap(request + '\nunsolicited text'))).toBe('');
+    expect(read(wrap(request) + '\nextra text')).toBe('');
+    expect(read(wrap(request), 'different-parent')).toBe('');
+    expect(handoffRequestId(wrap(request))).toBe('F-r1');
+  });
+
   it('an id quoted in a message-index excerpt is never read as the request id', () => {
     const r1 = buildHandoffRequest({ foldId: 'F', requestId: 'F-r1', messages: [{ messageId: 7, at: null, fromUser: false, text: 'see request F-r2; for details' }] });
     const r2 = buildHandoffRequest({ foldId: 'F', requestId: 'F-r2', messages: [] });

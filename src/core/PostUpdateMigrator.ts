@@ -21347,7 +21347,7 @@ try:
 except Exception:
     pass
 sys.stdout.buffer.write(buf)" 2>/dev/null | curl -s -m 3 -X POST "http://localhost:\${PC_PORT}/hooks/post-compact" \\
-  -H "Authorization: Bearer \$INSTAR_AUTH_TOKEN" -H 'Content-Type: application/json' \\
+  -H "Authorization: Bearer \$INSTAR_AUTH_TOKEN" -H "X-Instar-AgentId: \$INSTAR_AGENT_ID" -H 'Content-Type: application/json' \\
   -H "X-Instar-Session-Id: \$INSTAR_SESSION_ID" --data-binary @- >/dev/null 2>&1
 exit 0
 `;
@@ -21426,7 +21426,7 @@ if [ -n "\$SOURCE_UNKNOWN" ] && [ -n "\$INSTAR_AUTH_TOKEN" ]; then
   [ -z "\$SU_PORT" ] && SU_PORT=\$(grep -oE '"port"[[:space:]]*:[[:space:]]*[0-9]+' "\$CB_CONFIG_FILE" 2>/dev/null | head -1 | grep -oE '[0-9]+' | head -1)
   if [ -n "\$SU_PORT" ]; then
     curl -s -m 2 -X POST "http://localhost:\${SU_PORT}/hooks/events" \\
-      -H "Authorization: Bearer \$INSTAR_AUTH_TOKEN" -H 'Content-Type: application/json' \\
+      -H "Authorization: Bearer \$INSTAR_AUTH_TOKEN" -H "X-Instar-AgentId: \$INSTAR_AGENT_ID" -H 'Content-Type: application/json' \\
       -d "{\\"event\\":\\"SessionStartSourceUnknown\\",\\"sessionId\\":\\"\${INSTAR_SESSION_ID:-}\\"}" >/dev/null 2>&1 &
   fi
 fi
@@ -22586,11 +22586,53 @@ HOOK_FRAMEWORK="\${INSTAR_FRAMEWORK:-claude-code}"
 CB_INSTAR_SID=""
 [[ "\$INSTAR_SESSION_ID" =~ ^[A-Za-z0-9_-]{1,128}\$ ]] && CB_INSTAR_SID="\$INSTAR_SESSION_ID"
 
-# Fold suppression (§7.7): this session is inside a fold, so nothing is injected.
-# The marker lives in the AGENT HOME (a worktree session's project dir holds no state).
+# Internal handoff prompts stay inside the tool and reply restrictions. A real
+# Telegram turn has reached Claude when this hook sees its topic envelope, so
+# finish the practice fold before allowing that turn to run.
 CB_AGENT_HOME="\${INSTAR_AGENT_HOME:-\${CLAUDE_PROJECT_DIR:-.}}"
-if [ "\$HOOK_FRAMEWORK" = "claude-code" ] && [ -n "\$CB_INSTAR_SID" ] && [ -e "\$CB_AGENT_HOME/.instar/state/context-layers/_fold-markers/\$CB_INSTAR_SID.json" ]; then
-  exit 0
+CB_MARKER="\$CB_AGENT_HOME/.instar/state/context-layers/_fold-markers/\$CB_INSTAR_SID.json"
+# A terminal paste can be submitted after the fold yielded. Refuse that stale
+# handoff at prompt entry so it cannot run without its tool restrictions.
+if [ "\$HOOK_FRAMEWORK" = "claude-code" ] && [[ "\$HOOK_INPUT" == *"[internal: context-budget handoff request, fold "* ]]; then
+  CB_REQUEST_FOLD=\$(printf '%s' "\$HOOK_INPUT" | python3 -c '
+import json, re, sys
+prompt = json.load(sys.stdin).get("prompt", "")
+request = re.match(r"(?:<pasted_content id=\\x22[A-Za-z0-9_-]+\\x22>\\r?\\n)?\\[internal: context-budget handoff request, fold ([A-Za-z0-9_-]+), request ", prompt)
+if request:
+    print(request.group(1))
+' 2>/dev/null)
+  if [ -n "\$CB_REQUEST_FOLD" ]; then
+    CB_MARKED_FOLD=\$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1])).get("foldId", ""))' "\$CB_MARKER" 2>/dev/null)
+    if [ "\$CB_MARKED_FOLD" != "\$CB_REQUEST_FOLD" ]; then
+      printf '%s\\n' '{"decision":"block","reason":"The practice fold has already ended."}'
+    fi
+    exit 0
+  fi
+fi
+if [ "\$HOOK_FRAMEWORK" = "claude-code" ] && [ -n "\$CB_INSTAR_SID" ] && [ -e "\$CB_MARKER" ]; then
+  CB_FOREGROUND=\$(printf '%s' "\$HOOK_INPUT" | python3 -c '
+import json, re, sys
+try:
+    marker = json.load(open(sys.argv[1]))
+    event = json.load(sys.stdin)
+    prompt = event["prompt"]
+    envelope = re.match(r"(?:<pasted_content id=\\x22[A-Za-z0-9_-]+\\x22>\\r?\\n)?\\[telegram:(\\d+)(?:\\s|\\])", prompt)
+    session = event["session_id"]
+    proof = marker["foregroundProof"]
+    if re.fullmatch(r"[0-9a-f]{48}", proof) and envelope and envelope.group(1) == marker["topicKey"] and re.fullmatch(r"[A-Za-z0-9_-]{1,128}", session):
+        print(json.dumps({"event": "ForegroundFoldPrompt", "session_id": session, "foregroundProof": proof}))
+except (OSError, TypeError, ValueError, KeyError):
+    pass
+' "\$CB_MARKER" 2>/dev/null)
+  if [ -n "\$CB_FOREGROUND" ] && [ -n "\$INSTAR_AUTH_TOKEN" ]; then
+    CB_PORT=\$(python3 -c 'import json, sys; port = json.load(open(sys.argv[1])).get("port"); print(port if type(port) is int and 0 < port < 65536 else "")' "\$CB_AGENT_HOME/.instar/config.json" 2>/dev/null)
+    if [ -n "\$CB_PORT" ]; then
+      printf '%s' "\$CB_FOREGROUND" | curl -sS --max-time 2 -o /dev/null \\
+        -H "Authorization: Bearer \$INSTAR_AUTH_TOKEN" -H "X-Instar-AgentId: \$INSTAR_AGENT_ID" -H 'Content-Type: application/json' \\
+        --data-binary @- "http://127.0.0.1:\$CB_PORT/hooks/events?instar_sid=\$CB_INSTAR_SID" 2>/dev/null
+    fi
+  fi
+  [ ! -e "\$CB_MARKER" ] || exit 0
 fi
 
 # Parses a prompt-context body into shell assignments (shlex-quoted; eval-safe).

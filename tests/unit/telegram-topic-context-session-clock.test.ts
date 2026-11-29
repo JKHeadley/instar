@@ -37,6 +37,36 @@ describe('telegram-topic-context.sh — session-clock query injection', () => {
     expect(hook).toContain('CURRENT TIME');
   });
 
+  it('reports a wrapped user turn for its own live fold and blocks a stale handoff', () => {
+    const hookPath = path.join(tmp, 'ttc.sh');
+    const state = path.join(tmp, '.instar');
+    const markers = path.join(state, 'state', 'context-layers', '_fold-markers');
+    const marker = path.join(markers, 'live.json');
+    const receipt = path.join(tmp, 'receipt');
+    fs.mkdirSync(markers, { recursive: true });
+    fs.writeFileSync(hookPath, genHook());
+    fs.writeFileSync(path.join(state, 'config.json'), JSON.stringify({ port: 4042 }));
+    fs.writeFileSync(marker, JSON.stringify({ foldId: 'F', topicKey: '42', foregroundProof: '0'.repeat(48) }));
+    fs.writeFileSync(path.join(tmp, 'curl'), '#!/bin/bash\ncat > "$TEST_FOLD_RECEIPT"\n', { mode: 0o755 });
+    const run = (prompt: string) => spawnSync('bash', [hookPath], {
+      encoding: 'utf8',
+      input: JSON.stringify({ prompt, session_id: 'native' }),
+      env: {
+        ...process.env, PATH: tmp + ':' + process.env.PATH, CLAUDE_PROJECT_DIR: tmp,
+        INSTAR_AGENT_HOME: tmp, INSTAR_FRAMEWORK: 'claude-code', INSTAR_SESSION_ID: 'live',
+        INSTAR_AUTH_TOKEN: 'fixture', TEST_FOLD_RECEIPT: receipt,
+      },
+    });
+    const handoff = '[internal: context-budget handoff request, fold F, request F-r1; fixture]';
+    expect(run(handoff).stdout).toBe('');
+    expect(run('[telegram:99] other topic').stdout).toBe('');
+    expect(fs.existsSync(receipt)).toBe(false);
+    expect(run('<pasted_content id="1">\n[telegram:42] next turn\n</pasted_content id="1">').status).toBe(0);
+    expect(JSON.parse(fs.readFileSync(receipt, 'utf8'))).toEqual({ event: 'ForegroundFoldPrompt', session_id: 'native', foregroundProof: '0'.repeat(48) });
+    fs.unlinkSync(marker);
+    expect(JSON.parse(run(handoff).stdout)).toMatchObject({ decision: 'block' });
+  });
+
   it('the generated hook is syntactically valid bash (guards against a template-escaping slip)', () => {
     const hookPath = path.join(tmp, 'ttc.sh');
     fs.writeFileSync(hookPath, genHook());

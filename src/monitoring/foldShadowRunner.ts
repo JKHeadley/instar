@@ -135,7 +135,7 @@ export function sendBackQuestions(deficiencyCodes: readonly string[], droppedDec
   return out;
 }
 
-export async function runShadowFoldOnStop(d: ShadowRunnerDeps, s: LiveTopicSession): Promise<Row | null> {
+export async function runShadowFoldOnStop(d: ShadowRunnerDeps, s: LiveTopicSession, foreground?: { signal: AbortSignal; proof: string }): Promise<Row | null> {
   if (!d.enabled() || s.framework !== CLAUDE_CODE_FRAMEWORK || !/^\d{1,15}$/.test(s.topicKey)) return null;
   const started = d.now();
   const durations: Record<string, number> = {};
@@ -167,6 +167,7 @@ export async function runShadowFoldOnStop(d: ShadowRunnerDeps, s: LiveTopicSessi
     now: started,
     foldDurationMs: RUNNER_DEFAULTS.foldDurationMs,
   };
+  if (foreground?.signal.aborted) return skip('foreground-prompt', { estimate });
   const stop = cleanStop(evidence);
   if (!stop.clean) return skip(`not-clean: ${stop.reason}`, { estimate });
 
@@ -211,11 +212,14 @@ export async function runShadowFoldOnStop(d: ShadowRunnerDeps, s: LiveTopicSessi
     guard('row', () => { write(ended!); });
     return ended;
   };
+  const markerOwner = { instarSessionId: s.instarSessionId, foldId, topicKey: s.topicKey, foregroundProof: foreground?.proof };
+  const yieldToForeground = () => { end('aborted', 'foreground-prompt'); };
+  foreground?.signal.addEventListener('abort', yieldToForeground, { once: true });
   try {
     const expires = started + RUNNER_DEFAULTS.handoffBoundMs * 3;
     if (!d.holds.write(s.topicKey, foldId, expires)) return end('aborted', 'hold-write-failed');
-    if (!writeFoldMarker(d.stateDir, { instarSessionId: s.instarSessionId, foldId, topicKey: s.topicKey, expiresAt: expires }, started)) return end('aborted', 'marker-write-failed');
-    if (!d.inbound.holdForFold(s.topicKey, foldId)) return end('aborted', 'inbound-hold-failed');
+    if (!writeFoldMarker(d.stateDir, { ...markerOwner, expiresAt: expires }, started)) return end('aborted', 'marker-write-failed');
+    // New user messages must reach Claude's prompt hook so they can preempt the practice turn.
     recordAsk(d.stateDir, s.topicKey, started);
 
     // 5. The handoff turn (with at most the policy's send-backs).
@@ -237,7 +241,7 @@ export async function runShadowFoldOnStop(d: ShadowRunnerDeps, s: LiveTopicSessi
       calls.handoffTurns++;
       // Renew while the turn runs, and re-stamp the live session's marker after each renewal (§9.3).
       const onTick = () => {
-        if (d.coordinator.renew(s.topicKey, foldId, { generation: rec.generation })) writeFoldMarker(d.stateDir, { instarSessionId: s.instarSessionId, foldId, topicKey: s.topicKey, expiresAt: d.now() + RUNNER_DEFAULTS.handoffBoundMs * 3 }, d.now());
+        if (d.coordinator.renew(s.topicKey, foldId, { generation: rec.generation })) writeFoldMarker(d.stateDir, { ...markerOwner, expiresAt: d.now() + RUNNER_DEFAULTS.handoffBoundMs * 3 }, d.now());
       };
       // Arm the wait (and capture the transcript boundary) before injecting, so the reply is always after it.
       // Each request carries its own id, so a reply to an earlier request in this fold can never answer this one.
@@ -251,11 +255,13 @@ export async function runShadowFoldOnStop(d: ShadowRunnerDeps, s: LiveTopicSessi
         try { armed = await d.session.armTurnWait(s, RUNNER_DEFAULTS.handoffBoundMs, onTick, request, expectedParent); }
         catch { return end('aborted', 'reply-boundary-unknown'); }
       }
+      if (ended) { armed?.cancel(); return ended; }
       let injected = false;
       try { injected = await d.session.inject(s, request); }
       catch (e) { armed?.cancel(); throw e; } // the runner's own throw handling closes the fold
       if (!injected) { armed?.cancel(); return end('aborted', 'inject-failed'); }
       const reply = armed ? await armed.reply : await d.session.awaitTurnEnd(s, RUNNER_DEFAULTS.handoffBoundMs, onTick);
+      if (ended) return ended;
       if (reply === null) { recordBackoff(d.stateDir, s.topicKey, d.now()); return end('declined', 'handoff-timeout'); }
       if (armed) {
         committedEndEntry = armed.endEntryId();
@@ -269,6 +275,7 @@ export async function runShadowFoldOnStop(d: ShadowRunnerDeps, s: LiveTopicSessi
       const check = checkSignals(handoff, sig.signals, sig.mergedNotMentioned);
       calls.FoldAudit++;
       const audit = await auditHandoff({ intelligence: d.intelligence }, { handoff, anchorText: inputs.anchorText, ledgerText: inputs.ledgerText, check });
+      if (ended) return ended;
       if (d.now() >= expires || !d.coordinator.renew(s.topicKey, foldId, { generation: rec.generation })) {
         return end('aborted', 'handoff-ownership-lost');
       }
@@ -286,12 +293,14 @@ export async function runShadowFoldOnStop(d: ShadowRunnerDeps, s: LiveTopicSessi
     }
     durations.handoff = d.now() - t0;
     const after = committedEndEntry ? null : await d.transcript.read(s);
+    if (ended) return ended;
     const toEntry = committedEndEntry ?? (after ? d.transcript.lastEntryId(after) : null);
     if (toEntry && !d.coordinator.setLockWindow(s.topicKey, foldId, { toEntry })) {
       return end('aborted', 'to-entry-refused');
     }
 
     // 6. Release the live session at once, then shadow-probing (§9.3 step 0).
+    foreground?.signal.removeEventListener('abort', yieldToForeground);
     d.holds.release(s.topicKey, foldId);
     removeFoldMarkerFor(d.stateDir, s.instarSessionId, foldId);
     d.inbound.releaseFold(foldId);
@@ -358,6 +367,8 @@ export async function runShadowFoldOnStop(d: ShadowRunnerDeps, s: LiveTopicSessi
     const why = e instanceof Error ? e.name : 'error';
     d.onDegraded?.({ topicKey: s.topicKey, foldId, reason: `step-threw: ${why}` });
     return end('aborted', 'step-threw');
+  } finally {
+    foreground?.signal.removeEventListener('abort', yieldToForeground);
   }
 }
 

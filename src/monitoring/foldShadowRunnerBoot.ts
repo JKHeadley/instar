@@ -18,6 +18,7 @@
  * without the server; server.ts passes the real objects.
  */
 import fs from 'node:fs';
+import { randomBytes } from 'node:crypto';
 import { CLAUDE_CODE_FRAMEWORK } from '../core/frameworkFacts.js';
 import { runShadowFoldOnStop, type LiveTopicSession, type ShadowRunnerDeps } from './foldShadowRunner.js';
 import { foldedSpansFromArchive } from './foldWiringHelpers.js';
@@ -69,7 +70,7 @@ export interface ShadowRunnerBootDeps {
   onDegraded?(e: { topicKey: string; foldId: string | null; reason: string }): void;
 }
 
-export interface ShadowRunnerHandle { stop(): void; status(): { runs: number; inFlight: string | null; lastAt: number | null } }
+export interface ShadowRunnerHandle { stop(): void; yieldToPrompt(instarSessionId: string, claudeSessionId: string, proof: string): void; status(): { runs: number; inFlight: string | null; lastAt: number | null } }
 
 /** Read the newest `max` bytes of a transcript (whole lines only). */
 async function readTail(file: string, max: number): Promise<string | null> {
@@ -88,13 +89,19 @@ async function readTail(file: string, max: number): Promise<string | null> {
   }
 }
 
+/** Claude Code wraps long terminal pastes in a single, paired envelope. */
+function unwrapHandoffPaste(text: string): string {
+  const paste = /^<pasted_content id="([A-Za-z0-9_-]+)">\r?\n([\s\S]*)\r?\n<\/pasted_content id="\1">(?![\s\S])/.exec(text);
+  return paste?.[2] ?? text;
+}
+
 /**
  * The request id named in a handoff request's FIRST line (see buildHandoffRequest), or null. Only the
  * generated header counts: an id quoted anywhere else (a message-index excerpt, an operator prompt) is
  * never read.
  */
 export function handoffRequestId(userText: string): string | null {
-  const first = userText.trimStart().split('\n', 1)[0] ?? '';
+  const first = unwrapHandoffPaste(userText).trimStart().split('\n', 1)[0] ?? '';
   const m = /^\[internal: context-budget handoff request, fold [^,;\s]+, request ([^,;\s]+);/.exec(first);
   return m ? m[1] : null;
 }
@@ -161,7 +168,7 @@ export function findHandoffReply(jsonl: string, marker: string | null, requestUu
         const userText = typeof content === 'string' ? content
           : Array.isArray(content) ? (content as Array<Record<string, unknown>>).filter((b) => b?.type === 'text').map((b) => (typeof b.text === 'string' ? b.text : '')).join('\n') : '';
         const isRequest = rec.uuid && handoffRequestId(userText) === marker && (!requestUuid || rec.uuid === requestUuid);
-        if (expectedRequest !== undefined && (!isRequest || userText !== expectedRequest || (expectedParent !== undefined && rec.parentUuid !== expectedParent))) {
+        if (expectedRequest !== undefined && (!isRequest || (userText !== expectedRequest && unwrapHandoffPaste(userText) !== expectedRequest) || (expectedParent !== undefined && rec.parentUuid !== expectedParent))) {
           return { text: '', requestUuid: null };
         }
         if (isRequest && rec.uuid) { state = 'in-turn'; matched = rec.uuid; requestBranch.add(rec.uuid); }
@@ -246,6 +253,7 @@ export function startShadowFoldRunner(d: ShadowRunnerBootDeps): ShadowRunnerHand
   const now = d.now ?? Date.now;
   let inFlight: string | null = null;
   let stopped = false;
+  let active: { session: LiveTopicSession; foreground: AbortController; proof: string } | null = null;
   let runs = 0;
   let lastAt: number | null = null;
   /**
@@ -344,11 +352,14 @@ export function startShadowFoldRunner(d: ShadowRunnerBootDeps): ShadowRunnerHand
     inFlight = s.topicKey;
     runs++;
     lastAt = now();
-    void runShadowFoldOnStop(deps(raw), s)
+    const foreground = new AbortController();
+    const proof = randomBytes(24).toString('hex');
+    active = { session: s, foreground, proof };
+    void runShadowFoldOnStop(deps(raw), s, { signal: foreground.signal, proof })
       // The runner closes its own fold on a thrown step; a throw that escapes it (before begin) is reported, never silent.
       .catch((e) => { // @silent-fallback-ok — reported through onDegraded (DegradationReporter in server.ts)
         d.onDegraded?.({ topicKey: s.topicKey, foldId: null, reason: `runner-threw: ${e instanceof Error ? e.name : 'error'}` }); return null; })
-      .finally(() => { inFlight = null; });
+      .finally(() => { inFlight = null; active = null; });
   };
 
   const unsubscribe = d.onStop((p) => {
@@ -404,6 +415,12 @@ export function startShadowFoldRunner(d: ShadowRunnerBootDeps): ShadowRunnerHand
 
   return {
     stop: () => { stopped = true; unsubscribe(); for (const w of [...waiters.values()]) w.resolve(null); },
+    yieldToPrompt: (instarSessionId, claudeSessionId, proof) => {
+      if (active?.session.instarSessionId !== instarSessionId || active.session.claudeSessionId !== claudeSessionId) return;
+      if (active.proof !== proof) return;
+      active.foreground.abort(); // release the live carriers synchronously, before the prompt hook exits
+      waiters.get(instarSessionId)?.resolve(null);
+    },
     status: () => ({ runs, inFlight, lastAt }),
   };
 }
