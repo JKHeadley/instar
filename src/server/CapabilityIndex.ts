@@ -29,6 +29,7 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { SafeGitExecutor } from '../core/SafeGitExecutor.js';
 import { resolveDevAgentGate } from '../core/devAgentGate.js';
+import { spawnLimiterCapabilitySummary } from './spawnLimiterView.js';
 import { browserCapability } from '../core/linuxBrowserProvision.js';
 import { activeAutonomousJobs, DEFAULT_MAX_CONCURRENT_AUTONOMOUS } from '../core/AutonomousSessions.js';
 import type { SecretDrop } from './SecretDrop.js';
@@ -483,11 +484,8 @@ export const CAPABILITY_INDEX: readonly CapabilityEntry[] = [
   {
     key: 'spawnLimiter',
     prefixes: ['/spawn-limiter'],
-    description: 'Fork-bomb prevention — host-wide concurrent-LLM-subprocess cap (the SIMPLE design, docs/specs/forkbomb-prevention-simple.md). A SAFETY FLOOR that ships ON for every agent (never dark): a host-local counting semaphore bounds how many `claude -p`/`codex exec` subprocesses run AT ONCE across every compliant Instar process on the host (default 8), the chokepoint for the 2026-06-20 OOM fork-bomb. GET /spawn-limiter reports the live holder count, the cap, available slots, saturation, the live concurrent-poller count (P3 bounded ingress), and the acquire budget. Tune via intelligence.spawnCap.* or env (INSTAR_HOST_SPAWN_MAX / INSTAR_SPAWN_ACQUIRE_MS / INSTAR_SPAWN_WAITERS_MAX). When asked "are we capped against a fork-bomb?" / "how many LLM spawns are running right now?" → read this.',
-    build: () => ({
-      configured: true,
-      endpoints: ['GET /spawn-limiter'],
-    }),
+    description: 'Host-wide spawn cap — one number per machine (docs/specs/host-wide-spawn-cap.md; the fork-bomb floor of docs/specs/forkbomb-prevention-simple.md). A SAFETY FLOOR that ships ON for every agent (never dark): every Instar process on the machine declares the cap it resolved into ~/.instar/host-spawn-caps.json and enforces the HIGHEST live declared value, never above a ceiling worked out from the machine\'s memory, so two agents with different settings never starve each other. A few slots are reserved for operator-facing replies (interactive-priority, on by default). GET /spawn-limiter is lock-free and reports effectiveCap + effectiveCapSource (declarations / ceiling-bound / operator-ceiling / ceiling-unreadable / shared:uncertified / own:kill-switch …), ownCap, ceiling, certified + undeclaredHolderPids (holders from processes with no declaration), reservation {ri, rb, state: full|partial}, pressure, refused counters, live holders and waiters. PATCH /spawn-limiter {operatorCeiling} lowers the whole machine\'s ceiling (a bearer on this machine may only lower; the console PIN session may clear). Kill switch: intelligence.spawnCap.sharedCap=false or INSTAR_HOST_SPAWN_SHARED_CAP=off (own value, own:kill-switch). When asked "what limit is this machine really running at?" / "why did my reply wait while another agent was busy?" / "are we capped against a fork-bomb?" → read this; the summary below carries the live numbers.',
+    build: () => spawnLimiterCapabilitySummary(),
   },
   {
     key: 'selfActionGovernor',

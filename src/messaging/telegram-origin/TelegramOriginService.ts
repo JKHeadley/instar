@@ -10,7 +10,7 @@ import { consumeOriginLocalRefusal } from './OriginBotEgress.js';
 import { recordTelegramEditRejection } from '../TelegramEditRejection.js';
 import type { OriginCapacityAuthority } from './OriginEgressCapacity.js';
 import { AsyncLocalStorage } from 'node:async_hooks';
-import { originSendPolicyInput, validOriginSendPolicyInput, OriginSendPolicyRefusal } from './OriginSendPolicy.js';
+import { originSendPolicyInput, validOriginSendPolicyInput, OriginSendPolicyRefusal, type OriginSendPolicyDecision } from './OriginSendPolicy.js';
 import type { OriginSendPolicyInput, OriginSendPolicyAuthority } from './OriginSendPolicy.js';
 import { randomUUID, randomBytes, createHash, createPublicKey } from 'node:crypto';
 import { unknownAutomationAuthor } from './OriginAutomationAuthor.js';
@@ -111,6 +111,8 @@ export interface OriginServiceOptions {
 }
 export { ORIGIN_STAGE_DEADLINES_MS, ORIGIN_STAGE_DEADLINE_MAX_MS, type OriginStageDeadlines } from './OriginStageDeadlines.js';
 interface OriginScope { producer: TelegramOriginProducer; operations: string[]; policy?: OriginSendPolicyInput; policyReviewed?: boolean;
+  /** host-wide-spawn-cap D2: the route's own review refused this exact text on CAPACITY; the boundary carries the refusal (held, retried) without a second review. */
+  policyRefusal?: { decision: Exclude<OriginSendPolicyDecision, { ok: true }>; canonical: string };
   logicalSendKey?: string; logicalOrdinal?: number;
   /** native-conversation-forwarded-advisory item 5 — this request answers a handed-back reply. */
   advisoryAnswer?: OriginAdvisoryAnswer; }
@@ -288,6 +290,17 @@ export class TelegramOriginService {
     const scope = this.#scope.getStore();
     if (scope?.policy) scope.policyReviewed = true;
   }
+  /**
+   * host-wide-spawn-cap D2: the route's review REFUSED this text on capacity (no spawn slot). The send
+   * still enters the boundary so the operation is admitted durably and refused there with the same
+   * decision — `retain` to the classifier, so the recovery pass replays it — instead of being lost at
+   * the route with a 422. Only a capacity refusal may be carried; a verdict on the text never is.
+   */
+  markCurrentSendPolicyRefused(decision: Exclude<OriginSendPolicyDecision, { ok: true }>): void {
+    const scope = this.#scope.getStore();
+    if (!scope?.policy || (decision.body as { capacityUnavailable?: unknown })?.capacityUnavailable !== true) return;
+    scope.policyRefusal = { decision, canonical: canonicalOrigin(scope.policy) };
+  }
   /** native-conversation-forwarded-advisory item 5 — bind this request to the handed-back reply it answers. */
   setAdvisoryAnswer(answer: Omit<OriginAdvisoryAnswer, 'preparedId' | 'settled'>): void {
     const scope = this.#scope.getStore();
@@ -343,6 +356,10 @@ export class TelegramOriginService {
     const first = parseOriginJson(operation.admission.children[0]?.materializations[0]?.requestJson ?? 'null') as unknown as { policy?: unknown };
     if (!validOriginSendPolicyInput(first?.policy)) throw new TelegramOriginHoldError('send-policy-input-unavailable', operation.record.operationId);
     const scope = this.#scope.getStore();
+    const carried = scope?.policyRefusal && scope.producer.sessionId === operation.record.sessionId &&
+      operation.record.originMachineId === this.options.identity.originMachineId &&
+      scope.policyRefusal.canonical === canonicalOrigin(first.policy) ? scope.policyRefusal : null;
+    if (carried) throw new OriginSendPolicyRefusal(carried.decision, operation.record.operationId);
     const alreadyReviewed = scope?.policyReviewed && scope.producer.sessionId === operation.record.sessionId &&
       operation.record.originMachineId === this.options.identity.originMachineId &&
       canonicalOrigin(scope.policy) === canonicalOrigin(first.policy);

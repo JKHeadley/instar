@@ -2,7 +2,8 @@ import { describe, expect, it } from 'vitest';
 
 import {
   CEILING_MIN, DEFAULT_CAP, HARD_MAX, ROW_BOUND,
-  appendPressureSample, classifyRow, clampHeartbeatMs, clampReserveShare, compactRows, computeEffectiveCap,
+  CERT_LIST_MAX,
+  appendPressureSample, certifyHolders, classifyRow, clampHeartbeatMs, clampReserveShare, compactRows, computeEffectiveCap,
   declarationProblem, effectiveReserves, hostCeilingFromMemory, hostPressureTier, parseCapsFile,
   type CapDeclaration, type LivenessContext, type RowLiveness,
 } from '../../src/core/hostSpawnDeclarations.js';
@@ -273,5 +274,41 @@ describe('compactRows (write-side compaction)', () => {
     const kept = compactRows(rows, classifyAll(rows, c));
     expect(kept).toHaveLength(ROW_BOUND);
     expect(kept.every((r) => r.pid < 2000)).toBe(true);
+  });
+});
+
+describe('certifyHolders (D1.4 certification: Verify the State, Not Its Symbol)', () => {
+  const live = row({ pid: 1 });
+  const stale = row({ pid: 2 });
+  const own = row({ pid: 3, enforces: 'own' });
+  const liveness = new Map<CapDeclaration, RowLiveness>([[live, 'live'], [stale, 'stale-live'], [own, 'live']]);
+
+  it('certified when every holder pid has a live shared row', () => {
+    expect(certifyHolders([live], new Map([[live, 'live']]), [1, 1])).toEqual({ certified: true, undeclaredHolderPids: [], excludedHolderPids: [], ownEnforcerPids: [] });
+  });
+  it('a holder with no row at all is undeclared (an older version, or a lost declaration)', () => {
+    const c = certifyHolders([live], new Map([[live, 'live']]), [1, 42]);
+    expect(c.certified).toBe(false);
+    expect(c.undeclaredHolderPids).toEqual([42]);
+  });
+  it('a holder whose row is not live is excluded; a live self-enforcer fails certification by design (the kill switch)', () => {
+    const c = certifyHolders([live, stale, own], liveness, [1, 2]);
+    expect(c.certified).toBe(false);
+    expect(c.excludedHolderPids).toEqual([2]);
+    expect(c.ownEnforcerPids).toEqual([3]);
+  });
+  it('a superseded row beside its live successor reads live for that pid', () => {
+    const old = row({ pid: 1, bootId: 'oldboot00000' });
+    const m = new Map<CapDeclaration, RowLiveness>([[old, 'superseded'], [live, 'live']]);
+    expect(certifyHolders([old, live], m, [1]).certified).toBe(true);
+  });
+  it('the pid lists are bounded and sorted', () => {
+    const pids = Array.from({ length: 40 }, (_, i) => 1000 - i);
+    const c = certifyHolders([], new Map(), pids);
+    expect(c.undeclaredHolderPids).toHaveLength(CERT_LIST_MAX);
+    expect(c.undeclaredHolderPids[0]).toBe(961);
+  });
+  it('no holders at all is certified (nothing to prove)', () => {
+    expect(certifyHolders([], new Map(), []).certified).toBe(true);
   });
 });

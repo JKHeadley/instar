@@ -48,6 +48,8 @@ import type { MachineCapacity } from '../core/types.js';
 import { AppFlagTracker, AppPoolEnforcer } from '../core/appConversationPool.js';
 import type { SessionOwnershipRecord } from '../core/SessionOwnership.js';
 import { HostSpawnSemaphore } from '../core/hostSpawnSemaphore.js';
+import { CapacityHoldNotices } from '../server/capacityHoldCarriers.js';
+import { CapacityRetainedLedger } from '../messaging/telegram-origin/CapacityRetained.js';
 import { CHROME_UPGRADE_INTERVAL_MS, MAX_INSTALL_ATTEMPTS, decideProvision, type BackoffRecord, type MachineFacts, type ProvisionRecord } from '../core/linuxBrowserProvision.js';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -6615,7 +6617,72 @@ const roleRestartDeferral: SelfActionController = {
   },
 };
 
+// host-wide-spawn-cap D2 — the capacity-hold notices. Pinned pressure: the same two waiting messages
+// (two replies to a person) are held for a spawn slot on EVERY tick, for an hour and for two. The
+// brake is the real in-process ledger: one hold line per (conversation, waiting message) while its
+// key is held (a day; 256 keys), and one "still waiting" line per retained operation, on the third
+// refused replay. Both ledgers are per process, so a restart may repeat each line once — the bound
+// is 2 per target across a reconstruction, and horizon-independent.
+const CAPACITY_HOLD_TARGETS = ['telegram:145097:151020', 'telegram:145097:151030'];
+function makeCapacityHoldNoticePressure(f: PressureFixture, sink: ActionSink): { tick(): void } {
+  const notices = new CapacityHoldNotices(() => f.clock.nowMs()); // per process: a reconstruction starts empty
+  return {
+    tick() {
+      sink.considered += 1;                                         // one pressured tick: both waiting messages are held again
+      for (const target of CAPACITY_HOLD_TARGETS) {
+        if (!notices.claim(target)) continue;                       // the key is held: no second line
+        sink.emit({ verb: 'notify-capacity-hold', target });
+        sink.emitTimesMs.push(f.clock.nowMs());
+      }
+    },
+  };
+}
+const capacityHoldNotice: SelfActionController = {
+  id: 'capacity-hold-notice',
+  actionVerb: 'notify-capacity-hold',
+  models: 'src/server/capacityHoldCarriers.ts (host-wide-spawn-cap D2: telegramCapacityHoldNotice / slackCapacityHoldNotice / appCapacityHoldLine, one line per (conversation, waiting message) while CapacityHoldNotices holds the key)',
+  modelsPath: 'src/server/capacityHoldCarriers.ts',
+  // The first line is sent only by the reply ROUTE on the hold; after a restart the retained operation is
+  // replayed by the recovery pass, which never sends the first line again (only the once-per-operation
+  // still-waiting line below). A reconstruction therefore cannot re-emit without a new request from the session.
+  restartPosture: { pressureSurvives: false, resetSafeReason: 'the hold line is route-sent on the first hold only; a replay after a restart never re-sends it' },
+  boundK: 2,            // 2 targets × 1 line
+  perTargetBoundK: 1,
+  ticks: 60,
+  tickMs: 60_000,
+  makeUnderPressure: (f, sink) => makeCapacityHoldNoticePressure(f, sink),
+};
+function makeCapacityHoldStillWaitingPressure(f: PressureFixture, sink: ActionSink): { tick(): void } {
+  const ledger = new CapacityRetainedLedger(() => f.clock.nowMs());
+  return {
+    tick() {
+      sink.considered += 1;
+      for (const target of CAPACITY_HOLD_TARGETS) {
+        // Every tick the recovery pass replays the retained reply and the gate sheds again.
+        const { tellStillWaiting } = ledger.note({ operationId: target, chatId: '-100123', topicId: '145097', deadlineAt: f.clock.nowMs() + 6 * 3600_000 });
+        if (!tellStillWaiting) continue;                           // only the third refusal, once per operation
+        sink.emit({ verb: 'notify-still-waiting', target });
+        sink.emitTimesMs.push(f.clock.nowMs());
+      }
+    },
+  };
+}
+const capacityHoldStillWaiting: SelfActionController = {
+  id: 'capacity-hold-still-waiting',
+  actionVerb: 'notify-still-waiting',
+  models: 'src/messaging/telegram-origin/CapacityRetained.ts (host-wide-spawn-cap D2: CapacityRetainedLedger.note tells once on the third replay refused on capacity; TelegramOriginRuntime.noteCapacityRetained → onCapacityRetained → telegramCapacityStillWaiting)',
+  modelsPath: 'src/messaging/telegram-origin/CapacityRetained.ts',
+  restartPosture: { pressureSurvives: true, restartUnderPressure: (f, sink) => makeCapacityHoldStillWaitingPressure(f, sink) },
+  boundK: 4,
+  perTargetBoundK: 2,
+  ticks: 60,
+  tickMs: 60_000,
+  makeUnderPressure: (f, sink) => makeCapacityHoldStillWaitingPressure(f, sink),
+};
+
 export const SELF_ACTION_CONTROLLERS: SelfActionController[] = [
+  capacityHoldNotice,
+  capacityHoldStillWaiting,
   roleRestartDeferral,
   browserOutboxRecovery,
   smallPeerTrialAdmission,

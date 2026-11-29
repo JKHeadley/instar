@@ -103,6 +103,7 @@ function cause(cls: SilenceClass, fw: string | null): string {
     case 'crashed': return 'the session stopped running';
     case 'message-not-delivered': return "your message didn't reach the session";
     case 'waiting-for-machine': return "it's waiting for the other machine that runs this conversation, which can't take messages yet";
+    case 'capacity-hold': return 'the check I run before answering is waiting for a free slot on this machine';
     default: return "I couldn't tell why yet";
   }
 }

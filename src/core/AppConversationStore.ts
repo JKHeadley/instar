@@ -113,7 +113,7 @@ export interface MessageEvent extends AppEventBase {
    * request body. An older build's validator drops it and falls back to the line's own prefix.
    * `work-board-note` (agent-work-cards-default §2): the agent's progress note, written through the notes route.
    */
-  systemSource?: 'work-board' | 'work-board-note';
+  systemSource?: 'work-board' | 'work-board-note' | 'capacity-hold';
   /** agent-work-cards-default §2: the binding of the session that wrote a `work-board-note` (audit only; never authority). */
   writerBinding?: string;
   /** team-roles-and-access, "Step 2b": what lets any machine judge who may read this. Absent on older events, which every grant opens. */
@@ -228,7 +228,7 @@ export interface BrowsedMessage {
   senderPerson?: ConversationOwner;
   agentOrigin?: MessageOriginEvidence;
   /** Work Board §2: this line was written by the work board, not by the agent; `work-board-note` is the agent's own progress note (agent-work-cards-default §2). */
-  systemSource?: 'work-board' | 'work-board-note';
+  systemSource?: 'work-board' | 'work-board-note' | 'capacity-hold';
   writerBinding?: string;
   accessStamp?: AccessStamp;
 }
@@ -348,7 +348,8 @@ export function validateAppEvent(raw: unknown): AppEvent | null {
       }
       // Work Board §2: a server-written card line, or (agent-work-cards-default §2) the agent's progress note. Only on an
       // agent-role plain message; any other value is dropped. An older build drops `work-board-note` and keeps the line.
-      if (r.role === 'agent' && r.kind === 'message' && (r.systemSource === 'work-board' || r.systemSource === 'work-board-note')) {
+      // `capacity-hold` (host-wide-spawn-cap D2): the fixed line saying a reply is waiting for a spawn slot; an older build drops it and keeps the line.
+      if (r.role === 'agent' && r.kind === 'message' && (r.systemSource === 'work-board' || r.systemSource === 'work-board-note' || r.systemSource === 'capacity-hold')) {
         (out as MessageEvent).systemSource = r.systemSource;
         if (r.systemSource === 'work-board-note') { const wb = str(r.writerBinding, 200); if (wb) (out as MessageEvent).writerBinding = wb; }
       }

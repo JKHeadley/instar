@@ -15,6 +15,7 @@ export const notificationCategories = [
   ['pairing-outcome', 'Phone pairing results'],
   ['owner-decision', 'Decisions only you can make'],
   ['promise-notice', 'Promises made to you'],
+  ['capacity-hold-notice', 'Replies waiting for a free slot'],
   ['uncategorized', 'Other automated notices'],
 ] as const;
 export type NotificationCategoryId = typeof notificationCategories[number][0];
@@ -27,7 +28,7 @@ export const CONVERSATION_CATEGORIES = new Set<NotificationCategoryId>([
  * the conversation categories plus `pairing-outcome` (docs/specs/mobile-pairing-outcome-notice.md
  * §3.4), which answers the operator's own request in its topic and has its own delivery rule.
  */
-export const PROTECTED_DELIVERY_CATEGORIES = new Set<NotificationCategoryId>([...CONVERSATION_CATEGORIES, 'pairing-outcome', 'owner-decision', 'promise-notice']);
+export const PROTECTED_DELIVERY_CATEGORIES = new Set<NotificationCategoryId>([...CONVERSATION_CATEGORIES, 'pairing-outcome', 'owner-decision', 'promise-notice', 'capacity-hold-notice']);
 export const SIGNIFICANT_TABLE: Readonly<Partial<Record<NotificationCategoryId, readonly SignificantClass[]>>> = {
   // These classes require trusted wiring; arbitrary HTTP metadata cannot grant them.
   'attention-item': ['security-incident', 'data-loss', 'agent-cannot-operate'],
@@ -75,6 +76,8 @@ export const PRODUCER_NOTIFICATION_CATEGORIES: Readonly<Record<string, Notificat
   'quota-notifier': 'spend-alert',
   'reap-notifier': 'reap-notice',
   'never-silent': 'never-silent-notice',
+  // host-wide-spawn-cap D2: the reply route's hold path, Instar's own deterministic voice.
+  'capacity-hold': 'capacity-hold-notice',
 };
 export function categoryForProducer(producerId: string | undefined, jobSlug?: string): NotificationCategoryId {
   return producerId && PRODUCER_NOTIFICATION_CATEGORIES[producerId] || (jobSlug ? 'job-status' : 'uncategorized');

@@ -85,3 +85,16 @@ describe('SlackAdapter operator reach', () => {
     expect(a.isServerAutomationPost('D_ECHO', '999.9')).toBe(false); // no record: not claimed
   });
 });
+
+describe('SlackAdapter — D2 the authorized sender a reply answers', () => {
+  it('remembers the latest sender per channel and forgets the oldest channel past the bound', () => {
+    const { a } = adapter(() => ({}));
+    a.noteInboundSender('C1', 'U_JUSTIN');
+    a.noteInboundSender('C1', 'U_DAWN');
+    expect(a.inboundSenderFor('C1')).toBe('U_DAWN');
+    expect(a.inboundSenderFor('C_NONE')).toBeUndefined();
+    for (let i = 0; i < 2048; i++) a.noteInboundSender(`C_${i}`, 'U_JUSTIN');
+    expect(a.inboundSenderFor('C1')).toBeUndefined(); // evicted: the map stays bounded
+    expect(a.inboundSenderFor('C_2047')).toBe('U_JUSTIN');
+  });
+});

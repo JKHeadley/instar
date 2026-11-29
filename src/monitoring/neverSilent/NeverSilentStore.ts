@@ -46,6 +46,8 @@ export type SilenceClass =
   | 'message-not-delivered'
   /** Structural only (never a judge answer): the message is held for the other machine that runs the conversation. */
   | 'waiting-for-machine'
+  /** Structural only (host-wide-spawn-cap D2): the reply is held for a free spawn slot; the person has been told. */
+  | 'capacity-hold'
   | 'other'
   | 'undetermined';
 
@@ -334,6 +336,24 @@ export class NeverSilentStore {
     this.data.incidents.push(inc);
     this.flush();
     return inc;
+  }
+
+  /**
+   * host-wide-spawn-cap D2: a reply into this conversation was held for a spawn slot and the person was
+   * told. Structural verdict (never a judge answer); one record per (conversation, waiting message), so
+   * a retried send does not open a second one. Returns null when this waiting message is already recorded.
+   */
+  openCapacityHold(platform: ConversationPlatform, conversationKey: string, inboundMessageId: string, reason: string): Incident | null {
+    const revision = `capacity-hold:${inboundMessageId}`;
+    const open = this.openIncident(platform, conversationKey);
+    if (open && open.evidenceRevision === revision) return null;
+    // A judged incident of another class keeps its verdict; the capacity hold is recorded only on a fresh or capacity incident.
+    if (open && open.silenceClass && open.silenceClass !== 'capacity-hold') return null;
+    const inc = open ?? this.ensureIncident(platform, conversationKey, { sessionName: null, framework: null, accountId: null });
+    return this.updateIncident(inc.id, {
+      silenceClass: 'capacity-hold', confidence: 1, judgeRoute: 'structural',
+      evidence: `reply held for a spawn slot (${reason.replace(/[^a-z-]/g, '').slice(0, 32)})`, evidenceRevision: revision,
+    });
   }
 
   updateIncident(id: string, patch: Partial<Incident>): Incident | null {

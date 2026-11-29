@@ -76,7 +76,9 @@ describe('GET /spawn-limiter — host view (D3)', () => {
     const res = await request(app()).get('/spawn-limiter');
     expect(res.status).toBe(200);
     expect(res.body).toMatchObject({ cap: 8, effectiveCap: 8, ownCap: 8, effectiveCapSource: 'declarations', ceiling: 20, hostCeiling: 20, ceilingScope: 'per-user-home', operatorCeiling: null });
-    expect(res.body.reservation).toEqual({ ri: 2, rb: 2 });
+    expect(res.body.reservation).toEqual({ ri: 2, rb: 2, state: 'full' });
+    expect(res.body.certified).toBe(true);
+    expect(res.body.undeclaredHolderPids).toEqual([]);
     expect(res.body.declarations).toBe(1);
     expect(fs.existsSync(path.join(home, '.instar', 'host-spawn-caps.json'))).toBe(true);
   });
@@ -142,6 +144,19 @@ describe('PATCH /spawn-limiter — the operator-ceiling acceptance matrix (D1.2)
     expect(r.status).toBe(200);
     const view = (await request(app()).get('/spawn-limiter')).body;
     expect(view.effectiveCap).toBe(4);
-    expect(view.reservation).toEqual({ ri: 2, rb: 0 });
+    expect(view.reservation).toEqual({ ri: 2, rb: 0, state: 'full' });
+  });
+});
+
+describe('/capabilities carries the live spawn section (D3)', () => {
+  it('the spawnLimiter capability reports the same numbers as /spawn-limiter', async () => {
+    const { spawnLimiterCapabilitySummary, spawnLimiterView } = await import('../../src/server/spawnLimiterView.js');
+    const route = spawnLimiterView();
+    const cap = spawnLimiterCapabilitySummary();
+    expect(cap.endpoints).toEqual(['GET /spawn-limiter', 'PATCH /spawn-limiter']);
+    expect(cap.effectiveCap).toBe(route.effectiveCap);
+    expect(cap.effectiveCapSource).toBe(route.effectiveCapSource);
+    expect(cap.certified).toBe(route.certified);
+    expect(cap.reservation).toEqual(route.reservation);
   });
 });

@@ -70,6 +70,17 @@ export function careRow(state, { self = false, name = 'This machine', now = Date
   else if (typeof s.uptimeDays === 'number') parts.push(`Up ${s.uptimeDays} days.`);
   if (skipped && typeof s.controls.skipUntil === 'number') parts.push(`Skipped until ${dayAndTime(s.controls.skipUntil)}.`);
   if (s.restartNow && typeof s.restartNow === 'object') parts.push('A restart countdown is running now.');
+  // Host-wide spawn cap (one number per machine): what this machine runs at, and whether every
+  // helper on it is proven to follow that number. An older server sends no `spawnCap`.
+  const cap = s.spawnCap && typeof s.spawnCap === 'object' ? s.spawnCap : null;
+  if (cap && typeof cap.effectiveCap === 'number') {
+    let capText = `AI helpers at once: ${cap.effectiveCap}`;
+    if (typeof cap.ceiling === 'number' && cap.ceiling !== cap.effectiveCap) capText += ` (ceiling ${cap.ceiling})`;
+    if (cap.certified === false) capText += cap.undeclaredHolders > 0
+      ? `, not yet proven for every helper: ${cap.undeclaredHolders} running from an older version`
+      : ', not yet proven for every helper';
+    parts.push(capText + '.');
+  }
 
   const live = self && s.enabled !== false;
   return {
@@ -87,6 +98,9 @@ export function careRow(state, { self = false, name = 'This machine', now = Date
       restartNow: enrolled && hasRestartNow && !s.restartNow,
       off: enrolled,
     } : null,
+    // The ceiling control appears on the self row only, and only where the server reports a cap.
+    spawnCap: cap,
+    spawnCeilingControl: Boolean(self && cap && typeof cap.ceiling === 'number'),
   };
 }
 
