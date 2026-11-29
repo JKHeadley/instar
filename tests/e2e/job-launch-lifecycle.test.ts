@@ -232,12 +232,23 @@ sleep 120
   }, 30_000);
 
   it('the spawned process really received --effort low', async () => {
-    const seen = await until(async () => (fs.existsSync(argvLog) && fs.readFileSync(argvLog, 'utf-8').includes('--launch--') ? true : undefined), 15_000);
-    expect(seen, 'mock claude was never launched').toBe(true);
-    const argv = fs.readFileSync(argvLog, 'utf-8').split('\n');
+    // Wait for the launch that carries the flag, not for the first launch line. On a loaded
+    // verifier (main 70780484, 2026-11-28 16:52 PST) the log already held a `--launch--` block
+    // with no `--effort` when this read happened, so the assertion saw `[]`. The server's own
+    // headless one-shot calls spawn the same configured binary with `-p <prompt> --model …` and
+    // no `--effort` (anthropic-headless oneShotCompletion.ts / agenticSessionHeadless.ts, resolved
+    // through frameworkBinaryPaths['claude-code']), and the mock logs every invocation whose $1 is
+    // not --version, so such a block can land before the job's own argv (where `--effort` is
+    // argv[2], one printf write). The flag still has to appear within the budget; when it does not,
+    // the whole argv log is in the failure message so the extra launch is named, not guessed at.
+    const readArgv = () => (fs.existsSync(argvLog) ? fs.readFileSync(argvLog, 'utf-8') : '');
+    const seen = await until(async () => (readArgv().includes('--effort') ? true : undefined), 15_000);
+    const log = readArgv();
+    expect(seen, `mock claude was never launched with --effort; argv log:\n${log}`).toBe(true);
+    const argv = log.split('\n');
     const at = argv.flatMap((a, i) => (a === '--effort' ? [i] : []));
-    expect(at, 'mock claude was not launched with exactly one --effort').toHaveLength(1);
-    expect(argv[at[0] + 1]).toBe('low');
+    expect(at, `mock claude was not launched with exactly one --effort; argv log:\n${log}`).toHaveLength(1);
+    expect(argv[at[0] + 1], `--effort carried the wrong level; argv log:\n${log}`).toBe('low');
   }, 20_000);
 
   it('the CLI version lands on the row; the row differs from before ONLY in launch.cliVersion', async () => {
