@@ -487,6 +487,36 @@ describe('Conversations page', () => {
     expect(doc.querySelector('.chat-title')?.textContent).toBe('Plans for Saturday');
   }, 15_000);
 
+  it('origin line: Telegram reads ask for it, it renders as plain text, and repaints when it changes (web-origin-line)', async () => {
+    const idb = fakeIndexedDB();
+    const bd = await import('../../dashboard/console/browser-device.js');
+    const { keyPair, publicKey } = await bd.generateDeviceKey();
+    idb.stores.set('device', new Map([['m1', { machineId: 'm1', deviceId: 'dev-b1234567', host: 'localhost:4040', status: 'active', keyPair, publicKey, keyHash: await bd.keyHashOf(publicKey) }]]));
+    const at = new Date(Date.now() - 1000).toISOString();
+    const urls: string[] = [];
+    const ON = { enabled: true, machine: true, harness: true, model: true };
+    let line = '<b>echo</b> · Mac Studio · Claude Code';
+    const { doc } = await boot((c) => {
+      if (c.url.startsWith('/mobile/browser-devices/status')) return { status: 200, body: STATUS };
+      if (c.url.startsWith('/mobile/conversations?scope=pool')) return { status: 200, body: { conversations: [{ id: 145738, platform: 'telegram', title: 'Parity', lastActivity: at, lastPreview: 'hi' }], nextCursor: null } };
+      if (c.url.startsWith('/telegram/topics/145738/messages')) {
+        urls.push(c.url);
+        return { status: 200, body: { topicId: 145738, historyCursorVersion: 2, messages: [{ messageId: 2, text: 'answer', timestamp: at, fromUser: false, origin: { recorded: true, display: ON, kind: 'session', line } }] } };
+      }
+      return undefined;
+    }, `#/work/chats?c=${encodeURIComponent('telegram:145738')}`, idb);
+    await vi.waitFor(() => expect(doc.querySelector('.chat-bubble .chat-origin')?.textContent).toBe(line), { timeout: 10_000, interval: 100 });
+    expect(doc.querySelector('.chat-bubble .chat-origin b')).toBeNull();
+    const beforeRefresh = urls.length;
+    line = '';
+    await vi.waitFor(() => {
+      bootContext.run(bootGeneration, () => dom.window.dispatchEvent(new dom.window.Event('focus')));
+      expect(doc.querySelector('.chat-bubble .chat-origin')).toBeNull();
+    }, { timeout: 10_000, interval: 200 });
+    expect(urls.length).toBeGreaterThan(beforeRefresh);
+    expect(urls.every((u) => new URL(u, 'http://localhost').searchParams.get('includeOrigin') === '1')).toBe(true);
+  }, 20_000);
+
   it('change feed: quick reads send known row hashes and reconstruct unchanged rows; pool reads stay full (telegram-slack-change-feed)', async () => {
     const idb = fakeIndexedDB();
     const bd = await import('../../dashboard/console/browser-device.js');

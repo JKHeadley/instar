@@ -1,0 +1,25 @@
+{
+  "version": 2,
+  "slug": "web-origin-line",
+  "sessionId": "66be2d17-3b94-4ce5-83a5-bf1ae3e5ed9a",
+  "timestamp": "2026-11-29T05:02:20.334Z",
+  "artifactPath": "upgrades/side-effects/web-origin-line.md",
+  "artifactSha256": "c9341c53a79bde49358e919f85aee30b670be32ad43b1a948637a050ad7c2452",
+  "coveredFiles": [
+    "dashboard/console/chats-model.js",
+    "dashboard/console/chats.js",
+    "dashboard/console/console.css",
+    "docs/specs/web-origin-line.eli16.md",
+    "tests/unit/console-chats-model.test.ts",
+    "tests/unit/console-chats-page.test.ts",
+    "upgrades/next/web-origin-line.md",
+    "upgrades/side-effects/web-origin-line.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Display-only web chat change rendering an already-shipped server field; no new route, state, or decision point.",
+  "eli16Path": "docs/specs/web-origin-line.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/web-origin-line.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

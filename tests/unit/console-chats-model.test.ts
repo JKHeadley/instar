@@ -638,3 +638,79 @@ describe('quick-page payload diff (telegram-slack-change-feed)', () => {
     expect(m.rebuildQuickPage(previous, data)).toEqual({ data, cache: null });
   });
 });
+
+describe('agent origin line (message-origin-all-platforms §4)', () => {
+  const line = 'echo · Mama PC · Codex · gpt-6.2-sol';
+  const agent = (origin: unknown) => ({ eventId: 'a1', role: 'agent', text: 'x', at: '2026-11-28T10:00:00Z', origin });
+  it('shows the server line as is under an agent message, on every kind', () => {
+    expect(m.bubble('app', agent({ recorded: true, kind: 'session', line })).originLine).toBe(line);
+    expect(m.bubble('telegram', { messageId: 7, fromUser: false, text: 'y', timestamp: '2026-11-28T10:00:00Z', origin: { line: 'echo · Mac Studio · automation' } }).originLine).toBe('echo · Mac Studio · automation');
+    expect(m.bubble('slack', { eventId: 's1', role: 'agent', text: 'z', at: '2026-11-28T10:00:00Z', origin: { line } }).originLine).toBe(line);
+  });
+  it('shows nothing when the line is empty, missing, or not a string', () => {
+    expect(m.bubble('app', agent({ recorded: false, line: '' })).originLine).toBeNull();
+    expect(m.bubble('app', agent(undefined)).originLine).toBeNull();
+    expect(m.bubble('app', agent({ line: 42 })).originLine).toBeNull();
+    expect(m.bubble('app', agent('echo · x')).originLine).toBeNull();
+  });
+  it('never on the operator side or a Slack participant', () => {
+    expect(m.bubble('app', { eventId: 'o1', role: 'operator', text: 'x', at: '2026-11-28T10:00:00Z', origin: { line } }).originLine).toBeNull();
+    expect(m.bubble('slack', { eventId: 'p1', role: 'participant', senderName: 'Sam', text: 'x', at: '2026-11-28T10:00:00Z', origin: { line } }).originLine).toBeNull();
+  });
+  it('refuses a line that is not one printable line', () => {
+    for (const bad of ['a\nb', 'a b', 'a‮b', 'a‏b', 'a\u0085b', 'x'.repeat(601)]) {
+      expect(m.originLineOf({ origin: { line: bad } })).toBeNull();
+    }
+    expect(m.originLineOf({ origin: { line: `  ${line}  ` } })).toBe(line);
+  });
+  it('keeps a long but valid server line (four 128-character parts)', () => {
+    const long = ['a'.repeat(128), 'b'.repeat(128), 'c'.repeat(128), 'd'.repeat(128)].join(' · ');
+    expect(m.originLineOf({ origin: { line: long } })).toBe(long);
+  });
+  it('agent only by explicit role: not an unnamed Slack participant, an unknown role, or Telegram without fromUser', () => {
+    expect(m.bubble('slack', { eventId: 'p2', role: 'participant', senderName: '', text: 'x', at: '2026-11-28T10:00:00Z', origin: { line } }).originLine).toBeNull();
+    expect(m.bubble('app', { eventId: 'u1', role: 'mystery', text: 'x', at: '2026-11-28T10:00:00Z', origin: { line } }).originLine).toBeNull();
+    expect(m.bubble('telegram', { messageId: 9, text: 'x', timestamp: '2026-11-28T10:00:00Z', origin: { line } }).originLine).toBeNull();
+  });
+  it('markup-looking lines stay plain text in the model', () => {
+    expect(m.bubble('app', agent({ recorded: true, line: '<b>echo</b> · x' })).originLine).toBe('<b>echo</b> · x');
+  });
+  describe('merging readings of the same message', () => {
+    const tg = (origin?: unknown) => m.bubble('telegram', { messageId: 11, fromUser: false, text: 'y', timestamp: '2026-11-28T10:00:00Z', ...(origin === undefined ? {} : { origin }) });
+    const ON = { enabled: true, machine: true, harness: true, model: true };
+    const pooled = tg({ recorded: true, display: ON, line });
+    it('a local reading without evidence keeps the line a pool reading found', () => {
+      expect(m.mergeBubbles([pooled], [tg({ recorded: null, reason: 'other-machine', display: ON, line: '' })])[0].originLine).toBe(line);
+      expect(m.mergeBubbles([pooled], [tg()])[0].originLine).toBe(line);
+    });
+    it('display switched off, or a recorded empty line, clears it', () => {
+      expect(m.mergeBubbles([pooled], [tg({ recorded: true, display: { enabled: false }, line: '' })])[0].originLine).toBeNull();
+      expect(m.mergeBubbles([pooled], [tg({ recorded: null, display: { enabled: false }, line: '' })])[0].originLine).toBeNull();
+      expect(m.mergeBubbles([pooled], [tg({ recorded: true, display: ON, line: '' })])[0].originLine).toBeNull();
+    });
+    it('a reading without evidence under changed switches clears it (all parts off, or one part off)', () => {
+      expect(m.mergeBubbles([pooled], [tg({ recorded: null, reason: 'other-machine', display: { enabled: true, machine: false, harness: false, model: false }, line: '' })])[0].originLine).toBeNull();
+      expect(m.mergeBubbles([pooled], [tg({ recorded: null, reason: 'other-machine', display: { ...ON, model: false }, line: '' })])[0].originLine).toBeNull();
+    });
+    it('a definite no (recorded false) or an ambiguity clears it; a lookup miss keeps it', () => {
+      expect(m.mergeBubbles([pooled], [tg({ recorded: false, reason: 'not-recorded', display: ON, line: '' })])[0].originLine).toBeNull();
+      expect(m.mergeBubbles([pooled], [tg({ recorded: null, reason: 'ambiguous', display: ON, line: '' })])[0].originLine).toBeNull();
+      expect(m.mergeBubbles([pooled], [tg({ recorded: null, reason: 'lookup-timeout', display: ON, line: '' })])[0].originLine).toBe(line);
+    });
+    it('a block from a server older than the line (no line field) keeps it; an explicit empty line under the same switches clears it', () => {
+      expect(m.mergeBubbles([pooled], [tg({ recorded: true, display: ON })])[0].originLine).toBe(line);
+      expect(m.mergeBubbles([pooled], [tg({ recorded: true, display: ON, line: '' })])[0].originLine).toBeNull();
+    });
+    it('a page under new switches clears lines on older loaded messages it does not return', () => {
+      const older = m.bubble('telegram', { messageId: 3, fromUser: false, text: 'old', timestamp: '2026-11-28T09:00:00Z', origin: { recorded: true, display: ON, line } });
+      const recentOff = tg({ recorded: true, display: { ...ON, enabled: false }, line: '' });
+      const merged = m.mergeBubbles([older, pooled], [recentOff]);
+      expect(merged.map((b: { originLine: string | null }) => b.originLine)).toEqual([null, null]);
+      const recentSame = tg({ recorded: true, display: ON, line });
+      expect(m.mergeBubbles([older, pooled], [recentSame]).map((b: { originLine: string | null }) => b.originLine)).toEqual([line, line]);
+    });
+    it('a newer recorded line replaces the old one', () => {
+      expect(m.mergeBubbles([pooled], [tg({ recorded: true, display: ON, line: 'echo · Mac Studio' })])[0].originLine).toBe('echo · Mac Studio');
+    });
+  });
+});

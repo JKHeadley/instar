@@ -1,0 +1,116 @@
+{
+  "ts": "2026-11-29T05:02:59.074Z",
+  "slug": "web-origin-line",
+  "headCommit": "b527ce73eb521ca45b24b4b2ef8f8ce31ca6844c",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 3,
+  "loc": 73,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "dashboard/console/chats-model.js",
+      "dashboard/console/chats.js",
+      "dashboard/console/console.css"
+    ],
+    "addedLines": 69,
+    "deletedLines": 4
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Display-only web chat change rendering an already-shipped server field; no new route, state, or decision point.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-11-29T05-02-20-334Z-web-origin-line-62e831ad.json",
+      "hash": "4336e3af2a95fa34a8c8f4f4eea7c78d849be9ac",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/web-origin-line.md",
+      "hash": "8b95d34b30b5648838216c480291e0be4f86b767",
+      "stagedHash": "8b95d34b30b5648838216c480291e0be4f86b767"
+    },
+    "spec": null,
+    "template": "a33b7e354c2b936bb350305efddc4de1f6e1d658",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 331
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 80
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 115
+      },
+      "4. Signal vs authority compliance": {
+        "present": true,
+        "chars": 46
+      },
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 24
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 2078
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 23
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 104
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 50
+      },
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 755
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 1809
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 1304
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "dashboard/console/chats-model.js",
+        "added": 65,
+        "deleted": 2,
+        "baseBlob": "7b9df20f354ef497e316630b0fc1e865e22aaa6d",
+        "stagedBlob": "3591bcf116e64cc05dbf3b9141f3001df1fcf050"
+      },
+      {
+        "path": "dashboard/console/chats.js",
+        "added": 3,
+        "deleted": 2,
+        "baseBlob": "2f0fa4201e9bebe8be37d18ca5138511e60dcf20",
+        "stagedBlob": "364a61d5745efa444e1f4ea2f6b9539a3bbc8c92"
+      },
+      {
+        "path": "dashboard/console/console.css",
+        "added": 1,
+        "deleted": 0,
+        "baseBlob": "87b4f1d2c8e115b721339a3809658dc0d27bb8d7",
+        "stagedBlob": "93ec4bb182873e89f4b98617a14170b0cca4b89e"
+      }
+    ]
+  }
+}
