@@ -95,6 +95,20 @@ import { checkResultsFor, latestOutageRecord } from '../core/MomentumJudgeServic
 import { writeEnvAllowlist } from './projectMomentumChecksRuntime.js';
 import { mountProjectMomentumStopgapRoutes } from './projectMomentumStopgapRoutes.js';
 import { readPurposeReview } from '../core/MomentumPurposeReview.js';
+import { purposeReviewHub } from './purposeReviewRuntime.js';
+import { mountPurposeReviewRoutes } from './purposeReviewRoutes.js';
+/** `owner/repo` from a checkout's origin remote URL (https or ssh form), or null. */
+async function originRepoOf(dir: string): Promise<string | null> {
+  const { execFile } = await import('node:child_process');
+  const url = await new Promise<string>((res) => { execFile('git', ['-C', dir, 'remote', 'get-url', 'origin'], { timeout: 5_000 }, (err, out) => res(err ? '' : String(out).trim())); });
+  const m = /github\.com[:/]([\w.-]+\/[\w.-]+?)(?:\.git)?$/.exec(url);
+  return m ? m[1] : null;
+}
+/** The configured daily purpose review directory (§2a), read live; the S8 reader and S11's access filter share it. */
+function purposeReviewDirOf(ctx: { liveConfig?: { get<T>(p: string, f: T): T } | null; config: unknown }): string | null {
+  return (ctx.liveConfig?.get<string | undefined>('projectMomentum.purposeReview.dir', undefined)) ?? (ctx.config as { projectMomentum?: { purposeReview?: { dir?: string } } }).projectMomentum?.purposeReview?.dir ?? null;
+}
+import { stampPurposeReply } from './purposeReplyStamp.js';
 import { projectMomentumEnabled } from '../core/ProjectMomentumRecords.js';
 import { projectTapPort } from './workProjectActions.js';
 import { isOwnerAppDevice, mountImportedHistoryRoutes } from './importedHistoryRoutes.js';
@@ -3573,7 +3587,46 @@ export function createRoutes(ctx: RouteContext): Router {
       const reg = ctx.chiefOfStaffLoop!.priorityRegister();
       return { ...reg, projects: ctx.chiefOfStaffLoop!.projectsSummary().map((p) => ({ conversationKey: p.conversationKey, title: p.title })) };
     } : undefined,
-    purposeReview: () => readPurposeReview((ctx.liveConfig?.get<string | undefined>('projectMomentum.purposeReview.dir', undefined)) ?? (ctx.config as { projectMomentum?: { purposeReview?: { dir?: string } } }).projectMomentum?.purposeReview?.dir ?? null, Date.now()),
+    purposeReview: () => readPurposeReview(purposeReviewDirOf(ctx), Date.now()),
+    // S11 §7, F20: every rating read from S11's dispatch folder is re-checked for current source access on each request.
+    purposeReviewAccess: (review) => purposeReviewHub.accessFilter(review, purposeReviewDirOf(ctx), ctx.config.stateDir),
+  });
+  // Project Momentum S11 (docs/specs/project-momentum-s11-purpose-review.md §6, §9): the pull request link, the pre-push
+  // worktree reading (bind token) and the purpose coverage report (bearer). Every route answers 503 while the gate is closed.
+  mountPurposeReviewRoutes(router, {
+    bearerOk: (req) => !!ctx.config.authToken && bearerMatches(req, ctx.config.authToken),
+    selfMachineId: ctx.meshSelfId ?? 'local',
+    lookups: {
+      verifyBindToken: (token) => (ctx.conversationBindAuth ? ctx.conversationBindAuth.verify(token) : null),
+      runningSession: (tmux) => { const s = ctx.sessionManager.listRunningSessions().find((x) => x.tmuxSession === tmux); return s ? { startedAt: s.startedAt } : null; },
+      conversationKeyForId: (id) => {
+        if (id > 0) return `telegram:${id}`;
+        try { const d = ctx.conversationRegistry?.resolve(id); return d && d.platform === 'app' ? d.key : null; } catch { return null; } // @silent-fallback-ok — an unresolved id is not this session's conversation, and the call is refused
+      },
+      bindingFor: (key) => { if (!ctx.chiefOfStaffLoop) throw new Error('chief-of-staff-unavailable'); return ctx.chiefOfStaffLoop.bindingSummary(key); },
+    },
+    emit: (store, recordKey, build) => {
+      if (!ctx.replicatedRecordEmitter) return { outcome: 'disabled' };
+      const r = ctx.replicatedRecordEmitter.emit(store, recordKey, build) as { outcome: string };
+      return { outcome: r.outcome };
+    },
+    // The forge's createdAt, never the caller's (§6 With a link).
+    prCreatedAt: async (pr) => {
+      try {
+        const gh = (await import('../core/githubRuntime.js')).createAuthenticatedGhExec({ stateDir: ctx.config.stateDir }) as unknown as (a: string[]) => Promise<{ code: number; stdout: string }>;
+        // The configured repository, else the project checkout's own origin remote; with neither, no forge time is read.
+        const repo = (ctx.config as { projectMomentum?: { repo?: string } }).projectMomentum?.repo ?? await originRepoOf(ctx.config.projectDir);
+        if (!repo) return null;
+        const r = await gh(['pr', 'view', String(pr), '--repo', repo, '--json', 'createdAt', '--jq', '.createdAt']);
+        const t = r.code === 0 ? Date.parse(r.stdout.trim()) : NaN;
+        return Number.isFinite(t) ? t : null;
+      } catch { return null; } // @silent-fallback-ok — an unreadable forge time records the link, which is then refused for having no createdAt (never guessed)
+    },
+    prePushReading: (tmux) => purposeReviewHub.prePushReading(tmux),
+    coverage: () => purposeReviewHub.coverage(),
+    recordAdjudication: (b) => purposeReviewHub.routeOps()?.recordAdjudication(b) ?? { status: 503, body: { error: 'purpose-review-not-running-here' } },
+    attribution: () => purposeReviewHub.routeOps()?.attribution() ?? null,
+    routeOps: () => purposeReviewHub.routeOps(),
   });
   // Project Momentum (docs/specs/project-momentum-registry-additions.md §7): the read-only momentum view, off by default.
   mountProjectMomentumRoutes(router, {
@@ -3587,6 +3640,8 @@ export function createRoutes(ctx: RouteContext): Router {
   // Project Momentum write routes (spec §7 Write): the session's own server-minted bind token, bound to its project.
   mountProjectMomentumWriteRoutes(router, {
     enabled: () => projectMomentumEnabled(ctx.config),
+    // S11 §8: `purposeDeliverableId` on a node only while every pool machine runs the purpose review.
+    purposeGateOpen: () => purposeReviewHub.gateOpen(),
     lookups: {
       verifyBindToken: (token) => (ctx.conversationBindAuth ? ctx.conversationBindAuth.verify(token) : null),
       runningSession: (tmux) => { const s = ctx.sessionManager.listRunningSessions().find((x) => x.tmuxSession === tmux); return s ? { startedAt: s.startedAt } : null; },
@@ -23664,6 +23719,8 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
       if (!isProxy && !isSystemTemplate) noteDeliveredFirstResult('telegram', sendResult?.messageId);
       // waiting-on-you-links §2: the link to the message just sent, so a later reminder can carry it.
       const messageLink = askTelegramLink(topicId, sendResult?.messageId);
+      // S11 §5: the server stamps purposeReplyOf on the stored record of this outgoing reply (metadata only; after the send).
+      stampPurposeReply('telegram-reply', `telegram:${topicId}`, ctx.telegram?.getSessionForTopic(topicId) ?? null, sendResult?.messageId, req.body?.purposeReplyOf ?? metadata?.purposeReplyOf);
       res.json({ ok: true, topicId, messageId: sendResult?.messageId, destinationStoreConfirmed, ...(messageLink ? { messageLink } : {}) });
     } catch (err) {
       // The send failed → release the in-flight reservation so the legitimate
@@ -25800,6 +25857,8 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
     }
     // Push trigger (§4.7) — the hook point; increment 3 sends the push.
     app.onAgentReplyAppended(key, messageId);
+    // S11 §5: purposeReplyOf on the stored reply (the candidate rides metadata: this route admits no other body key).
+    stampPurposeReply('app-reply', `app:${key}`, appBoundSession, messageId, replyMetadata?.purposeReplyOf);
     res.json({ ok: true, conversationKey: key, eventId, messageId });
   });
 
@@ -46057,6 +46116,8 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
         res.status(502).json({ ...result, error: result.failureReason ?? 'delivery failed' });
         return;
       }
+      // S11 §5: purposeReplyOf on the stored session-to-session message (metadata only; after the send).
+      stampPurposeReply('messages-send', null, typeof from?.session === 'string' ? from.session : null, (result as { messageId?: unknown }).messageId, req.body?.purposeReplyOf);
       res.status(201).json(result);
     } catch (err) {
       res.status(400).json({ error: err instanceof Error ? operatorError(err, res.app?.locals?.stateDir) : 'Send failed' });

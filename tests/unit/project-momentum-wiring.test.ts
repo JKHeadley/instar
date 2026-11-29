@@ -62,7 +62,7 @@ describe('Project Momentum S12a wiring — SOURCE (docs/specs/project-momentum-s
     expect(src).toContain('selfReceive: selfStateSyncReceive },');
     const rt = read('src/server/projectMomentumRuntime.ts');
     expect(rt).toContain('? () => s12GateOpenFor(pool.machines(), { machineId: a.selfMachineId, advertises: pool.selfReceive()[PROJECT_MOMENTUM_S12_CAPABILITY] === true })');
-    expect(rt).toContain('const rt = await startProjectMomentumRuntime(union, { ...a.deps, s12GateOpen });');
+    expect(rt).toContain('const rt = await startProjectMomentumRuntime(union, { ...a.deps, s12GateOpen, purposeAdverts });');
     expect(rt).toContain('a.onReady?.({ freshAt: rt.freshAt, applyWakeRequest: rt.applyWakeRequest, facet: rt.facet, pacing: rt.pacing });');
     // The advert uses the capability's literal name; it must match the constant every gate reads.
     expect(src).toContain(`if (out.projectMomentum === true) out.${PROJECT_MOMENTUM_S12_CAPABILITY} = true;`);
@@ -153,7 +153,7 @@ describe('Project Momentum wiring — S3 wait-check service', () => {
     expect(src).toContain("startProjectMomentumForServer(() => ({");
     const rt = read('src/server/projectMomentumRuntime.ts');
     expect(rt).toContain('if (!a.journal || !projectMomentumEnabled(a.deps.config)) return { freshAt: null, applyWakeRequest: undefined };');
-    expect(rt).toContain('const rt = await startProjectMomentumRuntime(union, { ...a.deps, s12GateOpen });');
+    expect(rt).toContain('const rt = await startProjectMomentumRuntime(union, { ...a.deps, s12GateOpen, purposeAdverts });');
     expect(src).toContain('holdsLease: () => (leaseCoordinatorRef ? leaseCoordinatorRef.holdsLease() : true), cosLoop: () => _cosLoop');
     expect(src).toContain('projectMomentumWaitCheck: _pm.waitCheck, projectMomentumJudge: _pm.judge');
   });

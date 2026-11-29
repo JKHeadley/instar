@@ -1,0 +1,592 @@
+{
+  "ts": "2026-11-29T19:55:10.644Z",
+  "slug": "project-momentum-s11-purpose-review",
+  "headCommit": "665f49ea27d394c7df7b18d31ccb4332049ffac6",
+  "suggestedTier": 2,
+  "declaredTier": 2,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "irreversibility: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator",
+    "migration / fleet-rollout surface: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator (fleet migration machinery)",
+    "new capability: new route (router.<verb>() added",
+    "new capability: new exported class / subsystem added",
+    "new capability: new config key added"
+  ],
+  "belowFloor": false,
+  "files": 62,
+  "loc": 7826,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/cli.ts",
+      "src/commands/devOpenPr.ts",
+      "src/commands/server.ts",
+      "src/core/MeshRpc.ts",
+      "src/core/MomentumJudgeService.ts",
+      "src/core/MomentumPrioritySuggestionService.ts",
+      "src/core/PostUpdateMigrator.ts",
+      "src/core/ProjectMomentumRecords.ts",
+      "src/core/PurposeAttributionJob.ts",
+      "src/core/PurposeBrief.ts",
+      "src/core/PurposeBriefIntake.ts",
+      "src/core/PurposeCutover.ts",
+      "src/core/PurposeDeliverables.ts",
+      "src/core/PurposeDeliveryMatcher.ts",
+      "src/core/PurposeDeliveryStore.ts",
+      "src/core/PurposeEvidence.ts",
+      "src/core/PurposeOutcomes.ts",
+      "src/core/PurposeOwnerAskMetric.ts",
+      "src/core/PurposeOwnerDecisionCard.ts",
+      "src/core/PurposeOwnerDocument.ts",
+      "src/core/PurposePlanApproval.ts",
+      "src/core/PurposePoolHistory.ts",
+      "src/core/PurposePrCredit.ts",
+      "src/core/PurposeQuote.ts",
+      "src/core/PurposeRecordBuilder.ts",
+      "src/core/PurposeReplyLink.ts",
+      "src/core/PurposeResultRenderer.ts",
+      "src/core/PurposeReviewAccessFilter.ts",
+      "src/core/PurposeReviewRecords.ts",
+      "src/core/PurposeReviewService.ts",
+      "src/core/PurposeSchedule.ts",
+      "src/core/PurposeSelfReview.ts",
+      "src/core/PurposeSlotFinality.ts",
+      "src/core/PurposeSpend.ts",
+      "src/core/PurposeStandingProject.ts",
+      "src/core/PurposeTreeCheck.ts",
+      "src/core/PurposeVerdict.ts",
+      "src/core/PurposeWorktreeReader.ts",
+      "src/core/ReplicatedRecordEnvelope.ts",
+      "src/core/SessionManager.ts",
+      "src/core/appInboundDispatch.ts",
+      "src/core/componentCategories.ts",
+      "src/core/messageDeliveryDraftMarker.ts",
+      "src/data/awareness/project-momentum-purpose-review.md",
+      "src/data/feature-ladders.json",
+      "src/data/llmBenchCoverage.ts",
+      "src/data/provenanceCoverage.ts",
+      "src/messaging/MessageDelivery.ts",
+      "src/messaging/notificationCategories.ts",
+      "src/monitoring/LlmQueue.ts",
+      "src/server/AgentServer.ts",
+      "src/server/projectMomentumCaptureRuntime.ts",
+      "src/server/projectMomentumRuntime.ts",
+      "src/server/projectMomentumStopgapRoutes.ts",
+      "src/server/projectMomentumWriteRoutes.ts",
+      "src/server/purposeReplyLinkRuntime.ts",
+      "src/server/purposeReplyStamp.ts",
+      "src/server/purposeReviewRoutes.ts",
+      "src/server/purposeReviewRuntime.ts",
+      "src/server/purposeReviewServiceRuntime.ts",
+      "src/server/purposeTreeCheckCards.ts",
+      "src/server/routes.ts"
+    ],
+    "addedLines": 7810,
+    "deletedLines": 16
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "blocked",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "New built-in daily purpose review: new replicated records, mesh commands and a spend ledger, all dark behind its flag.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-11-29T19-39-57-838Z-project-momentum-s11-purpose-review-80fbb30c.json",
+      "hash": "b70c3db50774877d2d23aa773ff689f0cd77af1a",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/project-momentum-s11-purpose-review.md",
+      "hash": "782649cf7f85e29d84e38215f6b30692dcb4b129",
+      "stagedHash": "782649cf7f85e29d84e38215f6b30692dcb4b129"
+    },
+    "spec": {
+      "path": "docs/specs/project-momentum-s11-purpose-review.md",
+      "hash": "e3ea477e29daa375f517dd077a2ae7a7a1c10192",
+      "stagedHash": "e3ea477e29daa375f517dd077a2ae7a7a1c10192",
+      "staged": true,
+      "convergenceReport": {
+        "path": "docs/specs/reports/project-momentum-s11-purpose-review-convergence.md",
+        "stagedHash": "17e224529ce792b4cdba1e99f8079bd9316cd805"
+      }
+    },
+    "template": "a33b7e354c2b936bb350305efddc4de1f6e1d658",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 806
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 840
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 1279
+      },
+      "4. Signal vs authority compliance": {
+        "present": true,
+        "chars": 482
+      },
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": {
+        "present": true,
+        "chars": 1668
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 920
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 458
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 556
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 1584
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/cli.ts",
+        "added": 16,
+        "deleted": 0,
+        "baseBlob": "d12ea2968b8d48dafa5885a8f96d6cb053951f4f",
+        "stagedBlob": "6a8ad2937cf787d322e66925c82c634e2fc95b4b"
+      },
+      {
+        "path": "src/commands/devOpenPr.ts",
+        "added": 70,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "b28b2559813fc59a984250c125d9d356e18a97f6"
+      },
+      {
+        "path": "src/commands/server.ts",
+        "added": 22,
+        "deleted": 2,
+        "baseBlob": "4521ce2ca710069710bc6eda951a65b8f3ca0954",
+        "stagedBlob": "26f0da167559df921ad2e2e4c3c803682fc4b988"
+      },
+      {
+        "path": "src/core/MeshRpc.ts",
+        "added": 39,
+        "deleted": 0,
+        "baseBlob": "ed4d18a9491e18170ec1eb101d4c4eb7906ff8e3",
+        "stagedBlob": "c57e3b63ada5e4fbbcca523abf3aac9d5e32f344"
+      },
+      {
+        "path": "src/core/MomentumJudgeService.ts",
+        "added": 9,
+        "deleted": 0,
+        "baseBlob": "2408cb2cb3216906e0385696db522d02c861ddc0",
+        "stagedBlob": "6abad4102edc5817c3d34fa9454e28f467851d60"
+      },
+      {
+        "path": "src/core/MomentumPrioritySuggestionService.ts",
+        "added": 6,
+        "deleted": 0,
+        "baseBlob": "e85e673bd215ef16d079bb61d0b4e09d99b28e4b",
+        "stagedBlob": "11a50e15bced69845e07cb9150b5ee5c4ada1ac5"
+      },
+      {
+        "path": "src/core/PostUpdateMigrator.ts",
+        "added": 5,
+        "deleted": 0,
+        "baseBlob": "0faaa6fd0890a5b9cb47d9894cd6d5c79a9587ca",
+        "stagedBlob": "40101f989ff1a503aef0d2497782f09d71dc8dd7"
+      },
+      {
+        "path": "src/core/ProjectMomentumRecords.ts",
+        "added": 21,
+        "deleted": 3,
+        "baseBlob": "ba9fc10c1b14cb42f880ac7bbc079ed2846d19d2",
+        "stagedBlob": "1e1f5286e122abd7c246a49b2cff32a678efa5f4"
+      },
+      {
+        "path": "src/core/PurposeAttributionJob.ts",
+        "added": 187,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "b26c19c5990348256a3533c6d35b91fc76e7a59e"
+      },
+      {
+        "path": "src/core/PurposeBrief.ts",
+        "added": 93,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "445bbc7e8ca54ca8ddcf3ceeb0c7ad8aeefb120c"
+      },
+      {
+        "path": "src/core/PurposeBriefIntake.ts",
+        "added": 344,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "10bb466de16707997a72f1b0d35c5781a5418a07"
+      },
+      {
+        "path": "src/core/PurposeCutover.ts",
+        "added": 176,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "a30ebee15c2e48da9e5801c586e6a6d2d52f5e8a"
+      },
+      {
+        "path": "src/core/PurposeDeliverables.ts",
+        "added": 152,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "b9cf239316a96a8291dfee55296d02e6a4483036"
+      },
+      {
+        "path": "src/core/PurposeDeliveryMatcher.ts",
+        "added": 115,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "a2163354a0aa9b6cd404bd950547bee5189c7935"
+      },
+      {
+        "path": "src/core/PurposeDeliveryStore.ts",
+        "added": 164,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "74472f7e9a3e30beccc3ff06090e254c1f5427c4"
+      },
+      {
+        "path": "src/core/PurposeEvidence.ts",
+        "added": 133,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "c78f859fed2fff219ccb643eb2cadf1d124e11f0"
+      },
+      {
+        "path": "src/core/PurposeOutcomes.ts",
+        "added": 120,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "919237897dd6980c516f51f9bb9004cfbdadffa9"
+      },
+      {
+        "path": "src/core/PurposeOwnerAskMetric.ts",
+        "added": 62,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "2d473b642e69b12d62be815b4de0949e58153b49"
+      },
+      {
+        "path": "src/core/PurposeOwnerDecisionCard.ts",
+        "added": 156,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "eec97ed7ad648d0d2d0b0cdc23ce755088a77715"
+      },
+      {
+        "path": "src/core/PurposeOwnerDocument.ts",
+        "added": 162,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "732cdcfced6cd9817e6dfaed167ed9d9bf56583f"
+      },
+      {
+        "path": "src/core/PurposePlanApproval.ts",
+        "added": 43,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "1e0f483ee0942b5908d318f9b2a8aac5d7e072d7"
+      },
+      {
+        "path": "src/core/PurposePoolHistory.ts",
+        "added": 100,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "907fe5df5561fa877dcdf3a08e1638625ca6fba6"
+      },
+      {
+        "path": "src/core/PurposePrCredit.ts",
+        "added": 131,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "c38701312bd9a0c4c803a6b1c994c381c8adf31e"
+      },
+      {
+        "path": "src/core/PurposeQuote.ts",
+        "added": 195,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "ab5beeaf2a890a42c66821e4d4f0183dfe8a6873"
+      },
+      {
+        "path": "src/core/PurposeRecordBuilder.ts",
+        "added": 172,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "73ea4c8b24039f07bde7c2af1d5ae76351f601fe"
+      },
+      {
+        "path": "src/core/PurposeReplyLink.ts",
+        "added": 264,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "c71010c31b88d16a75d0702122f25c1884f9e228"
+      },
+      {
+        "path": "src/core/PurposeResultRenderer.ts",
+        "added": 302,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "6494643ad09481bcc2db18074605cc800486b502"
+      },
+      {
+        "path": "src/core/PurposeReviewAccessFilter.ts",
+        "added": 98,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "9ba0667fe269dd91dd8c076cfe9cc846caae8cfa"
+      },
+      {
+        "path": "src/core/PurposeReviewRecords.ts",
+        "added": 394,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "2f90527521c13a50745465627d0fce304f601851"
+      },
+      {
+        "path": "src/core/PurposeReviewService.ts",
+        "added": 457,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "36880ebe13d94d0c8a073ee76a718b999cfe5988"
+      },
+      {
+        "path": "src/core/PurposeSchedule.ts",
+        "added": 270,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "cf7782cadc8851d5b6c844b81fbf127cca6417b1"
+      },
+      {
+        "path": "src/core/PurposeSelfReview.ts",
+        "added": 117,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "9e45309ef3f5810351de0aab90feb78bdd64ca06"
+      },
+      {
+        "path": "src/core/PurposeSlotFinality.ts",
+        "added": 500,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "2bb2b3d41851bd2485c385c6434e281c5ebc1087"
+      },
+      {
+        "path": "src/core/PurposeSpend.ts",
+        "added": 205,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "942c15ae3256d12f3420db0f1b0ed2ea005fd44f"
+      },
+      {
+        "path": "src/core/PurposeStandingProject.ts",
+        "added": 111,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "799aeb79a3bf7d6e4ce95522e55bdbcce2ebcd07"
+      },
+      {
+        "path": "src/core/PurposeTreeCheck.ts",
+        "added": 274,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "c10ceb638a2ac331e925317cf10787f0dea9db00"
+      },
+      {
+        "path": "src/core/PurposeVerdict.ts",
+        "added": 339,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "42690a1aae259e46def9e85a0f95726a520b719a"
+      },
+      {
+        "path": "src/core/PurposeWorktreeReader.ts",
+        "added": 176,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "a70df62a25291967a7778c453ceeb6472152d1c3"
+      },
+      {
+        "path": "src/core/ReplicatedRecordEnvelope.ts",
+        "added": 6,
+        "deleted": 0,
+        "baseBlob": "b05f420cda2bcf817bb508ac9f78465c785b3bc2",
+        "stagedBlob": "3a3b777328f2e1fa88ec52b05bed3b4d18b7442d"
+      },
+      {
+        "path": "src/core/SessionManager.ts",
+        "added": 16,
+        "deleted": 2,
+        "baseBlob": "4ebe8aba89a5f3c008fc25637c99638a4b20eb78",
+        "stagedBlob": "20a0facdc54819573b0e234d90cc7c9885d57a2b"
+      },
+      {
+        "path": "src/core/appInboundDispatch.ts",
+        "added": 12,
+        "deleted": 1,
+        "baseBlob": "27898fc00447c5b629d643b886198e040be38c13",
+        "stagedBlob": "cb510a21be1c961a56b4330702020b49bca8549b"
+      },
+      {
+        "path": "src/core/componentCategories.ts",
+        "added": 4,
+        "deleted": 0,
+        "baseBlob": "8aba5ed8fe1686b972937de4779158c6fb8426cb",
+        "stagedBlob": "8e22d5e32bb054cef362b690bd033defbe905390"
+      },
+      {
+        "path": "src/core/messageDeliveryDraftMarker.ts",
+        "added": 30,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "9b65852246cee50d4abd5c7cf44282de1f795572"
+      },
+      {
+        "path": "src/data/awareness/project-momentum-purpose-review.md",
+        "added": 6,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "65db409826dec4b88c638384dbdc3a4b5cf22dbd"
+      },
+      {
+        "path": "src/data/feature-ladders.json",
+        "added": 1,
+        "deleted": 0,
+        "baseBlob": "98e77d7fd01cb336419397db26d060716bf066d8",
+        "stagedBlob": "69cf48d488122d2246af62edddd834480d5590a0"
+      },
+      {
+        "path": "src/data/llmBenchCoverage.ts",
+        "added": 20,
+        "deleted": 0,
+        "baseBlob": "c73d7055fba18430e0dd8a05e5a49a5053087611",
+        "stagedBlob": "fc6390737e7c697a3e4a30bd1c296b1cde2274c5"
+      },
+      {
+        "path": "src/data/provenanceCoverage.ts",
+        "added": 13,
+        "deleted": 0,
+        "baseBlob": "65f1f487e0ae67f5e0906050f15bc29c9747f144",
+        "stagedBlob": "0a47cdb6a9c488e46d6d0484458d211a6f7e4e66"
+      },
+      {
+        "path": "src/messaging/MessageDelivery.ts",
+        "added": 7,
+        "deleted": 0,
+        "baseBlob": "a612802969e9c41291b1602e68d37d6bbe2f05d5",
+        "stagedBlob": "fed1e8e8d644c4000667d4dd0456e668df3bc3d9"
+      },
+      {
+        "path": "src/messaging/notificationCategories.ts",
+        "added": 4,
+        "deleted": 0,
+        "baseBlob": "ff8599ce15d292f1e7bb9a6413398f4e247197e9",
+        "stagedBlob": "b827068fff39d567d2145fa62db0673e2fa55378"
+      },
+      {
+        "path": "src/monitoring/LlmQueue.ts",
+        "added": 11,
+        "deleted": 5,
+        "baseBlob": "6a7b0f148d00ac23a0da320fa101357c36e8076c",
+        "stagedBlob": "4fd03d7fed30f1b396aced4c2ededc35e99f6e5a"
+      },
+      {
+        "path": "src/server/AgentServer.ts",
+        "added": 11,
+        "deleted": 0,
+        "baseBlob": "aa3d1cbe4e2b885b6bbe16e639b31e901646927f",
+        "stagedBlob": "14ef7de5870dfb3b6519ad5a6ba07389e27f2a33"
+      },
+      {
+        "path": "src/server/projectMomentumCaptureRuntime.ts",
+        "added": 8,
+        "deleted": 0,
+        "baseBlob": "19a94d19e38c1e303f8fedddae4cdad2fa9ee343",
+        "stagedBlob": "d967cf7cc64cef50ead347e20f7fdfc8ede06693"
+      },
+      {
+        "path": "src/server/projectMomentumRuntime.ts",
+        "added": 79,
+        "deleted": 2,
+        "baseBlob": "4dd0947cc53b758355b69686cb0c97fc52d13241",
+        "stagedBlob": "fb3db4635ec11f6b829db5eb3d467a8d4b38c310"
+      },
+      {
+        "path": "src/server/projectMomentumStopgapRoutes.ts",
+        "added": 6,
+        "deleted": 0,
+        "baseBlob": "0f2a961d4f846e8551739a287627fd563c7e54cb",
+        "stagedBlob": "7e24d5524ef6519ecfc2f196b4a10cea74d3f532"
+      },
+      {
+        "path": "src/server/projectMomentumWriteRoutes.ts",
+        "added": 6,
+        "deleted": 0,
+        "baseBlob": "a143a4f379dfe357a63e1a64f9093e929db09b41",
+        "stagedBlob": "6fb6519155ef463868dcfad825e542191e61c865"
+      },
+      {
+        "path": "src/server/purposeReplyLinkRuntime.ts",
+        "added": 32,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "d912e7fd98b4621b514131d99ab2896198ebc103"
+      },
+      {
+        "path": "src/server/purposeReplyStamp.ts",
+        "added": 24,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "4a87782a7d1ff88a839a763a074ec9411917d838"
+      },
+      {
+        "path": "src/server/purposeReviewRoutes.ts",
+        "added": 169,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "493cea29957bf590ba1fe95a354a267145c74db6"
+      },
+      {
+        "path": "src/server/purposeReviewRuntime.ts",
+        "added": 145,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "389757c63645bc39c1adc0989d21ce3ad873290c"
+      },
+      {
+        "path": "src/server/purposeReviewServiceRuntime.ts",
+        "added": 900,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "cb1957659dad77c2768666ba722227779e2d496e"
+      },
+      {
+        "path": "src/server/purposeTreeCheckCards.ts",
+        "added": 38,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "71ec232b9e17a043d54644d046e6bd78ce0eae1d"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 62,
+        "deleted": 1,
+        "baseBlob": "3a165588eb6e2fd4286d4ae4db9dbea96af6e303",
+        "stagedBlob": "d4c81ab1340723367de62cc7d56080202e7e8494"
+      }
+    ]
+  }
+}

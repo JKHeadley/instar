@@ -56,6 +56,11 @@ export interface CaptureRuntimeDeps {
   recordLinkedProgress?: (conversationKey: string, change: { changeKey: string; firstObservedAt: string }) => { outcome: string };
   /** s12 §6: the project's Chief of Staff progress evidence (ChiefOfStaffLoop.progressActivity), null when unreadable. */
   cosActivity?: (conversationKey: string) => Array<{ at: number; ids: string[]; truncated: boolean }> | null;
+  /**
+   * Further entries of the lease holder's pass, run after the wakes and before the heartbeat (S11 §1: the purpose
+   * review's slots are entries in this pass, not a second scheduler). Read on every pass, so a later-built entry joins.
+   */
+  passEntries?: () => ReadonlyArray<{ name: string; run: () => Promise<unknown> }>;
 }
 
 /**
@@ -138,6 +143,9 @@ export function buildCaptureRuntime(d: CaptureRuntimeDeps): { capture: MomentumC
       let complete = true;
       for (const k of capture.dueKeys().slice(0, 50)) { if (!(await capture.reassess(k))) complete = false; }
       if ((await wake.tick()) === null) complete = false;
+      for (const entry of d.passEntries?.() ?? []) {
+        try { await entry.run(); } catch (err) { report(`${entry.name} pass entry failed`, String((err as Error)?.message ?? err), `${entry.name} runs again at the next pass.`); } // report() forwards to DegradationReporter (ProjectMomentum.capture)
+      }
       // The lease holder's heartbeat (§5.3): the stopgap resumes waking enrolled projects when it goes missing.
       d.write({ type: 'momentum-state', conversationKey: MOMENTUM_AGENT_KEY, keyParts: ['heartbeat'], body: { kind: 'heartbeat', at: new Date().toISOString(), passComplete: complete, ...(d.machineId ? { machine: d.machineId } : {}) } });
   };

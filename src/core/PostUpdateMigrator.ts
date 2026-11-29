@@ -19604,6 +19604,11 @@ An agent created in a temporary folder (\`/tmp\`, \`/private/tmp\`, \`/var/folde
         outage: { consecutiveFailures: 3, probeSeconds: 300, selfJudgeMaxHours: 4 },
         // S12 §7 (docs/specs/project-momentum-s12-states.md, F1): the repeat-wake floor and its weekly caps (clamped in code).
         repeatWakeFloorHours: 1, floorWakesPerWeek: 10, fixWakesPerWeek: 14,
+        // S11 (docs/specs/project-momentum-s11-purpose-review.md §1, §12): the built-in daily purpose review ships dark
+        // and observe-first; its daily ceiling is 500 cents. Its switch is NOT written, as Momentum's own is not: absent
+        // reads as off (only an explicit true turns it on). `purposeReview.dir` is NEVER written here: only the dispatch
+        // cutover sets it (§7), so S8 never reads S11's observe folder.
+        purposeReview: { builtin: { mode: 'observe' }, llm: { maxDailyCents: 500 } },
       };
       let added = false;
       for (const [k, v] of Object.entries(defaults)) {

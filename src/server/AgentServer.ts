@@ -1,4 +1,5 @@
 import { performance } from 'node:perf_hooks';
+import { purposeReviewHub } from './purposeReviewRuntime.js';
 import { RingBuffer } from '../messaging/slack/RingBuffer.js';
 import { pendingUpdateRestartTarget, readRestartRequestFile, replaceRestartRequestFile, withRestartRequestFileAsync } from '../core/restartRequestFile.js';
 import { workBoardEnabled } from '../core/WorkCardStore.js';
@@ -11362,6 +11363,16 @@ export class AgentServer {
       onApplied: (row) => { if (row.eventKind === 'decision') this.documentDecisionApplied(row); },
     });
     this.documents = { store, service: new DocumentService(store, teamView(deps)) };
+    // Project Momentum S11 §10: the daily purpose review's owner and shadow documents go through this same service, as
+    // the bearer (owner reach) would create them, into the owner's own conversation. Informational only, never an ask.
+    {
+      const docs = this.documents;
+      purposeReviewHub.register({ publishDoc: (input) => {
+        const caller = { principal: { kind: 'bearer' as const }, actor: { type: 'agent' as const, placeKey: 'owner-reach' }, access: this.mobilePairing?.teamLog()?.vector() ?? {}, reader: { kind: 'owner' as const } };
+        const r = docs.service.create(caller as never, { title: input.title, markdown: input.markdown, primary: input.primary });
+        return { ok: true, id: r.id };
+      } });
+    }
     // Rows waiting for a device binding or a team row are re-checked on a timer, so this works on a
     // one-machine agent too (the puller re-checks after each page on a pool).
     if (!this.documentRecheckTimer) {

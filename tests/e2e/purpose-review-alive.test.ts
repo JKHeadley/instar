@@ -1,0 +1,113 @@
+/**
+ * Production-path proof for Project Momentum S11 (docs/specs/project-momentum-s11-purpose-review.md): AgentServer mounts
+ * the purpose routes from the same options server.ts passes, and the S11 runtime (started the way
+ * startProjectMomentumRuntime starts it) fills the hub. With the gate closed the routes answer 503 / `enabled: false`;
+ * with it open the coverage route answers 200 from the running review, a bound session records a pull request link
+ * through the real bind-token route, and the purpose-pr-link record carries this machine's id from the route, never the
+ * body. The priority register keeps serving with S11 on. No network call runs.
+ */
+import { describe, it, expect, afterAll, afterEach } from 'vitest';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import request from 'supertest';
+import type express from 'express';
+import { AgentServer } from '../../src/server/AgentServer.js';
+import { StateManager } from '../../src/core/StateManager.js';
+import { InitiativeTracker } from '../../src/core/InitiativeTracker.js';
+import { createMockSessionManager } from '../helpers/setup.js';
+import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
+import type { InstarConfig } from '../../src/core/types.js';
+import type { MomentumUnionEntry } from '../../src/core/ProjectMomentumFold.js';
+import { createConversationBindAuth } from '../../src/core/conversationBindToken.js';
+import { startPurposeReviewRuntime } from '../../src/server/purposeReviewServiceRuntime.js';
+import { purposeReviewHub } from '../../src/server/purposeReviewRuntime.js';
+import { PURPOSE_REVIEW_CAPABILITY, purposeGateOpen } from '../../src/core/PurposeReviewRecords.js';
+
+const KEY = 'telegram:150870';
+const servers: AgentServer[] = [];
+const dirs: string[] = [];
+const stops: Array<() => void> = [];
+const auth = { Authorization: 'Bearer e2e-token' };
+
+function boot(gateOpen: boolean) {
+  const dir = fs.mkdtempSync(path.join(process.env.TMPDIR ?? os.tmpdir(), 'purpose-e2e-'));
+  dirs.push(dir);
+  const stateDir = path.join(dir, '.instar');
+  for (const d of ['state/sessions', 'state/jobs', 'logs']) fs.mkdirSync(path.join(stateDir, d), { recursive: true });
+  fs.writeFileSync(path.join(stateDir, 'config.json'), '{}');
+  const config = {
+    projectName: 'purpose-e2e', projectDir: dir, stateDir, port: 0, authToken: 'e2e-token', developmentAgent: true,
+    projectMomentum: { enabled: true, purposeReview: { builtin: { enabled: true, mode: 'observe' } } },
+    sessions: { claudePath: '/usr/bin/echo', maxSessions: 1, defaultMaxDurationMinutes: 30, protectedSessions: [], monitorIntervalMs: 5_000 },
+    scheduler: { enabled: false, jobsFile: '', maxParallelJobs: 1 }, messaging: [], updates: {},
+  } as unknown as InstarConfig;
+  const sessionManager = createMockSessionManager() as any;
+  sessionManager.on = () => undefined;
+  sessionManager.listRunningSessions = () => [{ id: 'inc-1', tmuxSession: 'echo-project-momentum', telegramTopicId: 150870, framework: 'claude-code', startedAt: new Date(0).toISOString() }];
+  const entries: MomentumUnionEntry[] = [];
+  const union = () => ({ complete: true, entries });
+  let seq = 0;
+  const emitter = { emit: (_store: string, _rk: string, build: (h: unknown, origin: string) => Record<string, unknown> | null) => {
+    const data = build({ physical: Date.now() + ++seq, logical: 0, node: 'm-studio' }, 'm-studio');
+    if (!data) return { outcome: 'dropped:invalid' };
+    entries.push({ origin: 'm-studio', data } as MomentumUnionEntry);
+    return { outcome: 'emitted', seq };
+  } };
+  // The S11 runtime, started as startProjectMomentumRuntime starts it (Momentum on, the capability advertised or not).
+  const rt = startPurposeReviewRuntime({
+    union, stateDir, projectDir: dir, selfMachineId: 'm-studio', repo: 'o/r', config, liveConfig: { get: <T,>(_p: string, f: T) => f },
+    momentumEnabled: () => true, holdsLease: () => true, emitter: emitter as never,
+    poolAdverts: () => ({ machines: [{ machineId: 'm-studio', stateSyncReceive: { [PURPOSE_REVIEW_CAPABILITY]: gateOpen } }], selfAdvertises: gateOpen }),
+    // The same composition startProjectMomentumRuntime uses: Momentum on, the switch on, every pool machine advertising.
+    gateFor: (ad) => purposeGateOpen({ momentumEnabled: true, builtinEnabled: true }, ad.machines, { machineId: 'm-studio', advertises: ad.selfAdvertises }), model: null, gh: null, cosLoop: () => null, topicMemory: undefined, subscribeStop: null,
+    stallStanding: () => false, scrub: (t) => t,
+  });
+  stops.push(rt.stop);
+  const bindAuth = createConversationBindAuth(stateDir);
+  const server = new AgentServer({ config, sessionManager, state: new StateManager(stateDir), initiativeTracker: new InitiativeTracker(stateDir),
+    projectMomentumUnion: union, conversationBindAuth: bindAuth, meshSelfId: 'm-studio',
+    chiefOfStaffLoop: { bindingSummary: (k: string) => (k === KEY ? { closed: false } : null), priorityRegister: () => ({ available: true, priorities: new Map(), projects: [] }), projectsSummary: () => [], isOwnerPaused: () => false, on: () => undefined } as never,
+    replicatedRecordEmitter: emitter as never } as never);
+  servers.push(server);
+  return { app: server.getApp() as express.Express, entries, rt, bindToken: bindAuth.mint('echo-project-momentum', [150870]) };
+}
+
+afterEach(() => { for (const s of stops.splice(0)) s(); purposeReviewHub.resetForTests(); });
+afterAll(async () => {
+  for (const s of servers) await s.stop();
+  for (const d of dirs) SafeFsExecutor.safeRmSync(d, { recursive: true, force: true, operation: 'tests/e2e/purpose-review-alive.test.ts' });
+});
+
+describe('Project Momentum S11 — production wiring', () => {
+  it('gate open: the coverage route is alive (200) and reports the running review in observe mode', async () => {
+    const { app } = boot(true);
+    const cov = await request(app).get('/work/projects/momentum/purpose/coverage').set(auth);
+    expect(cov.status).toBe(200);
+    expect(cov.body).toMatchObject({ enabled: true, configuredMode: 'observe', effectiveMode: 'observe', uninstrumentedReplyPaths: ['threadline'] });
+  });
+
+  it('gate open: a bound session records a pull request link; the machine id comes from the route, never the body', async () => {
+    const { app, entries, bindToken } = boot(true);
+    const r = await request(app).post(`/work/projects/${KEY}/momentum/purpose/pr-link`).set(auth).set('X-Instar-Bind-Token', bindToken).send({ pr: 4120, headSha: 'abcdef1234567', machineId: 'm-forged' });
+    expect(r.status).toBe(202);
+    const rec = entries.find((e) => e.data.recordType === 'purpose-pr-link');
+    expect(rec?.data).toMatchObject({ writerRole: 'server', conversationKey: KEY });
+    expect((rec!.data.body as { machineId: string; sessionName: string }).machineId).toBe('m-studio');
+    expect((rec!.data.body as { sessionName: string }).sessionName).toBe('echo-project-momentum');
+  });
+
+  it('gate closed: the routes answer 503 or enabled:false, and the review pass does nothing', async () => {
+    const { app, entries, rt, bindToken } = boot(false);
+    expect((await request(app).get('/work/projects/momentum/purpose/coverage').set(auth)).body).toEqual({ enabled: false });
+    expect((await request(app).post(`/work/projects/${KEY}/momentum/purpose/pr-link`).set(auth).set('X-Instar-Bind-Token', bindToken).send({ pr: 1, headSha: 'abcdef1' })).status).toBe(503);
+    expect(await rt.service.tick()).toBe('off');
+    expect(entries).toHaveLength(0);
+  });
+
+  it('the coverage route refuses a caller without the bearer token; the priority register still serves', async () => {
+    const { app } = boot(true);
+    expect((await request(app).get('/work/projects/momentum/purpose/coverage')).status).toBe(401);
+    expect((await request(app).get('/work/projects/momentum/priorities').set(auth)).status).toBe(200);
+  });
+});

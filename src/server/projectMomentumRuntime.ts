@@ -9,8 +9,16 @@
 import type { InstarConfig, IntelligenceProvider } from '../core/types.js';
 import type { MomentumUnionRead } from '../core/ProjectMomentumUnion.js';
 import { projectMomentumEnabled, s12GateOpen as s12GateOpenFor, PROJECT_MOMENTUM_S12_CAPABILITY } from '../core/ProjectMomentumRecords.js';
+import { PURPOSE_REVIEW_CAPABILITY } from '../core/PurposeReviewRecords.js';
+
+/** S11 §12: a purpose-review call's cost in cents from its reported tokens ($3 per million input, $15 per million output). */
+export function purposeCostCents(u: { inputTokens: number; outputTokens: number }): number {
+  return Math.round(((Math.max(0, u.inputTokens) * 0.3 + Math.max(0, u.outputTokens) * 1.5) / 1000) * 100) / 100;
+}
+
 import { buildBoundedContext, buildStructuredSha256Identity } from '../core/JudgmentProvenanceLog.js';
-import { DP_MOMENTUM_WAIT_CHECK, DP_MOMENTUM_WAIT_JUDGMENT, DP_MOMENTUM_DONE_JUDGMENT, DP_MOMENTUM_PRIORITY_SUGGESTION } from '../data/provenanceCoverage.js';
+import { purposeReviewHub } from './purposeReviewRuntime.js';
+import { DP_MOMENTUM_WAIT_CHECK, DP_MOMENTUM_WAIT_JUDGMENT, DP_MOMENTUM_DONE_JUDGMENT, DP_MOMENTUM_PRIORITY_SUGGESTION, DP_MOMENTUM_PURPOSE_REVIEW } from '../data/provenanceCoverage.js';
 
 export interface ProjectMomentumRuntimeDeps {
   config: InstarConfig;
@@ -44,6 +52,13 @@ export interface ProjectMomentumRuntimeDeps {
    * advertises `stateSync.projectMomentumS12`. Re-read before every write of an S12 record type. Absent: closed.
    */
   s12GateOpen?: () => boolean;
+  /**
+   * S11 (docs/specs/project-momentum-s11-purpose-review.md §1): the capability gate's inputs, every pool machine's
+   * state-sync receive flags and this machine's own advert. Composed in startProjectMomentumForServer. Absent: closed.
+   */
+  purposeAdverts?: () => { machines: ReadonlyArray<{ machineId: string; stateSyncReceive?: Record<string, boolean> | null }>; selfAdvertises: boolean };
+  /** S11's server-side inputs (identity, lease, signing key, sessions). Absent fields degrade that part to off. */
+  purposeReview?: import('./purposeReviewServiceRuntime.js').PurposeReviewServerInputs;
 }
 
 /** The Chief of Staff loop's S12 entry points, read through the loose `cosLoop()` handle. */
@@ -151,7 +166,11 @@ export async function startProjectMomentumRuntime(union: () => MomentumUnionRead
     const _pmWaitCheck = waitCheck;
     // Bound once the capture runtime exists (below): a released node re-assesses its project at once (§4.3).
     let _pmReassess: ((k: string) => void) | null = null;
+    // S11 §8: the purpose review's tree check suspends done judgments on mismatched nodes (dispatch mode only); bound
+    // once the S11 runtime exists (below).
+    let _pmPurposeSuspended: ((k: string) => ReadonlySet<string>) | null = null;
     const judge = new MomentumJudgeService({
+      purposeSuspended: (k) => _pmPurposeSuspended?.(k) ?? new Set<string>(),
       onNodeReleased: (k) => _pmReassess?.(k),
       enabled: () => d.liveConfig.get<boolean>('projectMomentum.enabled', false) === true,
       holdsLease: () => (d.holdsLease()),
@@ -206,7 +225,10 @@ export async function startProjectMomentumRuntime(union: () => MomentumUnionRead
   const { buildCaptureRuntime } = await import('./projectMomentumCaptureRuntime.js');
   const { MomentumRolloutLookup } = await import('../core/MomentumRolloutLookup.js');
   const { scrubForStore } = await import('../core/durableSecretScrub.js');
+  // S11 §1: the purpose review's slots are entries in this same lease-holder pass (filled once its runtime is built).
+  const _pmPassEntries: Array<{ name: string; run: () => Promise<unknown> }> = [];
   const cap = buildCaptureRuntime({
+    passEntries: () => _pmPassEntries,
     stateDir: d.config.stateDir,
     enabled: () => d.liveConfig.get<boolean>('projectMomentum.enabled', false) === true,
     holdsLease: () => d.holdsLease(), union,
@@ -293,6 +315,8 @@ export async function startProjectMomentumRuntime(union: () => MomentumUnionRead
       return { ...cos.priorityRegister(), projects: cos.projectsSummary().map((p) => ({ conversationKey: p.conversationKey, title: p.title })) };
     },
     purposeReview: () => readPurposeReview(d.liveConfig.get<string | undefined>('projectMomentum.purposeReview.dir', undefined) ?? null, Date.now()),
+    // S11 §7, F20: the use-time access filter, keyed on the configured dir being S11's dispatch folder (not on the flag).
+    accessFilter: (r) => purposeReviewHub.accessFilter(r, d.liveConfig.get<string | undefined>('projectMomentum.purposeReview.dir', undefined) ?? null, d.config.stateDir),
     reviewConfigured: () => !!d.liveConfig.get<string | undefined>('projectMomentum.purposeReview.dir', undefined),
     evidence: (k, entries) => {
       const r = { entries };
@@ -363,6 +387,56 @@ export async function startProjectMomentumRuntime(union: () => MomentumUnionRead
       fixWakesPerWeek: d.liveConfig.get<unknown>('projectMomentum.fixWakesPerWeek', undefined),
     };
   };
+  // S11: the built-in daily purpose review. Always constructed while Momentum runs, so the hub's use-time access filter
+  // works even with the review's own flag off (§7, F20); every slot, call, write and send re-reads the flag and the gate.
+  const { startPurposeReviewRuntime } = await import('./purposeReviewServiceRuntime.js');
+  const { planWakeRequest: _pmPlanWake } = await import('../core/MomentumStopgapBridge.js');
+  const { purposeGateOpen } = await import('../core/PurposeReviewRecords.js');
+  // S11 §12: its own queue instance (one call at a time, its own hard daily ceiling), so its four components never draw
+  // on the judge's or the wait-check's share of Momentum's queue cap; spend is still booked on Momentum's spend ledger.
+  const _pmPurposeCap = (d.config as { projectMomentum?: { purposeReview?: { llm?: { maxDailyCents?: number } } } }).projectMomentum?.purposeReview?.llm?.maxDailyCents ?? 500;
+  const _pmPurposeQueue = new _PmLlmQueue({ maxConcurrent: 1, interactiveReservePct: 0, maxDailyCents: _pmPurposeCap });
+  const purpose = startPurposeReviewRuntime({
+    union, stateDir: d.config.stateDir, projectDir: d.config.projectDir, selfMachineId: d.selfMachineId, repo: (d.config as { projectMomentum?: { repo?: string } }).projectMomentum?.repo ?? null, config: d.config, liveConfig: d.liveConfig,
+    momentumEnabled: pmOn, holdsLease: () => d.holdsLease(), emitter: d.emitter as never,
+    poolAdverts: () => d.purposeAdverts?.() ?? { machines: [], selfAdvertises: false },
+    gateFor: (ad) => purposeGateOpen({ momentumEnabled: pmOn(), builtinEnabled: true }, ad.machines, { machineId: d.selfMachineId, advertises: ad.selfAdvertises }),
+    model: d.intelligence ? async (component, prompt, estimateCents) => {
+      // The real cost from the provider's reported tokens (a conservative balanced-tier rate: 0.3 cents per thousand
+      // input tokens, 1.5 per thousand output); no usage reported leaves it null, so the reservation counts in full.
+      let usage: { inputTokens: number; outputTokens: number } | null = null;
+      const text = await _pmPurposeQueue.enqueueMetered({
+      component, estimatedInputTokens: Math.ceil(prompt.length / 4), maxOutputTokens: 2_000, estimatedCostCents: estimateCents,
+      hourly: { requests: 60 }, daily: { requests: 400, inputTokens: 20_000_000, outputTokens: 800_000, costCents: _pmPurposeCap },
+      run: async (signal, reportUsage) => d.intelligence!.evaluate(prompt, { model: 'balanced', temperature: 0, maxTokens: 2_000, signal,
+        // Inlined per component (the attribution lint reads literals): each S11 component is registered in componentCategories.ts.
+        attribution: ({ 'purpose-records': { component: 'purpose-records' }, 'purpose-daily': { component: 'purpose-daily' }, 'purpose-window': { component: 'purpose-window' }, 'purpose-self-review': { component: 'purpose-self-review' } } as const)[component],
+        onUsage: (u) => { usage = { inputTokens: u.inputTokens ?? 0, outputTokens: u.outputTokens ?? 0 }; reportUsage({ ...usage, costCents: purposeCostCents(usage) }); },
+        provenance: { decisionPoint: DP_MOMENTUM_PURPOSE_REVIEW, promptId: `${component}-v1`, optionsPresented: ['aligned', 'partly', 'drifted', 'no-delivery-observed', 'not-started', 'couldnt-check'],
+          context: buildBoundedContext({ promptIdentitySha256: buildStructuredSha256Identity(prompt), promptChars: prompt.length, judgmentKind: component }) } }),
+      }) as unknown as string;
+      const u = usage as { inputTokens: number; outputTokens: number } | null;
+      return { text: String(text ?? ''), costCents: u ? purposeCostCents(u) : null };
+    } : null,
+    gh: _pmGh as never, cosLoop: d.cosLoop, topicMemory: d.topicMemory as never, subscribeStop: d.subscribeStop,
+    stallStanding: (k) => { try { const f = latestFreshness(union().entries, k); return !!f && f.verdict === 'stalled'; } catch { return false; } }, // @silent-fallback-ok: an unreadable freshness record is no standing stall (the review never declares one itself)
+    scrub: (t) => scrubForStore(t, { maxBytes: 64 * 1024 }).text,
+    server: d.purposeReview, ownerOf: d.ownerOf, log: (m) => console.log(m),
+    workBoard: () => d.workBoard?.()?.svc ?? null,
+    liveConfigSet: (p, v) => { const lc = d.liveConfig as unknown as { set?: (p: string, v: unknown) => void }; if (!lc.set) throw new Error('no-config-writer'); lc.set(p, v); },
+    // §8 Re-asks: a deliverable handed over after 3 unanswered re-asks enters Momentum's own stall path (an episode the
+    // ordinary wake pass handles under its brakes), never a wake of the review's own.
+    handToStall: (key) => {
+      const r = union();
+      if (!r.complete) return { outcome: 'union-incomplete' };
+      const plan = _pmPlanWake(r.entries, key, { idleStartMs: Date.now(), alreadyWoken: false }, { now: Date.now(), intervalMs: 180_000, turnState: 'idle' });
+      return plan.action === 'refused' ? { outcome: `refused:${plan.reason}` } : cap.applyWakeRequest(key, plan);
+    },
+  });
+  // S11 registers its seams (coverage, pre-push reading, mesh handlers, access filter) in the hub itself; its slots run
+  // inside the lease holder's Momentum pass above.
+  _pmPassEntries.push({ name: 'purpose-review', run: () => purpose.service.tick() });
+  _pmPurposeSuspended = purpose.suspendedNodes;
   return { waitCheck, judge, checks, freshAt: cap.freshAt, applyWakeRequest: cap.applyWakeRequest, facet, pacing };
 }
 
@@ -413,7 +487,10 @@ export async function startProjectMomentumForServer(args: () => {
   const s12GateOpen = a.deps.s12GateOpen ?? (pool
     ? () => s12GateOpenFor(pool.machines(), { machineId: a.selfMachineId, advertises: pool.selfReceive()[PROJECT_MOMENTUM_S12_CAPABILITY] === true })
     : undefined);
-  const rt = await startProjectMomentumRuntime(union, { ...a.deps, s12GateOpen });
+  const purposeAdverts = a.deps.purposeAdverts ?? (pool
+    ? () => ({ machines: pool.machines(), selfAdvertises: pool.selfReceive()[PURPOSE_REVIEW_CAPABILITY] === true })
+    : undefined);
+  const rt = await startProjectMomentumRuntime(union, { ...a.deps, s12GateOpen, purposeAdverts });
   a.onReady?.({ freshAt: rt.freshAt, applyWakeRequest: rt.applyWakeRequest, facet: rt.facet, pacing: rt.pacing });
   return { union, waitCheck: rt.waitCheck, judge: rt.judge, checks: rt.checks, freshAt: rt.freshAt, applyWakeRequest: rt.applyWakeRequest };
 }

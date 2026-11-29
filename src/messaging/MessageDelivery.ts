@@ -44,6 +44,11 @@ export interface TmuxOperations {
   hasActiveHumanInput(tmuxSession: string): boolean;
   sendKeys(tmuxSession: string, text: string): boolean;
   getOutputLineCount(tmuxSession: string): number;
+  /**
+   * Called once after a confirmed send (Project Momentum S11 §5: the message joins the session's current turn for the
+   * `purposeReplyOf` reply link). Metadata only: it can never change the delivery result.
+   */
+  onDelivered?(tmuxSession: string, messageId: string, fromSession?: string): void;
 }
 
 /** Context budget threshold — if output exceeds this many lines, use pointer delivery */
@@ -152,6 +157,8 @@ export class MessageDelivery implements IMessageDelivery {
         shouldRetry: false, outcomeUnknown: true,
       };
     }
+    try { this.tmux.onDelivered?.(sessionId, envelope.message.id, envelope.message.from?.session); }
+    catch { /* @silent-fallback-ok: the reply-link record is metadata; the message is already delivered */ }
 
     return {
       success: true,

@@ -9942,7 +9942,9 @@ rm()  { "${shimRunner}" rm  "$@"; }
     const taggedText = `${topicTag} ${transformed}`;
 
     if (taggedText.length <= FILE_THRESHOLD) {
-      return this.injectMessage(tmuxSession, taggedText) !== false;
+      const ok = this.injectMessage(tmuxSession, taggedText) !== false;
+      if (ok) this.emitTelegramDelivered(tmuxSession, topicId, messageId, telegramUserId);
+      return ok;
     }
 
     // Write full message to a project-local inbound file readable by sandboxed agents.
@@ -9959,7 +9961,19 @@ rm()  { "${shimRunner}" rm  "$@"; }
     // falsy flag returns `[telegram:N]`, byte-identical to the previous literal.
     const refTag = buildInjectionTag(topicId, safeTopic, undefined, undefined, opts?.reDelivered, opts?.signedByAgent);
     const ref = `${refTag} [Long message saved to ${filepath} — read it to see the full message]`;
-    return this.injectMessage(tmuxSession, ref) !== false;
+    const ok = this.injectMessage(tmuxSession, ref) !== false;
+    if (ok) this.emitTelegramDelivered(tmuxSession, topicId, messageId, telegramUserId);
+    return ok;
+  }
+
+  /**
+   * Project Momentum S11 §5: a Telegram message with a real id reached a session. Listeners (the `purposeReplyOf`
+   * reply-link tracker) add it to the session's current turn. Metadata only: a listener can never change the inject.
+   */
+  private emitTelegramDelivered(tmuxSession: string, topicId: number, messageId: number | undefined, telegramUserId: number | undefined): void {
+    if (typeof messageId !== 'number' || messageId <= 0) return;
+    try { this.emit('telegramMessageDelivered', { tmuxSession, topicId, messageId, telegramUserId: telegramUserId ?? null }); }
+    catch { /* @silent-fallback-ok: a listener error must not change a delivered inject; the reply link is metadata */ }
   }
 
   /**

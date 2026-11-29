@@ -67,6 +67,12 @@ export interface MomentumJudgeServiceDeps {
    * machine advertises `stateSync.projectMomentumS12` (re-read before each write). Absent or false: not written.
    */
   s12GateOpen?: () => boolean;
+  /**
+   * S11 §8 (the tree check): nodes whose done judgments are suspended by an open purpose-tree mismatch, in dispatch mode
+   * only (always empty in observe mode). Absent: nothing is suspended. Unreadable: nothing is suspended (the judge's
+   * normal behaviour, never a stuck node).
+   */
+  purposeSuspended?: (conversationKey: string) => ReadonlySet<string>;
 }
 
 export interface JudgePassResult { judged: number; couldNotCheck: number; skipped: Array<{ what: string; why: string }>; outage: OutageSnapshot }
@@ -381,6 +387,8 @@ export class MomentumJudgeService {
       }
       // Check acceptance and done judgments. A tripped done tripwire keeps every node on its fixed default.
       if (trip.done.tripped) continue;
+      let suspended: ReadonlySet<string> = new Set();
+      try { suspended = this.d.purposeSuspended?.(key) ?? new Set(); } catch { suspended = new Set(); } // @silent-fallback-ok: an unreadable suspension set suspends nothing; the judge rules as it would without S11
       for (const n of view.nodes) {
         // A provisional (self-judged) done is still reviewed by the judge once it can be reached.
         if (n.status !== 'active' && n.status !== 'planned' && !n.doneProvisional) continue;
@@ -402,6 +410,7 @@ export class MomentumJudgeService {
           continue;
         }
         // Done judgment: only with a server-written check result for this revision, newer than the last ruling.
+        if (suspended.has(n.nodeId)) continue; // S11 §8: a node with an open tree mismatch waits (dispatch mode only)
         const latest = checkResultsFor(read.entries, key, n.nodeId).filter((c) => c.acceptanceHash === n.acceptanceHash)[0];
         if (!latest) continue;
         const rs = rulingsFor(read.entries, key, n.nodeId, n.acceptanceHash, 'done');

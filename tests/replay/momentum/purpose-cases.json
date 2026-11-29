@@ -1,0 +1,970 @@
+[
+ {
+  "case": 1,
+  "title": "A published folder is read by the reader with every project mapped to its own conversation and the expected rating, verdict and next deliverable.",
+  "tests": [
+   "tests/unit/PurposeResultRenderer.test.ts"
+  ]
+ },
+ {
+  "case": 2,
+  "title": "Each rating in the mapping is produced from its inputs, in the stated order.",
+  "tests": [
+   "tests/unit/PurposeResultRenderer.test.ts",
+   "tests/unit/purpose-replay-extra.test.ts"
+  ]
+ },
+ {
+  "case": 3,
+  "title": "On a normal day, a couldn't-check project has no file, and the reader reports no review for it.",
+  "tests": [
+   "tests/unit/PurposeResultRenderer.test.ts"
+  ]
+ },
+ {
+  "case": 4,
+  "title": "Two projects sharing one topic: neither file is written, and both verdicts record the reason.",
+  "tests": [
+   "tests/unit/PurposeResultRenderer.test.ts"
+  ]
+ },
+ {
+  "case": 5,
+  "title": "A file that would exceed 524,288 bytes is trimmed in the stated order and read by the reader. Its `rating`, `verdict`, `verdictWhy` and `nextDeliverable` are unchanged, and size ne",
+  "tests": [
+   "tests/unit/PurposeResultRenderer.test.ts"
+  ]
+ },
+ {
+  "case": 6,
+  "title": "A project bound to an app conversation gets a file with `conversationKey` and no `topicId` on any entry, and the reader skips it without error.",
+  "tests": [
+   "tests/unit/PurposeResultRenderer.test.ts"
+  ]
+ },
+ {
+  "case": 7,
+  "title": "A project whose origin quote sits in the Chief of Staff topic, as 11 of Echo's 28 Nov records do, maps to its own bound topic, and several such projects do not collide.",
+  "tests": [
+   "tests/unit/PurposeResultRenderer.test.ts"
+  ]
+ },
+ {
+  "case": 8,
+  "title": "A project whose origin quote is withheld still maps to its bound topic through the placeholder first entry, never to a later quote's topic.",
+  "tests": [
+   "tests/unit/PurposeResultRenderer.test.ts"
+  ]
+ },
+ {
+  "case": 9,
+  "title": "Two machines publish byte-identical folders with identical modification times from the same records. A record with a lower lease epoch for the same project and slot is refused by t",
+  "tests": [
+   "tests/unit/PurposeResultRenderer.test.ts",
+   "tests/unit/PurposeReviewRecords.test.ts"
+  ]
+ },
+ {
+  "case": 10,
+  "title": "The S8 assessment runs once on a published folder, and window checks never change it.",
+  "tests": [
+   "tests/unit/PurposeResultRenderer.test.ts"
+  ]
+ },
+ {
+  "case": 11,
+  "title": "A day on which every project is couldn't-check: the folder is published with the `status.json` marker and no result files. The reader falls back to the previous day's folder while ",
+  "tests": [
+   "tests/unit/PurposeOwnerDocument.test.ts",
+   "tests/unit/PurposeResultRenderer.test.ts"
+  ]
+ },
+ {
+  "case": 12,
+  "title": "An unconfirmed deliverable has `nextDeliverable.date: null`, and the reader reports no missed date for it. Its proposed date is in `deliverables[]`.",
+  "tests": [
+   "tests/unit/PurposeDeliverables.test.ts",
+   "tests/unit/PurposeResultRenderer.test.ts"
+  ]
+ },
+ {
+  "case": 13,
+  "title": "Partial publish. The lease holder crashes after writing 20 of 40 verdicts. No folder appears. A 46-minute outage follows. The new holder passes the complete-read gate, finishes the",
+  "tests": [
+   "tests/unit/PurposeReviewService.test.ts"
+  ]
+ },
+ {
+  "case": 14,
+  "title": "Competing completions. On a shared git medium, after a lease move, valid manifests for one slot exist from epochs 7 and 8. Epoch 7's candidate lands first. Epoch 8's writer pulls, ",
+  "tests": [
+   "tests/unit/PurposeSlotFinality.test.ts"
+  ]
+ },
+ {
+  "case": 15,
+  "title": "Finality survives a late manifest. Epoch 7 finalizes and publishes the folder, and S8 consumes it. Epoch 8's manifest for the same slot is delayed and arrives afterward. It is reco",
+  "tests": [
+   "tests/unit/PurposeSlotFinality.test.ts"
+  ]
+ },
+ {
+  "case": 16,
+  "title": "Same-epoch tie. Two `lease-claim` records exist for epoch 9 from different machines. Neither machine's ordinary records for epoch 9 count. The tie does not touch finality: on a sha",
+  "tests": [
+   "tests/unit/PurposeReviewRecords.test.ts",
+   "tests/unit/PurposeSlotFinality.test.ts"
+  ]
+ },
+ {
+  "case": 17,
+  "title": "Consecutive evenings and a late finish. The reviews scheduled for 21:00 on 28 and 29 Nov publish `alignment-20261128` and `alignment-20261129`. When the 29 Nov review completes at ",
+  "tests": [
+   "tests/unit/PurposeResultRenderer.test.ts",
+   "tests/unit/PurposeSchedule.test.ts"
+  ]
+ },
+ {
+  "case": 18,
+  "title": "A manifest whose verdicts reference a page that has not arrived: the folder is held until the page arrives, then published.",
+  "tests": [
+   "tests/unit/PurposeResultRenderer.test.ts"
+  ]
+ },
+ {
+  "case": 19,
+  "title": "On an agent whose only project is the standing project, or with zero active projects, and with no closed or paused project that has trusted evidence of new work in the window, the ",
+  "tests": [
+   "tests/unit/PurposeReviewService.test.ts",
+   "tests/unit/PurposeSchedule.test.ts"
+  ]
+ },
+ {
+  "case": 20,
+  "title": "A change to `config.timezone` at 14:00 takes effect at the next daily boundary as computed in the old zone; that day's folder and windows use the old zone throughout, and S8's yest",
+  "tests": [
+   "tests/unit/PurposeSchedule.test.ts"
+  ]
+ },
+ {
+  "case": 21,
+  "title": "Pass and fail on exact boundaries: a straight apostrophe quoting a curly source fails, and the span copied from the source passes. The stored message 150286 reads \"It’s extremely t",
+  "tests": [
+   "tests/unit/PurposeQuote.test.ts",
+   "tests/unit/PurposeRecordBuilder.test.ts"
+  ]
+ },
+ {
+  "case": 22,
+  "title": "Unknown authorship. Two owner messages contain identical text with no forward flag, no quote marker and no stored original. In one the owner adopts it (\"do this\"); in the other he ",
+  "tests": [
+   "tests/unit/PurposeQuote.test.ts",
+   "tests/unit/PurposeRecordBuilder.test.ts"
+  ]
+ },
+ {
+  "case": 23,
+  "title": "A pasted paragraph that matches another person's stored message is only a candidate, and no deliverable rests on it.",
+  "tests": [
+   "tests/unit/PurposeQuote.test.ts",
+   "tests/unit/PurposeRecordBuilder.test.ts"
+  ]
+ },
+ {
+  "case": 24,
+  "title": "A replica whose copy of a message shows a different sender from the origin machine's adapter record: the origin record wins.",
+  "tests": [
+   "tests/unit/PurposeQuote.test.ts"
+  ]
+ },
+ {
+  "case": 25,
+  "title": "A superseded position presented as current fails; the origin keeps its label and passes.",
+  "tests": [
+   "tests/unit/PurposeQuote.test.ts",
+   "tests/unit/PurposeRecordBuilder.test.ts"
+  ]
+ },
+ {
+  "case": 26,
+  "title": "A failing quote is withheld alone; the brief still goes out with its other items; a deliverable resting only on it is left out.",
+  "tests": [
+   "tests/unit/PurposeBrief.test.ts",
+   "tests/unit/PurposeQuote.test.ts"
+  ]
+ },
+ {
+  "case": 27,
+  "title": "An owner message withdrawing a direction, arriving between proposal and dispatch, rebuilds the record and stops the brief.",
+  "tests": [
+   "tests/unit/purpose-runtime-dispatch.test.ts"
+  ]
+ },
+ {
+  "case": 28,
+  "title": "A quote fails 5 runs because its replica lags, and the breaker stops retries. The replica's stream then reads complete past the message, the breaker reopens, and the quote verifies",
+  "tests": [
+   "tests/unit/PurposeQuote.test.ts"
+  ]
+ },
+ {
+  "case": 29,
+  "title": "An owner correction in another conversation that describes the project without naming it is found; one that names it is found; an unrelated comparison mention is not added.",
+  "tests": [
+   "tests/unit/purpose-meaning-candidates.test.ts"
+  ]
+ },
+ {
+  "case": 30,
+  "title": "An unapproved plan reads \"approval not found\".",
+  "tests": [
+   "tests/unit/PurposePlanApproval.test.ts"
+  ]
+ },
+ {
+  "case": 31,
+  "title": "A paused project is not rated drifted for being paused; off-purpose work after the pause is reported.",
+  "tests": [
+   "tests/unit/PurposeVerdict.test.ts"
+  ]
+ },
+ {
+  "case": 32,
+  "title": "A blocked project working on unrelated things is rated drifted; a blocked project with no side-quest work is rated blocked.",
+  "tests": [
+   "tests/unit/purpose-replay-extra.test.ts"
+  ]
+ },
+ {
+  "case": 33,
+  "title": "The 28 Nov case. A 4-hour window with zero merges and 12 outgoing messages from the project session, all routing other projects' work, gives `drifted` (rating `drifting`), not `unc",
+  "tests": [
+   "tests/unit/PurposeReviewService.test.ts",
+   "tests/unit/PurposeVerdict.test.ts"
+  ]
+ },
+ {
+  "case": 34,
+  "title": "Daily window differs from the afternoon. A morning spent routing for other projects, then one on-purpose ship after 17:00. The 17:00 window check saw only the routing; the 21:00 re",
+  "tests": [
+   "tests/unit/PurposeSchedule.test.ts",
+   "tests/unit/PurposeVerdict.test.ts"
+  ]
+ },
+ {
+  "case": 35,
+  "title": "Requester routing (constructed). Same window as case 33, rebuilt with ids, since the original records carry none. The Chief of Staff's request path minted an id for each of its req",
+  "tests": [
+   "tests/unit/PurposeOwnerDocument.test.ts",
+   "tests/unit/PurposeVerdict.test.ts"
+  ]
+ },
+ {
+  "case": 36,
+  "title": "The same 12 messages sent outside any delivered turn, so with no `purposeReplyOf`, give \"no requester recorded\", even though their timing follows requests from the Chief of Staff. ",
+  "tests": [
+   "tests/unit/PurposeReplyLink.test.ts",
+   "tests/unit/PurposeVerdict.test.ts"
+  ]
+ },
+ {
+  "case": 37,
+  "title": "A window with zero merges and new on-purpose commits on an open pull request gives `no-delivery-observed`, never `aligned`. With a confirmed deliverable not yet due the rating is `",
+  "tests": [
+   "tests/unit/PurposeVerdict.test.ts"
+  ]
+ },
+ {
+  "case": 38,
+  "title": "Unchanged open pull request. A pull request with side-quest commits and no new commits across three consecutive slots counts in the first slot only. In the next two it is context, ",
+  "tests": [
+   "tests/unit/PurposeEvidence.test.ts",
+   "tests/unit/PurposeWorktreeReader.test.ts"
+  ]
+ },
+ {
+  "case": 39,
+  "title": "Rebase. The same pull request is rebased onto a new main with no new changes. Every rewritten commit's patch id is in the baseline set, so nothing new counts. On a lease holder wit",
+  "tests": [
+   "tests/unit/PurposeEvidence.test.ts",
+   "tests/unit/PurposeWorktreeReader.test.ts"
+  ]
+ },
+ {
+  "case": 40,
+  "title": "A session message saying \"merged the fix\" with no merge in the trusted evidence is read as direction only. Nothing is counted as shipped, and the verdict is not `aligned`.",
+  "tests": [
+   "tests/unit/PurposeEvidence.test.ts",
+   "tests/unit/PurposeVerdict.test.ts"
+  ]
+ },
+ {
+  "case": 41,
+  "title": "A window whose only shipped item serves the purpose, alongside substantial in-progress side-quest work, gives `partly`.",
+  "tests": [
+   "tests/unit/PurposeVerdict.test.ts"
+  ]
+ },
+ {
+  "case": 42,
+  "title": "A session writes many messages describing on-purpose work while shipping nothing: the verdict cannot reach `aligned`.",
+  "tests": [
+   "tests/unit/PurposeVerdict.test.ts"
+  ]
+ },
+ {
+  "case": 43,
+  "title": "A window with one relay among otherwise on-purpose work is not drifted (the not-substantial anchor).",
+  "tests": [
+   "tests/unit/PurposeVerdict.test.ts"
+  ]
+ },
+ {
+  "case": 44,
+  "title": "Tree check. A node whose result contradicts the purpose gets one `purpose-tree-mismatch`. In dispatch mode the judge suspends done judgments on that node only, and a sibling node's",
+  "tests": [
+   "tests/unit/PurposeTreeCheck.test.ts"
+  ]
+ },
+ {
+  "case": 45,
+  "title": "Tree mismatch releases. A second mismatch is accepted by the Chief of Staff with a recorded reason, and only its node is released. A third, on an item of an owner-approved plan, op",
+  "tests": [
+   "tests/unit/PurposeTreeCheck.test.ts"
+  ]
+ },
+ {
+  "case": 46,
+  "title": "A reader without access to a source conversation sees nothing derived from it in the owner document, a brief or a page.",
+  "tests": [
+   "tests/unit/PurposeBrief.test.ts"
+  ]
+ },
+ {
+  "case": 47,
+  "title": "A report never includes a project its recipient has no share for.",
+  "tests": [
+   "tests/unit/PurposeOwnerDocument.test.ts"
+  ]
+ },
+ {
+  "case": 48,
+  "title": "Second-machine reconstruction. A verdict with three 32 KB excerpts is stored as references plus scrubbed pages, with no record over 64 KB. A second machine rebuilds the identical v",
+  "tests": [
+   "tests/unit/PurposeReviewRecords.test.ts"
+  ]
+ },
+ {
+  "case": 49,
+  "title": "The test-line journal rotates mid-window: every rotated file in the span is read, or the result is couldn't-check; never \"eight hours, no output\".",
+  "tests": [
+   "tests/unit/PurposeEvidence.test.ts"
+  ]
+ },
+ {
+  "case": 50,
+  "title": "A coalesced window spanning two rotations reads all three files. If the middle one is unreadable, the result is couldn't-check.",
+  "tests": [
+   "tests/unit/PurposeEvidence.test.ts"
+  ]
+ },
+ {
+  "case": 51,
+  "title": "A machine whose project directory is not a git checkout writes its own worktree readings, with bindings from its recorded session bindings. Its unpushed commits appear as in-progre",
+  "tests": [
+   "tests/unit/PurposeEvidence.test.ts",
+   "tests/unit/PurposeReviewRecords.test.ts",
+   "tests/unit/PurposeWorktreeReader.test.ts"
+  ]
+ },
+ {
+  "case": 52,
+  "title": "Pull request credit.",
+  "tests": [
+   "tests/unit/PurposePrCredit.test.ts"
+  ]
+ },
+ {
+  "case": 53,
+  "title": "A peer is offline, but the lease holder has read its stream complete through the window's end: the project is judged and the verdict records its coverage. With the stream incomplet",
+  "tests": [
+   "tests/unit/PurposeEvidence.test.ts"
+  ]
+ },
+ {
+  "case": 54,
+  "title": "A session waiting on the test line with a recorded Momentum wait is rated blocked, not idle, and is not woken by the review.",
+  "tests": [
+   "tests/unit/purpose-replay-extra.test.ts"
+  ]
+ },
+ {
+  "case": 55,
+  "title": "The Codex tip \"Press tab to queue a message\" on screen does not count as an undelivered brief. A brief accepted by the intake is `accepted`, a completed hand-off is `handed-off`, a",
+  "tests": [
+   "tests/unit/PurposeBriefIntake.test.ts"
+  ]
+ },
+ {
+  "case": 56,
+  "title": "A Codex delivery whose row reaches `consumed`, and one that reaches `responded`, each produce a replicated `purpose-delivery-receipt`, and both count as delivered on another machin",
+  "tests": [
+   "tests/unit/PurposeBriefIntake.test.ts",
+   "tests/unit/PurposeDeliveryMatcher.test.ts"
+  ]
+ },
+ {
+  "case": 57,
+  "title": "A brief bound for a machine where Codex Stage B is not active is accepted, S11's own delivery row is written, and S11's own matcher moves it to `consumed` for both a Claude Code an",
+  "tests": [
+   "tests/unit/PurposeBriefIntake.test.ts",
+   "tests/unit/PurposeDeliveryMatcher.test.ts"
+  ]
+ },
+ {
+  "case": 58,
+  "title": "Claude Code receipt. A delivery to a Claude Code session is matched to its transcript user message by envelope hash, including when the terminal wrapped the text across lines and w",
+  "tests": [
+   "tests/unit/PurposeDeliveryMatcher.test.ts"
+  ]
+ },
+ {
+  "case": 59,
+  "title": "On the receiving machine, a brief in custody stays `held`, with nothing typed, while that machine's `UsageLimitWatch` reports a limit, and is handed off on the next custody pass af",
+  "tests": [
+   "tests/unit/PurposeBriefIntake.test.ts"
+  ]
+ },
+ {
+  "case": 60,
+  "title": "Lesson 8. A Chief of Staff message delivered through the `MessageDelivery` path to a Codex session now records a stranded-draft marker, using the sanitized text that was typed. The",
+  "tests": [
+   "tests/unit/purpose-message-delivery-marker.test.ts"
+  ]
+ },
+ {
+  "case": 61,
+  "title": "The purpose pass stops on the lease holder (a lost executable bit, a new holder with no jobs): the coverage route reports the overdue slot and the Chief of Staff gets one note.",
+  "tests": [
+   "tests/unit/purpose-replay-extra.test.ts"
+  ]
+ },
+ {
+  "case": 62,
+  "title": "A 13:00 window check judges only what is new since the 09:00 baseline. A confirmed step from the previous evening is read from the journal, not the inbox, even after 300 newer mess",
+  "tests": [
+   "tests/unit/PurposeSchedule.test.ts"
+  ]
+ },
+ {
+  "case": 63,
+  "title": "A Normal-priority project with new evidence in a window is included in that window's check.",
+  "tests": [
+   "tests/unit/PurposeSchedule.test.ts"
+  ]
+ },
+ {
+  "case": 64,
+  "title": "A confirmed deliverable creates exactly one node link; its missed date shows as a node past target; it persists until done, re-dated or closed.",
+  "tests": [
+   "tests/unit/PurposeDeliverables.test.ts"
+  ]
+ },
+ {
+  "case": 65,
+  "title": "A chat reply saying \"confirmed\" without a node revision leaves the deliverable unconfirmed.",
+  "tests": [
+   "tests/unit/PurposeDeliverables.test.ts"
+  ]
+ },
+ {
+  "case": 66,
+  "title": "Three unanswered re-asks trip the breaker and hand the project to the stall path; an urgent one is handed over at once. When a judge-ruled real wait covers the silence, the deliver",
+  "tests": [
+   "tests/unit/PurposeBrief.test.ts",
+   "tests/unit/PurposeDeliverables.test.ts"
+  ]
+ },
+ {
+  "case": 67,
+  "title": "A brief is not sent to a session that lost ownership between proposal and dispatch.",
+  "tests": [
+   "tests/unit/PurposeBriefIntake.test.ts"
+  ]
+ },
+ {
+  "case": 68,
+  "title": "Crash after the inbox commit. The receiving machine writes the delivery row, commits the brief id and the envelope to custody (`held`), and crashes before the hand-off starts. On r",
+  "tests": [
+   "tests/unit/PurposeBriefIntake.test.ts"
+  ]
+ },
+ {
+  "case": 69,
+  "title": "Ambiguous hand-off. The receiving machine crashes after writing `handoff-started` and before `handed-off`. On restart, the destination transcript is checked first. In one run the m",
+  "tests": [
+   "tests/unit/PurposeBriefIntake.test.ts"
+  ]
+ },
+ {
+  "case": 70,
+  "title": "Hand-off time limit. An entry that has not reached `handed-off` 2 minutes after `handoff-started` closes as `unknown`.",
+  "tests": [
+   "tests/unit/PurposeBriefIntake.test.ts"
+  ]
+ },
+ {
+  "case": 71,
+  "title": "Receipt loss across an ownership move. The brief is taken into custody on machine A, which writes `purpose-intake-seen` for the brief id. The receipt is lost, and ownership moves t",
+  "tests": [
+   "tests/unit/PurposeBriefIntake.test.ts"
+  ]
+ },
+ {
+  "case": 72,
+  "title": "A session that tries to pre-claim a brief id is refused on every path: a session-authenticated route, a bind token and the bearer token cannot reach the brief intake at all, and a ",
+  "tests": [
+   "tests/unit/PurposeBriefIntake.test.ts",
+   "tests/unit/purpose-mesh-rbac.test.ts"
+  ]
+ },
+ {
+  "case": 73,
+  "title": "Observe mode changes nothing live. In `observe` mode, a full day's replay runs with a drifting project, an urgent unconfirmed deliverable, a tree mismatch and a covered pause. No b",
+  "tests": [
+   "tests/unit/PurposeOwnerDecisionCard.test.ts",
+   "tests/unit/PurposeReviewService.test.ts"
+  ]
+ },
+ {
+  "case": 74,
+  "title": "A brief whose dispatch re-checks cannot finish because the budget ran out is held with the label `held-budget` and not sent.",
+  "tests": [
+   "tests/unit/purpose-runtime-dispatch.test.ts"
+  ]
+ },
+ {
+  "case": 75,
+  "title": "A project whose finding has two audiences, its own session and a requesting project, gets two briefs with different brief ids, one per audience.",
+  "tests": [
+   "tests/unit/PurposeBrief.test.ts"
+  ]
+ },
+ {
+  "case": 76,
+  "title": "A brief carries only template headings, verified direction spans and one labelled reviewer's note of at most 600 characters. Project-written text containing instructions never appe",
+  "tests": [
+   "tests/unit/PurposeBrief.test.ts"
+  ]
+ },
+ {
+  "case": 77,
+  "title": "Lifecycle actions. A close proposed by the review becomes a held decision with a card that shows only \"close\", the project's name and one labelled note; it is applied only after th",
+  "tests": [
+   "tests/unit/PurposeBrief.test.ts",
+   "tests/unit/PurposeOwnerDecisionCard.test.ts"
+  ]
+ },
+ {
+  "case": 78,
+  "title": "The owner document carries no decision ask and never appears in Needs-you. During the paired run it goes to Project Alignment, not the owner.",
+  "tests": [
+   "tests/unit/PurposeOwnerDocument.test.ts"
+  ]
+ },
+ {
+  "case": 79,
+  "title": "Replay of 27 Nov (the role mostly doing other projects' routing) raises the off-purpose lead, and the independent self-review, reading the messages without the lead, rates the role",
+  "tests": [
+   "tests/unit/PurposeSelfReview.test.ts"
+  ]
+ },
+ {
+  "case": 80,
+  "title": "Replay of 28 Nov 01:05 to 10:24 PT (only keep-alive turns) raises the no-output lead, and the Chief of Staff's check reaches a stall from the session evidence. A quiet window with ",
+  "tests": [
+   "tests/unit/PurposeSelfReview.test.ts"
+  ]
+ },
+ {
+  "case": 81,
+  "title": "On an agent with no session bound to the standing project, no self-review call is made, and its rating comes from the health checks: all passing gives `on-goal`, a missed slot give",
+  "tests": [
+   "tests/unit/PurposeSelfReview.test.ts",
+   "tests/unit/PurposeStandingProject.test.ts",
+   "tests/unit/PurposeVerdict.test.ts"
+  ]
+ },
+ {
+  "case": 82,
+  "title": "Echo's `standingProjectKey`, set to `telegram:149855`, makes the existing Project Alignment project the standing project, which gets its own result file, and no new topic is create",
+  "tests": [
+   "tests/unit/PurposeStandingProject.test.ts",
+   "tests/unit/purpose-replay-extra.test.ts"
+  ]
+ },
+ {
+  "case": 83,
+  "title": "Verdict and brief outcomes reach the decision-quality meter, and the owner document shows the corrected-of-assessed count beside the total.",
+  "tests": [
+   "tests/unit/PurposeOutcomes.test.ts"
+  ]
+ },
+ {
+  "case": 84,
+  "title": "Spend: window checks reaching their budget never reduce the daily review's share. A full review on an agent with more projects than its budget allows judges the self-review and Hig",
+  "tests": [
+   "tests/unit/PurposeReviewService.test.ts",
+   "tests/unit/PurposeSpend.test.ts"
+  ]
+ },
+ {
+  "case": 85,
+  "title": "Crash mid-call. On a pool of two, the holder writes a reservation, the peer acknowledges holding it, the provider accepts the call, and the holder crashes before settling. The succ",
+  "tests": [
+   "tests/unit/PurposeSpend.test.ts"
+  ]
+ },
+ {
+  "case": 86,
+  "title": "A page with the same content under two different access scopes has two different hashes, and each is shown only to readers with its scope.",
+  "tests": [
+   "tests/unit/PurposeReviewRecords.test.ts"
+  ]
+ },
+ {
+  "case": 87,
+  "title": "Capability gate: with one pool machine not advertising `projectMomentum.purposeReview`, the flag has no effect, a node carrying `purposeDeliverableId` is refused, and no keyed brie",
+  "tests": [
+   "tests/unit/PurposeReviewRecords.test.ts"
+  ]
+ },
+ {
+  "case": 88,
+  "title": "Cutover: attempted before a completed daily slot, it is refused. Performed, the new folder exists before the key moves. A rollback after archive restores the scripts and rebuilds `",
+  "tests": [
+   "tests/unit/PurposeCutover.test.ts"
+  ]
+ },
+ {
+  "case": 89,
+  "title": "The `purpose-review` notification category exists, the summary lands in the feed by default, and it is pushed only after the owner turns the category on with proof.",
+  "tests": [
+   "tests/unit/purpose-replay-extra.test.ts"
+  ]
+ },
+ {
+  "case": 90,
+  "title": "Observe mode opens no owner card. An agent with S8 enabled and `projectMomentum.purposeReview.dir` unset turns S11 on in `observe` mode. The built-in publishes only to the observe ",
+  "tests": [
+   "tests/unit/PurposeCutover.test.ts"
+  ]
+ },
+ {
+  "case": 91,
+  "title": "A late claim after the first rename. Epoch 7's final is accepted from the lease repository, and a machine publishes the folder. A conflicting `lease-claim` for epoch 7 from another",
+  "tests": [
+   "tests/unit/PurposeSlotFinality.test.ts"
+  ]
+ },
+ {
+  "case": 92,
+  "title": "Restricted findings never reach the bearer register. A project's verdict rests on a quote from a private conversation. The dispatch folder has no file for it, the manifest lists it",
+  "tests": [
+   "tests/unit/PurposeReviewAccessFilter.test.ts"
+  ]
+ },
+ {
+  "case": 93,
+  "title": "Partly and drifted both hold. A window has one small on-purpose ship and three shipped side-quest changes that outweigh it. The verdict call records both predicates, the verdict is",
+  "tests": [
+   "tests/unit/PurposeOwnerDocument.test.ts",
+   "tests/unit/PurposeVerdict.test.ts"
+  ]
+ },
+ {
+  "case": 94,
+  "title": "Requester coverage from 28 Nov. Coverage computed from the original 28 Nov records reports every missing link as unknown, never as \"no requester recorded\" and never as covered. On ",
+  "tests": [
+   "tests/unit/PurposeVerdict.test.ts"
+  ]
+ },
+ {
+  "case": 95,
+  "title": "Each instrumented reply path stamps `purposeReplyOf`. With the flag on and the capability gate holding, a session receives a delivered request and answers once through each of `tel",
+  "tests": [
+   "tests/integration/purpose-reply-paths.test.ts",
+   "tests/unit/PurposeReplyLink.test.ts"
+  ]
+ },
+ {
+  "case": 96,
+  "title": "Expiry on an owner-approved plan item. A mismatch on an item of an owner-approved plan goes unanswered for one daily cycle. It stops suspending the node, the owner's card stays ope",
+  "tests": [
+   "tests/unit/PurposeTreeCheck.test.ts"
+  ]
+ },
+ {
+  "case": 97,
+  "title": "Crash between the two custody writes. The receiving machine writes the delivery row and crashes before committing custody. On boot the row is marked `not-accepted`, no seen record ",
+  "tests": [
+   "tests/unit/PurposeBriefIntake.test.ts"
+  ]
+ },
+ {
+  "case": 98,
+  "title": "A dead lower-epoch holder. The epoch-7 holder dies mid-slot, and a `machine-away` record exists for it. The epoch-8 holder's complete-read gate is satisfied up to epoch 7's last re",
+  "tests": [
+   "tests/unit/purpose-runtime-dispatch.test.ts"
+  ]
+ },
+ {
+  "case": 99,
+  "title": "A late link. A pull request's head commit was first seen unpushed in a worktree bound to project A, and credit settles to A once the link window closes. A link from project B, sent",
+  "tests": [
+   "tests/unit/PurposePrCredit.test.ts"
+  ]
+ },
+ {
+  "case": 100,
+  "title": "A repeated date after a zone change. A zone change makes the next daily slot fall on a local date whose folder is already finalized. No second folder is written under that name, th",
+  "tests": [
+   "tests/unit/PurposeResultRenderer.test.ts",
+   "tests/unit/PurposeSchedule.test.ts"
+  ]
+ },
+ {
+  "case": 101,
+  "title": "A truncated commit list. A worktree's first reading starts at its merge-base with the default branch. A branch with 800 new commits records 500 ids, `truncated: true` and 300 left ",
+  "tests": [
+   "tests/unit/PurposeEvidence.test.ts",
+   "tests/unit/PurposeWorktreeReader.test.ts"
+  ]
+ },
+ {
+  "case": 102,
+  "title": "A claim only for a committed epoch. A machine that observed epoch 12 through the tunnel, but whose own `LeaseCoordinator` did not commit it, writes no `lease-claim` for it. A `leas",
+  "tests": [
+   "tests/unit/PurposeReviewRecords.test.ts"
+  ]
+ },
+ {
+  "case": 103,
+  "title": "Pools and finality. A pool of three machines whose lease store has no shared medium runs S11 with `mode: dispatch` configured: it runs observe-only, writes no final, publishes neit",
+  "tests": [
+   "tests/unit/PurposeReviewRecords.test.ts",
+   "tests/unit/PurposeReviewService.test.ts",
+   "tests/unit/PurposeSlotFinality.test.ts"
+  ]
+ },
+ {
+  "case": 104,
+  "title": "A refused final cannot land later, and does not block the slot. The epoch-7 holder writes its candidate while a peer commits epoch 8. Its push is refused, its own commit is dropped",
+  "tests": [
+   "tests/unit/PurposeSlotFinality.test.ts"
+  ]
+ },
+ {
+  "case": 105,
+  "title": "A link is not a request. The owner asks \"What are you working on?\" in the project's conversation. It is the only message delivered in that turn, so the reply is stamped with its id",
+  "tests": [
+   "tests/unit/PurposeReplyLink.test.ts",
+   "tests/unit/PurposeVerdict.test.ts"
+  ]
+ },
+ {
+  "case": 106,
+  "title": "Several messages in one turn. Two messages are delivered to a session in one turn, the turn having started at the parent's last turn-end capture. The server stamps no `purposeReply",
+  "tests": [
+   "tests/unit/PurposeReplyLink.test.ts"
+  ]
+ },
+ {
+  "case": 107,
+  "title": "Disagreement is not error. In the weekly sample of ten `requestedBy` assignments on one path, the second model reading disputes one. The path reports a disagreement rate of one in ",
+  "tests": [
+   "tests/integration/purpose-review-routes.test.ts",
+   "tests/unit/PurposeAttributionJob.test.ts",
+   "tests/unit/PurposeVerdict.test.ts"
+  ]
+ },
+ {
+  "case": 108,
+  "title": "Rollback is not blocked. On an agent with Codex Stage B off, a brief is received, delivered and receipted every day for a week. Every S11 row is in `purpose-delivery.db`. `compatib",
+  "tests": [
+   "tests/unit/PurposeBriefIntake.test.ts"
+  ]
+ },
+ {
+  "case": 109,
+  "title": "Three calls during a replication delay. On a pool of two, replication to the peer is slow. The holder writes reservation 1 and waits; the peer acknowledges after 20 seconds, and ca",
+  "tests": [
+   "tests/unit/PurposeSpend.test.ts"
+  ]
+ },
+ {
+  "case": 110,
+  "title": "A reservation that never replicates. The peer does not acknowledge reservation 4 within 60 seconds. Call 4 is never submitted, the pass makes no further calls, its remaining projec",
+  "tests": [
+   "tests/unit/PurposeReviewService.test.ts",
+   "tests/unit/PurposeSpend.test.ts"
+  ]
+ },
+ {
+  "case": 111,
+  "title": "A held brief outlives its authority. A brief waits `held` behind a usage-limit notice. While it waits, in four separate runs: the owner withdraws the direction, so the purpose reco",
+  "tests": [
+   "tests/unit/PurposeBriefIntake.test.ts"
+  ]
+ },
+ {
+  "case": 112,
+  "title": "A `held-budget` brief is superseded at the next slot and never sent late.",
+  "tests": [
+   "tests/unit/PurposeBriefIntake.test.ts"
+  ]
+ },
+ {
+  "case": 113,
+  "title": "A project that never started. A project registered two days ago has no shipped or in-progress item in any baseline and no node revision beyond its creation. Both `not-started` and ",
+  "tests": [
+   "tests/unit/PurposeReviewService.test.ts",
+   "tests/unit/PurposeVerdict.test.ts"
+  ]
+ },
+ {
+  "case": 114,
+  "title": "The intake command. A brief arrives through `purposeBrief`, authenticated by the envelope signature and nonce. The holder then refreshes its lease, which rotates the lease nonce, a",
+  "tests": [
+   "tests/unit/PurposeBriefIntake.test.ts",
+   "tests/unit/purpose-mesh-rbac.test.ts"
+  ]
+ },
+ {
+  "case": 115,
+  "title": "Link theft. Project B's session records a link for a pull request whose head commit only a worktree bound to project A saw unpushed. The link is refused and A keeps the credit. A's",
+  "tests": [
+   "tests/unit/PurposePrCredit.test.ts"
+  ]
+ },
+ {
+  "case": 116,
+  "title": "Expired owner cards stay single. A mismatch on an owner-approved plan item expires and stays open for three daily cycles. There is one card for that node throughout, updated in pla",
+  "tests": [
+   "tests/unit/PurposeOwnerAskMetric.test.ts",
+   "tests/unit/PurposeTreeCheck.test.ts"
+  ]
+ },
+ {
+  "case": 117,
+  "title": "A closed project with new work is reviewed. An agent's only ordinary project was closed yesterday, and today a change credited to it merges. The daily slot's eligible set holds tha",
+  "tests": [
+   "tests/unit/PurposeReviewService.test.ts",
+   "tests/unit/PurposeSchedule.test.ts"
+  ]
+ },
+ {
+  "case": 118,
+  "title": "Recovery with a rejected candidate present. Starting from case 104's tree, which holds the rejected epoch-7 candidate, three machines read the slot in different orders after the ep",
+  "tests": [
+   "tests/unit/PurposeSlotFinality.test.ts"
+  ]
+ },
+ {
+  "case": 119,
+  "title": "One commit, two candidates. A commit that adds two candidates for one slot has both rejected, and the next valid candidate in shared-branch order is accepted.",
+  "tests": [
+   "tests/unit/PurposeSlotFinality.test.ts"
+  ]
+ },
+ {
+  "case": 120,
+  "title": "Shallow history fails closed. A reader on a shallow clone cannot find the commit that added a candidate. It accepts no candidate and publishes nothing for that slot. After it deepe",
+  "tests": [
+   "tests/unit/PurposeSlotFinality.test.ts"
+  ]
+ },
+ {
+  "case": 121,
+  "title": "Revocation right after publication. The dispatch folder is published with a file for project P, whose cited sources were open to every bearer-token holder. Minutes later one cited ",
+  "tests": [
+   "tests/unit/PurposeReviewAccessFilter.test.ts"
+  ]
+ },
+ {
+  "case": 122,
+  "title": "Revocation during the fallback. Today is an all-couldn't-check day, so S8 reads yesterday's folder. A source cited by yesterday's file for project Q narrows. For the rest of the 36",
+  "tests": [
+   "tests/unit/PurposeReviewAccessFilter.test.ts"
+  ]
+ },
+ {
+  "case": 123,
+  "title": "Support-only delivery. In a window, a project ships only a schema change that the verdict call ties to its named on-purpose deliverable, with no substantial side-quest work. The ve",
+  "tests": [
+   "tests/unit/PurposeOwnerDocument.test.ts",
+   "tests/unit/PurposeVerdict.test.ts"
+  ]
+ },
+ {
+  "case": 124,
+  "title": "The adjudicator is never a party. A sampled assignment names the Chief of Staff as requester. It is adjudicated by the session bound to the standing project. On an agent with no se",
+  "tests": [
+   "tests/unit/PurposeAttributionJob.test.ts",
+   "tests/unit/PurposeVerdict.test.ts"
+  ]
+ },
+ {
+  "case": 125,
+  "title": "`purposeReplyOf` never blocks a reply. With the flag off, a reply through each instrumented path carrying a `purposeReplyOf` candidate is sent exactly as today and nothing is stamp",
+  "tests": [
+   "tests/integration/purpose-reply-paths.test.ts",
+   "tests/unit/PurposeReplyLink.test.ts"
+  ]
+ },
+ {
+  "case": 126,
+  "title": "The current turn. A message is delivered to a session, the parent records a turn-end capture, and then a second message is delivered. A reply now is stamped with the second message",
+  "tests": [
+   "tests/unit/PurposeReplyLink.test.ts"
+  ]
+ },
+ {
+  "case": 127,
+  "title": "One machine grows to two. A pool of one has finalized slots for 27 and 28 Nov in its local store and written their markers. A second machine pairs. The holder records `purpose-pool",
+  "tests": [
+   "tests/unit/PurposeSlotFinality.test.ts",
+   "tests/unit/purpose-runtime-dispatch.test.ts"
+  ]
+ },
+ {
+  "case": 128,
+  "title": "Two machines shrink to one. A pool of two with a git medium has accepted candidates for three slots. One machine is unpaired. The remaining machine, now a pool of one, reads those ",
+  "tests": [
+   "tests/unit/PurposeSlotFinality.test.ts"
+  ]
+ },
+ {
+  "case": 129,
+  "title": "A revalidation answer from the wrong machine. A held brief asks `purposeBriefCurrent` and an answer arrives signed by a machine that the freshly pulled lease does not name as holde",
+  "tests": [
+   "tests/unit/PurposeBriefIntake.test.ts"
+  ]
+ },
+ {
+  "case": 130,
+  "title": "The revalidation-supersession metric. Over a replayed week, held briefs superseded by revalidation are counted by reason, and the maturation evidence shows the count per reason bes",
+  "tests": [
+   "tests/unit/PurposeBriefIntake.test.ts",
+   "tests/unit/PurposeDeliveryStore.test.ts"
+  ]
+ },
+ {
+  "case": 131,
+  "title": "The new machine takes the lease before the copy lands. A pool of one finalized 28 Nov locally. A second machine pairs and takes the lease before the former single machine has pushe",
+  "tests": [
+   "tests/unit/PurposeSlotFinality.test.ts",
+   "tests/unit/purpose-runtime-dispatch.test.ts"
+  ]
+ }
+]

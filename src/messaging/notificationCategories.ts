@@ -15,6 +15,9 @@ export const notificationCategories = [
   ['pairing-outcome', 'Phone pairing results'],
   ['owner-decision', 'Decisions only you can make'],
   ['promise-notice', 'Promises made to you'],
+  // Project Momentum S11 (docs/specs/project-momentum-s11-purpose-review.md §10): the daily review's summary. Feed by
+  // default; pushed only after the owner turns the category on with proof. Held-decision cards do not use it.
+  ['purpose-review', 'Daily purpose review'],
   ['uncategorized', 'Other automated notices'],
 ] as const;
 export type NotificationCategoryId = typeof notificationCategories[number][0];
@@ -75,6 +78,7 @@ export const PRODUCER_NOTIFICATION_CATEGORIES: Readonly<Record<string, Notificat
   'quota-notifier': 'spend-alert',
   'reap-notifier': 'reap-notice',
   'never-silent': 'never-silent-notice',
+  'purpose-review': 'purpose-review',
 };
 export function categoryForProducer(producerId: string | undefined, jobSlug?: string): NotificationCategoryId {
   return producerId && PRODUCER_NOTIFICATION_CATEGORIES[producerId] || (jobSlug ? 'job-status' : 'uncategorized');
