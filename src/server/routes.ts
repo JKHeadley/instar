@@ -14534,6 +14534,12 @@ export function createRoutes(ctx: RouteContext): Router {
   })();
 
   router.post('/sessions/spawn', spawnLimiter, async (req, res) => {
+    // A request with no parsed body (no JSON content type) must be refused, not
+    // throw: on 2026-11-29 it crashed the Studio server.
+    if (req.body === null || typeof req.body !== 'object' || Array.isArray(req.body)) {
+      res.status(400).json({ error: 'a JSON object body with "name" and "prompt" is required' });
+      return;
+    }
     const { name, prompt, model, jobSlug, framework, ultracode, topicId, topicName, requireTopicBinding, spawnRole, targetMachineId, workWeight, placement } = req.body;
     if (placement !== undefined && placement !== 'auto') {
       res.status(400).json({ error: '"placement" must be "auto" (or omitted)' });
