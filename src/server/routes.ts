@@ -1,4 +1,4 @@
-import { restartAdmissionTimedOut } from '../core/plannedRestartAdmissionTimeout.js';
+import { pendingUpdateRestartTarget, readRestartRequestFile } from '../core/restartRequestFile.js';
 import { previewOwnerBindingBatch } from '../core/ChiefOfStaffBindingBatch.js';
 import { ManualQuotaBalance } from '../core/ManualQuotaBalance.js';
 import { promotionMismatchReason, unavailableConsumerPromotionProposal } from '../feedback-factory/drain/consumerPromotionProposal.js';
@@ -514,6 +514,7 @@ import { execFile as execFileCb } from 'node:child_process';
 import { promisify } from 'node:util';
 import { SafeGitExecutor } from '../core/SafeGitExecutor.js';
 import { SafeFsExecutor } from '../core/SafeFsExecutor.js';
+import { profileProposalPlacement } from '../core/profileProposalPlacement.js';
 import { TopicCreationProvenanceStore, checkCitation, parseOnBehalfOf, crossTopicEligible, safeConversationName, CROSS_TOPIC_FIELDS, type CitationDeps } from '../core/topicCreationProvenance.js';
 import { StageTransitionWiringError, validateStageTransition } from '../core/StageTransitionValidator.js';
 import { createProductionStageTransitionContext } from '../core/StageTransitionContext.js';
@@ -908,6 +909,7 @@ import { INITIATIVE_UPDATE_FIELDS } from '../core/InitiativeTracker.js';
 import { telegramTopicRef, topicRef } from '../messaging/shared/topicRef.js';
 import { peerFingerprintOfPlace } from '../users/peerPlaceAdmission.js';
 import { CODEX_CLI_FRAMEWORK } from '../core/frameworkFacts.js';
+import { SUBSCRIPTION_FRAMEWORKS } from '../core/subscriptionEnums.js';
 import { resolveFrameworkBinaryPath } from '../core/frameworkSessionLaunch.js';
 import { codexCliVersionCached, refreshCodexCliVersion } from '../core/codexCapabilities.js';
 import { operatorOnlyPathsInPatch } from '../config/bearerConfigWrite.js';
@@ -3495,6 +3497,10 @@ export function createRoutes(ctx: RouteContext): Router {
     ownerCardCandidate: ownerNeedsCandidate,
     withdrawalJournalFor: ctx.ownerNeedsWithdrawalJournalFor,
     canary: ownerNeedsCandidate ? undefined : needsCanary,
+    appBuildFor: (id) => {
+      const pairing = ctx.mobilePairingService?.devices.get(id);
+      return pairing?.status === 'active' ? pairing.appBuild : undefined;
+    },
     read: (p) => needsSelfRead(p),
     bearerOk: (req) => bearerMatches(req, ctx.config.authToken),
     boardFor: (req) => (workBoardReadAs ? workBoardReadAs(req) : { status: 503, body: { error: 'work-board-starting' } }),
@@ -7149,19 +7155,33 @@ export function createRoutes(ctx: RouteContext): Router {
     }
     // A pending UPDATE restart (one naming a targetVersion) already restarts the server, and
     // overwriting it would drop the version and its restart-loop detection. Leave it in place.
-    try {
+    const pendingUpdate = (): string | null => {
       const flag = path.join(ctx.config.stateDir, 'state', 'restart-requested.json');
-      const raw = fs.readFileSync(flag, 'utf8');
-      const pending = JSON.parse(raw) as { targetVersion?: unknown; expiresAt?: unknown };
-      const live = typeof pending.expiresAt !== 'string' || Date.parse(pending.expiresAt) > Date.now();
-      if (live && !restartAdmissionTimedOut(flag, raw) && typeof pending.targetVersion === 'string' && pending.targetVersion) {
-        res.status(202).json({ requested: true, requestedBy, reason, alreadyPending: { kind: 'update', targetVersion: pending.targetVersion }, next: 'An update restart is already pending; it restarts the server and applies your change too.' });
-        return;
+      try {
+        return pendingUpdateRestartTarget(flag, readRestartRequestFile(flag));
+      } catch (error) {
+        // @silent-fallback-ok: warn here; the writer rechecks the request under the lock.
+        console.warn('[planned restart] Could not read the pending update request:', error);
+        return null;
       }
-    } catch { /* @silent-fallback-ok — no pending request (or unreadable): write ours */ }
+    };
+    const reportPendingUpdate = (targetVersion: string) => {
+      res.status(202).json({ requested: true, requestedBy, reason, alreadyPending: { kind: 'update', targetVersion }, next: 'An update restart is already pending; it restarts the server and applies your change too.' });
+    };
+    const existingUpdate = pendingUpdate();
+    if (existingUpdate) {
+      reportPendingUpdate(existingUpdate);
+      return;
+    }
     const ok = await ctx.requestSupervisedRestart(reason, requestedBy);
     if (ok !== true) {
       res.status(503).json({ error: 'restart-request-not-written', detail: 'the restart request could not be written; nothing will restart' });
+      return;
+    }
+    // A publisher may install an update while the lease announcement is pending.
+    const overlappingUpdate = pendingUpdate();
+    if (overlappingUpdate) {
+      reportPendingUpdate(overlappingUpdate);
       return;
     }
     res.status(202).json({
@@ -11437,6 +11457,10 @@ export function createRoutes(ctx: RouteContext): Router {
       cartographer?: { freshnessSweep?: { enabled?: boolean; minSummaryChars?: number; maxSummaryChars?: number; maxLeafBytes?: number } };
     }).cartographer?.freshnessSweep;
     if (!sweepCfg?.enabled) { res.status(503).json({ error: 'Cartographer freshness sweep not enabled' }); return; }
+    if (root.tree.isScaffolding) {
+      res.set('Retry-After', '1').status(503).json({ error: 'Cartographer is refreshing its tree. Try again shortly.' });
+      return;
+    }
 
     // Write-rate bound (per-process): at most 30 inline refreshes / 60s.
     const nowMs = Date.now();
@@ -14232,6 +14256,42 @@ export function createRoutes(ctx: RouteContext): Router {
       return;
     }
     const body = (req.body ?? {}) as Record<string, unknown>;
+    if (body.clarifyPending === true) {
+      if (Object.keys(body).some(k => k !== 'clarifyPending')) {
+        res.status(400).json({ error: 'A clarification cannot include a change.' }); return;
+      }
+      const pending = ctx.topicProfile.confirmSlots.proposals.list(gate.key);
+      const eligible = pending.filter(p => {
+        try { return crossTopicEligibilityFor(Number(gate.key), p.target).ok
+          && profileProposalPlacement(ctx.sessionOwnershipRegistry, ctx.meshSelfId, gate.key, p.target, !!ctx.coordinator?.enabled) !== null; }
+        catch (err) {
+          // @silent-fallback-ok: fails CLOSED. A proposal whose eligibility cannot be checked
+          // is left out of the clarification list (never offered); the reason is logged.
+          console.warn(`[topic-profile] could not check a pending change for clarification: ${err instanceof Error ? err.message : String(err)}`);
+          return false;
+        }
+      });
+      const text = eligible.length === pending.length && eligible.length
+        ? `Which change do you mean?\n${eligible.map(p => `${p.core.split('\n')[0]} Request ${p.id}.`).join('\n')}`
+        : 'Which change do you mean? Please name the change you want to make.';
+      if (!ctx.topicProfile.confirmSlots.proposals.reserveNotice(gate.key)) {
+        res.status(429).json({ ok: false, reason: 'send-budget', message: 'The pending questions are still available. Please wait before sending another clarification.' }); return;
+      }
+      // A new question must not leave an older bare-yes recovery armed.
+      ctx.topicProfile.confirmSlots.disarm(gate.key);
+      try {
+        const sent = await withNotificationEnvelope(stampProfileConfirmation(), async () => (ctx.telegram)!.sendToTopic(Number(gate.key), text));
+        requireTelegramDelivery(sent);
+        res.json({ ok: true, clarification: true, text, requests: eligible.length === pending.length
+          ? eligible.map(p => ({ requestId: p.id, targetTopicId: p.target, summary: p.core.split('\n')[0] })) : [] });
+      } catch (err) { res.status(502).json({ ok: false, error: operatorError(err, res.app?.locals?.stateDir) }); }
+      return;
+    }
+    const remindId = body.remindRequestId;
+    if (remindId !== undefined && (typeof remindId !== 'string' || Object.keys(body).some(k => !['remindRequestId', 'confirmIn'].includes(k)))) {
+      res.status(400).json({ error: 'A reminder takes only the existing request id and confirming conversation.' }); return;
+    }
+
     const patch: import('../core/topicProfileValidation.js').ProfilePatchInput = {};
     if ('messageOriginDisplay' in body) patch.messageOriginDisplay = body.messageOriginDisplay as typeof patch.messageOriginDisplay;
     for (const field of ['framework', 'model', 'modelTier', 'thinkingMode', 'effort', 'escalationOverride'] as const) {
@@ -14288,33 +14348,48 @@ export function createRoutes(ctx: RouteContext): Router {
         return;
       }
     }
-    const rendered = gate.surface.renderProposalEcho(gate.key, patch);
-    if (!rendered.ok) {
-      res.status(400).json({ ok: false, message: rendered.reply });
-      return;
-    }
     const echoTopic = confirmIn ?? Number(gate.key);
-    let echoText = confirmIn !== null
-      ? rendered.echo.replace('Proposed profile change for this topic:', `Proposed change for the conversation "${safeConversationName(ctx.telegram.getTopicName(Number(gate.key)), gate.key)}" (not this one):`)
-      : rendered.echo;
-    const armed = ctx.topicProfile.confirmSlots.arm(String(echoTopic), 'propose-confirm', rendered.patch, echoText, 'agent-composed', confirmIn !== null ? gate.key : undefined);
-    if (armed.ok && armed.superseded) echoText = `${echoText}\n(This replaces the earlier proposal here.)`;
-    if (!armed.ok) {
-      res.status(429).json({ ok: false, reason: armed.reason, message: 'Proposal churn cooldown — re-state the intent later' });
-      return;
+    const proposals = ctx.topicProfile.confirmSlots.proposals;
+    if (typeof remindId === 'string') {
+      const prior = proposals.get(String(echoTopic), remindId);
+      if (!prior || prior.target !== gate.key) {
+        res.status(409).json({ ok: false, reason: 'fresh-proposal-needed', message: 'That question is no longer available. Ask for a fresh question.' }); return;
+      }
+      Object.assign(patch, prior.patch);
     }
+    const contextStamp = profileProposalPlacement(ctx.sessionOwnershipRegistry, ctx.meshSelfId, String(echoTopic), gate.key, !!ctx.coordinator?.enabled);
+    if (contextStamp === null) {
+      res.status(409).json({ ok: false, reason: 'destination-owner', message: 'I need to prepare this question in the destination conversation. No settings changed.' }); return;
+    }
+    const name = safeConversationName(ctx.telegram.getTopicName(Number(gate.key)), gate.key);
+    const rendered = gate.surface.renderProposalEcho(gate.key, patch, name);
+    if (!rendered.ok) { res.status(400).json({ ok: false, message: rendered.reply }); return; }
+    const attempt = typeof remindId === 'string'
+      ? proposals.remind(String(echoTopic), remindId, rendered.echo, contextStamp)
+      : proposals.begin(String(echoTopic), gate.key, rendered.patch, rendered.echo, contextStamp);
+    if (!attempt.ok) {
+      res.status(attempt.reason === 'send-budget' ? 429 : 409).json({ ok: false, reason: attempt.reason,
+        message: attempt.reason === 'send-budget' ? 'The question is still available. Please wait before requesting another reminder.' : 'The change is different now. Ask for a fresh question.' }); return;
+    }
+    // Suspend older bare recovery before the question can become visible.
+    ctx.topicProfile.confirmSlots.disarm(String(echoTopic));
     try {
-      // This armed exact-change proposal needs a human answer, so it uses the
-      // existing bounded owner-decision lane rather than the quiet report feed.
-      const sent = await withNotificationEnvelope(stampProfileConfirmation(), async () => (ctx.telegram)!.sendToTopic(echoTopic, echoText));
-      ctx.topicProfile.confirmSlots.recordEchoMessageId(String(echoTopic), requireTelegramDelivery(sent).messageId);
-      res.json({ ok: true, echo: echoText, superseded: armed.superseded, ...(confirmIn !== null ? { confirmIn } : {}) });
+      const sent = await withNotificationEnvelope(stampProfileConfirmation(), async () => (ctx.telegram)!.sendToTopic(echoTopic, attempt.text));
+      const delivered = requireTelegramDelivery(sent).messageId;
+      proposals.complete(String(echoTopic), attempt.request.id, attempt.attemptId, delivered);
+      const legacy = ctx.topicProfile.confirmSlots.peek(String(echoTopic));
+      if (legacy?.echoPlatformMessageId != null && legacy.echoPlatformMessageId < delivered) ctx.topicProfile.confirmSlots.disarm(String(echoTopic));
+      res.json({ ok: true, requestId: attempt.request.id, targetTopicId: gate.key, echo: attempt.text,
+        reminder: !attempt.created, superseded: false, ...(confirmIn !== null ? { confirmIn } : {}) });
     } catch (err) {
-      // Echo undelivered — tear the slot down (an unseen echo must never be
-      // confirmable; matchConfirm would refuse on no-echo-id anyway).
+      // @silent-fallback-ok: not silent. The attempt is completed without a result, the
+      // confirm slot is disarmed, and the caller gets a 502 naming the delivery failure.
+      console.warn(`[topic-profile] change question delivery failed: ${err instanceof Error ? err.message : String(err)}`);
+      proposals.complete(String(echoTopic), attempt.request.id, attempt.attemptId, null);
       ctx.topicProfile.confirmSlots.disarm(String(echoTopic));
-      res.status(502).json({ ok: false, error: `Echo delivery failed: ${operatorError(err, res.app?.locals?.stateDir)}` });
+      res.status(502).json({ ok: false, error: `Question delivery failed: ${operatorError(err, res.app?.locals?.stateDir)}` });
     }
+
   });
 
   // §10.3 / §5.2(b) recovery surfaces (token-trust like the main POST).
@@ -33113,6 +33188,10 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
           firstName: fromFirstName,
           messageThreadId: topicId,
           viaLifeline: !trust,
+          // Only the verified lifeline's native platform receipt can identify a confirmation.
+          ...(!trust && ingressDecision.verified && !senderUntrusted
+            && Number.isSafeInteger(req.body.replyToMessageId) && req.body.replyToMessageId > 0
+            ? { replyToMessageId: req.body.replyToMessageId } : {}),
           // §3c: the files, in process (a confined local path never leaves this machine). Absent for an
           // older lifeline's plain text, so the receiver can tell; a new sender always sets it.
           ...(fwdMedia.legacy && fwdMedia.media.length === 0 ? {} : { media: fwdMedia.media }),
@@ -34248,7 +34327,10 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
     }
     if (status === 'completed' && currentAction && ctx.classReviewStore) {
       const refTag = currentAction.tags?.find((tag) => tag.startsWith('class-review:'));
-      if (refTag) ctx.classReviewStore.transitionOutcome(refTag.slice('class-review:'.length), 'process', 'shipped');
+      // Marks the arm shipped but never grades the review: an action is usually
+      // completed by the agent's own session on this unpinned route, so it is not
+      // an independent decision (graded evidence comes only from the PIN route).
+      if (refTag) ctx.classReviewStore.transitionOutcome(refTag.slice('class-review:'.length), 'process', 'shipped', null);
     }
     res.json({ ok: true, id: req.params.id, status });
   });
@@ -37047,7 +37129,8 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
       });
       record = ctx.classReviewStore.defer(req.params.dedupeKey, arm, tracking.id);
     } else {
-      record = ctx.classReviewStore.transitionOutcome(req.params.dedupeKey, arm, outcome);
+      // The PIN was checked above: this is the operator's decision, the only grade source.
+      record = ctx.classReviewStore.transitionOutcome(req.params.dedupeKey, arm, outcome, 'operator-outcome');
     }
     if (!record) { res.status(404).json({ error: 'not found' }); return; }
     res.json(record);
@@ -38698,7 +38781,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
         }
         if (adm.verdict === 'ask') {
           const st = ask && (ask.status === 'sent' || ask.status === 'awaiting-acceptance' || ask.status === 'undelivered') ? ask.status : 'other';
-          return res.json({ action: 'ask', reason: askSentence(adm.why, st), trust: adm, ...(ask && 'requestId' in ask ? { requestId: ask.requestId } : {}), llmEvaluated: false, evaluatedAt: now });
+          return res.json({ action: 'ask', reason: askSentence(adm.why, st, ask && 'message' in ask ? ask.message : undefined), trust: adm, ...(ask && 'requestId' in ask ? { requestId: ask.requestId } : {}), llmEvaluated: false, evaluatedAt: now });
         }
         if (adm.verdict === 'refused') {
           return res.json({ action: 'block', reason: 'The person set this kind of action to "Don\'t do this", so it is refused. Only the person can change that setting.', trust: adm, llmEvaluated: false, evaluatedAt: now });
@@ -44260,12 +44343,39 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
       return;
     }
     const { sessionName, exhaustedAccountId, balanceUnusedQuota } = req.body ?? {};
+    const rawTarget: unknown = req.body?.targetAccountId;
+    const targetAccountId = typeof rawTarget === 'string' ? rawTarget.trim() : rawTarget;
     if (balanceUnusedQuota !== undefined && typeof balanceUnusedQuota !== 'boolean') {
       res.status(400).json({ error: 'balanceUnusedQuota must be boolean' }); return;
     }
     if (typeof sessionName !== 'string' || typeof exhaustedAccountId !== 'string' || !sessionName || !exhaustedAccountId) {
       res.status(400).json({ error: 'sessionName and exhaustedAccountId are required' });
       return;
+    }
+    if (targetAccountId !== undefined && (typeof targetAccountId !== 'string' || !targetAccountId)) {
+      res.status(400).json({ error: 'targetAccountId must be a non-empty string' }); return;
+    }
+    if (targetAccountId !== undefined && balanceUnusedQuota === true) {
+      res.status(400).json({ error: 'targetAccountId and balanceUnusedQuota cannot be combined' }); return;
+    }
+    // The framework is the SESSION's, never inferred from exhaustedAccountId: a session tagged with
+    // an account of another framework (2026-11-28, Mama topic 144319: a Codex session tagged with a
+    // Claude account) must be moved onto an account of its own framework.
+    let liveSession: { framework?: string } | undefined;
+    try {
+      liveSession = typeof ctx.sessionManager?.listRunningSessions === 'function'
+        ? ctx.sessionManager.listRunningSessions().find((s) => s.tmuxSession === sessionName)
+        : undefined;
+    } catch {
+      liveSession = undefined; // @silent-fallback-ok — no session list keeps today's framework inference
+    }
+    const sessionFramework = ((SUBSCRIPTION_FRAMEWORKS as readonly string[]).includes(liveSession?.framework ?? '') ? liveSession!.framework : undefined) as import('../core/SubscriptionPool.js').SubscriptionFramework | undefined;
+    if (typeof targetAccountId === 'string') {
+      const target = ctx.subscriptionPool?.list().find((a) => a.id === targetAccountId);
+      if (!target) { res.status(404).json({ error: 'targetAccountId is not a pool account', code: 'target-not-found' }); return; }
+      if (sessionFramework && target.framework !== sessionFramework) {
+        res.status(409).json({ error: `target account is ${target.framework}, the session runs ${sessionFramework}`, code: 'target-framework-mismatch' }); return;
+      }
     }
     try {
       if (balanceUnusedQuota === true) {
@@ -44277,6 +44387,8 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
         sessionName,
         exhaustedAccountId,
         nowMs: Date.now(),
+        ...(sessionFramework ? { framework: sessionFramework } : {}),
+        ...(typeof targetAccountId === 'string' ? { repairTargetAccountId: targetAccountId } : {}),
       });
       res.json({ enabled: true, ...result });
     } catch (err) {

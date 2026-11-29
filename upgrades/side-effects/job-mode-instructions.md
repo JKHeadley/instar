@@ -386,7 +386,11 @@ The change is safe to ship behind the dev-agent gate. It reduces tokens only whe
 
 ## Second-pass review (if required)
 
+**Reviewer:** echo-pipeline-strategy (the Pipeline Strategy session, independent and read-only), CONCUR on 2026-11-28 at staged tree `bd796b5d16b50552ba1e1d465fc677458706fd11`, with 66 of 66 focused tests passing including no-silent-fallbacks. The earlier independent Codex second pass (2026-11-22) is recorded further below.
+
 (appended below)
+
+**Repair-lane second pass (2026-11-28):** echo-pipeline-strategy, CONCUR at staged tree `bd796b5d16b50552ba1e1d465fc677458706fd11`. 66 of 66 passed, including no-silent-fallbacks. Only a missing record is a fresh start. A record that exists but cannot be read, parsed or validated launches with full instructions, is never overwritten, and only an operator clear rewrites it.
 
 ## Evidence pointers
 

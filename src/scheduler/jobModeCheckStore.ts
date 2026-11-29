@@ -45,7 +45,7 @@ export interface JobModeCheckState {
 
 export type LaunchDecision =
   | { launch: 'job-mode'; check: boolean; generation: number; probeId?: number }
-  | { launch: 'full'; reason: 'suppressed-after-failed-check' | 'unknown-after-retries'; generation: number };
+  | { launch: 'full'; reason: 'suppressed-after-failed-check' | 'unknown-after-retries' | 'state-unreadable'; generation: number };
 
 /**
  * Whether a suppressed job's next launch is a recovery probe: a probe is reserved, or the last one is stale
@@ -84,15 +84,28 @@ export class JobModeCheckStore {
 
   private file(key: string): string { return path.join(this.dir, `${fileSafe(key)}.json`); }
 
-  read(key: string): JobModeCheckState {
+  read(key: string): JobModeCheckState & { unreadable?: true } {
+    const fresh: JobModeCheckState = { key, generation: 0, versionPair: null, result: null, unknownAttempts: 0, suppressed: false, probeReserved: false, updatedAt: new Date(0).toISOString() };
+    let text: string;
     try {
-      const raw = JSON.parse(fs.readFileSync(this.file(key), 'utf8'));
+      text = fs.readFileSync(this.file(key), 'utf8');
+    } catch (err) {
+      // No record yet starts fresh: a fresh state launches job-mode WITH a check (the conservative-to-verify path).
+      if ((err as NodeJS.ErrnoException)?.code === 'ENOENT') return fresh;
+      return { ...fresh, unreadable: true }; // @silent-fallback-ok — the record exists but cannot be read: never treated as fresh
+    }
+    try {
+      const raw = JSON.parse(text);
       if (raw && typeof raw === 'object' && raw.key === key && validState(raw)) return raw as JobModeCheckState;
-    } catch { /* @silent-fallback-ok — no state yet, or an unreadable file, starts fresh (fresh state launches job-mode with a check, the conservative-to-verify path) */ }
-    return { key, generation: 0, versionPair: null, result: null, unknownAttempts: 0, suppressed: false, probeReserved: false, updatedAt: new Date(0).toISOString() };
+    } catch { /* @silent-fallback-ok — corrupt JSON is handled as unreadable below, never as a fresh state */ }
+    // A record that exists but is corrupt or invalid may have held a failed check or exhausted unknowns. Treating it as
+    // a new version would erase that fallback and launch with reduced instructions (second-pass review of #3634, spec
+    // job-mode-instructions.md:118-124). It is unreadable: full instructions until an operator clear rewrites it.
+    return { ...fresh, unreadable: true };
   }
 
-  private write(s: JobModeCheckState): void {
+  private write(s: JobModeCheckState & { unreadable?: true }): void {
+    if (s.unreadable) return; // never overwrite an unreadable record except through clear(), which rewrites it on purpose
     fs.mkdirSync(this.dir, { recursive: true });
     const tmp = `${this.file(s.key)}.${process.pid}.${Date.now()}.tmp`;
     fs.writeFileSync(tmp, JSON.stringify({ ...s, updatedAt: new Date().toISOString() }, null, 2));
@@ -103,7 +116,7 @@ export class JobModeCheckStore {
   withLock<T>(key: string, fn: () => T): Promise<T> {
     const prev = this.locks.get(key) ?? Promise.resolve();
     const next = prev.then(fn, fn);
-    this.locks.set(key, next.catch(() => undefined));
+    this.locks.set(key, next.catch(() => undefined)); // @silent-fallback-ok — keeps the per-key lock chain alive; the caller still receives the rejection via the returned promise
     return next;
   }
 
@@ -114,6 +127,7 @@ export class JobModeCheckStore {
   decideLaunch(key: string, versionPair: string): Promise<LaunchDecision> {
     return this.withLock(key, () => {
       const s = this.read(key);
+      if (s.unreadable) return { launch: 'full', reason: 'state-unreadable', generation: s.generation } as LaunchDecision;
       if (s.versionPair !== versionPair) {
         s.versionPair = versionPair;
         // A version change starts a new generation, so a late verdict from a run under an earlier stint of this same
@@ -181,7 +195,7 @@ export class JobModeCheckStore {
   recordResult(key: string, generation: number, versionPair: string, verdict: TranscriptVerdict, configHome?: string, probeId?: number): Promise<{ applied: boolean; state: JobModeCheckState; newlyFailed: boolean; exhaustedUnknown: boolean }> {
     return this.withLock(key, () => {
       const s = this.read(key);
-      if (s.generation !== generation || s.versionPair !== versionPair) {
+      if (s.unreadable || s.generation !== generation || s.versionPair !== versionPair) {
         return { applied: false, state: s, newlyFailed: false, exhaustedUnknown: false };
       }
       let newlyFailed = false;
@@ -268,6 +282,7 @@ export class JobModeCheckStore {
   clear(key: string): Promise<JobModeCheckState> {
     return this.withLock(key, () => {
       const s = this.read(key);
+      delete s.unreadable; // the operator clear is the one path that rewrites an unreadable record
       s.generation += 1;
       s.result = null; s.unknownAttempts = 0; s.suppressed = false; s.probeReserved = false; s.passedConfigHomes = []; s.unknownByHome = {}; s.probeStartedAt = undefined; s.probeLaunches = 0; s.runsSinceCheck = {};
       this.write(s);

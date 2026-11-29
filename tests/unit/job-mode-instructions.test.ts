@@ -206,6 +206,26 @@ function fakeProbeRun(configHome: string) {
 
 describe('JobModeCheckStore (Change 6 state)', () => {
   const VP = '1.0|2.0';
+  it('an unreadable record is never a fresh start: full instructions, nothing overwritten, until an operator clear', async () => {
+    // Second-pass review of #3634: a corrupt record that held a failed check must not be erased into a reduced launch.
+    const s = new JobModeCheckStore(tmp);
+    const d = await s.decideLaunch('user:j', VP);
+    await s.recordResult('user:j', d.generation, VP, 'fail');
+    const file = path.join(tmp, 'state', 'job-mode-checks', fs.readdirSync(path.join(tmp, 'state', 'job-mode-checks'))[0]);
+    for (const bad of ['{not json', JSON.stringify({ key: 'someone-else' }), JSON.stringify({ key: 'user:j', generation: 'x' })]) {
+      fs.writeFileSync(file, bad);
+      expect(await s.decideLaunch('user:j', VP)).toMatchObject({ launch: 'full', reason: 'state-unreadable' });
+      expect(await s.decideLaunch('user:j', '9.9|9.9')).toMatchObject({ launch: 'full', reason: 'state-unreadable' }); // not a new version
+      const late = await s.recordResult('user:j', d.generation, VP, 'pass');
+      expect(late.applied).toBe(false);
+      expect(fs.readFileSync(file, 'utf8')).toBe(bad); // left as it was for an operator to inspect
+    }
+    // A missing record is still a fresh start that launches job-mode with a check.
+    expect(await new JobModeCheckStore(path.join(tmp, 'other')).decideLaunch('user:j', VP)).toMatchObject({ launch: 'job-mode', check: true });
+    // The operator clear rewrites it and re-checks on the next run.
+    await s.clear('user:j');
+    expect(await s.decideLaunch('user:j', VP)).toMatchObject({ launch: 'job-mode', check: true });
+  });
   it('first run checks; a pass stops further checks on that version pair', async () => {
     const s = new JobModeCheckStore(tmp);
     const d = await s.decideLaunch('user:j', VP);
@@ -330,7 +350,7 @@ describe('JobModeCheckStore (Change 6 state)', () => {
     expect(await s.decideLaunch('user:j', '1.1|2.0')).toMatchObject({ launch: 'full' });
   });
 
-  it('a malformed check-state record is treated as fresh, so the next launch is checked', async () => {
+  it('a malformed check-state record is unreadable (full instructions); only a missing record is fresh and checked', async () => {
     const s = new JobModeCheckStore(tmp);
     fs.mkdirSync(path.join(tmp, 'state', 'job-mode-checks'), { recursive: true });
     fs.writeFileSync(path.join(tmp, 'state', 'job-mode-checks', 'user_j.json'), JSON.stringify({
@@ -338,7 +358,9 @@ describe('JobModeCheckStore (Change 6 state)', () => {
       passedConfigHomes: '/homes/A', updatedAt: 'x',
     }));
     expect(s.hasPassedUnder('user:j', VP, '/homes/A')).toBe(false);
-    expect(await s.decideLaunch('user:j', VP)).toMatchObject({ launch: 'job-mode', check: true });
+    expect(await s.decideLaunch('user:j', VP)).toMatchObject({ launch: 'full', reason: 'state-unreadable' });
+    // A missing record (ENOENT) is still a fresh start whose next launch is checked.
+    expect(await s.decideLaunch('user:other', VP)).toMatchObject({ launch: 'job-mode', check: true });
   });
 
   it('a recovery probe that never ran in job mode is given back for the next launch', async () => {

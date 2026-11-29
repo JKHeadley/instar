@@ -5214,6 +5214,7 @@ export class JobScheduler {
       this.isScriptRunnerJob(job) ? { mode: 'full', reason: 'script-runner-no-session' }
       : !this.jobModeGateOn(cfg as Record<string, unknown>) ? { mode: 'full', reason: 'gate-off' }
       : c.mode !== 'job-mode' ? { mode: 'full', reason: 'configured-full' }
+      : (check as { unreadable?: true }).unreadable ? { mode: 'full', reason: 'state-unreadable' }
       : check.suppressed ? (recoveryProbeAvailable(check, Date.now())
         ? { mode: 'job-mode', reason: 'probe-on-next-launch' } : { mode: 'full', reason: 'suppressed-after-failed-check' })
       : check.result === 'unknown-exhausted' ? { mode: 'full', reason: 'unknown-after-retries' }
