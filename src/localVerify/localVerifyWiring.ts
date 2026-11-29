@@ -43,8 +43,14 @@ export interface LocalVerifyConfigBlock {
   operatorGhLogin?: string;
   /** Post `instar/local-verify` statuses for real (default false: dry-run, the posts are only audited). */
   postStatuses?: boolean;
-  /** This machine may run verifies a coordinator hands it (spec local-verify-capacity.md Part D). Default off. */
-  peer?: { enabled?: boolean };
+  /**
+   * This machine may run verifies a coordinator hands it (spec local-verify-capacity.md Part D). Default off.
+   * `fenceSetHash` (test-machine-version-self-heal A2) is sha256 over the sorted ids of the active fence
+   * records in `state/local-verify/peer-fences.json`; written only with `enabled` by the fence route.
+   */
+  peer?: { enabled?: boolean; fenceSetHash?: string };
+  /** Line Steward knobs (docs/specs/test-machine-version-self-heal.md); `enabled` omitted follows the dev-agent gate. */
+  selfHeal?: import('./lineSteward/config.js').SelfHealConfigBlock;
   /** Explicitly calibrated verification-only policy for one small peer. Omit to disable. */
   smallPeerTrial?: import('./smallPeerMemory.js').SmallPeerTrialPolicy;
   /** Coordinator: hand `main` verifies to peers while main is healthy (default false; docs/specs/local-verify-main-on-peer.md). Read live. */
@@ -55,6 +61,10 @@ export interface LocalVerifyConfigBlock {
    * days (default false; docs/specs/local-verify-import-related-rerun.md). Read live at each run start.
    */
   importRelatedRerun?: boolean;
+  /** Retry only named assertions on this verifier. Absent means off. */
+  namedFlakeRetry?: boolean;
+  /** Coordinator admission depth, read live. Accepts integers from 10 through 30. */
+  queueCap?: number;
   /**
    * `off` (default), `on` or `alternate`: on this machine, each lane of a pull request's verify
    * runs a small first part before the rest (the change's own test files, the files it failed on
@@ -63,7 +73,7 @@ export interface LocalVerifyConfigBlock {
    * requests (docs/specs/local-verify-likely-failing-first.md). Read live at each run start.
    */
   likelyFailingFirst?: 'off' | 'on' | 'alternate';
-  /** Coordinator: peers it may hand verifies to (`[{ machineId, url }]`, at most 2). Default none. */
+  /** Coordinator: peers it may hand verifies to (`[{ machineId, url }]`, at most 3). Default none. */
   peers?: Array<{ machineId: string; url: string }>;
   /**
    * Operator controls on the queue: hold a change, and move a change to the front, without a
@@ -566,8 +576,12 @@ export function makePeerClient(authToken: string, agentId: string, fetchImpl: ty
     async status(peer) {
       const r = await call(`${peer.url}/local-verify/peer-status`, { method: 'GET' });
       if (!r || r.status !== 200 || !r.body || typeof r.body !== 'object') return null;
-      const b = r.body as PeerStatus & { enabled?: boolean };
-      if (b.enabled === false) return null;
+      const b = r.body as PeerStatus & { enabled?: boolean; serviceBuilt?: boolean };
+      // A disabled (fenced) peer, or one whose service was not built, ANSWERED: it is skipped for work,
+      // never a transport failure (test-machine-version-self-heal "Peer-status while disabled").
+      if (b.enabled === false || b.serviceBuilt === false) {
+        return { enabled: false, inFlight: null, verifierVersion: typeof b.verifierVersion === 'string' ? b.verifierVersion : 'disabled', policyHash: typeof b.policyHash === 'string' ? b.policyHash : '', slotBusy: true };
+      }
       if (typeof b.verifierVersion !== 'string' || typeof b.policyHash !== 'string' || typeof b.slotBusy !== 'boolean') return null;
       const hint = (b as { signerKeyHash?: unknown }).signerKeyHash;
       const trial = parseSmallPeerTrialPolicy(b.smallPeerTrial);
@@ -664,7 +678,7 @@ export function wireLocalVerifyPeers(
  */
 export function wireLocalVerifySwitches(
   svc: Pick<LocalVerifyService, 'setMainRedHoldEnabled' | 'setFailFastEnabled' | 'setLaneShards' | 'setPreflightMode' | 'setImportRelatedRerunEnabled' | 'setQueueControlsEnabled' | 'setPeerWorksThroughRestart'>
-    & Partial<Pick<LocalVerifyService, 'setLikelyFailingFirst' | 'setLikelyFailingFirstOff'>>,
+    & Partial<Pick<LocalVerifyService, 'setLikelyFailingFirst' | 'setLikelyFailingFirstOff' | 'setNamedFlakeRetryEnabled' | 'setQueueCap'>>,
   liveConfig: { get<T>(key: string, fallback: T): T; set?(key: string, value: unknown): void },
 ): void {
   svc.setMainRedHoldEnabled(() => liveConfig.get<boolean>('monitoring.localVerify.mainRedHold', true) !== false);
@@ -674,6 +688,8 @@ export function wireLocalVerifySwitches(
   svc.setPreflightMode(() => liveConfig.get<unknown>('monitoring.localVerify.preflightMode', 'off'));
   // Off unless set: an import-related failed file is refused its re-run, as before (docs/specs/local-verify-import-related-rerun.md).
   svc.setImportRelatedRerunEnabled(() => liveConfig.get<boolean>('monitoring.localVerify.importRelatedRerun', false) === true);
+  svc.setQueueCap?.(() => liveConfig.get<unknown>('monitoring.localVerify.queueCap', undefined));
+  svc.setNamedFlakeRetryEnabled?.(() => liveConfig.get<boolean>('monitoring.localVerify.namedFlakeRetry', false) === true);
   // Off unless set: no hold or front route answers and stored choices are not applied (docs/specs/local-verify-queue-controls.md).
   svc.setQueueControlsEnabled(() => liveConfig.get<boolean>('monitoring.localVerify.queueControls', false) === true);
   // docs/specs/local-verify-peer-works-through-restart.md: absent or anything but `true` ⇒ off (today's behaviour). No default is written.

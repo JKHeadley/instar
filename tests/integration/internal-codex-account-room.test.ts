@@ -9,7 +9,7 @@
  * login while other enrolled Codex accounts had room.
  */
 
-import { describe, it, expect, beforeAll, afterAll, afterEach } from 'vitest';
+import { describe, it, expect, beforeAll, afterAll, afterEach, vi } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -20,6 +20,7 @@ import {
   setInternalCodexAccountSource,
 } from '../../src/core/internalCodexAccount.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
+import { getHostSpawnSemaphore, _resetHostSpawnSemaphoreForTest } from '../../src/core/hostSpawnSemaphore.js';
 
 const FUTURE = new Date(Date.now() + 3 * 24 * 3600_000).toISOString();
 
@@ -40,6 +41,12 @@ describe('internal Codex calls run on the account with the most room (real pool,
     fs.chmodSync(codexBin, 0o755);
     process.env.INSTAR_CODEX_EXEC_JSON = '0';
     delete process.env.CODEX_HOME;
+    // The stand-in child goes through the real spawn-cap funnel. Give it a holder
+    // file of its own: the host-wide file is shared with the live agent, whose
+    // sessions can saturate the cap and time this fixture out (acquire-timeout).
+    vi.spyOn(os, 'homedir').mockReturnValue(dir);
+    _resetHostSpawnSemaphoreForTest();
+    expect(getHostSpawnSemaphore().status().holdersPath).toBe(path.join(dir, '.instar', 'host-spawn-holders.json'));
 
     fs.mkdirSync(path.join(dir, '.instar'), { recursive: true });
     pool = new SubscriptionPool({ stateDir: path.join(dir, '.instar'), machineId: 'm-test' });
@@ -54,6 +61,8 @@ describe('internal Codex calls run on the account with the most room (real pool,
   afterEach(() => setInternalCodexAccountSource(null));
 
   afterAll(() => {
+    vi.restoreAllMocks();
+    _resetHostSpawnSemaphoreForTest();
     if (savedExecJson === undefined) delete process.env.INSTAR_CODEX_EXEC_JSON;
     else process.env.INSTAR_CODEX_EXEC_JSON = savedExecJson;
     if (savedHome === undefined) delete process.env.CODEX_HOME;

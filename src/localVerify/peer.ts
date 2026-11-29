@@ -242,6 +242,12 @@ export function judgePeerAttempt(input: {
 
 /** What the coordinator knows about one peer from `GET /local-verify/peer-status`. */
 export interface PeerStatus {
+  /**
+   * test-machine-version-self-heal "Peer-status while disabled": false when the peer's verifier role is
+   * fenced off (or its service was not built). A disabled peer is reachable: it is skipped for work and
+   * never counts toward the breaker. Absent ⇒ enabled (older peers).
+   */
+  enabled?: boolean;
   smallPeerTrial?: SmallPeerTrialPolicy;
   inFlight: { attemptId: string; pr: number } | null;
   verifierVersion: string;
@@ -259,6 +265,12 @@ export interface PeerStatus {
   helperEvents?: HelperEvent[];
   wantsBaseline?: true;
   helpers?: string[];
+  /**
+   * docs/specs/local-verify-peer-drain.md: present while the machine owner has drained this peer
+   * (it then also reports `slotBusy: true` and refuses new work). Coordinators that do not know the
+   * field ignore it; `slotBusy` alone keeps them from offering work.
+   */
+  draining?: { until: string | null; reason: string; setAt: string | null; setBy: string; untilUnreadable?: true; stale?: true };
 }
 
 const PEER_HELPER_ID = /^[A-Za-z0-9_.:-]{1,64}$/;
@@ -296,7 +308,7 @@ export interface PeerClient {
 
 export const PEER_LIMITS = Object.freeze({
   /** At most this many peers. */
-  maxPeers: 2,
+  maxPeers: 3,
   /** Remote attempts per queue entry before it is only ever run locally. */
   maxAttemptsPerEntry: 2,
   /** A remote attempt not done within this is abandoned on both sides; this, not a lane deadline, is what ends a stuck peer run. */

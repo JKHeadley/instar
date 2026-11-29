@@ -1,0 +1,5 @@
+The feedback fixer is the part of Instar that tries to repair problems reported by agents on other people's machines. It runs every step of that work inside a locked-down sandbox. The sandbox can read only the few folders it is allowed to, so a fix being tested can never touch passwords, other agents' files or the rest of the computer.
+
+One of the folders it is allowed to read is the copy of Node (the program that runs Instar's code) that the agent itself uses. But when the sandbox looked up "node", it found a different copy first, through a shortcut in a shared system folder, and that copy sits in a place the sandbox is not allowed to read. So every startup check said "node not found". The fixer's very first real job, minutes after Justin turned it on, was safely refused before it ran anything.
+
+The fix makes the sandbox look first in the folder of the Node copy it is already allowed to use. Nothing new is opened up: the walls stay exactly where they were. The sandbox simply finds the right Node, so the fixer can start working on the reported problems.

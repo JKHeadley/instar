@@ -134,6 +134,34 @@ function setup(opts: { beforePrView?: () => Promise<void>; views?: Record<number
 
 const ok = (r: LocalVerifyRecord): VerifyRunResult => ({ kind: 'record', record: r, reasons: [], overlaps: [], keptWorktree: null });
 
+describe('named flake quarantine', () => {
+  it('keeps the first three proved results and quarantines future retries by name', () => {
+    const { svc, stateDir } = setup();
+    const history = svc as unknown as {
+      noteNamedFlakes: (result: LocalVerifyRecord) => void;
+      namedFlakeRetryInput: () => { quarantined: { file: string; test: string }[] };
+    };
+    const file = 'tests/unit/repeated.test.ts';
+    const test = 'suite recurring failure';
+    svc.setNamedFlakeRetryEnabled(() => true);
+    for (let i = 0; i < 3; i++) {
+      expect(history.namedFlakeRetryInput().quarantined).toEqual([]);
+      const result = record({
+        finishedAt: `2026-10-21T10:40:0${i}.000Z`,
+        flakyRetried: [{ file, lane: 'unit', namedRetry: true, firstMessage: 'failure',
+          failedTests: [test], failedTestsTotal: 1, soloPassedByName: [test], testSetHash: 'a'.repeat(64) }],
+      });
+      history.noteNamedFlakes(result);
+      history.noteNamedFlakes(result);
+      expect(result.outcome).toBe('success');
+    }
+    expect(history.namedFlakeRetryInput().quarantined).toEqual([{ file, test }]);
+    const stored = JSON.parse(fs.readFileSync(path.join(stateDir, 'state', 'local-verify', 'flaky-history.json'), 'utf-8'));
+    expect(stored.named[0]).toMatchObject({ owner: 'Scaling the Test Line' });
+    svc.shutdown();
+  });
+});
+
 const preflightRed = () => record({ outcome: 'failure', lanes: [], preflight: {
   mode: 'enforce', outcome: 'red', reason: 'preflight-red', elapsedMs: 1000, changedFiles: 1,
   selectedFiles: ['tests/unit/a.test.ts'], selectedCases: 1, repeatedFailedFile: 'tests/unit/a.test.ts',
@@ -1466,6 +1494,27 @@ describe('rule (b): a pending update pauses NEW starts so the queue cannot hold 
     s.advance(UPDATE_PAUSE_MAX_MS + 1);
     await s.svc.tick();
     await s.flush(); // it waited past the pre-start window: the open/base check runs first
+    expect(s.spawned).toHaveLength(2);
+  });
+
+  it('the Line Steward\'s pause closes new starts through the same seam and releases them when cleared', async () => {
+    const s = setup({ views: { 1: view(), 2: view({ headRefOid: sha('c') }) } });
+    let paused = true;
+    s.svc.setStewardPause(() => paused);
+    await s.svc.request(1);
+    await s.svc.tick();
+    expect(s.spawned).toHaveLength(0); // admission closed: the steward is at its idle point
+    expect(s.svc.restartHolds(4 * 3_600_000)).toEqual([]); // nothing in flight: drained
+    paused = false;
+    await s.svc.tick();
+    await s.flush();
+    expect(s.spawned).toHaveLength(1);
+    // A steward pause that throws never pauses the line by accident.
+    s.svc.setStewardPause(() => { throw new Error('steward gone'); });
+    await s.svc.request(2);
+    await s.finish(0, ok(record()));
+    await s.svc.tick();
+    await s.flush();
     expect(s.spawned).toHaveLength(2);
   });
 

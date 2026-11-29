@@ -1,0 +1,24 @@
+{
+  "version": 2,
+  "slug": "feedback-sandbox-node-path",
+  "sessionId": "d46b6499-411b-4e0b-8c2c-ea0fa7c75309",
+  "timestamp": "2026-11-28T20:09:51.163Z",
+  "artifactPath": "upgrades/side-effects/feedback-sandbox-node-path.md",
+  "artifactSha256": "6e4e808403a3736b70aa6f4bc9ce03b82979ebb5e6c82f62e684e1fe84936b08",
+  "coveredFiles": [
+    ".instar/instar-dev-decisions/2026-11-28T20-08-15-897Z-feedback-sandbox-node-path.json",
+    ".instar/instar-dev-decisions/2026-11-28T20-09-11-046Z-feedback-sandbox-node-path.json",
+    "docs/eli16/feedback-sandbox-node-path.eli16.md",
+    "src/feedback-factory/execute/executePolicy.ts",
+    "tests/unit/feedback-factory/execute-units.test.ts",
+    "upgrades/next/feedback-sandbox-node-path.md",
+    "upgrades/side-effects/feedback-sandbox-node-path.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Review binding after the commit: covers every PR path including its decision records.",
+  "eli16Path": "docs/eli16/feedback-sandbox-node-path.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/feedback-sandbox-node-path.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}
