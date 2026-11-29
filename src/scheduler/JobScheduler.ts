@@ -3167,6 +3167,8 @@ export class JobScheduler {
       // Per-job thinking mode (job-launch-intent-record §3): the launching builder translates
       // or drops it, and the session's `launch` record says which.
       ...(job.thinkingMode !== undefined ? { thinkingMode: job.thinkingMode } : {}),
+      // Per-job advisor model (job-advisor-model): Claude Code only; the launch record says which.
+      ...(job.advisorModel !== undefined ? { advisorModel: job.advisorModel } : {}),
     });
     spawnPromise.then((session) => {
       gateSpawnAccepted = true;

@@ -241,6 +241,47 @@ describe('T3 launch record comes from the spawned argv/env', () => {
     });
   });
 
+  describe('advisorModel (job-advisor-model) through a real SessionManager', () => {
+    const advisorPair = (argv: string[]) => argv.flatMap((x, i) => (x === '--advisor' ? [argv[i + 1]] : []));
+
+    it('headless claude-code: --advisor opus in the spawned argv before -p, and in the record', async () => {
+      const { manager, claude } = makeManager();
+      try {
+        const s = await spawn(manager, { name: 'job-advisor-headless', model: 'sonnet', advisorModel: 'opus' });
+        const argv = launchArgv(lastNewSession(), claude);
+        expect(s.launchLane).toBe('headless');
+        expect(advisorPair(argv)).toEqual(['opus']);
+        expect(argv.indexOf('--advisor')).toBeLessThan(argv.indexOf('-p'));
+        expect(s.launch!.requested).toEqual({ advisorModel: 'opus' });
+        expect(s.launch!.applied).toEqual([{ feature: 'advisorModel', requestedValue: 'opus', value: 'opus', channel: 'argv' }]);
+        expect(s.launch!.dropped).toEqual([]);
+      } finally { manager.stopMonitoring(); }
+    });
+
+    it('rerouted claude-code: --advisor opus appended to the interactive argv, and in the record', async () => {
+      const { manager, claude } = makeManager({ mode: 'force' });
+      try {
+        const s = await spawn(manager, { name: 'job-advisor-reroute', advisorModel: 'opus', jobSlug: 'advisor-reroute', triggeredBy: 'scheduler:test' });
+        const argv = launchArgv(lastNewSession(), claude);
+        expect(s.launchLane, 'the reroute did not happen').not.toBe('headless');
+        expect(advisorPair(argv)).toEqual(['opus']);
+        expect(s.launch!.requested).toEqual({ advisorModel: 'opus' });
+        expect(s.launch!.applied).toEqual([{ feature: 'advisorModel', requestedValue: 'opus', value: 'opus', channel: 'argv' }]);
+      } finally { manager.stopMonitoring(); }
+    });
+
+    it('codex-cli: no --advisor in the spawned argv; the record says not-supported', async () => {
+      const { manager, codex } = makeManager({ extra: { framework: 'codex-cli', enabledFrameworks: ['codex-cli'] } as never });
+      try {
+        const s = await spawn(manager, { name: 'job-advisor-codex', framework: 'codex-cli', advisorModel: 'opus' });
+        expect(s.framework).toBe('codex-cli');
+        expect(launchArgv(lastNewSession(), codex)).not.toContain('--advisor');
+        expect(s.launch!.requested).toEqual({ advisorModel: 'opus' });
+        expect(s.launch!.dropped).toEqual([{ feature: 'advisorModel', requestedValue: 'opus', reason: 'not-supported' }]);
+      } finally { manager.stopMonitoring(); }
+    });
+  });
+
   describe('rerouted-interactive lane (subscriptionPathMode force)', () => {
     for (const mode of MODES) {
       it(`claude-code ${mode}: rerouted spawn carries the intent and records it`, async () => {

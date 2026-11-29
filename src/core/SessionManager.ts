@@ -122,6 +122,7 @@ import {
   resolveModelForFramework,
   computeGrokInteractiveOptIn,
   clampThinkingMode,
+  clampAdvisorModel,
   type LaunchIntentOutcome,
 } from './frameworkSessionLaunch.js';
 import { createCliVersionReader, defaultCliVersionReaderDeps, CLI_VERSION_UNKNOWN, type CliVersionReader } from './cliVersionReader.js';
@@ -4811,6 +4812,11 @@ rm()  { "${shimRunner}" rm  "$@"; }
      * drops it; the returned session's `launch` records the outcome. Absent → unchanged launch.
      */
     thinkingMode?: import('./topicProfileValidation.js').ThinkingMode;
+    /**
+     * Per-job advisor model (docs/specs/job-advisor-model.md). The headless Claude Code builder
+     * sends `--advisor <model>`; any other launch records it as `not-supported`. Absent → unchanged.
+     */
+    advisorModel?: import('./types.js').LaunchAdvisorModel;
   }): Promise<Session> {
     if (options.cwd !== undefined) {
       const worktreesRoot = path.resolve(this.config.projectDir, '.worktrees');
@@ -5082,6 +5088,8 @@ rm()  { "${shimRunner}" rm  "$@"; }
       ...(options.codexAllowMcpTools ? { codexAllowMcpTools: true } : {}),
       ...(options.ultracode ? { ultracode: true } : {}),
       ...(options.thinkingMode !== undefined ? { thinkingMode: options.thinkingMode } : {}),
+      // Per-job advisor model (job-advisor-model): Claude Code only; others record not-supported.
+      ...(options.advisorModel !== undefined ? { advisorModel: options.advisorModel } : {}),
     });
     const headlessLaunchCapture: { launch?: JobRunLaunch } = {};
 
@@ -5334,7 +5342,7 @@ rm()  { "${shimRunner}" rm  "$@"; }
         // After the blanking: the narrow memory-session token is the session's only credential.
         ...(options.memorySessionToken ? ['-e', `INSTAR_AUTH_TOKEN=${options.memorySessionToken}`] : []),
         ...headlessSpec.argv,
-      ]), { encoding: 'utf-8' }));
+      ], options.advisorModel), { encoding: 'utf-8' }));
 
       // Increase tmux scrollback buffer for dashboard history support
       try {
@@ -5630,6 +5638,8 @@ rm()  { "${shimRunner}" rm  "$@"; }
       // Per-job thinking mode (job-launch-intent-record §2): the interactive builder already maps
       // it; it clamps first and returns the applied/dropped record from the same branches.
       ...(options.thinkingMode !== undefined ? { thinkingMode: options.thinkingMode } : {}),
+      // Per-job advisor model (job-advisor-model) on the rerouted job lane.
+      ...(options.advisorModel !== undefined ? { advisorModel: options.advisorModel } : {}),
     });
     const reroutedLaunchCapture: { launch?: JobRunLaunch } = {};
 
@@ -5819,7 +5829,7 @@ rm()  { "${shimRunner}" rm  "$@"; }
         // After the blanking, as on the headless lane: the memory-session token is the only credential.
         ...(options.memorySessionToken ? ['-e', `INSTAR_AUTH_TOKEN=${options.memorySessionToken}`] : []),
         ...launchSpec.argv,
-      ]), { encoding: 'utf-8' }));
+      ], options.advisorModel), { encoding: 'utf-8' }));
 
       try {
         withSyncOp(() => execFileSync(this.config.tmuxPath, [
@@ -7460,10 +7470,18 @@ rm()  { "${shimRunner}" rm  "$@"; }
     outcome: Partial<LaunchIntentOutcome>,
     requestedThinkingMode: unknown,
     tmuxArgs: string[],
+    requestedAdvisorModel?: unknown,
   ): string[] {
     try {
       const applied = outcome.applied ?? [];
-      const dropped = outcome.dropped ?? [];
+      const advisorClamp = clampAdvisorModel(requestedAdvisorModel);
+      // job-advisor-model backstop: both job lanes' builders record the advisor themselves; a
+      // future launch path that never handles it still says so, so a requested advisor is never
+      // silently absent from the record.
+      const advisorHandled = [...applied, ...(outcome.dropped ?? [])].some((e) => e.feature === 'advisorModel');
+      const dropped = advisorClamp.model && !advisorHandled
+        ? [...(outcome.dropped ?? []), { feature: 'advisorModel' as const, requestedValue: advisorClamp.model, reason: 'not-supported' as const }]
+        : outcome.dropped ?? [];
       const binaryAt = tmuxArgs.indexOf(binaryPath);
       const launchArgv = binaryAt >= 0 ? tmuxArgs.slice(binaryAt) : [];
       const env = new Map<string, string>();
@@ -7489,6 +7507,9 @@ rm()  { "${shimRunner}" rm  "$@"; }
           const eq = a.value.indexOf('=');
           return eq > 0 && env.get(a.value.slice(0, eq)) === a.value.slice(eq + 1);
         }
+        // job-advisor-model: an advisor value must follow its own flag, so `--model opus` can
+        // never stand in for a missing `--advisor opus`.
+        if (a.feature === 'advisorModel') return launchArgv.some((t, i) => i > 0 && t === a.value && launchArgv[i - 1] === '--advisor');
         return launchArgv.some((t, i) => i > 0 && (t === a.value || t.endsWith(`=${JSON.stringify(a.value)}`)));
       });
       if (binaryAt < 0 || !corroborated) {
@@ -7498,7 +7519,10 @@ rm()  { "${shimRunner}" rm  "$@"; }
       const clamp = clampThinkingMode(requestedThinkingMode);
       sink.launch = boundLaunchRecord({
         cliVersion: this.cliVersionReader.cached(binaryPath),
-        requested: clamp.mode ? { thinkingMode: clamp.mode } : {},
+        requested: {
+          ...(clamp.mode ? { thinkingMode: clamp.mode } : {}),
+          ...(advisorClamp.model ? { advisorModel: advisorClamp.model } : {}),
+        },
         applied: applied.map((a) => ({ ...a })),
         dropped: dropped.map((d) => ({ ...d })),
       });

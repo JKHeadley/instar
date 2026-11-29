@@ -19,7 +19,9 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import type { IntelligenceFramework } from './intelligenceProviderFactory.js';
-import type { LaunchFeature, LaunchDrop } from './types.js';
+import type { LaunchFeature, LaunchDrop, LaunchAdvisorModel } from './types.js';
+import { clampAdvisorModel } from './advisorModel.js';
+export { ADVISOR_MODELS, clampAdvisorModel } from './advisorModel.js';
 import { codexSupportsHookTrustBypass } from './codexCapabilities.js';
 import { GROK_ONESHOT_DENIED_TOOLS } from '../providers/adapters/grok-build/transport/grokSpawn.js';
 import { resolveGrokBinaryPath } from '../providers/adapters/grok-build/config.js';
@@ -324,6 +326,11 @@ export interface InteractiveLaunchOptions {
    *  - gemini-cli / pi-cli: strict no-op (no reasoning knob shipped).
    */
   thinkingMode?: ThinkingMode;
+  /**
+   * Per-job advisor model (docs/specs/job-advisor-model.md), passed only by the rerouted job
+   * lane. Claude Code gets `--advisor <model>` appended; other engines record `not-supported`.
+   */
+  advisorModel?: string;
   /**
    * Topic Profile — per-topic Claude Code `--effort` level pin (a DIRECT pin
    * of the CLI flag value: low|medium|high|xhigh|max). When set, the
@@ -762,7 +769,8 @@ export function buildInteractiveLaunch(
   }
   // Clamp first (spec §2): an out-of-enum value never reaches a builder or the record.
   const clamp = clampThinkingMode(options.thinkingMode);
-  return withLaunchIntent(builder({ ...options, thinkingMode: clamp.mode }), clamp);
+  const spec = withLaunchIntent(builder({ ...options, thinkingMode: clamp.mode }), clamp);
+  return withAdvisor(spec, builder === claudeCodeBuilder ? 'interactive' : null, clampAdvisorModel(options.advisorModel));
 }
 
 /**
@@ -1092,6 +1100,13 @@ export interface HeadlessLaunchOptions {
    * no reasoning knob record `not-supported`. A direct `effort` pin wins (D3).
    */
   thinkingMode?: ThinkingMode;
+  /**
+   * Per-job advisor model (docs/specs/job-advisor-model.md). Clamped to ADVISOR_MODELS by
+   * `buildHeadlessLaunch`. Claude Code gets `--advisor <model>` before the `-p` positional; every
+   * other engine has no advisor and records `not-supported`, so a run that falls back to another
+   * framework shows the setting as dropped. Off unless a job sets it.
+   */
+  advisorModel?: string;
 }
 
 export interface HeadlessLaunchSpec {
@@ -1410,7 +1425,38 @@ export function buildHeadlessLaunch(
   }
   // Clamp first (spec §2): an out-of-enum value never reaches a builder or the record.
   const clamp = clampThinkingMode(options.thinkingMode);
-  return withLaunchIntent(builder({ ...options, thinkingMode: clamp.mode }), clamp);
+  const spec = withLaunchIntent(builder({ ...options, thinkingMode: clamp.mode }), clamp);
+  return withAdvisor(spec, builder === claudeCodeHeadlessBuilder ? 'headless' : null, clampAdvisorModel(options.advisorModel));
+}
+
+/**
+ * Add the advisor to a finished launch spec and its launch record (job-advisor-model). Only
+ * Claude Code has an advisor. Headless: `--advisor <model>` goes immediately before the `-p`
+ * prompt positional (the prompt must stay last). Interactive (the rerouted job lane): the argv
+ * carries flags only, so it is appended. Any other engine records `not-supported`; an
+ * out-of-enum value records `invalid` and sends nothing.
+ */
+function withAdvisor<S extends { argv: string[] } & LaunchIntentOutcome>(
+  spec: S,
+  lane: 'headless' | 'interactive' | null,
+  clamp: { model?: LaunchAdvisorModel; invalid?: true },
+): S {
+  if (clamp.invalid) {
+    return { ...spec, dropped: [...spec.dropped, { feature: 'advisorModel', reason: 'invalid' }] };
+  }
+  if (!clamp.model) return spec;
+  const promptAt = spec.argv.indexOf('-p'); // the first '-p' is the flag; the prompt text after it may be anything
+  if (lane === null || (lane === 'headless' && promptAt < 0)) {
+    return { ...spec, dropped: [...spec.dropped, { feature: 'advisorModel', requestedValue: clamp.model, reason: 'not-supported' }] };
+  }
+  const argv = lane === 'headless'
+    ? [...spec.argv.slice(0, promptAt), '--advisor', clamp.model, ...spec.argv.slice(promptAt)]
+    : [...spec.argv, '--advisor', clamp.model];
+  return {
+    ...spec,
+    argv,
+    applied: [...spec.applied, { feature: 'advisorModel', requestedValue: clamp.model, value: clamp.model, channel: 'argv' }],
+  };
 }
 
 /** Per-engine thinking-mode translators, keyed by the engine's headless builder (so this table
