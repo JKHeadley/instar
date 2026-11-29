@@ -71,3 +71,10 @@
 - internal dec: 1 DESIGN safety (hold depends on timing; feed git re-sign into freshness) + PREC (CMT-083 requirements in §7; three things). Counts frontloaded 6, cheap 0, cleared 5, rejected 1.
 - internal sec: NO DESIGN; PREC (verifier dep; peerTakeoverEligible hint; restart; split by reason; reuse INSTAR_SESSION_ID).
 - Revision 5 (fabd04ceb, 84e83e72b): verified unexpired higher-nonce git re-sign stamps freshObservedMonoMs; refusal ends call; no hold; SIGKILL-enforced spawn bounds + real tmux drill; INSTAR_SESSION_ID identity; verifier dependency; §7 CMT-083 requirements.
+## NARROW round 5 (04:46-04:50 PT), commit 84e83e72b
+- SCG: 5 flags (rejected claim merged later [CMT-083]; first read after restart stamps; probe timeout != failure; spawn cutoffs; ring thresholds).
+- codex: 2 DESIGN (first read manufactures freshness; merge discards valid renewal vs forged higher nonce) + 2 PREC.
+- fable: 1 DESIGN (nonce monotonicity vs round-7 counter) + 5 PREC.
+- internal sec: 1 DESIGN integration (freshObservedMonoMs has 4 readers incl CoS holderFresh; expiry cap scope) + PREC (reuse lastObservedNonce maps; skip self).
+- internal dec: 1 DESIGN safety (same: 5 readers, opens holder-not-renewing on git-only) + PREC. Counts frontloaded 6, cheap 0, cleared 3, rejected 1.
+- Revision 6 (5c11f2e6c + notes): separate gitRenewalObservedMonoMs, baseline rule (first record stamps nothing), never self, reuse (epoch,nonce) maps; read only by presumed-dead (with expiry) and as veto on holder-not-renewing; residual after restart stated; merge signature exposure = today's; nonce restart-safe and distinct from syncSequence.
