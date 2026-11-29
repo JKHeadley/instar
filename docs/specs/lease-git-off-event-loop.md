@@ -25,9 +25,9 @@ Four separate problems, all found while working on the 2026-11-29 Studio freeze 
 
 The in-flight marker (`withSyncOp`) cannot help. The detector's interval callback only runs after the blocking call returns, and by then the marker is cleared. Git calls through `SafeGitExecutor.execSync` and `readSync` are not marked at all.
 
-**A claim can override a fresh renewal.** `LeaseCoordinator` decides to claim from its current view, builds a candidate with `fl.buildAcquisition(view.lease, …)`, and calls `store.casWrite(candidate)`. `GitLeaseStore.casWrite` then pulls and compares only epochs (`candidate.epoch <= committedEpoch` refuses). Suppose the holder renewed at the same epoch after the coordinator's view was taken: the renewal has the same epoch and a later expiry. The pre-check passes, and the claim takes a live holder's lease. This is today's code, on every machine using the git lease medium.
+**A claim can override a fresh renewal.** `LeaseCoordinator` decides to claim from its current view, builds a candidate with `fl.buildAcquisition(view.lease, …)`, and calls `store.casWrite(candidate)`. `GitLeaseStore.casWrite` then pulls and compares only epochs (`candidate.epoch <= committedEpoch` refuses). Suppose the holder renewed at the same epoch after the coordinator's view was taken. The renewal has the same epoch and holder, a higher nonce (every re-sign takes `nextNonce()`, which only rises per holder and is signed), and a later expiry. The pre-check passes, and the claim takes a live holder's lease. This is today's code, on machines that renew through git, which means machines with no tunnel medium. With a tunnel, renewals travel over the lease wire and reach the claimant's view that way. The git copy then holds only the acquisition, so this fix has no effect there, and CMT-083 covers that path.
 
-**A registry merge can keep an older renewal.** `mergeLease` in `src/core/mergeRegistry.ts` keeps the higher epoch, and on a same-epoch tie keeps the lexically larger signature. `GitSync.resolveRegistryConflict` uses it, so a git-sync conflict between two renewals of the same lease by the same holder can keep the one that expires sooner.
+**A registry merge can keep an older renewal.** `mergeLease` in `src/core/mergeRegistry.ts` keeps the higher epoch, and on a same-epoch tie keeps the lexically larger signature. Its only caller is `GitSync.resolveRegistryConflict`. So a git-sync conflict between two records of the same lease by the same holder can keep the older one. That older record can be a long planned-restart window, which `renewToTtlNow` deliberately replaced with a shorter one at the same epoch, because the store must never keep an unmarked long-expiry record (`LeaseCoordinator.ts` near 2327). It can also be a lease that its own tombstone (`expiresAt = now`) superseded.
 
 **Four spawn calls can block without bound.** Session spawn finished three seconds before the Studio froze. Its tmux calls are marked and carry timeouts, except four `new-session` calls with none (`SessionManager.ts` lines 5267, 5763, 8848 and 9476 at main 3b3ef4e5). None was running when the detector fired, so the spawn is not the cause on current evidence. An untimed call on the only thread is still the same class of risk (CoS ea5bedff).
 
@@ -44,12 +44,15 @@ A new module, `BlockingIntervalLog`, keeps two things in memory:
 
 When `SleepWakeDetector` sees a gap, it logs a diagnosis next to its existing verdict:
 
-- the blocking time recorded inside the gap, and the covered fraction;
+- the time inside the gap that overlapped instrumented synchronous calls, and that fraction. This is overlap, not proof of cause: a starved or suspended process also overlaps whatever call was outstanding;
 - the ring entries that overlap the gap;
 - how many named entries were lost if the ring wrapped since the last tick;
-- `blocking-interval: unknown` if the process started inside the gap.
+- `blocking-interval: unknown` if the process started inside the gap;
+- when the fraction is low, the words `unattributed (CPU starvation, suspend, or synchronous work outside subprocess calls)`, so a reader is not misled by a small number.
 
-**The diagnosis changes nothing the server does.** The sleep or stall verdict, wake recovery, the marker, its file mirror and the supervisor are all unchanged. A next freeze becomes attributable in the log, and that is all this change does. Changing the verdict on this evidence needs suspend evidence from the operating system, which this change does not attempt; the CMT-083 follow-up can.
+Ring timestamps and the detector's gap are compared on the same monotonic clock.
+
+**The diagnosis changes nothing the server does.** The sleep or stall verdict, wake recovery, the marker, its file mirror and the supervisor are all unchanged. The next freeze gets a record of which synchronous calls overlapped it, and that is all this change does. Changing the verdict on this evidence needs suspend evidence from the operating system, which this change does not attempt; the CMT-083 follow-up can.
 
 Lines, from the server process only (CLI commands print nothing new):
 
@@ -58,43 +61,58 @@ Lines, from the server process only (CLI commands print nothing new):
 
 ### 2.2 A claim never overrides a renewal it did not see
 
-`LeaseStore.casWrite` gains an optional second argument, `expected: LeaseRecord | null`, the lease the coordinator's decision was based on.
+`LeaseStore.casWrite` gains an optional second argument, `expected: LeaseRecord | null`: the lease the coordinator's decision was based on. `LocalLeaseStore` accepts it and ignores it.
 
-- The coordinator passes it at every `casWrite` call site: five today, in `advanceEpochForContestedWin`, `acquireIfEligible`, `acquireOnOwnerDecommission` (its `acquisitionBase`), `acquireOnConsent` and `acquireOnHandbackConsent`. A source-scan test pins that every call passes it.
-- `LocalLeaseStore` accepts and ignores it.
+**Only the eligibility-decided claim passes it.** `acquireIfEligible` passes `view.lease`. This is the claim made because the coordinator judged the holder expired or not renewing, which is exactly the decision a missed renewal makes wrong. The other four call sites pass `null` and keep today's checks:
+- `advanceEpochForContestedWin` acts once per tie between two named claimants.
+- `acquireOnConsent`, `acquireOnHandbackConsent` and `acquireOnOwnerDecommission` take over from a live holder that a signed consent or permit has already authorized. `acquireOnHandbackConsent` spends its single-use token before writing.
 
-`GitLeaseStore.casWrite`, after its existing pull and before its existing epoch check, compares the committed lease with `expected`. It refuses the write as a lost compare-and-swap, returning the committed lease as observed, when the committed lease is a **strictly fresher copy of the same lease**:
+These paths have no next pass, and the holder's liveness is not what they decide on. A refusal there would just fail a handover the holder agreed to. A source-scan test pins which call sites pass `expected` and which pass `null`.
 
-- the same epoch as `expected`, and
-- the same holder, and
-- a later `expiresAt`.
+`GitLeaseStore.casWrite`, after its existing pull and before its existing epoch check, compares the committed lease with `expected`. It refuses the write as a lost compare-and-swap with reason `stale-renewal`, returning the committed lease as observed, only when all of the following hold:
 
-Everything else proceeds exactly as today, including the existing refusal of a higher committed epoch. In particular, a committed lease that is older than `expected` (lower epoch, or same epoch with an earlier expiry) does not refuse. On machines with the tunnel medium, the coordinator's view folds in tunnel observations and can legitimately be newer than the git copy. Refusing on any byte difference would block valid claims there.
+- `expected` is not null;
+- the committed lease has the same epoch and the same holder as `expected`, and a **higher nonce**. Nonces only rise per holder and are part of the signed record, so a higher nonce means a later re-sign: a renewal, a shortened window, or a tombstone. A later re-sign makes the claim's decision stale whichever way the expiry moved;
+- the committed holder is not this machine. A machine reclaiming its own lease is never refused on its own newer record. Otherwise a renewal saved locally whose push failed would keep `selfIssued` behind the store and refuse every later reclaim;
+- the committed lease's signature verifies (`FencedLease.verifyLease`). A record with a bad signature never causes a refusal.
 
-A refusal costs nothing new. The coordinator already handles a lost compare-and-swap by re-reading and re-deciding. On the next pass its view includes the renewal, and it does not claim.
+Everything else proceeds exactly as today, including the existing refusal of a higher committed epoch. A committed lease that is older than `expected` never refuses. On machines with the tunnel medium, the coordinator's view folds in tunnel observations and can legitimately be newer than the git copy.
 
-When the git store is a pair with no remote (`localCommitIsFinal()`), the same check runs against the local copy, which is today's only copy.
+**What happens after a refusal.** The store does not retry. A refusal, like today's rejected push, returns a lost compare-and-swap. `acquireIfEligible` re-reads on its next tick, its view now includes the renewal, and it does not claim.
 
-### 2.3 Same-epoch ties keep the later renewal
+The check runs only between the pull and the push. If a renewal reaches the remote after the comparison, the claimant's push is rejected as a non-fast-forward, as today. The store then returns a lost compare-and-swap, and the coordinator re-decides. The claim is never published over that renewal.
 
-`mergeLease` keeps its rules except one: when both leases have the same epoch **and the same holder**, it keeps the one with the later `expiresAt`. A same-epoch tie between different holders keeps today's signature rule, which only has to be deterministic. Both machines converge on the same result either way, because the rule depends only on the two leases.
+### 2.3 Same-epoch ties: one total order, latest re-sign wins
+
+`mergeLease` replaces its same-epoch signature tie with one total order over lease records: compare **epoch**, then **holder** (machine id, lexically), then **nonce**, then **signature** bytes.
+- Within one holder at one epoch, the record with the higher nonce wins, which is the latest re-sign. That includes a deliberately shortened window and a tombstone.
+- Between holders at one epoch, which should never happen, the lexically larger machine id wins. That rule exists only to be deterministic.
+
+Because this is a total order on records, any number of replicas merging any number of records in any order converge on the same winner. The old pairwise signature rule could diverge with three records. A test merges three same-epoch records (two from holder A, one from holder B) in every order.
+
+**Mixed pool.** An un-upgraded machine still breaks ties by signature, so until the whole pool runs this release, the same conflict can resolve differently on an old machine. The fix is complete once every machine has it. Until then it removes the problem on upgraded machines, which is where git-sync conflicts are resolved for their own copies.
 
 ### 2.4 The four untimed spawn calls
 
-The four `new-session` calls get a client timeout of 10 seconds. When it fires, the spawn does not assume failure. It runs `has-session` and reads the session's creation time (`session_created`, one-second resolution):
+Each of the four `new-session` calls now:
+- carries a unique attempt id as a session environment variable (`new-session -e INSTAR_SPAWN_ATTEMPT=<uuid>`, supported since tmux 3.0; installed machines run 3.x);
+- gets a client timeout of 10 seconds.
 
-- **Present, and created at or after the spawn's start, rounded down to the second.** tmux created it slowly, and the spawn continues as a success.
-- **Present but older.** It existed before this spawn, so the spawn fails with the existing error, exactly as `new-session` would have failed on a duplicate name today.
-- **Absent.** The spawn checks once more after 1 second. If the session is still absent, the spawn fails with the existing "Failed to create tmux session" error.
+Only a timeout error takes the new path. Any other tmux error keeps today's handling. On a timeout, the spawn runs `show-environment -t =<name> INSTAR_SPAWN_ATTEMPT`, with the same 5-second limit as other tmux calls:
 
-There is no late `kill-session`. Session names are stable per topic or job (`tmuxNameFor`), so a late kill could hit a legitimate respawn. A session tmux creates after the failure is handled by the existing duplicate-session handling on the next spawn, as any orphan is today.
+- **The value equals this attempt's id.** tmux created this spawn's session slowly, and the spawn continues as a success.
+- **Anything else** (absent session, a different id, or a session from before the id existed) **means the spawn failed** with the existing "Failed to create tmux session" error. A session from someone else, including a same-name session from another spawn, is never mistaken for this one.
+
+There is no recheck sleep, so nothing waits on the thread beyond the two bounded tmux calls. There is no late `kill-session`. Session names are stable per topic or job (`tmuxNameFor`), so a late kill could hit a legitimate respawn. If tmux creates the session after a failure, the existing duplicate-session handling deals with it on the next spawn, as it does with any orphan today.
+
+All four sites are inside `try` blocks today, so a thrown failure reaches the existing failure path.
 
 ## 3. Security and lease safety
 
 - **No new authority, no new surface.** No route, no config read at runtime, no new git verb. The diagnosis is log lines and in-memory counters.
-- **The claim fix only refuses.** It adds one refusal condition and never allows a write that is refused today. Its failure direction is a claim delayed by one coordinator pass, and that only happens when a fresher renewal of the same lease exists.
-- **The merge fix can only lengthen a lease toward its holder's latest renewal.** It never changes the holder or the epoch.
-- **Lease signatures are checked as today.** The coordinator verifies the signature of any lease it reads.
+- **The claim fix only refuses.** It adds one refusal condition and never allows a write that is refused today. It runs only on the eligibility-decided claim. It never refuses a reclaim of this machine's own lease, and never acts on a record whose signature fails. At worst, a claim is delayed by one tick, and only when a validly signed, later re-sign of the same lease exists.
+- **The merge fix keeps each holder's latest re-sign.** It never changes the epoch. Between two holders at the same epoch, which should not occur, the winner is decided by machine id instead of signature bytes.
+- **Signatures.** The claim check verifies the committed record before refusing on it. Today's read path (`effectiveView` over `store.read()`) does not verify, and this spec does not change that. Anyone who can write to the git remote could already hold off claims with a higher epoch.
 
 ## 4. Tests
 
@@ -105,17 +123,29 @@ There is no late `kill-session`. Session names are stable per topic or job (`tmu
   - the verdict and wake recovery are identical with and without the log, on the same inputs.
 - **Lines (unit).** A synchronous `push` logs start and end. A local call over 2 s logs an end line. A CLI process logs nothing.
 - **Claim fix (unit, `GitLeaseStore` with fake git):**
-  - a same-epoch, same-holder lease with a later expiry committed between decision and write is refused, the observed lease is the renewal, and the holder keeps the lease;
-  - a committed lease older than `expected` (the git copy lagging a tunnel view) lets a valid claim through;
-  - a higher committed epoch is refused, as today;
-  - a pair with no remote applies the same check to its local copy.
-- **Claim fix (unit, coordinator).** After a refusal, the next pass sees the renewal and does not claim. A source scan asserts every `casWrite` call passes `expected`.
-- **Claim fix (integration, real git with a local bare remote).** Two coordinators: the holder renews at epoch N while the claimant's decision is based on the pre-renewal view. The claimant's write is refused, and the holder still holds.
-- **`mergeLease` (unit).** A same-holder, same-epoch tie keeps the later expiry, in both argument orders. A tie between different holders is unchanged. `resolveRegistryConflict` with two renewals keeps the later one.
+  - A later re-sign by the same holder at the same epoch (higher nonce), committed between decision and write, is refused as `stale-renewal`. The observed lease is the re-sign, and the holder keeps the lease. This covers a longer renewal, a shortened window and a tombstone.
+  - A committed record older than `expected` (lower nonce, the git copy lagging a tunnel view) lets a valid claim through.
+  - A committed record held by this machine is never refused (the failed-push reclaim case).
+  - A committed record with a bad signature does not refuse.
+  - `expected = null` behaves exactly as today.
+  - A higher committed epoch is refused, as today.
+- **Claim fix (unit, coordinator).**
+  - After a refusal, the next `acquireIfEligible` tick sees the renewal and does not claim.
+  - A consent handover during an active renewal still succeeds, because the consent paths pass `null`.
+  - A source scan pins that only `acquireIfEligible` passes `expected`.
+- **Claim fix (integration, real git with a local bare remote).**
+  - (a) The holder renews at epoch N before the claimant's pull, while the claimant decided on the pre-renewal view: refused.
+  - (b) The claimant is paused after the comparison, the holder's renewal is pushed, and the claimant resumes: its push is rejected and returns lost.
+  - In both cases the holder still holds.
+- **`mergeLease` (unit).**
+  - Three same-epoch records (two from holder A with different nonces, one from holder B), merged in all six orders, give one winner.
+  - A shortened window with a higher nonce beats the longer window with a lower one.
+  - `resolveRegistryConflict` with two re-signs keeps the higher nonce.
 - **Spawn (unit, fake tmux):**
-  - a timeout with the session present and newer continues;
-  - present but older fails;
-  - absent twice fails, and nothing is killed.
+  - A timeout where the session carries this attempt's id continues.
+  - A same-name session with another id, or none, fails.
+  - An absent session fails, and nothing is killed.
+  - A non-timeout tmux error keeps today's path.
 
 Every test file touched is run whole on the exact pushed tree before a test-line slot is requested.
 
@@ -123,7 +153,7 @@ Every test file touched is run whole on the exact pushed tree before a test-line
 
 - All four parts ship on for everyone, with no switch.
   - The diagnosis only adds log lines.
-  - The claim fix and the merge fix close a live safety bug and only refuse or lengthen.
+  - The claim fix and the merge fix close a live safety bug on upgraded machines. The claim fix only refuses, and the merge fix keeps each holder's latest re-sign.
   - The spawn timeouts bound calls that had no bound.
 - **Rollback** is a release revert. None of the parts writes new durable state, so a revert leaves nothing behind.
 - **Observation:**
@@ -135,26 +165,30 @@ Every test file touched is run whole on the exact pushed tree before a test-line
 
 | decision point | classification | detail |
 |---|---|---|
-| Claim refusal on a fresher renewal | invariant; basis: irreversible-consequence; evidence: a claim written over a renewal its decision did not see takes a live holder's lease, and two machines can then both act as holder | refuse when same epoch, same holder, later expiry; otherwise today's checks |
-| Claim refusal scope | invariant; basis: external-constraint; evidence: the coordinator's view can be newer than the git copy on tunnel-medium machines (effectiveView folds tunnel observations), so a byte-difference rule would block valid claims | strictly fresher copy of the same lease only |
-| Same-epoch lease tie in mergeLease | invariant; basis: irreversible-consequence; evidence: the signature-bytes tie can keep the sooner-expiring renewal of the same holder, so a peer may take over a live holder | same holder keeps the later expiry; different holders keep the signature rule |
+| Claim refusal on a later re-sign | invariant; basis: irreversible-consequence; evidence: a claim written over a re-sign its decision did not see takes a live holder's lease, so two machines can both act as holder | refuse when same epoch, same holder, higher nonce, valid signature, holder not this machine |
+| Claim refusal freshness field | invariant; basis: enumerable-domain; evidence: nonces rise strictly per holder and are signed (LeaseCoordinator nextNonce; tombstone comment "strictly > our last renewal nonce"), while expiry can move either way (renewToTtlNow shortens it, a tombstone sets it to now) | nonce, never expiry |
+| Claim refusal scope | invariant; basis: external-constraint; evidence: consent, handback, decommission and contested-win paths act once on an authorized or named claim (handback spends its token first), and the coordinator's view can be newer than git on tunnel machines | only acquireIfEligible passes expected; never refuses this machine's own lease; never refuses on an older committed record |
+| Same-epoch lease order in mergeLease | invariant; basis: irreversible-consequence; evidence: the signature-bytes tie can keep an older re-sign (a long window the coordinator shortened, or a tombstoned lease), and a pairwise rule can diverge across three replicas | total order: epoch, holder, nonce, signature |
 | Blocking diagnosis | judgment-candidate; floor: no diagnosis; arbiter: accumulators with no threshold, a ring of 32 named entries over 1 s, covered fraction logged | changes nothing the server does |
 | Line thresholds | judgment-candidate; floor: no line; arbiter: every synchronous network git call gets start and end lines, and local calls get an end line over 2 s | server process only |
-| Spawn client timeout | judgment-candidate; floor: today's unbounded wait; arbiter: 10 s, then the session's actual presence and creation time decide, with one recheck after 1 s and no late kill | four new-session calls |
+| Spawn client timeout | judgment-candidate; floor: today's unbounded wait; arbiter: 10 s, then the session's attempt id decides success or failure; no recheck sleep and no late kill | four new-session calls |
+| Spawn attempt identity | invariant; basis: enumerable-domain; evidence: the session either carries this attempt's id or it does not; a creation-time check cannot tell same-second or concurrent same-name sessions apart | INSTAR_SPAWN_ATTEMPT set at creation |
 
 ## Multi-machine posture
 
 - **The lease and the registry: unified,** unchanged. The claim fix and the merge fix change only how each machine decides and merges, the same way on every machine.
 - **Diagnosis lines and the in-memory ring: machine-local by nature, not a feature surface.** They describe one process's own thread. They land in that machine's server log, which Post-Mortem already reads across the pool through the signed pool read, so the lines are effectively proxied for anyone who needs them.
-- **Mixed pool.** A machine without the claim fix behaves as today. A machine with it refuses one more class of unsafe claim. They interoperate, because the lease record format is unchanged.
+- **Mixed pool.**
+  - A machine without the claim fix behaves as today. A machine with it refuses one more class of unsafe claim. They interoperate, because the lease record format is unchanged.
+  - Merge ties resolve the new way only on upgraded machines (§2.3), so the merge fix is complete once the whole pool runs the release.
 
 ## Frontloaded Decisions
 
 1. The scope is the diagnosis, the claim fix, the merge tie fix and the spawn timeouts. The async lease write moves to CMT-083 (dedicated lease ref, draft due 2026-12-04). Decided (CoS 338b098e).
 2. The diagnosis changes no verdict and no recovery. Decided.
-3. The claim fix refuses only on a strictly fresher copy of the same lease. Decided.
-4. The merge tie fix applies only to same-holder ties. Decided.
-5. The spawn calls get a 10 s client timeout, `has-session` decides, and there is no late kill. Decided (CoS ea5bedff).
+3. The claim fix runs only on `acquireIfEligible`. It refuses only on a validly signed, higher-nonce re-sign of the same lease by another holder. Decided.
+4. `mergeLease` uses a total order: epoch, holder, nonce, signature. Decided.
+5. The spawn calls carry an attempt id and get a 10 s client timeout. The attempt id decides the result. There is no recheck sleep and no late kill. Decided (CoS ea5bedff).
 6. Everything ships on, with no switch, because each part only adds logging, refuses an unsafe action, or bounds an unbounded call. Decided.
 
 ## Open questions
@@ -166,14 +200,19 @@ Every test file touched is run whole on the exact pushed tree before a test-line
 - **dark-window:** not applicable: every part ships on, because each one only logs, refuses an unsafe claim, lengthens a lease toward its own holder's latest renewal, or bounds an unbounded call.
 - **test-agent-live:** the claim-fix integration test on two coordinators sharing a real bare remote, and a spawn on a throwaway agent with a tmux wrapper that delays `new-session` past 10 s.
 - **dev-agent-live:** Echo's Studio and M5 from release. Check the first diagnosis line on the next logged gap, and the stale-renewal refusal count.
-- **graduation criterion:** not applicable: no switch to graduate. Review on 2026-12-15 that diagnosis lines appeared on at least one logged gap, and that no stale-renewal refusal blocked a claim a later pass did not also refuse.
+- **graduation criterion:** not applicable: no switch to graduate. A review on 2026-12-15, registered as a tracked commitment when the PR merges, counts two things on development agents:
+  - diagnosis lines on logged gaps;
+  - `stale-renewal` refusals. Each refusal should be followed within three ticks by a pass that does not claim, or by a claim at a later lease state. A refusal followed by repeated identical refusals is a defect.
 - **fleet:** on at release, with the rest of the release.
+- **ladder:** not applicable: on-by-default lease safety and diagnosis fixes with no switch.
 
 ## 6. Applicability, alternatives and sunset
 
 - **Async lease git on the shared working copy (CMT-079 revisions 1 to 7).** Seven review rounds each found a new interaction between the lease and the shared working copy, the registry merge and the git-sync job. Round 7 found the git-sync job pushing this machine's own sequence number backwards. The design moves to CMT-083 on a dedicated lease ref. The full revision 7 is at commit e3bc53ca0, and its round log is in `docs/specs/reports/lease-git-off-event-loop-rounds-log.md`.
 - **Changing the sleep/stall verdict from the diagnosis.** Deferred. It needs operating-system suspend evidence, and on macOS the clock behaviour during sleep could not be measured during review. The diagnosis alone answers the question the 09:05 freeze left open.
 - **Byte-for-byte expected-lease check.** Rejected for the claim fix: tunnel-medium machines legitimately decide from a view newer than git.
+- **Freshness by expiry.** Rejected in narrow round 1: a shortened window and a tombstone are newer but expire sooner.
+- **Applying the check on the consent and decommission paths.** Rejected in narrow round 1: those paths act once on an authorized takeover, so a refusal would just fail the handover.
 - **Sunset:** none. These are permanent fixes.
 
 ## 7. Readers and handoffs
