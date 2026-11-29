@@ -81,7 +81,12 @@ export interface RunRoundInput {
 
   /** The resolved framework and model for the project's linked conversation. */
   launchProfile?: ProjectRoundLaunchProfile;
-  resolveLaunchProfile?: () => ProjectRoundLaunchProfile;
+  /**
+   * Resolves the engine profile from the project's linked conversation. It is called with the topic from the SAME
+   * project snapshot whose version gates the launch, so a rebind during preparation re-resolves on the retry instead
+   * of starting in the old conversation's engine (second-pass review of #3791).
+   */
+  resolveLaunchProfile?: (topicId: string | undefined) => ProjectRoundLaunchProfile;
 
   /** Override the executable and arguments for a local process fixture. */
   spawnCommand?: string;
@@ -181,7 +186,7 @@ export function createProjectRoundExecutor(
       projectId,
       roundIndex,
       targetRepoPath: project.targetRepoPath,
-      resolveLaunchProfile: () => resolveProfile(project.telegramTopicId),
+      resolveLaunchProfile: (topicId) => resolveProfile(topicId),
     }, deps);
   };
 }
@@ -317,13 +322,14 @@ export async function runRound(input: RunRoundInput, deps: RunRoundDeps): Promis
 
       const pendingItemIds = lastItemIds.filter((id) => !verdict.verified.has(id));
       const itemVersions = pendingItemIds.map((id) => input.tracker.get(id)?.version);
-      const projectVersion = input.tracker.get(input.projectId)?.version;
+      const projectSnapshot = input.tracker.get(input.projectId);
+      const projectVersion = projectSnapshot?.version;
       // Spawn only the unfinished items, with stop condition and ids in the environment.
       let profile = input.launchProfile;
       let processRun: ReturnType<typeof spawnAutonomousChild>;
       let launch: ProjectRoundLaunch;
       try {
-        profile ??= input.resolveLaunchProfile?.() ?? { framework: CLAUDE_CODE_FRAMEWORK };
+        profile ??= input.resolveLaunchProfile?.(projectSnapshot?.telegramTopicId) ?? { framework: CLAUDE_CODE_FRAMEWORK };
         try {
           ProjectRoundWorktrees.allocate({
             targetRepoPath: input.targetRepoPath, projectId: input.projectId,

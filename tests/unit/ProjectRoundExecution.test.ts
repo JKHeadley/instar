@@ -236,6 +236,37 @@ describe('ProjectRoundExecution.runRound', () => {
     expect(tracker.get('p-launch-race')?.rounds?.[0]?.lastChildExit).toBeUndefined();
   });
 
+  it('a rebind during launch preparation re-resolves the engine from the new linked topic', async () => {
+    // Second-pass review of #3791: the retry must not start in the old conversation's engine profile.
+    await newProject(tracker, 'p-rebind', ['i1'], targetRepo);
+    const p = tracker.get('p-rebind')!;
+    await tracker.update(p.id, { telegramTopicId: 'old-topic', ifMatch: p.version });
+    const resolvedFor: Array<string | undefined> = [];
+    const launchedWith: Array<string | undefined> = [];
+    let rebound = false;
+    await runRound({
+      tracker, projectId: 'p-rebind', roundIndex: 0, targetRepoPath: targetRepo,
+      initialWorkdir: targetRepo, pollIntervalMs: 25, maxResumeAttempts: 1,
+      verifyMergedItems: async (ids) => notLanded(ids),
+      resolveLaunchProfile: (topicId) => { resolvedFor.push(topicId); return { framework: 'claude-code', model: `model-for-${topicId}` }; },
+    }, {
+      stateDir,
+      prepareLaunch: async (profile) => {
+        launchedWith.push(profile.model);
+        if (!rebound) {
+          rebound = true;
+          const cur = tracker.get('p-rebind')!;
+          await tracker.update(cur.id, { telegramTopicId: 'new-topic', ifMatch: cur.version });
+        }
+        return { command: 'bash', args: ['-c', 'exit 0'], env: process.env, model: profile.model };
+      },
+    });
+
+    expect(resolvedFor.slice(0, 2)).toEqual(['old-topic', 'new-topic']);
+    expect(launchedWith.slice(0, 2)).toEqual(['model-for-old-topic', 'model-for-new-topic']);
+    expect(tracker.get('p-rebind')?.rounds?.[0]?.lastChildExit?.model).toBe('model-for-new-topic');
+  });
+
   it('lock-already-held returns failed without spawning anything', async () => {
     // Take the lock from a separate "machine" so our runner sees it held.
     const lock = new ProjectRoundLock({ stateDir });

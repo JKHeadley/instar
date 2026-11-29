@@ -62,7 +62,11 @@ Run the targeted unit, HTTP and scheduled lifecycle checks before handing the pa
 
 ## Second-pass review
 
+**Reviewer:** echo-pipeline-strategy (the Pipeline Strategy session, independent and read-only), CONCUR on 2026-11-28 at staged tree `456a775259e5b84278e3c9e27641bc11b42daf3c`, subject to the focused tests passing. On the current staged tree `63af7120f2095143663201d5efb85783b498b57f` (the same change after a main merge), `tests/unit/ProjectRoundExecution.test.ts` passes 20 of 20 (Studio, 2026-11-28 21:22 PT). The integration and e2e files listed below run in the verify lanes.
+
 See the independent source inspection on the launcher-only worktree.
+
+**Repair-lane second pass (2026-11-28):** echo-pipeline-strategy, CONCUR at staged tree `456a775259e5b84278e3c9e27641bc11b42daf3c`, subject to the focused tests passing. The engine profile is now resolved from the same project snapshot that gates the launch, so a re-link during preparation re-resolves on the retry. Covered by the unit test "a rebind during launch preparation re-resolves the engine from the new linked topic". A follow-up that does not block this PR: `targetRepoPath` is still read once per round.
 
 ## Evidence pointers
 
