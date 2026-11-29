@@ -1,0 +1,65 @@
+{
+  "ts": "2026-11-29T14:31:55.761Z",
+  "slug": "state-integrity-integration-trial",
+  "headCommit": "957bfb9314ec2f09af5a5c21d696ee6cbbb7f9f3",
+  "suggestedTier": 1,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 1,
+  "loc": 15,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/scheduler/JobScheduler.ts"
+    ],
+    "addedLines": 15,
+    "deletedLines": 0
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Dark per-job trial for one scheduled job behind a disabled setting; ledger attribution gated per job via the shared trial table so nothing changes while settings are off; a revert undoes it",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-11-29T14-30-18-043Z-state-integrity-integration-trial-b6228b7b.json",
+      "hash": "147e650f67d3361a927178760dd7edcb7c50c921",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/state-integrity-integration-trial.md",
+      "hash": "d2273a6eba8f4804ad1da28a8456372bd40d4755",
+      "stagedHash": "d2273a6eba8f4804ad1da28a8456372bd40d4755"
+    },
+    "spec": null,
+    "template": "a33b7e354c2b936bb350305efddc4de1f6e1d658",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "Second-pass review": {
+        "present": true,
+        "chars": 344
+      }
+    },
+    "secondPassStatus": "required-not-concurred",
+    "perFileLines": [
+      {
+        "path": "src/scheduler/JobScheduler.ts",
+        "added": 15,
+        "deleted": 0,
+        "baseBlob": "4f262f5bdf119d12b063308ea86b0ee7883f495a",
+        "stagedBlob": "55a508a61b2ea2565e21dddcf185dc66a56b7dae"
+      }
+    ]
+  }
+}

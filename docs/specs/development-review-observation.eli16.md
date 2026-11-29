@@ -9,3 +9,5 @@ The authenticated job history shows the observation beside the actual usage attr
 The history list and its latest-run summary both use the same public observation fields.
 
 The server attaches the token ledger on startup and links each reported job transcript to its scheduler session. This works even when the separate unified usage ledger is disabled.
+
+While the setting is off, nothing changes at all: the scheduler does not even record which job a session belonged to. That bookkeeping starts only for the one job being observed, and only while its setting is on.

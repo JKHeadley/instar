@@ -2186,6 +2186,7 @@ export class JobScheduler {
     if (!session.jobSlug || !session.triggeredBy?.startsWith('scheduler:') || !this.tokenLedger) return;
     const triage = session.jobSlug.startsWith('triage:');
     const slug = triage ? session.jobSlug.slice('triage:'.length) : session.jobSlug;
+    if (!this.ledgerAttributionWanted(slug)) return;
     this.recordLedgerSession(session.id, slug, session.startedAt, triage ? 'triage' : 'job');
     this.tokenLedger.bindJobSessionTranscript?.(session.id, transcriptId);
   }
@@ -3003,7 +3004,21 @@ export class JobScheduler {
     return { sessionName };
   }
 
+  /**
+   * Dark means no change: job-session attribution is written only for a job whose
+   * observation or trial setting is on. With every such setting off, the token ledger
+   * sees exactly what it saw before this wiring existed (independent review, 2026-11-29).
+   */
+  private ledgerAttributionWanted(slug: string): boolean {
+    const jobs = this.readAgentConfig()?.jobs as Record<string, unknown> | undefined;
+    if (slug === 'overseer-development') return jobs?.observeEmptyDevelopmentReview === true;
+    const trial = projectIntegrationTrialFor(slug);
+    const mode = trial ? jobs?.[trial.setting] : undefined;
+    return mode === 'baseline' || mode === 'without-project';
+  }
+
   private recordLedgerSession(sessionId: string, slug: string, startedAt: string, origin: 'job' | 'triage' | 'rollback'): void {
+    if (!this.tokenLedger || !this.ledgerAttributionWanted(slug)) return;
     try {
       this.tokenLedger?.recordJobSession?.(sessionId, slug, this.machineId, startedAt, origin);
     } catch (err) {
