@@ -251,3 +251,164 @@ it('classifies a covered parentless Telegram topic separately from saved groups'
   } });
   expect(render(false).body).toMatchObject({ placementComplete: false, sections: { ungrouped: [] } });
 });
+
+it('places a projects-registry topic as a project row, and skips one it cannot show without spoiling placement', () => {
+  const registered = tg(601), grouped = tg(602), ordinary = tg(603), absent = tg(604), group = effort(602);
+  const events = [create(group), place(grouped, group)];
+  const rows = [conv(registered, 1), conv(grouped, 2), conv(ordinary, 3)];
+  const registry = [
+    { ref: registered, title: 'Disk space', conversationKey: 'telegram:601', source: 'registry' as const },
+    { ref: grouped, title: 'In a group', conversationKey: 'telegram:602', source: 'registry' as const },
+    { ref: absent, title: 'Not here', conversationKey: 'telegram:604', source: 'registry' as const },
+  ];
+  const snapshot = { version: 'complete', complete: true, parents: new Map(), confirmedProjects: new Set<string>() };
+  const result = new ConversationGraphReadModel(source(events, rows, {
+    treeProjectMembership: (refs, registry) => ownerTreeProjectMembership(refs, snapshot, registry),
+  })).tree(owner(), { projects: registry });
+  expect(result.body).toMatchObject({ placementComplete: true, sections: {
+    projects: [{ ref: registered, projectConversationKey: 'telegram:601', project: { title: 'Disk space' }, descendantConversationCount: 0 }],
+    groups: [{ ref: group, children: [{ ref: grouped }] }],
+    ungrouped: [{ ref: ordinary }],
+  } });
+  expect((result.body as { sections: { projects: unknown[] } }).sections.projects).toHaveLength(1);
+  // Without the registry the same topic is ungrouped: this is the owner's 'Not in a group yet' report.
+  const before = new ConversationGraphReadModel(source(events, rows, {
+    treeProjectMembership: (refs) => ownerTreeProjectMembership(refs, snapshot),
+  })).tree(owner(), { projects: [] });
+  expect(before.body).toMatchObject({ placementComplete: true, sections: { projects: [] } });
+  const beforeUngrouped = (before.body as { sections: { ungrouped: Array<{ ref: unknown }> } }).sections.ungrouped.map((r) => r.ref);
+  expect(beforeUngrouped).toHaveLength(2);
+  expect(beforeUngrouped).toEqual(expect.arrayContaining([registered, ordinary]));
+});
+
+it('keeps a tracked project strict: one missing from the tree still makes placement incomplete', () => {
+  const rows = [conv(tg(701), 1)];
+  const snapshot = { version: 'complete', complete: true, parents: new Map(), confirmedProjects: new Set(['telegram:702']) };
+  const result = new ConversationGraphReadModel(source([], rows, {
+    treeProjectMembership: (refs) => ownerTreeProjectMembership(refs, snapshot),
+  })).tree(owner(), { projects: [{ ref: tg(702), title: 'Tracked', conversationKey: 'telegram:702' }] });
+  expect(result.body).toMatchObject({ placementComplete: false, sections: { projects: [], ungrouped: [] } });
+});
+
+it('places a chat under a registry project row, and a registry project inside a tracked project as its child', () => {
+  const tracked = tg(801), nested = tg(802), registered = tg(803), child = tg(804);
+  const rows = [conv(tracked, 1), conv(nested, 2), conv(registered, 3), conv(child, 4)];
+  const snapshot = { version: 'complete', complete: true, confirmedProjects: new Set(['telegram:801']),
+    parents: new Map<string, string | null>([['telegram:802', 'telegram:801'], ['telegram:804', 'telegram:803']]) };
+  const projects = [
+    { ref: tracked, title: 'Tracked', conversationKey: 'telegram:801' },
+    { ref: nested, title: 'Nested registry', conversationKey: 'telegram:802', source: 'registry' as const },
+    { ref: registered, title: 'Registry', conversationKey: 'telegram:803', source: 'registry' as const },
+  ];
+  const result = new ConversationGraphReadModel(source([], rows, {
+    treeProjectMembership: (refs, registry) => ownerTreeProjectMembership(refs, snapshot, registry),
+  })).tree(owner(), { projects });
+  expect(result.body).toMatchObject({ placementComplete: true, sections: {
+    projects: [
+      { ref: tracked, children: [{ ref: nested, projectConversationKey: 'telegram:801' }], descendantConversationCount: 1 },
+      { ref: registered, children: [{ ref: child, projectConversationKey: 'telegram:803' }], descendantConversationCount: 1 },
+    ],
+    ungrouped: [],
+  } });
+  expect((result.body as { sections: { projects: unknown[] } }).sections.projects).toHaveLength(2);
+});
+
+it('takes the registry keys for membership from the same project list, and withholds a registry row with unknown ancestry', () => {
+  const known = tg(901), hidden = tg(902);
+  const rows = [conv(known, 1), conv(hidden, 2)];
+  // 902's parent (999) is not in the tree: its ancestry is unknown.
+  const snapshot = { version: 'complete', complete: true, confirmedProjects: new Set<string>(),
+    parents: new Map<string, string | null>([['telegram:902', 'telegram:999']]) };
+  const seen: Array<string[]> = [];
+  const result = new ConversationGraphReadModel(source([], rows, {
+    treeProjectMembership: (refs, registry) => { seen.push([...(registry ?? [])].sort()); return ownerTreeProjectMembership(refs, snapshot, registry); },
+  })).tree(owner(), { projects: [
+    { ref: known, title: 'Known', conversationKey: 'telegram:901', source: 'registry' },
+    { ref: hidden, title: 'Withheld', conversationKey: 'telegram:902', source: 'registry' },
+    { ref: tg(903), title: 'Tracked elsewhere', conversationKey: 'telegram:903' },
+  ] });
+  expect(seen).toEqual([['telegram:901', 'telegram:902']]);
+  const body = result.body as { placementComplete: boolean; sections: { projects: Array<{ ref: unknown }>; ungrouped: unknown[] } };
+  expect(body.placementComplete).toBe(false);
+  expect(body.sections.projects.map((p) => p.ref)).not.toContainEqual(hidden);
+  expect(body.sections.ungrouped).toEqual([]);
+});
+
+it('shows a registry project nested in another as that project\'s child, once', () => {
+  const outer = tg(911), inner = tg(912), chat = tg(913);
+  const rows = [conv(outer, 1), conv(inner, 2), conv(chat, 3)];
+  const snapshot = { version: 'complete', complete: true, confirmedProjects: new Set<string>(),
+    parents: new Map<string, string | null>([['telegram:912', 'telegram:911'], ['telegram:913', 'telegram:912']]) };
+  const result = new ConversationGraphReadModel(source([], rows, {
+    treeProjectMembership: (refs, registry) => ownerTreeProjectMembership(refs, snapshot, registry),
+  })).tree(owner(), { projects: [
+    { ref: outer, title: 'Outer', conversationKey: 'telegram:911', source: 'registry' },
+    { ref: inner, title: 'Inner', conversationKey: 'telegram:912', source: 'registry' },
+  ] });
+  expect(result.body).toMatchObject({ placementComplete: true, sections: {
+    projects: [{ ref: outer, descendantConversationCount: 2, children: [{ ref: inner, projectConversationKey: 'telegram:911',
+      children: [{ ref: chat, projectConversationKey: 'telegram:911' }] }] }], ungrouped: [] } });
+  expect((result.body as { sections: { projects: unknown[] } }).sections.projects).toHaveLength(1);
+});
+
+it('keeps a registry project chat the owner grouped in that group, without spoiling placement', () => {
+  const project = tg(921), child = tg(922), group = effort(922);
+  const events = [create(group), place(child, group)];
+  const rows = [conv(project, 1), conv(child, 2)];
+  const snapshot = { version: 'complete', complete: true, confirmedProjects: new Set<string>(),
+    parents: new Map<string, string | null>([['telegram:922', 'telegram:921']]) };
+  const result = new ConversationGraphReadModel(source(events, rows, {
+    treeProjectMembership: (refs, registry) => ownerTreeProjectMembership(refs, snapshot, registry),
+  })).tree(owner(), { projects: [{ ref: project, title: 'Registry', conversationKey: 'telegram:921', source: 'registry' }] });
+  expect(result.body).toMatchObject({ placementComplete: true, sections: {
+    projects: [{ ref: project, children: [], descendantConversationCount: 0 }],
+    groups: [{ ref: group, children: [{ ref: child }] }], ungrouped: [] } });
+});
+
+it('yields a registry branch to an owner group in the middle of it, keeping the rest of the layout', () => {
+  const project = tg(931), middle = tg(932), below = tg(933), group = effort(932);
+  const events = [create(group), place(middle, group)];
+  const rows = [conv(project, 1), conv(middle, 2), conv(below, 3)];
+  const snapshot = { version: 'complete', complete: true, confirmedProjects: new Set<string>(),
+    parents: new Map<string, string | null>([['telegram:932', 'telegram:931'], ['telegram:933', 'telegram:932']]) };
+  const result = new ConversationGraphReadModel(source(events, rows, {
+    treeProjectMembership: (refs, registry) => ownerTreeProjectMembership(refs, snapshot, registry),
+  })).tree(owner(), { projects: [{ ref: project, title: 'Registry', conversationKey: 'telegram:931', source: 'registry' }] });
+  expect(result.body).toMatchObject({ placementComplete: true, sections: {
+    projects: [{ ref: project, children: [] }], groups: [{ ref: group, children: [{ ref: middle }] }], ungrouped: [{ ref: below }] } });
+});
+
+it('handles a chat the graph delegates exactly as before the registry was read, keeping unrelated chats visible', () => {
+  const project = tg(941), delegated = tg(942), unrelated = tg(943), delegatingProject = tg(944), target = tg(945);
+  const events = [place(delegated, project), place(delegatingProject, target)];
+  const rows = [conv(project, 1), conv(delegated, 2), conv(unrelated, 3), conv(delegatingProject, 4), conv(target, 5)];
+  const snapshot = { version: 'complete', complete: true, confirmedProjects: new Set<string>(),
+    parents: new Map<string, string | null>([['telegram:942', 'telegram:941']]) };
+  const tree = (projects: Array<{ ref: ConversationRef; title: string; conversationKey: string; source: 'registry' }>) =>
+    new ConversationGraphReadModel(source(events, rows, {
+      treeProjectMembership: (refs, registry) => ownerTreeProjectMembership(refs, snapshot, registry),
+    })).tree(owner(), { projects }).body as { placementComplete: boolean; sections: { projects: Array<{ ref: unknown }>; ungrouped: Array<{ ref: unknown }> } };
+  const before = tree([]);
+  const after = tree([
+    { ref: project, title: 'Registry', conversationKey: 'telegram:941', source: 'registry' },
+    { ref: delegatingProject, title: 'Delegating registry', conversationKey: 'telegram:944', source: 'registry' },
+  ]);
+  expect(before.placementComplete).toBe(true);
+  expect(after.placementComplete).toBe(true);
+  expect(after.sections.projects.map((p) => p.ref)).toEqual([project]);
+  // Delegated chats (942, 944) are where they were before; the unrelated chat stays in Ungrouped.
+  expect(after.sections.ungrouped.map((r) => r.ref)).toEqual(before.sections.ungrouped.map((r) => r.ref).filter((r) => JSON.stringify(r) !== JSON.stringify(project)));
+  expect(after.sections.ungrouped.map((r) => r.ref)).toContainEqual(unrelated);
+});
+
+it('labels a group with its tracked project before a registry project', () => {
+  const door = tg(951), tracked = tg(952), group = effort(951);
+  const events = [create(group), place(door, group), place(tracked, group)];
+  const rows = [conv(door, 1), conv(tracked, 2)];
+  const result = new ConversationGraphReadModel(source(events, rows)).tree(owner(), { projects: [
+    { ref: door, title: 'Registry door', conversationKey: 'telegram:951', source: 'registry' },
+    { ref: tracked, title: 'Tracked', conversationKey: 'telegram:952' },
+  ] });
+  const group0 = (result.body as { items: Array<{ ref: unknown; project?: { conversationKey: string } }> }).items.find((i) => JSON.stringify(i.ref) === JSON.stringify(group));
+  expect(group0?.project?.conversationKey).toBe('telegram:952');
+});

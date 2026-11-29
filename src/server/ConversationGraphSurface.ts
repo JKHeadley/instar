@@ -17,7 +17,7 @@ import {createConversationGraphOwnerAdmission} from './ConversationGraphOwnerAdm
 import {ConversationGraphOwnerGrantStore} from './ConversationGraphOwnerGrant.js';
 import type {ConversationGraphOwnerPolicySnapshot} from '../core/ConversationGraphOwnerPolicy.js';
 import {createConversationGraphRouter} from './conversationGraphRoutes.js';
-import {treeProjects} from '../core/workFrontDoorsGraph.js';
+import {mergeTreeProjects,registryTreeProjects,treeProjects} from '../core/workFrontDoorsGraph.js';
 import {createConversationGraphChangeRouter} from './conversationGraphChangeRoutes.js';
 import {createConversationGraphHistoryRoutes,type ConversationGraphHistoryDeps} from './conversationGraphHistoryRoutes.js';
 import {createConversationGraphSuggestionRouter} from './conversationGraphSuggestionRoutes.js';
@@ -78,6 +78,8 @@ export function createConversationGraphSurface(options:{
  scope:ScopeVerifier|null;telegramChatId:string;pairing:MobilePairingService|null;
  verifyDashboardOwner(token:string|undefined):boolean;
  treeProjectMembership?:import('../core/conversationGraphRead.js').GraphReadSource['treeProjectMembership'];
+ /** Projects-registry rows for the phone tree (read-only, no Chief of Staff tracking); throwing makes projects unknown. */
+ registryProjects?:()=>readonly import('../core/workFrontDoorsGraph.js').RegistryProjectRow[];
  mayPresent?(ref:import('../core/conversationGraph.js').NodeRef):boolean;
  /** Live operator policy; absence preserves the older admitted-only adapter. */
  dashboardPolicy?:()=>ConversationGraphOwnerPolicySnapshot|null;initializeDashboardPolicy?:()=>void;forceFileKey?:boolean;
@@ -106,8 +108,13 @@ export function createConversationGraphSurface(options:{
  };
  const model=new ConversationGraphReadModel(source,{rootConversation});
  // The phone tree's Project label reads the same Chief of Staff projects the suggestions offer (work-front-doors §3.1).
+ // Projects in the projects registry (an active project bound to a Telegram topic) are added after them.
  const suggestedProjects=options.suggestions?.projects;
- router.use(createConversationGraphRouter({model,resolveViewer,...(suggestedProjects?{projects:()=>treeProjects(suggestedProjects())}:{})}));
+ const registryProjects=options.registryProjects;
+ const projects=suggestedProjects||registryProjects?()=>mergeTreeProjects<import('../core/conversationGraphRead.js').TreeProject>(
+  suggestedProjects?treeProjects(suggestedProjects()):[],
+  registryProjects?registryTreeProjects(registryProjects(),options.telegramChatId??'',options.chiefOfStaffTopicId?.()??null):[]):undefined;
+ router.use(createConversationGraphRouter({model,resolveViewer,...(projects?{projects}:{})}));
  if(options.history)router.use(createConversationGraphHistoryRoutes({...options.history,
   // The same private-serving gate as the owner's read view that showed this conversation (readView), not
   // the 60 s write-readiness proof: history is a read (conversation-graph-suggestions follow-up, 2026-11-17).

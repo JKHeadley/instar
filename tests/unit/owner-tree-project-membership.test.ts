@@ -40,3 +40,40 @@ it('places a chat nested under a non-project root, such as the Chief of Staff to
     [nodeKey(unrecordedTop), null], [nodeKey(underUnrecorded), null],
   ]));
 });
+
+it('treats a projects-registry key as a project, with or without Chief of Staff tracking', () => {
+  const refs = [topic(40), topic(41), topic(42)];
+  const snapshot = { version: 'test', complete: true, confirmedProjects: new Set<string>(),
+    parents: new Map<string, string | null>([['telegram:41', 'telegram:40']]) };
+  expect(ownerTreeProjectMembership(refs, snapshot, new Set(['telegram:40']))).toEqual(new Map([
+    [nodeKey(topic(40)), 'telegram:40'], [nodeKey(topic(41)), { projectConversationKey: 'telegram:40', parentNodeKey: nodeKey(topic(40)) }],
+    [nodeKey(topic(42)), null],
+  ]));
+  expect(ownerTreeProjectMembership(refs, snapshot).get(nodeKey(topic(40)))).toBeNull();
+  expect(ownerTreeProjectMembership(refs, { ...snapshot, complete: false }, new Set(['telegram:40']))).toBeNull();
+});
+
+it('lets a tracked project up the chain win over a registry project, and withholds what the tracked walk withholds', () => {
+  // 50 tracked; 51 registry under 50; 52 under 51. 60 registry with an unknown parent; 61 under 60.
+  const refs = [topic(50), topic(51), topic(52), topic(60), topic(61)];
+  const snapshot = { version: 'test', complete: true, confirmedProjects: new Set(['telegram:50']),
+    parents: new Map<string, string | null>([['telegram:51', 'telegram:50'], ['telegram:52', 'telegram:51'],
+      ['telegram:60', 'telegram:99'], ['telegram:61', 'telegram:60']]) };
+  const result = ownerTreeProjectMembership(refs, snapshot, new Set(['telegram:51', 'telegram:60']));
+  expect(result?.get(nodeKey(topic(51)))).toEqual({ projectConversationKey: 'telegram:50', parentNodeKey: nodeKey(topic(50)) });
+  expect(result?.get(nodeKey(topic(52)))).toEqual({ projectConversationKey: 'telegram:50', parentNodeKey: nodeKey(topic(51)) });
+  expect(result?.has(nodeKey(topic(60)))).toBe(false);
+  expect(result?.has(nodeKey(topic(61)))).toBe(false);
+});
+
+it('nests a registry project under the project its own ancestry reaches', () => {
+  // 90 and 91 registry, 91 under 90; 92 under 91.
+  const refs = [topic(90), topic(91), topic(92)];
+  const snapshot = { version: 'test', complete: true, confirmedProjects: new Set<string>(),
+    parents: new Map<string, string | null>([['telegram:91', 'telegram:90'], ['telegram:92', 'telegram:91']]) };
+  const result = ownerTreeProjectMembership(refs, snapshot, new Set(['telegram:90', 'telegram:91']));
+  expect(result?.get(nodeKey(topic(90)))).toBe('telegram:90');
+  expect(result?.get(nodeKey(topic(91)))).toEqual({ projectConversationKey: 'telegram:90', parentNodeKey: nodeKey(topic(90)) });
+  // 92 sits under 91 inside 90: it belongs to 90, nested below 91 (whose own row the read model folds in).
+  expect(result?.get(nodeKey(topic(92)))).toEqual({ projectConversationKey: 'telegram:90', parentNodeKey: nodeKey(topic(91)) });
+});

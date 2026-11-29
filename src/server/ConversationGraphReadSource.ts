@@ -15,8 +15,8 @@ export class ConversationGraphRuntimeReadSource implements GraphReadSource {
   private readonly options:{correctionsEnabled?:boolean;erasureEnabled?:boolean;localIntentsEnabled?:boolean;
    treeProjectMembership?:GraphReadSource['treeProjectMembership'];
    cardPlacements?:()=>Array<{card:import('../core/conversationGraph.js').ConversationRef;project:import('../core/conversationGraph.js').ConversationRef}>}={}){}
- treeProjectMembership(refs:Parameters<NonNullable<GraphReadSource['treeProjectMembership']>>[0]){
-  return this.options.treeProjectMembership?.(refs)??null;
+ treeProjectMembership(refs:Parameters<NonNullable<GraphReadSource['treeProjectMembership']>>[0],registryProjects?:ReadonlySet<string>){
+  return this.options.treeProjectMembership?.(refs,registryProjects)??null;
  }
  cardPlacements(){try{return this.options.cardPlacements?.()??[];}catch{
   // A failed card read must not look like "no cards": it is reported, and nothing is proposed this read.
