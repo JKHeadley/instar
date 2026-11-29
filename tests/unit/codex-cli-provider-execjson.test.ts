@@ -416,7 +416,9 @@ exit 0
     });
     const elapsed = Date.now() - started;
     expect(result).toBe('LINGER-OK');
-    expect(elapsed).toBeLessThan(3000); // did NOT wait out the 30s linger
+    // Far below the fake's 30s shutdown linger (the regression signal) and the
+    // 15s test limit, with room for a loaded runner: 3s flaked at 3131ms on #4063.
+    expect(elapsed).toBeLessThan(8000); // did NOT wait out the 30s linger
     // Usage from turn.completed was parsed and reported (success carries usage).
     // The unified usage ledger's `detail` is additive; the folded fields are unchanged.
     expect(usages.map(({ detail: _d, ...u }) => u)).toEqual([{ inputTokens: 120, outputTokens: 8, cachedTokens: 90 }]);

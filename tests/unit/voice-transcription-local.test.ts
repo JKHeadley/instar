@@ -229,7 +229,10 @@ describe('transcribeLocally', () => {
     const started = Date.now();
     const err = await transcribeLocally(r.audio, { ...r.local, deadline: Date.now() + 1_500 }).catch((e) => e);
     expect(err.kind).toBe('timeout');
-    expect(Date.now() - started).toBeLessThan(5_000);
+    // A whisper that is NOT killed runs the full 30 s of `sleep 30`; being well under half of that proves
+    // the deadline kill. A fixed 5 s cap measured the verifier's load, not the kill (see the hold-back
+    // test below for the loaded-Studio failure this replaces).
+    expect(Date.now() - started, 'the stuck whisper was not killed at its deadline').toBeLessThan(15_000);
     expect(resolveLocalTranscriber(r.local).ready).toBe(true); // a timeout is per-note
   });
 
@@ -334,13 +337,20 @@ describe('order of preference (VoiceTranscription)', () => {
 
   it('holds back 20 s for local, so a hanging paid service still leaves time for the fallback', async () => {
     const r = rig();
+    let abortedAt = 0;
     const hang = ((_u: string, init: { signal: AbortSignal }) => new Promise((_res, rej) => {
-      init.signal.addEventListener('abort', () => rej(new Error('aborted')));
+      init.signal.addEventListener('abort', () => { abortedAt = Date.now(); rej(new Error('aborted')); });
     })) as unknown as typeof fetch;
     const started = Date.now();
     const res = await transcribeAudioFileDetailed(r.audio, { env: { GROQ_API_KEY: 'gsk_x' }, storedKey: () => null, local: r.local, fetchImpl: hang, timeoutMs: 21_500, localEnabled: true });
     expect(res.provider).toBe('local');
-    expect(Date.now() - started).toBeLessThan(5_000); // paid got ~1.5 s, then local
+    // The contract is the hold-back, not the total: with a 21.5 s budget the paid service is abandoned
+    // after about 1.5 s so local keeps 20 s. Measure the abort itself, and bound the total by the budget
+    // minus the hold-back. A fixed 5 s total failed on a loaded verifier (main f6a54e75, 2026-11-28:
+    // 5167 ms with 14 test processes on the Studio) while the hold-back worked exactly as designed.
+    expect(abortedAt, 'the paid service was never abandoned').toBeGreaterThan(0);
+    expect(abortedAt - started, 'paid service abandoned too late to leave local its 20 s').toBeLessThan(21_500 - 20_000 + 2_000);
+    expect(Date.now() - started, 'local did not get its turn inside the budget minus the hold-back').toBeLessThan(20_000);
   });
 
   it('describes the active transcriber for this machine in one sentence', () => {

@@ -81,8 +81,11 @@ export function evaluateLaunchMechanismGraduation(runs: unknown[], opts: LaunchG
       if (row.truncated !== true) violations.push(`main-path run ${id} (${String(row.slug)}) has no launch record`);
       continue;
     }
-    const applied = arr(launch.applied);
-    const dropped = arr(launch.dropped);
+    // Only thinkingMode entries count: another launch feature (job-advisor-model's advisorModel)
+    // on any job is not evidence for or against the thinking-mode mechanism.
+    const isThinking = (e: unknown) => isRec(e) && e.feature === 'thinkingMode';
+    const applied = arr(launch.applied).filter(isThinking);
+    const dropped = arr(launch.dropped).filter(isThinking);
     if (row.slug !== opts.jobSlug) {
       if (applied.length > 0 || dropped.length > 0) {
         violations.push(`run ${id} of ${String(row.slug)} shows a non-empty launch (applied ${applied.length}, dropped ${dropped.length})`);

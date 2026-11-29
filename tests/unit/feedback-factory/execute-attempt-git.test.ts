@@ -16,7 +16,7 @@ import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { SafeFsExecutor } from '../../../src/core/SafeFsExecutor.js';
-import { SafeGitExecutor, isFeedbackAttemptClonePath } from '../../../src/core/SafeGitExecutor.js';
+import { SafeGitExecutor, isAttemptBaseRefPin, isFeedbackAttemptClonePath } from '../../../src/core/SafeGitExecutor.js';
 import { SourceTreeGuardError } from '../../../src/core/SourceTreeGuard.js';
 import { SafeAttemptGit } from '../../../src/feedback-factory/execute/executorPorts.js';
 
@@ -68,6 +68,17 @@ describe('the SafeGitExecutor carve-out for attempt clones', () => {
     // The agent's own checkout (the source) never qualifies.
     expect(() => SafeGitExecutor.execSync(['add', '-A'], { cwd: src, operation: 't', feedbackAttemptCloneOk: true })).toThrow(SourceTreeGuardError);
   });
+
+  it('update-ref is admitted only to pin main or origin/main at a full SHA', () => {
+    const sha = 'a'.repeat(40);
+    expect(isAttemptBaseRefPin(['refs/remotes/origin/main', sha])).toBe(true);
+    expect(isAttemptBaseRefPin(['refs/heads/main', sha])).toBe(true);
+    expect(isAttemptBaseRefPin(['refs/heads/other', sha])).toBe(false);
+    expect(isAttemptBaseRefPin(['-d', 'refs/heads/main'])).toBe(false);
+    expect(isAttemptBaseRefPin(['refs/heads/main', 'HEAD'])).toBe(false);
+    expect(isAttemptBaseRefPin(['refs/heads/main', sha, 'b'.repeat(40)])).toBe(false);
+    expect(isAttemptBaseRefPin(['--stdin'])).toBe(false);
+  });
 });
 
 describe('SafeAttemptGit', () => {
@@ -81,6 +92,26 @@ describe('SafeAttemptGit', () => {
     expect(rawGit(dest, ['rev-parse', 'HEAD']).trim()).toBe(sha);
     await expect(git.createClone(src, dest, sha)).rejects.toThrow(/exists/);
     await expect(git.createClone(src, `${dest}-x`, 'not-a-sha')).rejects.toThrow(/invalid base sha/);
+  });
+
+  it('createClone pins main and origin/main at the base even when the source main is far behind (2026-11-28)', async () => {
+    // The source's local main stays at an old commit; the base is newer. The clone's origin/main is the
+    // source's local main, so without the pin every lint diffing against origin/main judged the gap.
+    const { root, src, sha: oldMain } = sourceRepo();
+    rawGit(src, ['checkout', '-q', '-b', 'work']);
+    fs.writeFileSync(path.join(src, 'src', 'b.ts'), 'export const b = 2;\n');
+    rawGit(src, ['add', '-A']);
+    rawGit(src, ['-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', 'newer']);
+    const base = rawGit(src, ['rev-parse', 'HEAD']).trim();
+    expect(rawGit(src, ['rev-parse', 'main']).trim()).toBe(oldMain);
+    const dest = path.join(root, '.worktrees', 'feedback-x-1234abcd-a1');
+    fs.mkdirSync(path.dirname(dest), { recursive: true });
+    await new SafeAttemptGit().createClone(src, dest, base);
+    expect(rawGit(dest, ['rev-parse', 'refs/remotes/origin/main']).trim()).toBe(base);
+    expect(rawGit(dest, ['rev-parse', 'refs/heads/main']).trim()).toBe(base);
+    expect(rawGit(dest, ['rev-parse', 'HEAD']).trim()).toBe(base);
+    // The source's own main is untouched.
+    expect(rawGit(src, ['rev-parse', 'main']).trim()).toBe(oldMain);
   });
 
   it('fetchBase + createClone: a base that only origin/main reaches (no local branch) still checks out in the attempt clone', async () => {
