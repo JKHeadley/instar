@@ -73,6 +73,8 @@ export interface MultiMachineSyncStatus {
    * in-memory: only the holder has one, and it says what the holder is doing with its lease.
    */
   pendingRestart?: { requestedBy: string; since: string; windowMs: number } | null;
+  /** lease-lapse-deferred-role-restart — an active role-restart deferral, or null. Machine-local, in-memory. */
+  deferredRoleRestart?: { since: string; graceEndsAt: string; epochAtDefer: number } | null;
   /** Once-per-process lease backing-store decision made during server boot. */
   leaseMedium?: {
     medium: 'git' | 'local' | 'unchecked';
@@ -182,7 +184,11 @@ export interface CoordinatorEvents {
   /** Emitted when auto-failover triggers */
   failover: (reason: string) => void;
   /** Emitted on role change */
-  roleChange: (from: MachineRole, to: MachineRole) => void;
+  /**
+   * Emitted on role change. `reason` names the transition (lease-lapse-deferred-role-restart): only
+   * `lease-tick` is this machine's own fence; listeners that ignore it are unaffected.
+   */
+  roleChange: (from: MachineRole, to: MachineRole, reason?: string) => void;
 }
 
 // ── Coordinator ──────────────────────────────────────────────────────
@@ -330,6 +336,15 @@ export class MultiMachineCoordinator extends EventEmitter {
    * not wired (dev-gate dark) → the field is simply absent.
    */
   private ropeHealthProvider: (() => NonNullable<MultiMachineSyncStatus['ropeHealth']>) | null = null;
+  /** lease-lapse-deferred-role-restart — deferral status seam and the last role-transition reason. */
+  private deferredRoleRestartProvider: (() => MultiMachineSyncStatus['deferredRoleRestart']) | null = null;
+  private lastRoleTransitionReason: string | undefined;
+  /** lease-lapse-deferred-role-restart §2.3 — renew-timer callback gaps (monotonic, bounded). */
+  private lastRenewCallbackMono = 0;
+  private renewCallbackGaps: Array<{ atMono: number; gapMs: number }> = [];
+  private holdingEdgeObserver: ((holds: boolean) => void) | null = null;
+  private acquireAttemptObserver: ((acquired: boolean) => void) | null = null;
+  private lastObservedHolding: boolean | null = null;
   private leaseMediumProvider: (() => NonNullable<MultiMachineSyncStatus['leaseMedium']>) | null = null;
   /**
    * U4.3 — lease-pull tick listeners (the probe CARRIER: "no new scheduler, no
@@ -658,7 +673,8 @@ export class MultiMachineCoordinator extends EventEmitter {
     });
 
     this.emit('promote');
-    this.emit('roleChange', oldRole, 'awake');
+    this.lastRoleTransitionReason = `promote:${reason}`;
+    this.emit('roleChange', oldRole, 'awake', this.lastRoleTransitionReason);
     console.log(`[MultiMachine] Promoted to awake: ${reason}`);
   }
 
@@ -692,7 +708,8 @@ export class MultiMachineCoordinator extends EventEmitter {
     });
 
     this.emit('demote');
-    this.emit('roleChange', oldRole, 'standby');
+    this.lastRoleTransitionReason = `demote:${reason}`;
+    this.emit('roleChange', oldRole, 'standby', this.lastRoleTransitionReason);
     console.log(`[MultiMachine] Demoted to standby: ${reason}`);
   }
 
@@ -1201,6 +1218,23 @@ export class MultiMachineCoordinator extends EventEmitter {
    */
   private async leaseRenewTick(): Promise<void> {
     if (this.leaseRenewStopped || !this.resilientRenewEnabled() || this.leaseRenewing || !this.leaseCoordinator) return;
+    {
+      const nowMono = this.monoNowMs();
+      if (this.lastRenewCallbackMono > 0) {
+        this.renewCallbackGaps.push({ atMono: nowMono, gapMs: nowMono - this.lastRenewCallbackMono });
+        if (this.renewCallbackGaps.length > 60) this.renewCallbackGaps.shift();
+      }
+      this.lastRenewCallbackMono = nowMono;
+    }
+    try {
+      await this.leaseRenewTickBody();
+    } finally {
+      this.observeHoldingEdge();
+    }
+  }
+
+  private async leaseRenewTickBody(): Promise<void> {
+    if (!this.leaseCoordinator) return;
     // A muted/observe-only machine NEVER renews — same rule tickLease's
     // observe-only branch enforces. Without this, a machine that booted
     // observe-only while still NAMED in a persisted prior lease (the F3
@@ -1392,6 +1426,7 @@ export class MultiMachineCoordinator extends EventEmitter {
       awakeMachineCountSource,
       ...(this.leaseMediumProvider ? { leaseMedium: this.leaseMediumSafe() } : {}),
       pendingRestart: typeof this.leaseCoordinator?.pendingRestartStatus === 'function' ? this.leaseCoordinator.pendingRestartStatus() : null,
+      ...(this.deferredRoleRestartProvider ? { deferredRoleRestart: this.deferredRoleRestartSafe() } : {}),
       leaseTickWatchdog: this.leaseCoordinator
         ? {
             lastTickAgeMs: this.lastTickRunMonoMs > 0 ? this.monoNowMs() - this.lastTickRunMonoMs : -1,
@@ -1425,6 +1460,68 @@ export class MultiMachineCoordinator extends EventEmitter {
    */
   attachRopeHealthProvider(provider: () => NonNullable<MultiMachineSyncStatus['ropeHealth']>): void {
     this.ropeHealthProvider = provider;
+  }
+
+  // ── lease-lapse-deferred-role-restart seams (read-only; no authority) ──────
+
+  /** The deferral controller's status, served as `deferredRoleRestart` on the authed /health branch. */
+  attachDeferredRoleRestartProvider(provider: () => MultiMachineSyncStatus['deferredRoleRestart']): void {
+    this.deferredRoleRestartProvider = provider;
+  }
+
+  private deferredRoleRestartSafe(): MultiMachineSyncStatus['deferredRoleRestart'] {
+    try {
+      return this.deferredRoleRestartProvider?.() ?? null;
+    } catch {
+      return null; // @silent-fallback-ok: a status read never fails /health
+    }
+  }
+
+  /** The reason the last role transition was emitted with (only `lease-tick` is a self-fence). */
+  lastTransitionReason(): string | undefined {
+    return this.lastRoleTransitionReason;
+  }
+
+  /** One read-only snapshot of the lease lapse facts, or null when no lease is attached. */
+  leaseLapseState(): import('./LeaseCoordinator.js').LeaseLapseState | null {
+    const lc = this.leaseCoordinator as { leaseLapseState?: () => import('./LeaseCoordinator.js').LeaseLapseState } | null;
+    return typeof lc?.leaseLapseState === 'function' ? lc.leaseLapseState() : null;
+  }
+
+  /** Run the lease role reconcile once (the deferral's grace row, holding but still standby). */
+  reconcileRoleNow(): void {
+    this.reconcileRoleToLease('lease-tick');
+  }
+
+  /** Called with the new holding state on every holding/not-holding edge seen at a renew tick or lease tick. */
+  attachHoldingEdgeObserver(observer: (holds: boolean) => void): void {
+    this.holdingEdgeObserver = observer;
+  }
+
+  /** Called with each acquireIfEligible outcome from the lease tick while not holding (attribution only). */
+  attachAcquireAttemptObserver(observer: (acquired: boolean) => void): void {
+    this.acquireAttemptObserver = observer;
+  }
+
+  private observeHoldingEdge(): void {
+    if (!this.leaseCoordinator || !this.holdingEdgeObserver) return;
+    try {
+      const holds = this.leaseCoordinator.holdsLease();
+      if (this.lastObservedHolding !== null && holds !== this.lastObservedHolding) this.holdingEdgeObserver(holds);
+      this.lastObservedHolding = holds;
+    } catch { /* @silent-fallback-ok: attribution is evidence only and never affects the lease */ }
+  }
+
+  /** Largest gap between renew-timer callbacks recorded at or after `sinceMono` (null when none recorded). */
+  renewTimerMaxGapSince(sinceMono: number): number | null {
+    let max: number | null = null;
+    for (const g of this.renewCallbackGaps) if (g.atMono >= sinceMono && (max === null || g.gapMs > max)) max = g.gapMs;
+    return max;
+  }
+
+  /** Monotonic clock this coordinator uses for its tick bookkeeping. */
+  monotonicNowMs(): number {
+    return this.monoNowMs();
   }
 
   private ropeHealthSafe(): NonNullable<MultiMachineSyncStatus['ropeHealth']> {
@@ -1681,7 +1778,10 @@ export class MultiMachineCoordinator extends EventEmitter {
         this.reconcileRoleToLease('lease-tick-defer-preferred');
       } else {
         // A machine that cannot honour team access must not start serving (team-roles-and-access, "Step 2b").
-        if (!this.leaseHold?.()) await this.withTickTimeout('acquireIfEligible', () => this.leaseCoordinator!.acquireIfEligible());
+        if (!this.leaseHold?.()) {
+          const acquired = await this.withTickTimeout('acquireIfEligible', () => this.leaseCoordinator!.acquireIfEligible());
+          try { this.acquireAttemptObserver?.(acquired === true); } catch { /* @silent-fallback-ok: attribution is evidence only */ }
+        }
         this.reconcileRoleToLease('lease-tick');
       }
     } catch {
@@ -1689,6 +1789,7 @@ export class MultiMachineCoordinator extends EventEmitter {
     } finally {
       this.leaseTicking = false;
       this.leaseTickStartMonoMs = 0;
+      this.observeHoldingEdge();
     }
   }
 
@@ -1726,7 +1827,8 @@ export class MultiMachineCoordinator extends EventEmitter {
       to: desired,
       reason: `lease:${reason}`,
     });
-    this.emit('roleChange', oldRole, desired);
+    this.lastRoleTransitionReason = reason;
+    this.emit('roleChange', oldRole, desired, reason);
     if (holds) this.emit('promote');
     else this.emit('demote');
     console.log(`[MultiMachine] Lease reconcile → ${desired} (${reason})`);

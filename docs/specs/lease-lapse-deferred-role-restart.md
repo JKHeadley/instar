@@ -116,7 +116,7 @@ The record carries measurements and no cause label, is evidence only, and gates 
 
 ### 2.4 Read surface and awareness
 
-- Authenticated `/health` gains `multiMachine.syncStatus.deferredRoleRestart: { since, graceEndsAt, episodeId } | null`, the sibling of the existing `pendingRestart`.
+- Authenticated `/health` gains `multiMachine.syncStatus.deferredRoleRestart: { since, graceEndsAt, epochAtDefer } | null`, the sibling of the existing `pendingRestart`.
 - A new awareness entry, `src/data/awareness/lease-lapse-deferred-restart.md`, tells the agent what a deferral is, where to read it (the /health field and lease-lapse.jsonl), and the reading guide. `server-restart-and-boot-readiness.md` gains one sentence: a role-change restart after a pure self-lapse waits up to the grace period.
 
 ## 3. Security and lease safety
@@ -203,7 +203,7 @@ Before the build, the Studio's active awake-boot ingress is listed with its gate
 - **dev-agent-live:** Echo's Studio, with developmentAgent confirmed true, for at least 7 days and until the sample minimum is met.
 - **fleet:** the omitted-switch default flips to on in a later release, only after graduation.
 - **graduation criterion:** the unit is the episode (lapses merged inside one episode are counted by its `edgeCount` and timed by its durable `edge` lines; interrupted episodes are counted and reported separately). On the Studio, at least 5 deferred episodes, each resolved with zero role-change restarts when it re-acquired within the grace; every grace-restart episode's `acquireAttempts` show only failed attempts in its window; the takeover arm proven by the drill, and any natural takeover with its restart requested within 60 s of visibility (request publication and consumption times reported separately, since the throttle and a Local Verify hold can delay them); every episode has an open and a resolved line, or is reported interrupted; and every deferred episode's `ingressGate` snapshot shows all awake-boot ingress gated.
-- **ladder:** multiMachine.deferRoleRestartOnSelfLapse (new entry: ladder, risk sensitive, metrics from logs/lease-lapse.jsonl)
+- **ladder:** multiMachine.deferRoleRestartOnSelfLapse
 
 ## 6. Applicability, alternatives and sunset
 
