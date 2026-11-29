@@ -118,6 +118,11 @@ if [ "$1" = "--version" ]; then
   printf '%s\\n' '2.1.322 (Claude Code)'
   exit 0
 fi
+# A built-in job of the throwaway agent (the boot-time health check, commitment detection, ...)
+# is not under test: it exits at once and is not logged, so it neither holds one of the two job
+# slots for two minutes (it did: the trigger below answered 'queued', #4106 on 2026-11-29 and
+# another PR on 2026-11-27, three tests failing together) nor adds a second --effort to the log.
+case "\${INSTAR_JOB_SLUG:-}" in ''|${JSON.stringify(SLUG)}|${JSON.stringify(GUARD_SLUG)}) ;; *) exit 0 ;; esac
 printf '%s\\n' "--launch--" "$@" >> ${JSON.stringify(argvLog)}
 echo "Mock Claude session started"
 sleep 120
@@ -217,8 +222,12 @@ sleep 120
   it('trigger → the run row carries launch.applied low', async () => {
     const trig = await api(`/jobs/${SLUG}/trigger`, { reason: 'e2e-job-launch' });
     expect(trig.status, `trigger refused: ${JSON.stringify(trig.data)}\n${output.slice(-3000)}`).toBe(200);
-    expect(trig.data.result).toBe('triggered');
-    const runs = await until(async () => { const r = await history(); return r && r.length > 0 ? r : undefined; }, 15_000);
+    // 'queued' is a correct answer too: a built-in job may be launching on this fresh boot and hold
+    // a slot for a moment. The mock above ends built-in jobs at once; the session monitor (5 s tick,
+    // sessions younger than 15 s skipped) then completes each one and runs the queue, one job per
+    // pass in priority order, so the run row still has to appear within the 90 s budget.
+    expect(['triggered', 'queued'], `unexpected trigger result: ${JSON.stringify(trig.data)}`).toContain(trig.data.result);
+    const runs = await until(async () => { const r = await history(); return r && r.length > 0 ? r : undefined; }, trig.data.result === 'queued' ? 90_000 : 15_000);
     expect(runs, `no run row appeared:\n${output.slice(-3000)}`).toBeDefined();
     firstRow = structuredClone(runs![0]);
     expect(firstRow.framework).toBe('claude-code');
@@ -229,7 +238,7 @@ sleep 120
     expect(firstRow.launch!.requested).toEqual({ thinkingMode: 'low' });
     expect(firstRow.launch!.applied).toEqual([{ feature: 'thinkingMode', requestedValue: 'low', value: 'low', channel: 'argv' }]);
     expect(firstRow.launch!.dropped).toEqual([]);
-  }, 30_000);
+  }, 110_000);
 
   it('the spawned process really received --effort low', async () => {
     // Wait for the launch that carries the flag, not for the first launch line. On a loaded
