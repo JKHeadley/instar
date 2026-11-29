@@ -16,6 +16,7 @@ Tier 1 (a revert fully undoes it; no state). Three source files, two test files.
 5. **Interactions:**
    - PR 4127 (in-process retry on every machine) respects `enabled`, so a throwaway's unforwarded items are never retried once this is live. This PR should land no later than 4127.
    - `submit()` still stores locally.
+   - Importing the guard into Config makes `src/core/ThrowawayAgentGuard.ts` part of the Stage-B certified import closure, so it is listed in `src/data/stageBCertifiedSet.ts` as excluded with a reason: it decides nothing on the canaried delivery or recovery path. The fingerprint check passes with the entry.
    - The Features view (`src/core/FeatureRegistry.ts`) reads `config.json` directly, so on a throwaway it can still show feedback as on while forwarding is off. Status display only; noted, not changed here.
    - Tests that build agents in temp folders now see `feedback.enabled: false`. A search found no test that expects forwarding from a temp-folder `loadConfig`.
 6. **External surfaces:** fewer reports from test agents reach the canonical front.

@@ -1,0 +1,20 @@
+{
+  "version": 2,
+  "slug": "throwaway-feedback-off",
+  "sessionId": "e45492ce-e22d-4f78-85a4-a864a45e9da6",
+  "timestamp": "2026-11-29T18:55:14.623Z",
+  "artifactPath": "upgrades/side-effects/throwaway-feedback-off.md",
+  "artifactSha256": "6218b54ec9532f343d2d4da73d6c42708ede4e17c4eb22cce366c1ec746201bb",
+  "coveredFiles": [
+    "docs/eli16/throwaway-feedback-off.eli16.md",
+    "src/data/stageBCertifiedSet.ts",
+    "upgrades/side-effects/throwaway-feedback-off.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Stage-B manifest classification for the guard Config now imports; data-only entry, revert undoes it.",
+  "eli16Path": "docs/eli16/throwaway-feedback-off.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/throwaway-feedback-off.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

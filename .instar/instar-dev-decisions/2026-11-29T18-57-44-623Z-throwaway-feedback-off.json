@@ -1,0 +1,65 @@
+{
+  "ts": "2026-11-29T18:57:44.623Z",
+  "slug": "throwaway-feedback-off",
+  "headCommit": "a6ab63b56e95b7364f78d35a6233ae2fe70ba9df",
+  "suggestedTier": 1,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 1,
+  "loc": 4,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/data/stageBCertifiedSet.ts"
+    ],
+    "addedLines": 4,
+    "deletedLines": 0
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Stage-B manifest classification for the guard Config now imports; data-only entry, revert undoes it.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-11-29T18-55-14-623Z-throwaway-feedback-off-8b694f2b.json",
+      "hash": "572bec46e42e86ebd7950ea85c454773116f4cb4",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/throwaway-feedback-off.md",
+      "hash": "85ec5533c4bfbdaf39bdb3d9189a4b2198a2e44f",
+      "stagedHash": "85ec5533c4bfbdaf39bdb3d9189a4b2198a2e44f"
+    },
+    "spec": null,
+    "template": "a33b7e354c2b936bb350305efddc4de1f6e1d658",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "Second-pass review": {
+        "present": true,
+        "chars": 667
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/data/stageBCertifiedSet.ts",
+        "added": 4,
+        "deleted": 0,
+        "baseBlob": "f5ef8ed90a77868eceb93b19708d230b5c634f14",
+        "stagedBlob": "40652bf3bacaee79679b66258f0b1b7ae328ad23"
+      }
+    ]
+  }
+}

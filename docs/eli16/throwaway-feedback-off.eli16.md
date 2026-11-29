@@ -8,4 +8,6 @@
 
 **What stays the same.** Real agents are untouched: an agent in its normal home folder forwards exactly as before. A throwaway record marked "keep" is treated as a real agent, as it already is for jobs.
 
+**One bookkeeping step.** Instar keeps a list of every file reachable from the code a release check certified, each marked as either certified or excluded with a reason. Because the settings code now uses the throwaway check, that check's file is added to the list as excluded: it plays no part in the message delivery the release check certifies.
+
 **Decision needed.** None. A revert undoes it.
