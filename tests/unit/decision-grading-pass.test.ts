@@ -234,6 +234,8 @@ describe('runDecisionGradingPass — hog-sustained-right window-close grading', 
     // costs CPU whatever the machine is doing. Wall time on a busy verifier (main 70780484,
     // 2026-11-28: 564 ms against a 500 ms cap with 14 test processes on the Studio) measures the
     // neighbours, not this code. A wide wall-clock backstop remains for a pass that blocks on I/O.
+    // process.cpuUsage is process-wide: correct under vitest's default `forks` pool (one file per
+    // process); a move to the `threads` pool would make it count sibling files and needs revisiting.
     const started = process.hrtime.bigint();
     const cpuStart = process.cpuUsage();
     for (let i = 0; i < 50; i++) {

@@ -251,13 +251,29 @@ describe('test 4 — the shared scrubber redacts the new formats completely', ()
 
 // ── Test 5 — linearity, falsifiable ──────────────────────────────────────────
 describe('test 5 — adversarial timing: the new patterns stay linear', () => {
+  // CPU time, not wall time. A backtracking regression burns CPU whatever the neighbours are
+  // doing; wall time on a busy verifier measures the neighbours (main 70780484, 2026-11-28, 14 test
+  // processes on one Studio: jwt took 407 ms of wall time against a 250 ms cap on an unchanged
+  // tree, and under a 12-process CPU burn here the wall-clock ratio between input sizes drifted
+  // too). process.cpuUsage is process-wide, which is correct under vitest's default `forks` pool
+  // (one file per process); best of three runs shaves cache and scheduler noise. The caps below
+  // are CPU milliseconds with the same order-of-magnitude headroom the old wall caps had: the
+  // linear patterns take about 10-25 ms of CPU on these fixtures, a quadratic one seconds.
+  const cpuMs = (f: () => void) => {
+    const start = process.cpuUsage();
+    f();
+    const d = process.cpuUsage(start);
+    return (d.user + d.system) / 1000;
+  };
   const byKind = (re: RegExp, input: string) => {
-    re.lastIndex = 0;
-    const t0 = performance.now();
-    // exhaust all matches, as the scrubber does
-    // eslint-disable-next-line no-empty
-    while (re.exec(input)) {}
-    return performance.now() - t0;
+    let best = Number.POSITIVE_INFINITY;
+    for (let i = 0; i < 3; i++) {
+      re.lastIndex = 0;
+      // exhaust all matches, as the scrubber does
+      // eslint-disable-next-line no-empty
+      best = Math.min(best, cpuMs(() => { while (re.exec(input)) {} }));
+    }
+    return best;
   };
   const NEW = DURABLE_SECRET_PATTERNS.filter((p) => /svcacct|github_pat/.test(p.regex.source));
 
@@ -265,48 +281,26 @@ describe('test 5 — adversarial timing: the new patterns stay linear', () => {
     expect(NEW).toHaveLength(2);
   });
 
-  // Load-tolerant budgets. A backtracking regression shows up in how the cost GROWS with the
-  // input, not in one absolute wall-clock number: on a busy verifier (main 70780484, 2026-11-28,
-  // 14 test processes sharing the Studio) the jwt pattern took 407 ms against a 250 ms cap on a
-  // tree where nothing had changed. Each pattern is timed on the input and on its first half, best
-  // of three runs each; a linear pattern scales by about 2×, a quadratic one by about 4×. The
-  // growth ratio is what catches a regression; the absolute cap stays only as a generous backstop
-  // against a pattern that is slow at every size, and it must never be tightened to track machine
-  // speed again.
-  const bestOf = (n: number, f: () => number) => Math.min(...Array.from({ length: n }, f));
-  const growth = (re: RegExp, input: string) => {
-    const half = input.slice(0, Math.floor(input.length / 2));
-    byKind(re, input); // warm the engine once, untimed: a cold first pass inflates whichever size runs first
-    const full = bestOf(5, () => byKind(re, input));
-    const part = bestOf(5, () => byKind(re, half));
-    // Under about 2 ms the timer's resolution and scheduler noise dominate the ratio: treat as linear
-    // (such a pattern cannot be quadratic at this size and still finish in 2 ms).
-    return { full, part, ratio: part >= 2 ? full / part : 1 };
-  };
-  const GROWTH_CAP = 3; // linear ≈ 2, quadratic ≈ 4
-  const expectLinear = (kind: string, re: RegExp, input: string, backstopMs: number) => {
-    const g = growth(re, input);
-    expect(g.ratio, `${kind}: cost grew ${g.ratio.toFixed(2)}× from half to full input (${g.part.toFixed(1)} → ${g.full.toFixed(1)} ms); quadratic backtracking`).toBeLessThan(GROWTH_CAP);
-    expect(g.full, `${kind} took ${g.full.toFixed(0)} ms at full size, past the ${backstopMs} ms backstop`).toBeLessThan(backstopMs);
-  };
-
-  it('near-miss repeated prefixes scan linearly (no backtracking)', () => {
+  it('near-miss repeated prefixes scan fast (no backtracking)', () => {
     const skNearMiss = (`sk-proj-${'a'.repeat(30)} `).repeat(25_000);
     const patNearMiss = (`github_pat_${'a'.repeat(30)} `).repeat(25_000);
     for (const p of NEW) {
-      expectLinear(`${p.kind} on sk near-miss`, new RegExp(p.regex.source, 'gd'), skNearMiss, 3_000);
-      expectLinear(`${p.kind} on pat near-miss`, new RegExp(p.regex.source, 'gd'), patNearMiss, 3_000);
+      const sk = byKind(new RegExp(p.regex.source, 'gd'), skNearMiss);
+      expect(sk, `${p.kind} used ${sk.toFixed(0)} ms of CPU on the sk near-miss fixture`).toBeLessThan(1_000);
+      const pat = byKind(new RegExp(p.regex.source, 'gd'), patNearMiss);
+      expect(pat, `${p.kind} used ${pat.toFixed(0)} ms of CPU on the pat near-miss fixture`).toBeLessThan(1_000);
     }
   });
 
-  it('a 64 KB unbroken run WITH interior word boundaries scales linearly for every pattern', () => {
+  it('a 64 KB unbroken run WITH interior word boundaries stays within every pattern budget', () => {
     // The input class is part of the contract: a pure alphanumeric run is
     // vacuous (interior \b never fires); hyphens ignite quadratic patterns.
     const run = ('a'.repeat(20) + '-').repeat(Math.ceil(65_536 / 21)).slice(0, 65_536);
     // This fixture found two pre-existing quadratic patterns (jwt and
     // url-embedded-credential); both are now capped, so NO pattern is exempt.
     for (const p of DURABLE_SECRET_PATTERNS) {
-      expectLinear(p.kind, new RegExp(p.regex.source, 'gd'), run, 2_500);
+      const ms = byKind(new RegExp(p.regex.source, 'gd'), run);
+      expect(ms, `${p.kind} used ${ms.toFixed(0)} ms of CPU`).toBeLessThan(500);
     }
   });
 

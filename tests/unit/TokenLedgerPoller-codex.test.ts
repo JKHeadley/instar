@@ -201,12 +201,17 @@ describe('TokenLedger.scanCodexRolloutsAsync — FS walk + cwd attribution', () 
       } finally { clearInterval(timer); }
       return { ticks, maxGap };
     };
-    const idle = await sampleGaps(() => new Promise(resolve => setTimeout(resolve, 150)));
+    // Two idle windows, the smaller max wins: one GC hiccup in a single window must not loosen
+    // the cap. The scan itself runs in a worker thread (TokenLedger.scanCodexRolloutsAsync), so
+    // what this guards is a parse that moved back onto the main thread.
+    const idleA = await sampleGaps(() => new Promise(resolve => setTimeout(resolve, 200)));
+    const idleB = await sampleGaps(() => new Promise(resolve => setTimeout(resolve, 200)));
+    const idle = { maxGap: Math.min(idleA.maxGap, idleB.maxGap) };
     const scan = await sampleGaps(async () => {
       expect((await ledger.scanCodexRolloutsAsync({ codexHome })).ingested).toBe(1);
     });
     expect(scan.ticks).toBeGreaterThanOrEqual(2);
-    const allowed = Math.max(50, 4 * idle.maxGap);
+    const allowed = Math.max(50, 3 * idle.maxGap);
     expect(scan.maxGap, `event-loop gap during the scan was ${scan.maxGap.toFixed(0)} ms; idle baseline in this run ${idle.maxGap.toFixed(0)} ms, allowed ${allowed.toFixed(0)} ms`).toBeLessThan(allowed);
     expect(scan.maxGap, `a ${scan.maxGap.toFixed(0)} ms gap is a blocking parse at any load`).toBeLessThan(2_000);
     expect(ledger.codexSummary().totalTokens).toBe(77);

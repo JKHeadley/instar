@@ -36,13 +36,28 @@ const crypt = (self: string): LeaseCrypto => ({
 const TTL = 60_000;
 // The long-outage case does fixed work (about 2h of simulated lease traffic with real ed25519
 // signing, ~15 s on an idle Studio). Its budget is not a property of the code under test, so it
-// scales with the contention this process is running under: the 1-minute load average per CPU,
-// read once at load time. On an idle machine the budget is the old 90 s; under a 14-process
-// verifier load (main 70780484, 2026-11-28, where the run took 284 s) it grows, up to 6× (9 min).
-// A hang still fails at the scaled budget; the logical assertions in the test are unchanged.
-const LOAD_PER_CPU = os.loadavg()[0] / Math.max(1, os.cpus().length);
-const LOAD_FACTOR = Math.min(6, Math.max(1, 1 + LOAD_PER_CPU));
-const LONG_OUTAGE_BUDGET_MS = Math.round(90_000 * LOAD_FACTOR);
+// scales with the contention this process is under: 1 + 2 × (1-minute load average per CPU),
+// sampled when the test STARTS (not at module load; a parallel lane ramps after that), capped at
+// 6×. Idle: the old 90 s. The motivating failure (main 70780484, 2026-11-28, 14 test processes on a
+// 10-core Studio, 284 s) needs a factor of 3.2, which a load of 11 per 10 cores gives. The deadline
+// is a REAL timer raced against the test body, because the test itself runs on fake timers; the
+// static vitest timeout is only the hard ceiling for the 6× case. A hang still fails at the scaled
+// budget; the logical assertions in the test are unchanged.
+const realSetTimeout = globalThis.setTimeout;
+const realClearTimeout = globalThis.clearTimeout;
+const LONG_OUTAGE_MAX_BUDGET_MS = 6 * 90_000;
+function longOutageBudgetMs(): number {
+  const loadPerCpu = os.loadavg()[0] / Math.max(1, os.cpus().length);
+  return Math.round(90_000 * Math.min(6, Math.max(1, 1 + 2 * loadPerCpu)));
+}
+async function withLoadScaledBudget<T>(body: () => Promise<T>): Promise<T> {
+  const budget = longOutageBudgetMs();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const deadline = new Promise<never>((_, reject) => {
+    timer = realSetTimeout(() => reject(new Error(`long-outage case exceeded its load-scaled budget of ${budget} ms (load ${os.loadavg()[0].toFixed(1)} on ${os.cpus().length} cpus)`)), budget);
+  });
+  try { return await Promise.race([body(), deadline]); } finally { if (timer) realClearTimeout(timer); }
+}
 const PULL = 1_000;
 
 describe('the restart loop, through the real coordinator', () => {
@@ -347,7 +362,7 @@ describe('the restart loop, through the real coordinator', () => {
     expect(h.lc.holdsLease()).toBe(true);
   });
 
-  it('one long outage may swap the roles, and short restarts after it settle them', async () => {
+  it('one long outage may swap the roles, and short restarts after it settle them', () => withLoadScaledBudget(async () => {
     const h = await bothHeld('aaa');
     await boot('bbb');
     await run(TTL);
@@ -375,7 +390,7 @@ describe('the restart loop, through the real coordinator', () => {
     }
     expect(restartsByRound.slice(-3)).toEqual([0, 0, 0]);
     expect([live.aaa.lc.holdsLease(), live.bbb.lc.holdsLease()].filter(Boolean)).toHaveLength(1);
-  }, LONG_OUTAGE_BUDGET_MS); // simulates ~2h of lease traffic with real ed25519 signing: ~15s on an idle machine, past the 10s CI default
+  }), LONG_OUTAGE_MAX_BUDGET_MS + 20_000); // hard ceiling only; the real budget is the load-scaled race above (~15 s of work on an idle machine)
 
   it('a running machine whose lease lapsed names a peer holding at its number, and stops renewing', async () => {
     const h = await boot('aaa');
