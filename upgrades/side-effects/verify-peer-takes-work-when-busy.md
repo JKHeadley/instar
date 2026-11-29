@@ -96,6 +96,14 @@ Remove the field from the peer entry: the setting is read live and the next offe
 
 A narrow, named, audited exception that the operator asked for in plain words, with the physical floors kept. The honest limitation is that it is blunt (no threshold), which the audit data is meant to refine.
 
+## Second-pass review
+
+**Reviewer:** independent general-purpose subagent (Claude), 2026-11-29 13:24 to 13:31 PST, given the staged tree and the changed files only, with no author context.
+
+**Independent read of the artifact: concur, after three rounds.** Round 1 (tree e72c02db): concur with seven notes, no blocking finding. The notes: the ordering test passed even with the feature reverted or sorting by the raw score; `main` was not excluded for a busy-admitted peer; `machine-busy` also covers the machine's own saturated or impaired verdict, which the documents did not say; repeated deadline failures open the peer breaker; the "measured headroom first" wording; a stale type comment in the wiring; and a tight margin on the instruction-size headroom test. All seven were applied (stronger ordering test, the `main` exclusion with its own test, the wording, the type, a shorter awareness title). Round 2 (tree c6b44045): concur with two notes: a busy-admitted peer with nothing to take ended the whole dispatch pass, and "pull requests only" was stated too broadly. Both applied (only that peer's turn ends; "while it reads busy"). Round 3 (tree 781055b3): concur, no finding; the reviewer traced that returning `skip-peer` leaves no reservation or marker half-set, causes no loop and no repeated audit line.
+
+A point raised after the commit by the verifier's owner, recorded here and in the pull request: arbitration picks its peers without reading the resource check at all, on main and in this change, so a busy peer can still be an arbiter. This change does not alter that; the per-peer lane limit change that follows closes it.
+
 ## Evidence pointers
 
 - `tests/unit/localVerify/peerVerifier.test.ts`: parser accepts exactly `true`; override for `machine-busy` and `load-unknown`; never for `memory-pressure`, `machine-too-small`, `not-in-pool`; a peer with headroom goes first even when the busy peer has the lower raw score; a peer kept by the opt-in is not sent `main` and still takes a pull request; unchanged without the setting.
