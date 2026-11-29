@@ -18,6 +18,7 @@
 import { randomUUID } from 'node:crypto';
 import os from 'node:os';
 import { JsonlStore } from './storage/JsonlStore.js';
+import { DegradationReporter } from '../monitoring/DegradationReporter.js';
 import type { DeferralEvent, IngressGateSnapshot } from './roleFollowRestart.js';
 import type { LeaseLapseState } from './LeaseCoordinator.js';
 
@@ -230,13 +231,30 @@ export class LeaseLapseRecorder {
     try {
       const reader = this.d.eventLoopWindowSince?.() ?? null;
       if (reader) eventLoop = { ...reader(windowStart) };
-    } catch { eventLoop = { status: 'disabled' }; }
+    } catch (err) {
+      eventLoop = { status: 'disabled' };
+      DegradationReporter.getInstance().report({
+        feature: 'LeaseLapseRecorder.eventLoopWindow',
+        primary: 'Event-loop stall window recorded with the lease-lapse episode',
+        fallback: 'Episode recorded with eventLoop status disabled',
+        reason: `event-loop window read failed: ${err instanceof Error ? err.message : String(err)}`,
+        impact: 'This lease loss cannot be attributed to a server stall from its own record.',
+      });
+    }
     let clockDeltaMs: number | null = null;
     if (this.holdingClockPair) {
       clockDeltaMs = Math.round((now - this.holdingClockPair.wall) - (monoNow - this.holdingClockPair.mono));
     }
     let media: LeaseLapseMedia | null = null;
-    try { media = this.d.media?.() ?? null; } catch { media = null; }
+    try { media = this.d.media?.() ?? null; } catch (err) {
+      DegradationReporter.getInstance().report({
+        feature: 'LeaseLapseRecorder.mediaHealth',
+        primary: 'Lease medium health recorded with the lease-lapse episode',
+        fallback: 'Episode recorded without medium health',
+        reason: `medium health read failed: ${err instanceof Error ? err.message : String(err)}`,
+        impact: 'This lease loss cannot be attributed to a failing confirmation path from its own record.',
+      });
+    }
     const episodeId = randomUUID();
     this.episode = {
       episodeId, openedAt: now, edgeCount: 1, reopenCount: 0, holding: false, lastHoldAt: null,

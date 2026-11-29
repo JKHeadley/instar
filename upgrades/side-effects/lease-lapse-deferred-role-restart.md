@@ -114,6 +114,8 @@ Second read: concur.
 - **Telegram polling.** Server-owned polling, an unresolved topology, or lifeline polling without `pollFollowsLease` live is ungated and refuses the deferral, re-checked on every run (src/core/awakeBootIngress.ts). Lifeline-owned polling stops on the standby poll intent that `reconcileRoleToLease` publishes before the role event (src/lifeline/pollDecision.ts).
 - **Holding.** The change adds no path to holding: the `LeaseCoordinator` diff is bookkeeping and read-only accessors, and `holdsLease()`, suspension, CAS and the acquire rules are untouched.
 
+**Delta review, 2026-11-29 00:21 PT (Local Verify silent-fallback fix).** Local Verify failed on the silent-fallback ratchet (495 against 493). Both new catches were in LeaseLapseRecorder.openEpisode: the event-loop window read and the medium-health read. Each now reports through DegradationReporter, naming the cause and what the episode record loses. The fallback values are unchanged ({status: 'disabled'} and null), so the spec contract is unchanged. An independent reviewer subagent on Sonnet 5.5 checked the delta against the code and concurred. It found that the report fields match the reporter's type. It also found that a reporter throw is contained by the evidence-only callers onHoldingEdge and onDeferral, so the lease path is never affected. openEpisode runs once per episode, never per tick, so there is no flood. There is no import cycle.
+
 ## Evidence pointers
 
 See `upgrades/next/lease-lapse-deferred-role-restart.md` → Evidence, and the convergence report `docs/specs/reports/lease-lapse-deferred-role-restart-convergence.md`.
