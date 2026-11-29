@@ -280,3 +280,57 @@ Changing any approval policy other than through Justin's A/B decision; syncing t
 > **CMT-1803** — "Review and schedule stage 3 after stage 2 ships; owner Echo"
 
 Stage 2 rides on CMT-1802 (named in section 7).
+
+### Shared owner tree sections
+
+The shared owner tree adds `sections.projects`, `sections.groups`,
+`sections.ungrouped` and `placementComplete`. Existing tree fields remain
+available to older clients. Projects use their confirmed conversation keys
+as stable identities, including projects without saved groups. Saved groups
+use their existing graph references. Both preserve confirmed parent links
+and the existing child counts, continuation, and completeness fields. The
+Chief of Staff remains the first visible chat.
+
+Use verified project bindings and ancestry and the certified group graph.
+A project chat appears once in its project branch. A nested group or
+project retains its explicit parent rather than being moved to a root
+section. Confirmed card links locate the conversation under its project.
+Apply current viewer scope and internal chat visibility before exposing a
+row, branch count, or card link. The source must distinguish absence of
+placement from absence of evidence. Ungrouped includes a visible chat
+only if both placement sources affirmatively cover it and neither assigns
+it a parent. A missing project page, unavailable visibility, conflicting
+parent, or incomplete graph cannot supply a negative placement decision.
+
+`placementComplete` is affirmative only when the response has complete
+project, graph, visibility and inventory evidence for the in-scope snapshot.
+Pagination and branch truncation retain their existing explicit indicators.
+When placement is incomplete, clients keep their existing display and
+must not infer Ungrouped from missing fields.
+
+Verify one signed-owner fixture with a confirmed project without a saved
+group, a nested saved group, a pinned generated project descendant, a
+hidden internal chat, an ordinary ungrouped chat, and an exact linked card.
+Check incomplete sources separately and compare the same fields through
+signed mobile and dashboard owner admission.
+
+#### Projects registry placement (owner report, 2026-11-28)
+
+Chief of Staff tracking is not the only project source. An active project
+in the projects registry (`GET /projects`) bound to exactly one Telegram
+topic (`telegramTopicId`) also makes that topic a project row, read-only:
+reading it creates no Chief of Staff tracking or monitoring. A tracked
+project wins when both name the same conversation, and a tracked project
+anywhere up a chat's chain wins over a registry project below it, which
+then appears as its child; so does a registry project whose ancestry
+reaches another registry project. A chat whose ancestry is unknown stays
+withheld, and a registry project with withheld ancestry gets no row. The
+project rows and the membership come from one registry read a response. Owner groups holding a registry topic carry its project label,
+as they do for tracked projects. A topic bound to two
+active projects, the Chief of Staff topic, and archived or paused projects
+are left out. A registry project the tree cannot show (not in the viewer's
+tree, or placed in an owner group, where the owner's placement wins) is
+skipped and its conversation is treated as in no project, instead of
+making the whole placement incomplete; a tracked project stays strict.
+An unreadable registry makes projects unknown and withholds all section
+placement; the tree still answers.

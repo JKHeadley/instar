@@ -187,6 +187,25 @@ describe('T12 evaluateLaunchMechanismGraduation', () => {
     expect(withEv(f, many(40, () => applied()), [{ ...errorRec(), featureId: 'jobs.toolAllowlistEnforcement' }]).verdict).toBe('pass');
   });
 
+  it('job-advisor-model: an advisor on another job, or on the target job, is not thinking-mode evidence', async () => {
+    const f = await load();
+    const advisorNeighbour = () => ({
+      ...otherEmpty('security-review'),
+      launch: { cliVersion: '2.1.332', requested: { advisorModel: 'opus' }, applied: [{ feature: 'advisorModel', requestedValue: 'opus', value: 'opus', channel: 'argv' }], dropped: [] },
+    });
+    const codexAdvisorNeighbour = () => ({
+      ...otherEmpty('security-review'),
+      launch: { cliVersion: '2.1.332', requested: { advisorModel: 'opus' }, applied: [], dropped: [{ feature: 'advisorModel', requestedValue: 'opus', reason: 'not-supported' }] },
+    });
+    const targetWithAdvisorDrop = () => {
+      const r = applied();
+      return { ...r, launch: { ...r.launch, dropped: [{ feature: 'advisorModel', requestedValue: 'opus', reason: 'not-supported' }] } };
+    };
+    const r = withEv(f, [...many(40, targetWithAdvisorDrop), ...many(5, advisorNeighbour), ...many(5, codexAdvisorNeighbour)]);
+    expect(r.reasons).toEqual([]);
+    expect(r.verdict).toBe('pass');
+  });
+
   it('another main-path job showing non-empty applied or dropped fails', async () => {
     const f = await load();
     const leaky = otherEmpty(); (leaky.launch as { dropped: unknown[] }).dropped = [{ feature: 'thinkingMode', reason: 'invalid' }];

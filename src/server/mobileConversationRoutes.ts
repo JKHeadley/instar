@@ -72,7 +72,7 @@ import { isMessagePosition, isReaderKey, CATCH_UP_PAGE, accessRefOf, canonicalCo
 import { isConversationListPinsEnabled, MAX_LIST_PINS_PER_READER, type ConversationListPinStore, type PinnedRef } from '../core/ConversationListPins.js';
 import type { ResolvedPerson } from '../core/MobilePeople.js';
 import { mediaOffBody } from './mobileMediaOff.js';
-import { AppCreationHierarchyProjection, type AppHierarchyFields, type CreationHierarchySource, type CreationHierarchyScope } from './appCreationHierarchy.js';
+import { AppCreationHierarchyProjection, confirmedProjectFor, type AppHierarchyFields, type CreationHierarchySource, type CreationHierarchyScope } from './appCreationHierarchy.js';
 import { normalizeCreationParentRef, type AppCreationContext } from '../core/AppCreationContext.js';
 import {
   checkSignedFiles, claimMediaUploads, mediaRecordTooLarge, preflightMediaAttachments, publishMediaMessage, signedFileHashParts,
@@ -101,6 +101,7 @@ export interface ConversationListRow {
   readUpTo?: { atMs: number; id: string } | null;
   /** Chief of Staff tree (docs/specs/chief-of-staff-topic.md §1.4): the parent conversation key; owner-role callers only. Older apps ignore it. */
   parentConversationKey?: string | null;
+  projectConversationKey?: string;
   creationSource?: AppHierarchyFields['creationSource'];
   hierarchyState?: AppHierarchyFields['hierarchyState'];
 }
@@ -184,7 +185,7 @@ function sanitizePeerConversation(raw: unknown, machine: string): ConversationLi
 }
 
 /** A peer's browse row, re-validated. Its verdict is never trusted (§4.8): recomputed or `unknown`. */
-function sanitizePeerMessage(raw: unknown, machine: string, display?: OriginDisplaySettings): Record<string, unknown> | null {
+function sanitizePeerMessage(raw: unknown, machine: string, display?: OriginDisplaySettings, agentName?: string): Record<string, unknown> | null {
   const m = raw as Record<string, unknown> | null;
   if (!m || typeof m !== 'object') return null;
   if (typeof m.eventId !== 'string' || !m.eventId || m.eventId.length > 80 || typeof m.messageId !== 'string' || m.messageId.length > 80) return null;
@@ -203,7 +204,7 @@ function sanitizePeerMessage(raw: unknown, machine: string, display?: OriginDisp
     ...(typeof m.senderName === 'string' && m.senderName.length > 0 ? { senderName: m.senderName.slice(0, 128) } : {}),
     ...(m.senderRole === 'owner' || m.senderRole === 'msp' || m.senderRole === 'team' ? { senderRole: m.senderRole } : {}),
     // A peer's origin row is re-checked; its display bits are replaced by this machine's (§4).
-    ...(m.role === 'agent' && display ? { origin: validateDeviceOriginRow(m.origin, display) ?? deviceOriginRow(null, display, 'other-machine') } : {}),
+    ...(m.role === 'agent' && display ? { origin: validateDeviceOriginRow(m.origin, display, agentName) ?? deviceOriginRow(null, display, 'other-machine', agentName) } : {}),
   };
 }
 
@@ -322,9 +323,9 @@ export function attachmentRows(attachments: ReadonlyArray<AppAttachment>, svc: A
  * (`false`) only for an event this machine wrote; another machine's event may have lost its record
  * to an older peer, so it reads `null` (`other-machine`).
  */
-export function agentOriginRow(m: Pick<BrowsedMessage, 'agentOrigin' | 'machineId'>, ctx: { display: OriginDisplaySettings; selfMachineId: string }): DeviceOriginRow {
-  if (m.agentOrigin) return deviceOriginRow(m.agentOrigin, ctx.display);
-  return deviceOriginRow(null, ctx.display, m.machineId === ctx.selfMachineId ? 'not-recorded' : 'other-machine');
+export function agentOriginRow(m: Pick<BrowsedMessage, 'agentOrigin' | 'machineId'>, ctx: { display: OriginDisplaySettings; selfMachineId: string; agentName?: string }): DeviceOriginRow {
+  if (m.agentOrigin) return deviceOriginRow(m.agentOrigin, ctx.display, 'not-recorded', ctx.agentName);
+  return deviceOriginRow(null, ctx.display, m.machineId === ctx.selfMachineId ? 'not-recorded' : 'other-machine', ctx.agentName);
 }
 
 /** The signing browser's device id, so a page can say "signed (this browser)" for its own key (§4.8). */
@@ -334,7 +335,7 @@ function originDeviceOf(m: { origin?: unknown }): { originDeviceId?: string } {
 }
 
 export function historyRow(m: BrowsedMessage, verify: (m: BrowsedMessage) => OriginVerdict, svc?: AppConversationService,
-  originCtx?: { display: OriginDisplaySettings; selfMachineId: string }): Record<string, unknown> {
+  originCtx?: { display: OriginDisplaySettings; selfMachineId: string; agentName?: string }): Record<string, unknown> {
   const verdict = verify(m);
   // How the signing phone was approved (§4.6 display: "approved on dashboard"), only with a good verdict.
   const approvedVia = svc ? svc.originApprovedVia(m, verdict) : null;
@@ -746,11 +747,17 @@ export function createMobileConversationRouter(deps: MobileConversationRouteDeps
     const rowKey = (r: ConversationListRow): string => (r.platform === 'app' ? `app:${String(r.id)}` : `${r.platform}:${String(r.id)}`);
     const scope = ownerMetadata(req) ? creationScope(req) : null;
     const withTree = (rows: ConversationListRow[]): ConversationListRow[] => rows.map((r) => {
-      if (r.platform === 'app') {
-        const { parentConversationKey: _parent, creationSource: _source, hierarchyState: _state, ...ordinary } = r;
-        return scope && creationProjection ? { ...ordinary, ...creationProjection.fields(String(r.id), scope) } : ordinary;
+      const { projectConversationKey: _project, ...base } = r;
+      let row: ConversationListRow = base;
+      if (base.platform === 'app') {
+        const { parentConversationKey: _parent, creationSource: _source, hierarchyState: _state, ...ordinary } = base;
+        row = scope && creationProjection ? { ...ordinary, ...creationProjection.fields(String(base.id), scope) } : ordinary;
+      } else if (cosView?.parents.has(rowKey(base))) {
+        row = { ...base, parentConversationKey: cosView.parents.get(rowKey(base)) ?? null };
       }
-      return cosView?.parents.has(rowKey(r)) ? { ...r, parentConversationKey: cosView.parents.get(rowKey(r)) ?? null } : r;
+      const project = scope && confirmedProjectFor(rowKey(row), scope,
+        row.platform === 'app' ? row.parentConversationKey : undefined);
+      return project ? { ...row, projectConversationKey: project } : row;
     });
     const pinnedOut = (rows: ConversationListRow[]): Record<string, unknown> => {
       if (!cosView || !cosView.pinnedKey || cursor !== null) return {};
@@ -1287,7 +1294,7 @@ export function createMobileConversationRouter(deps: MobileConversationRouteDeps
     const page = live ? svc!.store.browseMessages(key, before, limit) : { messages: [], nextBefore: null };
     const shown = page.messages.filter((m) => deps.pairing.mayReadStored(reader, key, m));
     const display = deps.originDisplay?.() ?? { ...DEFAULT_ORIGIN_DISPLAY };
-    const originCtx = { display, selfMachineId: deps.machineId() };
+    const originCtx = { display, selfMachineId: deps.machineId(), agentName: deps.config.projectName ?? 'agent' };
     const rows = shown.map((m) => {
       const row = historyRow(m, (x) => svc!.verify({ ...x, conversationKey: key }), svc!, originCtx);
       const heldFrom = reader === null || isOwnerPerson(reader) ? deps.pairing.heldFrom(key, m) : [];
@@ -1310,7 +1317,7 @@ export function createMobileConversationRouter(deps: MobileConversationRouteDeps
     const peers = deps.pool
       ? await fetchPeers(deps.pool, q, MAX_POOL_BROWSE_BYTES, (body, machineId) => ({
         rows: (Array.isArray(body.messages) ? body.messages.slice(0, limit) : [])
-          .map((r) => sanitizePeerMessage(r, machineId, display))
+          .map((r) => sanitizePeerMessage(r, machineId, display, originCtx.agentName))
           .filter((r): r is Record<string, unknown> => r !== null && isBefore(String(r.at), String(r.eventId))),
         more: typeof body.nextBefore === 'string' && body.nextBefore.length > 0,
       }))

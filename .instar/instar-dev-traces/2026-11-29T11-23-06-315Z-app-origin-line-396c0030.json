@@ -1,0 +1,29 @@
+{
+  "version": 2,
+  "slug": "app-origin-line",
+  "sessionId": "66be2d17-3b94-4ce5-83a5-bf1ae3e5ed9a",
+  "timestamp": "2026-11-29T11:23:06.315Z",
+  "artifactPath": "upgrades/side-effects/app-origin-line.md",
+  "artifactSha256": "78056e127bcb4bdcaee4b88e76bd6adb5b2a55919e3af04297f50cd426310cd4",
+  "specPath": "docs/specs/message-origin-all-platforms.md",
+  "coveredFiles": [
+    ".instar/instar-dev-decisions/2026-11-29T00-58-22-778Z-app-origin-line.json",
+    ".instar/instar-dev-decisions/2026-11-29T01-02-20-576Z-app-origin-line.json",
+    ".instar/instar-dev-decisions/2026-11-29T01-02-46-203Z-app-origin-line.json",
+    ".instar/instar-dev-decisions/2026-11-29T01-03-17-838Z-app-origin-line.json",
+    "docs/specs/message-origin-all-platforms.eli16.md",
+    "docs/specs/message-origin-all-platforms.md",
+    "src/messaging/messageOrigin.ts",
+    "src/server/mobileConversationRoutes.ts",
+    "src/server/mobileSlackRoutes.ts",
+    "src/server/routes.ts",
+    "tests/e2e/message-origin-all-platforms-alive.test.ts",
+    "tests/integration/message-origin-all-platforms.test.ts",
+    "tests/unit/messageOrigin.test.ts",
+    "upgrades/next/app-origin-line.md",
+    "upgrades/side-effects/app-origin-line.md"
+  ],
+  "phase": "complete",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}
