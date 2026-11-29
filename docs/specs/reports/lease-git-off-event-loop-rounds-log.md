@@ -78,3 +78,13 @@
 - internal sec: 1 DESIGN integration (freshObservedMonoMs has 4 readers incl CoS holderFresh; expiry cap scope) + PREC (reuse lastObservedNonce maps; skip self).
 - internal dec: 1 DESIGN safety (same: 5 readers, opens holder-not-renewing on git-only) + PREC. Counts frontloaded 6, cheap 0, cleared 3, rejected 1.
 - Revision 6 (5c11f2e6c + notes): separate gitRenewalObservedMonoMs, baseline rule (first record stamps nothing), never self, reuse (epoch,nonce) maps; read only by presumed-dead (with expiry) and as veto on holder-not-renewing; residual after restart stated; merge signature exposure = today's; nonce restart-safe and distinct from syncSequence.
+## NARROW round 6 (05:13-05:15 PT), commit 44486a6dc — CAP
+- codex: 3 DESIGN (empty view null / missed same-epoch acquisition; acquisition counted as renewal across epochs; shared maps consume tunnel freshness).
+- fable: 2 DESIGN (shared maps; failover bound/cadence) + PREC.
+- internal sec: 2 DESIGN non-safety (shared maps; peerDead has more callers).
+- internal dec: 2 DESIGN safety (same two).
+- All in the claim fix -> moved to CMT-088 (CoS 338b098e fallback). Trimmed spec bedc2e88a.
+## Constitution checks after trim
+- runs 1-2 (bedc2e88a): 5 and 6 flags -> fixed spawn unknown outcome, per-caller totals, merge different-holder note, dev-gated diagnosis, drill bounds (624d0ae85).
+- runs 3-4: 8 and 10 flags (reaper ownership/durability/blast radius; ring claim false; drill rung; p99 criterion) -> dropped reaper, ring 256, diagnosis drill, direct overhead (eaaa5bfe5).
+- runs 5-6: 6 and 6 flags -> unconfirmed spawn error, recurring two-reader graduation, measured overhead floor, partition note (24e0c4930); remaining = threshold judgments, recorded in Left behind.

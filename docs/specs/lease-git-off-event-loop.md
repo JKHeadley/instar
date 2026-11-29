@@ -4,14 +4,24 @@ slug: "lease-git-off-event-loop"
 author: "echo"
 parent-principle: "Cross-Machine Coherence — One Agent, Robust Under Degraded Conditions"
 eli16-overview: "lease-git-off-event-loop.eli16.md"
-status: "draft"
-approved: false
+status: "approved"
+approved: true
+approved-by: "echo, 2026-11-29 05:39 PT: own spec, not a constitution or protected-list amendment; approved after reading the convergence report (13 rounds over two cycles; claim fix moved to CMT-088 under CoS 338b098e; remaining standards flags are threshold judgments listed in Left behind)"
 tier: 2
 parent-spec: "docs/specs/lease-lapse-deferred-role-restart.md"
 lessons-engaged:
   - "P20 Verify the State, Not Its Symbol: the Studio's '44s sleep' line is a label. This change records the synchronous waits the thread actually spent, and names them in the log, without letting that record change what the server does."
   - "Foundation audit (CMT-079 rounds 1-7, 2026-11-29): moving the lease's git work off the thread kept colliding with the shared working copy, the registry merge and the git-sync job. That redesign moves to its own spec on a dedicated lease ref (CMT-083). The claim-over-renewal fix, a live safety bug, also could not be separated safely from that foundation (narrow rounds 1-6) and goes to its own small PR (CMT-088). This spec keeps only the parts with no lease-claim risk."
   - "Round 6 finding: mergeRegistry breaks a same-epoch lease tie by signature bytes, so a merge can keep an older renewal."
+review-convergence: "2026-11-29T13:38:11.511Z"
+review-iterations: 13
+review-completed-at: "2026-11-29T13:38:11.511Z"
+review-report: "docs/specs/reports/lease-git-off-event-loop-convergence.md"
+cross-model-review: "codex-cli:gpt-6.2-astra"
+single-run-completable: true
+frontloaded-decisions: 5
+cheap-to-change-tags: 0
+contested-then-cleared: 6
 ---
 
 # Freeze diagnosis, newest-renewal merges, and bounded spawns
@@ -163,10 +173,7 @@ Every test file touched is run whole on the exact pushed tree before a test-line
 ## Maturation plan
 
 - **dark-window:** the diagnosis is dark on the fleet until the 2026-12-15 review. The merge fix and the spawn bounds ship on, because they only keep the newest record or bound an unbounded call.
-- **test-agent-live:**
-  - a throwaway agent with the diagnosis on, where a deliberately slow synchronous git call (a wrapper that sleeps 20 seconds) freezes the thread, and the logged diagnosis names that call and its covered fraction;
-  - a spawn on a throwaway agent with a tmux wrapper that delays `new-session` past 10 s;
-  - a `resolveRegistryConflict` run on two real clones.
+- **test-agent-live:** three drills on throwaway agents. In the first, a deliberately slow synchronous git call (a wrapper that sleeps 20 seconds) freezes the thread with the diagnosis on, and the logged diagnosis names that call and its covered fraction. In the second, a tmux wrapper delays `new-session` past 10 s. In the third, `resolveRegistryConflict` runs on two real clones.
 - **dev-agent-live:** Echo's Studio and M5 from release. Check the first diagnosis line on the next logged gap.
 - **graduation criterion:** the diagnosis graduates when all of these hold:
   - the test-agent drill names the induced slow call correctly;
