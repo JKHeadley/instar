@@ -165,3 +165,23 @@ describe('POST /work/projects/:key/momentum/self-judgments (§5.3)', () => {
   });
 });
 
+describe('POST /work/projects/:key/momentum/{checks,env-allowlist} (§5.2)', () => {
+  it('a bound session can ask for its node’s check; 503 while the check service is off', async () => {
+    const asked: Array<[string, string]> = [];
+    const { app } = setup({ requestCheck: (k, n) => { asked.push([k, n]); return n === 'n1'; } });
+    expect((await creds(request(app).post(`/work/projects/${KEY}/momentum/checks`)).send({ nodeId: 'n1' })).status).toBe(202);
+    expect(asked).toEqual([[KEY, 'n1']]);
+    expect((await creds(request(app).post(`/work/projects/${KEY}/momentum/checks`)).send({ nodeId: 'not-in-tree' })).status).toBe(404);
+    expect((await creds(request(app).post(`/work/projects/${KEY}/momentum/checks`)).send({ nodeId: '../x' })).status).toBe(400);
+    expect((await creds(request(setup().app).post(`/work/projects/${KEY}/momentum/checks`)).send({ nodeId: 'n1' })).status).toBe(503);
+  });
+  it('stores environment variable names only, for the bound session’s project', async () => {
+    const stored: Array<[string, string[]]> = [];
+    const { app } = setup({ setEnvAllowlist: (k, n) => { stored.push([k, n]); } });
+    expect((await creds(request(app).post(`/work/projects/${KEY}/momentum/env-allowlist`)).send({ names: ['NODE_ENV', 'DATABASE_URL'] })).status).toBe(200);
+    expect(stored).toEqual([[KEY, ['NODE_ENV', 'DATABASE_URL']]]);
+    expect((await creds(request(app).post(`/work/projects/${KEY}/momentum/env-allowlist`)).send({ names: ['FOO=bar'] })).status).toBe(400);
+    expect((await request(app).post(`/work/projects/${KEY}/momentum/env-allowlist`).send({ names: ['A'] })).status).toBe(401);
+  });
+});
+

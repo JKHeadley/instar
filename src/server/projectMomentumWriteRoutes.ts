@@ -41,6 +41,10 @@ export interface ProjectMomentumWriteDeps {
   onWritten?: (conversationKey: string) => void;
   /** Plan a self-judged verdict under a server-recorded outage (§5.3); absent until the judge runs. */
   selfJudgment?: (conversationKey: string, req: SelfJudgmentRequest) => SelfJudgmentPlan;
+  /** Ask for a node's typed check to run (§5.2); absent while the check service isn't running. */
+  requestCheck?: (conversationKey: string, nodeId: string) => boolean;
+  /** Store the project's environment allowlist (variable names only), machine-local, mode 0600. */
+  setEnvAllowlist?: (conversationKey: string, names: string[]) => void;
   now?: () => number;
 }
 
@@ -64,7 +68,7 @@ export function mountProjectMomentumWriteRoutes(router: Router, deps: ProjectMom
     return true;
   };
 
-  const handle = (kind: 'node' | 'wait' | 'self') => (req: Request, res: Response) => {
+  const handle = (kind: 'node' | 'wait' | 'self' | 'check' | 'env') => (req: Request, res: Response) => {
     res.set('Cache-Control', 'no-store');
     if (!deps.enabled()) { res.status(503).json({ error: 'project-momentum-off' }); return; }
     const token = String(req.header('x-instar-bind-token') ?? '').trim();
@@ -86,6 +90,26 @@ export function mountProjectMomentumWriteRoutes(router: Router, deps: ProjectMom
     const raw = req.body as unknown;
     if (Buffer.byteLength(JSON.stringify(raw ?? null), 'utf8') > MAX_BODY_BYTES) {
       res.status(413).json({ error: 'momentum-record-too-large', limit: `${MAX_BODY_BYTES} bytes` });
+      return;
+    }
+    if (kind === 'check' || kind === 'env') {
+      const o = (raw ?? {}) as Record<string, unknown>;
+      if (kind === 'check') {
+        if (typeof o.nodeId !== 'string' || !/^[A-Za-z0-9_.:-]{1,80}$/.test(o.nodeId)) { res.status(400).json({ error: 'momentum-record-invalid', field: 'nodeId' }); return; }
+        if (!deps.requestCheck) { res.status(503).json({ error: 'check-service-not-running' }); return; }
+        if (!deps.requestCheck(bound.conversationKey, o.nodeId)) { res.status(404).json({ error: 'no-such-node', detail: 'Only a node in this project’s own tree can be checked.' }); return; }
+        res.status(202).json({ requested: true, note: 'runs at the next check pass, within the 30-minute floor per node' });
+        return;
+      }
+      const names = Array.isArray(o.names) ? o.names : null;
+      if (!names || names.length > 64 || !names.every((n) => typeof n === 'string' && /^[A-Z_][A-Z0-9_]{0,63}$/.test(n))) { res.status(400).json({ error: 'momentum-record-invalid', field: 'names', limit: 'up to 64 environment variable NAMES (A-Z, 0-9, _), never values' }); return; }
+      if (!deps.setEnvAllowlist) { res.status(503).json({ error: 'check-service-not-running' }); return; }
+      try { deps.setEnvAllowlist(bound.conversationKey, names as string[]); } catch {
+        // @silent-fallback-ok: an unwritten allowlist leaves the strict default (base environment only); the caller is told
+        res.status(503).json({ error: 'env-allowlist-not-written', retryable: true });
+        return;
+      }
+      res.status(200).json({ stored: names.length });
       return;
     }
     let body: Record<string, unknown>;
@@ -146,4 +170,6 @@ export function mountProjectMomentumWriteRoutes(router: Router, deps: ProjectMom
   router.post('/work/projects/:key/momentum/nodes', handle('node'));
   router.post('/work/projects/:key/momentum/waits', handle('wait'));
   router.post('/work/projects/:key/momentum/self-judgments', handle('self'));
+  router.post('/work/projects/:key/momentum/checks', handle('check'));
+  router.post('/work/projects/:key/momentum/env-allowlist', handle('env'));
 }

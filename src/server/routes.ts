@@ -92,6 +92,7 @@ import { judgmentsFor } from '../core/MomentumJudgmentFold.js';
 import { MomentumOutageRecorder } from '../core/MomentumOutageRecorder.js';
 import { planSelfJudgment } from '../core/MomentumSelfJudge.js';
 import { checkResultsFor, latestOutageRecord } from '../core/MomentumJudgeService.js';
+import { writeEnvAllowlist } from './projectMomentumChecksRuntime.js';
 import { projectMomentumEnabled } from '../core/ProjectMomentumRecords.js';
 import { projectTapPort } from './workProjectActions.js';
 import { isOwnerAppDevice, mountImportedHistoryRoutes } from './importedHistoryRoutes.js';
@@ -2214,6 +2215,7 @@ export interface RouteContext {
   projectMomentumUnion?: (() => import('../core/ProjectMomentumUnion.js').MomentumUnionRead) | null;
   projectMomentumWaitCheck?: import('../core/MomentumWaitCheckService.js').MomentumWaitCheckService | null;
   projectMomentumJudge?: import('../core/MomentumJudgeService.js').MomentumJudgeService | null;
+  projectMomentumChecks?: import('../core/MomentumCheckService.js').MomentumCheckService | null;
   ownerRecord?: (() => OwnerRecordRouteDeps | null) | null;
   /** Work Board (docs/specs/work-board-asks.md): the runtime, null while off. Read lazily. */
   workBoard?: (() => import('../core/WorkBoardRuntime.js').WorkBoardRuntime | null) | null;
@@ -3572,6 +3574,14 @@ export function createRoutes(ctx: RouteContext): Router {
     },
     // Self-judged verdicts (§5.3). The outage is read from the persisted, replicated state on the same complete read,
     // never from one machine's memory, so every machine sees the same outage and a former lease holder can't act on a stale one.
+    requestCheck: ctx.projectMomentumChecks && ctx.projectMomentumUnion ? (k, nodeId) => {
+      // Only a node in this project's own tree; an unreadable tree refuses (the request is the session's to retry).
+      const read = ctx.projectMomentumUnion!();
+      if (!read.complete || !foldProjectMomentum(k, read.entries).nodes.some((n) => n.nodeId === nodeId)) return false;
+      ctx.projectMomentumChecks!.request(k, nodeId);
+      return true;
+    } : undefined,
+    setEnvAllowlist: ctx.projectMomentumChecks ? (k, names) => writeEnvAllowlist(ctx.config.stateDir, k, names) : undefined,
     selfJudgment: ctx.projectMomentumUnion ? (conversationKey, sjReq) => {
       const read = ctx.projectMomentumUnion!();
       if (!read.complete) throw new Error('momentum-union-incomplete');

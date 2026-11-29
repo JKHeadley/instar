@@ -152,3 +152,33 @@ describe('Project Momentum wiring — S3 wait-check service', () => {
     expect(read('src/server/routes.ts')).not.toContain('ctx.projectMomentumJudge!.outage');
   });
 });
+
+describe('Project Momentum wiring — S5 typed checks', () => {
+  it('the runtime builds and starts the check service; server.ts passes ownership and sessions', () => {
+    const rt = read('src/server/projectMomentumRuntime.ts');
+    expect(rt).toContain("await import('./projectMomentumChecksRuntime.js')");
+    expect(rt).toContain('checks.start();');
+    expect(rt).toContain("type: 'check-result', writerRole, conversationKey: key");
+    const srv = read('src/commands/server.ts');
+    expect(srv).toContain('ownerOf: (k) => sessionOwnershipRegistry?.ownerOf(k) ?? null, runningSessions: () => sessionManager.listRunningSessions(),');
+    expect(srv).toContain('projectMomentumChecks: _projectMomentumChecks');
+  });
+  it('the checks runtime always sandboxes, resolves real paths, and asks for a test slot for every run', () => {
+    const c = read('src/server/projectMomentumChecksRuntime.ts');
+    // Every check runs sandboxed, whatever the framework: there is no unsandboxed path at all.
+    expect(c).toContain('if (!sandbox.available().ok) return null;');
+    expect(c).not.toContain('runCapped(');
+    // Binaries come only from the tree's own node_modules; paths are checked against their real paths.
+    expect(c).toContain("real(path.join(root, 'node_modules', '.bin', tool))");
+    expect(c).toContain('fs.realpathSync(p)');
+    expect(c).toContain('getHostTestRunnerSemaphore()');
+    expect(c).toContain('scrubOutputText(s)');
+    expect(c).toContain("{ mode: 0o600 }");
+  });
+  it('routes wire the session check request and the env allowlist', () => {
+    const r = read('src/server/routes.ts');
+    expect(r).toContain("if (!read.complete || !foldProjectMomentum(k, read.entries).nodes.some((n) => n.nodeId === nodeId)) return false;");
+    expect(r).toContain('setEnvAllowlist: ctx.projectMomentumChecks ? (k, names) => writeEnvAllowlist(ctx.config.stateDir, k, names) : undefined,');
+  });
+});
+

@@ -23,11 +23,15 @@ export interface ProjectMomentumRuntimeDeps {
   intelligence: IntelligenceProvider | undefined;
   emitter: import('../core/ReplicatedRecordEmitter.js').ReplicatedRecordEmitter | undefined;
   selfMachineId: string;
+  /** Session ownership (SessionOwnershipRegistry.ownerOf): who owns a topic or conversation now. */
+  ownerOf: (sessionKey: string) => string | null;
+  runningSessions: () => Array<{ tmuxSession: string; telegramTopicId?: number; cwd?: string; framework?: string; startedAt: string }>;
 }
 
 export async function startProjectMomentumRuntime(union: () => MomentumUnionRead, d: ProjectMomentumRuntimeDeps): Promise<{
   waitCheck: import('../core/MomentumWaitCheckService.js').MomentumWaitCheckService;
   judge: import('../core/MomentumJudgeService.js').MomentumJudgeService;
+  checks: import('../core/MomentumCheckService.js').MomentumCheckService;
 }> {
     const { MomentumWaitCheckService } = await import('../core/MomentumWaitCheckService.js');
     const { createEvidenceReaders } = await import('../core/MomentumEvidenceReaders.js');
@@ -55,6 +59,25 @@ export async function startProjectMomentumRuntime(union: () => MomentumUnionRead
         })) as { outcome: string };
       },
     });
+    const _pmReaders = createEvidenceReaders({
+      repo: _pmRepo,
+      gh: _pmGh,
+      localVerify: d.localVerify() ? {
+        isVerifying: (pr, sha) => d.localVerify()!.isVerifying(pr, sha),
+        queuedPrs: () => d.localVerify()!.snapshot().queue.map((q) => ({ pr: q.pr, headSha: q.headSha })),
+        recordFor: (pr, sha) => { const r = d.localVerify()!.getRecord(pr, sha, 'main'); return r ? { verdict: String(r.outcome) } : null; },
+      } : null,
+      quotaAccount: (id) => {
+        const a = d.subscriptionPool.get(id);
+        if (!a) return null;
+        const resets = [a.lastQuota?.fiveHour?.resetsAt, a.lastQuota?.sevenDay?.resetsAt].filter((x): x is string => typeof x === 'string').sort();
+        const room = accountRoom(a, Date.now());
+        // No utilisation figure at all is unknown, never "has room".
+        return { room: room.usedPct === null ? null : !room.walled, measuredAt: a.lastQuota?.measuredAt ?? null, nextResetAt: resets[0] ?? null };
+      },
+      commitment: (id) => { const c = d.commitmentTracker.get(id); return c ? { status: c.status } : null; },
+      now: () => Date.now(),
+    });
     const waitCheck = new MomentumWaitCheckService({
       spend: _pmSpend,
       // Read live, so turning the feature off stops checks at the next tick without a restart.
@@ -62,25 +85,7 @@ export async function startProjectMomentumRuntime(union: () => MomentumUnionRead
       holdsLease: () => (d.holdsLease()),
       readUnion: union,
       isOwnerPaused: (key) => { const cos = d.cosLoop(); if (!cos) throw new Error('chief-of-staff-unavailable'); return cos.isOwnerPaused(key); },
-      deterministicReaders: createEvidenceReaders({
-        repo: _pmRepo,
-        gh: _pmGh,
-        localVerify: d.localVerify() ? {
-          isVerifying: (pr, sha) => d.localVerify()!.isVerifying(pr, sha),
-          queuedPrs: () => d.localVerify()!.snapshot().queue.map((q) => ({ pr: q.pr, headSha: q.headSha })),
-          recordFor: (pr, sha) => { const r = d.localVerify()!.getRecord(pr, sha, 'main'); return r ? { verdict: String(r.outcome) } : null; },
-        } : null,
-        quotaAccount: (id) => {
-          const a = d.subscriptionPool.get(id);
-          if (!a) return null;
-          const resets = [a.lastQuota?.fiveHour?.resetsAt, a.lastQuota?.sevenDay?.resetsAt].filter((x): x is string => typeof x === 'string').sort();
-          const room = accountRoom(a, Date.now());
-          // No utilisation figure at all is unknown, never "has room".
-          return { room: room.usedPct === null ? null : !room.walled, measuredAt: a.lastQuota?.measuredAt ?? null, nextResetAt: resets[0] ?? null };
-        },
-        commitment: (id) => { const c = d.commitmentTracker.get(id); return c ? { status: c.status } : null; },
-        now: () => Date.now(),
-      }),
+      deterministicReaders: _pmReaders,
       readTelegramThread: (topicId, messageId) => {
         const topicMemory = d.topicMemory; if (!topicMemory) return null;
         const anchor = topicMemory.messageByKey(topicId, messageId);
@@ -141,5 +146,20 @@ export async function startProjectMomentumRuntime(union: () => MomentumUnionRead
       outageSnapshot: _pmOutageSeed,
     });
     judge.start();
-  return { waitCheck, judge };
+  // Typed checks (§5.2): command checks on the origin machine, read-only checks on the lease holder.
+  const { buildChecksRuntime } = await import('./projectMomentumChecksRuntime.js');
+  const { service: checks } = await buildChecksRuntime({
+    stateDir: d.config.stateDir, selfMachineId: d.selfMachineId,
+    enabled: () => d.liveConfig.get<boolean>('projectMomentum.enabled', false) === true,
+    holdsLease: () => d.holdsLease(), union,
+    ownerOf: d.ownerOf, runningSessions: d.runningSessions, projectDir: d.config.projectDir,
+    readPr: _pmReaders.pr ?? null, readCiRun: _pmReaders['ci-run'] ?? null,
+    writeResult: (key, writerRole, body) => {
+      if (!d.emitter) return { outcome: 'disabled' };
+      const recordKey = _pmRecords.momentumRecordKey('check-result', key, [String(body.nodeId ?? ''), String(body.acceptanceHash ?? ''), String(Date.now())]);
+      return d.emitter.emit(_pmRecords.PROJECT_MOMENTUM_STORE_KEY, recordKey, _pmRecords.buildMomentumRecordData({ type: 'check-result', writerRole, conversationKey: key, recordKey, body })) as { outcome: string };
+    },
+  });
+  checks.start();
+  return { waitCheck, judge, checks };
 }

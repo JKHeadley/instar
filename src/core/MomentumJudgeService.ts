@@ -101,6 +101,7 @@ export function checkResultsFor(entries: ReadonlyArray<{ data: Record<string, un
     if (d.writerRole !== 'server' && d.writerRole !== 'origin-runner') continue;
     const b = d.body;
     if (typeof b.acceptanceHash !== 'string' || typeof b.passed !== 'boolean') continue;
+    if (b.outcome === 'couldnt-check') continue; // a check that could not run is not a result: never read as failed
     out.push({ acceptanceHash: b.acceptanceHash, passed: b.passed, exitCode: typeof b.exitCode === 'number' ? b.exitCode : null, artifactHash: typeof b.artifactHash === 'string' ? b.artifactHash : null, recordedAt: typeof b.recordedAt === 'string' ? b.recordedAt : new Date(d.hlc?.physical ?? 0).toISOString(), writerRole: d.writerRole, physical: d.hlc?.physical ?? 0 });
   }
   return out.sort((a, b) => b.physical - a.physical);
