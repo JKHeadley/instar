@@ -15,6 +15,7 @@ import {
   type MomentumWait,
   type MomentumRecordType,
 } from './ProjectMomentumRecords.js';
+import { latestJudgments, waitStandings, recordedOutageIds, type WaitStanding } from './MomentumJudgmentFold.js';
 
 export interface MomentumUnionEntry { data: Record<string, unknown>; origin: string }
 
@@ -26,14 +27,21 @@ export interface FoldedNode extends Omit<MilestoneNodeRevision, 'status'> {
   acceptanceHash: string;
   /** True when a judge acceptance record names this node's current acceptance hash. */
   checkAccepted: boolean;
+  /** When that acceptance was recorded (HLC physical ms), or null. */
+  checkAcceptedAt: number | null;
+  /** Done only by the project's own verdict under a recorded outage (§5.3): it frees this project's dependents but not the root or other projects, until the judge reviews it. */
+  doneProvisional: boolean;
   /** True when every dependsOn target in this tree is done (cross-project edges are evaluated later, as waits). */
   dependenciesMet: boolean;
   /** Nodes caught in a dependency cycle are not runnable until a session repairs it (§1 Bounds). */
   inCycle: boolean;
+  /** Held by an open wait: some wait holding it has not judged it not-blocking (or has no judgment yet). */
+  heldByWait: boolean;
   runnable: boolean;
 }
 
-export interface FoldedWait extends MomentumWait { hlc: HlcTimestamp }
+/** `revision` identifies this wait revision; a judgment counts only for the revision it judged. */
+export interface FoldedWait extends MomentumWait { hlc: HlcTimestamp; revision: string; standing: Omit<WaitStanding, 'waitId'> }
 
 export interface ProjectMomentumView {
   conversationKey: string;
@@ -102,28 +110,47 @@ export function cycleMembers(edges: ReadonlyMap<string, ReadonlyArray<string>>):
  * from an acceptance record for the current hash, so any change to result, check or done item
  * clears it (§5.2).
  */
-export function foldProjectMomentum(conversationKey: string, entries: ReadonlyArray<MomentumUnionEntry>): ProjectMomentumView {
+export function waitRevisionOf(h: HlcTimestamp): string { return `${h.physical}.${h.logical}.${h.node}`; }
+
+export function foldProjectMomentum(conversationKey: string, entries: ReadonlyArray<MomentumUnionEntry>, now: number = Date.now()): ProjectMomentumView {
   const nodeRevs = latestById(typed(entries, 'milestone-node', conversationKey), (b) => (typeof b.nodeId === 'string' ? b.nodeId : null), validateNodeRevision);
   const waits = latestById(typed(entries, 'momentum-wait', conversationKey), (b) => (typeof b.waitId === 'string' ? b.waitId : null), validateWait);
 
   // Judge records keyed by node id + acceptance hash. Later slices write them; this fold only reads them.
-  const accepted = new Set<string>();
+  const outages = recordedOutageIds(entries);
+  const accepted = new Map<string, number>();
   const doneFor = new Set<string>();
+  const provisionalFor = new Set<string>();
+  const judgedNotDone = new Set<string>();
   for (const e of typed(entries, 'done-judgment', conversationKey)) {
     const b = e.data.body as Record<string, unknown> | undefined;
     if (!b || typeof b.nodeId !== 'string' || typeof b.acceptanceHash !== 'string') continue;
-    if (b.kind === 'accept-check' && b.verdict === 'accepted' && e.data.writerRole === 'judge') accepted.add(`${b.nodeId}\u0000${b.acceptanceHash}`);
+    if (b.kind === 'accept-check' && b.verdict === 'accepted' && e.data.writerRole === 'judge') { const k = `${b.nodeId}\u0000${b.acceptanceHash}`; const at = Number((e.data.hlc as { physical?: number } | undefined)?.physical ?? 0); accepted.set(k, Math.min(accepted.get(k) ?? Infinity, at)); }
+    if (b.kind === 'done' && b.verdict === 'not-done' && e.data.writerRole === 'judge') judgedNotDone.add(`${b.nodeId}\u0000${b.acceptanceHash}`);
     if (b.kind === 'done' && b.verdict === 'done' && e.data.writerRole === 'judge') doneFor.add(`${b.nodeId}\u0000${b.acceptanceHash}`);
+    // A self-judged done counts only with the server-recorded outage it was allowed under.
+    if (b.kind === 'done' && b.verdict === 'done' && e.data.writerRole === 'project-session' && typeof b.outageId === 'number' && outages.has(b.outageId)) provisionalFor.add(`${b.nodeId}\u0000${b.acceptanceHash}`);
   }
+
+  // Wait judgments (S4): which nodes are still held, and which waits have ended.
+  const revisions = new Map([...waits].map(([id, { hlc }]) => [id, waitRevisionOf(hlc)]));
+  const judgments = latestJudgments(entries, conversationKey, (id) => revisions.get(id) ?? null, now);
+  const { standings, heldNodes } = waitStandings([...waits.values()].map(({ value }) => value), judgments);
+  const standingById = new Map(standings.map((s) => [s.waitId, s]));
 
   const edges = new Map<string, string[]>();
   for (const [id, { value }] of nodeRevs) edges.set(id, value.dependsOn);
   const cycles = cycleMembers(edges);
 
   const status = new Map<string, DerivedNodeStatus>();
+  const provisionalIds = new Set<string>();
   for (const [id, { value }] of nodeRevs) {
     const hash = acceptanceHash(value);
-    status.set(id, value.status === 'dropped' ? 'dropped' : doneFor.has(`${id}\u0000${hash}`) ? 'done' : value.status);
+    const k = `${id}\u0000${hash}`;
+    // The judge's ruling wins; a self-judged done stands, provisionally, only until the judge has ruled not-done.
+    const provisional = !doneFor.has(k) && provisionalFor.has(k) && !judgedNotDone.has(k) && value.parentId !== null;
+    if (provisional) provisionalIds.add(id);
+    status.set(id, value.status === 'dropped' ? 'dropped' : doneFor.has(k) || provisional ? 'done' : value.status);
   }
 
   const nodes: FoldedNode[] = [];
@@ -131,7 +158,8 @@ export function foldProjectMomentum(conversationKey: string, entries: ReadonlyAr
     const hash = acceptanceHash(value);
     const st = status.get(id)!;
     const localDeps = value.dependsOn.filter((d) => nodeRevs.has(d));
-    const dependenciesMet = localDeps.every((d) => status.get(d) === 'done');
+    // The root counts only judge-confirmed dones: a provisional (self-judged) done never moves the end goal (§5.3).
+    const dependenciesMet = localDeps.every((d) => status.get(d) === 'done' && (value.parentId !== null || !provisionalIds.has(d)));
     const inCycle = cycles.has(id);
     nodes.push({
       ...value,
@@ -139,9 +167,12 @@ export function foldProjectMomentum(conversationKey: string, entries: ReadonlyAr
       revisionHlc: hlc,
       acceptanceHash: hash,
       checkAccepted: accepted.has(`${id}\u0000${hash}`),
+      checkAcceptedAt: accepted.get(`${id}\u0000${hash}`) ?? null,
+      doneProvisional: provisionalIds.has(id),
       dependenciesMet,
       inCycle,
-      runnable: (st === 'planned' || st === 'active') && dependenciesMet && !inCycle,
+      heldByWait: heldNodes.has(id),
+      runnable: (st === 'planned' || st === 'active') && dependenciesMet && !inCycle && !heldNodes.has(id),
     });
   }
   nodes.sort((a, b) => a.nodeId.localeCompare(b.nodeId));
@@ -149,7 +180,10 @@ export function foldProjectMomentum(conversationKey: string, entries: ReadonlyAr
   return {
     conversationKey,
     nodes,
-    waits: [...waits.values()].map(({ value, hlc }) => ({ ...value, hlc })).sort((a, b) => a.waitId.localeCompare(b.waitId)),
+    waits: [...waits.values()].map(({ value, hlc }) => {
+      const s = standingById.get(value.waitId)!;
+      return { ...value, hlc, revision: waitRevisionOf(hlc), standing: { ended: s.ended, blockedNodes: s.blockedNodes, unjudged: s.unjudged } };
+    }).sort((a, b) => a.waitId.localeCompare(b.waitId)),
     cycleNodes: [...cycles].sort(),
     roots: nodes.filter((n) => n.parentId === null).map((n) => n.nodeId),
   };

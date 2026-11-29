@@ -53,6 +53,7 @@ All new records except `momentum-state` are immutable and event-keyed by `conver
 | `priority-suggestion` | Chief of Staff | one suggestion (§2) |
 | `priority-suggestion-verdict` | server, from the owner's authenticated card answer | the owner's yes or no on one suggestion |
 | `momentum-override` | whichever arbiter the Numeric defaults table names for that value | one override of a numeric default, with its reason |
+| `momentum-state` (agent-wide) | `server` on the lease holder | under the one agent-wide key `momentum:agent`: the judge outage state (so an outage survives a restart or a lease move) and any tripwire trip (so it holds until the maturation review clears it). Only `momentum-state` may use that key, with a strict body |
 | `momentum-spend` | `server` on the lease holder | the cumulative spend for the day, written as 10-cent fenced blocks and settled per pass. A new holder seeds Momentum's `LlmQueue` component budgets from the latest record at start |
 | `momentum-freshness` | `server` on the lease holder | proof that Momentum assessed an enrolled project; it counts only for the attempt path's lagging-fold test |
 | `wake-intent` | `server` on the lease holder | one wake, with a stable id that survives lease handoffs (§5.3) |
@@ -93,6 +94,7 @@ MilestoneNode {
   doneEvidence?, confidence: low | medium | high,
   dependsOn[],       // node ids in this tree, cross-project node ids, or wait ids
   doneItemId?        // the project's done item this node maps to, if any
+  isFix?             // true when the node fixes a known failure; its check must reproduce the failure, then show it gone
 }
 ```
 
@@ -179,7 +181,7 @@ A node's `check` has one of these types:
 
 A done verdict never rests on a model reading alone.
 
-When a node first goes active, the judge decides whether its check proves its result. It records `checkAccepted` together with a hash of the node's `result`, `check` and `doneItemId`. Any later revision that changes that hash clears the acceptance. A `check-result` counts only when it is bound to the same hash and names the artifact it tested. For a fix, the check is accepted only if it reproduces the original failure and then shows it's gone.
+When a node first goes active, the judge decides whether its check proves its result. It records `checkAccepted` together with a hash of the node's `result`, `check` and `doneItemId`, plus `isFix` when it is set. Any later revision that changes that hash clears the acceptance. A `check-result` counts only when it is bound to the same hash and names the artifact it tested. For a fix, the check is accepted only if it reproduces the original failure and then shows it's gone.
 
 #### 5.3 Acting from the start, and the project as fallback judge
 
@@ -239,6 +241,7 @@ The judge reads the full turn only through the server, within the transcript's o
 - **Read:** `GET /work/projects/:key/momentum` returns the `momentum-state` record. A principal-scoped dashboard or app session gets the view that person is allowed to see. A bearer agent token gets the neutral view: statuses, targets and neutral reason lines. Quotes, excerpts and audience-scoped reasons go only to people who can see the source conversation.
 - **Write (project session):** all of these routes are new.
   - `POST /work/projects/:key/momentum/nodes` and `POST /work/projects/:key/momentum/waits` accept writes only from the session the bind-token resolver described below binds to `:key`, and refuse any other caller. The caller is identified by its per-session bind token (`INSTAR_BIND_TOKEN`, sent as `X-Instar-Bind-Token`). The server mints it at spawn and delivers it only through the spawned session's own environment. It is HMAC-signed, verified without stored state, and names the session and the session's own bootstrap conversations (`src/core/conversationBindToken.ts`). A session-name header, a client-chosen id or the agent bearer token alone is refused. (An earlier draft named the `LedgerSessionRegistry` credential pair. Review found that its ids are client-chosen and can be bound by any bearer holder, so it isn't used.) The write is accepted only when `:key` is one of the token's own conversations, the token's tmux session is still running, and a complete Chief of Staff read shows a confirmed, open binding for that key. If any link is missing or unreadable, the write is refused. Node dependencies inside the project must name nodes that exist, and a write that would close a cycle is refused. Writes are rate-limited per session.
+  - `POST /work/projects/:key/momentum/self-judgments` takes a self-judged verdict under §5.3: `{kind: "wait", waitId, verdict: "keep" | "end"}` or `{kind: "done", nodeId}`. It uses the same credentials and checks as the two routes above. The server plans the record from the folded project and the judge's own outage recorder, never from the request, and refuses it (409, with the reason) unless every §5.3 rule holds. The record is written as `project-session` with the outage id; a self-judged verdict without one counts for nothing.
   - `POST /work/projects/:key/momentum/judgments` is the same, and also refuses unless an outage covers it (§5.3).
   - `POST /work/projects/:key/momentum/check-request` lets the bound session ask for a check run. Only the server's runner writes the result.
   - `stop-record`, `check-result`, `wake-intent` and `momentum-state` are server-only types, refused on every session write route with no exception.
@@ -330,7 +333,7 @@ The replay passes when every case gets the correct record and action, and two in
 - Self-judged verdicts must match the judge's later review.
 - Checks and wakes must settle. With a source offline for 6 hours, the check count stays within the backoff schedule and there is at most one wake per stop episode.
 
-**Tripwire.** On Echo, either judgment type drops back to its fixed default (waits are kept, nodes aren't marked done) when the judge's later review disagrees with more than 20% of self-judged verdicts in a week, or when the rate of reopened done nodes is above the replay's rate. It returns only through the maturation review. The tripwire can only tighten. If the replay's reopen rate is 0, a single reopened node trips it, and that is intended.
+**Tripwire.** On Echo, either judgment type drops back to its fixed default (waits are kept, nodes aren't marked done) when the judge's later review disagrees with more than 20% of self-judged verdicts in a week, or when the rate of reopened done nodes is above the replay's rate. It returns only through the maturation review. The tripwire can only tighten. If the replay's reopen rate is 0, a single reopened node trips it, and that is intended. A trip is recorded as an agent-wide `momentum-state` record, so it holds after the week's evidence ages out. The maturation review clears it by recording the time in `projectMomentum.tripwireClearedAt.wait` or `.done`; a trip after that time trips again.
 
 **Deviation recorded.** The owner ruled out a pilot (owner:7899854f). The Judgment Within Floors standard asks for evidence before authority. This design takes that evidence from the replay rather than from a live shadow period. That is a scoped deviation for Echo only. Other agents still go through the full maturation ladder.
 

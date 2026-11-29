@@ -91,3 +91,68 @@ describe('cycleMembers', () => {
     expect([...cycleMembers(new Map([['a', ['b']], ['b', ['c']], ['c', ['a']]]))].sort()).toEqual(['a', 'b', 'c']);
   });
 });
+
+describe('foldProjectMomentum — wait judgments (S4)', () => {
+  const waitBody = (over: Record<string, unknown> = {}) => ({ conversationKey: KEY, waitId: 'w1', objective: 'vendor reply', accountableParty: 'outside-party', reason: 'external', holds: ['a'], evidence: [{ type: 'pr', ref: '1' }], reviewDeadline: '2026-11-30T00:00:00Z', ...over });
+
+  it('an unjudged wait holds its nodes, so they are not runnable', () => {
+    const v = foldProjectMomentum(KEY, [rec('milestone-node', nodeBody('a')), rec('momentum-wait', waitBody())]);
+    expect(v.nodes[0]).toMatchObject({ heldByWait: true, runnable: false });
+    expect(v.waits[0].standing).toEqual({ ended: false, blockedNodes: ['a'], unjudged: true });
+  });
+
+  it('a judge verdict of not-blocking for the current revision ends the wait and frees the node', () => {
+    const w = rec('momentum-wait', waitBody());
+    const rev = `${(w.data.hlc as { physical: number }).physical}.0.m1`;
+    const v = foldProjectMomentum(KEY, [rec('milestone-node', nodeBody('a')), w, rec('wait-judgment', { waitId: 'w1', waitRevision: rev, dispositions: { a: 'not-blocking' } }, 'judge')]);
+    expect(v.waits[0].standing.ended).toBe(true);
+    expect(v.nodes[0]).toMatchObject({ heldByWait: false, runnable: true });
+  });
+
+  it('a verdict for an older wait revision no longer counts once the project revises the wait', () => {
+    const w1 = rec('momentum-wait', waitBody());
+    const rev1 = `${(w1.data.hlc as { physical: number }).physical}.0.m1`;
+    const v = foldProjectMomentum(KEY, [rec('milestone-node', nodeBody('a')), w1, rec('wait-judgment', { waitId: 'w1', waitRevision: rev1, dispositions: { a: 'not-blocking' } }, 'judge'), rec('momentum-wait', waitBody({ objective: 'new reason' }))]);
+    expect(v.waits[0].standing.unjudged).toBe(true);
+    expect(v.nodes[0].runnable).toBe(false);
+  });
+
+  it('a session’s own verdict without a recorded outage counts for nothing', () => {
+    const w = rec('momentum-wait', waitBody());
+    const rev = `${(w.data.hlc as { physical: number }).physical}.0.m1`;
+    const v = foldProjectMomentum(KEY, [rec('milestone-node', nodeBody('a')), w, rec('wait-judgment', { waitId: 'w1', waitRevision: rev, dispositions: { a: 'not-blocking' } }, 'project-session')]);
+    expect(v.nodes[0].runnable).toBe(false);
+  });
+});
+
+describe('foldProjectMomentum — self-judged dones (§5.3)', () => {
+  it('a self-judged done under a recorded outage is done, provisionally; the judge’s not-done reopens it', () => {
+    const body = nodeBody('a', { parentId: 'root' });
+    const hash = acceptanceHash(validateNodeRevision(body));
+    const self = rec('done-judgment', { nodeId: 'a', acceptanceHash: hash, kind: 'done', verdict: 'done', outageId: 1 }, 'project-session');
+    expect(foldProjectMomentum(KEY, [rec('milestone-node', body), self]).nodes[0].status).toBe('active'); // no recorded outage: counts for nothing
+    const o = rec('momentum-state', { kind: 'judge-outage', streak: 3, openSince: 1, lastProbeAt: 1, frozen: false, outageId: 1, event: 'opened', at: 't' }, 'server', 'momentum:agent');
+    const v = foldProjectMomentum(KEY, [o, rec('milestone-node', body), self]);
+    expect(v.nodes[0]).toMatchObject({ status: 'done', doneProvisional: true });
+    const reopened = foldProjectMomentum(KEY, [o, rec('milestone-node', body), self, rec('done-judgment', { nodeId: 'a', acceptanceHash: hash, kind: 'done', verdict: 'not-done' }, 'judge')]);
+    expect(reopened.nodes[0]).toMatchObject({ status: 'active', doneProvisional: false });
+    const confirmed = foldProjectMomentum(KEY, [o, rec('milestone-node', body), self, rec('done-judgment', { nodeId: 'a', acceptanceHash: hash, kind: 'done', verdict: 'done' }, 'judge')]);
+    expect(confirmed.nodes[0]).toMatchObject({ status: 'done', doneProvisional: false });
+  });
+  it('the root is never done by a self-judged verdict', () => {
+    const body = nodeBody('r');
+    const hash = acceptanceHash(validateNodeRevision(body));
+    const v = foldProjectMomentum(KEY, [rec('milestone-node', body), rec('done-judgment', { nodeId: 'r', acceptanceHash: hash, kind: 'done', verdict: 'done', outageId: 1 }, 'project-session')]);
+    expect(v.nodes[0].status).toBe('active');
+  });
+  it('a provisional done never moves the root', () => {
+    const child = nodeBody('c', { parentId: 'r' });
+    const root = nodeBody('r', { dependsOn: ['c'] });
+    const hash = acceptanceHash(validateNodeRevision(child));
+    const o = rec('momentum-state', { kind: 'judge-outage', streak: 3, openSince: 1, lastProbeAt: 1, frozen: false, outageId: 1, event: 'opened', at: 't' }, 'server', 'momentum:agent');
+    const v = foldProjectMomentum(KEY, [o, rec('milestone-node', child), rec('milestone-node', root), rec('done-judgment', { nodeId: 'c', acceptanceHash: hash, kind: 'done', verdict: 'done', outageId: 1 }, 'project-session')]);
+    expect(v.nodes.find((n) => n.nodeId === 'c')!.doneProvisional).toBe(true);
+    expect(v.nodes.find((n) => n.nodeId === 'r')!.dependenciesMet).toBe(false);
+  });
+});
+

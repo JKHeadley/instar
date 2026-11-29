@@ -70,10 +70,12 @@ export interface WaitCheckState {
   fingerprints: Map<string, string>;
   /** Last couldNotCheck status per wait, to write only on change. */
   waitStatus: Map<string, string>;
+  /** Last readable state per source, and when it last changed: what the judge is shown (S4). */
+  states: Map<string, { state: string; changedAt: number | null }>;
 }
 
 export function newWaitCheckState(): WaitCheckState {
-  return { sources: new Map(), fingerprints: new Map(), waitStatus: new Map() };
+  return { sources: new Map(), fingerprints: new Map(), waitStatus: new Map(), states: new Map() };
 }
 
 export async function runWaitCheckPass(args: {
@@ -106,7 +108,7 @@ export async function runWaitCheckPass(args: {
   }
 
   // Prune state for sources and waits no longer present (closed waits, removed evidence).
-  for (const id of [...args.state.sources.keys()]) if (!bySource.has(id)) { args.state.sources.delete(id); args.state.fingerprints.delete(id); }
+  for (const id of [...args.state.sources.keys()]) if (!bySource.has(id)) { args.state.sources.delete(id); args.state.fingerprints.delete(id); args.state.states.delete(id); }
   const liveWaitKeys = new Set(args.projects.flatMap((p) => p.waits.map((w) => `${p.conversationKey}\u0000${w.waitId}`)));
   for (const k of [...args.state.waitStatus.keys()]) if (!liveWaitKeys.has(k)) args.state.waitStatus.delete(k);
 
@@ -147,6 +149,7 @@ export async function runWaitCheckPass(args: {
       // terminal state (merged, finished, resolved, usable) may have changed while nobody looked.
       if (prev === undefined && r.terminal) changed.add(id);
       args.state.fingerprints.set(id, r.fingerprint);
+      args.state.states.set(id, { state: r.state, changedAt: changed.has(id) ? now : (args.state.states.get(id)?.changedAt ?? null) });
       if (r.quotaUsable) quotaUsable.add(id);
       args.state.sources.set(id, applyRead(s, { kind: 'ok' }, now, g.earliest, cfg).state);
     } else {

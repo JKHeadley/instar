@@ -28,6 +28,7 @@ import {
 } from '../core/ProjectMomentumRecords.js';
 import { cycleMembers } from '../core/ProjectMomentumFold.js';
 import { resolveSessionBinding, type SessionBindingLookups } from '../core/ProjectMomentumSessionBinding.js';
+import { parseSelfJudgmentRequest, type SelfJudgmentPlan, type SelfJudgmentRequest } from '../core/MomentumSelfJudge.js';
 
 export interface MomentumEmitResult { outcome: string; seq?: number }
 
@@ -38,6 +39,8 @@ export interface ProjectMomentumWriteDeps {
   projectEdges: (conversationKey: string) => Map<string, string[]> | null;
   emit: (store: string, recordKey: string, build: ReturnType<typeof buildMomentumRecordData>) => MomentumEmitResult;
   onWritten?: (conversationKey: string) => void;
+  /** Plan a self-judged verdict under a server-recorded outage (§5.3); absent until the judge runs. */
+  selfJudgment?: (conversationKey: string, req: SelfJudgmentRequest) => SelfJudgmentPlan;
   now?: () => number;
 }
 
@@ -61,7 +64,7 @@ export function mountProjectMomentumWriteRoutes(router: Router, deps: ProjectMom
     return true;
   };
 
-  const handle = (kind: 'node' | 'wait') => (req: Request, res: Response) => {
+  const handle = (kind: 'node' | 'wait' | 'self') => (req: Request, res: Response) => {
     res.set('Cache-Control', 'no-store');
     if (!deps.enabled()) { res.status(503).json({ error: 'project-momentum-off' }); return; }
     const token = String(req.header('x-instar-bind-token') ?? '').trim();
@@ -87,7 +90,23 @@ export function mountProjectMomentumWriteRoutes(router: Router, deps: ProjectMom
     }
     let body: Record<string, unknown>;
     let recordKey: string;
-    try {
+    let recordType: 'milestone-node' | 'momentum-wait' | 'wait-judgment' | 'done-judgment' = kind === 'node' ? 'milestone-node' : 'momentum-wait';
+    if (kind === 'self') {
+      // A project judges itself only while the outage recorder has an open outage; the planner enforces every rule.
+      const parsed = parseSelfJudgmentRequest(raw);
+      if (!parsed) { res.status(400).json({ error: 'momentum-record-invalid', field: 'body', limit: '{kind:"wait",waitId,verdict:"keep"|"end"} or {kind:"done",nodeId}' }); return; }
+      if (!deps.selfJudgment) { res.status(409).json({ error: 'self-judging-not-allowed', why: 'no-open-outage' }); return; }
+      let plan: SelfJudgmentPlan;
+      try { plan = deps.selfJudgment(bound.conversationKey, parsed); } catch {
+        // @silent-fallback-ok: an unreadable view refuses the verdict (retryable); a project never self-judges blind
+        res.status(503).json({ error: 'project-tree-unreadable', retryable: true });
+        return;
+      }
+      if (!plan.ok) { res.status(409).json({ error: 'self-judging-not-allowed', why: plan.why }); return; }
+      recordType = plan.type;
+      body = { ...plan.body, conversationKey: bound.conversationKey };
+      recordKey = momentumRecordKey(plan.type, bound.conversationKey, plan.keyParts);
+    } else try {
       const withKey = { ...(raw as Record<string, unknown>), conversationKey: bound.conversationKey };
       if (kind === 'node') {
         const n = validateNodeRevision(withKey);
@@ -111,7 +130,7 @@ export function mountProjectMomentumWriteRoutes(router: Router, deps: ProjectMom
     }
 
     const result = deps.emit(PROJECT_MOMENTUM_STORE_KEY, recordKey, buildMomentumRecordData({
-      type: kind === 'node' ? 'milestone-node' : 'momentum-wait',
+      type: recordType,
       writerRole: 'project-session',
       conversationKey: bound.conversationKey,
       recordKey,
@@ -126,4 +145,5 @@ export function mountProjectMomentumWriteRoutes(router: Router, deps: ProjectMom
   };
   router.post('/work/projects/:key/momentum/nodes', handle('node'));
   router.post('/work/projects/:key/momentum/waits', handle('wait'));
+  router.post('/work/projects/:key/momentum/self-judgments', handle('self'));
 }

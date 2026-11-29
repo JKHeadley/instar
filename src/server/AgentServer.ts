@@ -1973,6 +1973,8 @@ export class AgentServer {
     projectMomentumUnion?: () => import('../core/ProjectMomentumUnion.js').MomentumUnionRead;
     /** Project Momentum wait-check service (spec §4.2); absent while the feature is off. */
     projectMomentumWaitCheck?: import('../core/MomentumWaitCheckService.js').MomentumWaitCheckService;
+    /** Project Momentum judge (spec §5); absent while the feature is off. */
+    projectMomentumJudge?: import('../core/MomentumJudgeService.js').MomentumJudgeService;
     /** identity-security piece 2b: the owner record on this machine (GET /owner-record). */
     ownerRecord?: () => import('./ownerRecordRoutes.js').OwnerRecordRouteDeps | null;
     /** Work Board (docs/specs/work-board-asks.md): the runtime (null while off) and the seams it reads late. */
@@ -7225,6 +7227,7 @@ export class AgentServer {
       ownedRepos: options.ownedRepos ?? null,
       projectMomentumUnion: options.projectMomentumUnion ?? null,
       projectMomentumWaitCheck: options.projectMomentumWaitCheck ?? null,
+      projectMomentumJudge: options.projectMomentumJudge ?? null,
       ownerRecord: options.ownerRecord ?? null,
       workBoard: options.workBoard ?? null,
       workBoardLate: options.workBoardLate ?? null,

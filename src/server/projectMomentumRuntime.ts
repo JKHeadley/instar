@@ -1,0 +1,145 @@
+/**
+ * Project Momentum runtime wiring (docs/specs/project-momentum-registry-additions.md §4.2, §5).
+ *
+ * Builds and starts the wait-check service (S3) and the judge (S4) on Momentum's own LlmQueue and
+ * fenced spend ledger. It lives here rather than inline in server.ts so the server's boot function
+ * stays within the compiler's control-flow analysis limit. Called only when the feature is on
+ * (the union reader exists only then); every service also re-reads `projectMomentum.enabled` live.
+ */
+import type { InstarConfig, IntelligenceProvider } from '../core/types.js';
+import type { MomentumUnionRead } from '../core/ProjectMomentumUnion.js';
+import { buildBoundedContext, buildStructuredSha256Identity } from '../core/JudgmentProvenanceLog.js';
+import { DP_MOMENTUM_WAIT_CHECK, DP_MOMENTUM_WAIT_JUDGMENT, DP_MOMENTUM_DONE_JUDGMENT } from '../data/provenanceCoverage.js';
+
+export interface ProjectMomentumRuntimeDeps {
+  config: InstarConfig;
+  liveConfig: { get<T>(path: string, fallback: T): T };
+  holdsLease: () => boolean;
+  cosLoop: () => { isOwnerPaused(key: string): boolean } | null | undefined;
+  localVerify: () => import('../localVerify/LocalVerifyService.js').LocalVerifyService | null | undefined;
+  subscriptionPool: import('../core/SubscriptionPool.js').SubscriptionPool;
+  commitmentTracker: import('../monitoring/CommitmentTracker.js').CommitmentTracker;
+  topicMemory: import('../memory/TopicMemory.js').TopicMemory | undefined;
+  intelligence: IntelligenceProvider | undefined;
+  emitter: import('../core/ReplicatedRecordEmitter.js').ReplicatedRecordEmitter | undefined;
+  selfMachineId: string;
+}
+
+export async function startProjectMomentumRuntime(union: () => MomentumUnionRead, d: ProjectMomentumRuntimeDeps): Promise<{
+  waitCheck: import('../core/MomentumWaitCheckService.js').MomentumWaitCheckService;
+  judge: import('../core/MomentumJudgeService.js').MomentumJudgeService;
+}> {
+    const { MomentumWaitCheckService } = await import('../core/MomentumWaitCheckService.js');
+    const { createEvidenceReaders } = await import('../core/MomentumEvidenceReaders.js');
+    const { accountRoom } = await import('../core/SubscriptionPool.js');
+    const { LlmQueue: _PmLlmQueue } = await import('../monitoring/LlmQueue.js');
+    let _pmGh: import('../core/MomentumEvidenceReaders.js').GhExec | null = null;
+    try { _pmGh = (await import('../core/githubRuntime.js')).createAuthenticatedGhExec({ stateDir: d.config.stateDir }) as unknown as import('../core/MomentumEvidenceReaders.js').GhExec; } catch { /* @silent-fallback-ok: no GitHub runtime ⇒ PR and CI evidence read as couldn't-check, never as a state */ _pmGh = null; }
+    const _pmLlm = (d.config as { projectMomentum?: { llm?: { maxDailyCents?: number } } }).projectMomentum?.llm;
+    // Momentum's own queue (never the PromiseBeacon/PresenceProxy queue; CMT-1131 starvation precedent).
+    const _pmQueue = new _PmLlmQueue({ maxConcurrent: 2, interactiveReservePct: 0, maxDailyCents: _pmLlm?.maxDailyCents ?? 300 });
+    const _pmRepo = (d.config as { projectMomentum?: { repo?: string } }).projectMomentum?.repo ?? 'JKHeadley/instar';
+    const { MomentumSpendLedger } = await import('../core/MomentumSpendLedger.js');
+    const _pmRecords = await import('../core/ProjectMomentumRecords.js');
+    const _pmDaily = _pmLlm?.maxDailyCents ?? 300;
+    const _pmJudgeReserve = (d.config as { projectMomentum?: { llm?: { judgeReservePercent?: number } } }).projectMomentum?.llm?.judgeReservePercent ?? 40;
+    const _pmSpend = new MomentumSpendLedger({
+      holder: d.selfMachineId,
+      readUnion: union,
+      // The wait-check share is what the judge's reserve leaves; the judge (S4) spends the reserve.
+      capCents: (c) => Math.floor(_pmDaily * (c === 'momentum-judge' ? _pmJudgeReserve : 100 - _pmJudgeReserve) / 100),
+      emit: (recordKey, body) => {
+        if (!d.emitter) return { outcome: 'disabled' };
+        return d.emitter.emit(_pmRecords.PROJECT_MOMENTUM_STORE_KEY, recordKey, _pmRecords.buildMomentumRecordData({
+          type: 'momentum-spend', writerRole: 'server', conversationKey: _pmRecords.MOMENTUM_SPEND_KEY, recordKey, body: body as unknown as Record<string, unknown>,
+        })) as { outcome: string };
+      },
+    });
+    const waitCheck = new MomentumWaitCheckService({
+      spend: _pmSpend,
+      // Read live, so turning the feature off stops checks at the next tick without a restart.
+      enabled: () => d.liveConfig.get<boolean>('projectMomentum.enabled', false) === true,
+      holdsLease: () => (d.holdsLease()),
+      readUnion: union,
+      isOwnerPaused: (key) => { const cos = d.cosLoop(); if (!cos) throw new Error('chief-of-staff-unavailable'); return cos.isOwnerPaused(key); },
+      deterministicReaders: createEvidenceReaders({
+        repo: _pmRepo,
+        gh: _pmGh,
+        localVerify: d.localVerify() ? {
+          isVerifying: (pr, sha) => d.localVerify()!.isVerifying(pr, sha),
+          queuedPrs: () => d.localVerify()!.snapshot().queue.map((q) => ({ pr: q.pr, headSha: q.headSha })),
+          recordFor: (pr, sha) => { const r = d.localVerify()!.getRecord(pr, sha, 'main'); return r ? { verdict: String(r.outcome) } : null; },
+        } : null,
+        quotaAccount: (id) => {
+          const a = d.subscriptionPool.get(id);
+          if (!a) return null;
+          const resets = [a.lastQuota?.fiveHour?.resetsAt, a.lastQuota?.sevenDay?.resetsAt].filter((x): x is string => typeof x === 'string').sort();
+          const room = accountRoom(a, Date.now());
+          // No utilisation figure at all is unknown, never "has room".
+          return { room: room.usedPct === null ? null : !room.walled, measuredAt: a.lastQuota?.measuredAt ?? null, nextResetAt: resets[0] ?? null };
+        },
+        commitment: (id) => { const c = d.commitmentTracker.get(id); return c ? { status: c.status } : null; },
+        now: () => Date.now(),
+      }),
+      readTelegramThread: (topicId, messageId) => {
+        const topicMemory = d.topicMemory; if (!topicMemory) return null;
+        const anchor = topicMemory.messageByKey(topicId, messageId);
+        if (!anchor) return null;
+        const after = topicMemory.getRecentMessages(topicId, 20).filter((m) => m.timestamp > anchor.timestamp);
+        return [{ text: anchor.text, fromUser: anchor.fromUser, timestamp: anchor.timestamp }, ...after.map((m) => ({ text: m.text, fromUser: m.fromUser, timestamp: m.timestamp }))];
+      },
+      smallModel: d.intelligence ? (prompt) => _pmQueue.enqueueMetered({
+        component: 'momentum-wait-check',
+        // Booked at the estimate: the provider reports tokens, not cost, so the estimate is what the caps count.
+        estimatedInputTokens: 2_000, maxOutputTokens: 120, estimatedCostCents: 0.25,
+        hourly: { requests: 1_200 },
+        daily: { requests: 6_000, inputTokens: 12_000_000, outputTokens: 720_000, costCents: Math.floor(_pmDaily * (100 - _pmJudgeReserve) / 100) },
+        run: async (signal, reportUsage) => d.intelligence!.evaluate(prompt, { model: 'fast', temperature: 0, maxTokens: 120, signal, attribution: { component: 'momentum-wait-check' }, onUsage: (u) => reportUsage({ inputTokens: u.inputTokens ?? 0, outputTokens: u.outputTokens ?? 0 }),
+          provenance: { decisionPoint: DP_MOMENTUM_WAIT_CHECK, promptId: 'momentum-wait-check-v1', optionsPresented: ['still-waiting', 'resolved', 'couldnt-check'],
+            context: buildBoundedContext({ promptIdentitySha256: buildStructuredSha256Identity(prompt), promptChars: prompt.length }) } }),
+      }) : null,
+      log: (m) => console.log(m),
+    });
+    waitCheck.start();
+
+    // Project Momentum judge (spec §5): same lease holder, same spend ledger ('momentum-judge' reserve), same queue.
+    const { MomentumJudgeService, latestOutageSnapshot } = await import('../core/MomentumJudgeService.js');
+    const { evaluateTripwire, tripwireInputsFromUnion } = await import('../core/MomentumSelfJudge.js');
+    let _pmOutageSeed: import('../core/MomentumOutageRecorder.js').OutageSnapshot | null = null;
+    try { const r0 = union(); if (r0.complete) _pmOutageSeed = latestOutageSnapshot(r0.entries); } catch { /* @silent-fallback-ok: no readable outage state ⇒ start with none open; self-judging stays locked, the safe side */ }
+    const _pmWaitCheck = waitCheck;
+    const judge = new MomentumJudgeService({
+      enabled: () => d.liveConfig.get<boolean>('projectMomentum.enabled', false) === true,
+      holdsLease: () => (d.holdsLease()),
+      readUnion: union,
+      lastPass: () => _pmWaitCheck.getStatus(),
+      evidenceFor: (k, ev) => _pmWaitCheck.evidenceFor(k, ev),
+      judge: d.intelligence ? (prompt, kind) => _pmQueue.enqueueMetered({
+        component: 'momentum-judge',
+        estimatedInputTokens: 4_000, maxOutputTokens: 400, estimatedCostCents: kind === 'wait' ? 3 : kind === 'probe' ? 1 : 5,
+        hourly: { requests: 600 },
+        daily: { requests: 2_000, inputTokens: 8_000_000, outputTokens: 800_000, costCents: Math.floor(_pmDaily * _pmJudgeReserve / 100) },
+        run: async (signal, reportUsage) => d.intelligence!.evaluate(prompt, { model: 'balanced', temperature: 0, maxTokens: 400, signal, attribution: { component: 'momentum-judge' }, onUsage: (u) => reportUsage({ inputTokens: u.inputTokens ?? 0, outputTokens: u.outputTokens ?? 0 }),
+          provenance: { decisionPoint: kind === 'wait' ? DP_MOMENTUM_WAIT_JUDGMENT : DP_MOMENTUM_DONE_JUDGMENT, promptId: `momentum-${kind}-judgment-v1`,
+            optionsPresented: kind === 'wait' ? ['blocks', 'not-blocking', 'couldnt-check'] : kind === 'accept' || kind === 'probe' ? ['accepted', 'rejected', 'couldnt-check'] : ['done', 'not-done', 'couldnt-check'],
+            context: buildBoundedContext({ promptIdentitySha256: buildStructuredSha256Identity(prompt), promptChars: prompt.length, judgmentKind: kind }) } }),
+      }) : null,
+      spend: _pmSpend,
+      write: (r) => {
+        if (!d.emitter) return { outcome: 'disabled' };
+        const recordKey = _pmRecords.momentumRecordKey(r.type, r.conversationKey, r.recordKeyParts);
+        return d.emitter.emit(_pmRecords.PROJECT_MOMENTUM_STORE_KEY, recordKey, _pmRecords.buildMomentumRecordData({
+          type: r.type, writerRole: r.type === 'momentum-state' ? 'server' : 'judge', conversationKey: r.conversationKey, recordKey, body: r.body,
+        })) as { outcome: string };
+      },
+      tripwire: () => {
+        const r = union();
+        // Read live: a maturation review's clearance takes effect at the next pass, with no restart.
+        const cleared = d.liveConfig.get<{ wait?: string; done?: string } | undefined>('projectMomentum.tripwireClearedAt', undefined);
+        return evaluateTripwire({ ...tripwireInputsFromUnion(r.complete ? r.entries : [], Date.now()), replayReopenRate: 0, clearedAt: { wait: cleared?.wait ? Date.parse(cleared.wait) : null, done: cleared?.done ? Date.parse(cleared.done) : null }, now: Date.now() });
+      },
+      outageSnapshot: _pmOutageSeed,
+    });
+    judge.start();
+  return { waitCheck, judge };
+}

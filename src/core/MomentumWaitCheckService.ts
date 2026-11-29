@@ -14,7 +14,7 @@
  * That is the project's own audience. Any other reference is couldn't-check, because no
  * project-audience check exists for foreign conversations.
  */
-import { runWaitCheckPass, newWaitCheckState, type EvidenceReaders, type WaitCheckOutcome, type SourceReading } from './MomentumWaitCheck.js';
+import { runWaitCheckPass, newWaitCheckState, sourceId, type EvidenceReaders, type WaitCheckOutcome, type SourceReading } from './MomentumWaitCheck.js';
 import { foldProjectMomentum } from './ProjectMomentumFold.js';
 import type { MomentumUnionRead } from './ProjectMomentumUnion.js';
 import { buildChangePrompt, parseChangeAnswer, fingerprintOf } from './MomentumSmallModelCheck.js';
@@ -75,6 +75,15 @@ export class MomentumWaitCheckService {
   stop(): void { if (this.timer) clearInterval(this.timer); this.timer = null; }
 
   getStatus(): MomentumWaitCheckStatus { return this.status; }
+
+  /** What the judge is shown for each piece of a wait's evidence: the last state read, and whether it changed in the last pass. */
+  evidenceFor(conversationKey: string, evidence: ReadonlyArray<{ type: string; ref: string }>): Array<{ type: string; ref: string; state: string | null; changedSinceLastLook: boolean }> {
+    const passAt = this.status.lastPassAt;
+    return evidence.map((e) => {
+      const s = this.state.states.get(sourceId(e as never, conversationKey));
+      return { type: e.type, ref: e.ref, state: s?.state ?? null, changedSinceLastLook: !!s && s.changedAt !== null && s.changedAt === passAt };
+    });
+  }
 
   async tick(): Promise<MomentumWaitCheckStatus> {
     const now = this.d.now ? this.d.now() : Date.now();

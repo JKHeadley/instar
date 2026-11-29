@@ -20,6 +20,9 @@ export const PROJECT_MOMENTUM_STORE_KEY = 'projectMomentum';
 /** The one agent-wide key: `momentum-spend` records belong to no project (spec §1, §4.2). */
 export const MOMENTUM_SPEND_KEY = 'momentum:spend';
 
+/** The agent-wide key for Momentum's own state records (the judge outage, §5.3); only `momentum-state` may use it. */
+export const MOMENTUM_AGENT_KEY = 'momentum:agent';
+
 /** Who wrote a record. Stamped by the server from the route, never taken from the body (§1). */
 export type MomentumWriterRole = 'project-session' | 'judge' | 'server' | 'origin-runner' | 'chief-of-staff' | 'scheduler';
 
@@ -106,6 +109,8 @@ export interface MilestoneNodeRevision {
   confidence: 'low' | 'medium' | 'high';
   dependsOn: string[];
   doneItemId?: string;
+  /** The node fixes a known failure: its check is accepted only if it reproduces the failure, then shows it gone (§5.2). */
+  isFix?: boolean;
 }
 
 export interface EvidenceRef { type: EvidenceType; ref: string }
@@ -207,6 +212,10 @@ export function validateNodeRevision(raw: unknown): MilestoneNodeRevision {
     dependsOn,
   };
   if (r.doneItemId !== undefined) node.doneItemId = id(r.doneItemId, 'doneItemId');
+  if (r.isFix !== undefined) {
+    if (typeof r.isFix !== 'boolean') throw new MomentumValidationError('isFix', 'a boolean');
+    if (r.isFix) node.isFix = true;
+  }
   if (node.parentId === nodeId) throw new MomentumValidationError('parentId', 'a node cannot be its own parent');
   return node;
 }
@@ -247,8 +256,11 @@ export function validateWait(raw: unknown): MomentumWait {
  * Acceptance hash over (result, check, doneItemId) (§5.2). Any revision that changes it
  * clears the judge's acceptance, and a check-result counts only when bound to the same hash.
  */
-export function acceptanceHash(node: Pick<MilestoneNodeRevision, 'result' | 'check' | 'doneItemId'>): string {
-  const canon = JSON.stringify([node.result, node.check.type, node.check.spec, node.check.artifact ?? null, node.doneItemId ?? null]);
+export function acceptanceHash(node: Pick<MilestoneNodeRevision, 'result' | 'check' | 'doneItemId' | 'isFix'>): string {
+  // A fix flag changes what the check must prove, so it is part of the hash; absent, the hash is unchanged from S1.
+  const parts: unknown[] = [node.result, node.check.type, node.check.spec, node.check.artifact ?? null, node.doneItemId ?? null];
+  if (node.isFix === true) parts.push('fix');
+  const canon = JSON.stringify(parts);
   return crypto.createHash('sha256').update(canon).digest('hex');
 }
 
@@ -283,6 +295,23 @@ export function validateSpendBlock(b: unknown): Record<string, unknown> {
   return { day: o.day, blockId: o.blockId, holder: o.holder, component: o.component, reservedCents: o.reservedCents, usedCents: o.usedCents, settled: o.settled };
 }
 
+/** Agent-wide Momentum state under the agent-wide key: the judge outage (§5.3) or a tripwire trip (§10). */
+export function validateOutageState(b: unknown): Record<string, unknown> {
+  const o = b as Record<string, unknown>;
+  if (o && typeof o === 'object' && o.kind === 'tripwire') {
+    const okT = (o.judgmentType === 'wait' || o.judgmentType === 'done') && typeof o.why === 'string' && o.why.length <= 200 && typeof o.at === 'string' && Number.isFinite(Date.parse(o.at));
+    if (!okT) throw new MomentumValidationError('body', 'a tripwire trip');
+    return { kind: 'tripwire', judgmentType: o.judgmentType, why: o.why, at: o.at };
+  }
+  const n = (v: unknown) => typeof v === 'number' && Number.isFinite(v) && v >= 0;
+  const nOrNull = (v: unknown) => v === null || n(v);
+  const ok = !!o && typeof o === 'object' && o.kind === 'judge-outage'
+    && n(o.streak) && nOrNull(o.openSince) && nOrNull(o.lastProbeAt) && typeof o.frozen === 'boolean' && n(o.outageId)
+    && (o.event === 'opened' || o.event === 'closed' || o.event === 'update') && typeof o.at === 'string' && Number.isFinite(Date.parse(o.at));
+  if (!ok) throw new MomentumValidationError('body', 'a judge outage state');
+  return { kind: 'judge-outage', streak: o.streak, openSince: o.openSince, lastProbeAt: o.lastProbeAt, frozen: o.frozen, outageId: o.outageId, event: o.event, at: o.at };
+}
+
 export const projectMomentumStoreSchema: StoreFieldSchema = {
   knownFields: KNOWN as unknown as ReadonlyArray<string>,
   validate(raw: Readonly<Record<string, unknown>>, ctx: StoreValidateContext): Record<string, unknown> | null {
@@ -293,7 +322,9 @@ export const projectMomentumStoreSchema: StoreFieldSchema = {
     const writer = raw.writerRole;
     if (typeof writer !== 'string' || !WRITERS_BY_TYPE[type as MomentumRecordType].includes(writer as MomentumWriterRole)) return null;
     // Spend records sit under the fixed agent-wide key, and only they may.
-    if (type === 'momentum-spend' ? raw.conversationKey !== MOMENTUM_SPEND_KEY : !isValidConversationKey(raw.conversationKey)) return null;
+    if (type === 'momentum-spend') { if (raw.conversationKey !== MOMENTUM_SPEND_KEY) return null; }
+    else if (raw.conversationKey === MOMENTUM_AGENT_KEY) { if (type !== 'momentum-state') return null; }
+    else if (!isValidConversationKey(raw.conversationKey)) return null;
     const body = raw.body;
     if (!body || typeof body !== 'object' || Array.isArray(body)) return null;
     let validatedBody: Record<string, unknown> = body as Record<string, unknown>;
@@ -302,6 +333,7 @@ export const projectMomentumStoreSchema: StoreFieldSchema = {
       if (type === 'milestone-node') validatedBody = validateNodeRevision(body) as unknown as Record<string, unknown>;
       if (type === 'momentum-wait') validatedBody = validateWait(body) as unknown as Record<string, unknown>;
       if (type === 'momentum-spend') validatedBody = validateSpendBlock(body);
+      if (type === 'momentum-state' && raw.conversationKey === MOMENTUM_AGENT_KEY) validatedBody = validateOutageState(body);
     } catch {
       return null;
     }

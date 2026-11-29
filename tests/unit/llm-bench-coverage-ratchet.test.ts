@@ -67,6 +67,9 @@ const PENDING_BASELINE = [
   // ask the judge to look sooner. Graded by its decision-quality seam (DP_MOMENTUM_WAIT_CHECK) against the later wait-judgment
   // and the §10 replay on a throwaway agent, until a bench battery lands in the research tree. Off by default.
   'momentum-wait-check',
+  // project-momentum §5 (S4, 2026-11-28): the judge's wait/acceptance/done rulings; graded by DP_MOMENTUM_WAIT_JUDGMENT /
+  // DP_MOMENTUM_DONE_JUDGMENT against later outcomes and the §10 replay until a bench battery lands. Off by default.
+  'momentum-judge',
   'ConversationSilenceJudge', // never-silent-conversation §3.7: its benchmark IS the held-out pane corpus that gates its actions (tracked CMT-1781); actions ship off until then
 ].sort();
 

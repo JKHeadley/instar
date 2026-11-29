@@ -265,6 +265,12 @@ export const DP_TELEGRAM_ORIGIN_RECOVERY = 'telegram-origin-recovery';
 /** Project Momentum: a referenced exchange in the project's own topic → still-waiting / resolved / couldn't-check (signal only). */
 export const DP_MOMENTUM_WAIT_CHECK = 'momentum-wait-check';
 
+/** Project Momentum: is a project's wait still blocking each node it holds? (blocks / not-blocking / couldn't-check per node). */
+export const DP_MOMENTUM_WAIT_JUDGMENT = 'momentum-wait-judgment';
+
+/** Project Momentum: does a node's check prove its result, and is the node done? (accept/reject; done/not-done). */
+export const DP_MOMENTUM_DONE_JUDGMENT = 'momentum-done-judgment';
+
 /** Project spec + referenced committed files → drift signal. */
 export const DP_PROJECT_DRIFT_CHECK = 'project-drift-check';
 
@@ -573,6 +579,26 @@ export const PROVENANCE_COVERAGE: ReadonlyArray<ProvenanceCoverageEntry> = [
   //    tool-authored text → content-bearing. ─────────────────────────────────
 
   // — Sentinels —
+  {
+    decisionPoint: DP_MOMENTUM_WAIT_JUDGMENT,
+    component: 'momentum-judge/wait',
+    status: 'wired',
+    volumeClass: 'budget:400',
+    contentClass: 'content-bearing',
+    gradingPosture: 'measurement-only',
+    gradingReason: 'Wait verdicts are scored later against independently labeled blocking evidence and against what happened when each wait ended (spec §5.4); the outcome lands after the call.',
+    reason: 'Per-node dispositions over server-read evidence and fenced project text; provenance stores the prompt identity and size, never the text.',
+  },
+  {
+    decisionPoint: DP_MOMENTUM_DONE_JUDGMENT,
+    component: 'momentum-judge/done',
+    status: 'wired',
+    volumeClass: 'budget:400',
+    contentClass: 'content-bearing',
+    gradingPosture: 'measurement-only',
+    gradingReason: 'Done verdicts are compared with the fixed default (not done until the check passes and done-verified confirms) and with a later independent review (spec §5.4).',
+    reason: 'Check acceptance and done rulings over a server-recorded check result; a done never rests on the model alone (floor in the parser); provenance stores identity only.',
+  },
   {
     decisionPoint: DP_MOMENTUM_WAIT_CHECK,
     component: 'momentum-wait-check',

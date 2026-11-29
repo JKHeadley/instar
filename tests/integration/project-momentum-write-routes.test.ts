@@ -125,3 +125,43 @@ describe('POST /work/projects/:key/momentum/{nodes,waits}', () => {
     expect(dropped.body).toMatchObject({ error: 'momentum-record-not-written', retryable: true });
   });
 });
+
+describe('POST /work/projects/:key/momentum/self-judgments (§5.3)', () => {
+  const plan = { ok: true as const, type: 'wait-judgment' as const, keyParts: ['w1', 'r1', 'self', '1'], body: { waitId: 'w1', waitRevision: 'r1', dispositions: { n1: 'not-blocking' }, selfJudged: true, outageId: 1, provisional: true } };
+
+  it('is refused while no outage is open (no planner wired)', async () => {
+    const { app, emitted } = setup();
+    const res = await creds(request(app).post(`/work/projects/${KEY}/momentum/self-judgments`)).send({ kind: 'wait', waitId: 'w1', verdict: 'end' });
+    expect(res.status).toBe(409);
+    expect(res.body).toMatchObject({ error: 'self-judging-not-allowed', why: 'no-open-outage' });
+    expect(emitted).toHaveLength(0);
+  });
+
+  it('writes the planned verdict as project-session, scoped to the bound project', async () => {
+    let asked: unknown = null;
+    const { app, emitted } = setup({ selfJudgment: (k, r) => { asked = { k, r }; return plan; } });
+    const res = await creds(request(app).post(`/work/projects/${KEY}/momentum/self-judgments`)).send({ kind: 'wait', waitId: 'w1', verdict: 'end', outageId: 99 });
+    expect(res.status).toBe(201);
+    expect(asked).toEqual({ k: KEY, r: { kind: 'wait', waitId: 'w1', verdict: 'end' } });
+    expect(emitted[0].data).toMatchObject({ recordType: 'wait-judgment', writerRole: 'project-session', conversationKey: KEY, body: { outageId: 1 } });
+    expect(emitted[0].recordKey.startsWith('wait-judgment:')).toBe(true);
+  });
+
+  it('passes on the planner’s refusal, and refuses a malformed request', async () => {
+    const { app } = setup({ selfJudgment: () => ({ ok: false, why: 'root-never-self-judged' }) });
+    expect((await creds(request(app).post(`/work/projects/${KEY}/momentum/self-judgments`)).send({ kind: 'done', nodeId: 'root' })).body).toMatchObject({ why: 'root-never-self-judged' });
+    expect((await creds(request(app).post(`/work/projects/${KEY}/momentum/self-judgments`)).send({ kind: 'wait', waitId: 'w1' })).status).toBe(400);
+  });
+
+  it('needs the session’s own credentials like every write', async () => {
+    const { app } = setup({ selfJudgment: () => plan });
+    expect((await request(app).post(`/work/projects/${KEY}/momentum/self-judgments`).send({ kind: 'wait', waitId: 'w1', verdict: 'end' })).status).toBe(401);
+    expect((await request(app).post(`/work/projects/${KEY}/momentum/self-judgments`).set('X-Instar-Bind-Token', OTHER_TOKEN).send({ kind: 'wait', waitId: 'w1', verdict: 'end' })).status).toBe(403);
+  });
+
+  it('an unreadable view is a retryable refusal', async () => {
+    const { app } = setup({ selfJudgment: () => { throw new Error('incomplete'); } });
+    expect((await creds(request(app).post(`/work/projects/${KEY}/momentum/self-judgments`)).send({ kind: 'done', nodeId: 'n1' })).status).toBe(503);
+  });
+});
+

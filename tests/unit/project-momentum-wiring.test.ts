@@ -112,27 +112,43 @@ describe('Project Momentum wiring — S2 write routes', () => {
 });
 
 describe('Project Momentum wiring — S3 wait-check service', () => {
-  it('server.ts builds the service only with the union reader, on Momentum’s own LlmQueue, and starts it', () => {
+  it('server.ts builds the runtime only with the union reader and passes both services to the server', () => {
     const src = read('src/commands/server.ts');
     expect(src).toContain('if (_projectMomentumUnion) {');
+    expect(src).toContain("startProjectMomentumRuntime(_projectMomentumUnion, {");
+    expect(src).toContain('holdsLease: () => (leaseCoordinatorRef ? leaseCoordinatorRef.holdsLease() : true), cosLoop: () => _cosLoop');
+    expect(src).toContain('projectMomentumWaitCheck: _projectMomentumWaitCheck, projectMomentumJudge: _projectMomentumJudge');
+  });
+  it('the runtime runs both services on Momentum’s own LlmQueue and spend ledger, and starts them', () => {
+    const src = read('src/server/projectMomentumRuntime.ts');
     expect(src).toContain("component: 'momentum-wait-check'");
+    expect(src).toContain("component: 'momentum-judge'");
     expect(src).toContain('new _PmLlmQueue({ maxConcurrent: 2, interactiveReservePct: 0,');
-    expect(src).toContain('_projectMomentumWaitCheck.start();');
-    expect(src).toContain('projectMomentumWaitCheck: _projectMomentumWaitCheck');
-    expect(src).toContain('holdsLease: () => (leaseCoordinatorRef ? leaseCoordinatorRef.holdsLease() : true)');
+    expect(src).toContain('waitCheck.start();');
+    expect(src).toContain('judge.start();');
+    expect(src).toContain('holdsLease: () => (d.holdsLease())');
     // Read live, so turning the feature off stops the checks without a restart.
-    expect(src).toContain("enabled: () => liveConfig.get<boolean>('projectMomentum.enabled', false) === true,");
+    expect(src).toContain("enabled: () => d.liveConfig.get<boolean>('projectMomentum.enabled', false) === true,");
     // Cost is booked at the estimate: the provider reports tokens, never a cost of 0.
     expect(src).toContain('onUsage: (u) => reportUsage({ inputTokens: u.inputTokens ?? 0, outputTokens: u.outputTokens ?? 0 })');
-    expect(src).not.toMatch(/momentum-wait-check[\s\S]{0,1200}costCents: u\.costCents/);
+    expect(src).not.toMatch(/costCents: u\.costCents/);
     // No utilisation figure is unknown, never room.
     expect(src).toContain('room: room.usedPct === null ? null : !room.walled');
-    // Fenced spend blocks, written as momentum-spend records under the agent-wide key, passed to the service.
+    // Fenced spend blocks, written as momentum-spend records under the agent-wide key, passed to both services.
     expect(src).toContain("type: 'momentum-spend', writerRole: 'server', conversationKey: _pmRecords.MOMENTUM_SPEND_KEY");
-    expect(src).toContain('spend: _pmSpend,');
+    expect(src.match(/spend: _pmSpend,/g)!.length).toBe(2);
+    // The judge writes as `judge`, except its own agent-wide state records.
+    expect(src).toContain("writerRole: r.type === 'momentum-state' ? 'server' : 'judge'");
+    // The outage survives a restart: it is seeded from the newest persisted state.
+    expect(src).toContain('latestOutageSnapshot(r0.entries)');
   });
   it('routes expose the wait-check status', () => {
     expect(read('src/server/routes.ts')).toContain('waitCheckStatus: () => ctx.projectMomentumWaitCheck?.getStatus() ?? null');
     expect(read('src/server/AgentServer.ts')).toContain('projectMomentumWaitCheck: options.projectMomentumWaitCheck ?? null');
+    expect(read('src/server/AgentServer.ts')).toContain('projectMomentumJudge: options.projectMomentumJudge ?? null');
+    // Self-judged verdicts are planned against the live judge's outage recorder.
+    // …from the persisted, replicated outage state, never one machine's in-memory copy (a former lease holder can't act on a stale outage).
+    expect(read('src/server/routes.ts')).toContain('const outage = new MomentumOutageRecorder(undefined, snap ?? undefined);');
+    expect(read('src/server/routes.ts')).not.toContain('ctx.projectMomentumJudge!.outage');
   });
 });

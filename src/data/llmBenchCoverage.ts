@@ -30,6 +30,7 @@ export type BenchCoverage =
   | { exempt: string };
 
 export const LLM_BENCH_COVERAGE: Readonly<Record<string, BenchCoverage>> = {
+  'momentum-judge': { pending: 'wave-3' },
   'momentum-wait-check': { pending: 'wave-3' },
   'telegram-origin-recovery': { exempt: 'Produces an advisory diagnostic string only, with no parsed verdict, write capability, or influence on dispatch/retry authority. As with DashboardInsightEngine, model quality is not safety-load-bearing; it remains on the shared fast tier without a benchmark-derived routing-nature claim.' },
   // ── Covered by the critical set (Wave 1 — authored 2026-07-02) ──
@@ -201,6 +202,7 @@ export const LLM_BENCH_COVERAGE: Readonly<Record<string, BenchCoverage>> = {
 export type UntrustedInputFlag = true | { false: string };
 
 export const LLM_UNTRUSTED_INPUT: Readonly<Record<string, UntrustedInputFlag>> = {
+  'momentum-judge': true, // project-written wait/node text and evidence excerpts, all fenced as untrusted
   'momentum-wait-check': true, // reads messages from the project's own topic (person and agent text)
   'telegram-origin-recovery': true, // delivery identifiers/reasons may originate across a signed mesh boundary
   // The external-hog classifier judges a process's attacker-controllable name + full argv
@@ -381,6 +383,7 @@ export const CLAIM_KINDS: ReadonlyArray<ClaimKind> = [
 export type JudgesClaimsFlag = { claimKind: ClaimKind } | false | { false: string };
 
 export const LLM_JUDGES_CLAIMS: Readonly<Record<string, JudgesClaimsFlag>> = {
+  'momentum-judge': { claimKind: 'completionClaim' }, // judges whether a node is done and whether a project's wait is real
   'momentum-wait-check': false, // whether a waited-on exchange has moved, never a completion/authorship/receipt verdict
   'telegram-origin-recovery': false, // advisory explanation, never a completion/authorship/receipt verdict
   'subscription-relogin-supervisor': false, // selects a permitted browser action; does not credit a completion/health claim
@@ -538,6 +541,7 @@ export type ParserContractFlag =
   | { false: string };
 
 export const LLM_PARSER_CONTRACT: Readonly<Record<string, ParserContractFlag>> = {
+  'momentum-judge': { contractTest: 'tests/unit/MomentumJudgment.test.ts' }, // strict per-node dispositions, accept/reject, done/not-done; anything else is couldn't-check
   'momentum-wait-check': { contractTest: 'tests/unit/MomentumSmallModelCheck.test.ts' }, // closed answer still-waiting / resolved / couldnt-check; strict parse, anything else is couldn't-check
   'telegram-origin-recovery': { false: 'The result is an opaque advisory string written to diagnostics; no output parser, closed verdict vocabulary, retry grant, or receipt claim consumes it.' },
   'subscription-relogin-supervisor': {
@@ -900,6 +904,7 @@ const exposed = (inputShape: InjectionInputShape): InjectionExposure => ({ expos
 const notExposed = (reason: string): InjectionExposure => ({ exposed: false, inputShape: NOT_EXPOSED, reason });
 
 export const LLM_ROUTING_INJECTION_EXPOSURE: Readonly<Record<string, InjectionExposure>> = {
+  'momentum-judge': exposed(EXPOSED_USER_MODEL), // project-session text and topic excerpts
   'momentum-wait-check': exposed(EXPOSED_USER_MODEL), // person and agent messages in the project's own topic
   'telegram-origin-recovery': exposed(EXPOSED_TOOL),
   // ── Sentinels ──

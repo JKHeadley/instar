@@ -34,8 +34,8 @@ export interface ProjectMomentumRouteDeps {
 
 export interface NeutralMomentumView {
   conversationKey: string;
-  nodes: Array<{ nodeId: string; parentId: string | null; status: string; target: string; confidence: string; checkType: string; checkAccepted: boolean; dependenciesMet: boolean; inCycle: boolean; runnable: boolean; dependsOn: string[] }>;
-  waits: Array<{ waitId: string; reason: string; accountableParty: string; holds: string[]; evidenceTypes: string[]; reviewDeadline: string }>;
+  nodes: Array<{ nodeId: string; parentId: string | null; status: string; doneProvisional: boolean; target: string; confidence: string; checkType: string; checkAccepted: boolean; dependenciesMet: boolean; inCycle: boolean; runnable: boolean; dependsOn: string[] }>;
+  waits: Array<{ ended: boolean; unjudged: boolean; waitId: string; reason: string; accountableParty: string; holds: string[]; evidenceTypes: string[]; reviewDeadline: string }>;
   cycleNodes: string[];
   roots: string[];
 }
@@ -54,13 +54,13 @@ export function neutralView(v: ProjectMomentumView): NeutralMomentumView {
   return {
     conversationKey: v.conversationKey,
     nodes: v.nodes.map((n) => ({
-      nodeId: n.nodeId, parentId: n.parentId, status: n.status, target: n.target, confidence: n.confidence,
+      nodeId: n.nodeId, parentId: n.parentId, status: n.status, doneProvisional: n.doneProvisional, target: n.target, confidence: n.confidence,
       checkType: n.check.type, checkAccepted: n.checkAccepted, dependenciesMet: n.dependenciesMet, inCycle: n.inCycle,
       runnable: n.runnable, dependsOn: [...n.dependsOn],
     })),
     waits: v.waits.map((w) => ({
       waitId: w.waitId, reason: w.reason, accountableParty: w.accountableParty, holds: [...w.holds],
-      evidenceTypes: [...new Set(w.evidence.map((e) => e.type))], reviewDeadline: w.reviewDeadline,
+      evidenceTypes: [...new Set(w.evidence.map((e) => e.type))], reviewDeadline: w.reviewDeadline, ended: w.standing.ended, unjudged: w.standing.unjudged,
     })),
     cycleNodes: [...v.cycleNodes],
     roots: [...v.roots],

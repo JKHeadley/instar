@@ -88,6 +88,10 @@ import { mountProjectsRoutes } from './workProjectsRoutes.js';
 import { mountProjectMomentumRoutes } from './projectMomentumRoutes.js';
 import { mountProjectMomentumWriteRoutes } from './projectMomentumWriteRoutes.js';
 import { foldProjectMomentum } from '../core/ProjectMomentumFold.js';
+import { judgmentsFor } from '../core/MomentumJudgmentFold.js';
+import { MomentumOutageRecorder } from '../core/MomentumOutageRecorder.js';
+import { planSelfJudgment } from '../core/MomentumSelfJudge.js';
+import { checkResultsFor, latestOutageRecord } from '../core/MomentumJudgeService.js';
 import { projectMomentumEnabled } from '../core/ProjectMomentumRecords.js';
 import { projectTapPort } from './workProjectActions.js';
 import { isOwnerAppDevice, mountImportedHistoryRoutes } from './importedHistoryRoutes.js';
@@ -2209,6 +2213,7 @@ export interface RouteContext {
   ownedRepos?: (() => OwnedRepoRouteDeps | null) | null;
   projectMomentumUnion?: (() => import('../core/ProjectMomentumUnion.js').MomentumUnionRead) | null;
   projectMomentumWaitCheck?: import('../core/MomentumWaitCheckService.js').MomentumWaitCheckService | null;
+  projectMomentumJudge?: import('../core/MomentumJudgeService.js').MomentumJudgeService | null;
   ownerRecord?: (() => OwnerRecordRouteDeps | null) | null;
   /** Work Board (docs/specs/work-board-asks.md): the runtime, null while off. Read lazily. */
   workBoard?: (() => import('../core/WorkBoardRuntime.js').WorkBoardRuntime | null) | null;
@@ -3565,6 +3570,38 @@ export function createRoutes(ctx: RouteContext): Router {
       const view = foldProjectMomentum(key, read.entries);
       return new Map(view.nodes.map((n) => [n.nodeId, [...n.dependsOn]]));
     },
+    // Self-judged verdicts (§5.3). The outage is read from the persisted, replicated state on the same complete read,
+    // never from one machine's memory, so every machine sees the same outage and a former lease holder can't act on a stale one.
+    selfJudgment: ctx.projectMomentumUnion ? (conversationKey, sjReq) => {
+      const read = ctx.projectMomentumUnion!();
+      if (!read.complete) throw new Error('momentum-union-incomplete');
+      const now = Date.now();
+      // An open outage counts only while the judge is still probing it: a persisted state older than three probe
+      // intervals means no lease holder is watching, so nothing may be self-judged on it.
+      const outageRec = latestOutageRecord(read.entries);
+      const snap = outageRec && now - outageRec.at <= 15 * 60_000 ? outageRec.snapshot : null;
+      const outage = new MomentumOutageRecorder(undefined, snap ?? undefined);
+      const view = foldProjectMomentum(conversationKey, read.entries, now);
+      const revOf = (id: string) => view.waits.find((w) => w.waitId === id)?.revision ?? null;
+      return planSelfJudgment({
+        view: { waits: view.waits.map((w) => ({ waitId: w.waitId, revision: w.revision, holds: w.holds })), nodes: view.nodes.map((n) => ({ nodeId: n.nodeId, parentId: n.parentId, checkAccepted: n.checkAccepted, checkAcceptedAt: n.checkAcceptedAt, acceptanceHash: n.acceptanceHash, doneItemId: n.doneItemId })) },
+        req: sjReq,
+        outage,
+        now,
+        waitCheckIntervalMs: 180_000,
+        previous: (waitId) => {
+          const rev = revOf(waitId);
+          const hist = rev ? judgmentsFor(read.entries, conversationKey, waitId, rev, now) : [];
+          const lastJudge = [...hist].reverse().find((j) => !j.selfJudged && !j.couldNotCheck) ?? null;
+          // A renewal is any earlier self-judged keep for this revision under the same outage, expired or not.
+          const selfKeepExists = hist.some((j) => j.selfJudged && j.outageId === (snap?.outageId ?? -1) && Object.values(j.dispositions).some((d) => d === 'blocks'));
+          return { recheckAt: lastJudge?.recheckAt ?? null, selfKeepExists };
+        },
+        checkResults: (nodeId) => checkResultsFor(read.entries, conversationKey, nodeId),
+        // Done items that only the owner can confirm are never self-judged; a done-item mapping isn't read yet, so any mapped item counts as owner-confirmed (the safe side).
+        ownerConfirmsItem: (doneItemId) => !!doneItemId,
+      });
+    } : undefined,
     emit: (store, recordKey, build) => {
       if (!ctx.replicatedRecordEmitter) return { outcome: 'disabled' };
       const r = ctx.replicatedRecordEmitter.emit(store, recordKey, build) as { outcome: string; seq?: number };
