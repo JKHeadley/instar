@@ -153,6 +153,29 @@ describe('TokenLedger.summary / topSessions / byProject', () => {
     expect(top[2].totalTokens).toBe(10);
   });
 
+  it('topSessions untilMs reaches an older small session that recent big ones push past the limit', () => {
+    const l = makeLedger();
+    try {
+      // An old small job session, then two newer big ones.
+      l.ingestLine(assistantLine({ requestId: 'o1', sessionId: 'old-small', input: 1, output: 2, ts: '2026-11-20T10:00:00.000Z' }));
+      l.ingestLine(assistantLine({ requestId: 'n1', sessionId: 'new-big-1', input: 500, output: 500, ts: '2026-11-28T10:00:00.000Z' }));
+      l.ingestLine(assistantLine({ requestId: 'n2', sessionId: 'new-big-2', input: 400, output: 400, ts: '2026-11-28T11:00:00.000Z' }));
+      const since = Date.parse('2026-11-19T00:00:00.000Z');
+      // Without an upper bound the old session falls past a limit of 2.
+      expect(l.topSessions({ limit: 2, sinceMs: since }).map(r => r.sessionId)).toEqual(['new-big-1', 'new-big-2']);
+      // With one, it is reachable.
+      const until = Date.parse('2026-11-21T00:00:00.000Z');
+      const old = l.topSessions({ limit: 2, sinceMs: since, untilMs: until });
+      expect(old.map(r => r.sessionId)).toEqual(['old-small']);
+      expect(old[0].totalTokens).toBe(3);
+      // The bound is inclusive at the exact event time, and omitting it changes nothing.
+      expect(l.topSessions({ limit: 5, sinceMs: since, untilMs: Date.parse('2026-11-28T10:00:00.000Z') }).map(r => r.sessionId)).toEqual(['new-big-1', 'old-small']);
+      expect(l.topSessions({ limit: 5, sinceMs: since })).toHaveLength(3);
+    } finally {
+      l.close();
+    }
+  });
+
   it('byProject aggregates by project_path', () => {
     const projects = ledger.byProject();
     const alpha = projects.find(p => p.projectPath === '/p/alpha');

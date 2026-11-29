@@ -20781,7 +20781,13 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
       const n = Number(req.query.limit);
       if (n > 0 && n <= 500) limit = n;
     }
-    res.json({ sinceMs, limit, sessions: ctx.tokenLedger.topSessions({ limit, sinceMs }) });
+    // Optional upper bound (epoch ms, same format as `since`): reaches older
+    // sessions that the largest recent ones would otherwise push past `limit`.
+    let untilMs: number | null = null;
+    if (typeof req.query.until === 'string' && /^\d+$/.test(req.query.until)) {
+      untilMs = Number(req.query.until);
+    }
+    res.json({ sinceMs, untilMs, limit, sessions: ctx.tokenLedger.topSessions({ limit, sinceMs, untilMs: untilMs ?? undefined }) });
   });
 
   router.get('/tokens/by-project', (req, res) => {

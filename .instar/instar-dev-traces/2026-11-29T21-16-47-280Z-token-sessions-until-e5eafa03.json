@@ -1,0 +1,25 @@
+{
+  "version": 2,
+  "slug": "token-sessions-until",
+  "sessionId": "b3650d39-86d2-4901-8519-a745b9b03fe7",
+  "timestamp": "2026-11-29T21:16:47.280Z",
+  "artifactPath": "upgrades/side-effects/token-sessions-until.md",
+  "artifactSha256": "c1762bae3b30fdb94cb25ffb8a00e5fddb2d0e544e4c80dab5e96b0ccf28c6dc",
+  "coveredFiles": [
+    "src/monitoring/TokenLedger.ts",
+    "src/server/CapabilityIndex.ts",
+    "src/server/routes.ts",
+    "tests/integration/tokens-sessions-until.test.ts",
+    "tests/unit/token-ledger.test.ts",
+    "upgrades/next/token-sessions-until.md",
+    "upgrades/side-effects/token-sessions-until.md",
+    "upgrades/token-sessions-until.eli16.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One optional read-only query bound on an observability route; no gate, state or default change.",
+  "eli16Path": "upgrades/token-sessions-until.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/token-sessions-until.md",
+  "secondPass": "not-required",
+  "reviewerConcurred": null
+}

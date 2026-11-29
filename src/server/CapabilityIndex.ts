@@ -1321,7 +1321,7 @@ export const CAPABILITY_INDEX: readonly CapabilityEntry[] = [
       enabled: true,
       endpoints: [
         'GET /tokens/summary — aggregate token usage',
-        'GET /tokens/sessions — per-session token usage',
+        'GET /tokens/sessions — per-session token usage (?since=&until=&limit=, epoch ms; until reaches older windows)',
         'GET /tokens/by-project — usage grouped by project',
         'GET /tokens/orphans — sessions with no project binding',
       ],

@@ -1738,9 +1738,15 @@ export class TokenLedger {
     };
   }
 
-  /** Top sessions by total tokens, descending. */
-  topSessions({ limit = 20, sinceMs }: { limit?: number; sinceMs?: number } = {}): TopSessionRow[] {
+  /**
+   * Top sessions by total tokens, descending, counting events with
+   * sinceMs <= ts <= untilMs. `untilMs` (optional, default: no upper bound)
+   * lets a caller read an older window: without it the largest recent
+   * sessions fill the limit and older small sessions can never be reached.
+   */
+  topSessions({ limit = 20, sinceMs, untilMs }: { limit?: number; sinceMs?: number; untilMs?: number } = {}): TopSessionRow[] {
     const since = sinceMs ?? 0;
+    const until = untilMs ?? Number.MAX_SAFE_INTEGER;
     const rows = this.db
       .prepare(
         `SELECT
@@ -1751,12 +1757,12 @@ export class TokenLedger {
            MIN(ts) AS firstTs,
            MAX(ts) AS lastTs
          FROM token_events
-         WHERE ts >= ?
+         WHERE ts >= ? AND ts <= ?
          GROUP BY session_id
          ORDER BY totalTokens DESC
          LIMIT ?`
       )
-      .all(since, limit) as TopSessionRow[];
+      .all(since, until, limit) as TopSessionRow[];
     return rows.map(r => ({
       sessionId: r.sessionId,
       projectPath: r.projectPath ?? null,
