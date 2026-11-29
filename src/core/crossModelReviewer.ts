@@ -2324,6 +2324,9 @@ export function classifyReviewFailure(err: unknown): string {
  */
 export function classifyGeminiReviewFailure(err: unknown): string {
   const msg = err instanceof Error ? err.message : String(err);
+  if (msg.includes('Gemini reviewer needs a temporary directory outside the working folder')) {
+    return 'gemini-isolation-unavailable';
+  }
   if (/Gemini CLI exited 55\b|not running in a trusted directory/i.test(msg)) {
     return 'gemini-untrusted-folder';
   }

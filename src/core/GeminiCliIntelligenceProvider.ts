@@ -106,10 +106,10 @@ export class GeminiCliIntelligenceProvider implements IntelligenceProvider {
     this.workingDirectory = options.workingDirectory;
   }
 
-  async evaluate(prompt: string, options?: IntelligenceOptions): Promise<string> {
-    if (!this.skipTrust) return this.evaluateInDirectory(prompt, options);
+  private async withAttemptDirectory<T>(run: (cwd?: string) => Promise<T>): Promise<T> {
+    if (!this.skipTrust) return run();
 
-    // The opt-in can trust only a fresh directory owned by this invocation.
+    // The opt-in can trust only a fresh directory owned by this attempt, including when a retry omits the flag.
     const root = realpathSync(tmpdir());
     for (const folder of [process.cwd(), this.workingDirectory]) {
       if (!folder) continue;
@@ -122,7 +122,7 @@ export class GeminiCliIntelligenceProvider implements IntelligenceProvider {
     }
     const cwd = mkdtempSync(join(root, 'instar-gemini-review-'));
     try {
-      return await this.evaluateInDirectory(prompt, options, cwd);
+      return await run(cwd);
     } finally {
       try {
         SafeFsExecutor.safeRmSync(cwd, {
@@ -135,7 +135,7 @@ export class GeminiCliIntelligenceProvider implements IntelligenceProvider {
     }
   }
 
-  private async evaluateInDirectory(prompt: string, options?: IntelligenceOptions, cwd?: string): Promise<string> {
+  async evaluate(prompt: string, options?: IntelligenceOptions): Promise<string> {
     const model = resolveCliModelFlag(options?.model);
     let currentModel = model;
     const gate = getGeminiCapacityGate();
@@ -160,12 +160,12 @@ export class GeminiCliIntelligenceProvider implements IntelligenceProvider {
     // (currentModel can change across capacity-retries) so the funnel records the
     // provider/model that produced the result.
     try { options?.onModel?.({ model: currentModel, framework: 'gemini-cli' }); } catch { /* @silent-fallback-ok: onModel is pure observability — a throw must never break the LLM path */ }
-    const result = await spawnGeminiAndWait(this.geminiPath, args, {
+    const result = await this.withAttemptDirectory((cwd) => spawnGeminiAndWait(this.geminiPath, args, {
       timeoutMs: options?.timeoutMs ?? DEFAULT_TIMEOUT_MS,
       env: childEnv,
       cwd,
       ...(this.maxOutputBytes !== undefined ? { maxOutputBytes: this.maxOutputBytes } : {}),
-    }).catch((err: Error & { stderr?: string }) => {
+    })).catch((err: Error & { stderr?: string }) => {
       // Generous stderr slice so the circuit breaker's rate-limit classifier
       // can see usage/limit language. Fail loudly so callers can fall back.
       const stderr = typeof err.stderr === 'string' ? err.stderr : '';

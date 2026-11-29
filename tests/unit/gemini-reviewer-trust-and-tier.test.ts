@@ -97,11 +97,13 @@ afterEach(() => {
 });
 
 describe('gemini reviewer — invocation', () => {
-  it('starts the child and the legacy retry in a private empty directory', async () => {
+  it('starts each compatibility attempt in its own private empty directory', async () => {
     const cwdLog = path.join(tmpDir, 'cwd.log');
     writeFakeGemini(
       `pwd -P >> "${cwdLog}"\n` +
       'test -z "$(ls -A)" || exit 2\n' +
+      'test "$(ls -ld . | cut -c1-10)" = drwx------ || exit 3\n' +
+      ': > attempt-state\n' +
       'case "$1" in --skip-trust) echo "Unknown arguments: skip-trust" >&2; exit 1;; esac\n' +
       "echo 'Verdict: CLEAN'",
     );
@@ -109,7 +111,43 @@ describe('gemini reviewer — invocation', () => {
     const [cwd, retryCwd] = fs.readFileSync(cwdLog, 'utf-8').trim().split('\n');
     expect(path.dirname(cwd)).toBe(fs.realpathSync(os.tmpdir()));
     expect(path.basename(cwd)).toMatch(/^instar-gemini-review-/);
-    expect(retryCwd).toBe(cwd);
+    expect(retryCwd).not.toBe(cwd);
+    expect(path.dirname(retryCwd)).toBe(path.dirname(cwd));
+    expect(fs.existsSync(cwd)).toBe(false);
+    expect(fs.existsSync(retryCwd)).toBe(false);
+  });
+
+  it('uses a fresh empty directory after a capacity failure leaves files', async () => {
+    const cwdLog = path.join(tmpDir, 'cwd.log');
+    writeFakeGemini(
+      `pwd -P >> "${cwdLog}"\n` +
+      'test -z "$(ls -A)" || exit 2\n' +
+      ': > attempt-state\n' +
+      `if [ "$(wc -l < "${cwdLog}")" -eq 1 ]; then echo '429 resource exhausted, retry after 1s' >&2; exit 1; fi\n` +
+      "echo 'Verdict: CLEAN'",
+    );
+    const provider = new GeminiCliIntelligenceProvider({
+      geminiPath: fakeGeminiPath, skipTrust: true, capacityPolicy: { backoffMs: 1 },
+    });
+
+    expect(await provider.evaluate('PROMPT')).toBe('Verdict: CLEAN');
+    const paths = fs.readFileSync(cwdLog, 'utf-8').trim().split('\n');
+    expect(paths).toHaveLength(2);
+    expect(new Set(paths).size).toBe(2);
+    expect(paths.some((cwd) => fs.existsSync(cwd))).toBe(false);
+  });
+
+  it.each([
+    ['failure', 'exit 9', 10_000, /Gemini CLI exited 9/],
+    ['timeout', 'exec sleep 10', 1_000, /Gemini timed out/],
+  ])('removes the attempt directory after %s', async (_label, command, timeoutMs, error) => {
+    const cwdLog = path.join(tmpDir, 'cwd.log');
+    writeFakeGemini(`pwd -P > "${cwdLog}"\n: > attempt-state\n${command}`);
+    const provider = new GeminiCliIntelligenceProvider({ geminiPath: fakeGeminiPath, skipTrust: true });
+
+    await expect(provider.evaluate('PROMPT', { timeoutMs })).rejects.toThrow(error);
+    const cwd = fs.readFileSync(cwdLog, 'utf-8').trim();
+    expect(path.basename(cwd)).toMatch(/^instar-gemini-review-/);
     expect(fs.existsSync(cwd)).toBe(false);
   });
 
@@ -197,6 +235,8 @@ describe('gemini reviewer — named degraded reasons', () => {
   it('classifyGeminiReviewFailure keeps the shared mapping for timeouts and rate limits', () => {
     expect(classifyGeminiReviewFailure(new Error('Command timed out after 120000ms'))).toBe('timeout');
     expect(classifyGeminiReviewFailure(new Error('429 Too Many Requests'))).toBe('rate-limited');
+    expect(classifyGeminiReviewFailure(new Error('Gemini reviewer needs a temporary directory outside the working folder')))
+      .toBe('gemini-isolation-unavailable');
     expect(classifyGeminiReviewFailure(new Error('Gemini CLI exited 1 — boom'))).toBe('error');
   });
 });

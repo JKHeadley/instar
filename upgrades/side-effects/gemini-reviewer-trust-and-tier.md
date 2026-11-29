@@ -57,11 +57,14 @@ No agent-authored-artifact defect — not applicable (TypeScript runtime code). 
 
 ## Second-pass review
 
-**Reviewer:** independent general-purpose subagent (sonnet), read-only, final diff
-**Independent read of the artifact: concur**
+**Reviewer:** Codex independent reviewer review2915_delta, CONCUR on candidate 8aa46b84fcb01366e089874378846e0046c5d246 over main 8154edbb.
 
-Concur with the review. Verified: `spawnGeminiAndWait` resolves on non-zero exit, so the old-CLI retry runs before the capacity policy and flips `skipTrust` before `continue` (cannot fire twice, `attempt` untouched); the only production site passing `geminiSkipTrust` is the gemini reviewer entry, and other gemini argv builders are untouched; the circuit breaker never rewrites `err.message`, and neither measured stderr contains a `classifyRateLimit` trigger; the exit-55 check matches the provider's own message prefix, so it is independent of the stderr slice; `classifyGeminiReviewFailure` is called only from the gemini entry and `aggregateRoundOutcomes` treats `reason` as opaque. Ran the 7 new tests (pass) and `tsc --noEmit` (exit 0). No defects found.
+The reviewer verified that the candidate delta is byte-identical to main's six test and helper changes (SHA-256 2783391cf0e8ae100ce7ff9ec2225657108de0a6efc81a33e3d5700033a17fe1), with zero overlap across the eight PR paths. The pending release fragment has the same blob and stays under upgrades/next.
+
+Pipeline Strategy independently concurred on the prior candidate 669649ef over main 4057aaf0 in handoff 18ad2297-6d06-4db1-ad18-4e27e0221f2c. That candidate passed 303 tests and TypeScript. The delta read used Git inspection.
 
 ## Reviewer working directory
 
 The provider creates a fresh private temporary directory before passing the trust flag. The transport sets it as the child process working directory on every attempt, including retries that omit the flag. The provider refuses to start when the temporary root is inside the server’s working directory or a project directory supplied by its caller. The directory is removed when the call finishes. Regular Gemini calls keep their existing working directory behavior. This limits workspace discovery at startup. Access to files elsewhere is still governed by the CLI and the operating system.
+
+Each attempt, including compatibility and capacity retries, receives a separate private directory. Cleanup runs after the child exits, fails, or times out. An abrupt server termination may leave an isolated directory in the system temporary root. The next attempt always creates a fresh directory and never adopts a leftover path. This change does not sweep existing files from a shared temporary root.

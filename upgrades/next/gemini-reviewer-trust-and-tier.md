@@ -15,4 +15,4 @@ tests/unit/gemini-reviewer-trust-and-tier.test.ts drives reviewer â†’ factory â†
 
 ## UX Impact
 
-Gemini spec reviews start in an empty temporary folder, away from the agent server's working files. The review still receives the spec text and reports the same sign-in and trust errors when Gemini cannot run.
+Each Gemini spec-review attempt starts in its own empty, private temporary folder away from the agent server's working files. Compatibility and capacity retries get fresh folders too. The reviewer removes the folder on completion, ordinary failure, or timeout. If the reviewer cannot safely create the folder, it reports that isolation is unavailable.
