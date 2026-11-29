@@ -93,6 +93,7 @@ import { MomentumOutageRecorder } from '../core/MomentumOutageRecorder.js';
 import { planSelfJudgment } from '../core/MomentumSelfJudge.js';
 import { checkResultsFor, latestOutageRecord } from '../core/MomentumJudgeService.js';
 import { writeEnvAllowlist } from './projectMomentumChecksRuntime.js';
+import { mountProjectMomentumStopgapRoutes } from './projectMomentumStopgapRoutes.js';
 import { projectMomentumEnabled } from '../core/ProjectMomentumRecords.js';
 import { projectTapPort } from './workProjectActions.js';
 import { isOwnerAppDevice, mountImportedHistoryRoutes } from './importedHistoryRoutes.js';
@@ -2216,6 +2217,7 @@ export interface RouteContext {
   projectMomentumWaitCheck?: import('../core/MomentumWaitCheckService.js').MomentumWaitCheckService | null;
   projectMomentumJudge?: import('../core/MomentumJudgeService.js').MomentumJudgeService | null;
   projectMomentumChecks?: import('../core/MomentumCheckService.js').MomentumCheckService | null;
+  projectMomentumApplyWake?: ((key: string, plan: import('../core/MomentumStopgapBridge.js').WakeRequestPlan) => { outcome: string }) | null;
   ownerRecord?: (() => OwnerRecordRouteDeps | null) | null;
   /** Work Board (docs/specs/work-board-asks.md): the runtime, null while off. Read lazily. */
   workBoard?: (() => import('../core/WorkBoardRuntime.js').WorkBoardRuntime | null) | null;
@@ -3538,6 +3540,24 @@ export function createRoutes(ctx: RouteContext): Router {
     ...(ctx.chiefOfStaffLoop ? { checkNow: (key: string, by: 'owner-tap' | 'chief-of-staff') => ctx.chiefOfStaffLoop!.checkNow(key, by) } : {}),
   });
   ctx.projectAppsRuntime?.()?.setWorkInvalidator(_projectsRoute.invalidate);
+  // Project Momentum stopgap routes (§5.3, §7), mounted BEFORE the `:key` routes so `momentum` is never a project key.
+  mountProjectMomentumStopgapRoutes(router, {
+    enabled: () => projectMomentumEnabled(ctx.config),
+    ready: () => !!ctx.projectMomentumApplyWake,
+    bearerOk: (req) => !!ctx.config.authToken && bearerMatches(req, ctx.config.authToken),
+    readUnion: () => (ctx.projectMomentumUnion ? ctx.projectMomentumUnion() : { complete: false, entries: [], reason: 'read-failed' }),
+    intervalMs: 180_000,
+    turnState: async (key) => {
+      const m = /^telegram:(\d+)$/.exec(key);
+      if (!m) return 'unknown';
+      // Only a session on THIS machine can be probed here; one elsewhere (or none) is unknown, never "idle".
+      const s = ctx.sessionManager.listRunningSessions().find((x) => x.telegramTopicId === Number(m[1]));
+      if (!s) return 'unknown';
+      const w = await ctx.sessionManager.checkSessionWorkState(s.tmuxSession);
+      return w === 'idle' ? 'idle' : w === 'working' ? 'running' : 'unknown';
+    },
+    apply: (key, plan) => (ctx.projectMomentumApplyWake ? ctx.projectMomentumApplyWake(key, plan) : { outcome: 'disabled' }),
+  });
   // Project Momentum (docs/specs/project-momentum-registry-additions.md §7): the read-only momentum view, off by default.
   mountProjectMomentumRoutes(router, {
     enabled: () => projectMomentumEnabled(ctx.config),

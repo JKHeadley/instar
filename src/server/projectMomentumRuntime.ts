@@ -32,6 +32,8 @@ export interface ProjectMomentumRuntimeDeps {
   cosClaim: ((input: { conversationKey: string; action: 'restart-inject'; payload: { text: string } }) => Promise<{ outcome: string; reason?: string }>) | null;
   /** The transcript checkpoint source, when transcript replication is on (stop-record references). */
   checkpointSource: () => { state(sessionId: string): { seq: number; toOffset: number } | null } | null;
+  /** Codex turn-end capture: the newest rollout for a conversation since a session start (default: a read-only lookup). */
+  codexRolloutFor?: (conversationId: string, sinceMs: number, tmuxSession?: string) => string | null;
 }
 
 export async function startProjectMomentumRuntime(union: () => MomentumUnionRead, d: ProjectMomentumRuntimeDeps): Promise<{
@@ -39,6 +41,7 @@ export async function startProjectMomentumRuntime(union: () => MomentumUnionRead
   judge: import('../core/MomentumJudgeService.js').MomentumJudgeService;
   checks: import('../core/MomentumCheckService.js').MomentumCheckService;
   freshAt: (key: string) => number | null;
+  applyWakeRequest: (key: string, plan: import('../core/MomentumStopgapBridge.js').WakeRequestPlan) => { outcome: string };
 }> {
     const { MomentumWaitCheckService } = await import('../core/MomentumWaitCheckService.js');
     const { createEvidenceReaders } = await import('../core/MomentumEvidenceReaders.js');
@@ -170,6 +173,7 @@ export async function startProjectMomentumRuntime(union: () => MomentumUnionRead
   checks.start();
   // Turn-end capture and stall wakes (§6, §5.3).
   const { buildCaptureRuntime } = await import('./projectMomentumCaptureRuntime.js');
+  const { MomentumRolloutLookup } = await import('../core/MomentumRolloutLookup.js');
   const { scrubForStore } = await import('../core/durableSecretScrub.js');
   const cap = buildCaptureRuntime({
     stateDir: d.config.stateDir,
@@ -194,6 +198,8 @@ export async function startProjectMomentumRuntime(union: () => MomentumUnionRead
     isParked: (k) => { const cos = d.cosLoop() as unknown as { projectsSummary?: () => Array<{ conversationKey: string; parked: boolean }> } | null; if (!cos?.projectsSummary) throw new Error('chief-of-staff-unavailable'); return !!cos.projectsSummary().find((p) => p.conversationKey === k)?.parked; },
     nextActionAllowedAt: (k) => { const cos = d.cosLoop() as unknown as { actionGate?: (k: string) => { nextActionAllowedAt: string | null } } | null; const t = cos?.actionGate?.(k).nextActionAllowedAt; return t ? Date.parse(t) : null; },
     intervalMs: 180_000,
+    machineId: d.selfMachineId,
+    latestRolloutPath: d.codexRolloutFor ?? ((lookup) => (c: string, since: number, tmux?: string) => (tmux ? lookup.latestRolloutPath(c, since, tmux) : null))(new MomentumRolloutLookup(d.config.stateDir)),
   });
-  return { waitCheck, judge, checks, freshAt: cap.freshAt };
+  return { waitCheck, judge, checks, freshAt: cap.freshAt, applyWakeRequest: cap.applyWakeRequest };
 }

@@ -167,6 +167,14 @@ describe('ProjectMomentumRecords — envelope schema', () => {
     expect(projectMomentumStoreSchema.validate(base({ conversationKey: 'momentum:spend', body: node({ conversationKey: undefined as never }) }), ctx)).toBeNull();
   });
 
+  it('validates the S7 heartbeat strictly', () => {
+    const env = (body: Record<string, unknown>) => ({ recordType: 'momentum-state', writerRole: 'server', conversationKey: 'momentum:agent', recordKey: 'momentum-state:h', op: 'put', body });
+    const ok = projectMomentumStoreSchema.validate(env({ kind: 'heartbeat', at: '2026-11-29T04:00:00.000Z', passComplete: true, machine: 'm1', extra: 1 }), ctx) as Record<string, unknown>;
+    expect(ok.body).toEqual({ kind: 'heartbeat', at: '2026-11-29T04:00:00.000Z', passComplete: true, machine: 'm1' });
+    expect(projectMomentumStoreSchema.validate(env({ kind: 'heartbeat', at: 'soon', passComplete: true }), ctx)).toBeNull();
+    expect(projectMomentumStoreSchema.validate(env({ kind: 'heartbeat', at: '2026-11-29T04:00:00.000Z' }), ctx)).toBeNull();
+  });
+
   it('validates the S6 server records strictly and drops unknown fields', () => {
     const env = (recordType: string, body: Record<string, unknown>) => ({ recordType, writerRole: 'server', conversationKey: KEY, recordKey: `${recordType}:x`, op: 'put', body: { conversationKey: KEY, ...body } });
     const fresh = { at: 1, lastTurnEndAt: 1, verdict: 'stalled', stalledNodes: ['n1'], nextAssessmentAt: 2, fingerprints: { 'pr:1': 'OPEN:a' }, extra: 1 };

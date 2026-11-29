@@ -57,4 +57,84 @@ describe('projectMomentumCaptureRuntime wiring', () => {
     expect(calls).toEqual([]);
     rt.stop();
   });
+
+  it('applies a wake request: an opened episode, then a stopgap direct wake recorded as sent once', () => {
+    const entries: Array<{ origin: string; data: Record<string, unknown> }> = [];
+    const { d } = deps({
+      union: () => ({ complete: true, entries: entries as never }),
+      write: (r) => { entries.push({ origin: 'm1', data: { recordType: r.type, writerRole: 'server', conversationKey: r.conversationKey, body: r.body, recordKey: r.keyParts.join('/'), hlc: { physical: entries.length + 1, logical: 0, node: 'm1' }, op: 'put' } }); return { outcome: 'emitted' }; },
+    });
+    const rt = buildCaptureRuntime(d);
+    const ep = { episodeKey: 'telegram:150870@1', conversationKey: 'telegram:150870', idleStartMs: 60_000, turnEnds: 0, lastTurnEndMs: 60_000, stalledNodes: ['n1'], wakeIntentId: null, closedAtMs: null };
+    expect(rt.applyWakeRequest('telegram:150870', { action: 'open-episode', episode: ep })).toEqual({ outcome: 'emitted' });
+    expect(entries.map((e) => e.data.recordType)).toEqual(['stop-record']);
+    expect(rt.applyWakeRequest('telegram:150870', { action: 'already-woken', episode: ep }).outcome).toBe('emitted');
+    expect(entries.at(-1)!.data.body).toMatchObject({ state: 'sent', reason: 'stopgap-direct', attempt: 1 });
+    // The stopgap's own earlier direct wake doesn't block its retry: a new attempt is recorded.
+    expect(rt.applyWakeRequest('telegram:150870', { action: 'already-woken', episode: ep }).outcome).toBe('emitted');
+    expect(entries.at(-1)!.data.body).toMatchObject({ state: 'sent', reason: 'stopgap-direct', attempt: 2 });
+    // Momentum's own sent wake does: the stopgap must not wake that episode too.
+    entries.push({ origin: 'm1', data: { recordType: 'wake-intent', writerRole: 'server', conversationKey: 'telegram:150870', recordKey: 'w3', op: 'put', hlc: { physical: 999, logical: 0, node: 'm1' }, body: { id: 'w3', episodeKey: ep.episodeKey, conversationKey: 'telegram:150870', attempt: 3, mintedAt: Date.now(), sentAt: Date.now(), checkBackAt: Date.now() + 180_000, state: 'sent', reason: null } } });
+    expect(rt.applyWakeRequest('telegram:150870', { action: 'already-woken', episode: ep })).toEqual({ outcome: 'already-sent' });
+    // An episode whose attempts are spent is reported, so the stopgap's own ladder takes it.
+    expect(rt.applyWakeRequest('telegram:150870', { action: 'use-episode', episode: ep })).toEqual({ outcome: 'noop' }); // attempt 3 still sent
+    entries.push({ origin: 'm1', data: { recordType: 'wake-intent', writerRole: 'server', conversationKey: 'telegram:150870', recordKey: 'w6', op: 'put', hlc: { physical: 1999, logical: 0, node: 'm1' }, body: { id: 'w6', episodeKey: ep.episodeKey, conversationKey: 'telegram:150870', attempt: 6, mintedAt: 1, sentAt: 1, checkBackAt: 2, state: 'lost', reason: null } } });
+    expect(rt.applyWakeRequest('telegram:150870', { action: 'use-episode', episode: ep })).toEqual({ outcome: 'attempts-spent' });
+    rt.stop();
+  });
+
+  it('Codex capture reads task_complete from the session’s rollout into the same queue', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pm-codexrt-'));
+    const rollout = path.join(dir, 'rollout.jsonl');
+    fs.writeFileSync(rollout, '');
+    const { d } = deps({
+      runningSessions: () => [{ id: 'inc-2', tmuxSession: 'echo-c', telegramTopicId: 7, framework: 'codex-cli', startedAt: new Date(0).toISOString() }],
+      latestRolloutPath: (c) => (c === '7' ? rollout : null),
+    });
+    const rt = buildCaptureRuntime(d);
+    expect(rt.codex!.poll()).toBe(0); // first look starts at the end
+    fs.appendFileSync(rollout, JSON.stringify({ timestamp: '2026-11-29T04:00:00.000Z', type: 'event_msg', payload: { type: 'task_complete', turn_id: 't1', last_agent_message: 'done' } }) + '\n');
+    expect(rt.codex!.poll()).toBe(1);
+    const seen: string[] = [];
+    await rt.queue.consume(async (e) => { seen.push(`${e.conversationKey}|${e.framework}|${e.lastMessage}`); return true; });
+    expect(seen).toEqual(['telegram:7|codex-cli|done']);
+    rt.stop();
+  });
+
+  it('the lease pass writes a heartbeat on the lease holder only, and nothing while off', async () => {
+    let lease = true; let on = true;
+    const { d, written } = deps({ holdsLease: () => lease, enabled: () => on });
+    const rt = buildCaptureRuntime(d);
+    await rt.leasePass();
+    expect(written.filter((w) => w.type === 'momentum-state').map((w) => w.body)).toMatchObject([{ kind: 'heartbeat', passComplete: true }]);
+    lease = false; await rt.leasePass();
+    on = false; lease = true; await rt.leasePass();
+    expect(written.filter((w) => w.type === 'momentum-state')).toHaveLength(1);
+    rt.stop();
+  });
+
+  it('an enrolled project idle with no episode is woken: the stopgap request opens one and the wake pass sends it', async () => {
+    const { planWakeRequest } = await import('../../src/core/MomentumStopgapBridge.js');
+    const KEY = 'telegram:150870';
+    const entries: Array<{ origin: string; data: Record<string, unknown> }> = [{ origin: 'm1', data: { recordType: 'milestone-node', writerRole: 'project-session', conversationKey: KEY, recordKey: 'n', op: 'put', hlc: { physical: 1, logical: 0, node: 'm1' }, body: { conversationKey: KEY, nodeId: 'n1', parentId: null, title: 't', result: 'r', check: { type: 'pr-merged', spec: '4081' }, target: '2026-11-30T00:00:00Z', forecast: 'f', status: 'active', confidence: 'high', dependsOn: [] } } }];
+    let seq = 10;
+    const claims: string[] = [];
+    const { d } = deps({
+      union: () => ({ complete: true, entries: entries as never }),
+      write: (r) => { entries.push({ origin: 'm1', data: { recordType: r.type, writerRole: 'server', conversationKey: r.conversationKey, body: r.body, recordKey: `${r.type}:${r.keyParts.join('/')}`, hlc: { physical: Date.now() + ++seq, logical: 0, node: 'm1' }, op: 'put' } }); return { outcome: 'emitted' }; },
+      readers: { pr: async () => ({ ok: true, fingerprint: 'OPEN:a' }) as never },
+      cosClaim: async (i) => { claims.push(i.payload.text); return { outcome: 'started' }; },
+    });
+    const rt = buildCaptureRuntime(d);
+    await rt.capture.reassess(KEY); // first look
+    await rt.capture.reassess(KEY); // nothing moved: stalled, but a re-assessment never opens an episode
+    expect(await rt.wake.tick()).toMatchObject({ sent: 0 });
+    const plan = planWakeRequest(entries as never, KEY, { idleStartMs: Date.now() - 25 * 60_000 }, { now: Date.now(), intervalMs: 180_000, turnState: 'idle' });
+    expect(plan.action).toBe('open-episode');
+    expect(rt.applyWakeRequest(KEY, plan).outcome).toBe('emitted');
+    expect(await rt.wake.tick()).toMatchObject({ sent: 1 });
+    expect(claims[0]).toContain('[momentum-episode');
+    rt.stop();
+  });
 });
+

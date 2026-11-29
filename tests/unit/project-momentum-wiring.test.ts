@@ -180,5 +180,22 @@ describe('Project Momentum wiring — S5 typed checks', () => {
     expect(r).toContain("if (!read.complete || !foldProjectMomentum(k, read.entries).nodes.some((n) => n.nodeId === nodeId)) return false;");
     expect(r).toContain('setEnvAllowlist: ctx.projectMomentumChecks ? (k, names) => writeEnvAllowlist(ctx.config.stateDir, k, names) : undefined,');
   });
+
+  it('S6/S7: the runtime starts capture with the Stop hook, the Chief of Staff claim, the read-only Codex rollout lookup and the stopgap apply', () => {
+    const rt = read('src/server/projectMomentumRuntime.ts');
+    expect(rt).toContain('const cap = buildCaptureRuntime({');
+    // The production default for Codex capture is the read-only lookup (no certified-store change).
+    expect(rt).toContain('latestRolloutPath: d.codexRolloutFor ?? ((lookup) =>');
+    expect(rt).toContain('new MomentumRolloutLookup(d.config.stateDir)');
+    expect(rt).toContain('applyWakeRequest: cap.applyWakeRequest');
+    const s = read('src/commands/server.ts');
+    expect(s).toContain("subscribeStop: (cb) => { hookEventReceiver.on('Stop', cb as never); }");
+    expect(s).toContain('_projectMomentumApplyWake = _pmRt.applyWakeRequest;');
+    expect(s).toContain('projectMomentumApplyWake: _projectMomentumApplyWake');
+    expect(s).toContain('const dup = wakeLedger.check(text);');
+    expect(read('src/server/routes.ts')).toContain('mountProjectMomentumStopgapRoutes(router, {');
+    // The read-only lookup never opens the store for writing.
+    expect(read('src/core/MomentumRolloutLookup.ts')).toContain('{ readonly: true, fileMustExist: true }');
+  });
 });
 

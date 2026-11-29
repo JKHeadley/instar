@@ -1977,6 +1977,7 @@ export class AgentServer {
     projectMomentumJudge?: import('../core/MomentumJudgeService.js').MomentumJudgeService;
     /** Project Momentum typed checks (spec §5.2); absent while the feature is off. */
     projectMomentumChecks?: import('../core/MomentumCheckService.js').MomentumCheckService;
+    projectMomentumApplyWake?: (key: string, plan: import('../core/MomentumStopgapBridge.js').WakeRequestPlan) => { outcome: string };
     /** identity-security piece 2b: the owner record on this machine (GET /owner-record). */
     ownerRecord?: () => import('./ownerRecordRoutes.js').OwnerRecordRouteDeps | null;
     /** Work Board (docs/specs/work-board-asks.md): the runtime (null while off) and the seams it reads late. */
@@ -7231,6 +7232,7 @@ export class AgentServer {
       projectMomentumWaitCheck: options.projectMomentumWaitCheck ?? null,
       projectMomentumJudge: options.projectMomentumJudge ?? null,
       projectMomentumChecks: options.projectMomentumChecks ?? null,
+      projectMomentumApplyWake: options.projectMomentumApplyWake ?? null,
       ownerRecord: options.ownerRecord ?? null,
       workBoard: options.workBoard ?? null,
       workBoardLate: options.workBoardLate ?? null,

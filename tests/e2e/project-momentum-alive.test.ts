@@ -1,0 +1,99 @@
+/** Production-path proof for Project Momentum's routes (docs/specs/project-momentum-registry-additions.md §7):
+ * AgentServer mounts the read route and the stopgap routes from the same options server.ts passes. With
+ * `projectMomentum.enabled` true, the read route and the enrolled/coverage routes answer 200 and a wake request opens
+ * an episode through the real capture runtime; with the flag false, the read route is 503, the enrolled list is empty
+ * and the wake request is 503 (so the stopgap wakes directly). No network call runs. */
+import { describe, it, expect, afterAll } from 'vitest';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import request from 'supertest';
+import type express from 'express';
+import { AgentServer } from '../../src/server/AgentServer.js';
+import { StateManager } from '../../src/core/StateManager.js';
+import { InitiativeTracker } from '../../src/core/InitiativeTracker.js';
+import { createMockSessionManager } from '../helpers/setup.js';
+import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
+import type { InstarConfig } from '../../src/core/types.js';
+import { buildCaptureRuntime } from '../../src/server/projectMomentumCaptureRuntime.js';
+import type { MomentumUnionEntry } from '../../src/core/ProjectMomentumFold.js';
+
+const KEY = 'telegram:150870';
+const servers: AgentServer[] = [];
+const dirs: string[] = [];
+const stops: Array<() => void> = [];
+
+function boot(enabled: boolean) {
+  const dir = fs.mkdtempSync(path.join(process.env.TMPDIR ?? os.tmpdir(), 'momentum-e2e-'));
+  dirs.push(dir);
+  const stateDir = path.join(dir, '.instar');
+  for (const d of ['state/sessions', 'state/jobs', 'logs']) fs.mkdirSync(path.join(stateDir, d), { recursive: true });
+  fs.writeFileSync(path.join(stateDir, 'config.json'), '{}');
+  const config = {
+    projectName: 'momentum-e2e', projectDir: dir, stateDir, port: 0, authToken: 'e2e-token', developmentAgent: true,
+    projectMomentum: { enabled },
+    sessions: { claudePath: '/usr/bin/echo', maxSessions: 1, defaultMaxDurationMinutes: 30, protectedSessions: [], monitorIntervalMs: 5_000 },
+    scheduler: { enabled: false, jobsFile: '', maxParallelJobs: 1 }, messaging: [], updates: {},
+  } as unknown as InstarConfig;
+  const sessionManager = createMockSessionManager() as any;
+  sessionManager.on = () => undefined;
+  sessionManager.listRunningSessions = () => [{ id: 'inc-1', tmuxSession: 'echo-project-momentum', telegramTopicId: 150870, framework: 'claude-code', startedAt: new Date(0).toISOString() }];
+  sessionManager.checkSessionWorkState = async () => 'idle';
+  // The momentum journal union, as the replicated store would serve it: one enrolled project whose newest
+  // assessment is a stall.
+  const now = Date.now();
+  const entries: MomentumUnionEntry[] = [
+    { origin: 'm1', data: { recordType: 'milestone-node', writerRole: 'project-session', conversationKey: KEY, recordKey: 'n', op: 'put', hlc: { physical: now - 3_600_000, logical: 0, node: 'm1' }, body: { conversationKey: KEY, nodeId: 'n1', parentId: null, title: 'Ship S7', result: 'PR merged', check: { type: 'pr-merged', spec: '4091' }, target: '2026-11-30T00:00:00Z', forecast: 'tonight', status: 'active', confidence: 'high', dependsOn: [] } } },
+    { origin: 'm1', data: { recordType: 'momentum-freshness', writerRole: 'server', conversationKey: KEY, recordKey: 'f', op: 'put', hlc: { physical: now - 300_000, logical: 0, node: 'm1' }, body: { conversationKey: KEY, at: now - 300_000, lastTurnEndAt: now - 1_500_000, verdict: 'stalled', stalledNodes: ['n1'], nextAssessmentAt: now - 60_000 } } },
+  ];
+  const union = () => ({ complete: true, entries });
+  let seq = 0;
+  // The same capture runtime server.ts starts, so the wake request applies through the real record path.
+  const rt = buildCaptureRuntime({
+    stateDir, enabled: () => enabled, holdsLease: () => true, union,
+    write: (r) => { entries.push({ origin: 'm1', data: { recordType: r.type, writerRole: 'server', conversationKey: r.conversationKey, recordKey: `${r.type}:${r.keyParts.join('/')}`, op: 'put', hlc: { physical: now + ++seq, logical: 0, node: 'm1' }, body: r.body } }); return { outcome: 'emitted' }; },
+    subscribeStop: null, runningSessions: sessionManager.listRunningSessions, readers: {}, scrub: (t) => ({ text: t }), checkpointRef: () => null,
+    cosClaim: null, isOwnerPaused: () => false, isParked: () => false, intervalMs: 180_000,
+  });
+  stops.push(rt.stop);
+  const server = new AgentServer({ config, sessionManager, state: new StateManager(stateDir), initiativeTracker: new InitiativeTracker(stateDir),
+    projectMomentumUnion: union, projectMomentumApplyWake: rt.applyWakeRequest } as never);
+  servers.push(server);
+  return { app: server.getApp() as express.Express, entries };
+}
+
+afterAll(async () => {
+  for (const s of stops) s();
+  for (const s of servers) await s.stop();
+  for (const d of dirs) SafeFsExecutor.safeRmSync(d, { recursive: true, force: true, operation: 'tests/e2e/project-momentum-alive.test.ts' });
+});
+
+const auth = { Authorization: 'Bearer e2e-token' };
+
+describe('Project Momentum — production wiring', () => {
+  it('on: the read route and the stopgap routes are alive, and a wake request opens an episode', async () => {
+    const { app, entries } = boot(true);
+    const view = await request(app).get(`/work/projects/${KEY}/momentum`).set(auth);
+    expect(view.status).toBe(200);
+    expect((await request(app).get('/work/projects/momentum/enrolled').set(auth)).body).toEqual({ enabled: true, keys: [KEY] });
+    const cov = await request(app).get('/work/projects/momentum/coverage').set(auth);
+    expect(cov.status).toBe(200);
+    expect(cov.body.projects[0]).toMatchObject({ key: KEY });
+    const wake = await request(app).post(`/work/projects/${KEY}/momentum/wake-request`).set(auth).send({ idleStartMs: Date.now() - 25 * 60_000 });
+    expect(wake.status).toBe(200);
+    expect(wake.body.action).toBe('open-episode');
+    expect(entries.some((e) => e.data.recordType === 'stop-record')).toBe(true);
+  });
+
+  it('off: the read route is 503, the enrolled list is empty, and the wake request is 503', async () => {
+    const { app } = boot(false);
+    expect((await request(app).get(`/work/projects/${KEY}/momentum`).set(auth)).status).toBe(503);
+    expect((await request(app).get('/work/projects/momentum/enrolled').set(auth)).body).toEqual({ enabled: false, keys: [] });
+    expect((await request(app).post(`/work/projects/${KEY}/momentum/wake-request`).set(auth).send({ idleStartMs: Date.now() })).status).toBe(503);
+  });
+
+  it('refuses a caller without the bearer token', async () => {
+    const { app } = boot(true);
+    expect((await request(app).get('/work/projects/momentum/enrolled')).status).toBe(401);
+  });
+});

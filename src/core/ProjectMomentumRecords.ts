@@ -298,6 +298,12 @@ export function validateSpendBlock(b: unknown): Record<string, unknown> {
 /** Agent-wide Momentum state under the agent-wide key: the judge outage (§5.3) or a tripwire trip (§10). */
 export function validateOutageState(b: unknown): Record<string, unknown> {
   const o = b as Record<string, unknown>;
+  if (o && typeof o === 'object' && o.kind === 'heartbeat') {
+    // The lease holder's Momentum pass heartbeat (S7): the stopgap resumes waking when it goes missing.
+    const okH = typeof o.at === 'string' && Number.isFinite(Date.parse(o.at)) && typeof o.passComplete === 'boolean' && (o.machine === undefined || (typeof o.machine === 'string' && o.machine.length <= 128));
+    if (!okH) throw new MomentumValidationError('body', 'a heartbeat');
+    return { kind: 'heartbeat', at: o.at, passComplete: o.passComplete, ...(o.machine ? { machine: o.machine } : {}) };
+  }
   if (o && typeof o === 'object' && o.kind === 'tripwire') {
     const okT = (o.judgmentType === 'wait' || o.judgmentType === 'done') && typeof o.why === 'string' && o.why.length <= 200 && typeof o.at === 'string' && Number.isFinite(Date.parse(o.at));
     if (!okT) throw new MomentumValidationError('body', 'a tripwire trip');

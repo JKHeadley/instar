@@ -12,9 +12,8 @@
  * E2E-PAIRING: EXEMPT — this slice adds no HTTP route; the capture and wake wiring is exercised by
  * tests/unit/projectMomentumCaptureRuntime.test.ts. The Tier-3 alive test for Momentum's routes is on the S9 task.
  *
- * Codex sessions report no Stop hook to the server, so their turn ends are not captured here (a gap stated in
- * the spec's As-built block). Their projects are still covered by the stopgap and the Chief of Staff's own
- * checks.
+ * Codex sessions report no Stop hook to the server: their turn ends come from the rollout's `task_complete`
+ * records (projectMomentumCodexCapture.ts), into the same queue.
  */
 import path from 'node:path';
 import { MomentumTurnEndQueue } from '../core/MomentumTurnEndQueue.js';
@@ -22,6 +21,11 @@ import { MomentumCaptureService, MomentumWakeService, latestFreshness, type Capt
 import type { MomentumUnionRead } from '../core/ProjectMomentumUnion.js';
 import type { SourceReading } from '../core/MomentumWaitCheck.js';
 import { DegradationReporter } from '../monitoring/DegradationReporter.js';
+import { MOMENTUM_AGENT_KEY } from '../core/ProjectMomentumRecords.js';
+import { startCodexCapture } from './projectMomentumCodexCapture.js';
+import { latestWake, MAX_WAKE_ATTEMPTS } from '../core/MomentumCaptureService.js';
+import { wakeIntentId } from '../core/MomentumStall.js';
+import type { WakeRequestPlan } from '../core/MomentumStopgapBridge.js';
 
 export interface CaptureRuntimeDeps {
   stateDir: string;
@@ -41,13 +45,16 @@ export interface CaptureRuntimeDeps {
   isParked: (conversationKey: string) => boolean;
   nextActionAllowedAt?: (conversationKey: string) => number | null;
   intervalMs: number;
+  machineId?: string;
+  /** Codex turn-end capture (CMT-2416): the newest rollout bound for a conversation since a session start. */
+  latestRolloutPath?: (conversationId: string, sinceMs: number, tmuxSession?: string) => string | null;
 }
 
 function report(what: string, reason: string, impact: string): void {
   try { DegradationReporter.getInstance().report({ feature: 'ProjectMomentum.capture', primary: 'Turn-end capture and stall wakes', fallback: what, reason: reason.slice(0, 300), impact }); } catch { /* @silent-fallback-ok: reporting must never break the timer */ }
 }
 
-export function buildCaptureRuntime(d: CaptureRuntimeDeps): { capture: MomentumCaptureService; wake: MomentumWakeService; queue: MomentumTurnEndQueue; freshAt: (key: string) => number | null; stop: () => void } {
+export function buildCaptureRuntime(d: CaptureRuntimeDeps): { capture: MomentumCaptureService; wake: MomentumWakeService; queue: MomentumTurnEndQueue; freshAt: (key: string) => number | null; codex: { poll: () => number; stop: () => void } | null; applyWakeRequest: (key: string, plan: WakeRequestPlan) => { outcome: string }; leasePass: () => Promise<void>; stop: () => void } {
   const queue = new MomentumTurnEndQueue(path.join(d.stateDir, 'project-momentum', 'turn-ends'));
   if (d.subscribeStop) {
     d.subscribeStop((payload) => {
@@ -101,11 +108,16 @@ export function buildCaptureRuntime(d: CaptureRuntimeDeps): { capture: MomentumC
   const drainTimer = setInterval(() => { capture.drain().catch((err) => report('drain failed', String((err as Error)?.message ?? err), 'Turn ends wait in the queue for the next drain.')); }, 30_000);
   drainTimer.unref?.();
   // The lease holder's due-assessment pass (§6): projects whose next assessment is due get re-assessed, then the wakes run.
+  const leasePass = async (): Promise<void> => {
+      if (!d.enabled() || !d.holdsLease()) return;
+      let complete = true;
+      for (const k of capture.dueKeys().slice(0, 50)) { if (!(await capture.reassess(k))) complete = false; }
+      if ((await wake.tick()) === null) complete = false;
+      // The lease holder's heartbeat (§5.3): the stopgap resumes waking enrolled projects when it goes missing.
+      d.write({ type: 'momentum-state', conversationKey: MOMENTUM_AGENT_KEY, keyParts: ['heartbeat'], body: { kind: 'heartbeat', at: new Date().toISOString(), passComplete: complete, ...(d.machineId ? { machine: d.machineId } : {}) } });
+  };
   const wakeTimer = setInterval(() => {
-    void (async () => {
-      if (d.enabled() && d.holdsLease()) for (const k of capture.dueKeys().slice(0, 50)) await capture.reassess(k);
-      await wake.tick();
-    })().catch((err) => report('wake pass failed', String((err as Error)?.message ?? err), 'Stall wakes resume at the next pass.'));
+    leasePass().catch((err) => report('wake pass failed', String((err as Error)?.message ?? err), 'Stall wakes resume at the next pass.'));
   }, d.intervalMs);
   wakeTimer.unref?.();
   const freshAt = (key: string): number | null => {
@@ -115,5 +127,44 @@ export function buildCaptureRuntime(d: CaptureRuntimeDeps): { capture: MomentumC
     const f = latestFreshness(r.entries, key);
     return typeof f?.at === 'number' ? f.at : null;
   };
-  return { capture, wake, queue, freshAt, stop: () => { clearInterval(drainTimer); clearInterval(wakeTimer); } };
+  const codex = d.latestRolloutPath
+    ? startCodexCapture({ stateDir: d.stateDir, enabled: d.enabled, queue, runningSessions: d.runningSessions, latestRolloutPath: d.latestRolloutPath })
+    : null;
+  /**
+   * Apply a stopgap wake request the bridge planned (§5.3). Every record is minted here, never taken from the client.
+   * - use-episode: nothing to write; the wake pass sends the episode's wake under its usual brakes.
+   * - open-episode: the stall rule held, so the episode is opened for the wake pass.
+   * - already-woken: the stopgap woke the session directly. An open intent not yet sent is recorded as sent by the
+   *   stopgap; one already sent stays as it is; otherwise a new attempt is recorded as sent. Its check-back follows.
+   */
+  const applyWakeRequest = (key: string, plan: WakeRequestPlan): { outcome: string } => {
+    if (plan.action === 'refused') return { outcome: 'refused' };
+    const r = d.union();
+    if (!r.complete) return { outcome: 'union-incomplete' };
+    if (plan.action === 'use-episode') {
+      // Momentum has spent this episode's attempts: say so, so the stopgap's own ladder (one wake, one retry, the
+      // Chief of Staff alarm) takes the project instead of it going quiet.
+      const last = latestWake(r.entries, key, plan.episode.episodeKey);
+      const spent = !!last && last.attempt >= MAX_WAKE_ATTEMPTS && last.state !== 'sent' && last.state !== 'minted' && last.state !== 'declined';
+      return { outcome: spent ? 'attempts-spent' : 'noop' };
+    }
+    const isNew = plan.action === 'open-episode' || !r.entries.some((e) => e.data.recordType === 'stop-record' && (e.data.body as { episodeKey?: string } | undefined)?.episodeKey === plan.episode.episodeKey);
+    if (isNew) {
+      const w = d.write({ type: 'stop-record', conversationKey: key, keyParts: ['stop', plan.episode.episodeKey], body: { ...plan.episode, excerpt: null, checkpointRef: null } });
+      if (w.outcome !== 'emitted') return w;
+    }
+    if (plan.action === 'open-episode') return { outcome: 'emitted' };
+    const now = Date.now();
+    const prior = latestWake(r.entries, key, plan.episode.episodeKey);
+    // Momentum's own wake sent and not yet checked back, or minted moments ago (the wake pass may be inside its claim
+    // right now). The stopgap's own earlier direct wake doesn't block its retry: that is a new attempt.
+    const momentumOwn = prior && prior.reason !== 'stopgap-direct';
+    if (prior && momentumOwn && (prior.state === 'sent' || (prior.state === 'minted' && now - prior.mintedAt < d.intervalMs))) return { outcome: 'already-sent' };
+    const attempt = prior && prior.state === 'minted' ? prior.attempt : (prior?.attempt ?? 0) + 1;
+    return d.write({ type: 'wake-intent', conversationKey: key, keyParts: ['wake', wakeIntentId(plan.episode.episodeKey, attempt)], body: {
+      id: wakeIntentId(plan.episode.episodeKey, attempt), episodeKey: plan.episode.episodeKey, conversationKey: key, attempt,
+      mintedAt: prior?.mintedAt ?? now, sentAt: now, checkBackAt: now + d.intervalMs, state: 'sent', reason: 'stopgap-direct',
+    } });
+  };
+  return { capture, wake, queue, freshAt, codex, applyWakeRequest, leasePass, stop: () => { clearInterval(drainTimer); clearInterval(wakeTimer); codex?.stop(); } };
 }

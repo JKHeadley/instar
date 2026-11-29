@@ -37,7 +37,7 @@ export const REASSESS_MAX_MS = 60 * 60_000;
 /** A wake goes out only on an assessment newer than this, well inside the attempt path's 30-minute lagging-fold window. */
 export const FRESH_FOR_WAKE_MS = 15 * 60_000;
 
-export interface CaptureRecord { type: 'momentum-freshness' | 'stop-record' | 'wake-intent'; conversationKey: string; keyParts: string[]; body: Record<string, unknown> }
+export interface CaptureRecord { type: 'momentum-freshness' | 'stop-record' | 'wake-intent' | 'momentum-state'; conversationKey: string; keyParts: string[]; body: Record<string, unknown> }
 
 export interface CaptureDeps {
   enabled: () => boolean;
@@ -288,7 +288,7 @@ export function claimVerdict(out: ClaimOutcome): { sent: boolean; reason: string
   return { sent: false, reason: (out.reason ?? out.outcome).slice(0, 200) };
 }
 
-function latestWake(entries: ReadonlyArray<MomentumUnionEntry>, key: string, episodeKey: string): (WakeIntent & { refusedAt?: number }) | null {
+export function latestWake(entries: ReadonlyArray<MomentumUnionEntry>, key: string, episodeKey: string): (WakeIntent & { refusedAt?: number }) | null {
   let best: Latest<Record<string, unknown>> | null = null;
   for (const v of latestBy(entries, 'wake-intent', key, (b) => (typeof b.id === 'string' && b.episodeKey === episodeKey ? b.id : null)).values()) {
     if (!best || Number(v.value.attempt) > Number(best.value.attempt) || (Number(v.value.attempt) === Number(best.value.attempt) && compareHlc(v.hlc, best.hlc) > 0)) best = v;
