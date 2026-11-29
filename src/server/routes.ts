@@ -23852,6 +23852,8 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
     return effectiveDisplay(currentAgentDisplay({ liveConfig: ctx.liveConfig, config: ctx.config as unknown as Record<string, unknown> }), override);
   };
   const ORIGIN_LOOKUP_BUDGET_MS = 750;
+  // The agent name the origin line starts with, as in the Telegram and Slack footers.
+  const originAgentName = ctx.config.projectName ?? 'agent';
   const joinTelegramOrigin = async (topicId: number, rows: ReadonlyArray<Record<string, unknown>>,
     _unused: null): Promise<Array<Record<string, unknown>>> => {
     const display = telegramOriginDisplay(topicId);
@@ -23882,17 +23884,17 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
       if (m.fromUser !== false) return { ...m };
       const hit = found?.get(String(m.messageId));
       let origin: DeviceOriginRow;
-      if (found === null) origin = deviceOriginRow(null, display, !(store && chatId) ? 'not-found' : lookupFailure);
-      else if (!hit) origin = deviceOriginRow(null, display, 'not-found');
-      else if (hit.state === 'ambiguous') origin = deviceOriginRow(null, display, 'ambiguous');
-      else if (hit.state !== 'found' || !hit.producer) origin = deviceOriginRow(null, display, 'not-retained');
+      if (found === null) origin = deviceOriginRow(null, display, !(store && chatId) ? 'not-found' : lookupFailure, originAgentName);
+      else if (!hit) origin = deviceOriginRow(null, display, 'not-found', originAgentName);
+      else if (hit.state === 'ambiguous') origin = deviceOriginRow(null, display, 'ambiguous', originAgentName);
+      else if (hit.state !== 'found' || !hit.producer) origin = deviceOriginRow(null, display, 'not-retained', originAgentName);
       else {
         const p = hit.producer as Partial<TelegramOriginProducer>;
         const evidence = p.machine && p.harness && p.model ? validateMessageOriginEvidence(originEvidenceFromProducer({
           producerKind: p.producerKind ?? 'session', originMachineId: String(p.originMachineId ?? ''), originMachineName: String(p.originMachineName ?? ''),
           harnessName: p.harnessName ?? null, machine: p.machine, harness: p.harness, model: p.model,
         } as TelegramOriginProducer, now)) : null;
-        origin = evidence ? deviceOriginRow(evidence, display) : deviceOriginRow(null, display, 'not-retained');
+        origin = evidence ? deviceOriginRow(evidence, display, 'not-recorded', originAgentName) : deviceOriginRow(null, display, 'not-retained', originAgentName);
       }
       return { ...m, origin };
     });
@@ -24031,7 +24033,15 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
         }, TOPIC_HISTORY_POOL_TIMEOUT_MS);
         const b = (r.ok ? r.result : null) as Record<string, unknown> | null;
         if (!b || b.ok !== true) { res.status(r.ok ? 400 : 502).json({ error: `That machine could not return the row (${String(b?.reason ?? r.reason ?? 'refused')})` }); return; }
-        const msgs = Array.isArray(b.messages) ? (b.messages as Array<Record<string, unknown>>).map((m) => ({ ...m, machine })) : [];
+        // A peer's origin row is re-checked and its display and line rebuilt here, as on the pool page read.
+        const display = telegramOriginDisplay(topicId);
+        const msgs = Array.isArray(b.messages) ? (b.messages as Array<Record<string, unknown>>)
+          .filter((m) => m !== null && typeof m === 'object' && !Array.isArray(m)).map((m) => {
+          const out: Record<string, unknown> = { ...m, machine };
+          if (m.fromUser !== false || !(isDevice || req.query.includeOrigin === '1')) delete out.origin;
+          else out.origin = validateDeviceOriginRow(m.origin, display, originAgentName) ?? deviceOriginRow(null, display, 'other-machine', originAgentName);
+          return out;
+        }) : [];
         res.json({ topicId, machine, via: 'signed', messages: isDevice ? stripViewSignatures(msgs) : msgs, rowTruncated: b.rowTruncated });
       } catch (err) {
         const reason = operatorError(err, ctx.config.stateDir);
@@ -24110,7 +24120,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
         const m = rows[i];
         if (m.machine === self) { rows[i] = ownByKey.get(keyOf(m)) ?? m; continue; }
         if (m.fromUser !== false) { delete m.origin; continue; }
-        m.origin = validateDeviceOriginRow(m.origin, display) ?? deviceOriginRow(null, display, 'other-machine');
+        m.origin = validateDeviceOriginRow(m.origin, display, originAgentName) ?? deviceOriginRow(null, display, 'other-machine', originAgentName);
         const mine = ownByKey.get(keyOf(m)) as Record<string, unknown> | undefined;
         if (mine && (mine.origin as { recorded?: unknown } | undefined)?.recorded !== true && (m.origin as { recorded?: unknown }).recorded === true) mine.origin = m.origin;
       }
