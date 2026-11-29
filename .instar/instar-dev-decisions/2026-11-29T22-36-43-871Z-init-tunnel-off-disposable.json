@@ -1,0 +1,65 @@
+{
+  "ts": "2026-11-29T22:36:43.871Z",
+  "slug": "init-tunnel-off-disposable",
+  "headCommit": "4e5df33dedfb929e3af108c9c3503e4094943ddf",
+  "suggestedTier": 1,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 1,
+  "loc": 23,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/core/ThrowawayAgentGuard.ts"
+    ],
+    "addedLines": 22,
+    "deletedLines": 1
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Small safety-default change: a newly created disposable agent (temp folder, expiry record, test-deploys, test-as-self home) starts with its public tunnel off. It removes exposure and adds no decision authority; existing agents and --keep are unchanged, and a revert restores the old default.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-11-29T22-34-37-111Z-init-tunnel-off-disposable-b65fcd60.json",
+      "hash": "4001397cc7ed7e993bfd41959f4187d84b8f6221",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/init-tunnel-off-disposable.md",
+      "hash": "776d62caaf0a06cc78fc6e237b904fa9586a2c22",
+      "stagedHash": "776d62caaf0a06cc78fc6e237b904fa9586a2c22"
+    },
+    "spec": null,
+    "template": "a33b7e354c2b936bb350305efddc4de1f6e1d658",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "Second-pass review": {
+        "present": true,
+        "chars": 836
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/core/ThrowawayAgentGuard.ts",
+        "added": 22,
+        "deleted": 1,
+        "baseBlob": "ca67fc020e342950885f9a8070111a6ad44f1ee8",
+        "stagedBlob": "58ccf85cbd347287b7bccef8c36c78cef11f8539"
+      }
+    ]
+  }
+}

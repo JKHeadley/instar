@@ -18,6 +18,7 @@ import {
   checkThrowawayExpiry,
   classifyLocation,
   decideInitPosture,
+  applyInitPosture,
   expiredMarkerPath,
   isHomeSandboxed,
   isThrowawayExpired,
@@ -184,6 +185,45 @@ describe('init posture', () => {
   it('--expires-in at a normal location records an expiry', () => {
     const p = decideInitPosture({ projectDir: real, interactive: true, expiresIn: '6h', env: { HOME } as NodeJS.ProcessEnv, accountHome: HOME, now });
     expect(p.throwawayAgent?.expiresAt).toBe('2026-10-27T06:00:00.000Z');
+  });
+});
+
+describe('init posture: public tunnel default', () => {
+  const real = path.join(HOME, 'not-a-temp-agent-xyz');
+  const now = new Date('2026-10-27T00:00:00Z');
+  const env = { HOME } as NodeJS.ProcessEnv;
+
+  it('an ordinary agent keeps the tunnel default (no tunnel change recorded)', () => {
+    expect(decideInitPosture({ projectDir: real, interactive: true, env, accountHome: HOME, now }).tunnelOff).toBeUndefined();
+    expect(decideInitPosture({ projectDir: real, interactive: false, env, accountHome: HOME, now }).tunnelOff).toBeUndefined();
+  });
+
+  it('a temp-folder agent, an --expires-in agent and a .instar/test-deploys agent start with the tunnel off', () => {
+    expect(decideInitPosture({ projectDir: path.join(tmp, 'rtcheck'), interactive: true, env, accountHome: HOME, now }).tunnelOff).toBe(true);
+    expect(decideInitPosture({ projectDir: real, interactive: true, expiresIn: '6h', env, accountHome: HOME, now }).tunnelOff).toBe(true);
+    const deploy = path.join(HOME, '.instar', 'test-deploys', 'practice-1');
+    expect(decideInitPosture({ projectDir: deploy, interactive: true, env, accountHome: HOME, now }).tunnelOff).toBe(true);
+  });
+
+  it('the test-as-self skill recipe home (~/.instar/agents/test-as-self-<timestamp>) starts with the tunnel off; a lookalike name does not', () => {
+    const recipe = path.join(HOME, '.instar', 'agents', 'test-as-self-20261129-133000');
+    expect(decideInitPosture({ projectDir: recipe, interactive: true, env, accountHome: HOME, now }).tunnelOff).toBe(true);
+    const lookalike = path.join(HOME, '.instar', 'agents', 'test-as-selfish');
+    expect(decideInitPosture({ projectDir: lookalike, interactive: true, env, accountHome: HOME, now }).tunnelOff).toBeUndefined();
+  });
+
+  it('--keep is the explicit exemption even in a temp folder', () => {
+    expect(decideInitPosture({ projectDir: path.join(tmp, 'kept'), interactive: true, keep: true, env, accountHome: HOME, now }).tunnelOff).toBeUndefined();
+  });
+
+  it('applyInitPosture turns an enabled tunnel off, keeps its other fields, and is idempotent', () => {
+    const dir = makeAgent(path.join(tmp, 'tun'), { tunnel: { enabled: true, type: 'quick' } });
+    applyInitPosture(dir, { tunnelOff: true });
+    const cfgPath = path.join(dir, '.instar', 'config.json');
+    expect(JSON.parse(fs.readFileSync(cfgPath, 'utf-8')).tunnel).toEqual({ enabled: false, type: 'quick' });
+    // Idempotent: applying twice leaves the same result.
+    applyInitPosture(dir, { tunnelOff: true });
+    expect(JSON.parse(fs.readFileSync(cfgPath, 'utf-8')).tunnel).toEqual({ enabled: false, type: 'quick' });
   });
 });
 

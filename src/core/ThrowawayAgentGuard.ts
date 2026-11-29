@@ -318,6 +318,18 @@ export interface InitPostureInput {
 export interface InitPosture {
   autostart?: { autoInstall: false; reason: string };
   throwawayAgent?: ThrowawayRecord;
+  /** A disposable agent starts with its public tunnel off (init otherwise writes enabled:true). */
+  tunnelOff?: true;
+}
+
+/**
+ * True when the project sits inside an agent home's `.instar/test-deploys/` (disposable test deploys),
+ * or is a home the test-as-self skill recipe made (`test-as-self-<timestamp>` directory name).
+ */
+function initUnderTestDeploys(projectDir: string): boolean {
+  const marker = `${path.sep}.instar${path.sep}test-deploys${path.sep}`;
+  const candidates = [path.resolve(projectDir), canonicalPath(projectDir)];
+  return candidates.some((p) => (p + path.sep).includes(marker) || /^test-as-self-\d/.test(path.basename(p)));
 }
 
 /** Pure: what `instar init` records for a NEWLY created config. */
@@ -352,14 +364,23 @@ export function decideInitPosture(input: InitPostureInput): InitPosture {
       reasons: c.reasons.includes('project-under-temp') ? c.reasons : ['expires-in'],
     };
   }
+  // A disposable agent (expiring record, temp folder, or a test deploy) must not open a public
+  // tunnel by default. --keep is the explicit "this is a real agent" exemption.
+  if (!input.keep && (out.throwawayAgent?.expiresAt !== undefined || initUnderTestDeploys(input.projectDir))) {
+    out.tunnelOff = true;
+  }
   return out;
 }
 
 export function applyInitPosture(projectDir: string, posture: InitPosture): boolean {
-  if (!posture.autostart && !posture.throwawayAgent) return false;
+  if (!posture.autostart && !posture.throwawayAgent && !posture.tunnelOff) return false;
   return patchConfig(projectDir, (cfg) => {
     if (posture.autostart) cfg.autostart = posture.autostart;
     if (posture.throwawayAgent) cfg.throwawayAgent = posture.throwawayAgent;
+    if (posture.tunnelOff) {
+      const t = (cfg.tunnel && typeof cfg.tunnel === 'object') ? cfg.tunnel as Record<string, unknown> : {};
+      cfg.tunnel = { ...t, enabled: false };
+    }
     return true;
   });
 }
