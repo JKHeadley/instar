@@ -26163,6 +26163,14 @@ export async function startServer(options: StartOptions): Promise<void> {
       // session with one that has room, or refuse when none does. Same switch
       // and walled predicate as the rescue; no Codex accounts → unchanged.
       sessionManager.setCodexSpawnAccountResolver((context) => wallRescue.codexSpawnAccount(context));
+      // Framework match at spawn (2026-11-28, Mama topic 144319): a caller-supplied account or
+      // home from another framework is dropped and placement re-selects for the session's own.
+      sessionManager.setAccountFrameworkLookup((ref) => {
+        const norm = (h: string) => path.resolve(h.replace(/^~(?=$|\/)/, os.homedir()));
+        const hit = subscriptionPool.list().find((a) => (ref.accountId !== undefined && a.id === ref.accountId)
+          || (ref.configHome !== undefined && typeof a.configHome === 'string' && a.configHome.length > 0 && norm(a.configHome) === norm(ref.configHome)));
+        return hit?.framework ?? null;
+      });
       // A Codex conversation moved onto an account's home is looked for in every
       // Codex account home, so its resume finds the conversation there.
       sessionManager.setCodexAccountHomesResolver(() => subscriptionPool.list()
@@ -36493,7 +36501,10 @@ export async function startServer(options: StartOptions): Promise<void> {
         conversationGraphDefault=new ConversationGraphDefault({stateDir:config.stateDir,agentId:graphStorageConfig?.agentId??config.projectName,stagingDiskQuotaBytes:graphStorageConfig?.storage?.stagingDiskQuotaBytes,instanceLock:singleInstanceLock,secrets:new SecretStore({stateDir:config.stateDir,forceFileKey:config.secrets?.forceFileKey}),genesisMembers:()=>config.multiMachine?.conversationGraph?.genesisMembers,scopeVerifier,telegramChatId:String((originTelegramConfig?.config as {chatId?:unknown}|undefined)?.chatId??''),fleet,onRuntime:runtime=>{conversationGraphReplicationRuntime=runtime;graphDelegationManager.publish(runtime);}});
         stopGraphDelegationSubscription=conversationGraphDefault.subscribeRuntime(runtime=>graphDelegationManager.publish(runtime));
         await conversationGraphDefault.restore();conversationGraphDefault.start();
-      }catch{DegradationReporter.getInstance().report({feature:'Conversations.ownedDefault',primary:'Restore authenticated owned custody',fallback:'Keep unresolved state for authenticated recovery',reason:'owned-custody-restore-unavailable',impact:'Conversations remains pending; no replacement genesis is inferred',internalOnly:true});}
+      }catch(error){
+        // Name the cause: this catch used to drop it, and 48 boots in a row failed with no way to tell why (2026-11-28).
+        const code=await import('../server/ConversationGraphDefault.js').then(m=>m.restoreFailureCode(error),()=>'unrecognized-error');
+        DegradationReporter.getInstance().report({feature:'Conversations.ownedDefault',primary:'Restore authenticated owned custody',fallback:'Keep unresolved state for authenticated recovery',reason:'owned-custody-restore-unavailable',impact:`Conversations remains pending; no replacement genesis is inferred (cause: ${code})`,internalOnly:true});}
     }
 
     })();

@@ -72,7 +72,7 @@ import { isMessagePosition, isReaderKey, CATCH_UP_PAGE, accessRefOf, canonicalCo
 import { isConversationListPinsEnabled, MAX_LIST_PINS_PER_READER, type ConversationListPinStore, type PinnedRef } from '../core/ConversationListPins.js';
 import type { ResolvedPerson } from '../core/MobilePeople.js';
 import { mediaOffBody } from './mobileMediaOff.js';
-import { AppCreationHierarchyProjection, type AppHierarchyFields, type CreationHierarchySource, type CreationHierarchyScope } from './appCreationHierarchy.js';
+import { AppCreationHierarchyProjection, confirmedProjectFor, type AppHierarchyFields, type CreationHierarchySource, type CreationHierarchyScope } from './appCreationHierarchy.js';
 import { normalizeCreationParentRef, type AppCreationContext } from '../core/AppCreationContext.js';
 import {
   checkSignedFiles, claimMediaUploads, mediaRecordTooLarge, preflightMediaAttachments, publishMediaMessage, signedFileHashParts,
@@ -101,6 +101,7 @@ export interface ConversationListRow {
   readUpTo?: { atMs: number; id: string } | null;
   /** Chief of Staff tree (docs/specs/chief-of-staff-topic.md §1.4): the parent conversation key; owner-role callers only. Older apps ignore it. */
   parentConversationKey?: string | null;
+  projectConversationKey?: string;
   creationSource?: AppHierarchyFields['creationSource'];
   hierarchyState?: AppHierarchyFields['hierarchyState'];
 }
@@ -246,6 +247,7 @@ async function fetchPeers<T>(
 }
 
 export interface MobileConversationRouteDeps {
+  historyAcquisition?: import('./historyAcquisitionRoutes.js').HistoryAcquisitionChat;
   config: InstarConfig;
   /** SEC-164 §4.5: posts the fixed removed-key notice into the conversation. Absent ⇒ no notice. */
   credentialNotice?: ((input: { conversationKey: string; messageId: string }) => void) | null;
@@ -745,11 +747,17 @@ export function createMobileConversationRouter(deps: MobileConversationRouteDeps
     const rowKey = (r: ConversationListRow): string => (r.platform === 'app' ? `app:${String(r.id)}` : `${r.platform}:${String(r.id)}`);
     const scope = ownerMetadata(req) ? creationScope(req) : null;
     const withTree = (rows: ConversationListRow[]): ConversationListRow[] => rows.map((r) => {
-      if (r.platform === 'app') {
-        const { parentConversationKey: _parent, creationSource: _source, hierarchyState: _state, ...ordinary } = r;
-        return scope && creationProjection ? { ...ordinary, ...creationProjection.fields(String(r.id), scope) } : ordinary;
+      const { projectConversationKey: _project, ...base } = r;
+      let row: ConversationListRow = base;
+      if (base.platform === 'app') {
+        const { parentConversationKey: _parent, creationSource: _source, hierarchyState: _state, ...ordinary } = base;
+        row = scope && creationProjection ? { ...ordinary, ...creationProjection.fields(String(base.id), scope) } : ordinary;
+      } else if (cosView?.parents.has(rowKey(base))) {
+        row = { ...base, parentConversationKey: cosView.parents.get(rowKey(base)) ?? null };
       }
-      return cosView?.parents.has(rowKey(r)) ? { ...r, parentConversationKey: cosView.parents.get(rowKey(r)) ?? null } : r;
+      const project = scope && confirmedProjectFor(rowKey(row), scope,
+        row.platform === 'app' ? row.parentConversationKey : undefined);
+      return project ? { ...row, projectConversationKey: project } : row;
     });
     const pinnedOut = (rows: ConversationListRow[]): Record<string, unknown> => {
       if (!cosView || !cosView.pinnedKey || cursor !== null) return {};
@@ -1182,6 +1190,18 @@ export function createMobileConversationRouter(deps: MobileConversationRouteDeps
           return;
         }
       } catch { /* @silent-fallback-ok — FAIL-OPEN: a classifier error routes the message normally, as on the Telegram path */ }
+    }
+    if (deps.historyAcquisition && msg.kind === 'message') {
+      let answer: 'ignored'|'refused'|'handled';
+      try { answer = await deps.historyAcquisition.handle(req, key, messageId, msg.text); }
+      catch { answer = 'refused'; } // Sensitive commands never fall through to ordinary agent dispatch.
+      if (answer !== 'ignored') {
+        const state = answer === 'handled' ? 'intercepted' : 'refused';
+        s.appendDelivery(key, messageId, state, seed);
+        finish(answer === 'handled' ? 200 : 403, {ok:answer === 'handled', outcome:state, conversationKey:key, eventId, messageId,
+          deliveryState:state, ...(answer === 'refused' ? {error:'private-owner-chat-required'} : {}), ...extras});
+        return;
+      }
     }
     // Routed (§2.4): a record naming another machine forwards the stored, signed event; a record mid-move
     // or a closed lease gate holds it; anything else is delivered here. Nothing in this path places.
