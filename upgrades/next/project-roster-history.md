@@ -4,7 +4,7 @@
 
 ## What Changed
 
-The read-only roster inventory can now keep a daily record. When `chiefOfStaff.rosterInventoryJournal` is switched on, the machine lease holder's Chief of Staff tick writes one run per UTC date to `.instar/state/project-roster-inventory.jsonl`, beside the registry it read. A run contains every row's class, its key and its project set. `GET /projects/roster-inventory/history` (master key only) works out what appeared, persisted or stopped being seen, separately for each registry machine, and gives a reason only when a run shows one. A run that could not read both lists never ends a disagreement. Each run also carries an independent cross-check of the comparison, and `scripts/project-roster-compare.mjs` prints it. The switch is off by default, and nothing is written into the Chief of Staff's shared records.
+The read-only roster inventory can now keep a daily record. When `chiefOfStaff.rosterInventoryJournal` is switched on, the machine lease holder's Chief of Staff tick writes one run per UTC date to `.instar/state/project-roster-inventory.jsonl`, beside the registry it read. When that run could not read both lists, it may try once more the same day. A run contains every row's class, its key and its project set. `GET /projects/roster-inventory/history` (master key only) works out what appeared, persisted or stopped being seen, separately for each registry machine, and gives a reason only when a run shows one. A run that could not read both lists never ends a disagreement. Each run also carries an independent cross-check of the comparison, and `scripts/project-roster-compare.mjs` prints it. The switch is off by default, and nothing is written into the Chief of Staff's shared records.
 
 ## What to Tell Your User
 

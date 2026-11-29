@@ -1,6 +1,6 @@
 /**
  * The project roster daily record writer and its independent cross-check (docs/specs/project-roster-shadow-inventory.md):
- * off by default, at most one run per UTC date, a marker that survives a restart, previousRunDate and
+ * off by default, one run per UTC date plus one retry after an incomplete run, a marker that survives a restart, previousRunDate and
  * previousWriteFailed, rotation, and a comparator verdict only when both sources were current.
  */
 import { afterEach, describe, expect, it } from 'vitest';
@@ -122,6 +122,66 @@ describe('ProjectRosterJournal', () => {
     fs.renameSync(rosterHistoryPath(stateDir), `${rosterHistoryPath(stateDir)}.1`);
     fs.writeFileSync(rosterHistoryPath(stateDir), '');
     expect(make().due()).toBe(false);
+  });
+
+  it('an incomplete first run allows one retry the same day, and no more', () => {
+    let fail = true;
+    const { stateDir } = setup();
+    let now = new Date('2026-11-28T08:00:00Z');
+    const read = () => readLocalRosterInventory({
+      tracker: { list: () => projects.map((p) => ({ ...p, telegramTopicId: p.telegramTopicId as string, title: p.title as string })), readStatus: () => ({ store: 'json', loadError: null, dropped: 0 }) },
+      loop: { rosterBindingsComplete: () => (fail ? null : bindings) }, selfId: 'm_a', holder: 'm_a', epoch: 4, holdsHere: true, now: () => now,
+    });
+    const make = () => new ProjectRosterJournal({ stateDir, enabled: () => true, machineId: () => 'm_a', epoch: () => 4, read, now: () => now });
+    fail = false; expect(make().record()).toBe('recorded'); // 28 Nov, complete
+    now = new Date('2026-11-29T08:00:00Z'); fail = true;
+    const j = make();
+    expect(j.record()).toBe('recorded'); // 29 Nov, incomplete
+    expect(j.due()).toBe(true);
+    expect(make().due()).toBe(true); // also after a restart
+    now = new Date('2026-11-29T09:00:00Z');
+    expect(j.record()).toBe('recorded'); // the one retry, still incomplete
+    expect(j.due()).toBe(false);
+    expect(j.record()).toBe('already-recorded');
+    const lines = parseHistory(fs.readFileSync(rosterHistoryPath(stateDir), 'utf8')).lines;
+    expect(lines.map((l) => [l.date, l.complete, l.previousRunDate])).toEqual([['2026-11-28', true, null], ['2026-11-29', false, '2026-11-28'], ['2026-11-29', false, '2026-11-28']]);
+  });
+
+  it('a complete retry the same day wins under the winner rule, and ends the day', () => {
+    let fail = true;
+    const { stateDir } = setup();
+    const now = new Date('2026-11-29T08:00:00Z');
+    const read = () => readLocalRosterInventory({
+      tracker: { list: () => projects.map((p) => ({ ...p, telegramTopicId: p.telegramTopicId as string, title: p.title as string })), readStatus: () => ({ store: 'json', loadError: null, dropped: 0 }) },
+      loop: { rosterBindingsComplete: () => (fail ? null : bindings) }, selfId: 'm_a', holder: 'm_a', epoch: 4, holdsHere: true, now: () => now,
+    });
+    const j = new ProjectRosterJournal({ stateDir, enabled: () => true, machineId: () => 'm_a', epoch: () => 4, read, now: () => now });
+    expect(j.record()).toBe('recorded');
+    fail = false;
+    expect(j.record()).toBe('recorded');
+    expect(j.due()).toBe(false);
+    const h = readHistory(fs.readFileSync(rosterHistoryPath(stateDir), 'utf8'));
+    expect(h.winners).toHaveLength(1);
+    expect(h.winners[0].complete).toBe(true);
+  });
+
+  it('a rotation between the first run and the retry still counts both, and keeps the day before', () => {
+    let fail = false;
+    const { stateDir } = setup();
+    let now = new Date('2026-11-28T08:00:00Z');
+    const read = () => readLocalRosterInventory({
+      tracker: { list: () => projects.map((p) => ({ ...p, telegramTopicId: p.telegramTopicId as string, title: p.title as string })), readStatus: () => ({ store: 'json', loadError: null, dropped: 0 }) },
+      loop: { rosterBindingsComplete: () => (fail ? null : bindings) }, selfId: 'm_a', holder: 'm_a', epoch: 4, holdsHere: true, now: () => now,
+    });
+    const make = (rotateBytes?: number) => new ProjectRosterJournal({ stateDir, enabled: () => true, machineId: () => 'm_a', epoch: () => 4, read, now: () => now, rotateBytes });
+    expect(make().record()).toBe('recorded'); // 28 Nov, complete
+    now = new Date('2026-11-29T08:00:00Z'); fail = true;
+    expect(make().record()).toBe('recorded'); // 29 Nov, incomplete
+    now = new Date('2026-11-29T09:00:00Z');
+    expect(make(1).record()).toBe('recorded'); // the retry, written after a rotation: the first run is now in .1
+    expect(make().due()).toBe(false); // after a restart both runs of the 29th are counted
+    const cur = parseHistory(fs.readFileSync(rosterHistoryPath(stateDir), 'utf8')).lines;
+    expect(cur[cur.length - 1]).toMatchObject({ date: '2026-11-29', previousRunDate: '2026-11-28' });
   });
 
   it('with the roster failed, the run is incomplete and the comparator does not run', () => {

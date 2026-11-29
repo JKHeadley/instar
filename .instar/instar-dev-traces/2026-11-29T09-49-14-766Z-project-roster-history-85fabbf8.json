@@ -1,0 +1,23 @@
+{
+  "version": 2,
+  "slug": "project-roster-history",
+  "sessionId": "546a8757-24d2-442f-929f-83e2179755cc",
+  "timestamp": "2026-11-29T09:49:14.766Z",
+  "artifactPath": "upgrades/side-effects/project-roster-history.md",
+  "artifactSha256": "af04de7e165142cd2ea640af855b972d46f5324a4cebe98e7df1e96fc86364c9",
+  "coveredFiles": [
+    "docs/specs/project-roster-shadow-inventory.eli16.md",
+    "docs/specs/project-roster-shadow-inventory.md",
+    "src/core/projectRosterJournal.ts",
+    "tests/unit/project-roster-journal.test.ts",
+    "upgrades/next/project-roster-history.md",
+    "upgrades/side-effects/project-roster-history.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Signal-only daily record behind an off-by-default switch; one same-day retry after an incomplete run; a revert removes it",
+  "eli16Path": "docs/specs/project-roster-shadow-inventory.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/project-roster-history.md",
+  "secondPass": "true",
+  "reviewerConcurred": false
+}

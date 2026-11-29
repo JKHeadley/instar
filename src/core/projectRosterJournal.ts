@@ -1,6 +1,6 @@
 /**
- * Project roster daily record writer (docs/specs/project-roster-shadow-inventory.md, "Daily record"). Appends at most
- * one run per UTC date to a local JSON-lines file beside the registry it read, `.instar/state/project-roster-inventory.jsonl`.
+ * Project roster daily record writer (docs/specs/project-roster-shadow-inventory.md, "Daily record"). Appends one run
+ * per UTC date (plus one retry after an incomplete run) to a local JSON-lines file beside the registry it read, `.instar/state/project-roster-inventory.jsonl`.
  * Signal only: it opens no card, sends no alert and changes nothing. Off unless `chiefOfStaff.rosterInventoryJournal`.
  */
 import fs from 'node:fs';
@@ -16,6 +16,8 @@ export const ROSTER_HISTORY_ROTATE_BYTES = 4 * 1024 * 1024;
 export const ROSTER_HISTORY_ARCHIVES = 4;
 /** How much of the file end is read to tell whether the last line is torn (the marker reads the whole file). */
 const TAIL_BYTES = 64 * 1024;
+/** One run per date, plus one retry when the first was incomplete. */
+export const MAX_RUNS_PER_DATE = 2;
 
 export interface RosterJournalDeps {
   stateDir: string;
@@ -43,6 +45,11 @@ export function rosterHistoryFiles(stateDir: string): string[] {
 
 export class ProjectRosterJournal {
   private markerDate: string | null = null;
+  /** For markerDate: whether a complete run was recorded, and how many runs were. */
+  private markerComplete = false;
+  private markerRuns = 0;
+  /** The newest run date before markerDate, so a same-day retry names the day before, not today. */
+  private beforeMarker: string | null = null;
   private lastSeq = 0;
   private previousWriteFailed = false;
   private primed = false;
@@ -69,27 +76,30 @@ export class ProjectRosterJournal {
   }
 
   /**
-   * After a restart, read the file's last lines once to rebuild the date marker and the sequence number. Only a
-   * complete run sets the marker, so a partly written run is retried; a torn last line or an incomplete newest run
-   * marks the next run's previousWriteFailed. When the current file is empty (just rotated), the newest archive is read.
+   * After a restart, read the files once to rebuild the date marker, the day's run count and completeness, and the
+   * sequence number. Only a fully written (usable) run counts, so a partly written run is retried; a torn last line or an incomplete newest run
+   * marks the next run's previousWriteFailed.
    */
   private prime(): void {
     if (this.primed) return;
     this.primed = true;
     try {
-      // The whole current file is read (it rotates at 4 MB), so no run is ever cut by a read window. When it holds no
-      // complete run (just rotated, or only a partial write), the newest archive supplies the marker as well.
+      // The whole current file and the newest archive are read (each rotates at 4 MB), so no run is cut by a read window.
       const f = this.file();
       const read = (file: string) => { try { const text = fs.readFileSync(file, 'utf8'); return { text, torn: text.length > 0 && !text.endsWith('\n') }; } catch { return null; /* @silent-fallback-ok: a missing file has no runs */ } };
       const cur = read(f);
       const parsed = parseHistory(cur?.text ?? '');
       const runs = assembleRuns(parsed.lines);
-      if (runs.eligible.length === 0) {
-        const arch = read(`${f}.1`);
-        if (arch) { const p = parseHistory(arch.text); const r = assembleRuns(p.lines); for (const l of p.lines) if (l.seq > this.lastSeq) this.lastSeq = l.seq; for (const x of r.eligible) if (!this.markerDate || x.date > this.markerDate) this.markerDate = x.date; }
-      }
-      for (const l of parsed.lines) if (l.seq > this.lastSeq) this.lastSeq = l.seq;
-      for (const r of runs.eligible) if (!this.markerDate || r.date > this.markerDate) this.markerDate = r.date;
+      // The newest archive is always read too: a rotation can put today's first run, or the day before, in `.1`.
+      const arch = read(`${f}.1`);
+      const archParsed = parseHistory(arch?.text ?? '');
+      const usable = [...assembleRuns(archParsed.lines).eligible, ...runs.eligible];
+      for (const l of [...archParsed.lines, ...parsed.lines]) if (l.seq > this.lastSeq) this.lastSeq = l.seq;
+      for (const r of usable) if (!this.markerDate || r.date > this.markerDate) this.markerDate = r.date;
+      const sameDay = usable.filter((r) => r.date === this.markerDate);
+      this.markerRuns = sameDay.length;
+      this.markerComplete = sameDay.some((r) => r.complete);
+      for (const r of usable) if (r.date < (this.markerDate ?? '') && (!this.beforeMarker || r.date > this.beforeMarker)) this.beforeMarker = r.date;
       const newest = parsed.lines.length ? parsed.lines[parsed.lines.length - 1] : null;
       if (cur?.torn || (newest && runs.ineligible.some((x) => x.runId === newest.runId))) this.previousWriteFailed = true;
     } catch (e) {
@@ -113,11 +123,20 @@ export class ProjectRosterJournal {
     try { return this.d.enabled(); } catch { return false; /* @silent-fallback-ok: an unreadable switch is off */ }
   }
 
-  /** Whether a run would be written now: the record is on and today has no run yet. Cheap; reads nothing else. */
+  /**
+   * Whether a run would be written now: the record is on, and today has no run yet, or only one run that was
+   * incomplete. That one retry lets a passing problem (a source failing or changing during the read) not use up the
+   * day; the winner rule picks a complete run over an incomplete one. Cheap; reads nothing else.
+   */
   due(): boolean {
     if (!this.enabled()) return false;
     this.prime();
-    return this.markerDate !== (this.d.now?.() ?? new Date()).toISOString().slice(0, 10);
+    return this.allowed((this.d.now?.() ?? new Date()).toISOString().slice(0, 10));
+  }
+
+  private allowed(date: string): boolean {
+    if (this.markerDate !== date) return true;
+    return !this.markerComplete && this.markerRuns < MAX_RUNS_PER_DATE;
   }
 
   /** Record today's run if the record is on and today has none yet. Never throws. */
@@ -126,7 +145,7 @@ export class ProjectRosterJournal {
     this.prime();
     const now = this.d.now?.() ?? new Date();
     const date = now.toISOString().slice(0, 10);
-    if (this.markerDate === date) return 'already-recorded';
+    if (!this.allowed(date)) return 'already-recorded';
     try {
       const read = this.d.read();
       const a = read.answer;
@@ -135,7 +154,7 @@ export class ProjectRosterJournal {
         : null;
       const header: RunHeader = {
         date, writerMachine: this.d.machineId(), writerEpoch: this.d.epoch(), registryMachine: a.coverage.registryMachine,
-        writtenAt: now.toISOString(), seq: this.lastSeq + 1, previousRunDate: this.markerDate, previousWriteFailed: this.previousWriteFailed,
+        writtenAt: now.toISOString(), seq: this.lastSeq + 1, previousRunDate: this.markerDate === date ? this.beforeMarker : this.markerDate, previousWriteFailed: this.previousWriteFailed,
         complete: a.complete, counts: { ...a.counts }, comparator,
       };
       const lines = buildRunLines(randomUUID(), header, a.rows.map(toHistoryRow));
@@ -145,7 +164,10 @@ export class ProjectRosterJournal {
       // A torn last line from an earlier failed append is closed off first, so it can never swallow this run's first line.
       const t = this.tail(this.file());
       fs.appendFileSync(this.file(), (t && t.torn ? '\n' : '') + payload);
-      this.lastSeq += 1; this.markerDate = date; this.previousWriteFailed = false;
+      this.lastSeq += 1;
+      if (this.markerDate !== date) { this.beforeMarker = this.markerDate; this.markerDate = date; this.markerRuns = 0; this.markerComplete = false; }
+      this.markerRuns += 1; this.markerComplete = this.markerComplete || a.complete;
+      this.previousWriteFailed = false;
       return 'recorded';
     } catch (e) {
       // @silent-fallback-ok: logged, and the next run carries previousWriteFailed: true.
