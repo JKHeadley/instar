@@ -1,0 +1,92 @@
+{
+  "ts": "2026-11-29T05:00:08.946Z",
+  "slug": "cos-record-type-forward-compat",
+  "headCommit": "0a264f6fbd3d388197bbfaafb240504e33ed05e6",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 1,
+  "loc": 55,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/core/ChiefOfStaffStore.ts"
+    ],
+    "addedLines": 48,
+    "deletedLines": 7
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "One validator branch plus key-namespace rules in the Chief of Staff store; known records under real keys validate as before; a revert restores the old behaviour",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-11-29T04-50-18-524Z-cos-record-type-forward-compat-fc03f5e0.json",
+      "hash": "e1c86a5167ddeb3385a7ebfa5f910b59329cab02",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/cos-record-type-forward-compat.md",
+      "hash": "da1e4e0eb3d433a309e05181a0f4a6dd01896410",
+      "stagedHash": "da1e4e0eb3d433a309e05181a0f4a6dd01896410"
+    },
+    "spec": null,
+    "template": "a33b7e354c2b936bb350305efddc4de1f6e1d658",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 394
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 1952
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 202
+      },
+      "4. Signal vs authority compliance": {
+        "present": true,
+        "chars": 188
+      },
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 36
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 471
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 99
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 311
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 159
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 1483
+      }
+    },
+    "secondPassStatus": "required-not-concurred",
+    "perFileLines": [
+      {
+        "path": "src/core/ChiefOfStaffStore.ts",
+        "added": 48,
+        "deleted": 7,
+        "baseBlob": "e4c6deb5c6753daec00d1e7bef75465440232737",
+        "stagedBlob": "5134fef3464d950e77ce96f1af955bd59c5c5967"
+      }
+    ]
+  }
+}

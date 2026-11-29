@@ -21,7 +21,7 @@ import { approvedAtHead, approvedSha, approverIndependence, codeownersOutsideApp
 import { effectChecks, evaluateSessionCanary, failureTail, findSessionTranscript, linkEffectChecks, prepareCanaryFixture, prepareSessionLinkProbe, runRunnerCanary, sessionCanaryPrompt, sessionReadTargets, sessionToolTargets, transcriptChecks, verdictOf, canaryStamp, canaryLinkPaths, PROBE_TAIL_CHARS, SESSION_CANARY_STEPS } from '../../../src/feedback-factory/execute/confinementCanary.js';
 import { readCallLines, toolCallLines } from '../../fixtures/feedbackExecuteHarness.js';
 import { resolveSandboxRuntime, runCapped, shortTmpDir, treeBytes, SandboxRuntimeRunner, type ConfinedRunner } from '../../../src/feedback-factory/execute/ConfinedRunner.js';
-import { DepsCache, dependencyManifestText, rebuildFailureTail, FIX_SCRIPT_SIBLINGS } from '../../../src/feedback-factory/execute/depsCache.js';
+import { DepsCache, DEPS_CACHE_LAYOUT, dependencyManifestText, rebuildFailureTail, FIX_SCRIPT_SIBLINGS } from '../../../src/feedback-factory/execute/depsCache.js';
 import { attemptTrashPending, attemptTrashSettled, removeAttemptTree, sweepTrash } from '../../../src/feedback-factory/execute/attemptFs.js';
 import { isCredentialEnvName } from '../../../src/core/credentialEnvNames.js';
 import { claudeHeadlessExtraFlags } from '../../../src/core/frameworkSessionLaunch.js';
@@ -1125,7 +1125,7 @@ describe('dependency cache', () => {
       runner: { available: () => ({ ok: true, version: '0.0.77' }), run: async () => ({ exitCode: 0, signal: null, stdout: '', stderr: '', timedOut: false, outputCapped: false }) },
       readAtCommit: (_s, _sha, f) => files[f] ?? null, listAtCommit: () => [],
       install: async (dir) => { installs++; fs.mkdirSync(path.join(dir, 'node_modules'), { recursive: true }); },
-      hasPnpm: () => false, testRunnerHoldersFile: path.join(root, 'h.json'),
+      hasPnpm: () => false, loadsNative: () => true, testRunnerHoldersFile: path.join(root, 'h.json'),
     });
     const first = await cache.ensure('/src', 'a'.repeat(40));
     Object.assign(files, { 'package.json': manifest('1.3.1703'), 'package-lock.json': locked('1.3.1703') });
@@ -1161,12 +1161,63 @@ describe('dependency cache', () => {
       runner: { available: () => ({ ok: true, version: '0.0.77' }), run: async (cmd) => { runs.push(cmd.command); return { exitCode: 0, signal: null, stdout: '', stderr: '', timedOut: false, outputCapped: false }; } },
       readAtCommit: (_s, _sha, f) => (f === 'package.json' || f === 'package-lock.json' ? '{"name":"x"}' : null), listAtCommit: () => [],
       install: async (dir) => { write(dir, 'node_modules/better-sqlite3/package.json', JSON.stringify({ version: '1.0.0' })); },
-      hasPnpm: () => false, testRunnerHoldersFile: path.join(root, 'h.json'),
+      hasPnpm: () => false, loadsNative: () => true, testRunnerHoldersFile: path.join(root, 'h.json'),
     });
     const result = await cache.ensure('/src', 'd'.repeat(40));
     expect(result.ok).toBe(true);
     expect(runs).toEqual([]);
     if (result.ok) expect(fs.readFileSync(path.join(result.dir, bin), 'utf8')).toBe('right-binary');
+  });
+
+  it('a same-version binary that does not load under this node is never copied; it is rebuilt and checked (2026-11-28)', async () => {
+    const root = tmp();
+    const bin = path.join('node_modules', 'better-sqlite3', 'build', 'Release', 'better_sqlite3.node');
+    // The agent home holds the right VERSION, built by another Node: it must not be copied.
+    write(path.join(root, 'home'), bin, 'home-binary-other-node');
+    write(path.join(root, 'home'), 'node_modules/better-sqlite3/package.json', JSON.stringify({ version: '12.8.0' }));
+    const runs: string[] = [];
+    const checked: string[] = [];
+    const cache = new DepsCache({
+      root: path.join(root, 'deps'), agentHome: path.join(root, 'home'), trashRoot: path.join(root, '.instar', 'trash'),
+      runner: { available: () => ({ ok: true, version: '0.0.77' }), run: async (cmd) => {
+        runs.push(cmd.command);
+        write(cmd.cwd, bin, 'rebuilt-binary');
+        return { exitCode: 0, signal: null, stdout: '', stderr: '', timedOut: false, outputCapped: false };
+      } },
+      readAtCommit: (_s, _sha, f) => (f === 'package.json' || f === 'package-lock.json' ? '{"name":"x"}' : null), listAtCommit: () => [],
+      install: async (dir) => { write(dir, 'node_modules/better-sqlite3/package.json', JSON.stringify({ version: '12.8.0' })); },
+      hasPnpm: () => false,
+      loadsNative: (p) => { checked.push(fs.readFileSync(p, 'utf8')); return fs.readFileSync(p, 'utf8') === 'rebuilt-binary'; },
+      testRunnerHoldersFile: path.join(root, 'h.json'),
+    });
+    const result = await cache.ensure('/src', 'e'.repeat(40));
+    expect(result.ok).toBe(true);
+    expect(runs).toHaveLength(1); // rebuilt, not copied
+    expect(checked).toEqual(['home-binary-other-node', 'rebuilt-binary']);
+    if (result.ok) expect(fs.readFileSync(path.join(result.dir, bin), 'utf8')).toBe('rebuilt-binary');
+  });
+
+  it('a rebuild that leaves a binary this node cannot load fails the cache instead of marking it ready', async () => {
+    const root = tmp();
+    const bin = path.join('node_modules', 'better-sqlite3', 'build', 'Release', 'better_sqlite3.node');
+    const cache = new DepsCache({
+      root: path.join(root, 'deps'), agentHome: path.join(root, 'home'), trashRoot: path.join(root, '.instar', 'trash'),
+      runner: { available: () => ({ ok: true, version: '0.0.77' }), run: async (cmd) => {
+        write(cmd.cwd, bin, 'built-for-another-node');
+        return { exitCode: 0, signal: null, stdout: '', stderr: '', timedOut: false, outputCapped: false };
+      } },
+      readAtCommit: (_s, _sha, f) => (f === 'package.json' || f === 'package-lock.json' ? '{"name":"x"}' : null), listAtCommit: () => [],
+      install: async (dir) => { write(dir, 'node_modules/better-sqlite3/package.json', JSON.stringify({ version: '12.8.0' })); },
+      hasPnpm: () => false, loadsNative: () => false, testRunnerHoldersFile: path.join(root, 'h.json'),
+    });
+    const result = await cache.ensure('/src', 'f'.repeat(40));
+    expect(result).toMatchObject({ ok: false });
+    if (!result.ok) expect(result.reason).toMatch(/does not load under node/);
+    expect(fs.readdirSync(path.join(root, 'deps')).filter((n) => /^[0-9a-f]{20}$/.test(n))).toHaveLength(0);
+  });
+
+  it('the cache key carries the layout version, so a cache from an older layout is never reused', () => {
+    expect(DEPS_CACHE_LAYOUT).toBe('2');
   });
 
   it('builds from the base SHA manifests only, reuses a ready cache, evicts all but the two newest unless in use', async () => {
@@ -1178,7 +1229,7 @@ describe('dependency cache', () => {
       runner: { available: () => ({ ok: true, version: '0.0.77' }), run: async () => ({ exitCode: 0, signal: null, stdout: '', stderr: '', timedOut: false, outputCapped: false }) },
       readAtCommit: (_s, _sha, f) => files[f] ?? null, listAtCommit: () => ['packages/a/package.json', 'packages/a/index.js'],
       install: async (dir, tool) => { installs.push({ dir, tool }); fs.mkdirSync(path.join(dir, 'node_modules'), { recursive: true }); },
-      hasPnpm: () => false, testRunnerHoldersFile: path.join(root, 'h.json'),
+      hasPnpm: () => false, loadsNative: () => true, testRunnerHoldersFile: path.join(root, 'h.json'),
     });
     const a = await cache.ensure('/src', 'a'.repeat(40));
     expect(a.ok).toBe(true);
@@ -1210,7 +1261,7 @@ describe('dependency cache', () => {
       root: path.join(root, 'deps'), agentHome: root, trashRoot: path.join(root, '.instar', 'trash'),
       runner: { available: () => ({ ok: true, version: '0.0.77' }), run: async () => ({ exitCode: 0, signal: null, stdout: '', stderr: '', timedOut: false, outputCapped: false }) },
       readAtCommit: (_s, _sha, f) => (f === 'package.json' ? '{}' : f === 'package-lock.json' ? '{}' : null), listAtCommit: () => [],
-      install: async () => { throw new Error('registry down'); }, hasPnpm: () => false, testRunnerHoldersFile: path.join(root, 'h.json'),
+      install: async () => { throw new Error('registry down'); }, hasPnpm: () => false, loadsNative: () => true, testRunnerHoldersFile: path.join(root, 'h.json'),
     });
     const r = await cache.ensure('/src', 'a'.repeat(40));
     expect(r).toMatchObject({ ok: false });
@@ -1232,7 +1283,7 @@ describe('confined native rebuild: a writable HOME and a self-diagnosing failure
       fs.mkdirSync(mod, { recursive: true });
       fs.writeFileSync(path.join(mod, 'package.json'), '{"name":"better-sqlite3","version":"12.8.0"}');
     },
-    hasPnpm: () => false, testRunnerHoldersFile: path.join(root, 'h.json'),
+    hasPnpm: () => false, loadsNative: () => true, testRunnerHoldersFile: path.join(root, 'h.json'),
   });
 
   it('points HOME at the attempt temp (never the real home) so node-gyp can write its devdir', async () => {
@@ -1305,7 +1356,7 @@ describe('confined native rebuild: the fix script and its siblings', () => {
       fs.mkdirSync(mod, { recursive: true });
       fs.writeFileSync(path.join(mod, 'package.json'), '{"name":"better-sqlite3","version":"12.8.0"}');
     },
-    hasPnpm: () => false, testRunnerHoldersFile: path.join(root, 'h.json'),
+    hasPnpm: () => false, loadsNative: () => true, testRunnerHoldersFile: path.join(root, 'h.json'),
   });
 
   it('copies every declared sibling next to the fix script, so its relative require resolves', async () => {
