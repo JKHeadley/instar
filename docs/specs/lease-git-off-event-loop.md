@@ -27,7 +27,7 @@ The in-flight marker (`withSyncOp`) cannot help. The detector's interval callbac
 
 **A claim can override a fresh renewal.** `LeaseCoordinator` decides to claim from its current view, builds a candidate with `fl.buildAcquisition(view.lease, …)`, and calls `store.casWrite(candidate)`. `GitLeaseStore.casWrite` then pulls and compares only epochs (`candidate.epoch <= committedEpoch` refuses). Suppose the holder renewed at the same epoch after the coordinator's view was taken. The renewal has the same epoch and holder, a higher nonce (every re-sign takes `nextNonce()`, which only rises per holder and is signed), and a later expiry. The pre-check passes, and the claim takes a live holder's lease. This is today's code, on machines that renew through git, which means machines with no tunnel medium. With a tunnel, renewals travel over the lease wire and reach the claimant's view that way. The git copy then holds only the acquisition, so this fix has no effect there, and CMT-083 covers that path.
 
-**A registry merge can keep an older renewal.** `mergeLease` in `src/core/mergeRegistry.ts` keeps the higher epoch, and on a same-epoch tie keeps the lexically larger signature. Its only caller is `GitSync.resolveRegistryConflict`. So a git-sync conflict between two records of the same lease by the same holder can keep the older one. That older record can be a long planned-restart window, which `renewToTtlNow` deliberately replaced with a shorter one at the same epoch, because the store must never keep an unmarked long-expiry record (`LeaseCoordinator.ts` near 2327). It can also be a lease that its own tombstone (`expiresAt = now`) superseded.
+**A registry merge can keep an older renewal.** `mergeLease` in `src/core/mergeRegistry.ts` keeps the higher epoch, and on a same-epoch tie keeps the lexically larger signature. That rule gives the same answer in any merge order, but the larger signature has nothing to do with which record is newer. Its only caller is `GitSync.resolveRegistryConflict`. So a git-sync conflict between two records of the same lease by the same holder can keep the older one. That older record can be a long planned-restart window, which `renewToTtlNow` deliberately replaced with a shorter one at the same epoch, because the store must never keep an unmarked long-expiry record (`LeaseCoordinator.ts` near 2327). It can also be a lease that its own tombstone (`expiresAt = now`) superseded.
 
 **Four spawn calls can block without bound.** Session spawn finished three seconds before the Studio froze. Its tmux calls are marked and carry timeouts, except four `new-session` calls with none (`SessionManager.ts` lines 5267, 5763, 8848 and 9476 at main 3b3ef4e5). None was running when the detector fired, so the spawn is not the cause on current evidence. An untimed call on the only thread is still the same class of risk (CoS ea5bedff).
 
@@ -78,9 +78,20 @@ These paths have no next pass, and the holder's liveness is not what they decide
 
 Everything else proceeds exactly as today, including the existing refusal of a higher committed epoch. A committed lease that is older than `expected` never refuses. On machines with the tunnel medium, the coordinator's view folds in tunnel observations and can legitimately be newer than the git copy.
 
-**What happens after a refusal.** The store does not retry. A refusal, like today's rejected push, returns a lost compare-and-swap. `acquireIfEligible` re-reads on its next tick, its view now includes the renewal, and it does not claim.
+**A verified later re-sign is proof the holder is alive.** `acquireIfEligible` retries a lost claim in the same call (its `while (true)` loop). On that second pass, `canAcquire` could still say `holder-presumed-dead` or `holder-not-renewing`, because a git renewal moves neither the registry `lastSeen` nor `freshObservedMonoMs`. So a refusal alone would be undone a moment later. When the store returns `stale-renewal`, the coordinator therefore does three things:
+- it stamps `freshObservedMonoMs` for that holder with the current monotonic time, which is the same signal a tunnel observation sets;
+- it keeps that holder out of the presumed-dead set while the holder's committed nonce keeps rising;
+- it ends the call, returning false.
 
-The check runs only between the pull and the push. If a renewal reaches the remote after the comparison, the claimant's push is rejected as a non-fast-forward, as today. The store then returns a lost compare-and-swap, and the coordinator re-decides. The claim is never published over that renewal.
+The next tick decides from the refused-against record. If that record is a live renewal, the holder is not claimable. If it is a tombstone or a shortened window that has since expired, a claim based on it is legitimate.
+
+**The push is bound to the commit that was inspected.** The comparison reads the lease at the remote-tracking commit the pull just brought in, `<inspected>`. The claim's push carries `--force-with-lease=refs/heads/<branch>:<inspected>`, so the remote accepts it only if it has not moved since that inspection. Without this, another process could pull a renewal into the shared working copy between the comparison and the commit, and the claim would then be a fast-forward on top of the renewal. `GitSync.commitAndPush` gains an optional expected-remote argument for this. Its other callers are unchanged.
+
+**A rejected claim is never published later.** Today, a rejected claim push leaves the claim commit in the local branch. The follow-up pull-rebase then conflicts on `registry.json`, and that error is swallowed. The next `GitSync.sync()` aborts the stuck rebase, merges, and resolves through `mergeLease`. Because the epoch is compared first, the claim at N+1 beats the renewal at N, and the claim is pushed after all. This is today's code.
+
+So when the claim's push fails, `casWrite` first checks that HEAD is still exactly the claim commit it just made, by comparing commit ids. If it is, it runs `git reset --keep HEAD~1` before the follow-up pull. That is local and synchronous, and it keeps any other local changes. If HEAD is anything else, it does not touch the branch. It reports `claim-commit-not-at-head` through `DegradationReporter` and returns lost.
+
+**Summary of the outcomes.** The store does not retry. A refusal returns a lost compare-and-swap with the observed renewal, and so does a rejected push. Either way the claim is never published, then or later.
 
 ### 2.3 Same-epoch ties: one total order, latest re-sign wins
 
@@ -88,7 +99,9 @@ The check runs only between the pull and the push. If a renewal reaches the remo
 - Within one holder at one epoch, the record with the higher nonce wins, which is the latest re-sign. That includes a deliberately shortened window and a tombstone.
 - Between holders at one epoch, which should never happen, the lexically larger machine id wins. That rule exists only to be deterministic.
 
-Because this is a total order on records, any number of replicas merging any number of records in any order converge on the same winner. The old pairwise signature rule could diverge with three records. A test merges three same-epoch records (two from holder A, one from holder B) in every order.
+Because this is a total order on records, any number of replicas merging any number of records in any order converge on the same winner. The old signature rule converged too. Its defect is that it could pick an older re-sign. Two tests cover this:
+- a same-holder fixture where the older record has the larger signature, which must lose;
+- three same-epoch records (two from holder A, one from holder B) merged in every order.
 
 **Mixed pool.** An un-upgraded machine still breaks ties by signature, so until the whole pool runs this release, the same conflict can resolve differently on an old machine. The fix is complete once every machine has it. Until then it removes the problem on upgraded machines, which is where git-sync conflicts are resolved for their own copies.
 
@@ -110,7 +123,7 @@ All four sites are inside `try` blocks today, so a thrown failure reaches the ex
 ## 3. Security and lease safety
 
 - **No new authority, no new surface.** No route, no config read at runtime, no new git verb. The diagnosis is log lines and in-memory counters.
-- **The claim fix only refuses.** It adds one refusal condition and never allows a write that is refused today. It runs only on the eligibility-decided claim. It never refuses a reclaim of this machine's own lease, and never acts on a record whose signature fails. At worst, a claim is delayed by one tick, and only when a validly signed, later re-sign of the same lease exists.
+- **The claim fix only refuses or withdraws.** It adds one refusal condition, an exact push expectation, and the removal of a claim commit that has already been rejected. None of these allows a write that is refused today. Removing the commit touches only a commit this call just made, verified by id. It runs only on the eligibility-decided claim. It never refuses a reclaim of this machine's own lease, and never acts on a record whose signature fails. At worst, a claim is delayed by one tick, and only when a validly signed, later re-sign of the same lease exists.
 - **The merge fix keeps each holder's latest re-sign.** It never changes the epoch. Between two holders at the same epoch, which should not occur, the winner is decided by machine id instead of signature bytes.
 - **Signatures.** The claim check verifies the committed record before refusing on it. Today's read path (`effectiveView` over `store.read()`) does not verify, and this spec does not change that. Anyone who can write to the git remote could already hold off claims with a higher epoch.
 
@@ -130,14 +143,18 @@ All four sites are inside `try` blocks today, so a thrown failure reaches the ex
   - `expected = null` behaves exactly as today.
   - A higher committed epoch is refused, as today.
 - **Claim fix (unit, coordinator).**
-  - After a refusal, the next `acquireIfEligible` tick sees the renewal and does not claim.
+  - A refusal while the holder was presumed dead or not renewing ends the call with no claim, and stamps the holder as observed alive.
+  - On the next tick, a still-live renewal is not claimed. An expired tombstone or shortened window may be claimed. These are separate cases.
   - A consent handover during an active renewal still succeeds, because the consent paths pass `null`.
   - A source scan pins that only `acquireIfEligible` passes `expected`.
 - **Claim fix (integration, real git with a local bare remote).**
   - (a) The holder renews at epoch N before the claimant's pull, while the claimant decided on the pre-renewal view: refused.
-  - (b) The claimant is paused after the comparison, the holder's renewal is pushed, and the claimant resumes: its push is rejected and returns lost.
-  - In both cases the holder still holds.
+  - (b) The claimant is paused after the comparison. The holder's renewal is pushed, and also pulled into the claimant's working copy by a separate process. The claimant resumes, and its push is rejected by the expectation and returns lost. Its claim commit is removed.
+  - (c) After (b), one full `GitSync.sync()` runs on the claimant. The remote still holds the renewal.
+  - In all three cases the holder still holds.
+  - (d) If HEAD has moved past the claim commit, the branch is left alone and the degradation event is reported.
 - **`mergeLease` (unit).**
+  - A same-holder fixture where the older record has the larger signature: the older record loses.
   - Three same-epoch records (two from holder A with different nonces, one from holder B), merged in all six orders, give one winner.
   - A shortened window with a higher nonce beats the longer window with a lower one.
   - `resolveRegistryConflict` with two re-signs keeps the higher nonce.
@@ -168,6 +185,9 @@ Every test file touched is run whole on the exact pushed tree before a test-line
 | Claim refusal on a later re-sign | invariant; basis: irreversible-consequence; evidence: a claim written over a re-sign its decision did not see takes a live holder's lease, so two machines can both act as holder | refuse when same epoch, same holder, higher nonce, valid signature, holder not this machine |
 | Claim refusal freshness field | invariant; basis: enumerable-domain; evidence: nonces rise strictly per holder and are signed (LeaseCoordinator nextNonce; tombstone comment "strictly > our last renewal nonce"), while expiry can move either way (renewToTtlNow shortens it, a tombstone sets it to now) | nonce, never expiry |
 | Claim refusal scope | invariant; basis: external-constraint; evidence: consent, handback, decommission and contested-win paths act once on an authorized or named claim (handback spends its token first), and the coordinator's view can be newer than git on tunnel machines | only acquireIfEligible passes expected; never refuses this machine's own lease; never refuses on an older committed record |
+| Refusal as proof of life | invariant; basis: irreversible-consequence; evidence: acquireIfEligible retries a lost claim in the same call, and presumed-dead or not-renewing signals do not move on a git renewal, so without this the refusal is undone on the next pass | stamp freshObservedMonoMs, exclude from presumed-dead while the nonce rises, end the call |
+| Claim push expectation | invariant; basis: irreversible-consequence; evidence: another process can pull a renewal into the shared working copy between comparison and commit, making the claim a fast-forward over it | --force-with-lease to the inspected remote-tracking commit |
+| Undo a rejected claim commit | invariant; basis: irreversible-consequence; evidence: a rejected claim commit left in the branch is later merged by GitSync.sync and wins on epoch (mergeRegistry compares epoch first) | reset --keep HEAD~1 only when HEAD is exactly the claim commit; otherwise report and leave the branch |
 | Same-epoch lease order in mergeLease | invariant; basis: irreversible-consequence; evidence: the signature-bytes tie can keep an older re-sign (a long window the coordinator shortened, or a tombstoned lease), and a pairwise rule can diverge across three replicas | total order: epoch, holder, nonce, signature |
 | Blocking diagnosis | judgment-candidate; floor: no diagnosis; arbiter: accumulators with no threshold, a ring of 32 named entries over 1 s, covered fraction logged | changes nothing the server does |
 | Line thresholds | judgment-candidate; floor: no line; arbiter: every synchronous network git call gets start and end lines, and local calls get an end line over 2 s | server process only |
@@ -186,7 +206,7 @@ Every test file touched is run whole on the exact pushed tree before a test-line
 
 1. The scope is the diagnosis, the claim fix, the merge tie fix and the spawn timeouts. The async lease write moves to CMT-083 (dedicated lease ref, draft due 2026-12-04). Decided (CoS 338b098e).
 2. The diagnosis changes no verdict and no recovery. Decided.
-3. The claim fix runs only on `acquireIfEligible`. It refuses only on a validly signed, higher-nonce re-sign of the same lease by another holder. Decided.
+3. The claim fix runs only on `acquireIfEligible`. It refuses only on a validly signed, higher-nonce re-sign of the same lease by another holder. A refusal is treated as proof of life and ends the call. The claim's push carries an expectation of the inspected remote commit. A rejected claim's own commit is removed when it is exactly at HEAD. Decided.
 4. `mergeLease` uses a total order: epoch, holder, nonce, signature. Decided.
 5. The spawn calls carry an attempt id and get a 10 s client timeout. The attempt id decides the result. There is no recheck sleep and no late kill. Decided (CoS ea5bedff).
 6. Everything ships on, with no switch, because each part only adds logging, refuses an unsafe action, or bounds an unbounded call. Decided.
@@ -197,12 +217,13 @@ Every test file touched is run whole on the exact pushed tree before a test-line
 
 ## Maturation plan
 
-- **dark-window:** not applicable: every part ships on, because each one only logs, refuses an unsafe claim, lengthens a lease toward its own holder's latest renewal, or bounds an unbounded call.
+- **dark-window:** not applicable: every part ships on, because each one only logs, refuses an unsafe claim, keeps each holder's latest re-sign, or bounds an unbounded call.
 - **test-agent-live:** the claim-fix integration test on two coordinators sharing a real bare remote, and a spawn on a throwaway agent with a tmux wrapper that delays `new-session` past 10 s.
 - **dev-agent-live:** Echo's Studio and M5 from release. Check the first diagnosis line on the next logged gap, and the stale-renewal refusal count.
 - **graduation criterion:** not applicable: no switch to graduate. A review on 2026-12-15, registered as a tracked commitment when the PR merges, counts two things on development agents:
   - diagnosis lines on logged gaps;
-  - `stale-renewal` refusals. Each refusal should be followed within three ticks by a pass that does not claim, or by a claim at a later lease state. A refusal followed by repeated identical refusals is a defect.
+  - `stale-renewal` refusals, each logged with the refused-against holder and nonce. The next `acquireIfEligible` decision line also carries the nonce it decided on, so a reviewer can check that each refusal was followed by a pass that did not claim, or by a claim at a later lease state;
+  - `claim-commit-not-at-head` events, which should be zero.
 - **fleet:** on at release, with the rest of the release.
 - **ladder:** not applicable: on-by-default lease safety and diagnosis fixes with no switch.
 

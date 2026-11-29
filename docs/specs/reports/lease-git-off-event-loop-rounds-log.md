@@ -43,3 +43,10 @@
 - Verdict: convergence-failed at cap (safety/security design findings). Revision 7 (commit e3bc53ca0, hash ca3e0dd8) applies all fixes; needs one extra round, operator decision via CoS.
 ## Round 7 (extra, CoS-authorized e68cfed9; 04:16-04:19 PT), body hash ca3e0dd8 — STOPPED
 - SCG run 1: 9 flags. codex: 5 DESIGN (first-pass epoch-only check [safety]; no-remote read; registry cancel scope; renewToTtlNow order; heartbeat replay bypass). fable: 3 DESIGN (same first-pass [safety]; standby fetch; git-sync conflicts). internal dec: 1 DESIGN safety (in-memory high-water lost on restart). internal sec: round-6 fixes verified; 1 DESIGN safety (git-sync merge regresses own seq; window lease). Stopped per CoS condition.
+## NARROW spec (CoS 338b098e option A) — round 1 (04:24-04:28 PT), commit cf9565d2f
+- SCG: 5 flags (spawn 10s/recheck; creation time not identity; ring thresholds; mixed-pool merge; maturation for diagnosis).
+- codex: 3 DESIGN + 1 PREC (merge not total across 3 replicas; post-comparison renewal test; spawn identity).
+- fable: 5 DESIGN 2 PREC (merge order dependence; check vs push race; expiry as freshness wrong; mixed pool; diagnosis start markers).
+- internal dec: 1 DESIGN (one-shot claim paths have no next pass) + missing ladder line (tag-blocking); counts frontloaded 6, cheap 0, cleared 5.
+- internal sec: 2 DESIGN (nonce not expiry; refusal blocks self-reclaim and consent/handback/decommission paths) + PREC (tunnel machines unaffected; signature unverified; spawn details).
+- Revision 2 (f6a6a456f): nonce freshness; only acquireIfEligible; never self; verify signature; total order epoch/holder/nonce/signature; spawn attempt id via -e; ladder n/a; countable review.
