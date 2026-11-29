@@ -18,13 +18,14 @@ import type { InstarConfig } from '../../src/core/types.js';
 import { buildCaptureRuntime } from '../../src/server/projectMomentumCaptureRuntime.js';
 import type { MomentumUnionEntry } from '../../src/core/ProjectMomentumFold.js';
 import { createConversationBindAuth } from '../../src/core/conversationBindToken.js';
+import { MomentumOwnerFixService } from '../../src/core/MomentumOwnerFixService.js';
 
 const KEY = 'telegram:150870';
 const servers: AgentServer[] = [];
 const dirs: string[] = [];
 const stops: Array<() => void> = [];
 
-function boot(enabled: boolean) {
+function boot(enabled: boolean, s12b = false) {
   const dir = fs.mkdtempSync(path.join(process.env.TMPDIR ?? os.tmpdir(), 'momentum-e2e-'));
   dirs.push(dir);
   const stateDir = path.join(dir, '.instar');
@@ -66,12 +67,21 @@ function boot(enabled: boolean) {
     entries.push({ origin: 'm1', data } as MomentumUnionEntry);
     return { outcome: 'emitted', seq };
   } };
+  // S12b (docs/specs/project-momentum-s12-states.md §2a, §3): the real pass, as the runtime builds it, on the same union.
+  const ownerFix = s12b ? new MomentumOwnerFixService({
+    enabled: () => enabled, gateOpen: () => true, holdsLease: () => true, readUnion: union,
+    write: (r) => { entries.push({ origin: 'm1', data: { recordType: r.type, writerRole: 'server', conversationKey: r.conversationKey, recordKey: `${r.type}:${r.keyParts.join('/')}`, op: 'put', hlc: { physical: now + ++seq, logical: 0, node: 'm1' }, body: { ...r.body, at: Number(r.body.at ?? now) } } }); return { outcome: 'emitted' }; },
+    resourcesConfig: () => [], resolveChiefOfStaff: async () => null, resolveConversation: async () => null,
+    sendRequest: async () => ({ delivered: false }), wake: async () => ({ sent: false }), isOwnerPaused: () => false, isParked: () => false,
+  }) : undefined;
+  if (s12b) entries.push({ origin: 'm1', data: { recordType: 'cos-request', writerRole: 'server', conversationKey: KEY, recordKey: 'cos-request:e2e', op: 'put', hlc: { physical: now, logical: 1, node: 'm1' }, body: { conversationKey: KEY, requestId: 'req.e2e', kind: 'approval', cause: 'owner-approval', lineage: 'a'.repeat(32), sendAttempts: 1, state: 'sent', sentTo: KEY, at: now } } });
   const server = new AgentServer({ config, sessionManager, state: new StateManager(stateDir), initiativeTracker: new InitiativeTracker(stateDir),
     projectMomentumUnion: union, projectMomentumApplyWake: rt.applyWakeRequest, conversationBindAuth: bindAuth,
+    ...(ownerFix ? { projectMomentumOwnerFix: ownerFix, projectMomentumS12bGateOpen: () => true } : {}),
     chiefOfStaffLoop: { bindingSummary: (k: string) => (k === KEY ? { closed: false } : null), priorityRegister: () => ({ projects: [] }), projectsSummary: () => [], isOwnerPaused: () => false, on: () => undefined } as never,
     replicatedRecordEmitter: emitter as never } as never);
   servers.push(server);
-  return { app: server.getApp() as express.Express, entries, bindToken: bindAuth.mint('echo-project-momentum', [150870]) };
+  return { app: server.getApp() as express.Express, entries, bindToken: bindAuth.mint('echo-project-momentum', [150870]), otherToken: bindAuth.mint('echo-project-momentum', [999]) };
 }
 
 afterAll(async () => {
@@ -127,6 +137,34 @@ describe('Project Momentum — production wiring', () => {
     const before = entries.length;
     expect((await request(app).post(`/work/projects/${KEY}/momentum/nodes`).set(auth).set('X-Instar-Bind-Token', bindToken).send({ nodeId: 'x' })).status).toBe(503);
     expect(entries.length).toBe(before);
+  });
+
+  it('S12b on: the Chief of Staff\'s acknowledgement route is alive and idempotent; the read carries the fix view', async () => {
+    const { app, entries, bindToken, otherToken } = boot(true, true);
+    const post = (path: string, token?: string) => { const q = request(app).post(path).set(auth); return token ? q.set('X-Instar-Bind-Token', token) : q; };
+    // S1: the bearer alone is not the receiving session; another session's token is not the recipient.
+    expect((await post('/work/projects/momentum/requests/req.e2e/ack')).status).toBe(401);
+    expect((await post('/work/projects/momentum/requests/req.e2e/ack', otherToken)).status).toBe(403);
+    expect(entries.filter((e) => e.data.recordType === 'cos-request-ack')).toHaveLength(0);
+    const ack = await post('/work/projects/momentum/requests/req.e2e/ack', bindToken);
+    expect(ack.status).toBe(200);
+    expect(ack.body).toEqual({ acknowledged: true, outcome: 'acked' });
+    expect((await post('/work/projects/momentum/requests/req.e2e/ack', bindToken)).body).toEqual({ acknowledged: true, outcome: 'already' });
+    const acks = entries.filter((e) => e.data.recordType === 'cos-request-ack');
+    expect(acks).toHaveLength(1);
+    expect((acks[0].data.body as Record<string, unknown>).byConversation).toBe(KEY);
+    expect((await post('/work/projects/momentum/requests/req.nope/ack', bindToken)).status).toBe(404);
+    expect((await post('/work/projects/momentum/handoffs/fix.nope/ack', bindToken)).status).toBe(404);
+    expect((await request(app).post('/work/projects/momentum/requests/req.e2e/ack')).status).toBe(401);
+    const view = await request(app).get(`/work/projects/${KEY}/momentum`).set(auth);
+    expect(view.status).toBe(200);
+    expect(view.body.fixes).toEqual([]);
+  });
+
+  it('S12b not built: the acknowledgement route is 503 and the read carries no fix view (S12a exactly)', async () => {
+    const { app } = boot(true);
+    expect((await request(app).post('/work/projects/momentum/requests/req.e2e/ack').set(auth)).status).toBe(503);
+    expect((await request(app).get(`/work/projects/${KEY}/momentum`).set(auth)).body).not.toHaveProperty('fixes');
   });
 
   it('refuses a caller without the bearer token', async () => {

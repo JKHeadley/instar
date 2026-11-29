@@ -20,6 +20,8 @@ import { foldProjectMomentum, type ProjectMomentumView } from '../core/ProjectMo
 import type { MomentumUnionRead } from '../core/ProjectMomentumUnion.js';
 import { needsViewer } from './needsRoutes.js';
 import { computeWaitStates, type ProjectWaitStates } from '../core/MomentumWaitStates.js';
+import { fixViews, type FixView } from '../core/MomentumOwnerFix.js';
+import { resolveSessionConversations, type SessionBindingLookups } from '../core/ProjectMomentumSessionBinding.js';
 
 export const PROJECT_MOMENTUM_SCHEMA_VERSION = 1;
 
@@ -31,6 +33,15 @@ export interface ProjectMomentumRouteDeps {
   bearerOk: (req: Request) => boolean;
   /** The wait-check service's last pass, or null when the service isn't running. */
   waitCheckStatus?: () => import('../core/MomentumWaitCheckService.js').MomentumWaitCheckStatus | null;
+  /**
+   * s12 S12b: the owner-wait and agent-fixable pass, for the Chief of Staff's and the owning sessions' acknowledgement
+   * routes and the fix view. Absent or null: neither route answers and the read carries no fixes (S12a exactly).
+   */
+  ownerFix?: () => Pick<import('../core/MomentumOwnerFixService.js').MomentumOwnerFixService, 'ackRequest' | 'ackHandoff'> | null;
+  /** The S12b version gate: closed (or absent), the read carries no `fixes` at all, byte-identical to S12a. */
+  s12bGateOpen?: () => boolean;
+  /** S1: the bind-token lookups, so only the receiving conversation's own session can acknowledge. Absent: refused. */
+  bindLookups?: Pick<SessionBindingLookups, 'verifyBindToken' | 'runningSession' | 'conversationKeyForId'>;
 }
 
 export interface NeutralMomentumView {
@@ -53,6 +64,11 @@ export interface ProjectMomentumAnswer {
    * Structural only (ids, flags, times); the bearer view also drops the evidence source ids.
    */
   states: ProjectWaitStates;
+  /**
+   * s12 §3 (S12b): the project's fixes. The bearer view shows fixed server text for the fix kind only; the judge's
+   * `fixStep` is shown only on the owner's dashboard screen. Absent when S12b is not built.
+   */
+  fixes?: FixView[];
 }
 
 /** The bearer projection of the wait states: no evidence references. */
@@ -79,6 +95,32 @@ export function neutralView(v: ProjectMomentumView): NeutralMomentumView {
 }
 
 export function mountProjectMomentumRoutes(router: Router, deps: ProjectMomentumRouteDeps): void {
+  // s12 §2a, §3 (S12b): a Chief of Staff request or a handoff is acknowledged by the session that took it. S1: the
+  // caller proves which session it is with its own bind token (X-Instar-Bind-Token), and that session's conversation
+  // must be the one the request (or handoff) was delivered to. The server writes the acknowledgement itself, keyed by the
+  // id (a resend after a restart never writes a second one), naming who acknowledged. Registered before the `:key` routes.
+  const ack = (kind: 'request' | 'handoff') => (req: Request, res: Response) => {
+    res.set('Cache-Control', 'no-store');
+    if (!deps.enabled()) { res.status(503).json({ error: 'project-momentum-off' }); return; }
+    const svc = deps.ownerFix ? deps.ownerFix() : null;
+    if (!svc || !deps.bindLookups) { res.status(503).json({ error: 'momentum-s12b-not-running' }); return; }
+    const token = String(req.header('x-instar-bind-token') ?? '').trim();
+    if (!token) { res.status(401).json({ error: 'bind-token-required', detail: 'Send the session’s own INSTAR_BIND_TOKEN as X-Instar-Bind-Token.' }); return; }
+    let who: ReturnType<typeof resolveSessionConversations>;
+    try { who = resolveSessionConversations(token, deps.bindLookups); } catch { res.status(503).json({ error: 'session-unreadable', retryable: true }); return; } // @silent-fallback-ok: an unreadable session refuses the ack (retryable), never accepts it
+    if (!who.ok) { res.status(who.reason === 'bad-token' ? 401 : 403).json({ error: who.reason === 'bad-token' ? 'bind-token-invalid' : 'not-this-session', reason: who.reason }); return; }
+    const id = String(req.params.id ?? '');
+    if (!/^[A-Za-z0-9_.:-]{1,64}$/.test(id)) { res.status(400).json({ error: 'invalid-id' }); return; }
+    const by = { conversationKeys: who.conversationKeys, session: who.tmuxSession };
+    const r = kind === 'request' ? svc.ackRequest(id, by) : svc.ackHandoff(id, by);
+    if (r.outcome === 'acked' || r.outcome === 'already') { res.json({ acknowledged: true, outcome: r.outcome }); return; }
+    if (r.outcome === 'unknown-request' || r.outcome === 'unknown-episode') { res.status(404).json({ error: r.outcome }); return; }
+    if (r.outcome === 'wrong-recipient') { res.status(403).json({ error: 'not-the-recipient', detail: 'Only the conversation this was delivered to can acknowledge it.' }); return; }
+    if (r.outcome === 'not-sent') { res.status(409).json({ error: 'not-sent', detail: 'This was never delivered, so there is nothing to acknowledge yet.' }); return; }
+    res.status(503).json({ error: r.outcome, retryable: r.outcome === 'gated' });
+  };
+  router.post('/work/projects/momentum/requests/:id/ack', ack('request'));
+  router.post('/work/projects/momentum/handoffs/:id/ack', ack('handoff'));
   // The wait-check service's last pass (spec §4.2). Registered before the `:key` routes. Agent bearer or owner only;
   // it carries wait ids, source ids and reasons, never a message body.
   router.get('/work/projects/momentum/wait-check', (req: Request, res: Response) => {
@@ -119,6 +161,10 @@ export function mountProjectMomentumRoutes(router: Router, deps: ProjectMomentum
     const now = Date.now();
     const momentum = foldProjectMomentum(key, read.entries, now);
     const states = computeWaitStates(momentum, read.entries, now);
+    // s12 §3 audiences: the bearer view never carries `fixStep`; the owner's dashboard screen does.
+    let gateB = false;
+    try { gateB = deps.s12bGateOpen?.() === true; } catch { gateB = false; } // @silent-fallback-ok: an unreadable pool reads as closed: the S12a answer exactly
+    const fixes = gateB && deps.ownerFix && deps.ownerFix() ? fixViews(momentum, read.entries, now, bearer ? 'neutral' : 'full') : null;
     res.json({
       schemaVersion: PROJECT_MOMENTUM_SCHEMA_VERSION,
       conversationKey: key,
@@ -127,6 +173,7 @@ export function mountProjectMomentumRoutes(router: Router, deps: ProjectMomentum
       couldNotCheck,
       momentum: bearer ? neutralView(momentum) : momentum,
       states: bearer ? neutralStates(states) : states,
+      ...(fixes ? { fixes } : {}),
     } satisfies ProjectMomentumAnswer);
   });
 }

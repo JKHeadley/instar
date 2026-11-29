@@ -27,6 +27,10 @@ import type { TripwireState } from './MomentumSelfJudge.js';
 import { MOMENTUM_AGENT_KEY } from './ProjectMomentumRecords.js';
 import { judgmentsFor } from './MomentumJudgmentFold.js';
 import { BUDGET_SKIP_REASON } from './MomentumWaitStates.js';
+import type { FoldedWait } from './ProjectMomentumFold.js';
+import type { WaitJudgmentAnswers, InventoryProvenance } from './ProjectMomentumRecords.js';
+import { relevantItems, itemName, presenceDigest, inventoryPromptLines, INVENTORY_PROMPT_VERSION, type InventorySnapshot } from './MomentumHeldAccess.js';
+import { fixRecheckMs } from './MomentumOwnerFix.js';
 
 /** The probe sent while an outage is open: the smallest call that proves the judge answers. */
 export const JUDGE_PROBE_PROMPT = 'Reply with exactly this JSON and nothing else: {"verdict":"accepted","reason":"probe"}';
@@ -67,6 +71,28 @@ export interface MomentumJudgeServiceDeps {
    * machine advertises `stateSync.projectMomentumS12` (re-read before each write). Absent or false: not written.
    */
   s12GateOpen?: () => boolean;
+  /**
+   * s12 §0, §3 (S12b). Present only while Project Momentum S12b is wired; each part is used only while the version gate
+   * is open, so with the gate closed (or this absent) the prompt, the records and the recheck are exactly the parent's.
+   * - `inventory`: this pass's held-access inventory (read once per pass, 10-minute time-to-live), or null (unreadable).
+   * - `awayHold`: does an away machine hold this service right now (§0 An away machine)?
+   * - `extraEvidence`: evidence the server attaches to a wait (a root-idle look's `resource:<id>` from the turn-end capture).
+   * - `episodeOpen`: a fix episode already runs for this wait (this look is its recheck: no further timed recheck).
+   */
+  s12?: {
+    inventory: () => Promise<InventorySnapshot | null>;
+    awayHold: (service: string, inventory: InventorySnapshot) => { held: boolean; machines: string[]; expired: string[] };
+    extraEvidence?: (conversationKey: string, w: FoldedWait) => Array<{ type: string; ref: string }>;
+    episodeOpen?: (conversationKey: string, w: FoldedWait) => boolean;
+  };
+  /**
+   * The S12b gate (every pool machine advertises `stateSync.projectMomentumS12b` too). The `s12` additions (inventory,
+   * floors, provenance, dropped answers, the fix recheck) are used only while it is open; closed, the judge behaves
+   * exactly as the S12a build. Absent: closed.
+   */
+  s12bGateOpen?: () => boolean;
+  /** Called once at the end of every pass that ran (S12b acts on the answers in the same pass). Never fails the pass. */
+  afterPass?: () => void | Promise<void>;
 }
 
 export interface JudgePassResult { judged: number; couldNotCheck: number; skipped: Array<{ what: string; why: string }>; outage: OutageSnapshot }
@@ -161,6 +187,14 @@ export class MomentumJudgeService {
   private consumedPassAt: number | null = null;
   /** When this service last persisted the outage state (ms); a newer persisted state from another holder replaces ours. */
   private lastPersistAt = 0;
+  /** s12 S12b: looks asked for outside the schedule (a Done tap, a reassessment, a stale digest), per project and wait. */
+  private forced = new Set<string>();
+
+  /** Ask one look of a wait at the next pass (a Done tap, the away-hold reassessment, a stale inventory digest). */
+  requestLook(conversationKey: string, waitId: string): void {
+    this.forced.add(`${conversationKey}\u0000${waitId}`);
+    if (this.forced.size > 2000) this.forced.delete(this.forced.values().next().value as string);
+  }
 
   constructor(private readonly d: MomentumJudgeServiceDeps) {
     this.outage = new MomentumOutageRecorder(undefined, d.outageSnapshot ?? undefined);
@@ -272,6 +306,11 @@ export class MomentumJudgeService {
     }
 
     const flagged = new Map((freshPass ? pass!.outcomes : []).map((o) => [`${o.conversationKey}\u0000${o.waitId}`, o]));
+    // s12 §0: the held-access inventory, read once for this pass, only while the version gate is open.
+    let s12Open = false;
+    try { s12Open = !!this.d.s12 && this.d.s12GateOpen?.() === true && this.d.s12bGateOpen?.() === true; } catch { s12Open = false; } // @silent-fallback-ok: a closed gate asks the parent's question only
+    let inventory: InventorySnapshot | null = null;
+    if (s12Open) { try { inventory = await this.d.s12!.inventory(); } catch { inventory = null; } } // @silent-fallback-ok: no inventory means no owner answers asked; the look runs as the parent's
     const keys = [...new Set(read.entries.filter((e) => e.data.recordType === 'momentum-wait' || e.data.recordType === 'milestone-node').map((e) => String(e.data.conversationKey)))];
     const released = new Set<string>();
     for (const key of keys) {
@@ -290,6 +329,8 @@ export class MomentumJudgeService {
           continue;
         }
         const history = judgmentsFor(read.entries, key, w.waitId, revision, now);
+        const forcedKey = `${key}\u0000${w.waitId}`;
+        const forced = this.forced.has(forcedKey);
         // A budget skip record (s12 §4) is display only: it never counts as a look, toward a streak, or toward §5.
         const judgeRecs = history.filter((j) => !j.selfJudged && j.couldNotCheckReason !== BUDGET_SKIP_REASON);
         const lastJudge = judgeRecs[judgeRecs.length - 1] ?? null;
@@ -299,19 +340,25 @@ export class MomentumJudgeService {
         const reviewBackingOff = !!lastSelf && !!lastJudge && lastJudge.couldNotCheck && compareHlcLike(lastJudge.hlc, lastSelf.hlc) > 0 && !!lastJudge.recheckAt && now < Date.parse(lastJudge.recheckAt);
         const needsReview = !!lastSelf && !reviewedAfterSelf && !this.outage.isOpen() && !reviewBackingOff;
         const firstLook = judgeRecs.length === 0 && !lastSelf;
-        const changed = freshPass && !!o?.judgeNow && this.d.evidenceFor(key, w.evidence).some((e) => e.changedSinceLastLook);
+        // s12 §3: evidence the server attaches (a root-idle look's resource reference), only while the gate is open.
+        let attached: Array<{ type: string; ref: string }> = [];
+        if (s12Open && this.d.s12?.extraEvidence) { try { attached = this.d.s12.extraEvidence(key, w); } catch { attached = []; } } // @silent-fallback-ok: nothing attached; the look sees the wait's own evidence
+        const evidenceAll = attached.length ? [...w.evidence, ...attached.filter((a) => !w.evidence.some((e) => e.type === a.type && e.ref === a.ref))] : w.evidence;
+        const changed = freshPass && !!o?.judgeNow && this.d.evidenceFor(key, evidenceAll).some((e) => e.changedSinceLastLook);
         const deadline = Date.parse(w.reviewDeadline);
         const recheckDue = !!lastJudge && (lastJudge.recheckAt ? now >= Date.parse(lastJudge.recheckAt) : Number.isFinite(deadline) && now >= deadline && lastJudge.hlc.physical < deadline);
-        if (!firstLook && !needsReview && !changed && !recheckDue) continue;
+        if (!firstLook && !needsReview && !changed && !recheckDue && !forced) continue;
         if (trip.wait.tripped) { result.skipped.push({ what: `wait ${key}/${w.waitId}`, why: 'tripwire' }); continue; }
-        const evidenceNow = this.d.evidenceFor(key, w.evidence);
-        const prompt = buildWaitJudgmentPrompt({ wait: w, evidence: evidenceNow, activeNodes: view.nodes.map((n) => ({ nodeId: n.nodeId, title: n.title, result: n.result })), now: new Date(now).toISOString(), truncations: [] });
+        const evidenceNow = this.d.evidenceFor(key, evidenceAll);
+        // s12 §0: the held-access inventory and the structured answers, asked in the same call (only with the gate open).
+        const s12Prompt = s12Open && inventory ? { inventory: inventoryPromptLines(inventory, relevantItems(inventory, [])), askOwner: w.accountableParty === 'owner' } : undefined;
+        const prompt = buildWaitJudgmentPrompt({ wait: w, evidence: evidenceNow, activeNodes: view.nodes.map((n) => ({ nodeId: n.nodeId, title: n.title, result: n.result })), now: new Date(now).toISOString(), truncations: [], ...(s12Prompt ? { s12: s12Prompt } : {}) });
         // Floor (§5: never guess): a wait whose cited evidence can't be read at all gets no verdict and costs no call.
         // A source not read yet in this process (restart, lease move, a new wait before its first pass) is not
         // unreadable: the look waits for the pass, with no record. After 3 unreadable couldn't-checks in a row the judge
         // rules on the wait's objective alone (the prompt says the state could not be read), so a dead reference can't
         // hold its nodes as unknown forever.
-        const noReading = w.evidence.length > 0 && evidenceNow.every((e) => e.state === null);
+        const noReading = evidenceAll.length > 0 && evidenceNow.every((e) => e.state === null);
         if (noReading && evidenceNow.some((e) => e.readAttempted === false)) { result.skipped.push({ what: `wait ${key}/${w.waitId}`, why: 'evidence-not-read-yet' }); continue; }
         let unreadableStreak = 0; for (let i = judgeRecs.length - 1; i >= 0 && judgeRecs[i].couldNotCheck && judgeRecs[i].couldNotCheckReason === 'evidence-unreadable'; i--) unreadableStreak++;
         // The objective-only look happens at most once per wait revision: after any settled ruling the floor stands again.
@@ -322,6 +369,7 @@ export class MomentumJudgeService {
         const objectiveAllowed = !judgeRecs.some((j) => !j.couldNotCheck && !j.objectiveOnly) && (!lastObjective || now - lastObjective.hlc.physical >= OBJECTIVE_ONLY_REPEAT_MS);
         const unreadable = noReading && (unreadableStreak < UNREADABLE_LOOKS_BEFORE_OBJECTIVE_ONLY || !objectiveAllowed);
         const ans: AskResult = unreadable ? { kind: 'failed', why: 'evidence-unreadable' } : await this.ask(prompt, 'wait', WAIT_JUDGMENT_MAX_CENTS);
+        if (ans.kind !== 'skipped') this.forced.delete(forcedKey);
         if (ans.kind === 'skipped') {
           result.skipped.push({ what: `wait ${key}/${w.waitId}`, why: ans.why });
           // s12 §4: a settled wait left unchecked for budget reasons past its recheckAt shows "not rechecked (budget)".
@@ -351,11 +399,26 @@ export class MomentumJudgeService {
         // so the source is probed again and the judge rules on the evidence once it reads.
         const objectiveOnly = noReading;
         const asked = parsed.recheckAt && Date.parse(parsed.recheckAt) > now ? parsed.recheckAt : null;
-        const recheckAt = objectiveOnly ? new Date(Math.min(asked ? Date.parse(asked) : Infinity, now + OBJECTIVE_ONLY_RECHECK_MS)).toISOString() : asked;
+        let recheckAt = objectiveOnly ? new Date(Math.min(asked ? Date.parse(asked) : Infinity, now + OBJECTIVE_ONLY_RECHECK_MS)).toISOString() : asked;
+        // s12 §0, §3 (S12b, gate open): the server's floors on the judge's answers, and their provenance.
+        let answers: WaitJudgmentAnswers | undefined = parsed.answers;
+        let provenance: InventoryProvenance | undefined;
+        if (s12Open) {
+          const s12 = this.applyS12Floors(key, w, answers, inventory);
+          answers = s12.answers; provenance = s12.provenance;
+          // §3 Recheck: an agent-fixable answer is rechecked at its expected minutes, clamped to 5–30; the look that IS
+          // an open episode's recheck sets none (cheap probes go on; the judge is called again only on a change).
+          if (answers?.agentFixable && !objectiveOnly) {
+            let open = false;
+            try { open = this.d.s12?.episodeOpen?.(key, w) === true; } catch { open = false; } // @silent-fallback-ok: no episode known means the first recheck is scheduled
+            recheckAt = open ? null : new Date(now + fixRecheckMs(answers.agentFixable.expectedMinutes)).toISOString();
+          }
+        }
+        const dropped = s12Open ? (parsed.droppedAnswers ?? []).filter((x) => ['ownerConfirm', 'correctedAccountableParty', 'ownerAction', 'agentFixable'].includes(x)) : [];
         // s12 §0: the judge's structured answers ride on the same record (validated again by the store on write and receive).
         // S12a does not yet ask for them: buildWaitJudgmentPrompt carries no held-access inventory (S12b), so a judge reply
         // normally has none, and an owner wait never counts toward all-held in S12a (it needs a confirmed ownerConfirm).
-        const wrote = this.d.write({ type: 'wait-judgment', conversationKey: key, recordKeyParts: [w.waitId, revision, String(now)], body: { waitId: w.waitId, waitRevision: revision, dispositions: parsed.dispositions, category: parsed.category, reason: parsed.reason, reasonNeutral: neutralWaitLine({ ...parsed, recheckAt }, w.evidence.map((e) => e.type)), recheckAt, ...(objectiveOnly ? { objectiveOnly: true } : {}), ...(parsed.answers ?? {}) } });
+        const wrote = this.d.write({ type: 'wait-judgment', conversationKey: key, recordKeyParts: [w.waitId, revision, String(now)], body: { waitId: w.waitId, waitRevision: revision, dispositions: parsed.dispositions, category: parsed.category, reason: parsed.reason, reasonNeutral: neutralWaitLine({ ...parsed, recheckAt }, w.evidence.map((e) => e.type)), recheckAt, ...(objectiveOnly ? { objectiveOnly: true } : {}), ...(answers ?? {}), ...(provenance ? { inventory: provenance } : {}), ...(dropped.length ? { droppedAnswers: dropped } : {}) } });
         result.judged += 1;
         if (wrote.outcome === 'emitted' && Object.values(parsed.dispositions).includes('not-blocking')) released.add(key);
       }
@@ -423,7 +486,42 @@ export class MomentumJudgeService {
     if (freshPass) this.consumedPassAt = pass!.lastPassAt;
     result.outage = this.outage.snapshot();
     for (const k of released) { try { this.d.onNodeReleased?.(k); } catch { /* @silent-fallback-ok: the next turn end or scheduled assessment still re-assesses */ } }
+    if (this.d.afterPass) { try { await this.d.afterPass(); } catch { /* @silent-fallback-ok: the S12b pass runs again on its own timer */ } }
     return result;
+  }
+
+  /**
+   * s12 §0 floors on the judge's answers (gate open). During the away hold (an away machine whose last listing held
+   * the action's service) the owner confirmation is couldnt-check and no action is kept, so no card opens. The record
+   * stores the inventory items relevant to the wait, a digest over their presence, the machines read with each lead's
+   * age, completeness (or the aged-leads limitation after the hold) and the prompt version.
+   */
+  private applyS12Floors(_key: string, _w: FoldedWait, answers: WaitJudgmentAnswers | undefined, inv: InventorySnapshot | null): { answers: WaitJudgmentAnswers | undefined; provenance: InventoryProvenance | undefined } {
+    if (!inv) {
+      // No inventory read: an owner confirmation cannot rest on it.
+      if (answers?.ownerConfirm === 'confirmed') { const a = { ...answers, ownerConfirm: 'couldnt-check' as const }; delete a.ownerAction; return { answers: a, provenance: undefined }; }
+      return { answers, provenance: undefined };
+    }
+    let a = answers ? { ...answers } : undefined;
+    const service = a?.ownerAction?.service;
+    const items = relevantItems(inv, service ? [service] : []).map(itemName);
+    const unread = inv.machines.filter((m) => !m.ok);
+    let heldBy: string[] = [];
+    let limited = false;
+    if (a?.ownerConfirm === 'confirmed' && a.ownerAction) {
+      let hold = { held: false, machines: [] as string[], expired: [] as string[] };
+      try { hold = this.d.s12!.awayHold(a.ownerAction.service, inv); } catch { hold = { held: true, machines: unread.map((m) => m.machineId), expired: [] }; } // @silent-fallback-ok: an unreadable away state holds the card (the safe side)
+      if (hold.held) { heldBy = hold.machines; a = { ...a, ownerConfirm: 'couldnt-check' }; delete a.ownerAction; }
+      else if (unread.length) limited = true;
+    }
+    const complete = unread.length === 0 && inv.couldNotRead.length === 0;
+    const provenance: InventoryProvenance = {
+      items, digest: presenceDigest(items, inv),
+      machines: inv.machines.slice(0, 32).map((m) => ({ machineId: m.machineId, ageMs: m.ok ? null : m.ageMs, lead: m.lead })),
+      complete, ...(limited && !complete && inv.couldNotRead.length === 0 ? { limited: 'aged-leads' as const } : {}), ...(heldBy.length ? { heldBy } : {}),
+      promptVersion: INVENTORY_PROMPT_VERSION,
+    };
+    return { answers: a, provenance };
   }
 }
 

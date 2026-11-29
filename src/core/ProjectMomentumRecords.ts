@@ -45,6 +45,9 @@ export type MomentumRecordType =
   | S12RecordType;
 
 /** The record types S12 adds. None is session-writable; each is written only under the version gate. */
+/** S12 record types that belong to no project and sit under the agent-wide key (`momentum:agent`). */
+export const AGENT_WIDE_S12_TYPES = ['resource-registry', 'machine-away'] as const;
+
 export const S12_RECORD_TYPES = [
   'owner-card', 'cos-request', 'cos-request-ack', 'machine-away', 'resource-registry', 'source-probe',
   'fix-episode', 'fix-unresolved', 'remedy-not-started', 'fix-wake-delivered', 'handoff-ack', 'owner-reported-done',
@@ -67,6 +70,20 @@ export const PROJECT_MOMENTUM_S12_CAPABILITY = 'projectMomentumS12';
 export function s12GateOpen(machines: ReadonlyArray<{ machineId: string; stateSyncReceive?: Record<string, boolean> | null }>, self: { machineId: string; advertises: boolean }): boolean {
   if (!self.advertises) return false;
   return machines.every((m) => m.machineId === self.machineId || m.stateSyncReceive?.[PROJECT_MOMENTUM_S12_CAPABILITY] === true);
+}
+
+/**
+ * The S12b capability (docs/specs/project-momentum-s12-states.md, second half). An S12a build already advertises
+ * `projectMomentumS12` but refuses the shapes S12b writes (`resource` evidence, the registry and away records under the
+ * agent-wide key, the new request causes, longer card ids) and drops its new optional fields. So every S12b write shape
+ * and record is gated on this one too: only an S12b build advertises it.
+ */
+export const PROJECT_MOMENTUM_S12B_CAPABILITY = 'projectMomentumS12b';
+
+/** The S12b version gate: every pool machine, this one included, advertises `stateSync.projectMomentumS12b`. */
+export function s12bGateOpen(machines: ReadonlyArray<{ machineId: string; stateSyncReceive?: Record<string, boolean> | null }>, self: { machineId: string; advertises: boolean }): boolean {
+  if (!self.advertises) return false;
+  return machines.every((m) => m.machineId === self.machineId || (m.stateSyncReceive?.[PROJECT_MOMENTUM_S12_CAPABILITY] === true && m.stateSyncReceive?.[PROJECT_MOMENTUM_S12B_CAPABILITY] === true));
 }
 
 /**
@@ -118,11 +135,15 @@ export const SESSION_WRITABLE_TYPES: ReadonlySet<MomentumRecordType> = new Set([
 
 export type NodeStatus = 'planned' | 'active' | 'done' | 'dropped';
 export type CheckType = 'pr-merged' | 'ci-green' | 'command' | 'doc-published' | 'owner-confirms';
-export type EvidenceType = 'pr' | 'ci-run' | 'queue-booking' | 'test-slot' | 'message-ref' | 'quota-reading' | 'commitment';
+/**
+ * `resource` (s12 §3): a registered resource (`projectMomentum.resources`) by id. Accepted on a session write only while
+ * the S12b version gate is open (`validateSessionWait`); an older (S12a or earlier) peer's receive validator refuses it.
+ */
+export type EvidenceType = 'pr' | 'ci-run' | 'queue-booking' | 'test-slot' | 'message-ref' | 'quota-reading' | 'commitment' | 'resource';
 export type WaitReason = 'quota-throttle' | 'external' | 'internal-turn' | 'other-evidenced';
 export type AccountableParty = 'owner' | 'outside-party' | 'other-project' | 'shared-resource' | 'token-pacing';
 
-export const EVIDENCE_TYPES: ReadonlyArray<EvidenceType> = ['pr', 'ci-run', 'queue-booking', 'test-slot', 'message-ref', 'quota-reading', 'commitment'];
+export const EVIDENCE_TYPES: ReadonlyArray<EvidenceType> = ['pr', 'ci-run', 'queue-booking', 'test-slot', 'message-ref', 'quota-reading', 'commitment', 'resource'];
 const CHECK_TYPES: ReadonlyArray<CheckType> = ['pr-merged', 'ci-green', 'command', 'doc-published', 'owner-confirms'];
 const NODE_STATUSES_SESSION: ReadonlyArray<NodeStatus> = ['planned', 'active', 'dropped']; // `done` is derived, never written (§3.1)
 const WAIT_REASONS: ReadonlyArray<WaitReason> = ['quota-throttle', 'external', 'internal-turn', 'other-evidenced'];
@@ -234,10 +255,18 @@ function conversationKey(v: unknown): string {
   return v;
 }
 
-/** Validate a session-written node revision. Throws MomentumValidationError naming the limit. */
-export function validateNodeRevision(raw: unknown): MilestoneNodeRevision {
+/** s12 §3: the computed remedy step's id prefix (`remedy.<hash16>`). Reserved: no written node may take it. */
+export const REMEDY_NODE_PREFIX = 'remedy.';
+
+/**
+ * Validate a session-written node revision. Throws MomentumValidationError naming the limit. `remedy.` ids are reserved
+ * (s12 §3): the session write route (the default) refuses them; the receive path and the fold pass `allowReserved`, so
+ * a replicated or earlier-stored node under that id is accepted and read as an ordinary node.
+ */
+export function validateNodeRevision(raw: unknown, opts: { allowReserved?: boolean } = {}): MilestoneNodeRevision {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new MomentumValidationError('node', 'must be an object');
   const r = raw as Record<string, unknown>;
+  if (!opts.allowReserved && typeof r.nodeId === 'string' && r.nodeId.startsWith(REMEDY_NODE_PREFIX)) throw new MomentumValidationError('nodeId', 'must not start with remedy. (reserved for computed remedy steps)');
   if ('checkAccepted' in r) throw new MomentumValidationError('checkAccepted', 'derived by the judge, never written by a session');
   if (r.status === 'done') throw new MomentumValidationError('status', 'done is derived, never written by a session');
   const c = r.check;
@@ -280,6 +309,21 @@ export function validateNodeRevision(raw: unknown): MilestoneNodeRevision {
 function reservedFree(v: string): string {
   if (v.startsWith('dep.') || v.startsWith('idle.')) throw new MomentumValidationError('waitId', 'must not start with dep. or idle. (reserved for synthetic waits)');
   return v;
+}
+
+/**
+ * A session's wait write (the route's validator): `validateWait`, plus the S12 version gate for `resource` evidence
+ * (s12 §3): while any pool machine lacks `stateSync.projectMomentumS12`, a session may not write it.
+ */
+export function validateSessionWait(raw: unknown, opts: { s12GateOpen: () => boolean }): MomentumWait {
+  const w = validateWait(raw);
+  const i = w.evidence.findIndex((e) => e.type === 'resource');
+  if (i >= 0) {
+    let open = false;
+    try { open = opts.s12GateOpen() === true; } catch { open = false; } // @silent-fallback-ok: an unreadable pool closes the gate, the safe side
+    if (!open) throw new MomentumValidationError(`evidence[${i}].type`, 'resource evidence needs every machine on the S12 build');
+  }
+  return w;
 }
 
 export function validateWait(raw: unknown): MomentumWait {
@@ -421,11 +465,14 @@ export function validateServerCaptureBody(type: 'momentum-freshness' | 'stop-rec
     if (!(num(o.at) && num(o.lastTurnEndAt) && str(o.verdict, 20) && ids(o.stalledNodes, 200) && numOrNull(o.nextAssessmentAt) && fpOk && optStr(o.eventId, 64) && optNum(o.baseLastTurnEndAt) && optNum(o.reassessStep))) throw new MomentumValidationError('body', 'a freshness record');
     // s12 §6: the drift label could not be decided (an over-bound progress id set). Optional; an older reader drops it.
     if (o.driftLabel !== undefined && o.driftLabel !== null && o.driftLabel !== 'couldnt-check') throw new MomentumValidationError('driftLabel', 'couldnt-check');
+    // s12 §3: registered resources the latest turn end referenced (a booking or cancellation record), by id. Optional.
+    if (o.resourceRefs !== undefined && !(Array.isArray(o.resourceRefs) && o.resourceRefs.length <= 8 && o.resourceRefs.every((x) => typeof x === 'string' && ID_RE.test(x)))) throw new MomentumValidationError('resourceRefs', 'at most 8 resource ids');
     return {
       conversationKey: o.conversationKey, at: o.at, lastTurnEndAt: o.lastTurnEndAt, verdict: o.verdict, stalledNodes: o.stalledNodes, nextAssessmentAt: o.nextAssessmentAt,
       ...(o.fingerprints ? { fingerprints: o.fingerprints } : {}), ...(o.baseFingerprints ? { baseFingerprints: o.baseFingerprints } : {}), ...(o.turnFingerprints ? { turnFingerprints: o.turnFingerprints } : {}),
       eventId: o.eventId ?? null, baseLastTurnEndAt: o.baseLastTurnEndAt ?? null, reassessStep: o.reassessStep ?? 0,
       ...(o.driftLabel === 'couldnt-check' ? { driftLabel: 'couldnt-check' } : {}),
+      ...(Array.isArray(o.resourceRefs) && o.resourceRefs.length ? { resourceRefs: o.resourceRefs } : {}),
     };
   }
   if (type === 'stop-record') {
@@ -470,6 +517,8 @@ export const WAIT_JUDGMENT_ANSWER_FIELDS = ['ownerConfirm', 'correctedAccountabl
 
 /** A service name as the inventory and the evidence name it: no URL, no path, no account. */
 const SERVICE_RE = /^[A-Za-z0-9][A-Za-z0-9._ -]{0,79}$/;
+/** A service name in the closed shape the inventory, the judge and the S12 records use. */
+export function isServiceName(v: unknown): v is string { return typeof v === 'string' && SERVICE_RE.test(v); }
 
 function lineText(v: unknown, field: string, max: number): string {
   const t = text(v, field, max) as string;
@@ -555,7 +604,48 @@ export function validateWaitJudgmentBody(writerRole: string, b: unknown): Record
   const hasAnswer = WAIT_JUDGMENT_ANSWER_FIELDS.some((f) => o[f] !== undefined);
   if (hasAnswer && writerRole !== 'judge') throw new MomentumValidationError('answers', 'owner and fix answers come only from the judge');
   if (hasAnswer) validateWaitJudgmentAnswers(o);
+  // s12 §0 provenance (`inventory`) is NOT checked here: like every base field it passes through, so an older or newer
+  // build's shape never refuses the record and stalls a stream. The fold reads it only from a judge-written record,
+  // through validateInventoryProvenance, and a malformed one is no provenance (no card can rest on it).
   return o;
+}
+
+/** The held-access inventory provenance on a judge-written wait-judgment (s12 §0, Provenance). */
+export interface InventoryProvenance {
+  /** The inventory item names relevant to this wait (`<source>:<service>:<name>`), sorted. */
+  items: string[];
+  /** SHA-256 over whether each relevant item is present (never read times). */
+  digest: string;
+  /** Machines read, each with the age of its lead (null = read live this pass). */
+  machines: Array<{ machineId: string; ageMs: number | null; lead: boolean }>;
+  /** Every machine read live, or (after the 6-hour hold) the readable machines plus aged leads. */
+  complete: boolean;
+  /** After the away hold: the judge ruled on readable machines plus aged leads (the limitation is stored). */
+  limited?: 'aged-leads';
+  /** The away machines holding this wait's service during the hold (ownerConfirm is couldnt-check meanwhile). */
+  heldBy?: string[];
+  promptVersion: string;
+}
+
+export function validateInventoryProvenance(raw: unknown): InventoryProvenance {
+  const o = raw as Record<string, unknown> | null;
+  if (!o || typeof o !== 'object' || Array.isArray(o)) throw new MomentumValidationError('inventory', 'an object');
+  const items = o.items;
+  if (!Array.isArray(items) || items.length > 64 || !items.every((x) => typeof x === 'string' && x.length > 0 && x.length <= 200 && !CONTROL_RE.test(x))) throw new MomentumValidationError('inventory.items', 'at most 64 item names of at most 200 characters');
+  if (typeof o.digest !== 'string' || !/^[0-9a-f]{64}$/.test(o.digest)) throw new MomentumValidationError('inventory.digest', 'a SHA-256 hex digest');
+  const machines = o.machines;
+  if (!Array.isArray(machines) || machines.length > 32 || !machines.every((m) => {
+    const r = m as Record<string, unknown> | null;
+    return !!r && typeof r === 'object' && typeof r.machineId === 'string' && /^[\w-]{1,64}$/.test(r.machineId) && (r.ageMs === null || (typeof r.ageMs === 'number' && Number.isFinite(r.ageMs) && r.ageMs >= 0)) && typeof r.lead === 'boolean';
+  })) throw new MomentumValidationError('inventory.machines', 'at most 32 machines, each with its lead age');
+  if (typeof o.complete !== 'boolean') throw new MomentumValidationError('inventory.complete', 'a boolean');
+  if (o.limited !== undefined && o.limited !== 'aged-leads') throw new MomentumValidationError('inventory.limited', 'aged-leads');
+  if (o.heldBy !== undefined && !(Array.isArray(o.heldBy) && o.heldBy.length <= 32 && o.heldBy.every((x) => typeof x === 'string' && /^[\w-]{1,64}$/.test(x)))) throw new MomentumValidationError('inventory.heldBy', 'machine ids');
+  if (typeof o.promptVersion !== 'string' || o.promptVersion.length === 0 || o.promptVersion.length > 40) throw new MomentumValidationError('inventory.promptVersion', 'a prompt version');
+  return {
+    items: items as string[], digest: o.digest, machines: (machines as Array<Record<string, unknown>>).map((m) => ({ machineId: String(m.machineId), ageMs: m.ageMs as number | null, lead: m.lead === true })),
+    complete: o.complete, ...(o.limited ? { limited: 'aged-leads' as const } : {}), ...(Array.isArray(o.heldBy) ? { heldBy: o.heldBy as string[] } : {}), promptVersion: o.promptVersion,
+  };
 }
 
 // ── S12 server-only record bodies ─────────────────────────────────────────────────────────────────────────────
@@ -574,12 +664,19 @@ const isId = (v: unknown) => typeof v === 'string' && ID_RE.test(v);
 const isLineage = (v: unknown) => typeof v === 'string' && HEX32_RE.test(v);
 const isIdList = (max: number) => (v: unknown) => Array.isArray(v) && v.length <= max && v.every(isId);
 
+/** Why a request goes to the Chief of Staff session (s12 §2a: approvals, credentials and every escalation). */
+export const COS_REQUEST_CAUSES = ['owner-approval', 'owner-credential', 'security-category', 'fix-unresolved', 'handoff-failed', 'handoff-unacknowledged', 'horizon', 'unknown', 'cap-reached', 'owner-not-confirmed', 'recheck-unresolved'] as const;
+export type CosRequestCause = typeof COS_REQUEST_CAUSES[number];
+/** A fix episode's stages (s12 §3), each its own immutable record; the newest stage stands. */
+export const FIX_EPISODE_STAGES = ['opened', 'fix-wake-sent', 'fix-wake-refused', 'handoff-sent', 'handoff-send-failed', 'handoff-shared', 'escalated', 'recheck-unresolved', 'verified'] as const;
+export type FixEpisodeStage = typeof FIX_EPISODE_STAGES[number];
+
 /** One field table per S12 record type: only these fields are kept, each checked; a missing required field refuses the record. */
 const S12_BODY_FIELDS: Readonly<Record<S12RecordType, Record<string, { f: FieldCheck; optional: boolean }>>> = {
-  'owner-card': { cardId: req(isStr(120)), lineage: req(isLineage), waitId: req(isStr(80)), waitRevision: req(isStr(200)), service: req((v) => typeof v === 'string' && SERVICE_RE.test(v)), state: req(isOneOf(['open', 'closed'])), instruction: opt(isStr(S12_ANSWER_CAPS.instruction)), closeReason: opt(isOneOf(['wait-ended', 'ineligible', 'parked', 'owner-paused', 'feature-off'])), at: req(isNum) },
-  'cos-request': { requestId: req(isId), kind: req(isOneOf(['approval', 'credential', 'escalation'])), cause: opt(isOneOf(['owner-approval', 'owner-credential', 'security-category', 'fix-unresolved', 'handoff-failed', 'handoff-unacknowledged', 'horizon', 'unknown', 'cap-reached', 'owner-not-confirmed'])), service: opt((v) => typeof v === 'string' && SERVICE_RE.test(v)), operation: opt(isOneOf(OWNER_APPROVAL_OPERATIONS)), amountCents: opt(isInt(0, S12_ANSWER_CAPS.amountCents)), termsRef: opt(isStr(S12_ANSWER_CAPS.termsRef)), lineage: req(isLineage), sendAttempts: req(isInt(0, 3)), state: req(isOneOf(['pending', 'sent', 'send-failed', 'fallback-note', 'withdrawn'])), at: req(isNum) },
-  'cos-request-ack': { requestId: req(isId), at: req(isNum) },
-  'machine-away': { machineId: req((v) => typeof v === 'string' && MACHINE_RE.test(v)), firstFailedAt: req(isNum), joinedAt: opt(isNum), at: req(isNum) },
+  'owner-card': { cardId: req(isStr(200)), lineage: req(isLineage), waitId: req(isStr(80)), waitRevision: req(isStr(200)), service: req((v) => typeof v === 'string' && SERVICE_RE.test(v)), state: req(isOneOf(['open', 'closed'])), instruction: opt(isStr(S12_ANSWER_CAPS.instruction)), closeReason: opt(isOneOf(['wait-ended', 'ineligible', 'parked', 'owner-paused', 'feature-off'])), boardCardId: opt((v) => typeof v === 'string' && /^wc_[0-9a-f]{16}$/.test(v)), at: req(isNum) },
+  'cos-request': { requestId: req(isId), kind: req(isOneOf(['approval', 'credential', 'escalation'])), cause: opt(isOneOf(COS_REQUEST_CAUSES)), service: opt((v) => typeof v === 'string' && SERVICE_RE.test(v)), operation: opt(isOneOf(OWNER_APPROVAL_OPERATIONS)), amountCents: opt(isInt(0, S12_ANSWER_CAPS.amountCents)), termsRef: opt(isStr(S12_ANSWER_CAPS.termsRef)), lineage: req(isLineage), sendAttempts: req(isInt(0, 3)), state: req(isOneOf(['pending', 'sent', 'send-failed', 'fallback-note', 'withdrawn'])), ownerDecisionRequired: opt(isOneOf(['security-trade-off'])), episodeId: opt(isId), fixKind: opt(isOneOf(FIX_KINDS)), resourceId: opt(isId), recipient: opt(isValidConversationKey), sentTo: opt(isValidConversationKey), corrected: opt(isOneOf(ACCOUNTABLE)), sentPass: opt(isInt(0, Number.MAX_SAFE_INTEGER)), at: req(isNum) },
+  'cos-request-ack': { requestId: req(isId), byConversation: opt(isValidConversationKey), bySession: opt(isStr(120)), at: req(isNum) },
+  'machine-away': { machineId: req((v) => typeof v === 'string' && MACHINE_RE.test(v)), firstFailedAt: req(isNum), joinedAt: opt(isNum), services: opt((v) => Array.isArray(v) && v.length <= 64 && v.every((x) => typeof x === 'string' && SERVICE_RE.test(x))), listingAt: opt(isNum), state: opt(isOneOf(['away', 'back', 'reassessed'])), at: req(isNum) },
   'resource-registry': {
     entries: req((v) => Array.isArray(v) && v.length <= 64 && v.every((e) => {
       const r = e as Record<string, unknown> | null;
@@ -591,12 +688,12 @@ const S12_BODY_FIELDS: Readonly<Record<S12RecordType, Record<string, { f: FieldC
     digest: req((v) => typeof v === 'string' && HEX64_RE.test(v)), at: req(isNum),
   },
   'source-probe': { lineage: req(isLineage), sourceId: req(isStr(200)), slot: req(isInt(0, Number.MAX_SAFE_INTEGER)), outcome: req(isOneOf(['failed', 'ok'])), reason: opt(isStr(120)), at: req(isNum) },
-  'fix-episode': { episodeId: req(isId), lineage: req(isLineage), fixKind: req(isOneOf(FIX_KINDS)), resourceId: req(isId), deadline: req(isNum), probe: req(isStr(80)), registryDigest: req((v) => typeof v === 'string' && HEX64_RE.test(v)), affectedNodes: req(isIdList(MOMENTUM_FIELD_CAPS.holds)), at: req(isNum) },
-  'fix-unresolved': { lineage: req(isLineage), reason: req(isOneOf(['unlisted-resource', 'ambiguous-resource', 'no-typed-evidence', 'security-category', 'invalid-answer', 'recheck-unresolved'])), episodeId: opt(isId), at: req(isNum) },
+  'fix-episode': { episodeId: req(isId), lineage: req(isLineage), fixKind: req(isOneOf(FIX_KINDS)), resourceId: req(isId), deadline: req(isNum), probe: req(isStr(80)), registryDigest: req((v) => typeof v === 'string' && HEX64_RE.test(v)), affectedNodes: req(isIdList(MOMENTUM_FIELD_CAPS.holds)), stage: opt(isOneOf(FIX_EPISODE_STAGES)), waitId: opt(isStr(80)), recipient: opt(isValidConversationKey), handoffAttempts: opt(isInt(0, 3)), sharedWith: opt(isId), downgraded: opt((v) => v === true), at: req(isNum) },
+  'fix-unresolved': { lineage: req(isLineage), reason: req(isOneOf(['unlisted-resource', 'ambiguous-resource', 'no-typed-evidence', 'security-category', 'invalid-answer', 'recheck-unresolved'])), episodeId: opt(isId), resourceId: opt(isId), at: req(isNum) },
   'remedy-not-started': { lineage: req(isLineage), reason: req(isOneOf(['cap-reached', 'fix-unresolved'])), episodeId: opt(isId), at: req(isNum) },
-  'fix-wake-delivered': { episodeId: req(isId), at: req(isNum) },
-  'handoff-ack': { episodeId: req(isId), at: req(isNum) },
-  'owner-reported-done': { cardId: req(isStr(120)), lineage: req(isLineage), at: req(isNum) },
+  'fix-wake-delivered': { episodeId: req(isId), kind: opt(isOneOf(['fix', 'release'])), nodes: opt(isIdList(MOMENTUM_FIELD_CAPS.holds)), wakeKey: opt(isStr(120)), at: req(isNum) },
+  'handoff-ack': { episodeId: req(isId), byConversation: opt(isValidConversationKey), bySession: opt(isStr(120)), at: req(isNum) },
+  'owner-reported-done': { cardId: req(isStr(200)), lineage: req(isLineage), tapId: opt(isStr(120)), look: opt(isOneOf(['triggered', 'limited'])), at: req(isNum) },
 };
 
 /** Validate an S12 server-only record body against its own field table. Only the listed fields replicate. */
@@ -606,7 +703,9 @@ export function validateS12Body(type: S12RecordType, b: unknown): Record<string,
   const fields = S12_BODY_FIELDS[type];
   const out: Record<string, unknown> = {};
   if (o.conversationKey !== undefined) {
-    if (!isValidConversationKey(o.conversationKey)) throw new MomentumValidationError('conversationKey', 'a project conversation key');
+    // The resource registry and away-machine records belong to no project: they sit under the agent-wide key.
+    const agentWide = o.conversationKey === MOMENTUM_AGENT_KEY && (AGENT_WIDE_S12_TYPES as ReadonlyArray<string>).includes(type);
+    if (!agentWide && !isValidConversationKey(o.conversationKey)) throw new MomentumValidationError('conversationKey', 'a project conversation key');
     out.conversationKey = o.conversationKey;
   }
   for (const [k, spec] of Object.entries(fields)) {
@@ -628,14 +727,16 @@ export const projectMomentumStoreSchema: StoreFieldSchema = {
     if (typeof writer !== 'string' || !WRITERS_BY_TYPE[type as MomentumRecordType].includes(writer as MomentumWriterRole)) return null;
     // Spend records sit under the fixed agent-wide key, and only they may.
     if (type === 'momentum-spend') { if (raw.conversationKey !== MOMENTUM_SPEND_KEY) return null; }
-    else if (raw.conversationKey === MOMENTUM_AGENT_KEY) { if (type !== 'momentum-state') return null; }
+    else if (raw.conversationKey === MOMENTUM_AGENT_KEY) { if (type !== 'momentum-state' && !(AGENT_WIDE_S12_TYPES as ReadonlyArray<string>).includes(type)) return null; }
     else if (!isValidConversationKey(raw.conversationKey)) return null;
     const body = raw.body;
     if (!body || typeof body !== 'object' || Array.isArray(body)) return null;
     let validatedBody: Record<string, unknown> = body as Record<string, unknown>;
     try {
       // Replicate only the validated shape, so an unknown field never rides along to a future reader.
-      if (type === 'milestone-node') validatedBody = validateNodeRevision(body) as unknown as Record<string, unknown>;
+      // `remedy.` ids are refused on the session write route only; on receive they are accepted, so a peer's (or an
+      // older build's) node under that id never refuses the record and stalls the stream. The fold reads it as ordinary.
+      if (type === 'milestone-node') validatedBody = validateNodeRevision(body, { allowReserved: true }) as unknown as Record<string, unknown>;
       if (type === 'momentum-wait') validatedBody = validateWait(body) as unknown as Record<string, unknown>;
       if (type === 'momentum-spend') validatedBody = validateSpendBlock(body);
       if (type === 'momentum-freshness' || type === 'stop-record' || type === 'wake-intent') validatedBody = validateServerCaptureBody(type, body);

@@ -15,7 +15,7 @@
 import type { MomentumUnionEntry } from './ProjectMomentumFold.js';
 import type { HlcTimestamp } from './HybridLogicalClock.js';
 import { compareHlc } from './TopicPinReplicatedStore.js';
-import { validateWaitJudgmentAnswers, type WaitJudgmentAnswers } from './ProjectMomentumRecords.js';
+import { validateWaitJudgmentAnswers, validateInventoryProvenance, type WaitJudgmentAnswers, type InventoryProvenance } from './ProjectMomentumRecords.js';
 
 export type Disposition = 'blocks' | 'not-blocking' | 'couldnt-check';
 
@@ -43,6 +43,10 @@ export interface FoldedJudgment {
    * Read only from a record whose writer is `judge`; any other record's answers count for nothing.
    */
   answers?: WaitJudgmentAnswers;
+  /** s12 §0: the held-access inventory the answer was given (judge-written records only). */
+  inventory?: InventoryProvenance;
+  /** s12 §3: answers the judge gave that the parser dropped as invalid ("any doubt"); judge-written records only. */
+  droppedAnswers?: string[];
 }
 
 const ZERO_HLC: HlcTimestamp = { physical: 0, logical: 0, node: '' } as HlcTimestamp;
@@ -149,10 +153,14 @@ export function latestJudgments(entries: ReadonlyArray<MomentumUnionEntry>, conv
 }
 
 /** The judge's answers on one record, with any invalid one dropped (the receive validator already refused the worst). */
-function judgeAnswers(b: Record<string, unknown>): { answers?: WaitJudgmentAnswers } {
-  if (b.ownerConfirm === undefined && b.ownerAction === undefined && b.agentFixable === undefined && b.correctedAccountableParty === undefined) return {};
+function judgeAnswers(b: Record<string, unknown>): { answers?: WaitJudgmentAnswers; inventory?: InventoryProvenance; droppedAnswers?: string[] } {
+  const out: { answers?: WaitJudgmentAnswers; inventory?: InventoryProvenance; droppedAnswers?: string[] } = {};
+  if (b.inventory !== undefined) { try { out.inventory = validateInventoryProvenance(b.inventory); } catch { /* @silent-fallback-ok: a malformed provenance is no provenance (the card then needs a new look) */ } }
+  if (Array.isArray(b.droppedAnswers)) { const d = (b.droppedAnswers as unknown[]).filter((x): x is string => typeof x === 'string' && x.length <= 40).slice(0, 8); if (d.length) out.droppedAnswers = d; }
+  if (b.ownerConfirm === undefined && b.ownerAction === undefined && b.agentFixable === undefined && b.correctedAccountableParty === undefined) return out;
   const { answers } = validateWaitJudgmentAnswers(b, { lenient: true });
-  return Object.keys(answers).length ? { answers } : {};
+  if (Object.keys(answers).length) out.answers = answers;
+  return out;
 }
 
 export interface WaitStanding { waitId: string; ended: boolean; blockedNodes: string[]; unjudged: boolean }

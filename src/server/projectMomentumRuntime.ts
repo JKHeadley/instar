@@ -8,7 +8,7 @@
  */
 import type { InstarConfig, IntelligenceProvider } from '../core/types.js';
 import type { MomentumUnionRead } from '../core/ProjectMomentumUnion.js';
-import { projectMomentumEnabled, s12GateOpen as s12GateOpenFor, PROJECT_MOMENTUM_S12_CAPABILITY } from '../core/ProjectMomentumRecords.js';
+import { projectMomentumEnabled, s12GateOpen as s12GateOpenFor, s12bGateOpen as s12bGateOpenFor, PROJECT_MOMENTUM_S12_CAPABILITY, PROJECT_MOMENTUM_S12B_CAPABILITY } from '../core/ProjectMomentumRecords.js';
 import { buildBoundedContext, buildStructuredSha256Identity } from '../core/JudgmentProvenanceLog.js';
 import { DP_MOMENTUM_WAIT_CHECK, DP_MOMENTUM_WAIT_JUDGMENT, DP_MOMENTUM_DONE_JUDGMENT, DP_MOMENTUM_PRIORITY_SUGGESTION } from '../data/provenanceCoverage.js';
 
@@ -44,12 +44,28 @@ export interface ProjectMomentumRuntimeDeps {
    * advertises `stateSync.projectMomentumS12`. Re-read before every write of an S12 record type. Absent: closed.
    */
   s12GateOpen?: () => boolean;
+  /**
+   * Project Momentum S12b (docs/specs/project-momentum-s12-states.md §0, §2, §3): the inventory readers, the
+   * role-resolved Chief of Staff recipient, the agent-message sender and the wake admission. Absent: S12b is not built
+   * (S12a behaviour exactly). Every part acts only while `projectMomentum.enabled` is on and the version gate is open.
+   */
+  s12b?: import('./projectMomentumS12bWiring.js').S12bRuntimeDeps;
+  /**
+   * The S12b version gate: every pool machine advertises `stateSync.projectMomentumS12b` (an S12a build advertises only
+   * `projectMomentumS12` and refuses S12b's shapes). Every S12b write and behaviour needs it as well as the S12 gate;
+   * closed, the agent behaves exactly as the S12a build. Absent: closed.
+   */
+  s12bGateOpen?: () => boolean;
 }
 
 /** The Chief of Staff loop's S12 entry points, read through the loose `cosLoop()` handle. */
 type CosS12 = {
   recordLinkedProgress?: (k: string, c: { changeKey: string; firstObservedAt: string }) => { outcome: string };
   progressActivity?: (k: string) => Array<{ at: number; ids: string[]; truncated: boolean }> | null;
+  markDirty?: (k: string) => void;
+  noteFromMomentum?: (k: string, text: string) => void;
+  isOwnerPaused?: (k: string) => boolean;
+  projectsSummary?: () => Array<{ conversationKey: string; parked: boolean; title?: string }>;
 } | null | undefined;
 
 export async function startProjectMomentumRuntime(union: () => MomentumUnionRead, d: ProjectMomentumRuntimeDeps): Promise<{
@@ -62,6 +78,10 @@ export async function startProjectMomentumRuntime(union: () => MomentumUnionRead
   facet: (key: string) => import('../core/ChiefOfStaffLoop.js').MomentumFacetInput | null;
   /** s12 §7: the repeat-wake floor's pacing keys for an enrolled project while Momentum is on, else null. */
   pacing: (key: string) => import('../core/ChiefOfStaffLoop.js').MomentumPacingInput | null;
+  /** s12 S12b: the owner-wait and agent-fixable pass (null when S12b is not wired). */
+  ownerFix: import('../core/MomentumOwnerFixService.js').MomentumOwnerFixService | null;
+  /** s12 §2b Admission: does the project have a Momentum owner wait (the legacy wait card then closes once)? */
+  ownerWait: (key: string) => boolean;
 }> {
     const { MomentumWaitCheckService } = await import('../core/MomentumWaitCheckService.js');
     const { createEvidenceReaders } = await import('../core/MomentumEvidenceReaders.js');
@@ -108,6 +128,60 @@ export async function startProjectMomentumRuntime(union: () => MomentumUnionRead
       commitment: (id) => { const c = d.commitmentTracker.get(id); return c ? { status: c.status } : null; },
       now: () => Date.now(),
     });
+    // ── Project Momentum S12b (§0, §2, §3): built only when wired; every part re-reads the switch and the gate. ──
+    const _pmOn = () => d.liveConfig.get<boolean>('projectMomentum.enabled', false) === true;
+    const _pmGate = () => { try { return d.s12GateOpen?.() === true && d.s12bGateOpen?.() === true; } catch { return false; } }; // @silent-fallback-ok: an unreadable pool closes the gate (S12a behaviour exactly)
+    const _pmOF = await import('../core/MomentumOwnerFix.js');
+    const _pmResources = () => d.liveConfig.get<unknown>('projectMomentum.resources', undefined) ?? (d.config as { projectMomentum?: { resources?: unknown } }).projectMomentum?.resources ?? [];
+    // A short-lived memo of the union for the per-wait S12b reads inside one pass.
+    let _pmMemo: { at: number; read: MomentumUnionRead } | null = null;
+    const _pmRead = (): MomentumUnionRead => { const t = Date.now(); if (!_pmMemo || t - _pmMemo.at > 2_000) _pmMemo = { at: t, read: union() }; return _pmMemo.read; };
+    let ownerFix: import('../core/MomentumOwnerFixService.js').MomentumOwnerFixService | null = null;
+    let _pmJudgeRef: { requestLook(k: string, w: string): void } | null = null;
+    let _pmInventory: import('../core/MomentumHeldAccess.js').HeldAccessInventory | null = null;
+    // §3: a root-idle look's server-attached `resource:<id>` (from the project's latest turn-end capture), under the gate.
+    const _pmAttached = (k: string, w: import('../core/ProjectMomentumFold.js').FoldedWait): Array<{ type: string; ref: string }> => {
+      if (!ownerFix || !_pmGate() || w.synthetic !== 'root-idle') return [];
+      const r = _pmRead();
+      return r.complete ? _pmOF.attachedResourceEvidence(r.entries, k, w) : [];
+    };
+    if (d.s12b) {
+      const { MomentumOwnerFixService } = await import('../core/MomentumOwnerFixService.js');
+      const { HeldAccessInventory } = await import('../core/MomentumHeldAccess.js');
+      const { momentumCardOps } = await import('../core/ChiefOfStaffWaitCards.js');
+      const { scrubForStore: _pmScrub } = await import('../core/durableSecretScrub.js');
+      const { clampWaitStateLimits: _pmClampWs } = await import('../core/MomentumWaitStates.js');
+      const s12b = d.s12b;
+      _pmInventory = new HeldAccessInventory(s12b.inventoryReaders);
+      const cosOf = () => d.cosLoop() as unknown as CosS12;
+      ownerFix = new MomentumOwnerFixService({
+        enabled: _pmOn, gateOpen: _pmGate, holdsLease: () => d.holdsLease(), readUnion: union, passIntervalMs: 180_000,
+        // Every S12b record is an S12 type: written only under the version gate, re-read on every write.
+        write: _pmRecords.gatedMomentumWrite(_pmGate, (r: import('../core/MomentumOwnerFixService.js').OwnerFixWrite) => {
+          if (!d.emitter) return { outcome: 'disabled' };
+          const recordKey = _pmRecords.momentumRecordKey(r.type, r.conversationKey, r.keyParts);
+          return d.emitter.emit(_pmRecords.PROJECT_MOMENTUM_STORE_KEY, recordKey, _pmRecords.buildMomentumRecordData({ type: r.type, writerRole: 'server', conversationKey: r.conversationKey, recordKey, body: r.body })) as { outcome: string };
+        }),
+        inventory: _pmInventory,
+        resourcesConfig: _pmResources,
+        limits: () => _pmOF.clampOwnerFixLimits(d.liveConfig.get<Record<string, unknown> | undefined>('projectMomentum.ownerFix', undefined), (() => { const v = d.liveConfig.get<unknown>('projectMomentum.fixWakesPerWeek', undefined); return typeof v === 'number' ? v : undefined; })()),
+        waitStateLimits: () => _pmClampWs(d.liveConfig.get<Record<string, unknown> | undefined>('projectMomentum.waitStates', undefined) as never),
+        resolveChiefOfStaff: s12b.resolveChiefOfStaff,
+        resolveConversation: s12b.resolveConversation,
+        sendRequest: s12b.sendRequest,
+        wake: s12b.wake,
+        dailyNote: (k, text) => { cosOf()?.noteFromMomentum?.(k, text); },
+        cards: momentumCardOps(() => d.workBoard?.()?.svc ?? null, (t) => _pmScrub(t, { maxBytes: 4 * 1024 }).text),
+        requestLook: (k, w) => { _pmJudgeRef?.requestLook(k, w); },
+        markDirty: (k) => { cosOf()?.markDirty?.(k); },
+        isOwnerPaused: (k) => { const cos = cosOf(); if (!cos?.isOwnerPaused) throw new Error('chief-of-staff-unavailable'); return cos.isOwnerPaused(k); },
+        isParked: (k) => { const cos = cosOf(); if (!cos?.projectsSummary) throw new Error('chief-of-staff-unavailable'); return !!cos.projectsSummary().find((p) => p.conversationKey === k)?.parked; },
+        ...(s12b.bindingScope ? { bindingScope: s12b.bindingScope } : {}),
+        projectTitle: (k) => { try { return s12b.projectTitle?.(k) ?? (cosOf()?.projectsSummary?.().find((p) => p.conversationKey === k)?.title ?? k); } catch { return k; } }, // @silent-fallback-ok: the key names the project
+        log: (m) => console.log(m),
+      });
+      ownerFix.start(180_000);
+    }
     const waitCheck = new MomentumWaitCheckService({
       spend: _pmSpend,
       // Read live, so turning the feature off stops checks at the next tick without a restart.
@@ -115,7 +189,9 @@ export async function startProjectMomentumRuntime(union: () => MomentumUnionRead
       holdsLease: () => (d.holdsLease()),
       readUnion: union,
       isOwnerPaused: (key) => { const cos = d.cosLoop(); if (!cos) throw new Error('chief-of-staff-unavailable'); return cos.isOwnerPaused(key); },
-      deterministicReaders: _pmReaders,
+      // s12 §3: a registered resource's typed probe (S12b), alongside the parent's readers.
+      deterministicReaders: d.s12b?.readResource ? { ..._pmReaders, resource: d.s12b.readResource } : _pmReaders,
+      ...(ownerFix ? { extraEvidence: _pmAttached } : {}),
       readTelegramThread: (topicId, messageId) => {
         const topicMemory = d.topicMemory; if (!topicMemory) return null;
         const anchor = topicMemory.messageByKey(topicId, messageId);
@@ -185,7 +261,19 @@ export async function startProjectMomentumRuntime(union: () => MomentumUnionRead
       outageSnapshot: _pmOutageSeed,
       // s12 §4: the budget-skip record is S12 behaviour, written only under the version gate.
       s12GateOpen: () => d.s12GateOpen?.() === true,
+      s12bGateOpen: () => _pmGate(),
+      // S12b: the inventory, the away-hold floor, the attached evidence and the fix recheck (each under the gate).
+      ...(ownerFix && _pmInventory ? {
+        s12: {
+          inventory: () => _pmInventory!.snapshot(),
+          awayHold: (svc: string, inv: import('../core/MomentumHeldAccess.js').InventorySnapshot) => { const r = _pmRead(); return r.complete ? ownerFix!.awayHold(r.entries, svc, Date.now(), inv) : { held: true, machines: [], expired: [] }; },
+          extraEvidence: _pmAttached,
+          episodeOpen: (k: string, w: import('../core/ProjectMomentumFold.js').FoldedWait) => { const r = _pmRead(); return r.complete && ownerFix!.episodeOpenFor(r.entries, k, w, Date.now()); },
+        },
+        afterPass: async () => { await ownerFix!.tick(); },
+      } : {}),
     });
+    _pmJudgeRef = judge;
     judge.start();
   // Typed checks (§5.2): command checks on the origin machine, read-only checks on the lease holder.
   const { buildChecksRuntime } = await import('./projectMomentumChecksRuntime.js');
@@ -268,6 +356,8 @@ export async function startProjectMomentumRuntime(union: () => MomentumUnionRead
     // s12 §7 and §6: linked changes go into the Chief of Staff journal; its progress evidence feeds the drift label.
     recordLinkedProgress: (k, c) => { const cos = d.cosLoop() as unknown as CosS12; return cos?.recordLinkedProgress ? cos.recordLinkedProgress(k, c) : { outcome: 'disabled' }; },
     cosActivity: (k) => { const cos = d.cosLoop() as unknown as CosS12; return cos?.progressActivity ? cos.progressActivity(k) : null; },
+    // s12 §3: the server attaches registered resources a turn end references (only with S12b wired and the gate open).
+    ...(ownerFix ? { resourceRefsFor: (text: string) => (_pmGate() ? _pmOF.resourceRefsIn(text, _pmOF.resourcesFromConfig(_pmResources()).entries) : []), resourceRefsGate: _pmGate } : {}),
     latestRolloutPath: d.codexRolloutFor ?? ((lookup) => (c: string, since: number, tmux?: string) => (tmux ? lookup.latestRolloutPath(c, since, tmux) : null))(new MomentumRolloutLookup(d.config.stateDir)),
   });
   _pmReassess = (k) => { void cap.capture.released(k).catch(() => { /* @silent-fallback-ok: the scheduled assessment still runs */ }); };
@@ -343,8 +433,19 @@ export async function startProjectMomentumRuntime(union: () => MomentumUnionRead
     const now = Date.now();
     const view = foldProjectMomentum(key, r.entries, now);
     if (view.nodes.length === 0) return null;
+    // S12b: the owner and fix-in-progress facets (with no Momentum owner wait and no remedy, exactly the S12a facet).
+    if (ownerFix) {
+      const f = ownerFix.facetFor(r.entries, key, now);
+      return { facet: f.facet, coveredNodes: f.covered, uncoveredNodes: f.uncovered, ...(f.ownerWait ? { ownerWait: true } : {}) };
+    }
     const st = computeWaitStates(view, r.entries, now, clampWaitStateLimits(d.liveConfig.get<Record<string, unknown> | undefined>('projectMomentum.waitStates', undefined) as never));
     return { facet: st.facet, coveredNodes: st.covered, uncoveredNodes: st.uncovered };
+  };
+  const ownerWait = (key: string): boolean => {
+    if (!ownerFix || !pmOn()) return false;
+    const r = _pmRead();
+    if (!r.complete) return false;
+    try { return ownerFix.facetFor(r.entries, key, Date.now()).ownerWait; } catch { return false; } // @silent-fallback-ok: the legacy card stays as it was
   };
   // The enrolled set is read at most once a minute: the loop folds its pacing on every action gate and summary read.
   let enrolled: { at: number; keys: Set<string> } | null = null;
@@ -363,7 +464,7 @@ export async function startProjectMomentumRuntime(union: () => MomentumUnionRead
       fixWakesPerWeek: d.liveConfig.get<unknown>('projectMomentum.fixWakesPerWeek', undefined),
     };
   };
-  return { waitCheck, judge, checks, freshAt: cap.freshAt, applyWakeRequest: cap.applyWakeRequest, facet, pacing };
+  return { waitCheck, judge, checks, freshAt: cap.freshAt, applyWakeRequest: cap.applyWakeRequest, facet, pacing, ownerFix, ownerWait };
 }
 
 /**
@@ -380,11 +481,19 @@ export async function startProjectMomentumForServer(args: () => {
    * The S12 version gate's inputs (docs/specs/project-momentum-s12-states.md, Version gate): every pool machine's
    * advertised state-sync receive flags, and this machine's own. The gate is composed here (re-read on every S12 write)
    * so server.ts main() carries no condition for it. A `deps.s12GateOpen` given directly wins; absent both, it is closed.
+   * The S12b gate (every pool machine, this one included, advertises both capabilities) is built from the same pool;
+   * a `deps.s12bGateOpen` given directly wins; absent both, it is closed.
    */
   s12Pool?: {
     machines: () => ReadonlyArray<{ machineId: string; stateSyncReceive?: Record<string, boolean> | null }>;
     selfReceive: () => Record<string, boolean>;
   };
+  /**
+   * Project Momentum S12b (docs/specs/project-momentum-s12-states.md §0, §2, §3): the server handles S12b's runtime deps
+   * are built from (here, so main() carries no import for it). A `deps.s12b` given directly wins; absent both, S12b is
+   * not built (S12a behaviour exactly).
+   */
+  s12bWiring?: import('./projectMomentumS12bWiring.js').S12bServerHandles;
   /** Called once with the started runtime's getters and wake applier (server.ts keeps them module-level). */
   onReady?: (pm: {
     freshAt: ((key: string) => number | null) | null;
@@ -393,6 +502,10 @@ export async function startProjectMomentumForServer(args: () => {
     facet: (key: string) => import('../core/ChiefOfStaffLoop.js').MomentumFacetInput | null;
     /** s12 §7: the repeat-wake floor's pacing keys the Chief of Staff loop reads. */
     pacing: (key: string) => import('../core/ChiefOfStaffLoop.js').MomentumPacingInput | null;
+    /** s12b §2b Admission: does a project have a Momentum owner wait (its legacy wait card closes once)? */
+    ownerWait: (key: string) => boolean;
+    /** s12b: the owner-fix service (null unless S12b is built). */
+    ownerFix: import('../core/MomentumOwnerFixService.js').MomentumOwnerFixService | null;
   }) => void;
   deps: ProjectMomentumRuntimeDeps;
 }): Promise<{
@@ -402,9 +515,12 @@ export async function startProjectMomentumForServer(args: () => {
   checks?: import('../core/MomentumCheckService.js').MomentumCheckService;
   freshAt: ((key: string) => number | null) | null;
   applyWakeRequest: ((key: string, plan: import('../core/MomentumStopgapBridge.js').WakeRequestPlan) => { outcome: string }) | undefined;
+  ownerFix: import('../core/MomentumOwnerFixService.js').MomentumOwnerFixService | null;
+  /** The S12b version gate the write routes read (null when Momentum is not built). */
+  s12bGateOpen: (() => boolean) | null;
 }> {
   const a = args();
-  if (!a.journal || !projectMomentumEnabled(a.deps.config)) return { freshAt: null, applyWakeRequest: undefined };
+  if (!a.journal || !projectMomentumEnabled(a.deps.config)) return { freshAt: null, applyWakeRequest: undefined, ownerFix: null, s12bGateOpen: null };
   const { createMomentumUnionReader } = await import('../core/ProjectMomentumUnion.js');
   const { ReplicatedPeerStreamReader } = await import('../core/ReplicatedPeerStreamReader.js');
   const peers = new ReplicatedPeerStreamReader({ stateDir: a.deps.config.stateDir, registry: a.registry as never, selfMachineId: a.selfMachineId, autoRebuild: true });
@@ -413,9 +529,13 @@ export async function startProjectMomentumForServer(args: () => {
   const s12GateOpen = a.deps.s12GateOpen ?? (pool
     ? () => s12GateOpenFor(pool.machines(), { machineId: a.selfMachineId, advertises: pool.selfReceive()[PROJECT_MOMENTUM_S12_CAPABILITY] === true })
     : undefined);
-  const rt = await startProjectMomentumRuntime(union, { ...a.deps, s12GateOpen });
-  a.onReady?.({ freshAt: rt.freshAt, applyWakeRequest: rt.applyWakeRequest, facet: rt.facet, pacing: rt.pacing });
-  return { union, waitCheck: rt.waitCheck, judge: rt.judge, checks: rt.checks, freshAt: rt.freshAt, applyWakeRequest: rt.applyWakeRequest };
+  const s12bGateOpen = a.deps.s12bGateOpen ?? (pool
+    ? () => { const adv = pool.selfReceive(); return s12bGateOpenFor(pool.machines(), { machineId: a.selfMachineId, advertises: adv[PROJECT_MOMENTUM_S12_CAPABILITY] === true && adv[PROJECT_MOMENTUM_S12B_CAPABILITY] === true }); }
+    : undefined);
+  const s12b = a.deps.s12b ?? (a.s12bWiring ? (await import('./projectMomentumS12bWiring.js')).buildS12bDeps(a.s12bWiring) : undefined);
+  const rt = await startProjectMomentumRuntime(union, { ...a.deps, s12GateOpen, s12bGateOpen, ...(s12b ? { s12b } : {}) });
+  a.onReady?.({ freshAt: rt.freshAt, applyWakeRequest: rt.applyWakeRequest, facet: rt.facet, pacing: rt.pacing, ownerWait: rt.ownerWait, ownerFix: rt.ownerFix });
+  return { union, waitCheck: rt.waitCheck, judge: rt.judge, checks: rt.checks, freshAt: rt.freshAt, applyWakeRequest: rt.applyWakeRequest, ownerFix: rt.ownerFix, s12bGateOpen: s12bGateOpen ?? null };
 }
 
 /**

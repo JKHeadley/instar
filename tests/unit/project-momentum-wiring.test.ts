@@ -62,8 +62,8 @@ describe('Project Momentum S12a wiring — SOURCE (docs/specs/project-momentum-s
     expect(src).toContain('selfReceive: selfStateSyncReceive },');
     const rt = read('src/server/projectMomentumRuntime.ts');
     expect(rt).toContain('? () => s12GateOpenFor(pool.machines(), { machineId: a.selfMachineId, advertises: pool.selfReceive()[PROJECT_MOMENTUM_S12_CAPABILITY] === true })');
-    expect(rt).toContain('const rt = await startProjectMomentumRuntime(union, { ...a.deps, s12GateOpen });');
-    expect(rt).toContain('a.onReady?.({ freshAt: rt.freshAt, applyWakeRequest: rt.applyWakeRequest, facet: rt.facet, pacing: rt.pacing });');
+    expect(rt).toContain('const rt = await startProjectMomentumRuntime(union, { ...a.deps, s12GateOpen, s12bGateOpen, ...(s12b ? { s12b } : {}) });');
+    expect(rt).toContain('a.onReady?.({ freshAt: rt.freshAt, applyWakeRequest: rt.applyWakeRequest, facet: rt.facet, pacing: rt.pacing, ownerWait: rt.ownerWait, ownerFix: rt.ownerFix });');
     // The advert uses the capability's literal name; it must match the constant every gate reads.
     expect(src).toContain(`if (out.projectMomentum === true) out.${PROJECT_MOMENTUM_S12_CAPABILITY} = true;`);
   });
@@ -72,7 +72,7 @@ describe('Project Momentum S12a wiring — SOURCE (docs/specs/project-momentum-s
     expect(src).toContain('writeProbe: _pmRecords.gatedMomentumWrite(() => d.s12GateOpen?.() === true,');
     expect(src).toContain('recordLinkedProgress: (k, c) =>');
     expect(src).toContain('cosActivity: (k) =>');
-    expect(src).toContain('return { waitCheck, judge, checks, freshAt: cap.freshAt, applyWakeRequest: cap.applyWakeRequest, facet, pacing };');
+    expect(src).toContain('return { waitCheck, judge, checks, freshAt: cap.freshAt, applyWakeRequest: cap.applyWakeRequest, facet, pacing, ownerFix, ownerWait };');
   });
   it('every fold of a project\'s pacing in the loop goes through the one CheckStateConfig helper', () => {
     const src = read('src/core/ChiefOfStaffLoop.ts');
@@ -152,8 +152,8 @@ describe('Project Momentum wiring — S3 wait-check service', () => {
     const src = read('src/commands/server.ts');
     expect(src).toContain("startProjectMomentumForServer(() => ({");
     const rt = read('src/server/projectMomentumRuntime.ts');
-    expect(rt).toContain('if (!a.journal || !projectMomentumEnabled(a.deps.config)) return { freshAt: null, applyWakeRequest: undefined };');
-    expect(rt).toContain('const rt = await startProjectMomentumRuntime(union, { ...a.deps, s12GateOpen });');
+    expect(rt).toContain('if (!a.journal || !projectMomentumEnabled(a.deps.config)) return { freshAt: null, applyWakeRequest: undefined, ownerFix: null, s12bGateOpen: null };');
+    expect(rt).toContain('const rt = await startProjectMomentumRuntime(union, { ...a.deps, s12GateOpen, s12bGateOpen, ...(s12b ? { s12b } : {}) });');
     expect(src).toContain('holdsLease: () => (leaseCoordinatorRef ? leaseCoordinatorRef.holdsLease() : true), cosLoop: () => _cosLoop');
     expect(src).toContain('projectMomentumWaitCheck: _pm.waitCheck, projectMomentumJudge: _pm.judge');
   });
@@ -228,7 +228,7 @@ describe('Project Momentum wiring — S5 typed checks', () => {
     expect(rt).toContain('applyWakeRequest: cap.applyWakeRequest');
     const s = read('src/commands/server.ts');
     expect(s).toContain("subscribeStop: (cb) => { hookEventReceiver.on('Stop', cb as never); }");
-    expect(s).toContain('onReady: (pm) => { _projectMomentumFreshAt = pm.freshAt; _projectMomentumApplyWake = pm.applyWakeRequest; _projectMomentumFacet = pm.facet; _projectMomentumPacing = pm.pacing; }');
+    expect(s).toContain('onReady: (pm) => { _projectMomentumFreshAt = pm.freshAt; _projectMomentumApplyWake = pm.applyWakeRequest; _projectMomentumFacet = pm.facet; _projectMomentumPacing = pm.pacing; _projectMomentumOwnerWait = pm.ownerWait; }');
     expect(s).toContain('projectMomentumApplyWake: _projectMomentumApplyWake');
     // The Chief of Staff inject executor runs the shared receiving-side gate (dedupe + mid-turn drop), the real one.
     expect(s).toContain('const { MomentumWakeLedger, gateInject } = await import(\'../core/MomentumWakeLedger.js\');');
@@ -254,3 +254,42 @@ describe('Project Momentum wiring — S5 typed checks', () => {
   });
 });
 
+
+describe('Project Momentum S12b wiring — SOURCE (docs/specs/project-momentum-s12-states.md §0, §2, §3)', () => {
+  it('server.ts builds the S12b edges, hands the legacy wait cards the owner-wait read, and passes the pass and the gate to the routes', () => {
+    const src = read('src/commands/server.ts');
+    // The S12b handles go to the helper (nothing new in main()'s body); it builds the runtime deps from them.
+    expect(src).toContain('s12bWiring: {');
+    const rtSrc = read('src/server/projectMomentumRuntime.ts');
+    expect(rtSrc).toContain("const s12b = a.deps.s12b ?? (a.s12bWiring ? (await import('./projectMomentumS12bWiring.js')).buildS12bDeps(a.s12bWiring) : undefined);");
+    expect(src).toContain('chiefOfStaffConversation: () => { const t = _cosOwnerOnlyTopicId?.() ?? null;');
+    expect(src).toContain('operatorConversation: () => { const t = telegram?.getLifelineTopicId() ?? null;');
+    expect(src).toContain('routerSend: (from, to, type, priority, subject, body) => messageRouter.send(from, to, type, priority, subject, body),');
+    expect(src).toContain('momentumOwnerWait: (k) => (_projectMomentumOwnerWait ? _projectMomentumOwnerWait(k) : false),');
+    expect(src).toContain('_projectMomentumOwnerWait = pm.ownerWait;');
+    expect(src).toContain("momentumOff: () => liveConfig.get<boolean>('projectMomentum.enabled', false) !== true,");
+    expect(src).toContain('projectMomentumOwnerFix: _pm.ownerFix ?? undefined, projectMomentumS12bGateOpen: _pm.s12bGateOpen ?? undefined,');
+    // B1: an S12b build advertises its own capability, and the runtime gets the S12b gate.
+    expect(src).toContain('if (out.projectMomentum === true) out.projectMomentumS12b = true;');
+    // The S12b gate is built in the helper next to the S12 gate, from the same s12Pool: this machine advertises both.
+    expect(rtSrc).toContain('const s12bGateOpen = a.deps.s12bGateOpen ?? (pool');
+    expect(rtSrc).toContain('s12bGateOpenFor(pool.machines(), { machineId: a.selfMachineId, advertises: adv[PROJECT_MOMENTUM_S12_CAPABILITY] === true && adv[PROJECT_MOMENTUM_S12B_CAPABILITY] === true });');
+    expect(read('src/server/AgentServer.ts')).toContain('projectMomentumOwnerFix: options.projectMomentumOwnerFix ?? null,');
+    const routes = read('src/server/routes.ts');
+    expect(routes).toContain('ownerFix: () => ctx.projectMomentumOwnerFix ?? null,');
+    expect(routes).toContain('s12GateOpen: () => (ctx.projectMomentumS12bGateOpen ? ctx.projectMomentumS12bGateOpen() === true : false),');
+    expect(routes).toContain('bindLookups: {');
+    expect(routes).toContain('s12bGateOpen: () => (ctx.projectMomentumS12bGateOpen ? ctx.projectMomentumS12bGateOpen() === true : false),');
+  });
+  it('the runtime gates every S12b write, runs the pass after the judge, and attaches evidence only under the gate', () => {
+    const src = read('src/server/projectMomentumRuntime.ts');
+    expect(src).toContain('write: _pmRecords.gatedMomentumWrite(_pmGate, (r: import(\'../core/MomentumOwnerFixService.js\').OwnerFixWrite) => {');
+    expect(src).toContain('afterPass: async () => { await ownerFix!.tick(); },');
+    expect(src).toContain('const _pmGate = () => { try { return d.s12GateOpen?.() === true && d.s12bGateOpen?.() === true; }');
+    expect(src).toContain('s12bGateOpen: () => _pmGate(),');
+    expect(src).toContain('resourceRefsGate: _pmGate');
+    expect(src).toContain("if (!ownerFix || !_pmGate() || w.synthetic !== 'root-idle') return [];");
+    expect(src).toContain('resourceRefsFor: (text: string) => (_pmGate() ?');
+    expect(src).toContain('...(ownerFix ? { extraEvidence: _pmAttached } : {}),');
+  });
+});

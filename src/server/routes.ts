@@ -2227,6 +2227,10 @@ export interface RouteContext {
   projectMomentumJudge?: import('../core/MomentumJudgeService.js').MomentumJudgeService | null;
   projectMomentumChecks?: import('../core/MomentumCheckService.js').MomentumCheckService | null;
   projectMomentumApplyWake?: ((key: string, plan: import('../core/MomentumStopgapBridge.js').WakeRequestPlan) => { outcome: string }) | null;
+  /** Project Momentum S12b's pass (the acknowledgement routes); null unless built. */
+  projectMomentumOwnerFix?: import('../core/MomentumOwnerFixService.js').MomentumOwnerFixService | null;
+  /** Project Momentum S12b version gate (every pool machine on the S12b build); null: closed. */
+  projectMomentumS12bGateOpen?: (() => boolean) | null;
   ownerRecord?: (() => OwnerRecordRouteDeps | null) | null;
   /** Work Board (docs/specs/work-board-asks.md): the runtime, null while off. Read lazily. */
   workBoard?: (() => import('../core/WorkBoardRuntime.js').WorkBoardRuntime | null) | null;
@@ -3583,10 +3587,24 @@ export function createRoutes(ctx: RouteContext): Router {
     waitCheckStatus: () => ctx.projectMomentumWaitCheck?.getStatus() ?? null,
     // An agent with no auth token configured has no bearer: never hand every caller the neutral view.
     bearerOk: (req) => !!ctx.config.authToken && bearerMatches(req, ctx.config.authToken),
+    // s12 S12b: the acknowledgement routes and the fix view (absent unless the S12b pass is built).
+    ownerFix: () => ctx.projectMomentumOwnerFix ?? null,
+    s12bGateOpen: () => (ctx.projectMomentumS12bGateOpen ? ctx.projectMomentumS12bGateOpen() === true : false),
+    // S1: an acknowledgement proves its session with the session's own bind token.
+    bindLookups: {
+      verifyBindToken: (token) => (ctx.conversationBindAuth ? ctx.conversationBindAuth.verify(token) : null),
+      runningSession: (tmux) => { const s = ctx.sessionManager.listRunningSessions().find((x) => x.tmuxSession === tmux); return s ? { startedAt: s.startedAt } : null; },
+      conversationKeyForId: (id) => {
+        if (id > 0) return `telegram:${id}`;
+        try { const d = ctx.conversationRegistry?.resolve(id); return d && d.platform === 'app' ? d.key : null; } catch { return null; } // @silent-fallback-ok: an unresolved id is not this session's conversation
+      },
+    },
   });
   // Project Momentum write routes (spec §7 Write): the session's own server-minted bind token, bound to its project.
   mountProjectMomentumWriteRoutes(router, {
     enabled: () => projectMomentumEnabled(ctx.config),
+    // s12 §3: a session's `resource` evidence needs every pool machine on the S12b build (an S12a peer refuses it).
+    s12GateOpen: () => (ctx.projectMomentumS12bGateOpen ? ctx.projectMomentumS12bGateOpen() === true : false),
     lookups: {
       verifyBindToken: (token) => (ctx.conversationBindAuth ? ctx.conversationBindAuth.verify(token) : null),
       runningSession: (tmux) => { const s = ctx.sessionManager.listRunningSessions().find((x) => x.tmuxSession === tmux); return s ? { startedAt: s.startedAt } : null; },

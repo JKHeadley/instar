@@ -49,3 +49,23 @@ export function resolveSessionBinding(bindToken: string, requestedKey: string, l
   if (binding.closed) return { ok: false, reason: 'project-closed' };
   return { ok: true, conversationKey: requestedKey, tmuxSession: payload.sessionName };
 }
+
+export type SessionConversationsResult =
+  | { ok: true; tmuxSession: string; conversationKeys: string[] }
+  | { ok: false; reason: 'bad-token' | 'session-not-running' | 'token-from-earlier-session' };
+
+/**
+ * The conversations a bind token's session owns (s12 §2a, §3 acknowledgements): the same token checks as a write
+ * (HMAC, a running session, minted at or after its spawn), without requiring a Chief of Staff project binding, since
+ * the Chief of Staff's or a Stewardship conversation is not itself a tracked project.
+ */
+export function resolveSessionConversations(bindToken: string, lookups: Pick<SessionBindingLookups, 'verifyBindToken' | 'runningSession' | 'conversationKeyForId'>): SessionConversationsResult {
+  const payload = lookups.verifyBindToken(bindToken);
+  if (!payload) return { ok: false, reason: 'bad-token' };
+  const live = lookups.runningSession(payload.sessionName);
+  if (!live) return { ok: false, reason: 'session-not-running' };
+  const minted = Date.parse(payload.mintedAt); const started = Date.parse(live.startedAt);
+  if (!Number.isFinite(minted) || !Number.isFinite(started) || minted < started - TOKEN_SPAWN_SLACK_MS) return { ok: false, reason: 'token-from-earlier-session' };
+  const keys = payload.bootstrapConversationIds.map((id) => lookups.conversationKeyForId(id)).filter((k): k is string => !!k && isValidConversationKey(k));
+  return { ok: true, tmuxSession: payload.sessionName, conversationKeys: [...new Set(keys)] };
+}

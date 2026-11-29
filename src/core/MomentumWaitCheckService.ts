@@ -48,6 +48,11 @@ export interface MomentumWaitCheckServiceDeps {
    * probe records (the streak never starts, so nothing reads unknown from probes).
    */
   writeProbe?: (r: { type: 'source-probe'; conversationKey: string; keyParts: string[]; body: Record<string, unknown> }) => { outcome: string };
+  /**
+   * s12 §3 (S12b): evidence the server attaches to a wait (a root-idle look's `resource:<id>` from the project's latest
+   * turn-end capture), read like the wait's own. Wire it only under the version gate. Absent: the waits' own evidence.
+   */
+  extraEvidence?: (conversationKey: string, w: import('./ProjectMomentumFold.js').FoldedWait) => Array<{ type: string; ref: string }>;
 }
 
 export interface MomentumWaitCheckStatus {
@@ -133,7 +138,14 @@ export class MomentumWaitCheckService {
           const k = `${key}\u0000${ev.ref}`;
           if (ev.type === 'message-ref' && !this.refObjective.has(k)) this.refObjective.set(k, w.objective);
         }
-        return { conversationKey: key, waits: view.waits, ownerPaused: paused };
+        // s12 §3: attached evidence is checked like the wait's own (only when wired, under the version gate).
+        const waits = this.d.extraEvidence ? view.waits.map((w) => {
+          let extra: Array<{ type: string; ref: string }> = [];
+          try { extra = this.d.extraEvidence!(key, w); } catch { extra = []; } // @silent-fallback-ok: nothing attached; the wait's own evidence is checked
+          const add = extra.filter((a) => !w.evidence.some((e) => e.type === a.type && e.ref === a.ref)) as typeof w.evidence;
+          return add.length ? { ...w, evidence: [...w.evidence, ...add] } : w;
+        }) : view.waits;
+        return { conversationKey: key, waits, ownerPaused: paused };
       });
       const readers: EvidenceReaders = { deterministic: this.d.deterministicReaders, smallModel: (input) => this.readMessageRef(input.ref, input.conversationKey) };
       let passResult: Awaited<ReturnType<typeof runWaitCheckPass>>;
@@ -144,7 +156,10 @@ export class MomentumWaitCheckService {
       }
       const { outcomes, outageNotes } = passResult;
       // s12 §5: only the lease holder probes, and it records what each read showed, per wait lineage.
-      if (this.d.writeProbe && passResult.reads?.size) this.recordProbes(read.entries, projects, passResult.reads, now);
+      // S12b (S4): a `resource` source with no typed reader wired is never a failed probe: it builds no unknown streak
+      // until a reader exists (verification then rests on the judge and the booking records). Other sources: unchanged.
+      const probeReads = passResult.reads ? new Map([...passResult.reads].filter(([, r]) => r.ok || r.reason !== 'no-reader:resource')) : undefined;
+      if (this.d.writeProbe && probeReads?.size) this.recordProbes(read.entries, projects, probeReads, now);
       const unreadable = skipped.some((s) => s.reason === 'pause-unreadable');
       // A pass that had to skip projects it couldn't classify is not complete: "no outcomes" must never read as "nothing waiting".
       this.status = { lastPassAt: now, lastPassComplete: !unreadable, lastReason: unreadable ? 'pause-unreadable' : null, outcomes, outageNotes, skipped };

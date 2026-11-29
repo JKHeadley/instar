@@ -14,13 +14,19 @@ import { planWakeRequest, enrolledKeys, coverage } from '../../../src/core/Momen
 import { projectMomentumStoreSchema, validateNodeRevision, validateWait } from '../../../src/core/ProjectMomentumRecords.js';
 import { createEvidenceReaders } from '../../../src/core/MomentumEvidenceReaders.js';
 import { captureFingerprints } from '../../../src/server/projectMomentumCaptureRuntime.js';
-import { foldProjectMomentum, type MomentumUnionEntry } from '../../../src/core/ProjectMomentumFold.js';
+import { foldProjectMomentum, type MomentumUnionEntry, type FoldedWait } from '../../../src/core/ProjectMomentumFold.js';
 import type { ReplayLogLine } from '../../../src/core/MomentumReplay.js';
 import { execFileSync } from 'node:child_process';
 import { foldProjectCheckState, chiefOfStaffRecordStoreSchema, buildLinkedProgressEvent, linkedProgressRecordKey, foldLinkedProgress, type UnionEntry as CosUnionEntry } from '../../../src/core/ChiefOfStaffStore.js';
 import { clampLoopConfig, checkStateConfigFor } from '../../../src/core/ChiefOfStaffLoop.js';
 import { computeWaitStates } from '../../../src/core/MomentumWaitStates.js';
 import { gatedMomentumWrite } from '../../../src/core/ProjectMomentumRecords.js';
+import { MomentumOwnerFixService, type Recipient } from '../../../src/core/MomentumOwnerFixService.js';
+import { HeldAccessInventory, type MachineListing, type InventoryItem } from '../../../src/core/MomentumHeldAccess.js';
+import { clampOwnerFixLimits, attachedResourceEvidence, resourceRefsIn, resourcesFromConfig } from '../../../src/core/MomentumOwnerFix.js';
+import { momentumCardOps } from '../../../src/core/ChiefOfStaffWaitCards.js';
+import { WorkBoardService, resolveWorkBoardSettings, type WorkPrincipal } from '../../../src/core/WorkBoardService.js';
+import { workCardRecordStoreSchema, type UnionEntry as BoardEntry } from '../../../src/core/WorkCardStore.js';
 
 /** The installed stopgap script (Echo's agent home); its cases skip with a reason where it isn't present (CI). */
 export const STOPGAP_SCRIPT = process.env.MOMENTUM_STOPGAP_SCRIPT ?? '';
@@ -62,7 +68,33 @@ export interface WorldOptions {
   cosActivity?: () => Array<{ at: number; ids: string[]; truncated: boolean }> | null;
   /** S12 version gate: does every pool machine advertise `stateSync.projectMomentumS12`? Default yes. */
   s12Gate?: () => boolean;
+  /** S12b version gate: does every pool machine advertise `stateSync.projectMomentumS12b` too (no S12a peer)? Default yes. */
+  s12bGate?: () => boolean;
+  /**
+   * S12b (docs/specs/project-momentum-s12-states.md §0, §2, §3): the real owner-wait and agent-fixable pass, with a real
+   * Work Board for the cards and scripted edges for the inventory, the role-resolved recipients, the sender and the wake.
+   */
+  s12b?: {
+    /** Each pool machine's profile listing this pass (ok false = the machine could not be read). */
+    listings?: (w: ReplayWorld) => MachineListing[];
+    vault?: InventoryItem[]; capabilities?: InventoryItem[]; access?: InventoryItem[];
+    /** `projectMomentum.resources`. */
+    resources?: unknown[];
+    /** The conversation bound to the Chief of Staff role (null: the agent has none). */
+    chiefOfStaff?: () => string | null;
+    operator?: () => string | null;
+    /** Which session and machine hold each conversation now (the pool session list). */
+    sessions?: () => Record<string, { machineId: string; session: string }>;
+    /** Does a send to this recipient arrive? Default yes. */
+    deliver?: (to: Recipient, subject: string) => boolean;
+    bindingScope?: () => { repos: string[]; branches: string[]; writeAccess: string[] } | null;
+    limits?: Record<string, unknown>;
+    fixWakesPerWeek?: number;
+  };
 }
+
+/** The owner on the replay's Work Board. */
+export const OWNER: WorkPrincipal = { kind: 'person', personKey: 'justin', proof: 'pin', isOwner: true };
 
 export class ReplayWorld {
   now = T0;
@@ -129,6 +161,13 @@ export class ReplayWorld {
   }
   readonly prompts: string[] = [];
   opts: WorldOptions;
+  /** S12b: the pass, the inventory, the real Work Board, and every typed message and wake it sent. */
+  ownerFix: MomentumOwnerFixService | null = null;
+  inventory: HeldAccessInventory | null = null;
+  readonly board: BoardEntry[] = [];
+  boardSvc: WorkBoardService | null = null;
+  readonly sent: Array<{ to: Recipient; subject: string; body: string; delivered: boolean }> = [];
+  readonly wakes: Array<{ conversationKey: string; kind: string; text: string }> = [];
 
   constructor(readonly caseId: string, opts: WorldOptions = {}) {
     this.opts = opts;
@@ -138,6 +177,8 @@ export class ReplayWorld {
     const readers = {
       pr: async (ref: string) => this.read(`pr:${ref}`), 'ci-run': async (ref: string) => this.read(`ci-run:${ref}`),
       'quota-reading': async (ref: string) => { const r = await this.read(`quota-reading:${ref}`); return r.ok ? { ...r, quotaUsable: r.fingerprint === 'usable', terminal: r.fingerprint === 'usable' } : r; },
+      // S12b §3: a registered resource's typed probe, scripted like any source.
+      resource: async (ref: string) => this.read(`resource:${ref}`),
     };
     this.capture = new MomentumCaptureService({
       enabled: () => true, readUnion: () => this.union(), write: (r) => write(r),
@@ -155,8 +196,11 @@ export class ReplayWorld {
       isOwnerPaused: () => !!this.opts.paused,
       recordLinkedProgress: (k, c) => this.recordLinkedProgress(k, c),
       cosActivity: () => (this.opts.cosActivity ? this.opts.cosActivity() : []),
+      ...(opts.s12b ? { resourceRefsFor: (t: string) => (this.s12bOpen() ? resourceRefsIn(t, resourcesFromConfig(this.opts.s12b?.resources ?? []).entries) : []), resourceRefsGate: () => this.s12bOpen() } : {}),
     }, this.queue);
     this.wake = this.makeWakeService();
+    if (opts.s12b) this.ownerFix = this.makeOwnerFix();
+    const of = this.ownerFix;
     const jdeps: MomentumJudgeServiceDeps = {
       enabled: () => true, holdsLease: () => this.opts.holdsLease !== false, readUnion: () => this.union(),
       lastPass: () => this.waitCheck.getStatus() as never,
@@ -167,7 +211,16 @@ export class ReplayWorld {
       tripwire: () => ({ wait: { tripped: false, since: null, why: null }, done: { tripped: false, since: null, why: null } }),
       outageSnapshot: null, now: () => this.now,
       s12GateOpen: () => (this.opts.s12Gate ? this.opts.s12Gate() : true),
+      s12bGateOpen: () => this.s12bOpen(),
       onNodeReleased: (k) => { this.action('node-released', { conversationKey: k }); void this.capture.released(k); },
+      ...(of && this.inventory ? {
+        s12: {
+          inventory: () => this.inventory!.snapshot(),
+          awayHold: (svc: string, inv: import('../../../src/core/MomentumHeldAccess.js').InventorySnapshot) => of.awayHold(this.entries, svc, this.now, inv),
+          extraEvidence: (k: string, w: { synthetic?: string }) => attachedResourceEvidence(this.entries, k, w),
+          episodeOpen: (k: string, w: FoldedWait) => of.episodeOpenFor(this.entries, k, w, this.now),
+        },
+      } : {}),
     } as MomentumJudgeServiceDeps;
     this.judge = new MomentumJudgeService(jdeps);
     this.readers = readers;
@@ -175,6 +228,94 @@ export class ReplayWorld {
   }
 
   private readers: Record<string, (ref: string) => Promise<unknown>> = {};
+
+  /** The S12b pass on this world (a second one models another machine taking the lease: fresh in-memory state). */
+  makeOwnerFix(): MomentumOwnerFixService {
+    const s = this.opts.s12b ?? {};
+    const gate = () => this.s12bOpen();
+    this.inventory = new HeldAccessInventory({
+      profileListings: async () => (s.listings ? s.listings(this) : [{ machineId: 'm-studio', ok: true, items: [] }]),
+      vaultItemNames: async () => s.vault ?? [], capabilityRegistry: async () => s.capabilities ?? [], accessHeld: async () => s.access ?? [],
+    }, { now: () => this.now });
+    if (!this.boardSvc) {
+      let logical = 0;
+      const settings = resolveWorkBoardSettings({ softOpenCards: 30, maxAgentCardsPerDay: 200 });
+      this.boardSvc = new WorkBoardService({
+        machineId: 'm-studio',
+        emit: (_key, build) => {
+          const hlc = { physical: this.now, logical: logical++, node: 'm-studio' };
+          const data = build(hlc as never, 'm-studio');
+          if (!data) return { outcome: 'skipped' };
+          if (!workCardRecordStoreSchema.validate(data, { countDroppedField: () => {}, countJailReject: () => {} } as never)) return { outcome: 'dropped:invalid' };
+          this.board.push({ data, origin: 'm-studio' });
+          return { outcome: 'emitted', seq: this.board.length, hlc };
+        },
+        loadUnion: () => this.board, now: () => this.now, settings: () => settings, ownerPersonKey: () => 'justin', detectCredential: () => null,
+        dayOf: (ms) => ({ day: new Date(ms).toISOString().slice(0, 10), resetsAt: new Date(Math.ceil(ms / 86_400_000) * 86_400_000).toISOString() }),
+        displayName: (k) => k,
+      } as never);
+    }
+    const board = this.boardSvc;
+    const resolve = async (k: string): Promise<Recipient | null> => { const m = s.sessions?.()[k]; return m ? { conversationKey: k, ...m } : null; };
+    return new MomentumOwnerFixService({
+      enabled: () => true, gateOpen: gate, holdsLease: () => this.opts.holdsLease !== false, readUnion: () => this.union(), passIntervalMs: 3 * MIN,
+      write: gatedMomentumWrite(gate, (r: { type: string; conversationKey: string; keyParts: string[]; body: Record<string, unknown> }) => this.writeRecord(r.type, 'server', r.conversationKey, r.keyParts, r.body)) as never,
+      inventory: this.inventory,
+      resourcesConfig: () => s.resources ?? [],
+      limits: () => clampOwnerFixLimits(s.limits ?? null, s.fixWakesPerWeek),
+      resolveChiefOfStaff: async () => { const k = (s.chiefOfStaff ? s.chiefOfStaff() : null) ?? (s.operator ? s.operator() : null); return k ? resolve(k) : null; },
+      resolveConversation: resolve,
+      sendRequest: async (to, msg) => {
+        const delivered = s.deliver ? s.deliver(to, msg.subject) : true;
+        this.sent.push({ to, subject: msg.subject, body: msg.body, delivered });
+        const kind = /^\[Project Momentum handoff /.test(msg.body) ? 'handoff' : 'cos-request';
+        const id = /\[Project Momentum (?:request|handoff) ([^\]\s]+)\]/.exec(msg.body)?.[1] ?? null;
+        this.action(delivered ? `${kind}-sent` : `${kind}-send-failed`, { to: to.conversationKey, session: to.session, machine: to.machineId, id, securityNote: msg.body.includes('owner-decision-required: security-trade-off'), cause: /cause=([a-z-]+)/.exec(msg.body)?.[1] ?? null, kind: /kind=([a-z-]+)/.exec(msg.body)?.[1] ?? null });
+        return { delivered };
+      },
+      wake: async (k, text, kind) => { this.wakes.push({ conversationKey: k, kind, text }); this.action(kind, { conversationKey: k }); return { sent: true }; },
+      dailyNote: (k, text) => { this.action('daily-note', { conversationKey: k, text }); },
+      cards: momentumCardOps(() => board),
+      requestLook: (k, w) => { this.action('look-requested', { conversationKey: k, waitId: w }); this.judge.requestLook(k, w); },
+      markDirty: (k) => { this.action('cos-dirty', { conversationKey: k }); },
+      isOwnerPaused: () => !!this.opts.paused,
+      isParked: () => !!this.opts.parked,
+      ...(s.bindingScope ? { bindingScope: () => s.bindingScope!() } : {}),
+      projectTitle: () => 'Windows app',
+      now: () => this.now,
+    });
+  }
+
+  /** Both gates: every pool machine on the S12 build and on the S12b build. */
+  s12bOpen(): boolean { return (this.opts.s12Gate ? this.opts.s12Gate() : true) && (this.opts.s12bGate ? this.opts.s12bGate() : true); }
+
+  /** S12 §1: the facet the Chief of Staff loop reads (S12b's, when the pass is wired). */
+  s12bFacet() { return this.ownerFix ? this.ownerFix.facetFor(this.entries, KEY, this.now) : null; }
+
+  /** The owner taps Done on the project's open Momentum card (answers its open question). */
+  tapDone(): boolean {
+    const svc = this.boardSvc; if (!svc) return false;
+    for (const e of this.board) {
+      const id = String(e.data.cardId ?? '');
+      const v = id ? svc.view(id) : null;
+      const q = v?.card.openQuestion;
+      if (v && q && !v.card.done) { const r = svc.tap(OWNER, id, { action: 'answer', questionId: q.id, answer: 'Done' }); this.action('owner-tapped-done', { ok: r.ok }); return r.ok; }
+    }
+    return false;
+  }
+
+  /** The open Momentum cards on the board, with their need text. */
+  openCards(): Array<{ cardId: string; need: string; title: string }> {
+    const svc = this.boardSvc; if (!svc) return [];
+    const ids = [...new Set(this.board.map((e) => String(e.data.cardId ?? '')).filter(Boolean))];
+    return ids.map((id) => svc.view(id)).filter((v): v is NonNullable<typeof v> => !!v && v.card.created && !v.card.done && !v.card.currentClaim).map((v) => ({ cardId: v.card.cardId, need: v.card.need, title: v.card.title }));
+  }
+
+  /** One S12b pass: the wait check, the judge (which runs the S12b pass after it), then the pass again for the sends. */
+  async s12bPass(): Promise<void> {
+    await this.waitCheck.tick(); await this.judge.tick();
+    if (this.ownerFix) await this.ownerFix.tick();
+  }
   /** A wait-check service on this world (the lease holder's); a second one models another machine taking over (fresh in-memory schedule). */
   makeWaitCheckService(): MomentumWaitCheckService {
     const write = (r: { type: string; conversationKey: string; keyParts: string[]; body: Record<string, unknown> }) => this.writeRecord(r.type, 'server', r.conversationKey, r.keyParts, r.body);
@@ -189,6 +330,7 @@ export class ReplayWorld {
       now: () => this.now,
       // S12 §5: probe records, an S12 type, through the real version gate.
       writeProbe: gatedMomentumWrite(() => (this.opts.s12Gate ? this.opts.s12Gate() : true), (r: { type: 'source-probe'; conversationKey: string; keyParts: string[]; body: Record<string, unknown> }) => write(r)),
+      ...(this.opts.s12b ? { extraEvidence: (k: string, w: { synthetic?: string }) => (this.s12bOpen() ? attachedResourceEvidence(this.entries, k, w) : []) } : {}),
     } as MomentumWaitCheckServiceDeps;
     return new MomentumWaitCheckService(wdeps);
   }

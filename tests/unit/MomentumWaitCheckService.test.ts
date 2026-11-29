@@ -170,3 +170,25 @@ describe('S12 §5: the lease holder\'s source-probe records', () => {
     expect(calls).toBe(1); expect(s.lastPassComplete).toBe(true);
   });
 });
+
+describe('S12b S4: resource evidence with no typed reader never builds an unknown streak', () => {
+  const nodeRec: MomentumUnionEntry = { origin: 'm1', data: { recordType: 'milestone-node', writerRole: 'project-session', conversationKey: KEY, recordKey: 'milestone-node:1', op: 'put', hlc: { physical: 1, logical: 0, node: 'm1' }, body: { conversationKey: KEY, nodeId: 'n1', parentId: null, title: 't', result: 'r', check: { type: 'pr-merged', spec: '1' }, target: '2026-11-30T00:00:00Z', forecast: 'f', status: 'active', confidence: 'medium', dependsOn: [] } } };
+  it('no reader for `resource`: no failed probe is written for it; a failed `pr` read beside it still is', async () => {
+    const written: Array<{ type: string; body: Record<string, unknown> }> = [];
+    await new MomentumWaitCheckService(deps({
+      readUnion: () => ({ complete: true, entries: [nodeRec, waitRec([{ type: 'resource', ref: 'windows-pc' }, { type: 'pr', ref: '1' }])] }),
+      deterministicReaders: { pr: async () => ({ ok: false, reason: 'offline' }) },
+      writeProbe: (r) => { written.push(r); return { outcome: 'emitted' }; },
+    })).tick();
+    expect(written.map((w) => w.body.sourceId)).toEqual(['pr:1']);
+  });
+  it('with a typed resource reader wired, its failures are probes like any source', async () => {
+    const written: Array<{ type: string; body: Record<string, unknown> }> = [];
+    await new MomentumWaitCheckService(deps({
+      readUnion: () => ({ complete: true, entries: [nodeRec, waitRec([{ type: 'resource', ref: 'windows-pc' }])] }),
+      deterministicReaders: { resource: async () => ({ ok: false, reason: 'offline' }) },
+      writeProbe: (r) => { written.push(r); return { outcome: 'emitted' }; },
+    })).tick();
+    expect(written.map((w) => w.body.sourceId)).toEqual(['resource:windows-pc']);
+  });
+});

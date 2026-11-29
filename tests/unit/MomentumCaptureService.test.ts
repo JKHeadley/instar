@@ -680,3 +680,47 @@ describe('S12 §7: a wake held by the backoff follows the recomputed next-action
     expect(await h.at(T0 + 24 * 60 * MIN)).toBe(1);
   });
 });
+
+describe('S12b §3: the server attaches resource references from the turn-end capture', () => {
+  it('a turn end that references a registered resource\'s booking or cancellation record attaches it to the freshness record', async () => {
+    const s = store([node()]);
+    const { svc, q } = capture(s, { resourceRefsFor: (text) => (text.includes('[studio-turns cancelled windows-pc]') ? ['windows-pc'] : []) });
+    q.append(turnEnd(T0, 'Booking dropped. [studio-turns cancelled windows-pc] Nothing needed.'));
+    await svc.drain();
+    expect(s.written.find((w) => w.type === 'momentum-freshness')!.body.resourceRefs).toEqual(['windows-pc']);
+    // A re-assessment carries the turn's references forward; the next turn end without one drops them.
+    await svc.reassess(KEY);
+    expect([...s.written].reverse().find((w) => w.type === 'momentum-freshness')!.body.resourceRefs).toEqual(['windows-pc']);
+    q.append(turnEnd(T0 + MIN, 'carried on'));
+    await svc.drain();
+    expect([...s.written].reverse().find((w) => w.type === 'momentum-freshness')!.body).not.toHaveProperty('resourceRefs');
+  });
+  it('not wired (S12b off or the gate closed): the freshness record carries no references', async () => {
+    const s = store([node()]);
+    const { svc, q } = capture(s);
+    q.append(turnEnd(T0, 'resource:windows-pc [studio-turns cancelled windows-pc]'));
+    await svc.drain();
+    expect(s.written.find((w) => w.type === 'momentum-freshness')!.body).not.toHaveProperty('resourceRefs');
+  });
+  it('a reference that is not an id is dropped', async () => {
+    const s = store([node()]);
+    const { svc, q } = capture(s, { resourceRefsFor: () => ['ok-id', 'not an id!'] });
+    q.append(turnEnd(T0, 'x'));
+    await svc.drain();
+    expect(s.written.find((w) => w.type === 'momentum-freshness')!.body.resourceRefs).toEqual(['ok-id']);
+  });
+});
+
+describe('S12b N2: the resource references follow the S12b gate, carry-forward included', () => {
+  it('gate closed after a turn attached a reference: a re-assessment carries nothing forward', async () => {
+    let open = true;
+    const s = store([node()]);
+    const { svc, q } = capture(s, { resourceRefsFor: () => ['windows-pc'], resourceRefsGate: () => open });
+    q.append(turnEnd(T0, 'x'));
+    await svc.drain();
+    expect(s.written.find((w) => w.type === 'momentum-freshness')!.body.resourceRefs).toEqual(['windows-pc']);
+    open = false;
+    await svc.reassess(KEY);
+    expect([...s.written].reverse().find((w) => w.type === 'momentum-freshness')!.body).not.toHaveProperty('resourceRefs');
+  });
+});

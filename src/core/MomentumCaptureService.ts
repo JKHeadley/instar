@@ -77,6 +77,14 @@ export interface CaptureDeps {
    * or null when that journal can't be read (the drift label is then couldn't-check). Absent: no unlinked activity.
    */
   cosActivity?: (conversationKey: string) => Array<{ at: number; ids: string[]; truncated: boolean }> | null;
+  /**
+   * s12 §3: the registered resources (`projectMomentum.resources`) a turn end's text references by a booking or
+   * cancellation record, by id. The server attaches them to the project's freshness record, and the root-idle look then
+   * sees `resource:<id>` evidence. Wire it only while the S12 version gate is open. Absent: none attached.
+   */
+  resourceRefsFor?: (text: string) => string[];
+  /** N2: the S12b gate for the references, read per assessment: closed, none are attached or carried forward. */
+  resourceRefsGate?: () => boolean;
 }
 
 /**
@@ -308,6 +316,15 @@ export class MomentumCaptureService {
     }
     const a = assessTurn(inputs, sinceTurn ?? 0, activity.at);
     const driftLabel = a.verdict === 'stalled' && activity.couldNotCheck ? 'couldnt-check' : null;
+    // s12 §3: resource references from the latest turn end (a re-assessment carries the turn's own forward).
+    let resourceRefs: string[] = [];
+    let refsOn = !!this.d.resourceRefsFor;
+    if (refsOn && this.d.resourceRefsGate) { try { refsOn = this.d.resourceRefsGate() === true; } catch { refsOn = false; } } // @silent-fallback-ok: a closed or unreadable gate attaches nothing
+    if (refsOn && this.d.resourceRefsFor) {
+      if (turn) {
+        if (turn.lastMessage) { try { resourceRefs = [...new Set(this.d.resourceRefsFor(turn.lastMessage))].filter((x) => /^[A-Za-z0-9_.:-]{1,64}$/.test(x)).slice(0, 8); } catch { resourceRefs = []; } } // @silent-fallback-ok: no reference attaches no evidence; the look then has none
+      } else if (Array.isArray(latest?.resourceRefs)) resourceRefs = (latest!.resourceRefs as unknown[]).filter((x): x is string => typeof x === 'string').slice(0, 8);
+    }
     // Only the current linked sources are kept; a failed read keeps the last known fingerprint.
     const fingerprints: Record<string, string> = {};
     for (const id of ids) { const fp = cur.get(id) || lastFp[id] || prevFp[id]; if (fp) fingerprints[id] = fp.slice(0, 200); }
@@ -326,6 +343,7 @@ export class MomentumCaptureService {
       body: {
         conversationKey: key, at: now, lastTurnEndAt, verdict: a.verdict, stalledNodes: a.stalledNodes, nextAssessmentAt, fingerprints, turnFingerprints, reassessStep: step,
         ...(driftLabel ? { driftLabel } : {}),
+        ...(resourceRefs.length ? { resourceRefs } : {}),
         eventId: turn ? turn.eventId : (typeof latest?.eventId === 'string' ? latest.eventId : null),
         baseFingerprints: turn ? prevFp : (latest?.baseFingerprints ?? {}),
         baseLastTurnEndAt: turn ? (typeof prevTurnEndAt === 'number' ? prevTurnEndAt : null) : (latest?.baseLastTurnEndAt ?? null),

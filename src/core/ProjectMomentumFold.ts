@@ -194,7 +194,7 @@ function refiledUncovered(entries: ReadonlyArray<MomentumUnionEntry>, conversati
 }
 
 export function foldProjectMomentum(conversationKey: string, entries: ReadonlyArray<MomentumUnionEntry>, now: number = Date.now(), opts: { resolveCrossProject?: boolean } = {}): ProjectMomentumView {
-  const nodeRevs = latestById(typed(entries, 'milestone-node', conversationKey), (b) => (typeof b.nodeId === 'string' ? b.nodeId : null), validateNodeRevision);
+  const nodeRevs = latestById(typed(entries, 'milestone-node', conversationKey), (b) => (typeof b.nodeId === 'string' ? b.nodeId : null), (b) => validateNodeRevision(b, { allowReserved: true })); // s12 §3: a node stored before `remedy.` was reserved still folds
   const waits = latestById(typed(entries, 'momentum-wait', conversationKey), (b) => (typeof b.waitId === 'string' ? b.waitId : null), validateWait);
 
   // Judge records keyed by node id + acceptance hash. Later slices write them; this fold only reads them.

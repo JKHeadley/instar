@@ -135,10 +135,11 @@ describe('ChiefOfStaffLoop — the wait facet before the judge (§1)', () => {
     expect(w.judgeCalls).toBe(1); expect(w.claims).toEqual(['restart-inject']);
     expect(checkEvents(w)[0]).not.toHaveProperty('waitFacet');
   });
-  it('the owner facet is S12b\'s: in S12a it is not applied before the judge', async () => {
+  it('S12b: the owner facet over a fully covered runnable set is applied before the judge too (no call, no restart)', async () => {
     const w = world(); bind(w);
     await loop(w, { momentumFacet: facet('owner') }).tick();
-    expect(w.judgeCalls).toBe(1);
+    expect(w.judgeCalls).toBe(0); expect(w.claims).toEqual([]);
+    expect(checkEvents(w)[0]).toMatchObject({ verdict: 'moving', waitFacet: 'owner', note: 'waiting on you' });
   });
   it('a finished checklist still goes first: the done path, never the facet', async () => {
     const w = world({ bundle: { doneItems: { pr: 'pass' } } }); bind(w);
@@ -242,5 +243,55 @@ describe('ChiefOfStaffLoop.progressActivity (§6)', () => {
     const w = world();
     const l = loop(w, { journal: { emit: w.j.emit('m_a'), loadUnion: () => { throw new Error('disk'); } } });
     expect(l.progressActivity(CK)).toBeNull();
+  });
+});
+
+describe('ChiefOfStaffLoop — S12b Momentum owner waits (§1 "Meeting the Chief of Staff\'s verdict")', () => {
+  it('a project with a Momentum owner wait: the judge is told to omit waiting-on-user, and a returned waiting-on-user is recorded moving with the owner facet', async () => {
+    const w = world(); bind(w);
+    const seen: Array<Record<string, unknown>> = [];
+    await loop(w, {
+      momentumFacet: () => ({ facet: null, coveredNodes: [], uncoveredNodes: ['n2'], ownerWait: true }),
+      judge: async (i) => { seen.push(i as unknown as Record<string, unknown>); w.judgeCalls++; return { verdict: 'waiting-on-user', citedIds: ['run'], reason: 'the owner must sign' }; },
+    }).tick();
+    expect(seen[0]?.omitWaitingOnUser).toBe(true);
+    expect(checkEvents(w)[0]).toMatchObject({ verdict: 'moving', waitFacet: 'owner' });
+    expect(w.claims).toEqual([]); // never remapped to stalled, so never restarted for the owner wait
+  });
+  it('an independent node stalls beside the owner wait: the Chief of Staff\'s own stalled verdict stands and restarts it', async () => {
+    const w = world(); bind(w);
+    await loop(w, { momentumFacet: () => ({ facet: null, coveredNodes: ['n1'], uncoveredNodes: ['n2'], ownerWait: true }) }).tick();
+    expect(w.judgeCalls).toBe(1);
+    expect(checkEvents(w)[0]).toMatchObject({ verdict: 'stalled' });
+    expect(checkEvents(w)[0]).not.toHaveProperty('waitFacet');
+    expect(w.claims).toEqual(['restart-inject']);
+  });
+  it('no Momentum owner wait: the judge input and a waiting-on-user verdict are exactly as before', async () => {
+    const w = world(); bind(w);
+    const seen: Array<Record<string, unknown>> = [];
+    await loop(w, {
+      momentumFacet: () => ({ facet: null, coveredNodes: [], uncoveredNodes: ['n2'] }),
+      judge: async (i) => { seen.push(i as unknown as Record<string, unknown>); return { verdict: 'waiting-on-user', citedIds: ['run'], reason: 'the owner must sign' }; },
+    }).tick();
+    expect(seen[0]).not.toHaveProperty('omitWaitingOnUser');
+    expect(checkEvents(w)[0]).toMatchObject({ verdict: 'waiting-on-user' });
+    expect(checkEvents(w)[0]).not.toHaveProperty('waitFacet');
+  });
+  it('the judge prompt omits the waiting-on-user verdict only when told; otherwise it is byte-identical', async () => {
+    const { buildJudgePrompt } = await import('../../src/core/ChiefOfStaffEvidence.js');
+    const base = { conversationKey: CK, goal: 'g', doneDefinition: [], bundle: bundle(world()), tailBoundBytes: 4000 };
+    const plain = buildJudgePrompt(base);
+    expect(plain).toContain('waiting-on-user (a decision only the owner can make)');
+    const omitted = buildJudgePrompt({ ...base, omitWaitingOnUser: true });
+    expect(omitted).not.toContain('waiting-on-user');
+    expect(omitted.replace(/\| claims-done/, '| waiting-on-user (a decision only the owner can make) | claims-done')).toBe(plain);
+    expect(buildJudgePrompt({ ...base, omitWaitingOnUser: false })).toBe(plain);
+  });
+  it('noteFromMomentum holds a fallback line for the next note, once', async () => {
+    const w = world(); bind(w);
+    const l = loop(w);
+    l.noteFromMomentum(CK, 'Project Momentum asked the Chief of Staff and has no answer yet.');
+    l.noteFromMomentum(CK, 'Project Momentum asked the Chief of Staff and has no answer yet.');
+    expect((l as unknown as { pendingNote: Array<{ text: string }> }).pendingNote.filter((n) => n.text.startsWith('Project Momentum asked'))).toHaveLength(1);
   });
 });

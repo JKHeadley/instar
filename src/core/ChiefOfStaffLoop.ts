@@ -134,10 +134,20 @@ export function checkStateConfigFor(cfg: ChiefOfStaffLoopConfig, project: { chec
  * `all-held` when every runnable node is covered by a counting wait (S12a produces only this one); `owner` and
  * `fix-in-progress` are typed for S12b. Uncovered nodes keep the Chief of Staff's own assessment.
  */
-export interface MomentumFacetInput { facet: CosWaitFacet | null; coveredNodes: string[]; uncoveredNodes: string[] }
+export interface MomentumFacetInput {
+  facet: CosWaitFacet | null;
+  coveredNodes: string[];
+  uncoveredNodes: string[];
+  /**
+   * s12 §1 (S12b): the project has a Momentum owner wait (eligible, couldn't-check, routed to the Chief of Staff, or
+   * withdrawn within 24 h). The judge's verdict list then omits waiting-on-user, and a returned waiting-on-user is
+   * recorded as `moving` with the facet `owner`. Absent or false: unchanged.
+   */
+  ownerWait?: boolean;
+}
 
 /** The facets that are applied before the judge call: the check records `moving`, costs no call and restarts nothing. */
-const FACETS_BEFORE_JUDGE: ReadonlySet<CosWaitFacet> = new Set<CosWaitFacet>(['all-held', 'fix-in-progress']);
+const FACETS_BEFORE_JUDGE: ReadonlySet<CosWaitFacet> = new Set<CosWaitFacet>(['all-held', 'fix-in-progress', 'owner']);
 
 /** The words a check note carries for a facet (never progress). */
 export const WAIT_FACET_NOTE: Readonly<Record<CosWaitFacet, string>> = { 'all-held': 'all steps waiting', 'fix-in-progress': 'held: fix in progress', owner: 'waiting on you' };
@@ -223,6 +233,8 @@ export interface JudgeInput {
   bundle: EvidenceBundle;
   /** The disclosed bound the tails were cut to (P24). */
   tailBoundBytes: number;
+  /** s12 §1: the project has a Project Momentum owner wait, so the verdict list omits waiting-on-user. Absent: unchanged. */
+  omitWaitingOnUser?: boolean;
 }
 
 export interface JudgeOutput {
@@ -642,6 +654,18 @@ export class ChiefOfStaffLoop {
   /** An external event (run ended, PR changed, commitment overdue) makes a project due on the next tick. */
   markDirty(conversationKey: string): void { this.dirty.add(conversationKey); }
 
+  /**
+   * s12 §2a: a Project Momentum request the Chief of Staff session did not acknowledge after its passes falls back to
+   * the loop's daily note, so it is never silent. Held with the note's other transient items until the note goes out.
+   */
+  noteFromMomentum(conversationKey: string, text: string): void {
+    if (!this.safe(() => this.d.enabled(), false)) return;
+    const line = cutAtWord(text, 400);
+    if (this.pendingNote.some((n) => n.text === line)) return;
+    this.pendingNote.push({ kind: 'cant-see', text: line });
+    void conversationKey;
+  }
+
   /** s12 §7: the one CheckStateConfig for this project (every fold of its pacing goes through here). */
   private stateCfg(cfg: ChiefOfStaffLoopConfig, project: { checkCadenceHours?: number } | null | undefined, conversationKey: string): CheckStateConfig {
     let momentum: MomentumPacingInput | null = null;
@@ -1002,6 +1026,7 @@ export class ChiefOfStaffLoop {
     const judgmentItems = p.doneDefinition.filter((i) => i.kind === 'judgment');
     // §2.5: skip the judge when nothing changed, or when the checklist is fully passing.
     let floored: FlooredVerdict; let decisionRef: string | undefined;
+    let ownerMapped = false;
     // s12 §1: every runnable node is covered by a counting wait. The facet is applied before the judge call: the check
     // records `moving` with the facet, costs no judge call and restarts nothing. A finished checklist still goes first.
     const waitFacet: CosWaitFacet | undefined = facet?.facet && FACETS_BEFORE_JUDGE.has(facet.facet) && !allDeterministicPass ? facet.facet : undefined;
@@ -1016,10 +1041,13 @@ export class ChiefOfStaffLoop {
       floored = judgmentItems.length === 0 ? { verdict: 'done-verified', reason: 'every deterministic done item passes' } : { verdict: 'claims-done', reason: 'every deterministic done item passes; judgment items pending' };
     } else {
       let out: JudgeOutput | null = null;
-      try { out = await this.d.judge({ conversationKey: p.conversationKey, goal: p.goal, doneDefinition: p.doneDefinition, bundle, tailBoundBytes: JUDGE_BUNDLE_BYTES }); } catch { /* @silent-fallback-ok: a failed judge call is `unknown` — the floors forbid acting without a verdict */ out = null; }
+      try { out = await this.d.judge({ conversationKey: p.conversationKey, goal: p.goal, doneDefinition: p.doneDefinition, bundle, tailBoundBytes: JUDGE_BUNDLE_BYTES, ...(facet?.ownerWait ? { omitWaitingOnUser: true } : {}) }); } catch { /* @silent-fallback-ok: a failed judge call is `unknown` — the floors forbid acting without a verdict */ out = null; }
       decisionRef = out?.decisionRef;
       floored = applyVerdictFloors(out, bundle, cfg.dirtyGapMinutes * 60_000 * 2);
       if (allDeterministicPass && floored.verdict === 'claims-done') floored = { verdict: 'claims-done', reason: floored.reason };
+      // s12 §1: a Momentum owner wait is never the waiting-on-user verdict (and never remapped to stalled): recorded as
+      // `moving` with the facet `owner`, so no legacy note or wait card is produced and nothing is restarted for it.
+      if (facet?.ownerWait && floored.verdict === 'waiting-on-user') { floored = { verdict: 'moving', reason: WAIT_FACET_NOTE.owner, floored: 'momentum-owner-wait' }; ownerMapped = true; }
     }
     const cited = bundle.items.filter((i) => !i.unknown).map((i) => i.id).slice(0, 64);
     let verdict = floored.verdict;
@@ -1041,7 +1069,7 @@ export class ChiefOfStaffLoop {
     // Only for a Momentum-enrolled project while Momentum is on, so the check-event is byte-identical with Momentum off.
     const pids = progress && this.momentumOn(p.conversationKey) ? boundProgressEvidenceIds(progressEvidenceIds(bundle, prev, cfg.progressLinesThreshold, prev?.lastDoneItems ?? null)) : null;
     const checkSeq = this.recordCheck(p, verdict, floored.reason, hash, cited, progress, highWater, now, bundle.doneItems, {
-      ...(waitFacet && verdict === 'moving' ? { waitFacet } : {}),
+      ...(waitFacet && verdict === 'moving' ? { waitFacet } : ownerMapped && verdict === 'moving' ? { waitFacet: 'owner' as const } : {}),
       ...(pids && pids.ids.length ? { progressEvidenceIds: pids.ids } : {}),
       ...(pids?.truncated ? { progressEvidenceTruncated: true } : {}),
     });

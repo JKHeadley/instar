@@ -56,6 +56,9 @@ export interface CaptureRuntimeDeps {
   recordLinkedProgress?: (conversationKey: string, change: { changeKey: string; firstObservedAt: string }) => { outcome: string };
   /** s12 §6: the project's Chief of Staff progress evidence (ChiefOfStaffLoop.progressActivity), null when unreadable. */
   cosActivity?: (conversationKey: string) => Array<{ at: number; ids: string[]; truncated: boolean }> | null;
+  /** s12 §3: registered resources a turn end's text references (wired only under the S12 version gate). */
+  resourceRefsFor?: (text: string) => string[];
+  resourceRefsGate?: () => boolean;
 }
 
 /**
@@ -108,6 +111,8 @@ export function buildCaptureRuntime(d: CaptureRuntimeDeps): { capture: MomentumC
     checkpointRef: d.checkpointRef,
     recordLinkedProgress: d.recordLinkedProgress,
     cosActivity: d.cosActivity,
+    ...(d.resourceRefsFor ? { resourceRefsFor: d.resourceRefsFor } : {}),
+    ...(d.resourceRefsGate ? { resourceRefsGate: d.resourceRefsGate } : {}),
     onSkipped: (e, n) => report('turn-end skipped', `a turn end for ${e.conversationKey} could not be recorded after ${n} tries`, 'This project is assessed at its next turn end or re-assessment instead.'),
     intervalMs: d.intervalMs,
   }, queue);
