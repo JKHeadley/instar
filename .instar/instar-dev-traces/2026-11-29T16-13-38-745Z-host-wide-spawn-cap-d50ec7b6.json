@@ -1,0 +1,18 @@
+{
+  "version": 2,
+  "slug": "host-wide-spawn-cap",
+  "sessionId": "f3f2d02c-7855-468d-aefd-49787b274779",
+  "timestamp": "2026-11-29T16:13:38.745Z",
+  "artifactPath": "upgrades/side-effects/host-wide-spawn-cap.md",
+  "artifactSha256": "7a4ce110680e6462a561121cd54df96b2e297225c05f6482f853a35ee271fb8b",
+  "specPath": "docs/specs/host-wide-spawn-cap.md",
+  "coveredFiles": [
+    "src/core/hostSpawnSemaphore.ts",
+    "upgrades/side-effects/host-wide-spawn-cap.md"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "Amend of the PR A commit (fleet-wide admission semantics, converged + approved spec, three second-pass rounds, round 3 concurs): the pre-push gate's fileURLToPath fix in the lazy version reader, no behaviour change, fold tests green",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

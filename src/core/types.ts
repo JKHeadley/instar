@@ -5137,6 +5137,18 @@ export interface InstarConfig {
         /** Slots reserved for background (clamped to [0, N-1-Ri]). Default 2. */
         rb?: number;
       };
+      /**
+       * Host-wide shared cap (docs/specs/host-wide-spawn-cap.md D1). Default true: this process
+       * declares the cap it resolved and enforces the MAX of the host's live declarations under
+       * the memory ceiling. `false` is the kill switch: own value only, `enforces: 'own'`.
+       */
+      sharedCap?: boolean;
+      /** Declaration heartbeat (ms), clamped to [30000, 300000]. Default 60000. */
+      declarationHeartbeatMs?: number;
+      /** Reserve operating point: `ri + rb ≤ floor(cap × reserveShare)`, clamped to [0.25, 0.75]. Default 0.5. */
+      reserveShare?: number;
+      /** D2: how far back a reply is bound to the newest person inbound (ms). Default 1800000. */
+      interactiveTurnWindowMs?: number;
     };
     /**
      * Test-Runner Concurrency Bound — host-wide vitest-root cap (the spawn

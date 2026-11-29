@@ -125,7 +125,8 @@ import { guardProcessStdio } from '../core/pipeErrorGuard.js';
 import { planInboundLossNotices } from '../core/inboundLossRouting.js';
 import { heartbeatFreshEnoughToRerecord } from '../core/MachineHeartbeat.js';
 import { slackRespawnBootstrapIds } from '../core/slackRefreshBinding.js';
-import { configureHostSpawnSemaphore } from '../core/hostSpawnSemaphore.js';
+import { configureHostSpawnSemaphore, startHostSpawnDeclarationHeartbeat } from '../core/hostSpawnSemaphore.js';
+import { BoundedJsonlAudit } from '../core/BoundedJsonlAudit.js';
 import { SpawningTopicsRegistry } from '../core/SpawningTopicsRegistry.js';
 import { planCredentialIdentityRepair } from '../core/CredentialIdentityRepairPlan.js';
 import { TopicReachabilityVerifier } from '../monitoring/TopicReachabilityVerifier.js';
@@ -5226,12 +5227,28 @@ export async function startServer(options: StartOptions): Promise<void> {
   // byte-identical to the all-or-nothing cap.
   const _ipCfg = config.intelligence?.spawnCap?.interactivePriority;
   const _ipEnabled = resolveDevAgentGate(_ipCfg?.enabled, config);
+  // Host-wide shared cap (docs/specs/host-wide-spawn-cap.md D1): this process declares the cap it
+  // resolved into `~/.instar/host-spawn-caps.json` and enforces the MAX of the host's live
+  // declarations under the memory ceiling, so two agents with different settings never starve
+  // each other (the 2026-11-28 8-vs-14 incident). `intelligence.spawnCap.sharedCap: false` is the
+  // kill switch: the process enforces its own value and declares `enforces: 'own'`.
+  const _scCfg = config.intelligence?.spawnCap;
+  const _spawnCapAudit = new BoundedJsonlAudit({ file: path.join(config.stateDir, 'logs', 'spawn-cap.jsonl') });
   configureHostSpawnSemaphore({
-    maxConcurrent: config.intelligence?.spawnCap?.maxConcurrent,
-    acquireMs: config.intelligence?.spawnCap?.acquireMs,
-    waitersMax: config.intelligence?.spawnCap?.waitersMax,
+    maxConcurrent: _scCfg?.maxConcurrent,
+    acquireMs: _scCfg?.acquireMs,
+    waitersMax: _scCfg?.waitersMax,
     interactivePriority: { enabled: _ipEnabled, ri: _ipCfg?.ri ?? 2, rb: _ipCfg?.rb ?? 2 },
+    sharedCap: {
+      agentId: config.projectName,
+      instarVersion: config.version ?? '0.0.0',
+      enforces: _scCfg?.sharedCap === false ? 'own' : 'shared',
+      heartbeatMs: _scCfg?.declarationHeartbeatMs,
+      reserveShare: _scCfg?.reserveShare,
+      audit: (row) => _spawnCapAudit.append({ at: new Date().toISOString(), ...row }),
+    },
   });
+  startHostSpawnDeclarationHeartbeat();
 
   // LiveConfig: dynamic config re-reading for long-running server process.
   // Solves the "Written But Not Re-Read" class of bugs — sessions modify
@@ -28126,12 +28143,20 @@ export async function startServer(options: StartOptions): Promise<void> {
             // peek(), not status(): status() spin-acquires the host lock (up to 2 s,
             // synchronously) and rewrites the holders file — on a 15 s timer that
             // would inflate the very event-loop lag this report measures.
-            spawnCapSaturated: () => { const st = spawnSemMod.getHostSpawnSemaphore().peek(); return st.liveHolders >= st.cap; },
+            // An UNREADABLE holders file reads as saturated (the safe side) until the next lock holder quarantines it.
+            spawnCapSaturated: () => { const st = spawnSemMod.getHostSpawnSemaphore().peek(); return st.holdersUnreadable === true || st.liveHolders >= st.cap; },
             testRunnerSaturated: () => testSemMod.getHostTestRunnerSemaphore().status().suite.saturated,
             log: (line) => console.log(pc.dim(`  [load-report] ${line}`)),
             // trustworthy-machine-load C1: admission feeds on every verdict and is
             // advertised in the report (late-bound; null until constructed below).
-            onSample: (v) => _workAdmission?.observe(v),
+            onSample: (v) => {
+              _workAdmission?.observe(v);
+              // Host-wide spawn cap D1.3: the server's native memory-pressure tier rides its
+              // declaration row, so every process on the host reads one tier. The row is refreshed on
+              // the heartbeat AND at once when the tier changes (one lock entry, rare).
+              const _sem = spawnSemMod.getHostSpawnSemaphore();
+              if (_sem.notePressureSample(_machineLoadSampler?.read()?.memPressureNative ?? null)) _sem.declare();
+            },
             admission: () => _workAdmission?.advert() ?? null,
             // Resource-aware placement §1/§3: this machine's heavy-work override and the
             // heavy helper spawns it accepted, read live at every report.

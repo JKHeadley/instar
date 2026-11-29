@@ -1,0 +1,23 @@
+{
+  "ts": "2026-11-29T16:13:02.160Z",
+  "slug": "host-wide-spawn-cap",
+  "headCommit": "ad2570a6bdd83a742b975b46b85353e597b54d26",
+  "suggestedTier": 1,
+  "declaredTier": 2,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 1,
+  "loc": 3,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/core/hostSpawnSemaphore.ts"
+    ],
+    "addedLines": 2,
+    "deletedLines": 1
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "blocked"
+}

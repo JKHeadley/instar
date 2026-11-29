@@ -151,11 +151,23 @@ describe('HostSpawnSemaphore', () => {
     expect(sem.acquire('mine')).toBe(false);
   });
 
-  it('a corrupt/missing holders file is an EMPTY set (bound from zero, never throws)', () => {
+  it('a MISSING holders file is an empty set (the first acquire on a host)', () => {
+    const sem = makeSem({ holdersPath, cap: 2 });
+    expect(sem.acquire('a')).toBe(true);
+    expect(sem.status().liveHolders).toBe(1);
+  });
+
+  it('a CORRUPT holders file is NEVER an empty set: the attempt is refused and the file quarantined (host-wide-spawn-cap D1.1)', () => {
     fs.writeFileSync(holdersPath, '{ not valid json');
     const sem = makeSem({ holdersPath, cap: 2 });
-    expect(sem.acquire('a')).toBe(true); // started from zero
-    expect(sem.status().liveHolders).toBe(1);
+    expect(sem.tryAcquire('a')).toEqual({ ok: false, reason: 'holders-unreadable' });
+    expect(fs.existsSync(holdersPath)).toBe(false);
+    const dir = path.dirname(holdersPath);
+    expect(fs.readdirSync(dir).some((f) => f.startsWith('host-spawn-holders.json.corrupt-'))).toBe(true);
+    // The lock-free peek reports the unreadable state (a saturation reader takes the safe side) — before the quarantine.
+    fs.writeFileSync(holdersPath, '{ still not json');
+    expect(sem.peek().holdersUnreadable).toBe(true);
+    expect(fs.existsSync(holdersPath)).toBe(true); // a lock-free reader never renames
   });
 
   describe('resolveSpawnCap', () => {
