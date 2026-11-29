@@ -216,6 +216,8 @@ export function deviceOriginLine(agentName: string, row: Pick<DeviceOriginRow, '
     if (f.status === 'not-applicable' || f.status === 'unknown' || typeof f.value !== 'string') return null;
     return f.status === 'configured' ? `${f.value} (configured)` : f.value;
   };
+  // The agent name comes from configuration, which does not guarantee a string.
+  if (typeof agentName !== 'string') return '';
   const parts = [agentName];
   if (d.machine) { const m = label(row.machine); if (m) parts.push(m); }
   if (d.harness) {

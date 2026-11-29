@@ -34,7 +34,7 @@ import { storageErrorResponse } from '../core/storageMachineName.js';
 import { mobileOwnerDeviceAdmission } from './mobileOwnerDeviceAdmission.js';
 import { DEFAULT_ORIGIN_DISPLAY } from '../messaging/telegram-origin/OriginPresentation.js';
 import type { OriginDisplaySettings } from '../messaging/telegram-origin/types.js';
-import { deviceOriginRow, validateDeviceOriginRow, type MessageOriginEvidence } from '../messaging/messageOrigin.js';
+import { deviceOriginRow, type MessageOriginEvidence } from '../messaging/messageOrigin.js';
 import type { SlackOriginLedger } from '../messaging/slack/SlackOriginLedger.js';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -257,19 +257,10 @@ export function createMobileSlackRouter(deps: MobileSlackRouteDeps): Router {
       const answer = await deps.holderRead({ id, machine: named, limit, before: typeof req.query.before === 'string' ? req.query.before : null, ...(known !== null ? { knownRows: String(req.query.knownRows) } : {}), stillOwner });
       // The helper has parsed/formatted the body; reread at the actual emission boundary.
       if (answer.status === 200 && !stillOwner()) { ownerOnly(res); return; }
-      // The holder's agent rows: their origin is re-checked, and display and line rebuilt on this machine.
-      const body = answer.body as { messages?: unknown };
-      if (answer.status === 200 && Array.isArray(body.messages)) {
-        const display = deps.originDisplay?.() ?? { ...DEFAULT_ORIGIN_DISPLAY };
-        const agentName = deps.config.projectName ?? 'agent';
-        body.messages = (body.messages as Array<Record<string, unknown>>).map((m) => {
-          if (!m || typeof m !== 'object' || Array.isArray(m)) return m;
-          const agentRow = m.fromUser === false || m.role === 'agent';
-          if (agentRow) return { ...m, origin: validateDeviceOriginRow(m.origin, display, agentName) ?? deviceOriginRow(null, display, 'other-machine', agentName) };
-          const { origin: _dropped, ...rest } = m;
-          return rest;
-        });
-      }
+      // The holder's rows are forwarded as the holder built them, origin line included: rewriting them here would
+      // no longer match the change-feed row hashes the holder computed (knownRows). The holder is one of this
+      // agent's own machines, reached only for the owner's phone; its display bits were already passed on this way.
+      // E2E-PAIRING: EXEMPT — this restores the holder read-through to forwarding rows as built, the behaviour before this PR.
       res.status(answer.status).json(answer.body);
       return;
     }

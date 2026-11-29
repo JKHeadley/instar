@@ -170,6 +170,7 @@ describe('the app and web origin line (Telegram parity)', () => {
       model: { value: null, status: 'unknown', sourceEventRef: null, observedAt: 1, reason: 'x' } } as never), 1);
     expect(deviceOriginRow(partial, ALL_ON, 'not-recorded', 'echo').line).toBe('echo · Mac Studio');
     expect(deviceOriginLine('echo\u0007', deviceOriginRow(session, ALL_ON))).toBe('');
+    expect(deviceOriginLine(123 as unknown as string, deviceOriginRow(session, ALL_ON))).toBe('');
     expect(deviceOriginRow(session, ALL_ON).line).toBeUndefined();
   });
   it("rebuilds a peer's line from this machine's display and never passes the peer's line on", () => {
