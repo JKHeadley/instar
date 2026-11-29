@@ -1,0 +1,144 @@
+{
+  "ts": "2026-11-29T00:41:15.133Z",
+  "slug": "owner-tree-registry-placement",
+  "headCommit": "d2602615c3705aea19eefdf9e30cbb0e98ad097c",
+  "suggestedTier": 2,
+  "declaredTier": 2,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "new capability: new route (router.<verb>() added"
+  ],
+  "belowFloor": false,
+  "files": 6,
+  "loc": 159,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/core/conversationGraphRead.ts",
+      "src/core/ownerTreeProjectMembership.ts",
+      "src/core/workFrontDoorsGraph.ts",
+      "src/server/AgentServer.ts",
+      "src/server/ConversationGraphReadSource.ts",
+      "src/server/ConversationGraphSurface.ts"
+    ],
+    "addedLines": 140,
+    "deletedLines": 19
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "blocked",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Read-only second project source for the owner tree; no new route (the router.get the gate saw comes from the merge of main); placement rules reviewed over 8 rounds by two model families",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-11-29T00-40-48-501Z-owner-tree-registry-placement-752d590b.json",
+      "hash": "06b20a17a6a2ce7883245c697c40d60a01efb962",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/owner-tree-registry-placement.md",
+      "hash": "86885b8f27ed919e7974523194de0db889737bd3",
+      "stagedHash": "86885b8f27ed919e7974523194de0db889737bd3"
+    },
+    "spec": {
+      "path": "docs/specs/work-front-doors.md",
+      "hash": "f1dc7df73f7efd4bea01d64f8019f5a0829ac9f9",
+      "stagedHash": "f1dc7df73f7efd4bea01d64f8019f5a0829ac9f9",
+      "staged": true,
+      "convergenceReport": null
+    },
+    "template": "a33b7e354c2b936bb350305efddc4de1f6e1d658",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 205
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 237
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 186
+      },
+      "4. Signal vs authority compliance": {
+        "present": true,
+        "chars": 121
+      },
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 34
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 1593
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 138
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 268
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 69
+      },
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 82
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 5528
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/core/conversationGraphRead.ts",
+        "added": 51,
+        "deleted": 10,
+        "baseBlob": "2d826da08532d08b37d25facdf0ea311120b1d9e",
+        "stagedBlob": "e030f5bae41cbb07d73d600dc0b0257367a62407"
+      },
+      {
+        "path": "src/core/ownerTreeProjectMembership.ts",
+        "added": 38,
+        "deleted": 1,
+        "baseBlob": "c9c3fb5826aa52495c2c48b60b917d498866af2b",
+        "stagedBlob": "82b1df6b965c46e1967a141bf64343e87f662695"
+      },
+      {
+        "path": "src/core/workFrontDoorsGraph.ts",
+        "added": 33,
+        "deleted": 0,
+        "baseBlob": "a466f4e254924ed545291b0bb18bc43d6ae9cd07",
+        "stagedBlob": "ec02e76dabdd00f9d51b22081f66404f0c629393"
+      },
+      {
+        "path": "src/server/AgentServer.ts",
+        "added": 7,
+        "deleted": 4,
+        "baseBlob": "20568768d80c686a855b29aadea86574391f9481",
+        "stagedBlob": "eb4d28e629a5b7b53d12006b36b48641bd89aa2a"
+      },
+      {
+        "path": "src/server/ConversationGraphReadSource.ts",
+        "added": 2,
+        "deleted": 2,
+        "baseBlob": "65f8e4730a33346804d1e0d3020de50c6a69ccc1",
+        "stagedBlob": "1a4f2d96ef674d0acc9cd67ed1c357b40488440f"
+      },
+      {
+        "path": "src/server/ConversationGraphSurface.ts",
+        "added": 9,
+        "deleted": 2,
+        "baseBlob": "f169c0f8fa05e31075b6db5b8f10f98118a6de5a",
+        "stagedBlob": "8f261b84af9125fa9aa30e7a0210a9703e8f9697"
+      }
+    ]
+  }
+}

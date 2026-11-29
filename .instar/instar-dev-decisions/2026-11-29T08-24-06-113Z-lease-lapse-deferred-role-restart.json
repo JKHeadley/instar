@@ -1,0 +1,117 @@
+{
+  "ts": "2026-11-29T08:24:06.113Z",
+  "slug": "lease-lapse-deferred-role-restart",
+  "headCommit": "d178e77e76e287da194cebe0732846eca7b5f55c",
+  "suggestedTier": 1,
+  "declaredTier": 2,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 1,
+  "loc": 22,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/core/LeaseLapseRecorder.ts"
+    ],
+    "addedLines": 20,
+    "deletedLines": 2
+  },
+  "causalAutopsy": null,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "guard",
+    "guardEvidence": {
+      "enforcementType": "ratchet",
+      "citation": "src/testing/selfActionRegistry.ts#role-restart-deferral",
+      "howCaught": "Control-loop edge: lease lapse -> demote -> deferral hold or hand-back -> role restart -> new process. Steady-state bound: under a lease that flaps for ever with no other holder, the real RoleRestartDeferral plus the real decideRoleRestart throttle emits at most one role restart per 15 minutes (the shipped path's own floor; a deferral writes no request and no stamp). Settling brake: the per-episode paused-time budget hands each flapping episode back to the restart path after one grace, and the durable ROLE_RESTART_MIN_INTERVAL_MS stamp bounds the rate; ratchet tests/unit/self-action-convergence.test.ts drives it for four hours."
+    }
+  },
+  "verdict": "blocked",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Lease safety and fleet-wide restart behaviour: a revert alone does not undo a wrong deferral on live agents, so the full converged-spec chain applies",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-11-29T08-22-48-924Z-lease-lapse-deferred-role-restart-c93a8cb4.json",
+      "hash": "f53a8de123155d4c88aee449b0ceef0ccb1c8d6c",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/lease-lapse-deferred-role-restart.md",
+      "hash": "5e38e99f8d83362fbb7c27221e32e140a24d7915",
+      "stagedHash": "5e38e99f8d83362fbb7c27221e32e140a24d7915"
+    },
+    "spec": {
+      "path": "docs/specs/lease-lapse-deferred-role-restart.md",
+      "hash": "f73092be066810000b1e0094b1edcb1356cb3815",
+      "stagedHash": "f73092be066810000b1e0094b1edcb1356cb3815",
+      "staged": false,
+      "convergenceReport": {
+        "path": "docs/specs/reports/lease-lapse-deferred-role-restart-convergence.md",
+        "stagedHash": "cd4526354f20c1e85c0fc8fcf07f71e343ff088e"
+      }
+    },
+    "template": "a33b7e354c2b936bb350305efddc4de1f6e1d658",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 401
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 807
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 293
+      },
+      "4. Signal vs authority compliance": {
+        "present": true,
+        "chars": 663
+      },
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 285
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 838
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 343
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 534
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 372
+      },
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 36
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 133
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 3049
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/core/LeaseLapseRecorder.ts",
+        "added": 20,
+        "deleted": 2,
+        "baseBlob": "02dc2019e210fc6624afe14f4e5e6507e539777f",
+        "stagedBlob": "54c9c2b7eb401fc009cc769f7d014ca672247042"
+      }
+    ]
+  }
+}

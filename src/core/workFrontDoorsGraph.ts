@@ -80,3 +80,36 @@ export function treeProjects(sources: Array<{ ref: ConversationRef; title: strin
   }
   return out;
 }
+
+/** The slice of a projects-registry row this needs (an InitiativeTracker project satisfies it). */
+export interface RegistryProjectRow { title?: unknown; status?: unknown; kind?: unknown; telegramTopicId?: unknown }
+
+/**
+ * The projects registry as phone-tree projects: each active project bound to a Telegram topic, keyed
+ * "telegram:<topic>". Read-only; it creates no Chief of Staff tracking. A topic bound to more than one active
+ * project is left out (no guess), as is the excluded topic (the Chief of Staff conversation, the tree's root).
+ */
+export function registryTreeProjects(rows: readonly RegistryProjectRow[], telegramChatId: string, excludeTopicId: number | null = null): Array<{ ref: ConversationRef; title: string; conversationKey: string; source: 'registry' }> {
+  if (!telegramChatId) return [];
+  const byTopic = new Map<number, string[]>();
+  for (const row of rows) {
+    if (!row || (row.kind ?? 'project') !== 'project' || row.status !== 'active' || typeof row.title !== 'string' || !row.title.trim()) continue;
+    const raw = typeof row.telegramTopicId === 'number' ? String(row.telegramTopicId) : row.telegramTopicId;
+    if (typeof raw !== 'string' || !/^\d{1,15}$/.test(raw)) continue;
+    const topicId = Number(raw);
+    if (!Number.isSafeInteger(topicId) || topicId <= 1 || topicId === excludeTopicId) continue;
+    byTopic.set(topicId, [...(byTopic.get(topicId) ?? []), row.title]);
+  }
+  const out: Array<{ ref: ConversationRef; title: string; conversationKey: string; source: 'registry' }> = [];
+  for (const [topicId, titles] of byTopic) {
+    if (titles.length !== 1) continue;
+    out.push({ ref: { kind: 'conversation', platform: 'telegram', chatId: telegramChatId, topicId }, title: titles[0], conversationKey: `telegram:${topicId}`, source: 'registry' });
+  }
+  return out;
+}
+
+/** Chief of Staff projects first; a registry project adds only a conversation no tracked project holds. */
+export function mergeTreeProjects<T extends { conversationKey: string }>(tracked: readonly T[], registry: readonly T[]): T[] {
+  const seen = new Set(tracked.map((p) => p.conversationKey));
+  return [...tracked, ...registry.filter((p) => !seen.has(p.conversationKey) && (seen.add(p.conversationKey), true))];
+}

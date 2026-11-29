@@ -1798,6 +1798,19 @@ const FEEDBACK_ATTEMPT_CLONE_VERBS: ReadonlySet<string> = new Set([
   'checkout', 'add', 'commit', 'push', 'status', 'diff', 'rev-parse', 'ls-files', 'log', 'show', 'cat-file',
 ]);
 
+/**
+ * `update-ref <ref> <sha>` in an attempt clone, only to pin `main` (local or origin's) at the attempt's
+ * full 40-hex base SHA. An attempt clone is cloned from the agent home, so its `origin/main` is the
+ * home's LOCAL `main`, which can be months behind (2026-11-28: 2,755 commits); every lint that diffs
+ * against `origin/main` then saw that whole span as new and the base lint gate failed. No flags, no
+ * old-value, no delete, no other ref.
+ */
+export function isAttemptBaseRefPin(verbArgs: readonly string[]): boolean {
+  return verbArgs.length === 2
+    && (verbArgs[0] === 'refs/remotes/origin/main' || verbArgs[0] === 'refs/heads/main')
+    && /^[0-9a-f]{40}$/.test(verbArgs[1]);
+}
+
 /** True when `target` is an executor attempt clone (or inside one): `<…>/.worktrees/feedback-<slug>-a<n>[-publish|-base]/…`. */
 export function isFeedbackAttemptClonePath(target: string): boolean {
   const parts = path.resolve(target).split(path.sep);
@@ -1811,6 +1824,7 @@ function isFeedbackAttemptCloneInvocation(verb: string, verbArgs: readonly strin
   if (targets.length === 0 || !targets.every((t) => isFeedbackAttemptClonePath(t))) return false;
   if (verb === 'config') return isWorktreeIdentityConfigWrite(verbArgs);
   if (verb === 'checkout') return verbArgs.includes('--detach') && !verbArgs.some((a) => a === '--' || a.startsWith('-b') || a === '-B' || a === '--orphan');
+  if (verb === 'update-ref') return isAttemptBaseRefPin(verbArgs);
   return FEEDBACK_ATTEMPT_CLONE_VERBS.has(verb);
 }
 
