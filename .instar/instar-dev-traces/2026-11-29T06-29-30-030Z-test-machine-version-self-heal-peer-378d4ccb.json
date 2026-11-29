@@ -1,0 +1,44 @@
+{
+  "version": 2,
+  "slug": "test-machine-version-self-heal-peer",
+  "sessionId": "374bb5ad-c885-45ea-943f-5043cf97b8bf",
+  "timestamp": "2026-11-29T06:29:30.030Z",
+  "artifactPath": "upgrades/side-effects/test-machine-version-self-heal-peer.md",
+  "artifactSha256": "415951cb5880929c536270a46248bd2a03c88dfa1c70f9eff37f4ef048f3ca96",
+  "specPath": "docs/specs/test-machine-version-self-heal.md",
+  "coveredFiles": [
+    "src/commands/server.ts",
+    "src/core/AutoUpdater.ts",
+    "src/core/BackupManager.ts",
+    "src/data/awareness/line-steward.md",
+    "src/data/state-coherence-registry.json",
+    "src/localVerify/LocalVerifyService.ts",
+    "src/localVerify/lineSteward/PeerSteward.ts",
+    "src/localVerify/lineSteward/lineStewardRoutes.ts",
+    "src/localVerify/lineSteward/wiring.ts",
+    "src/scaffold/templates.ts",
+    "src/testing/selfActionRegistry.ts",
+    "tests/e2e/line-steward-lifecycle.test.ts",
+    "tests/integration/line-steward-routes.test.ts",
+    "tests/unit/AutoUpdater-steward-restart.test.ts",
+    "tests/unit/line-steward-peer.test.ts",
+    "tests/unit/localVerify/LocalVerifyService.test.ts",
+    "upgrades/next/test-machine-version-self-heal-peer.md",
+    "upgrades/side-effects/test-machine-version-self-heal-peer.md"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "Peer half of a converged, approved Tier-2 spec (6 rounds): a self-triggered install-and-restart controller on every test machine, an updater restart flag and a restart-committed listener; bounded by the lead's budget and breakers, rollback is a config flag or a revert, but it restarts machines by itself, so the full chain applies",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "guard",
+    "guardEvidence": {
+      "enforcementType": "gate",
+      "citation": "src/testing/selfActionRegistry.ts#lineStewardRepair",
+      "howCaught": "steady-state bound: an episode is charged at most its budget (2) inside the attempt spacing, then the 60 min / 4 h / 24 h rungs (settling brake); the lead's flapping / lead-unstable / permanent-failure breakers stop the controller until a person acks (breaker); three agreeing beats of the lead's block are required before any action (dwell), so an oscillating lead produces no install; the failure count and last attempt time are durable (lead row + local log), so a restart under pressure cannot re-open the budget"
+    },
+    "component": "PeerSteward"
+  }
+}

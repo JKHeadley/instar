@@ -1,0 +1,21 @@
+{
+  "version": 2,
+  "slug": "test-machine-version-self-heal-peer",
+  "sessionId": "f3f2d02c-7855-468d-aefd-49787b274779",
+  "timestamp": "2026-11-29T10:54:15.566Z",
+  "artifactPath": "upgrades/side-effects/test-machine-version-self-heal-peer.md",
+  "artifactSha256": "70dbd73e35ca13ef35e545f65e655aa275d6573865aa7f4000d80a0aa2149154",
+  "specPath": "docs/specs/test-machine-version-self-heal.md",
+  "coveredFiles": [
+    "src/commands/server.ts",
+    "src/core/AutoUpdater.ts",
+    "src/data/feature-ladders.json",
+    "src/scaffold/templates.ts",
+    "upgrades/side-effects/test-machine-version-self-heal-peer.md"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "Fix-up of the Tier-2 peer half (#4102) for three rule tests the verify line found: a shortened CLAUDE.md core row, two catch blocks reported or tagged, and the missing ladder entry the spec names; no steward behaviour change",
+  "secondPass": "not-required",
+  "reviewerConcurred": null
+}

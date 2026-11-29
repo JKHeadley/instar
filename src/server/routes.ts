@@ -112,6 +112,7 @@ import { parseAutoExpiryHold } from '../core/AutoExpiryLedger.js';
 import { getCodexDeviceLimitWiring } from '../core/codexDeviceLimitWiring.js';
 import type { AutoExpiryHold } from '../core/types.js';
 import { registerLocalVerifyRoutes } from '../localVerify/localVerifyRoutes.js';
+import { registerLineStewardRoutes } from '../localVerify/lineSteward/lineStewardRoutes.js';
 import { registerHelperRoutes } from '../localVerify/helper/helperRoutes.js';
 import { cleanMergeHoldReason } from '../localVerify/operatorQueue.js';
 import { getActiveWorkAdmission } from '../core/workAdmission.js';
@@ -154,6 +155,7 @@ import { loadJobsDetailed } from '../scheduler/JobLoader.js';
 import { JobCoverageMonitor } from '../core/JobCoverageMonitor.js';
 import { isLoopbackPeer } from '../core/desktopTransport.js';
 import { DESKTOP_CHECK_FAILED_REASON, desktopProbeUnavailableReason } from '../core/DesktopProbeReadiness.js';
+import { desktopPeerCheckReason } from './desktopPeerRopeFetch.js';
 import { mountTelegramOriginRoutes, sendOriginHoldResponse } from './telegramOriginRoutes.js';
 import { PR_LINK_REPLY_ROUTES, createSelfLoginReader, prLinkReviewMiddleware } from '../messaging/prLinkReviewRequest.js';
 import { createAuthenticatedGhExec } from '../core/githubRuntime.js';
@@ -1315,6 +1317,10 @@ export function parseTrustChange(raw: unknown): import('../core/trustJourney/Tru
 }
 
 export interface RouteContext {
+  requestStartSnapshot?: () => {
+    timeOriginMs: number;
+    entries: Array<{ id: number; route: string; startedMs: number; pool: boolean }>;
+  };
   plannedRestartLeaseAdmission?: (request: { requestedBy: string; requestedAt: string }) => 'ready' | 'wait' | 'not-applicable';
 
   ownerNeedsCandidate?: import('./needsRoutes.js').NeedsDeps['ownerCardCandidate'];
@@ -1586,6 +1592,8 @@ export interface RouteContext {
   greenPrAutoMerger: import('../monitoring/GreenPrAutoMerger.js').GreenPrAutoMerger | null;
   /** local-verify (spec local-verify-merge-authority §2); null → routes 503. */
   localVerify?: import('../localVerify/LocalVerifyService.js').LocalVerifyService | null;
+  /** Line Steward (test-machine-version-self-heal A5): fences, skew rows, out-of-line episodes, apply-exact. */
+  lineSteward?: import('../localVerify/lineSteward/lineStewardRoutes.js').LineStewardRouteDeps | null;
   /** The `instar/local-verify` status reconcile loop (local-verify-merge-authority §3); null → GET /local-verify/status 503. */
   localVerifyStatus?: import('../localVerify/StatusReconciler.js').StatusReconciler | null;
   /** Borrowed-machine helper role (docs/specs/local-verify-borrowed-unit-slices.md, B); null/disabled → helper routes 404. */
@@ -2119,7 +2127,7 @@ export interface RouteContext {
   desktopTargetSigningKey?: (machineId: string) => string | null;
   /** Other pool machines a pool status read should ask. */
   desktopTargets?: () => string[];
-  desktopProbePeer?: (machineId: string) => Promise<{ machineId: string; label: string; ready: boolean; unavailableReason?: string }>;
+  desktopProbePeer?: (machineId: string) => Promise<{ machineId: string; label: string; ready: boolean; unavailableReason?: string; checkFailure?: string }>;
   /** Guided setup: reachable with desktop off, because it is how desktop comes on. */
   desktopSetupTarget?: import('../core/DesktopSetupTarget.js').DesktopSetupTarget | null;
   desktopSetupPeerCall?: (machineId: string, body: Record<string, unknown>) => Promise<Record<string, unknown>>;
@@ -3162,6 +3170,8 @@ export const OPERATOR_ONLY_SESSION_KEYS: ReadonlyArray<string> = [
 
 /** Keys that name JavaScript's object machinery; never valid as config keys (SEC-071). */
 const RESERVED_OBJECT_KEYS = new Set(['__proto__', 'prototype', 'constructor']);
+/** A value in a `monitoring.localVerify` patch that means "delete this key" (used only by the server itself). */
+const LV_PATCH_DELETE = '__instar-lv-delete__';
 
 /** The dotted path of the first reserved key anywhere in a JSON value, or null. */
 export function findReservedObjectKey(value: unknown, prefix = ''): string | null {
@@ -6734,6 +6744,9 @@ export function createRoutes(ctx: RouteContext): Router {
     // (`bearerMatches`): byte-identical to the inline check it replaced.
     const isAuthed = bearerMatches(req, ctx.config.authToken);
     if (isAuthed) {
+      if (ctx.config.authToken && ctx.requestStartSnapshot && req.query?.requestStarts === '1') {
+        base.requestStarts = ctx.requestStartSnapshot();
+      }
       const claudeKey = activeClaudeKeyHealth()?.status();
       if (claudeKey) base.claudeKey = claudeKey;
       const claudeUsage = activeUsageLimitWatch()?.status();
@@ -16280,12 +16293,17 @@ export function createRoutes(ctx: RouteContext): Router {
       .filter(peer => peer.machineId !== target.machineId && /^m_[a-f0-9]{32}$/.test(peer.machineId))
       .slice(0, 7);
     const peerMachines = await Promise.all(knownPeers.map(async peer => {
+      const checkStarted = Date.now();
       try {
         if (!ctx.desktopMeshBroker || !ctx.desktopProbePeer) throw new Error('desktop-peer-unavailable');
         // The pool's name wins: a peer's own copy of the registry can lag a rename.
-        const probed = await ctx.desktopProbePeer(peer.machineId);
+        const { checkFailure, ...probed } = await ctx.desktopProbePeer(peer.machineId);
+        // The peer answered, but could not check its own desktop: log its fixed word, never show it.
+        if (checkFailure) console.warn(`[desktop] ${peer.machineId} could not check its own desktop: ${checkFailure} after ${Date.now() - checkStarted} ms`);
         return { ...probed, label: verifiedEntityName(peer.machineId, peer.nickname) ?? probed.label };
-      } catch {
+      } catch (error) {
+        // The viewer shows one plain sentence; the log keeps the fixed reason and the time taken.
+        console.warn(`[desktop] could not check ${peer.machineId}: ${desktopPeerCheckReason(error)} after ${Date.now() - checkStarted} ms`);
         return { machineId: peer.machineId, label: peer.nickname || 'Other machine', ready: false,
           unavailableReason: DESKTOP_CHECK_FAILED_REASON };
       }
@@ -20475,6 +20493,11 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
     res.json({ ok: true, enabled: true });
   });
 
+  // ── Line Steward (test-machine-version-self-heal A5) ───────────────────
+  // Registered BEFORE the Local Verify routes: its extended peer-status answers even on a
+  // machine whose service was not built, and falls through to the service's own when off.
+  if (ctx.lineSteward) registerLineStewardRoutes(router, { ...ctx.lineSteward, verifyOperatorSession: ctx.lineSteward.verifyOperatorSession ?? ((token: string | undefined) => ctx.verifyDashboardOperatorSession?.(token) === true) });
+
   // ── local-verify (local-verify-merge-authority §2) ─────────────────────
   // The server runs the full suite on a PR's merge tree and keeps the result.
   // 503 when not constructed; a standby answers 409 naming the lease holder.
@@ -20493,6 +20516,8 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
     // Queue controls: a hold with `blockMerge` also applies the merge-side [HOLD] marker, through
     // the same function POST /green-pr-automerge/hold calls (read at call time: the watcher is late-bound).
     ...(ctx.greenPrAutoMerger ? { applyMergeHold: (pr: number, reason: string) => ctx.greenPrAutoMerger!.applyHold(pr, reason) } : {}),
+    // docs/specs/local-verify-peer-drain.md: a running or queued borrowed-helper slice counts as "machine in use" in the drain answer.
+    helperBusy: () => ctx.localVerifyHelper?.get()?.busyNow() === true,
   });
 
   // ── borrowed-machine helper role (local-verify-borrowed-unit-slices B) ──
@@ -23839,6 +23864,8 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
     return effectiveDisplay(currentAgentDisplay({ liveConfig: ctx.liveConfig, config: ctx.config as unknown as Record<string, unknown> }), override);
   };
   const ORIGIN_LOOKUP_BUDGET_MS = 750;
+  // The agent name the origin line starts with, as in the Telegram and Slack footers.
+  const originAgentName = ctx.config.projectName ?? 'agent';
   const joinTelegramOrigin = async (topicId: number, rows: ReadonlyArray<Record<string, unknown>>,
     _unused: null): Promise<Array<Record<string, unknown>>> => {
     const display = telegramOriginDisplay(topicId);
@@ -23869,17 +23896,17 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
       if (m.fromUser !== false) return { ...m };
       const hit = found?.get(String(m.messageId));
       let origin: DeviceOriginRow;
-      if (found === null) origin = deviceOriginRow(null, display, !(store && chatId) ? 'not-found' : lookupFailure);
-      else if (!hit) origin = deviceOriginRow(null, display, 'not-found');
-      else if (hit.state === 'ambiguous') origin = deviceOriginRow(null, display, 'ambiguous');
-      else if (hit.state !== 'found' || !hit.producer) origin = deviceOriginRow(null, display, 'not-retained');
+      if (found === null) origin = deviceOriginRow(null, display, !(store && chatId) ? 'not-found' : lookupFailure, originAgentName);
+      else if (!hit) origin = deviceOriginRow(null, display, 'not-found', originAgentName);
+      else if (hit.state === 'ambiguous') origin = deviceOriginRow(null, display, 'ambiguous', originAgentName);
+      else if (hit.state !== 'found' || !hit.producer) origin = deviceOriginRow(null, display, 'not-retained', originAgentName);
       else {
         const p = hit.producer as Partial<TelegramOriginProducer>;
         const evidence = p.machine && p.harness && p.model ? validateMessageOriginEvidence(originEvidenceFromProducer({
           producerKind: p.producerKind ?? 'session', originMachineId: String(p.originMachineId ?? ''), originMachineName: String(p.originMachineName ?? ''),
           harnessName: p.harnessName ?? null, machine: p.machine, harness: p.harness, model: p.model,
         } as TelegramOriginProducer, now)) : null;
-        origin = evidence ? deviceOriginRow(evidence, display) : deviceOriginRow(null, display, 'not-retained');
+        origin = evidence ? deviceOriginRow(evidence, display, 'not-recorded', originAgentName) : deviceOriginRow(null, display, 'not-retained', originAgentName);
       }
       return { ...m, origin };
     });
@@ -24018,7 +24045,15 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
         }, TOPIC_HISTORY_POOL_TIMEOUT_MS);
         const b = (r.ok ? r.result : null) as Record<string, unknown> | null;
         if (!b || b.ok !== true) { res.status(r.ok ? 400 : 502).json({ error: `That machine could not return the row (${String(b?.reason ?? r.reason ?? 'refused')})` }); return; }
-        const msgs = Array.isArray(b.messages) ? (b.messages as Array<Record<string, unknown>>).map((m) => ({ ...m, machine })) : [];
+        // A peer's origin row is re-checked and its display and line rebuilt here, as on the pool page read.
+        const display = telegramOriginDisplay(topicId);
+        const msgs = Array.isArray(b.messages) ? (b.messages as Array<Record<string, unknown>>)
+          .filter((m) => m !== null && typeof m === 'object' && !Array.isArray(m)).map((m) => {
+          const out: Record<string, unknown> = { ...m, machine };
+          if (m.fromUser !== false || !(isDevice || req.query.includeOrigin === '1')) delete out.origin;
+          else out.origin = validateDeviceOriginRow(m.origin, display, originAgentName) ?? deviceOriginRow(null, display, 'other-machine', originAgentName);
+          return out;
+        }) : [];
         res.json({ topicId, machine, via: 'signed', messages: isDevice ? stripViewSignatures(msgs) : msgs, rowTruncated: b.rowTruncated });
       } catch (err) {
         const reason = operatorError(err, ctx.config.stateDir);
@@ -24097,7 +24132,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
         const m = rows[i];
         if (m.machine === self) { rows[i] = ownByKey.get(keyOf(m)) ?? m; continue; }
         if (m.fromUser !== false) { delete m.origin; continue; }
-        m.origin = validateDeviceOriginRow(m.origin, display) ?? deviceOriginRow(null, display, 'other-machine');
+        m.origin = validateDeviceOriginRow(m.origin, display, originAgentName) ?? deviceOriginRow(null, display, 'other-machine', originAgentName);
         const mine = ownByKey.get(keyOf(m)) as Record<string, unknown> | undefined;
         if (mine && (mine.origin as { recorded?: unknown } | undefined)?.recorded !== true && (m.origin as { recorded?: unknown }).recorded === true) mine.origin = m.origin;
       }
@@ -39916,6 +39951,63 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
       }
     }
 
+    // ── NESTED-PATH deep merge for `monitoring.localVerify` (test-machine-version-self-heal,
+    // Deliverables): the generic one-level merge would replace the whole `localVerify` object on any
+    // sibling patch (laneShards, mainRedHold, ...) and wipe `peer.enabled` + `peer.fenceSetHash`. The
+    // subtree is merged deeply instead, and a `peer.enabled` change goes through the fence records:
+    // false mints a `manual` record (`by: config-patch`); true is accepted from a plain bearer caller
+    // only when no fence is active, otherwise only from the manual-lift principals, and archives them.
+    let lvPatch: Record<string, unknown> | null = null;
+    if (patch && typeof patch === 'object' && 'monitoring' in patch) {
+      const mon = (patch as Record<string, unknown>).monitoring;
+      if (mon && typeof mon === 'object' && !Array.isArray(mon) && 'localVerify' in (mon as Record<string, unknown>)) {
+        const lv = (mon as Record<string, unknown>).localVerify;
+        if (!lv || typeof lv !== 'object' || Array.isArray(lv)) { res.status(400).json({ error: 'monitoring.localVerify must be an object' }); return; }
+        lvPatch = lv as Record<string, unknown>;
+        const peerPatch = lvPatch.peer;
+        if (peerPatch && typeof peerPatch === 'object' && !Array.isArray(peerPatch) && 'fenceSetHash' in (peerPatch as Record<string, unknown>)) {
+          res.status(400).json({ error: 'monitoring.localVerify.peer.fenceSetHash is written only by the fence route (POST /local-verify/peer/fence)' });
+          return;
+        }
+        const fences = ctx.lineSteward?.steward() ? ctx.lineSteward.fences() : null;
+        const wantEnabled = peerPatch && typeof peerPatch === 'object' && !Array.isArray(peerPatch) ? (peerPatch as Record<string, unknown>).enabled : undefined;
+        if (fences && typeof wantEnabled === 'boolean') {
+          const opSession = req.headers['x-instar-operator-session'];
+          let person = false;
+          try { person = typeof opSession === 'string' && ctx.verifyDashboardOperatorSession?.(opSession) === true; } catch { person = false; } // @silent-fallback-ok — an unverifiable session is a plain bearer caller
+          const dev = (req as unknown as { instarPrincipal?: { kind?: string } }).instarPrincipal;
+          if (dev?.kind === 'device') person = true;
+          if (wantEnabled === false) {
+            const minted = fences.mintForDirectDisable();
+            if (!minted.ok) { res.status(409).json({ error: `peer.enabled=false refused: ${minted.reason}`, detail: minted.detail ?? null }); return; }
+            // The fence route wrote peer.enabled + fenceSetHash already; drop `enabled` from the patch so the merge below cannot undo it.
+            const rest = { ...(peerPatch as Record<string, unknown>) }; delete rest.enabled;
+            if (Object.keys(rest).length === 0) delete lvPatch.peer; else lvPatch.peer = rest;
+            if (ctx.lineSteward?.audit) ctx.lineSteward.audit({ event: 'config-patch-peer-disable', fence: minted.record.id, person });
+          } else {
+            const active = fences.active();
+            // An unknown disable (bit set, no records) is alarm-only for a machine: only a person re-enables it.
+            if (active.length === 0 && fences.posture().unknown && !person) {
+              res.status(403).json({ error: 'peer.enabled=true refused: this machine is disabled with no fence record that matches the config (unknown); only a person (dashboard PIN session or paired app) may re-enable it' });
+              return;
+            }
+            if (active.length > 0 && !person) {
+              res.status(403).json({ error: 'peer.enabled=true refused: fence records are active; lift them through POST /local-verify/peer/fence {action:"lift"} or re-enable from the dashboard or app', activeFences: active.map((f) => ({ id: f.id, by: f.by, reasonCode: f.reasonCode, clearsWhen: f.clearsWhen })) });
+              return;
+            }
+            if (active.length > 0) {
+              const archived = fences.archiveAllForEnable(person ? 'person' : 'bearer');
+              if (ctx.lineSteward?.audit) ctx.lineSteward.audit({ event: 'config-patch-peer-enable', archived, person });
+            }
+            // Active records never sit beside enabled:true: the merge below deletes the hash.
+            lvPatch.peer = { ...(peerPatch as Record<string, unknown>), enabled: true, fenceSetHash: LV_PATCH_DELETE };
+          }
+        }
+        delete (mon as Record<string, unknown>).localVerify;
+        if (Object.keys(mon as Record<string, unknown>).length === 0) delete (patch as Record<string, unknown>).monitoring;
+      }
+    }
+
     let sagPatch: Record<string, unknown> | null = null;
     if ('intelligence' in patch) {
       const intel = (patch as Record<string, unknown>).intelligence;
@@ -39988,6 +40080,29 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
         }
         res.status(403).json(refusal);
         return;
+      }
+
+      // Deep merge for the `monitoring.localVerify` subtree (test-machine-version-self-heal).
+      if (lvPatch) {
+        const deepMergeLv = (base: Record<string, any>, overlay: Record<string, unknown>): Record<string, any> => {
+          for (const [k, v] of Object.entries(overlay)) {
+            if (RESERVED_OBJECT_KEYS.has(k)) continue;
+            if (v === undefined || v === LV_PATCH_DELETE) { delete base[k]; continue; }
+            const own = Object.prototype.hasOwnProperty.call(base, k);
+            if (v && typeof v === 'object' && !Array.isArray(v) && own && base[k] && typeof base[k] === 'object' && !Array.isArray(base[k])) deepMergeLv(base[k], v as Record<string, unknown>);
+            else base[k] = v;
+          }
+          return base;
+        };
+        for (const target of [fileConfig, ctx.config as any]) {
+          target.monitoring = target.monitoring && typeof target.monitoring === 'object' ? target.monitoring : {};
+          target.monitoring.localVerify = deepMergeLv(target.monitoring.localVerify && typeof target.monitoring.localVerify === 'object' ? target.monitoring.localVerify : {}, structuredClone(lvPatch));
+        }
+        if (Object.keys(patch).length === 0 && !sagPatch) {
+          fs.writeFileSync(configPath, JSON.stringify(fileConfig, null, 2) + '\n');
+          res.json({ success: true, patched: ['monitoring.localVerify'], note: 'merged deeply; laneShards, peer, selfHeal and the other sub-blocks are read live.' });
+          return;
+        }
       }
 
       // Deep merge for the validated selfActionGovernor subtree (multi-level
