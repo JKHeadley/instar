@@ -53,13 +53,19 @@ describe('origin recovery history representation', () => {
     const waitMs = Math.max(0, nextAt! - Date.now() + 10);
     expect(waitMs).toBeLessThanOrEqual(31_000);
     if (waitMs) await delay(waitMs);
-    expect(await h.runtime.recoverHeld()).toMatchObject({ recovered: 1 });
+    // The runtime runs its own recovery passes (lease retry, sentinel). A call that lands while one is in
+    // flight returns { processed: 0, recovered: 0 } at once, so wait for the outcome, not for one call's count:
+    // drive recoverHeld until the held send has gone out exactly once, by whichever pass, within a deadline.
+    const idle = async () => { const deadline = Date.now() + 30_000; while (Reflect.get(h.runtime, 'recovering') && Date.now() < deadline) await delay(20); };
+    const recoverDeadline = Date.now() + 30_000;
+    while (h.network.mock.calls.length === 0 && Date.now() < recoverDeadline) { await idle(); await h.runtime.recoverHeld(); if (h.network.mock.calls.length === 0) await delay(20); }
     expect(h.network).toHaveBeenCalledOnce();
     const wire = JSON.parse(h.network.mock.calls[0][1].body as string);
     expect(wire.parse_mode).toBe('HTML');
     expect(wire.text).toContain('<i>read</i>');
     expect(wire.text).toContain('<b>approval</b>');
     expect(adapter.getTopicHistory(42, 10)).toEqual([expect.objectContaining({ text, fromUser: false })]);
+    await idle();
     expect(await h.runtime.recoverHeld()).toMatchObject({ recovered: 0 });
     expect(h.network).toHaveBeenCalledOnce();
     expect(adapter.getTopicHistory(42, 10)).toHaveLength(1);

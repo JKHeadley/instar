@@ -1,0 +1,20 @@
+{
+  "version": 2,
+  "slug": "recovered-history-format-deflake",
+  "sessionId": "74277892-265a-4c23-9207-0b30dce628dc",
+  "timestamp": "2026-11-29T17:50:47.127Z",
+  "artifactPath": "upgrades/side-effects/recovered-history-format-deflake.md",
+  "artifactSha256": "6309c9724746e7dd9c4a85920033f1005dc16b1c611136dbbe393127d6e33341",
+  "coveredFiles": [
+    "docs/specs/recovered-history-format-deflake.eli16.md",
+    "tests/unit/telegram-origin/recovered-history-format.test.ts",
+    "upgrades/side-effects/recovered-history-format-deflake.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "test-only timing fix, fully reverted by revert",
+  "eli16Path": "docs/specs/recovered-history-format-deflake.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/recovered-history-format-deflake.md",
+  "secondPass": "not-required",
+  "reviewerConcurred": null
+}
