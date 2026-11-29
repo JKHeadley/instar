@@ -22881,6 +22881,8 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
 
     let projectTopicId: number | undefined;
     let projectBindingCommitted = false;
+    let projectCreatedAt: string | undefined;
+    let projectSnapshot: string | undefined;
     if (linksProject) projectTopicCreates.add(projectId);
     try {
       if (linksProject) {
@@ -22888,6 +22890,8 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
         if (!project || project.kind !== 'project' || project.status !== 'active') {
           return void res.status(409).json({ error: 'project-topic-project-not-active' });
         }
+        projectCreatedAt = project.createdAt;
+        projectSnapshot = JSON.stringify(project);
         if (project.telegramTopicId) {
           const existingId = ctx.telegram.findTopicIdByName(name.trim());
           if (existingId === undefined || String(existingId) !== String(project.telegramTopicId)) {
@@ -22921,6 +22925,18 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
         }
         if (ctx.coordinator?.enabled && !ctx.coordinator.holdsLease()) {
           return void res.status(503).json({ error: 'project-topic-binding-pending', topicId: topic.topicId, projectId });
+        }
+        // An id and version can be reused by a replacement record created while Telegram answered
+        // (createdAt is only millisecond-precise), so bind only if the record is still exactly the
+        // one this request checked. Every write bumps the version, so an unchanged record serialises
+        // identically; a record that was only updated (archived, renamed) is a version conflict.
+        const current = tracker!.get(projectId);
+        if (current && current.createdAt === projectCreatedAt && (current.version ?? 1) !== projectVersion) {
+          return void res.status(409).json({ error: 'project-topic-version-changed', topicId: topic.topicId, projectId,
+            currentVersion: current.version });
+        }
+        if (!current || JSON.stringify(current) !== projectSnapshot) {
+          return void res.status(409).json({ error: 'project-topic-project-replaced', topicId: topic.topicId, projectId });
         }
         const updated = await tracker!.update(projectId, { telegramTopicId: String(topic.topicId), ifMatch: projectVersion });
         // The durable store can hand back a competing row without raising (a lost TaskFlow
@@ -22987,6 +23003,9 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
       if (linksProject) projectTopicCreates.delete(projectId);
       // If the request deadline answered first, the caller saw a bare 408 without the topic id.
       if (linksProject && projectTopicId !== undefined && res.locals?.requestTimedOut === true) {
+        // Always in the server log: the degradation report below can be silenced by the owner's
+        // alert preference, and an unbound topic id is not recoverable from the registry.
+        console.error(`[project-topic] project ${projectId} topic ${projectTopicId} finished after the request timeout (binding ${projectBindingCommitted ? 'saved' : 'not saved'})`);
         DegradationReporter.getInstance().report({
           feature: 'routes.telegramProjectTopic',
           primary: 'Return the created project topic id to the caller',

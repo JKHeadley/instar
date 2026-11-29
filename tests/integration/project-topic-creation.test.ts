@@ -189,6 +189,7 @@ describe('Telegram project topic creation', () => {
   it('records the exact topic id when a late refusal follows the request deadline', async () => {
     const { app, tracker, create, holdsLease } = await fixture({ timeoutMs: 40 });
     const report = vi.spyOn(DegradationReporter.getInstance(), 'report');
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => undefined);
     let finished!: () => void;
     const done = new Promise<void>(resolve => { finished = resolve; });
     create.mockImplementation(async () => {
@@ -203,7 +204,40 @@ describe('Telegram project topic creation', () => {
     expect(tracker.get('momentum')?.telegramTopicId).toBeUndefined();
     expect(String(report.mock.calls.at(-1)?.[0].reason)).toContain('topic 90104');
     expect(String(report.mock.calls.at(-1)?.[0].reason)).toContain('binding not saved');
+    expect(logged.mock.calls.some(c => String(c[0]).includes('topic 90104'))).toBe(true);
     report.mockRestore();
+    logged.mockRestore();
+  });
+
+  it('refuses to bind a replacement record that reuses the project id and version', async () => {
+    const { app, tracker, create, send } = await fixture();
+    create.mockImplementation(async () => {
+      const original = tracker.get('momentum')!;
+      await tracker.remove('momentum');
+      await tracker.create({ id: 'momentum', kind: 'project', title: 'Replacement', description: 'Reuses the id.',
+        phases: [{ id: 'phase', name: 'Proof' }] });
+      // Force the same-millisecond case: identical id, version and createdAt.
+      const replacement = tracker.get('momentum')! as { createdAt: string };
+      replacement.createdAt = original.createdAt;
+      return { topicId: 90105, reused: false, name: input.name };
+    });
+    const result = await request(app).post(endpoint).set(headers).send({ ...input, firstMessage: 'Hello' });
+    expect(result.status).toBe(409);
+    expect(result.body).toEqual({ error: 'project-topic-project-replaced', topicId: 90105, projectId: 'momentum' });
+    expect(tracker.get('momentum')?.telegramTopicId).toBeUndefined();
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it('reports an archive during creation as a version conflict with the current version', async () => {
+    const { app, tracker, create, send } = await fixture();
+    create.mockImplementation(async () => {
+      await tracker.update('momentum', { status: 'archived' });
+      return { topicId: 90106, reused: false, name: input.name };
+    });
+    const result = await request(app).post(endpoint).set(headers).send({ ...input, firstMessage: 'Hello' });
+    expect(result.status).toBe(409);
+    expect(result.body).toEqual({ error: 'project-topic-version-changed', topicId: 90106, projectId: 'momentum', currentVersion: 2 });
+    expect(send).not.toHaveBeenCalled();
   });
 
   it('keeps ordinary creation working without a project link', async () => {

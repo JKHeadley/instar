@@ -18,6 +18,7 @@ The server now checks, before it creates anything in Telegram, that the project 
 
 - A chat with the same name is never assumed to belong to the project. Names can collide, so the server reports the existing chat's number instead and leaves the decision to an explicit, checked update.
 - If anything goes wrong after the chat was created, the reply always includes that exact chat number, so a retry never opens a second chat.
+- If the project was deleted and a different record took its name while the chat was being created, the chat is not filed under the newcomer; the server reports the chat number instead.
 - If someone else changed the project record at the same moment, the server reports a conflict and the current version rather than overwriting.
 - Asking again for a project that is already filed returns the same chat, and says clearly if the first message never went out.
 - Success is only reported after the server reads the filing back from storage, and a chat number already filed under another project is refused.
