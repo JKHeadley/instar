@@ -109,6 +109,37 @@ function validLoadAvg(m: MachineCapacity, nowMs: number): number | null {
 }
 
 /**
+ * A reading older than the fresh bound but at most this old still admits a heavy item when its own
+ * verdict admitted (`ok` / `elevated`) — CMT-2082: a missed heartbeat or a slow router hop between
+ * two good readings should not skip a peer offer as `load-unknown`. Never a saturated, impaired or
+ * unknown verdict, and never beyond two minutes: those stay `load-unknown`.
+ */
+export const LOAD_REPORT_STALE_OK_MS = 120_000;
+
+/**
+ * The stale-but-admitting per-core load (CMT-2082): the same report, read again under the wider
+ * bound, only when it carried an admitting verdict. `null` whenever the fresh read would not have
+ * been null (callers try fresh first), the report is too old, or its verdict did not admit.
+ */
+export function staleAdmittingLoadPerCore(m: MachineCapacity, nowMs: number = Date.now()): number | null {
+  if (!m.online || freshLoadPerCore(m, nowMs) !== null) return null;
+  const r = m.loadReport;
+  const age = m.loadReportAgeMs;
+  if (!r || typeof age !== 'number' || age <= LOAD_REPORT_MAX_AGE_MS || age > LOAD_REPORT_STALE_OK_MS) return null;
+  // The registry rewrites the ROW verdict to 'unknown' once a report is past the fresh bound
+  // (MachinePoolRegistry builds `loadVerdict: isLoadReportFresh(...) ? report.verdict : 'unknown'`), so
+  // the report's OWN verdict decides here; a row verdict of saturated / impaired still refuses.
+  if (m.loadVerdict === 'saturated' || m.loadVerdict === 'impaired') return null;
+  if (r.verdict !== 'ok' && r.verdict !== 'elevated') return null;
+  // The same report's refusals ride with its number: short of memory, refusing work (when enforced),
+  // or heavy work already pending. A stale reading is trusted in both directions or not at all.
+  if (r.memoryPressured === true) return null;
+  if (r.admissionEnforced === true && r.acceptingWork === false) return null;
+  if (typeof r.heavyPending === 'number' && r.heavyPending > 0) return null;
+  return typeof r.loadPerCore === 'number' && Number.isFinite(r.loadPerCore) && r.loadPerCore >= 0 ? r.loadPerCore : null;
+}
+
+/**
  * Per-core load from FRESH evidence only (never from a stale report): the fresh
  * report's own `loadPerCore`, else `loadAvg / cores` on an online row with a valid
  * load average. Null = not measurable now.
@@ -152,7 +183,8 @@ export type HeavyHeadroom = 'headroom' | 'busy' | 'load-unknown';
  */
 export function heavyHeadroom(m: MachineCapacity, pendingHeavy = 0, nowMs: number = Date.now(), extraLoadPerCore = 0): HeavyHeadroom {
   if (m.loadVerdict === 'saturated' || m.loadVerdict === 'impaired') return 'busy';
-  const pc = freshLoadPerCore(m, nowMs);
+  // CMT-2082: a reading up to two minutes old whose own verdict admitted still counts.
+  const pc = freshLoadPerCore(m, nowMs) ?? staleAdmittingLoadPerCore(m, nowMs);
   if (pc === null) return 'load-unknown';
   // `extraLoadPerCore`: per-core load the caller has already sent this machine and its
   // report has not caught up with yet (agent-sessions-placed-by-load §1b burst spreading).
@@ -163,7 +195,7 @@ export function heavyHeadroom(m: MachineCapacity, pendingHeavy = 0, nowMs: numbe
 /** One machine's fit for a heavy item, with the reason in plain tokens. */
 export interface MachineFit {
   eligible: boolean;
-  reason: 'fits' | 'machine-too-small' | 'machine-busy' | 'load-unknown';
+  reason: 'fits' | 'load-stale-ok' | 'machine-too-small' | 'machine-busy' | 'load-unknown';
   profile: MachineResourceProfile;
   headroom: HeavyHeadroom;
   loadPerCore: number | null;
@@ -195,11 +227,13 @@ export function peerMemoryReason(m: MachineCapacity): string | null {
 export function heavyFit(m: MachineCapacity, pendingHeavy = 0, nowMs: number = Date.now(), extraLoadPerCore = 0): MachineFit {
   const profile = profileOf(m);
   const headroom = heavyHeadroom(m, pendingHeavy, nowMs, extraLoadPerCore);
-  const loadPerCore = freshLoadPerCore(m, nowMs);
+  const freshPc = freshLoadPerCore(m, nowMs);
+  const loadPerCore = freshPc ?? staleAdmittingLoadPerCore(m, nowMs);
   if (!profile.heavyCapable) return { eligible: false, reason: 'machine-too-small', profile, headroom, loadPerCore };
   if (headroom === 'busy') return { eligible: false, reason: 'machine-busy', profile, headroom, loadPerCore };
   if (headroom === 'load-unknown') return { eligible: false, reason: 'load-unknown', profile, headroom, loadPerCore };
-  return { eligible: true, reason: 'fits', profile, headroom, loadPerCore };
+  // CMT-2082: admitted on a stale-but-admitting reading — the reason says so, so a preview row and an audit can tell.
+  return { eligible: true, reason: freshPc === null ? 'load-stale-ok' : 'fits', profile, headroom, loadPerCore };
 }
 
 /**

@@ -7,6 +7,7 @@ import { describe, it, expect } from 'vitest';
 import {
   profileOf, freshLoadPerCore, placementLoad, heavyHeadroom, heavyFit, effectivePending,
   inferWorkWeight, PendingHeavyWork, HEAVY_WORK_FLOOR, LOAD_REFERENCE_CORES, PENDING_HEAVY_TTL_MS,
+  staleAdmittingLoadPerCore, LOAD_REPORT_STALE_OK_MS,
 } from '../../src/core/machineResourceProfile.js';
 import type { MachineCapacity } from '../../src/core/types.js';
 
@@ -192,5 +193,74 @@ describe('inferWorkWeight — signal only', () => {
     const r = inferWorkWeight('SECRET=abc npm test');
     expect(JSON.stringify(r)).not.toContain('SECRET');
     expect(inferWorkWeight(undefined as unknown as string)).toEqual({ weight: 'standard', matched: null });
+  });
+});
+
+describe('stale-but-admitting reading (CMT-2082): a missed heartbeat is not an unknown machine', () => {
+  // A REGISTRY-shaped stale row: MachinePoolRegistry rewrites the row verdict to 'unknown' once the
+  // report is past the fresh bound and keeps the report itself; the receipt is old too, so the
+  // loadAvg fallback is off and only the report's own content can admit.
+  type RV = 'ok' | 'elevated' | 'saturated' | 'impaired' | 'unknown';
+  const stale = (reportAgeMs: number, reportVerdict: RV, lpc = 0.4, extra: Record<string, unknown> = {}) => {
+    const r = row({ lpc, reportAgeMs, loadVerdict: 'unknown', routerReceivedAt: new Date(NOW - reportAgeMs).toISOString(), loadAvg: undefined as never });
+    return { ...r, loadReport: { ...r.loadReport!, verdict: reportVerdict, ...extra } } as MachineCapacity;
+  };
+
+  it('the bound is two minutes, beside the one-minute fresh bound', () => {
+    expect(LOAD_REPORT_STALE_OK_MS).toBe(120_000);
+  });
+
+  it('a registry-shaped 89 s row (row verdict unknown, report verdict ok) admits, and heavyFit says load-stale-ok', () => {
+    const r = stale(89_000, 'ok');
+    expect(r.loadVerdict).toBe('unknown');
+    expect(freshLoadPerCore(r, NOW)).toBeNull();
+    expect(staleAdmittingLoadPerCore(r, NOW)).toBe(0.4);
+    expect(heavyHeadroom(r, 0, NOW)).toBe('headroom');
+    expect(heavyFit(r, 0, NOW)).toMatchObject({ eligible: true, reason: 'load-stale-ok', loadPerCore: 0.4 });
+  });
+
+  it('both edges: exactly 60 s is still fresh (fits); 60.001 s and exactly 120 s admit stale; 120.001 s is unknown', () => {
+    expect(heavyFit(stale(60_000, 'ok'), 0, NOW)).toMatchObject({ eligible: true, reason: 'fits' });
+    expect(staleAdmittingLoadPerCore(stale(60_000, 'ok'), NOW)).toBeNull();
+    expect(heavyFit(stale(60_001, 'ok'), 0, NOW)).toMatchObject({ eligible: true, reason: 'load-stale-ok' });
+    expect(heavyFit(stale(120_000, 'ok'), 0, NOW)).toMatchObject({ eligible: true, reason: 'load-stale-ok' });
+    expect(heavyFit(stale(120_001, 'ok'), 0, NOW)).toMatchObject({ eligible: false, reason: 'load-unknown' });
+    expect(heavyFit(stale(150_000, 'ok'), 0, NOW)).toMatchObject({ eligible: false, reason: 'load-unknown' });
+  });
+
+  it('an elevated report admits when the number fits; a stale busy number is busy', () => {
+    expect(heavyFit(stale(89_000, 'elevated'), 0, NOW)).toMatchObject({ eligible: true, reason: 'load-stale-ok' });
+    expect(heavyFit(stale(89_000, 'elevated', 1.4), 0, NOW)).toMatchObject({ eligible: false, reason: 'machine-busy' });
+  });
+
+  it("the report's own saturated, impaired or unknown verdict never admits (the row verdict is unknown either way)", () => {
+    for (const v of ['saturated', 'impaired', 'unknown'] as const) {
+      expect(staleAdmittingLoadPerCore(stale(89_000, v), NOW)).toBeNull();
+      expect(heavyFit(stale(89_000, v), 0, NOW)).toMatchObject({ eligible: false, reason: 'load-unknown' });
+    }
+    // A fresh saturated row is busy as before (the pre-existing row-verdict line).
+    expect(heavyFit(row({ lpc: 0.4, loadVerdict: 'saturated' }), 0, NOW)).toMatchObject({ eligible: false, reason: 'machine-busy' });
+  });
+
+  it("the same stale report's refusals ride with its number: short of memory, refusing work, heavy work pending", () => {
+    expect(staleAdmittingLoadPerCore(stale(89_000, 'ok', 0.4, { memoryPressured: true }), NOW)).toBeNull();
+    expect(staleAdmittingLoadPerCore(stale(89_000, 'ok', 0.4, { admissionEnforced: true, acceptingWork: false }), NOW)).toBeNull();
+    expect(staleAdmittingLoadPerCore(stale(89_000, 'ok', 0.4, { heavyPending: 1 }), NOW)).toBeNull();
+    // Not enforced, or no pending: the number still admits.
+    expect(staleAdmittingLoadPerCore(stale(89_000, 'ok', 0.4, { admissionEnforced: false, acceptingWork: false }), NOW)).toBe(0.4);
+    expect(staleAdmittingLoadPerCore(stale(89_000, 'ok', 0.4, { heavyPending: 0, memoryPressured: false }), NOW)).toBe(0.4);
+    for (const extra of [{ memoryPressured: true }, { admissionEnforced: true, acceptingWork: false }, { heavyPending: 2 }]) {
+      expect(heavyFit(stale(89_000, 'ok', 0.4, extra), 0, NOW)).toMatchObject({ eligible: false, reason: 'load-unknown' });
+    }
+  });
+
+  it('fresh first: a fresh reading reads fits and the stale read is never a second source', () => {
+    expect(heavyFit(row({ lpc: 0.4 }), 0, NOW)).toMatchObject({ eligible: true, reason: 'fits' });
+    expect(staleAdmittingLoadPerCore(row({ lpc: 0.4 }), NOW)).toBeNull();
+  });
+
+  it('an offline row never admits on a stale reading', () => {
+    expect(staleAdmittingLoadPerCore({ ...stale(89_000, 'ok'), online: false }, NOW)).toBeNull();
+    expect(heavyFit({ ...stale(89_000, 'ok'), online: false }, 0, NOW).eligible).toBe(false);
   });
 });

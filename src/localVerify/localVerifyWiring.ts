@@ -551,15 +551,19 @@ export async function buildStatusReconciler(opts: StatusReconcilerWiringOpts): P
 
 // ── Peer verifiers (spec local-verify-capacity.md Part D) ────────────────
 
+/** CMT-2082: an accepted offer's round trip (the peer checks its slot, writes its marker, answers) can take longer than a status read. */
+export const PEER_RUN_TIMEOUT_MS = 45_000;
+
 /**
  * The coordinator's HTTP client to its peers: the agent's Bearer token over the pool's own
- * addresses, a short timeout per call, and every failure reported as null (the caller's
- * bounded recovery decides). `fetchImpl` is the test seam.
+ * addresses, a short bound per call (10 s) and a longer one for the run hand-over
+ * (`PEER_RUN_TIMEOUT_MS`), and every failure reported as null (the caller's bounded recovery
+ * decides). `fetchImpl` is the test seam.
  */
-export function makePeerClient(authToken: string, agentId: string, fetchImpl: typeof fetch = fetch, timeoutMs = 10_000): PeerClient {
-  const call = async (url: string, init: RequestInit): Promise<{ status: number; body: unknown } | null> => {
+export function makePeerClient(authToken: string, agentId: string, fetchImpl: typeof fetch = fetch, timeoutMs = 10_000, runTimeoutMs = PEER_RUN_TIMEOUT_MS): PeerClient {
+  const call = async (url: string, init: RequestInit, boundMs = timeoutMs): Promise<{ status: number; body: unknown } | null> => {
     const ac = new AbortController();
-    const t = setTimeout(() => ac.abort(), timeoutMs);
+    const t = setTimeout(() => ac.abort(), boundMs);
     try {
       const r = await fetchImpl(url, { ...init, signal: ac.signal, headers: { ...(init.headers ?? {}), Authorization: `Bearer ${authToken}`, 'X-Instar-AgentId': agentId, 'Content-Type': 'application/json' } });
       const text = await r.text();
@@ -591,7 +595,9 @@ export function makePeerClient(authToken: string, agentId: string, fetchImpl: ty
         ...parsePeerBorrowedExtras(r.body as Record<string, unknown>) };
     },
     async run(peer, req) {
-      const r = await call(`${peer.url}/local-verify/peer-run`, { method: 'POST', body: JSON.stringify(req) });
+      // CMT-2082: the run request waits the accepted-offer round trip, not the status read's 10 s, so an
+      // offer the peer accepts is not audited `peer-dispatch-unanswered` while the peer is still answering.
+      const r = await call(`${peer.url}/local-verify/peer-run`, { method: 'POST', body: JSON.stringify(req) }, runTimeoutMs);
       if (!r || !r.body || typeof r.body !== 'object') return null;
       const b = r.body as PeerRunAnswer;
       if (b.ok === true && b.attemptId === req.attemptId) return b;

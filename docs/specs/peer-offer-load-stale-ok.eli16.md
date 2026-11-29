@@ -1,0 +1,17 @@
+# Peer offers: a missed heartbeat is not an unknown machine, and an accepted offer gets time to answer
+
+**What this is, in plain words.** When the test line has a pull request to verify, the coordinator offers it to a verifier machine. Two small things were making those offers fail for no real reason.
+
+**The first problem: a one-minute rule.** Every machine sends a load reading about once a minute. The coordinator only trusts a reading that is less than a minute old. When a heartbeat is a few seconds late, or a hop through the router is slow, the reading is 61 seconds old, the coordinator decides the machine's load is "unknown", and it skips the offer. On the M5 that happened 12 times in one day and 43 times since Saturday. The machine was fine each time; the number was simply a little old.
+
+**The fix.** If the fresh reading is missing, the coordinator looks at the same reading again with a wider bound: up to two minutes old, and only if that reading itself said the machine had room (its own verdict was "ok" or "elevated"), was not short of memory, was not refusing work, and had no heavy work already pending. (The pool's own copy of the row marks any reading past a minute as "unknown", so the reading's own words, not the row's label, decide — a second reader caught the first draft reading the label.) Then the offer goes ahead, and the reason is recorded as "load-stale-ok" so anyone reading the placement preview or the audit can see it was admitted on an older reading. A reading that said the machine was saturated or impaired, or that carried no verdict, still never admits. Older than two minutes still reads as unknown. Nothing is guessed: the only readings that admit are ones that were admitting when they were taken.
+
+**The second problem: a ten-second clock on the wrong call.** The coordinator talks to a verifier with one client that gives every request ten seconds. A quick "are you there?" read fits in ten seconds. The request that hands over a run does not always: the verifier checks its slot, writes a marker on disk and only then answers. When it took eleven seconds, the coordinator recorded "peer did not answer" and moved on, while the verifier was in fact starting the run.
+
+**The fix.** The hand-over request now waits 45 seconds for its answer; the quick status read keeps its ten. A verifier that truly does not answer in 45 seconds is still recorded as unanswered, so nothing can hang.
+
+**What already existed and is unchanged.** The one-minute fresh bound itself, the saturated/impaired rule, the placement floor (how much load per core counts as busy), the coordinator's retry ladder after an unanswered peer, and the audit event names.
+
+**Safeguards, plainly.** The stale fallback can only admit on a reading that admitted on its own; it cannot turn a busy or unknown machine into an idle one, and it expires at two minutes. The longer hand-over clock is a bound, not a wait without end. Both are plain constants in code, named beside the one-minute bound, with tests on both sides of each line (exactly 60 seconds still fresh, 89 and exactly 120 seconds admit, 150 refuses; ok versus saturated, short of memory, refusing work or pending work; an accepted answer at 15 seconds versus silence past 45).
+
+**What you need to decide.** Nothing. This is a small correctness fix on the verifier line; it merges on green and shows up as fewer skipped offers and fewer false "unanswered" records in the Throughput journal.

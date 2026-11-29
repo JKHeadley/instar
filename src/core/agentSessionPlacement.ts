@@ -114,7 +114,9 @@ export function peerRoom(m: MachineCapacity, weight: WorkWeight, nowMs: number =
     return { eligible: fit.eligible, reason: fit.reason };
   }
   const h = heavyHeadroom(m, pending, nowMs, extra);
-  return h === 'headroom' ? { eligible: true, reason: 'fits' } : { eligible: false, reason: h === 'busy' ? 'machine-busy' : 'load-unknown' };
+  // CMT-2082: admitted on a stale-but-admitting reading says so, as heavyFit does for heavy work.
+  if (h === 'headroom') return { eligible: true, reason: freshLoadPerCore(m, nowMs) === null ? 'load-stale-ok' : 'fits' };
+  return { eligible: false, reason: h === 'busy' ? 'machine-busy' : 'load-unknown' };
 }
 
 export interface AgentPlacementDecision {
