@@ -1,0 +1,29 @@
+{
+  "version": 2,
+  "slug": "project-roster-inventory",
+  "sessionId": "f1eb1e18-fb18-48fd-9cb6-0780f8d84ec1",
+  "timestamp": "2026-11-29T07:22:23.794Z",
+  "artifactPath": "upgrades/side-effects/project-roster-inventory.md",
+  "artifactSha256": "dcadcb167282f18e402e213e282a14f8df2474fa720f610210f3f504732529f0",
+  "coveredFiles": [
+    "docs/specs/project-roster-shadow-inventory.eli16.md",
+    "src/core/ChiefOfStaffLoop.ts",
+    "src/core/InitiativeTracker.ts",
+    "src/core/MultiMachineCoordinator.ts",
+    "src/core/projectRosterInventory.ts",
+    "src/data/awareness/project-roster-inventory.md",
+    "src/server/routes.ts",
+    "tests/e2e/project-roster-inventory-alive.test.ts",
+    "tests/integration/project-roster-inventory-route.test.ts",
+    "tests/unit/project-roster-inventory.test.ts",
+    "upgrades/next/project-roster-inventory.md",
+    "upgrades/side-effects/project-roster-inventory.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Read-only master-bearer route plus read accessors; creates no state; a revert removes it",
+  "eli16Path": "docs/specs/project-roster-shadow-inventory.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/project-roster-inventory.md",
+  "secondPass": "true",
+  "reviewerConcurred": false
+}

@@ -671,6 +671,39 @@ export class ChiefOfStaffLoop {
     return snapshot.available ? snapshot.record : null;
   }
 
+  /**
+   * The confirmed, non-closed bindings from a complete, non-flushing read, or null when that read is
+   * unavailable or incomplete (project-roster-shadow-inventory spec). Unlike projectsSummary(), which
+   * reads the stream's tail and answers [] on failure, a null here can never be mistaken for an empty roster.
+   */
+  rosterBindingsComplete(): Array<{ conversationKey: string; initiativeId: string | null; bindingHlc: unknown; goal: string; title: string }> | null {
+    // Bracket the fold with the journal's source version: a write waiting to become durable makes the
+    // version null, and a stream that changes during the fold makes the two versions differ. Either way
+    // the answer is unavailable, never a roster missing the newest binding. The fold is cached per version.
+    const versionOf = this.d.journal.creationSourceVersion;
+    // Without a version hook a fold cannot be proven current, so the roster is unavailable rather than unversioned.
+    if (typeof versionOf !== 'function') return null;
+    let before: string | null = null;
+    try { before = versionOf.call(this.d.journal); } catch { before = null; }
+    if (before === null) return null;
+    if (this.rosterCache && this.rosterCache.version === before) return this.rosterCache.rows.slice();
+    const snapshot = this.readOwnerNeedsRecord((union) => boundProjects(union).map((p) => ({
+      conversationKey: p.conversationKey,
+      initiativeId: typeof p.initiativeId === 'string' ? p.initiativeId : null,
+      bindingHlc: p.binding.bindingHlc ?? null,
+      goal: p.goal,
+      title: this.label(p),
+    })));
+    if (!snapshot.available) return null;
+    const rows = snapshot.record ?? [];
+    let after: string | null = null;
+    try { after = versionOf.call(this.d.journal); } catch { after = null; }
+    if (after === null || after !== before) return null;
+    this.rosterCache = { version: before, rows };
+    return rows.slice();
+  }
+  private rosterCache: { version: string; rows: Array<{ conversationKey: string; initiativeId: string | null; bindingHlc: unknown; goal: string; title: string }> } | null = null;
+
   /** §5: one row per bound project (no evidence text; titles are the owner's). */
   projectsSummary(): Array<{ conversationKey: string; goal: string; title: string; lastVerdict: CosVerdict | null; lastCheckAt: string | null; nextCheckAt: string | null; restartsWithoutProgress: number; parked: boolean; breakerTripped: boolean; nextActionAllowedAt: string | null; pausedBy: { who: string; at: string; quote: string; messageRef: string } | null }> {
     let union: UnionEntry[] = [];

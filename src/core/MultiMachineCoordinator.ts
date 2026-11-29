@@ -422,6 +422,15 @@ export class MultiMachineCoordinator extends EventEmitter {
     return this.preferredIsHealthy(pref);
   }
 
+  /**
+   * Read-only: is `machineId` the holder of an unexpired, unreleased lease? Null when there is no lease
+   * coordinator, so a caller can tell "expired" from "cannot tell" (project-roster-shadow-inventory spec).
+   */
+  isLeaseHolderLive(machineId: string): boolean | null {
+    if (!this.leaseCoordinator) return null;
+    try { return this.leaseCoordinator.isHolderHealthy(machineId); } catch { return null; /* @silent-fallback-ok: null means cannot tell */ }
+  }
+
   /** F4 — the single shared health predicate: is the preferred machine a live holder? */
   private preferredIsHealthy(machineId: string): boolean {
     return this.leaseCoordinator?.isHolderHealthy(machineId) ?? false;

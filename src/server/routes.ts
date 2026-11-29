@@ -26653,6 +26653,135 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
   // don't re-check the bearer here. Rate limiting on POST /projects is
   // enforced via a small per-token counter in `.instar/local/projects-rate.json`.
 
+  // Project roster shadow inventory (docs/specs/project-roster-shadow-inventory.md): a read-only join of
+  // the project registry with the Chief of Staff roster. authority is "none": nothing may write on the basis
+  // of a row. Master bearer only (projects carry no per-item grants yet). Mounted before /projects/:id,
+  // whose id pattern also matches "roster-inventory". The answer comes from the machine lease holder,
+  // because the registry is machine-local.
+  const rosterInventoryForwardLimiter = rateLimiter(60_000, 12);
+  router.get('/projects/roster-inventory', async (req, res) => {
+    // Fail closed: with no master token configured, the shared auth would let any caller through.
+    if (typeof ctx.config.authToken !== 'string' || ctx.config.authToken.length === 0) { res.status(403).json({ error: 'master-token-not-configured' }); return; }
+    if (!bearerMatches(req, ctx.config.authToken)) { res.status(403).json({ error: 'master-bearer-only' }); return; }
+    // Import first, then read the lease, so no await sits between the lease view and the answer it labels.
+    const { buildRosterInventory, checkForwardedInventory, normalizeInventory } = await import('../core/projectRosterInventory.js');
+    const selfId = ctx.meshSelfId ?? null;
+    const sync = ctx.coordinator?.enabled ? ctx.coordinator.getSyncStatus() : null;
+    const holder = sync?.leaseHolder ?? null;
+    const epoch = typeof sync?.leaseEpoch === 'number' ? sync.leaseEpoch : null;
+    const holdsHere = !ctx.coordinator?.enabled || ctx.coordinator.holdsLease();
+    const unknownAll = (code: string) => ({
+      ...buildRosterInventory({ registry: { state: 'failed', projects: [] }, roster: { state: 'failed', bindings: [] } }),
+      generatedAt: new Date().toISOString(),
+      coverage: { holder: { code, machineId: holder, epoch }, registryMachine: null, registry: { state: 'failed', reason: code }, roster: { state: 'failed', reason: code } },
+    });
+    const answerLocally = (holderCode?: string, registryRefused?: string) => {
+      const tracker = registryRefused ? undefined : ctx.initiativeTracker;
+      const snapshot = () => {
+        const list = tracker!.list({ kind: 'project' });
+        return { list, key: JSON.stringify(list.map((p) => [p.id, p.status, p.version ?? null, p.telegramTopicId ?? null]).sort()) };
+      };
+      let registryState: 'current' | 'off' | 'failed' | 'changed' = 'off';
+      let registryReason: string | null = 'registry-not-configured';
+      let projects: Array<{ id: string; status: string; version?: number; telegramTopicId?: unknown; title?: unknown }> = [];
+      let rosterState: 'current' | 'off' | 'failed' = 'off';
+      let bindings: Array<{ conversationKey: string; initiativeId: string | null; bindingHlc: unknown; goal: string; title?: string }> = [];
+      let store: string | null = null;
+      const readRoster = () => {
+        const loop = ctx.chiefOfStaffLoop as { rosterBindingsComplete?: () => typeof bindings | null } | null | undefined;
+        if (!loop || typeof loop.rosterBindingsComplete !== 'function') { rosterState = 'off'; bindings = []; return; }
+        const b = loop.rosterBindingsComplete();
+        if (b === null) { rosterState = 'failed'; bindings = []; } else { rosterState = 'current'; bindings = b; }
+      };
+      if (tracker) {
+        for (let attempt = 0; attempt < 2; attempt++) {
+          let before: ReturnType<typeof snapshot> | null = null; let after: ReturnType<typeof snapshot> | null = null;
+          let healthy = true;
+          try { before = snapshot(); const st = tracker.readStatus(); store = st.store; healthy = !st.loadError && st.dropped === 0; } catch (err) { before = null; console.warn(`[roster-inventory] registry read failed: ${operatorError(err, res.app?.locals?.stateDir)}`); }
+          readRoster();
+          try { after = snapshot(); const st = tracker.readStatus(); store = st.store; healthy = healthy && !st.loadError && st.dropped === 0; } catch (err) { after = null; console.warn(`[roster-inventory] registry read failed: ${operatorError(err, res.app?.locals?.stateDir)}`); }
+          if (!before || !after || !healthy) {
+            // @silent-fallback-ok: a registry read that throws or reports a partial load is failed in coverage, never an empty list.
+            registryState = 'failed'; registryReason = 'registry-load-failed'; projects = []; break;
+          }
+          if (before.key === after.key) { registryState = 'current'; registryReason = null; projects = after.list; break; }
+          registryState = 'changed'; registryReason = 'registry-changed-during-read'; projects = [];
+        }
+      } else {
+        readRoster();
+        if (registryRefused) { registryState = 'failed'; registryReason = registryRefused; }
+      }
+      const result = buildRosterInventory({ registry: { state: registryState, projects }, roster: { state: rosterState, bindings } });
+      return {
+        ...result,
+        generatedAt: new Date().toISOString(),
+        coverage: {
+          holder: { code: holderCode ?? (holdsHere ? 'self' : holder ? 'not-holder' : 'none'), machineId: holdsHere ? selfId : holder, epoch },
+          registryMachine: registryRefused ? null : selfId,
+          registry: { state: registryState, store, reason: registryReason },
+          roster: { state: rosterState, reason: rosterState === 'off' ? 'chief-of-staff-off' : rosterState === 'failed' ? 'roster-failed' : null },
+        },
+      };
+    };
+    if (req.query.scope === 'local' && !holdsHere) {
+      // A forwarded request that reached a machine which does not hold the lease (a handoff in progress) is
+      // never forwarded again. Rows that need the registry are unknown-source; roster rows are kept, and the
+      // forwarder adds its own view of the holder beside this one.
+      res.json(answerLocally('holder-not-self', 'holder-not-self'));
+      return;
+    }
+    if (holdsHere || !holder) { res.json(answerLocally()); return; }
+    // An expired lease has no holder to ask (even when it names this machine): answer locally and say so.
+    if (ctx.coordinator?.isLeaseHolderLive?.(holder) === false) { res.json(answerLocally('holder-expired')); return; }
+    if (holder === selfId) { res.json(unknownAll('self-lease-not-held')); return; }
+    // Forwarding dials another machine, so it shares a small per-minute budget; a refusal is a 429, never a guess.
+    let limited = true;
+    await new Promise<void>((resolve) => { rosterInventoryForwardLimiter(req, res, () => { limited = false; resolve(); }); if (res.headersSent) resolve(); });
+    if (limited) return;
+    let peer: ReturnType<NonNullable<typeof ctx.resolvePeerUrls>>[number] | undefined;
+    try { peer = (ctx.resolvePeerUrls?.() ?? []).find((p) => p.machineId === holder); } catch (err) { peer = undefined; console.warn(`[roster-inventory] peer resolve failed: ${operatorError(err, res.app?.locals?.stateDir)}`); }
+    if (!peer) { res.json(unknownAll('holder-unresolvable')); return; }
+    try {
+      const fetchPeer = async () => {
+        const r = await poolPeerFetch(ctx.recordRopeResult ?? undefined, peer, '/projects/roster-inventory?scope=local', {
+          headers: { Authorization: `Bearer ${ctx.config.authToken}` },
+          signal: AbortSignal.timeout(3000),
+        });
+        if (r.status !== 200) throw new Error(`HTTP ${r.status}`);
+        const parsed = (await r.json()) as unknown;
+        // Every check runs before the cache keeps the reply, so a refused reply never shadows a recovered
+        // holder; only the rebuilt, allowlisted copy is kept and relayed.
+        const verdict = checkForwardedInventory(200, parsed, epoch, false);
+        if (verdict !== 'ok' && verdict !== 'handoff') throw new Error(verdict);
+        return normalizeInventory(parsed) as unknown as Record<string, unknown>;
+      };
+      let body: Record<string, unknown>; let stale = false;
+      if (ctx.poolPollCache) {
+        // The cache key carries the epoch, so a reply from an earlier lease never answers for a newer one.
+        const cached = await ctx.poolPollCache.fetchPeer(peer.machineId, `/projects/roster-inventory?scope=local#epoch=${epoch ?? 'none'}`, fetchPeer);
+        body = cached.body as Record<string, unknown>; stale = cached.stale === true;
+      } else {
+        body = await fetchPeer();
+      }
+      // A cached entry can predate a newer epoch: check it again against this request's view.
+      const verdict = checkForwardedInventory(200, body, epoch, stale);
+      if (verdict === 'handoff') {
+        // The holder this machine named no longer holds the lease: relay its partial answer with both views.
+        const cov = body.coverage as Record<string, unknown>;
+        res.json({ ...body, complete: false, coverage: { ...cov, holder: { code: 'holder-not-self', machineId: holder, epoch, holderView: cov.holder } } });
+        return;
+      }
+      if (verdict !== 'ok') { res.json(unknownAll(verdict)); return; }
+      res.json(body);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : '';
+      const code = msg === 'holder-stale' ? 'holder-stale'
+        : err instanceof Error && /timeout|abort/i.test(err.name + err.message) ? 'holder-timeout' : 'holder-unavailable';
+      console.warn(`[roster-inventory] forward to ${holder} failed: ${code} (${operatorError(err, res.app?.locals?.stateDir)})`);
+      res.json(unknownAll(code));
+    }
+  });
+
   router.get('/projects', (_req, res) => {
     if (!ctx.initiativeTracker) {
       res.status(503).json({ error: 'Initiative tracker not configured' });
