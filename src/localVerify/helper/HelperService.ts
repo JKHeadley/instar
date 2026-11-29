@@ -73,7 +73,7 @@ import { HelperComparedStore, type ComparedKey } from './comparedFiles.js';
 import { routeRefusal, signedRequestRefusal, type RouteFacts } from './admission.js';
 import { HelperLearnedStore } from './learnedList.js';
 import { HelperSeenAttempts } from './seenAttempts.js';
-import { PressureHoldOff, decideGovernor, stopsSandbox, type GovernorStop, type OwnerLoadReader } from './governor.js';
+import { PressureHoldOff, decideGovernor, stopsSandbox, type GovernorStop, type OwnerLoadReader, type OwnerSample } from './governor.js';
 import { PKG_VOLUME_MISSING_EXIT, hostDiskOk, type ContainmentReport, type HelperSandboxDriver, type TesterProgress } from './sandboxDriver.js';
 import type { HelperGitHubReader, HostTreeSource } from './hostTree.js';
 import { headRefusal, judgeInstallInputs, readInstallInputs, treeHasNodeModules } from './acceptance.js';
@@ -245,6 +245,7 @@ export class HelperService {
   private imageKey: SandboxImageIdentity | null = null;
   /** The governor's last reading: how many workers the owner's use left free, and when. */
   private lastOwner: { at: number; workersFree: number; ownerCores: number | null; stop: string | null } | null = null;
+  private pendingOwnerSample: Promise<OwnerSample | null> | null = null;
   private lastTickAt: number | null = null;
   private current: CurrentWork | null = null;
   private pendingPrep: { baseSha: string; headSha: string; runAttemptId: string; attemptId: string } | null = null;
@@ -349,7 +350,7 @@ export class HelperService {
    * by themselves, under their own domains, so each can be kept and checked alone). `at` is this
    * helper's clock: a reader refuses an old one.
    */
-  status(q: HelperStatusQuery = {}): Record<string, unknown> {
+  status(q: HelperStatusQuery = {}, owner = this.lastOwner): Record<string, unknown> {
     const now = this.now();
     const learned = this.learned.entries();
     const key = this.comparedKey();
@@ -364,8 +365,7 @@ export class HelperService {
       runnerVersion: this.d.runnerVersion,
       sandbox: { kind: this.d.driver?.kind ?? null, up: this.sandboxUp, containment: this.containment, image: this.imageKey, ownerBusy: this.holdOff.holding(now), holdOffMs: this.holdOff.currentHoldMs(), startMs: this.lastSandboxStartMs, peakMemMb: this.sandboxPeakMemMb },
       busy: this.current ? { kind: this.current.kind, runAttemptId: this.current.runAttemptId, attemptId: this.current.attemptId } : null,
-      // The governor's last reading of what the owner's use leaves free, with its time (it is taken while the helper works, not on a status request).
-      owner: this.lastOwner ? { ...this.lastOwner, ...(() => { const c = this.d.config(); return c ? { workersMax: sandboxWorkerCeiling(c.sandbox, HELPER_LIMITS.workersPerGb) } : {}; })() } : null,
+      owner: owner ? { ...owner, ...(() => { const c = this.d.config(); return c ? { workersMax: sandboxWorkerCeiling(c.sandbox, HELPER_LIMITS.workersPerGb) } : {}; })() } : null,
       trees: [...this.trees.values()].map((t) => ({ baseSha: t.baseSha, headSha: t.headSha, treeHash: t.treeHash, state: t.state, prepMs: t.prepMs, copyMs: t.copyMs, ...(t.reason ? { reason: t.reason } : {}) })),
       // Slices waiting, in the order they will be served.
       queue: this.orderedQueue().map((x) => ({ attemptId: x.req.attemptId, runAttemptId: x.req.runAttemptId, lane: x.req.lane, use: x.req.use, files: x.req.files.length })),
@@ -390,6 +390,31 @@ export class HelperService {
       ...(q.comparedLane && (HELPER_LANES as readonly string[]).includes(q.comparedLane) ? { comparedFiles: { lane: q.comparedLane, files: this.compared.files(key, q.comparedLane) } } : {}),
     };
     return this.d.signer ? signHelperStatus(this.d.signer, body) : body;
+  }
+
+  private readOwnerSample(): Promise<OwnerSample | null> {
+    this.pendingOwnerSample ??= this.d.ownerLoad.sample().catch(() => null).finally(() => {
+      this.pendingOwnerSample = null;
+    });
+    return this.pendingOwnerSample;
+  }
+
+  /** Sample before a proposed dispatch without preparing a tree or changing the pressure hold-off. */
+  async statusWithFreshOwner(q: HelperStatusQuery = {}): Promise<Record<string, unknown>> {
+    const sample = await this.readOwnerSample();
+    const cfg = this.d.config();
+    if (!cfg) return this.status(q, null);
+    const now = this.now();
+    const dec = decideGovernor(sample, {
+      cpus: cfg.sandbox.cpus, reserveCores: cfg.reserveCores, stopOnBattery: cfg.stopOnBattery,
+      workerCeiling: sandboxWorkerCeiling(cfg.sandbox, HELPER_LIMITS.workersPerGb),
+      now, deadlineAt: null, cancelled: false, paused: this.paused(),
+    });
+    const holding = this.holdOff.holding(now);
+    return this.status(q, {
+      at: now, ownerCores: dec.ownerCores, workersFree: holding ? 0 : dec.workersAllowed,
+      stop: holding && dec.stop !== 'paused' ? 'owner-busy' : dec.stop,
+    });
   }
 
   private comparedKey(): ComparedKey | null {
@@ -553,7 +578,7 @@ export class HelperService {
    */
   async sampleDuringHoldOff(): Promise<void> {
     if (!this.holdOff.holding(this.now())) return;
-    const s = await this.d.ownerLoad.sample().catch(() => null);
+    const s = await this.readOwnerSample();
     this.holdOff.noteSample(s ? s.memoryPressure : null, this.now());
   }
 
@@ -571,7 +596,7 @@ export class HelperService {
   private async ownerGate(cfg: HelperConfig, deadlineAt: number | null): Promise<{ stop: GovernorStop | 'owner-busy' | null; workers: number; ownerCores: number | null }> {
     if (this.paused()) return { stop: 'paused', workers: 0, ownerCores: null };
     if (this.holdOff.holding(this.now())) return { stop: 'owner-busy', workers: 0, ownerCores: null };
-    const s = await this.d.ownerLoad.sample().catch(() => null);
+    const s = await this.readOwnerSample();
     if (s) this.holdOff.noteSample(s.memoryPressure, this.now());
     const dec = decideGovernor(s, { cpus: cfg.sandbox.cpus, reserveCores: cfg.reserveCores, stopOnBattery: cfg.stopOnBattery, workerCeiling: sandboxWorkerCeiling(cfg.sandbox, HELPER_LIMITS.workersPerGb), now: this.now(), deadlineAt, cancelled: false, paused: false });
     if (dec.stop === 'memory-pressure') { this.holdOff.noteStop(this.now()); this.bumpDay('pressureStops'); this.startHoldOffSampling(); }
@@ -772,7 +797,7 @@ export class HelperService {
       while (!done) {
         await this.sleep(HELPER_LIMITS.governorPeriodMs);
         if (done) break;
-        const s = await this.d.ownerLoad.sample().catch(() => null);
+        const s = await this.readOwnerSample();
         if (s) this.holdOff.noteSample(s.memoryPressure, this.now());
         const dec = decideGovernor(s, { cpus: cfg.sandbox.cpus, reserveCores: cfg.reserveCores, stopOnBattery: cfg.stopOnBattery, workerCeiling: ceiling, now: this.now(), deadlineAt, cancelled: work.stop === 'cancelled', paused: this.paused() });
         if (dec.ownerCores !== null) work.ownerCoresMax = Math.max(work.ownerCoresMax ?? 0, Math.round(dec.ownerCores * 100) / 100);

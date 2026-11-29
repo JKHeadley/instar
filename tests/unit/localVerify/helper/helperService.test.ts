@@ -23,6 +23,17 @@ afterEach(() => { for (const d of dirs.splice(0)) SafeFsExecutor.safeRmSync(d, {
 const body = (a: { body: unknown }) => a.body as HelperSliceAnswer & { reason?: string; state: string };
 
 describe('HelperService — admission', () => {
+  it('reads live owner capacity without creating a tree or changing cached status', async () => {
+    const r = helperRig({}, dirs);
+    expect(r.svc.status().owner).toBeNull();
+    r.owner.sampleValue = { ncpu: 16, hostBusyCores: 2, sandboxBusyCores: 0, memoryPressure: 'normal', onBattery: false };
+    const ready = await r.svc.statusWithFreshOwner();
+    expect(ready).toMatchObject({ owner: { ownerCores: 2, workersFree: 8, stop: null }, sandbox: { up: false }, trees: [] });
+    r.owner.sampleValue = { ncpu: 16, hostBusyCores: 13, sandboxBusyCores: 0, memoryPressure: 'normal', onBattery: false };
+    expect(await r.svc.statusWithFreshOwner()).toMatchObject({ owner: { workersFree: 0, stop: 'zero-workers' } });
+    expect(r.svc.status().owner).toBeNull();
+  });
+
   it('answers 404 while disabled, and refuses through the tunnel', async () => {
     const r = helperRig({}, dirs);
     r.cfg.value = null;

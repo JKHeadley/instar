@@ -123,6 +123,9 @@ describe('borrowed helper lifecycle (production wiring, test-bypass seam)', () =
     const alive = await request(url).get('/local-verify/helper-status').set(H);
     expect(alive.status).toBe(200);
     expect(alive.body).toMatchObject({ enabled: true, paused: false, sandbox: { kind: 'test-bypass' } });
+    const capacity = await request(url).get('/local-verify/helper-status?freshOwner=1').set(H);
+    expect(capacity.status).toBe(200);
+    expect(capacity.body).toMatchObject({ owner: { workersFree: expect.any(Number), ownerCores: expect.any(Number) }, sandbox: { up: false } });
     runtime.shutdown();
   });
 
