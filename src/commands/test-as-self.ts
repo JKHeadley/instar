@@ -30,6 +30,7 @@ import { fileURLToPath } from 'node:url';
 import { spawn, execFileSync } from 'node:child_process';
 import pc from 'picocolors';
 import { validateTarget, validateBotTokenArg } from './testAsSelfValidation.js';
+import { ensureTunnelOff } from '../core/ThrowawayAgentGuard.js';
 
 export interface TestAsSelfOptions {
   target?: string;
@@ -253,8 +254,11 @@ export async function runTestAsSelf(opts: TestAsSelfOptions): Promise<{ report: 
         encoding: 'utf-8', timeout: stepDeadlineMs,
         env: { ...sanitizedSpawnEnv(process.env), INSTAR_NONINTERACTIVE: '1' },
       });
+      // The throwaway never opens a public tunnel, whatever its target path or name: set it off
+      // explicitly and read it back BEFORE the server is spawned (step 4).
+      ensureTunnelOff(ctx.target);
       ctx.port = readPort(ctx.target);
-      return `deployed; port ${ctx.port}`;
+      return `deployed; tunnel off; port ${ctx.port}`;
     })) return finish(ctx, opts, 3);
 
     // Step 4 — process start (server --no-telegram; lifeline if a bot is set).

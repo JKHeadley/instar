@@ -19,6 +19,7 @@ import {
   classifyLocation,
   decideInitPosture,
   applyInitPosture,
+  ensureTunnelOff,
   expiredMarkerPath,
   isHomeSandboxed,
   isThrowawayExpired,
@@ -210,10 +211,16 @@ describe('init posture: public tunnel default', () => {
     expect(decideInitPosture({ projectDir: recipe, interactive: true, env, accountHome: HOME, now }).tunnelOff).toBe(true);
     const lookalike = path.join(HOME, '.instar', 'agents', 'test-as-selfish');
     expect(decideInitPosture({ projectDir: lookalike, interactive: true, env, accountHome: HOME, now }).tunnelOff).toBeUndefined();
+    // The name alone is not enough: a real agent elsewhere with that basename keeps the default.
+    const elsewhere = path.join(HOME, 'projects', 'test-as-self-2026');
+    expect(decideInitPosture({ projectDir: elsewhere, interactive: true, env, accountHome: HOME, now }).tunnelOff).toBeUndefined();
   });
 
-  it('--keep is the explicit exemption even in a temp folder', () => {
-    expect(decideInitPosture({ projectDir: path.join(tmp, 'kept'), interactive: true, keep: true, env, accountHome: HOME, now }).tunnelOff).toBeUndefined();
+  it('--keep only controls lifetime: an ordinary project keeps the default, a recognized test home stays off', () => {
+    expect(decideInitPosture({ projectDir: real, interactive: true, keep: true, env, accountHome: HOME, now }).tunnelOff).toBeUndefined();
+    expect(decideInitPosture({ projectDir: path.join(tmp, 'kept'), interactive: true, keep: true, env, accountHome: HOME, now }).tunnelOff).toBe(true);
+    const deploy = path.join(HOME, '.instar', 'test-deploys', 'kept-1');
+    expect(decideInitPosture({ projectDir: deploy, interactive: true, keep: true, env, accountHome: HOME, now }).tunnelOff).toBe(true);
   });
 
   it('applyInitPosture turns an enabled tunnel off, keeps its other fields, and is idempotent', () => {
@@ -224,6 +231,26 @@ describe('init posture: public tunnel default', () => {
     // Idempotent: applying twice leaves the same result.
     applyInitPosture(dir, { tunnelOff: true });
     expect(JSON.parse(fs.readFileSync(cfgPath, 'utf-8')).tunnel).toEqual({ enabled: false, type: 'quick' });
+  });
+});
+
+describe('ensureTunnelOff (test-as-self custom targets)', () => {
+  it('turns an enabled tunnel off for a custom target path and keeps other fields', () => {
+    const dir = makeAgent(path.join(tmp, 'custom-target-xyz'), { tunnel: { enabled: true, type: 'quick' }, port: 4999 });
+    ensureTunnelOff(dir);
+    const cfg = JSON.parse(fs.readFileSync(path.join(dir, '.instar', 'config.json'), 'utf-8'));
+    expect(cfg.tunnel).toEqual({ enabled: false, type: 'quick' });
+    expect(cfg.port).toBe(4999);
+  });
+
+  it('also sets it off when the config has no tunnel block', () => {
+    const dir = makeAgent(path.join(tmp, 'no-tunnel-block'));
+    ensureTunnelOff(dir);
+    expect(JSON.parse(fs.readFileSync(path.join(dir, '.instar', 'config.json'), 'utf-8')).tunnel.enabled).toBe(false);
+  });
+
+  it('throws (so the harness stops before spawning the server) when there is no config to verify', () => {
+    expect(() => ensureTunnelOff(path.join(tmp, 'no-such-agent'))).toThrow(/tunnel/);
   });
 });
 

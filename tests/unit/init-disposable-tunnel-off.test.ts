@@ -3,7 +3,7 @@
  *
  * Bug (2026-11-29, practice rerun on a throwaway agent): init wrote tunnel.enabled:true in every
  * branch, so a test deploy would open a public tunnel on first boot unless the tester remembered to
- * turn it off. A temp-folder agent is disposable by classification; --keep is the explicit exemption.
+ * turn it off. A temp-folder agent is disposable by classification; --keep only controls lifetime.
  */
 import { describe, it, expect, afterAll } from 'vitest';
 import fs from 'node:fs';
@@ -46,8 +46,9 @@ describe('init: public tunnel default for disposable agents', () => {
     expect(cfg.tunnel.enabled).toBe(false);
   });
 
-  it('--keep (a deliberately real agent) keeps the ordinary tunnel default', async () => {
+  it('--keep controls lifetime only: a kept agent in a temp folder still starts with the tunnel off', async () => {
     const cfg = await initIn('kept-agent', { keep: true });
-    expect(cfg.tunnel.enabled).toBe(true);
+    expect(cfg.tunnel.enabled).toBe(false);
+    expect(cfg.throwawayAgent.keep).toBe(true);
   });
 });

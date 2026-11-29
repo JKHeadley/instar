@@ -1,3 +1,6 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { describe, it, expect } from 'vitest';
 import { buildInitArgs, sanitizedSpawnEnv } from '../../src/commands/test-as-self.js';
 
@@ -29,5 +32,27 @@ describe('sanitizedSpawnEnv — strips parent session markers (the teardown fix)
     const base = { INSTAR_SESSION_ID: 'sess', KEEP: 'me' };
     sanitizedSpawnEnv(base);
     expect(base.INSTAR_SESSION_ID).toBe('sess'); // original untouched
+  });
+});
+
+describe('test-as-self keeps the throwaway tunnel off for any target (wiring)', () => {
+  const src = fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), '../../src/commands/test-as-self.ts'), 'utf-8');
+
+  it('calls ensureTunnelOff after the init and before the server is spawned', () => {
+    const init = src.indexOf('buildInitArgs(ctx.target)');
+    const off = src.indexOf('ensureTunnelOff(ctx.target)');
+    const spawnServer = src.indexOf("'server', 'start'");
+    expect(init).toBeGreaterThan(-1);
+    expect(off).toBeGreaterThan(init);
+    expect(spawnServer).toBeGreaterThan(off);
+  });
+
+  it('does not make the tunnel depend on --keep or on the target name', () => {
+    // Nothing conditional between the start of the dist-deploy step and the call.
+    const stepStart = src.indexOf("runStep('3. dist-deploy'");
+    const call = src.indexOf('ensureTunnelOff(ctx.target)');
+    expect(stepStart).toBeGreaterThan(-1);
+    expect(call).toBeGreaterThan(stepStart);
+    expect(src.slice(stepStart, call)).not.toMatch(/\bif\s*\(|opts\.keep|\?\s|basename|\.includes\(/);
   });
 });

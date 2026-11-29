@@ -1,0 +1,73 @@
+{
+  "ts": "2026-11-29T22:50:17.725Z",
+  "slug": "init-tunnel-off-disposable",
+  "headCommit": "176fa9224a8360d3f62c4dee327428625ad86155",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 2,
+  "loc": 49,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/test-as-self.ts",
+      "src/core/ThrowawayAgentGuard.ts"
+    ],
+    "addedLines": 42,
+    "deletedLines": 7
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Small safety-default change: disposable agents and the test-as-self harness start with the public tunnel off. It removes exposure and adds no decision authority; ordinary agents are unchanged and a revert restores the old default.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-11-29T22-48-30-228Z-init-tunnel-off-disposable-31fb362c.json",
+      "hash": "cc0be4f0f67f12862c0b98e3eeef97321c128a80",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/init-tunnel-off-disposable.md",
+      "hash": "29280789b19bde2b6dd5a25c7fe9c742ccbe25d0",
+      "stagedHash": "29280789b19bde2b6dd5a25c7fe9c742ccbe25d0"
+    },
+    "spec": null,
+    "template": "a33b7e354c2b936bb350305efddc4de1f6e1d658",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "Second-pass review": {
+        "present": true,
+        "chars": 844
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/commands/test-as-self.ts",
+        "added": 5,
+        "deleted": 1,
+        "baseBlob": "32026f42d021d7cdc4c36d0dd172b929b4be4193",
+        "stagedBlob": "4a0ae5df490e98b4ed82412f5503d177b2a3a6f8"
+      },
+      {
+        "path": "src/core/ThrowawayAgentGuard.ts",
+        "added": 37,
+        "deleted": 6,
+        "baseBlob": "58ccf85cbd347287b7bccef8c36c78cef11f8539",
+        "stagedBlob": "d62b4868ce4686cf6e07d00c08237c8dd877c430"
+      }
+    ]
+  }
+}

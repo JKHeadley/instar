@@ -1,0 +1,25 @@
+{
+  "version": 2,
+  "slug": "init-tunnel-off-disposable",
+  "sessionId": "5bae2dd6-88ca-4f46-8974-67ed17b9ad60",
+  "timestamp": "2026-11-29T22:48:30.228Z",
+  "artifactPath": "upgrades/side-effects/init-tunnel-off-disposable.md",
+  "artifactSha256": "9d21229e44eec9af8fe4398ab07146221eb8a5abe5c539947f085e709089e761",
+  "coveredFiles": [
+    "docs/specs/init-tunnel-off-disposable.eli16.md",
+    "src/commands/test-as-self.ts",
+    "src/core/ThrowawayAgentGuard.ts",
+    "tests/unit/ThrowawayAgentGuard.test.ts",
+    "tests/unit/init-disposable-tunnel-off.test.ts",
+    "tests/unit/testAsSelfInit.test.ts",
+    "upgrades/next/init-tunnel-off-disposable.md",
+    "upgrades/side-effects/init-tunnel-off-disposable.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Small safety-default change: disposable agents and the test-as-self harness start with the public tunnel off. It removes exposure and adds no decision authority; ordinary agents are unchanged and a revert restores the old default.",
+  "eli16Path": "docs/specs/init-tunnel-off-disposable.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/init-tunnel-off-disposable.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}
