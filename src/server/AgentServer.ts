@@ -1,3 +1,6 @@
+import { performance } from 'node:perf_hooks';
+import { RingBuffer } from '../messaging/slack/RingBuffer.js';
+import { pendingUpdateRestartTarget, readRestartRequestFile, replaceRestartRequestFile, withRestartRequestFileAsync } from '../core/restartRequestFile.js';
 import { workBoardEnabled } from '../core/WorkCardStore.js';
 // Governed by (docs/STANDARDS-REGISTRY.md cites this file as enforcement of):
 //   *Live-User-Channel Proof Before Done*
@@ -9,6 +12,7 @@ import { INSTAR_MACHINE_HEADER } from '../core/BootClaimHold.js';
 import { projectTitlesByTopic, topicDisplayName } from './conversationFallbackTitle.js';
 import { orgDecisionJournal } from '../core/OrgActionCheck.js';
 import { bootReadiness } from './BootReadiness.js';
+import { ownerTreeProjectMembership } from '../core/ownerTreeProjectMembership.js';
 import { cardPlacementsFromBoard, projectSuggestionSources } from '../core/workFrontDoorsGraph.js';
 import { createPairingOutcomeNotice } from './pairingOutcomeNotice.js';
 import {GraphSourceInventoryBinding} from './GraphSourceInventoryBinding.js';
@@ -35,6 +39,7 @@ import { holdAllSetups } from '../recommended/setupState.js';
 import { currentAgentDisplay } from '../messaging/messageOrigin.js';
 import { resolveSessionPlatform } from './sessionPlatform.js';
 import express, { type Express, type Request, type Response } from 'express';
+import { installAsyncRouteErrorForwarding } from './asyncRouteErrors.js';
 import {createConversationGraphSurface,createConversationGraphOffRouter} from './ConversationGraphSurface.js';
 import {createConversationGraphDefaultSurface} from './ConversationGraphDefaultSurface.js';
 import { setMoveAftercare } from '../core/OverloadShedPlanner.js';
@@ -119,6 +124,7 @@ import { FeedbackDrainService } from '../feedback-factory/drain/FeedbackDrainSer
 import { FeedbackDrainTickProxy, resolveFeedbackDrainOwnerMachineId, type DrainTickGatewayResult } from '../feedback-factory/drain/FeedbackDrainTickProxy.js';
 import { runFeedbackFactoryDefaultsSelfHeal } from '../feedback-factory/drain/FeedbackFactoryDefaultsSelfHeal.js';
 import { FeedbackConsumerPromotionStore } from '../feedback-factory/drain/FeedbackConsumerPromotionStore.js';
+import { deriveConsumerPromotionProposal, effectiveClaimsPerRun, promotionRecordMarker, type PromotionProposal } from '../feedback-factory/drain/consumerPromotionProposal.js';
 import { resolveFeedbackDrainPosture, type FeedbackDrainPosture } from '../feedback-factory/drain/FeedbackDrainPosture.js';
 import { FeedbackDrainBackupCadence } from '../feedback-factory/drain/FeedbackDrainBackupCadence.js';
 import { createBackupSnapshotInWorker } from '../core/backupSnapshotJob.js';
@@ -271,6 +277,8 @@ import { ConversationUnreadService, type TelegramRowLike } from '../core/Convers
 import type { ConversationReadMarkerStore } from '../core/ConversationReadMarkers.js';
 import { ConversationListPinStore } from '../core/ConversationListPins.js';
 import { isAppConversationKey } from '../core/appConversationText.js';
+import { HistoryAcquisitionChat } from './historyAcquisitionRoutes.js';
+import { HistoryAcquisitionWorker, type AcquisitionConnection } from '../import/HistoryAcquisitionWorker.js';
 import { createMobileConversationRouter, appOwnerName } from './mobileConversationRoutes.js';
 import { createMobilePinRouter, recordTelegramPin } from './mobilePinRoutes.js';
 import { createConversationSearchRouter, isMeaningSearchEnabled, type ConversationSearchRouteDeps } from './mobileConversationSearchRoutes.js';
@@ -338,7 +346,7 @@ import { WindowsDesktopHost, resolveWindowsDesktopVideo } from '../core/WindowsD
 import { windowsDesktopLocalSend } from '../core/WindowsDesktopLocalTransport.js';
 import { discoverWindowsDesktopCompanion } from '../core/WindowsDesktopCompanionDiscovery.js';
 import { readWindowsDesktopBootstrapStatus } from '../core/WindowsDesktopBootstrapStatus.js';
-import { desktopPeerRopes, fetchDesktopPeerOverRopes } from './desktopPeerRopeFetch.js';
+import { desktopPeerRopes, fetchDesktopPeerOverRopes, desktopOwnCheckReason, DESKTOP_CHECK_FAILURE_RE } from './desktopPeerRopeFetch.js';
 import { desktopRouteAccess } from './desktopRouteContext.js';
 import { parsePeerDesktopSetup, readBoundedText } from './desktopSetupRoutes.js';
 import type { DesktopHost } from '../core/DesktopHost.js';
@@ -358,6 +366,8 @@ import { setUsageInvocationSink } from '../core/CircuitBreakingIntelligenceProvi
 import { agentRegistryPath } from '../core/AgentRegistryPaths.js';
 import { claudeTranscriptRoots } from '../monitoring/claudeTranscriptRoots.js';
 import { buildCodexLiveUsageReader } from '../providers/adapters/openai-codex/observability/codexLiveRateLimitReader.js';
+import { buildReadinessAccountAdmission, resolveReadinessAccountConfig } from '../feedback-factory/drain/readinessAccountAdmission.js';
+import { FeedbackTriageAccountSelector } from '../feedback-factory/triage/FeedbackTriageAccountSelector.js';
 import { BurnAlertDelivery } from '../monitoring/BurnAlertDelivery.js';
 import { FeatureMetricsLedger } from '../monitoring/FeatureMetricsLedger.js';
 import { BlockerLifecycleLedger } from '../monitoring/BlockerLifecycleLedger.js';
@@ -577,6 +587,7 @@ export class AgentServer {
   /** "Make this group a project" phone confirm, filled by the conversation graph surface once it opens (conversation-groups-phone §3). */
   readonly groupProjectConfirm: import('./ConversationGroupProjectDrafts.js').GroupProjectConfirmHolder = { confirm: null };
   /** Native app conversations (docs/specs/mobile-native-conversations.md); null when off at boot. */
+  private historyAcquisitionWorker: HistoryAcquisitionWorker | null = null;
   appConversations: AppConversationService | null = null;
   /** native-conversation-base §3c: Telegram files resolved on the serving machine. */
   platformMedia: PlatformMediaForSession | null = null;
@@ -1146,6 +1157,8 @@ export class AgentServer {
     service: FeedbackDrainService;
     store: FeedbackDrainStore;
     promotion: FeedbackConsumerPromotionStore;
+    /** The current consumer-promotion proposal (state + hashed batch), derived fresh on every call. */
+    promotionProposal: () => PromotionProposal;
     tickProxy: FeedbackDrainTickProxy;
     checkpointBackup: (trigger: 'promotion' | 'failover') => void;
     finalizeFailoverRestore: (input: { restoredOwnerAuthorityEpoch: number; operatorDecisionRef: string; snapshotId: string; manifestChecksum: string;
@@ -1396,6 +1409,7 @@ export class AgentServer {
   }
 
   constructor(options: {
+    plannedRestartLeaseAdmission?: import('./routes.js').RouteContext['plannedRestartLeaseAdmission'];
     config: InstarConfig;
     sessionManager: SessionManager;
     terminateSessionAuthority?: SessionTerminateAuthority;
@@ -1491,6 +1505,8 @@ export class AgentServer {
     releaseReadinessSentinel?: import('../monitoring/ReleaseReadinessSentinel.js').ReleaseReadinessSentinel;
     greenPrAutoMerger?: import('../monitoring/GreenPrAutoMerger.js').GreenPrAutoMerger;
     localVerify?: import('../localVerify/LocalVerifyService.js').LocalVerifyService;
+    /** Line Steward routes (test-machine-version-self-heal A5); absent ⇒ every steward route 503s. */
+    lineSteward?: import('../localVerify/lineSteward/lineStewardRoutes.js').LineStewardRouteDeps;
     localVerifyStatus?: import('../localVerify/StatusReconciler.js').StatusReconciler;
     localVerifyHelper?: import('../localVerify/helper/helperWiring.js').HelperRuntime;
     guardLatchStore?: import('../monitoring/GuardLatchStore.js').GuardLatchStore;
@@ -1619,6 +1635,8 @@ export class AgentServer {
     spawnAdmission?: import('../core/SpawnAdmission.js').SpawnAdmission;
     /** Native app conversations: the bootstrap-wired service (server.ts). Absent ⇒ default-constructed when the gate is on. */
     appConversations?: AppConversationService;
+    /** Trusted pilot bootstrap after the local provider and delivery connection have been proven. */
+    historyAcquisitionConnection?: AcquisitionConnection;
     conversationGraphReplicationRuntime?: import('./ConversationGraphReplicationRuntime.js').ConversationGraphReplicationRuntime;
     conversationGraphDefault?: import('./ConversationGraphDefault.js').ConversationGraphDefault;
     conversationGraphDelegationRuntime?: import('./ConversationGraphDelegationRuntime.js').ConversationGraphDelegationRuntime;
@@ -1992,6 +2010,8 @@ export class AgentServer {
       | null;
     autonomousThroughputFloor?: import('../monitoring/AutonomousThroughputFloor.js').AutonomousThroughputFloor | null;
     /** Chief of Staff (docs/specs/chief-of-staff-topic.md §5): the check-in loop + action protocol, null where the dev-gated feature is off. */
+    ownerNeedsCandidate?: import('./needsRoutes.js').NeedsDeps['ownerCardCandidate'];
+    ownerNeedsWithdrawalJournalFor?: import('./needsRoutes.js').NeedsDeps['withdrawalJournalFor'];
     chiefOfStaffLoop?: import('../core/ChiefOfStaffLoop.js').ChiefOfStaffLoop | null;
     chiefOfStaffProtocol?: import('../core/ChiefOfStaffActionProtocol.js').ChiefOfStaffActionProtocol | null;
     /** Project apps (docs/specs/project-apps.md): late-bound runtime, null where the feature is off. */
@@ -2055,6 +2075,9 @@ export class AgentServer {
     this.state = options.state;
     this.hookEventReceiver = options.hookEventReceiver ?? undefined;
     this.toneGate = options.messagingToneGate ?? null;
+    // A rejected async route handler answers 500 through errorHandler instead of
+    // reaching the process-level crash policy (2026-11-29 Studio crash, asyncRouteErrors.ts).
+    installAsyncRouteErrorForwarding();
     this.app = express();
     // SEC-118-R1: an error answer to a request whose body was never read closes the connection
     // instead of draining the rest (mounted first so every refusal is covered).
@@ -2829,11 +2852,15 @@ export class AgentServer {
           if (!this.directDesktopAccess) throw new Error('desktop-target-unavailable');
           const target = this.directDesktopAccess.targetInfo();
           let probe: Awaited<ReturnType<DirectDesktopAccess['probe']>>;
+          const checkStarted = Date.now();
           try {
             probe = await this.directDesktopAccess.probe();
-          } catch {
+          } catch (error) {
+            // A fixed word for the asking front's log, and the same line here.
+            const checkFailure = desktopOwnCheckReason(error);
+            console.warn(`[desktop] could not check this machine's desktop for a peer: ${checkFailure} after ${Date.now() - checkStarted} ms`);
             return { ...target, ready: false,
-              unavailableReason: DESKTOP_CHECK_FAILED_REASON };
+              unavailableReason: DESKTOP_CHECK_FAILED_REASON, checkFailure };
           }
           const reason = desktopProbeUnavailableReason(probe);
           return { ...target, ready: probe.ready,
@@ -3100,6 +3127,29 @@ export class AgentServer {
       // token type, minted only by POST /dashboard/session/step-up).
       (req: Request) => this.dashboardStepUpSessions.verify(req.get('X-Instar-Step-Up') ?? undefined),
     ));
+    // Capture the routes under investigation before their first filesystem call.
+    // Fixed route keys keep request data, path parameters and credentials out.
+    const stallRoutes = new Set([
+      'GET /sessions', 'GET /chief-of-staff', 'GET /needs', 'GET /docs',
+      'GET /messages/inbox', 'GET /messages/dead-letter', 'GET /conversations',
+      'POST /review/evaluate',
+    ]);
+    const requestStarts = new RingBuffer<{
+      id: number; route: string; startedMs: number; pool: boolean;
+    }>(128);
+    let requestSequence = 0;
+    this.app.use((req, _res, next) => {
+      const route = `${req.method} ${req.path.toLowerCase().replace(/\/$/, '')}`;
+      if (stallRoutes.has(route)) {
+        requestStarts.push({
+          id: ++requestSequence,
+          route,
+          startedMs: performance.now(),
+          pool: route === 'GET /sessions' && req.query.scope === 'pool',
+        });
+      }
+      next();
+    });
     // Per-path request-timeout overrides for LLM-backed / third-party routes
     // (outbound messaging + the standards-conformance gate). The map and its
     // matching logic are the single source of truth in middleware.ts so a
@@ -4899,6 +4949,16 @@ export class AgentServer {
         // Queue pace measures the feedback queues only on their configured operated host.
         if (ownerHost !== null && selfMachineId === ownerHost) this.feedbackDrainDb = () => store.sharedDatabase();
         const arbiter = options.intelligence ? new FeedbackReadinessArbiter(options.intelligence) : null;
+        // Readiness reuses the triage account selector (same pool, same live quota reader), read
+        // live per call: a pin or triage.accountSelectionMode set later takes effect without a restart.
+        const readinessUsageReader = options.codexLiveUsageReader !== undefined ? options.codexLiveUsageReader : buildCodexLiveUsageReader(options.config.subscriptionPool);
+        const readinessAccount = buildReadinessAccountAdmission({
+          config: () => resolveReadinessAccountConfig(options.config.feedbackFactory),
+          selector: options.subscriptionPool && readinessUsageReader
+            ? new FeedbackTriageAccountSelector(options.subscriptionPool, (opts) => readinessUsageReader(opts))
+            : null,
+          pool: options.subscriptionPool ?? null,
+        });
         let service!: FeedbackDrainService;
         service = new FeedbackDrainService({
           store,
@@ -4911,10 +4971,12 @@ export class AgentServer {
           isCanonicalOwner,
           isConsumerLive: () => consumerEnabled && options.config.feedbackFactory?.consumer?.dryRun === false && promotion.isLive(),
           consumerBatchBound: () => promotion.read()?.approvedBatchBound ?? 0,
+          consumerApprovedWorkIds: () => promotion.approvedWorkIds(),
           maxReadyScansPerTick: options.config.feedbackFactory?.drain?.maxReadyScansPerTick,
           maxClaimsPerTick: options.config.feedbackFactory?.consumer?.maxClaimsPerTick,
           maxWallClockMs: options.config.feedbackFactory?.drain?.maxWallClockMs,
           readinessChunkSize: options.config.feedbackFactory?.drain?.readinessChunkSize,
+          readinessAccount,
           raiseAttention: async (item) => {
             const enqueue = this.telegramAdapter?.createAttentionItem;
             if (!enqueue) throw new Error('durable attention enqueue unavailable');
@@ -4978,7 +5040,24 @@ export class AgentServer {
           restorePending = false;
           return { ...finalized, reconciliation };
         };
-        this.feedbackDrain = { service, store, promotion, tickProxy, checkpointBackup, finalizeFailoverRestore, isRestorePending: () => restorePending,
+        // The exact batch the operator approves on consumer promotion (proposal-set bound):
+        // re-derived on every read and again immediately before the promote write.
+        const promotionProposal = (): PromotionProposal => {
+          const claimsPerRun = effectiveClaimsPerRun(options.config.feedbackFactory?.consumer?.maxClaimsPerTick);
+          const currentRecord = promotion.read();
+          return deriveConsumerPromotionProposal({
+            available: true,
+            restorePending,
+            isCanonicalOwner: holdsCanonicalLease(),
+            consumerEnabled,
+            configuredDryRun: options.config.feedbackFactory?.consumer?.dryRun,
+            promotionRecord: currentRecord ? { approvedBatchBound: currentRecord.approvedBatchBound, revokedAt: currentRecord.revokedAt, proposalBound: FeedbackConsumerPromotionStore.isProposalBound(currentRecord) } : null,
+            priorRecordMarker: promotionRecordMarker(currentRecord),
+            claimsPerRun,
+            claimable: store.claimableWork(claimsPerRun),
+          });
+        };
+        this.feedbackDrain = { service, store, promotion, promotionProposal, tickProxy, checkpointBackup, finalizeFailoverRestore, isRestorePending: () => restorePending,
           // The exact owner binding canAgentMutateReadiness compares, for the operator's authority proposal.
           authorityBinding: () => ({ ownerMachineId: ownerHost, ownerEpoch: options.coordinator?.enabled ? options.coordinator.getLeaseEpoch() : localOwnerEpoch }) };
         // Feedback triage (docs/specs/feedback-triage-and-execution.md, Phase 1). Same owner
@@ -6753,6 +6832,8 @@ export class AgentServer {
         { ...cadenceRaw, enabled: true },
       ) : null);
     const routeCtx: import('./routes.js').RouteContext = {
+      requestStartSnapshot: () => ({ timeOriginMs: performance.timeOrigin, entries: requestStarts.toArray() }),
+      plannedRestartLeaseAdmission: options.plannedRestartLeaseAdmission,
       windowLifecycleNow: options.windowLifecycleNow,
       windowRunLivenessAuthority,
       windowRunCadenceExecutor,
@@ -6857,6 +6938,7 @@ export class AgentServer {
       releaseReadinessSentinel: options.releaseReadinessSentinel ?? null,
       greenPrAutoMerger: options.greenPrAutoMerger ?? null,
       localVerify: options.localVerify ?? null,
+      lineSteward: options.lineSteward ?? null,
       localVerifyStatus: options.localVerifyStatus ?? null,
       localVerifyHelper: options.localVerifyHelper ?? null,
       guardLatchStore: options.guardLatchStore ?? null,
@@ -7132,7 +7214,8 @@ export class AgentServer {
           },
           budgetMs: 3_000, connectCheckCapMs: 1_000, record: options.recordRopeResult,
         });
-        if (!response.ok) throw new Error('desktop-peer-unavailable');
+        // The status rides along so the front's log can say why (desktopPeerCheckReason).
+        if (!response.ok) throw Object.assign(new Error('desktop-peer-unavailable'), { status: response.status });
         const reader = response.body?.getReader();
         if (!reader) throw new Error('desktop-peer-response-empty');
         const chunks: Uint8Array[] = [];
@@ -7149,12 +7232,13 @@ export class AgentServer {
           chunks.push(value);
         }
         const raw = Buffer.concat(chunks.map(chunk => Buffer.from(chunk)), bytes).toString('utf8');
-        const result = JSON.parse(raw) as { machineId?: unknown; label?: unknown; ready?: unknown; unavailableReason?: unknown };
+        const result = JSON.parse(raw) as { machineId?: unknown; label?: unknown; ready?: unknown; unavailableReason?: unknown; checkFailure?: unknown };
         if (result.machineId !== machineId || typeof result.label !== 'string' || typeof result.ready !== 'boolean') {
           throw new Error('desktop-peer-identity-mismatch');
         }
         return { machineId, label: result.label.slice(0, 80), ready: result.ready,
-          ...(typeof result.unavailableReason === 'string' ? { unavailableReason: result.unavailableReason.slice(0, DESKTOP_PEER_REASON_MAX) } : {}) };
+          ...(typeof result.unavailableReason === 'string' ? { unavailableReason: result.unavailableReason.slice(0, DESKTOP_PEER_REASON_MAX) } : {}),
+          ...(typeof result.checkFailure === 'string' && DESKTOP_CHECK_FAILURE_RE.test(result.checkFailure) ? { checkFailure: result.checkFailure } : {}) };
       },
       selfUnblockRunStore: this.selfUnblockRunStore,
       selfUnblockChecklist: this.selfUnblockChecklist,
@@ -7189,6 +7273,8 @@ export class AgentServer {
       resumeQueue: options.resumeQueue ?? null,
       resumeDrainer: options.resumeDrainer ?? null,
       autonomousLivenessReconciler: options.autonomousLivenessReconciler ?? null,
+      ownerNeedsCandidate: options.ownerNeedsCandidate,
+      ownerNeedsWithdrawalJournalFor: options.ownerNeedsWithdrawalJournalFor,
       chiefOfStaffLoop: options.chiefOfStaffLoop ?? null,
       groupProjectConfirm: this.groupProjectConfirm,
       projectAppsRuntime: options.projectAppsRuntime,
@@ -8202,7 +8288,29 @@ export class AgentServer {
         try { return projectTitlesByTopic(options.chiefOfStaffLoop?.projectsSummary() ?? []); }
         catch { return new Map(); } // @silent-fallback-ok — the title is only a fallback for a missing name
       };
+      const connection = this.appConversations ? options.historyAcquisitionConnection : undefined;
+      let historyAcquisition: HistoryAcquisitionChat;
+      try {
+        const previous = path.join(options.config.stateDir, 'history-acquisition', 'jobs.sqlite');
+        if (connection || fs.lstatSync(previous, {throwIfNoEntry:false})) {
+          // A withdrawn connection still gets local expiry and deletion. Its worker cannot
+          // perform browser/mail actions or publish notices, or accept a new chat action.
+          this.historyAcquisitionWorker = new HistoryAcquisitionWorker({
+            stateDir:options.config.stateDir,
+            connection:connection ?? {available:() => [], accounts:() => [], delivery:() => undefined},
+            authorized:chat => !!connection && historyAcquisition.authorized(chat),
+          });
+        }
+      } catch {
+        DegradationReporter.getInstance().report({feature:'HistoryAcquisition.worker',primary:'Open the history acquisition worker',
+          fallback:'Keep the existing-file import available',reason:'acquisition-worker-unavailable',
+          impact:'Automatic history acquisition stays unavailable on this machine',internalOnly:true});
+      }
+      historyAcquisition = new HistoryAcquisitionChat(this.mobilePairing, this.appConversations, connection ? this.historyAcquisitionWorker : null);
+      this.app.use(historyAcquisition.router());
+      this.historyAcquisitionWorker?.startPolling(notice => historyAcquisition.publish(notice), !connection);
       const conversationFlatDeps: import('./mobileConversationRoutes.js').MobileConversationRouteDeps = {
+        historyAcquisition,
         unread: this.conversationUnread,
         // Conversation-list pins: server.ts builds it replicated; a server built without it keeps pins on this machine only.
         listPins: options.conversationListPins !== undefined ? options.conversationListPins : (this.appConversations ? new ConversationListPinStore({ stateDir: options.config.stateDir }) : null),
@@ -8256,10 +8364,19 @@ export class AgentServer {
         telegramTopics: options.telegram ? () => {
           // A topic with no stored name shows its bound project's title, never "Name not available yet" (2026-11-20).
           const projectTitles = cosProjectTitles();
-          return options.telegram!.getAllTopicMappings().map((m) => {
-          const last = options.telegram!.getTopicHistory(m.topicId, 1)[0];
+          const mappings = options.telegram!.getAllTopicMappings();
+          // Previews read only the tail cache or the background index, never the log itself: a
+          // per-topic getTopicHistory here scanned the whole log once per cold topic on the
+          // request path (2026-11-27 Laptop stall). A topic not indexed yet shows no preview.
+          const tg = options.telegram!;
+          const latest = typeof tg.latestTopicEntries === 'function' ? tg.latestTopicEntries(mappings.map((m) => m.topicId)) : null;
+          const rows = mappings.map((m) => {
+          // An adapter without the index (test doubles) keeps the old per-topic read.
+          const last = latest ? latest.get(m.topicId) ?? undefined : tg.getTopicHistory(m.topicId, 1)[0];
           return { topicId: m.topicId, topicName: topicDisplayName(m.topicId, m.topicName, projectTitles), lastActivity: last?.timestamp ?? null, lastPreview: typeof last?.text === 'string' ? deviceTextForRow(last.text).slice(0, 140) : null };
           });
+          const unknown = latest ? [...latest.values()].some((v) => v === undefined) : false;
+          return unknown ? Object.assign(rows, { partial: true as const }) : rows;
         } : undefined,
       };
       this.app.use(createMobileConversationRouter(conversationFlatDeps));
@@ -8615,6 +8732,11 @@ export class AgentServer {
     // work-front-doors stage 2b (spec §3.2): each open card's conversation and its project's conversation, so a
     // project's page shows the card as proposed until the card-record graph authority exists. Read-only.
     const graphTelegramChatId=():string=>String((options.config.messaging.find(row=>row.type==='telegram'&&row.enabled)?.config as {chatId?:unknown}|undefined)?.chatId??'');
+    // The projects registry places a project's own Telegram topic in the tree (read-only; no Chief of Staff tracking).
+    const graphRegistryProjects = () => options.initiativeTracker ? options.initiativeTracker.list({ kind: 'project' }) : [];
+    // Membership takes the registry keys from the same project list the tree places (one registry read a response).
+    const graphProjectMembership = (refs: readonly import('../core/conversationGraph.js').ConversationRef[], registryProjects?: ReadonlySet<string>) =>
+      ownerTreeProjectMembership(refs, options.chiefOfStaffLoop?.creationPlacementSnapshot() ?? null, registryProjects ?? new Set());
     const graphMayPresent=(ref:import('../core/conversationGraph.js').NodeRef)=>{
       if(ref.kind!=='conversation'||ref.platform!=='app')return true;
       if(options.workBoard){const board=options.workBoard();if(!board){if(!workBoardEnabled(options.config))return true;throw new Error('work-card-visibility-unavailable');}return !board.hiddenConversationKeys().has(ref.conversationKey);}
@@ -8645,7 +8767,7 @@ export class AgentServer {
       this.app.use(createConversationGraphSurface({stateDir:options.config.stateDir,agentId:options.conversationGraphReplicationRuntime.agentId,
         runtime:options.conversationGraphReplicationRuntime,readEnabled:true,correctionsEnabled:graphSurfaceConfig.correctionsEnabled,
         identity:options.coordinator.managers.identityManager,scope:options.coherenceGate??null,
-        chiefOfStaffTopicId:graphChiefOfStaffTopicId,suggestions:graphSuggestions,groupProjects:graphGroupProjects,cardPlacements:graphCardPlacements,mayPresent:graphMayPresent,
+        chiefOfStaffTopicId:graphChiefOfStaffTopicId,suggestions:graphSuggestions,groupProjects:graphGroupProjects,cardPlacements:graphCardPlacements,treeProjectMembership:graphProjectMembership,registryProjects:graphRegistryProjects,mayPresent:graphMayPresent,
         telegramChatId:String((options.config.messaging.find(row=>row.type==='telegram'&&row.enabled)?.config as {chatId?:unknown}|undefined)?.chatId??''),
         pairing:this.mobilePairing,verifyDashboardOwner:token=>this.verifyDashboardOperatorSession(token),dashboardPolicy:()=>readConversationGraphOwnerPolicy({stateDir:options.config.stateDir,forceFileKey:options.config.secrets?.forceFileKey}),initializeDashboardPolicy:()=>{if(options.liveConfig instanceof LiveConfig)initializeConversationGraphOwnerPolicy({stateDir:options.config.stateDir,forceFileKey:options.config.secrets?.forceFileKey,liveConfig:options.liveConfig});},forceFileKey:options.config.secrets?.forceFileKey,
         ...(options.config.authToken?{history:{selfMachineId:options.conversationGraphReplicationRuntime.machineId,
@@ -8656,7 +8778,7 @@ export class AgentServer {
       graphSurfaceMounted=true;
       const owned=options.conversationGraphDefault;
       this.app.use(createConversationGraphDefaultSurface({manager:owned,stateDir:options.config.stateDir,readEnabled:true,correctionsEnabled:graphSurfaceConfig.correctionsEnabled,
-        chiefOfStaffTopicId:graphChiefOfStaffTopicId,suggestions:graphSuggestions,groupProjects:graphGroupProjects,cardPlacements:graphCardPlacements,mayPresent:graphMayPresent,
+        chiefOfStaffTopicId:graphChiefOfStaffTopicId,suggestions:graphSuggestions,groupProjects:graphGroupProjects,cardPlacements:graphCardPlacements,treeProjectMembership:graphProjectMembership,registryProjects:graphRegistryProjects,mayPresent:graphMayPresent,
         scope:options.coherenceGate??null,telegramChatId:String((options.config.messaging.find(row=>row.type==='telegram'&&row.enabled)?.config as {chatId?:unknown}|undefined)?.chatId??''),pairing:this.mobilePairing,
         verifyDashboardOwner:token=>this.verifyDashboardOperatorSession(token),dashboardPolicy:()=>readConversationGraphOwnerPolicy({stateDir:options.config.stateDir,forceFileKey:options.config.secrets?.forceFileKey}),initializeDashboardPolicy:()=>{if(options.liveConfig instanceof LiveConfig)initializeConversationGraphOwnerPolicy({stateDir:options.config.stateDir,forceFileKey:options.config.secrets?.forceFileKey,liveConfig:options.liveConfig});},forceFileKey:options.config.secrets?.forceFileKey,
         onRuntime:runtime=>{if(this.mobilePairing&&this.appConversations){try{const ledger=this.appConversations.initializeNativeSigning(this.mobilePairing.devices);if(ledger)this.mobilePairing.keyLedger=ledger;}catch{console.warn('Phone signing is unavailable after local identity setup; existing authentication remains unchanged.');}}if(owned.identity)startOwnedGraphInventory?.(runtime,owned.identity);},
@@ -10063,9 +10185,13 @@ export class AgentServer {
         expiresAt: new Date(Date.now() + 60 * 60 * 1000).toISOString(),
         pid: process.pid,
       };
-      const tmp = `${flagPath}.${process.pid}.tmp`;
-      fs.writeFileSync(tmp, JSON.stringify(data, null, 2));
-      fs.renameSync(tmp, flagPath);
+      const existingUpdate = await withRestartRequestFileAsync(flagPath, () => {
+        const previous = readRestartRequestFile(flagPath);
+        const update = pendingUpdateRestartTarget(flagPath, previous);
+        if (!update) replaceRestartRequestFile(flagPath, JSON.stringify(data, null, 2), previous);
+        return update;
+      });
+      if (existingUpdate) return true;
       console.log(`[instar] supervised restart requested by ${requestedBy} (${reason})`);
       return true;
     } catch (err) {
@@ -10692,6 +10818,7 @@ export class AgentServer {
   }
 
   async stop(): Promise<void> {
+    await this.historyAcquisitionWorker?.close();
     await this.stopGraphSourceInventory();
     this.siblingHoldingsStop?.();
     if (this.teamPullTimer) clearInterval(this.teamPullTimer);

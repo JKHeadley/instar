@@ -1,0 +1,23 @@
+{
+  "ts": "2026-11-28T21:07:55.172Z",
+  "slug": "http-stall-inbox",
+  "headCommit": "05667bb410e113396a502afa51d5ddecdf46e06b",
+  "suggestedTier": 1,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 1,
+  "loc": 19,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/messaging/MessageStore.ts"
+    ],
+    "addedLines": 16,
+    "deletedLines": 3
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "blocked"
+}

@@ -1,0 +1,22 @@
+{
+  "version": 2,
+  "slug": "owner-tree-registry-placement",
+  "sessionId": "7714969b-6bd0-46f4-943c-199a71acc74a",
+  "timestamp": "2026-11-29T00:40:48.501Z",
+  "artifactPath": "upgrades/side-effects/owner-tree-registry-placement.md",
+  "artifactSha256": "68417aab897d04333abf36306d3b30ce79932fec3ad07f6d4da2904e02d79a7f",
+  "specPath": "docs/specs/work-front-doors.md",
+  "coveredFiles": [
+    "src/core/conversationGraphRead.ts",
+    "src/core/ownerTreeProjectMembership.ts",
+    "src/core/workFrontDoorsGraph.ts",
+    "src/server/AgentServer.ts",
+    "src/server/ConversationGraphReadSource.ts",
+    "src/server/ConversationGraphSurface.ts"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "Read-only second project source for the owner tree; no new route (the router.get the gate saw comes from the merge of main); placement rules reviewed over 8 rounds by two model families",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

@@ -234,7 +234,9 @@ describe.skipIf(!DIST_BUILT)('cartographer event-loop safety — REAL dist worke
     const priorPath = process.env.PATH;
     process.env.PATH = `${bin}:${priorPath ?? ''}`;
     try {
-      const r = await engineFor(t, { detectTimeoutMs: 1000 }).runPass();
+      // Let the real worker and fake Git process start even when all verifier lanes
+      // are busy. The sixty-second child is still bounded and must be reaped.
+      const r = await engineFor(t, { detectTimeoutMs: 10_000 }).runPass();
       expect(r.refused).toBe(true);
       expect(r.refusalReason).toBe('detect-timeout');
       expect(fs.existsSync(pidFile)).toBe(true);
@@ -245,7 +247,9 @@ describe.skipIf(!DIST_BUILT)('cartographer event-loop safety — REAL dist worke
       if (priorPath === undefined) delete process.env.PATH;
       else process.env.PATH = priorPath;
     }
-  });
+    // The worker deadline above is 10s, which equals the unit lane's default test
+    // timeout, so the test must outlast the deadline it is waiting for (#3965).
+  }, 30_000);
 
   it('rollback (detectInWorker:false) runs the SAME bounded module synchronously', async () => {
     const t = tree();
