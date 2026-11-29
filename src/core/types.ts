@@ -3133,6 +3133,15 @@ export interface MultiMachineConfig {
    */
   pollFollowsLease?: { enabled?: boolean; dryRun?: boolean };
   /**
+   * lease-lapse-deferred-role-restart — after a pure self-lapse with no other holder, defer the role
+   * restart within a bounded paused-time budget. Dev-gated: omitted means live on a development
+   * agent and dark on the fleet; an explicit false restores the shipped path byte for byte. Read at
+   * every deferral decision and re-check.
+   */
+  deferRoleRestartOnSelfLapse?: boolean;
+  /** Paused-time budget per lapse episode, ms (default 300000, clamped to [240000, 900000]); read at boot. */
+  deferredRoleRestartGraceMs?: number;
+  /**
    * B1 — explicit operator poll override (LOCAL config floor above the lease
    * intent). 'force-mute' = never poll (Phase-0 telegramPolling:false also maps
    * here); 'force-poll' = always poll. Absent = follow the lease.
