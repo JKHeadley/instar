@@ -222,6 +222,7 @@ import {
 import { readRegistryHighWater, setRegistryHighWater } from './registryHighWater.js';
 import { ITERATIVE_CONVERGING_AUDIT_SKILL_CONTENT } from '../data/builtinSkillContent.js';
 import { SUBSCRIPTION_SIGNIN_SKILL_CONTENT } from '../data/builtinSkillContent.js';
+import { NORMAL_CHROME_BROWSER_WINDOWS_PICKER_MARKER, NORMAL_CHROME_BROWSER_WINDOWS_PICKER_NOTE } from '../data/builtinSkillContent.js';
 import { NORMAL_CHROME_BROWSER_LINUX_SECTION, NORMAL_CHROME_BROWSER_SKILL_CONTENT, NORMAL_CHROME_BROWSER_SKILL_WINDOWS_APPENDIX, NORMAL_CHROME_BROWSER_WINDOWS_BLANK_PAGE_HEADING, NORMAL_CHROME_BROWSER_WINDOWS_BLANK_PAGE_NOTE, NORMAL_CHROME_BROWSER_PAGE_NOT_RENDERING_ROW, NORMAL_CHROME_BROWSER_PAGE_NOT_RENDERING_ROW_ANCHOR, NORMAL_CHROME_BROWSER_LAUNCH_ROW_ANCHOR, NORMAL_CHROME_BROWSER_LAUNCH_ROW_FLAG_SENTENCE } from '../data/builtinSkillContent.js';
 import { ensureAgentOwnedMemoryAllHomes } from './AgentOwnedMemory.js';
 import { migrateStageBReleaseConfig, verifyBundledStageBReleaseEvidence } from './StageBActivationGate.js';
@@ -3430,6 +3431,7 @@ export class PostUpdateMigrator {
     this.migrateNormalChromeBrowserSkill(result);
     this.migrateAccountActionSafetySkill(result);
     this.migrateNormalChromeWindowsBlankPageNote(result);
+    this.migrateNormalChromeWindowsPickerNote(result);
     this.migrateAgentOwnedMemory(result);
     this.migrateTestAsSelfSkill(result);
     this.migrateInstarDevBuildLocationRegrounding(result);
@@ -7552,6 +7554,27 @@ export class PostUpdateMigrator {
       result.upgraded.push('skills/normal-chrome-browser/SKILL.md (Windows blank-page note: ERR page-not-rendering and the occlusion fix)');
     } catch (err) {
       result.errors.push(`skills/normal-chrome-browser/SKILL.md blank-page note: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  }
+
+  private migrateNormalChromeWindowsPickerNote(result: MigrationResult): void {
+    const file = path.join(this.config.projectDir, '.claude', 'skills', 'normal-chrome-browser', 'SKILL.md');
+    try {
+      if (!fs.existsSync(file)) return;
+      const current = fs.readFileSync(file, 'utf8');
+      if (!current.includes('name: normal-chrome-browser') || current.includes(NORMAL_CHROME_BROWSER_WINDOWS_PICKER_MARKER)) return;
+      const crlf = current.includes('\r\n');
+      const newline = crlf ? '\r\n' : '\n';
+      const note = crlf ? NORMAL_CHROME_BROWSER_WINDOWS_PICKER_NOTE.replace(/\n/g, newline) : NORMAL_CHROME_BROWSER_WINDOWS_PICKER_NOTE;
+      const anchor = `${newline}${newline}**The interactive-desktop bridge (why a WSL agent can reach the desktop at all).**`;
+      const at = current.indexOf(anchor);
+      const next = at >= 0 && at === current.lastIndexOf(anchor)
+        ? current.replace(anchor, () => newline + newline + note + anchor)
+        : current + newline + newline + note + newline;
+      fs.writeFileSync(file, next);
+      result.upgraded.push('skills/normal-chrome-browser/SKILL.md (Windows file picker and secret input)');
+    } catch (err) {
+      result.errors.push(`skills/normal-chrome-browser/SKILL.md picker note: ${err instanceof Error ? err.message : String(err)}`);
     }
   }
 
