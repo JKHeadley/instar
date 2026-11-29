@@ -39,3 +39,6 @@ The existing credential-dropping test pins its `PATH` by passing an unresolvable
 
 **Main-merge re-read (2026-11-28):** echo-pipeline-strategy re-read the merge of main after the first head failed Local Verify on an unrelated timing assertion in codex-cli-provider-execjson. CONCUR at staged tree `44ea78e3b1757457233f93b1c748cb3337c817f4`: the fix is line-for-line unchanged from the concurred head `e36b3791`.
 
+**Second main-merge re-read (2026-11-28 16:25):** an independent reviewer subagent (claude-sonnet-5-5, no author context) re-read the merge of main 707804840f, which includes the #4064 job-launch-lifecycle repair. CONCUR at staged tree `b080ded8656d0420cbbea3237529aeb11333588a`. executePolicy.ts and execute-units.test.ts are byte-identical to the reviewed `1347d3fb`, and main did not touch either file.
+**Reviewer:** claude-sonnet-5-5 independent subagent (no author context), CONCUR at staged tree b080ded8656d0420cbbea3237529aeb11333588a
+
