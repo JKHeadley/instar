@@ -50,3 +50,10 @@
 - internal dec: 1 DESIGN (one-shot claim paths have no next pass) + missing ladder line (tag-blocking); counts frontloaded 6, cheap 0, cleared 5.
 - internal sec: 2 DESIGN (nonce not expiry; refusal blocks self-reclaim and consent/handback/decommission paths) + PREC (tunnel machines unaffected; signature unverified; spawn details).
 - Revision 2 (f6a6a456f): nonce freshness; only acquireIfEligible; never self; verify signature; total order epoch/holder/nonce/signature; spawn attempt id via -e; ladder n/a; countable review.
+## NARROW round 2 (04:29-04:33 PT), commit f6a6a456f
+- SCG: 5 flags (spawn cutoffs; ring thresholds; absent id = unconfirmed; lexical holder order + mixed pool; maturation diagnosis).
+- codex: 3 DESIGN (claim parent advanced by external pull -> ff over renewal; next-tick tests split; old rule was associative, rationale wrong) + 1 PREC.
+- fable: 3 DESIGN (tmux -e version [refuted: -e already used at the same sites]; gap clock / suspend; nonce across restarts [internal confirms seeded above own signed nonce]) + PREC.
+- internal dec: NO DESIGN; gates all ok; 2 PREC (record for review; stale dark-window text). Counts frontloaded 6, cheap 0, cleared 5.
+- internal sec: 2 DESIGN safety (same-call retry claims anyway on presumed-dead; rejected claim commit later merged by GitSync.sync wins on epoch — today's code).
+- Revision 3 (fefd1e865 amended): refusal = proof of life, end call; claim push --force-with-lease to inspected commit; undo rejected claim commit via reset --keep when HEAD is exactly it; tests (b)(c)(d); old-rule rationale corrected; review record.
