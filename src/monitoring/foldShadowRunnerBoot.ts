@@ -117,7 +117,7 @@ export function handoffRequestId(userText: string): string | null {
  *   error among those results (a block means the turn continues).
  * Without a marker: the newest assistant text in the tail (no completion check).
  */
-export function findHandoffReply(jsonl: string, marker: string | null, requestUuid?: string | null, expectedRequest?: string): { text: string; requestUuid: string | null; endEntryId?: string } {
+export function findHandoffReply(jsonl: string, marker: string | null, requestUuid?: string | null, expectedRequest?: string, expectedParent?: string): { text: string; requestUuid: string | null; endEntryId?: string } {
   type Rec = { type?: string; subtype?: string; isSidechain?: boolean; uuid?: string; parentUuid?: string | null; attachment?: { type?: string; hookEvent?: string }; message?: { id?: string; stop_reason?: string | null; content?: unknown } };
   // uuid -> what the record is, so a Stop-hook result can be followed back (through earlier result
   // records, which chain by parentUuid) to the assistant message it belongs to.
@@ -161,7 +161,7 @@ export function findHandoffReply(jsonl: string, marker: string | null, requestUu
         const userText = typeof content === 'string' ? content
           : Array.isArray(content) ? (content as Array<Record<string, unknown>>).filter((b) => b?.type === 'text').map((b) => (typeof b.text === 'string' ? b.text : '')).join('\n') : '';
         const isRequest = rec.uuid && handoffRequestId(userText) === marker && (!requestUuid || rec.uuid === requestUuid);
-        if (expectedRequest !== undefined && (!isRequest || userText !== expectedRequest)) {
+        if (expectedRequest !== undefined && (!isRequest || userText !== expectedRequest || (expectedParent !== undefined && rec.parentUuid !== expectedParent))) {
           return { text: '', requestUuid: null };
         }
         if (isRequest && rec.uuid) { state = 'in-turn'; matched = rec.uuid; requestBranch.add(rec.uuid); }
@@ -252,7 +252,7 @@ export function startShadowFoldRunner(d: ShadowRunnerBootDeps): ShadowRunnerHand
    * One record per wait, so the request marker, the timer and completion live together. `marker` is the
    * fold id the injected request carries; the reply is the assistant text after the session's copy of it.
    */
-  interface Wait { resolve: (text: string | null) => void; marker: string | null; expectedRequest?: string; endEntryId?: string; requestUuid: string | null; offset: number | null; claimed: boolean; recheck: boolean; freshStop: boolean; done: boolean }
+  interface Wait { resolve: (text: string | null) => void; marker: string | null; expectedRequest?: string; expectedParent?: string; endEntryId?: string; requestUuid: string | null; offset: number | null; claimed: boolean; recheck: boolean; freshStop: boolean; done: boolean }
   const waiters = new Map<string, Wait>();
 
   const live = (s: RunnerSessionLike): LiveTopicSession | null => {
@@ -304,7 +304,7 @@ export function startShadowFoldRunner(d: ShadowRunnerBootDeps): ShadowRunnerHand
         pendingInjection: (s) => b.sessionOps.pendingInjection(s.tmuxSession),
         inject: async (s, text) => b.sessionOps.inject(s.tmuxSession, text),
         awaitTurnEnd: (s, boundMs, onTick) => startWait(s, boundMs, onTick).reply,
-        armTurnWait: async (s, boundMs, onTick, request) => {
+        armTurnWait: async (s, boundMs, onTick, request, expectedParent) => {
           const marker = handoffRequestId(request);
           if (!marker) throw new Error('reply-boundary-unknown: no request marker');
           // Record the transcript's length BEFORE the caller injects: only records written after it can be
@@ -312,9 +312,17 @@ export function startShadowFoldRunner(d: ShadowRunnerBootDeps): ShadowRunnerHand
           const file = d.transcriptPath(raw);
           if (!file) throw new Error('reply-boundary-unknown: no transcript path');
           const offset = (await fs.promises.stat(file)).size; // a failed stat rejects: the runner does not inject
+          if (expectedParent !== undefined) {
+            const baseline = await readFrom(file, Math.max(0, offset - RUNNER_TRANSCRIPT_TAIL_BYTES), RUNNER_TRANSCRIPT_TAIL_BYTES);
+            const finalRecord = baseline?.endsWith('\n') ? baseline.trimEnd().split('\n').at(-1) : undefined;
+            if (!finalRecord || (JSON.parse(finalRecord) as { uuid?: unknown }).uuid !== expectedParent) {
+              throw new Error('reply-boundary-unknown: transcript advanced before arming');
+            }
+          }
           if (stopped) throw new Error('reply-boundary-unknown: runner stopped');
           const w = startWait(s, boundMs, onTick, marker);
           w.wait.expectedRequest = request;
+          w.wait.expectedParent = expectedParent;
           w.wait.offset = offset;
           return { reply: w.reply, cancel: () => w.wait.resolve(null), endEntryId: () => w.wait.endEntryId ?? null };
         },
@@ -359,7 +367,7 @@ export function startShadowFoldRunner(d: ShadowRunnerBootDeps): ShadowRunnerHand
         .then((tail) => {
           if (!tail) return '';
           // Continuity: once the request entry is matched, later reads accept only that same entry.
-          const found = findHandoffReply(tail, w.marker, w.requestUuid, w.expectedRequest);
+          const found = findHandoffReply(tail, w.marker, w.requestUuid, w.expectedRequest, w.expectedParent);
           if (found.requestUuid && !w.requestUuid) w.requestUuid = found.requestUuid;
           w.endEntryId = found.endEntryId;
           return found.text;

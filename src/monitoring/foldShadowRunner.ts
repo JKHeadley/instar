@@ -96,7 +96,7 @@ export interface ShadowRunnerDeps {
      * ties the reply to this attempt. Optional: without it the runner
      * falls back to awaitTurnEnd after the inject.
      */
-    armTurnWait?(s: LiveTopicSession, boundMs: number, onTick: () => void, request: string): Promise<{ reply: Promise<string | null>; cancel: () => void; endEntryId: () => string | null }>;
+    armTurnWait?(s: LiveTopicSession, boundMs: number, onTick: () => void, request: string, expectedParent: string): Promise<{ reply: Promise<string | null>; cancel: () => void; endEntryId: () => string | null }>;
   };
   transcript: {
     /** The session's transcript text (bounded read), or null. */
@@ -246,7 +246,9 @@ export async function runShadowFoldOnStop(d: ShadowRunnerDeps, s: LiveTopicSessi
       let armed: { reply: Promise<string | null>; cancel: () => void; endEntryId: () => string | null } | null = null;
       if (d.session.armTurnWait) {
         // Without a known transcript boundary the reply cannot be told from older records: do not inject.
-        try { armed = await d.session.armTurnWait(s, RUNNER_DEFAULTS.handoffBoundMs, onTick, request); }
+        const expectedParent = committedEndEntry ?? fromEntry;
+        if (!expectedParent) return end('aborted', 'reply-boundary-unknown');
+        try { armed = await d.session.armTurnWait(s, RUNNER_DEFAULTS.handoffBoundMs, onTick, request, expectedParent); }
         catch { return end('aborted', 'reply-boundary-unknown'); }
       }
       let injected = false;

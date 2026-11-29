@@ -37,6 +37,12 @@ describe('lastAssistantText with a request marker', () => {
     expect(findHandoffReply(transcript, 'F-r0', null, exactRequest)).toEqual({ text: '', requestUuid: null });
   });
 
+  it('rejects the exact request when it descends from a different transcript parent', () => {
+    const request = '[internal: context-budget handoff request, fold F, request F-r0; not from the operator]';
+    const requestRecord = JSON.stringify({ type: 'user', uuid: 'request', parentUuid: 'older', message: { content: request } });
+    expect(findHandoffReply(requestRecord + '\n', 'F-r0', null, request, 'expected')).toEqual({ text: '', requestUuid: null });
+  });
+
   it('keeps the committed Stop endpoint when another turn is appended', () => {
     const request = '[internal: context-budget handoff request, fold F, request F-r0; not from the operator]';
     const prefix = [user(request), saidOnly('HANDOFF'), stopDone()].join('\n');

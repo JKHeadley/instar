@@ -14,16 +14,17 @@ const runs: Array<{ topicKey: string }> = [];
 let release: (() => void) | null = null;
 let awaitedReply: string | null | undefined;
 let onArmed: (() => void) | null = null;
+let expectedParent: string | undefined;
 let gen = 0; // each test's runner writes only its own result (a late reply from a previous test is ignored)
 
 vi.mock('../../src/monitoring/foldShadowRunner.js', () => ({
-  runShadowFoldOnStop: async (deps: { session: { awaitTurnEnd: (s: unknown, ms: number, tick: () => void) => Promise<string | null>; armTurnWait?: (s: unknown, ms: number, tick: () => void, marker?: string) => Promise<{ reply: Promise<string | null> }> } }, s: { topicKey: string }) => {
+  runShadowFoldOnStop: async (deps: { session: { awaitTurnEnd: (s: unknown, ms: number, tick: () => void) => Promise<string | null>; armTurnWait?: (s: unknown, ms: number, tick: () => void, request: string, parent?: string) => Promise<{ reply: Promise<string | null> }> } }, s: { topicKey: string }) => {
     const my = gen;
     runs.push({ topicKey: s.topicKey });
     // Mirrors the real runner: arm (boundary captured), then "inject", then await the reply.
     let armed: { reply: Promise<string | null> } | null = null;
     if (deps.session.armTurnWait) {
-      try { armed = await deps.session.armTurnWait(s, 60_000, () => undefined, '[internal: context-budget handoff request, fold fold-T, request fold-T-r0; not from the operator]'); }
+      try { armed = await deps.session.armTurnWait(s, 60_000, () => undefined, '[internal: context-budget handoff request, fold fold-T, request fold-T-r0; not from the operator]', expectedParent); }
       catch { if (my === gen) awaitedReply = 'ABORTED'; await new Promise<void>((r) => { release = r; }); return null; }
     }
     onArmed?.();
@@ -67,7 +68,7 @@ function harness(o: { enabled?: boolean } = {}) {
 
 const tick = () => new Promise((r) => setTimeout(r, 15));
 
-beforeEach(() => { gen++; runs.length = 0; release = null; awaitedReply = undefined; onArmed = null; });
+beforeEach(() => { gen++; runs.length = 0; release = null; awaitedReply = undefined; onArmed = null; expectedParent = undefined; });
 
 describe('startShadowFoldRunner', () => {
   it('a topic session\'s Stop runs one fold; its own next Stop is the handoff reply, never a second fold', async () => {
@@ -116,6 +117,17 @@ describe('startShadowFoldRunner', () => {
     r.stop({ instar_session_id: 'live-a', last_assistant_message: whole.slice(-200) });
     await r.settle();
     expect(awaitedReply).toBe(whole);
+  });
+
+  it('refuses to arm after the transcript advances beyond the clean Stop', async () => {
+    const r = await transcriptRig();
+    const prior = r.line('assistant', 'prior turn');
+    const summary = prior.trimEnd().split('\n').at(-1)!;
+    expectedParent = JSON.parse(summary).uuid;
+    r.fs.writeFileSync(r.file, prior + r.line('user', 'intervening request'));
+    r.stop();
+    await r.settle();
+    expect(awaitedReply).toBe('ABORTED');
   });
 
   it('cancels an armed reply when the runner stops', async () => {
