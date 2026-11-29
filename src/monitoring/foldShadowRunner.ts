@@ -92,11 +92,11 @@ export interface ShadowRunnerDeps {
     /** The reply text of the session's next turn end, or null at the bound. */
     awaitTurnEnd(s: LiveTopicSession, boundMs: number, onTick: () => void): Promise<string | null>;
     /**
-     * Arm the wait BEFORE the request is injected, so an immediate reply is never missed. `marker` (the
-     * request id named in the request's first line) ties the reply to this request. Optional: without it the runner
+     * Arm the wait before injection so an immediate reply is never missed. The exact request text
+     * ties the reply to this attempt. Optional: without it the runner
      * falls back to awaitTurnEnd after the inject.
      */
-    armTurnWait?(s: LiveTopicSession, boundMs: number, onTick: () => void, marker?: string): Promise<{ reply: Promise<string | null>; cancel: () => void }>;
+    armTurnWait?(s: LiveTopicSession, boundMs: number, onTick: () => void, request: string): Promise<{ reply: Promise<string | null>; cancel: () => void }>;
   };
   transcript: {
     /** The session's transcript text (bounded read), or null. */
@@ -239,14 +239,15 @@ export async function runShadowFoldOnStop(d: ShadowRunnerDeps, s: LiveTopicSessi
       // Arm the wait (and capture the transcript boundary) before injecting, so the reply is always after it.
       // Each request carries its own id, so a reply to an earlier request in this fold can never answer this one.
       const requestId = `${foldId}-r${calls.handoffTurns}`;
+      const request = buildHandoffRequest({ foldId, messages, questions, requestId });
       let armed: { reply: Promise<string | null>; cancel: () => void } | null = null;
       if (d.session.armTurnWait) {
         // Without a known transcript boundary the reply cannot be told from older records: do not inject.
-        try { armed = await d.session.armTurnWait(s, RUNNER_DEFAULTS.handoffBoundMs, onTick, requestId); }
+        try { armed = await d.session.armTurnWait(s, RUNNER_DEFAULTS.handoffBoundMs, onTick, request); }
         catch { return end('aborted', 'reply-boundary-unknown'); }
       }
       let injected = false;
-      try { injected = await d.session.inject(s, buildHandoffRequest({ foldId, messages, questions, requestId })); }
+      try { injected = await d.session.inject(s, request); }
       catch (e) { armed?.cancel(); throw e; } // the runner's own throw handling closes the fold
       if (!injected) { armed?.cancel(); return end('aborted', 'inject-failed'); }
       const reply = armed ? await armed.reply : await d.session.awaitTurnEnd(s, RUNNER_DEFAULTS.handoffBoundMs, onTick);

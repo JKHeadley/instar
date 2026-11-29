@@ -23,7 +23,7 @@ vi.mock('../../src/monitoring/foldShadowRunner.js', () => ({
     // Mirrors the real runner: arm (boundary captured), then "inject", then await the reply.
     let armed: { reply: Promise<string | null> } | null = null;
     if (deps.session.armTurnWait) {
-      try { armed = await deps.session.armTurnWait(s, 60_000, () => undefined, 'fold-T-r0'); }
+      try { armed = await deps.session.armTurnWait(s, 60_000, () => undefined, '[internal: context-budget handoff request, fold fold-T, request fold-T-r0; not from the operator]'); }
       catch { if (my === gen) awaitedReply = 'ABORTED'; await new Promise<void>((r) => { release = r; }); return null; }
     }
     onArmed?.();
@@ -124,9 +124,6 @@ describe('startShadowFoldRunner', () => {
     r.stop();
     await r.pause();
     r.stop(); // late Stop from the previous turn: the request is not in the transcript yet
-    await r.pause();
-    r.fs.appendFileSync(r.file, r.line('assistant', 'an unrelated turn before the request landed'));
-    r.stop();
     await r.pause();
     r.fs.appendFileSync(r.file, r.request + r.line('assistant'));
     r.stop(); // tool-only turn

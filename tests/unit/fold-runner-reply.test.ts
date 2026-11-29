@@ -30,6 +30,13 @@ const req = (id: string) => user(`[internal: context-budget handoff request, fol
 const M = (id: string) => id;
 
 describe('lastAssistantText with a request marker', () => {
+  it('rejects a different request with the same marker before the exact request appears', () => {
+    const header = '[internal: context-budget handoff request, fold F, request F-r0; not from the operator]';
+    const exactRequest = header + '\nactual instructions';
+    const transcript = [user(header + '\nother instructions'), user(exactRequest), said('HANDOFF')].join('\n');
+    expect(findHandoffReply(transcript, 'F-r0', null, exactRequest)).toEqual({ text: '', requestUuid: null });
+  });
+
   it('returns the reply in the request\'s own turn, across tool calls and tool results', () => {
     expect(lastAssistantText([said('old'), req('F-r0'), tool(), toolResult(), said('HANDOFF')].join('\n'), M('F-r0'))).toBe('HANDOFF');
   });
