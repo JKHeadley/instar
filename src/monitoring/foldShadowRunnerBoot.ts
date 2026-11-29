@@ -152,7 +152,7 @@ export function findHandoffReply(jsonl: string, marker: string | null, requestUu
     if (!raw.trim()) continue;
     let rec: Rec;
     try { rec = JSON.parse(raw) as Rec; tornTail = false; } catch { tornTail = true; continue; } // @silent-fallback-ok — a torn line; a torn LAST line keeps the read pending
-    if (rec.isSidechain === true) continue;
+    if (rec.isSidechain === true || isUnlinkedMetadata(rec)) continue;
     if (expectedRequest !== undefined && state === 'before' && rec.type !== 'user') {
       return { text: '', requestUuid: null };
     }
@@ -225,13 +225,14 @@ export function lastAssistantText(jsonl: string, marker: string | null = null, r
  * Read a transcript from `offset` to its end (whole lines only), or null when the file cannot be read,
  * or when more than `max` bytes were written since `offset` (coverage of the request's turn is lost).
  */
-async function readFrom(file: string, offset: number, max: number): Promise<string | null> {
+async function readFrom(file: string, offset: number, max: number, end?: number): Promise<string | null> {
   try {
     const st = await fs.promises.stat(file);
-    if (st.size < offset || st.size - offset > max) return null;
+    const size = end ?? st.size;
+    if (size > st.size || size < offset || size - offset > max) return null;
     const fh = await fs.promises.open(file, 'r');
     try {
-      const len = st.size - offset;
+      const len = size - offset;
       const buf = Buffer.alloc(len);
       await fh.read(buf, 0, len, offset);
       return buf.toString('utf-8');
@@ -244,9 +245,51 @@ async function readFrom(file: string, offset: number, max: number): Promise<stri
 function lastEntryId(jsonl: string): string | null {
   const lines = jsonl.trimEnd().split('\n');
   for (let i = lines.length - 1; i >= 0; i--) {
-    try { const r = JSON.parse(lines[i]) as { uuid?: unknown }; if (typeof r.uuid === 'string') return r.uuid; } catch { /* @silent-fallback-ok — a torn line */ }
+    try { const r = JSON.parse(lines[i]) as { uuid?: unknown; isSidechain?: boolean }; if (!r?.isSidechain && typeof r?.uuid === 'string') return r.uuid; } catch { /* @silent-fallback-ok — a torn line */ }
   }
   return null;
+}
+
+const UNLINKED_TRANSCRIPT_METADATA = new Set([
+  'ai-title', 'api-request', 'api-request-blob', 'api-request-shape', 'atis-latch',
+  'cost-state', 'data-flow-records', 'file-history-delta', 'file-history-snapshot',
+  'last-prompt', 'mode', 'permission-mode', 'session-owner', 'tools-used',
+]);
+
+function isUnlinkedMetadata(row: { type?: string; uuid?: string; parentUuid?: string | null }): boolean {
+  return !row.uuid && !row.parentUuid && UNLINKED_TRANSCRIPT_METADATA.has(row.type ?? '');
+}
+
+/** The Stop hook can arrive before Claude Code commits the rest of the turn. */
+const TURN_BOUNDARY_RETRY_MS = 25;
+const TURN_BOUNDARY_WAIT_MS = 1_000;
+
+function completedTurnParent(jsonl: string, anchor: string): string | null {
+  if (!jsonl.endsWith('\n')) return null;
+  let parent: string | null = null;
+  let complete = false;
+  for (const line of jsonl.trimEnd().split('\n')) {
+    if (!line.trim()) continue;
+    let row: { uuid?: string; parentUuid?: string; type?: string; subtype?: string; isSidechain?: boolean; attachment?: { hookEvent?: string; type?: string }; message?: { stop_reason?: string } };
+    try { row = JSON.parse(line); } catch { if (!parent) continue; return null; } // @silent-fallback-ok — incomplete or clipped transcript
+    if (!row || row.isSidechain) continue;
+    const duration = row.type === 'system' && row.subtype === 'turn_duration';
+    if (!parent) {
+      if (row.uuid === anchor) { parent = anchor; complete = duration; }
+      continue;
+    }
+    if (isUnlinkedMetadata(row)) continue;
+    if (complete || !row.uuid || row.parentUuid !== parent) throw new Error('reply-boundary-unknown: transcript advanced before arming');
+    const closing = duration
+      || (row.type === 'system' && row.subtype === 'stop_hook_summary')
+      || (row.type === 'attachment' && row.attachment?.hookEvent === 'Stop')
+      || (row.type === 'attachment' && row.attachment?.type === 'deferred_tools_record')
+      || (row.type === 'assistant' && row.message?.stop_reason === 'end_turn');
+    if (!closing) throw new Error('reply-boundary-unknown: transcript advanced before arming');
+    parent = row.uuid;
+    complete = duration;
+  }
+  return complete ? parent : null;
 }
 
 export function startShadowFoldRunner(d: ShadowRunnerBootDeps): ShadowRunnerHandle {
@@ -319,26 +362,37 @@ export function startShadowFoldRunner(d: ShadowRunnerBootDeps): ShadowRunnerHand
           // the request or its reply, so nothing that scrolled out or was pasted earlier can stand in.
           const file = d.transcriptPath(raw);
           if (!file) throw new Error('reply-boundary-unknown: no transcript path');
-          const offset = (await fs.promises.stat(file)).size; // a failed stat rejects: the runner does not inject
+          let offset = (await fs.promises.stat(file)).size;
+          let parent = expectedParent;
           if (expectedParent !== undefined) {
-            const baseline = await readFrom(file, Math.max(0, offset - RUNNER_TRANSCRIPT_TAIL_BYTES), RUNNER_TRANSCRIPT_TAIL_BYTES);
-            const finalRecord = baseline?.endsWith('\n') ? baseline.trimEnd().split('\n').at(-1) : undefined;
-            if (!finalRecord || (JSON.parse(finalRecord) as { uuid?: unknown }).uuid !== expectedParent) {
-              throw new Error('reply-boundary-unknown: transcript advanced before arming');
-            }
+            const deadline = Date.now() + TURN_BOUNDARY_WAIT_MS;
+            let inspected = -1;
+            do {
+              if (offset !== inspected) {
+                inspected = offset;
+                const baseline = await readFrom(file, Math.max(0, offset - RUNNER_TRANSCRIPT_TAIL_BYTES), RUNNER_TRANSCRIPT_TAIL_BYTES, offset);
+                const candidate = baseline && completedTurnParent(baseline, expectedParent);
+                if (candidate) { parent = candidate; break; }
+              }
+              if (Date.now() >= deadline || stopped || active?.foreground.signal.aborted) {
+                throw new Error('reply-boundary-unknown: no committed turn duration');
+              }
+              await new Promise((resolve) => setTimeout(resolve, TURN_BOUNDARY_RETRY_MS));
+              offset = (await fs.promises.stat(file)).size;
+            } while (true);
           }
-          if (stopped) throw new Error('reply-boundary-unknown: runner stopped');
+          if (stopped || active?.foreground.signal.aborted) throw new Error('reply-boundary-unknown: runner stopped');
           const w = startWait(s, boundMs, onTick, marker);
           w.wait.expectedRequest = request;
-          w.wait.expectedParent = expectedParent;
+          w.wait.expectedParent = parent;
           w.wait.offset = offset;
-          return { reply: w.reply, cancel: () => w.wait.resolve(null), endEntryId: () => w.wait.endEntryId ?? null };
+          return { reply: w.reply, parentEntryId: parent, cancel: () => w.wait.resolve(null), endEntryId: () => w.wait.endEntryId ?? null };
         },
       },
       transcript: {
         read: async () => { const p = d.transcriptPath(raw); return p ? readTail(p, RUNNER_TRANSCRIPT_TAIL_BYTES) : null; },
         lastEntryId,
-        openBackgroundTasks: (jsonl) => openBackgroundTasks(jsonl),
+        openBackgroundTasks: (jsonl, bashShellAbsentAt) => openBackgroundTasks(jsonl, { bashShellAbsentAt }),
       },
       ...(d.onRow ? { log: d.onRow } : {}),
       ...(d.onDegraded ? { onDegraded: d.onDegraded } : {}),

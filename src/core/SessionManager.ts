@@ -6562,17 +6562,23 @@ rm()  { "${shimRunner}" rm  "$@"; }
    * evidence collector omits the signal (never records `background-shell` on
    * a failed probe).
    */
-  hasLiveToolShell(tmuxSession: string): boolean {
+  hasLiveToolShell(tmuxSession: string, requireObservedPane = false): boolean {
     const panePid = withSyncOp(() => execFileSync(
       this.config.tmuxPath,
       ['list-panes', '-t', `=${tmuxSession}:`, '-F', '#{pane_pid}'],
       { encoding: 'utf-8', timeout: 5000 }
     )).trim();
-    if (!panePid || !/^\d+$/.test(panePid)) return false;
+    if (!/^[1-9]\d*$/.test(panePid)) {
+      if (requireObservedPane) throw new Error('Could not identify a single pane process');
+      return false;
+    }
     const psOutput = withSyncOp(() => execFileSync(
       'ps', ['-eo', 'pid,ppid,command'],
       { encoding: 'utf-8', timeout: 5000, maxBuffer: PS_TABLE_MAX_BUFFER }
     ));
+    if (requireObservedPane && !psOutput.split('\n').some((line) => line.trimStart().split(/\s+/, 1)[0] === panePid)) {
+      throw new Error('Pane process absent from the process scan');
+    }
     return SessionManager.computeHasLiveToolShell(panePid, psOutput);
   }
 

@@ -86,6 +86,23 @@ describe('SessionManager.computeHasActiveProcesses — a tool shell wins over th
 });
 
 describe('SessionManager.hasLiveToolShell — an uninspectable tree THROWS (unknown, never "observed")', () => {
+  it('requires a confirmed pane process for the fold check', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'live-shell-probe-'));
+    const tmuxPath = path.join(dir, 'tmux');
+    fs.writeFileSync(tmuxPath, '#!/bin/sh\nprintf "0\\n"\n', { mode: 0o755 });
+    const manager = new SessionManager({
+      tmuxPath, claudePath: '/usr/local/bin/claude', projectDir: dir,
+      maxSessions: 1, protectedSessions: [], completionPatterns: [],
+    }, new StateManager(dir));
+    try {
+      expect(manager.hasLiveToolShell('fixture')).toBe(false);
+      expect(() => manager.hasLiveToolShell('fixture', true)).toThrow('Could not identify');
+    } finally {
+      manager.stopMonitoring();
+      SafeFsExecutor.safeRmSync(dir, { recursive: true, force: true, operation: 'test: remove pane fixtures' });
+    }
+  });
+
   it('throws when tmux cannot be queried', () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'live-shell-probe-'));
     try {

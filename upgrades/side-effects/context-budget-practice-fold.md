@@ -37,3 +37,11 @@ Pause the practice switch or revert the change. No conversion of stored conversa
 ## Independent review
 
 The reviewer found two unrelated edits to hook authentication headers. Both edits were reverted. The reviewer concurred with the fold-specific scope and asked the Studio rerun to verify delivery from the real generated prompt hook to the authenticated receiver. The local end-to-end case exercises the receiver's consumer directly.
+
+## Committing the turn boundary
+
+The Studio's Claude Code 2.1.332 session emitted Stop before writing the final assistant message, Stop attachment and summary, or duration. The refreshed reader waits at most one second for a linked duration record, skips known unlinked metadata, and uses the duration UUID for the request's parent. An intervening conversational record or divergent parent refuses the ask. The lock window starts at the boundary the runner actually uses. An unsupported transcript can still cause a bounded abort.
+
+A known Bash background task can lose its completion notice. Its stale start ceases to block shadow practice after 15 minutes only when a fresh process check reports no tool shell. Unknown starts and other task types remain blocking. The live process and helper checks remain active.
+
+The independent second pass found that the general process probe could report false without observing a pane. The fold now requests a strict result. Missing, malformed, ambiguous, or unobserved pane PIDs leave task evidence unknown. The reviewer concurred after the correction.

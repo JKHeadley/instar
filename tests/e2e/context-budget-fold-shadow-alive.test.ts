@@ -120,7 +120,18 @@ describe('the shadow fold runner on the production trigger path', () => {
     const raw = { id: SESSION.instarSessionId, tmuxSession: SESSION.tmuxSession, telegramTopicId: Number(T), claudeSessionId: 'c-1', framework: 'claude-code', model: 'opus' };
     const d = h.d as ShadowRunnerDeps;
     const transcript = path.join(h.stateDir, 'live-transcript.jsonl');
-    fs.writeFileSync(transcript, `${JSON.stringify({ type: 'assistant', uuid: 'e-last', message: { content: [] } })}\n`);
+    const initial = { type: 'attachment', uuid: 'deferred-tools', attachment: { type: 'deferred_tools_record' } };
+    const finalAssistant = { type: 'assistant', uuid: 'assistant-final', parentUuid: 'deferred-tools', message: { stop_reason: 'end_turn', content: [] } };
+    const stopAttachment = { type: 'attachment', uuid: 'stop-attachment', parentUuid: 'assistant-final', attachment: { type: 'hook_non_blocking_error', hookEvent: 'Stop' } };
+    const closing = [
+      { type: 'system', subtype: 'stop_hook_summary', uuid: 'stop-summary', parentUuid: 'stop-attachment' },
+      { type: 'system', subtype: 'turn_duration', uuid: 'e-last', parentUuid: 'stop-summary' },
+      { type: 'last-prompt' },
+      { type: 'data-flow-records' },
+      { type: 'cost-state' },
+    ];
+    const jsonl = (records: object[]) => records.map((record) => JSON.stringify(record)).join('\n') + '\n';
+    fs.writeFileSync(transcript, jsonl(foreground ? [initial, finalAssistant, stopAttachment] : [initial]));
     let submitted = false;
     const runner = startShadowFoldRunner({
       stateDir: h.stateDir, enabled: () => true, sessions: () => [raw], transcriptPath: () => transcript,
@@ -128,11 +139,15 @@ describe('the shadow fold runner on the production trigger path', () => {
       base: {
         coordinator: d.coordinator, holds: d.holds, inbound: d.inbound, nextCheckInAt: d.nextCheckInAt, messages: d.messages,
         archivedEntryIds: d.archivedEntryIds, artifactSignals: d.artifactSignals, packetInputs: d.packetInputs, intelligence: d.intelligence,
-        sessionOps: { exists: () => true, workState: async () => 'idle', hasLiveToolShell: () => false, hasActiveSubagents: () => false, pendingInjection: () => false, inject: (_session, request) => {
+        sessionOps: { exists: () => true, workState: async () => {
+          setTimeout(() => fs.appendFileSync(transcript, jsonl(foreground ? closing : [finalAssistant, stopAttachment, ...closing])), 50);
+          return 'idle';
+        }, hasLiveToolShell: () => false, hasActiveSubagents: () => false, pendingInjection: () => false, inject: (_session, request) => {
           submitted = true;
           if (foreground) return true;
           const wrapped = '<pasted_content id="1">\n' + request + '\n</pasted_content id="1">';
           const records = [
+            { type: 'data-flow-records' },
             { type: 'user', uuid: 'handoff-request', parentUuid: 'e-last', message: { content: wrapped } },
             { type: 'assistant', uuid: 'handoff-reply', parentUuid: 'handoff-request', message: { id: 'handoff-message', stop_reason: 'end_turn', content: [{ type: 'text', text: HANDOFF_REPLY }] } },
             { type: 'system', subtype: 'stop_hook_summary', uuid: 'handoff-stop', parentUuid: 'handoff-reply' },

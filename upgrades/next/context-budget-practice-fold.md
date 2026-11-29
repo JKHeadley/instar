@@ -4,7 +4,7 @@
 
 ## What Changed
 
-Supervised practice folds now read the complete handoff from the Claude Code transcript. They recognize the wrapper Claude Code adds to long pasted requests and check that the reply belongs to the exact request. A new message in the Telegram topic ends the practice fold and releases its restrictions before the conversation continues.
+Supervised practice folds now read the complete handoff from the Claude Code transcript. They recognize the wrapper Claude Code adds to long pasted requests and check that the reply belongs to the exact request. After a Stop signal, the fold waits briefly for Claude Code to write the turn boundary. A new message in the Telegram topic ends the practice fold and releases its restrictions before the conversation continues.
 
 ## What to Tell Your User
 
@@ -17,4 +17,4 @@ If your conversation is taking part in a supervised practice fold, you can send 
 
 ## Evidence
 
-The focused tests cover wrapped requests, exact text and transcript parent matching, and release of the practice restrictions when the next Telegram turn starts. The supervised Studio rerun is pending.
+The focused tests cover wrapped requests, the delayed transcript records seen on Studio, exact parent matching, and release of practice restrictions when the next Telegram turn starts. The supervised Studio rerun is pending.

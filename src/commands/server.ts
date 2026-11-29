@@ -37372,7 +37372,7 @@ export async function startServer(options: StartOptions): Promise<void> {
             sessionOps: {
               exists: (tmux) => sessionManager.tmuxSessionExists(tmux),
               workState: (tmux) => sessionManager.checkSessionWorkState(tmux),
-              hasLiveToolShell: (tmux) => sessionManager.hasLiveToolShell(tmux),
+              hasLiveToolShell: (tmux) => sessionManager.hasLiveToolShell(tmux, true),
               hasActiveSubagents: (cid) => subagentTracker.hasActiveSubagents(cid),
               pendingInjection: (tmux) => sessionManager.getPendingInjection(tmux) !== undefined,
               inject: (tmux, text) => sessionManager.injectMessage(tmux, text, { firstParty: { source: 'fold-handoff' } }),

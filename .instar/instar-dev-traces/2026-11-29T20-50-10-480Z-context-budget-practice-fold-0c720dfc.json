@@ -1,0 +1,21 @@
+{
+  "version": 2,
+  "slug": "context-budget-practice-fold",
+  "sessionId": "537bc337-3b86-4f09-bd72-54936138c4f7",
+  "timestamp": "2026-11-29T20:50:10.480Z",
+  "artifactPath": "upgrades/side-effects/context-budget-practice-fold.md",
+  "artifactSha256": "61808c891a7d21cc20ad5ab4049cd90037afe4d856a4f04d8056a3c89472b6f4",
+  "specPath": "docs/specs/context-budget-layered-summaries.md",
+  "coveredFiles": [
+    "src/commands/server.ts",
+    "src/core/SessionManager.ts",
+    "src/monitoring/foldCleanStop.ts",
+    "src/monitoring/foldShadowRunner.ts",
+    "src/monitoring/foldShadowRunnerBoot.ts"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "This change uses native transcript and strict process observations to admit supervised practice without allowing an intervening user turn.",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}
