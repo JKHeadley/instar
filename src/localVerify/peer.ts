@@ -259,6 +259,12 @@ export interface PeerStatus {
   helperEvents?: HelperEvent[];
   wantsBaseline?: true;
   helpers?: string[];
+  /**
+   * docs/specs/local-verify-peer-drain.md: present while the machine owner has drained this peer
+   * (it then also reports `slotBusy: true` and refuses new work). Coordinators that do not know the
+   * field ignore it; `slotBusy` alone keeps them from offering work.
+   */
+  draining?: { until: string | null; reason: string; setAt: string | null; setBy: string; untilUnreadable?: true; stale?: true };
 }
 
 const PEER_HELPER_ID = /^[A-Za-z0-9_.:-]{1,64}$/;

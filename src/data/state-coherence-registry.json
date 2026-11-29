@@ -2223,6 +2223,23 @@
       }
     },
     {
+      "category": "local-verify-peer-drain",
+      "description": "Machine-local Local Verify peer drain (docs/specs/local-verify-peer-drain.md): the machine owner's instruction that THIS machine accept no new verify, diagnosis or borrowed-helper work while what it holds finishes. One small record (until, reason, setAt, setBy), written only by POST /local-verify/peer-drain (atomic) and removed by its lift; read from disk on every acceptance decision. Machine-local by design: it describes one physical machine's availability, and every coordinator sees it through that machine's own status and acceptance.",
+      "scope": "machine-local",
+      "freshness": "live",
+      "conflictShape": "single-writer",
+      "transport": "none",
+      "paths": [
+        "state/local-verify/peer-drain.json"
+      ],
+      "grandfathered": false,
+      "retention": {
+        "class": "fixed-cardinality",
+        "maxRecords": 1,
+        "note": "At most one record; replaced on each set and removed on lift. A lapsed record is ignored (never deleted on read) until the next set or lift replaces it."
+      }
+    },
+    {
       "category": "local-verify-journal",
       "description": "local-verify completion journal: one line per verify record (repo, pr, head, base, lanes, outcome, flags, verifierVersion, policyHash), written ONLY by LocalVerifyService's completion path; the in-memory record index is rebuilt from it at boot. Plus the per-PR first-seen-closed times used for the 14-day retention. Machine-local: another machine's lease acquisition starts with an empty index and re-verifies (spec local-verify-merge-authority §2 step 6).",
       "scope": "machine-local",
