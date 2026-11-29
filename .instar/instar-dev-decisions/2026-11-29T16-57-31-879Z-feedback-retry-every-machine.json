@@ -1,0 +1,73 @@
+{
+  "ts": "2026-11-29T16:57:31.879Z",
+  "slug": "feedback-retry-every-machine",
+  "headCommit": "454e8e8ab12842ca8e0c52f7ee872b0491ac17a7",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 2,
+  "loc": 83,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/server.ts",
+      "src/core/FeedbackManager.ts"
+    ],
+    "addedLines": 81,
+    "deletedLines": 2
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "In-process retry of the existing feedback forward plus a safer save and cap in FeedbackManager; a revert fully undoes it, no state migration.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-11-29T16-52-17-815Z-feedback-retry-every-machine-a0829df4.json",
+      "hash": "bee672d30b49176f8687893fdb1d6c8b099bfd32",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/feedback-retry-every-machine.md",
+      "hash": "43ab40718f21bf5f84a15d0a2559135d5d103af5",
+      "stagedHash": "43ab40718f21bf5f84a15d0a2559135d5d103af5"
+    },
+    "spec": null,
+    "template": "a33b7e354c2b936bb350305efddc4de1f6e1d658",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "Second-pass review": {
+        "present": true,
+        "chars": 626
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/commands/server.ts",
+        "added": 3,
+        "deleted": 0,
+        "baseBlob": "885a47ed0a2016b154985ae8d4b2309a7a5a2a15",
+        "stagedBlob": "b3c299771e801bd4ec7f268b3d326c063eb23578"
+      },
+      {
+        "path": "src/core/FeedbackManager.ts",
+        "added": 78,
+        "deleted": 2,
+        "baseBlob": "a5dd765294468bb7abfa5a2a53922b4213f62839",
+        "stagedBlob": "1686f23922b158dcbe27d6409d9c3ba6ae1085d5"
+      }
+    ]
+  }
+}

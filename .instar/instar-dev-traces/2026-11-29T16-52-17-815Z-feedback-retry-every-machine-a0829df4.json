@@ -1,0 +1,23 @@
+{
+  "version": 2,
+  "slug": "feedback-retry-every-machine",
+  "sessionId": "e45492ce-e22d-4f78-85a4-a864a45e9da6",
+  "timestamp": "2026-11-29T16:52:17.815Z",
+  "artifactPath": "upgrades/side-effects/feedback-retry-every-machine.md",
+  "artifactSha256": "63a16d964a37f9ab88490f3ddcdb7a0ff7e90b5fc4c1ab46d26ae10fe90238fe",
+  "coveredFiles": [
+    "docs/eli16/feedback-retry-every-machine.eli16.md",
+    "src/commands/server.ts",
+    "src/core/FeedbackManager.ts",
+    "tests/unit/feedback-auto-retry.test.ts",
+    "upgrades/next/feedback-retry-every-machine.md",
+    "upgrades/side-effects/feedback-retry-every-machine.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "In-process retry of the existing feedback forward plus a safer save and cap in FeedbackManager; a revert fully undoes it, no state migration.",
+  "eli16Path": "docs/eli16/feedback-retry-every-machine.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/feedback-retry-every-machine.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

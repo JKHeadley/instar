@@ -16055,6 +16055,9 @@ export async function startServer(options: StartOptions): Promise<void> {
         version: startupVersion,
       });
       feedbackAnomalyDetector = new FeedbackAnomalyDetector();
+      // Every machine retries its own un-forwarded feedback: standbys run no scheduled jobs, so the
+      // feedback-retry job alone left their failed forwards unsent (2026-11-29).
+      feedback.startAutoRetry();
       console.log(pc.green('  Feedback loop enabled (with anomaly detection)'));
     }
     // Set up dispatch system with auto-dispatcher

@@ -25,6 +25,18 @@ import { decideFeedbackRetry, parseRetryAfterSeconds } from './feedbackBackoff.j
 /** Maximum number of feedback items stored locally. */
 const MAX_FEEDBACK_ITEMS = 1000;
 
+/**
+ * How often every machine retries its own un-forwarded feedback in-process. A standby machine
+ * runs no scheduled jobs, so the `feedback-retry` job (which only the lead machine runs, and which
+ * retries only that machine's own store) never retried a standby's failed forwards: the Laptop held
+ * 33 un-forwarded items from 25-28 Nov 2026 until a manual retry. The 429 backoff still applies.
+ */
+export const FEEDBACK_AUTO_RETRY_INTERVAL_MS = 30 * 60 * 1000;
+/** First in-process retry after boot, so a restart does not wait a full interval. */
+export const FEEDBACK_AUTO_RETRY_FIRST_DELAY_MS = 2 * 60 * 1000;
+/** Random extra delay on the first retry, so a fleet restarting together does not post at once. */
+export const FEEDBACK_AUTO_RETRY_FIRST_JITTER_MS = 5 * 60 * 1000;
+
 /** Default salt for pseudonym generation when no shared secret is configured. */
 const DEFAULT_PSEUDONYM_SALT = 'instar-default-salt';
 
@@ -48,6 +60,8 @@ export class FeedbackManager {
    */
   private webhookNextRetryAtMs = 0;
   private webhookConsecutive429s = 0;
+  /** One retry pass at a time: the in-process timer, the job and the route share it. */
+  private retryInFlight: Promise<{ retried: number; succeeded: number }> | null = null;
 
   constructor(config: FeedbackConfig) {
     if (config.webhookUrl) {
@@ -249,6 +263,38 @@ export class FeedbackManager {
    * Retry forwarding any un-forwarded feedback.
    */
   async retryUnforwarded(): Promise<{ retried: number; succeeded: number }> {
+    if (this.retryInFlight) return this.retryInFlight;
+    this.retryInFlight = this.retryUnforwardedOnce().finally(() => { this.retryInFlight = null; });
+    return this.retryInFlight;
+  }
+
+  /**
+   * Retry this machine's un-forwarded feedback every `intervalMs`, in-process and independent of the
+   * job scheduler (which does not run jobs on a standby machine). Returns a stop function. The timer
+   * is unref'd so it never holds the process open.
+   */
+  startAutoRetry(opts: { intervalMs?: number; firstDelayMs?: number; jitterMs?: number; onResult?: (r: { retried: number; succeeded: number }) => void } = {}): () => void {
+    const intervalMs = opts.intervalMs ?? FEEDBACK_AUTO_RETRY_INTERVAL_MS;
+    const run = () => {
+      this.retryUnforwarded().then((r) => {
+        if (r.retried > 0) console.log(`[feedback] auto-retry: ${r.succeeded}/${r.retried} forwarded`);
+        opts.onResult?.(r);
+      }).catch((err) => {
+        // @silent-fallback-ok — logged; the next interval retries again
+        console.error(`[feedback] auto-retry failed: ${err instanceof Error ? err.message : String(err)}`);
+      });
+    };
+    let interval: ReturnType<typeof setInterval> | null = null;
+    const first = setTimeout(() => {
+      run();
+      interval = setInterval(run, intervalMs);
+      interval.unref?.();
+    }, (opts.firstDelayMs ?? FEEDBACK_AUTO_RETRY_FIRST_DELAY_MS) + Math.floor(Math.random() * (opts.jitterMs ?? FEEDBACK_AUTO_RETRY_FIRST_JITTER_MS)));
+    first.unref?.();
+    return () => { clearTimeout(first); if (interval) clearInterval(interval); };
+  }
+
+  private async retryUnforwardedOnce(): Promise<{ retried: number; succeeded: number }> {
     const items = this.loadFeedback();
     const unforwarded = items.filter(f => !f.forwarded);
 
@@ -314,7 +360,19 @@ export class FeedbackManager {
     }
 
     if (succeeded > 0) {
-      this.saveFeedback(items);
+      // Re-read before writing: the network calls above can take minutes, and a submit() in that
+      // window appended a new item that the snapshot loaded at the start does not hold. Writing the
+      // snapshot back would delete it.
+      // An empty fresh read with a non-empty snapshot means the file vanished or did not parse
+      // mid-pass; keep the snapshot (with its forwarded flags) rather than write an empty store.
+      const forwardedIds = new Set(unforwarded.filter(f => f.forwarded).map(f => f.id));
+      const fresh = this.loadFeedback();
+      if (fresh.length === 0 && items.length > 0) {
+        this.saveFeedback(items);
+      } else {
+        for (const f of fresh) if (forwardedIds.has(f.id)) f.forwarded = true;
+        this.saveFeedback(fresh);
+      }
     }
 
     return { retried: attempted, succeeded };
@@ -350,7 +408,7 @@ export class FeedbackManager {
     items.push(item);
     // Cap feedback items to prevent unbounded file growth
     if (items.length > MAX_FEEDBACK_ITEMS) {
-      items = items.slice(-MAX_FEEDBACK_ITEMS);
+      items = capFeedbackItems(items, MAX_FEEDBACK_ITEMS);
     }
     this.saveFeedback(items);
   }
@@ -363,4 +421,22 @@ export class FeedbackManager {
       this.saveFeedback(items);
     }
   }
+}
+
+/**
+ * Keep at most `max` items, dropping the oldest FORWARDED ones first. An un-forwarded item is the
+ * only copy of that report, so it is dropped only when every remaining item is un-forwarded.
+ * Order is preserved.
+ */
+export function capFeedbackItems(items: FeedbackItem[], max: number): FeedbackItem[] {
+  if (items.length <= max) return items;
+  let excess = items.length - max;
+  const drop = new Set<number>();
+  for (let i = 0; i < items.length && excess > 0; i++) {
+    if (items[i].forwarded) { drop.add(i); excess--; }
+  }
+  for (let i = 0; i < items.length && excess > 0; i++) {
+    if (!drop.has(i)) { drop.add(i); excess--; }
+  }
+  return items.filter((_, i) => !drop.has(i));
 }
