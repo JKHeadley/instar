@@ -117,7 +117,7 @@ export function handoffRequestId(userText: string): string | null {
  *   error among those results (a block means the turn continues).
  * Without a marker: the newest assistant text in the tail (no completion check).
  */
-export function findHandoffReply(jsonl: string, marker: string | null, requestUuid?: string | null, expectedRequest?: string): { text: string; requestUuid: string | null } {
+export function findHandoffReply(jsonl: string, marker: string | null, requestUuid?: string | null, expectedRequest?: string): { text: string; requestUuid: string | null; endEntryId?: string } {
   type Rec = { type?: string; subtype?: string; isSidechain?: boolean; uuid?: string; parentUuid?: string | null; attachment?: { type?: string; hookEvent?: string }; message?: { id?: string; stop_reason?: string | null; content?: unknown } };
   // uuid -> what the record is, so a Stop-hook result can be followed back (through earlier result
   // records, which chain by parentUuid) to the assistant message it belongs to.
@@ -139,7 +139,9 @@ export function findHandoffReply(jsonl: string, marker: string | null, requestUu
   let matched: string | null = null;
   let lastId: string | undefined; let lastStop: string | null | undefined; let lastText = ''; let newest = '';
   let stopComplete = false; let stopBlocked = false;
-  for (const raw of jsonl.split('\n')) {
+  const lines = jsonl.split('\n');
+  if (expectedRequest !== undefined) lines.pop(); // A committed record ends in a newline.
+  for (const raw of lines) {
     if (!raw.trim()) continue;
     let rec: Rec;
     try { rec = JSON.parse(raw) as Rec; tornTail = false; } catch { tornTail = true; continue; } // @silent-fallback-ok — a torn line; a torn LAST line keeps the read pending
@@ -170,7 +172,15 @@ export function findHandoffReply(jsonl: string, marker: string | null, requestUu
     }
     // After the turn closes, the selected message is frozen, but Stop results linked to it still count.
     if (rec.type === 'system' && rec.subtype === 'stop_hook_summary') {
-      if (lastId !== undefined && ownerMessage(rec.parentUuid) === lastId) stopComplete = true;
+      if (lastId !== undefined && ownerMessage(rec.parentUuid) === lastId) {
+        if (expectedRequest !== undefined) {
+          if (state === 'in-turn' && rec.uuid && lastStop === 'end_turn' && !stopBlocked && lastText) {
+            return { text: lastText, requestUuid: matched, endEntryId: rec.uuid };
+          }
+        } else {
+          stopComplete = true;
+        }
+      }
       continue;
     }
     if (state === 'closed' && !(rec.type === 'attachment' && rec.attachment?.hookEvent === 'Stop')) continue;
@@ -241,7 +251,7 @@ export function startShadowFoldRunner(d: ShadowRunnerBootDeps): ShadowRunnerHand
    * One record per wait, so the request marker, the timer and completion live together. `marker` is the
    * fold id the injected request carries; the reply is the assistant text after the session's copy of it.
    */
-  interface Wait { resolve: (text: string | null) => void; marker: string | null; expectedRequest?: string; requestUuid: string | null; offset: number | null; claimed: boolean; recheck: boolean; freshStop: boolean; done: boolean }
+  interface Wait { resolve: (text: string | null) => void; marker: string | null; expectedRequest?: string; endEntryId?: string; requestUuid: string | null; offset: number | null; claimed: boolean; recheck: boolean; freshStop: boolean; done: boolean }
   const waiters = new Map<string, Wait>();
 
   const live = (s: RunnerSessionLike): LiveTopicSession | null => {
@@ -304,7 +314,7 @@ export function startShadowFoldRunner(d: ShadowRunnerBootDeps): ShadowRunnerHand
           const w = startWait(s, boundMs, onTick, marker);
           w.wait.expectedRequest = request;
           w.wait.offset = offset;
-          return { reply: w.reply, cancel: () => w.wait.resolve(null) };
+          return { reply: w.reply, cancel: () => w.wait.resolve(null), endEntryId: () => w.wait.endEntryId ?? null };
         },
       },
       transcript: {
@@ -349,6 +359,7 @@ export function startShadowFoldRunner(d: ShadowRunnerBootDeps): ShadowRunnerHand
           // Continuity: once the request entry is matched, later reads accept only that same entry.
           const found = findHandoffReply(tail, w.marker, w.requestUuid, w.expectedRequest);
           if (found.requestUuid && !w.requestUuid) w.requestUuid = found.requestUuid;
+          w.endEntryId = found.endEntryId;
           return found.text;
         });
       let retries = 0;
@@ -361,7 +372,7 @@ export function startShadowFoldRunner(d: ShadowRunnerBootDeps): ShadowRunnerHand
           // Accept a reply only when two reads a moment apart agree: a message written as several
           // records (or a record still being written) is never taken half-done.
           if (w.recheck) return attempt(); // a Stop arrived during this read: confirm against a fresh snapshot
-          if (text && text === candidate) return w.resolve(text);
+          if (text && (w.endEntryId || text === candidate)) return w.resolve(text);
           if (text) { candidate = text; setTimeout(() => { if (!w.done) attempt(); }, STABLE_REPLY_CONFIRM_MS); return; }
           candidate = '';
           // Not answered yet (a late Stop from an earlier turn, a turn still running, or a transcript

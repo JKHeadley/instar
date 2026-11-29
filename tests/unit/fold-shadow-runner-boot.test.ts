@@ -58,7 +58,7 @@ function harness(o: { enabled?: boolean } = {}) {
     if (msg !== undefined && sessions.some((x) => x.id === iid)) {
       fs.appendFileSync(tpath(iid), JSON.stringify({ type: 'user', uuid: `request-${iid}`, message: { content: '[internal: context-budget handoff request, fold fold-T, request fold-T-r0; not from the operator]' } }) + '\n'
         + JSON.stringify({ type: 'assistant', uuid: `hu-${iid}-${msg.length}`, parentUuid: `request-${iid}`, message: { id: `h-${Math.random()}`, stop_reason: 'end_turn', content: [{ type: 'text', text: msg }] } }) + '\n'
-        + JSON.stringify({ type: 'system', subtype: 'stop_hook_summary', parentUuid: `hu-${iid}-${msg.length}` }) + '\n');
+        + JSON.stringify({ type: 'system', subtype: 'stop_hook_summary', uuid: 'summary', parentUuid: `hu-${iid}-${msg.length}` }) + '\n');
     }
     cb?.({ instar_session_id: iid, ...(msg ? { last_assistant_message: msg } : {}) });
   };
@@ -89,7 +89,7 @@ describe('startShadowFoldRunner', () => {
     const line = (type: string, text?: string) => JSON.stringify(type === 'user'
       ? { type, uuid: 'request', message: { content: text } }
       : { type, uuid: `u${k}`, parentUuid: 'request', message: { id: `r${k++}`, stop_reason: text === undefined ? 'tool_use' : 'end_turn', content: text === undefined ? [{ type: 'tool_use', name: 'Read' }] : [{ type: 'text', text }] } }) + '\n'
-      + (type === 'assistant' && text !== undefined ? JSON.stringify({ type: 'system', subtype: 'stop_hook_summary', parentUuid: `u${k - 1}` }) + '\n' : '');
+      + (type === 'assistant' && text !== undefined ? JSON.stringify({ type: 'system', subtype: 'stop_hook_summary', uuid: 'summary', parentUuid: `u${k - 1}` }) + '\n' : '');
     const commentary = () => JSON.stringify({ type: 'assistant', message: { id: `r${k++}`, stop_reason: 'tool_use', content: [{ type: 'text', text: "I'll check" }] } }) + '\n';
     const request = line('user', '[internal: context-budget handoff request, fold fold-T, request fold-T-r0; not from the operator]');
     let cb: ((p: Record<string, unknown>) => void) | null = null;
@@ -180,7 +180,7 @@ describe('startShadowFoldRunner', () => {
     const rec = (text: string, uuid: string) => JSON.stringify({ type: 'assistant', uuid, parentUuid: uuid === 'sp1' ? 'request' : 'sp1', message: { id: 'split', stop_reason: 'end_turn', content: [{ type: 'text', text }] } }) + '\n';
     r.fs.appendFileSync(r.file, r.request + rec('part one', 'sp1'));
     r.stop(); // between the two appends
-    setTimeout(() => r.fs.appendFileSync(r.file, rec('part two', 'sp2') + JSON.stringify({ type: 'system', subtype: 'stop_hook_summary', parentUuid: 'sp2' }) + '\n'), 600);
+    setTimeout(() => r.fs.appendFileSync(r.file, rec('part two', 'sp2') + JSON.stringify({ type: 'system', subtype: 'stop_hook_summary', uuid: 'summary', parentUuid: 'sp2' }) + '\n'), 600);
     for (let i = 0; i < 200 && awaitedReply === undefined; i++) await new Promise((res) => setTimeout(res, 10));
     expect(awaitedReply).toBe('part one\n\npart two');
   });

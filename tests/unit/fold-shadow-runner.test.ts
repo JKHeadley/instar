@@ -127,7 +127,7 @@ describe('runShadowFoldOnStop', () => {
       const h = harness();
       const order: string[] = [];
       let cancelled = 0;
-      h.d.session.armTurnWait = async () => { order.push('arm'); return { reply: new Promise<string | null>(() => undefined), cancel: () => { cancelled++; } }; };
+      h.d.session.armTurnWait = async () => { order.push('arm'); return { reply: new Promise<string | null>(() => undefined), cancel: () => { cancelled++; }, endEntryId: () => null }; };
       h.d.session.inject = async () => { order.push('inject'); if (mode === 'throw') throw new Error('tmux gone'); return false; };
       await runSampled(h.d).catch(() => null);
       expect(order).toEqual(['arm', 'inject']);

@@ -96,7 +96,7 @@ export interface ShadowRunnerDeps {
      * ties the reply to this attempt. Optional: without it the runner
      * falls back to awaitTurnEnd after the inject.
      */
-    armTurnWait?(s: LiveTopicSession, boundMs: number, onTick: () => void, request: string): Promise<{ reply: Promise<string | null>; cancel: () => void }>;
+    armTurnWait?(s: LiveTopicSession, boundMs: number, onTick: () => void, request: string): Promise<{ reply: Promise<string | null>; cancel: () => void; endEntryId: () => string | null }>;
   };
   transcript: {
     /** The session's transcript text (bounded read), or null. */
@@ -223,7 +223,10 @@ export async function runShadowFoldOnStop(d: ShadowRunnerDeps, s: LiveTopicSessi
     const archived = d.archivedEntryIds(s.topicKey);
     const t0 = d.now();
     const fromEntry = jsonl ? d.transcript.lastEntryId(jsonl) : null;
-    if (fromEntry) d.coordinator.setLockWindow(s.topicKey, foldId, { fromEntry });
+    if (fromEntry && !d.coordinator.setLockWindow(s.topicKey, foldId, { fromEntry })) {
+      return end('aborted', 'from-entry-refused');
+    }
+    let committedEndEntry: string | null = null;
     let questions: string[] | undefined;
     let sendBacks = 0;
     let handoff: Handoff | null = null;
@@ -240,7 +243,7 @@ export async function runShadowFoldOnStop(d: ShadowRunnerDeps, s: LiveTopicSessi
       // Each request carries its own id, so a reply to an earlier request in this fold can never answer this one.
       const requestId = `${foldId}-r${calls.handoffTurns}`;
       const request = buildHandoffRequest({ foldId, messages, questions, requestId });
-      let armed: { reply: Promise<string | null>; cancel: () => void } | null = null;
+      let armed: { reply: Promise<string | null>; cancel: () => void; endEntryId: () => string | null } | null = null;
       if (d.session.armTurnWait) {
         // Without a known transcript boundary the reply cannot be told from older records: do not inject.
         try { armed = await d.session.armTurnWait(s, RUNNER_DEFAULTS.handoffBoundMs, onTick, request); }
@@ -252,6 +255,10 @@ export async function runShadowFoldOnStop(d: ShadowRunnerDeps, s: LiveTopicSessi
       if (!injected) { armed?.cancel(); return end('aborted', 'inject-failed'); }
       const reply = armed ? await armed.reply : await d.session.awaitTurnEnd(s, RUNNER_DEFAULTS.handoffBoundMs, onTick);
       if (reply === null) { recordBackoff(d.stateDir, s.topicKey, d.now()); return end('declined', 'handoff-timeout'); }
+      if (armed) {
+        committedEndEntry = armed.endEntryId();
+        if (!committedEndEntry) return end('aborted', 'reply-endpoint-unknown');
+      }
       const parsed = parseHandoff(reply);
       if (!parsed.ok) { recordBackoff(d.stateDir, s.topicKey, d.now()); return end('declined', `handoff-unparseable: ${parsed.reason}`); }
       handoff = parsed.value;
@@ -273,9 +280,11 @@ export async function runShadowFoldOnStop(d: ShadowRunnerDeps, s: LiveTopicSessi
       break;
     }
     durations.handoff = d.now() - t0;
-    const after = await d.transcript.read(s);
-    const toEntry = after ? d.transcript.lastEntryId(after) : null;
-    if (toEntry) d.coordinator.setLockWindow(s.topicKey, foldId, { toEntry });
+    const after = committedEndEntry ? null : await d.transcript.read(s);
+    const toEntry = committedEndEntry ?? (after ? d.transcript.lastEntryId(after) : null);
+    if (toEntry && !d.coordinator.setLockWindow(s.topicKey, foldId, { toEntry })) {
+      return end('aborted', 'to-entry-refused');
+    }
 
     // 6. Release the live session at once, then shadow-probing (§9.3 step 0).
     d.holds.release(s.topicKey, foldId);

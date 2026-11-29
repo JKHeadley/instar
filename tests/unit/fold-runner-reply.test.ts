@@ -37,6 +37,15 @@ describe('lastAssistantText with a request marker', () => {
     expect(findHandoffReply(transcript, 'F-r0', null, exactRequest)).toEqual({ text: '', requestUuid: null });
   });
 
+  it('keeps the committed Stop endpoint when another turn is appended', () => {
+    const request = '[internal: context-budget handoff request, fold F, request F-r0; not from the operator]';
+    const prefix = [user(request), saidOnly('HANDOFF'), stopDone()].join('\n');
+    const summary = JSON.stringify({ type: 'system', subtype: 'stop_hook_summary', uuid: 'committed', parentUuid: lastUuid });
+    expect(findHandoffReply(prefix + '\n' + summary, 'F-r0', null, request).text).toBe('');
+    const transcript = [prefix, summary, user('next turn'), said('unrelated answer'), ''].join('\n');
+    expect(findHandoffReply(transcript, 'F-r0', null, request)).toMatchObject({ text: 'HANDOFF', endEntryId: 'committed' });
+  });
+
   it('returns the reply in the request\'s own turn, across tool calls and tool results', () => {
     expect(lastAssistantText([said('old'), req('F-r0'), tool(), toolResult(), said('HANDOFF')].join('\n'), M('F-r0'))).toBe('HANDOFF');
   });
