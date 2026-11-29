@@ -34,7 +34,7 @@ The in-flight marker (`withSyncOp`) cannot help. The detector's interval callbac
 
 A new module, `BlockingIntervalLog`, keeps two things in memory:
 
-- **Per-tick accumulators.** For each kind (`git-network`, `git-local`, `tmux`), the total time spent in synchronous subprocess calls since the detector's last tick, with no lower threshold.
+- **Per-tick accumulators.** For each kind (`git-network`, `git-local`, `tmux`) and each caller label, the total time and count of synchronous subprocess calls since the detector's last tick, with no lower threshold. Caller labels come from a fixed set of call sites, so this is bounded, and no caller's time is ever reported without its name.
 - **A ring of the 32 most recent named entries over 1 second.** Each entry holds the kind, a caller label, the start and end on the monotonic clock (wall clock for the log), and the outcome.
 
 `SafeGitExecutor.execSync` and `readSync` are wrapped to write both, and so are the existing tmux `withSyncOp` sites. Async calls write neither, because they do not block the thread. `GitSyncManager.gitExec` today passes the same `operation` string for every call. It now takes a caller label from its caller, for example `lease.casWrite.push` or `registry-sync.push`.
@@ -42,7 +42,7 @@ A new module, `BlockingIntervalLog`, keeps two things in memory:
 When `SleepWakeDetector` sees a gap, it logs a diagnosis next to its existing verdict:
 
 - the time inside the gap that overlapped instrumented synchronous calls, and that fraction. This is overlap, not proof of cause: a starved or suspended process also overlaps whatever call was outstanding;
-- the ring entries that overlap the gap;
+- the per-label totals inside the gap, so a burst of short calls is named by caller, and the ring entries (calls over 1 second) that overlap it, with their start and end times;
 - how many named entries were lost if the ring wrapped since the last tick;
 - `blocking-interval: unknown` if the process started inside the gap;
 - when the fraction is low, the words `unattributed (CPU starvation, suspend, or synchronous work outside subprocess calls)`, so a reader is not misled by a small number.
@@ -68,7 +68,9 @@ Because this is a total order on records, any number of replicas merging any num
 
 **Signatures and nonces in the merge.** `mergeLease` does not verify signatures, today or after this change. A same-holder, same-epoch record with a forged higher nonce would win the merge. The coordinator's signature checks on the lease it reads are unchanged, so this is the same exposure as today's forged higher epoch: anyone who can write to the remote can already do that. The nonce is restart-safe. `nextNonce()` is the larger of its counter plus one and wall-clock milliseconds, seeded from this machine's own verified lease. It is not the registry `syncSequence` that round 7 found going backwards.
 
-**Mixed pool.** An un-upgraded machine still breaks ties by signature, so until the whole pool runs this release, the same conflict can resolve differently on an old machine. The fix is complete once every machine has it. Until then it removes the problem on upgraded machines, which is where git-sync conflicts are resolved for their own copies.
+**Different holders at one epoch.** The merge does not decide who won an epoch. The compare-and-swap at write time did, and a contested tie is resolved by `advanceEpochForContestedWin` moving to a higher epoch, which the merge then keeps on epoch alone. Until then the machine-id rule only has to make every machine keep the same record.
+
+**Mixed pool.** An un-upgraded machine still breaks ties by signature. Until the whole pool runs this release, an old machine resolving a conflict can republish an older re-sign of the same lease. That is bounded: the holder's next re-sign has a higher nonce and supersedes it within one renew interval, and the coordinator acts on its own fresh renewals through `selfIssued` either way. The fix is complete once every machine has it.
 
 ### 2.3 The four untimed spawn calls
 
@@ -79,9 +81,9 @@ Each of the four `new-session` calls now:
 Only a timeout error takes the new path. Any other tmux error keeps today's handling. On a timeout, the spawn runs `show-environment -t =<name> INSTAR_SESSION_ID`, with a 5-second limit, also enforced with `SIGKILL`. The worst case on the thread is therefore 15 seconds. That is far below the roughly 60 seconds of failed health checks after which the supervisor restarts the server.
 
 - **The value equals this attempt's id.** tmux created this spawn's session slowly, and the spawn continues as a success.
-- **Anything else** (absent session, a different id, or a session from before the id existed) **means the spawn failed** with the existing "Failed to create tmux session" error. A session from someone else, including a same-name session from another spawn, is never mistaken for this one.
+- **Anything else** (absent session, a different id, or the lookup itself timed out) means creation is **unconfirmed**. The spawn returns the existing "Failed to create tmux session" error to its caller, so the caller's existing failure handling runs, and it logs the outcome as `unconfirmed`, not as a definite failure.
 
-There is no recheck sleep, so nothing waits on the thread beyond the two bounded tmux calls. There is no late `kill-session`. Session names are stable per topic or job (`tmuxNameFor`), so a late kill could hit a legitimate respawn. If tmux creates the session after a failure, the existing duplicate-session handling deals with it on the next spawn, as it does with any orphan today.
+**Resolving an unconfirmed spawn, off the thread.** For each unconfirmed spawn, one async check runs 30 seconds later through the async tmux path, never blocking the thread. If a session with that name now carries this attempt's `INSTAR_SESSION_ID`, it is this attempt's late session, nobody adopted it, and it is killed and logged as `spawn-late-created`. Because the check matches the attempt id, it can never kill a different spawn's session under the same name, which is why there is no name-only late kill. If no session with this attempt's id exists, the attempt is logged as `spawn-failed`. Either way the outcome ends known, and nothing waits on the thread beyond the two bounded tmux calls.
 
 All four sites are inside `try` blocks today, so a thrown failure reaches the existing failure path.
 
@@ -104,19 +106,23 @@ All four sites are inside `try` blocks today, so a thrown failure reaches the ex
   - Three same-epoch records (two from holder A with different nonces, one from holder B), merged in all six orders, give one winner.
   - A shortened window with a higher nonce beats the longer window with a lower one.
   - `resolveRegistryConflict` with two re-signs keeps the higher nonce.
-- **Spawn (real tmux, throwaway agent):** a wrapper script that ignores `SIGTERM` and sleeps 30 seconds stands in for `tmux new-session`. The thread resumes within 10 seconds plus a small margin, measured by a 100 ms timer. The same check runs for `show-environment`.
+- **Spawn (real tmux, throwaway agent):**
+  - A wrapper that ignores `SIGTERM` and sleeps 30 seconds stands in for `tmux new-session`, with a prompt identity lookup. The thread resumes within 10 seconds plus a 500 ms margin, measured by a 100 ms timer.
+  - A stalled `show-environment` alone resumes within 5 seconds plus the margin.
+  - Both stalled together resume within 15 seconds plus the margin.
+  - A wrapper that creates the session at 12 seconds is logged `spawn-late-created` and killed by the async check. A same-name session from another attempt is left alone.
 - **Spawn (unit, fake tmux):**
   - A timeout where the session carries this attempt's id continues.
-  - A same-name session with another id, or none, fails.
-  - An absent session fails, and nothing is killed.
+  - A same-name session with another id, none, or a timed-out lookup is unconfirmed, and the async check resolves it.
+  - The async check kills only a session carrying this attempt's id.
   - A non-timeout tmux error keeps today's path.
 
 Every test file touched is run whole on the exact pushed tree before a test-line slot is requested.
 
 ## 5. Rollout and observation
 
-- All three parts ship on for everyone, with no switch.
-  - The diagnosis only adds log lines.
+- The merge fix and the spawn bounds ship on for everyone, with no switch.
+- The diagnosis is behind the dev-gated switch `monitoring.blockingDiagnosis`: omitted means live on development agents and dark on the fleet. It graduates to the fleet at the 2026-12-15 review on the evidence in the maturation plan. When dark, the wrapping and accumulators are skipped entirely, so the fleet pays nothing until it graduates.
   - The merge fix keeps each holder's latest re-sign on upgraded machines.
   - The spawn timeouts bound calls that had no bound.
 - **Rollback** is a release revert. None of the parts writes new durable state, so a revert leaves nothing behind.
@@ -130,9 +136,9 @@ Every test file touched is run whole on the exact pushed tree before a test-line
 | decision point | classification | detail |
 |---|---|---|
 | Same-epoch lease order in mergeLease | invariant; basis: irreversible-consequence; evidence: the signature-bytes tie can keep an older re-sign (a long window the coordinator shortened, or a tombstoned lease), and a pairwise rule can diverge across three replicas | total order: epoch, holder, nonce, signature |
-| Blocking diagnosis | judgment-candidate; floor: no diagnosis; arbiter: accumulators with no threshold, a ring of 32 named entries over 1 s, covered fraction logged | changes nothing the server does |
+| Blocking diagnosis | judgment-candidate; floor: no diagnosis; arbiter: per-kind and per-caller accumulators with no threshold, a ring of 32 timed entries over 1 s (a 44 s freeze holds at most about eight such calls), covered fraction logged | changes nothing the server does |
 | Line thresholds | judgment-candidate; floor: no line; arbiter: every synchronous network git call gets start and end lines, and local calls get an end line over 2 s | server process only |
-| Spawn client timeout | judgment-candidate; floor: today's unbounded wait; arbiter: 10 s, then the session's attempt id decides success or failure; no recheck sleep and no late kill | four new-session calls |
+| Spawn client timeout | judgment-candidate; floor: today's unbounded wait; arbiter: 10 s creation and 5 s lookup, each SIGKILL-enforced (worst case 15 s on the thread, a quarter of the roughly 60 s supervisor window), then the attempt id decides success or unconfirmed; an async check 30 s later resolves unconfirmed, killing only this attempt's session | four new-session calls |
 | Spawn attempt identity | invariant; basis: enumerable-domain; evidence: the session either carries this attempt's id or it does not; a creation-time check cannot tell same-second or concurrent same-name sessions apart | INSTAR_SESSION_ID, already set at creation |
 
 ## Multi-machine posture
@@ -149,7 +155,7 @@ Every test file touched is run whole on the exact pushed tree before a test-line
 2. The diagnosis changes no verdict and no recovery. Decided.
 3. `mergeLease` uses a total order: epoch, holder, nonce, signature. Decided.
 4. The spawn calls carry an attempt id and get a 10 s client timeout. The attempt id decides the result. There is no recheck sleep and no late kill. Decided (CoS ea5bedff).
-5. Everything ships on, with no switch, because each part only adds logging, keeps the newest record, or bounds an unbounded call. Decided.
+5. The merge fix and spawn bounds ship on with no switch. The diagnosis is dev-gated (`monitoring.blockingDiagnosis`) and graduates at the 2026-12-15 review. Decided.
 
 ## Open questions
 
@@ -157,14 +163,14 @@ Every test file touched is run whole on the exact pushed tree before a test-line
 
 ## Maturation plan
 
-- **dark-window:** not applicable: every part ships on, because each one only logs, keeps each holder's latest re-sign, or bounds an unbounded call.
+- **dark-window:** the diagnosis is dark on the fleet until the 2026-12-15 review. The merge fix and the spawn bounds ship on, because they only keep the newest record or bound an unbounded call.
 - **test-agent-live:** a spawn on a throwaway agent with a tmux wrapper that delays `new-session` past 10 s, and a `resolveRegistryConflict` run on two real clones.
 - **dev-agent-live:** Echo's Studio and M5 from release. Check the first diagnosis line on the next logged gap.
-- **graduation criterion:** not applicable: no switch to graduate. A review on 2026-12-15, registered as a tracked commitment when the PR merges, counts two things on development agents:
+- **graduation criterion:** the diagnosis graduates when development agents show at least one logged gap carrying a diagnosis line, with no measurable event-loop overhead (p99 event-loop delay on the Studio within 5 percent of the week before). A review on 2026-12-15, registered as a tracked commitment when the PR merges, decides it and also counts two things on development agents:
   - diagnosis lines on logged gaps;
   - same-holder same-epoch registry conflicts and which record was kept.
-- **fleet:** on at release, with the rest of the release.
-- **ladder:** not applicable: on-by-default diagnosis, merge and spawn fixes with no switch.
+- **fleet:** the merge fix and spawn bounds at release; the diagnosis when the 2026-12-15 review graduates it.
+- **ladder:** monitoring.blockingDiagnosis
 
 ## 6. Applicability, alternatives and sunset
 
