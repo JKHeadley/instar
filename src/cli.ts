@@ -2877,6 +2877,21 @@ program
     process.exit(exitCode);
   });
 
+// ── `instar graph-recreate <step>` — graph-owner-groups-recreate per-machine steps (Stewardship turns) ──
+
+program
+  .command('graph-recreate <step>')
+  .description('Conversations group re-creation steps: hold, build-plan, open-intake, close-intake, send-plan, propose, stay-down, recheck-source, set-aside, config, clear-stay-down, decide, undo, reset, close, status')
+  .option('--run <id>', 'Run id').option('--out <file>', 'Plan output file').option('--plan <file>', 'Plan file to send')
+  .option('--to <machineId>', 'Target machine').option('--url <base>', 'Target base URL').option('--from <machineId>', 'Allowed plan source')
+  .option('--rollback', 'Undo after this machine started on the new config (Chief of Staff decision)').option('--members <ids>', 'Comma-separated member ids (propose: id=Name pairs)').option('--manifest-hash <hash>', 'Signed manifest hash')
+  .option('--on', 'Turn the hold on (hold step)').option('--decision <forward|undo>', 'The creator\'s decision for this member (decide step)')
+  .action(async (step: string, opts: { run?: string; out?: string; plan?: string; to?: string; url?: string; from?: string; rollback?: boolean; decision?: string; members?: string; manifestHash?: string; on?: boolean }) => {
+    const { runGraphRecreate } = await import('./commands/graphRecreate.js');
+    const stateDir = path.resolve(process.cwd(), '.instar');
+    process.exit(await runGraphRecreate(step, { stateDir, runId: opts.run, out: opts.out, plan: opts.plan, to: opts.to, url: opts.url, from: opts.from, rollback: opts.rollback, decision: opts.decision, members: opts.members, manifestHash: opts.manifestHash, on: opts.on }));
+  });
+
 // ── `instar dev:claim-check [paths...]` — pre-build parallel-claim advisory ──
 
 program

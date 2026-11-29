@@ -15,6 +15,8 @@
  * binary resolution failures, restart loops).
  */
 
+import { readStayDown, reconcileAfterStayDown, expiredStayDownAction, clearStayDown, STAY_DOWN_CAPABILITY } from '../core/GraphOwnerRecreateStayDown.js';
+import { MachineIdentityManager } from '../core/MachineIdentity.js';
 import { removeActiveRestartRequestFile } from '../core/restartRequestFile.js';
 import { describeRestartRequester, recordRestartRequest } from '../core/restartRequestAttribution.js';
 import { markRestartAdmissionTimeout, restartAdmissionTimedOut } from '../core/plannedRestartAdmissionTimeout.js';
@@ -578,7 +580,37 @@ export class ServerSupervisor extends EventEmitter {
   /**
    * Get supervisor status.
    */
+  /**
+   * The stay-down gate (graph-owner-groups-recreate §2.5). An active marker keeps the server down. An expired one
+   * means preparation overran: every journaled step is undone first (fencing any paused preparation worker, the
+   * outcome persisted) and only then may it start.
+   * A marker that is malformed, too far out, or names no set-aside run is ignored and logged.
+   */
+  private stayDownAllowsStart(): boolean {
+    const sd = readStayDown(this.stateDir!);
+    if (sd.state === 'active') { console.log(`[Supervisor] stay-down marker for ${sd.runId} active until ${new Date(sd.expiresAt).toISOString()} — not starting the server`); return false; }
+    if (sd.state === 'ignored') { console.warn(`[Supervisor] stay-down marker ignored: ${sd.reason}`); return true; }
+    if (sd.state === 'expired') {
+      const action = expiredStayDownAction(this.stateDir!, sd);
+      if (action === 'hold') { console.log(`[Supervisor] stay-down for ${sd.runId} expired — waiting for the creator's forward/undo decision (default undo 10 minutes after expiry); not starting the server`); return false; }
+      if (action === 'forward') { clearStayDown(this.stateDir!); console.log(`[Supervisor] stay-down for ${sd.runId}: creator decided forward — starting the server on the new config`); return true; }
+      try {
+        const identity = new MachineIdentityManager(this.stateDir!);
+        const outcome = reconcileAfterStayDown(this.stateDir!, { encryptionPublicKeyBase64: identity.loadIdentity().encryptionPublicKey, encryptionPrivateKey: identity.loadEncryptionKey() }, action === 'undo' ? 'creator-undo' : 'creator-decision-timeout');
+        console.log(`[Supervisor] stay-down for ${sd.runId}: ${action === 'undo' ? 'creator decided undo' : 'no creator decision within 10 minutes, undoing by default'} — every journaled step ${outcome}; starting the server on its old state`);
+      } catch (err) {
+        // Not restored: stay down rather than start on a half-moved state. The reason is in the attention file,
+        // which the agent reads with `instar graph-recreate status`; each later tick tries the undo again.
+        console.error(`[Supervisor] stay-down undo failed, staying down: ${err instanceof Error ? err.message : String(err)}`);
+        return false;
+      }
+    }
+    return true;
+  }
+
   getStatus(): {
+    /** Capabilities this RUNNING lifeline honours, read live (graph-owner-groups-recreate readiness). */
+    capabilities: string[];
     running: boolean;
     healthy: boolean;
     restartAttempts: number;
@@ -603,6 +635,7 @@ export class ServerSupervisor extends EventEmitter {
     const inMaintenanceWait = this.maintenanceWaitStartedAt > 0;
     const inWakeTransition = Date.now() < this.wakeTransitionUntil;
     return {
+      capabilities: [STAY_DOWN_CAPABILITY],
       running: this.isRunning,
       healthy: this.healthy,
       restartAttempts: this.restartAttempts,
@@ -1153,6 +1186,8 @@ export class ServerSupervisor extends EventEmitter {
   private spawnServer(): boolean {
     if (this.detached) { console.log('[Supervisor] spawnServer() after detach — refusing to touch the server session'); return false; }
     if (!this.tmuxPath) return false;
+    // graph-owner-groups-recreate §2.5 step 6.1: a set-aside keeps this server down while the lifeline stays up.
+    if (this.stateDir && !this.stayDownAllowsStart()) return false;
 
     // An interrupted two-rename update can leave the validated candidate
     // unpromoted. Restore the previous runnable install before any heal/spawn.

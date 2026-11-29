@@ -3,6 +3,7 @@ import {DegradationReporter} from '../monitoring/DegradationReporter.js';
  * all-member commit path as delegation. No body field supplies owner authority.
  * Spec: conversation-effort-hierarchy-v3 §3.1–3.3, §7.2, §7.5, increment C.
  */
+import type {StepOutcome as RecreateStepOutcome} from '../core/GraphOwnerRecreateReplay.js';
 import crypto from 'node:crypto';
 import {verifiedEntityName} from '../messaging/shared/channelIdentity.js';
 import type {Request} from 'express';
@@ -224,6 +225,60 @@ export class ConversationGraphOwnerChanges {
    return{status:200,body:{subject:change.subject,parent:change.parent,replacesPlacementEventIds:heads,
     eligible:allowed,...(!allowed?{reason:eligibility.eligible?'project-scope':eligibility.reason}:{}),revision:graph.revision}};
   }catch{return failure(503,'conversation-graph-unavailable');}
+ }
+ /**
+  * graph-owner-groups-recreate §2.6: the re-creation run's server-side submit. Same record-and-promote path as an
+  * owner's phone change, but the admission is the owner-device admission captured when the owner approved the
+  * manifest on the phone, and the record names that stored approval, which promotion re-verifies. No HTTP
+  * request: the caller has re-verified the approval and the exact plan step just before calling.
+  */
+ async submitForRecreateRun(input:{requestId:string;change:GraphOwnerChange;principalKey:string;
+  admission:{kind:'owner-device';deviceId:string;identity:{keyHash:string;userId:string|null;role:'owner'}};recreateApprovalId:string;isCurrent():boolean}):Promise<GraphQueuedIntentView>{
+  if(!/^[A-Za-z0-9_.:-]{8,160}$/.test(input.requestId))throw new Error('invalid-request-id');
+  // Promotion needs the owner admission (which re-verifies the approval). Without it nothing could ever commit: refuse now.
+  if(!this.options.resolveQueuedOwner)throw new Error('graph-owner-recreate-admission-unavailable');
+  const key=this.key(input.principalKey,input.requestId),change=input.change;
+  let headerId=change.kind==='set-effort-title'?this.options.runtime.erasureHeaderId(change.effort):null;
+  if(change.kind==='set-effort-title'&&!headerId){
+   const local=await this.options.runtime.localOwnerIntents(input.principalKey);
+   headerId=local.find(item=>item.createdEffort&&nodeKey(item.createdEffort.ref)===nodeKey(change.effort)&&item.mayServeDetails())?.createdEffort?.headerId??null;
+  }
+  if(change.kind==='set-effort-title'&&!headerId)throw new Error('conversation-graph-not-current');
+  let queued=await this.options.runtime.recordLocalOwnerIntent({idempotencyKey:key,requestId:input.requestId,principalKey:input.principalKey,
+   grantVersion:canonicalHash(input.admission),admission:input.admission,surface:'mobile',change,recreateApprovalId:input.recreateApprovalId,...(headerId?{headerId}:{})},input.isCurrent);
+  if(await this.options.runtime.refreshReadiness()){
+   try{await this.options.runtime.promoteQueuedOwnerIntent(key,input.principalKey,(intent,token)=>this.promoteLocal(intent,token));}
+   catch(error){/* @silent-fallback-ok: a durably recorded run change stays pending when promotion is unavailable; the run polls its state */this.options.runtime.noteQueuedPromotionFailure(error);}
+   queued=await this.options.runtime.localOwnerIntent(key,input.principalKey)??queued;
+  }
+  return queued;
+ }
+ /**
+  * graph-owner-groups-recreate §2.6: the state of one run step, by the same rule the owner's status page uses.
+  * Committed only once every member has the commit proof; a refused or canceled change is refused with its code.
+  * The placement event id is the one a later main-conversation step must name (core.eventId).
+  */
+ /** graph-owner-groups-recreate §2.6: current placement heads of a conversation, from the same verified projection owner changes are judged against. */
+ recreatePlacementHeads(ref:NodeRef):string[]{return [...(this.snapshot().graph.placementHeads.get(nodeKey(ref))??[])];}
+ /** graph-owner-groups-recreate §2.6: re-establish readiness after the graph answered not-ready (the run then retries). */
+ async recreateRefreshReadiness():Promise<boolean>{try{return await this.options.runtime.refreshReadiness();}catch{return false;}} // @silent-fallback-ok: false means not ready; the run waits within its no-progress window and reports graph-not-ready
+ /** graph-owner-groups-recreate §2.6: has the fresh publication observed this conversation (the code's own "known" test)? */
+ recreateObserved(ref:NodeRef):boolean{return this.options.hasConversation(ref);}
+ async recreateStepStatus(principalKey:string,requestId:string):Promise<RecreateStepOutcome>{
+  const view=await this.options.runtime.localOwnerIntent(this.key(principalKey,requestId),principalKey);
+  if(!view)return{state:'pending'};
+  if(view.state==='refused-local'||view.state==='canceled-local')return{state:'refused',code:String(view.refusalCode??view.state)};
+  if(view.state!=='promoted')return{state:'pending'};
+  const source=this.options.runtime.source.lookupByIdempotencyKey(view.idempotencyKey);
+  if(!source)return{state:'pending'};
+  const all:GraphViewer={principalKey,grantVersion:'graph-owner-recreate-run',mayView:()=>true};
+  const state=String(this.reply(view.requestId,source.packet.eventId,undefined,all).body.state);
+  if(state==='canceled'||state==='erased')return{state:'refused',code:state};
+  if(state!=='committed')return{state:'pending'};
+  const op=source.coreType==='graph-event'?source.core.op:null;
+  const created=op==='create-effort'?validateNodeRef(source.core.subject):null;
+  return{state:'committed',...(created?.kind==='effort'?{createdEffortId:created.id}:{}),
+   ...(op==='set-primary-placement'&&typeof source.core.eventId==='string'?{placementEventId:source.core.eventId}:{})};
  }
  async submit(req:Request,surface:'dashboard'|'mobile',requestId:unknown,raw:unknown):Promise<GraphChangeReply>{
   const viewer=this.options.resolveViewer(req,surface);if(!viewer)return failure(403,'hierarchy-owner-only');

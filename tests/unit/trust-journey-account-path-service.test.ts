@@ -59,7 +59,7 @@ function build() {
     adapters: { telegram: chat },
     ownerPlatformId: (a) => (a === 'telegram' ? OWNER : null),
     installationId: 'inst-1',
-    raisesOf: (c) => (c.kind === 'trust-grant' && isTrustLevelRaise(trust.getTrustLevel(c.service, c.operation).level as never, c.level as never) ? ['x'] : []),
+    raisesOf: (c) => c.kind === 'graph-owner-recreate' ? ['re-create'] : (c.kind === 'trust-grant' && isTrustLevelRaise(trust.getTrustLevel(c.service, c.operation).level as never, c.level as never) ? ['x'] : []),
     summarize: (c) => [`change ${JSON.stringify(c)}`],
     apply: async (c, proof) => {
       if (applyFails) return { ok: false, detail: 'store down' };
@@ -246,5 +246,31 @@ describe('SEC-141: chat cards and request records cannot show one change and app
     expect(store.request(real.requestId)!.change).toEqual(change);
     expect(await svc.onReceipt(receipt(`approve ${code}`, { replyToMessageId: card.messageId }))).toBe('approved');
     expect(applied.map((a) => a.change)).toEqual([change]);
+  });
+});
+
+describe('AccountPathService: the group re-creation kind is phone-only (graph-owner-groups-recreate §2.3 rule 1)', () => {
+  const CREATOR = 'm_' + 'c'.repeat(32);
+  const recreate: TrustChange = { kind: 'graph-owner-recreate', manifest: { purpose: 'graph-owner-recreate', agentId: 'echo', sourceHash: 'b'.repeat(64), creatorMachineId: CREATOR,
+    members: [{ machineId: CREATOR, name: 'Studio' }], entries: [{ oldGroupId: 'g1', title: 'Group one', conversation: { platform: 'telegram', chatId: '-1003742343280', topicId: 101, name: 'Topic one' } }] } } as TrustChange;
+
+  it('with only a chat channel, no card and no code is issued', async () => {
+    expect(await svc.propose(recreate)).toMatchObject({ status: 'no-approver' });
+    expect(chat.sent).toHaveLength(0);
+    expect(store.openRequests()).toHaveLength(0);
+  });
+
+  it('a chat approve code for a re-creation request is refused, nothing applied and no approval stored', async () => {
+    // accept the chat path once, with an ordinary change, so the receipt reaches consumption
+    await acceptAndGetCard();
+    const proposalHash = proposalHashOf(proofSubject(recreate));
+    const requestId = `tr-${proposalHash.slice(0, 12)}-CHAT01`;
+    expect((await store.write('request', { requestId, code: 'CHAT01', proposalHash, principal: 'owner', adapter: 'telegram', approverPlatformId: OWNER,
+      expiresAt: new Date(Date.now() + 86_400_000).toISOString(), status: 'open', change: recreate, summary: ['re-create'], cardMessageId: '5555', cardChatId: OWNER }, `tj:request:${requestId}`)).ok).toBe(true);
+    const before = applied.length;
+    expect(await svc.onReceipt(receipt('approve CHAT01', { replyToMessageId: '5555' }))).toBe('refused');
+    expect(applied).toHaveLength(before);
+    expect(store.recreateApproval(proposalHash)).toBeNull();
+    expect(chat.replies.at(-1)!.text).toContain('only be approved on your paired phone');
   });
 });

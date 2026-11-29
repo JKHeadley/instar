@@ -32,7 +32,13 @@ export const TRUST_RECORD_TYPES = ['request', 'request-status', 'receipt', 'acce
   // Delivery metadata only: an older reader's schema rejects this unknown record type and its
   // fold has no matching case. The original request and approval checks remain valid; no grant,
   // acceptance or consumption meaning changes, so this does not raise minReader.
-  'request-carrier'] as const;
+  'request-carrier',
+  // graph-owner-groups-recreate §2.3: the owner's stored, re-verifiable phone approval of a re-creation
+  // manifest. An older reader rejects this unknown record type and its unknown fields, so it treats the
+  // record as absent (fail closed) without this build raising TRUST_READER_VERSION: raising it would make
+  // this build honour every minReader-2 record of any type from a newer build. Consumption records are
+  // unchanged, so older readers still see the request as consumed.
+  'recreate-approval'] as const;
 export type TrustRecordType = typeof TRUST_RECORD_TYPES[number];
 
 /** A change the person can approve, as structured data the server renders and hashes. */
@@ -44,7 +50,9 @@ export type TrustChange =
   | { kind: 'board-policy'; policy: string }
   | { kind: 'trust-recovery'; incidentId: string }
   /** One exact action, once (spec section 2, the ask): bound to its action identity. */
-  | { kind: 'one-action'; actionIdentity: string; toolName: string; effectKind: string; input: string };
+  | { kind: 'one-action'; actionIdentity: string; toolName: string; effectKind: string; input: string }
+  /** graph-owner-groups-recreate §2.3: start a fresh Conversations publication and re-create the owner's groups. Phone only. */
+  | { kind: 'graph-owner-recreate'; manifest: import('../GraphOwnerRecreateManifest.js').RecreateManifest };
 
 export interface ChangeLogRecord {
   changeId: string;
@@ -58,6 +66,43 @@ export interface ChangeLogRecord {
   source: string;
   at: string;
   minReader: number;
+}
+
+/**
+ * The owner's stored, re-verifiable phone approval of a re-creation manifest (graph-owner-groups-recreate §2.3).
+ * Everything the run needs to verify the Face ID presence signature again later: the signed line, its challenge
+ * and host, and the presence public key, plus the device admission captured from the same device-signed request.
+ */
+/** Stored in place of an admission with no user id, so the exact identity {keyHash, userId: null} can be rebuilt. */
+export const RECREATE_ADMISSION_NO_USER_ID = '\u2205';
+/** Rebuild the exact device admission identity captured at approval (userId null when it had none). */
+export function recreateAdmissionIdentity(r: Pick<RecreateApprovalRecord, 'admissionKeyHash' | 'admissionUserId'>): { keyHash: string; userId: string | null; role: 'owner' } {
+  return { keyHash: r.admissionKeyHash, userId: r.admissionUserId === RECREATE_ADMISSION_NO_USER_ID ? null : r.admissionUserId, role: 'owner' };
+}
+
+export interface RecreateApprovalRecord {
+  approvalId: string;
+  requestId: string;
+  consumptionId: string;
+  acceptanceId: string;
+  manifestHash: string;
+  deviceId: string;
+  presenceSignature: string;
+  presenceChallenge: string;
+  presenceHost: string;
+  presenceLine: string;
+  presenceKey: string;
+  admissionKeyHash: string;
+  admissionUserId: string;
+  expiresAt: string;
+  at: string;
+}
+
+function recreateApprovalOf(r: Record<string, unknown>): RecreateApprovalRecord | null {
+  const f = ['approvalId', 'requestId', 'consumptionId', 'acceptanceId', 'manifestHash', 'deviceId', 'presenceSignature', 'presenceChallenge',
+    'presenceHost', 'presenceLine', 'presenceKey', 'admissionKeyHash', 'admissionUserId', 'expiresAt', 'at'] as const;
+  for (const k of f) if (typeof r[k] !== 'string' || (r[k] as string).length === 0 || (r[k] as string).length > 8000) return null;
+  return Object.fromEntries(f.map(k => [k, r[k] as string])) as unknown as RecreateApprovalRecord;
 }
 
 export interface ConsumptionRecord {
@@ -144,6 +189,9 @@ const KNOWN = new Set([
   // device acceptances, device approvals, apply outcomes (app-trust-approval)
   'deviceId', 'keyFingerprint', 'presenceKeyHash', 'keyPolicy', 'disclosureHash', 'via', 'approverDeviceId',
   'approverAcceptanceId', 'reason', 'outcome', 'detail', 'kind',
+  // recreate approvals (graph-owner-groups-recreate §2.3)
+  'manifestHash', 'presenceSignature', 'presenceChallenge', 'presenceHost', 'presenceLine', 'presenceKey',
+  'admissionKeyHash', 'admissionUserId',
 ]);
 
 const str = (v: unknown, max = 4000): v is string => typeof v === 'string' && v.length > 0 && v.length <= max;
@@ -228,6 +276,7 @@ export class TrustJourneyStore {
   private outcomes = new Map<string, ApplyOutcomeRecord>();
   private consumptionByRequest = new Map<string, ConsumptionRecord>();
   private actionApprovals = new Map<string, Array<{ approvalId: string; consumptionId: string; expiresAt?: string }>>();
+  private recreateApprovals = new Map<string, RecreateApprovalRecord>();
   private dispatchedApprovals = new Set<string>();
   /** Keys being written right now (reserved before the durable wait). */
   private pendingKeys = new Set<string>();
@@ -342,6 +391,11 @@ export class TrustJourneyStore {
         break;
       }
       case 'dispatch': this.dispatchedApprovals.add(r.approvalId as string); break;
+      case 'recreate-approval': {
+        const rec = recreateApprovalOf(r);
+        if (rec && !this.recreateApprovals.has(rec.manifestHash)) this.recreateApprovals.set(rec.manifestHash, rec);
+        break;
+      }
     }
   }
 
@@ -426,6 +480,9 @@ export class TrustJourneyStore {
   legacyGrants(key: string) { return this.legacy.get(key) ?? []; }
   /** Every kind key holding a legacy grant from any machine. */
   legacyKeys(): string[] { return [...this.legacy.keys()]; }
+  /** The owner's stored phone approval of this exact re-creation manifest (graph-owner-groups-recreate §2.3), if any. */
+  recreateApproval(manifestHash: string): RecreateApprovalRecord | null { return this.recreateApprovals.get(manifestHash) ?? null; }
+  recreateApprovalById(approvalId: string): RecreateApprovalRecord | null { return [...this.recreateApprovals.values()].find(r => r.approvalId === approvalId) ?? null; }
   /** An approval for this exact action not yet used for a dispatch, if any. */
   unusedActionApproval(actionIdentity: string, now: Date = this.now()) {
     return (this.actionApprovals.get(actionIdentity) ?? []).find((a) => !this.dispatchedApprovals.has(a.approvalId)

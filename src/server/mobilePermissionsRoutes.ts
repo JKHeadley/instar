@@ -31,6 +31,8 @@
  * in for the dashboard PIN the console asks for, and the action itself runs the console's own code
  * (injected by routes.ts), so the phone can never do more than the PIN-confirmed console.
  */
+import { RECREATE_ADMISSION_NO_USER_ID } from '../core/trustJourney/TrustJourneyStore.js';
+import { mobileOwnerDeviceAdmission } from './mobileOwnerDeviceAdmission.js';
 import { tapActionLine, isCardId, isRecordId, TAP_ACTIONS, CLOSE_AS, SCHEMA_MAX } from '../core/WorkCardStore.js';
 import { parsePhoneCardDraft, phoneCardDraftHash, phoneCardCreateLine, PHONE_CARD_REQUEST_ID, PHONE_CARD_SHAPE_WORDS, type PhoneCardDraft } from './phoneWorkCards.js';
 import crypto from 'node:crypto';
@@ -1336,9 +1338,16 @@ export function mountMobilePermissionsRoutes(router: Router, deps: MobilePermiss
     const a = built.action as Extract<PermissionAction, { kind: 'approve-widening' }>;
     let r: ActionResult;
     try {
+      // graph-owner-groups-recreate §2.3 item 3: keep the exact signed proof and the device admission captured
+      // from THIS device-signed request, so a re-creation run can verify both again later. Other kinds ignore them.
+      const body = rec(req.body), pairingSvc = deps.pairing();
+      const admitted = pairingSvc ? mobileOwnerDeviceAdmission(pairingSvc, req) : null;
       const out = await port.service.onPresenceApproval({
         deviceId: g.deviceId, keyFingerprint: port.devices.get(g.deviceId)?.keyFingerprint ?? '', host: g.host,
         requestId: a.target, proposalHash: a.proposalHash, challengeId: p.ref,
+        ...(typeof body.presenceSig === 'string' && typeof body.challenge === 'string'
+          ? { presenceProof: { signature: body.presenceSig, challenge: body.challenge, host: g.host, line: actionLine(built.action), presenceKey: g.presenceKey } } : {}),
+        ...(admitted ? { admission: { keyHash: admitted.identity.keyHash, userId: admitted.identity.userId ?? RECREATE_ADMISSION_NO_USER_ID } } : {}),
       });
       r = { status: trustAnswerStatus(out), body: out.status === 'refused' || out.status === 'not-holder' || out.status === 'not-recorded' || out.status === 'already-approved' ? { error: out.reason, status: out.status, detail: out.message } : out };
     } catch (err) {

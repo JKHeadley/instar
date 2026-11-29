@@ -1,4 +1,5 @@
 import { pendingUpdateRestartTarget, readRestartRequestFile } from '../core/restartRequestFile.js';
+import { parseRecreateManifest } from '../core/GraphOwnerRecreateManifest.js';
 import { previewOwnerBindingBatch } from '../core/ChiefOfStaffBindingBatch.js';
 import { ManualQuotaBalance } from '../core/ManualQuotaBalance.js';
 import { promotionMismatchReason, unavailableConsumerPromotionProposal } from '../feedback-factory/drain/consumerPromotionProposal.js';
@@ -1312,6 +1313,12 @@ export function parseTrustChange(raw: unknown): import('../core/trustJourney/Tru
         ? { kind: 'slack-role', slackUserId: c.slackUserId as string, displayName: c.displayName as string, role: c.role as string, mode: c.mode } : null;
     case 'board-policy': return s(c.policy, 40) ? { kind: 'board-policy', policy: c.policy as string } : null;
     case 'trust-recovery': return s(c.incidentId, 100) ? { kind: 'trust-recovery', incidentId: c.incidentId as string } : null;
+    case 'graph-owner-recreate': {
+      // graph-owner-groups-recreate §2.3: the strict manifest parser applies the same printable-text rule to every title and name.
+      if (Object.keys(c).sort().join(',') !== 'kind,manifest') return null;
+      const manifest = parseRecreateManifest(c.manifest);
+      return manifest ? { kind: 'graph-owner-recreate', manifest } : null;
+    }
     default: return null;
   }
 }
@@ -39117,6 +39124,10 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
   router.post('/trust/requests', async (req, res) => {
     if (!ctx.trustAccountPath) return res.status(503).json({ error: 'trust-account-path-unavailable' });
     const change = parseTrustChange((req.body ?? {}).change);
+    // graph-owner-groups-recreate maturation plan: the switch gates the trust kind too (off on the fleet).
+    if (change?.kind === 'graph-owner-recreate' && (ctx.config.multiMachine as { conversationGraph?: { ownerRecreateEnabled?: unknown } } | undefined)?.conversationGraph?.ownerRecreateEnabled !== true) {
+      return res.status(409).json({ error: 'graph-owner-recreate-off', message: 'Re-creating Conversations groups is switched off on this agent.' });
+    }
     if (!change) return res.status(400).json({ error: 'invalid-change', message: 'change must be one of: {kind:"trust-grant",service,operation,level} | {kind:"autonomy-profile",from,to} | {kind:"config-patch",patch} | {kind:"slack-role",slackUserId,displayName,role,mode} | {kind:"board-policy",policy} | {kind:"trust-recovery",incidentId}' });
     const r = await ctx.trustAccountPath.propose(change);
     const status = r.status === 'sent' || r.status === 'awaiting-acceptance' ? 202

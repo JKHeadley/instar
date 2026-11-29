@@ -4,6 +4,7 @@
  * change), the change-log writer and the load-time proof check. Routes reach it as
  * `ctx.trustAccountPath`.
  */
+import { recreateSummaryLines } from '../GraphOwnerRecreateManifest.js';
 import fs from 'node:fs';
 import { SafeFsExecutor } from '../SafeFsExecutor.js';
 import path from 'node:path';
@@ -115,6 +116,8 @@ export function summarizeChange(change: TrustChange, raises: string[] = []): str
     case 'board-policy': return [...widen, `Change: work board policy ${q(change.policy)}`];
     case 'config-patch': return [...widen, `Change: replace these settings exactly (whole sections are replaced): ${JSON.stringify(change.patch)}`];
     case 'one-action': return [`Do this once: ${q(change.toolName)} (${change.effectKind}) with exactly: ${change.input}`, 'It approves this one action only; the next one asks again.'];
+    // Line 1 stands alone as the app's Face ID prompt, so the widening line is not put first here.
+    case 'graph-owner-recreate': return recreateSummaryLines(change.manifest);
   }
 }
 
@@ -176,6 +179,7 @@ export function createTrustJourneyRuntime(d: TrustJourneyRuntimeDeps): TrustAcco
       case 'board-policy': return d.boardPolicy && c.policy === d.boardPolicy.current() ? [] : boardPolicyRaises(c.policy);
       case 'trust-recovery': return [`recovering trust after incident ${c.incidentId}`];
       case 'one-action': return [`doing ${c.toolName} once`];
+      case 'graph-owner-recreate': return [`starting a fresh Conversations group and re-creating ${c.manifest.entries.length} conversation groups`];
     }
   };
 
@@ -279,6 +283,10 @@ export function createTrustJourneyRuntime(d: TrustJourneyRuntimeDeps): TrustAcco
         const w = await store.write('action-approval', { approvalId: proof.receiptRef, actionIdentity: c.actionIdentity, consumptionId: proof.receiptRef, expiresAt: new Date(Date.now() + ttl * 86_400_000).toISOString() }, `tj:action-approval:${proof.receiptRef}`);
         return w.ok ? { ok: true, detail: 'the agent can now run that exact call once' } : { ok: false, detail: 'the approval could not be recorded durably' };
       }
+      case 'graph-owner-recreate':
+        // Recorded, not executed (graph-owner-groups-recreate §2.3): the device path keeps the signed proof in a
+        // recreate-approval record; the run verifies it again before acting. Nothing runs here.
+        return { ok: true, detail: 'the re-creation run can now start under this approval' };
     }
   };
 

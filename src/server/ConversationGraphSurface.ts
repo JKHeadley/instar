@@ -77,6 +77,10 @@ export function createConversationGraphSurface(options:{
  readEnabled?:boolean;correctionsEnabled?:boolean;identity:MachineIdentityManager;
  scope:ScopeVerifier|null;telegramChatId:string;pairing:MobilePairingService|null;
  verifyDashboardOwner(token:string|undefined):boolean;
+ /** graph-owner-groups-recreate §2.6: promotion re-verification for changes the re-creation run recorded. Absent: unavailable (fail closed). */
+ recreateApprovalCurrent?(approvalId:string,recordedAt:string):'current'|'revoked'|'unavailable';
+ /** graph-owner-groups-recreate §2.6: receives the owner-change service once built, for the re-creation run. */
+ onOwnerChanges?(changes:ConversationGraphOwnerChanges):void;
  treeProjectMembership?:import('../core/conversationGraphRead.js').GraphReadSource['treeProjectMembership'];
  /** Projects-registry rows for the phone tree (read-only, no Chief of Staff tracking); throwing makes projects unknown. */
  registryProjects?:()=>readonly import('../core/workFrontDoorsGraph.js').RegistryProjectRow[];
@@ -126,7 +130,7 @@ export function createConversationGraphSurface(options:{
    return node?.source??null;
   }}));
  if(corrections){
-  const ownerAdmission=localIntents?createConversationGraphOwnerAdmission({agentId:options.agentId,machineId:runtime.machineId,
+  const ownerAdmission=localIntents?createConversationGraphOwnerAdmission({agentId:options.agentId,machineId:runtime.machineId,recreateApprovalCurrent:options.recreateApprovalCurrent,
    pairing:options.pairing,resolveViewer,initializeDashboardPolicy:options.initializeDashboardPolicy,
    grants:new ConversationGraphOwnerGrantStore({stateDir:options.stateDir,agentId:options.agentId,
     secrets:new SecretStore({stateDir:options.stateDir,forceFileKey:options.forceFileKey}),dashboardPolicy:options.dashboardPolicy!}),
@@ -142,6 +146,7 @@ export function createConversationGraphSurface(options:{
    isRootConversation:ref=>model.isRootConversation(ref),
    headerVersion:headerId=>{custody.synchronize();return custody.get(headerId);},
    ...(ownerAdmission?{captureOwnerIntent:ownerAdmission.capture,resolveQueuedOwner:ownerAdmission.resolve}:{})});
+  options.onOwnerChanges?.(changes);
   router.use(createConversationGraphChangeRouter({changes,resolveViewer}));
   if(options.suggestions)router.use(createConversationGraphSuggestionRouter({model,resolveViewer,changes,
    service:new ConversationGraphSuggestionService({stateDir:options.stateDir,intelligence:options.suggestions.intelligence,evidence:options.suggestions.evidence,...(options.suggestions.projects?{projects:options.suggestions.projects}:{}),...(options.suggestions.decisions?{decisions:options.suggestions.decisions}:{})})}));

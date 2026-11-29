@@ -49,6 +49,7 @@ export function deviceSnapshot(svc: MobilePairingService | null, deviceId: strin
     keyFingerprint: deviceKeyOf(d) ? (d.fingerprint ?? deviceFingerprint(deviceKeyOf(d)!)) : null,
     presenceKeyHash: d.presenceKey ? keyHashOf(d.presenceKey) : null,
     deviceKind: d.deviceKind === 'computer' ? 'computer' : 'phone',
+    approvedVia: d.approvedVia ?? null,
     localInstall: pairedLocally(d),
     firstPairing: pairedLocally(d) || (typeof d.approvedBy === 'string' && pairedLocally(svc.devices.get(d.approvedBy))),
   };

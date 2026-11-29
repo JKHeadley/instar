@@ -7,6 +7,7 @@
  * consumed. Consumption is recorded durably first; then the proof is issued and the change applied
  * through its owner; then the person gets a threaded reply carrying the disclosure.
  */
+import { recreateApproverVerdict } from './recreateApprover.js';
 import crypto from 'node:crypto';
 import { newApprovalCode, acceptanceStatement, isAcceptanceReply, parseApproveCommand, receiptApproves, renderRequestCard, DISCLOSURE,
   deviceApprovalDisclosure, SET_UP_APPROVALS_TEXT, UNKNOWN_OUTCOME_TEXT,
@@ -29,6 +30,8 @@ export interface DeviceSnapshot {
   /** SHA-256 hex of the enrolled presence key, or null when none is enrolled. */
   presenceKeyHash: string | null;
   deviceKind: 'computer' | 'phone';
+  /** How the device was approved at pairing (MobileDeviceKeys ApprovedVia), for the re-creation allowlist. */
+  approvedVia?: string | null;
   /** Paired by the Instar app on the agent's own computer: `approvedVia: 'local-install'` with a `localBinding`. */
   localInstall: boolean;
   /**
@@ -54,6 +57,9 @@ export interface DeviceDirectory {
  * consumed the single-use `approve-widening` challenge and checked the presence signature. The
  * service never sees or consumes the challenge itself.
  */
+/** graph-owner-groups-recreate Fixed limits: the run's lifetime, counted from the approval (shown on the card). */
+export const RECREATE_APPROVAL_LIFETIME_MS = 24 * 60 * 60_000;
+
 export interface DeviceAuthorization {
   deviceId: string;
   keyFingerprint: string;
@@ -61,6 +67,10 @@ export interface DeviceAuthorization {
   requestId: string;
   proposalHash: string;
   challengeId: string;
+  /** graph-owner-groups-recreate §2.3: the exact signed presence proof, kept so the run can verify it again later. */
+  presenceProof?: { signature: string; challenge: string; host: string; line: string; presenceKey: string };
+  /** The device admission captured from the same device-signed request (never from a later registry read). */
+  admission?: { keyHash: string; userId: string };
 }
 
 export type DeviceApprovalResult =
@@ -87,6 +97,7 @@ export interface DirectChatPort {
 
 export interface AccountPathDeps {
   store: TrustJourneyStore;
+
   adapters: Partial<Record<AdapterKind, DirectChatPort>>;
   /** The owner's platform id per adapter, read only from config no route writes. */
   ownerPlatformId: (adapter: AdapterKind) => string | null;
@@ -234,6 +245,8 @@ export class AccountPathService {
         ...(!dup.cardMessageId ? { message: 'Chat delivery is unconfirmed. In your private approval chat, repeat the acceptance statement to resend pending cards. Nothing has been approved.' } : {}) };
     }
     if (!app && !adapter) return { status: 'no-approver', message: `Nothing can approve this yet. ${delivery.message} ${SET_UP_APPROVALS_TEXT}` };
+    // graph-owner-groups-recreate §2.3 rule 1: delivered to an accepted device only, never a chat card.
+    if (change.kind === 'graph-owner-recreate' && !app) return { status: 'no-approver', message: `Only your paired phone can approve this, and approvals are not set up on it yet. ${SET_UP_APPROVALS_TEXT}` };
     const recentlyWithdrawn = this.d.store.allRequests().find((r) => r.proposalHash === proposalHash && r.principal === principal && r.status === 'withdrawn' && new Date(r.expiresAt) > this.now());
     if (recentlyWithdrawn) return { status: 'withdrawn-recently', message: `This exact change was withdrawn by the agent and cannot be asked again until ${recentlyWithdrawn.expiresAt}.` };
     const summary = this.d.summarize(change);
@@ -242,7 +255,9 @@ export class AccountPathService {
     if (this.deliveryCount(principal) >= MAX_OPEN_REQUESTS) return { status: 'too-many-open', message: `There are already ${MAX_OPEN_REQUESTS} requests waiting for the person; no new card is sent until one is answered or expires.` };
     if (live.filter((r) => !this.delivered(r)).length >= MAX_OPEN_REQUESTS) return { status: 'too-many-undelivered', message: `There are already ${MAX_OPEN_REQUESTS} requests waiting to be delivered. Answer, deliver or let one expire before creating another.` };
     const code = newApprovalCode((c) => this.d.store.codeTaken(c));
-    const expiresAt = new Date(this.now().getTime() + this.d.cardTtlDays() * 86_400_000).toISOString();
+    // The card lifetime is per kind: a re-creation card lives one day (graph-owner-groups-recreate Fixed limits).
+    const ttlMs = change.kind === 'graph-owner-recreate' ? RECREATE_APPROVAL_LIFETIME_MS : this.d.cardTtlDays() * 86_400_000;
+    const expiresAt = new Date(this.now().getTime() + ttlMs).toISOString();
     const requestId = `tr-${proposalHash.slice(0, 12)}-${code}`;
     const carrier = app ? 'device' as const : adapter!;
     const ownerId = app ? '' : this.d.ownerPlatformId(adapter!)!;
@@ -438,6 +453,11 @@ export class AccountPathService {
     // Threaded "recording" first; no unthreaded fallback (spec section 5, One transaction).
     if (!(await this.d.adapters[adapter]!.replyTo(r.chatId, r.messageId, 'Recording your approval now.'))) {
       this.d.log?.('trust-approval-reply-refused', { requestId: req.requestId });
+      return 'refused';
+    }
+    if (req.change.kind === 'graph-owner-recreate') {
+      // Device carrier only (graph-owner-groups-recreate §2.3 rule 1): a chat code never approves a re-creation.
+      await this.d.adapters[adapter]!.replyTo(r.chatId, r.messageId, 'This one can only be approved on your paired phone, in "Changes to approve". Nothing changed.');
       return 'refused';
     }
     const done = await this.consumeAndApply(req, { consumptionId: `c:${r.receiptId}`, receiptId: r.receiptId, acceptanceId: acceptance.acceptanceId });
@@ -788,6 +808,17 @@ export class AccountPathService {
         ? refuse('device-not-active', 'This device is no longer paired, so nothing was approved.')
         : refuse('key-mismatch', 'This device\'s key changed since approvals were set up, so nothing was approved. Turn approvals on again in "Changes to approve".');
     }
+    const recreate = req.change.kind === 'graph-owner-recreate';
+    if (recreate) {
+      // Phone-only (graph-owner-groups-recreate §2.3): the proof must be kept, and the device must be an allowed phone.
+      if (!auth.presenceProof || !auth.admission) return refuse('recreate-proof-missing', 'This approval could not be kept for checking later, so nothing was approved.');
+      const devices = this.devices;
+      const allowed = devices ? recreateApproverVerdict(auth.deviceId, {
+        device: (id) => devices.get(id), currentAcceptance: (id) => this.d.store.deviceAcceptance(id),
+        acceptanceHistory: () => this.d.store.deviceAcceptanceHistory(), deviceApproval: (id) => this.d.store.deviceApproval(id),
+      }) : { ok: false as const, reason: 'recreate-approver-unavailable' };
+      if (!allowed.ok) return refuse(allowed.reason, 'Only your own paired phone can approve this, so nothing was approved.');
+    }
     if (this.inFlight.has(req.requestId)) return { status: 'already-approved', reason: 'already-approved', message: 'This request is already being approved.' };
     this.inFlight.add(req.requestId);
     try {
@@ -799,6 +830,20 @@ export class AccountPathService {
         return done.alreadyApproved
           ? { status: 'already-approved', reason: 'already-approved', message: 'This request was already approved.' }
           : { status: 'not-recorded', reason: 'not-recorded', message: 'Your approval could not be recorded, so nothing changed. The request is still open; try again.' };
+      }
+      if (recreate) {
+        // Keep the exact signed proof so the run can verify it again at start, on resume and before each change
+        // (graph-owner-groups-recreate §2.3 item 3). An older reader rejects its unknown type and fields. The marker the
+        // genesis hold compares is this proposalHash, the hash the phone signed. The lifetime counts from now (§2.6).
+        const p = auth.presenceProof!, a = auth.admission!;
+        const kept = await this.d.store.write('recreate-approval', {
+          approvalId: done.consumptionId, requestId: req.requestId, consumptionId: done.consumptionId,
+          acceptanceId: acceptance.acceptanceId, manifestHash: req.proposalHash, deviceId: auth.deviceId,
+          presenceSignature: p.signature, presenceChallenge: p.challenge, presenceHost: p.host, presenceLine: p.line, presenceKey: p.presenceKey,
+          admissionKeyHash: a.keyHash, admissionUserId: a.userId,
+          expiresAt: new Date(this.now().getTime() + RECREATE_APPROVAL_LIFETIME_MS).toISOString(),
+        }, `tj:recreate-approval:${req.requestId}`);
+        if (!kept.ok) return { status: 'unknown', requestId: req.requestId, message: 'Your approval was received but could not be kept for the run, so nothing will start. Ask the agent for a fresh request.' };
       }
       const name = this.devices?.get(auth.deviceId)?.name ?? null;
       if (!done.outcomeRecorded) return { status: 'unknown', requestId: req.requestId, message: UNKNOWN_OUTCOME_TEXT };
