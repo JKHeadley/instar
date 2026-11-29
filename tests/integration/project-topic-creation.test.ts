@@ -240,6 +240,16 @@ describe('Telegram project topic creation', () => {
     expect(send).not.toHaveBeenCalled();
   });
 
+  it('does not report success when the update claims the binding but the store does not hold it', async () => {
+    const { app, tracker, send } = await fixture();
+    const before = tracker.get('momentum')!;
+    vi.spyOn(tracker, 'update').mockResolvedValueOnce({ ...before, version: 2, telegramTopicId: '90101' });
+    const result = await request(app).post(endpoint).set(headers).send({ ...input, firstMessage: 'Hello' });
+    expect(result.status).toBe(409);
+    expect(result.body).toMatchObject({ error: 'project-topic-binding-not-saved', topicId: 90101, projectId: 'momentum' });
+    expect(send).not.toHaveBeenCalled();
+  });
+
   it('keeps ordinary creation working without a project link', async () => {
     const { app, tracker, create } = await fixture();
     const result = await request(app).post(endpoint).set(headers).send({ name: 'Ordinary conversation' });
