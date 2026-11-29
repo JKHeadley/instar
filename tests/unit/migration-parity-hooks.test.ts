@@ -54,11 +54,6 @@ const MIGRATOR_PATH = path.join(REPO_ROOT, 'src/core/PostUpdateMigrator.ts');
 const INSTALL_VS_MIGRATE_KNOWN_GAPS: Record<string, string> = {
   'slopcheck-guard.js':
     'Deferred-install accepted: optional review hook; first auto-update covers it.',
-  'scope-coherence-collector.js':
-    'Deferred-install accepted: scope-coherence-* hooks are scaffolded by the ' +
-    'auto-update path. Follow-up: move to installHooks() for fresh-init parity.',
-  'scope-coherence-checkpoint.js':
-    'Deferred-install accepted: same scope-coherence-* group.',
   'free-text-guard.sh':
     'Deferred-install accepted: free-text-guard hook is migrator-only.',
   'skill-usage-telemetry.sh':
@@ -107,7 +102,10 @@ const INSTALL_VS_MIGRATE_KNOWN_GAPS: Record<string, string> = {
  *   fs.writeFileSync(path.join(hooksDir,         'foo.sh'), …)
  *   fs.writeFileSync(path.join(instarHooksDir,   'foo.sh'), …)
  */
-const WRITE_RE = /fs\.writeFileSync\(\s*path\.join\(\s*(?:hooksDir|instarHooksDir)\s*,\s*['"]([^'"]+\.(?:sh|js))['"]/g;
+// The scope-coherence pair is replaced atomically on update (temp file + rename,
+// docs/specs/scope-checkpoint-signal-only.md §4) through replaceScopeHookAtomic(instarHooksDir, '<file>', …),
+// which counts as a write here.
+const WRITE_RE = /(?:fs\.writeFileSync\(\s*path\.join|this\.replaceScopeHookAtomic)\(\s*(?:hooksDir|instarHooksDir)\s*,\s*['"]([^'"]+\.(?:sh|js))['"]/g;
 
 function extractWrittenFiles(filePath: string, regionStart: RegExp, regionEnd: RegExp): Set<string> {
   const src = fs.readFileSync(filePath, 'utf-8');
@@ -141,6 +139,16 @@ function migrateHooksWrites(): Set<string> {
 }
 
 describe('Migration parity — fresh init vs auto-update', () => {
+  it('fresh init installs both scope-coherence scripts, with no parity exemption (scope-checkpoint-signal-only §4)', () => {
+    const fresh = installHooksWrites();
+    const update = migrateHooksWrites();
+    for (const f of ['scope-coherence-collector.js', 'scope-coherence-checkpoint.js']) {
+      expect(fresh.has(f), `installHooks() must write ${f}`).toBe(true);
+      expect(update.has(f), `migrateHooks() must maintain ${f}`).toBe(true);
+      expect(f in INSTALL_VS_MIGRATE_KNOWN_GAPS, `${f} must not be exempted`).toBe(false);
+    }
+  });
+
   it('installHooks() writes a non-empty set of hook files', () => {
     const files = installHooksWrites();
     expect(files.size, 'fresh-init must install some hooks').toBeGreaterThan(0);

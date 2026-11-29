@@ -1,0 +1,18 @@
+{
+ "verdict": "minor issues",
+ "round6": [
+  {
+   "title": "Rollback can restore the blocking Stop hook while the signal collector is still installed",
+   "resolved": true,
+   "note": "The spec now explicitly accepts the mixed-script states because rollback runs the previous migrator. With the same collector registrations, a surviving signal collector can suppress a Stop block through the shared cooldown, and a truncated collector stops adding depth."
+  }
+ ],
+ "findings": [
+  {
+   "severity": "DESIGN",
+   "title": "Collector registrations retained after rollback can enable Stop blocks on previously unaffected installs",
+   "detail": "The upgrade adds missing collector registrations and leaves them in place on revert. An install with a registered Stop hook and no collector previously accumulated no depth through these hooks. After rollback restores the old bodies, the retained registrations let the old collector accumulate depth and the restored Stop hook can block. This can happen even when both script replacements succeed.",
+   "fix": "Qualify the rollback guarantee to cover installs with unchanged collector coverage. Document the behavior for installs whose coverage was repaired and provide a rollback procedure that restores their pre-upgrade collector registrations if the prior behavior must be preserved."
+  }
+ ]
+}

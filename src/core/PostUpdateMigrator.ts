@@ -8941,18 +8941,25 @@ if [[ "$ACTIVE" != "true" ]]; then`;
       result.errors.push(`external-communication-guard.js: ${err instanceof Error ? err.message : String(err)}`);
     }
 
+    // Scope-coherence pair (docs/specs/scope-checkpoint-signal-only.md §4 "Write order on update"):
+    // each script is replaced atomically (temp file beside the target, then rename), the no-op
+    // checkpoint body FIRST, and the new collector only if that replacement succeeded. So a new
+    // collector can never sit next to the old blocking Stop body.
+    let scopeCheckpointReplaced = false;
     try {
-      fs.writeFileSync(path.join(instarHooksDir, 'scope-coherence-collector.js'), this.getScopeCoherenceCollectorHook(), { mode: 0o755 });
-      result.upgraded.push('hooks/instar/scope-coherence-collector.js (implementation depth tracking)');
-    } catch (err) {
-      result.errors.push(`scope-coherence-collector.js: ${err instanceof Error ? err.message : String(err)}`);
-    }
-
-    try {
-      fs.writeFileSync(path.join(instarHooksDir, 'scope-coherence-checkpoint.js'), this.getScopeCoherenceCheckpointHook(), { mode: 0o755 });
+      this.replaceScopeHookAtomic(instarHooksDir, 'scope-coherence-checkpoint.js', this.getScopeCoherenceCheckpointHook());
+      scopeCheckpointReplaced = true;
       result.upgraded.push('hooks/instar/scope-coherence-checkpoint.js (scope zoom-out checkpoint)');
     } catch (err) {
       result.errors.push(`scope-coherence-checkpoint.js: ${err instanceof Error ? err.message : String(err)}`);
+    }
+    if (scopeCheckpointReplaced) {
+      try {
+        this.replaceScopeHookAtomic(instarHooksDir, 'scope-coherence-collector.js', this.getScopeCoherenceCollectorHook());
+        result.upgraded.push('hooks/instar/scope-coherence-collector.js (implementation depth tracking)');
+      } catch (err) {
+        result.errors.push(`scope-coherence-collector.js: ${err instanceof Error ? err.message : String(err)}`);
+      }
     }
 
     try {
@@ -19035,6 +19042,11 @@ An agent created in a temporary folder (\`/tmp\`, \`/private/tmp\`, \`/var/folde
       result.skipped.push('.claude/settings.json: PostToolUse working-set recorder already present');
     }
 
+    // Scope collector registrations (docs/specs/scope-checkpoint-signal-only.md §4): add any
+    // missing managed entries and set their timeout to 5 seconds, gated on the installed
+    // checkpoint being the no-op body. Never touches Stop.
+    if (this.reconcileScopeCollectorRegistrations(postToolUseRec, result)) patched = true;
+
     // Clean up legacy PostToolUse session-start (was noisy — fired every tool use)
     if (hooks.PostToolUse) {
       const postToolUse = hooks.PostToolUse as Array<{ matcher?: string; hooks?: Array<{ command?: string }> }>;
@@ -26258,9 +26270,105 @@ echo "[\$(date -Iseconds)] Server restart initiated"
 `;
   }
 
+  /** Marker carried by the no-op checkpoint body. The settings reconciliation reads it from the INSTALLED file. */
+  static readonly SCOPE_CHECKPOINT_NOOP_MARKER = 'scope-checkpoint-signal-only: no-op Stop body';
+  /** instar's canonical collector command, added when no managed entry exists (managed entries are recognised in any form by isScopeCollectorCommand). */
+  static readonly SCOPE_COLLECTOR_COMMAND = 'node "${CLAUDE_PROJECT_DIR}/.instar/hooks/instar/scope-coherence-collector.js"';
+  /** The PostToolUse matchers `init` registers the collector on. */
+  static readonly SCOPE_COLLECTOR_MATCHERS: readonly string[] = ['Edit', 'Write', 'Bash', 'Read', 'Skill'];
+  /** Claude Code reads hook `timeout` in seconds. */
+  static readonly SCOPE_COLLECTOR_TIMEOUT_SECONDS = 5;
+
+  /**
+   * Replace one scope-coherence script atomically: write a temporary file beside the target,
+   * then rename it over the target, so a failed write leaves the old script whole
+   * (docs/specs/scope-checkpoint-signal-only.md §4). Not private: the write-order tests
+   * inject a failure here.
+   */
+  replaceScopeHookAtomic(dir: string, name: string, content: string): void {
+    fs.mkdirSync(dir, { recursive: true });
+    const target = path.join(dir, name);
+    const suffix = '.tmp-' + process.pid + '-' + crypto.randomBytes(6).toString('hex');
+    try {
+      fs.writeFileSync(path.join(dir, name) + suffix, content, { mode: 0o755, flag: 'wx' });
+      fs.renameSync(target + suffix, target);
+    } catch (err) {
+      try { SafeFsExecutor.safeUnlinkSync(target + suffix, { operation: 'PostUpdateMigrator.replaceScopeHookAtomic.temp-cleanup' }); } catch { /* never created, or already renamed */ }
+      throw err;
+    }
+  }
+
+  /**
+   * Whether a hook command runs instar's own scope collector, whatever its quoting or anchoring:
+   * the quoted `"${CLAUDE_PROJECT_DIR}/..."` form, the unquoted anchored form, the bare relative
+   * form, or the legacy flat-layout path (`.instar/hooks/scope-coherence-collector.js`, v0.10.0).
+   * A custom entry pointing at instar's own script counts as managed too.
+   */
+  static isScopeCollectorCommand(command: unknown): boolean {
+    if (typeof command !== 'string') return false;
+    const norm = command.replace(/["']/g, '').replace(/\$\{CLAUDE_PROJECT_DIR\}|\$CLAUDE_PROJECT_DIR/g, '');
+    return /^\s*node\s+(?:\S*\/)?\.instar\/hooks\/(?:instar\/)?scope-coherence-collector\.js(?:\s|$)/.test(norm);
+  }
+
+  /**
+   * Make sure .claude/settings.json carries instar's managed scope collector entry on each
+   * matcher init uses, with a 5-second timeout (docs/specs/scope-checkpoint-signal-only.md §4).
+   * An entry is managed when its command runs instar's own collector script in any form
+   * (isScopeCollectorCommand), nested under a matcher or flat on the matcher entry itself, so an
+   * install on an older command form gets its timeout corrected, never a duplicate entry. Runs only
+   * when the INSTALLED checkpoint is the no-op body (content check, not this run's write result), so
+   * a failed Stop replacement leaves registrations as they were. Never touches Stop, other hooks or
+   * their order. Idempotent. Returns true when it changed anything.
+   */
+  private reconcileScopeCollectorRegistrations(
+    postToolUse: Array<{ matcher?: string; command?: string; timeout?: number; hooks?: Array<{ command?: string; type?: string; timeout?: number }> }>,
+    result: MigrationResult,
+  ): boolean {
+    const cpPath = path.join(this.config.stateDir, 'hooks', 'instar', 'scope-coherence-checkpoint.js');
+    let installed = '';
+    try { installed = fs.readFileSync(cpPath, 'utf-8'); } catch { /* absent */ }
+    if (!installed.includes(PostUpdateMigrator.SCOPE_CHECKPOINT_NOOP_MARKER)) {
+      result.skipped.push('.claude/settings.json: scope collector registrations not reconciled (installed checkpoint is not the no-op body)');
+      return false;
+    }
+    const cmd = PostUpdateMigrator.SCOPE_COLLECTOR_COMMAND;
+    const secs = PostUpdateMigrator.SCOPE_COLLECTOR_TIMEOUT_SECONDS;
+    const isCollector = PostUpdateMigrator.isScopeCollectorCommand;
+    let added = 0;
+    let retimed = 0;
+    for (const matcher of PostUpdateMigrator.SCOPE_COLLECTOR_MATCHERS) {
+      const sameMatcher = postToolUse.filter(e => e && e.matcher === matcher);
+      // Every managed hook under this matcher: nested ones, and flat entries that are the hook themselves.
+      const managed: Array<{ timeout?: number }> = [];
+      for (const e of sameMatcher) {
+        if (isCollector(e.command)) managed.push(e);
+        for (const h of e.hooks || []) if (h && isCollector(h.command)) managed.push(h);
+      }
+      if (managed.length === 0) {
+        let entry = sameMatcher.find(e => Array.isArray(e.hooks));
+        if (!entry) {
+          entry = { matcher, hooks: [] };
+          postToolUse.push(entry);
+        }
+        entry.hooks!.push({ type: 'command', command: cmd, timeout: secs });
+        added++;
+      }
+      for (const h of managed) {
+        if (h.timeout !== secs) { h.timeout = secs; retimed++; }
+      }
+    }
+    if (added === 0 && retimed === 0) {
+      result.skipped.push('.claude/settings.json: scope collector registrations already reconciled');
+      return false;
+    }
+    result.upgraded.push(`.claude/settings.json: scope collector registrations reconciled (${added} added, ${retimed} timeout(s) set to ${secs}s)`);
+    return true;
+  }
+
   private getScopeCoherenceCollectorHook(): string {
+    const port = this.config.port;
     return `#!/usr/bin/env node
-// Scope Coherence Collector — PostToolUse hook, one count per session.
+// Scope Coherence Collector — PostToolUse hook (Claude Code), one count per session.
 // Tracks implementation depth (Edit/Write/Bash) vs scope-checking actions (Read docs).
 // The 232nd Lesson: Implementation depth narrows scope.
 //
@@ -26270,11 +26378,24 @@ echo "[\$(date -Iseconds)] Server restart initiated"
 // created only by the first depth increase, written only when a value changes, and
 // never deleted here (the server sweeps).
 //
+// Signal, not authority (docs/specs/scope-checkpoint-signal-only.md): when a depth
+// increase leaves the session eligible, this hook records the cooldown in
+// <key>.checkpoint.json and prints the scope reminder as PostToolUse added context
+// (hookSpecificOutput.additionalContext). It never blocks. Every other path prints
+// nothing and exits 0.
+//
 // ESM-SAFE: dynamic \`await import(...)\` inside an async IIFE so this runs in
 // both CJS and ESM host package types.
 
 (async () => {
 ${this.scopeCoherenceHookCommon()}
+  const http = await import('node:http');
+  const DEPTH_THRESHOLD = LIMITS.depthThreshold;
+  const COOLDOWN_MS = LIMITS.cooldownMinutes * 60 * 1000;
+  const MIN_AGE_MS = LIMITS.minSessionAgeMinutes * 60 * 1000;
+  const JOB_DEADLINE_MS = 1500;
+  const JOB_MAX_BYTES = 16384;
+
   function isScopeDoc(filePath) {
     if (!filePath) return false;
     const lower = filePath.toLowerCase();
@@ -26345,17 +26466,128 @@ ${this.scopeCoherenceHookCommon()}
     return { state: prev, changed: false };
   }
 
+  // Shared checkpoint-validity rule: the same rule as ScopeCoherenceStore.effectiveCheckpoint
+  // (parity test in tests/unit/scope-coherence-hooks-per-session.test.ts). A checkpoint carrying an epoch counts only while that epoch equals the count file's
+  // current resetAt. One without an epoch (written before this change) keeps the old rule:
+  // void only when lastCheckpointPrompt is strictly earlier than resetAt.
+  function checkpointValidity(cp, resetAt) {
+    const none = { lastPrompt: null, dismissed: 0 };
+    if (!cp || typeof cp !== 'object') return none;
+    const live = { lastPrompt: typeof cp.lastCheckpointPrompt === 'string' ? cp.lastCheckpointPrompt : null,
+      dismissed: Number(cp.checkpointsDismissed) || 0 };
+    if (Object.prototype.hasOwnProperty.call(cp, 'epoch')) {
+      return (cp.epoch == null ? null : cp.epoch) === (resetAt == null ? null : resetAt) ? live : none;
+    }
+    if (resetAt && live.lastPrompt && Date.parse(live.lastPrompt) < Date.parse(resetAt)) return none;
+    return live;
+  }
+  function eligible(state, v, nowMs) {
+    if (!state) return false;
+    if ((state.implementationDepth || 0) < DEPTH_THRESHOLD) return false;
+    if (v.lastPrompt && nowMs - Date.parse(v.lastPrompt) < COOLDOWN_MS) return false;
+    if (state.sessionStart && nowMs - Date.parse(state.sessionStart) < MIN_AGE_MS) return false;
+    return true;
+  }
+  // Test-only interleaving seams, inert unless the test runner (VITEST) is in the environment.
+  function testPauseAt(name) {
+    const ms = process.env.VITEST ? Number(process.env['INSTAR_SCOPE_TEST_PAUSE_' + name + '_MS'] || 0) : 0;
+    return ms > 0 ? new Promise(r => setTimeout(r, ms)) : Promise.resolve();
+  }
+  // Active-job lookup: 1.5 s wall-clock deadline and a 16 KB response cap. Anything else
+  // reads as unavailable, which the reminder states rather than silently omitting.
+  function fetchActiveJob() {
+    return new Promise((resolve) => {
+      let done = false;
+      let req = null;
+      const finish = (v) => { if (done) return; done = true; clearTimeout(timer); try { if (req) req.destroy(); } catch {} resolve(v); };
+      const timer = setTimeout(() => finish({ unavailable: true }), JOB_DEADLINE_MS);
+      try {
+        req = http.get('http://localhost:${port}/context/active-job', (res) => {
+          if (res.statusCode !== 200) { finish({ unavailable: true }); return; }
+          let body = '';
+          let bytes = 0;
+          res.on('data', (chunk) => {
+            bytes += chunk.length;
+            if (bytes > JOB_MAX_BYTES) { finish({ unavailable: true }); return; }
+            body += chunk;
+          });
+          res.on('end', () => { try { finish(JSON.parse(body)); } catch { finish({ unavailable: true }); } });
+          res.on('error', () => finish({ unavailable: true }));
+        });
+        req.on('error', () => finish({ unavailable: true }));
+      } catch { finish({ unavailable: true }); }
+    });
+  }
+  function cutName(d) {
+    const b = String(d).split('/').pop() || '';
+    return b.length > LIMITS.docBasenameChars ? b.slice(0, LIMITS.docBasenameChars) + '\\u2026' : b;
+  }
+  function buildReminder(state, job) {
+    const depth = state.implementationDepth || 0;
+    let jobContext = '';
+    if (job && job.unavailable) {
+      jobContext = '\\n(active job: not available)\\n';
+    } else if (job && job.active && job.job) {
+      jobContext = '\\nYou are running the **' + job.job.name + '** job.\\n' +
+        'Scope: ' + (job.job.description || 'No description') + '\\n' +
+        'Are you still within the job\\'s boundaries?\\n';
+    }
+    const docsRead = state.sessionDocsRead || [];
+    const docsContext = docsRead.length > 0
+      ? '\\nDocs read this session: ' + docsRead.slice(-5).map(cutName).join(', ')
+      : '\\nNo design docs, specs, or proposals have been read since your first edit.';
+    return 'SCOPE COHERENCE CHECK (optional prompt)\\n\\n' +
+      'Your implementation depth is ' + depth + ': edits and qualifying shell commands since your first edit, ' +
+      'with each design-document read taking ' + LIMITS.scopeCheckReduction + ' off.\\n' +
+      'Implementation depth narrows perception.\\n' +
+      jobContext +
+      '\\nIf it helps, step back and re-check your scope:\\n' +
+      '\\n1. WHO AM I? What role am I filling right now?\\n' +
+      '2. WHAT AM I WORKING ON? What\\'s the full scope? Is there a spec or proposal?\\n' +
+      '3. BIG PICTURE — How does this fit into the larger system?\\n' +
+      '4. HIGHER-LEVEL ELEMENTS — What architectural or cross-system aspects am I missing?\\n' +
+      '5. COMPLETENESS — Am I considering all elements, or have I collapsed the scope?\\n' +
+      docsContext +
+      '\\n\\nOptions: read the relevant spec/proposal, confirm scope awareness, or /grounding. ' +
+      'This is a prompt, not a block: if your scope is clear, carry on.';
+  }
+  // Steps 2-5 of the spec's order of work. Returns the reminder text, or null.
+  async function maybeRemind(countFile, cpFile, epoch) {
+    const s2 = readJson(countFile);
+    if (!s2 || (s2.resetAt || null) !== epoch) return null;
+    const v = checkpointValidity(readJson(cpFile), epoch);
+    const nowMs = Date.now();
+    if (!eligible(s2, v, nowMs)) return null;
+    await testPauseAt('PRECHECK');
+    // Never let an old-epoch writer erase a newer epoch's cooldown.
+    const existing = readJson(cpFile);
+    const curReset = (readJson(countFile) || {}).resetAt || null;
+    if (existing && typeof existing === 'object' && Object.prototype.hasOwnProperty.call(existing, 'epoch')
+        && (existing.epoch == null ? null : existing.epoch) === curReset && curReset !== epoch) return null;
+    await testPauseAt('RECORD');
+    try {
+      writeAtomic(cpFile, { lastCheckpointPrompt: new Date(nowMs).toISOString(), epoch: epoch, checkpointsDismissed: v.dismissed });
+    } catch { return null; }
+    const job = await fetchActiveJob();
+    await testPauseAt('LOOKUP');
+    const s3 = readJson(countFile);
+    if (!s3 || (s3.resetAt || null) !== epoch || (s3.implementationDepth || 0) < DEPTH_THRESHOLD) return null;
+    return buildReminder(s3, job);
+  }
+
   let data = '';
   try {
     for await (const chunk of process.stdin) data += chunk;
   } catch { process.exit(0); }
 
+  let reminder = null;
   try {
     const input = JSON.parse(data);
     const id = resolveId(input);
     const dir = id ? machineDir() : null;
     if (id && dir) {
-      const file = scopeFile(dir, keyOf(id), '.json');
+      const key = keyOf(id);
+      const file = scopeFile(dir, key, '.json');
       const prev = readJson(file);
       const r = step(prev, input.tool_name || '', input.tool_input || {}, new Date().toISOString());
       if (r.changed && r.state) {
@@ -26364,11 +26596,24 @@ ${this.scopeCoherenceHookCommon()}
         const cur = readJson(file);
         const prevReset = prev && prev.resetAt ? prev.resetAt : null;
         const curReset = cur && cur.resetAt ? cur.resetAt : null;
-        if (!(curReset && curReset !== prevReset)) writeAtomic(file, r.state);
+        let wrote = false;
+        if (!(curReset && curReset !== prevReset)) {
+          try { writeAtomic(file, r.state); wrote = true; } catch {}
+        }
+        const increased = (r.state.implementationDepth || 0) > ((prev && prev.implementationDepth) || 0);
+        // Headless/job sessions see no change: no reminder (today's exclusion).
+        const headless = !!process.env.INSTAR_SESSION_ID && !process.env.TERM_PROGRAM;
+        if (wrote && increased && !headless) {
+          reminder = await maybeRemind(file, scopeFile(dir, key, '.checkpoint.json'), prevReset);
+        }
       }
     }
   } catch {}
-  process.stdout.write(JSON.stringify({ decision: 'approve' }));
+  if (reminder) {
+    // Exit only once the write has flushed: a large reminder on a macOS pipe could be cut off by an immediate exit.
+    process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: 'PostToolUse', additionalContext: reminder } }), () => process.exit(0));
+    return;
+  }
   process.exit(0);
 })();
 
@@ -26376,141 +26621,20 @@ ${this.scopeCoherenceHookCommon()}
   }
 
   private getScopeCoherenceCheckpointHook(): string {
-    const port = this.config.port;
     return `#!/usr/bin/env node
-// Scope Coherence Checkpoint — Stop hook (Claude Code and Codex; on Codex it is inert, since no collector writes a Codex session's file)
-// The structural zoom-out. Forces agents to step back and check the big picture
-// when they've been deep in implementation without reading design docs.
+// Scope Coherence Checkpoint — Stop hook (Claude Code and Codex).
+// ${PostUpdateMigrator.SCOPE_CHECKPOINT_NOOP_MARKER}
 //
-// The 232nd Lesson: Implementation depth narrows scope.
-// "See code -> wire it -> declare done" vs "read spec -> understand scope -> build right thing"
-//
-// Per session (docs/specs/scope-coherence-per-session.md): reads only this
-// session's count, writes only its own <key>.checkpoint.json, and blocks only
-// after recording the prompt. Cooldowns older than the collector's resetAt are
-// ignored.
-//
-// ESM-SAFE: dynamic \`await import(...)\` inside an async IIFE so this runs in
-// both CJS and ESM host package types.
+// The scope reminder is a signal, not an authority (docs/specs/scope-checkpoint-signal-only.md):
+// it is delivered by the PostToolUse collector as added context and never refuses a Stop.
+// This body stays registered on both Claude Stop and Codex Stop so no registration moves in
+// either direction (Codex's trusted Stop slots stay put). It reads stdin, prints nothing and
+// exits 0, which is the allow shape on both frameworks.
 
 (async () => {
-${this.scopeCoherenceHookCommon()}
-  const http = await import('node:http');
-  const DEPTH_THRESHOLD = LIMITS.depthThreshold;
-  const COOLDOWN_MS = LIMITS.cooldownMinutes * 60 * 1000;
-  const MIN_AGE_MS = LIMITS.minSessionAgeMinutes * 60 * 1000;
-
-  function fetchActiveJob() {
-    return new Promise((resolve) => {
-      const req = http.get('http://localhost:${port}/context/active-job', { timeout: 2000 }, (res) => {
-        let body = '';
-        res.on('data', chunk => body += chunk);
-        res.on('end', () => {
-          try { resolve(JSON.parse(body)); } catch { resolve(null); }
-        });
-      });
-      req.on('error', () => resolve(null));
-      req.on('timeout', () => { req.destroy(); resolve(null); });
-    });
-  }
-
-  let data = '';
-  try {
-    for await (const chunk of process.stdin) data += chunk;
-  } catch { process.exit(0); }
-
-  try {
-    // ALLOW = empty stdout + exit 0. We deliberately do NOT emit
-    // {decision:'approve'} on the allow paths: codex's Stop-hook contract treats
-    // any non-empty stdout that isn't a recognized block decision as invalid
-    // ('hook returned invalid stop hook JSON output'). Claude treats empty ==
-    // approve. Only the BLOCK path writes JSON. Sibling of #604.
-    let _input = {};
-    try { _input = JSON.parse(data); } catch {}
-    if (_input && _input.stop_hook_active) {
-      // Re-entry guard: never re-block a correction continuation. (allow = empty)
-      process.exit(0);
-      return;
-    }
-
-    // Never block headless/job sessions — no human to dismiss the block.
-    // INSTAR_SESSION_ID is set for all server-spawned sessions.
-    if (process.env.INSTAR_SESSION_ID && !process.env.TERM_PROGRAM) {
-      process.exit(0);
-      return;
-    }
-
-    const id = resolveId(_input);
-    const dir = id ? machineDir() : null;
-    if (!id || !dir) { process.exit(0); return; }
-    const key = keyOf(id);
-    const countFile = scopeFile(dir, key, '.json');
-    const cpFile = scopeFile(dir, key, '.checkpoint.json');
-    const state = readJson(countFile);
-    if (!state) { process.exit(0); return; }
-    const cp = readJson(cpFile) || {};
-    // A cooldown recorded before the latest reset no longer applies.
-    const staleCp = state.resetAt && cp.lastCheckpointPrompt
-      && Date.parse(cp.lastCheckpointPrompt) < Date.parse(state.resetAt);
-    const lastPrompt = staleCp ? null : (cp.lastCheckpointPrompt || null);
-    const dismissed = staleCp ? 0 : (Number(cp.checkpointsDismissed) || 0);
-
-    const now = Date.now();
-    const depth = state.implementationDepth || 0;
-    if (depth < DEPTH_THRESHOLD) { process.exit(0); return; }
-    if (lastPrompt && now - new Date(lastPrompt).getTime() < COOLDOWN_MS) { process.exit(0); return; }
-    if (state.sessionStart && now - new Date(state.sessionStart).getTime() < MIN_AGE_MS) { process.exit(0); return; }
-
-    // Fetch active job context from server
-    const jobData = await fetchActiveJob();
-    const docsRead = state.sessionDocsRead || [];
-
-    let jobContext = '';
-    if (jobData && jobData.active && jobData.job) {
-      jobContext = '\\nYou are running the **' + jobData.job.name + '** job.\\n' +
-        'Scope: ' + (jobData.job.description || 'No description') + '\\n' +
-        'Are you still within the job\\'s boundaries?\\n';
-    }
-
-    let docsContext = '';
-    if (docsRead.length > 0) {
-      const recent = docsRead.slice(-5).map(d => String(d).split('/').pop().slice(0, LIMITS.docBasenameChars));
-      docsContext = '\\nDocs read this session: ' + recent.join(', ');
-    } else {
-      docsContext = '\\nNo design docs, specs, or proposals have been read since your first edit.';
-    }
-
-    let escalation = '';
-    if (dismissed >= 3) {
-      escalation = '\\n\\nYou\\'ve dismissed ' + dismissed + ' scope checkpoints. ' +
-        'Dismissing scope checks during deep implementation is how scope collapse happens.';
-    }
-
-    const reason = 'SCOPE COHERENCE CHECK\\n\\n' +
-      'You\\'ve been deep in implementation for ' + depth + ' actions without reading design documents.\\n' +
-      'Implementation depth narrows perception.\\n' +
-      jobContext +
-      '\\nStep back and ask yourself:\\n' +
-      '\\n1. WHO AM I? What role am I filling right now?\\n' +
-      '2. WHAT AM I WORKING ON? What\\'s the full scope? Is there a spec or proposal?\\n' +
-      '3. BIG PICTURE — How does this fit into the larger system?\\n' +
-      '4. HIGHER-LEVEL ELEMENTS — What architectural or cross-system aspects am I missing?\\n' +
-      '5. COMPLETENESS — Am I considering all elements, or have I collapsed the scope?\\n' +
-      docsContext + escalation +
-      '\\n\\nOptions: Read the relevant spec/proposal, confirm scope awareness, or /grounding';
-
-    // Record the prompt BEFORE blocking; a failed write allows (empty stdout).
-    try {
-      writeAtomic(cpFile, { lastCheckpointPrompt: new Date().toISOString(), checkpointsDismissed: dismissed + 1 });
-    } catch { process.exit(0); return; }
-
-    process.stdout.write(JSON.stringify({ decision: 'block', reason: reason }));
-  } catch {
-    // On any error, allow (empty stdout) — never emit approve-JSON (codex-unsafe).
-  }
+  try { for await (const _chunk of process.stdin) { /* drain */ } } catch {}
   process.exit(0);
 })();
-
 `;
   }
 

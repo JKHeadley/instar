@@ -1,0 +1,18 @@
+{
+ "verdict": "minor issues",
+ "round7": [
+  {
+   "title": "Collector registrations retained after rollback can enable Stop blocks on previously unaffected installs",
+   "resolved": true,
+   "note": "The rollback section now explicitly says repaired registrations persist and can enable blocking on previously unaffected installs. It accepts that behavior and calls for a release note."
+  }
+ ],
+ "findings": [
+  {
+   "severity": "DESIGN",
+   "title": "A failed upgrade can enable Stop blocks on a previously unaffected install",
+   "detail": "The updater runs migrateSettings() after migrateHooks(). If the atomic Stop replacement fails, the old blocking Stop script and old collector remain. Settings reconciliation can then add missing collector registrations, causing an install that previously never counted to start accumulating depth and blocking Stop during the failed upgrade. This contradicts the specified failure behavior that the install continues behaving as before.",
+   "fix": "Gate the collector registration repair on successful installation of the no-op Stop script. Add a failure-injection test that starts with the old Stop entry and no collector registrations, fails the Stop replacement, and verifies that the missing registrations stay absent."
+  }
+ ]
+}

@@ -1,0 +1,11 @@
+{
+ "verdict": "no issues",
+ "round11": [
+  {
+   "title": "The graduation recovery path can restore the Stop block",
+   "resolved": true,
+   "note": "Graduation recovery for a session-breaking defect now restores only the previous collector, preserves the no-op Stop hook, and requires verification of both installed scripts before graduation resumes. Full rollback is explicitly outside graduation recovery."
+  }
+ ],
+ "findings": []
+}

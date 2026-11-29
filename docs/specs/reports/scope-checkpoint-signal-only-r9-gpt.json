@@ -1,0 +1,18 @@
+{
+ "verdict": "minor issues",
+ "round8": [
+  {
+   "title": "A failed upgrade can enable Stop blocks on a previously unaffected install",
+   "resolved": true,
+   "note": "Settings reconciliation now requires the installed Stop script to match the no-op body. If replacement fails and leaves the old blocking script in place, missing collector registrations stay absent. The spec includes a failure-injection test for that path."
+  }
+ ],
+ "findings": [
+  {
+   "severity": "DESIGN",
+   "title": "A reminder can print after a concurrent scope check drops depth below the threshold",
+   "detail": "A counted edit can record a checkpoint at depth 20, then wait for the active-job response while a parallel design-document read lowers depth to 10 or a grounding Skill clears it. Neither action changes resetAt. The final read checks only the epoch, so the collector still prints the reminder and leaves a 30-minute cooldown that can suppress the next eligible edit.",
+   "fix": "Recheck persisted depth after the active-job lookup and before printing. Define how a suppressed reminder releases only its own cooldown without overwriting another collector's checkpoint. Add a deterministic test with a scope check during the lookup."
+  }
+ ]
+}

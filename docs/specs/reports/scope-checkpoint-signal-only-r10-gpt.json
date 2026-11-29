@@ -1,0 +1,11 @@
+{
+ "verdict": "no issues",
+ "round9": [
+  {
+   "title": "A reminder can print after a concurrent scope check drops depth below the threshold",
+   "resolved": true,
+   "note": "After the active-job lookup, the collector re-reads persisted state and prints only if the epoch still matches and depth is at least 20. The spec calls for a deterministic test that lowers depth during the lookup. Keeping the recorded cooldown can delay the next eligible reminder by up to 30 minutes, as documented."
+  }
+ ],
+ "findings": []
+}

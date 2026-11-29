@@ -1,0 +1,114 @@
+{
+  "ts": "2026-11-29T21:14:52.425Z",
+  "slug": "scope-checkpoint-signal-only",
+  "headCommit": "b46f7ba309a3ac49f6158e020f94fedd39ca9f46",
+  "suggestedTier": 2,
+  "declaredTier": 2,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "irreversibility: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator",
+    "migration / fleet-rollout surface: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator (fleet migration machinery)",
+    "new capability: new config key added"
+  ],
+  "belowFloor": false,
+  "files": 6,
+  "loc": 464,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/init.ts",
+      "src/core/PostUpdateMigrator.ts",
+      "src/core/ScopeCoherenceStore.ts",
+      "src/core/scopeCoherenceRules.ts",
+      "src/data/awareness/scope-checkpoint-per-session.md",
+      "src/server/routes.ts"
+    ],
+    "addedLines": 314,
+    "deletedLines": 150
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Hook output and settings migration reaching every agent on update (fleet risk floor); removes a blocking decision; converged and approved spec, fresh code review, all three test tiers.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-11-29T21-04-28-803Z-scope-checkpoint-signal-only-8ecf5b03.json",
+      "hash": "b2a53058a327c8a22c6ca78d33b9e0dcb7cc8c2c",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/scope-checkpoint-signal-only.md",
+      "hash": "c4a82c914b1504593cdfa8d1885c1d0f47eabf6a",
+      "stagedHash": "c4a82c914b1504593cdfa8d1885c1d0f47eabf6a"
+    },
+    "spec": {
+      "path": "docs/specs/scope-checkpoint-signal-only.md",
+      "hash": "c2c34ca6af2f02e3a8b9fdf36391a002af9521f6",
+      "stagedHash": "c2c34ca6af2f02e3a8b9fdf36391a002af9521f6",
+      "staged": true,
+      "convergenceReport": {
+        "path": "docs/specs/reports/scope-checkpoint-signal-only-convergence.md",
+        "stagedHash": "16ba163e14a396f8e4c37dff9a5980937bbbafc3"
+      }
+    },
+    "template": "a33b7e354c2b936bb350305efddc4de1f6e1d658",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing"
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/commands/init.ts",
+        "added": 20,
+        "deleted": 1,
+        "baseBlob": "3d6ec2a23629a024eb7acf467a3006cb8107131a",
+        "stagedBlob": "6cb218a20810dc0ff7b1f9165865326a2eb455a9"
+      },
+      {
+        "path": "src/core/PostUpdateMigrator.ts",
+        "added": 265,
+        "deleted": 141,
+        "baseBlob": "e06e83b2d4018d32356b035ad54a1ce5de226da1",
+        "stagedBlob": "7609546e35e77eb8ceb11824eca429d9c9aad3cf"
+      },
+      {
+        "path": "src/core/ScopeCoherenceStore.ts",
+        "added": 18,
+        "deleted": 6,
+        "baseBlob": "8f11f75f5573c50897e5446e437ae79adbc29171",
+        "stagedBlob": "1291cca50cb48e158b934ab25b01ce7e314ef804"
+      },
+      {
+        "path": "src/core/scopeCoherenceRules.ts",
+        "added": 6,
+        "deleted": 0,
+        "baseBlob": "05389133a25488e88fbf213de764c49c6d0f1465",
+        "stagedBlob": "27dc4a4cd7362c6f3bdf2dfbecc0c54fea11ec27"
+      },
+      {
+        "path": "src/data/awareness/scope-checkpoint-per-session.md",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "f54a2d3527242686a5f9f4638406afbbfdfb0389",
+        "stagedBlob": "5593b3b27e284b4ba8a007def172144215116826"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 4,
+        "deleted": 1,
+        "baseBlob": "e16ccc283d2b86590187b0c6e54d58c757b42622",
+        "stagedBlob": "d47ed9bbd5dab88637d8c5d4696925a21b863b13"
+      }
+    ]
+  }
+}

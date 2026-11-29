@@ -12023,7 +12023,10 @@ export function createRoutes(ctx: RouteContext): Router {
   router.get('/scope-coherence/check', (req, res) => {
     const sid = scopeSessionId(req.query.sessionId, true);
     if (!sid.ok) { res.status(400).json({ error: sid.error }); return; }
-    // Read-only: the checkpoint hook records its own prompts.
+    // Read-only snapshot (docs/specs/scope-checkpoint-signal-only.md §9): eligibility from stored
+    // state (depth, cooldown under the epoch rule, age). It does not say a reminder will be delivered,
+    // which also needs a counted PostToolUse event and a non-headless session. The collector records
+    // its own reminders; `lastCheckpointPrompt` means a reminder was reserved, not that one was seen.
     const result = scopeTracker.shouldTriggerCheckpoint(sid.id!);
     let jobContext = null;
     if (result.trigger) {

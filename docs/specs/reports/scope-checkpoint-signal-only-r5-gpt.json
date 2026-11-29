@@ -1,0 +1,18 @@
+{
+ "verdict": "serious issues",
+ "round4": [
+  {
+   "title": "A partial upgrade can leave the collector and Stop hook on different versions",
+   "resolved": false,
+   "note": "The new write order prevents the updater from installing the new collector after a failed Stop rewrite and explicitly accepts a temporary reminder gap after a failed collector rewrite. However, migrateHooks currently writes directly to the destination files. A failed write can truncate an old script, so the promised failure states require atomic replacement or explicit restoration. The proposed tests should inject failures after the destination would otherwise have been opened or truncated."
+  }
+ ],
+ "findings": [
+  {
+   "severity": "DESIGN",
+   "title": "A stale collector can erase a valid cooldown from a newer epoch",
+   "detail": "An old-epoch collector can pause after its step-2 re-read. A reset and a subsequent eligible collector can then record and deliver a reminder in the new epoch. If the old collector resumes and renames its checkpoint over that file, its final epoch check suppresses its own output, but both routes and the next collector now ignore the overwritten checkpoint. The next counted edit can deliver another reminder inside the new epoch's 30-minute cooldown. This can happen across separate tool batches.",
+   "fix": "Make checkpoint publication conditional on the current epoch at commit time, or store checkpoints by epoch so an old writer cannot overwrite a newer epoch's cooldown. Add a deterministic test where the old rename lands after the new epoch has recorded a reminder."
+  }
+ ]
+}

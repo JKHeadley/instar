@@ -184,6 +184,12 @@ export interface CollectorState {
 export interface CheckpointFileState {
   lastCheckpointPrompt: string | null;
   checkpointsDismissed: number;
+  /**
+   * The collector's `resetAt` this checkpoint was recorded under
+   * (docs/specs/scope-checkpoint-signal-only.md, Epoch binding). Absent on files
+   * written before that change, which keep the older timestamp rule.
+   */
+  epoch?: string | null;
 }
 
 export function emptyCollectorState(nowIso: string): CollectorState {

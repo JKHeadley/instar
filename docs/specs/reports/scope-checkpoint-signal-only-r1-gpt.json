@@ -1,0 +1,47 @@
+{
+ "verdict": "serious issues",
+ "findings": [
+  {
+   "severity": "DESIGN",
+   "title": "Fresh installs can register hooks whose scripts are missing",
+   "detail": "`init.ts` registers the Claude collector and installs the Codex hook list, but `installHooks()` does not write either scope script. The migration parity test explicitly exempts both scripts as deferred installs. Removing Claude's Stop entry leaves fresh Claude installs without a working reminder until migration, and fresh Codex installs still reference the missing checkpoint script.",
+   "fix": "Install the generated collector and checkpoint no-op through `installHooks()`, remove both parity exemptions, and verify fresh Claude and Codex installs before running any migration. Verify the collector uses the configured server port on a non-default-port install."
+  },
+  {
+   "severity": "DESIGN",
+   "title": "Upgrade and rollback can leave the reminder unwired",
+   "detail": "`PostUpdateMigrator` writes the scripts but does not ensure the Claude collector registrations. An existing install without those registrations loses the Stop checkpoint and gains no reminder. A revert restores the blocking script, but the post-update migration does not restore the removed Stop registration. The only caller of `refreshHooksAndSettings()` in `src` is in `init.ts`.",
+   "fix": "Define and test the registration changes on the actual updater path. Ensure collector coverage for upgraded installs where it was never registered, and specify a rollback procedure that explicitly restores the Stop entry if restoring the previous behavior is intended."
+  },
+  {
+   "severity": "DESIGN",
+   "title": "The cooldown race can survive a reset",
+   "detail": "The proposed writer can evaluate an eligible pre-reset count, await the active-job lookup, then stamp the checkpoint after a reset has finished. The stale reminder can reach Claude, and its new timestamp passes the `resetAt` comparison, suppressing a valid reminder in the new epoch. The parallel-call exception also describes the wrong ordering. Multiple collectors can read eligibility before any writes, then each write and emit. One batch can produce more than two reminders.",
+   "fix": "Require a successful count write before considering a reminder. After the lookup, re-read the persisted count and checkpoint and revalidate the reset epoch, depth, and cooldown immediately before recording. Ensure a checkpoint derived from an earlier epoch cannot suppress reminders after reset. Add deterministic reset-during-lookup and parallel eligibility tests, and state the remaining best-effort race."
+  },
+  {
+   "severity": "DESIGN",
+   "title": "The active-job lookup moves onto the tool-result path without an elapsed-time bound",
+   "detail": "`http.get({ timeout: 2000 })` sets a socket inactivity timeout. A response that keeps sending data can exceed two seconds, and the current code buffers the whole body. The collector also runs synchronously, so eligible edits can wait on the lookup before Claude receives the tool result. Claude Code hook configuration expresses `timeout` in seconds, while the collector registration uses `5000`. [Claude Code hook handler fields](https://code.claude.com/docs/en/hooks#hook-handler-fields)",
+   "fix": "Give the request a two-second wall-clock deadline and a response size cap. Fall back to the base reminder on timeout or error. Set the collector hook timeout to five seconds in both init and migration, and test a slow streaming response."
+  },
+  {
+   "severity": "PRECISION",
+   "title": "Silent paths retain an undocumented PostToolUse decision",
+   "detail": "The proposed reminder output uses the documented `hookSpecificOutput.additionalContext` shape. The instruction to preserve today's output on other paths retains `{ \"decision\": \"approve\" }`, which is outside the documented PostToolUse decision contract. The live proof also needs to distinguish model context from the visible chat UI. [Claude Code PostToolUse decision control](https://code.claude.com/docs/en/hooks#posttooluse-decision-control), [Claude Code context delivery](https://code.claude.com/docs/en/hooks#add-context-for-claude)",
+   "fix": "Specify exit 0 with empty stdout for every path that emits no reminder. In live proof, verify the reminder reaches the next model request after the tool result and that the scope checkpoint causes no Stop continuation. Account for other installed Stop hooks when attributing a continuation."
+  },
+  {
+   "severity": "PRECISION",
+   "title": "The reminder overstates what the counter measures",
+   "detail": "The inherited text says the session took N actions without reading design documents. A document read subtracts 10 from depth, so a session can have a qualifying count despite recent document reads. The same reminder can list those documents. The collector also counts qualifying Bash calls that need not edit a file.",
+   "fix": "Describe the value as implementation depth and phrase the scope check as an optional prompt. Test a qualifying increase after a document read, including the recent-document text."
+  },
+  {
+   "severity": "PRECISION",
+   "title": "The route reports state eligibility rather than delivery eligibility",
+   "detail": "`GET /scope-coherence/check` evaluates stored depth, cooldown, and age. The collector additionally requires a counted PostToolUse event and checks the originating process's headless environment. Calling the unchanged route a trigger-eligibility check obscures that distinction. The spec also leaves ambiguous whether a fresh checkpoint preserves a raw dismissal count that the authoritative `resetAt` has already invalidated.",
+   "fix": "Document the route as a read-only snapshot of stored eligibility and test its behavior before and after a collector emission. Carry forward the effective `checkpointsDismissed` value under the existing `resetAt` rule, and test that emitting a new reminder after a partial reset cannot revive old dismissals."
+  }
+ ]
+}

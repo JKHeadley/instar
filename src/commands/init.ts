@@ -4452,6 +4452,16 @@ Use \`threadline_relay explain\` for full details.
   }
 }
 
+/** The agent's port from its config.json, for hooks that call the local server; 4040 when unreadable. */
+function readInstallPortForHooks(stateDir: string): number {
+  try {
+    const port = JSON.parse(fs.readFileSync(path.join(stateDir, 'config.json'), 'utf-8')).port;
+    return typeof port === 'number' && Number.isInteger(port) && port > 0 && port < 65536 ? port : 4040;
+  } catch {
+    return 4040;
+  }
+}
+
 function installHooks(stateDir: string): void {
   // Install provenance (framework-stall-coverage-matrix §3.2 degraded rung):
   // classify this install source-carrying vs fleet ONCE, from the same signals
@@ -4701,6 +4711,14 @@ fi
   // PostToolUse hook checks tool output; Stop hook checks direct responses.
   fs.writeFileSync(path.join(hooksDir, 'claim-intercept.js'), migrator.getHookContent('claim-intercept'), { mode: 0o755 });
   fs.writeFileSync(path.join(hooksDir, 'claim-intercept-response.js'), migrator.getHookContent('claim-intercept-response'), { mode: 0o755 });
+  // Scope-coherence pair (docs/specs/scope-checkpoint-signal-only.md §4 "Fresh installs"):
+  // both scripts from the same generators as the update path. The collector needs the
+  // agent's real port for its active-job lookup, so it is read from config.json.
+  const scopeMigrator = new PostUpdateMigrator(
+    { stateDir, port: readInstallPortForHooks(stateDir), sessions: { claudePath: 'claude' } } as any
+  );
+  fs.writeFileSync(path.join(hooksDir, 'scope-coherence-checkpoint.js'), scopeMigrator.getHookContent('scope-coherence-checkpoint'), { mode: 0o755 });
+  fs.writeFileSync(path.join(hooksDir, 'scope-coherence-collector.js'), scopeMigrator.getHookContent('scope-coherence-collector'), { mode: 0o755 });
 
   // Response review — Coherence Gate response review pipeline.
   // Stop hook that calls /review/evaluate for LLM-powered response quality checking.
@@ -5633,7 +5651,8 @@ function installClaudeSettings(projectDir: string, serverPort?: number): void {
   const scopeCollectorHook = {
     type: 'command',
     command: 'node "${CLAUDE_PROJECT_DIR}/.instar/hooks/instar/scope-coherence-collector.js"',
-    timeout: 5000,
+    // Claude Code reads hook timeouts in seconds (docs/specs/scope-checkpoint-signal-only.md §4).
+    timeout: 5,
   };
 
   if (!hooks.PostToolUse) {

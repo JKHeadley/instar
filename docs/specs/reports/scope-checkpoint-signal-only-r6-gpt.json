@@ -1,0 +1,23 @@
+{
+ "verdict": "minor issues",
+ "round5": [
+  {
+   "title": "A partial upgrade can leave the collector and Stop hook on different versions",
+   "resolved": true,
+   "note": "Atomic replacement preserves each destination script if its write fails. The Stop-first order and the failure-injection tests cover both specified upgrade failure states."
+  },
+  {
+   "title": "A stale collector can erase a valid cooldown from a newer epoch",
+   "resolved": true,
+   "note": "The pre-rename check protects a newer checkpoint once it is visible to the stale writer. The documented and deterministically tested check-to-rename race is accepted under the rule allowing one extra signal-only reminder."
+  }
+ ],
+ "findings": [
+  {
+   "severity": "DESIGN",
+   "title": "Rollback can restore the blocking Stop hook while the signal collector is still installed",
+   "detail": "The rollback plan delegates both script replacements to the previous migrator, which attempts them independently. If restoring the old collector fails and restoring the old Stop hook succeeds, the installation retains the signal collector alongside the blocking Stop hook. A failed collector write can also leave the collector truncated. Both outcomes can persist until another update, despite the claimed upgrade and rollback symmetry.",
+   "fix": "Specify a rollback path that atomically restores the old collector before restoring the blocking Stop hook, and leaves Stop as a no-op if the collector replacement fails. Test an injected collector replacement failure during rollback."
+  }
+ ]
+}

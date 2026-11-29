@@ -1,0 +1,49 @@
+{
+ "verdict": "serious issues",
+ "round2": [
+  {
+   "title": "The updater can leave Claude without a reminder",
+   "resolved": true,
+   "note": "The updater now adds missing managed Claude PostToolUse entries for all five init matchers and preserves custom entries and Stop registrations."
+  },
+  {
+   "title": "A stale collector can publish a cooldown in the new reset epoch",
+   "resolved": true,
+   "note": "The upgraded readers reject checkpoints from an earlier epoch, and the collector rechecks the epoch after the job lookup. The test plan covers both reported reset interleavings."
+  },
+  {
+   "title": "The synchronous collector retains an oversized host timeout",
+   "resolved": true,
+   "note": "Fresh init uses five seconds, and the updater corrects existing managed entries with the old timeout."
+  },
+  {
+   "title": "The route integration test expects a timestamp the route does not return",
+   "resolved": true,
+   "note": "The test now checks trigger, skipReason, and depth on the check route and retrieves lastCheckpointPrompt from the session-detail route."
+  },
+  {
+   "title": "The parallel reminder bound is unsupported",
+   "resolved": true,
+   "note": "The revised bound is one reminder per racing eligible collector, with a deterministic two-collector test."
+  },
+  {
+   "title": "Static install parity does not verify fresh-install wiring",
+   "resolved": true,
+   "note": "The fresh-install check now verifies Claude's non-default-port lookup and the registered Codex Stop script before migration."
+  }
+ ],
+ "findings": [
+  {
+   "severity": "DESIGN",
+   "title": "Rollback can reactivate a cooldown invalidated by reset",
+   "detail": "The revised design can leave an old-epoch checkpoint on disk with lastCheckpointPrompt later than the current resetAt. The upgraded readers reject it by epoch. After the specified revert, the restored Stop hook and server readers ignore epoch and accept the timestamp, so the stale checkpoint can suppress the restored Stop checkpoint once the session becomes eligible again.",
+   "fix": "Make checkpoint writes safe for timestamp-only readers, or specify a downgrade step that removes epoch-mismatched checkpoints before restoring those readers. Verify the downgrade with an old-epoch checkpoint whose timestamp is later than resetAt."
+  },
+  {
+   "severity": "PRECISION",
+   "title": "The legacy checkpoint fallback changes the timestamp equality rule",
+   "detail": "The existing readers discard a legacy checkpoint only when lastCheckpointPrompt is strictly earlier than resetAt. The revised fallback requires the prompt to be strictly newer, which also discards a legacy checkpoint with an equal timestamp and can change its effective cooldown and dismissal count on upgrade.",
+   "fix": "Preserve the existing strictly-earlier invalidation rule for checkpoints without epoch and add an equality case to the compatibility test."
+  }
+ ]
+}

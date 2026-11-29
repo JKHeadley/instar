@@ -15,6 +15,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { PostUpdateMigrator } from '../../src/core/PostUpdateMigrator.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
+import { effectiveCheckpoint } from '../../src/core/ScopeCoherenceStore.js';
 import {
   SCOPE_COHERENCE_LIMITS,
   SCOPE_COHERENCE_RULES,
@@ -41,7 +42,10 @@ beforeEach(() => {
   collector = path.join(proj, 'scope-coherence-collector.js');
   checkpoint = path.join(proj, 'scope-coherence-checkpoint.js');
   sessionStartHook = m.getHookContent('session-start');
-  fs.writeFileSync(collector, m.getHookContent('scope-coherence-collector'), { mode: 0o755 });
+  // The collector is generated against a port nothing listens on (9, discard), so its active-job
+  // lookup never reaches a real local server; the lookup-bound tests generate their own.
+  const closed = new PostUpdateMigrator({ projectDir: proj, stateDir: path.join(proj, '.instar'), port: 9, hasTelegram: false, projectName: 'scope-hooks' }) as unknown as { getHookContent(n: string): string };
+  fs.writeFileSync(collector, closed.getHookContent('scope-coherence-collector'), { mode: 0o755 });
   fs.writeFileSync(checkpoint, m.getHookContent('scope-coherence-checkpoint'), { mode: 0o755 });
 });
 afterEach(() => {
@@ -213,57 +217,30 @@ describe('generated collector', () => {
   });
 });
 
-describe('generated checkpoint', () => {
-  it('fires only for the deep session, and records before it blocks', () => {
+describe('generated checkpoint (no-op Stop body, docs/specs/scope-checkpoint-signal-only.md §3)', () => {
+  it('on Stop with a count over 20 it exits 0 with empty stdout and writes nothing', () => {
     edit('deep', 22);
-    edit('shallow', 3);
     ageCount('deep', 10 * 60_000);
-    expect(stop({ session_id: 'shallow' }).decision).toBeUndefined();
+    const before = fs.readFileSync(countFile('deep'), 'utf-8');
     const r = stop({ session_id: 'deep' });
-    expect(r.decision).toBe('block');
-    expect(r.out).toContain('SCOPE COHERENCE CHECK');
-    const cp = JSON.parse(fs.readFileSync(cpFile('deep'), 'utf-8'));
-    expect(cp.checkpointsDismissed).toBe(1);
-    expect(stop({ session_id: 'deep' }).decision).toBeUndefined(); // cooldown
-  });
-
-  it('says "since your first edit" when no design document was read', () => {
-    edit('nodocs', 22);
-    ageCount('nodocs', 10 * 60_000);
-    expect(stop({ session_id: 'nodocs' }).out).toContain('since your first edit');
-  });
-
-  it('a collector finishing after the checkpoint blocked leaves lastCheckpointPrompt intact (separate files)', async () => {
-    edit('sep', 22);
-    ageCount('sep', 10 * 60_000);
-    const late = collectAsync({ session_id: 'sep', tool_name: 'Edit', tool_input: {} }, { INSTAR_SCOPE_TEST_PAUSE_MS: '400' });
-    await new Promise(r => setTimeout(r, 100));
-    expect(stop({ session_id: 'sep' }).decision).toBe('block');
-    await late;
-    expect(JSON.parse(fs.readFileSync(cpFile('sep'), 'utf-8')).lastCheckpointPrompt).toBeTruthy();
-  });
-
-  it('a reset interrupted after the collector rename: the old cooldown is ignored and the next eligible Stop can prompt', () => {
-    edit('ri', 22);
-    ageCount('ri', 10 * 60_000);
-    fs.writeFileSync(cpFile('ri'), JSON.stringify({ lastCheckpointPrompt: new Date(Date.now() - 60_000).toISOString(), checkpointsDismissed: 4 }));
-    const s = readCount('ri');
-    s.resetAt = new Date().toISOString();
-    fs.writeFileSync(countFile('ri'), JSON.stringify(s));
-    expect(stop({ session_id: 'ri' }).decision).toBe('block');
-  });
-
-  it('a failed checkpoint write allows the Stop with empty stdout', () => {
-    edit('fw', 22);
-    ageCount('fw', 10 * 60_000);
-    fs.mkdirSync(cpFile('fw')); // rename onto a directory fails
-    const r = stop({ session_id: 'fw' });
     expect(r.code).toBe(0);
     expect(r.out).toBe('');
+    expect(fs.existsSync(cpFile('deep'))).toBe(false);
+    expect(fs.readFileSync(countFile('deep'), 'utf-8')).toBe(before);
   });
 
-  it('a missing id allows with empty stdout', () => {
+  it('a missing id, a re-entry and an unparseable payload all allow with empty stdout', () => {
     expect(stop({}).out).toBe('');
+    expect(stop({ session_id: 'x', stop_hook_active: true }).out).toBe('');
+    const r = spawnSync('node', [checkpoint], { input: 'not json', encoding: 'utf-8', timeout: 10000, env: hookEnv() });
+    expect(r.status).toBe(0);
+    expect((r.stdout || '').trim()).toBe('');
+  });
+
+  it('the body carries the no-op marker and no decision output', () => {
+    const src = fs.readFileSync(checkpoint, 'utf-8');
+    expect(src).toContain(PostUpdateMigrator.SCOPE_CHECKPOINT_NOOP_MARKER);
+    expect(src).not.toMatch(/decision/);
   });
 
   it('the checkpoint stays registered on Codex Stop (the trusted slot layout is unchanged)', async () => {
@@ -274,8 +251,7 @@ describe('generated checkpoint', () => {
     expect(cmds.some((c: string) => c.includes('scope-coherence-checkpoint.js'))).toBe(true);
   });
 
-  it('on Codex the checkpoint is inert: a Codex Stop for a session with no file stays silent and writes nothing', () => {
-    // No collector runs on Codex, so a Codex session never has a count file.
+  it('on Codex the checkpoint is inert: a Codex Stop stays silent and writes nothing', () => {
     const r = stop({ session_id: 'codex-thread-1', stop_hook_active: false }, { INSTAR_FRAMEWORK: 'codex' });
     expect(r.code).toBe(0);
     expect(r.out).toBe('');
@@ -284,9 +260,338 @@ describe('generated checkpoint', () => {
   });
 });
 
+// ── The collector's reminder (docs/specs/scope-checkpoint-signal-only.md §1-§2, §7) ──
+
+/** Parse a collector's stdout: the reminder text, or null for the empty (allow) output. */
+function reminderOf(out: string): string | null {
+  const t = (out || '').trim();
+  if (t === '') return null;
+  const j = JSON.parse(t);
+  expect(Object.keys(j)).toEqual(['hookSpecificOutput']);
+  expect(j.decision).toBeUndefined();
+  expect(j.hookSpecificOutput.hookEventName).toBe('PostToolUse');
+  return j.hookSpecificOutput.additionalContext as string;
+}
+const editOnce = (sid: string, extra: Record<string, string> = {}) =>
+  reminderOf(collect({ session_id: sid, tool_name: 'Edit', tool_input: { file_path: 'src/x.ts' } }, extra).stdout);
+const readCp = (sid: string) => JSON.parse(fs.readFileSync(cpFile(sid), 'utf-8'));
+const setCount = (sid: string, patch: Partial<CollectorState>) => {
+  const s = { ...readCount(sid), ...patch };
+  fs.writeFileSync(countFile(sid), JSON.stringify(s));
+};
+/** Bring a session to depth n, aged past the minimum, with no reminder yet. */
+const deepSession = (sid: string, n: number) => {
+  edit(sid, n);
+  ageCount(sid, 10 * 60_000);
+};
+/** Async collector run that resolves with its stdout (needed when this process serves HTTP or races). */
+function collectOut(input: Record<string, unknown>, extra: Record<string, string> = {}, file = collector): Promise<string> {
+  return new Promise((resolve) => {
+    const c = spawn('node', [file], { env: hookEnv(extra) });
+    let out = '';
+    c.stdout.on('data', (d) => { out += d; });
+    c.on('exit', () => resolve(out));
+    c.stdin.end(JSON.stringify(input));
+  });
+}
+const EDIT = (sid: string) => ({ session_id: sid, tool_name: 'Edit', tool_input: { file_path: 'src/x.ts' } });
+
+describe('generated collector — reminder as added context', () => {
+  it('the increase that reaches 20 prints exactly hookSpecificOutput.additionalContext and records the cooldown with its epoch', () => {
+    deepSession('r20', 19);
+    const text = editOnce('r20');
+    expect(text).toContain('SCOPE COHERENCE CHECK');
+    expect(text).toContain('implementation depth is 20');
+    expect(text).toContain('since your first edit');
+    expect(text).toContain('(active job: not available)');
+    expect(text).not.toContain('dismissed');
+    const cp = readCp('r20');
+    expect(cp.lastCheckpointPrompt).toBeTruthy();
+    expect(cp).toHaveProperty('epoch', null);
+    expect(cp.checkpointsDismissed).toBe(0);
+  });
+
+  it('every non-reminder path exits 0 with empty stdout (no {"decision":"approve"})', () => {
+    for (let i = 0; i < 5; i++) {
+      const r = collect(EDIT('quiet'));
+      expect(r.status).toBe(0);
+      expect(r.stdout).toBe('');
+    }
+    const read = collect({ session_id: 'quiet', tool_name: 'Read', tool_input: { file_path: 'src/a.ts' } });
+    expect(read.stdout).toBe('');
+    expect(collect({}).stdout).toBe('');
+  });
+
+  it('a later increase within 30 minutes prints nothing; after the cooldown, still over 20, it prints again', () => {
+    deepSession('cool', 20);
+    expect(editOnce('cool')).not.toBeNull();
+    expect(editOnce('cool')).toBeNull();
+    const cp = readCp('cool');
+    fs.writeFileSync(cpFile('cool'), JSON.stringify({ ...cp, lastCheckpointPrompt: new Date(Date.now() - 31 * 60_000).toISOString() }));
+    expect(editOnce('cool')).not.toBeNull();
+  });
+
+  it('no reminder below 20, under 5 minutes of age, or in a headless session', () => {
+    deepSession('below', 10);
+    expect(editOnce('below')).toBeNull();
+    edit('young', 25);
+    expect(editOnce('young')).toBeNull();
+    deepSession('headless', 25);
+    expect(editOnce('headless', { INSTAR_SESSION_ID: 'srv-1', TERM_PROGRAM: '' })).toBeNull();
+    expect(fs.existsSync(cpFile('headless'))).toBe(false);
+  });
+
+  it('a failed count write prints no reminder', () => {
+    deepSession('cw', 25);
+    fs.chmodSync(dirOf(), 0o555); // the temporary file cannot be created
+    try {
+      expect(editOnce('cw')).toBeNull();
+    } finally { fs.chmodSync(dirOf(), 0o755); }
+    expect(fs.existsSync(cpFile('cw'))).toBe(false);
+  });
+
+  it('a failed checkpoint write prints no reminder', () => {
+    deepSession('kw', 25);
+    fs.mkdirSync(cpFile('kw')); // rename onto a directory fails
+    expect(editOnce('kw')).toBeNull();
+  });
+
+  it('a reset landing between the first read and the re-read prints no reminder and records nothing', async () => {
+    deepSession('rr', 25);
+    const p = collectOut(EDIT('rr'), { INSTAR_SCOPE_TEST_PAUSE_MS: '400' });
+    await new Promise(r => setTimeout(r, 150));
+    setCount('rr', { resetAt: new Date().toISOString(), implementationDepth: 0 });
+    expect(reminderOf(await p)).toBeNull();
+    expect(fs.existsSync(cpFile('rr'))).toBe(false);
+  });
+
+  it('a cooldown recorded before resetAt is ignored, and a voided dismissal count is written as 0', () => {
+    deepSession('void', 25);
+    const resetAt = new Date(Date.now() - 60_000).toISOString();
+    setCount('void', { resetAt });
+    fs.writeFileSync(cpFile('void'), JSON.stringify({ lastCheckpointPrompt: new Date(Date.now() - 120_000).toISOString(), checkpointsDismissed: 4 }));
+    expect(editOnce('void')).not.toBeNull();
+    const cp = readCp('void');
+    expect(cp.checkpointsDismissed).toBe(0);
+    expect(cp.epoch).toBe(resetAt);
+  });
+
+  it('a checkpoint with no epoch follows the old rule: void only when strictly earlier than resetAt (equal counts)', () => {
+    deepSession('eq', 25);
+    const resetAt = new Date(Date.now() - 60_000).toISOString();
+    setCount('eq', { resetAt });
+    fs.writeFileSync(cpFile('eq'), JSON.stringify({ lastCheckpointPrompt: resetAt, checkpointsDismissed: 0 }));
+    expect(editOnce('eq')).toBeNull(); // equal timestamp: the cooldown still counts
+    fs.writeFileSync(cpFile('eq'), JSON.stringify({ lastCheckpointPrompt: new Date(Date.parse(resetAt) - 1).toISOString(), checkpointsDismissed: 0 }));
+    expect(editOnce('eq')).not.toBeNull(); // strictly earlier: void
+  });
+
+  it('a qualifying increase after a design-document read prints the depth wording and the recent-document list', () => {
+    deepSession('docs', 30);
+    collect({ session_id: 'docs', tool_name: 'Read', tool_input: { file_path: 'docs/specs/some-plan.md' } });
+    expect(readCount('docs').implementationDepth).toBe(20);
+    const text = editOnce('docs');
+    expect(text).toContain('implementation depth is 21');
+    expect(text).toContain('each design-document read taking 10 off');
+    expect(text).toContain('Docs read this session: some-plan.md');
+  });
+
+  it('a long document name is cut at the limit and marked with an ellipsis', () => {
+    deepSession('long', 30);
+    const name = 'x'.repeat(SCOPE_COHERENCE_LIMITS.docBasenameChars + 20) + '.md';
+    collect({ session_id: 'long', tool_name: 'Read', tool_input: { file_path: 'docs/specs/' + name } });
+    const text = editOnce('long')!;
+    expect(text).toContain('x'.repeat(SCOPE_COHERENCE_LIMITS.docBasenameChars) + '…');
+  });
+
+  it('a design-document read never prints one, even when the session stays over 20', () => {
+    deepSession('rd', 35);
+    const out = collect({ session_id: 'rd', tool_name: 'Read', tool_input: { file_path: 'docs/specs/plan.md' } }).stdout;
+    expect(out).toBe('');
+    expect(readCount('rd').implementationDepth).toBe(25);
+    expect(fs.existsSync(cpFile('rd'))).toBe(false);
+  });
+
+  it('two racing collectors may both print, and they leave one checkpoint file (accepted, §7)', async () => {
+    deepSession('race', 25);
+    const pause = { INSTAR_SCOPE_TEST_PAUSE_RECORD_MS: '400' };
+    const [a, b] = await Promise.all([collectOut(EDIT('race'), pause), collectOut(EDIT('race'), pause)]);
+    expect(reminderOf(a)).not.toBeNull();
+    expect(reminderOf(b)).not.toBeNull();
+    const left = fs.readdirSync(dirOf()).filter(f => f.startsWith(sessionKey('race')));
+    expect(left.sort()).toEqual([`${sessionKey('race')}.checkpoint.json`, `${sessionKey('race')}.json`]);
+  });
+
+  it('a reset landing between the last re-read and the checkpoint rename leaves the old epoch, which suppresses nothing in the new epoch', async () => {
+    deepSession('ep', 25);
+    const p = collectOut(EDIT('ep'), { INSTAR_SCOPE_TEST_PAUSE_RECORD_MS: '400' });
+    await new Promise(r => setTimeout(r, 200));
+    const resetAt = new Date().toISOString();
+    setCount('ep', { resetAt, implementationDepth: 0 });
+    expect(reminderOf(await p)).toBeNull(); // the final re-read sees the new epoch
+    expect(readCp('ep').epoch).toBeNull(); // published under the old epoch
+    setCount('ep', { implementationDepth: 30, sessionStart: new Date(Date.now() - 10 * 60_000).toISOString() });
+    expect(editOnce('ep')).not.toBeNull(); // the old-epoch cooldown does not count
+    expect(readCp('ep').epoch).toBe(resetAt);
+  });
+
+  it('a reset landing during the active-job lookup prints no reminder', async () => {
+    deepSession('lk', 25);
+    const p = collectOut(EDIT('lk'), { INSTAR_SCOPE_TEST_PAUSE_LOOKUP_MS: '400' });
+    await new Promise(r => setTimeout(r, 200));
+    setCount('lk', { resetAt: new Date().toISOString() });
+    expect(reminderOf(await p)).toBeNull();
+  });
+
+  it('a depth drop below 20 during the lookup prints no reminder, and the cooldown stays recorded', async () => {
+    deepSession('dd', 25);
+    const p = collectOut(EDIT('dd'), { INSTAR_SCOPE_TEST_PAUSE_LOOKUP_MS: '400' });
+    await new Promise(r => setTimeout(r, 200));
+    setCount('dd', { implementationDepth: 15 });
+    expect(reminderOf(await p)).toBeNull();
+    expect(readCp('dd').lastCheckpointPrompt).toBeTruthy();
+  });
+
+  it('an old-epoch collector that resumes after the new epoch recorded a reminder does not overwrite that checkpoint', async () => {
+    deepSession('ow', 25);
+    const p = collectOut(EDIT('ow'), { INSTAR_SCOPE_TEST_PAUSE_PRECHECK_MS: '400' });
+    await new Promise(r => setTimeout(r, 200));
+    const resetAt = new Date().toISOString();
+    setCount('ow', { resetAt, implementationDepth: 26 });
+    const newer = { lastCheckpointPrompt: new Date().toISOString(), epoch: resetAt, checkpointsDismissed: 0 };
+    fs.writeFileSync(cpFile('ow'), JSON.stringify(newer));
+    expect(reminderOf(await p)).toBeNull();
+    expect(readCp('ow')).toEqual(newer);
+  });
+
+  it('the residual: a writer paused inside the check-to-rename gap can overwrite, costing at most one extra reminder', async () => {
+    deepSession('gap', 25);
+    const p = collectOut(EDIT('gap'), { INSTAR_SCOPE_TEST_PAUSE_RECORD_MS: '400' });
+    await new Promise(r => setTimeout(r, 200));
+    const resetAt = new Date().toISOString();
+    setCount('gap', { resetAt, implementationDepth: 26 });
+    fs.writeFileSync(cpFile('gap'), JSON.stringify({ lastCheckpointPrompt: new Date().toISOString(), epoch: resetAt, checkpointsDismissed: 0 }));
+    expect(reminderOf(await p)).toBeNull(); // the old writer's final re-read sees the new epoch
+    expect(readCp('gap').epoch).toBeNull(); // ...but its rename landed
+    expect(editOnce('gap')).not.toBeNull(); // one extra reminder in the new epoch
+    expect(editOnce('gap')).toBeNull(); // and only one
+  });
+
+  it('rollback: the PR 4136 blocking body reads an old-epoch checkpoint newer than resetAt as a cooldown (a later nudge, never an extra block)', () => {
+    const oldStop = path.join(proj, 'old-checkpoint.js');
+    // The fixture bakes port 4042; point its active-job lookup at a closed port so no local server answers.
+    const oldSrc = fs.readFileSync(path.join(ROOT, 'tests', 'fixtures', 'scope-coherence-checkpoint-pr4136-b46f7ba3.js'), 'utf-8');
+    fs.writeFileSync(oldStop, oldSrc.replace('http://localhost:4042/', 'http://localhost:9/'), { mode: 0o755 });
+    deepSession('rb', 25);
+    const resetAt = new Date(Date.now() - 120_000).toISOString();
+    setCount('rb', { resetAt });
+    fs.writeFileSync(cpFile('rb'), JSON.stringify({ lastCheckpointPrompt: new Date(Date.now() - 60_000).toISOString(), epoch: 'an-older-epoch', checkpointsDismissed: 0 }));
+    const runOld = () => {
+      const r = spawnSync('node', [oldStop], { input: JSON.stringify({ hook_event_name: 'Stop', session_id: 'rb' }), encoding: 'utf-8', timeout: 10000, env: hookEnv() });
+      try { return JSON.parse((r.stdout || '').trim()).decision as string | undefined; } catch { return undefined; }
+    };
+    expect(runOld()).toBeUndefined(); // the stale cooldown delays the nudge
+    // A reminder the new collector just recorded is also a cooldown to the old body: no extra block.
+    fs.writeFileSync(cpFile('rb'), JSON.stringify({ lastCheckpointPrompt: new Date().toISOString(), epoch: resetAt, checkpointsDismissed: 0 }));
+    expect(runOld()).toBeUndefined();
+    // The delay is bounded: once the same old-epoch file is a cooldown old, the old body behaves as before.
+    fs.writeFileSync(cpFile('rb'), JSON.stringify({ lastCheckpointPrompt: new Date(Date.now() - 31 * 60_000).toISOString(), epoch: 'an-older-epoch', checkpointsDismissed: 0 }));
+    expect(runOld()).toBe('block');
+  });
+});
+
+describe('generated collector — active-job lookup bounds (1.5 s, 16 KB)', () => {
+  async function withJobServer(handler: http.RequestListener, fn: (file: string) => Promise<void>): Promise<void> {
+    const srv = http.createServer(handler);
+    await new Promise<void>(r => srv.listen(0, () => r()));
+    const port = (srv.address() as { port: number }).port;
+    const m = new PostUpdateMigrator({ projectDir: proj, stateDir: path.join(proj, '.instar'), port, hasTelegram: false, projectName: 'scope-hooks' }) as unknown as { getHookContent(n: string): string };
+    const file = path.join(proj, `collector-${port}.js`);
+    fs.writeFileSync(file, m.getHookContent('scope-coherence-collector'), { mode: 0o755 });
+    try { await fn(file); } finally { srv.closeAllConnections(); srv.close(); }
+  }
+
+  it('a normal response names the active job', async () => {
+    deepSession('job', 25);
+    await withJobServer((_q, res) => { res.writeHead(200, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ active: true, job: { name: 'Nightly Review', description: 'Review the day' } })); }, async (file) => {
+      const text = reminderOf(await collectOut(EDIT('job'), {}, file))!;
+      expect(text).toContain('**Nightly Review**');
+      expect(text).toContain('Review the day');
+      expect(text).not.toContain('not available');
+    });
+  });
+
+  it('a response that never arrives is cut at 1.5 s and the reminder says so', async () => {
+    deepSession('slow', 25);
+    await withJobServer(() => { /* never answers */ }, async (file) => {
+      const t0 = Date.now();
+      const text = reminderOf(await collectOut(EDIT('slow'), {}, file))!;
+      expect(Date.now() - t0).toBeLessThan(4000);
+      expect(text).toContain('(active job: not available)');
+    });
+  });
+
+  it('a streaming response that never ends is cut at 1.5 s', async () => {
+    deepSession('stream', 25);
+    await withJobServer((_q, res) => {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.write('{"active":true,');
+      const t = setInterval(() => { try { res.write(' '); } catch { clearInterval(t); } }, 100);
+      res.on('close', () => clearInterval(t));
+    }, async (file) => {
+      const t0 = Date.now();
+      const text = reminderOf(await collectOut(EDIT('stream'), {}, file))!;
+      expect(Date.now() - t0).toBeLessThan(4000);
+      expect(text).toContain('(active job: not available)');
+    });
+  });
+
+  it('an oversized response (over 16 KB) is cut and the reminder says so', async () => {
+    deepSession('big', 25);
+    await withJobServer((_q, res) => {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ active: true, job: { name: 'Big', description: 'y'.repeat(20_000) } }));
+    }, async (file) => {
+      const text = reminderOf(await collectOut(EDIT('big'), {}, file))!;
+      expect(text).toContain('(active job: not available)');
+      expect(text).not.toContain('**Big**');
+    });
+  });
+});
+
 describe('parity with scopeCoherenceRules.ts', () => {
+  it('checkpoint validity: the generated collector and ScopeCoherenceStore.effectiveCheckpoint agree case by case', () => {
+    const src = fs.readFileSync(collector, 'utf-8');
+    const m = /(function checkpointValidity\(cp, resetAt\) \{[\s\S]*?\n  \})\n/.exec(src);
+    expect(m, 'checkpointValidity in the generated collector').toBeTruthy();
+    const hookRule = new Function(`${m![1]}; return checkpointValidity;`)() as (cp: unknown, r: string | null) => { lastPrompt: string | null; dismissed: number };
+    const R = '2026-11-29T12:00:00.000Z';
+    const before = '2026-11-29T11:59:59.999Z';
+    const after = '2026-11-29T12:00:00.001Z';
+    const cases: Array<[string, unknown, string | null]> = [
+      ['no file', null, R],
+      ['no epoch, no reset', { lastCheckpointPrompt: before, checkpointsDismissed: 2 }, null],
+      ['no epoch, strictly earlier than resetAt', { lastCheckpointPrompt: before, checkpointsDismissed: 2 }, R],
+      ['no epoch, equal to resetAt', { lastCheckpointPrompt: R, checkpointsDismissed: 2 }, R],
+      ['no epoch, later than resetAt', { lastCheckpointPrompt: after, checkpointsDismissed: 2 }, R],
+      ['epoch matches resetAt', { lastCheckpointPrompt: before, epoch: R, checkpointsDismissed: 1 }, R],
+      ['epoch differs from resetAt', { lastCheckpointPrompt: after, epoch: 'older', checkpointsDismissed: 1 }, R],
+      ['null epoch, no reset', { lastCheckpointPrompt: after, epoch: null, checkpointsDismissed: 0 }, null],
+      ['null epoch, after a reset', { lastCheckpointPrompt: after, epoch: null, checkpointsDismissed: 3 }, R],
+      ['epoch set, no reset', { lastCheckpointPrompt: after, epoch: R, checkpointsDismissed: 0 }, null],
+      ['non-numeric dismissals', { lastCheckpointPrompt: after, checkpointsDismissed: 'x' }, null],
+    ];
+    for (const [label, cp, resetAt] of cases) {
+      const h = hookRule(cp, resetAt);
+      const t = effectiveCheckpoint(cp as never, resetAt);
+      expect({ lastPrompt: h.lastPrompt, dismissed: h.dismissed }, label).toEqual({ lastPrompt: t.lastCheckpointPrompt, dismissed: t.checkpointsDismissed });
+    }
+  });
+
   it('the rule-list JSON embedded in each generated hook equals the module, list by list', () => {
-    for (const file of [collector, checkpoint]) {
+    // The checkpoint is a no-op body now (it embeds no rules); only the collector carries them.
+    expect(fs.readFileSync(checkpoint, 'utf-8')).not.toContain('const SCOPE_RULES');
+    for (const file of [collector]) {
       const src = fs.readFileSync(file, 'utf-8');
       const m = /const SCOPE_RULES = (\{.*\});/.exec(src);
       expect(m, `SCOPE_RULES in ${path.basename(file)}`).toBeTruthy();
