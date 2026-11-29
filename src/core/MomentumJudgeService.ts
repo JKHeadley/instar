@@ -237,6 +237,7 @@ export class MomentumJudgeService {
       this.note('answered');
       return { kind: 'answer', raw };
     } catch (e) {
+      // @silent-fallback-ok — not silent: the error is classified and fed to the outage recorder (note), which persists a judge-outage record once failures cross its threshold; the caller gets kind 'failed' or 'skipped'
       const outcome = classifyJudgeError(e);
       if (outcome !== 'admission-refused') this.d.spend.charge('momentum-judge', maxCents);
       this.note(outcome);

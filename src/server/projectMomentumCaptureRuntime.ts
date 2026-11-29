@@ -124,7 +124,7 @@ export function buildCaptureRuntime(d: CaptureRuntimeDeps): { capture: MomentumC
     nextActionAllowedAt: d.nextActionAllowedAt,
     intervalMs: d.intervalMs,
   });
-  const drainTimer = setInterval(() => { capture.drain().catch((err) => report('drain failed', String((err as Error)?.message ?? err), 'Turn ends wait in the queue for the next drain.')); }, 30_000);
+  const drainTimer = setInterval(() => { capture.drain().catch((err) => report('drain failed', String((err as Error)?.message ?? err), 'Turn ends wait in the queue for the next drain.')); }, 30_000); // report() forwards to DegradationReporter (ProjectMomentum.capture)
   drainTimer.unref?.();
   // The lease holder's due-assessment pass (§6): projects whose next assessment is due get re-assessed, then the wakes run.
   const leasePass = async (): Promise<void> => {
@@ -136,7 +136,7 @@ export function buildCaptureRuntime(d: CaptureRuntimeDeps): { capture: MomentumC
       d.write({ type: 'momentum-state', conversationKey: MOMENTUM_AGENT_KEY, keyParts: ['heartbeat'], body: { kind: 'heartbeat', at: new Date().toISOString(), passComplete: complete, ...(d.machineId ? { machine: d.machineId } : {}) } });
   };
   const wakeTimer = setInterval(() => {
-    leasePass().catch((err) => report('wake pass failed', String((err as Error)?.message ?? err), 'Stall wakes resume at the next pass.'));
+    leasePass().catch((err) => report('wake pass failed', String((err as Error)?.message ?? err), 'Stall wakes resume at the next pass.')); // report() forwards to DegradationReporter (ProjectMomentum.capture)
   }, d.intervalMs);
   wakeTimer.unref?.();
   const freshAt = (key: string): number | null => {

@@ -23,7 +23,7 @@ export class CodexRolloutTailer {
   }
 
   private read(rolloutPath: string): { offset: number; ino: number } | null {
-    try { const v = JSON.parse(fs.readFileSync(this.cursorFile(rolloutPath), 'utf8')); return typeof v.offset === 'number' && typeof v.ino === 'number' ? v : null; } catch { return null; }
+    try { const v = JSON.parse(fs.readFileSync(this.cursorFile(rolloutPath), 'utf8')); return typeof v.offset === 'number' && typeof v.ino === 'number' ? v : null; } catch { /* @silent-fallback-ok — no cursor yet (first look at this rollout) or an unreadable one is null by contract: poll() then starts at the rollout's current end and writes a fresh cursor, never replaying old turn ends */ return null; }
   }
 
   private write(rolloutPath: string, v: { offset: number; ino: number }): void {

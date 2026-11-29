@@ -407,6 +407,7 @@ export const projectMomentumStoreSchema: StoreFieldSchema = {
       if (type === 'priority-suggestion' || type === 'priority-suggestion-verdict') validatedBody = validatePriorityBody(type, body);
       if (type === 'momentum-state' && raw.conversationKey === MOMENTUM_AGENT_KEY) validatedBody = validateOutageState(body);
     } catch {
+      // @silent-fallback-ok — a body that fails its validator is refused by contract: the validator returns null and the envelope refuses the row (null drops it)
       return null;
     }
     if ((body as Record<string, unknown>).conversationKey !== undefined && (body as Record<string, unknown>).conversationKey !== raw.conversationKey) return null;

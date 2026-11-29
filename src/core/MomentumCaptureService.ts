@@ -29,6 +29,7 @@ import { compareHlc } from './TopicPinReplicatedStore.js';
 import crypto from 'node:crypto';
 import { featureEvidence } from '../monitoring/FeatureEvidenceLog.js';
 import type { HlcTimestamp } from './HybridLogicalClock.js';
+import { momentumDegradationReporter } from './momentumDegradationReporter.js';
 
 export const EXCERPT_MAX_BYTES = 8 * 1024;
 export const REFUSED_RETRY_MS = 30 * 60_000;
@@ -183,7 +184,10 @@ export class MomentumCaptureService {
       // Idle with no next look: due again once something is runnable and uncovered (a judge release whose re-assessment
       // was lost to a restart, an incomplete union or a failed write).
       if (f.verdict !== 'idle') return false;
-      try { return foldProjectMomentum(k, read.entries, now).nodes.some((n) => (n.runnable && !n.heldByWait) || n.heldUnjudged); } catch { return false; }
+      try { return foldProjectMomentum(k, read.entries, now).nodes.some((n) => (n.runnable && !n.heldByWait) || n.heldUnjudged); } catch (err) {
+        momentumDegradationReporter.report({ feature: 'ProjectMomentum.capture.dueKeys', primary: 'Fold the project to decide whether an idle project is due for re-assessment', fallback: 'Treat the project as not due this pass', reason: `project fold failed: ${err instanceof Error ? err.message : String(err)}`, impact: 'An idle project with runnable work is not re-assessed until its next turn end or a pass where the fold succeeds.' }, k);
+        return false;
+      }
     }).sort();
   }
 
@@ -215,12 +219,18 @@ export class MomentumCaptureService {
     const rawLinked = new Map(view.nodes.map((n) => [n.nodeId, linkedSources(n, view.waits)]));
     const rawIds = [...new Set([...rawLinked.values()].flat())];
     let rawCur: Map<string, string | null>;
-    try { rawCur = await this.d.readFingerprints(rawIds); } catch { rawCur = new Map(); }
+    try { rawCur = await this.d.readFingerprints(rawIds); } catch (err) {
+      momentumDegradationReporter.report({ feature: 'ProjectMomentum.capture.fingerprints', primary: 'Read current fingerprints of the linked sources', fallback: 'Assess with no current fingerprints (every source reads as could-not-check)', reason: `fingerprint read failed: ${err instanceof Error ? err.message : String(err)}`, impact: 'This assessment cannot see progress on any linked source, so nodes read as unknown rather than progressed or stalled.' });
+      rawCur = new Map();
+    }
     const cur = new Map<string, string | null>([...rawCur].map(([id, fp]) => [boundSourceId(id), fp]));
     const linked = new Map([...rawLinked].map(([n, ids]) => [n, ids.map(boundSourceId)]));
     const ids = [...new Set([...linked.values()].flat())];
     let own: ReadonlySet<string> | null;
-    try { own = this.d.ownLogins ? this.d.ownLogins() : new Set<string>(); } catch { own = null; }
+    try { own = this.d.ownLogins ? this.d.ownLogins() : new Set<string>(); } catch (err) {
+      momentumDegradationReporter.report({ feature: 'ProjectMomentum.capture.ownLogins', primary: 'Read the own logins of the agent to attribute source changes', fallback: 'Treat own logins as unknown', reason: `own-login read failed: ${err instanceof Error ? err.message : String(err)}`, impact: 'Source changes in this assessment are attributed as unknown, so they count as neither own progress nor outside activity.' });
+      own = null;
+    }
     const inputs: Parameters<typeof assessTurn>[0] = view.nodes.map((n) => {
       const nids = linked.get(n.nodeId) ?? [];
       // A node with no linked sources can never show progress: no progress is the truth, not unknown.
@@ -292,7 +302,10 @@ export class MomentumCaptureService {
     if (!next) return 'ok';
     // An unreadable pause writes no stop-record either (§4.2, the same side the wake path takes).
     let paused = false;
-    try { paused = this.d.isOwnerPaused?.(key) === true; } catch { paused = true; }
+    try { paused = this.d.isOwnerPaused?.(key) === true; } catch (err) {
+      momentumDegradationReporter.report({ feature: 'ProjectMomentum.capture.ownerPause', primary: 'Read whether the owner paused this project', fallback: 'Treat the project as paused (write no stop-record)', reason: `owner-pause read failed: ${err instanceof Error ? err.message : String(err)}`, impact: 'No stall episode is opened for this project this pass, so a real stall waits for a later assessment.' });
+      paused = true;
+    }
     if (paused && next.closedAtMs === null) return 'ok';
     let excerpt: string | null = null;
     if (turn?.lastMessage && next.closedAtMs === null) {

@@ -14,6 +14,7 @@
  * Per-component caps are applied here, on top of Momentum's own LlmQueue caps.
  */
 import crypto from 'node:crypto';
+import { momentumDegradationReporter } from './momentumDegradationReporter.js';
 import type { MomentumUnionRead } from './ProjectMomentumUnion.js';
 import { MOMENTUM_SPEND_KEY } from './ProjectMomentumRecords.js';
 
@@ -108,7 +109,10 @@ export class MomentumSpendLedger {
     const day = this.day as string;
     const body: SpendBlockBody = { day, blockId: crypto.randomUUID(), holder: this.d.holder, component, reservedCents: this.blockCents, usedCents: null, settled: false };
     let outcome = 'error';
-    try { outcome = this.d.emit(spendRecordKey(day, body.blockId), body).outcome; } catch { outcome = 'error'; }
+    try { outcome = this.d.emit(spendRecordKey(day, body.blockId), body).outcome; } catch (err) {
+      momentumDegradationReporter.report({ feature: 'ProjectMomentum.spend.reserve', primary: 'Write a spend-block reservation to the momentum journal', fallback: 'Refuse the reservation', reason: `spend-block write threw: ${err instanceof Error ? err.message : String(err)}`, impact: 'The judge call that needed this budget is skipped (no-spend-block) until a reservation can be written.' });
+      outcome = 'error';
+    }
     if (outcome !== 'emitted') return false;
     this.spent.set(component, spent + this.blockCents);
     this.open.set(component, { body, remaining: this.blockCents });
@@ -129,7 +133,10 @@ export class MomentumSpendLedger {
     const used = cur.body.reservedCents - cur.remaining;
     const body: SpendBlockBody = { ...cur.body, usedCents: used, settled: true };
     let outcome = 'error';
-    try { outcome = this.d.emit(spendRecordKey(body.day, body.blockId), body).outcome; } catch { outcome = 'error'; }
+    try { outcome = this.d.emit(spendRecordKey(body.day, body.blockId), body).outcome; } catch (err) {
+      momentumDegradationReporter.report({ feature: 'ProjectMomentum.spend.settle', primary: 'Write the settled spend block to the momentum journal', fallback: 'Keep the block counted in full', reason: `spend settlement write threw: ${err instanceof Error ? err.message : String(err)}`, impact: 'Unused budget from this block stays counted as spent for the day, so the daily cap is reached sooner (the safe side).' });
+      outcome = 'error';
+    }
     // Only a durable settlement lowers the count; otherwise the block stays counted in full, the safe side.
     if (outcome === 'emitted' && this.day === body.day) this.spent.set(component, Math.max(0, (this.spent.get(component) ?? 0) - cur.remaining));
   }

@@ -13,6 +13,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import { momentumDegradationReporter } from './momentumDegradationReporter.js';
 
 export interface TurnEndEvent {
   id: string;
@@ -69,7 +70,7 @@ export class MomentumTurnEndQueue {
     this.consuming = true;
     try {
       let size = 0;
-      try { size = fs.statSync(this.file).size; } catch { return 0; }
+      try { size = fs.statSync(this.file).size; } catch { /* @silent-fallback-ok — the queue file is created by the first append, so no file means nothing pending; the cursor is not moved, so any other stat failure is simply retried at the next drain */ return 0; }
       let cursor = this.readCursor();
       if (cursor > size) cursor = 0; // the file was compacted underneath us: start over (handling is idempotent)
       if (cursor === size) { this.compactIfDone(size); return 0; }
@@ -86,7 +87,10 @@ export class MomentumTurnEndQueue {
           if (handled >= maxEvents) break;
           if (line.trim()) {
             let ev: TurnEndEvent | null = null;
-            try { ev = JSON.parse(line) as TurnEndEvent; } catch { ev = null; }
+            try { ev = JSON.parse(line) as TurnEndEvent; } catch (err) {
+              momentumDegradationReporter.report({ feature: 'ProjectMomentum.turnEndQueue.parse', primary: 'Parse a complete turn-end line from the durable queue', fallback: 'Skip the line and advance the cursor past it', reason: `turn-end line did not parse (${lineBytes} bytes; ${err instanceof Error ? err.name : 'error'})`, impact: 'This turn end is not assessed; the project is assessed at its next turn end or re-assessment instead.' });
+              ev = null;
+            }
             if (ev && typeof ev.id === 'string') {
               let ok = false;
               try { ok = await handle(ev); } catch { ok = false; }

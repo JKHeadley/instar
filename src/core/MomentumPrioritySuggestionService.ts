@@ -13,6 +13,7 @@ import type { ProjectPriority, PriorityRecord } from './MomentumPriorityRegister
 import { reviewConcern, type PurposeReview } from './MomentumPurposeReview.js';
 import { MOMENTUM_AGENT_KEY } from './ProjectMomentumRecords.js';
 import crypto from 'node:crypto';
+import { momentumDegradationReporter } from './momentumDegradationReporter.js';
 
 export const SUGGESTION_FALLBACK_HOUR = 22; // local hour, only when NO purpose review is configured
 /** A purpose review folder counts as written once no result in it has changed for this long (it is written file by file). */
@@ -75,7 +76,7 @@ export function parseSuggestions(raw: string | null, keys: ReadonlySet<string>):
   const m = /\{[\s\S]*\}/.exec(raw);
   if (!m) return null;
   let d: unknown;
-  try { d = JSON.parse(m[0]); } catch { return null; }
+  try { d = JSON.parse(m[0]); } catch { /* @silent-fallback-ok — strict parse (see JSDoc): an answer that is not JSON is couldn't-check (null) by contract */ return null; }
   const list = (d as { suggestions?: unknown })?.suggestions;
   if (!Array.isArray(list) || list.length > 20) return null;
   const out: Array<{ key: string; to: ProjectPriority; why: string }> = [];
@@ -150,7 +151,10 @@ export class MomentumPrioritySuggestionService {
       return { key: p.conversationKey, title: p.title, priority: current(p.conversationKey), evidence: ev };
     });
     let out: Awaited<ReturnType<SuggestionDeps['ask']>>;
-    try { out = await this.d.ask(buildPrompt(rows, date)); } catch (e) { out = { kind: 'refused', why: String((e as Error)?.message ?? e).slice(0, 80) }; }
+    try { out = await this.d.ask(buildPrompt(rows, date)); } catch (e) {
+      momentumDegradationReporter.report({ feature: 'ProjectMomentum.prioritySuggestions.ask', primary: 'Ask the model for priority suggestions', fallback: 'Treat the call as refused (retried next tick, could-not-check after the try limit)', reason: `priority suggestion call threw: ${String((e as Error)?.message ?? e).slice(0, 200)}`, impact: 'No priority suggestions are made from this call; after repeated failures the review for today is marked could-not-check.' });
+      out = { kind: 'refused', why: String((e as Error)?.message ?? e).slice(0, 80) };
+    }
     if (!this.d.holdsLease()) return null; // the lease moved during the call: the new holder assesses
     if (out.kind === 'refused') {
       const n = (this.tries.get(date) ?? 0) + 1;
