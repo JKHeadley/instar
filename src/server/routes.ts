@@ -446,7 +446,7 @@ import {
 import { GUARD_MANIFEST } from '../monitoring/guardManifest.js';
 import { GuardRegistry } from '../monitoring/GuardRegistry.js';
 import { isPeerUrlAllowedForCredentials, type PeerEndpointKind } from './peerUrlGuard.js';
-import { poolPeerFetch } from './poolPeerFetch.js';
+import { poolPeerFetch, PoolPeerBootingError, isCloudflareEdgeFailure } from './poolPeerFetch.js';
 import { TeamConfinement } from '../users/TeamConfinement.js';
 import { persistDiskTopicSessionBinding, resolveSessionSpawnTopicBinding, resolveTopicSpawnProfile } from './sessionSpawnTopicBinding.js';
 import { acceptedHeavy, classifySpawnRefusal, heavyReservations, previewPlacement, heavyPlacementExecutor, forwardHeavySpawn } from '../core/heavyWorkPlacement.js';
@@ -26739,6 +26739,9 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
     }
   });
 
+  /** A peer that answered the history read with a non-200 status: it is up, so it is never excused as offline. */
+  class RosterHistoryHttpError extends Error { constructor(readonly status: number) { super(`HTTP ${status}`); } }
+
   // Project roster daily record, read side (docs/specs/project-roster-shadow-inventory.md, "Daily record"). Master
   // bearer only, like the inventory. scope=local reads this machine's file and archives; scope=pool (the default)
   // also asks every pool machine with scope=local and names any that did not answer, never treating it as empty.
@@ -26746,14 +26749,13 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
   router.get('/projects/roster-inventory/history', async (req, res) => {
     if (typeof ctx.config.authToken !== 'string' || ctx.config.authToken.length === 0) { res.status(403).json({ error: 'master-token-not-configured' }); return; }
     if (!bearerMatches(req, ctx.config.authToken)) { res.status(403).json({ error: 'master-bearer-only' }); return; }
-    const [{ readHistory }, { rosterHistoryFiles }] = await Promise.all([import('../core/projectRosterHistory.js'), import('../core/projectRosterJournal.js')]);
+    const [{ readHistory }, { readRosterHistorySnapshot }] = await Promise.all([import('../core/projectRosterHistory.js'), import('../core/projectRosterJournal.js')]);
     const selfId = ctx.meshSelfId ?? null;
     const readLocal = () => {
-      let text = ''; let unreadable = 0;
-      for (const f of rosterHistoryFiles(ctx.config.stateDir)) {
-        try { text += fs.readFileSync(f, 'utf8'); if (!text.endsWith('\n')) text += '\n'; } catch (err) { unreadable++; console.warn(`[roster-history] could not read ${path.basename(f)}: ${operatorError(err, res.app?.locals?.stateDir)}`); }
-      }
-      return { machineId: selfId, unreadableFiles: unreadable, ...readHistory(text) };
+      const snap = readRosterHistorySnapshot(ctx.config.stateDir, (f, err) => console.warn(`[roster-history] could not read ${path.basename(f)}: ${operatorError(err, res.app?.locals?.stateDir)}`));
+      // A file that rotated during both read attempts counts as unreadable, so the answer is never complete.
+      const unreadableFiles = snap.unreadableFiles + (snap.unstable ? 1 : 0);
+      return { machineId: selfId, complete: unreadableFiles === 0, unreadableFiles, rotating: snap.unstable, ...readHistory(snap.text) };
     };
     const local = readLocal();
     if (req.query.scope === 'local') { res.json({ authority: 'none', scope: 'local', ...local }); return; }
@@ -26765,26 +26767,49 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
     try { peers = ctx.resolvePeerUrls?.() ?? []; } catch (err) { resolveFailed = true; console.warn(`[roster-history] peer resolve failed: ${operatorError(err, res.app?.locals?.stateDir)}`); }
     const answered: Array<Record<string, unknown>> = [];
     const unavailable: Array<{ machineId: string; reason: string }> = [];
-    // A known machine the resolver gave no usable address for is named, never silently left out.
+    // Every machine with an address is asked: the registry's `online` flag only means a heartbeat arrived recently since
+    // this server started, so it can be false for a live machine right after a restart. A machine that did not answer, or
+    // that has no address, is named in `unavailable`, never silently left out; when the registry also shows no recent
+    // heartbeat for it, its reason says `offline`. `complete` stays false for any of these. `completeExceptOffline` says
+    // that every gap is such a machine (often a retired or sleeping one), so a reader can tell that case apart without
+    // ever reading the missing history as empty.
+    const onlineFlag = new Map<string, boolean>();
     try {
+      const caps = ctx.machinePoolRegistry?.getCapacities?.() ?? [];
+      for (const c of caps) { const id = (c as { machineId?: unknown }).machineId; if (typeof id === 'string') onlineFlag.set(id, (c as { online?: unknown }).online !== false); }
       const reachable = new Set(peers.map((p) => p.machineId));
-      for (const c of ctx.machinePoolRegistry?.getCapacities?.() ?? []) {
-        const id = (c as { machineId?: unknown }).machineId;
-        if (typeof id === 'string' && id !== selfId && !reachable.has(id)) unavailable.push({ machineId: id, reason: 'no-address' });
+      for (const id of onlineFlag.keys()) {
+        if (id === selfId || reachable.has(id)) continue;
+        unavailable.push({ machineId: id, reason: onlineFlag.get(id) === false ? 'offline-no-address' : 'no-address' });
       }
     } catch (err) { resolveFailed = true; console.warn(`[roster-history] machine list failed: ${operatorError(err, res.app?.locals?.stateDir)}`); }
+    const urlAllowlist = (ctx.config.multiMachine as { peerUrlAllowlist?: string[] } | undefined)?.peerUrlAllowlist;
     await Promise.all(peers.filter((p) => p.machineId !== selfId).map(async (p) => {
+      // The master bearer is sent only to an address the credential guard allows, as the other bearer fan-outs do.
+      if (!isPeerUrlAllowedForCredentials({ url: p.url, kind: p.kind }, urlAllowlist).ok) { unavailable.push({ machineId: p.machineId, reason: 'url-refused' }); return; }
       try {
         const r = await poolPeerFetch(ctx.recordRopeResult ?? undefined, p, '/projects/roster-inventory/history?scope=local', {
           headers: { Authorization: `Bearer ${ctx.config.authToken}` }, signal: AbortSignal.timeout(3000),
         });
-        if (r.status !== 200) throw new Error(`HTTP ${r.status}`);
-        const body = (await r.json()) as Record<string, unknown>;
+        // A Cloudflare edge error (520-530) is the tunnel answering for a machine it could not reach, not the machine.
+        if (r.status !== 200 && isCloudflareEdgeFailure(p.kind, r.status)) { void r.body?.cancel().catch(() => {}); throw new Error(`edge-${r.status}`); }
+        if (r.status !== 200) throw new RosterHistoryHttpError(r.status);
+        // A 200 whose body is not JSON (a proxy page, a cut-off body) is an answer too: malformed, never offline.
+        let body: Record<string, unknown>;
+        try { body = (await r.json()) as Record<string, unknown>; } catch { throw new Error('malformed-history-response'); }
         if (body?.authority !== 'none' || body?.scope !== 'local' || !Array.isArray(body?.machines)) throw new Error('malformed-history-response');
         const { authority: _a, scope: _s, ...rest } = body;
         answered.push({ ...rest, machineId: p.machineId });
       } catch (err) {
-        const reason = err instanceof Error && /timeout|abort/i.test(err.name + err.message) ? 'timeout' : err instanceof Error && err.message === 'malformed-history-response' ? 'malformed' : 'unavailable';
+        // Only a machine that could not be reached at all may be excused as offline. One that answered (any HTTP
+        // status, a malformed body, or a still-starting reply) is up, and its reason says what it answered.
+        const answeredSomething = err instanceof RosterHistoryHttpError || err instanceof PoolPeerBootingError || (err instanceof Error && err.message === 'malformed-history-response');
+        const base = err instanceof RosterHistoryHttpError ? `http-${err.status}`
+          : err instanceof PoolPeerBootingError ? 'starting'
+          : err instanceof Error && err.message === 'malformed-history-response' ? 'malformed'
+          : err instanceof Error && /timeout|abort/i.test(err.name + err.message) ? 'timeout' : 'unavailable';
+        // A peer the resolver knows but the registry does not list has no heartbeat flag, so it is never called offline.
+        const reason = !answeredSomething && onlineFlag.get(p.machineId) === false ? 'offline' : base;
         unavailable.push({ machineId: p.machineId, reason });
       }
     }));
@@ -26796,8 +26821,10 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
     }
     const duplicateRegistryMachines = [...sources].filter(([, n]) => n > 1).map(([k]) => k || null);
     const peerUnreadable = answered.some((m) => typeof m.unreadableFiles === 'number' && m.unreadableFiles > 0);
-    const complete = !resolveFailed && unavailable.length === 0 && local.unreadableFiles === 0 && !peerUnreadable && duplicateRegistryMachines.length === 0;
-    res.json({ authority: 'none', scope: 'pool', complete, machines: [local, ...answered], coverage: { unavailable, resolveFailed, duplicateRegistryMachines } });
+    const otherwiseWhole = !resolveFailed && local.unreadableFiles === 0 && !peerUnreadable && duplicateRegistryMachines.length === 0;
+    const complete = otherwiseWhole && unavailable.length === 0;
+    const completeExceptOffline = otherwiseWhole && unavailable.every((u) => u.reason === 'offline' || u.reason === 'offline-no-address');
+    res.json({ authority: 'none', scope: 'pool', complete, completeExceptOffline, machines: [local, ...answered], coverage: { unavailable, resolveFailed, duplicateRegistryMachines } });
   });
 
   router.get('/projects', (_req, res) => {

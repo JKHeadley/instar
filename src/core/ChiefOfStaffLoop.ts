@@ -692,7 +692,8 @@ export class ChiefOfStaffLoop {
     let before: string | null = null;
     try { before = versionOf.call(this.d.journal); } catch { before = null; }
     if (before === null) return null;
-    if (this.rosterCache && this.rosterCache.version === before) return this.rosterCache.rows.slice();
+    // Each caller gets its own row objects, so one caller changing a row can never change the cached fold.
+    if (this.rosterCache && this.rosterCache.version === before) return this.rosterCache.rows.map((r) => structuredClone(r));
     const snapshot = this.readOwnerNeedsRecord((union) => boundProjects(union).map((p) => ({
       conversationKey: p.conversationKey,
       initiativeId: typeof p.initiativeId === 'string' ? p.initiativeId : null,
@@ -706,7 +707,7 @@ export class ChiefOfStaffLoop {
     try { after = versionOf.call(this.d.journal); } catch { after = null; }
     if (after === null || after !== before) return null;
     this.rosterCache = { version: before, rows };
-    return rows.slice();
+    return rows.map((r) => structuredClone(r));
   }
   private rosterCache: { version: string; rows: Array<{ conversationKey: string; initiativeId: string | null; bindingHlc: unknown; goal: string; title: string }> } | null = null;
 

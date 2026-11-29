@@ -33,7 +33,13 @@ for (const f of files) {
     if (!raw.trim()) continue;
     let l;
     try { l = JSON.parse(raw); } catch { malformed++; continue; }
-    if (!l || typeof l.runId !== 'string' || !Number.isInteger(l.chunkIndex) || !Number.isInteger(l.chunkCount)) { malformed++; continue; }
+    // The same line-shape check as the server reader (isLine in src/core/projectRosterHistory.ts). The format version
+    // is written out because this script runs without a build; a unit test pins HISTORY_FORMAT_VERSION to it.
+    const shapeOk = !!l && typeof l === 'object' && l.v === 1 && typeof l.runId === 'string' && typeof l.manifest === 'string'
+      && Number.isInteger(l.chunkIndex) && Number.isInteger(l.chunkCount) && l.chunkCount > 0
+      && typeof l.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(l.date) && typeof l.writtenAt === 'string' && typeof l.seq === 'number'
+      && typeof l.complete === 'boolean' && Array.isArray(l.rows) && (l.registryMachine === null || typeof l.registryMachine === 'string');
+    if (!shapeOk) { malformed++; continue; }
     const p = parts.get(l.runId) ?? { lines: new Map(), head: null, dup: false };
     if (p.lines.has(l.chunkIndex)) p.dup = true; else p.lines.set(l.chunkIndex, l);
     if (l.chunkIndex === 0) p.head = l;

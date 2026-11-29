@@ -43,6 +43,31 @@ export function rosterHistoryFiles(stateDir: string): string[] {
   return out;
 }
 
+/**
+ * Read the current file and its archives as one consistent snapshot. A rotation between listing the files and reading
+ * them could otherwise show a run twice or not at all, so each file's identity (inode and size) is taken before and
+ * after the read; if the set changed, the read is retried once, and a second change is reported as `unstable`, never
+ * as a gap in the history. The identity is listed again for the check, so a file created between the two listings also
+ * changes it. A rewrite of the same file at the same size would not be seen; the writer only appends and
+ * rotates, so that cannot happen here.
+ */
+export function readRosterHistorySnapshot(stateDir: string, warn?: (file: string, err: unknown) => void): { text: string; unreadableFiles: number; unstable: boolean } {
+  const identity = () => rosterHistoryFiles(stateDir).map((f) => {
+    try { const st = fs.statSync(f); return `${f}|${st.ino}|${st.size}`; } catch { return `${f}|gone`; /* @silent-fallback-ok: a vanished file changes the identity and forces the retry */ }
+  }).join('\n');
+  let last = { text: '', unreadableFiles: 0 };
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const before = identity();
+    let text = ''; let unreadableFiles = 0;
+    for (const f of rosterHistoryFiles(stateDir)) {
+      try { text += fs.readFileSync(f, 'utf8'); if (text.length > 0 && !text.endsWith('\n')) text += '\n'; } catch (err) { unreadableFiles++; warn?.(f, err); }
+    }
+    last = { text, unreadableFiles };
+    if (identity() === before) return { ...last, unstable: false };
+  }
+  return { ...last, unstable: true };
+}
+
 export class ProjectRosterJournal {
   private markerDate: string | null = null;
   /** For markerDate: whether a complete run was recorded, and how many runs were. */

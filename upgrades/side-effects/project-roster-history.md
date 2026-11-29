@@ -9,7 +9,7 @@
 
 This is increment 2 of `docs/specs/project-roster-shadow-inventory.md` (approved; the owner said yes in topic 147616, message 151132): the daily record.
 - `src/core/projectRosterHistory.ts` is the line format and the pure reader. It handles chunking with a manifest digest, picks one winner per UTC date and registry machine, and works out the transitions (appeared, persisted, stopped being seen with a reason, and not re-observed).
-- `src/core/projectRosterJournal.ts` is the writer. It writes one run per UTC date, plus at most one retry the same day when the first run was incomplete, and rebuilds its date marker from the file's tail after a restart. It records `previousRunDate` and `previousWriteFailed`. The file rotates at 4 MB and keeps 4 archives.
+- `src/core/projectRosterJournal.ts` is the writer. It writes one run per UTC date, plus at most one retry the same day when the first run was incomplete, and after a restart rebuilds its date marker by reading the whole current file and the newest archive, so a rotation never hides the same day's runs. It records `previousRunDate` and `previousWriteFailed`. The file rotates at 4 MB and keeps 4 archives.
 - `src/core/projectRosterLocal.ts` is the one local read, now shared by the route and the writer; the route's behaviour is unchanged.
 - `src/core/projectRosterCompare.ts` is the independent cross-check, recorded in each run's `comparator` field.
 - `ChiefOfStaffLoop` gets an optional `rosterDaily` dependency (`due()` and `record()`). At the end of a tick, on the holder while the operator lease is live, it asks `due()`. When a run is due, it waits until the tick's last write is durable (with no sequence to wait on, it skips), then re-checks the switch, the lease holder and the operator lease, and only then records. It never fails the tick.
@@ -28,7 +28,7 @@ Tier 1 (signal only, off by default, revertible): 8 source files, 5 test files.
 Nothing is blocked. With the switch off, nothing is written.
 
 ## 2. Under-block
-The history is local to the machine whose registry it read. A machine that is offline is named `unavailable` in the pool read, and its history is never treated as empty.
+The history is local to the machine whose registry it read. A machine that does not answer is named `unavailable` in the pool read, and its history is never treated as empty. Every machine with an address is still asked, because the pool registry's `online` flag only means a heartbeat arrived recently since this server started, and it is false for live machines right after a restart. When a machine that did not answer, or has no address, also shows no recent heartbeat, its reason is `offline` or `offline-no-address`. `complete` stays false. `completeExceptOffline` is true when every gap is such a machine, so a retired machine's gap can be told apart without its history ever being read as empty.
 
 ## 3. Level-of-abstraction fit
 The record is a local JSONL file beside the registry. Nothing is written into `chief-of-staff-record`, so a peer on an older build never sees an unknown record type.
@@ -46,7 +46,7 @@ The route's local read moved, unchanged, into `readLocalRosterInventory`, which 
 There is one new master-bearer GET route, one new local state file (`.instar/state/project-roster-inventory.jsonl`, plus rotated archives) and one script. There is no user-visible change while the switch is off.
 
 ## 7. Multi-machine posture (Cross-Machine Coherence)
-The record is proxied-on-read. Each machine writes only about its own registry, and only as the lease holder. `scope=pool` fetches each peer's `scope=local` with the master bearer, a 3-second timeout and a 12-per-minute limit. A registered machine with no usable address is named `no-address`. A resolver failure, a peer's unreadable files, or two sources for one registry machine each make the answer `complete: false`. **Status surfaces:** none changed.
+The record is proxied-on-read. Each machine writes only about its own registry, and only as the lease holder. `scope=pool` fetches each peer's `scope=local` with the master bearer, a 3-second timeout and a 12-per-minute limit. A registered machine with no usable address is named `no-address`, or `offline-no-address` when it also shows no recent heartbeat. A peer that could not be reached and shows no recent heartbeat is named `offline`; one that answered with an error is named by its answer (`http-<status>`, `starting`, `malformed`), except a Cloudflare tunnel's own 520-530 page, which counts as unreachable; and an address the credential guard refuses is `url-refused` and never receives the master key. `completeExceptOffline` is true only when every gap is `offline` or `offline-no-address` and nothing else is wrong. A rotation during the local read is retried once; a second rotation marks that machine `rotating` and the answer incomplete. A resolver failure, a peer's unreadable files, or two sources for one registry machine each make the answer `complete: false`. **Status surfaces:** none changed.
 
 ## 8. Rollback cost
 Revert the commit, or leave the switch off. An existing history file is inert.
