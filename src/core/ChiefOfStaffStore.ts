@@ -175,8 +175,8 @@ const UNKNOWN_EVENT_RE = /^[a-z]+(-[a-z]+)*$/;
  *  outcome keys start with a conversation key), and the lifecycle/check/settle/owner-ask key namespaces. An unknown record
  *  type may not use any of these as its name (CMT-2419). */
 const RESERVED_KEY_PREFIXES: ReadonlySet<string> = new Set([
-  'tree', 'binding', 'binding-lifecycle', 'check-event', 'intent', 'outcome', 'renewal', 'graduation', 'last-tick', 'note', 'owner-ask-withdrawal',
-  'telegram', 'app', 'slack', 'imessage', 'whatsapp', 'lifecycle', 'lc', 'check', 'cos-settle', 'owner-ask-completion',
+  'tree', 'binding', 'project-priority', 'binding-lifecycle', 'check-event', 'intent', 'outcome', 'renewal', 'graduation', 'last-tick', 'note', 'owner-ask-withdrawal',
+  'priority', 'telegram', 'app', 'slack', 'imessage', 'whatsapp', 'lifecycle', 'lc', 'check', 'cos-settle', 'owner-ask-completion',
 ]);
 const KEY_NAMESPACE_RE = /^([a-z]+(?:-[a-z]+)*):/;
 /** True when a recordKey sits in a namespace that only an unknown record type may own (CMT-2419). */
