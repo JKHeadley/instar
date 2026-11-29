@@ -157,7 +157,13 @@ export class ConversationGraphCosTreeImporter {
 
   /** Under the graph mutation lock: re-check everything this import depends on, then sign and submit. */
   private async submitOne(runtime: ConversationGraphReplicationRuntime, identity: MachineIdentityManager, planned: CosTreeImportSource, token: symbol):
-    Promise<{eventId: string; outcome: string} | {refused: CosTreeImportSkip | 'tree-record-changed' | 'plan-changed'}> {
+    Promise<{eventId: string; outcome: string} | {refused: CosTreeImportSkip | 'tree-record-changed' | 'plan-changed' | 'import-off' | 'import-gated'}> {
+    // Live authority is re-read under the mutation lock: a write that waited on the lock must not
+    // proceed after the operator turned the import off or a peer stopped supporting it (second-pass
+    // review of #3557, 2026-11-27). The pass checked both only at its start.
+    if (!this.deps.enabled()) return {refused: 'import-off'};
+    const liveGate = cosTreeImportGate({enabled: true, selfId: runtime.machineId, members: runtime.installedMembership.members.map((m) => m.machineId), advertises: (m) => this.deps.advertises(m)});
+    if (!liveGate.open) return {refused: 'import-gated'};
     const tree = this.deps.tree();
     if (!tree || !cosTreeRecordStillLive(planned, tree)) return {refused: 'tree-record-changed'};
     const certified = new Set(runtime.projection().records.map((r) => r.packet.eventId));

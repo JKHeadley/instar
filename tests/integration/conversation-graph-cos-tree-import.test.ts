@@ -85,8 +85,21 @@ describe('Chief of Staff tree import on the real two-member graph runtime',()=>{
    expect(off).toEqual({state:'off'});
    expect(runtime.source.recordsForRepair().length).toBe(before);
 
-   // Every member advertises it: exactly one import, committed through the witnessed all-member path.
+   // Every member advertises it. Live authority is re-checked under the mutation lock (second-pass review of #3557):
+   // the operator turning the import off, or a peer withdrawing support, between planning and signing stops the write.
    advertised=true;
+   for(const flip of ['off','gated'] as const){
+    let live=true;
+    const late=new ConversationGraphCosTreeImporter({runtime:()=>runtime,identity:()=>identity,
+     tree:()=>{const t=tree;live=false;return t;}, // the pass reads the tree after its own gate check; flip authority right then
+     enabled:()=>flip==='off'?live:true,advertises:m=>m===peer.machineId?(flip==='gated'?(live?true:null):advertised):null,
+     telegramChatId:()=>'-1001',rootConversation:()=>null});
+    const stopped=await late.runOnce();
+    expect(stopped.state).toBe('ran');if(stopped.state!=='ran')throw new Error('not ran');
+    expect(stopped.imported).toEqual([]);
+    expect(stopped.refused).toEqual([{conversationKey:'telegram:43',reason:flip==='off'?'import-off':'import-gated'}]);
+    expect(runtime.source.recordsForRepair().length).toBe(before);
+   }
    const ran=await importer.runOnce();
    expect(ran.state).toBe('ran');if(ran.state!=='ran')throw new Error('not ran');
    expect(ran.imported).toHaveLength(1);expect(ran.imported[0]).toMatchObject({conversationKey:'telegram:43',outcome:'committed'});

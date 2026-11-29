@@ -681,11 +681,12 @@ export class LeaseCoordinator {
    * A tunnel lease is folded in only if acceptTunnelLease passes (valid sig,
    * ≥ git floor, fresh nonce).
    */
-  private effectiveView(): { lease: LeaseRecord | null; epoch: number; gitEpoch: number } {
+  private effectiveView(): { lease: LeaseRecord | null; epoch: number; gitEpoch: number; verifiedObservation: LeaseRecord | null } {
     const git = this.d.store.read();
     let bestLease = git.lease;
     let epoch = git.epoch;
     let peerOutranksSelf = false;
+    let verifiedObservation: LeaseRecord | null = null;
     if (this.d.tunnel) {
       const obs = this.d.tunnel.observed();
       if (obs.lease) {
@@ -702,6 +703,7 @@ export class LeaseCoordinator {
         void _self;
         const decision = this.fl.acceptTunnelLease(obs.lease, git.epoch, nonceFloor);
         if (decision.accept) {
+          verifiedObservation = obs.lease;
           // F2 freshness stamp (VERIFIED fold-in): a renewing holder bumps its
           // signed nonce each renew (same OR higher epoch), so its watermark
           // advances; a non-renewing holder's stops. Stamp the OBSERVER's own
@@ -764,7 +766,25 @@ export class LeaseCoordinator {
       bestLease = this.selfIssued;
       epoch = this.selfIssued.epoch;
     }
-    return { lease: bestLease, epoch, gitEpoch: git.epoch };
+    return { lease: bestLease, epoch, gitEpoch: git.epoch, verifiedObservation };
+  }
+
+  /** Narrow, fresh authority observation for a synchronous app binding pass. */
+  appBindingLeaseAuthority(): { holdsLease: boolean; heldElsewhere: boolean } {
+    const view = this.effectiveView();
+    const lease = view.lease;
+    if (!lease || lease.released || lease.epoch !== view.epoch || this.fl.isExpired(lease, this.now()) ||
+        this.higherEpochEvidence() > view.epoch) {
+      return { holdsLease: false, heldElsewhere: false };
+    }
+    const observed = view.verifiedObservation;
+    const alreadyVerified = observed === lease || (observed?.signature === lease.signature &&
+      observed !== null && FencedLease.canonicalize(observed) === FencedLease.canonicalize(lease));
+    if (!alreadyVerified && !this.fl.verifyLease(lease)) return { holdsLease: false, heldElsewhere: false };
+    if (lease.holder !== this.selfMachineId) return { holdsLease: false, heldElsewhere: true };
+    const confirmed = this.lastRenewOkMonoMs !== null
+      && this.monotonicNow() - this.lastRenewOkMonoMs <= this.fl.ttlMs;
+    return { holdsLease: !this.suspended && confirmed, heldElsewhere: false };
   }
 
   /** Does THIS machine currently hold a valid lease at the effective epoch? */
@@ -1819,13 +1839,14 @@ export class LeaseCoordinator {
         })
         .catch(() => false); // @silent-fallback-ok: a throw is an UNCONFIRMED renewal (fail-closed; hold/grace/suspend below)
       // A relinquish or a different restart request supersedes the in-flight renewal.
-      if (generation !== this.relinquishGeneration || this.episode !== episodeAtSign) return false;
+      if (generation !== this.relinquishGeneration) return false;
+      if (this.episode !== episodeAtSign) return this.holdsLease();
     } else {
       confirmed = this.d.store.refresh(renewed);
     }
 
     if (confirmed) {
-      if (!this.installRenewal(renewed)) return false;
+      if (!this.installRenewal(renewed)) return this.holdsLease();
       this.markRenewOk(renewed.nonce);
       if (pendingWindow !== null) this.persistPending(renewed, true);
       if (this.soloHoldEvidenceEpoch !== null) {
@@ -1980,17 +2001,24 @@ export class LeaseCoordinator {
     const renewInterval = this.d.renewIntervalMs?.() ?? Math.max(5_000, Math.min(60_000, Math.round(this.fl.ttlMs * 0.5)));
     const minimumRemainingMs = requestedBy !== 'role-change' && this.d.plannedRestartAdmissionEnabled?.()
       ? this.d.plannedRestartMinimumRemainingMs?.() ?? null : null;
+    const admissionMinimumMs = minimumRemainingMs === null ? null : minimumRemainingMs + 20_000;
     const v = resolveWindowMs({
       ttlMs: this.fl.ttlMs,
       pendingRenewIntervalMs: pendingCadenceMs(renewInterval, !!this.d.tunnel),
       broadcastDeadlineMs: this.d.broadcastDeadlineMs?.() ?? 8_000,
       bootSamplesMs: this.d.continuity?.bootSamplesMs() ?? [],
       windowMsOverride: settings.windowMs,
-      admissionMinimumMs: minimumRemainingMs === null ? null : minimumRemainingMs + 20_000,
+      admissionMinimumMs,
       ownNonRenewalMissedObservations: this.d.staleHolderTakeover?.()?.nonRenewalMissedObservations ?? null,
       failoverThresholdMs: this.fl.failoverThreshold,
       unsignedCeilingMs: UNSIGNED_WINDOW_CEILING_MS,
     });
+    if (admissionMinimumMs !== null && v.ceilingMs < admissionMinimumMs) {
+      featureEvidence.record('multiMachine.takeoverReadyPool', {
+        kind: 'error', reason: 'The peer-enforced restart lease ceiling cannot fit the measured boot allowance.',
+        context: { requiredWindowMs: admissionMinimumMs, ceilingMs: v.ceilingMs, ceilingSource: v.ceilingSource },
+      });
+    }
     const note = v.clamped
       ? `the window was clamped to its ${v.clamped} (${v.windowMs} ms; ${v.clamped === 'ceiling' ? `the ${v.ceilingSource} cap` : 'the lease TTL plus the margin'}) from a base of ${v.baseMs} ms`
       : null;

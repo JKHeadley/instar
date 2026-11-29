@@ -108,3 +108,8 @@ No new operator surface. The existing tree view shows the imported placement lik
 - 3: §2 discloses the receiver-side limit; §2b records the v3 vs work-front-doors §3.1 note; §8 names `graph-runtime-unverified-source-tail`.
 
 **Re-check after fixes: concur** (same reviewer; re-ran the unit file, 16/16). Non-blocking notes: (a) a tree record whose HLC time is ahead of the writer's lease window (clock skew) gives an event time later than the lease; harmless (the receipt's `acceptedAt` is the real time and is what the lease check uses; the event time only orders imports among themselves); (b) the receiver-side limit above, disclosed.
+
+**Repair-lane second pass (2026-11-28):** echo-pipeline-strategy, an independent read and a re-read of the dissent on live authority under the mutation lock, CONCUR at staged tree `5c1c384335a2422b81e46130d7fd156e1a4af0fe`, with the merge resolution confirmed at `2aad3284755849b3e22ab5d70a3f58516c093eb7`, subject to the integration test passing.
+- `submitOne` now re-checks the live switch (`import-off`) and the live gate (`import-gated`) under the lock, before any tree read, plan, signing or submit.
+- The integration test exercises a flip between planning and signing.
+
