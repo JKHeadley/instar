@@ -1,0 +1,12 @@
+{
+  "generatedAt": "2026-11-28T22:03:44.150Z",
+  "slug": "access-evidence-observe",
+  "carriers": {
+    "CMT-2065": {
+      "status": "pending",
+      "owner": "agent",
+      "blockedOn": "none",
+      "excerpt": "Access evidence slice 2 and later steps: review by 2026-12-04, merge by 2026-12-07. Covers: (1) slice 2: authorized bounded credential recovery that keeps existing access, and machine-checked evidence levels; (2) the team audience: sharing a record with a teammate through the signed sharing boundary, reviewed at the 2026-12-07 recurring review; (3) the enforcement step after the recurring model re"
+    }
+  }
+}

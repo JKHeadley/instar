@@ -1972,6 +1972,8 @@ export class AgentServer {
     diskSteward?: () => import('./diskStewardRoutes.js').DiskStewardRouteDeps | null;
     /** Owned-repository registry (docs/specs/no-data-loss-on-machine-death.md §1.7): GET /repos. */
     ownedRepos?: () => import('./ownedRepoRoutes.js').OwnedRepoRouteDeps | null;
+    /** Access evidence slice 1 (docs/specs/access-evidence-observe.md): null while off (routes 503). */
+    accessEvidence?: () => import('./accessEvidenceRoutes.js').AccessEvidenceRouteDeps | null;
     /** identity-security piece 2b: the owner record on this machine (GET /owner-record). */
     ownerRecord?: () => import('./ownerRecordRoutes.js').OwnerRecordRouteDeps | null;
     /** Work Board (docs/specs/work-board-asks.md): the runtime (null while off) and the seams it reads late. */
@@ -7252,6 +7254,7 @@ export class AgentServer {
       agentWorktreeReaper: options.agentWorktreeReaper ?? null,
       diskSteward: options.diskSteward ?? null,
       ownedRepos: options.ownedRepos ?? null,
+      accessEvidence: options.accessEvidence ?? null,
       ownerRecord: options.ownerRecord ?? null,
       workBoard: options.workBoard ?? null,
       workBoardLate: options.workBoardLate ?? null,

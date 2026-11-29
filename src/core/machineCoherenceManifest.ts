@@ -74,6 +74,7 @@ export const COHERENCE_STATE_SYNC_STORES = [
   'userRegistry',
   'topicOperator',
   'classReview',
+  'actionEvidence',
 ] as const;
 
 /**

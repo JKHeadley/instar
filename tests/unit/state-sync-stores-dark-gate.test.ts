@@ -127,3 +127,50 @@ describe('stateSync memory stores — developmentAgent gate (re-gated 2026-06-13
     expect(resolveStateSyncStores(undefined)).toBeUndefined();
   });
 });
+
+/**
+ * Access evidence, slice 1 (docs/specs/access-evidence-observe.md §6): both settings follow the
+ * dev-gate pattern — `enabled` omitted in ConfigDefaults, a DEV_GATED_FEATURES row, live on a
+ * development agent, dark on the fleet, an explicit value wins.
+ */
+describe('access evidence settings — developmentAgent gate', () => {
+  const CASES = [
+    { name: 'actionEvidence (replication)', path: 'multiMachine.stateSync.actionEvidence.enabled' },
+    { name: 'accessEvidence (store, routes, observer, classifier)', path: 'accessEvidence.enabled' },
+  ] as const;
+
+  for (const c of CASES) {
+    it(`${c.name} is a DEV_GATED_FEATURES row, not a dark-gate exclusion`, () => {
+      expect(DEV_GATED_FEATURES.some((e) => e.configPath === c.path)).toBe(true);
+      expect(DARK_GATE_EXCLUSIONS.some((e) => e.configPath === c.path)).toBe(false);
+    });
+
+    it(`${c.name} omits enabled in ConfigDefaults and resolves LIVE on dev, DARK on the fleet`, () => {
+      const dev = buildConfig(true);
+      const fleet = buildConfig(false);
+      expect(getConfigByPath(dev, c.path)).toBeUndefined();
+      expect(resolveDevAgentGate(getConfigByPath(dev, c.path) as boolean | undefined, dev)).toBe(true);
+      expect(resolveDevAgentGate(getConfigByPath(fleet, c.path) as boolean | undefined, fleet)).toBe(false);
+    });
+  }
+
+  it('the actionEvidence store block is present with dryRun false, and resolveStateSyncStores gates it', () => {
+    expect(getConfigByPath(buildConfig(true), 'multiMachine.stateSync.actionEvidence.dryRun')).toBe(false);
+    const dev = resolveStateSyncStores(buildConfig(true) as never);
+    const fleet = resolveStateSyncStores(buildConfig(false) as never);
+    expect(dev!.actionEvidence?.enabled).toBe(true);
+    expect(fleet!.actionEvidence?.enabled).toBe(false);
+  });
+
+  it('the accessEvidence block carries the classifier cap (50 cents) on every agent', () => {
+    expect(getConfigByPath(buildConfig(true), 'accessEvidence.classifierDailyCapCents')).toBe(50);
+    expect(getConfigByPath(buildConfig(false), 'accessEvidence.classifierDailyCapCents')).toBe(50);
+  });
+
+  it('an explicit accessEvidence.enabled wins over the gate in both directions', () => {
+    const fleetOn = { ...buildConfig(false), accessEvidence: { enabled: true } };
+    const devOff = { ...buildConfig(true), accessEvidence: { enabled: false } };
+    expect(resolveDevAgentGate(getConfigByPath(fleetOn, 'accessEvidence.enabled') as boolean | undefined, fleetOn)).toBe(true);
+    expect(resolveDevAgentGate(getConfigByPath(devOff, 'accessEvidence.enabled') as boolean | undefined, devOff)).toBe(false);
+  });
+});

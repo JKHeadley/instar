@@ -94,6 +94,8 @@ TONE_ACK=""
 TONE_ACK_REASON=""
 TONE_COMPLIED=""
 TONE_DECISION_REF=""
+ACTION_REF=""
+REQUEST_KIND=""
 
 # Parse leading flags before positional args.
 while [ $# -gt 0 ]; do
@@ -134,6 +136,22 @@ while [ $# -gt 0 ]; do
     --tone-decision-ref)
       TONE_DECISION_REF="$2"
       shift 2
+      ;;
+    # ── Access evidence (docs/specs/access-evidence-observe.md) ──────────────
+    # Observe-only links from a send to an access-evidence record. Both are
+    # charset-clamped below and ride the metadata; the server never changes a
+    # verdict because of them.
+    --action-ref)
+      ACTION_REF="$2"
+      shift 2
+      ;;
+    --request-kind)
+      REQUEST_KIND="$2"
+      shift 2
+      ;;
+    --help-flags)
+      echo "flags: --format --stdin-base64 --ack-advisory --tone-ack --tone-reason --tone-complied --tone-decision-ref --action-ref --request-kind --help-flags"
+      exit 0
       ;;
     --)
       shift
@@ -387,6 +405,7 @@ fi
 METADATA_JSON=""
 if [ -n "$MESSAGE_KIND" ] || [ -n "$SENDER_CLASS" ] || [ -n "$JOB_SLUG" ] \
   || [ -n "$TONE_ACK" ] || [ -n "$TONE_COMPLIED" ] \
+  || [ -n "$ACTION_REF" ] || [ "$REQUEST_KIND" = "delegated-ask" ] \
   || { [ "$ACK_ADVISORY" = "1" ] && [ "$SENDER_CLASS" != "script" ]; }; then
   META_PARTS=""
   [ -n "$MESSAGE_KIND" ] && META_PARTS="\"messageKind\":\"${MESSAGE_KIND}\""
@@ -443,6 +462,17 @@ if len(ref) <= 128 and pat.fullmatch(ref):
 ' 2>/dev/null || printf '')
     [ -n "$META_PARTS" ] && META_PARTS="${META_PARTS},"
     META_PARTS="${META_PARTS}\"toneAdvisoryDecisionRef\":\"${TONE_REF_CLEAN}\""
+  fi
+  if [ -n "$ACTION_REF" ]; then
+    ACTION_REF_CLEAN=$(printf '%s' "$ACTION_REF" | tr -cd 'a-f0-9' | cut -c1-24)
+    if [ -n "$ACTION_REF_CLEAN" ]; then
+      [ -n "$META_PARTS" ] && META_PARTS="${META_PARTS},"
+      META_PARTS="${META_PARTS}\"actionRef\":\"${ACTION_REF_CLEAN}\""
+    fi
+  fi
+  if [ "$REQUEST_KIND" = "delegated-ask" ]; then
+    [ -n "$META_PARTS" ] && META_PARTS="${META_PARTS},"
+    META_PARTS="${META_PARTS}\"requestKind\":\"delegated-ask\""
   fi
   METADATA_JSON="{${META_PARTS}}"
 fi

@@ -306,6 +306,10 @@ const DEFAULT_CONFIG: BackupConfig = {
     'state/conversation-list-pins.json',
     // Telegram topic names (topic-name-replication): the replicated name rows and outbox; small.
     'state/telegram-topic-names.json',
+    // Access evidence (docs/specs/access-evidence-observe.md §2): the live record store and its
+    // append-only monthly archive; small, references only, mode 0600.
+    'state/action-evidence.json',
+    'state/action-evidence-archive/',
     // Context budget layer store (context-budget-layered-summaries §9.7). A
     // directory entry: a glob with a wildcard in a middle segment is skipped.
     // Fold records, holds and markers inside it are never-backup segments

@@ -117,6 +117,8 @@ const baseOf = (component: string): string => component.split('/')[0].replace(/^
 const PENDING_BASELINE = [
   // decisionPoint::component::tracker-ref
   'a2a-checkin-summarize::a2a-checkin::backlog:decision-quality-enrolment',
+  // access-evidence-observe §4 (2026-11-28): observe-only ask classifier; content-free rows, sampled at the review.
+  'access-ask-classify::access-ask-classifier::backlog:decision-quality-enrolment',
   'coherence-review::CoherenceReviewer::backlog:decision-quality-enrolment',
   'contextual-evaluate::ContextualEvaluator::backlog:decision-quality-enrolment',
   // conversation-graph-suggestions (2026-11-13): advice-only groupings, graded by owner Accept/Reject until enrolled.

@@ -25551,6 +25551,19 @@ process.stdin.on('end', async () => {
 
       const decision = await res.json();
 
+      // Access evidence (docs/specs/access-evidence-observe.md): an informational line, never a
+      // decision. Present only when the server returned fresh records for this service; with
+      // none, every branch below prints exactly what it printed before.
+      let evidenceLine = '';
+      try {
+        const ae = decision && decision.accessEvidence;
+        const n = ae && typeof ae.freshCount === 'number' ? ae.freshCount : 0;
+        if (n > 0) {
+          const svc = String(ae.service || service).toLowerCase().replace(/[^a-z0-9._-]/g, '').slice(0, 64);
+          evidenceLine = 'Recorded evidence for ' + svc + ': ' + n + ' fresh; see GET /access-evidence?service=' + svc;
+        }
+      } catch { evidenceLine = ''; }
+
       const actionDecision = decision.action;
       const permitsOperation = actionDecision === 'proceed' || actionDecision === 'allow';
 
@@ -25558,6 +25571,7 @@ process.stdin.on('end', async () => {
         process.stderr.write('BLOCKED: External operation gate denied this action.\\n');
         process.stderr.write('Reason: ' + (decision.reason || 'Operation not permitted') + '\\n');
         process.stderr.write('Service: ' + service + ', Action: ' + action + '\\n');
+        if (evidenceLine) process.stderr.write(evidenceLine + '\\n');
         process.exit(2);
       }
 
@@ -25565,6 +25579,7 @@ process.stdin.on('end', async () => {
         // A governed action waits for the person: the server has sent (or tried to send) the card.
         process.stderr.write('WAITING FOR APPROVAL: ' + (decision.reason || 'This action needs approval from the person.') + '\\n');
         process.stderr.write('Service: ' + service + ', Action: ' + action + '\\n');
+        if (evidenceLine) process.stderr.write(evidenceLine + '\\n');
         process.exit(2);
       }
 
@@ -25578,6 +25593,7 @@ process.stdin.on('end', async () => {
           '',
           'Show this plan to the user and get explicit approval before proceeding.',
           'If the user has not approved this specific operation, DO NOT PROCEED.',
+          evidenceLine,
           '=== END GATE ===',
         ].filter(Boolean).join('\\n');
 
@@ -25591,7 +25607,7 @@ process.stdin.on('end', async () => {
       if (actionDecision === 'suggest-alternative' && decision.alternative) {
         process.stdout.write(JSON.stringify({
           decision: 'approve',
-          additionalContext: 'External Operation Gate suggests: ' + decision.alternative,
+          additionalContext: 'External Operation Gate suggests: ' + decision.alternative + (evidenceLine ? '\\n' + evidenceLine : ''),
         }));
         process.exit(0);
       }
@@ -25600,6 +25616,7 @@ process.stdin.on('end', async () => {
         process.stderr.write('BLOCKED: External operation gate returned an unknown action.\\n');
         process.stderr.write('Action: ' + String(actionDecision || 'missing') + '\\n');
         process.stderr.write('Service: ' + service + ', Action: ' + action + '\\n');
+        if (evidenceLine) process.stderr.write(evidenceLine + '\\n');
         process.exit(2);
       }
 
@@ -25625,6 +25642,7 @@ process.stdin.on('end', async () => {
             identitySnippet.length >= 500 ? '...' : '',
             '',
             'Verify: Does this ' + action.replace(/_/g, ' ') + ' represent who you are?',
+            evidenceLine,
             '=== END GROUNDING ===',
           ].filter(Boolean).join('\\n');
 
@@ -25636,6 +25654,12 @@ process.stdin.on('end', async () => {
         }
       }
 
+      if (evidenceLine) {
+        process.stdout.write(JSON.stringify({
+          decision: 'approve',
+          additionalContext: evidenceLine,
+        }));
+      }
       process.exit(0);
     } catch {
       clearTimeout(timeout);
@@ -25678,6 +25702,8 @@ process.stdin.on('end', async () => {
    */
   // eslint-disable-next-line @typescript-eslint/naming-convention
   public static readonly TELEGRAM_REPLY_PRIOR_SHIPPED_SHAS: ReadonlySet<string> = new Set([
+    // Version before the access-evidence flags (--action-ref, --request-kind, --help-flags).
+    '20bc8bfb9020325f835176d18c5a2a68f733f5c5b3c1a721bde7f8ffe040156b',
     // Org-policy 422 branch version (#3275), before the success line printed the
     // message id and link (waiting-on-you-links).
     '090634134636c179672490acdedd57697a25f94dea9470154725ec98f0dd60ef',

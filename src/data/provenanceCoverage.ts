@@ -480,6 +480,14 @@ export const PROVENANCE_COVERAGE: ReadonlyArray<ProvenanceCoverageEntry> = [
       'Advice-only grouping of the owner\'s unassigned conversations into proposed efforts. Deterministic floors drop invalid groups; every surviving group is graded by the owner\'s own Accept or Reject before anything moves.',
   },
   {
+    decisionPoint: 'access-ask-classify',
+    component: 'access-ask-classifier',
+    status: 'pending:backlog:decision-quality-enrolment',
+    contentClass: 'content-bearing',
+    reason:
+      'Observe-only: classifies whether a send asks someone else to act or to give access (docs/specs/access-evidence-observe.md section 4). It runs off the send path on its own capped queue and decides nothing; every attempt and completion row is logged content-free and sampled against transcripts at the recurring review.',
+  },
+  {
     decisionPoint: 'work-board-spec-approval-judge',
     component: 'WorkBoardSpecApprovalJudge',
     status: 'pending:backlog:decision-quality-enrolment',

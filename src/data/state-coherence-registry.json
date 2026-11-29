@@ -3424,6 +3424,63 @@
         "maxBytes": 16777216,
         "note": "Bounded by caps in OwnedRepoRegistry: 2000 repositories, 500 births, 500 queued candidates, a 50,000-item scan queue and 20,000 known paths; a removed repository's tombstone is dropped after 90 days. The audit log logs/no-data-loss.jsonl (metadata only) rotates at 16 MB with 4 kept segments."
       }
+    },
+    {
+      "category": "action-evidence",
+      "description": "Access evidence, slice 1 (docs/specs/access-evidence-observe.md §1-§2): one live record per action key (account reference, service, operation, resource scope) saying what this agent proved it can or cannot do there, references only, plus a head (watermark) per key ever written, each replica origin's stream position and the pending-archive list. Written through one serialized queue with fsync and atomic rename, mode 0600; the fsynced live file is the commit point. Replicated through the action-evidence journal kind to this agent's own machines (tombstones as deletes); replicas are remote-advisory and never authorize an action.",
+      "scope": "must-be-coherent",
+      "freshness": "eventual",
+      "conflictShape": "lww",
+      "conflictNote": "per key, newest HLC version wins with machine id as tiebreak; an older write than a tombstone is refused (stale-version); the losing version moves to the archive",
+      "transport": "peer-http",
+      "paths": [
+        "state/action-evidence.json"
+      ],
+      "grandfathered": false,
+      "retention": {
+        "class": "fixed-byte-ceiling",
+        "access": "in-memory",
+        "maxBytes": 33554432,
+        "keepSegments": 0,
+        "note": "32 MB shared bound, 500 live records and 5,000 heads per account; past the bound new keys are refused (store-full) while re-checks replace in place. Displaced versions move to the archive, never deleted; heads are never dropped."
+      }
+    },
+    {
+      "category": "action-evidence-archive",
+      "description": "Access evidence archive (docs/specs/access-evidence-observe.md §2): replaced, expired, revoked and losing versions of action-evidence records, one append-only JSONL file per month, mode 0600, idempotent by (id, version). A per-machine readable index over history that every machine also holds in the journal entries it pulled; expiry ends a record's power to count and never erases it.",
+      "scope": "machine-local",
+      "freshness": "eventual",
+      "conflictShape": "append-only",
+      "transport": "none",
+      "paths": [
+        "state/action-evidence-archive/"
+      ],
+      "grandfathered": false,
+      "retention": {
+        "class": "C",
+        "access": "streamed",
+        "complianceHold": true,
+        "keepSegments": 0,
+        "note": "Archiving may never mean deleting: monthly files are kept; volume is bounded by the live store's per-account caps."
+      }
+    },
+    {
+      "category": "access-evidence-observations",
+      "description": "Access evidence observation rows (docs/specs/access-evidence-observe.md §4): one content-free attempt row per checkpoint run (gate, gate-send, outbound review, agent-send) and a completion or late row from the observe-only ask classifier, one JSONL file per day, mode 0600. Ids, classes, counts, digests and the tone gate's decision id only; no wording. Each machine writes only its own; GET /access-evidence/observations/summary?scope=pool merges every live machine's counts on read (proxied-on-read).",
+      "scope": "machine-local",
+      "freshness": "n/a",
+      "conflictShape": "append-only",
+      "transport": "none",
+      "paths": [
+        "logs/access-evidence-observations/"
+      ],
+      "grandfathered": false,
+      "retention": {
+        "class": "time-window",
+        "access": "streamed",
+        "maxAgeMs": 10368000000,
+        "note": "Day files older than 120 days are pruned by the observer; observation only, never authority."
+      }
     }
   ]
 }

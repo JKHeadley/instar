@@ -200,6 +200,11 @@ const DEFAULT_GENERATED_PATTERNS = [
   // history. Merged live on read through GET /quota-pacing, so syncing it would only create
   // conflicts; it is derived telemetry and rebuilds after a restore.
   '.instar/state/quota-history/',
+  // Access evidence (docs/specs/access-evidence-observe.md §2): the live record store and its
+  // archive are rewritten by each machine and replicate through the coherence journal
+  // (`action-evidence` kind), never through git. Observation rows live under .instar/logs/.
+  '.instar/state/action-evidence.json',
+  '.instar/state/action-evidence-archive/',
 ];
 
 const DEFAULT_SECRET_PATTERNS = [

@@ -1945,6 +1945,13 @@ const SHARED_DEFAULTS: Record<string, unknown> = {
       classReview: {
         dryRun: true,
       },
+      // Access evidence (docs/specs/access-evidence-observe.md): the `action-evidence`
+      // replicated kind. References-only records of what this agent proved it can do on an
+      // account (owner-private, this agent's machines only). `enabled` is omitted so the
+      // developmentAgent gate decides: live on development agents, dark on the fleet.
+      actionEvidence: {
+        dryRun: false,
+      },
       // Secure A2A Verified Pairing §3.8 (FD11) — `threadline-pairing-record`, the EIGHTH
       // replicated-store consumer. Replicates ONLY the verified-IDENTITY RESULT of a pairing
       // { peerFp, peerIdentityPub, state:'mutual-verified', verifiedAt, verifiedOnMachine } —
@@ -2324,6 +2331,13 @@ const SHARED_DEFAULTS: Record<string, unknown> = {
   // a deliberate dryRun:false. DO NOT hardcode `enabled` here (a baked-in false would
   // dark dev agents too — the #1001 shape the dark-gate lint forbids for a dev-gated
   // block).
+  // Access evidence, slice 1 (docs/specs/access-evidence-observe.md): the store, routes,
+  // informational surfacing at the gate hook and outbound review, the observer and the
+  // observe-only ask classifier. `enabled` is omitted so the developmentAgent gate decides.
+  // Nothing here blocks, holds or alters a send or a tool call.
+  accessEvidence: {
+    classifierDailyCapCents: 50,
+  },
   playwrightRegistry: {
     dryRun: true,
   },

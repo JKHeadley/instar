@@ -3,6 +3,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 export const PRIOR_SHIPPED_SLACK_RELAY_SHA256 = new Set([
+  // Version before the access-evidence flags (--action-ref, --request-kind, --help-flags).
+  'f26a01fd079942accd3084797c3cf2690a44a2d6b62b42a65f957e3e6d169c74',
   // Org-policy 422 branch version (#3275), before the success line printed the
   // message timestamp and link (waiting-on-you-links).
   'f27c22a5c3cac05104c36548b8d9b5fe1c2ec67cc554bd54a4faf3930f24fa20',

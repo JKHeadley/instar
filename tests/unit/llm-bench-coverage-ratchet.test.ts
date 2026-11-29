@@ -46,6 +46,9 @@ const PENDING_BASELINE = [
   'StandardsConformanceReviewer',
   'TopicSummarizer', 'TreeSynthesis', 'TreeTriage', 'a2a-checkin',
   'completion-claim-verify', 'correction-class-review', 'crossModelReviewer',
+  // access-evidence-observe §4 (2026-11-28): observe-only ask classifier, off every send path; graded by the
+  // 2026-12-07 transcript sample until a bench task lands.
+  'access-ask-classifier',
   'mentor-stage-b', 'openConversationBrief',
   // feedback-triage-and-execution Phase 1 (2026-10-08): operator-approved per-deployment triage authority and its
   // cross-family second opinion; graded triage-side (weekly cross-family sample + recurrence) until a bench task lands.
