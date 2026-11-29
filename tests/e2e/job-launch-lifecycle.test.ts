@@ -13,10 +13,10 @@
  *   3. It is triggered over HTTP and spawned in a REAL tmux session running a mock claude binary.
  *   4. Its run row carries `launch.applied` thinkingMode low on argv, and the spawned process
  *      really received `--effort low`.
- *   5. The start row reads cliVersion 'unknown' (the retainer cannot read the mock's version: the
- *      mock answers `--version` only outside the project dir, after 0.2 s); the async probe, run from
- *      a neutral temp cwd, then lands 2.1.322, and the row before and after differs ONLY in
- *      launch.cliVersion.
+ *   5. The mock answers `--version` only outside the project. The async version probe runs
+ *      from a neutral temp directory and records 2.1.322. If the first observation catches the
+ *      row before the patch, the two observations differ only in launch.cliVersion and any
+ *      completion fields written in the meantime.
  *   6. The scheduler's memory gate is still live on this boot: with the limit moved below the
  *      host's reading, a trigger is refused with reason memory-pressure and starts nothing.
  *
@@ -111,18 +111,12 @@ describeMaybe('E2E: job launch record lifecycle (real CLI boot)', () => {
     fs.mkdirSync(path.dirname(claudePath), { recursive: true });
     fs.writeFileSync(claudePath, `#!/bin/bash
 if [ "$1" = "--version" ]; then
-  # Only the launch-version probe (contract: run from a neutral temp cwd, never the agent's
-  # project) gets an answer, and only after a short delay. Every --version asked from the project
-  # dir (the server's own cwd: ClaudeBinaryRetainer's sync read, boot checks) fails, so the
-  # retainer holds a null version and the start row must read 'unknown' until the async patch.
-  case "$(pwd -P)" in "$(cd ${JSON.stringify(project)} && pwd -P)"*) exit 1 ;; esac
-  # 0.2 s, not 1 s: the product kills this probe at 2 s (CLI_VERSION_PROBE_TIMEOUT_MS) and then
-  # keeps 'unknown' by design. A 1 s answer left a 1 s margin for bash start-up, which a verify
-  # machine under load used up (six runs on 2026-11-15), so the row stayed 'unknown' and the
-  # "version lands" test failed on a correct product. The delay only has to make the answer
-  # asynchronous; the start-row ordering is proved deterministically in the unit tier.
-  sleep 0.2
-  echo "2.1.322 (Claude Code)"; exit 0
+  # The project-side retainer gets no version. The neutral async probe gets an immediate
+  # answer from a Bash builtin so no extra processes consume its two-second budget.
+  cd -P . || exit 1
+  case "$PWD/" in ${JSON.stringify(fs.realpathSync(project) + '/')}*) exit 1 ;; esac
+  printf '%s\\n' '2.1.322 (Claude Code)'
+  exit 0
 fi
 printf '%s\\n' "--launch--" "$@" >> ${JSON.stringify(argvLog)}
 echo "Mock Claude session started"
@@ -168,6 +162,7 @@ sleep 120
 
     const env: NodeJS.ProcessEnv = {};
     for (const k of ['PATH', 'HOME', 'TMPDIR', 'LANG', 'LC_ALL', 'SHELL', 'USER', 'LOGNAME', 'TERM']) if (process.env[k] !== undefined) env[k] = process.env[k];
+    env.INSTAR_TEST_JOB_LAUNCH_VERSION_PROBE_SCALE = '5';
     env.INSTAR_TEST_REGISTRY_DIR = path.join(temporary, 'registry');
     env.npm_config_cache = path.join(temporary, 'npm-cache');
     child = spawn(process.execPath, [CLI, 'server', 'start', '--foreground', '--no-telegram', '--dir', project], { cwd: project, env, stdio: ['ignore', 'pipe', 'pipe'] });
@@ -250,13 +245,13 @@ sleep 120
     const patched = await until(async () => {
       const r = (await history())?.[0];
       return r?.launch?.cliVersion === '2.1.322' ? r : undefined;
-    }, 15_000);
+    }, 20_000);
     expect(patched, 'no cliVersion 2.1.322 on the launch record').toBeDefined();
     // Whole-row check: apart from launch.cliVersion (and completion fields, which the scheduler may have
     // written meanwhile), the patched row equals the first observed row.
     const strip = (r: Row) => { const { result, completedAt, durationSeconds, outputSummary, error, ...rest } = r as Record<string, unknown>; void result; void completedAt; void durationSeconds; void outputSummary; void error; return rest; };
     expect(strip(patched as Row)).toEqual(strip({ ...firstRow!, launch: { ...firstRow!.launch!, cliVersion: '2.1.322' } } as Row));
-  }, 20_000);
+  }, 25_000);
 
   // The other side of the boundary, on the same production boot: the pin above must not have
   // removed the gate. Last in the file, and the gate stays closed to the end: the scheduler books

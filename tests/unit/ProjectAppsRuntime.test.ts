@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach } from 'vitest';
-import { ProjectAppsRuntime, type ProjectAppsRuntimeDeps, type PinPlatformOps } from '../../src/server/ProjectAppsRuntime.js';
+import { ProjectAppsRuntime, foldRowCounts, customAppRunState, ROW_COUNTS_SHOWN, type ProjectAppsRuntimeDeps, type PinPlatformOps, type CustomAppRunState } from '../../src/server/ProjectAppsRuntime.js';
 import { projectAppRecordStoreSchema, type UnionEntry } from '../../src/core/ProjectAppStore.js';
 import { maturationSummaryFrom, MaturationSummaryProvider } from '../../src/server/projectAppSummaries.js';
 
@@ -64,6 +64,69 @@ describe('offers', () => {
     expect(h.rt.offer(CK, 'builtin:nope', 'x')).toMatchObject({ error: 'unknown-app' });
     expect(h.rt.offer(CK, 'custom:pa_0123456789abcdef', 'x')).toMatchObject({ error: 'custom-apps-not-available' });
     expect(h.rt.offer(CK, REF, 'x')).toMatchObject({ error: 'app-unavailable' });
+  });
+});
+
+describe('custom app offers (part 2, project-apps-sandbox)', () => {
+  const C = 'custom:pa_0123456789abcdef';
+  const app = (o: Partial<{ conversationKey: string; specOk: boolean }> = {}) => ({ appId: 'pa_0123456789abcdef', title: 'Sales pipeline', conversationKey: CK, specOk: true, summary: { state: 'ok' as const, headline: 'Ten deals', counts: [], asOf: '2026-11-17T01:00:00.000Z' }, ...o });
+  it('offers, attaches and shows a custom app on its own project when custom apps are on', () => {
+    const h = harness({ customApp: (ref) => (ref === C ? app() : null) });
+    expect(h.rt.offer(CK, C, 'The pipeline is easier to follow as a board.')).toEqual({ ok: true });
+    expect(h.rt.view(CK).offers).toEqual([expect.objectContaining({ appRef: C, title: 'Sales pipeline' })]);
+    expect(h.rt.answer(CK, C, 'attach', OWNER)).toMatchObject({ ok: true, changed: true });
+    const row = h.rt.view(CK).apps.find((a) => a.appRef === C)!;
+    expect(row).toMatchObject({ title: 'Sales pipeline', openHref: '/dashboard/project-app/?app=pa_0123456789abcdef', summaryState: 'ok' });
+  });
+  it('refuses another project\'s app, an unconverged spec, and hides the rows when custom apps are off', () => {
+    expect(harness({ customApp: () => app({ conversationKey: 'telegram:1' }) }).rt.offer(CK, C, 'x')).toMatchObject({ error: 'unknown-app' });
+    expect(harness({ customApp: () => app({ specOk: false }) }).rt.offer(CK, C, 'x')).toMatchObject({ status: 409, error: 'app-spec-not-converged' });
+    let on = true;
+    const h = harness({ customApp: () => (on ? app() : null) });
+    h.rt.offer(CK, C, 'x'); h.rt.answer(CK, C, 'attach', OWNER);
+    expect(h.rt.view(CK).apps.some((a) => a.appRef === C)).toBe(true);
+    on = false;
+    h.rt.onCommitted();
+    expect(h.rt.view(CK).apps.some((a) => a.appRef === C)).toBe(false);
+  });
+});
+
+describe('custom app rows: whether the app runs, and its counts folded (part 2)', () => {
+  const C = 'custom:pa_0123456789abcdef';
+  const app = (runState?: CustomAppRunState, summary: Record<string, unknown> = { state: 'ok', headline: '3 open deals worth $34,500', counts: [], asOf: '2026-11-17T01:00:00.000Z' }) =>
+    ({ appId: 'pa_0123456789abcdef', title: 'Sales pipeline', conversationKey: CK, specOk: true, summary: summary as never, ...(runState ? { runState } : {}) });
+  const rowOf = (runState?: CustomAppRunState, summary?: Record<string, unknown>) => {
+    const h = harness({ customApp: (ref) => (ref === C ? app(runState, summary) : null) });
+    h.rt.offer(CK, C, 'why'); h.rt.answer(CK, C, 'attach', OWNER);
+    return h.rt.view(CK).apps.find((a) => a.appRef === C)!;
+  };
+  it('the row carries the run state: served, copying, off, not-approved; a builtin carries none', () => {
+    for (const st of ['served', 'copying', 'off', 'not-approved'] as const) expect(rowOf(st).state).toBe(st);
+    expect(rowOf().state).toBeUndefined();
+    const h = harness(); h.rt.answer(CK, REF, 'attach', OWNER);
+    expect(h.rt.view(CK).apps[0]).not.toHaveProperty('state');
+  });
+  it('the served-version state maps to the row state', () => {
+    expect(customAppRunState('served')).toBe('served');
+    expect(customAppRunState('copying')).toBe('copying');
+    expect(customAppRunState('disabled')).toBe('off');
+    expect(customAppRunState('none')).toBe('not-approved');
+  });
+  it('counts past three are folded into moreCounts, never cut (§3.3)', () => {
+    const counts = ['Lead', 'Qualified', 'Proposal', 'Won', 'Lost'].map((label, i) => ({ label, value: i + 1 }));
+    expect(foldRowCounts(counts)).toEqual({ counts: counts.slice(0, 3), moreCounts: counts.slice(3) });
+    expect(ROW_COUNTS_SHOWN).toBe(3);
+    expect(foldRowCounts(counts.slice(0, 2))).toEqual({ counts: counts.slice(0, 2), moreCounts: [] });
+    expect(foldRowCounts(undefined)).toEqual({ counts: [], moreCounts: [] });
+    // Malformed entries are left out, not counted; a list is bounded at the write limit (12).
+    expect(foldRowCounts([{ label: 'A', value: 1 }, null, { label: '', value: 2 }, { label: 'B', value: Number.NaN }, { label: 'C', value: '3' }])).toEqual({ counts: [{ label: 'A', value: 1 }], moreCounts: [] });
+    const many = Array.from({ length: 20 }, (_, i) => ({ label: `L${i}`, value: i }));
+    const f = foldRowCounts(many);
+    expect(f.counts.length + f.moreCounts.length).toBe(12);
+    // The row keeps the folded counts beside the three it shows.
+    const row = rowOf('served', { state: 'ok', headline: 'x', ...foldRowCounts(counts), asOf: '2026-11-17T01:00:00.000Z' });
+    expect(row.summary).toMatchObject({ counts: counts.slice(0, 3), moreCounts: counts.slice(3) });
+    expect(rowOf('served', { state: 'ok', headline: 'x', counts: counts.slice(0, 2), moreCounts: [], asOf: '2026-11-17T01:00:00.000Z' }).summary).not.toHaveProperty('moreCounts');
   });
 });
 
