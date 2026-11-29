@@ -27,6 +27,8 @@ export interface JobPortableSyncOptions {
   onImport?: () => void;
   withAdmissionFence?: <T>(action: () => T) => T;
   recordRopeResult?: RopeResultRecorder;
+  /** The operator's extra trusted https hosts (`multiMachine.peerUrlAllowlist`), read live. */
+  peerUrlAllowlist?: () => readonly string[] | undefined;
 }
 const MAX_WIRE = 6 * 1024 * 1024;
 const PEER_ID = /^m_[a-f0-9]{32}$/;
@@ -169,7 +171,7 @@ export class JobPortableSync {
     const identity = this.options.identityManager.loadIdentity();
     const entry = this.options.identityManager.loadRegistry().machines[peer.machineId];
     if (!entry || !isRegistryEntryActive(entry)) throw new Error('unknown-source');
-    if (!isPeerUrlAllowedForCredentials({ url: peer.url, kind: peer.kind }).ok) throw new Error('url-refused');
+    if (!isPeerUrlAllowedForCredentials({ url: peer.url, kind: peer.kind }, this.options.peerUrlAllowlist?.()).ok) throw new Error('url-refused');
     const remote = this.options.identityManager.loadRemoteIdentity(peer.machineId);
     const signingKey = this.options.identityManager.getSigningPublicKeyPem(peer.machineId);
     if (!signingKey || !remote) throw new Error('source-key-missing');

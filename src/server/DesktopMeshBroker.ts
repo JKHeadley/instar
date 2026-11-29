@@ -27,6 +27,8 @@ export interface DesktopMeshBrokerDeps {
   now?: () => number;
   fetch?: typeof fetch;
   recordRopeResult?: RopeResultRecorder;
+  /** The operator's extra trusted https hosts (`multiMachine.peerUrlAllowlist`), read live. */
+  peerUrlAllowlist?: () => readonly string[] | undefined;
   /** Test seam for the per-rope TCP reachability check (defaults to a real connect). */
   ropeConnectCheck?: (url: string, timeoutMs: number) => Promise<boolean>;
   onForget?: (requestId: string) => void;
@@ -258,6 +260,7 @@ export class DesktopMeshBroker {
           body: JSON.stringify(body), redirect: 'manual',
         },
         budgetMs: 3_000, connectCheckCapMs: 1_000, signal, record: this.d.recordRopeResult,
+        peerUrlAllowlist: this.d.peerUrlAllowlist?.(),
         fetchImpl: this.doFetch, now: this.now, connectCheck: this.d.ropeConnectCheck,
       }));
     } catch (error) {

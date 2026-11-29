@@ -25,6 +25,8 @@ export interface JobCoverageMonitorOptions {
   identityManager: MachineIdentityManager;
   isAwake: () => boolean;
   peerUrls: () => Array<PoolPeerTarget & { kind: PeerEndpointKind }>;
+  /** The operator's extra trusted https hosts (`multiMachine.peerUrlAllowlist`), read live. */
+  peerUrlAllowlist?: () => readonly string[] | undefined;
   recordRopeResult?: RopeResultRecorder;
   onPortableCandidate?: (peer: PoolPeerTarget & { kind: PeerEndpointKind }, job: JobCoverageEntry, generation: string) => Promise<void>;
   portableGaps?: () => string[];
@@ -131,7 +133,7 @@ export class JobCoverageMonitor {
           const now = this.options.now?.() ?? Date.now();
           if (now < (this.failures.get(id)?.nextEligibleAt ?? 0)) return;
           if (!peer) { this.markPeerFailure(id, 'no-reachable-url', now); return; }
-          if (!isPeerUrlAllowedForCredentials({ url: peer.url, kind: peer.kind }).ok) {
+          if (!isPeerUrlAllowedForCredentials({ url: peer.url, kind: peer.kind }, this.options.peerUrlAllowlist?.()).ok) {
             this.markPeerFailure(id, 'url-refused', now); return;
           }
           const publicKey = this.options.identityManager.getSigningPublicKeyPem(id);

@@ -20,6 +20,8 @@ export interface PeerFanoutDeps {
   recordRope?: RopeResultRecorder;
   fetchImpl?: typeof fetch;
   deadlineMs?: number;
+  /** The operator's extra trusted https hosts (`multiMachine.peerUrlAllowlist`), read live. */
+  peerUrlAllowlist?: () => readonly string[] | undefined;
 }
 
 export interface PeerJson { machine: string; answered: boolean; json?: unknown }
@@ -54,8 +56,9 @@ export class PeerFanout {
     const peers = this.deps.peers();
     const signal = AbortSignal.timeout(this.deps.deadlineMs ?? PEER_DEADLINE_MS);
     const token = this.deps.authToken();
+    const extraHosts = this.deps.peerUrlAllowlist?.();
     const asked = peers.slice(0, MAX_PEERS).map(async (peer): Promise<PeerJson> => {
-      if (!isPeerUrlAllowedForCredentials({ url: peer.url, kind: peer.kind as PeerEndpointKind }).ok) {
+      if (!isPeerUrlAllowedForCredentials({ url: peer.url, kind: peer.kind as PeerEndpointKind }, extraHosts).ok) {
         return { machine: peer.machineId, answered: false };
       }
       try {

@@ -111,6 +111,8 @@ export interface DesktopRopeFetchOptions {
   record?: RopeResultRecorder;
   fetchImpl?: typeof fetch;
   allowed?: (rope: DesktopRope) => Promise<boolean>;
+  /** The operator's extra trusted https hosts (`multiMachine.peerUrlAllowlist`), used by the default `allowed`. */
+  peerUrlAllowlist?: readonly string[];
   connectCheck?: (url: string, timeoutMs: number) => Promise<boolean>;
   now?: () => number;
 }
@@ -128,7 +130,7 @@ export class DesktopPeerUnreachableError extends Error {
 export async function fetchDesktopPeerOverRopes(o: DesktopRopeFetchOptions): Promise<{ response: Response; rope: DesktopRope }> {
   const now = o.now ?? Date.now;
   const deadline = now() + o.budgetMs;
-  const allowed = o.allowed ?? desktopPeerUrlAllowed;
+  const allowed = o.allowed ?? ((rope: DesktopRope) => desktopPeerUrlAllowed(rope, undefined, o.peerUrlAllowlist));
   const check = o.connectCheck ?? tcpConnectCheck;
   const admissible: DesktopRope[] = [];
   for (const rope of o.ropes) {

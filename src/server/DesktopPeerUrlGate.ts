@@ -14,7 +14,9 @@ type Peer = { url: string; kind: PeerEndpointKind };
 export async function desktopPeerUrlAllowed(peer: Peer,
   statusJson: () => Promise<string> = async () => (await execFileAsync('tailscale', ['status', '--json'], {
     timeout: 2_000, maxBuffer: 1_000_000,
-  })).stdout): Promise<boolean> {
+  })).stdout,
+  /** The operator's extra trusted https hosts (`multiMachine.peerUrlAllowlist`). */
+  extraHosts?: readonly string[]): Promise<boolean> {
   let url: URL;
   try { url = new URL(peer.url); } catch {
     // @silent-fallback-ok — malformed URL is an explicit fail-closed denial.
@@ -22,7 +24,7 @@ export async function desktopPeerUrlAllowed(peer: Peer,
   }
   if (url.username || url.password || url.search || url.hash || url.pathname !== '/') return false;
   if (peer.kind !== 'last-known-url' && !isValidMeshEndpointShape(peer)) return false;
-  if (isPeerUrlAllowedForCredentials(peer).ok) return true;
+  if (isPeerUrlAllowedForCredentials(peer, extraHosts).ok) return true;
   if (peer.kind !== 'tailscale') return false;
   if (url.protocol !== 'http:' || !isTailscaleCgnat(url.hostname)) return false;
   try {

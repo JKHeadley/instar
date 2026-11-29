@@ -68,6 +68,8 @@ export interface AttributionRuntimeDeps {
   registeredMachines?: () => string[];
   authToken?: () => string | undefined;
   recordRope?: RopeResultRecorder;
+  /** The operator's extra trusted https hosts (`multiMachine.peerUrlAllowlist`), read live. */
+  peerUrlAllowlist?: () => readonly string[] | undefined;
   fetchImpl?: typeof fetch;
   holdsLease?: () => boolean;
   now?: () => Date;
@@ -184,6 +186,7 @@ export class AttributionRuntime {
       registeredMachines: deps.registeredMachines,
       authToken: deps.authToken ?? (() => undefined),
       recordRope: deps.recordRope,
+      peerUrlAllowlist: deps.peerUrlAllowlist,
       fetchImpl: deps.fetchImpl,
     });
     this.lineagePendingFile = path.join(stateDir, 'attribution', 'lineage-pending.json');

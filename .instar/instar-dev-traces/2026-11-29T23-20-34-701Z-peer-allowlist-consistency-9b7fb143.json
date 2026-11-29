@@ -1,0 +1,32 @@
+{
+  "version": 2,
+  "slug": "peer-allowlist-consistency",
+  "sessionId": "4244f82a-98d2-467f-b9ae-c554caa155ed",
+  "timestamp": "2026-11-29T23:20:34.701Z",
+  "artifactPath": "upgrades/side-effects/peer-allowlist-consistency.md",
+  "artifactSha256": "ea94de0e15457466be93aa9cb27722d452b0630da2585229cb34322af108a634",
+  "coveredFiles": [
+    "docs/specs/peer-allowlist-consistency.eli16.md",
+    "src/core/JobCoverageMonitor.ts",
+    "src/core/JobPortableSync.ts",
+    "src/core/attribution/attributionRuntime.ts",
+    "src/core/attribution/peerFanout.ts",
+    "src/server/AgentServer.ts",
+    "src/server/DesktopMeshBroker.ts",
+    "src/server/DesktopPeerUrlGate.ts",
+    "src/server/desktopPeerRopeFetch.ts",
+    "src/server/jobTriageRoutes.ts",
+    "src/server/machineMaintenancePool.ts",
+    "src/server/routes.ts",
+    "tests/unit/peer-allowlist-consistency.test.ts",
+    "upgrades/next/peer-allowlist-consistency.md",
+    "upgrades/side-effects/peer-allowlist-consistency.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "consistency: six existing peer checks pass the existing operator allowlist to the existing credential guard; no new route, config key or destination",
+  "eli16Path": "docs/specs/peer-allowlist-consistency.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/peer-allowlist-consistency.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

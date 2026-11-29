@@ -138,15 +138,18 @@ export function createJobTriagePoolFetcher(deps: {
   authToken?: string;
   recordRopeResult?: RopeResultRecorder;
   fetchPeer?: (peer: PoolPeerTarget, path: string, init: Parameters<typeof fetch>[1]) => Promise<globalThis.Response>;
+  /** The operator's extra trusted https hosts (`multiMachine.peerUrlAllowlist`), read live. */
+  peerUrlAllowlist?: () => readonly string[] | undefined;
 }): (pathWithQuery: string) => Promise<PoolFanOutResult> {
   return async pathWithQuery => {
     const results: PoolFanOutResult['results'] = [];
     const failed: PoolFanOutResult['failed'] = [];
     const peers = deps.resolvePeerUrls().slice(0, 16);
+    const extraHosts = deps.peerUrlAllowlist?.();
     const dial = deps.fetchPeer ?? ((peer, route, init) => poolPeerFetch(deps.recordRopeResult, peer, route, init));
     for (let i = 0; i < peers.length; i += 4) {
       await Promise.all(peers.slice(i, i + 4).map(async peer => {
-        if (!isPeerUrlAllowedForCredentials({ url: peer.url, kind: (peer.kind ?? 'last-known-url') as PeerEndpointKind }).ok) {
+        if (!isPeerUrlAllowedForCredentials({ url: peer.url, kind: (peer.kind ?? 'last-known-url') as PeerEndpointKind }, extraHosts).ok) {
           failed.push({ machineId: peer.machineId, reason: 'url-rejected' }); return;
         }
         try {

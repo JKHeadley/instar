@@ -102,6 +102,8 @@ export interface MaintenanceFanOutDeps {
   /** Test seam; production dials through poolPeerFetch. */
   fetchPeer?: (peer: PoolPeerTarget, path: string, init: Parameters<typeof fetch>[1]) => Promise<globalThis.Response>;
   timeoutMs?: number;
+  /** The operator's extra trusted https hosts (`multiMachine.peerUrlAllowlist`). */
+  peerUrlAllowlist?: readonly string[];
 }
 
 /** Ask every peer for its plain maintenance route. Never throws. */
@@ -143,7 +145,7 @@ export async function fetchMaintenancePool(
     await Promise.all(peers.slice(i, i + BATCH).map(async (peer) => {
       const cap = deps.getCapacity?.(peer.machineId);
       if (cap && cap.online === false) { failed.push({ machineId: peer.machineId, reason: 'offline' }); return; }
-      if (!isPeerUrlAllowedForCredentials({ url: peer.url, kind: (peer.kind ?? 'last-known-url') as PeerEndpointKind }).ok) {
+      if (!isPeerUrlAllowedForCredentials({ url: peer.url, kind: (peer.kind ?? 'last-known-url') as PeerEndpointKind }, deps.peerUrlAllowlist).ok) {
         failed.push({ machineId: peer.machineId, reason: 'url-rejected' });
         return;
       }

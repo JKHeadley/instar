@@ -4603,6 +4603,7 @@ export class AgentServer {
           signingKeyPem: options.localSigningKeyPem || options.coordinator.managers.identityManager.loadSigningKey(),
           peers: options.resolvePeerUrls,
           recordRopeResult: options.recordRopeResult,
+          peerUrlAllowlist: () => (options.config.multiMachine as { peerUrlAllowlist?: string[] } | undefined)?.peerUrlAllowlist,
           verifyFrontSession: token => this.verifyDesktopOperatorSession(token),
           onForget: requestId => this.wsManager?.closeDesktopMeshRequest(requestId),
         });
@@ -7179,6 +7180,7 @@ export class AgentServer {
             body: JSON.stringify(body), redirect: 'manual',
           },
           budgetMs: 8_000, connectCheckCapMs: 2_000, record: options.recordRopeResult,
+          peerUrlAllowlist: (options.config.multiMachine as { peerUrlAllowlist?: string[] } | undefined)?.peerUrlAllowlist,
         });
         const raw = await readBoundedText(response, 8_192);
         let parsed: unknown = null;
@@ -7213,6 +7215,7 @@ export class AgentServer {
             body: JSON.stringify(body), redirect: 'manual',
           },
           budgetMs: 3_000, connectCheckCapMs: 1_000, record: options.recordRopeResult,
+          peerUrlAllowlist: (options.config.multiMachine as { peerUrlAllowlist?: string[] } | undefined)?.peerUrlAllowlist,
         });
         // The status rides along so the front's log can say why (desktopPeerCheckReason).
         if (!response.ok) throw Object.assign(new Error('desktop-peer-unavailable'), { status: response.status });
@@ -7824,6 +7827,7 @@ export class AgentServer {
           resolvePeerUrls: options.resolvePeerUrls,
           authToken: options.config.authToken,
           recordRopeResult: options.recordRopeResult,
+          peerUrlAllowlist: () => (options.config.multiMachine as { peerUrlAllowlist?: string[] } | undefined)?.peerUrlAllowlist,
         })
       : undefined;
     let triage: JobResultTriage | null = null;
@@ -10785,6 +10789,7 @@ export class AgentServer {
       configuredOwnerUid: () => routeCtx.telegram?.getOwnerUserId?.() ?? config.monitoring?.promptGate?.ownerId,
       slackOwnerUserId: () => config.mobilePairing?.slackOwnerUserId ?? null,
       peers: () => (options.resolvePeerUrls?.() ?? []).filter((peer) => !!peer.url),
+      peerUrlAllowlist: () => (config.multiMachine as { peerUrlAllowlist?: string[] } | undefined)?.peerUrlAllowlist,
       registeredMachines: () => {
         try {
           const identity = new MachineIdentityManager(config.stateDir);

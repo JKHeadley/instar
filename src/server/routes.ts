@@ -16980,6 +16980,7 @@ export function createRoutes(ctx: RouteContext): Router {
         getCapacity,
         recordRopeResult: ctx.recordRopeResult ?? undefined,
         poolPollCache: ctx.poolPollCache ?? null,
+        peerUrlAllowlist: (ctx.config.multiMachine as { peerUrlAllowlist?: string[] } | undefined)?.peerUrlAllowlist,
       }, part),
     ]);
     const selfMachineId = ctx.meshSelfId ?? null;
@@ -21357,6 +21358,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
         authToken: jobCoverageAuthToken,
         readOnly: ctx.config.multiMachine?.jobDefinitionSync?.dryRun !== false,
         recordRopeResult: ctx.recordRopeResult ?? undefined,
+        peerUrlAllowlist: () => (ctx.config.multiMachine as { peerUrlAllowlist?: string[] } | undefined)?.peerUrlAllowlist,
         withAdmissionFence: action => {
           const scheduler = ctx.scheduler;
           const wasPaused = scheduler?.getStatus().paused ?? true;
@@ -21379,6 +21381,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
         identityManager: coverageIdentityManager,
         isAwake: () => ctx.coordinator?.isAwake === true,
         peerUrls: () => ctx.resolvePeerUrls?.() ?? [],
+        peerUrlAllowlist: () => (ctx.config.multiMachine as { peerUrlAllowlist?: string[] } | undefined)?.peerUrlAllowlist,
         recordRopeResult: ctx.recordRopeResult ?? undefined,
         onPortableCandidate: jobPortableSync ? async (peer, job, generation) => { await jobPortableSync.pollPeer(peer, job, generation); } : undefined,
         portableGaps: jobPortableSync ? () => jobPortableSync.gaps() : undefined,
