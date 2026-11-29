@@ -87,6 +87,8 @@ D has its own ladder entry, `monitoring.diskSteward.topicWorktreeMeasure` in `sr
 
 ## Second-pass review (if required)
 
+**Reviewer:** echo-pipeline-strategy (the Pipeline Strategy session, independent and read-only), CONCUR on 2026-11-28 at staged tree `edf1b9f79ddda6cb34098fd26416d2bdb54e2467`. Its condition, that the focused tests pass after the main merge, was met on head bd626e239e: 126 of 126 tests across the four focused files (see the release note's Evidence). Earlier round: an independent subagent on 2026-11-18, whose concerns are listed and fixed below.
+
 **Round 1 (independent subagent, 2026-11-18 11:15 PT): concern raised.** Nothing removes a worktree and no path releases a live session's lock; the concerns and their fixes:
 
 1. **D did not hold its deadline on every step.** The link walk used its 300 s default, and merged/in-use checks and `gh` used fixed 30 s timeouts, so an overrun could reach the server's kill time and lose the whole disk-steward result. Fixed: one `left()` clock caps every git call (refuses under 1 s), a new `makeCappedRunGh(left)` caps every `gh` call, and the link walk gets `timeoutMs = left()`. All three are passed into the reaper deps D builds.

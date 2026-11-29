@@ -18,3 +18,11 @@
 | Capability | How to Use |
 |-----------|-----------|
 | Topic-worktree reclaim measurement | the disk report's topic-worktree line; `monitoring.diskSteward.topicWorktreeMeasure` (dev agents) |
+
+## Evidence
+
+On head bd626e239e (the repair-lane merge of main plus the connect-error fix), the four focused unit files pass: 126 of 126 tests (Studio, 2026-11-28 21:20 PT).
+- `tests/unit/topic-worktree-reclaim-locks.test.ts`, 7 tests: release on end, a failed unlink keeps the lock, orphan release with records and with a live pane, cross-folder link, linked-worktree index lock.
+- `tests/unit/topic-worktree-measure.test.ts`, 10 tests: every bucket and reason on a real repo, a passed deadline, an unparsable record, another machine's history, residue.
+- `tests/unit/agent-worktree-reaper.test.ts`, 103 tests: the base filter, the fixtures, a wrong-base PR, and work merged into another branch counted as unmerged.
+- `tests/unit/session-pane-census-connect-errors.test.ts`, 6 tests: only a missing tmux socket reads as no panes; any other connect error is unknown, so every lock is kept.
