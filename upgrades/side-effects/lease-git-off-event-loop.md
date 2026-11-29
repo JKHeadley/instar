@@ -57,6 +57,7 @@ Reference: docs/signal-vs-authority.md.
   - The one Local Verify `rev-parse` wrapped in `withSyncOp` still counts once under git-local and once under `other`. That is a small double count in a diagnostic, and the second-pass review accepted it.
   - The record calls cannot throw into the git or tmux path: `blockingStart` and `blockingEnd` catch internally.
   - The lease and registry-sync wiring in `server.ts` wraps their GitSync calls in `withBlockingLabel`. That is a no-op when the log is off.
+- **Stage-B certified set:** `src/core/BlockingIntervalLog.ts` is listed as excluded in `src/data/stageBCertifiedSet.ts`, with its reason. It is reached through `InFlightSyncOpMarker` and `SafeGitExecutor`, which are themselves excluded as cross-cutting utilities. It is signal-only and carries no delivery logic.
 - **Merge:** `GitSync.resolveRegistryConflict` is the only caller. Coordinator-level same-epoch ties (the contested-win path) are separate and unchanged.
 - **Spawn:**
   - The lint for blocking subprocess calls (`lint-sync-subprocess-chokepoint`) passes. The helper's calls are funneled through `withSyncOp`.
