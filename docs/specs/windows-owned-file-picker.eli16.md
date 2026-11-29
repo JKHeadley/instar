@@ -7,3 +7,5 @@ The proposed tool checks that the correct Chrome profile is open on the expected
 Selecting a file can send it to the site immediately. The agent needs permission for the exact file and receiving record before selection. If the site also offers Submit, the agent reads what the page says before using it. If a call loses its result, the agent checks what happened on the site before trying again.
 
 A disposable Windows test used a harmless file. It refused a different record, a button in an embedded page, and a picker that was already open. The exact installed tool selected the file through the intended page, and the page confirmed the selection.
+
+The regular Instar update installs the corrected tools and adds the same guidance that a fresh install receives. Existing local notes stay in place.

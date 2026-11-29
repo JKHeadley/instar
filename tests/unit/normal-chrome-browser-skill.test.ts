@@ -640,7 +640,7 @@ case "$A" in
     printf '%s' "$A" > "$STUB_DIR/registration.txt"
     cp "$WD_U/runner.ps1" "$STUB_DIR/runner.copy"; cp "$WD_U/run.vbs" "$STUB_DIR/vbs.copy"
     if test -e "$WD_U/stdin.txt"; then touch "$STUB_DIR/bridge-input-file-exists"; fi
-    if test -n "$IN"; then printf '%s' "$IN" | sha256sum | cut -d' ' -f1 > "$STUB_DIR/controller-input.hash"; fi
+    if test -n "$IN"; then printf '%s' "$IN" | shasum -a 256 | cut -d' ' -f1 > "$STUB_DIR/controller-input.hash"; fi
     case "$(cat "$WD_U/runner.ps1")" in *'"canfocus"'*) RC="\${STUB_CANFOCUS_RC:-0}";; *) RC="\${STUB_RC:-0}";; esac
     printf '4242\\r\\n' > "$WD_U/pid.txt"; printf 'bridged driver output\\r\\n' > "$WD_U/out.txt"; printf 'bridged driver stderr\\r\\n' > "$WD_U/err.txt"; printf '%s\\r\\n' "$RC" > "$WD_U/rc.txt"
     exit 0;;

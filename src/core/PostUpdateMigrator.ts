@@ -7541,8 +7541,15 @@ export class PostUpdateMigrator {
       if (!fs.existsSync(file)) return;
       const current = fs.readFileSync(file, 'utf8');
       if (!current.includes('name: normal-chrome-browser') || current.includes(NORMAL_CHROME_BROWSER_WINDOWS_PICKER_MARKER)) return;
-      const note = `\n\n${NORMAL_CHROME_BROWSER_WINDOWS_PICKER_NOTE}\n`;
-      fs.writeFileSync(file, current + (current.includes('\r\n') ? note.replace(/\n/g, '\r\n') : note));
+      const crlf = current.includes('\r\n');
+      const newline = crlf ? '\r\n' : '\n';
+      const note = crlf ? NORMAL_CHROME_BROWSER_WINDOWS_PICKER_NOTE.replace(/\n/g, newline) : NORMAL_CHROME_BROWSER_WINDOWS_PICKER_NOTE;
+      const anchor = `${newline}${newline}**The interactive-desktop bridge (why a WSL agent can reach the desktop at all).**`;
+      const at = current.indexOf(anchor);
+      const next = at >= 0 && at === current.lastIndexOf(anchor)
+        ? current.replace(anchor, () => newline + newline + note + anchor)
+        : current + newline + newline + note + newline;
+      fs.writeFileSync(file, next);
       result.upgraded.push('skills/normal-chrome-browser/SKILL.md (Windows file picker and secret input)');
     } catch (err) {
       result.errors.push(`skills/normal-chrome-browser/SKILL.md picker note: ${err instanceof Error ? err.message : String(err)}`);

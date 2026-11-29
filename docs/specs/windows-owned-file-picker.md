@@ -73,4 +73,4 @@ The released Windows bridge creates a temporary stdin file for secret-input comm
 - **fleet:** Use the normal Instar update path after the merge and release checks pass. Agents explicitly invoke the picker for each authorized transfer.
 - **graduation criterion:** Focused unit, update integration and lifecycle checks pass. The live receiver records exactly one expected dummy file. Secret path fixtures produce no input bytes in the spool or output and preserve the child exit status. Required test-line checks are green.
 - **dark-window:** None beyond the disposable and development checks. The existing secret bridge needs the safer transport when the update ships, and the picker has no background action.
-- **ladder:** Disposable Windows live fixtures, managed install and update tests, review and normal test line, then the standard fleet update.
+- **ladder:** not applicable: the existing browser driver has no feature flag for this change.

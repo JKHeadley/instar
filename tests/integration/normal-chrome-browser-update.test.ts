@@ -80,8 +80,10 @@ describe('PostUpdateMigrator.migrate() — normal-Chrome browser (macOS + Window
   });
 
   it('adds the picker guidance once to a current installed skill with local edits', () => {
-    const current = NORMAL_CHROME_BROWSER_SKILL_CONTENT.replace(NORMAL_CHROME_BROWSER_WINDOWS_PICKER_NOTE, '')
-      .replace(/\n/g, '\r\n') + '\r\n## My notes\r\n\r\nkeep this\r\n';
+    const localNotes = '\r\n## My notes\r\n\r\nkeep this\r\n';
+    const pickerSection = `${NORMAL_CHROME_BROWSER_WINDOWS_PICKER_NOTE}\n\n`;
+    const current = NORMAL_CHROME_BROWSER_SKILL_CONTENT.replace(pickerSection, '')
+      .replace(/\n/g, '\r\n') + localNotes;
     fs.writeFileSync(skillPath(), current);
     const migrator = new PostUpdateMigrator({
       projectDir, stateDir: path.join(projectDir, '.instar'), port: 4042,
@@ -90,7 +92,7 @@ describe('PostUpdateMigrator.migrate() — normal-Chrome browser (macOS + Window
 
     migrator.migrate();
     const migrated = fs.readFileSync(skillPath(), 'utf8');
-    expect(migrated.startsWith(current)).toBe(true);
+    expect(migrated).toBe(NORMAL_CHROME_BROWSER_SKILL_CONTENT.replace(/\n/g, '\r\n') + localNotes);
     expect(count(migrated, NORMAL_CHROME_BROWSER_WINDOWS_PICKER_MARKER)).toBe(1);
     expect(migrated).toContain(NORMAL_CHROME_BROWSER_WINDOWS_PICKER_NOTE.replace(/\n/g, '\r\n'));
 
