@@ -1,0 +1,20 @@
+{
+  "version": 2,
+  "slug": "provider-substrate-spawn-cap-isolation",
+  "sessionId": "f3f2d02c-7855-468d-aefd-49787b274779",
+  "timestamp": "2026-11-29T17:18:30.490Z",
+  "artifactPath": "upgrades/side-effects/provider-substrate-spawn-cap-isolation.md",
+  "artifactSha256": "929001600936962ac9ff3134e7f63585f27c8c9594aaaf5e2ac585320b91be99",
+  "coveredFiles": [
+    "docs/specs/provider-substrate-spawn-cap-isolation.eli16.md",
+    "tests/e2e/provider-substrate-live-wiring.test.ts",
+    "upgrades/side-effects/provider-substrate-spawn-cap-isolation.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Test-only fixture isolation in one e2e file (21 added lines, no assertion weakened), the same seam as #4064 and #4100; a revert fully undoes it; fresh independent reviewer concurred",
+  "eli16Path": "docs/specs/provider-substrate-spawn-cap-isolation.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/provider-substrate-spawn-cap-isolation.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

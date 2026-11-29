@@ -47,6 +47,8 @@ import {
   type RegisterAnthropicAdaptersResult,
 } from '../../src/providers/bootRegistration.js';
 import { buildIntelligenceProvider } from '../../src/core/intelligenceProviderFactory.js';
+import { getHostSpawnSemaphore, _resetHostSpawnSemaphoreForTest } from '../../src/core/hostSpawnSemaphore.js';
+import { __resetLlmCircuitBreakerSingleton } from '../../src/core/LlmCircuitBreaker.js';
 import { CapabilityFlag } from '../../src/providers/capabilities.js';
 import { createMockSessionManager } from '../helpers/setup.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
@@ -175,7 +177,22 @@ describe('Provider-substrate live wiring E2E', () => {
     (poolAdapter as { primitive: unknown }).primitive = (cap: CapabilityFlag) =>
       cap === CapabilityFlag.OneShotCompletion ? fakeOneShot : originalPrimitive(cap);
 
+    // evaluate() runs through the real host-wide spawn-cap funnel. The default holders file
+    // (~/.instar/host-spawn-holders.json) is shared with the live agent on this machine, whose
+    // helpers can hold every slot and time this case out ("LLM spawn capacity unavailable
+    // (acquire-timeout) after 5028ms"; Studio verifier journal, 24 Nov to 29 Nov 2026 UTC, seven
+    // times in the last three days), whatever the change under test contains. Give the case a
+    // holders file of its own (and, once the shared host cap lands, its caps file, which sits
+    // beside the holders file under the same home), as #4064 did for
+    // the Codex account-room test and the gemini-cli alive test did after it. The funnel itself
+    // still runs; only the shared file is replaced.
+    const capHome = fs.mkdtempSync(path.join(os.tmpdir(), 'provider-wiring-spawncap-'));
+    const homedirSpy = vi.spyOn(os, 'homedir').mockReturnValue(capHome);
+    _resetHostSpawnSemaphoreForTest();
+    __resetLlmCircuitBreakerSingleton(); // the OUTER funnel is a process singleton too
+
     try {
+      expect(getHostSpawnSemaphore().status().holdersPath).toBe(path.join(capHome, '.instar', 'host-spawn-holders.json'));
       const provider = buildIntelligenceProvider({
         framework: 'claude-code',
         binaryPath: '/usr/bin/echo',
@@ -190,6 +207,10 @@ describe('Provider-substrate live wiring E2E', () => {
         .toBe('served-by-pool');
     } finally {
       (poolAdapter as { primitive: unknown }).primitive = originalPrimitive;
+      homedirSpy.mockRestore();
+      _resetHostSpawnSemaphoreForTest();
+      __resetLlmCircuitBreakerSingleton();
+      SafeFsExecutor.safeRmSync(capHome, { recursive: true, force: true, operation: 'tests/e2e/provider-substrate-live-wiring.test.ts:spawncap-home' });
     }
   });
 
