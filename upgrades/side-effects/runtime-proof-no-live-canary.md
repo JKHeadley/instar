@@ -73,3 +73,8 @@ Revert the commit; the article and the audit record return to their prior state.
 - Round 2, CONCUR on the article, plus the sibling article *A Refusal Stays a Refusal* (lines 653 and 658) making the same claim. Fixed.
 - Round 3, NOT CONCUR on these notes only (they still said one article; the audit was not yet written; one pointer overstated). Fixed.
 - Round 4, CONCUR: `auditSha256`, `convergenceSha256` and `areaSha256` match the files and `standards-coverage.mjs --json`; the floor stays 34/40; `standards-coverage.mjs --check` fails only on the direction guard for the two edited articles, which needs the operator's approving review on the commit. Prober facts confirmed at `src/core/RopeRecoveryProber.ts:209`, `src/core/devAgentGate.ts:44`, `src/commands/server.ts:7718,7731`.
+
+### Second revision: the registry owner's wording (2026-11-28 15:00 PT)
+
+Design Standards asked for three wording changes (fleet scope; the app probe as the first covered outcome, mesh refusal and others separate; "existed as an agent-home script", not "ran"). Applied to both articles and reviewed by an independent reader from a different model family.
+**Reviewer:** Codex CLI (`codex exec --sandbox read-only`), no author context. Rounds 1 to 3 NOT CONCUR on wording (missing scope, implied activity, an overstated prober description); all fixed. Round 4 CONCUR. Details in `docs/specs/reports/runtime-proof-no-live-canary-building-review-2026-11-28.md`.

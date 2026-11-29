@@ -1,19 +1,20 @@
 {
   "schemaVersion": 1,
-  "reviewedAt": "2026-11-28T18:20:00.000Z",
+  "reviewedAt": "2026-11-28T23:05:00.000Z",
   "reviewers": [
     "echo:claude-code",
-    "independent-verifier:claude-code-subagent"
+    "independent-verifier:claude-code-subagent",
+    "independent-verifier:codex-cli"
   ],
   "findingDisposition": {
     "noUnresolvedDesign": true,
-    "resolvedFindings": 8
+    "resolvedFindings": 19
   },
   "convergenceReport": "docs/specs/reports/runtime-proof-no-live-canary-building-review-2026-11-28.md",
-  "convergenceSha256": "6ee71b8baf653e2f43cc6a23a913995e6a3b7a929cee40de1f0075d962c83cc6",
+  "convergenceSha256": "a549f7e88fe4344e225a875688b0a8cd009a3a5de6c82c91d0eb2b0b25250501",
   "areas": {
     "Building": {
-      "areaSha256": "4a281a1f84b9596ab2af3eb51d4eda8ee12e3c174abc4d17d72eec8842ed17c0",
+      "areaSha256": "8aaf2003adf8ce455a6d0c21826c8abd72ae1bcc568c2747d5ef4e0b0d9f8a0e",
       "verdict": "accepted"
     }
   }

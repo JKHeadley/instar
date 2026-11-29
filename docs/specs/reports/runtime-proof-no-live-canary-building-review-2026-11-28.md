@@ -19,6 +19,16 @@ Date: 2026-11-28. The change edits two articles in the Building family of `docs/
   3. NOT CONCUR on the accompanying side-effects and ELI16 notes only (they still said one article; the audit record was not yet written; one evidence pointer overstated). All fixed in this commit; the registry text itself was confirmed accurate.
   4. CONCUR: the audit, report and area hashes match, the floor is unchanged, and `standards-coverage.mjs --check` fails only on the direction guard for the two edited articles, which needs the operator's approving review on the commit (this PR is code-owned and waits for that review).
 
+### Second revision (2026-11-28 15:00 PT): the registry owner's wording
+
+Design Standards, which owns the registry, agreed with correcting both articles and keeping 2026-12-21, and asked for three wording changes: scope "no recurring end-to-end probe runs today" to the originating fleet; describe the app send-and-reply probe as the first covered outcome, with the mesh refusal path and other critical outcomes as separate coverage duties; and say the canary "existed as an agent-home script" rather than "ran", since there is no run receipt.
+
+- **Independent reader, different model family (Codex CLI, read-only, no author context):** four rounds on the revised text.
+  1. NOT CONCUR: two sentences lacked the fleet scope; one sentence said the app probe *is* the first covered outcome; "last referenced as live", "which makes ... while still exercising" and an uncited "runs dry" implied activity. Fixed.
+  2. NOT CONCUR: "nothing schedules it" unscoped; the prober described as dialing and proving without a cite; "30-minute cadence" read as observed; the two Merged-into sentences on "the original failure" read as contradictory. Fixed: scoped, cited and labelled as design, and the failure named (end-to-end delivery silently lost while every component reports healthy).
+  3. NOT CONCUR, one blocker: "dials only links already marked dead" overstated `src/core/RopeRecoveryProber.ts` (it keeps probing an open episode until reclaim). Fixed.
+  4. CONCUR: both articles scope the gap to the originating fleet, call G4 an agent-home script, name the app round trip as the first planned covered outcome with mesh refusal and other outcomes separate, and keep the countdown id and date unchanged.
+
 ## Disposition
 
 - No unresolved design question.
