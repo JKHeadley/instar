@@ -910,7 +910,7 @@ export class AutoUpdater {
       await this.gatedRestart(version, opts.stewardRestart !== true, false, opts.stewardRestart === true);
       // True only when THIS call requested the restart (not when the same-version cooldown or a hold declined it).
       return { ok: true, previousVersion: result.previousVersion, newVersion: version, restartRequested: this.lastRestartRequestedVersion === version && this.lastRestartRequestedAt !== requestedBefore };
-    } catch (err) {
+    } catch (err) { // @silent-fallback-ok: not a silent fallback: the failure goes back to the caller as {ok:false, reason, detail} (the line steward records it as a failed repair rung) and into lastError/state
       this.isApplying = false;
       this.updateActivationPendingSince = null;
       this.lastError = err instanceof Error ? err.message : String(err);

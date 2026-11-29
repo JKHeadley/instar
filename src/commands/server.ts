@@ -27979,6 +27979,13 @@ export async function startServer(options: StartOptions): Promise<void> {
       } catch (e) {
         console.log(pc.red(`  line-steward NOT started: ${(e as Error)?.message ?? e}`));
         _lineSteward = null;
+        DegradationReporter.getInstance().report({
+          feature: 'line-steward',
+          primary: 'Run the test-machine version self-heal (fences, skew rows, out-of-line alarms, peer repair)',
+          fallback: 'The verify line runs without the steward: no automatic repair or out-of-line alarm on this machine',
+          reason: `line-steward failed to start: ${(e as Error)?.message ?? String(e)}`,
+          impact: 'A test machine that falls out of line is not repaired or reported automatically until the next restart',
+        });
       }
       // The status reconcile loop (§3). Built on any instar source checkout with the
       // agent's GitHub login: the Actions-floor mirror must stay on whenever GitHub
