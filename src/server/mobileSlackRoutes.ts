@@ -34,7 +34,7 @@ import { storageErrorResponse } from '../core/storageMachineName.js';
 import { mobileOwnerDeviceAdmission } from './mobileOwnerDeviceAdmission.js';
 import { DEFAULT_ORIGIN_DISPLAY } from '../messaging/telegram-origin/OriginPresentation.js';
 import type { OriginDisplaySettings } from '../messaging/telegram-origin/types.js';
-import { deviceOriginRow, type MessageOriginEvidence } from '../messaging/messageOrigin.js';
+import { deviceOriginRow, validateDeviceOriginRow, type MessageOriginEvidence } from '../messaging/messageOrigin.js';
 import type { SlackOriginLedger } from '../messaging/slack/SlackOriginLedger.js';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -257,6 +257,19 @@ export function createMobileSlackRouter(deps: MobileSlackRouteDeps): Router {
       const answer = await deps.holderRead({ id, machine: named, limit, before: typeof req.query.before === 'string' ? req.query.before : null, ...(known !== null ? { knownRows: String(req.query.knownRows) } : {}), stillOwner });
       // The helper has parsed/formatted the body; reread at the actual emission boundary.
       if (answer.status === 200 && !stillOwner()) { ownerOnly(res); return; }
+      // The holder's agent rows: their origin is re-checked, and display and line rebuilt on this machine.
+      const body = answer.body as { messages?: unknown };
+      if (answer.status === 200 && Array.isArray(body.messages)) {
+        const display = deps.originDisplay?.() ?? { ...DEFAULT_ORIGIN_DISPLAY };
+        const agentName = deps.config.projectName ?? 'agent';
+        body.messages = (body.messages as Array<Record<string, unknown>>).map((m) => {
+          if (!m || typeof m !== 'object' || Array.isArray(m)) return m;
+          const agentRow = m.fromUser === false || m.role === 'agent';
+          if (agentRow) return { ...m, origin: validateDeviceOriginRow(m.origin, display, agentName) ?? deviceOriginRow(null, display, 'other-machine', agentName) };
+          const { origin: _dropped, ...rest } = m;
+          return rest;
+        });
+      }
       res.status(answer.status).json(answer.body);
       return;
     }
@@ -306,8 +319,9 @@ export function createMobileSlackRouter(deps: MobileSlackRouteDeps): Router {
       let origin: Record<string, unknown> | null = null;
       if (!r.fromUser) {
         const found = ready.bridge.originOf?.(conv, r.ts) ?? { missing: 'other-machine' as const };
-        origin = 'evidence' in found ? deviceOriginRow(found.evidence, display) as unknown as Record<string, unknown>
-          : deviceOriginRow(null, display, found.missing) as unknown as Record<string, unknown>;
+        const agentName = deps.config.projectName ?? 'agent';
+        origin = 'evidence' in found ? deviceOriginRow(found.evidence, display, 'not-recorded', agentName) as unknown as Record<string, unknown>
+          : deviceOriginRow(null, display, found.missing, agentName) as unknown as Record<string, unknown>;
       }
       byId.set(eventId, { eventId, messageId: r.ts, role: r.fromUser ? 'participant' : 'agent', fromUser: r.fromUser, senderName: r.senderName, text, at: r.at, originVerified: 'none', ...(attachments ? { attachments } : {}), ...(origin ? { origin } : {}) });
     }
