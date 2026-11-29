@@ -1,126 +1,124 @@
 # Convergence Report — Meeting-transcript analysis as a built-in skill
 
-## Cross-model review: codex-cli:gpt-6-astra
+## Cross-model review: codex-cli:gpt-6.2-astra
 
-A GPT-family reviewer (codex CLI, model gpt-6-astra) ran in all six rounds. Gemini was unavailable on this machine every round (`gemini-not-authed`). The Anthropic clean-door read was not run.
+A real GPT-tier external pass ran through the agent's Codex CLI in all six rounds, and every one returned a result. A clean-door second read through `claude -p` (claude-fable-5-2) also ran in all six rounds. It is a same-family read, booked separately (`clean-door-anthropic-review: claude-code:claude-fable-5-2`), and it is not counted as cross-model. Gemini was not installed.
+
+## Condensed text and later fixes (2026-11-27 to 2026-11-29)
+
+The six rounds converged on the 55,800-character design (Studio doc 50263341). The live constitution check reads at most 24,000 characters, so the committed spec is a condensed version of that design (23,991 characters) with the same decisions. After condensing, three rounds of three whole-text checks on the Studio drove these fixes. No finding label exempts a finding any more. The call record keeps the exact prompt. The test rung requires a user-role session to receive the update and open the report on Telegram and Slack. Renewal of handoff rows backs off on failure, asks the operator while it keeps failing, and ends on a stop, a machine leaving the pool, or full confirmation. The holder refuses a stale epoch at commit time. A delivered action reopens only when its fields change. The last round gave 10, 10 and 10 findings, all checked whole and judged fit. The findings kept unchanged, with reasons, are in the PR description. Justin's words carry the marker [source: telegram 141385/145787 2026-11-19]. Luna's relay is recorded as a peer report, not his words.
 
 ## ELI10 Overview
 
-Luna, the SageMind agent, built a careful way to turn a recorded client call into a complete record: what was decided, who does what, what the client still owes. It splits the work into layers, files every line of the transcript with its exact words, runs keyword searches, has two helpers read the call blind, ties every screenshot the operator took to the moment it was taken, and then has fresh checkers look for anything still missing. Small scripts refuse to pass when something is left unaccounted for. Justin asked, through Luna, for this to be part of Instar for every agent.
+When an agent listens in on a client call, the person who owns that client wants a short write-up afterwards: what was decided, who does what, and what the client still owes. Agents get this wrong in predictable ways. They trust a summary over what was actually said, they miss a request buried in small talk, and one pass simply misses things. Justin asked for the transcript skill to be fixed and kept up as an official project.
 
-This spec ships it as a built-in skill plus its checking scripts. Everything that touches a real client (fetching the recording, preparing changes for the client's page, telling the operator) stays in each agent's own small add-on scripts. It starts on development agents and on Luna; it goes to every agent only after one real call where the operator finds nothing missing.
+This design makes the agent read the whole transcript and quote it for every item. The agent also lists every place where two summaries disagree, and the transcript decides. Fresh checkers with no tools then keep checking until a round turns up nothing new that changes an item. The checking is built so the agent can't skip it or fake it. The server builds every checking question itself and records every answer. One small script refuses a write-up that isn't backed by those records, and only that script turns a write-up into the agent's to-dos.
 
-The main trade-off: the method is thorough and therefore costs model time (roughly half a million tokens for a two-hour call). The spec makes that cost visible, stops when quota is short, and always says honestly whether the read finished checking or was cut short.
+It is much simpler than the November 17 design. It has no locks, no special readers for each AI engine, no hooks, no publishing rules, and the meeting files never go into git. The trade-off: it only shares a meeting between the agent's own machines where Instar's existing hand-over between machines is switched on. Elsewhere the meeting stays on the machine that made it, and the report says so.
 
 ## Original vs Converged
 
-The first draft was a near-copy of Luna's package with an install plan. Review changed it in six big ways:
-
-- **Nothing the agent writes is run as code.** The package built its ledger by importing an `.mjs` file the agent wrote from client text; now it is JSON, read as data.
-- **The checks can't pass without checking, and can't be gamed cheaply.** A path bug let five scripts exit "pass" without running; exit codes now mean what they say; a single big row no longer covers every hit under it; every dismissal is shown to the operator; a new final check re-runs all checks on exactly what is committed.
-- **The verifiers are asked a fair question.** They were told the read was incomplete (and never once came back clean); now they're asked what's missing, and "nothing" is allowed. Honest statuses (`converged`, `items-settled`, `settled-with-limits`, `INCOMPLETE`) come from the files, not from the agent's say-so.
-- **Helper readers have no tools.** Transcript text can't make them do anything; the Codex and Claude settings match the ones Instar already uses for this, and pictures are attached properly.
-- **Client data has a declared home.** Each client's material lives in that client's repository and remote, checked before anything is fetched and before every push, with a credential scan of exactly what is pushed; raw audio isn't kept.
-- **One run per meeting, and a safe rollout.** A lock in the client repository stops two machines (or two sessions) running the same meeting; each run works in its own git worktree. It starts on development agents and Luna, and reaches every agent only after two real calls the operator reviews with nothing missing, plus a held-out test set annotated by a different model family.
-
+- **Starting point.** The 2026-11-17 design (PR 3347, about 77,500 characters) was replaced by a rewrite that started from Justin's words. The rewrite kept only pieces that prevent a recorded miss. The converged spec is about 55,800 characters, and most of its length is now tests and decision rows rather than machinery.
+- **Readers.** The original built its own tool-less reader for each of four AI engines. The converged design uses the locked-down reviewer connection Instar already has, through one server route. Round 1 found that the obvious shortcut, the agent's general model connection, is not tool-less by default. Round 3 found that the factory with the shared spawn limit must be used.
+- **Prompts and records.** Originally the agent wrote its own checking prompts and copied the answers into files. From round 3 the server builds each prompt from the meeting folder and records each answer. Rounds 4 to 6 closed the ways a confused agent could still claim "complete": re-asking until a clean answer came back, one edit "fixing" every finding, colliding finding ids, and replies that skimmed part of a window.
+- **Sharing between machines.** This changed most. The original pushed meetings through git with locks and replication confirmations. Rounds 2 to 5 tried to make git sync safe: first a confirmed remote, then a one-tap approval with a signed record checked at staging. Each round closed one path and found another. Git pushes history along several paths, the agent holds the key and the PIN, and a project-bound agent's remote is its code repository. In round 6, meetings were taken out of git entirely. They now move only between the agent's own machines through the existing working-set handoff.
+- **Commitments.** A re-run used to assume an update route that cannot change owner or text. Now `finish` withdraws and recreates entries, never reopens a delivered one, and reads every machine's commitments. One held commitment carries unsettled questions, and an agent-owned incomplete commitment carries an unfinished read.
+- **Fixed counts.** Two readers, seven rounds, five retries, one call in flight and an eight-word limit were each replaced by a stated floor plus recorded judgment. The surviving numbers have external-constraint evidence: the 600-second request timeout, and an in-flight bound that leaves two host spawn slots free.
+- **Rollout.** Luna is no longer named by flag. The design rests only on Justin's own words in message 145787. Any operator may switch it on for their own agent. The recurring feature-maturation review, with two independent model readings, decides graduation.
 
 ## Iteration Summary
 
-| Iteration | Reviewers who flagged | Design findings | Left behind | Spec changes |
-|-----------|-----------------------|-----------------|-------------|--------------|
-| 1 | security, adversarial, integration, decision-completeness, lessons-aware, verify-state, codex (gpt-6-astra), constitution gate (7 flags) | ~25 distinct after de-duplication | 6 | full rewrite (see Original vs Converged) |
-| 2 | security/adversarial (6), integration/decision (6), codex (10), gate (6 flags) | ~12 distinct | 8 | order of work with preflight/after-push; tool-less reader flags + image transport; receipts; status table; git meeting lock; capability matrix; graduation fail branch; honest limits |
-| 3 | combined internal (2), codex (4), gate (5 flags) | 6 | 6 | lock acquisition/release; scan of exact staged snapshot; secret patterns copied; `settled-with-limits`; held-out fixtures |
-| 4 | combined internal (4), codex (3), gate (3 flags) | 4 | 3 | notify before lock release; status precedence; annotator sees screenshots; full CLI argument/env parity |
-| 5 | codex (1), gate (5 flags) | 1 + 3 gate items taken | 3 | per-run git worktrees; receipts carry model/outcome/tokens; agent-side takeover when holder confirmed stopped; one transient retry |
-| 6 (cap) | codex (1), combined internal (2) | 3, all build-detail, applied at the cap without a further round | 4 | push reconciliation by rebase; local lock in git common dir; detached worktree pushing to the sync branch |
+| Iteration | Reviewers who flagged | Design findings (grouped) | Left behind | Spec changes |
+|---|---|---|---|---|
+| 1 | all six internal, codex, clean-door; gate 2 flags, fit weak | 19 groups | 12 precision | full rewrite (round-2 text) |
+| 2 | all six, codex, clean-door; gate 4 flags, fit weak | 15 groups | 12 precision fixed in passing, 3 left | full rewrite (round-3 text): server-built prompts, own hardened connection, whole folder as agent state |
+| 3 | all six, codex, clean-door; gate 2 flags, fit | 19 groups | 14 precision | full rewrite (round-4 text): re-roll refusals, typed failures, remote confirmation |
+| 4 | all six, codex, clean-door; gate unavailable (empty response) | 15 groups | 5 | targeted edits (round-5 text): push approval card, dispositions, in-flight bound |
+| 5 | all six, codex, clean-door; gate 1 flag, fit | 9 groups | 5 | meetings out of git, working-set handoff, start refusals and mesh freshness cut (round-6 text) |
+| 6 | scalability, adversarial, integration, security (none safety-class); decision-completeness and lessons-aware: no blocking design finding; codex and clean-door on the pre-fix text; gate 0 flags, fit | 6 non-safety design items | see Left behind | corrected after the round, without a seventh review |
 
-Round notes: Standards-Conformance Gate ran every round (7, 6, 5, 3, 5 flags; round 6 not re-run after the final edits). Internal reviewers on claude-opus-5-5 throughout (no tier drop). External codex-cli gpt-6-astra ran in all six rounds; gemini-cli unavailable all rounds (`gemini-not-authed`). From round 3 the six internal lenses ran in one combined reviewer per round instead of three, to keep cost in proportion as findings fell.
+Standards-Conformance Gate: ran in rounds 1, 2, 3, 5 and 6 (2, 4, 2, 1 and 0 flags). It was unavailable in round 4: the route returned an empty response, which was not parseable. It was also rerun on the final text, after the round-6 corrections, at about 14:33 PT: 0 flags, verdict "fit".
 
-Round-by-round notes:
-- Round 1. Standards-Conformance Gate: ran (7 flags). Internal reviewers on the authoring session's model (claude-opus-5-5), three subagents covering security+adversarial, integration+scalability, decision-completeness+lessons-aware+verify-state. External: codex-cli `gpt-6-astra` ran (14 findings, all DESIGN); gemini-cli unavailable (`gemini-not-authed`: no auth method set on this machine). Clean-door Anthropic family: not run.
+Internal reviewers ran on the authoring session's model (claude-opus-5-5) in every round.
 
 ## Proportion
 
-Tier 2 (new fleet-capable built-in skill, client data, external pushes). Spec grew from ~100 to ~200 lines. Six rounds used, the Tier-2 cap. Design findings fell 25 → 12 → 6 → 4 → 1 → 3 (small). The size is in line with what ships (eleven helper scripts and a client-data boundary), but it is near the top of what a skill should cost to review.
+This is a Tier 2 change: a new route, a new skill, a script, gitignore and migration entries, and a client-data surface. The spec is about 56,000 characters. Six rounds were used, against a cap of six. ⚠ Six rounds is the full cap. Most of rounds 2 to 5 went to one surface, sharing meetings between machines, which round 6 removed instead of patching.
 
 ## Left behind
 
-Accepted limits (in the spec's Honest limits): the main agent reads client text with its ordinary tools (per-task sandboxing filed as fb-3cb0ba3e-b90); `verifyLive` is the hook's own observation; repository identity does not prove who can read the remote; receipts make fabrication visible, not impossible; credentials shown in screenshots are not caught by the text scan; a short window between the LOCK re-read and a hook's mutation.
+Round 6 raised design-class items after the last allowed round. None was safety, security or data-loss: the security reviewer found none, and every failure mode is "the read stays on one machine", which the design already reports. Each was corrected in the spec text after the round. They were not re-reviewed, and are listed here:
 
-Applied at the round-6 cap without a further review round: push reconciliation by rebase, the shared local-lock path, the detached-worktree push rule, the Claude sign-in key in the reader environment, the retry row.
-
-Constitution-gate flags contested, with reasons:
-- *Framework-Agnostic* (Gemini and other engines blocked): runs on a framework without a tool-less reader adapter are `blocked: no-fresh-reader` on purpose, rather than run with unisolated readers. The adapter table is extensible; Gemini was not signed in here to verify a tool-less mode. Adding an adapter is a follow-on for whoever brings that engine to the dev rung.
-- *Judgment Within Floors* (two-round minimum): evidence is in the spec (Luna's runs rose again after falling, 4 then 5); the ceiling is an operator-set judgment.
-- *Signal vs. Authority* (credential match holds the push): this is the same deterministic floor as Instar's live-credential wall on outbound messages, because a pushed credential cannot be taken back. The agent can clear a false match with a recorded reason.
-- *Multi-Machine* (durability when peers are away): the declared remote is the durable copy and does not depend on any peer machine; every machine pulls it before a run.
-- *Structure beats Willpower* (client isolation partly by instruction): partly structural (tool-less readers, location and sync checks, credential scan). The rest is the accepted limit above.
-
-Precision items not worked into the spec: wording of the client-name scan test (it can only catch listed names); the token estimate per round is an estimate.
+- **The handoff never makes rows fetchable on main** (scalability, integration). Fixed as a build item: record each file as `ready` with its hash, plus a two-machine test that a real file arrives.
+- **Per-topic handoff caps** of 64 files and 32 MiB (scalability, adversarial, security, lessons, integration). Fixed: only about ten successor-needed files per run are shared. Replies go into one `rounds.jsonl`. A pulled run counts only when every listed file matches its hash, and the report lists `tooLarge`, `secretFlagged` and `filesTruncated`.
+- **Wrong flag named for the handoff** (integration). Fixed: both flags are named, and `start` probes the route.
+- **Re-recording does not extend the 30-day lifetime** (scalability, integration). Fixed: `finish` removes and re-records the rows.
+- **Divergent reads across two machines leave a stale key** (codex). Fixed: every complete `finish` withdraws keys the current read does not hold.
+- **Findings in a `bad-reply`** (codex). Fixed: they are kept, with server-qualified ids and no coverage credit.
+- **A conversion leftover with a plausible but wrong reason** (codex). Fixed: word-bearing leftovers go to a verifier sources call.
+- **Reader precedence stated twice** (clean-door). Fixed: one order.
+- **Quote-in-commitment refusal on short quotes** (clean-door). Fixed: whole quotes of four or more words.
+- **Tracked files and gitignore** (security, codex, clean-door). Fixed: the migration untracks them, the state-repo entry is rooted correctly, and `start` runs `git check-ignore`.
+- **Precision, fixed in passing:** stale git-era lines, the test that would have restored a cut stop, log ownership for refusals, the topic id source, `seq` after a restart, whitespace-only "fixes", the credential scan's scope, the Inspec operator ask, the bound when the host cap is 2 or less.
+- **Precision, left:**
+  - A pre-spawn byte budget for oversize prompts. Main has no per-model limit table, and failures already lead to a split.
+  - 202-plus-poll instead of a 600-second request. The log line plus the shell timeout cover it.
+  - Hardened Claude keeps `--setting-sources user`. This is the existing reviewer posture.
+  - The start probe uses status codes on an empty POST. It is tested.
+  - Holding the items that depend on an unread mark is a judgment step. It fails safe.
 
 ## Full Findings Catalog
 
-### Round 2 (summary)
+The per-round grouped findings, with the reviewer and resolution for each, are in the working notes kept alongside this report: `r1-findings.md` to `r5-findings.md`, and the round-6 items above. Every reviewer's full text is in the convergence session transcript. Highlights by perspective:
 
-| # | Reviewer | Finding | Class | Resolution |
-|---|---|---|---|---|
-| 1 | security, integration, codex | Codex `-s read-only` still has a shell; Claude needs `--tools ""` | DESIGN | noLocalTools flag set and `--tools ""`; parity test; live injection fixture at test-agent rung |
-| 2 | security, codex | Sync check after fetch; push check circular | DESIGN | `--preflight` before any write; commit → push exact commit → `--after-push` → notify |
-| 3 | security, codex | Nothing ties a round file to a real reader | DESIGN | `fresh-read` receipts checked by `run-check`; residual named in Honest limits |
-| 4 | security, codex, integration | Status rules contradicted each other; `items-settled` reclassification escape | DESIGN | One status table from the last round; downgrades listed |
-| 5 | security, codex, integration | Pictures cannot reach a tool-less stdin reader | DESIGN | stream-json image blocks / `codex -i`; explicit downgrade without an image adapter |
-| 6 | security, codex, integration | Ownership read unnamed; blocks single-machine agents; races | DESIGN | Git-pushed meeting LOCK (push refusal is the fence), re-read before each side effect, keyed side effects |
-| 7 | integration | Nothing pulled | DESIGN | Preflight pull to remote head |
-| 8 | integration | Graduation could not fail; one sample | DESIGN | Two consecutive clean meetings; reset on escape; fleet step dropped after three |
-| 9 | codex | Final hashes don't prove checks ran on final files | DESIGN | `--final` re-runs every deterministic check itself |
-| 10 | codex | Optional hooks vs mandatory checks | DESIGN | Capability-to-check matrix |
-| 11 | codex | Mixed helper versions mid-run; rollback discoverability | DESIGN | Helpers copied into the run at preflight; preflight refuses when the gate is off |
-| 12 | codex | No independent semantic test path | DESIGN | Held-out annotated fixtures through the real skill at the test-agent rung |
-| 13 | integration (L11) | Push to client remote without secret scan | DESIGN | Durable-scrub credential patterns hold the push |
-| 14 | codex | Main agent and hooks unrestricted; repo identity ≠ readers | DESIGN | Accepted in Honest limits with reasons (sandboxing the main session is a separate Instar change, filed) |
+- **Security:**
+  - The default provider call is not tool-less and puts the prompt on the command line (round 1).
+  - The Codex non-exec-json path does the same (round 2).
+  - Merge conflicts were going to an unhardened LLM resolver (round 3).
+  - The push approval is enforced at staging, not push, and is forgeable with the agent's own key and PIN (rounds 4 and 5). This is resolved by removing git.
+- **Scalability:**
+  - The 30-second default timeout (round 1).
+  - The request-timeout middleware (round 2).
+  - The spawn-cap bypass, and draining the host cap (rounds 3 to 5).
+  - The handoff caps and the missing ready rows (round 6).
+- **Adversarial:**
+  - Self-certified `complete` (round 1).
+  - Agent-built prompts (round 2).
+  - Re-roll by overwrite (round 3).
+  - One edit fixing everything, and colliding ids (round 4).
+  - Unread-picture holds with no check, and what counts as a fix (round 5).
+- **Integration:**
+  - The ungated installer (round 1).
+  - `.instar/state/` never syncs (round 2).
+  - The project-bound code remote, and gate files fighting in git (round 3).
+  - Commitment replication rides another flag (round 4).
+  - Several push paths (round 5).
+  - The handoff flags (round 6).
+- **Decision-completeness:**
+  - Folder layout, model pin, oversize behaviour (round 1).
+  - Quota values, the one-in-flight cap (round 2).
+  - Fixture route, the eight-word limit (round 3).
+  - Retry counts, elision bounds (round 4).
+  - The fixture build waiting on Luna (round 5).
+  - None blocking (round 6).
+- **Lessons-aware:**
+  - Images impossible, Close the Loop (round 1).
+  - A same-surface fix (round 2).
+  - Multi-machine carrier wrong (round 3).
+  - The operator-handoff surface, redundant refusals (round 4).
+  - Two refusals labelled irreversible without evidence, with cuts recommended (round 5).
+  - Converges, simplestRobustRoute PASS (round 6).
 
-### Round 1
+## Experience fit
 
-| # | Reviewer | Finding | Class | Resolution |
-|---|---|---|---|---|
-| 1 | security, codex | `build-ledger.mjs` imports the agent-written `.mjs` ledger source: executed, not read | DESIGN | Ledger source is JSON, `JSON.parse` + schema; nothing written by the agent is imported |
-| 2 | integration (reproduced) | Five scripts' `import.meta.url === file://argv[1]` guard fails via symlink or spaced path: no output, exit 0 | DESIGN | `fileURLToPath` vs `realpathSync` guard; symlink and spaced-path tests |
-| 3 | security, decision, integration | Exit codes claimed (0/1/64) are not the scripts' (usage 2, parse error 1, listing modes 0) | DESIGN (factually wrong) | Implemented as a change: 0/1/64, `REPORT ONLY` modes never used as gates |
-| 4 | adversarial | One row per window settles every sweep hit and reader item; tiny quotes pass | DESIGN | Coverage must lie on the hit's own line or carry a written verdict |
-| 5 | adversarial | Any word passes as a verdict / "because" | DESIGN | All dismissals listed in a "What was set aside" report section with counts (operator arbiter) |
-| 6 | adversarial, codex | Verifier loop self-reported: labels, convergence, reversals, round count | DESIGN | `run-check.mjs` with a round-file schema; status derived from the files |
-| 7 | adversarial | Blind-reader files can be stale or fabricated | DESIGN | Transcript sha256 + distinct reader ids checked by `run-check` |
-| 8 | security, codex, gate | Readers/verifiers are injection paths into tool-holding subagents; safety by instruction | DESIGN | `fresh-read.mjs`: tool-less readers via the clean-door hardening |
-| 9 | security, codex, integration | Client material leaves through git sync; GitSync only syncs stateDir; posture justification invalid | DESIGN | Declared `sync` repo+remote checked by `run-check`; push required; raw audio not kept; posture unified |
-| 10 | codex, security, decision | `liveUnchanged` self-attested; "fails the run" had no script | DESIGN | Hook's `verifyLive` independent read; `run-check` blocks on anything but unchanged |
-| 11 | lessons, gate | Verifiers told "the read is incomplete" (planted answer); package never rejected a finding nor had a clean round | DESIGN | Neutral question; empty list valid |
-| 12 | decision, gate | 7-round cap unevidenced; stop rule possibly unreachable | DESIGN | Judgment within a floor: ≥2 rounds, continue while item-changing findings remain, spend ceiling named as a spend ceiling |
-| 13 | decision | Both lists counted toward convergence, contradicting the cited lesson 4 | DESIGN | Only item-changing findings hold the loop (round 2 refined: `converged` vs `items-settled`) |
-| 14 | decision, codex, gate | Reversal rule refused correct fixes | DESIGN | Quote-settled reversals applied; unsettled ones become disputes that hold dependent changes |
-| 15 | lessons, codex, gate | Fleet in the same release; dev rung a named agent; graduation could not fail | DESIGN | Config gate (dev-agent default, Luna by flag); awareness entry with the fleet flip; graduation = fixtures with planted misses + operator-found escapes 0 |
-| 16 | lessons, codex, integration | Full procedure only for Claude Code; referenced files had no installer | DESIGN | Single SKILL.md with appendices; canonical + Codex rendering; Codex-only init fixed; Gemini pointed at canonical file |
-| 17 | integration | Luna's copy is `gci-post-call`, not the shipped slug | DESIGN (factually wrong) | Her skill keeps hooks, calls shipped scripts; change list sent on thread 1f805ef5 as a dev-agent-live step |
-| 18 | codex | Preserved skill copies vs overwritten helpers | DESIGN | `helperVersion` checked by `run-check`; skill text changes by migration |
-| 19 | codex | Multi-machine run ownership/idempotency | DESIGN | `runId` + machine id; `notifyOperator` keyed by `runId` (round 2: ownership read before side effects) |
-| 20 | codex | Multi-recording ids collide | DESIGN | `recordingId` everywhere, namespaced ids |
-| 21 | codex | Hook contract incomplete (count mismatch, `recorderNotes`, `drafts`) | DESIGN | One versioned contract, required vs optional, statuses |
-| 22 | codex | Historical regression set demanded of unrelated meetings | DESIGN | Per-meeting regression set; history becomes fixture cases replayed by `eval.mjs` |
-| 23 | codex | Circular step order, stale checks | DESIGN | One dependency order; `run-check` matches final file hashes |
-| 24 | codex, decision | Structural checks presented as semantic proof | DESIGN | "What the checks prove, and what they don't" section |
-| 25 | lessons | Read's own quotes unchecked (a misquote escaped 7 verifiers) | DESIGN | Read quotes go through the verbatim check |
-| 26 | scalability | Model spend unestimated | DESIGN | Estimate stated; sequential rounds; stop on quota shedding |
-| 27 | decision | `shows` 60-char minimum rejects correct short descriptions | DESIGN | Description or `nothing` with a reason; verifiers check the picture |
-| — | gate: Structure beats Willpower (client isolation by instruction) | partly resolved structurally (fresh readers tool-less, folder location and sync target checked); the rest accepted, see Left behind | | |
-
-## Post-convergence amendment (first user)
-
-After the tag, Luna (the first user, thread 1f805ef5, 2026-11-17 ~18:01 PT) checked the plan against her skill and asked for two changes, both applied: (1) the declared repository is wherever the agent keeps that client's meeting folders (hers is her own agent repository), never the client's code repositories, and the meeting lock lives beside the meeting folder; (2) a shipped one-time converter from her older `.mjs` ledger sources to JSON, run in a separate Node process under the permission model (read one file, no write, no child processes), so the checks never load `.mjs`. Neither was re-reviewed by a round; both narrow behaviour rather than widen it.
+- **Source:** Justin, message 145787: "fix the transcript skill and start an official Instar project to maintain and improve it". It answered 145786, which proposed reading the full transcript, flagging disagreements and quoting every item.
+- **Ordinary journey:** the operator asks for a read and gets one update. It carries the status, the client's open asks, the agent's actions and every held question together, plus a document link. Every approval and sign-off step that earlier rounds added is gone in the converged design. The operator answers only real disputes and can review Dispositions.
+- **Contrasting cases:**
+  - On a single-machine agent, and on a pool with the handoff off, the read is local and reported.
+  - A project-bound agent no longer risks pushing a transcript into its code remote.
+- **Evidence limits:** how often the operator is asked, and how many misses they find, are planned measurements at the dev-agent rung, not yet measured.
+- **Disposition:** fits the owner's goal. The remaining gap is that the agent whose miss started this (Inspec) gets the skill only when its operator turns it on. The dev-agent rung now has the project ask that operator.
 
 ## Convergence verdict
 
-Converged at the round-6 cap (Tier 2). The last round found three build-detail design items, none about safety, security or data loss; they were applied to the spec and are disclosed above as not re-reviewed. Six accepted limits and five contested constitution flags are listed under Left behind. Spec is ready for Justin's review and approval; nothing is built before `approved: true`.
-
-## Post-convergence revision (2026-11-20, constitution check)
-
-After convergence the Standards-Conformance Gate was run on the spec before asking Justin to approve it (2026-11-19, 3:49 PM PT, 9 flags). Justin asked for the flags to be fixed before approval (2026-11-19, 3:55 PM PT). The original output was lost with the machine that ran it, so the gate was re-run three times on the unrevised draft (2026-11-20; 8, 10 and 11 flags, with the same recurring core), and one revision pass answered the union of all flags. The spec's section "Constitution check revision" maps each flag to its change. This was one honest pass, not a further multi-round convergence; the external cross-model reviewer was not re-run. The two new cheap-to-change-after tags (Luna by name; who decides graduation) were not contested by a Decision-Completeness reviewer in this pass; they are flagged for Justin to confirm or override.
+Converged at the round cap (6 of 6). No safety, security or data-loss finding remains. The final round's design-class items were all non-safety, and each was corrected in the text after the round; they are listed above and were not separately re-reviewed. The Standards-Conformance Gate returned 0 flags with a "fit" verdict on round 6. The spec is ready for the approval decision: the operator's, through the Chief of Staff.
