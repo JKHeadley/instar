@@ -131,3 +131,5 @@ Findings and handling:
 - Artifact corrections made: the staging walk is described accurately, the staged-SQLite consistency change is noted, and the sweep edge is recorded.
 
 27 of 27 tests pass (`manual-backup-off-thread` plus `BackupManager-staged-sources`); tsc is clean.
+
+**Ratchet fix (12:20 PT):** the first test run failed the repo-wide no-silent-fallbacks ratchet (494, limit 493) on the catch in `createManualSnapshotOffThread`. That catch turns a synchronous throw into the rejection the route answers with a 500, so it is marked `@silent-fallback-ok` with that reason; behavior is unchanged. On the tree merged with main 5bfe3082d: no-silent-fallbacks, feature-ladders-coverage, claude-md-core-headroom, manual-backup-off-thread and ChiefOfStaffStore pass, 70 of 70; tsc is clean.

@@ -28,3 +28,5 @@ Taking a backup of the agent's state copied every file, one by one, on that same
 ## What needs deciding
 
 Nothing from a person. The Chief of Staff asked for this fix today.
+
+A small follow-up: one error-handling line in the backup code was marked so the repository check that counts unreported fallbacks accepts it. It already reported its error to the caller, so nothing behaves differently.

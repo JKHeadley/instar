@@ -116,6 +116,7 @@ export function createManualSnapshotOffThread(
   try {
     pending = create({ stateDir: options.stateDir, config: options.config, trigger: 'manual' });
   } catch (error) {
+    // @silent-fallback-ok: not a fallback; a synchronous throw from the creator is returned as the rejection the caller awaits (the route answers 500)
     return Promise.reject(error instanceof Error ? error : new Error(String(error)));
   }
   const tracked = pending.finally(() => { if (manualSnapshotInFlight === tracked) manualSnapshotInFlight = null; });
