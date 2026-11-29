@@ -15,7 +15,7 @@ export class GraphOwnerMemberLossPlanning {
  constructor(private readonly manager:ConversationGraphDefault){if(!(manager instanceof ConversationGraphDefault))throw new Error('member-loss-actual-default-required');}
  async context(removedMachineIds:readonly string[],requestId:string,expectedPlan?:GraphOwnerMemberLossContext):Promise<GraphOwnerMemberLossSigningContext>{
   if(!opaque(requestId)||!removedMachineIds.length||removedMachineIds.some(id=>!opaque(id))||new Set(removedMachineIds).size!==removedMachineIds.length)throw new Error('member-loss-plan-invalid');
-  await this.manager.assertMemberLossPlanningFresh();
+  await this.manager.assertMemberLossPlanningFresh(removedMachineIds);
   const actual=this.manager.memberLossPlanningComponents(),native=this.manager.nativeDelegationDependencies;if(!actual||!native)throw new Error('member-loss-planning-runtime-unavailable');
   const {authority,publication,secrets}=actual,currentMembership=authority.currentMembership(),previous=expectedPlan?.previousMembership??currentMembership,local=native.identity.loadIdentity().machineId,removed=[...removedMachineIds].sort();
   if(previous.epoch>=GRAPH_CUSTODY_MAX_MEMBERSHIP_EPOCH||previous.custodyProfile?.mode!=='owned-machine'||removed.includes(local)||removed.some(id=>!previous.members.some(member=>member.machineId===id)))throw new Error('member-loss-plan-roster-invalid');

@@ -1,0 +1,124 @@
+{
+  "ts": "2026-11-29T15:45:07.963Z",
+  "slug": "graph-peer-url-allowlist",
+  "headCommit": "a1564621123eb4ed8fa5b829c3756b607ce89f40",
+  "suggestedTier": 2,
+  "declaredTier": 2,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "new capability: new exported class / subsystem added"
+  ],
+  "belowFloor": false,
+  "files": 4,
+  "loc": 33,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/server.ts",
+      "src/server/ConversationGraphDefault.ts",
+      "src/server/ConversationGraphReplicationRuntime.ts",
+      "src/server/GraphOwnerMemberLossPlanning.ts"
+    ],
+    "addedLines": 23,
+    "deletedLines": 10
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "credential egress (bearer over operator-listed https) and member-loss planning floor",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-11-29T15-44-05-273Z-graph-peer-url-allowlist-51d08c6d.json",
+      "hash": "a54555809e91fc4c67527f6485f5100667cc1cac",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/graph-peer-url-allowlist.md",
+      "hash": "d24f03064a359e0890e1f056e882cfff992c6908",
+      "stagedHash": "d24f03064a359e0890e1f056e882cfff992c6908"
+    },
+    "spec": {
+      "path": "docs/specs/graph-peer-url-allowlist.md",
+      "hash": "f29165c2665ee5d82d5ee104425cf64e42ee387d",
+      "stagedHash": "f29165c2665ee5d82d5ee104425cf64e42ee387d",
+      "staged": true,
+      "convergenceReport": {
+        "path": "docs/specs/reports/graph-peer-url-allowlist-convergence.md",
+        "stagedHash": "a7d3c43512e360c70c47b8a621fad738f1a4c1dc"
+      }
+    },
+    "template": "a33b7e354c2b936bb350305efddc4de1f6e1d658",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 406
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 468
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 308
+      },
+      "4. Signal vs authority compliance": {
+        "present": true,
+        "chars": 518
+      },
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": {
+        "present": true,
+        "chars": 868
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 603
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 386
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 190
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 2943
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/commands/server.ts",
+        "added": 2,
+        "deleted": 2,
+        "baseBlob": "14c558eab0f1b5309a0f6d05b606cfdf373dce34",
+        "stagedBlob": "93273a90266e25a286e9ce9ec9fce827a6a8580c"
+      },
+      {
+        "path": "src/server/ConversationGraphDefault.ts",
+        "added": 17,
+        "deleted": 6,
+        "baseBlob": "ad92f67fc68ae929e71a4c7dc01335da8bef896d",
+        "stagedBlob": "6ef93804bd73e6f6c52fc72e9e7f4ab251621efa"
+      },
+      {
+        "path": "src/server/ConversationGraphReplicationRuntime.ts",
+        "added": 3,
+        "deleted": 1,
+        "baseBlob": "cd5e15995ee0ac26bf3b1c225d424a9696a05f09",
+        "stagedBlob": "8d4418b99736f36255fe001be607b699543c5501"
+      },
+      {
+        "path": "src/server/GraphOwnerMemberLossPlanning.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "ecbb8c1fb6b983f54818145f3c6a834d41f345f0",
+        "stagedBlob": "7e413ad9ffe0765b5150bbbab4290b6fd2436799"
+      }
+    ]
+  }
+}

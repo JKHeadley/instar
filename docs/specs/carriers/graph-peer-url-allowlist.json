@@ -1,0 +1,18 @@
+{
+  "generatedAt": "2026-11-29T15:42:48.252Z",
+  "slug": "graph-peer-url-allowlist",
+  "carriers": {
+    "CMT-097": {
+      "status": "pending",
+      "owner": "agent",
+      "blockedOn": "none",
+      "excerpt": "Approvals answer + spec link to CoS Mon 30 Nov 12:00 PT; tool PR in the Studio test queue Tue 1 Dec 20:00 PT"
+    },
+    "CMT-099": {
+      "status": "pending",
+      "owner": "agent",
+      "blockedOn": "none",
+      "excerpt": "PR in the Studio test queue by Fri 4 Dec 18:00 PT, after the graph PR merges"
+    }
+  }
+}
