@@ -1793,7 +1793,11 @@ function isSourceTreeCheckBypassed(
   return false;
 }
 
-const FEEDBACK_ATTEMPT_CLONE_DIR = /^feedback-[a-z0-9-]+-a\d+(-publish|-base)?$/;
+// Every clone the executor makes with createClone: the workspace, the publish clone, and the base,
+// head, gate and reference check clones (attemptPaths in FeedbackExecutorService). Missing -head, the
+// head check's base-ref pin was refused as the source tree and every verified attempt stalled in
+// `verifying` (2026-11-29, attempt feedback-66f8c06c:a6, tick result `degraded`).
+const FEEDBACK_ATTEMPT_CLONE_DIR = /^feedback-[a-z0-9-]+-a\d+(-publish|-base|-head|-gate|-reference)?$/;
 const FEEDBACK_ATTEMPT_CLONE_VERBS: ReadonlySet<string> = new Set([
   'checkout', 'add', 'commit', 'push', 'status', 'diff', 'rev-parse', 'ls-files', 'log', 'show', 'cat-file',
 ]);
@@ -1811,7 +1815,7 @@ export function isAttemptBaseRefPin(verbArgs: readonly string[]): boolean {
     && /^[0-9a-f]{40}$/.test(verbArgs[1]);
 }
 
-/** True when `target` is an executor attempt clone (or inside one): `<…>/.worktrees/feedback-<slug>-a<n>[-publish|-base]/…`. */
+/** True when `target` is an executor attempt clone (or inside one): `<…>/.worktrees/feedback-<slug>-a<n>[-publish|-base|-head|-gate|-reference]/…`. */
 export function isFeedbackAttemptClonePath(target: string): boolean {
   const parts = path.resolve(target).split(path.sep);
   for (let i = parts.length - 1; i > 0; i--) {
