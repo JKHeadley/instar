@@ -1,0 +1,12 @@
+{
+  "generatedAt": "2026-11-29T04:36:13.000Z",
+  "slug": "local-verify-lease-handover-main-health",
+  "carriers": {
+    "CMT-2414": {
+      "status": "pending",
+      "owner": "agent",
+      "blockedOn": "none",
+      "excerpt": "Chief of Staff 28 Nov 18:21 (session message 42f61800): size the true-failover case of the verifier lease yourself by Tuesday 1 Dec, from the lease data after the Mini exclusion :: Pipeline Strategy sizes it: how often a real failover or a return-after-foreign-merge happens after the Mini exclusion (18:11 on 28 Nov) and the Post-Mortem lapse fix, and what each costs in held testing; numbers and a "
+    }
+  }
+}
