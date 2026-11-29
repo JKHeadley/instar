@@ -20,6 +20,12 @@ describe('Chief of Staff loop wiring', () => {
       expect(server, s).toContain(s);
     }
   });
+  it('wires the project roster daily record to the loop, reading its switch live and the shared local read', () => {
+    expect(server).toContain('rosterDaily: { due: () => rosterJournal?.due() ?? false, record: () => rosterJournal?.record() },');
+    expect(server).toContain("liveConfig.get<boolean | undefined>('chiefOfStaff.rosterInventoryJournal', undefined) === true");
+    expect(server).toContain('rosterLocalMod.readLocalRosterInventory({');
+    expect(read('src/core/PostUpdateMigrator.ts')).toContain('rosterInventoryJournal: false');
+  });
   it('the protocol now reads the operator lease and the action gate from the loop', () => {
     expect(server).toContain('operatorLeaseLive: () => _cosLoop?.lease().live ?? false');
     expect(server).toContain('actionGate: (conversationKey) => _cosLoop?.actionGate(conversationKey)');

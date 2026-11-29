@@ -3880,6 +3880,8 @@ export interface InstarConfig {
     enabled?: boolean;
     /** Enables the read-only project binding batch preview. Defaults off. */
     bindingBatchPreview?: boolean;
+    /** Project roster daily record (docs/specs/project-roster-shadow-inventory.md). Signal only; read live. Defaults off. */
+    rosterInventoryJournal?: boolean;
     displayName?: string;
     tickMinutes?: number;
     defaultCadenceHours?: number;

@@ -101,4 +101,11 @@ describe('project roster inventory — production wiring', () => {
     expect(steady.rosterBindingsComplete()).toHaveLength(1);
     expect(folds - start).toBe(1); // the second read at the same version reuses the fold
   });
+
+  it('the daily-record history route is alive on the production path', async () => {
+    const app = await boot(loopWithOneProject());
+    const r = await request(app).get('/projects/roster-inventory/history?scope=local').set('Authorization', 'Bearer e2e-token').set('X-Instar-AgentId', 'roster-inv-e2e');
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    expect(r.body).toMatchObject({ authority: 'none', scope: 'local', runs: 0, machines: [] });
+  });
 });

@@ -648,3 +648,71 @@ describe('ChiefOfStaffLoop — the note a person can read (operator report 2026-
     expect(w.noteActions[0]).toHaveLength(2);
   });
 });
+
+describe('project roster daily record hook (project-roster-shadow-inventory spec)', () => {
+  const daily = (due = true) => { const calls = { due: 0, record: 0 }; return { calls, dep: { due: () => { calls.due++; return due; }, record: () => { calls.record++; } } }; };
+
+  it('runs at the end of a tick on the holder while the operator lease is live, after the last-tick write is durable', async () => {
+    const w = world(); bind(w); renew(w, T0 - 60_000);
+    const waited: number[] = [];
+    const d = daily();
+    let waitedBeforeRecord: number | undefined; let seqAtRecord = -1;
+    const l = loop(w, {}, { journal: { emit: w.j.emit('m_a'), loadUnion: () => w.j.entries.slice(), awaitDurable: async (seq) => { waited.push(seq); } }, rosterDaily: { due: d.dep.due, record: () => { d.calls.record++; waitedBeforeRecord = waited[waited.length - 1]; seqAtRecord = w.j.seq; } } });
+    await l.tick();
+    expect(d.calls.record).toBe(1);
+    // The wait right before the record is for the newest write, the tick's last-tick record.
+    expect(waitedBeforeRecord).toBe(seqAtRecord);
+    expect(w.j.entries[w.j.entries.length - 1].data.recordType).toBe('last-tick');
+  });
+
+  it('does not run while off or not the holder, even with a live operator lease', async () => {
+    for (const over of [{ enabled: false }, { holds: false }]) {
+      const w = world(over); bind(w); renew(w, T0 - 60_000);
+      const d = daily();
+      await loop(w, {}, { journal: { emit: w.j.emit('m_a'), loadUnion: () => w.j.entries.slice(), awaitDurable: async () => {} }, rosterDaily: d.dep }).tick();
+      expect(d.calls.record).toBe(0);
+    }
+  });
+
+  it('does not run while paused (the operator lease is not live)', async () => {
+    const w = world(); bind(w); // no renewal
+    const d = daily();
+    await loop(w, {}, { journal: { emit: w.j.emit('m_a'), loadUnion: () => w.j.entries.slice(), awaitDurable: async () => {} }, rosterDaily: d.dep }).tick();
+    expect(d.calls.record).toBe(0);
+  });
+
+  it('a handoff during the durability wait means no write', async () => {
+    const w = world(); bind(w); renew(w, T0 - 60_000);
+    const d = daily();
+    await loop(w, {}, { journal: { emit: w.j.emit('m_a'), loadUnion: () => w.j.entries.slice(), awaitDurable: async () => { w.holds = false; } }, rosterDaily: d.dep }).tick();
+    expect(d.calls.record).toBe(0);
+  });
+
+  it('when nothing is due there is no extra durability wait; a due run adds exactly one', async () => {
+    const waitsFor = async (due: boolean) => {
+      const w = world(); bind(w); renew(w, T0 - 60_000);
+      let waits = 0; const d = daily(due);
+      await loop(w, {}, { journal: { emit: w.j.emit('m_a'), loadUnion: () => w.j.entries.slice(), awaitDurable: async () => { waits++; } }, rosterDaily: d.dep }).tick();
+      return { waits, records: d.calls.record };
+    };
+    const off = await waitsFor(false); const on = await waitsFor(true);
+    expect(off.records).toBe(0); expect(on.records).toBe(1);
+    expect(on.waits - off.waits).toBe(1);
+  });
+
+  it('without a durability wait available, nothing is written', async () => {
+    const w = world(); bind(w); renew(w, T0 - 60_000);
+    const d = daily();
+    await loop(w, {}, { rosterDaily: d.dep }).tick(); // the harness journal has no awaitDurable
+    expect(d.calls.record).toBe(0);
+  });
+
+  it('a failing daily run never fails the tick', async () => {
+    const w = world(); bind(w); renew(w, T0 - 60_000);
+    const logs: string[] = [];
+    const l = loop(w, {}, { journal: { emit: w.j.emit('m_a'), loadUnion: () => w.j.entries.slice(), awaitDurable: async () => {} }, rosterDaily: { due: () => true, record: () => { throw new Error('disk full'); } }, log: (m) => logs.push(m) });
+    await l.tick();
+    expect(l.status().lastError).toBeNull();
+    expect(logs.some((m) => m.includes('roster daily run failed'))).toBe(true);
+  });
+});

@@ -40,4 +40,4 @@ Nothing now. The work on the merge itself is tracked from the day this spec is a
 
 ## How it is built
 
-The view comes first, in its own change: the read-only comparison, and a way for each list to say when it could not be read completely. The daily record follows as a second change, still switched off until it has been tried on Echo.
+The view comes first, in its own change: the read-only comparison, and a way for each list to say when it could not be read completely. The daily record is the second change. Once a day it writes down where the two lists disagree, beside the project list it read, so we can see over days whether a gap is new, lasting or gone. It stays switched off until it has been tried on Echo.
