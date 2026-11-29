@@ -1,0 +1,65 @@
+{
+  "ts": "2026-11-29T14:25:41.628Z",
+  "slug": "memory-hygiene-integration-trial",
+  "headCommit": "47ab8763fb58e93b1687b0897cbb7473fe0ecc42",
+  "suggestedTier": 1,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 1,
+  "loc": 19,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/scheduler/JobScheduler.ts"
+    ],
+    "addedLines": 19,
+    "deletedLines": 0
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Dark per-job trial for one scheduled job behind a disabled setting; ledger attribution gated per job so nothing changes while settings are off; a revert undoes it",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-11-29T14-24-13-157Z-memory-hygiene-integration-trial-f6e86d0d.json",
+      "hash": "a62854029ebabd4cda945d14fe7cbf600d28735a",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/memory-hygiene-integration-trial.md",
+      "hash": "a00f6a91ecabb52527fdc32bbf9de0def94dff5a",
+      "stagedHash": "a00f6a91ecabb52527fdc32bbf9de0def94dff5a"
+    },
+    "spec": null,
+    "template": "a33b7e354c2b936bb350305efddc4de1f6e1d658",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "Second-pass review": {
+        "present": true,
+        "chars": 570
+      }
+    },
+    "secondPassStatus": "required-not-concurred",
+    "perFileLines": [
+      {
+        "path": "src/scheduler/JobScheduler.ts",
+        "added": 19,
+        "deleted": 0,
+        "baseBlob": "63182ff4286ca47aad245dde3080fb01f7d102b4",
+        "stagedBlob": "1265bd52f35123bfa1a2426967b6af057c65557c"
+      }
+    ]
+  }
+}
