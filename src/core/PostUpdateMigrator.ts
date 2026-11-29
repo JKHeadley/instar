@@ -19570,6 +19570,28 @@ An agent created in a temporary folder (\`/tmp\`, \`/private/tmp\`, \`/var/folde
       // a migration that touched `multiMachine` would not be a no-op on its second run.
     }
 
+    // Project Momentum (docs/specs/project-momentum-registry-additions.md §4.2, Numeric defaults): the owner-tunable
+    // starting values, each added only when missing. `enabled` is deliberately NOT written: it stays off until a
+    // person turns it on after the replay passes (§10). The budget is the owner's to raise.
+    {
+      const pm = (config.projectMomentum && typeof config.projectMomentum === 'object' && !Array.isArray(config.projectMomentum)) ? config.projectMomentum as Record<string, unknown> : {};
+      const defaults: Record<string, unknown> = {
+        llm: { maxDailyCents: 300, judgeReservePercent: 40, waitJudgmentMaxCents: 3, doneJudgmentMaxCents: 5, spendBlockCents: 10 },
+        waitCheck: { intervalSeconds: 180, backoffCeilingSeconds: 1800, breakerFailures: 10, unknownAfterCouldNotCheck: 3 },
+        commandChecks: { minIntervalSeconds: 1800 },
+        outage: { consecutiveFailures: 3, probeSeconds: 300, selfJudgeMaxHours: 4 },
+      };
+      let added = false;
+      for (const [k, v] of Object.entries(defaults)) {
+        if (pm[k] === undefined) { pm[k] = v; added = true; continue; }
+        if (v && typeof v === 'object' && pm[k] && typeof pm[k] === 'object' && !Array.isArray(pm[k])) {
+          const cur = pm[k] as Record<string, unknown>;
+          for (const [k2, v2] of Object.entries(v as Record<string, unknown>)) { if (cur[k2] === undefined) { cur[k2] = v2; added = true; } }
+        }
+      }
+      if (added) { config.projectMomentum = pm; patched = true; result.upgraded.push('config.json: Project Momentum starting values added (feature stays off until enabled)'); }
+    }
+
     // An already-configured verifier gets the explicit dark diagnosis default;
     // installs without Local Verify remain untouched. Never override a host choice.
     {

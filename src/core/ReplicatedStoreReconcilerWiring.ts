@@ -76,6 +76,7 @@ export const RECONCILER_ALLOWLIST: Readonly<Record<string, string>> = Object.fre
   conversationGraphSuggestions: 'written only by the server suggestion service (SuggestionDecisionStore, docs/specs/conversation-graph-suggestions-replicated-decisions.md); no CLI path; immutable decision rows keyed by content, re-offered at boot and by its own drain',
   ownedRepo: 'written only by the server owned-repository registry tick (OwnedRepoRegistry, docs/specs/no-data-loss-on-machine-death.md §1); no CLI path; latest record per (machine, repository), re-emitted on any change',
   telegramTopicNames: 'written only by the server Telegram adapter hook and peer ingest (TelegramTopicNameStore, docs/specs/topic-name-replication.md); no CLI path; immutable name rows keyed by event id, carried once per machine, drained with backoff',
+  projectMomentum: 'written only by the server Project Momentum routes and its wait-check service (ProjectMomentumRecords, docs/specs/project-momentum-registry-additions.md §1); no CLI path; immutable event records plus a fenced current-state record',
   sessionTranscripts: 'written only by the server transcript checkpoint tick and peer ingest (transcriptCheckpoints.ts, docs/specs/native-conversation-any-machine-access.md §3f); no CLI path; dark by default',
 });
 
