@@ -24,6 +24,10 @@ export const STAGE_B_CERTIFIED_SET = {
   ],
   "excluded": [
     {
+      "file": "src/core/verifierAdvertShape.ts",
+      "reason": "Pure shape of the lead's signed verifier block on the machine-coherence advert (field list, alphabets, byte cap, canonical payload, receive clamp): no I/O, no signing, no Local Verify imports; reached through machineCoherenceAdvert; a dropped block only yields components-unavailable on the Line Steward, outside the Stage-B canaried delivery path, certified by tests/unit/line-steward-verifier-advert.test.ts."
+    },
+    {
       "file": "src/core/importedHistoryPaths.ts",
       "reason": "Three string constants naming the imported-history folder (no I/O, no state, no delivery logic), reached through FileClassifier and the gitignore lists; outside the Stage-B canaried delivery path."
     },

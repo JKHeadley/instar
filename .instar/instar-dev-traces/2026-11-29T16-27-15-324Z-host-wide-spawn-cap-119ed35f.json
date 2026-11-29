@@ -1,0 +1,21 @@
+{
+  "version": 2,
+  "slug": "host-wide-spawn-cap",
+  "sessionId": "f3f2d02c-7855-468d-aefd-49787b274779",
+  "timestamp": "2026-11-29T16:27:15.324Z",
+  "artifactPath": "upgrades/side-effects/host-wide-spawn-cap.md",
+  "artifactSha256": "4f797557663b08cf55dfe45a8d4d0caac3a2776626fd282de418c13db2785e78",
+  "specPath": "docs/specs/host-wide-spawn-cap.md",
+  "coveredFiles": [
+    "src/commands/server.ts",
+    "src/core/hostSpawnBoot.ts",
+    "src/data/feature-ladders.json",
+    "src/data/state-coherence-registry.json",
+    "upgrades/side-effects/host-wide-spawn-cap.md"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "Merge of main into PR A (fleet-wide admission semantics, converged + approved spec, three second-pass rounds concurring): two last-entry JSON conflicts kept both sides; server boot wiring moved verbatim into hostSpawnBoot.ts because the merged server.ts tripped the type checker's control-flow size limit; no behaviour change",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

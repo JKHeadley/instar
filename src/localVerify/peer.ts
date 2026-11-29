@@ -242,6 +242,12 @@ export function judgePeerAttempt(input: {
 
 /** What the coordinator knows about one peer from `GET /local-verify/peer-status`. */
 export interface PeerStatus {
+  /**
+   * test-machine-version-self-heal "Peer-status while disabled": false when the peer's verifier role is
+   * fenced off (or its service was not built). A disabled peer is reachable: it is skipped for work and
+   * never counts toward the breaker. Absent ⇒ enabled (older peers).
+   */
+  enabled?: boolean;
   smallPeerTrial?: SmallPeerTrialPolicy;
   inFlight: { attemptId: string; pr: number } | null;
   verifierVersion: string;
