@@ -144,3 +144,54 @@ No behaviour of the steward changed. Over-block / under-block / interactions: no
 ## Fourth pass: signed-read status expectations (2026-11-29 03:45 PST)
 
 The M5 run of 5330ccf0d (base 7fe01c988, 03:37) passed unit and e2e and failed three tests in `tests/integration/pool-reads-signed.test.ts`: `GET /pool/signed-reads` now lists the `lineEpisodes` signed-read kind in `signedCapable` (false there, because that file's stand-in server does not advertise its verb), and three exact-object expectations did not include it. The three expectations now include `lineEpisodes: false`, with a comment. `bearerFallbackNeededBy` is unchanged because `lineEpisodes` is never a bearer-fallback kind. Reproduced and fixed on a merge of the head with main 7fe01c988 on the Laptop: the file 13/13, and with `line-steward-routes.test.ts` 32/32. Test-only; no runtime change.
+
+### Merge-main review (2026-11-29 07:03 PST)
+
+**Reviewer:** independent reviewer subagent (fresh context, read-only) on head 78e4a3468 = ee2b584b1 + main 895ec08e8 (which landed #4116, the peer drain). Verdict: **Concur with the merge.** Summary of what was checked:
+
+CONCUR with the merge (PR #4102, head 78e4a3468 = ee2b584b1 + JKHeadley/main 895ec08e8 incl. #4116 peer drain).
+
+1. Conflict resolution — src/data/feature-ladders.json: both appended entries kept in order
+   (main's `multiMachine.deferRoleRestartOnSelfLapse`, then the PR's `monitoring.localVerify.selfHeal`);
+   file parses (263 entries, no duplicate ids). No conflict markers anywhere in src/tests/docs
+   (the three `=======` lines found are test fixture content already on main).
+
+2. Semantic interactions checked in the auto-merged shared files — no conflicts:
+   - LocalVerifyService.ts: PR adds setStewardPause()/drained()/stewardPause fold into notePause() + the
+     `st.enabled === false` peer skip; main adds peerDraining()/peerDrainView()/peerDrainStatus(), the drain in
+     busy() and slotBusy. Different members, no double definition. drained() intentionally excludes the pause and
+     the drain (a drained machine is idle, so the steward can still repair it). slotBusy = notePause() || drain,
+     so a steward pause and an owner drain both stop the coordinator offering work — consistent.
+   - peer.ts PeerStatus: PR adds `enabled?`, main adds `draining?` — distinct fields, both present.
+   - lineStewardRoutes.ts extended GET /local-verify/peer-status spreads the service's peerStatus() first; the
+     steward's selfExtension() keys (enabled, serviceBuilt, bootedAt, liftedAt, fences, unknownFence, verifier,
+     quiesced) never shadow slotBusy/draining/inFlight, so the drain still shows through the steward's answer.
+   - Route registration (routes.ts ~20495-20518): steward routes registered once, before registerLocalVerifyRoutes;
+     main's `helperBusy` option landed inside the same registerLocalVerifyRoutes call. Steward paths
+     (/local-verify/peer/fence, /peer/probe, /skew, /out-of-line, /updates/apply-exact) do not collide with
+     /local-verify/peer-drain (GET+POST). Coordinator's peer loop (LocalVerifyService ~3216-3225): the PR's
+     enabled===false skip sits before the slotBusy check; no reorder of main's logic.
+   - HelperService.ts, localVerifyRoutes.ts: main-only changes (busyNow(), drain refusals, drain routes); PR untouched.
+   - AgentServer.ts: PR adds the `lineSteward` option/wiring; main's hunks are desktop/conversation-graph only.
+   - selfActionRegistry.ts: PR adds `lineStewardRepair`; main adds `roleRestartDeferral` — distinct ids, each
+     registered once in SELF_ACTION_CONTROLLERS (no drain controller on main).
+   - state-coherence-registry.json: main adds `local-verify-peer-drain` (peer-drain.json); PR adds three
+     steward categories (skew/line-episodes/peer-fences/steward-*.json). 204 entries, no duplicate categories;
+     the 3 duplicate paths found pre-exist on main.
+   - scaffold/templates.ts: PR-only rows (out-of-line registry row); main did not touch it.
+   Observation (not a blocker, not merge-induced): peerDrainStatus() labels any notePause() truth as
+   'restart-pause', so a steward pause reads as "restart-pause" in the drain answer. Acceptable (a restart is what
+   the steward is about to do), but the label could name the steward.
+
+3. git diff main...HEAD: 74 files (+10454/-86) in src/tests; merge commit touched the shared files above plus
+   main's evidence/decision records. 
+
+4. Results on the merged tree (NODE_ENV=test, one fork, INSTAR_LINT_CONCURRENCY=2):
+   - tsc --noEmit -p tsconfig.json: exit 0, 0 diagnostics.
+   - unit: local-verify-peer-drain (15), localVerify/helper/helperService (61), localVerify/LocalVerifyService,
+     localVerify/peerVerifier — 4 files, 414 tests passed.
+   - unit steward: line-steward-fence-store (16), -lead (23), -peer (24), -verifier-advert (16),
+     AutoUpdater-steward-restart (5) — 5 files, 84 passed.
+   - integration (vitest.integration.config.ts): line-steward-routes (19), local-verify-peer-drain-route (6) — 25 passed.
+   - e2e (vitest.e2e.config.ts): line-steward-lifecycle (4), local-verify-peer-drain-lifecycle (1) — 5 passed.
+   Note: the helper unit test lives at tests/unit/localVerify/helper/helperService.test.ts, not tests/unit/.
