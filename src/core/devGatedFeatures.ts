@@ -891,6 +891,12 @@ export const DEV_GATED_FEATURES: DevGatedFeature[] = [
     justification: 'Signal-only — it changes ONLY the stall-vs-wake classification of a drift, never blocks/rewrites a message and never takes a destructive action. Both-directions-safe via the 2× per-call-timeout TTL self-heal: a leaked marker is auto-reset so a real multi-minute sleep that began mid-op re-classifies as a wake once the TTL expires, and the observable staleMarker counter surfaces any self-heal. Every read fails closed (a marker-read error is treated as not-in-flight). No egress, no spend, no destructive action.',
   },
   {
+    name: 'blockingDiagnosis',
+    configPath: 'monitoring.blockingDiagnosis',
+    description: 'Freeze diagnosis (lease-git-off-event-loop §2.1) — records completed synchronous git and tmux calls and logs, next to SleepWakeDetector\'s unchanged verdict, how much of a gap overlapped them and which callers they were.',
+    justification: 'Signal-only and log-only: it never changes a sleep/stall verdict, wake recovery, the in-flight marker, its mirror or the supervisor. Off on the fleet until the 2026-12-15 review; when off every entry point is a no-op. Bounded memory (per-caller totals over a fixed set of call sites plus a 256-entry ring reset every detector tick). No egress, no spend, no destructive action.',
+  },
+  {
     name: 'tmuxResilienceLatencyGuard',
     configPath: 'monitoring.degradedTmuxGuard.enabled',
     description: 'tmux Event-Loop Resilience (C) — the DegradedTmuxGuard: a signal-only watcher that raises ONE deduped agent-health Attention item when the shared tmux server is degraded (slow sync calls / event-loop stalls). NEVER kills the shared socket.',

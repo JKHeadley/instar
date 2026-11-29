@@ -57,6 +57,7 @@ import { EventEmitter } from 'node:events';
 import { featureEvidence } from '../monitoring/FeatureEvidenceLog.js';
 import os from 'node:os';
 import { readSyncOpMarker } from './InFlightSyncOpMarker.js';
+import { isBlockingIntervalLogEnabled, takeBlockingSnapshot, formatBlockingDiagnosis } from './BlockingIntervalLog.js';
 
 export interface SleepWakeDetectorConfig {
   /** How often to check for drift (ms). Default: 2000 */
@@ -265,7 +266,20 @@ export class SleepWakeDetector extends EventEmitter {
       const cpuBusyRatio = elapsed > 0 ? ((cpuNowMicros - this.lastCpuMicros) / 1000) / elapsed : 0;
       this.lastCpuMicros = cpuNowMicros;
 
+      // Freeze diagnosis (lease-git-off-event-loop §2.1): every tick closes a window of recorded
+      // synchronous calls; on a drift the window IS the gap, so log what overlapped it next to the
+      // unchanged verdict below. Signal only — nothing here alters classification or recovery.
+      const blockingSnapshot = isBlockingIntervalLogEnabled() ? takeBlockingSnapshot() : null;
       if (elapsed <= this.driftThresholdMs) { this.consecutiveDrifts = 0; return; } // on-time tick → not starving
+      if (blockingSnapshot) {
+        try {
+          console.warn(formatBlockingDiagnosis(blockingSnapshot));
+          featureEvidence.record('monitoring.blockingDiagnosis', { kind: 'fired', reason: 'gap-diagnosed', context: { gapMs: Math.round(blockingSnapshot.windowMs), callers: blockingSnapshot.totals.length } });
+        } catch (err) {
+          // @silent-fallback-ok — the diagnosis is a log line; a failure here must never touch the verdict.
+          featureEvidence.record('monitoring.blockingDiagnosis', { kind: 'error', reason: 'diagnosis-failed', context: { message: err instanceof Error ? err.message.slice(0, 120) : 'unknown' } });
+        }
+      }
 
       const sleepDuration = Math.round((elapsed - this.checkIntervalMs) / 1000);
       const isLongSleep = sleepDuration >= this.longSleepFloorSeconds;

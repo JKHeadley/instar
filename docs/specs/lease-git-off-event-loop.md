@@ -59,7 +59,7 @@ When `SleepWakeDetector` sees a gap, it logs a diagnosis next to its existing ve
 
 Ring timestamps and the detector's gap are compared on the same monotonic clock.
 
-**The diagnosis changes nothing the server does.** The sleep or stall verdict, wake recovery, the marker, its file mirror and the supervisor are all unchanged. The next freeze gets a record of which synchronous calls overlapped it, and that is all this change does. Changing the verdict on this evidence needs suspend evidence from the operating system, which this change does not attempt; the CMT-083 follow-up can.
+**The diagnosis changes nothing the server does.** The sleep or stall verdict, wake recovery, the marker, its file mirror and the supervisor are all unchanged. The next freeze gets a record of which synchronous calls overlapped it, and that is all this change does. Changing the verdict on this evidence needs suspend evidence from the operating system, which this change does not attempt; the CMT-083 follow-up can. <!-- tracked: CMT-083 -->
 
 Lines, from the server process only (CLI commands print nothing new):
 
@@ -189,9 +189,11 @@ Every test file touched is run whole on the exact pushed tree before a test-line
 ## 6. Applicability, alternatives and sunset
 
 - **Async lease git on the shared working copy (CMT-079 revisions 1 to 7).** Seven review rounds each found a new interaction between the lease and the shared working copy, the registry merge and the git-sync job. Round 7 found the git-sync job pushing this machine's own sequence number backwards. The design moves to CMT-083 on a dedicated lease ref. The full revision 7 is at commit e3bc53ca0, and its round log is in `docs/specs/reports/lease-git-off-event-loop-rounds-log.md`.
-- **Changing the sleep/stall verdict from the diagnosis.** Deferred. It needs operating-system suspend evidence, and on macOS the clock behaviour during sleep could not be measured during review. The diagnosis alone answers the question the 09:05 freeze left open.
+- **Changing the sleep/stall verdict from the diagnosis.** Deferred to CMT-083. <!-- tracked: CMT-083 --> It needs operating-system suspend evidence, and on macOS the clock behaviour during sleep could not be measured during review. The diagnosis alone answers the question the 09:05 freeze left open.
 - **The claim-over-renewal fix in this PR (narrow revisions 1 to 6).** Moved to CMT-088. Each round closed one gap and found another, all in the same place: the coordinator's liveness inputs (which have several readers, including the Chief of Staff's command check) and the shared working copy. Round 6 still found an empty decision view and a missed same-epoch acquisition slipping past the check, plus shared nonce maps suppressing tunnel freshness. The full narrow revision 6 is at commit 44486a6dc, and every finding is in the rounds log.
 - **Sunset:** none. These are permanent fixes.
+
+> **CMT-083** — "I will draft the dedicated lease ref spec, which moves the async lease write onto its own git ref so it no longer shares the working copy, registry merge and git-sync job with the lease."
 
 ## 7. Readers and handoffs
 

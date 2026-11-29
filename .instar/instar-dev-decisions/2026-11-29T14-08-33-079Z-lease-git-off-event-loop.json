@@ -1,0 +1,164 @@
+{
+  "ts": "2026-11-29T14:08:33.079Z",
+  "slug": "lease-git-off-event-loop",
+  "headCommit": "64636c5c03daff418d080daa68b29250d011343f",
+  "suggestedTier": 2,
+  "declaredTier": 2,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "safety-invariant proximity: src/core/SafeGitExecutor.ts matches SafeGitExecutor (destructive-git funnel)"
+  ],
+  "belowFloor": false,
+  "files": 9,
+  "loc": 351,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/server.ts",
+      "src/core/BlockingIntervalLog.ts",
+      "src/core/InFlightSyncOpMarker.ts",
+      "src/core/SafeGitExecutor.ts",
+      "src/core/SessionManager.ts",
+      "src/core/SleepWakeDetector.ts",
+      "src/core/devGatedFeatures.ts",
+      "src/core/mergeRegistry.ts",
+      "src/data/feature-ladders.json"
+    ],
+    "addedLines": 333,
+    "deletedLines": 18
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Touches session spawn (lifecycle) and the lease registry merge; spec converged over 13 rounds",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-11-29T14-08-23-163Z-lease-git-off-event-loop-e2cbab74.json",
+      "hash": "93fcc416b632617f4c3652d20a5d8292fa01cd09",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/lease-git-off-event-loop.md",
+      "hash": "657aaed03ec0bc4bea4d846228fe1d922b130447",
+      "stagedHash": "657aaed03ec0bc4bea4d846228fe1d922b130447"
+    },
+    "spec": {
+      "path": "docs/specs/lease-git-off-event-loop.md",
+      "hash": "fe33366cbc38fa086f9560e2bf6fc8cb94114b2b",
+      "stagedHash": "fe33366cbc38fa086f9560e2bf6fc8cb94114b2b",
+      "staged": true,
+      "convergenceReport": {
+        "path": "docs/specs/reports/lease-git-off-event-loop-convergence.md",
+        "stagedHash": "cf159259ee734dcbb8f3da7f08639206d8f8da29"
+      }
+    },
+    "template": "a33b7e354c2b936bb350305efddc4de1f6e1d658",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 795
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 986
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 352
+      },
+      "4. Signal vs authority compliance": {
+        "present": true,
+        "chars": 585
+      },
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": {
+        "present": true,
+        "chars": 1489
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 455
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 548
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 132
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 1149
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/commands/server.ts",
+        "added": 9,
+        "deleted": 3,
+        "baseBlob": "8973eeccaf85d81f68efc86d223ccb9601e9c9fd",
+        "stagedBlob": "c7ec8c16c3db14d1b65c2bf14ad23ea1f6c08505"
+      },
+      {
+        "path": "src/core/BlockingIntervalLog.ts",
+        "added": 211,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "061be15c692254da2e7f6599927fccbca513e34f"
+      },
+      {
+        "path": "src/core/InFlightSyncOpMarker.ts",
+        "added": 14,
+        "deleted": 2,
+        "baseBlob": "545ea9717b1c3c8814dfb6807d39462b4ab20239",
+        "stagedBlob": "96168de98592bf05e6af98fc2b3bb7e47ee58dcd"
+      },
+      {
+        "path": "src/core/SafeGitExecutor.ts",
+        "added": 7,
+        "deleted": 0,
+        "baseBlob": "471d16b817ed56d72b915c4832bf7950f5cb2cfd",
+        "stagedBlob": "9ab34e88523f62a7770f0b848e4708d934ffa0ad"
+      },
+      {
+        "path": "src/core/SessionManager.ts",
+        "added": 51,
+        "deleted": 6,
+        "baseBlob": "5980ae38dd9d7cf67aca5effda3a4d01f3754fbb",
+        "stagedBlob": "9bf8d8b630d8d119f499603a2b3285d9ff770455"
+      },
+      {
+        "path": "src/core/SleepWakeDetector.ts",
+        "added": 14,
+        "deleted": 0,
+        "baseBlob": "9bf89e3060bd6dc449e2c8650f63a6b0350d1686",
+        "stagedBlob": "861e20cbc90cec929468b9ddba509ee18131c9a1"
+      },
+      {
+        "path": "src/core/devGatedFeatures.ts",
+        "added": 6,
+        "deleted": 0,
+        "baseBlob": "a3b257020a361678258bf9168ba9a2e5e023cb00",
+        "stagedBlob": "0989f967375c4a3e6eecb25f26c691180f2eaebb"
+      },
+      {
+        "path": "src/core/mergeRegistry.ts",
+        "added": 20,
+        "deleted": 7,
+        "baseBlob": "3e24d941a4bfe46074dd72109fb9377c7bf1ce9b",
+        "stagedBlob": "1ad9e220584efce166a2feb6e9cd6d6f19500200"
+      },
+      {
+        "path": "src/data/feature-ladders.json",
+        "added": 1,
+        "deleted": 0,
+        "baseBlob": "eb3737d0dec73434ea07e20ea8f5d4fc6feb1f77",
+        "stagedBlob": "dbc53ec48ea50a3a39a2c7b478db20124a695287"
+      }
+    ]
+  }
+}

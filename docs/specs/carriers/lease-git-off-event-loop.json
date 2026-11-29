@@ -1,0 +1,18 @@
+{
+  "generatedAt": "2026-11-29T14:26:35.071Z",
+  "slug": "lease-git-off-event-loop",
+  "carriers": {
+    "CMT-083": {
+      "status": "pending",
+      "owner": "agent",
+      "blockedOn": "none",
+      "excerpt": "I will draft the dedicated lease ref spec, which moves the async lease write onto its own git ref so it no longer shares the working copy, registry merge and git-sync job with the lease. The first design input is the git-sync job pushing this machine's own sequence number backwards. Starting material: revision 7 of the lease-git spec (e3bc53ca0) and its rounds log. Draft by Fri 4 Dec, earlier if I"
+    },
+    "CMT-091": {
+      "status": "pending",
+      "owner": "agent",
+      "blockedOn": "none",
+      "excerpt": "I will pass a tmux.<verb> label to each remaining withSyncOp tmux call in SessionManager, so they record as tmux under their own names instead of other:withSyncOp. A unit test will pin that no unlabeled tmux funnel remains. This will ship as a small PR by Tue 8 Dec."
+    }
+  }
+}

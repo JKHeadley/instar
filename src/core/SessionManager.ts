@@ -917,6 +917,13 @@ export function writePrivatePasteFile(content: string, baseDir: string = os.tmpd
 const ORIGIN_OMITTED_KEY = 'INSTAR_ORIGIN_OMITTED';
 const ORIGIN_OMITTED_FLAGS: string[] = ['-e', 'INSTAR_ORIGIN_TOKEN=', '-e', `${ORIGIN_OMITTED_KEY}=1`];
 
+/** True when a synchronous child_process call was ended by its own timeout (spec §2.3). */
+export function isExecTimeout(err: unknown): boolean {
+  const e = err as { code?: string; signal?: string | null; killed?: boolean } | null;
+  if (!e) return false;
+  return e.code === 'ETIMEDOUT' || (e.killed === true && (e.signal === 'SIGKILL' || e.signal === 'SIGTERM'));
+}
+
 export class SessionManager extends EventEmitter {
   private pendingHeadlessSpawns = 0;
   private pendingScheduledSpawns = 0;
@@ -2139,6 +2146,44 @@ rm()  { "${shimRunner}" rm  "$@"; }
    *  and `INSTAR_TOPIC_ID` (when the spawn knows a numeric topic). Both are omitted
    *  rather than exported blank, so a consumer's "absent" branch is the only
    *  degraded path it needs. */
+  /**
+   * Run one `tmux new-session` with a bounded client wait (docs/specs/lease-git-off-event-loop.md §2.3).
+   * The client gets NEW_SESSION_TIMEOUT_MS, enforced with SIGKILL so a client that ignores SIGTERM still
+   * returns control to the server's only thread. Only a timeout takes the new path: the session's own
+   * INSTAR_SESSION_ID (set by this spawn's `-e` flag) decides whether tmux created THIS attempt's session
+   * slowly. Anything else is unconfirmed — never mistaken for this attempt — and throws a distinct error the
+   * callers' existing failure handling catches. No recheck sleep and no late kill: names are stable per
+   * topic/job, so killing later could hit a session someone has since adopted.
+   */
+  runBoundedNewSession(args: string[], tmuxSession: string, attemptId: string): void {
+    try {
+      withSyncOp(() => execFileSync(this.config.tmuxPath, args, { encoding: 'utf-8', timeout: SessionManager.NEW_SESSION_TIMEOUT_MS, killSignal: 'SIGKILL' }), 'tmux.new-session');
+      return;
+    } catch (err) {
+      if (!isExecTimeout(err)) throw err; // any other tmux error keeps today's path
+    }
+    let observed: string | null = null;
+    try {
+      const out = withSyncOp(() => execFileSync(this.config.tmuxPath, ['show-environment', '-t', `=${tmuxSession}`, 'INSTAR_SESSION_ID'], { encoding: 'utf-8', timeout: SessionManager.NEW_SESSION_LOOKUP_TIMEOUT_MS, killSignal: 'SIGKILL' }), 'tmux.lookup');
+      const m = /^INSTAR_SESSION_ID=(.*)$/m.exec(out);
+      observed = m ? m[1].trim() : null;
+    } catch {
+      // @silent-fallback-ok — an absent session or a timed-out lookup is reported below as unconfirmed.
+      observed = null;
+    }
+    if (observed === attemptId) {
+      console.log(`[SessionManager] tmux new-session for ${tmuxSession} passed its ${SessionManager.NEW_SESSION_TIMEOUT_MS}ms client wait but the session carries this attempt's id — continuing (slow create).`);
+      return;
+    }
+    console.warn(`[SessionManager] tmux new-session for ${tmuxSession} unconfirmed after ${SessionManager.NEW_SESSION_TIMEOUT_MS}ms (attempt ${attemptId}; lookup saw ${observed === null ? 'no session or no answer' : 'another attempt'}). A late session is left to duplicate-session handling.`);
+    throw new Error(`tmux session creation unconfirmed after ${Math.round(SessionManager.NEW_SESSION_TIMEOUT_MS / 1000)} s`);
+  }
+
+  /** Client wait for `tmux new-session` (spec §2.3): worst case on the thread is this plus the lookup. */
+  static NEW_SESSION_TIMEOUT_MS = 10_000;
+  /** Identity lookup after a new-session timeout, same 5 s as other tmux calls. */
+  static NEW_SESSION_LOOKUP_TIMEOUT_MS = 5_000;
+
   private telemetryIdentityEnvFlags(topicId?: number | 'platform' | null): string[] {
     const flags: string[] = [];
     const machineId = this.telemetryMachineId();
@@ -5263,7 +5308,7 @@ rm()  { "${shimRunner}" rm  "$@"; }
       // (its synchronous timing is part of the spawn contract) but still funnels
       // through withSyncOp so a drift during the blocking spawn is classed as an
       // event-loop BLOCK, not sleep.
-      withSyncOp(() => execFileSync(this.config.tmuxPath, this.captureLaunchRecord(headlessLaunchCapture, headlessBinaryPath, headlessSpec, options.thinkingMode, [
+      this.runBoundedNewSession(this.captureLaunchRecord(headlessLaunchCapture, headlessBinaryPath, headlessSpec, options.thinkingMode, [
         'new-session', '-d',
         '-s', tmuxSession,
         '-c', resolvedCwd,
@@ -5342,7 +5387,7 @@ rm()  { "${shimRunner}" rm  "$@"; }
         // After the blanking: the narrow memory-session token is the session's only credential.
         ...(options.memorySessionToken ? ['-e', `INSTAR_AUTH_TOKEN=${options.memorySessionToken}`] : []),
         ...headlessSpec.argv,
-      ], options.advisorModel), { encoding: 'utf-8' }));
+      ], options.advisorModel), tmuxSession, sessionId);
 
       // Increase tmux scrollback buffer for dashboard history support
       try {
@@ -5759,7 +5804,7 @@ rm()  { "${shimRunner}" rm  "$@"; }
       // §B: excluded from §A async conversion (spawn timing is contractual) but
       // funnels through withSyncOp so a drift during this blocking spawn reads as
       // an event-loop BLOCK, not sleep.
-      withSyncOp(() => execFileSync(this.config.tmuxPath, this.captureLaunchRecord(reroutedLaunchCapture, binaryPath, launchSpec, options.thinkingMode, [
+      this.runBoundedNewSession(this.captureLaunchRecord(reroutedLaunchCapture, binaryPath, launchSpec, options.thinkingMode, [
         'new-session', '-d',
         '-s', tmuxSession,
         '-c', resolvedCwd,
@@ -5829,7 +5874,7 @@ rm()  { "${shimRunner}" rm  "$@"; }
         // After the blanking, as on the headless lane: the memory-session token is the only credential.
         ...(options.memorySessionToken ? ['-e', `INSTAR_AUTH_TOKEN=${options.memorySessionToken}`] : []),
         ...launchSpec.argv,
-      ], options.advisorModel), { encoding: 'utf-8' }));
+      ], options.advisorModel), tmuxSession, sessionId);
 
       try {
         withSyncOp(() => execFileSync(this.config.tmuxPath, [
@@ -8960,7 +9005,7 @@ rm()  { "${shimRunner}" rm  "$@"; }
         console.log(`[SessionManager] Spawning interactive session "${tmuxSession}" (framework: ${framework})`);
       }
 
-      withSyncOp(() => execFileSync(this.config.tmuxPath, tmuxArgs, { encoding: 'utf-8' }));
+      this.runBoundedNewSession(tmuxArgs, tmuxSession, interactiveSessionId);
       interactiveTmuxCreated = true;
       this.retainFailedExitStatus(tmuxSession);
 
@@ -9557,7 +9602,7 @@ rm()  { "${shimRunner}" rm  "$@"; }
         tmuxArgs.push('--mcp-config', triageThreadline.claudeConfigPath);
       }
 
-      withSyncOp(() => execFileSync(this.config.tmuxPath, tmuxArgs, { encoding: 'utf-8' }));
+      this.runBoundedNewSession(tmuxArgs, tmuxSession, triageSessionId);
       this.retainFailedExitStatus(tmuxSession);
 
       // Increase tmux scrollback buffer for dashboard history support

@@ -208,6 +208,7 @@ import {
   LIFELINE_INGRESS_CALLER_SERVER_SELF,
 } from '../core/LifelineIngressSecret.js';
 import { configureSyncOpMarker, defaultInflightMarkerReader, flushSyncOpMirror } from '../core/InFlightSyncOpMarker.js';
+import { configureBlockingIntervalLog, withBlockingLabel } from '../core/BlockingIntervalLog.js';
 import { StateManager, SYSTEM_TOPIC_STATE_KEYS } from '../core/StateManager.js';
 import { StuckInputSentinel } from '../core/StuckInputSentinel.js';
 import { SessionRecoveryChannel } from '../core/SessionRecoveryChannel.js';
@@ -7196,7 +7197,7 @@ export async function startServer(options: StartOptions): Promise<void> {
           if (leaseMedium.medium !== 'local') {
             const gitSyncForDebounce = gitSyncRef;
             registrySyncDebouncer = new RegistrySyncDebouncer({
-              commitAndPush: (msg, paths) => gitSyncForDebounce.commitAndPush(msg, paths),
+              commitAndPush: (msg, paths) => withBlockingLabel('registry-sync', () => gitSyncForDebounce.commitAndPush(msg, paths)),
               registryAbsPath: coordinator.managers.identityManager.registryPath,
               isAuthoritative: () => coordinator.isAwake,
               debounceMs: seamlessness.registrySyncDebounceMs,
@@ -7275,8 +7276,8 @@ export async function startServer(options: StartOptions): Promise<void> {
             loadRegistry: () => idMgr.loadRegistry(),
             saveRegistry: (r) => idMgr.saveRegistry(r),
             registryAbsPath: idMgr.registryPath,
-            pullRebase: () => gs.pullRebase(),
-            commitAndPush: (msg, paths) => gs.commitAndPush(msg, paths),
+            pullRebase: () => withBlockingLabel('lease.store', () => gs.pullRebase()),
+            commitAndPush: (msg, paths) => withBlockingLabel('lease.store', () => gs.commitAndPush(msg, paths)),
             localCommitIsFinal: () => !!config.multiMachine?.leaseSelfHeal?.soloCaptainHold?.enabled
               && survivorMayHold() && gitLeaseHasNoRemote(config.projectDir) === true,
             hasNoRemote: () => gitLeaseHasNoRemote(config.projectDir),
@@ -8045,6 +8046,11 @@ export async function startServer(options: StartOptions): Promise<void> {
     configureSyncOpMarker({
       stateDir: config.stateDir,
       callTimeoutMs: config.monitoring?.tmuxResilience?.asyncHotPath?.timeoutMs,
+    });
+    // Freeze diagnosis (lease-git-off-event-loop §2.1): dev-gated, read at boot. Server process only,
+    // so CLI commands never record or print. Signal only — see BlockingIntervalLog.
+    configureBlockingIntervalLog({
+      enabled: resolveDevAgentGate((config.monitoring as { blockingDiagnosis?: boolean } | undefined)?.blockingDiagnosis, config),
     });
     // The late-bound notify sink — set in the §C wiring block once telegram exists. Until
     // then (and on a non-telegram install) it is a no-op, so an early episode is dropped

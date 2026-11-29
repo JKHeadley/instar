@@ -15,3 +15,5 @@ This smaller change, due Tuesday 1 December, does three things:
 Reviewers also found a real safety bug in today's code: a machine deciding to take over could override a holder that had renewed a moment earlier. Fixing it safely turned out to touch the same shared parts as the bigger plan, so it gets its own small change, due 3 December, with everything the reviewers found as its starting point.
 
 The merge fix and the session-start limit go to every machine at once, without a switch: one keeps the newest renewal, the other limits a wait that had none. The note-taking starts on development machines, and goes to every machine after a review on 15 December, once a test has shown it names a deliberately caused freeze correctly, a measurement has shown it costs almost nothing, and it has caught real gaps on development machines. Undoing it is an ordinary release revert, and nothing is left behind.
+
+The bigger plan (moving the lease's git work into the background on its own separate place in git) is tracked as CMT-083, and the takeover fix as CMT-088.
