@@ -17,3 +17,9 @@ Tier 1: one data line, no code, no capability and no migration.
 
 ## Tests
 feature-ladders-coverage, MaturationLadder and feature-delivery-completeness pass.
+
+## Second-pass review
+
+**Reviewer:** Sonnet 5.5 independent subagent (no author context), CONCUR at staged tree d2f0df29a761bae1d788e70283742165defcc4ea
+
+**Repair-lane second pass (2026-11-28):** an independent reviewer subagent (Sonnet 5.5, no author context) re-read the 2026-11-27 dissent, which said the spec carried no approved decision. CONCUR at staged tree `d2f0df29a761bae1d788e70283742165defcc4ea`. The spec now carries `approved: true` under Rule 82, per the Chief of Staff ruling of 2026-11-28 15:52 PT. Its provenance is stated honestly: the recorded id 4585561398643510, wording from a transcript summary rather than verbatim, and no reservation found. No constitution text or protected path is touched.

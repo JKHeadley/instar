@@ -743,12 +743,12 @@ export const LOCAL_VERIFY_MAIN_RED_HOLD_CLAUDEMD_LINE = '- Local Verify main-red
 /** docs/specs/local-verify-peer-works-through-restart.md Visibility: the phrase `migrateClaudeMd` rewrites in existing agents. */
 export const LOCAL_VERIFY_PEERS_OLD_EPOCH_PHRASE = '(same attempt id, PR, head, base, verifier version, policy and lease epoch).';
 export const LOCAL_VERIFY_PEERS_NEW_EPOCH_PHRASE = '(same attempt id, PR, head, base, verifier version, policy and lease epoch, or, when `monitoring.localVerify.peerWorksThroughRestart.enabled` is on, a later epoch of this machine\'s unbroken holding; that setting is also the off switch).';
-export const LOCAL_VERIFY_PEERS_CLAUDEMD_LINE = '- Local Verify peer verifiers: a second machine can run single PR verifies the serving-lease holder hands it, and the holder imports the record only if it answers exactly that hand-off (same attempt id, PR, head, base, verifier version, policy and lease epoch, or, when `monitoring.localVerify.peerWorksThroughRestart.enabled` is on, a later epoch of this machine\'s unbroken holding; that setting is also the off switch). Turn a machine into a peer with `monitoring.localVerify.enabled: true` + `monitoring.localVerify.peer.enabled: true` (a peer needs no source checkout and never merges); list it on the holder in `monitoring.localVerify.peers` (`[{"machineId": "…", "url": "http://…:4042"}]`, at most 2). Before activation, confirm GET /local-verify/peer-status accepts the coordinator API token; paired machines can use different local tokens, so a 401 or 403 means this peer cannot be enabled. `GET /local-verify` → `peers` (configured peers, breaker state, reserved entries); on the peer `GET /local-verify/peer-status`. A peer that fails 3 times in a row is skipped for 30 min (one `local-verify:peer-breaker:<machineId>` item). When the user asks "why did that PR\'s verify run on the other machine?" or "is the second verifier working?" → read `peers` and the audit (`peer-dispatch`, `peer-imported`, `peer-record-rejected`).';
+export const LOCAL_VERIFY_PEERS_CLAUDEMD_LINE = '- Local Verify peer verifiers: up to three remote machines can each run one PR verification at a time, and the holder imports the record only if it answers exactly that hand-off (same attempt id, PR, head, base, verifier version, policy and lease epoch, or, when `monitoring.localVerify.peerWorksThroughRestart.enabled` is on, a later epoch of this machine\'s unbroken holding; that setting is also the off switch). Turn a machine into a peer with `monitoring.localVerify.enabled: true` + `monitoring.localVerify.peer.enabled: true` (a peer needs no source checkout and never merges); list it on the holder in `monitoring.localVerify.peers` (`[{"machineId": "…", "url": "http://…:4042"}]`, at most 3). Before activation, confirm GET /local-verify/peer-status accepts the coordinator API token; paired machines can use different local tokens, so a 401 or 403 means this peer cannot be enabled. `GET /local-verify` → `peers` (configured peers, breaker state, reserved entries); on the peer `GET /local-verify/peer-status`. A peer that fails 3 times in a row is skipped for 30 min (one `local-verify:peer-breaker:<machineId>` item). When the user asks "why did that PR\'s verify run on the other machine?" or "is the peer verifier working?" → read `peers` and the audit (`peer-dispatch`, `peer-imported`, `peer-record-rejected`).';
 /**
  * Local Verify merge-throughput overflow — the awareness line appended to an existing CLAUDE.md's
  * Local Verify section (`migrateClaudeMd`, content-sniffed on its own phrase).
  */
-export const LOCAL_VERIFY_THROUGHPUT_OVERFLOW_CLAUDEMD_LINE = '- Local Verify throughput overflow: a PR labelled `merge-throughput` is admitted even when the queue is full (10), up to 5 extra entries, so its priority applies at once; an ordinary PR still answers `queue-full`. When a labelled PR answers `queue-full`, the overflow is full too: wait for an entry to finish and request it again.';
+export const LOCAL_VERIFY_THROUGHPUT_OVERFLOW_CLAUDEMD_LINE = '- Local Verify throughput overflow: a PR labelled `merge-throughput` is admitted even when the queue reaches its configured cap (default 10), up to 5 extra entries, so its priority applies at once; an ordinary PR still answers `queue-full`. When a labelled PR answers `queue-full`, the overflow is full too: wait for an entry to finish and request it again.';
 
 /**
  * Local Verify fail-fast — the awareness line appended to an existing CLAUDE.md's Local Verify
@@ -8090,7 +8090,7 @@ if [[ "$ACTIVE" != "true" ]]; then`;
     // for anchor-compatible recent revisions so stock-derived customizations survive.
     // Older canonical stock bytes use the exact historical SHA-256 allowlist;
     // every unknown layout is refused rather than overwritten.
-    const upgradeVaultAuthResolve = (): void => {
+    const upgradeStockStopHook = (marker: string, label: string, stockHashes: readonly string[]): void => {
       // Marker bumped `PREPARATION_CARRIER` → `VAULT_AUTH_RESOLVE`: every server
       // call in the bundled hook now resolves the bearer token vault-aware
       // (config string first, else the encrypted vault via secret-get.mjs). On a
@@ -8098,17 +8098,15 @@ if [[ "$ACTIVE" != "true" ]]; then`;
       // placeholder and every hook call 403'd. Exact-stock replacement only;
       // customized hook bytes remain untouched.
       const relPath = '.claude/skills/autonomous/hooks/autonomous-stop-hook.sh';
-      const label = 'skills/autonomous/hooks/autonomous-stop-hook.sh (vault-aware bearer-token resolution)';
       try {
         const deployed = path.join(this.config.projectDir, ...relPath.split('/'));
         if (!fs.existsSync(deployed)) return;
         const current = fs.readFileSync(deployed, 'utf8');
-        if (current.includes('VAULT_AUTH_RESOLVE')) return; // already current — idempotent
+        if (current.includes(marker)) return; // already current — idempotent
         const currentSha256 = crypto.createHash('sha256').update(current).digest('hex');
-        const stock = currentSha256 === AUTONOMOUS_STOP_HOOK_PREPARATION_CARRIER_SHA256
-          || (AUTONOMOUS_STOP_HOOK_STOCK_SHA256 as readonly string[]).includes(currentSha256);
+        const stock = stockHashes.includes(currentSha256);
         if (!stock) {
-          result.skipped.push(`${relPath}: customized or unknown layout — left untouched (no exact stock hash for vault-auth upgrade)`);
+          result.skipped.push(`${relPath}: customized or unknown layout — left untouched (no exact stock hash for ${marker} upgrade)`);
           return;
         }
         const bundled = path.join(__dirname, '..', '..', ...relPath.split('/'));
@@ -8117,8 +8115,8 @@ if [[ "$ACTIVE" != "true" ]]; then`;
           return;
         }
         const next = fs.readFileSync(bundled, 'utf8');
-        if (!next.includes('VAULT_AUTH_RESOLVE')) {
-          result.errors.push(`${relPath} migration: bundled hook lacks VAULT_AUTH_RESOLVE`);
+        if (!next.includes(marker)) {
+          result.errors.push(`${relPath} migration: bundled hook lacks ${marker}`);
           return;
         }
         const tempPath = `${deployed}.vault-auth.${process.pid}.${randomUUID()}.tmp`;
@@ -8144,9 +8142,18 @@ if [[ "$ACTIVE" != "true" ]]; then`;
     // autonomous record no longer masks the bounded continuation authority.
     // Exact-stock replacement only; customized hook bytes remain untouched.
     upgradePreparationCarrier();
-    // Marker bumped `PREPARATION_CARRIER` → `VAULT_AUTH_RESOLVE` (hook): see
-    // upgradeVaultAuthResolve above — vault-aware bearer-token resolution.
-    upgradeVaultAuthResolve();
+    // Marker bumped `PREPARATION_CARRIER` → `VAULT_AUTH_RESOLVE` (hook): vault-aware
+    // bearer-token resolution upgrades proven stock copies.
+    upgradeStockStopHook(
+      'VAULT_AUTH_RESOLVE',
+      'skills/autonomous/hooks/autonomous-stop-hook.sh (vault-aware bearer-token resolution)',
+      [AUTONOMOUS_STOP_HOOK_PREPARATION_CARRIER_SHA256, ...AUTONOMOUS_STOP_HOOK_STOCK_SHA256],
+    );
+    upgradeStockStopHook(
+      'AUTONOMOUS_EXPLICIT_DEADLINE',
+      'skills/autonomous/hooks/autonomous-stop-hook.sh (explicit run deadline)',
+      ['a7193fff6de4134653b7eb7658814f5e7cea222ea610a4cccd3b7a9318d9e486'],
+    );
     // setup-autonomous.sh marker bumped through `W32_PREPARING_LIVENESS`: the bundled
     // setup now ALSO auto-delegates to native /goal for CODEX agents (the prior native /goal
     // wiring was gated on `claude --version >= 2.1.139`, which is empty for a codex agent, so
@@ -14052,6 +14059,19 @@ The server runs the full test suite on the exact code a pull request would merge
       patched = true;
       result.upgraded.push('CLAUDE.md: added Local Verify peer-verifier awareness');
     }
+    const updatedPeerCapacity = content.replace(
+      /^(- (?:\*\*Peer verifiers \(a second machine\)\.\*\*|Local Verify peer verifiers:)[^\n]*?monitoring\.localVerify\.peers` \([^\n)]*?at most )2(\)[^\n]*)$/gm,
+      (_line, before: string, after: string) => (before + '3' + after)
+        .replace('Peer verifiers (a second machine)', 'Peer verifiers')
+        .replace(/a second machine can run single PR verifies the serving-lease holder hands it/i,
+          (old: string) => `${old.startsWith('A') ? 'Up' : 'up'} to three remote machines can each run one PR verification at a time`)
+        .replace('is the second verifier working?', 'is the peer verifier working?'),
+    );
+    if (updatedPeerCapacity !== content) {
+      content = updatedPeerCapacity;
+      patched = true;
+      result.upgraded.push('CLAUDE.md: documented the three-peer Local Verify limit');
+    }
     // local-verify-peer-works-through-restart (Visibility): the peer line in existing agents still says a
     // record needs "the same … lease epoch". Rewrite that one phrase; content-sniffed on the setting key.
     if (content.includes(LOCAL_VERIFY_PEERS_OLD_EPOCH_PHRASE) && !content.includes('monitoring.localVerify.peerWorksThroughRestart.enabled')) {
@@ -14069,11 +14089,21 @@ The server runs the full test suite on the exact code a pull request would merge
       patched = true;
       result.upgraded.push('CLAUDE.md: small Mac verification awareness names both worker settings');
     }
+
     // local-verify merge-throughput overflow: a labelled PR is admitted past a full queue.
     if (content.includes('/local-verify') && !content.includes('Local Verify throughput overflow')) {
       content += '\n' + LOCAL_VERIFY_THROUGHPUT_OVERFLOW_CLAUDEMD_LINE + '\n';
       patched = true;
       result.upgraded.push('CLAUDE.md: added Local Verify merge-throughput overflow awareness');
+    }
+    const updatedOverflowCapacity = content.replace(
+      /^(- Local Verify throughput overflow:[^\n]*?)when the queue is full \(10\), up to 5 extra entries/gm,
+      '$1when the queue reaches its configured cap (default 10), up to 5 extra entries',
+    );
+    if (updatedOverflowCapacity !== content) {
+      content = updatedOverflowCapacity;
+      patched = true;
+      result.upgraded.push('CLAUDE.md: clarified the default Local Verify admission limit');
     }
     // local-verify fail-fast: a PR verify stops its other lanes once one lane has a real failure.
     if (content.includes('/local-verify') && !content.includes('monitoring.localVerify.failFast')) {
@@ -25389,16 +25419,18 @@ process.stdin.on('end', async () => {
     const toolSegments = parts.slice(2);
     const toolTokens = toolSegments[toolSegments.length - 1].split('_').filter(Boolean);
     const readVerb = /^(get|list|search|fetch|check|read|view|describe|show|count|query|find|status)$/;
-    const hasReadVerb = readVerb.test(toolTokens[0] || '')
-      || (toolSegments.length === 1 && toolTokens[0] === 'github' && readVerb.test(toolTokens[1] || ''));
+    const verb = toolTokens[toolSegments.length === 1 && toolTokens[0] === 'github' ? 1 : 0] || '';
+    const isGithubPr = service === 'codex_apps' && /^(github_(create|update|merge)_pull_request)$/.test(action);
+    const mutationName = isGithubPr ? verb : '';
+    const deletePrefix = /^(delete|remove|trash|purge|destroy|drop|clear)/;
+    const writePrefix = /^(send|create|post|write|add|insert|new|compose|publish)/;
+    const modifyPrefix = /^(update|modify|edit|patch|rename|move|change|set|toggle|enable|disable)/;
     let mutability = 'modify';
-    if (/^(delete|remove|trash|purge|destroy|drop|clear)/.test(action)) {
+    if (deletePrefix.test(action) || deletePrefix.test(mutationName)) {
       mutability = 'delete';
-    } else if (/^(send|create|post|write|add|insert|new|compose|publish)/.test(action)) {
+    } else if (writePrefix.test(action) || writePrefix.test(mutationName)) {
       mutability = 'write';
-    } else if (/^(update|modify|edit|patch|rename|move|change|set|toggle|enable|disable)/.test(action)) {
-      mutability = 'modify';
-    } else if (!hasMutatingPart && hasReadVerb) {
+    } else if (!modifyPrefix.test(action) && !hasMutatingPart && readVerb.test(verb)) {
       mutability = 'read';
     }
 
@@ -25429,9 +25461,13 @@ process.stdin.on('end', async () => {
     // Typing into or filling a browser form can be signing in, which never inherits a legacy grant
     // (decision 15): when the server cannot judge it, it does not pass.
     const maySignIn = service === 'playwright' && (action === 'browser_type' || action === 'browser_fill_form');
+    // PR creation needs live policy reconciliation and PR merge has an approval floor.
+    const requiresLivePrAdmission = isGithubPr;
     const passesWhenUnreachable = () => !journeyImported
-      || (!maySignIn && mutability === 'read' && (serviceAllLegacy || readNames.includes(toolName)))
-      || (!maySignIn && legacyKinds.includes(service + '.' + mutability));
+      || (!maySignIn && !requiresLivePrAdmission && (
+        (mutability === 'read' && (serviceAllLegacy || readNames.includes(toolName)))
+        || legacyKinds.includes(service + '.' + mutability)
+      ));
 
     // Read operations fast-path (today's behaviour, and services whose kinds are all legacy).
     if (mutability === 'read' && (!journeyImported || serviceAllLegacy || readNames.includes(toolName))) {
@@ -25440,9 +25476,11 @@ process.stdin.on('end', async () => {
 
     // Classify reversibility
     let reversibility = 'reversible';
-    if (/^(send|publish|post|destroy|purge|drop)/.test(action)) {
+    const irreversiblePrefix = /^(send|publish|post|destroy|purge|drop)/;
+    const partialPrefix = /^(delete|remove|trash)/;
+    if ((isGithubPr && action === 'github_merge_pull_request') || irreversiblePrefix.test(action) || irreversiblePrefix.test(mutationName)) {
       reversibility = 'irreversible';
-    } else if (/^(delete|remove|trash)/.test(action)) {
+    } else if (partialPrefix.test(action) || partialPrefix.test(mutationName)) {
       reversibility = 'partially-reversible';
     }
 

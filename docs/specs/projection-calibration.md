@@ -4,7 +4,7 @@ slug: projection-calibration
 author: echo
 parent-principle: "Decision Provenance & Outcome Review"
 eli16-overview: docs/specs/projection-calibration.eli16.md
-origin: "Telegram topic 144319, Justin 2026-11-17 13:48 PST (message 4585561398643510): start comparing projections with actual milestones for all Instar agents, record the conditions, make it its own project. Project topic 144374."
+origin: "Telegram topic 144319, Justin 2026-11-17 13:48 PST (recorded id 4585561398643510; wording from a transcript summary, not verbatim): start comparing projections with actual milestones for all Instar agents, record the conditions, make it its own project. Project topic 144374."
 lessons-engaged:
   - "Structure beats Willpower (actuals come from external events, not memory; the calibration read is the response to recording an estimate)"
   - "Signal vs. Authority (the correction and the unrecorded-estimate note inform; nothing here blocks a message or rewrites an estimate)"
@@ -16,6 +16,9 @@ lessons-engaged:
   - "Never-Waste Feedback (a missed estimate becomes a number the next estimate reads)"
   - "Occam's Razor (review cut the activity meter, five check forms, the document and sentinel capture and the ranking)"
 review-convergence: "2026-11-17T22:35:19.289Z"
+approved: true
+approved-by: "echo (agent approval under 2.0 Rule 82, Agent Proposes, Operator Approves; Chief of Staff ruling 2026-11-28 15:52 PT, agent message 20014037-9df6-4754-be5b-fbc951e5ce45): Justin's request of 17 Nov 13:48 PT (recorded id 4585561398643510; wording from a transcript summary, not verbatim; no reservation found); spec converged in 5 rounds"
+approved-via: "Justin's request of 2026-11-17 13:48 PST in Telegram topic 144319 (recorded id 4585561398643510). No verbatim copy survives: the Studio's topic log for 144319 starts after 17 Nov, and attribution/trace has no row. The wording is from a transcript summary, the Mama PC scrollback holds agent replies acknowledging it, and nothing shows the approval was reserved. Converged after 5 review rounds with cross-model review (docs/specs/reports/projection-calibration-convergence.md). Touches no constitution text and no protected path, so the approval is the agent's under Rule 82. Revertible if Justin says otherwise."
 review-iterations: 5
 review-completed-at: "2026-11-17T22:35:19.289Z"
 review-report: "docs/specs/reports/projection-calibration-convergence.md"
