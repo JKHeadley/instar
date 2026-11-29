@@ -287,10 +287,15 @@ export interface RankResult {
   fableNoRoom: boolean;
 }
 
-/** Weekly allowance expires independently of the short window. Unknown or
- * rolled dates never become an urgent deadline. Eligibility stays with callers. */
-export function compareCodexWeeklyReset(a: SubscriptionAccount, b: SubscriptionAccount, nowMs: number): number {
-  if (a.framework !== CODEX_CLI_FRAMEWORK || b.framework !== CODEX_CLI_FRAMEWORK) return 0;
+/** Weekly allowance expires independently of the short window, and unused weekly room is lost
+ * at the reset. So among accounts of ONE framework, the one whose weekly window resets soonest
+ * ranks first: accounts run out in reset order and no expiring room is left unused (Codex since
+ * dcc90cfbb4; Claude too since the operator asked for it, topic 144201, 2026-11-29). Accounts of
+ * different frameworks never compare. Unknown or rolled dates never become an urgent deadline.
+ * Eligibility (soft threshold, 5-hour window, Fable room, freshness) stays with callers: this only
+ * orders accounts that are already usable. */
+export function compareWeeklyReset(a: SubscriptionAccount, b: SubscriptionAccount, nowMs: number): number {
+  if (a.framework !== b.framework) return 0;
   const deadline = (account: SubscriptionAccount): number => {
     const week = windowNow(account.lastQuota, 'sevenDay', nowMs, { provider: account.provider });
     return isValidState(week.state) && week.resetsAtMs !== null ? week.resetsAtMs : Number.POSITIVE_INFINITY;
@@ -299,16 +304,32 @@ export function compareCodexWeeklyReset(a: SubscriptionAccount, b: SubscriptionA
   return first === second ? 0 : first < second ? -1 : 1;
 }
 
-function compareAssessments(modelClass: LaunchModelClass, fableFallback: boolean, nowMs: number, codexOnly: boolean) {
+/** Codex-only form, kept for the Codex wall-rescue path: 0 unless both accounts are Codex. */
+export function compareCodexWeeklyReset(a: SubscriptionAccount, b: SubscriptionAccount, nowMs: number): number {
+  if (a.framework !== CODEX_CLI_FRAMEWORK || b.framework !== CODEX_CLI_FRAMEWORK) return 0;
+  return compareWeeklyReset(a, b, nowMs);
+}
+
+/** True when every account shares one framework, so weekly-reset order is meaningful. */
+export function singleFramework(accounts: readonly SubscriptionAccount[]): boolean {
+  return accounts.every((a) => a.framework === accounts[0]?.framework);
+}
+
+function compareAssessments(modelClass: LaunchModelClass, fableFallback: boolean, nowMs: number, sameFramework: boolean) {
   return (x: AccountAssessment, y: AccountAssessment): number => {
     if (x.tier !== y.tier) return x.tier === 'measured' ? -1 : 1;
-    const resetOrder = codexOnly ? compareCodexWeeklyReset(x.account, y.account, nowMs) : 0;
-    if (resetOrder !== 0) return resetOrder;
+    // A Fable launch that found no account with Fable room is placed by Fable room first: that
+    // window is what it will hit, so its room outranks the weekly reset order.
     if (fableFallback) {
       const fx = x.fableRoom ?? -1;
       const fy = y.fableRoom ?? -1;
       if (fx !== fy) return fy - fx;
     }
+    // A known Fable launch binds on its Fable window, whose reset the weekly order does not see,
+    // so it keeps ranking by score (which already weighs Fable room); every other launch goes in
+    // weekly reset order.
+    const resetOrder = sameFramework && modelClass !== 'fable' ? compareWeeklyReset(x.account, y.account, nowMs) : 0;
+    if (resetOrder !== 0) return resetOrder;
     if (x.score !== y.score) return y.score - x.score;
     if (modelClass === 'unknown') {
       const fx = x.fableRoom ?? -1;
@@ -366,7 +387,7 @@ export function rankAccounts(accounts: SubscriptionAccount[], opts: RankOptions)
       }
     }
   }
-  eligible.sort(compareAssessments(modelClass, fableNoRoom, opts.nowMs, eligible.every((x) => x.account.framework === CODEX_CLI_FRAMEWORK)));
+  eligible.sort(compareAssessments(modelClass, fableNoRoom, opts.nowMs, singleFramework(eligible.map((x) => x.account))));
   return { ranked: eligible, modelClass, fableNoRoom };
 }
 
