@@ -147,6 +147,18 @@ describe('runShadowFoldOnStop', () => {
     expect(listFoldMarkers(h.stateDir)).toEqual([]);
   });
 
+  it('releases the live session when ownership is lost during the audit', async () => {
+    const h = harness();
+    h.d.coordinator.renew = () => false;
+    const row = await runSampled(h.d);
+    expect(row).toMatchObject({ outcome: 'aborted', reason: 'handoff-ownership-lost' });
+    expect(h.events).toContain('hold-released');
+    expect(h.events).toContain('inbound-released');
+    expect(h.events.some((event) => event.startsWith('answerer-spawn'))).toBe(false);
+    expect(listStagedFoldPackets(h.stateDir)).toEqual([]);
+    expect(listFoldMarkers(h.stateDir)).toEqual([]);
+  });
+
   it('switch off, another engine or a non-topic key ⇒ nothing at all', async () => {
     const h = harness();
     expect(await runShadowFoldOnStop({ ...h.d, enabled: () => false }, SESSION)).toBeNull();

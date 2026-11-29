@@ -118,6 +118,17 @@ describe('startShadowFoldRunner', () => {
     expect(awaitedReply).toBe(whole);
   });
 
+  it('cancels an armed reply when the runner stops', async () => {
+    const r = await transcriptRig();
+    r.fs.writeFileSync(r.file, r.line('assistant', 'prior turn'));
+    const armed = new Promise<void>((resolve) => { onArmed = resolve; });
+    r.stop();
+    await armed;
+    r.h.stop();
+    await r.settle();
+    expect(awaitedReply).toBeNull();
+  });
+
   it('a stale handoff, a late Stop from the previous turn and a tool-only turn never answer; the genuine reply then does', async () => {
     const r = await transcriptRig();
     r.fs.writeFileSync(r.file, r.line('assistant', '{"schema":"fold-handoff/1","stale":true}'));

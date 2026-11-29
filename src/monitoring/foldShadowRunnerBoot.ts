@@ -245,6 +245,7 @@ function lastEntryId(jsonl: string): string | null {
 export function startShadowFoldRunner(d: ShadowRunnerBootDeps): ShadowRunnerHandle {
   const now = d.now ?? Date.now;
   let inFlight: string | null = null;
+  let stopped = false;
   let runs = 0;
   let lastAt: number | null = null;
   /**
@@ -311,6 +312,7 @@ export function startShadowFoldRunner(d: ShadowRunnerBootDeps): ShadowRunnerHand
           const file = d.transcriptPath(raw);
           if (!file) throw new Error('reply-boundary-unknown: no transcript path');
           const offset = (await fs.promises.stat(file)).size; // a failed stat rejects: the runner does not inject
+          if (stopped) throw new Error('reply-boundary-unknown: runner stopped');
           const w = startWait(s, boundMs, onTick, marker);
           w.wait.expectedRequest = request;
           w.wait.offset = offset;
@@ -328,7 +330,7 @@ export function startShadowFoldRunner(d: ShadowRunnerBootDeps): ShadowRunnerHand
   };
 
   const trigger = (raw: RunnerSessionLike) => {
-    if (inFlight !== null || !d.enabled()) return; // one shadow fold per machine at a time; never queued
+    if (stopped || inFlight !== null || !d.enabled()) return; // one shadow fold per machine at a time; never queued
     const s = live(raw);
     if (!s || s.framework !== CLAUDE_CODE_FRAMEWORK) return;
     inFlight = s.topicKey;
@@ -393,7 +395,7 @@ export function startShadowFoldRunner(d: ShadowRunnerBootDeps): ShadowRunnerHand
   });
 
   return {
-    stop: () => { unsubscribe(); for (const w of [...waiters.values()]) w.resolve(null); },
+    stop: () => { stopped = true; unsubscribe(); for (const w of [...waiters.values()]) w.resolve(null); },
     status: () => ({ runs, inFlight, lastAt }),
   };
 }

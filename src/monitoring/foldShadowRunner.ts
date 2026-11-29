@@ -267,6 +267,9 @@ export async function runShadowFoldOnStop(d: ShadowRunnerDeps, s: LiveTopicSessi
       const check = checkSignals(handoff, sig.signals, sig.mergedNotMentioned);
       calls.FoldAudit++;
       const audit = await auditHandoff({ intelligence: d.intelligence }, { handoff, anchorText: inputs.anchorText, ledgerText: inputs.ledgerText, check });
+      if (d.now() >= expires || !d.coordinator.renew(s.topicKey, foldId, { generation: rec.generation })) {
+        return end('aborted', 'handoff-ownership-lost');
+      }
       if (audit.status === 'no-judge') return end('aborted', 'no-judge');
       if (audit.status === 'invalid') return end('aborted', `audit-invalid: ${audit.detail}`);
       const dropped = droppedDecisions(handoff, inputs.ledgerDecisions);
