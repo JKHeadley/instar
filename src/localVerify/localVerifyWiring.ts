@@ -43,8 +43,14 @@ export interface LocalVerifyConfigBlock {
   operatorGhLogin?: string;
   /** Post `instar/local-verify` statuses for real (default false: dry-run, the posts are only audited). */
   postStatuses?: boolean;
-  /** This machine may run verifies a coordinator hands it (spec local-verify-capacity.md Part D). Default off. */
-  peer?: { enabled?: boolean };
+  /**
+   * This machine may run verifies a coordinator hands it (spec local-verify-capacity.md Part D). Default off.
+   * `fenceSetHash` (test-machine-version-self-heal A2) is sha256 over the sorted ids of the active fence
+   * records in `state/local-verify/peer-fences.json`; written only with `enabled` by the fence route.
+   */
+  peer?: { enabled?: boolean; fenceSetHash?: string };
+  /** Line Steward knobs (docs/specs/test-machine-version-self-heal.md); `enabled` omitted follows the dev-agent gate. */
+  selfHeal?: import('./lineSteward/config.js').SelfHealConfigBlock;
   /** Explicitly calibrated verification-only policy for one small peer. Omit to disable. */
   smallPeerTrial?: import('./smallPeerMemory.js').SmallPeerTrialPolicy;
   /** Coordinator: hand `main` verifies to peers while main is healthy (default false; docs/specs/local-verify-main-on-peer.md). Read live. */
@@ -570,8 +576,12 @@ export function makePeerClient(authToken: string, agentId: string, fetchImpl: ty
     async status(peer) {
       const r = await call(`${peer.url}/local-verify/peer-status`, { method: 'GET' });
       if (!r || r.status !== 200 || !r.body || typeof r.body !== 'object') return null;
-      const b = r.body as PeerStatus & { enabled?: boolean };
-      if (b.enabled === false) return null;
+      const b = r.body as PeerStatus & { enabled?: boolean; serviceBuilt?: boolean };
+      // A disabled (fenced) peer, or one whose service was not built, ANSWERED: it is skipped for work,
+      // never a transport failure (test-machine-version-self-heal "Peer-status while disabled").
+      if (b.enabled === false || b.serviceBuilt === false) {
+        return { enabled: false, inFlight: null, verifierVersion: typeof b.verifierVersion === 'string' ? b.verifierVersion : 'disabled', policyHash: typeof b.policyHash === 'string' ? b.policyHash : '', slotBusy: true };
+      }
       if (typeof b.verifierVersion !== 'string' || typeof b.policyHash !== 'string' || typeof b.slotBusy !== 'boolean') return null;
       const hint = (b as { signerKeyHash?: unknown }).signerKeyHash;
       const trial = parseSmallPeerTrialPolicy(b.smallPeerTrial);
