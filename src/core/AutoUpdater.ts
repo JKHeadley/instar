@@ -860,6 +860,59 @@ export class AutoUpdater {
   }
 
   /**
+   * Install exactly `version` and request the planned restart (spec
+   * docs/specs/test-machine-version-self-heal.md B3 / A5, `POST /updates/apply-exact`).
+   * Owns `isApplying` (try-acquire: a contender gets `applier-busy`, never queues behind
+   * another install), the loop-breaker record and the restart handshake. Any pending restart
+   * deferral and its retry timer for a previous target are cancelled first, so no spurious boot
+   * onto the old target follows. The window is bypassed (a steward/job apply is deliberate);
+   * holds and the dampener are kept.
+   */
+  async applyExactVersion(version: string, opts: { reason: string; episodeId?: string }): Promise<
+    | { ok: true; previousVersion: string; newVersion: string; restartRequested: boolean }
+    | { ok: false; reason: 'applier-busy' | 'install-failed' | 'bad-version'; detail: string; previousVersion?: string }
+  > {
+    if (!/^\d+\.\d+\.\d+$/.test(version)) return { ok: false, reason: 'bad-version', detail: `not a release version: ${version.slice(0, 40)}` };
+    if (this.isApplying) return { ok: false, reason: 'applier-busy', detail: 'another install is in progress' };
+    this.isApplying = true;
+    this.updateActivationPendingSince = new Date().toISOString();
+    try {
+      // Cancel a deferral for a previous target and its in-memory retry timer.
+      if (this.restartDeferral?.active && this.restartDeferral.targetVersion !== version) {
+        console.log(`[AutoUpdater] apply-exact (${opts.reason}): cancelling the deferred restart to v${this.restartDeferral.targetVersion} in favour of v${version}`);
+        this.clearRestartDeferral();
+        this.deferralLifecycleGeneration += 1;
+      }
+      console.log(`[AutoUpdater] Applying exact version v${version} (${opts.reason}${opts.episodeId ? `, episode ${opts.episodeId}` : ''})...`);
+      const result = await this.updateChecker.installExactVersion(version);
+      if (!result.success) {
+        this.isApplying = false;
+        this.updateActivationPendingSince = null;
+        this.lastError = result.message;
+        this.saveState();
+        return { ok: false, reason: 'install-failed', detail: result.message, previousVersion: result.previousVersion };
+      }
+      this.lastApply = new Date().toISOString();
+      this.lastAppliedVersion = version;
+      this.pendingUpdate = null;
+      this.pendingUpdateDetectedAt = null;
+      this.coalescingUntil = null;
+      this.saveState();
+      this.isApplying = false;
+      const requestedBefore = this.lastRestartRequestedAt;
+      await this.gatedRestart(version, true, false);
+      // True only when THIS call requested the restart (not when the same-version cooldown or a hold declined it).
+      return { ok: true, previousVersion: result.previousVersion, newVersion: version, restartRequested: this.lastRestartRequestedVersion === version && this.lastRestartRequestedAt !== requestedBefore };
+    } catch (err) {
+      this.isApplying = false;
+      this.updateActivationPendingSince = null;
+      this.lastError = err instanceof Error ? err.message : String(err);
+      this.saveState();
+      return { ok: false, reason: 'install-failed', detail: this.lastError };
+    }
+  }
+
+  /**
    * Attempt restart with session-aware gating.
    * If sessions are active, defers and retries on a timer.
    * After max deferral, restarts regardless with warnings.

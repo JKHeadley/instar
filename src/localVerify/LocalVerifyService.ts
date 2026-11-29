@@ -3107,11 +3107,14 @@ export class LocalVerifyService {
           h.statusAt = this.now();
           h.status = st;
           if (!st) { this.peerFailure(peer, h, 'status-unreachable'); continue; }
+          // A disabled peer answered: reachable, so it clears the breaker; it takes no work (below).
+          if (st.enabled === false) { noteSuccess(h); continue; }
           this.borrowedCall('peer-status-read', (b) => b.onPeerStatus(peer, { ...(st.helperEvents ? { helperEvents: st.helperEvents } : {}), ...(st.wantsBaseline ? { wantsBaseline: true as const } : {}), ...(st.helpers ? { helpers: st.helpers } : {}) }), undefined);
         }
         const st = h.status;
         const trial = this.smallPeerPolicy(peer.machineId);
         if (trial && JSON.stringify(parseSmallPeerTrialPolicy(st?.smallPeerTrial)) !== JSON.stringify(trial)) continue;
+        if (st?.enabled === false) continue; // fenced: never offered work, never a skew row (the Line Steward names the fence)
         this.notePeerSkew(peer.machineId, h);
         if (!st || st.inFlight || st.slotBusy || st.verifierVersion !== this.cfg.verifierVersion || st.policyHash !== this.policyHash) continue;
         if (!this.peerPinned(peer.machineId, st.signerKeyHash)) continue; // SEC-113 D1: never burn a run whose answer could not be verified

@@ -1452,6 +1452,7 @@ ${SEMANTIC_LEARNINGS_REGISTRY_ROW}
 | Other agents on this machine? | \`GET /agents\` |
 | Behavioral issues logged while onboarding a framework? / the onboarding playbook? | \`GET /framework-issues\` (read-only) + \`/framework-issues/playbook?targetFramework=X\`; log a discovered issue with \`POST /framework-issues/observe\` (→ Lookup details) |
 | What is this topic pinned to (model/thinking/framework)? | \`GET /topic-profile/TOPIC_ID\` — no entry = the topic runs on defaults |
+| Is a test machine out of the verify line? / why is it not taking verify work? | \`GET /local-verify/out-of-line?scope=pool\` (each machine's reason codes, since when, what is being done) and \`GET /local-verify/skew?scope=pool\` (open skew rows and repair attempts); to take a machine out of the line, record a fence (\`POST /local-verify/peer/fence\` with a \`clearsWhen\`), never a bare config write |
 | Which browser profile holds account X? / what browser access do I have? | \`GET /playwright-profiles\` (full detail) + \`…/resolve?service=&identity=\` (pick one) — the Playwright Profile Registry; read it, never guess |
 | How do I create a dedicated Google browser profile without host-machine access? | Do it yourself: \`POST /playwright-profiles\` + \`POST /playwright-profiles/<id>/accounts\`, then /subscription-signin. Never ask the operator to access the machine (→ Lookup details) |
 | Why/when did this topic's pin change? | \`logs/topic-profile-changes.jsonl\` (per-change audit) |

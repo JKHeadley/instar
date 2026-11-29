@@ -2812,6 +2812,28 @@ export function migrateConfigIdleKillVetoBackoffDefault(config: Record<string, u
 }
 
 /**
+ * Line Steward defaults (docs/specs/test-machine-version-self-heal.md, Maturation plan "fleet"):
+ * `monitoring.localVerify.selfHeal` is written once, without `enabled` (the dev-agent gate decides),
+ * and only when the agent has a `monitoring.localVerify` block at all. Never touches `peer`.
+ * Returns true iff the block was written.
+ */
+export function migrateConfigLineStewardDefaults(config: Record<string, unknown>): boolean {
+  const monitoring = config.monitoring as Record<string, unknown> | undefined;
+  if (!monitoring || typeof monitoring !== 'object' || Array.isArray(monitoring)) return false;
+  const lv = monitoring.localVerify as Record<string, unknown> | undefined;
+  if (!lv || typeof lv !== 'object' || Array.isArray(lv)) return false;
+  if (Object.prototype.hasOwnProperty.call(lv, 'selfHeal')) return false;
+  lv.selfHeal = {
+    // enabled OMITTED — resolveDevAgentGate decides (live-on-dev / dark-on-fleet).
+    closeHysteresisMs: 300_000, attemptSpacingMs: 600_000, retryBackoffMs: [3_600_000, 14_400_000, 86_400_000],
+    reminderBackoffMs: [7_200_000, 21_600_000, 86_400_000], maxDailyReminders: 3, flappingEpisodes: 3, flappingWindowMs: 86_400_000,
+    tickMs: 60_000, advertFreshnessBeats: 3, restartHoldMaxMs: 7_200_000, untilHorizonDays: 30, attemptsKept: 20, ringKeep: 50,
+    ringCeiling: 300, ackExpiryMs: 86_400_000, noteMaxChars: 200, attemptBodyMaxBytes: 8192, maxActiveFences: 16, outOfLineAlarmMs: 1_800_000,
+  };
+  return true;
+}
+
+/**
  * Skill-learning sentinel config defaults (docs/specs/skill-learning-sentinel.md
  * §3, frontloaded decision 20). Adds the whole `monitoring.skillLearning` block
  * ONLY when absent — never a partial rewrite of an operator's block. The values
@@ -20035,6 +20057,10 @@ An agent created in a temporary folder (\`/tmp\`, \`/private/tmp\`, \`/var/folde
       result.upgraded.push('config.json: added monitoring.idleKillVetoBackoff default (cooldownMs:1800000, escalateAfterEpisodes:6; enabled omitted — dev-agent gate decides)');
     } else {
       result.skipped.push('config.json: monitoring.idleKillVetoBackoff already present');
+    }
+    if (migrateConfigLineStewardDefaults(config)) {
+      patched = true;
+      result.upgraded.push('config.json: Line Steward (monitoring.localVerify.selfHeal) defaults added; enabled follows the dev-agent gate');
     }
 
     if (patched) {
