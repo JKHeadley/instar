@@ -1,0 +1,20 @@
+{
+  "version": 2,
+  "slug": "maturation-dated-owner-lint",
+  "sessionId": "c2e3a9d9-18a2-4ed3-a83d-fdb4ded5a83b",
+  "timestamp": "2026-11-29T11:22:48.181Z",
+  "artifactPath": "upgrades/side-effects/maturation-dated-owner-lint.md",
+  "artifactSha256": "6342a0008c027c364e5d1a00c29206abec497a6cdb48304324d70c0e41f50d61",
+  "coveredFiles": [
+    "docs/specs/maturation-dated-owner-lint.eli16.md",
+    "scripts/lint-maturation-dated-owner.mjs",
+    "upgrades/side-effects/maturation-dated-owner-lint.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Wording only: a first name replaced by 'the operator' in the plain-English companion (3 lines) and one comment in the lint script, plus a dated addendum in the side-effects artifact; no behaviour changes, a revert undoes it. Asked by Project Alignment's daily review (0e87fe86). Fresh independent reviewer concurred on the two-file diff (sha256 ed3d668e4493c657408ee9369daf793a57a7b57d8d0839c27656cb658cfc9d58).",
+  "eli16Path": "docs/specs/maturation-dated-owner-lint.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/maturation-dated-owner-lint.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

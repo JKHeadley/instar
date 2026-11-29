@@ -7,7 +7,7 @@
  *
  * ── Why this exists ────────────────────────────────────────────────────────
  * Clause (h): "A ladder entry whose next rung has no owner or no due date must fail the build the
- * same way a missing entry does." The dated-owner half is Justin's directive (topic 139880,
+ * same way a missing entry does." The dated-owner half is the operator's directive (topic 139880,
  * 2026-11-06). Before this check, no entry in src/data/feature-ladders.json carried an owner or a
  * due date, so a dark rung could wait forever with nobody named to decide it.
  *
