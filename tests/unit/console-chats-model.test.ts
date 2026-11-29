@@ -638,3 +638,34 @@ describe('quick-page payload diff (telegram-slack-change-feed)', () => {
     expect(m.rebuildQuickPage(previous, data)).toEqual({ data, cache: null });
   });
 });
+
+describe('agent message origin line', () => {
+  it('uses the server line only for recorded, visible agent messages', () => {
+    const origin = { recorded: true, display: { enabled: true, machine: true, harness: true, model: true }, line: 'echo · Mama PC · Codex · gpt-6.2-sol' };
+    expect(m.bubble('telegram', { messageId: 9000, fromUser: false, origin })?.originLine).toBe(origin.line);
+    expect(m.bubble('telegram', { messageId: 9000, fromUser: true, origin })?.originLine).toBeNull();
+    const row = { eventId: 'sample', role: 'agent', origin };
+    expect(m.bubble('app', row)?.originLine).toBe(origin.line);
+    expect(m.bubble('app', { ...row, role: 'operator' })?.originLine).toBeNull();
+    expect(m.bubble('slack', { ...row, role: 'participant' })?.originLine).toBeNull();
+    for (const hidden of [{ ...origin, line: '' }, { ...origin, display: { enabled: false } }, { ...origin, recorded: null }]) {
+      expect(m.bubble('app', { ...row, origin: hidden })?.originLine).toBeNull();
+    }
+  });
+
+  it('keeps a pool attribution after a local miss and clears it when display switches change', () => {
+    const display = { enabled: true, machine: true, harness: true, model: true };
+    const origin = { recorded: true, display, line: 'echo · Studio' };
+    const row = { messageId: 9000, fromUser: false };
+    const pool = m.bubble('telegram', { ...row, origin })!;
+    const miss = { recorded: null, reason: 'other-machine', display, line: '' };
+    const local = m.bubble('telegram', { ...row, origin: miss })!;
+    expect(m.mergeBubbles([pool], [local])[0].originLine).toBe(origin.line);
+    const newer = m.bubble('telegram', {
+      ...row, messageId: 9001, origin: { ...miss, display: { ...display, model: false } },
+    })!;
+    expect(m.mergeBubbles([pool], [newer]).find(bubble => bubble.id === pool.id)?.originLine).toBeNull();
+    const malformed = m.bubble('telegram', { ...row, origin: { ...origin, line: 'echo\u202eStudio' } })!;
+    expect(malformed.originLine).toBeNull();
+  });
+});

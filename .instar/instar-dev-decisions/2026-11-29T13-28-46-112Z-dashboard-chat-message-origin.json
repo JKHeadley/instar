@@ -1,0 +1,98 @@
+{
+  "ts": "2026-11-29T13:28:46.112Z",
+  "slug": "dashboard-chat-message-origin",
+  "headCommit": "6e788c5412216a7d73ba369228acd06a650573b5",
+  "suggestedTier": 2,
+  "declaredTier": null,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 3,
+  "loc": 74,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "dashboard/console/chats-model.js",
+      "dashboard/console/chats.js",
+      "dashboard/console/console.css"
+    ],
+    "addedLines": 70,
+    "deletedLines": 4
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "missing",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-11-29T13-28-03-967Z-dashboard-chat-message-origin-00c6258e.json",
+      "hash": "b5940fdf21188f12becc3253be3b9e3ab9c5950b",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/dashboard-chat-message-origin.md",
+      "hash": "3ee18ea51f9659825e770a956d3f3f69495ee205",
+      "stagedHash": "3ee18ea51f9659825e770a956d3f3f69495ee205"
+    },
+    "spec": {
+      "path": "docs/specs/message-origin-all-platforms.md",
+      "hash": "ca5dcfb23a7a6becfb3033cc93eb8b4e040e728d",
+      "stagedHash": "ca5dcfb23a7a6becfb3033cc93eb8b4e040e728d",
+      "staged": false,
+      "convergenceReport": {
+        "path": "docs/specs/reports/message-origin-all-platforms-convergence.md",
+        "stagedHash": "6816357b5d7c70c248ae8c276c952e4c089dc367"
+      }
+    },
+    "template": "a33b7e354c2b936bb350305efddc4de1f6e1d658",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 394
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 973
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 343
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "dashboard/console/chats-model.js",
+        "added": 66,
+        "deleted": 2,
+        "baseBlob": "7b9df20f354ef497e316630b0fc1e865e22aaa6d",
+        "stagedBlob": "8fc21d43631bef9fc83b477ff72825a213e0ffc2"
+      },
+      {
+        "path": "dashboard/console/chats.js",
+        "added": 3,
+        "deleted": 2,
+        "baseBlob": "2f0fa4201e9bebe8be37d18ca5138511e60dcf20",
+        "stagedBlob": "c2f9a8bbbe8e9230fe2f5d9dd00bb95aaacc1d1c"
+      },
+      {
+        "path": "dashboard/console/console.css",
+        "added": 1,
+        "deleted": 0,
+        "baseBlob": "87b4f1d2c8e115b721339a3809658dc0d27bb8d7",
+        "stagedBlob": "489da1163d8a87fbd77ffb99239c9396a23175d4"
+      }
+    ]
+  }
+}

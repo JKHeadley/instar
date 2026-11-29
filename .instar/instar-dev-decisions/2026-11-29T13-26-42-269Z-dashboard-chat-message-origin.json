@@ -1,0 +1,25 @@
+{
+  "ts": "2026-11-29T13:26:42.269Z",
+  "slug": "dashboard-chat-message-origin",
+  "headCommit": "6e788c5412216a7d73ba369228acd06a650573b5",
+  "suggestedTier": 2,
+  "declaredTier": null,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 3,
+  "loc": 74,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "dashboard/console/chats-model.js",
+      "dashboard/console/chats.js",
+      "dashboard/console/console.css"
+    ],
+    "addedLines": 70,
+    "deletedLines": 4
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "blocked"
+}

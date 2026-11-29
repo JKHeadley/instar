@@ -1,0 +1,22 @@
+{
+  "version": 2,
+  "slug": "dashboard-chat-message-origin",
+  "sessionId": "f82d45ef-9abd-4348-bf63-2e6d4f80da04",
+  "timestamp": "2026-11-29T13:28:03.967Z",
+  "artifactPath": "upgrades/side-effects/dashboard-chat-message-origin.md",
+  "artifactSha256": "0bb845e569690d21b475b87aea3ce0760ba3f897a065aae0d488beca529e67b3",
+  "specPath": "docs/specs/message-origin-all-platforms.md",
+  "coveredFiles": [
+    ".instar/instar-dev-decisions/2026-11-29T13-25-57-642Z-dashboard-chat-message-origin.json",
+    ".instar/instar-dev-decisions/2026-11-29T13-26-42-269Z-dashboard-chat-message-origin.json",
+    "dashboard/console/chats-model.js",
+    "dashboard/console/chats.js",
+    "dashboard/console/console.css",
+    "tests/unit/console-chats-model.test.ts",
+    "upgrades/next/dashboard-chat-message-origin.md",
+    "upgrades/side-effects/dashboard-chat-message-origin.md"
+  ],
+  "phase": "complete",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}
