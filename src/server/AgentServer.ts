@@ -345,7 +345,7 @@ import { WindowsDesktopHost, resolveWindowsDesktopVideo } from '../core/WindowsD
 import { windowsDesktopLocalSend } from '../core/WindowsDesktopLocalTransport.js';
 import { discoverWindowsDesktopCompanion } from '../core/WindowsDesktopCompanionDiscovery.js';
 import { readWindowsDesktopBootstrapStatus } from '../core/WindowsDesktopBootstrapStatus.js';
-import { desktopPeerRopes, fetchDesktopPeerOverRopes } from './desktopPeerRopeFetch.js';
+import { desktopPeerRopes, fetchDesktopPeerOverRopes, desktopOwnCheckReason, DESKTOP_CHECK_FAILURE_RE } from './desktopPeerRopeFetch.js';
 import { desktopRouteAccess } from './desktopRouteContext.js';
 import { parsePeerDesktopSetup, readBoundedText } from './desktopSetupRoutes.js';
 import type { DesktopHost } from '../core/DesktopHost.js';
@@ -1504,6 +1504,8 @@ export class AgentServer {
     releaseReadinessSentinel?: import('../monitoring/ReleaseReadinessSentinel.js').ReleaseReadinessSentinel;
     greenPrAutoMerger?: import('../monitoring/GreenPrAutoMerger.js').GreenPrAutoMerger;
     localVerify?: import('../localVerify/LocalVerifyService.js').LocalVerifyService;
+    /** Line Steward routes (test-machine-version-self-heal A5); absent ⇒ every steward route 503s. */
+    lineSteward?: import('../localVerify/lineSteward/lineStewardRoutes.js').LineStewardRouteDeps;
     localVerifyStatus?: import('../localVerify/StatusReconciler.js').StatusReconciler;
     localVerifyHelper?: import('../localVerify/helper/helperWiring.js').HelperRuntime;
     guardLatchStore?: import('../monitoring/GuardLatchStore.js').GuardLatchStore;
@@ -2846,11 +2848,15 @@ export class AgentServer {
           if (!this.directDesktopAccess) throw new Error('desktop-target-unavailable');
           const target = this.directDesktopAccess.targetInfo();
           let probe: Awaited<ReturnType<DirectDesktopAccess['probe']>>;
+          const checkStarted = Date.now();
           try {
             probe = await this.directDesktopAccess.probe();
-          } catch {
+          } catch (error) {
+            // A fixed word for the asking front's log, and the same line here.
+            const checkFailure = desktopOwnCheckReason(error);
+            console.warn(`[desktop] could not check this machine's desktop for a peer: ${checkFailure} after ${Date.now() - checkStarted} ms`);
             return { ...target, ready: false,
-              unavailableReason: DESKTOP_CHECK_FAILED_REASON };
+              unavailableReason: DESKTOP_CHECK_FAILED_REASON, checkFailure };
           }
           const reason = desktopProbeUnavailableReason(probe);
           return { ...target, ready: probe.ready,
@@ -6928,6 +6934,7 @@ export class AgentServer {
       releaseReadinessSentinel: options.releaseReadinessSentinel ?? null,
       greenPrAutoMerger: options.greenPrAutoMerger ?? null,
       localVerify: options.localVerify ?? null,
+      lineSteward: options.lineSteward ?? null,
       localVerifyStatus: options.localVerifyStatus ?? null,
       localVerifyHelper: options.localVerifyHelper ?? null,
       guardLatchStore: options.guardLatchStore ?? null,
@@ -7203,7 +7210,8 @@ export class AgentServer {
           },
           budgetMs: 3_000, connectCheckCapMs: 1_000, record: options.recordRopeResult,
         });
-        if (!response.ok) throw new Error('desktop-peer-unavailable');
+        // The status rides along so the front's log can say why (desktopPeerCheckReason).
+        if (!response.ok) throw Object.assign(new Error('desktop-peer-unavailable'), { status: response.status });
         const reader = response.body?.getReader();
         if (!reader) throw new Error('desktop-peer-response-empty');
         const chunks: Uint8Array[] = [];
@@ -7220,12 +7228,13 @@ export class AgentServer {
           chunks.push(value);
         }
         const raw = Buffer.concat(chunks.map(chunk => Buffer.from(chunk)), bytes).toString('utf8');
-        const result = JSON.parse(raw) as { machineId?: unknown; label?: unknown; ready?: unknown; unavailableReason?: unknown };
+        const result = JSON.parse(raw) as { machineId?: unknown; label?: unknown; ready?: unknown; unavailableReason?: unknown; checkFailure?: unknown };
         if (result.machineId !== machineId || typeof result.label !== 'string' || typeof result.ready !== 'boolean') {
           throw new Error('desktop-peer-identity-mismatch');
         }
         return { machineId, label: result.label.slice(0, 80), ready: result.ready,
-          ...(typeof result.unavailableReason === 'string' ? { unavailableReason: result.unavailableReason.slice(0, DESKTOP_PEER_REASON_MAX) } : {}) };
+          ...(typeof result.unavailableReason === 'string' ? { unavailableReason: result.unavailableReason.slice(0, DESKTOP_PEER_REASON_MAX) } : {}),
+          ...(typeof result.checkFailure === 'string' && DESKTOP_CHECK_FAILURE_RE.test(result.checkFailure) ? { checkFailure: result.checkFailure } : {}) };
       },
       selfUnblockRunStore: this.selfUnblockRunStore,
       selfUnblockChecklist: this.selfUnblockChecklist,

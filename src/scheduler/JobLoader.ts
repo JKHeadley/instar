@@ -17,6 +17,7 @@ import type { JobDefinition, JobPriority, ModelTier } from '../core/types.js';
 import { validJobDependencyPath } from '../core/JobDependency.js';
 import { THINKING_MODES } from '../core/topicProfileValidation.js';
 import { ADVISOR_MODELS } from '../core/advisorModel.js';
+import { CODE_MODE_SETTINGS } from '../core/jobCodeMode.js';
 import { loadAgentMdJobs, type AgentMdLoadResult, type LoadProblem } from './AgentMdJobLoader.js';
 
 const VALID_PRIORITIES: JobPriority[] = ['critical', 'high', 'medium', 'low'];
@@ -434,6 +435,10 @@ export function validateJob(job: unknown, index?: number): void {
   // Per-job advisor model (job-advisor-model): closed enum, fails at load.
   if (j.advisorModel !== undefined && !(ADVISOR_MODELS as readonly unknown[]).includes(j.advisorModel)) {
     throw new Error(`${prefix}: "advisorModel" must be one of ${ADVISOR_MODELS.join(', ')}`);
+  }
+  // Per-job Code Mode (job-code-mode): closed enum, fails at load.
+  if (j.codeMode !== undefined && !(CODE_MODE_SETTINGS as readonly unknown[]).includes(j.codeMode)) {
+    throw new Error(`${prefix}: "codeMode" must be one of ${CODE_MODE_SETTINGS.join(', ')}`);
   }
 
   if (j.requiredPaths !== undefined && (!Array.isArray(j.requiredPaths) || j.requiredPaths.length > 32

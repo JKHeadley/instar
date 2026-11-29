@@ -19,7 +19,9 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import type { IntelligenceFramework } from './intelligenceProviderFactory.js';
-import type { LaunchFeature, LaunchDrop, LaunchAdvisorModel } from './types.js';
+import type { LaunchFeature, LaunchDrop, LaunchAdvisorModel, LaunchCodeMode } from './types.js';
+import { clampCodeMode, CODE_MODE_ENV } from './jobCodeMode.js';
+export { CODE_MODE_SETTINGS, CODE_MODE_ENV, CODE_MODE_CONSENT_FLAGS, clampCodeMode } from './jobCodeMode.js';
 import { clampAdvisorModel } from './advisorModel.js';
 export { ADVISOR_MODELS, clampAdvisorModel } from './advisorModel.js';
 import { codexSupportsHookTrustBypass } from './codexCapabilities.js';
@@ -331,6 +333,8 @@ export interface InteractiveLaunchOptions {
    * lane. Claude Code gets `--advisor <model>` appended; other engines record `not-supported`.
    */
   advisorModel?: string;
+  /** Per-job Code Mode (docs/specs/job-code-mode.md), passed only by the rerouted job lane. */
+  codeMode?: string;
   /**
    * Topic Profile — per-topic Claude Code `--effort` level pin (a DIRECT pin
    * of the CLI flag value: low|medium|high|xhigh|max). When set, the
@@ -770,7 +774,8 @@ export function buildInteractiveLaunch(
   // Clamp first (spec §2): an out-of-enum value never reaches a builder or the record.
   const clamp = clampThinkingMode(options.thinkingMode);
   const spec = withLaunchIntent(builder({ ...options, thinkingMode: clamp.mode }), clamp);
-  return withAdvisor(spec, builder === claudeCodeBuilder ? 'interactive' : null, clampAdvisorModel(options.advisorModel));
+  const withAdv = withAdvisor(spec, builder === claudeCodeBuilder ? 'interactive' : null, clampAdvisorModel(options.advisorModel));
+  return withCodeMode(withAdv, builder === claudeCodeBuilder ? 'interactive' : null, clampCodeMode(options.codeMode));
 }
 
 /**
@@ -1107,6 +1112,8 @@ export interface HeadlessLaunchOptions {
    * framework shows the setting as dropped. Off unless a job sets it.
    */
   advisorModel?: string;
+  /** Per-job Code Mode (docs/specs/job-code-mode.md): never runs headless; recorded `headless-lane`. */
+  codeMode?: string;
 }
 
 export interface HeadlessLaunchSpec {
@@ -1426,7 +1433,8 @@ export function buildHeadlessLaunch(
   // Clamp first (spec §2): an out-of-enum value never reaches a builder or the record.
   const clamp = clampThinkingMode(options.thinkingMode);
   const spec = withLaunchIntent(builder({ ...options, thinkingMode: clamp.mode }), clamp);
-  return withAdvisor(spec, builder === claudeCodeHeadlessBuilder ? 'headless' : null, clampAdvisorModel(options.advisorModel));
+  const withAdv = withAdvisor(spec, builder === claudeCodeHeadlessBuilder ? 'headless' : null, clampAdvisorModel(options.advisorModel));
+  return withCodeMode(withAdv, builder === claudeCodeHeadlessBuilder ? 'headless' : null, clampCodeMode(options.codeMode));
 }
 
 /**
@@ -1456,6 +1464,38 @@ function withAdvisor<S extends { argv: string[] } & LaunchIntentOutcome>(
     ...spec,
     argv,
     applied: [...spec.applied, { feature: 'advisorModel', requestedValue: clamp.model, value: clamp.model, channel: 'argv' }],
+  };
+}
+
+/**
+ * Whether this framework's interactive launch can run Code Mode (job-code-mode): keyed off the
+ * builder table, so no engine name is spelled out here or at the call site.
+ */
+export function interactiveLaunchRunsCodeMode(framework: IntelligenceFramework): boolean {
+  return BUILDERS[framework] === claudeCodeBuilder;
+}
+
+/**
+ * Add Code Mode to a finished launch spec and its record (job-code-mode). Only an interactive
+ * Claude Code launch can run it: the env channel gets CLAUDE_CODE_EXPERIMENTAL_CODE_MODE=1.
+ * Headless Claude Code records `headless-lane` (Code Mode never starts under `-p`); any other
+ * engine records `not-supported`; `off` sends nothing and records nothing beyond the request;
+ * an out-of-enum value records `invalid`.
+ */
+function withCodeMode<S extends { envOverrides: Record<string, string> } & LaunchIntentOutcome>(
+  spec: S,
+  lane: 'headless' | 'interactive' | null,
+  clamp: { mode?: LaunchCodeMode; invalid?: true },
+): S {
+  if (clamp.invalid) return { ...spec, dropped: [...spec.dropped, { feature: 'codeMode', reason: 'invalid' }] };
+  if (clamp.mode !== 'on') return spec;
+  if (lane !== 'interactive') {
+    return { ...spec, dropped: [...spec.dropped, { feature: 'codeMode', requestedValue: 'on', reason: lane === 'headless' ? 'headless-lane' : 'not-supported' }] };
+  }
+  return {
+    ...spec,
+    envOverrides: { ...spec.envOverrides, [CODE_MODE_ENV]: '1' },
+    applied: [...spec.applied, { feature: 'codeMode', requestedValue: 'on', value: `${CODE_MODE_ENV}=1`, channel: 'env' }],
   };
 }
 
