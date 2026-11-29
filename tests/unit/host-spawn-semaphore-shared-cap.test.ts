@@ -210,3 +210,52 @@ describe('HostSpawnSemaphore — shared cap (D1)', () => {
     expect(plain.sharedView()).toBeNull();
   });
 });
+
+describe('HostSpawnSemaphore — certification (D1.4): the number never changes, the label does', () => {
+  it('a holder written by a process with no declaration relabels the host `shared:uncertified` and the reservation `partial`', () => {
+    const luna = sem({ pid: 100, cap: 8 });
+    const echo = sem({ pid: 200, cap: 14 });
+    echo.declare(); luna.declare();
+    expect(luna.status().shared?.effectiveCapSource).toBe('declarations');
+    expect(luna.status().shared?.certification.certified).toBe(true);
+    expect(luna.status().shared?.reservationState).toBe('full');
+    // An older-version process on the same host: it holds a slot but never declares. Its pid is alive
+    // (a dead holder, however fresh its heartbeat, is not a process to certify).
+    alive.add(process.pid);
+    const legacy = new HostSpawnSemaphore({ holdersPath: path.join(dir, 'host-spawn-holders.json'), cap: 8, pidAlive: () => true, isPathHostLocal: () => true, hostname: () => 'host.local' });
+    expect(legacy.acquire('legacy-1')).toBe(true);
+    const v = luna.status().shared!;
+    expect(v.effectiveCap).toBe(14); // the VALUE is unchanged
+    expect(v.effectiveCapSource).toBe('shared:uncertified');
+    expect(v.certification.certified).toBe(false);
+    expect(v.certification.undeclaredHolderPids).toEqual([process.pid]);
+    expect(v.reservationState).toBe('partial');
+    legacy.release('legacy-1');
+    expect(luna.status().shared?.effectiveCapSource).toBe('declarations');
+  });
+
+  it('a holder whose pid is GONE on this host (heartbeat still fresh) is not certified against: the host stays certified', () => {
+    const luna = sem({ pid: 100, cap: 8 });
+    const echo = sem({ pid: 200, cap: 14 });
+    echo.declare(); luna.declare();
+    alive.add(process.pid);
+    const legacy = new HostSpawnSemaphore({ holdersPath: path.join(dir, 'host-spawn-holders.json'), cap: 8, pidAlive: () => true, isPathHostLocal: () => true, hostname: () => 'host.local' });
+    expect(legacy.acquire('legacy-dead')).toBe(true);
+    expect(luna.status().shared?.effectiveCapSource).toBe('shared:uncertified');
+    alive.delete(process.pid); // the process died; its row's heartbeat is still fresh, so pruneDead keeps the holder
+    const v = luna.status().shared!;
+    expect(v.certification.certified).toBe(true);
+    expect(v.certification.undeclaredHolderPids).toEqual([]);
+    expect(v.effectiveCapSource).toBe('declarations');
+    expect(v.reservationState).toBe('full');
+  });
+
+  it('a kill-switched peer fails certification but the kill-switched process keeps its own label', () => {
+    const a = sem({ pid: 100, cap: 14 });
+    const k = sem({ pid: 200, cap: 6, enforces: 'own' });
+    a.declare(); k.declare();
+    expect(a.status().shared?.effectiveCapSource).toBe('shared:uncertified');
+    expect(a.status().shared?.certification.ownEnforcerPids).toEqual([200]);
+    expect(k.status().shared?.effectiveCapSource).toBe('own:kill-switch');
+  });
+});

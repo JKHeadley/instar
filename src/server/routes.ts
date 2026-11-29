@@ -182,7 +182,7 @@ import { requestIdAgeOk } from '../core/MobileChatRequests.js';
 import { governor as selfActionGovernorSurface } from '../monitoring/selfaction/governor.js';
 import { classifyActionClaim, classifyApprovalRequest, excerptAround } from '../core/action-claim.js';
 import { sharedG3SoakLedger, decideLeaseGatedSpawn } from '../core/leaseGatedSpawn.js';
-import { getHostSpawnSemaphore, configuredSpawnAcquireMs, configuredSpawnWaitersMax } from '../core/hostSpawnSemaphore.js';
+import { getHostSpawnSemaphore } from '../core/hostSpawnSemaphore.js';
 import { jailValidateRelPath } from '../core/WorkingSetArtifactReplicatedStore.js';
 import { isIso8601 } from '../core/EvolutionActionsReplicatedStore.js';
 import {
@@ -194,7 +194,9 @@ import {
   suiteWaiterTier,
 } from '../core/hostTestRunnerSemaphore.js';
 import type { TestRunnerHolderRow } from '../core/hostTestRunnerSemaphore.js';
-import { activeSpawnPollers } from '../core/SpawnCapIntelligenceProvider.js';
+import { spawnCapCareSummary, spawnLimiterView } from './spawnLimiterView.js';
+import { appCapacityHoldLine, isCapacityHold, slackCapacityHoldNotice, telegramCapacityHoldNotice, type NeverSilentHook } from './capacityHoldCarriers.js';
+import { getNeverSilentInstance } from './neverSilentRoutes.js';
 import { poolPollerVerdict } from '../core/pollerCount.js';
 import { writeServeProgress } from '../core/serveProgress.js';
 import { readDoorwayRegistry } from '../core/DoorwayRegistryReader.js';
@@ -5240,6 +5242,15 @@ export function createRoutes(ctx: RouteContext): Router {
       allowDuplicate?: boolean;
       allowLocalhostLink?: boolean;
       messageKind?: MessageKind;
+      /**
+       * host-wide-spawn-cap D2: set ONLY by a reply route (`POST /telegram/reply/:topicId`, the
+       * Slack and app equivalents, and the origin send-policy pass over a session's reply). With a
+       * reply kind it puts the gate's LLM call on the interactive lane; every other caller leaves it
+       * unset and so stays on the background lane by construction.
+       */
+      replyRoute?: boolean;
+      /** D2: the recipient is a known person (verified operator / team member / the paired phone's person). Server-derived, never from the request body. */
+      recipientIsPerson?: boolean;
       // §Design 6: the route-budget slow-review timeout fails CLOSED by DEFAULT
       // (the safe direction — attacker-induced latency must not silently bypass
       // the gate). An automated / fixed-template send whose availability matters
@@ -5780,7 +5791,13 @@ export function createRoutes(ctx: RouteContext): Router {
           // silently excluded exactly the messages this reserve exists to protect
           // — caught by the integration test, which is why it drives the real route
           // rather than calling the gate directly.
-          synchronousReply: (options.messageKind ?? 'reply') === 'reply',
+          //
+          // host-wide-spawn-cap D2: the ROUTE is the first lane input. A reply kind through a
+          // caller that is not a reply route (the post-update route, a digest, a notice) is
+          // proactive — nobody is blocked on it — so it stays background by construction.
+          synchronousReply: options.replyRoute === true && (options.messageKind ?? 'reply') === 'reply',
+          // D2: the second input — a known person is the recipient (server-derived by the route).
+          recipientIsPerson: options.recipientIsPerson === true,
           // Undefined in observe-only mode (the default) and on every uncertainty,
           // so the gate's verdict is unchanged until graduation (BIAS-TO-ACTION D8).
           standingAuthorization,
@@ -6124,6 +6141,13 @@ export function createRoutes(ctx: RouteContext): Router {
             issue: result.issue,
             suggestion: result.suggestion,
             ...(result.failedClosed ? { failedClosed: true } : {}),
+            // host-wide-spawn-cap D2: a capacity hold is distinguishable from a content block on the
+            // wire (the deployed relay script's 422 branch otherwise says "revise and retry").
+            ...(result.capacityUnavailable ? {
+              capacityUnavailable: true,
+              capacityReason: result.capacityReason ?? 'acquire-timeout',
+              ...(result.capacityDetail ? { held: result.capacityDetail.liveBackground + result.capacityDetail.liveInteractive, cap: result.capacityDetail.effectiveCap, lane: result.capacityDetail.lane } : {}),
+            } : {}),
             ...(result.degradedToDeterministic ? { degradedToDeterministic: true } : {}),
             latencyMs: result.latencyMs,
           },
@@ -6153,6 +6177,21 @@ export function createRoutes(ctx: RouteContext): Router {
       allowDuplicate?: boolean;
       allowLocalhostLink?: boolean;
       messageKind?: MessageKind;
+      /**
+       * host-wide-spawn-cap D2: set ONLY by a reply route (`POST /telegram/reply/:topicId`, the
+       * Slack and app equivalents, and the origin send-policy pass over a session's reply). With a
+       * reply kind it puts the gate's LLM call on the interactive lane; every other caller leaves it
+       * unset and so stays on the background lane by construction.
+       */
+      replyRoute?: boolean;
+      /** D2: the recipient is a known person (verified operator / team member / the paired phone's person). Server-derived, never from the request body. */
+      recipientIsPerson?: boolean;
+      /**
+       * D2: the caller's send rides the origin boundary, which will admit the operation and carry a CAPACITY
+       * refusal as a held, retried reply. A capacity hold is then kept off the wire here (the decision is left
+       * in `res.locals.outboundDecision`); every other refusal answers as before.
+       */
+      holdCapacityForOrigin?: boolean;
       failClosedOnBudgetTimeout?: boolean;
       toneAdvisoryAck?: string;
       toneAdvisoryAckReason?: string;
@@ -6206,6 +6245,9 @@ export function createRoutes(ctx: RouteContext): Router {
 
     const decision = await evaluateOutbound(text, channel, options);
     if (!decision.ok) {
+      // host-wide-spawn-cap D2: the reply routes read the refusal back to tell a capacity hold from a block.
+      res.locals.outboundDecision = decision;
+      if (options.holdCapacityForOrigin === true && isCapacityHold(decision.body)) return true;
       res.status(decision.status).json(decision.body);
       return true;
     }
@@ -6279,6 +6321,9 @@ export function createRoutes(ctx: RouteContext): Router {
     review: (record, input) => evaluateOutbound(input.text, 'telegram', {
       ...(record.destination.topicId === null ? {} : { topicId: Number(record.destination.topicId) }),
       messageKind: record.producerKind === 'session' ? 'reply' : 'automated',
+      // host-wide-spawn-cap D2: a session's reply through the origin boundary is the reply route.
+      replyRoute: record.producerKind === 'session',
+      recipientIsPerson: record.destination.topicId === null ? false : telegramRecipientIsPerson(Number(record.destination.topicId)),
       ...input.reaction,
       // The origin boundary carries the sender's reaction (override/complied), so an advisory is overridable here.
       liveArtefactSignals: true,
@@ -17061,9 +17106,12 @@ export function createRoutes(ctx: RouteContext): Router {
     if (ownerPhone(req, res) === null) return;
     res.json(await maintenancePoolView('status', async () => {
       const local = getActiveDrainRehearsal();
+      // The spawn-cap part rides the row whether or not machine maintenance is on (D3: the fleet
+      // must see the number this machine runs at; maintenance itself stays dev-gated).
+      const spawnCap = spawnCapCareSummary();
       return local
-        ? { body: { ...local.status(), enrolment: await readEnrolmentStatus(), restartNow: getActiveRestartNowController()?.readActive() ?? null } as Record<string, unknown> }
-        : { reason: 'not-enabled' };
+        ? { body: { ...local.status(), enrolment: await readEnrolmentStatus(), restartNow: getActiveRestartNowController()?.readActive() ?? null, spawnCap } as Record<string, unknown> }
+        : { body: { enabled: false, spawnCap } as Record<string, unknown> };
     }));
   });
   router.post('/mobile/machine-care/:machineId/:action', async (req, res) => {
@@ -17097,9 +17145,10 @@ export function createRoutes(ctx: RouteContext): Router {
     if (req.query.scope === 'pool') {
       res.json(await maintenancePoolView('status', async () => {
         const local = getActiveDrainRehearsal();
+        const spawnCap = spawnCapCareSummary();
         return local
-          ? { body: { ...local.status(), browserCare: getActiveBrowserCare()?.status() ?? null, wedge: getActiveWedgeMonitor()?.status() ?? null, restartProof: getActivePostRestartProof()?.status() ?? null, enrolment: await readEnrolmentStatus(), restartNow: getActiveRestartNowController()?.readActive() ?? null } as Record<string, unknown> }
-          : { reason: 'not-enabled' };
+          ? { body: { spawnCap, ...local.status(), browserCare: getActiveBrowserCare()?.status() ?? null, wedge: getActiveWedgeMonitor()?.status() ?? null, restartProof: getActivePostRestartProof()?.status() ?? null, enrolment: await readEnrolmentStatus(), restartNow: getActiveRestartNowController()?.readActive() ?? null } as Record<string, unknown> }
+          : { body: { enabled: false, spawnCap } as Record<string, unknown> };
       }));
       return;
     }
@@ -17163,57 +17212,8 @@ export function createRoutes(ctx: RouteContext): Router {
   // past its 2 s lock deadline; `status()`'s lock-and-rewrite is not on any polled route.
   router.get('/spawn-limiter', (_req, res) => {
     try {
-      const sem = getHostSpawnSemaphore();
-      const holders = sem.listHolders();
-      const peek = sem.peek();
-      const shared = sem.sharedView();
-      const liveInteractive = holders.filter((h) => h.lane === 'interactive').length;
-      const hostname = os.hostname();
-      const localHolders = holders.filter((h) => h.hostname === hostname).length;
-      const cap = peek.cap;
-      const ceilingFile = sem.operatorCeiling();
-      res.json({
-        cap,
-        liveHolders: holders.length,
-        localHolders,
-        foreignHolders: holders.length - localHolders,
-        available: Math.max(0, cap - holders.length),
-        saturated: peek.holdersUnreadable === true || holders.length >= cap,
-        waiters: activeSpawnPollers(),
-        acquireMs: configuredSpawnAcquireMs(),
-        waitersMax: configuredSpawnWaitersMax(),
-        holdersPath: sem.getHoldersPath(),
-        // F5 interactive-priority reservation (Registry First: read it, never guess).
-        interactivePriority: shared
-          ? { enabled: shared.ri > 0 || shared.rb > 0, ri: shared.ri, rb: shared.rb }
-          : sem.status().interactivePriority,
-        liveInteractive,
-        liveBackground: holders.length - liveInteractive,
-        ...(peek.holdersUnreadable ? { holdersUnreadable: true } : {}),
-        // D1: the host view. `ownCap` is what this process resolved; `effectiveCap` is what it enforces.
-        ...(shared ? {
-          effectiveCap: shared.effectiveCap,
-          effectiveCapSource: shared.effectiveCapSource,
-          ownCap: shared.ownCap,
-          ceiling: shared.ceiling,
-          hostCeiling: shared.hostCeiling,
-          ceilingSource: shared.ceilingSource,
-          ceilingScope: 'per-user-home',
-          operatorCeiling: ceilingFile ? { value: ceilingFile.operatorCeiling, by: ceilingFile.by, agentId: clampTestRunnerField(ceilingFile.agentId), at: ceilingFile.at, ...(ceilingFile.unreadable ? { unreadable: true } : {}) } : null,
-          // D1.2: the ceiling file is present but unreadable; the value above is the last known one (or the floor), never "no override".
-          ...(shared.ceilingUnreadable ? { ceilingUnreadable: true } : {}),
-          pressure: shared.pressureTier,
-          // D3: refusals since this process started, by `${lane}:${reason}` (audit rows are debounced per key).
-          refused: sem.refusedCounts(),
-          reservation: { ri: shared.ri, rb: shared.rb },
-          declarations: shared.declarations,
-          foreignDeclarations: shared.foreignDeclarations,
-          staleLiveDeclarations: shared.staleLiveDeclarations,
-          declarationsIgnored: shared.declarationsIgnored,
-          setBy: shared.setBy ? { agentId: clampTestRunnerField(shared.setBy.agentId), pid: shared.setBy.pid } : null,
-          aboveCeiling: shared.aboveCeiling.slice(0, 16),
-        } : {}),
-      });
+      // One body, built in spawnLimiterView.ts, shared with the /capabilities spawn section.
+      res.json(spawnLimiterView({ capacityHolds: ctx.telegramOrigin?.capacityRetained.view() ?? null }));
     } catch (err) {
       // Observability must never throw — report an honest error rather than 500.
       res.status(500).json({ error: 'spawn-limiter status unavailable', detail: operatorError(err, res.app?.locals?.stateDir) });
@@ -23408,6 +23408,17 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
     // credential wall. (A willRelay hand-off is walled by the lease holder's
     // own receive path, which re-enters the full authority.)
     if ((isProxy || isSystemTemplate) && refuseIfCredential(text, res)) return;
+    // host-wide-spawn-cap D2 — the two lane inputs, both server-derived. This is the REPLY ROUTE
+    // when a session (not server automation, not a topic job, not a script sender) sends a reply
+    // kind: the same predicate that stamps the verified-reply envelope on the send below. The
+    // recipient is a person when the topic has a verified operator or the newest person-authored
+    // inbound came from a team member.
+    const laneProducer = ctx.telegramOrigin?.service.hasProducerContext() ? ctx.telegramOrigin.service.currentProducer() : undefined;
+    const replyRoute = laneProducer?.producerKind !== 'server-automation'
+      && !(laneProducer?.sessionId && ctx.state.getSession(laneProducer.sessionId)?.jobSlug)
+      && !notificationJobSession && !metadataJobSlug && senderClass !== 'script'
+      && (messageKind === undefined || messageKind === 'reply');
+    const recipientIsPerson = telegramRecipientIsPerson(topicId);
     const gateLocally = async (): Promise<boolean> => {
       if (await checkOutboundMessage(text, 'telegram', res, {
         topicId,
@@ -23415,6 +23426,9 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
         allowDuplicate,
         allowLocalhostLink,
         messageKind,
+        replyRoute,
+        recipientIsPerson,
+        holdCapacityForOrigin: replyRoute && recipientIsPerson && originOwnsContent,
         toneAdvisoryAck,
         toneAdvisoryAckReason,
         toneAdvisoryDecisionRef,
@@ -23424,7 +23438,26 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
         // A sentinel redrive has nobody to react to a nudge, and the recovery policy treats any 422
         // as final, so B22 must not hold it. A fabricated header does not buy this: it must match a queue row.
         noReactionPossible: typeof deliveryId === 'string' && /^[0-9a-f-]{16,64}$/i.test(deliveryId) && ctx.pendingRelayLookup?.(deliveryId) === true,
-      })) return false;
+      })) {
+        // D2: a capacity hold on a reply to a person — tell them now, in Instar's own voice, through the
+        // deterministic system path (the gate that was just shed is never asked to carry it).
+        const decision = res.locals.outboundDecision as { ok: false; status: number; reason: string; body: Record<string, unknown> } | undefined;
+        const held = decision?.body;
+        if (replyRoute && recipientIsPerson && ctx.telegram) {
+          void telegramCapacityHoldNotice({
+            transport: ctx.telegram, history: (t) => ctx.telegram?.getTopicHistory?.(t, 50) ?? [],
+            neverSilent: neverSilentHoldHook(), log: (line) => console.log(line),
+          }, topicId, held);
+        }
+        // D2: the origin boundary owns this send — carry the capacity refusal in, so the send below admits
+        // the operation durably, answers 409 held (reason capacity-hold), and the recovery pass replays it
+        // on its ladder. The person has just been told. A content block never takes this path.
+        if (!res.headersSent && decision && isCapacityHold(held) && originOwnsContent && ctx.telegramOrigin) {
+          ctx.telegramOrigin.service.markCurrentSendPolicyRefused(decision);
+          return true;
+        }
+        return false;
+      }
       ctx.telegramOrigin?.service.markCurrentSendPolicyReviewed();
       return true;
     };
@@ -25414,6 +25447,10 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
     // senders post where they say: they are not answering anyone.
     const fromSession = typeof res.locals.originBoundSession === 'string' || req.path === '/slack/session-reply';
     const thread_ts = explicitThread ?? (fromSession ? ctx.slack?.inboundThreadFor?.(String(req.params.channelId)) : undefined);
+    const slackRecipientIsPerson = (channel: string): boolean => {
+      const sender = ctx.slack?.inboundSenderFor?.(channel);
+      return typeof sender === 'string' && ctx.slack?.isAuthorized?.(sender) === true;
+    };
     if (!text || typeof text !== 'string') {
       res.status(400).json({ error: '"text" field required' });
       return;
@@ -25452,9 +25489,20 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
         // computation is single-sourced inside evaluateOutbound, so every
         // channel gets it uniformly (spec outbound-jargon-filepath-gap §2.2).
         messageKind: coerceMessageKind(metadata?.messageKind),
+        // host-wide-spawn-cap D2: a session's reply is the reply route; the person is the authorized
+        // Slack user whose message in this channel is being answered (adapter-remembered, never the body).
+        replyRoute: fromSession,
+        recipientIsPerson: fromSession && slackRecipientIsPerson(String(channelId)),
       })
-    )
+    ) {
+      // D2: a capacity hold on a session's reply to a person — the adapter-direct line into the same thread.
+      const held = (res.locals.outboundDecision as { body?: unknown } | undefined)?.body;
+      if (fromSession && slackRecipientIsPerson(String(channelId))) {
+        void slackCapacityHoldNotice({ slack: ctx.slack, neverSilent: neverSilentHoldHook(), log: (line) => console.log(line) },
+          String(channelId), typeof thread_ts === 'string' ? thread_ts : undefined, ctx.slack.inboundSenderFor?.(String(channelId)), held);
+      }
       return;
+    }
 
     try {
       // Per-call formatter opt-out (roadmap 0.1): a caller that already
@@ -25721,8 +25769,15 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
       ? req.body.metadata as Record<string, unknown> : undefined;
     // With no caption, the file names are what the operator reads: they go through the same check.
     const outboundText = text.trim() ? text : (preparedFiles?.snapshots ?? []).map(s => s.filename).join('\n');
-    if (outboundText.trim() && await checkOutboundMessage(outboundText, 'app', res, { attributionConversation: key, ...toneAdvisoryMetadata(replyMetadata) })) {
+    // host-wide-spawn-cap D2: this is the app reply route, and a live app conversation always belongs
+    // to a paired phone's person (its owner, or the person who created it), verified above.
+    if (outboundText.trim() && await checkOutboundMessage(outboundText, 'app', res, { attributionConversation: key, replyRoute: true, recipientIsPerson: true, ...toneAdvisoryMetadata(replyMetadata) })) {
       if (preparedFiles) discardPrepared(app.media, preparedFiles);
+      // D2: a capacity hold — a system-sourced line straight into the conversation, never through the gate.
+      appCapacityHoldLine({
+        store: app.store as unknown as { append(input: Record<string, unknown>): { appended: boolean } }, machineId: () => app.deps.machineId(),
+        newEventId: (seed) => derivedEventId('ch', key, seed), onAppended: (k, m) => app.onAgentReplyAppended(k, m), log: (line) => console.log(line),
+      }, key, (res.locals.outboundDecision as { body?: unknown } | undefined)?.body);
       return;
     }
     const messageId = derivedEventId('am', key, seed);
@@ -31824,6 +31879,33 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
       if (teamUserManagerCtor && Number.isSafeInteger(n) && new teamUserManagerCtor(ctx.config.stateDir).resolveFromTelegramUserId(n)) memberIds = [String(n)];
     } catch { memberIds = []; } // @silent-fallback-ok — unreadable team data means only the owner counts (§4.5)
     return isTeamSender({ channel: 'telegram', senderId: fromUserId as string | number, ownerIds: [ctx.telegram?.getOwnerUserId?.()], memberIds, notFromThePerson });
+  };
+  // host-wide-spawn-cap D2: where the Never-Silent watcher is on, a capacity hold also opens its incident
+  // (the notice itself never depends on this switch).
+  const neverSilentHoldHook = (): NeverSilentHook | null => {
+    const inst = getNeverSilentInstance();
+    if (!inst || !inst.enabled()) return null;
+    return { openCapacityHold: (platform, key, inbound, reason) => { inst.store.openCapacityHold(platform, key, inbound, reason); } };
+  };
+  // host-wide-spawn-cap D2: is a PERSON the recipient of a reply into this topic? The topic's
+  // verified operator (count-independent, unlike `recipientClass`), else the newest person-authored
+  // inbound in the topic's recent history from a team member. Server state only; a read failure
+  // lanes the reply background, the safe default.
+  const telegramRecipientIsPerson = (topicId: number): boolean => {
+    try {
+      if (ctx.topicOperatorStore?.asVerifiedOperator?.(topicId)) return true;
+      const history = ctx.telegram?.getTopicHistory?.(topicId, 20) ?? [];
+      for (let i = history.length - 1; i >= 0; i--) {
+        const row = history[i]!;
+        if (!row.fromUser) continue;
+        // A team member's phone (via the app) is a person too; a forwarded row is not the person's words.
+        if (row.via === 'mobile-device') return true;
+        return telegramTeamSender(row.telegramUserId, row.forwarded !== false);
+      }
+      return false;
+    } catch {
+      return false; // @silent-fallback-ok: an unreadable binding lanes the reply background, the safe default
+    }
   };
   // Slack masks through the same object. Its team is the operator's own allowlist, never a bot,
   // guest or Slack Connect user (§4.5).

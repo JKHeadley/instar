@@ -15,6 +15,11 @@ export function setNeverSilentInstance(next: { store: NeverSilentStore; enabled:
   instance = next;
 }
 
+/** host-wide-spawn-cap D2: the reply route's hold path records a `capacity-hold` incident where the watcher is on. */
+export function getNeverSilentInstance(): { store: NeverSilentStore; enabled: () => boolean } | null {
+  return instance;
+}
+
 export function createNeverSilentRoutes(): Router {
   const router = Router();
   router.get('/never-silent/incidents', (req: Request, res: Response) => {

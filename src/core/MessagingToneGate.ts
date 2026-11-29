@@ -630,6 +630,10 @@ export interface ToneReviewResult {
    * tone authority could not run under capacity pressure.
    */
   capacityUnavailable?: boolean;
+  /** host-wide-spawn-cap D2: WHY the slot was refused (`cap-full`, `lock-timeout`, `recount`, `waiters-full`, …) — a fixed vocabulary from the shed error. */
+  capacityReason?: string;
+  /** D2: the counts behind the hold, integers rendered from a fixed template into `issue`; never free text from a file. */
+  capacityDetail?: { lane: 'interactive' | 'background'; liveBackground: number; liveInteractive: number; effectiveCap: number; effectiveCapSource: string };
   /**
    * True when the gate HELD the message (pass=false) because a gating-LLM
    * call dropped its verdict — a provider-exhaustion error, an unparseable
@@ -1292,6 +1296,15 @@ export interface ToneReviewContext {
    * background lane (the safe default; the spawn-cap reservation is dark by default).
    */
   synchronousReply?: boolean;
+  /**
+   * host-wide-spawn-cap D2: true when the recipient is a known PERSON — the topic's verified
+   * operator or a team member on Telegram and Slack, the paired phone's person on the app route.
+   * Derived by the reply route from server state, never caller-supplied. It is the second lane
+   * input beside `recipientClass`, which returns 'external' for every multi-operator agent
+   * (fail-closed for tiered delivery, by design) and so cannot carry "a person is waiting".
+   * Omitted ⇒ false; `recipientClass === 'operator'` alone still qualifies.
+   */
+  recipientIsPerson?: boolean;
 }
 
 /** Tune knobs read live from top-level InstarConfig.toneGate (spec §Design 6). */
@@ -1476,9 +1489,10 @@ export class MessagingToneGate {
     // F5: route the operator-facing SYNCHRONOUS reply (a human is waiting) to the
     // interactive reservation lane in the host spawn cap. Honored only when the
     // reservation is enabled AND the wrapper's component allowlist passes; otherwise
-    // downgraded to background. Proactive operator sends (no synchronousReply) and
-    // external recipients stay background.
-    const interactiveLane = context.recipientClass === 'operator' && context.synchronousReply === true;
+    // downgraded to background. Proactive sends (no synchronousReply) and recipients
+    // who are neither the operator nor a known person stay background (host-wide-spawn-cap
+    // D2: `recipientIsPerson` is what lanes a reply on a multi-operator agent).
+    const interactiveLane = (context.recipientIsPerson === true || context.recipientClass === 'operator') && context.synchronousReply === true;
     const opts = {
       model: 'fast' as const,
       maxTokens: 200,
@@ -1579,10 +1593,14 @@ export class MessagingToneGate {
         return withRef({
           pass: false,
           rule: 'CAPACITY_UNAVAILABLE',
-          issue: 'Outbound tone review unavailable — host spawn capacity saturated.',
+          // D2: when the shed carries its counts, the error's own fixed-template line is the issue
+          // ("waited N s for a spawn slot: <reason>; M of C slots held, K by background work").
+          issue: err.detail ? err.message : 'Outbound tone review unavailable — host spawn capacity saturated.',
           suggestion: 'Held (fail-closed) under load; retry shortly.',
           latencyMs: Date.now() - start,
           capacityUnavailable: true,
+          capacityReason: err.detail?.refusal ?? err.reason,
+          ...(err.detail ? { capacityDetail: { lane: err.detail.lane, liveBackground: err.detail.liveBackground, liveInteractive: err.detail.liveInteractive, effectiveCap: err.detail.effectiveCap, effectiveCapSource: err.detail.effectiveCapSource } } : {}),
         });
       }
       // Provider-exhaustion / error path — the SUSTAINED outage class that

@@ -83,7 +83,8 @@ describe('Host-wide spawn cap — lifecycle (E2E over HTTP, two processes on one
     expect(body).toMatchObject({ effectiveCap: 14, ownCap: 8, cap: 14, effectiveCapSource: 'declarations', ceiling: 64, hostCeiling: 64 });
     expect(body.setBy).toEqual({ agentId: 'echo', pid: PEER_PID });
     expect(body.declarations).toBe(2);
-    expect(body.reservation).toEqual({ ri: 2, rb: 2 });
+    expect(body.reservation).toEqual({ ri: 2, rb: 2, state: 'full' });
+    expect(body.certified).toBe(true);
     expect(fs.existsSync(path.join(fixtureHome, '.instar', 'host-spawn-caps.json'))).toBe(true);
   });
 
@@ -114,6 +115,30 @@ describe('Host-wide spawn cap — lifecycle (E2E over HTTP, two processes on one
     expect(mine.tryAcquire('luna-reply', 'interactive').reason).toBe('cap-full');
     const body = await (await fetch(server.url + '/spawn-limiter')).json();
     expect(body.effectiveCapSource).toBe('own:kill-switch');
+  });
+
+  it('MIXED-VERSION CONTROL: a holder from a process with no declaration makes the host `shared:uncertified` with a partial reservation (value unchanged)', async () => {
+    const holdersPath = path.join(fixtureHome, '.instar', 'host-spawn-holders.json');
+    // An older-version process on this host: it holds a slot in the shared file but never declares.
+    // Its pid must be a LIVE pid with no row (this process and the peer both have rows), so the
+    // holder is written as that version would have written it, under pid 1 (always alive).
+    expect(peer.acquire('echo-1')).toBe(true); // the file exists with a declared holder
+    const file = JSON.parse(fs.readFileSync(holdersPath, 'utf-8')) as { version: 1; holders: Array<Record<string, unknown>> };
+    file.holders.push({ id: 'legacy-bg', pid: 1, hostname: os.hostname(), heartbeat: Date.now() });
+    fs.writeFileSync(holdersPath, JSON.stringify(file));
+    const body = await (await fetch(server.url + '/spawn-limiter')).json();
+    expect(body.effectiveCap).toBe(14); // the VALUE is unchanged
+    expect(body.effectiveCapSource).toBe('shared:uncertified');
+    expect(body.certified).toBe(false);
+    expect(body.undeclaredHolderPids).toEqual([1]);
+    expect(body.reservation).toEqual({ ri: 2, rb: 2, state: 'partial' });
+    // The older process ends: its holder leaves the file (a release, as that version wrote it).
+    const cleared = JSON.parse(fs.readFileSync(holdersPath, 'utf-8')) as { version: 1; holders: Array<{ id: string }> };
+    cleared.holders = cleared.holders.filter((h) => h.id !== 'legacy-bg');
+    fs.writeFileSync(holdersPath, JSON.stringify(cleared));
+    const after = await (await fetch(server.url + '/spawn-limiter')).json();
+    expect(after.effectiveCapSource).toBe('declarations');
+    expect(after.certified).toBe(true);
   });
 
   it('a lowered operator ceiling reaches the peer through the shared files', async () => {

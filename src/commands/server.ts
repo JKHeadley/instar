@@ -5220,12 +5220,14 @@ export async function startServer(options: StartOptions): Promise<void> {
   // so every `claude -p`/`codex exec` spawn this process makes is bounded. A
   // safety FLOOR — read with a plain `??` default (env > config > 8), never the
   // dev-agent gate; it ships ON for every agent, never dark.
-  // F5 interactive-priority reservation: `enabled` is OMITTED from ConfigDefaults so
-  // it rides the dev-agent gate (live-on-dev / dark-fleet). The reservation only
+  // F5 interactive-priority reservation: ON by default for every agent
+  // (docs/specs/host-wide-spawn-cap.md D2 — the 2026-11-28 incident showed the reserve dark
+  // on the fleet was the gap; an explicit `enabled: false` switches it off). `enabled` stays
+  // OMITTED from ConfigDefaults so the default lives here, in code. The reservation only
   // SUBDIVIDES within the safety cap above — it never raises it. When off, acquire is
   // byte-identical to the all-or-nothing cap.
   const _ipCfg = config.intelligence?.spawnCap?.interactivePriority;
-  const _ipEnabled = resolveDevAgentGate(_ipCfg?.enabled, config);
+  const _ipEnabled = _ipCfg?.enabled ?? true;
   // Host-wide shared cap (docs/specs/host-wide-spawn-cap.md D1): wiring lives in hostSpawnBoot.ts.
   wireHostSpawnSemaphore(config, { enabled: _ipEnabled, ri: _ipCfg?.ri ?? 2, rb: _ipCfg?.rb ?? 2 });
 
@@ -21039,6 +21041,7 @@ export async function startServer(options: StartOptions): Promise<void> {
       };
       const { buildNeverSilent } = await import('../monitoring/neverSilent/neverSilentWiring.js');
       const { setNeverSilentInstance } = await import('../server/neverSilentRoutes.js');
+      const capacityHoldCarriers = await import('../server/capacityHoldCarriers.js');
       const { sendNeverSilentTelegramNotice } = await import('../messaging/telegram-origin/OriginDeterministicSend.js');
       const { SecretStore: NsSecretStore } = await import('../core/SecretStore.js');
       // One referee provider per engine, built on first use (own breaker each); every call names its
@@ -21164,6 +21167,14 @@ export async function startServer(options: StartOptions): Promise<void> {
               { operationId: input.operationId, reason: input.reason, heldAt: input.heldAt, deadlineAt: input.deadlineAt });
           },
           delivered: (input) => { if (nsCfg().enabled) neverSilent.store.recordSendHoldDelivered(input.operationId, input.deliveredAt); },
+        };
+        // host-wide-spawn-cap D2: after the third replay refused on capacity, the person hears once more
+        // that the reply is still waiting (main chat only; the carrier anchors and dedupes).
+        telegramOriginBoot.runtime.options.onCapacityRetained = (input) => {
+          if (!telegram || input.topicId === null || input.chatId === null || input.chatId !== String(chats.chatId)) return;
+          const { telegramCapacityStillWaiting } = capacityHoldCarriers;
+          void telegramCapacityStillWaiting({ transport: telegram, history: (t) => telegram!.getTopicHistory(t, 50), log: (line) => console.log(line) },
+            Number(input.topicId), input.operationId);
         };
       }
       if (nsTelegram) {

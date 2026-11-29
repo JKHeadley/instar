@@ -36,6 +36,7 @@
 
 import { createHash } from 'node:crypto';
 import { matchesPairingOutcomeLine } from '../core/PairingOutcomeText.js';
+import { matchesCapacityHoldLine } from './capacityHoldNotice.js';
 
 // ── Enumerated categories for the escalation message ──────────────────
 
@@ -282,5 +283,8 @@ export function matchesSystemTemplate(body: string): boolean {
   // Pairing outcome lines (docs/specs/mobile-pairing-outcome-notice.md §3.4): a bounded grammar
   // whose variable slots admit only letters, digits, spaces, apostrophes and hyphens.
   if (matchesPairingOutcomeLine(body)) return true;
+  // Capacity-hold notice (docs/specs/host-wide-spawn-cap.md D2): a reason from a closed vocabulary
+  // and two integers are the only variable slots.
+  if (matchesCapacityHoldLine(body)) return true;
   return false;
 }

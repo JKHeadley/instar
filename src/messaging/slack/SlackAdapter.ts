@@ -240,6 +240,8 @@ export class SlackAdapter implements MessagingAdapter {
   private channelNameLookups = new Set<string>();
   private authorizedUsers: Set<string>;
   private inboundThreads = new Map<string, string>();
+  /** host-wide-spawn-cap D2: the authorized user whose latest message in each channel the session answers. */
+  private inboundSenders = new Map<string, string>();
   private channelHistory: Map<string, RingBuffer<SlackMessage>> = new Map();
   private pendingPrompts: Map<string, PendingPrompt> = new Map();
   private seenMessageTs: Set<string> = new Set();
@@ -863,6 +865,19 @@ export class SlackAdapter implements MessagingAdapter {
 
   inboundThreadFor(channelId: string): string | undefined {
     return this.inboundThreads.get(channelId);
+  }
+
+  /** The authorized user whose latest inbound in this channel a reply answers (bounded: one per channel, 2048 channels). */
+  noteInboundSender(channelId: string, userId: string): void {
+    if (this.inboundSenders.size >= 2048 && !this.inboundSenders.has(channelId)) {
+      const oldest = this.inboundSenders.keys().next().value;
+      if (oldest !== undefined) this.inboundSenders.delete(oldest);
+    }
+    this.inboundSenders.set(channelId, userId);
+  }
+
+  inboundSenderFor(channelId: string): string | undefined {
+    return this.inboundSenders.get(channelId);
   }
 
   /** Check if a user is authorized. */
@@ -1743,6 +1758,8 @@ export class SlackAdapter implements MessagingAdapter {
       ).catch(() => {});
       return;
     }
+    // host-wide-spawn-cap D2: an authorized person wrote here; a session's reply to this channel answers them.
+    if (!event.bot_id) this.noteInboundSender(channelId, userId);
 
     // In mention-only mode, skip messages that don't @mention the bot (except DMs and commands)
     const isDM = channelId.startsWith('D');

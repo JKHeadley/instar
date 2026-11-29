@@ -41,6 +41,7 @@ import {
   configuredSpawnAcquireMs,
   configuredSpawnWaitersMax,
   type SpawnLane,
+  type SpawnRefusal,
 } from './hostSpawnSemaphore.js';
 
 /**
@@ -68,12 +69,37 @@ export class LlmCapacityUnavailableError extends Error {
   constructor(
     readonly reason: 'acquire-timeout' | 'waiters-full',
     readonly waitedMs: number,
+    /** host-wide-spawn-cap D2: why and how many, when the semaphore could say. */
+    readonly detail?: CapacityShedDetail,
   ) {
     super(
-      `LLM spawn capacity unavailable (${reason}) after ${waitedMs}ms — host concurrent-spawn cap saturated`,
+      detail
+        ? capacityShedLine(reason, waitedMs, detail)
+        : `LLM spawn capacity unavailable (${reason}) after ${waitedMs}ms — host concurrent-spawn cap saturated`,
     );
     this.name = 'LlmCapacityUnavailableError';
   }
+}
+
+/**
+ * host-wide-spawn-cap D2: what the shed knew. The semaphore's own refusal (`cap-full`,
+ * `lock-timeout`, `pressure-frozen`, `lane-ceiling`, `holders-unreadable`, `recount`, or
+ * `waiters-full` from the poller bound) and the lock-free counts at the moment of the shed.
+ */
+export interface CapacityShedDetail {
+  lane: SpawnLane;
+  refusal?: SpawnRefusal;
+  liveBackground: number;
+  liveInteractive: number;
+  effectiveCap: number;
+  effectiveCapSource: string;
+}
+
+/** D2 fixed template — integers only, never text read from a file. */
+export function capacityShedLine(reason: 'acquire-timeout' | 'waiters-full', waitedMs: number, d: CapacityShedDetail): string {
+  const why = d.refusal ?? reason;
+  const held = d.liveBackground + d.liveInteractive;
+  return `waited ${Math.round(Math.max(0, waitedMs) / 1000)} s for a spawn slot: ${why}; ${held} of ${d.effectiveCap} slots held, ${d.liveBackground} by background work`;
 }
 
 /** Narrowing helper for the gate seams (avoids `instanceof` import churn). */
@@ -169,12 +195,19 @@ export class SpawnCapIntelligenceProvider implements IntelligenceProvider {
     const id = this.genId();
     const startedAt = this.now();
     const lane = this.resolveLane(options);
+    // D2: remember WHY the last attempt was refused so the shed can say so.
+    let lastRefusal: SpawnRefusal | undefined;
+    const attempt = (l: SpawnLane): boolean => {
+      const r = this.tryLane(id, l);
+      if (!r.ok) lastRefusal = r.reason;
+      return r.ok;
+    };
 
     // F5 lane-aware ingress — interactive FAST-PATH before the waiters cap: an
     // interactive caller that can IMMEDIATELY claim free reserved headroom is never
     // rejected as a "waiter" (the round-1 blocking fix — a background flood filling the
     // waiters cap must not shed an interactive reply before it reaches its reserve).
-    if (lane === 'interactive' && this.semaphore.acquire(id, 'interactive')) {
+    if (lane === 'interactive' && attempt('interactive')) {
       try {
         return await this.inner.evaluate(prompt, options);
       } finally {
@@ -196,13 +229,13 @@ export class SpawnCapIntelligenceProvider implements IntelligenceProvider {
     const backgroundPollers = _activePollers - _activeInteractivePollers;
     if (lane === 'interactive') {
       if (_activePollers >= this.waitersMax) {
-        throw new LlmCapacityUnavailableError('waiters-full', 0);
+        throw new LlmCapacityUnavailableError('waiters-full', 0, this.shedDetail(lane, 'waiters-full'));
       }
     } else if (
       _activePollers >= this.waitersMax ||
       (priorityOn && backgroundPollers >= this.waitersMax - this.interactiveWaiters)
     ) {
-      throw new LlmCapacityUnavailableError('waiters-full', 0);
+      throw new LlmCapacityUnavailableError('waiters-full', 0, this.shedDetail(lane, 'waiters-full'));
     }
 
     _activePollers++;
@@ -210,14 +243,14 @@ export class SpawnCapIntelligenceProvider implements IntelligenceProvider {
     let acquired = false;
     try {
       // Fast path — try once immediately (no sleep) before entering the poll loop.
-      if (this.semaphore.acquire(id, lane)) {
+      if (attempt(lane)) {
         acquired = true;
       } else {
-        acquired = await this.pollAcquire(id, startedAt, lane, options?.signal);
+        acquired = await this.pollAcquire(() => attempt(lane), startedAt, options?.signal);
       }
 
       if (!acquired) {
-        throw new LlmCapacityUnavailableError('acquire-timeout', this.now() - startedAt);
+        throw new LlmCapacityUnavailableError('acquire-timeout', this.now() - startedAt, this.shedDetail(lane, lastRefusal));
       }
 
       if (options?.signal?.aborted) throw new LlmCapacityUnavailableError('acquire-timeout', this.now() - startedAt);
@@ -240,8 +273,44 @@ export class SpawnCapIntelligenceProvider implements IntelligenceProvider {
     }
   }
 
+  /**
+   * One lane attempt. `tryAcquire()` (the reasoned form) when the semaphore has it; a bare
+   * `acquire()` on an older or test double.
+   */
+  private tryLane(id: string, lane: SpawnLane): { ok: boolean; reason?: SpawnRefusal } {
+    const sem = this.semaphore as Partial<HostSpawnSemaphore> & { acquire(id: string, lane?: SpawnLane): boolean };
+    if (typeof sem.tryAcquire === 'function') return sem.tryAcquire(id, lane);
+    return { ok: sem.acquire(id, lane) };
+  }
+
+  /**
+   * D2: the lock-free counts at the moment of a shed. Undefined when the semaphore cannot say
+   * (a test double); the shed itself is unchanged either way.
+   */
+  private shedDetail(lane: SpawnLane, refusal?: SpawnRefusal): CapacityShedDetail | undefined {
+    try {
+      const sem = this.semaphore as Partial<HostSpawnSemaphore>;
+      if (typeof sem.listHolders !== 'function') return undefined;
+      const holders = sem.listHolders();
+      const liveInteractive = holders.filter((h) => h.lane === 'interactive').length;
+      const shared = typeof sem.sharedView === 'function' ? sem.sharedView() : null;
+      const peek = typeof sem.peek === 'function' ? sem.peek() : null;
+      return {
+        lane,
+        ...(refusal ? { refusal } : {}),
+        liveBackground: holders.length - liveInteractive,
+        liveInteractive,
+        effectiveCap: shared?.effectiveCap ?? peek?.cap ?? 0,
+        effectiveCapSource: shared?.effectiveCapSource ?? 'own',
+      };
+    } catch {
+      // @silent-fallback-ok: the detail decorates the shed error; a read failure leaves the shed as it was
+      return undefined;
+    }
+  }
+
   /** Poll the semaphore every `pollIntervalMs` until acquired or the budget elapses. */
-  private async pollAcquire(id: string, startedAt: number, lane: SpawnLane = 'background', signal?: AbortSignal): Promise<boolean> {
+  private async pollAcquire(attempt: () => boolean, startedAt: number, signal?: AbortSignal): Promise<boolean> {
     const deadline = startedAt + this.acquireMs;
     // Defense-in-depth iteration ceiling: the loop is wall-clock bound by
     // `deadline`, but a frozen/non-advancing clock (a test injection, never
@@ -255,7 +324,7 @@ export class SpawnCapIntelligenceProvider implements IntelligenceProvider {
       if (remaining <= 0) return false;
       await this.sleep(Math.min(this.pollIntervalMs, remaining));
       if (signal?.aborted) return false;
-      if (this.semaphore.acquire(id, lane)) return true;
+      if (attempt()) return true;
       if (this.now() >= deadline) return false;
     }
     return false;

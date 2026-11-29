@@ -219,6 +219,14 @@ export class NotificationSelectivityGate {
     if (category === 'promise-notice') {
       return this.budget(`promise-notice:${topicId}`, 6) ? result('deliver', 'promise-notice') : result('record', 'promise-notice-budget');
     }
+    // Capacity-hold notice (host-wide-spawn-cap D2): a reply to a person is waiting for a spawn slot.
+    // Stamped only by the reply route's hold path through the deterministic-origin sender; it must
+    // name the waiting inbound message (the floor is granted only with an anchor) and a per-topic
+    // budget bounds a host that keeps holding.
+    if (category === 'capacity-hold-notice') {
+      if (!envelope?.inboundMessageId) return result('record', 'capacity-hold-no-anchor');
+      return this.budget(`capacity-hold-notice:${topicId}`, 6) ? result('deliver', 'capacity-hold-notice') : result('record', 'capacity-hold-notice-budget');
+    }
     if (CONVERSATION_CATEGORIES.has(category)) {
       // Never-Silent Conversation: the notice that a person's message went unanswered is the ONE
       // outcome besides a reply (spec §2). It is produced only by the internal never-silent

@@ -18,6 +18,17 @@ export function isOperationIdParam(value: unknown): value is string {
 
 export function sendOriginHoldResponse(res: Response, error: TelegramOriginHoldError): void {
   if (error instanceof OriginSendPolicyRefusal) {
+    const body = error.decision.body as { capacityUnavailable?: unknown; capacityReason?: unknown; held?: unknown; cap?: unknown };
+    if (body.capacityUnavailable === true && error.operationId) {
+      // host-wide-spawn-cap D2: a capacity hold is a HELD reply, never a verdict on the text. The operation is
+      // admitted and the recovery pass replays it; the relay script's 409 branch reports it held and does not
+      // resend (a 422 there says "revise and retry", which this is not).
+      res.status(409).json({ error: 'telegram-origin-held', reason: 'capacity-hold', outcome: 'held', operationId: error.operationId, retryable: false,
+        capacityUnavailable: true, capacityReason: typeof body.capacityReason === 'string' ? body.capacityReason : 'acquire-timeout',
+        ...(typeof body.held === 'number' ? { held: body.held } : {}), ...(typeof body.cap === 'number' ? { cap: body.cap } : {}),
+        checkOutcome: `/telegram/origins/operations/${error.operationId}/outcome` });
+      return;
+    }
     res.status(error.decision.status).json({ ...error.decision.body, operationId: error.operationId, retryable: false });
     return;
   }

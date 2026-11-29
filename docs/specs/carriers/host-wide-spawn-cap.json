@@ -1,0 +1,12 @@
+{
+  "generatedAt": "2026-11-29T19:46:27.888528Z",
+  "slug": "host-wide-spawn-cap",
+  "carriers": {
+    "CMT-2083": {
+      "status": "pending",
+      "owner": "agent",
+      "blockedOn": "PR B (feat/host-wide-spawn-cap-pr-b) landing",
+      "excerpt": "Build the four D3 Needs-you attention items (recount window open past 10 min; host uncertified for 24 h; caps file still unreadable after the repair backoff; ceiling file quarantined) and the 24 h mixed-version machine-care item, through dashboard/console/needs-model.js and the attention surface, with tests; soft 3 Dec, hard 5 Dec 2026."
+    }
+  }
+}

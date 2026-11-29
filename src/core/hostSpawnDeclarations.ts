@@ -384,6 +384,58 @@ export function computeEffectiveCap(i: EffectiveCapInput): EffectiveCap {
 }
 
 /**
+ * D1.4 certification (Verify the State, Not Its Symbol). The declarations file is the SYMBOL;
+ * the STATE claimed is "every process holding a slot on this host enforces this number". The
+ * claim is CERTIFIED only when every live holder's pid has a LIVE declaration with
+ * `enforces: 'shared'`: a holder whose pid has no row at all is `undeclared` (a process on an
+ * older version, or a declaration lost to compaction), one whose row is not live (stale-live,
+ * dead, superseded, foreign-dead) is `excluded`, and a live row with `enforces: 'own'` is a
+ * self-enforcer (the kill switch fails certification by design). The VALUE of the cap never
+ * changes with certification; only the label and the reservation state do. Pure.
+ */
+export interface Certification {
+  certified: boolean;
+  /** Live holder pids with no declaration row at all (sorted ascending, the CERT_LIST_MAX lowest kept). */
+  undeclaredHolderPids: number[];
+  /** Live holder pids whose declaration row exists but is not live. */
+  excludedHolderPids: number[];
+  /** Live declaration rows that enforce only their own value (`enforces: 'own'`). */
+  ownEnforcerPids: number[];
+}
+
+export const CERT_LIST_MAX = 16;
+
+export function certifyHolders(
+  rows: readonly CapDeclaration[],
+  liveness: ReadonlyMap<CapDeclaration, RowLiveness>,
+  holderPids: readonly number[],
+): Certification {
+  const byPid = new Map<number, RowLiveness>();
+  for (const r of rows) {
+    const l = liveness.get(r);
+    if (!l) continue;
+    // A pid may carry more than one row (a superseded one and its live successor): live wins.
+    const prev = byPid.get(r.pid);
+    if (prev === undefined || l === 'live') byPid.set(r.pid, l);
+  }
+  const undeclared = new Set<number>();
+  const excluded = new Set<number>();
+  for (const pid of holderPids) {
+    const l = byPid.get(pid);
+    if (l === undefined) undeclared.add(pid);
+    else if (l !== 'live') excluded.add(pid);
+  }
+  const ownEnforcers = rows.filter((r) => liveness.get(r) === 'live' && r.enforces === 'own').map((r) => r.pid);
+  const cap = (xs: Iterable<number>) => [...xs].sort((a, b) => a - b).slice(0, CERT_LIST_MAX);
+  return {
+    certified: undeclared.size === 0 && excluded.size === 0 && ownEnforcers.length === 0,
+    undeclaredHolderPids: cap(undeclared),
+    excludedHolderPids: cap(excluded),
+    ownEnforcerPids: cap(ownEnforcers),
+  };
+}
+
+/**
  * Write-side compaction (every writer, under the lock): drop rows classified `retire`,
  * `superseded` and `foreign-dead` (oldest first past the row bound); keep every live and
  * stale-live row and every dead row inside the holders' stale window; never delete a live row.

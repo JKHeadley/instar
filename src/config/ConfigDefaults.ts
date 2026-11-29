@@ -147,8 +147,8 @@ const SHARED_DEFAULTS: Record<string, unknown> = {
       maxConcurrent: 8,
       acquireMs: 5000,
       waitersMax: 64,
-      // F5 interactive-priority reservation. `enabled` is DELIBERATELY OMITTED so it
-      // rides the dev-agent gate (live-on-dev / dark-fleet); the reserves default 2/2.
+      // F5 interactive-priority reservation. `enabled` is omitted here and defaults ON in the
+      // server wiring (host-wide-spawn-cap D2: the reserve is on everywhere); the reserves default 2/2.
       interactivePriority: {
         ri: 2,
         rb: 2,

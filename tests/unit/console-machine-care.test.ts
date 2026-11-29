@@ -17,6 +17,18 @@ const notEnrolled = { enrolled: false, offerable: true, refusal: null, readiness
 const base = { enabled: true, mode: 'watch-only', settings: { window: { start: '03:00', end: '06:00' } }, lastBootAt: NOW - 3 * 24 * H, controls: { skipUntil: null, skipped: false, window: null }, restartNow: null };
 
 describe('careRow', () => {
+  it('says how many AI helpers the machine runs at once and whether that is proven for every helper (host-wide spawn cap)', () => {
+    const certified = careRow({ ...base, enrolment: enrolled, spawnCap: { effectiveCap: 14, effectiveCapSource: 'declarations', ownCap: 8, ceiling: 64, certified: true, reservationState: 'full', undeclaredHolders: 0 } }, { self: true, now: NOW });
+    expect(certified.sentence).toContain('AI helpers at once: 14 (ceiling 64).');
+    expect(certified.spawnCeilingControl).toBe(true);
+    const uncertified = careRow({ ...base, enrolment: enrolled, spawnCap: { effectiveCap: 14, effectiveCapSource: 'shared:uncertified', ownCap: 8, ceiling: 64, certified: false, reservationState: 'partial', undeclaredHolders: 2 } }, { self: false, now: NOW });
+    expect(uncertified.sentence).toContain('not yet proven for every helper: 2 running from an older version');
+    expect(uncertified.spawnCeilingControl).toBe(false); // the ceiling control is a self-row control
+    const older = careRow({ ...base, enrolment: enrolled }, { self: true, now: NOW }); // an older server sends no spawnCap
+    expect(older.sentence).not.toContain('AI helpers');
+    expect(older.spawnCap).toBeNull();
+  });
+
   it('a signed-up machine says when it restarts, that it is practising only, and when it last started', () => {
     const r = careRow({ ...base, enrolment: enrolled }, { self: true, name: 'Mac Studio', now: NOW });
     expect(r.sentence).toBe('Weekly restart between 03:00 and 06:00 is practising only: nothing restarts on its own yet. Last start 3 days ago.');

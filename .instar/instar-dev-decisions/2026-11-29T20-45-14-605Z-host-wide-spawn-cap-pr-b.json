@@ -1,0 +1,354 @@
+{
+  "ts": "2026-11-29T20:45:14.605Z",
+  "slug": "host-wide-spawn-cap-pr-b",
+  "headCommit": "2eb0d1338b4c356bc62018ecfe37f58ba8ad1efc",
+  "suggestedTier": 2,
+  "declaredTier": 2,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "irreversibility: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator",
+    "migration / fleet-rollout surface: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator (fleet migration machinery)",
+    "new capability: new exported class / subsystem added",
+    "new capability: new config key added"
+  ],
+  "belowFloor": false,
+  "files": 30,
+  "loc": 1109,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "dashboard/console/machine-care-model.js",
+      "src/commands/server.ts",
+      "src/config/ConfigDefaults.ts",
+      "src/core/AppConversationStore.ts",
+      "src/core/MessagingToneGate.ts",
+      "src/core/PostUpdateMigrator.ts",
+      "src/core/SpawnCapIntelligenceProvider.ts",
+      "src/core/hostSpawnDeclarations.ts",
+      "src/core/hostSpawnSemaphore.ts",
+      "src/data/feature-ladders.json",
+      "src/messaging/NotificationSelectivityGate.ts",
+      "src/messaging/capacityHoldNotice.ts",
+      "src/messaging/notificationCategories.ts",
+      "src/messaging/slack/SlackAdapter.ts",
+      "src/messaging/system-templates.ts",
+      "src/messaging/telegram-origin/CapacityRetained.ts",
+      "src/messaging/telegram-origin/OriginDeterministicSend.ts",
+      "src/messaging/telegram-origin/TelegramOriginRuntime.ts",
+      "src/messaging/telegram-origin/TelegramOriginService.ts",
+      "src/monitoring/neverSilent/ConversationSilenceJudge.ts",
+      "src/monitoring/neverSilent/NeverSilentPolicy.ts",
+      "src/monitoring/neverSilent/NeverSilentStore.ts",
+      "src/scaffold/templates.ts",
+      "src/server/CapabilityIndex.ts",
+      "src/server/capacityHoldCarriers.ts",
+      "src/server/neverSilentRoutes.ts",
+      "src/server/routes.ts",
+      "src/server/spawnLimiterView.ts",
+      "src/server/telegramOriginRoutes.ts",
+      "src/testing/selfActionRegistry.ts"
+    ],
+    "addedLines": 1013,
+    "deletedLines": 96
+  },
+  "causalAutopsy": null,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "guard",
+    "guardEvidence": {
+      "enforcementType": "ratchet",
+      "citation": "tests/unit/self-action-convergence.test.ts",
+      "howCaught": "Two new self-triggered notifies (the capacity-hold line and the still-waiting line) are registered as controllers capacity-hold-notice and capacity-hold-still-waiting; the ratchet drives both under an hour and two hours of sustained holds on the same waiting messages and proves the steady state: one hold line per (conversation, waiting message) while the key is held for a day (256 keys), one still-waiting line per retained operation on the third refused replay (256 operations); a reconstruction repeats the still-waiting line at most once and never the hold line (route-sent only). The replay itself is the pre-existing origin recovery pass and its ladder, unchanged."
+    }
+  },
+  "verdict": "blocked",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Reply-path admission and delivery semantics on every agent (lane, hold, retry); 48 files; the converged + approved design doc with eight build amendments; three independent second-pass rounds, rounds 2 and 3 concur (code, then the care-page pictures)",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-11-29T20-41-10-804Z-host-wide-spawn-cap-pr-b-173453d7.json",
+      "hash": "86ab33b583adcea094da190af008705475f40419",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/host-wide-spawn-cap-pr-b.md",
+      "hash": "18b4d47b3a2befefd9b836bcb8628e50627de885",
+      "stagedHash": "18b4d47b3a2befefd9b836bcb8628e50627de885"
+    },
+    "spec": {
+      "path": "docs/specs/host-wide-spawn-cap.md",
+      "hash": "bafa77f616e4b521d649db357921e03a52a8ddf8",
+      "stagedHash": "bafa77f616e4b521d649db357921e03a52a8ddf8",
+      "staged": true,
+      "convergenceReport": {
+        "path": "docs/specs/reports/host-wide-spawn-cap-convergence.md",
+        "stagedHash": "417e8299d6de645545bc85ca46b137bf8e143415"
+      }
+    },
+    "template": "a33b7e354c2b936bb350305efddc4de1f6e1d658",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 1090
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 910
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 653
+      },
+      "4. Signal vs authority compliance": {
+        "present": true,
+        "chars": 555
+      },
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 212
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 2057
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 897
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 412
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 293
+      },
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 229
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 920
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 3834
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "dashboard/console/machine-care-model.js",
+        "added": 14,
+        "deleted": 0,
+        "baseBlob": "239a45985ee73fad699ac1f326424fb714039be6",
+        "stagedBlob": "ebb8919c7b43ded7d8d76e3d9981c814f9e1487b"
+      },
+      {
+        "path": "src/commands/server.ts",
+        "added": 14,
+        "deleted": 3,
+        "baseBlob": "1a5bcd6fd0cd32ab4e12da19dabdf0e1a48463be",
+        "stagedBlob": "54d5f4d6fd238ab930f46b660f480c54d7f52b64"
+      },
+      {
+        "path": "src/config/ConfigDefaults.ts",
+        "added": 2,
+        "deleted": 2,
+        "baseBlob": "82e6a04eae271d8da407a6ff1a0684c65c15120e",
+        "stagedBlob": "84f16a9f2589e54f666d6adedbb02a8b7c527563"
+      },
+      {
+        "path": "src/core/AppConversationStore.ts",
+        "added": 4,
+        "deleted": 3,
+        "baseBlob": "64e04d79bc0e7684dc833f292c58ef3b21b07462",
+        "stagedBlob": "04bb7fadfa832c7b6c1fc3624358de44c31b2822"
+      },
+      {
+        "path": "src/core/MessagingToneGate.ts",
+        "added": 22,
+        "deleted": 4,
+        "baseBlob": "94fbbb6212452885df51de17ceebd5d9962b277a",
+        "stagedBlob": "1d60968123e85cfdd1373e4376715749aa5083d5"
+      },
+      {
+        "path": "src/core/PostUpdateMigrator.ts",
+        "added": 17,
+        "deleted": 1,
+        "baseBlob": "76a303e1eed0561d8b9265bc21886d724917f99b",
+        "stagedBlob": "5793e72ca0eb57232e4722fd015fde64f89be9dc"
+      },
+      {
+        "path": "src/core/SpawnCapIntelligenceProvider.ts",
+        "added": 78,
+        "deleted": 9,
+        "baseBlob": "34721d843d2e99851e3feedfa725b1104564d329",
+        "stagedBlob": "e00590c53359aeca1cae4a61e3a880a1cdd14f95"
+      },
+      {
+        "path": "src/core/hostSpawnDeclarations.ts",
+        "added": 52,
+        "deleted": 0,
+        "baseBlob": "d215b427829536e0239488af759d27b20988f0df",
+        "stagedBlob": "ff3344646c995b2dfb69f29c94e5258d78011c83"
+      },
+      {
+        "path": "src/core/hostSpawnSemaphore.ts",
+        "added": 16,
+        "deleted": 0,
+        "baseBlob": "da934b78cf652e69949284a880c3152e69fb6baf",
+        "stagedBlob": "25d977106ffe55b4e111db8de7e9a9147b6321a2"
+      },
+      {
+        "path": "src/data/feature-ladders.json",
+        "added": 2,
+        "deleted": 1,
+        "baseBlob": "4ebcbef25de7b25a1f8cc11b5d931555541d2e0e",
+        "stagedBlob": "833b3c5f23ae7cf735de2e3860ae9218f8071f75"
+      },
+      {
+        "path": "src/messaging/NotificationSelectivityGate.ts",
+        "added": 8,
+        "deleted": 0,
+        "baseBlob": "9c44c8d1d59899465afaa178f956f6f3c741d0f8",
+        "stagedBlob": "b66812c39fe03dc995f78af4296f8f54a0982432"
+      },
+      {
+        "path": "src/messaging/capacityHoldNotice.ts",
+        "added": 43,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "41c1eb94ce4507428ea3f7e2458ff4aff5e59a19"
+      },
+      {
+        "path": "src/messaging/notificationCategories.ts",
+        "added": 4,
+        "deleted": 1,
+        "baseBlob": "ff8599ce15d292f1e7bb9a6413398f4e247197e9",
+        "stagedBlob": "9de36106a6c3e960a406101a139d5fbf98aeccc3"
+      },
+      {
+        "path": "src/messaging/slack/SlackAdapter.ts",
+        "added": 17,
+        "deleted": 0,
+        "baseBlob": "41e6c6d676ff7128686c868fddf9b898c4c110eb",
+        "stagedBlob": "90fb6beaaa1b323eb9c4b6f2f96f7dec58fd0538"
+      },
+      {
+        "path": "src/messaging/system-templates.ts",
+        "added": 4,
+        "deleted": 0,
+        "baseBlob": "fcac549b23cf23a97c78bde8d5245234987a9b6f",
+        "stagedBlob": "83b8e3ba22725bccaeda64bbc3138c10fd0bda7c"
+      },
+      {
+        "path": "src/messaging/telegram-origin/CapacityRetained.ts",
+        "added": 55,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "8521eb6971d78e8d0cd19dab9515a1f4e9cd52b7"
+      },
+      {
+        "path": "src/messaging/telegram-origin/OriginDeterministicSend.ts",
+        "added": 15,
+        "deleted": 1,
+        "baseBlob": "aed53303e49136583c81d3731d4e38e2c8a1875b",
+        "stagedBlob": "a93253c2ac636e77e5e6a13e957d6ef2cacb0eec"
+      },
+      {
+        "path": "src/messaging/telegram-origin/TelegramOriginRuntime.ts",
+        "added": 35,
+        "deleted": 1,
+        "baseBlob": "2d8254b42ea1f83819af945ca3aeb54440477a35",
+        "stagedBlob": "59a02c85dccb63e14e706c7375f900e2dc3df4e9"
+      },
+      {
+        "path": "src/messaging/telegram-origin/TelegramOriginService.ts",
+        "added": 18,
+        "deleted": 1,
+        "baseBlob": "47fd88630058c115dafab52d719df1f34f6b7776",
+        "stagedBlob": "964ae17dd03710d8a2d6e7a046dcf3f8f351a439"
+      },
+      {
+        "path": "src/monitoring/neverSilent/ConversationSilenceJudge.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "f4ff05b2b1cc816f2b752b3a66bde62553713f27",
+        "stagedBlob": "e5ecd716b135de2509817137260ba92fbe89ad35"
+      },
+      {
+        "path": "src/monitoring/neverSilent/NeverSilentPolicy.ts",
+        "added": 1,
+        "deleted": 0,
+        "baseBlob": "041c320bf6b098f1890e7c28e322cd95b0756ed5",
+        "stagedBlob": "f71920e29e96ca8edba1012eef4552ef148d4f07"
+      },
+      {
+        "path": "src/monitoring/neverSilent/NeverSilentStore.ts",
+        "added": 20,
+        "deleted": 0,
+        "baseBlob": "90eaeea5206090f950ccc499f356989597636317",
+        "stagedBlob": "d5185edc6244fec36ca2ccb28b0e99567dd15a2d"
+      },
+      {
+        "path": "src/scaffold/templates.ts",
+        "added": 2,
+        "deleted": 2,
+        "baseBlob": "ac8af5ee38b9fedc94d3b0fba011580d1a6c9bee",
+        "stagedBlob": "b3f0b6dd60a7b118dbef51ded8f4d3e5cf7acf45"
+      },
+      {
+        "path": "src/server/CapabilityIndex.ts",
+        "added": 3,
+        "deleted": 5,
+        "baseBlob": "a6fad87cda1a0ebe72c9af59a544100846ea4221",
+        "stagedBlob": "86bd447750191ba31fb9c7ab4a96e94958d62d35"
+      },
+      {
+        "path": "src/server/capacityHoldCarriers.ts",
+        "added": 205,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "2285704df0c7d7e8c5e3e3f274a4f755dbced870"
+      },
+      {
+        "path": "src/server/neverSilentRoutes.ts",
+        "added": 5,
+        "deleted": 0,
+        "baseBlob": "7b54932a13fae806931776946f56fb147db30d0c",
+        "stagedBlob": "7006ff314a3a45022563eb608f4d20e63ec09b82"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 143,
+        "deleted": 61,
+        "baseBlob": "6e542843684cb9d771298e59c0f93d6557944ce4",
+        "stagedBlob": "1c37aef0b568146328dad5a5c75449435a4ccbc8"
+      },
+      {
+        "path": "src/server/spawnLimiterView.ts",
+        "added": 135,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "c6603337ca2d80d87c9b1cf9939f855e5521d08d"
+      },
+      {
+        "path": "src/server/telegramOriginRoutes.ts",
+        "added": 11,
+        "deleted": 0,
+        "baseBlob": "534c3cfcc244007158c0bb937e6956c6c97ead9e",
+        "stagedBlob": "161c7f37fcd3d5d2e16146c21a3bf7612e9e752c"
+      },
+      {
+        "path": "src/testing/selfActionRegistry.ts",
+        "added": 67,
+        "deleted": 0,
+        "baseBlob": "75a6a191d53635bb459abae323835329ab22942a",
+        "stagedBlob": "38f92a7e5096a7239a7ef84f21508625c0aaf2ab"
+      }
+    ]
+  }
+}

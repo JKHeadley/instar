@@ -38,6 +38,7 @@ import type { HeldForwardDetail } from './OriginForwardToHolder.js';
 import { escapeOriginFooter, originFooter } from './OriginPresentation.js';
 import type { HeldOperationRow } from './StoreTypes.js';
 import { OriginSendPolicyRefusal, originSendPolicyInput } from './OriginSendPolicy.js';
+import { CapacityRetainedLedger } from './CapacityRetained.js';
 import type { OriginSendPolicyDecision } from './OriginSendPolicy.js';
 import { classifyPolicyRefusal } from './OriginPolicyClassifier.js';
 import { advisoryReference, advisorySessionLine, readPolicyVerdict } from './OriginPolicyVerdict.js';
@@ -101,6 +102,12 @@ export interface TelegramOriginRuntimeOptions {
   };
   /** Test seam for the lease retry steps (defaults to LEASE_LAPSE_RETRY_SCHEDULE_MS). */
   leaseLapseRetryScheduleMs?: ReadonlyArray<number>;
+  /**
+   * host-wide-spawn-cap D2: a reply retained on a CAPACITY refusal was refused again on replay for the
+   * third time — the person is told once more that it is still waiting. Wired by the server (it owns
+   * the Telegram transport); absent ⇒ the replay ladder runs exactly the same, with no second line.
+   */
+  onCapacityRetained?: (input: { operationId: string; chatId: string | null; topicId: string | null; attempts: number; deadlineAt: number }) => void;
   /** a2a-single-agent-identity §4 — the serving lease. Feeds the service's
    * `lease-not-held` hold reason and the holder-side `submit` check. */
   holdsLease?: () => boolean;
@@ -160,6 +167,8 @@ export class TelegramOriginRuntime {
   enrollment: OriginEnrollmentSnapshot | null = null;
   enrollmentPeerTransport?: import('./OriginProductionEnrollment.js').OriginEnrollmentPeerTransport;
   private retentionRunning = false;
+  /** host-wide-spawn-cap D2: replies retained on a capacity refusal, counted per operation (bounded). */
+  readonly capacityRetained = new CapacityRetainedLedger();
   private retentionAttemptedAt = 0;
   private retentionSucceededAt: number | null = null;
   private retentionUnavailable = false;
@@ -773,6 +782,24 @@ export class TelegramOriginRuntime {
       return operation;
     }
   }
+  /**
+   * host-wide-spawn-cap D2: a replay refused on capacity (`retain`, never a verdict) — count it, and on the
+   * third refusal tell the person once more through the server's hook. The ladder itself is unchanged.
+   */
+  private noteCapacityRetained(operation: OriginPreparedBotOperation, error: OriginSendPolicyRefusal): void {
+    if ((error.decision.body as { capacityUnavailable?: unknown }).capacityUnavailable !== true) return;
+    // Only a session's reply is a reply to a person; automation retained on capacity gets no second line.
+    if (operation.record.producerKind !== 'session') return;
+    const input = { operationId: operation.record.operationId, chatId: operation.record.destination.chatId, topicId: operation.record.destination.topicId,
+      deadlineAt: operation.admission.deadlineAt };
+    const { attempts, tellStillWaiting } = this.capacityRetained.note(input);
+    void this.countOnce(operation.record.operationId, 'capacity-retained').catch(() => undefined);
+    if (tellStillWaiting) {
+      try { this.options.onCapacityRetained?.({ ...input, attempts }); }
+      catch { /* @silent-fallback-ok: the second line is a courtesy; the replay ladder is the delivery path */ }
+    }
+  }
+
   /** §4.2 — the quick retry ladder for held FORWARDS, driven by the 5 s boot
    * tick: a held forward whose recorded next step is due is re-forwarded
    * (or resolved at the old holder's receipt). Bounded, single-flight with
@@ -996,10 +1023,15 @@ export class TelegramOriginRuntime {
             if (!await this.store.reserveRecoveryAttempt({ operationId: operation.record.operationId })) continue;
             processed++;
             await candidates[0].executor.execute(operation); recovered++;
+            this.capacityRetained.clear(operation.record.operationId);
           } catch (error) {
             if (error instanceof QuietRecordedError) { this.service.forgetTerminalHold(operation.record.operationId); continue; }
             // native-conversation-forwarded-advisory item 2 — a verdict on the text ends this machine's copy.
-            if (error instanceof OriginSendPolicyRefusal) { await this.endForPolicy(operation.record, error.decision).catch(() => null); continue; }
+            if (error instanceof OriginSendPolicyRefusal) {
+              const ended = await this.endForPolicy(operation.record, error.decision).catch(() => null);
+              if (!ended?.ended) this.noteCapacityRetained(operation, error);
+              continue;
+            }
             console.warn('[telegram-origin] browser recovery retained operation', operation.record.operationId,
               error instanceof Error ? error.name : 'unknown-error');
           }
@@ -1100,6 +1132,7 @@ export class TelegramOriginRuntime {
           }
         }
         recovered++;
+        this.capacityRetained.clear(sending.record.operationId);
         } catch (error) {
           if (error instanceof QuietRecordedError) { this.service.forgetTerminalHold(operation.record.operationId); continue; }
           // native-conversation-forwarded-advisory item 2 — the holder's outbox recovery: a verdict on the
@@ -1107,6 +1140,7 @@ export class TelegramOriginRuntime {
           if (error instanceof OriginSendPolicyRefusal) {
             const ended = await this.endForPolicy(sending.record, error.decision).catch(() => null);
             if (ended?.ended) continue;
+            this.noteCapacityRetained(sending, error);
           }
           // One held operation must not starve unrelated queued destinations.
           // The service/store retains the authoritative fence and outcome.

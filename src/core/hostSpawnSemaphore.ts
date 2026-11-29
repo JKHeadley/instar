@@ -65,12 +65,14 @@ import {
   classifyRow,
   compactRows,
   computeEffectiveCap,
+  certifyHolders,
   hostCeilingFromMemory,
   hostPressureTier,
   parseCapsFile,
   type CapDeclaration,
   type CapsFile,
   type CeilingSource,
+  type Certification,
   type DeclarationSource,
   type EffectiveCapSource,
   type Enforces,
@@ -157,6 +159,10 @@ export interface EffectiveView {
   declarationsIgnored: number;
   setBy: { agentId: string; pid: number } | null;
   aboveCeiling: Array<{ pid: number; requested: number; counted: number }>;
+  /** D1.4 certification: is every live holder's pid backed by a live `shared` declaration? */
+  certification: Certification;
+  /** `partial` whenever the host is not certified (D2 §Status): the reserve protects only the declared holders. */
+  reservationState: 'full' | 'partial';
 }
 
 /** One live holder of a spawn slot. */
@@ -1068,6 +1074,10 @@ export class HostSpawnSemaphore {
         operatorCeiling, ceilingUnreadable: ceilState.unreadable, ri: this.priority.ri, rb: this.priority.rb,
         pressureTier: 'unknown', declarations: 0, foreignDeclarations: 0, staleLiveDeclarations: 0, declarationsIgnored: 0,
         setBy: null, aboveCeiling: [],
+        // No rows readable: nothing is proven about any holder — and no holder is named "undeclared",
+        // because the cause is the file, not an older process (the care row would say so otherwise).
+        certification: { certified: false, undeclaredHolderPids: [], excludedHolderPids: [], ownEnforcerPids: [] },
+        reservationState: 'partial',
       };
     }
     const { rows, liveness } = this.rowsWithOwn(fileRows, live);
@@ -1087,6 +1097,11 @@ export class HostSpawnSemaphore {
       this.lastGood = { sharedMax: e.sharedMax, at: this.now() };
     }
     if (ceilState.unreadable && effectiveCap === e.ceiling) effectiveCapSource = 'ceiling-unreadable';
+    // D1.4 certification: the number is unchanged; an undeclared / excluded / self-enforcing holder
+    // relabels it `shared:uncertified` (the kill-switch label stays first: the rollback lever reads as engaged).
+    // A holder on this host whose pid is gone (heartbeat still fresh) is not a process to certify.
+    const certification = certifyHolders(rows, liveness, live.filter((h) => h.hostname !== this.host || this.pidAlive(h.pid)).map((h) => h.pid));
+    if (!certification.certified && effectiveCapSource !== 'own:kill-switch') effectiveCapSource = 'shared:uncertified';
     const liveRows = rows.filter((r) => liveness.get(r) === 'live');
     for (const a of e.aboveCeiling) this.auditOnce(`above:${a.pid}:${a.requested}`, { event: 'spawn-cap-declaration-above-ceiling', ...a });
     return {
@@ -1098,6 +1113,7 @@ export class HostSpawnSemaphore {
       foreignDeclarations: rows.filter((r) => r.hostname !== this.host && liveness.get(r) === 'foreign-dead').length,
       staleLiveDeclarations: rows.filter((r) => liveness.get(r) === 'stale-live').length,
       declarationsIgnored: ignored, setBy: e.setBy, aboveCeiling: e.aboveCeiling,
+      certification, reservationState: certification.certified ? 'full' : 'partial',
     };
   }
 
