@@ -329,6 +329,12 @@ type OwnerNeedsRecordBuilder = Parameters<ChiefOfStaffLoopDeps['journal']['emit'
 
 export interface ChiefOfStaffLoopDeps {
   now: () => number;
+  /**
+   * Project Momentum (spec §5.3 "Fresh fold"): when this project is enrolled, the time (ms) of its newest
+   * `momentum-freshness` record, or null. A fresh Momentum assessment counts as a fresh fold for the action
+   * gate, so Momentum's wakes aren't refused as lagging. Nothing else in the fold reads it. Absent: unchanged.
+   */
+  momentumFreshAt?: (conversationKey: string) => number | null;
   machineId: string;
   enabled: () => boolean;
   holdsLease: () => boolean;
@@ -566,7 +572,12 @@ export class ChiefOfStaffLoop {
     const st = foldProjectCheckState(union, conversationKey, { checkCadenceHours: Math.max(cfg.minCadenceHours, p?.checkCadenceHours || cfg.defaultCadenceHours), maxRestartsWithoutProgress: cfg.maxRestartsWithoutProgress, breakerRestartsPerWeek: cfg.breakerRestartsPerWeek }, new Date(this.d.now()), p?.binding);
     // The owner's pause fences execution too (spec cos-owner-pause-record §3.3), read from the same fresh union.
     const paused = !!foldBindingState(union).get(conversationKey)?.pausedBy;
-    return { nextActionAllowedAt: st.nextActionAllowedAt, newestCheckAgeMs: st.lastCheckAt ? this.d.now() - Date.parse(st.lastCheckAt) : null, paused };
+    const checkAge = st.lastCheckAt ? this.d.now() - Date.parse(st.lastCheckAt) : null;
+    let momentumAge: number | null = null;
+    try { const at = this.d.momentumFreshAt?.(conversationKey) ?? null; momentumAge = at !== null && Number.isFinite(at) ? Math.max(0, this.d.now() - at) : null; } catch { momentumAge = null; } // @silent-fallback-ok: an unreadable freshness leaves the Chief of Staff's own check age, the existing behaviour
+    // The newer of the two counts; with no check-event at all the gate keeps its existing null (passes).
+    const newestCheckAgeMs = checkAge === null ? checkAge : momentumAge === null ? checkAge : Math.min(checkAge, momentumAge);
+    return { nextActionAllowedAt: st.nextActionAllowedAt, newestCheckAgeMs, paused };
   }
 
   /** True when the owner has paused this conversation's project (reconciler / backstop stand-down, spec §3.3).

@@ -1478,6 +1478,9 @@ let _transcriptCopies: import('../server/routes.js').RouteContext['transcriptCop
 let _transcriptCheckpointTick: (() => Promise<void>) | null = null;
 let _transcriptCheckpointFinal: ((done: import('../core/types.js').Session) => void) | null = null;
 let _transcriptCopyIngest: ((sender: string, entries: Array<{ data: Record<string, unknown> }>) => void) | null = null;
+/** Project Momentum: the transcript checkpoint source (for stop-record references) and the freshness getter the Chief of Staff gate reads. */
+let _transcriptCheckpointSource: { state(sessionId: string): { seq: number; toOffset: number } | null } | null = null;
+let _projectMomentumFreshAt: ((key: string) => number | null) | null = null;
 // Unread (mobile-unread-messages §3.3): the read-marker store and, once the server is up, its service.
 let _readMarkerStore: import('../core/ConversationReadMarkers.js').ConversationReadMarkerStore | null = null;
 let _listPinStore: import('../core/ConversationListPins.js').ConversationListPinStore | null = null;
@@ -6824,6 +6827,7 @@ export async function startServer(options: StartOptions): Promise<void> {
       _transcriptCheckpointTick = wired.tick;
       _transcriptCheckpointFinal = (done) => { void wired.final(done).catch(() => { /* @silent-fallback-ok — the end is saved first; the next pass cuts the final checkpoint */ }); };
       _transcriptCopyIngest = wired.ingest;
+      _transcriptCheckpointSource = wired.source as unknown as typeof _transcriptCheckpointSource;
       void wired.catchUp().catch(() => { /* @silent-fallback-ok — peer commits keep landing; a missed batch waits for the next boot */ });
       console.log(pc.dim('  [transcript-copies] on: checkpoints out, copies in'));
     }
@@ -32256,6 +32260,7 @@ export async function startServer(options: StartOptions): Promise<void> {
                 await sendAutomationReply('chief-of-staff', cosTopic, { text, metadata: { provenance: 'automation' } }, cosAuthor());
               };
               const loop = new loopMod.ChiefOfStaffLoop({
+                momentumFreshAt: (k) => (_projectMomentumFreshAt ? _projectMomentumFreshAt(k) : null),
                 now: () => Date.now(), machineId: meshSelfId, enabled: cosEnabled, holdsLease: () => cosLease.holdsLease(), config: cosCfg,
                 journal: { emit: (recordKey, build) => { const r = cosEmitter.emit(storeMod.CHIEF_OF_STAFF_STORE_KEY, recordKey, build); return { outcome: r.outcome, ...(r.seq !== undefined ? { seq: r.seq } : {}) }; }, loadUnion: () => protocol['d'].journal.loadUnion(), loadUnionComplete: cosLoadUnionComplete, loadUnionCompleteReadOnly: () => cosLoadUnionComplete(false), creationSourceVersion: () => creationPlacementSourceVersion(config.stateDir, cosJournal.streamStatuses().filter(s => s.kind === storeMod.CHIEF_OF_STAFF_RECORD_KIND)), awaitDurable: (seq) => protocol['d'].journal.awaitDurable(seq) },
                 verifyRenewal: (r) => { const m = String(r.machine ?? ''); const pem = meshIdMgr.getSigningPublicKeyPem(m); const canonical = `cos-renewal:${r.renewedAt}:${r.renewedVia}:${r.principal}:${m}`; return pem ? idMod.verify(canonical, String(r.machineSignature ?? ''), pem) : false; },
@@ -37203,7 +37208,10 @@ export async function startServer(options: StartOptions): Promise<void> {
         localVerify: () => localVerifyService, subscriptionPool, commitmentTracker, topicMemory, intelligence: sharedIntelligence,
         emitter: replicatedRecordEmitter, selfMachineId: _meshSelfId ?? 'local',
         ownerOf: (k) => sessionOwnershipRegistry?.ownerOf(k) ?? null, runningSessions: () => sessionManager.listRunningSessions(),
+        subscribeStop: (cb) => { hookEventReceiver.on('Stop', cb as never); }, cosClaim: (i) => (_cosProtocol ? _cosProtocol.claim(i) as never : Promise.resolve({ outcome: 'disabled', reason: 'chief-of-staff-unavailable' })),
+        checkpointSource: () => _transcriptCheckpointSource,
       });
+      _projectMomentumFreshAt = _pmRt.freshAt;
       _projectMomentumWaitCheck = _pmRt.waitCheck;
       _projectMomentumJudge = _pmRt.judge;
       _projectMomentumChecks = _pmRt.checks;

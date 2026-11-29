@@ -1,0 +1,12 @@
+{
+  "generatedAt": "2026-11-29T03:59:31.421Z",
+  "slug": "project-momentum-registry-additions",
+  "carriers": {
+    "CMT-2416": {
+      "status": "pending",
+      "owner": "agent",
+      "blockedOn": "none",
+      "excerpt": "Project Momentum S7: capture Codex turn ends for Momentum. Bind each running Codex topic session to its current rollout (the delivery observer's rollout binding or the resume map), tail task_complete records through a per-file cursor, and append them to the same durable turn-end queue S6 uses. Owned by echo-project-momentum; S6 ships Claude Code capture only."
+    }
+  }
+}

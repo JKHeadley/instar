@@ -167,6 +167,22 @@ describe('ProjectMomentumRecords — envelope schema', () => {
     expect(projectMomentumStoreSchema.validate(base({ conversationKey: 'momentum:spend', body: node({ conversationKey: undefined as never }) }), ctx)).toBeNull();
   });
 
+  it('validates the S6 server records strictly and drops unknown fields', () => {
+    const env = (recordType: string, body: Record<string, unknown>) => ({ recordType, writerRole: 'server', conversationKey: KEY, recordKey: `${recordType}:x`, op: 'put', body: { conversationKey: KEY, ...body } });
+    const fresh = { at: 1, lastTurnEndAt: 1, verdict: 'stalled', stalledNodes: ['n1'], nextAssessmentAt: 2, fingerprints: { 'pr:1': 'OPEN:a' }, extra: 1 };
+    const out = projectMomentumStoreSchema.validate(env('momentum-freshness', fresh), ctx) as Record<string, unknown>;
+    expect((out.body as Record<string, unknown>).extra).toBeUndefined();
+    expect(projectMomentumStoreSchema.validate(env('momentum-freshness', { ...fresh, at: 'x' }), ctx)).toBeNull();
+    const stop = { episodeKey: 'e', idleStartMs: 1, turnEnds: 1, lastTurnEndMs: 1, stalledNodes: [], closedAtMs: null, excerpt: 'x', checkpointRef: null };
+    expect(projectMomentumStoreSchema.validate(env('stop-record', stop), ctx)).not.toBeNull();
+    expect(projectMomentumStoreSchema.validate(env('stop-record', { ...stop, excerpt: 'x'.repeat(20_000) }), ctx)).toBeNull();
+    const w = { id: 'w1', episodeKey: 'e', attempt: 1, mintedAt: 1, checkBackAt: 2, state: 'sent', reason: null };
+    expect(projectMomentumStoreSchema.validate(env('wake-intent', w), ctx)).not.toBeNull();
+    expect(projectMomentumStoreSchema.validate(env('wake-intent', { ...w, state: 'done' }), ctx)).toBeNull();
+    // A session can never write them.
+    expect(projectMomentumStoreSchema.validate({ ...env('wake-intent', w), writerRole: 'project-session' }, ctx)).toBeNull();
+  });
+
   it('refuses deletes (compaction is additive, §1)', () => {
     expect(projectMomentumStoreSchema.validate(base({ op: 'delete' }), ctx)).toBeNull();
   });

@@ -25,13 +25,20 @@ export interface ProjectMomentumRuntimeDeps {
   selfMachineId: string;
   /** Session ownership (SessionOwnershipRegistry.ownerOf): who owns a topic or conversation now. */
   ownerOf: (sessionKey: string) => string | null;
-  runningSessions: () => Array<{ tmuxSession: string; telegramTopicId?: number; cwd?: string; framework?: string; startedAt: string }>;
+  runningSessions: () => Array<{ id?: string; tmuxSession: string; telegramTopicId?: number; cwd?: string; framework?: string; startedAt: string }>;
+  /** Native Stop hook events (HookEventReceiver). */
+  subscribeStop: ((cb: (payload: Record<string, unknown>) => void) => void) | null;
+  /** The Chief of Staff attempt path (ChiefOfStaffActionProtocol.claim), or null when it isn't running. */
+  cosClaim: ((input: { conversationKey: string; action: 'restart-inject'; payload: { text: string } }) => Promise<{ outcome: string; reason?: string }>) | null;
+  /** The transcript checkpoint source, when transcript replication is on (stop-record references). */
+  checkpointSource: () => { state(sessionId: string): { seq: number; toOffset: number } | null } | null;
 }
 
 export async function startProjectMomentumRuntime(union: () => MomentumUnionRead, d: ProjectMomentumRuntimeDeps): Promise<{
   waitCheck: import('../core/MomentumWaitCheckService.js').MomentumWaitCheckService;
   judge: import('../core/MomentumJudgeService.js').MomentumJudgeService;
   checks: import('../core/MomentumCheckService.js').MomentumCheckService;
+  freshAt: (key: string) => number | null;
 }> {
     const { MomentumWaitCheckService } = await import('../core/MomentumWaitCheckService.js');
     const { createEvidenceReaders } = await import('../core/MomentumEvidenceReaders.js');
@@ -161,5 +168,32 @@ export async function startProjectMomentumRuntime(union: () => MomentumUnionRead
     },
   });
   checks.start();
-  return { waitCheck, judge, checks };
+  // Turn-end capture and stall wakes (§6, §5.3).
+  const { buildCaptureRuntime } = await import('./projectMomentumCaptureRuntime.js');
+  const { scrubForStore } = await import('../core/durableSecretScrub.js');
+  const cap = buildCaptureRuntime({
+    stateDir: d.config.stateDir,
+    enabled: () => d.liveConfig.get<boolean>('projectMomentum.enabled', false) === true,
+    holdsLease: () => d.holdsLease(), union,
+    write: (r) => {
+      if (!d.emitter) return { outcome: 'disabled' };
+      const recordKey = _pmRecords.momentumRecordKey(r.type, r.conversationKey, r.keyParts);
+      return d.emitter.emit(_pmRecords.PROJECT_MOMENTUM_STORE_KEY, recordKey, _pmRecords.buildMomentumRecordData({ type: r.type, writerRole: 'server', conversationKey: r.conversationKey, recordKey, body: r.body })) as { outcome: string };
+    },
+    subscribeStop: d.subscribeStop,
+    runningSessions: d.runningSessions,
+    readers: _pmReaders as never,
+    scrub: (text) => { const s = scrubForStore(text, { maxBytes: 64 * 1024 }); return { text: s.text, error: s.error, truncated: s.truncated }; },
+    checkpointRef: (sid) => {
+      const src = d.checkpointSource();
+      const st = sid && src ? src.state(sid) : null;
+      return st && sid ? { sessionId: sid, seq: st.seq, toOffset: st.toOffset, sourceMachineId: d.selfMachineId } : null;
+    },
+    cosClaim: d.cosClaim,
+    isOwnerPaused: (k) => { const cos = d.cosLoop(); if (!cos) throw new Error('chief-of-staff-unavailable'); return cos.isOwnerPaused(k); },
+    isParked: (k) => { const cos = d.cosLoop() as unknown as { projectsSummary?: () => Array<{ conversationKey: string; parked: boolean }> } | null; if (!cos?.projectsSummary) throw new Error('chief-of-staff-unavailable'); return !!cos.projectsSummary().find((p) => p.conversationKey === k)?.parked; },
+    nextActionAllowedAt: (k) => { const cos = d.cosLoop() as unknown as { actionGate?: (k: string) => { nextActionAllowedAt: string | null } } | null; const t = cos?.actionGate?.(k).nextActionAllowedAt; return t ? Date.parse(t) : null; },
+    intervalMs: 180_000,
+  });
+  return { waitCheck, judge, checks, freshAt: cap.freshAt };
 }

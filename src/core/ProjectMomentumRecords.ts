@@ -312,6 +312,38 @@ export function validateOutageState(b: unknown): Record<string, unknown> {
   return { kind: 'judge-outage', streak: o.streak, openSince: o.openSince, lastProbeAt: o.lastProbeAt, frozen: o.frozen, outageId: o.outageId, event: o.event, at: o.at };
 }
 
+/** S6 server records (§6, §5.3), strictly shaped: anything else is refused, and only known fields replicate. */
+export function validateServerCaptureBody(type: 'momentum-freshness' | 'stop-record' | 'wake-intent', b: unknown): Record<string, unknown> {
+  const o = b as Record<string, unknown>;
+  const num = (v: unknown) => typeof v === 'number' && Number.isFinite(v);
+  const numOrNull = (v: unknown) => v === null || num(v);
+  const ids = (v: unknown, max: number) => Array.isArray(v) && v.length <= max && v.every((x) => typeof x === 'string' && x.length <= 80);
+  const str = (v: unknown, max: number) => typeof v === 'string' && v.length <= max;
+  if (!o || typeof o !== 'object') throw new MomentumValidationError('body', 'an object');
+  if (type === 'momentum-freshness') {
+    const fpMap = (fp: unknown) => fp === undefined || (!!fp && typeof fp === 'object' && !Array.isArray(fp) && Object.keys(fp).length <= 200 && Object.entries(fp as Record<string, unknown>).every(([k, v]) => k.length <= 120 && typeof v === 'string' && v.length <= 200));
+    const fpOk = fpMap(o.fingerprints) && fpMap(o.baseFingerprints) && fpMap(o.turnFingerprints);
+    const optStr = (v: unknown, max: number) => v === undefined || v === null || str(v, max);
+    const optNum = (v: unknown) => v === undefined || v === null || num(v);
+    if (!(num(o.at) && num(o.lastTurnEndAt) && str(o.verdict, 20) && ids(o.stalledNodes, 200) && numOrNull(o.nextAssessmentAt) && fpOk && optStr(o.eventId, 64) && optNum(o.baseLastTurnEndAt) && optNum(o.reassessStep))) throw new MomentumValidationError('body', 'a freshness record');
+    return {
+      conversationKey: o.conversationKey, at: o.at, lastTurnEndAt: o.lastTurnEndAt, verdict: o.verdict, stalledNodes: o.stalledNodes, nextAssessmentAt: o.nextAssessmentAt,
+      ...(o.fingerprints ? { fingerprints: o.fingerprints } : {}), ...(o.baseFingerprints ? { baseFingerprints: o.baseFingerprints } : {}), ...(o.turnFingerprints ? { turnFingerprints: o.turnFingerprints } : {}),
+      eventId: o.eventId ?? null, baseLastTurnEndAt: o.baseLastTurnEndAt ?? null, reassessStep: o.reassessStep ?? 0,
+    };
+  }
+  if (type === 'stop-record') {
+    if (!(str(o.episodeKey, 200) && num(o.idleStartMs) && num(o.turnEnds) && num(o.lastTurnEndMs) && ids(o.stalledNodes, 200) && numOrNull(o.closedAtMs) && (o.excerpt === null || o.excerpt === undefined || str(o.excerpt, 9 * 1024)))) throw new MomentumValidationError('body', 'a stop record');
+    const ref = o.checkpointRef && typeof o.checkpointRef === 'object' ? o.checkpointRef as Record<string, unknown> : null;
+    const refOk = ref === null || (str(ref.sessionId, 80) && num(ref.seq) && num(ref.toOffset) && str(ref.sourceMachineId, 128));
+    if (!refOk) throw new MomentumValidationError('checkpointRef', 'a transcript checkpoint reference');
+    return { conversationKey: o.conversationKey, episodeKey: o.episodeKey, idleStartMs: o.idleStartMs, turnEnds: o.turnEnds, lastTurnEndMs: o.lastTurnEndMs, stalledNodes: o.stalledNodes, wakeIntentId: typeof o.wakeIntentId === 'string' ? o.wakeIntentId : null, closedAtMs: o.closedAtMs, lastEventId: typeof o.lastEventId === 'string' ? o.lastEventId.slice(0, 64) : null, excerpt: o.excerpt ?? null, checkpointRef: ref ? { sessionId: ref.sessionId, seq: ref.seq, toOffset: ref.toOffset, sourceMachineId: ref.sourceMachineId } : null };
+  }
+  const states = ['minted', 'sent', 'turn-started', 'lost', 'declined', 'refused'];
+  if (!(str(o.id, 64) && str(o.episodeKey, 200) && num(o.attempt) && num(o.mintedAt) && num(o.checkBackAt) && typeof o.state === 'string' && states.includes(o.state) && (o.reason === null || o.reason === undefined || str(o.reason, 200)) && (o.refusedAt === undefined || num(o.refusedAt)) && (o.sentAt === undefined || num(o.sentAt)))) throw new MomentumValidationError('body', 'a wake intent');
+  return { conversationKey: o.conversationKey, id: o.id, episodeKey: o.episodeKey, attempt: o.attempt, mintedAt: o.mintedAt, checkBackAt: o.checkBackAt, state: o.state, reason: o.reason ?? null, ...(o.refusedAt !== undefined ? { refusedAt: o.refusedAt } : {}), ...(o.sentAt !== undefined ? { sentAt: o.sentAt } : {}) };
+}
+
 export const projectMomentumStoreSchema: StoreFieldSchema = {
   knownFields: KNOWN as unknown as ReadonlyArray<string>,
   validate(raw: Readonly<Record<string, unknown>>, ctx: StoreValidateContext): Record<string, unknown> | null {
@@ -333,6 +365,7 @@ export const projectMomentumStoreSchema: StoreFieldSchema = {
       if (type === 'milestone-node') validatedBody = validateNodeRevision(body) as unknown as Record<string, unknown>;
       if (type === 'momentum-wait') validatedBody = validateWait(body) as unknown as Record<string, unknown>;
       if (type === 'momentum-spend') validatedBody = validateSpendBlock(body);
+      if (type === 'momentum-freshness' || type === 'stop-record' || type === 'wake-intent') validatedBody = validateServerCaptureBody(type, body);
       if (type === 'momentum-state' && raw.conversationKey === MOMENTUM_AGENT_KEY) validatedBody = validateOutageState(body);
     } catch {
       return null;
