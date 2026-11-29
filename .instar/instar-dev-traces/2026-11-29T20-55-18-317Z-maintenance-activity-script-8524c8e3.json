@@ -1,0 +1,24 @@
+{
+  "version": 2,
+  "slug": "maintenance-activity-script",
+  "sessionId": "b3650d39-86d2-4901-8519-a745b9b03fe7",
+  "timestamp": "2026-11-29T20:55:18.317Z",
+  "artifactPath": "upgrades/side-effects/maintenance-activity-script.md",
+  "artifactSha256": "55f65b95074d193c52cb11de94012d886041ba1b69ee5e15e268b93db7a9d731",
+  "coveredFiles": [
+    "docs/specs/guardian-activity-script.eli16.md",
+    "src/scaffold/templates/jobs/instar/guardian-activity-report-script.md",
+    "src/scaffold/templates/jobs/instar/scripts/guardian-activity-report-script.mjs",
+    "tests/fixtures/maintenance-category-report.json",
+    "tests/unit/job-cost-runner/JobScheduler-script-runner.test.ts",
+    "tests/unit/job-scripts/guardian-activity-report.test.ts",
+    "upgrades/side-effects/maintenance-activity-script.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Reversible extension to disabled report using existing read-only category data",
+  "eli16Path": "docs/specs/guardian-activity-script.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/maintenance-activity-script.md",
+  "secondPass": "not-required",
+  "reviewerConcurred": null
+}
