@@ -88,3 +88,25 @@ describe('Project Momentum wiring — FUNCTIONAL', () => {
     expect(r.entries[1].data.recordKey).toBe('k2');
   });
 });
+
+describe('Project Momentum wiring — S2 write routes', () => {
+  it('routes.ts mounts the write routes with real credential verification, the resolver lookups and the emitter', () => {
+    const src = read('src/server/routes.ts');
+    expect(src).toContain('mountProjectMomentumWriteRoutes(router, {');
+    expect(src).toContain('ctx.conversationBindAuth.verify(token)');
+    expect(src).toContain('ctx.sessionManager.listRunningSessions().find((x) => x.tmuxSession === tmux)');
+    expect(src).toContain("return d && d.platform === 'app' ? d.key : null;");
+    expect(src).toContain('ctx.conversationRegistry?.resolve(id)');
+    expect(src).toContain('projectEdges: (key) =>');
+    expect(src).toContain('ctx.chiefOfStaffLoop.bindingSummary(key)');
+    expect(src).toContain('ctx.replicatedRecordEmitter.emit(store, recordKey, build)');
+  });
+  it('the Chief of Staff loop exposes a binding summary from a complete read that refuses an unconfirmed binding', () => {
+    const src = read('src/core/ChiefOfStaffLoop.ts');
+    expect(src).toContain('if (!bs || !bs.confirmed) return null;');
+    expect(src).toContain("if (!union) throw new Error('chief-of-staff union could not be read completely');");
+  });
+  it('the write domain registry names the momentum writes', () => {
+    expect(read('src/core/WriteDomainRegistry.ts')).toContain('project-momentum-record kind for POST /work/projects/:key/momentum/{nodes,waits}');
+  });
+});

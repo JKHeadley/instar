@@ -575,6 +575,17 @@ export class ChiefOfStaffLoop {
     return !!foldBindingState(this.unionMemo()).get(conversationKey)?.pausedBy;
   }
 
+  /** A conversation's binding for Project Momentum's write routes (docs/specs/project-momentum-registry-additions.md §7):
+   *  null when it is not a confirmed project. THROWS when the union can't be read completely, so a write is refused rather than allowed. */
+  bindingSummary(conversationKey: string): { closed: boolean } | null {
+    // A COMPLETE read: the tail read can drop an older binding, which would refuse a real project.
+    const union = this.d.journal.loadUnionComplete?.() ?? null;
+    if (!union) throw new Error('chief-of-staff union could not be read completely');
+    const bs = foldBindingState(union).get(conversationKey);
+    if (!bs || !bs.confirmed) return null;
+    return { closed: bs.closed };
+  }
+
   /** Read-path memo (2 s): the app list and the console poll these; the union fold must not run per request. Carrier for the durable fix: CMT-1415 (store compaction). */
   private memo: { at: number; union: UnionEntry[] } | null = null;
   private unionMemo(): UnionEntry[] {

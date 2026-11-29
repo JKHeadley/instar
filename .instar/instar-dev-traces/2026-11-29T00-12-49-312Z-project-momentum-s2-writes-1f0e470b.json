@@ -1,0 +1,29 @@
+{
+  "version": 2,
+  "slug": "project-momentum-s2-writes",
+  "sessionId": "547d3e5d-77f5-4401-8bf2-98a8852d1a65",
+  "timestamp": "2026-11-29T00:12:49.312Z",
+  "artifactPath": "upgrades/side-effects/project-momentum-s2-writes.md",
+  "artifactSha256": "10137895f0f48c600340d247f66f3bf9c0c9ff6c33bdfcb75780fde1ddfe1106",
+  "specPath": "docs/specs/project-momentum-registry-additions.md",
+  "coveredFiles": [
+    ".instar/instar-dev-traces/2026-11-29T00-11-15-728Z-project-momentum-s2-writes-95219aaf.json",
+    "docs/specs/project-momentum-registry-additions.eli16.md",
+    "docs/specs/project-momentum-registry-additions.md",
+    "src/core/ChiefOfStaffLoop.ts",
+    "src/core/ProjectMomentumSessionBinding.ts",
+    "src/core/WriteDomainRegistry.ts",
+    "src/server/projectMomentumWriteRoutes.ts",
+    "src/server/routes.ts",
+    "tests/integration/project-momentum-write-routes.test.ts",
+    "tests/unit/ProjectMomentumSessionBinding.test.ts",
+    "tests/unit/project-momentum-wiring.test.ts",
+    "upgrades/next/project-momentum-s2-writes.md",
+    "upgrades/side-effects/project-momentum-s2-writes.md"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "Authentication on a new write path (session bind token), dark behind projectMomentum.enabled.",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

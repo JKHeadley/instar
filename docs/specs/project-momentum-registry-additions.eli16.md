@@ -22,4 +22,4 @@ It costs some quota to check waits often. Justin's view is that waiting too long
 
 ## How it gets built
 
-It's built in small pieces, each switched off until it's ready. The first piece only stores each project's milestones and waits, and lets the owner read them back. Nothing yet acts on them. Later pieces add the wait checks, the judge, and the wake-ups for stalled projects. The full set gets tested on a throwaway test agent before it goes on any real project.
+It's built in small pieces, each switched off until it's ready. The first piece only stores each project's milestones and waits, and lets the owner read them back. The second lets a project's own session write them. It has to prove who it is with a pass the server gave it when it started, and it can only write to its own project. Nothing yet acts on them. Later pieces add the wait checks, the judge, and the wake-ups for stalled projects. The full set gets tested on a throwaway test agent before it goes on any real project.

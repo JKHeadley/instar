@@ -1,0 +1,129 @@
+/**
+ * Project Momentum write routes for project sessions
+ * (docs/specs/project-momentum-registry-additions.md §7 Write, step-1 slice S2).
+ *
+ *   POST /work/projects/:key/momentum/nodes   one milestone node revision
+ *   POST /work/projects/:key/momentum/waits   one wait record
+ *
+ * - The caller is identified only by its per-session bind token (`X-Instar-Bind-Token`, the
+ *   `INSTAR_BIND_TOKEN` the server minted at spawn into that session's own environment). The token
+ *   is HMAC-verified and names the session and its own conversations. A client-chosen id, a
+ *   session-name header or the agent bearer token alone is never enough.
+ * - `:key` must be one of the token's own conversations, a confirmed and open Chief of Staff
+ *   project, and the token's session must still be running.
+ * - The server stamps the writer role and the conversation key, so body values for either are ignored.
+ * - Node dependencies inside the project must point at nodes that exist, and a write that would
+ *   close a cycle is refused (§1 Bounds).
+ * - Writes are rate-limited per session. A rate-limited emit is reported as not written (retryable).
+ */
+import crypto from 'node:crypto';
+import type { Request, Response, Router } from 'express';
+import {
+  validateNodeRevision,
+  validateWait,
+  momentumRecordKey,
+  buildMomentumRecordData,
+  MomentumValidationError,
+  PROJECT_MOMENTUM_STORE_KEY,
+} from '../core/ProjectMomentumRecords.js';
+import { cycleMembers } from '../core/ProjectMomentumFold.js';
+import { resolveSessionBinding, type SessionBindingLookups } from '../core/ProjectMomentumSessionBinding.js';
+
+export interface MomentumEmitResult { outcome: string; seq?: number }
+
+export interface ProjectMomentumWriteDeps {
+  enabled: () => boolean;
+  lookups: SessionBindingLookups;
+  /** Current node id → dependsOn for a project, from a complete read; null when it can't be read completely. */
+  projectEdges: (conversationKey: string) => Map<string, string[]> | null;
+  emit: (store: string, recordKey: string, build: ReturnType<typeof buildMomentumRecordData>) => MomentumEmitResult;
+  onWritten?: (conversationKey: string) => void;
+  now?: () => number;
+}
+
+const MAX_BODY_BYTES = 32 * 1024;
+/** Per-session write budget: a starting value (spec Numeric defaults); a session writes a tree a few nodes at a time. */
+export const MOMENTUM_WRITES_PER_MINUTE = 60;
+
+export function mountProjectMomentumWriteRoutes(router: Router, deps: ProjectMomentumWriteDeps): void {
+  const now = () => (deps.now ? deps.now() : Date.now());
+  const windows = new Map<string, { start: number; count: number }>();
+  const allow = (session: string): boolean => {
+    const t = now();
+    const w = windows.get(session);
+    if (!w || t - w.start >= 60_000) {
+      if (windows.size > 1000) for (const [k, v] of windows) if (t - v.start >= 60_000) windows.delete(k); // prune stale windows
+      windows.set(session, { start: t, count: 1 });
+      return true;
+    }
+    if (w.count >= MOMENTUM_WRITES_PER_MINUTE) return false;
+    w.count++;
+    return true;
+  };
+
+  const handle = (kind: 'node' | 'wait') => (req: Request, res: Response) => {
+    res.set('Cache-Control', 'no-store');
+    if (!deps.enabled()) { res.status(503).json({ error: 'project-momentum-off' }); return; }
+    const token = String(req.header('x-instar-bind-token') ?? '').trim();
+    if (!token) { res.status(401).json({ error: 'bind-token-required', detail: 'Send the session’s own INSTAR_BIND_TOKEN as X-Instar-Bind-Token.' }); return; }
+    const key = String(req.params.key ?? '');
+
+    let bound: ReturnType<typeof resolveSessionBinding>;
+    try { bound = resolveSessionBinding(token, key, deps.lookups); } catch {
+      // @silent-fallback-ok: an unreadable binding refuses the write (retryable); it never lets a session write unbound
+      res.status(503).json({ error: 'project-binding-unreadable', retryable: true });
+      return;
+    }
+    if (!bound.ok) {
+      res.status(bound.reason === 'bad-token' ? 401 : 403).json({ error: bound.reason === 'bad-token' ? 'bind-token-invalid' : 'not-this-sessions-project', reason: bound.reason });
+      return;
+    }
+    if (!allow(bound.tmuxSession)) { res.status(429).json({ error: 'momentum-write-rate', limit: `${MOMENTUM_WRITES_PER_MINUTE} writes per minute per session`, retryable: true }); return; }
+
+    const raw = req.body as unknown;
+    if (Buffer.byteLength(JSON.stringify(raw ?? null), 'utf8') > MAX_BODY_BYTES) {
+      res.status(413).json({ error: 'momentum-record-too-large', limit: `${MAX_BODY_BYTES} bytes` });
+      return;
+    }
+    let body: Record<string, unknown>;
+    let recordKey: string;
+    try {
+      const withKey = { ...(raw as Record<string, unknown>), conversationKey: bound.conversationKey };
+      if (kind === 'node') {
+        const n = validateNodeRevision(withKey);
+        const edges = deps.projectEdges(bound.conversationKey);
+        if (!edges) { res.status(503).json({ error: 'project-tree-unreadable', retryable: true }); return; }
+        const missing = n.dependsOn.filter((d) => d !== n.nodeId && !edges.has(d));
+        if (missing.length) { res.status(400).json({ error: 'momentum-record-invalid', field: 'dependsOn', limit: `must name nodes that exist in this project (missing: ${missing.join(', ')})` }); return; }
+        const next = new Map(edges); next.set(n.nodeId, n.dependsOn);
+        if (cycleMembers(next).has(n.nodeId)) { res.status(400).json({ error: 'momentum-record-invalid', field: 'dependsOn', limit: 'would create a dependency cycle' }); return; }
+        body = n as unknown as Record<string, unknown>;
+        recordKey = momentumRecordKey('milestone-node', bound.conversationKey, [n.nodeId, crypto.randomUUID()]);
+      } else {
+        const w = validateWait(withKey);
+        body = w as unknown as Record<string, unknown>;
+        recordKey = momentumRecordKey('momentum-wait', bound.conversationKey, [w.waitId, crypto.randomUUID()]);
+      }
+    } catch (e) {
+      if (e instanceof MomentumValidationError) { res.status(400).json({ error: 'momentum-record-invalid', field: e.field, limit: e.limit }); return; }
+      res.status(400).json({ error: 'momentum-record-invalid' });
+      return;
+    }
+
+    const result = deps.emit(PROJECT_MOMENTUM_STORE_KEY, recordKey, buildMomentumRecordData({
+      type: kind === 'node' ? 'milestone-node' : 'momentum-wait',
+      writerRole: 'project-session',
+      conversationKey: bound.conversationKey,
+      recordKey,
+      body,
+    }));
+    if (result.outcome !== 'emitted') {
+      res.status(503).json({ error: 'momentum-record-not-written', outcome: result.outcome, retryable: result.outcome === 'dropped:rate-limited' });
+      return;
+    }
+    try { deps.onWritten?.(bound.conversationKey); } catch { /* @silent-fallback-ok: a stale cache only delays the next read; the write itself succeeded */ }
+    res.status(201).json({ written: true, recordKey, seq: result.seq ?? null });
+  };
+  router.post('/work/projects/:key/momentum/nodes', handle('node'));
+  router.post('/work/projects/:key/momentum/waits', handle('wait'));
+}
