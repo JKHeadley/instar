@@ -70,7 +70,7 @@ Because this is a total order on records, any number of replicas merging any num
 
 **Different holders at one epoch.** The merge does not decide who won an epoch. The compare-and-swap at write time did, and a contested tie is resolved by `advanceEpochForContestedWin` moving to a higher epoch, which the merge then keeps on epoch alone. Until then the machine-id rule only has to make every machine keep the same record.
 
-**Mixed pool.** An un-upgraded machine still breaks ties by signature. Until the whole pool runs this release, an old machine resolving a conflict can republish an older re-sign of the same lease. When the holder keeps renewing, its next re-sign supersedes that record within one renew interval. After a tombstone, or while the holder is partitioned, no later re-sign may come, and the older record can stand until it expires. That is today's behaviour on every machine, not something this change introduces. The release goes to the whole pool together, which closes it.
+**Mixed pool.** An un-upgraded machine still breaks ties by signature. Until the whole pool runs this release, an old machine resolving a conflict can republish an older re-sign of the same lease. When the holder keeps renewing, its next re-sign supersedes that record within one renew interval. After a tombstone, or while the holder is partitioned, no later re-sign may come, and the older record can stand until it expires. That is today's behaviour on every machine, not something this change introduces. A machine that was partitioned during the rollout and reconnects on the old version can still do this until it updates. That exposure exists today and is unchanged.
 
 ### 2.3 The four untimed spawn calls
 
@@ -81,7 +81,7 @@ Each of the four `new-session` calls now:
 Only a timeout error takes the new path. Any other tmux error keeps today's handling. On a timeout, the spawn runs `show-environment -t =<name> INSTAR_SESSION_ID`, with a 5-second limit, also enforced with `SIGKILL`. The worst case on the thread is therefore 15 seconds. That is far below the roughly 60 seconds of failed health checks after which the supervisor restarts the server.
 
 - **The value equals this attempt's id.** tmux created this spawn's session slowly, and the spawn continues as a success.
-- **Anything else** (absent session, a different id, or the lookup itself timed out) means creation is **unconfirmed**. The spawn returns the existing "Failed to create tmux session" error to its caller, so the caller's existing failure handling runs, and it logs the outcome as `unconfirmed`, not as a definite failure.
+- **Anything else** (absent session, a different id, or the lookup itself timed out) means creation is **unconfirmed**. The spawn throws a distinct error, "tmux session creation unconfirmed after 10 s", which the callers' existing failure handling catches like any spawn error. It logs the outcome as `unconfirmed`, never as a definite failure.
 
 There is no recheck and no late kill. Session names are stable per topic or job (`tmuxNameFor`), and a session could be adopted after this spawn gave up, so killing anything later could hit a session someone now owns. If tmux creates the session after an unconfirmed spawn, the existing duplicate-session handling deals with it on the next spawn for that name, as it does with any orphan today. The `unconfirmed` log line names the attempt id, so such a session can be traced to its spawn.
 
@@ -170,10 +170,10 @@ Every test file touched is run whole on the exact pushed tree before a test-line
 - **dev-agent-live:** Echo's Studio and M5 from release. Check the first diagnosis line on the next logged gap.
 - **graduation criterion:** the diagnosis graduates when all of these hold:
   - the test-agent drill names the induced slow call correctly;
-  - a unit benchmark shows the wrapping adds under 50 microseconds per synchronous call, which is direct, not inferred from load-sensitive latency;
+  - a unit benchmark measures the wrapping's cost per synchronous call directly, not inferred from load-sensitive latency. The reviewer judges it against the Studio's measured synchronous call rate. The floor is that total added time stays under 0.1 percent of wall time at that rate;
   - development agents have logged diagnosis lines on real gaps, and a reviewer has checked at least one against the server log around it.
 
-  A review on 2026-12-15, registered as a tracked commitment when the PR merges, decides it and also counts two things on development agents:
+  A review on 2026-12-15, registered as a tracked commitment when the PR merges, decides it. Graduation needs two independent readings: Echo's, and a reviewer subagent from a different model family reading the same evidence. If the evidence is missing on that day (for example, no real gap has occurred), the review recurs weekly with the gap named, and is never closed by default. It also counts two things on development agents:
   - diagnosis lines on logged gaps;
   - same-holder same-epoch registry conflicts and which record was kept.
 - **fleet:** the merge fix and spawn bounds at release; the diagnosis when the 2026-12-15 review graduates it.
