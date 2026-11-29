@@ -101,6 +101,12 @@ describe('ProjectMomentumRecords — wait validation', () => {
     expect(validateWait(wait({ evidence: [], note: 'App Store review pending' })).note).toBe('App Store review pending');
   });
 
+  it('accepts a wait with no evidence field at all (note-only)', () => {
+    const { evidence: _e, ...noEvidence } = wait({ note: 'vendor email pending' });
+    void _e;
+    expect(validateWait(noEvidence).evidence).toEqual([]);
+  });
+
   it('refuses a wait that holds no node', () => {
     expect(() => validateWait(wait({ holds: [] }))).toThrow(/holds/);
   });
@@ -140,6 +146,13 @@ describe('ProjectMomentumRecords — envelope schema', () => {
     for (const type of ['check-result', 'stop-record', 'wake-intent', 'momentum-state'] as const) {
       expect(projectMomentumStoreSchema.validate(base({ recordType: type, recordKey: momentumRecordKey(type, KEY, ['x']), body: {} }), ctx)).toBeNull();
     }
+  });
+
+  it('replicates only the validated body, dropping unknown fields', () => {
+    const out = projectMomentumStoreSchema.validate(base({ body: { ...node(), acceptanceHash: 'forged', runnable: true } }), ctx) as Record<string, unknown>;
+    expect(out).not.toBeNull();
+    expect((out.body as Record<string, unknown>).acceptanceHash).toBeUndefined();
+    expect((out.body as Record<string, unknown>).runnable).toBeUndefined();
   });
 
   it('refuses deletes (compaction is additive, §1)', () => {

@@ -3531,8 +3531,10 @@ export function createRoutes(ctx: RouteContext): Router {
   // Project Momentum (docs/specs/project-momentum-registry-additions.md §7): the read-only momentum view, off by default.
   mountProjectMomentumRoutes(router, {
     enabled: () => projectMomentumEnabled(ctx.config),
+    syncOn: () => (ctx.config as { multiMachine?: { stateSync?: { projectMomentum?: { enabled?: boolean } } } }).multiMachine?.stateSync?.projectMomentum?.enabled !== false,
     readUnion: () => (ctx.projectMomentumUnion ? ctx.projectMomentumUnion() : { complete: false, entries: [], reason: 'read-failed' }),
-    bearerOk: (req) => bearerMatches(req, ctx.config.authToken),
+    // An agent with no auth token configured has no bearer: never hand every caller the neutral view.
+    bearerOk: (req) => !!ctx.config.authToken && bearerMatches(req, ctx.config.authToken),
   });
   mountProjectAppsRoutes(router, {
     runtime: () => ctx.projectAppsRuntime?.() ?? null,

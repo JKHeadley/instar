@@ -11,11 +11,13 @@ import type { MomentumUnionRead } from '../../src/core/ProjectMomentumUnion.js';
 const KEY = 'telegram:150870';
 const TOKEN = 'test-token';
 
-function app(opts: { enabled: boolean; read: MomentumUnionRead }) {
+function app(opts: { enabled: boolean; read: MomentumUnionRead; syncOn?: boolean; dashboard?: boolean }) {
   const a = express();
+  if (opts.dashboard) a.use((_req, res, next) => { res.locals.dashboardScopedSession = true; next(); });
   const router = express.Router();
   mountProjectMomentumRoutes(router, {
     enabled: () => opts.enabled,
+    syncOn: () => opts.syncOn ?? true,
     readUnion: () => opts.read,
     bearerOk: (req) => req.header('authorization') === `Bearer ${TOKEN}`,
   });
@@ -49,13 +51,30 @@ describe('GET /work/projects/:key/momentum', () => {
     expect(res.status).toBe(403);
   });
 
-  it('gives the bearer caller the folded state', async () => {
+  it('gives the bearer caller the neutral view: structure and status, no free text', async () => {
     const res = await request(app({ enabled: true, read: { complete: true, entries: [node] } })).get(`/work/projects/${KEY}/momentum`).set('Authorization', `Bearer ${TOKEN}`);
     expect(res.status).toBe(200);
+    expect(res.body.view).toBe('neutral');
     expect(res.body.complete).toBe(true);
     expect(res.body.momentum.nodes).toHaveLength(1);
     expect(res.body.momentum.nodes[0].runnable).toBe(true);
+    expect(res.body.momentum.nodes[0].checkType).toBe('pr-merged');
+    expect(JSON.stringify(res.body)).not.toContain('Root goal');
+    expect(JSON.stringify(res.body)).not.toContain('done thing');
     expect(res.headers['cache-control']).toBe('no-store');
+  });
+
+  it('gives the PIN-unlocked dashboard session the full owner view', async () => {
+    const res = await request(app({ enabled: true, dashboard: true, read: { complete: true, entries: [node] } })).get(`/work/projects/${KEY}/momentum`);
+    expect(res.status).toBe(200);
+    expect(res.body.view).toBe('full');
+    expect(res.body.momentum.nodes[0].title).toBe('Root goal');
+  });
+
+  it('marks the answer incomplete when replication is switched off', async () => {
+    const res = await request(app({ enabled: true, syncOn: false, read: { complete: true, entries: [node] } })).get(`/work/projects/${KEY}/momentum`).set('Authorization', `Bearer ${TOKEN}`);
+    expect(res.body.complete).toBe(false);
+    expect(res.body.couldNotCheck).toEqual(['sync-off']);
   });
 
   it('says couldNotCheck when the union read is incomplete, rather than reporting nothing', async () => {

@@ -37187,7 +37187,7 @@ export async function startServer(options: StartOptions): Promise<void> {
     // Project Momentum read (docs/specs/project-momentum-registry-additions.md §1): the complete union of this
     // machine's journal and every peer stream for the kind. Built only when the journal runs.
     let _projectMomentumUnion: (() => import('../core/ProjectMomentumUnion.js').MomentumUnionRead) | undefined;
-    if (coherenceJournal) {
+    if (coherenceJournal && (await import('../core/ProjectMomentumRecords.js')).projectMomentumEnabled(config)) {
       const { createMomentumUnionReader } = await import('../core/ProjectMomentumUnion.js');
       const { ReplicatedPeerStreamReader: _PmStreams } = await import('../core/ReplicatedPeerStreamReader.js');
       const _pmPeers = new _PmStreams({ stateDir: config.stateDir, registry: replicatedKindRegistry, selfMachineId: _meshSelfId ?? 'local', autoRebuild: true });

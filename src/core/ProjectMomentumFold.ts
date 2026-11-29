@@ -112,7 +112,7 @@ export function foldProjectMomentum(conversationKey: string, entries: ReadonlyAr
   for (const e of typed(entries, 'done-judgment', conversationKey)) {
     const b = e.data.body as Record<string, unknown> | undefined;
     if (!b || typeof b.nodeId !== 'string' || typeof b.acceptanceHash !== 'string') continue;
-    if (b.kind === 'accept-check' && b.verdict === 'accepted') accepted.add(`${b.nodeId}\u0000${b.acceptanceHash}`);
+    if (b.kind === 'accept-check' && b.verdict === 'accepted' && e.data.writerRole === 'judge') accepted.add(`${b.nodeId}\u0000${b.acceptanceHash}`);
     if (b.kind === 'done' && b.verdict === 'done' && e.data.writerRole === 'judge') doneFor.add(`${b.nodeId}\u0000${b.acceptanceHash}`);
   }
 

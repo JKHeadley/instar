@@ -55,6 +55,13 @@ describe('foldProjectMomentum', () => {
     expect(foldProjectMomentum(KEY, [rec('milestone-node', body), acc, rec('milestone-node', nodeBody('a', { check: { type: 'ci-green', spec: '1' } }))]).nodes[0].checkAccepted).toBe(false);
   });
 
+  it('counts a check acceptance only from the judge, never from a session record', () => {
+    const body = nodeBody('a');
+    const hash = acceptanceHash(validateNodeRevision(body));
+    const v = foldProjectMomentum(KEY, [rec('milestone-node', body), rec('done-judgment', { nodeId: 'a', acceptanceHash: hash, kind: 'accept-check', verdict: 'accepted' }, 'project-session')]);
+    expect(v.nodes[0].checkAccepted).toBe(false);
+  });
+
   it('marks nodes in a dependency cycle not runnable, and drops no edge (§1 Bounds)', () => {
     const v = foldProjectMomentum(KEY, [rec('milestone-node', nodeBody('a', { dependsOn: ['b'] })), rec('milestone-node', nodeBody('b', { dependsOn: ['a'] })), rec('milestone-node', nodeBody('c'))]);
     expect(v.cycleNodes).toEqual(['a', 'b']);

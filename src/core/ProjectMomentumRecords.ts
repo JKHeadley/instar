@@ -212,9 +212,10 @@ export function validateNodeRevision(raw: unknown): MilestoneNodeRevision {
 export function validateWait(raw: unknown): MomentumWait {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new MomentumValidationError('wait', 'must be an object');
   const r = raw as Record<string, unknown>;
-  if (!Array.isArray(r.evidence)) throw new MomentumValidationError('evidence', 'must be a list');
-  if (r.evidence.length > MOMENTUM_FIELD_CAPS.evidence) throw new MomentumValidationError('evidence', `at most ${MOMENTUM_FIELD_CAPS.evidence} entries`);
-  const evidence: EvidenceRef[] = r.evidence.map((e, i) => {
+  const rawEvidence = r.evidence === undefined ? [] : r.evidence;
+  if (!Array.isArray(rawEvidence)) throw new MomentumValidationError('evidence', 'must be a list');
+  if (rawEvidence.length > MOMENTUM_FIELD_CAPS.evidence) throw new MomentumValidationError('evidence', `at most ${MOMENTUM_FIELD_CAPS.evidence} entries`);
+  const evidence: EvidenceRef[] = rawEvidence.map((e, i) => {
     if (!e || typeof e !== 'object' || Array.isArray(e)) throw new MomentumValidationError(`evidence[${i}]`, 'must be an object');
     const er = e as Record<string, unknown>;
     return {
@@ -276,15 +277,17 @@ export const projectMomentumStoreSchema: StoreFieldSchema = {
     if (!isValidConversationKey(raw.conversationKey)) return null;
     const body = raw.body;
     if (!body || typeof body !== 'object' || Array.isArray(body)) return null;
+    let validatedBody: Record<string, unknown> = body as Record<string, unknown>;
     try {
-      if (type === 'milestone-node') validateNodeRevision(body);
-      if (type === 'momentum-wait') validateWait(body);
+      // Replicate only the validated shape, so an unknown field never rides along to a future reader.
+      if (type === 'milestone-node') validatedBody = validateNodeRevision(body) as unknown as Record<string, unknown>;
+      if (type === 'momentum-wait') validatedBody = validateWait(body) as unknown as Record<string, unknown>;
     } catch {
       return null;
     }
     if ((body as Record<string, unknown>).conversationKey !== undefined && (body as Record<string, unknown>).conversationKey !== raw.conversationKey) return null;
     if (typeof raw.recordKey !== 'string' || !raw.recordKey.startsWith(`${type}:`)) return null;
-    return { recordType: type, writerRole: writer, conversationKey: raw.conversationKey, body };
+    return { recordType: type, writerRole: writer, conversationKey: raw.conversationKey, body: validatedBody };
   },
 };
 

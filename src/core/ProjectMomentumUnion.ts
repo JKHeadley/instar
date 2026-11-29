@@ -5,6 +5,9 @@
  * plus every peer stream, the same way the Chief of Staff's complete read works. When either
  * read is incomplete it returns `complete: false`, and callers show couldn't-check rather than
  * empty or stalled (Multi-machine posture: unknown is never zero).
+ *
+ * Limit: "complete" means every peer stream present on disk was read in full. A peer whose stream
+ * never arrived is not detected here; a later slice compares against the pool roster.
  */
 import { PROJECT_MOMENTUM_RECORD_KIND, PROJECT_MOMENTUM_STORE_KEY } from './ProjectMomentumRecords.js';
 import type { MomentumUnionEntry } from './ProjectMomentumFold.js';
@@ -23,7 +26,7 @@ export interface MomentumUnionRead {
   complete: boolean;
   entries: MomentumUnionEntry[];
   /** Why the read was incomplete, when it was. */
-  reason?: 'own-journal-incomplete' | 'peer-stream-incomplete' | 'read-failed';
+  reason?: 'own-journal-incomplete' | 'peer-stream-incomplete' | 'read-failed' | 'sync-off';
 }
 
 export function createMomentumUnionReader(deps: { journal: MomentumJournalReader; peers: MomentumPeerStreams; selfMachineId: string }): () => MomentumUnionRead {
@@ -31,7 +34,6 @@ export function createMomentumUnionReader(deps: { journal: MomentumJournalReader
     try {
       try { deps.journal.flush(); } catch { /* @silent-fallback-ok: an unflushed queue only makes the read older; completeness is still reported */ }
       const own = deps.journal.readKindComplete(PROJECT_MOMENTUM_RECORD_KIND);
-      const peersWhole = deps.peers.peerStreamsReadComplete(PROJECT_MOMENTUM_STORE_KEY);
       const entries: MomentumUnionEntry[] = own.entries.map((e) => {
         const d = e.data as Record<string, unknown>;
         return { data: d, origin: String(d.origin ?? deps.selfMachineId) };
@@ -41,6 +43,8 @@ export function createMomentumUnionReader(deps: { journal: MomentumJournalReader
           entries.push({ data: { ...r.data, recordKey: r.envelope.recordKey, hlc: r.envelope.hlc, op: r.envelope.op, origin: r.origin }, origin: r.origin });
         }
       }
+      // Certify completeness after the load, so a stream that changed mid-read is not vouched for by an earlier check.
+      const peersWhole = deps.peers.peerStreamsReadComplete(PROJECT_MOMENTUM_STORE_KEY);
       if (!own.complete) return { complete: false, entries, reason: 'own-journal-incomplete' };
       if (!peersWhole) return { complete: false, entries, reason: 'peer-stream-incomplete' };
       return { complete: true, entries };
