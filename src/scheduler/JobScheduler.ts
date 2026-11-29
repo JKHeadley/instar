@@ -3169,6 +3169,8 @@ export class JobScheduler {
       ...(job.thinkingMode !== undefined ? { thinkingMode: job.thinkingMode } : {}),
       // Per-job advisor model (job-advisor-model): Claude Code only; the launch record says which.
       ...(job.advisorModel !== undefined ? { advisorModel: job.advisorModel } : {}),
+      // Per-job Code Mode (job-code-mode): asks for the interactive job lane; the record says which.
+      ...(job.codeMode !== undefined ? { codeMode: job.codeMode } : {}),
     });
     spawnPromise.then((session) => {
       gateSpawnAccepted = true;

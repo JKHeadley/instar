@@ -23,6 +23,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
+import { DegradationReporter } from '../../src/monitoring/DegradationReporter.js';
 
 const mockTmuxSessions = new Set<string>();
 const newSessionArgvs: string[][] = [];
@@ -278,6 +279,67 @@ describe('T3 launch record comes from the spawned argv/env', () => {
         expect(launchArgv(lastNewSession(), codex)).not.toContain('--advisor');
         expect(s.launch!.requested).toEqual({ advisorModel: 'opus' });
         expect(s.launch!.dropped).toEqual([{ feature: 'advisorModel', requestedValue: 'opus', reason: 'not-supported' }]);
+      } finally { manager.stopMonitoring(); }
+    });
+  });
+
+  describe('codeMode (job-code-mode) through a real SessionManager', () => {
+    it('subscription path off: a Code Mode job still takes the interactive lane, with the env switch and the record', async () => {
+      const { manager, claude } = makeManager();
+      try {
+        const s = await spawn(manager, { name: 'job-codemode', codeMode: 'on', jobSlug: 'cm', triggeredBy: 'scheduler:test' });
+        const args = lastNewSession();
+        expect(s.launchLane, 'a Code Mode job must not run headless').not.toBe('headless');
+        expect(launchArgv(args, claude)).not.toContain('-p');
+        expect(envFlags(args).CLAUDE_CODE_EXPERIMENTAL_CODE_MODE).toBe('1');
+        expect(s.launch!.requested).toEqual({ codeMode: 'on' });
+        expect(s.launch!.applied).toEqual([{ feature: 'codeMode', requestedValue: 'on', value: 'CLAUDE_CODE_EXPERIMENTAL_CODE_MODE=1', channel: 'env' }]);
+        expect(s.launch!.dropped).toEqual([]);
+      } finally { manager.stopMonitoring(); }
+    });
+
+    it('lane refused (memory pressure) with subscription path off: headless, recorded headless-lane, internal report only, F6 not fed', async () => {
+      const { manager, claude } = makeManager();
+      (manager as unknown as { currentMemoryPressure: () => string }).currentMemoryPressure = () => 'high';
+      const fed = vi.spyOn(manager as unknown as { recordRerouteFallback: (why: string) => void }, 'recordRerouteFallback');
+      const reports: Array<Record<string, unknown>> = [];
+      const reporter = DegradationReporter.getInstance();
+      const spy = vi.spyOn(reporter, 'report').mockImplementation((e: unknown) => { reports.push(e as Record<string, unknown>); });
+      try {
+        const s = await spawn(manager, { name: 'job-codemode-refused', codeMode: 'on', jobSlug: 'cm-refused', triggeredBy: 'scheduler:test' });
+        expect(s.launchLane).toBe('headless');
+        expect(launchArgv(lastNewSession(), claude)).toContain('-p');
+        expect(envFlags(lastNewSession()).CLAUDE_CODE_EXPERIMENTAL_CODE_MODE).toBeUndefined();
+        expect(s.launch!.dropped).toEqual([{ feature: 'codeMode', requestedValue: 'on', reason: 'headless-lane' }]);
+        expect(fed).not.toHaveBeenCalled();
+        const laneReports = reports.filter((r) => String(r.feature).includes('codeModeJobLane') || String(r.feature).includes('spawnReroutedInteractive'));
+        expect(laneReports.length).toBeGreaterThan(0);
+        for (const r of laneReports) {
+          expect(r.feature).toBe('SessionManager.codeModeJobLane');
+          expect(r.internalOnly).toBe(true);
+        }
+      } finally { spy.mockRestore(); fed.mockRestore(); manager.stopMonitoring(); }
+    });
+
+    it('codeMode off on the default path: headless as before, no switch', async () => {
+      const { manager, claude } = makeManager();
+      try {
+        const s = await spawn(manager, { name: 'job-codemode-off', codeMode: 'off' });
+        const args = lastNewSession();
+        expect(s.launchLane).toBe('headless');
+        expect(launchArgv(args, claude)).toContain('-p');
+        expect(envFlags(args).CLAUDE_CODE_EXPERIMENTAL_CODE_MODE).toBeUndefined();
+        expect(s.launch!.requested).toEqual({ codeMode: 'off' });
+      } finally { manager.stopMonitoring(); }
+    });
+
+    it('codex-cli: headless, no switch, recorded not-supported', async () => {
+      const { manager } = makeManager({ extra: { framework: 'codex-cli', enabledFrameworks: ['codex-cli'] } as never });
+      try {
+        const s = await spawn(manager, { name: 'job-codemode-codex', framework: 'codex-cli', codeMode: 'on' });
+        expect(s.framework).toBe('codex-cli');
+        expect(envFlags(lastNewSession()).CLAUDE_CODE_EXPERIMENTAL_CODE_MODE).toBeUndefined();
+        expect(s.launch!.dropped).toEqual([{ feature: 'codeMode', requestedValue: 'on', reason: 'not-supported' }]);
       } finally { manager.stopMonitoring(); }
     });
   });
