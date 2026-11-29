@@ -51,6 +51,9 @@ import { parseDiagnosisPeerRequest } from './failedFileDiagnosisPeer.js';
 import { ATTEMPT_ID_RE } from './record.js';
 import type { StatusReconciler } from './StatusReconciler.js';
 import type { BorrowedRouteFacts } from './mainRunObserver.js';
+import { arrivalOf } from '../core/requestArrival.js';
+import { routeRefusal } from './helper/admission.js';
+import { liftPeerDrain, parsePeerDrainBody, setPeerDrain } from './peerDrain.js';
 
 /** The loopback proxy's path and token header (the auth middleware lets exactly this method and path through to the route's own checks). */
 export const BORROWED_PROXY_PATH = '/local-verify/borrowed-proxy';
@@ -78,6 +81,8 @@ export interface LocalVerifyRouteDeps {
    * merge-side hold is unavailable; the queue hold still applies.
    */
   applyMergeHold?: (pr: number, reason: string) => Promise<{ ok: boolean; status?: number; detail?: string }>;
+  /** docs/specs/local-verify-peer-drain.md: whether this machine's borrowed-helper role is running or holding a slice (absent ⇒ false). */
+  helperBusy?: () => boolean;
 }
 
 const MACHINE_ID_RE = /^[A-Za-z0-9_.:-]{1,64}$/;
@@ -428,6 +433,51 @@ export function registerLocalVerifyRoutes(router: Router, deps: LocalVerifyRoute
     const nonce = svc.trialLease(b.attemptId, b.coordinatorMachineId, b.leaseEpoch, b.nonce);
     res.status(nonce ? 200 : 409).json({ nonce });
   });
+
+  // docs/specs/local-verify-peer-drain.md D3: the machine owner drains THIS machine (no new work; what it
+  // holds finishes). Bearer-gated like every peer route, refused through the tunnel or the same-network
+  // listener (it can stop a machine taking work), allowed over loopback for a same-machine agent. Works
+  // whether or not the peer role is on.
+  router.post('/local-verify/peer-drain', (req: Request, res: Response) => {
+    const svc = deps.service();
+    if (!svc) { res.status(503).json({ error: 'local-verify-unavailable' }); return; }
+    if (routeRefusal({ arrival: arrivalOf(req), cfConnectingIp: req.headers['cf-connecting-ip'], listenerAddress: req.socket?.localAddress }, { allowLoopback: true })) {
+      res.status(403).json({ error: 'peer-drain-not-through-tunnel' }); return;
+    }
+    const now = Date.now();
+    const parsed = parsePeerDrainBody(req.body, now);
+    if (!parsed.ok) { res.status(400).json({ error: parsed.error }); return; }
+    try {
+      if (parsed.input.lift === true) {
+        const had = liftPeerDrain(svc.stateDirForDrain());
+        if (had) svc.notePeerDrainLifted();
+        svc.auditDrain({ event: 'peer-drain-lifted', had });
+      } else {
+        const rec = setPeerDrain(svc.stateDirForDrain(), parsed.input, now);
+        svc.auditDrain({ event: 'peer-drain-set', until: rec.until, setBy: rec.setBy, reasonChars: rec.reason.length });
+      }
+    } catch (e) {
+      res.status(500).json({ error: 'peer-drain-write-failed', detail: e instanceof Error ? e.message.slice(0, 200) : String(e).slice(0, 200) }); return;
+    }
+    res.json(drainAnswer(svc));
+  });
+
+  router.get('/local-verify/peer-drain', (_req: Request, res: Response) => {
+    const svc = deps.service();
+    if (!svc) { res.status(503).json({ error: 'local-verify-unavailable' }); return; }
+    res.json(drainAnswer(svc));
+  });
+
+  function drainAnswer(svc: LocalVerifyService) {
+    const st = svc.peerDrainStatus();
+    const helper = (() => { try { return deps.helperBusy?.() === true; } catch { return false; } })(); // @silent-fallback-ok: an unreadable helper reads as not busy here; the helper refuses new slices by itself while drained
+    const busyReasons = helper ? [...st.busyReasons, 'helper-slice'] : st.busyReasons;
+    return {
+      ...st, busyReasons, localBusy: busyReasons.length > 0,
+      windowOpen: !!st.draining && st.holdsRun === null && busyReasons.length === 0,
+      ...(st.isLeaseHolder ? { note: 'This machine holds the coordinator lease: a drain stops work offered to it as a peer, not its own local runs.' } : {}),
+    };
+  }
 
   router.post('/local-verify/peer-cancel', (req: Request, res: Response) => {
     const svc = peerGate(res);

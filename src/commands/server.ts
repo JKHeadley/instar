@@ -365,7 +365,10 @@ import { classifyLoginExpired } from '../core/LoginExpiredSignature.js';
 import * as ownerRecordWiring from '../core/ownerRecordWiring.js';
 import { unreportedRegistryDegradations } from '../awareness/registry.js';
 import { gitLeaseHasNoRemote, reportLeaseMediumSelection, selectLeaseMedium } from '../core/leaseMediumSelection.js';
-import { decideRoleRestart, readLastRoleRestart, requestRoleRestart, withdrawRoleRestart } from '../core/roleFollowRestart.js';
+import { clampDeferredGraceMs, decideRoleRestart, ownRoleRestartPending, readLastRoleRestart, requestRoleRestart, RoleRestartDeferral, withdrawRoleRestart } from '../core/roleFollowRestart.js';
+import { LeaseLapseRecorder } from '../core/LeaseLapseRecorder.js';
+import { evaluateAwakeBootIngress } from '../core/awakeBootIngress.js';
+import { resolvePollFollowsLeaseLive } from '../core/pollFollowsLeaseLive.js';
 import { HumanAsDetectorLog, observeInboundMessage } from '../monitoring/HumanAsDetectorLog.js';
 import { skillLearningSlackLink, skillLearningTelegramLink } from '../monitoring/skillLearning/SeamFilter.js';
 import { PromisedUpdateCapture, chainPromisedUpdateCapture, resolvePromisedUpdateCaptureEnabled, type PromisedUpdateCommitmentsConfig } from '../monitoring/PromisedUpdateCapture.js';
@@ -6200,9 +6203,7 @@ export async function startServer(options: StartOptions): Promise<void> {
       if (sorErr) throw new Error(sorErr);
       const { validateHandbackEnableChokepoint } = await import('../core/LeaseHandbackReconciler.js');
       const hbCfg = config.multiMachine?.leaseSelfHeal?.preferredCaptainHandback ?? {};
-      const pollLive =
-        resolveDevAgentGate(config.multiMachine?.pollFollowsLease?.enabled, config) &&
-        config.multiMachine?.pollFollowsLease?.dryRun === false;
+      const pollLive = resolvePollFollowsLeaseLive(config);
       const hbErr = validateHandbackEnableChokepoint(
         { enabled: hbCfg.enabled === true, dryRun: hbCfg.dryRun !== false },
         pollLive,
@@ -7008,6 +7009,8 @@ export async function startServer(options: StartOptions): Promise<void> {
     let gitSync: GitSyncManager | undefined;
     let registrySyncDebouncer: RegistrySyncDebouncer | undefined;
     let leaseTransport: HttpLeaseTransport | undefined;
+    // lease-lapse-deferred-role-restart §2.3 — git medium health for the lapse attribution record (set when the store is git).
+    let deferralGitMediumHealth: (() => { lastOkAt: number | null; lastErrorClass: string | null }) | null = null;
     // mesh-endpoint-http-propagation — the peer-endpoint recorder (receiver + pull-response
     // chokepoint) and this machine's self-endpoints getter, hoisted so the AgentServer
     // construction (far below) can wire the /api/lease[/pull] receivers to real registry fns.
@@ -7162,7 +7165,7 @@ export async function startServer(options: StartOptions): Promise<void> {
             console.log(pc.green('  Git commit signing configured'));
           }
           // Pull (and auto-push) latest on startup — awake machine only.
-          if (coordinator.isAwake) {
+          if (coordinator.isAwake) { // awake-boot-ingress: boot-git-sync
             const syncResult = await gitSync.sync();
             if (syncResult.pulled) {
               console.log(pc.green(`  Git sync: pulled ${syncResult.commitsPulled} commit(s)`));
@@ -7198,7 +7201,7 @@ export async function startServer(options: StartOptions): Promise<void> {
             registrySyncDebouncer = new RegistrySyncDebouncer({
               commitAndPush: (msg, paths) => gitSyncForDebounce.commitAndPush(msg, paths),
               registryAbsPath: coordinator.managers.identityManager.registryPath,
-              isAuthoritative: () => coordinator.isAwake,
+              isAuthoritative: () => coordinator.isAwake, // awake-boot-ingress: live-role-check
               debounceMs: seamlessness.registrySyncDebounceMs,
               logger: (m) => console.log(pc.dim(m)),
             });
@@ -7425,6 +7428,7 @@ export async function startServer(options: StartOptions): Promise<void> {
             leaseFlapSwitch('unconfirmedWriteAlert'),
           );
         } catch { /* @silent-fallback-ok — boot diagnostics cannot abort lease initialization. */ }
+        if (leaseStore instanceof GitLeaseStore) { const gitStoreForHealth = leaseStore; deferralGitMediumHealth = () => gitStoreForHealth.mediumHealth(); }
         const leaseCoordinator = new LeaseCoordinator({
           lease: fencedLease,
           store: leaseStore,
@@ -7702,7 +7706,7 @@ export async function startServer(options: StartOptions): Promise<void> {
           return { enabled: o.enabled === true, dryRun: o.dryRun !== false };
         };
         await coordinator.initializeLease().catch(error => { releaseOriginLeaseRenewal(); throw error; });
-        bootRoleAwakeForLease = coordinator.isAwake;
+        bootRoleAwakeForLease = coordinator.isAwake; // awake-boot-ingress: lease-boot-role
         console.log(pc.dim(`  Fenced lease active (epoch ${leaseCoordinator.currentEpoch()}, holder=${leaseCoordinator.currentHolder() ?? 'none'})`));
 
         // ── U4.3 — traffic-independent rope-health recovery probe ──────────
@@ -9672,14 +9676,60 @@ export async function startServer(options: StartOptions): Promise<void> {
     // so a role change restarts once and this same path builds what the new role needs.
     // Losing authority stops jobs NOW, whatever a restart is waiting on: a throttled restart
     // must never mean jobs running in two places.
-    const bootAwake = coordinator.isAwake;
+    const bootAwake = coordinator.isAwake; // awake-boot-ingress: deferral-wiring
+    // lease-lapse-deferred-role-restart: after a pure self-lapse with no other holder, the demote keeps
+    // its safety effects (standby, read-only, scheduler paused) but the role restart is deferred within
+    // a bounded paused-time budget. Late-bound facts (Telegram topology, event-loop reader) are set
+    // further down in boot; until set, the ingress gate fails toward today's restart.
+    let deferralTelegramTopology: { resolved: boolean; configured: boolean; mode: 'server-polling' | 'send-only' | null; lifelineOwnsPolling: boolean } = { resolved: false, configured: false, mode: null, lifelineOwnsPolling: false };
+    let deferralEventLoopReader: ((sinceMs: number) => import('../core/LeaseLapseRecorder.js').EventLoopWindow) | null = null;
+    const deferralIngressGate = () => evaluateAwakeBootIngress({
+      topologyResolved: deferralTelegramTopology.resolved,
+      telegramConfigured: deferralTelegramTopology.configured,
+      telegramMode: deferralTelegramTopology.mode,
+      lifelineOwnsPolling: deferralTelegramTopology.lifelineOwnsPolling,
+      pollFollowsLeaseLive: resolvePollFollowsLeaseLive(config),
+    });
+    const leaseLapseRecorder = coordinator.enabled ? new LeaseLapseRecorder({
+      filePath: path.join(config.stateDir, 'logs', 'lease-lapse.jsonl'),
+      machineId: () => coordinator.identity?.machineId,
+      readState: () => coordinator.leaseLapseState(),
+      lastTransitionReason: () => coordinator.lastTransitionReason(),
+      eventLoopWindowSince: () => deferralEventLoopReader,
+      renewTimerMaxGapSince: (sinceMono) => coordinator.renewTimerMaxGapSince(sinceMono),
+      media: () => ({ peers: leaseTransport?.peerHealthSnapshot() ?? [], git: deferralGitMediumHealth?.() ?? null }),
+      monoNow: () => coordinator.monotonicNowMs(),
+      log: (m) => console.warn(m),
+    }) : null;
+    if (leaseLapseRecorder) {
+      coordinator.attachHoldingEdgeObserver((holds) => leaseLapseRecorder.onHoldingEdge(holds));
+      coordinator.attachAcquireAttemptObserver((acquired) => leaseLapseRecorder.onAcquireAttempt(acquired));
+    }
+    const roleRestartDeferral = new RoleRestartDeferral({
+      bootAwake, // awake-boot-ingress: deferral-wiring
+      isAwake: () => coordinator.isAwake, // awake-boot-ingress: deferral-wiring
+      // Read at every decision and re-check, so turning the switch off ends a running deferral.
+      enabled: () => config.scheduler.enabled && resolveDevAgentGate(liveConfig.get<boolean | undefined>('multiMachine.deferRoleRestartOnSelfLapse', undefined), config),
+      graceMs: clampDeferredGraceMs(config.multiMachine?.deferredRoleRestartGraceMs),
+      readState: () => coordinator.leaseLapseState(),
+      lastTransitionReason: () => coordinator.lastTransitionReason(),
+      ingressGate: deferralIngressGate,
+      reconcileRoleNow: () => coordinator.reconcileRoleNow(),
+      restartRequestPending: () => roleRestartInFlight || ownRoleRestartPending(config.stateDir),
+      onEvent: (ev) => leaseLapseRecorder?.onDeferral(ev),
+      log: (m) => console.log(pc.yellow(`  ${m}`)),
+    });
+    coordinator.attachDeferredRoleRestartProvider(() => roleRestartDeferral.status());
     // planned-restart-keeps-lead: the request waits (bounded) for the lease renewal; single-flight.
     let roleRestartInFlight = false;
     const reconcileRole = (): void => {
       if (roleRestartInFlight) return;
       try {
-        const nowAwake = coordinator.isAwake;
-        if (nowAwake === bootAwake) {
+        // lease-lapse-deferred-role-restart: while a deferral is active this never falls through to the
+        // request path; 'proceed' means today's path runs unchanged (including after a deferral ends).
+        if (roleRestartDeferral.step() === 'hold') return;
+        const nowAwake = coordinator.isAwake; // awake-boot-ingress: deferral-wiring
+        if (nowAwake === bootAwake) { // awake-boot-ingress: deferral-wiring
           // The role is back to what boot built for: a restart still waiting for it has no purpose.
           if (withdrawRoleRestart({ stateDir: config.stateDir })) {
             console.log(pc.yellow(`  [lease] role is ${coordinator.role} again, as at boot: the waiting role restart is withdrawn`));
@@ -9691,12 +9741,15 @@ export async function startServer(options: StartOptions): Promise<void> {
           // optional self-heal policy and preferred-machine hint do not change
           // which machine currently owns the lease.
           applies: config.scheduler.enabled,
-          bootAwake, nowAwake, lastRestartAtMs: readLastRoleRestart(config.stateDir), nowMs: Date.now(),
+          bootAwake, nowAwake, lastRestartAtMs: readLastRoleRestart(config.stateDir), nowMs: Date.now(), // awake-boot-ingress: deferral-wiring
         });
+        if (decision === 'restart' || decision === 'too-soon') {
+          try { leaseLapseRecorder?.noteRoleRestartDecision(decision); } catch { /* @silent-fallback-ok: evidence only, never delays the restart */ }
+        }
         if (decision === 'restart') {
           console.log(pc.yellow(`  [lease] role is now ${coordinator.role}: restarting once so boot builds what it needs`));
           roleRestartInFlight = true;
-          void requestRoleRestart({ stateDir: config.stateDir, leaseEpoch: coordinator.getLeaseEpoch(), machineId: coordinator.identity?.machineId, stillNeeded: () => coordinator.isAwake !== bootAwake }, nowAwake)
+          void requestRoleRestart({ stateDir: config.stateDir, leaseEpoch: coordinator.getLeaseEpoch(), machineId: coordinator.identity?.machineId, stillNeeded: () => coordinator.isAwake !== bootAwake }, nowAwake) // awake-boot-ingress: deferral-wiring
             .catch((err) => console.warn(`  [lease] role restart request failed: ${err instanceof Error ? err.message : String(err)}`)) // @silent-fallback-ok: logged, and the timer below retries
             .finally(() => { roleRestartInFlight = false; reconcileRole(); });
         }
@@ -9713,9 +9766,9 @@ export async function startServer(options: StartOptions): Promise<void> {
       reconcileRole();
     });
     // A change inside the restart window, or a failed request, is retried until the role matches.
-    setInterval(reconcileRole, 60_000).unref?.();
+    setInterval(() => { reconcileRole(); leaseLapseRecorder?.tick(); }, 60_000).unref?.();
 
-    if (config.scheduler.enabled && coordinator.isAwake) {
+    if (config.scheduler.enabled && coordinator.isAwake) { // awake-boot-ingress: scheduler
       scheduler = new JobScheduler(config.scheduler, sessionManager, state, config.stateDir);
       scheduler.confinedTopicCheck = (topicId) => {
         const confinement = _memoryPrivacyWired.confinement;
@@ -9925,7 +9978,7 @@ export async function startServer(options: StartOptions): Promise<void> {
         telemetryHeartbeat.setCollector(collector);
         console.log(pc.green('  Baseline telemetry collector wired'));
       }
-    } else if (config.scheduler.enabled && !coordinator.isAwake) {
+    } else if (config.scheduler.enabled && !coordinator.isAwake) { // awake-boot-ingress: standby-branch
       console.log(pc.yellow('  Scheduler skipped (standby mode)'));
     }
 
@@ -10081,7 +10134,7 @@ export async function startServer(options: StartOptions): Promise<void> {
     }
     const skipTelegram = options.telegram === false; // --no-telegram sets telegram: false
     // Standby machines use send-only Telegram — they don't poll for messages
-    const isStandbyTelegram = !coordinator.isAwake && telegramConfig != null;
+    const isStandbyTelegram = !coordinator.isAwake && telegramConfig != null; // awake-boot-ingress: telegram-poll
     // Poll-ownership lease (Task 4 / 2026-05-27 silent-stalls postmortem,
     // SELF-PROPAGATION-HARNESS-SPEC.md Part 1): if a lifeline is already polling
     // this bot token (lease present + fresh + token-hash match), the server
@@ -10117,7 +10170,7 @@ export async function startServer(options: StartOptions): Promise<void> {
       const tn = await import('../messaging/TelegramTopicNameReplicationWiring.js');
       const { clampMaxDriftMs } = await import('../core/HybridLogicalClock.js');
       _telegramTopicNames = tn.wireTelegramTopicNamesSafe({
-        enabled: true, stateDir: config.stateDir, chat: String(chat), telegramLead: coordinator.isAwake, adapter, emitter: replicatedRecordEmitter, peerStreams: replicatedPeerStreamReader, ownMachineId: cjOwnMachineId,
+        enabled: true, stateDir: config.stateDir, chat: String(chat), telegramLead: coordinator.isAwake, adapter, emitter: replicatedRecordEmitter, peerStreams: replicatedPeerStreamReader, ownMachineId: cjOwnMachineId, // awake-boot-ingress: topic-name-backfill
         // The wall clock, comparable with Telegram's own message times (an HLC can run ahead by a peer's skew).
         now: () => Date.now(),
         maxFutureMs: clampMaxDriftMs((config.multiMachine?.stateSync as { maxDriftMs?: number } | undefined)?.maxDriftMs),
@@ -10142,9 +10195,15 @@ export async function startServer(options: StartOptions): Promise<void> {
     const telegramTopology = resolveTelegramStartupTopology({
       telegramConfigured: telegramConfig != null,
       skipTelegram,
-      coordinatorAwake: coordinator.isAwake,
+      coordinatorAwake: coordinator.isAwake, // awake-boot-ingress: telegram-poll
       lifelineOwnsPolling: Boolean(lifelineOwnsPolling),
     });
+    deferralTelegramTopology = {
+      resolved: true,
+      configured: telegramConfig != null,
+      mode: telegramTopology?.mode ?? null,
+      lifelineOwnsPolling: Boolean(lifelineOwnsPolling),
+    };
     if (telegramTopology?.mode === 'send-only' && telegramConfig) {
       // Send-only mode: no polling, but sendToTopic() works for session replies
       telegram = new TelegramAdapter(
@@ -10568,7 +10627,7 @@ export async function startServer(options: StartOptions): Promise<void> {
           config: telegramBridgeConfig,
           telegram,
           originService: telegramOriginBoot?.runtime.service,
-          isOwner: () => coordinator.isAwake && coordinator.holdsLease(),
+          isOwner: () => coordinator.isAwake && coordinator.holdsLease(), // awake-boot-ingress: live-role-check
         });
         console.log(pc.dim(
           `  Threadline → Telegram bridge: ${telegramTopology.bridgeOwner ? 'owner-ready' : 'standby-ready'} (default ${telegramBridgeConfig.getSettings().enabled ? 'ENABLED' : 'OFF'})`,
@@ -13060,7 +13119,7 @@ export async function startServer(options: StartOptions): Promise<void> {
       reapNoticeDrain.start();
       console.log(pc.green('  ReapNoticeDrain started (always-on durable reap-notice delivery)'));
     }
-    sessionManager.setAwakeChecker(() => !coordinator.enabled || coordinator.isAwake);
+    sessionManager.setAwakeChecker(() => !coordinator.enabled || coordinator.isAwake); // awake-boot-ingress: live-role-check
     // Pressure-tier provider for the evidence fallback (reap-notify R2.1):
     // the SAME shared HostPressureSampler definition the reaper and the
     // resume-queue drainer read — one definition of "pressure", never two.
@@ -15211,7 +15270,7 @@ export async function startServer(options: StartOptions): Promise<void> {
         const activityScanTimer = setInterval(() => {
           // Only the awake machine scans — mirrors the scheduler gating so
           // standby machines in a multi-machine setup don't double-digest.
-          if (coordinator.enabled && !coordinator.isAwake) return;
+          if (coordinator.enabled && !coordinator.isAwake) return; // awake-boot-ingress: live-role-check
           activitySentinel!.scan().then((report) => {
             if (report.digestsCreated > 0) {
               console.log(`[ActivitySentinel] Periodic scan: ${report.digestsCreated} digest(s) across ${report.sessionsScanned} session(s)`);
@@ -26163,6 +26222,14 @@ export async function startServer(options: StartOptions): Promise<void> {
       // session with one that has room, or refuse when none does. Same switch
       // and walled predicate as the rescue; no Codex accounts → unchanged.
       sessionManager.setCodexSpawnAccountResolver((context) => wallRescue.codexSpawnAccount(context));
+      // Framework match at spawn (2026-11-28, Mama topic 144319): a caller-supplied account or
+      // home from another framework is dropped and placement re-selects for the session's own.
+      sessionManager.setAccountFrameworkLookup((ref) => {
+        const norm = (h: string) => path.resolve(h.replace(/^~(?=$|\/)/, os.homedir()));
+        const hit = subscriptionPool.list().find((a) => (ref.accountId !== undefined && a.id === ref.accountId)
+          || (ref.configHome !== undefined && typeof a.configHome === 'string' && a.configHome.length > 0 && norm(a.configHome) === norm(ref.configHome)));
+        return hit?.framework ?? null;
+      });
       // A Codex conversation moved onto an account's home is looked for in every
       // Codex account home, so its resume finds the conversation there.
       sessionManager.setCodexAccountHomesResolver(() => subscriptionPool.list()
@@ -32270,7 +32337,7 @@ export async function startServer(options: StartOptions): Promise<void> {
                 }),
                 // Owner pause / resume asks (spec cos-owner-pause-record §3.2): only where the owner's button presses arrive.
                 ...(telegram ? { pauseAsk: {
-                  receivesCallbacks: () => coordinator.isAwake,
+                  receivesCallbacks: () => coordinator.isAwake, // awake-boot-ingress: live-role-check
                   asksEnabled: () => liveConfig.get<boolean | undefined>('chiefOfStaff.ownerPause.asks', undefined) !== false,
                   ownerName: () => { try { return readPairingOwnerName(config.stateDir, config.users, telegram?.getOwnerUserId() ?? config.monitoring?.promptGate?.ownerId) || null; } catch { /* @silent-fallback-ok: an unreadable name records "owner" */ return null; } },
                   conversationName: (conversation: string) => { const n = Number(conversation); return Number.isSafeInteger(n) && n > 0 ? telegram?.getTopicName(n) ?? null : null; },
@@ -36412,6 +36479,8 @@ export async function startServer(options: StartOptions): Promise<void> {
             : undefined,
           logDir: path.join(config.stateDir, 'logs'),
         }, _writeAdmissionOwnershipStore);
+        // lease-lapse-deferred-role-restart §2.3 — the lapse attribution record reads the event-loop window ring.
+        { const waForLapse = writeAdmission; deferralEventLoopReader = (sinceMs) => waForLapse.eventLoopWindowSince(sinceMs); }
         // trustworthy-machine-load B1: the load report reads the SAME event-loop gauge.
         _eventLoopLagReader = () => writeAdmission?.eventLoopStats().p99 ?? null;
         state.attachWriteAdmission(writeAdmission);
@@ -36493,7 +36562,10 @@ export async function startServer(options: StartOptions): Promise<void> {
         conversationGraphDefault=new ConversationGraphDefault({stateDir:config.stateDir,agentId:graphStorageConfig?.agentId??config.projectName,stagingDiskQuotaBytes:graphStorageConfig?.storage?.stagingDiskQuotaBytes,instanceLock:singleInstanceLock,secrets:new SecretStore({stateDir:config.stateDir,forceFileKey:config.secrets?.forceFileKey}),genesisMembers:()=>config.multiMachine?.conversationGraph?.genesisMembers,scopeVerifier,telegramChatId:String((originTelegramConfig?.config as {chatId?:unknown}|undefined)?.chatId??''),fleet,onRuntime:runtime=>{conversationGraphReplicationRuntime=runtime;graphDelegationManager.publish(runtime);}});
         stopGraphDelegationSubscription=conversationGraphDefault.subscribeRuntime(runtime=>graphDelegationManager.publish(runtime));
         await conversationGraphDefault.restore();conversationGraphDefault.start();
-      }catch{DegradationReporter.getInstance().report({feature:'Conversations.ownedDefault',primary:'Restore authenticated owned custody',fallback:'Keep unresolved state for authenticated recovery',reason:'owned-custody-restore-unavailable',impact:'Conversations remains pending; no replacement genesis is inferred',internalOnly:true});}
+      }catch(error){
+        // Name the cause: this catch used to drop it, and 48 boots in a row failed with no way to tell why (2026-11-28).
+        const code=await import('../server/ConversationGraphDefault.js').then(m=>m.restoreFailureCode(error),()=>'unrecognized-error');
+        DegradationReporter.getInstance().report({feature:'Conversations.ownedDefault',primary:'Restore authenticated owned custody',fallback:'Keep unresolved state for authenticated recovery',reason:'owned-custody-restore-unavailable',impact:`Conversations remains pending; no replacement genesis is inferred (cause: ${code})`,internalOnly:true});}
     }
 
     })();

@@ -766,7 +766,7 @@ describe('makeAgentWorktreeReaperDeps — real git against an instar source tree
       const mergedPath = path.join(worktreesDir, 'merged');
       write(mergedPath, decision, '{"d":6}');
       const archive = path.join(repo, 'archive');
-      const deps = makeAgentWorktreeReaperDeps({ instarRepo: repo, cwdRoots: () => new Set<string>(), commandLines: () => [], worktreesDir, gateRecordArchiveDir: archive, cwdRoots: () => new Set() });
+      const deps = makeAgentWorktreeReaperDeps({ instarRepo: repo, cwdRoots: () => new Set<string>(), commandLines: () => [], worktreesDir, gateRecordArchiveDir: archive });
       const result = await new AgentWorktreeReaper(deps, { enabled: true, dryRun: true }).reap();
       expect(result.reaped).toEqual([]);
       expect(fs.existsSync(path.join(mergedPath, decision))).toBe(true);

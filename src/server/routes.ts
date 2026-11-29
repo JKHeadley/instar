@@ -154,6 +154,7 @@ import { loadJobsDetailed } from '../scheduler/JobLoader.js';
 import { JobCoverageMonitor } from '../core/JobCoverageMonitor.js';
 import { isLoopbackPeer } from '../core/desktopTransport.js';
 import { DESKTOP_CHECK_FAILED_REASON, desktopProbeUnavailableReason } from '../core/DesktopProbeReadiness.js';
+import { desktopPeerCheckReason } from './desktopPeerRopeFetch.js';
 import { mountTelegramOriginRoutes, sendOriginHoldResponse } from './telegramOriginRoutes.js';
 import { PR_LINK_REPLY_ROUTES, createSelfLoginReader, prLinkReviewMiddleware } from '../messaging/prLinkReviewRequest.js';
 import { createAuthenticatedGhExec } from '../core/githubRuntime.js';
@@ -909,6 +910,7 @@ import { INITIATIVE_UPDATE_FIELDS } from '../core/InitiativeTracker.js';
 import { telegramTopicRef, topicRef } from '../messaging/shared/topicRef.js';
 import { peerFingerprintOfPlace } from '../users/peerPlaceAdmission.js';
 import { CODEX_CLI_FRAMEWORK } from '../core/frameworkFacts.js';
+import { SUBSCRIPTION_FRAMEWORKS } from '../core/subscriptionEnums.js';
 import { resolveFrameworkBinaryPath } from '../core/frameworkSessionLaunch.js';
 import { codexCliVersionCached, refreshCodexCliVersion } from '../core/codexCapabilities.js';
 import { operatorOnlyPathsInPatch } from '../config/bearerConfigWrite.js';
@@ -1314,6 +1316,10 @@ export function parseTrustChange(raw: unknown): import('../core/trustJourney/Tru
 }
 
 export interface RouteContext {
+  requestStartSnapshot?: () => {
+    timeOriginMs: number;
+    entries: Array<{ id: number; route: string; startedMs: number; pool: boolean }>;
+  };
   plannedRestartLeaseAdmission?: (request: { requestedBy: string; requestedAt: string }) => 'ready' | 'wait' | 'not-applicable';
 
   ownerNeedsCandidate?: import('./needsRoutes.js').NeedsDeps['ownerCardCandidate'];
@@ -2118,7 +2124,7 @@ export interface RouteContext {
   desktopTargetSigningKey?: (machineId: string) => string | null;
   /** Other pool machines a pool status read should ask. */
   desktopTargets?: () => string[];
-  desktopProbePeer?: (machineId: string) => Promise<{ machineId: string; label: string; ready: boolean; unavailableReason?: string }>;
+  desktopProbePeer?: (machineId: string) => Promise<{ machineId: string; label: string; ready: boolean; unavailableReason?: string; checkFailure?: string }>;
   /** Guided setup: reachable with desktop off, because it is how desktop comes on. */
   desktopSetupTarget?: import('../core/DesktopSetupTarget.js').DesktopSetupTarget | null;
   desktopSetupPeerCall?: (machineId: string, body: Record<string, unknown>) => Promise<Record<string, unknown>>;
@@ -3496,6 +3502,10 @@ export function createRoutes(ctx: RouteContext): Router {
     ownerCardCandidate: ownerNeedsCandidate,
     withdrawalJournalFor: ctx.ownerNeedsWithdrawalJournalFor,
     canary: ownerNeedsCandidate ? undefined : needsCanary,
+    appBuildFor: (id) => {
+      const pairing = ctx.mobilePairingService?.devices.get(id);
+      return pairing?.status === 'active' ? pairing.appBuild : undefined;
+    },
     read: (p) => needsSelfRead(p),
     bearerOk: (req) => bearerMatches(req, ctx.config.authToken),
     boardFor: (req) => (workBoardReadAs ? workBoardReadAs(req) : { status: 503, body: { error: 'work-board-starting' } }),
@@ -6729,6 +6739,9 @@ export function createRoutes(ctx: RouteContext): Router {
     // (`bearerMatches`): byte-identical to the inline check it replaced.
     const isAuthed = bearerMatches(req, ctx.config.authToken);
     if (isAuthed) {
+      if (ctx.config.authToken && ctx.requestStartSnapshot && req.query?.requestStarts === '1') {
+        base.requestStarts = ctx.requestStartSnapshot();
+      }
       const claudeKey = activeClaudeKeyHealth()?.status();
       if (claudeKey) base.claudeKey = claudeKey;
       const claudeUsage = activeUsageLimitWatch()?.status();
@@ -16275,12 +16288,17 @@ export function createRoutes(ctx: RouteContext): Router {
       .filter(peer => peer.machineId !== target.machineId && /^m_[a-f0-9]{32}$/.test(peer.machineId))
       .slice(0, 7);
     const peerMachines = await Promise.all(knownPeers.map(async peer => {
+      const checkStarted = Date.now();
       try {
         if (!ctx.desktopMeshBroker || !ctx.desktopProbePeer) throw new Error('desktop-peer-unavailable');
         // The pool's name wins: a peer's own copy of the registry can lag a rename.
-        const probed = await ctx.desktopProbePeer(peer.machineId);
+        const { checkFailure, ...probed } = await ctx.desktopProbePeer(peer.machineId);
+        // The peer answered, but could not check its own desktop: log its fixed word, never show it.
+        if (checkFailure) console.warn(`[desktop] ${peer.machineId} could not check its own desktop: ${checkFailure} after ${Date.now() - checkStarted} ms`);
         return { ...probed, label: verifiedEntityName(peer.machineId, peer.nickname) ?? probed.label };
-      } catch {
+      } catch (error) {
+        // The viewer shows one plain sentence; the log keeps the fixed reason and the time taken.
+        console.warn(`[desktop] could not check ${peer.machineId}: ${desktopPeerCheckReason(error)} after ${Date.now() - checkStarted} ms`);
         return { machineId: peer.machineId, label: peer.nickname || 'Other machine', ready: false,
           unavailableReason: DESKTOP_CHECK_FAILED_REASON };
       }
@@ -20488,6 +20506,8 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
     // Queue controls: a hold with `blockMerge` also applies the merge-side [HOLD] marker, through
     // the same function POST /green-pr-automerge/hold calls (read at call time: the watcher is late-bound).
     ...(ctx.greenPrAutoMerger ? { applyMergeHold: (pr: number, reason: string) => ctx.greenPrAutoMerger!.applyHold(pr, reason) } : {}),
+    // docs/specs/local-verify-peer-drain.md: a running or queued borrowed-helper slice counts as "machine in use" in the drain answer.
+    helperBusy: () => ctx.localVerifyHelper?.get()?.busyNow() === true,
   });
 
   // ── borrowed-machine helper role (local-verify-borrowed-unit-slices B) ──
@@ -23834,6 +23854,8 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
     return effectiveDisplay(currentAgentDisplay({ liveConfig: ctx.liveConfig, config: ctx.config as unknown as Record<string, unknown> }), override);
   };
   const ORIGIN_LOOKUP_BUDGET_MS = 750;
+  // The agent name the origin line starts with, as in the Telegram and Slack footers.
+  const originAgentName = ctx.config.projectName ?? 'agent';
   const joinTelegramOrigin = async (topicId: number, rows: ReadonlyArray<Record<string, unknown>>,
     _unused: null): Promise<Array<Record<string, unknown>>> => {
     const display = telegramOriginDisplay(topicId);
@@ -23864,17 +23886,17 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
       if (m.fromUser !== false) return { ...m };
       const hit = found?.get(String(m.messageId));
       let origin: DeviceOriginRow;
-      if (found === null) origin = deviceOriginRow(null, display, !(store && chatId) ? 'not-found' : lookupFailure);
-      else if (!hit) origin = deviceOriginRow(null, display, 'not-found');
-      else if (hit.state === 'ambiguous') origin = deviceOriginRow(null, display, 'ambiguous');
-      else if (hit.state !== 'found' || !hit.producer) origin = deviceOriginRow(null, display, 'not-retained');
+      if (found === null) origin = deviceOriginRow(null, display, !(store && chatId) ? 'not-found' : lookupFailure, originAgentName);
+      else if (!hit) origin = deviceOriginRow(null, display, 'not-found', originAgentName);
+      else if (hit.state === 'ambiguous') origin = deviceOriginRow(null, display, 'ambiguous', originAgentName);
+      else if (hit.state !== 'found' || !hit.producer) origin = deviceOriginRow(null, display, 'not-retained', originAgentName);
       else {
         const p = hit.producer as Partial<TelegramOriginProducer>;
         const evidence = p.machine && p.harness && p.model ? validateMessageOriginEvidence(originEvidenceFromProducer({
           producerKind: p.producerKind ?? 'session', originMachineId: String(p.originMachineId ?? ''), originMachineName: String(p.originMachineName ?? ''),
           harnessName: p.harnessName ?? null, machine: p.machine, harness: p.harness, model: p.model,
         } as TelegramOriginProducer, now)) : null;
-        origin = evidence ? deviceOriginRow(evidence, display) : deviceOriginRow(null, display, 'not-retained');
+        origin = evidence ? deviceOriginRow(evidence, display, 'not-recorded', originAgentName) : deviceOriginRow(null, display, 'not-retained', originAgentName);
       }
       return { ...m, origin };
     });
@@ -24013,7 +24035,15 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
         }, TOPIC_HISTORY_POOL_TIMEOUT_MS);
         const b = (r.ok ? r.result : null) as Record<string, unknown> | null;
         if (!b || b.ok !== true) { res.status(r.ok ? 400 : 502).json({ error: `That machine could not return the row (${String(b?.reason ?? r.reason ?? 'refused')})` }); return; }
-        const msgs = Array.isArray(b.messages) ? (b.messages as Array<Record<string, unknown>>).map((m) => ({ ...m, machine })) : [];
+        // A peer's origin row is re-checked and its display and line rebuilt here, as on the pool page read.
+        const display = telegramOriginDisplay(topicId);
+        const msgs = Array.isArray(b.messages) ? (b.messages as Array<Record<string, unknown>>)
+          .filter((m) => m !== null && typeof m === 'object' && !Array.isArray(m)).map((m) => {
+          const out: Record<string, unknown> = { ...m, machine };
+          if (m.fromUser !== false || !(isDevice || req.query.includeOrigin === '1')) delete out.origin;
+          else out.origin = validateDeviceOriginRow(m.origin, display, originAgentName) ?? deviceOriginRow(null, display, 'other-machine', originAgentName);
+          return out;
+        }) : [];
         res.json({ topicId, machine, via: 'signed', messages: isDevice ? stripViewSignatures(msgs) : msgs, rowTruncated: b.rowTruncated });
       } catch (err) {
         const reason = operatorError(err, ctx.config.stateDir);
@@ -24092,7 +24122,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
         const m = rows[i];
         if (m.machine === self) { rows[i] = ownByKey.get(keyOf(m)) ?? m; continue; }
         if (m.fromUser !== false) { delete m.origin; continue; }
-        m.origin = validateDeviceOriginRow(m.origin, display) ?? deviceOriginRow(null, display, 'other-machine');
+        m.origin = validateDeviceOriginRow(m.origin, display, originAgentName) ?? deviceOriginRow(null, display, 'other-machine', originAgentName);
         const mine = ownByKey.get(keyOf(m)) as Record<string, unknown> | undefined;
         if (mine && (mine.origin as { recorded?: unknown } | undefined)?.recorded !== true && (m.origin as { recorded?: unknown }).recorded === true) mine.origin = m.origin;
       }
@@ -34298,7 +34328,10 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
     }
     if (status === 'completed' && currentAction && ctx.classReviewStore) {
       const refTag = currentAction.tags?.find((tag) => tag.startsWith('class-review:'));
-      if (refTag) ctx.classReviewStore.transitionOutcome(refTag.slice('class-review:'.length), 'process', 'shipped');
+      // Marks the arm shipped but never grades the review: an action is usually
+      // completed by the agent's own session on this unpinned route, so it is not
+      // an independent decision (graded evidence comes only from the PIN route).
+      if (refTag) ctx.classReviewStore.transitionOutcome(refTag.slice('class-review:'.length), 'process', 'shipped', null);
     }
     res.json({ ok: true, id: req.params.id, status });
   });
@@ -37097,7 +37130,8 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
       });
       record = ctx.classReviewStore.defer(req.params.dedupeKey, arm, tracking.id);
     } else {
-      record = ctx.classReviewStore.transitionOutcome(req.params.dedupeKey, arm, outcome);
+      // The PIN was checked above: this is the operator's decision, the only grade source.
+      record = ctx.classReviewStore.transitionOutcome(req.params.dedupeKey, arm, outcome, 'operator-outcome');
     }
     if (!record) { res.status(404).json({ error: 'not found' }); return; }
     res.json(record);
@@ -44310,12 +44344,39 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
       return;
     }
     const { sessionName, exhaustedAccountId, balanceUnusedQuota } = req.body ?? {};
+    const rawTarget: unknown = req.body?.targetAccountId;
+    const targetAccountId = typeof rawTarget === 'string' ? rawTarget.trim() : rawTarget;
     if (balanceUnusedQuota !== undefined && typeof balanceUnusedQuota !== 'boolean') {
       res.status(400).json({ error: 'balanceUnusedQuota must be boolean' }); return;
     }
     if (typeof sessionName !== 'string' || typeof exhaustedAccountId !== 'string' || !sessionName || !exhaustedAccountId) {
       res.status(400).json({ error: 'sessionName and exhaustedAccountId are required' });
       return;
+    }
+    if (targetAccountId !== undefined && (typeof targetAccountId !== 'string' || !targetAccountId)) {
+      res.status(400).json({ error: 'targetAccountId must be a non-empty string' }); return;
+    }
+    if (targetAccountId !== undefined && balanceUnusedQuota === true) {
+      res.status(400).json({ error: 'targetAccountId and balanceUnusedQuota cannot be combined' }); return;
+    }
+    // The framework is the SESSION's, never inferred from exhaustedAccountId: a session tagged with
+    // an account of another framework (2026-11-28, Mama topic 144319: a Codex session tagged with a
+    // Claude account) must be moved onto an account of its own framework.
+    let liveSession: { framework?: string } | undefined;
+    try {
+      liveSession = typeof ctx.sessionManager?.listRunningSessions === 'function'
+        ? ctx.sessionManager.listRunningSessions().find((s) => s.tmuxSession === sessionName)
+        : undefined;
+    } catch {
+      liveSession = undefined; // @silent-fallback-ok — no session list keeps today's framework inference
+    }
+    const sessionFramework = ((SUBSCRIPTION_FRAMEWORKS as readonly string[]).includes(liveSession?.framework ?? '') ? liveSession!.framework : undefined) as import('../core/SubscriptionPool.js').SubscriptionFramework | undefined;
+    if (typeof targetAccountId === 'string') {
+      const target = ctx.subscriptionPool?.list().find((a) => a.id === targetAccountId);
+      if (!target) { res.status(404).json({ error: 'targetAccountId is not a pool account', code: 'target-not-found' }); return; }
+      if (sessionFramework && target.framework !== sessionFramework) {
+        res.status(409).json({ error: `target account is ${target.framework}, the session runs ${sessionFramework}`, code: 'target-framework-mismatch' }); return;
+      }
     }
     try {
       if (balanceUnusedQuota === true) {
@@ -44327,6 +44388,8 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
         sessionName,
         exhaustedAccountId,
         nowMs: Date.now(),
+        ...(sessionFramework ? { framework: sessionFramework } : {}),
+        ...(typeof targetAccountId === 'string' ? { repairTargetAccountId: targetAccountId } : {}),
       });
       res.json({ enabled: true, ...result });
     } catch (err) {
