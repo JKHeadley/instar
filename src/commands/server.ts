@@ -237,7 +237,7 @@ import { FeedbackAnomalyDetector } from '../monitoring/FeedbackAnomalyDetector.j
 import { lifelineOwnsPoll as lifelineOwnsTelegramPoll } from '../lifeline/TelegramPollOwnerLease.js';
 import { DispatchManager } from '../core/DispatchManager.js';
 import { UpdateChecker } from '../core/UpdateChecker.js';
-import { AutoUpdater } from '../core/AutoUpdater.js';
+import { AutoUpdater, effectiveAutoApply } from '../core/AutoUpdater.js';
 import { UpdateRestartHandshake, verifyRestartHandshake } from '../core/UpdateRestartHandshake.js';
 import { AutoDispatcher } from '../core/AutoDispatcher.js';
 import { DispatchExecutor } from '../core/DispatchExecutor.js';
@@ -5234,7 +5234,7 @@ export async function startServer(options: StartOptions): Promise<void> {
   // Solves the "Written But Not Re-Read" class of bugs — sessions modify
   // config.json but the server process never picks up the changes.
   const liveConfig = new LiveConfig(config.stateDir, {
-    watchPaths: ['updates.autoApply', 'sessions.maxSessions', 'monitoring'],
+    watchPaths: ['updates.autoApply', 'updates.enabled', 'sessions.maxSessions', 'monitoring'],
   });
   liveConfig.start();
 
@@ -16135,7 +16135,7 @@ export async function startServer(options: StartOptions): Promise<void> {
       config.stateDir,
       {
         checkIntervalMinutes: 30,
-        autoApply: config.updates?.autoApply ?? true,
+        autoApply: effectiveAutoApply(config.updates),
         autoRestart: true,
         restartWindow: config.updates?.restartWindow ?? null,
         restartCascadeDampenerWindowMs: config.updates?.restartCascadeDampenerWindowMs,

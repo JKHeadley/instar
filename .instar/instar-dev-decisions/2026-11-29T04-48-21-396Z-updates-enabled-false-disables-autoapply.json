@@ -1,0 +1,140 @@
+{
+  "ts": "2026-11-29T04:48:21.396Z",
+  "slug": "updates-enabled-false-disables-autoapply",
+  "headCommit": "c81a6006147d6e030f44e6ad77e169d000355ebc",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 7,
+  "loc": 65,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/server.ts",
+      "src/core/AutoUpdater.ts",
+      "src/core/AutonomyProfileManager.ts",
+      "src/core/effectiveAutoApply.ts",
+      "src/core/types.ts",
+      "src/monitoring/CoherenceMonitor.ts",
+      "src/server/routes.ts"
+    ],
+    "addedLines": 50,
+    "deletedLines": 15
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Narrow reversible config-precedence bug fix: updates.enabled false forces auto-apply off and status reports follow; no new gate, no migration, revert fully undoes it.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-11-29T04-41-24-474Z-updates-enabled-false-disables-autoapply-58c0057b.json",
+      "hash": "82aa77625eb6bc289879b04b9c7b2b506f8a0f6d",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/updates-enabled-false-disables-autoapply.md",
+      "hash": "9351d58e45966d9855b7cb49e1e93e7d4e33be28",
+      "stagedHash": "9351d58e45966d9855b7cb49e1e93e7d4e33be28"
+    },
+    "spec": null,
+    "template": "a33b7e354c2b936bb350305efddc4de1f6e1d658",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 209
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 268
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 365
+      },
+      "4. Signal vs authority compliance": {
+        "present": true,
+        "chars": 169
+      },
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 132
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 1026
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 155
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 143
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 73
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 1012
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/commands/server.ts",
+        "added": 3,
+        "deleted": 3,
+        "baseBlob": "25baeeaf8926bb3ec421fb5d6f96a991bdd2e090",
+        "stagedBlob": "93627e32f29cab8ddfcf30f40ed5e36a87c800f7"
+      },
+      {
+        "path": "src/core/AutoUpdater.ts",
+        "added": 18,
+        "deleted": 5,
+        "baseBlob": "16114eaadb76de132997b4f3a672311fb99558aa",
+        "stagedBlob": "17779deb78df94a0a6c1b06e4f5d1745e3070118"
+      },
+      {
+        "path": "src/core/AutonomyProfileManager.ts",
+        "added": 4,
+        "deleted": 2,
+        "baseBlob": "04747587d7074cb54ee9369db17e775002892ea7",
+        "stagedBlob": "d7a9487e14374818453a4e4953a0342b5be6440a"
+      },
+      {
+        "path": "src/core/effectiveAutoApply.ts",
+        "added": 11,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "c543b175a5e255d825b975c99a015a9daf51f9a6"
+      },
+      {
+        "path": "src/core/types.ts",
+        "added": 2,
+        "deleted": 0,
+        "baseBlob": "464c026ec72c270dcf1134872676aa34bb698850",
+        "stagedBlob": "913265252744a8329af125ed4e0225e443f0d8fe"
+      },
+      {
+        "path": "src/monitoring/CoherenceMonitor.ts",
+        "added": 7,
+        "deleted": 2,
+        "baseBlob": "6b900bc504005cf1d626c62e6f5c05e5aa67c032",
+        "stagedBlob": "e534329b6422f1f96ca06de48ec90c28e8dba7c1"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 5,
+        "deleted": 3,
+        "baseBlob": "7729a2431ab8b00119ef4c4986ae247e6a36ede0",
+        "stagedBlob": "2197fed498e5e814e8eb935b4521bac1bcdad13e"
+      }
+    ]
+  }
+}

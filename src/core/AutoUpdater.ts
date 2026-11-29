@@ -35,6 +35,8 @@ import { ProcessIntegrity } from './ProcessIntegrity.js';
 import { crossesBreaking, writeLifelineRestartSignal } from './version-skew.js';
 import { RestartCascadeDampener, formatLocalTimeHHMM } from './RestartCascadeDampener.js';
 import type { UpdateRestartHandshake } from './UpdateRestartHandshake.js';
+import { effectiveAutoApply } from './effectiveAutoApply.js';
+export { effectiveAutoApply };
 
 const DEFAULT_RESTART_RETRY_MS = 5 * 60_000;
 /** Retry delay once the local-verify hold that deferred a restart has ended. */
@@ -275,8 +277,13 @@ export class AutoUpdater {
       // LiveConfig emits BEFORE it swaps its cache, so read the new value from
       // the event, not through liveConfig.get(). Absent means the default (on).
       this.liveConfig.on('change', (change: { path?: string; newValue?: unknown }) => {
-        if (change?.path !== 'updates.autoApply') return;
-        const next = typeof change.newValue === 'boolean' ? change.newValue : true;
+        if (change?.path !== 'updates.autoApply' && change?.path !== 'updates.enabled') return;
+        // When one write changes both keys, the first event pairs a new value with the other
+        // key's old cached value. reloadDynamicConfig() re-reads both after the cache swap
+        // (and runs before any queued install), so the final value settles correctly.
+        const cur = { enabled: this.liveConfig?.get<unknown>('updates.enabled', undefined), autoApply: this.liveConfig?.get<unknown>('updates.autoApply', undefined) };
+        if (change.path === 'updates.enabled') cur.enabled = change.newValue; else cur.autoApply = change.newValue;
+        const next = effectiveAutoApply(cur);
         if (next !== this.config.autoApply) this.setAutoApply(next, 'config file');
       });
     }
@@ -498,7 +505,10 @@ export class AutoUpdater {
     try {
       if (this.liveConfig) {
         // LiveConfig handles mtime checking and caching — just read
-        const diskValue = this.liveConfig.get<boolean>('updates.autoApply', true);
+        const diskValue = effectiveAutoApply({
+          enabled: this.liveConfig.get<unknown>('updates.enabled', undefined),
+          autoApply: this.liveConfig.get<unknown>('updates.autoApply', undefined),
+        });
         if (diskValue !== this.config.autoApply) {
           console.log(`[AutoUpdater] Config changed: autoApply ${this.config.autoApply} → ${diskValue}`);
           this.setAutoApply(diskValue, 'config file');
@@ -517,8 +527,11 @@ export class AutoUpdater {
       if (!fs.existsSync(configPath)) return;
 
       const raw = JSON.parse(fs.readFileSync(configPath, 'utf-8'));
-      const diskValue = raw?.updates?.autoApply;
-      if (typeof diskValue === 'boolean' && diskValue !== this.config.autoApply) {
+      // Absent autoApply (and enabled not false) leaves the current value alone, as before.
+      const u = raw?.updates;
+      if (u?.enabled !== false && typeof u?.autoApply !== 'boolean') return;
+      const diskValue = effectiveAutoApply(u);
+      if (diskValue !== this.config.autoApply) {
         console.log(`[AutoUpdater] Config changed on disk: autoApply ${this.config.autoApply} → ${diskValue}`);
         this.setAutoApply(diskValue, 'config file');
       }

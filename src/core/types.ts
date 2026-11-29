@@ -6847,6 +6847,8 @@ export interface DispatchConfig {
 }
 
 export interface UpdateConfig {
+  /** false turns automatic installs off regardless of autoApply (see effectiveAutoApply). */
+  enabled?: boolean;
   /** Whether to auto-apply updates without user confirmation (default: true) */
   autoApply: boolean;
   /** Preferred restart window (24h local time). Restarts deferred until this window.

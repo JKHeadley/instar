@@ -657,6 +657,7 @@ import type { FeedbackManager } from '../core/FeedbackManager.js';
 import type { DispatchManager } from '../core/DispatchManager.js';
 import type { UpdateChecker } from '../core/UpdateChecker.js';
 import type { AutoUpdater } from '../core/AutoUpdater.js';
+import { effectiveAutoApply } from '../core/effectiveAutoApply.js';
 import type { AutoDispatcher } from '../core/AutoDispatcher.js';
 import type { QuotaTracker } from '../monitoring/QuotaTracker.js';
 import type { TelegraphService } from '../publishing/TelegraphService.js';
@@ -30688,7 +30689,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
 
   router.get('/updates/config', (_req, res) => {
     res.json({
-      autoApply: ctx.config.updates?.autoApply ?? true,
+      autoApply: effectiveAutoApply(ctx.config.updates),
     });
   });
 
@@ -30725,7 +30726,8 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
       ? ctx.autoUpdater.setAutoApply(autoApply, 'PATCH /updates/config')
       : false;
 
-    res.json({ autoApply, persisted: true, cancelledQueuedUpdate });
+    // updates.enabled false keeps installs off whatever autoApply says; report what governs.
+    res.json({ autoApply, effectiveAutoApply: effectiveAutoApply(ctx.config.updates), persisted: true, cancelledQueuedUpdate });
   });
 
   router.post('/updates/apply', async (req, res) => {
@@ -30798,7 +30800,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
   router.get('/updates/status', async (_req, res) => {
     const status: Record<string, unknown> = {
       currentVersion: ctx.updateChecker?.getInstalledVersion() ?? 'unknown',
-      autoApply: ctx.config.updates?.autoApply ?? true,
+      autoApply: effectiveAutoApply(ctx.config.updates),
     };
 
     if (ctx.autoUpdater) {

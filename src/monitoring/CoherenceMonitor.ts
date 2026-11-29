@@ -25,6 +25,7 @@ import { ProcessIntegrity } from '../core/ProcessIntegrity.js';
 import { DegradationReporter } from './DegradationReporter.js';
 import { isSecretPlaceholder } from '../core/SecretMigrator.js';
 import { readJsonlTailLines } from '../utils/jsonl-tail.js';
+import { effectiveAutoApply } from '../core/effectiveAutoApply.js';
 
 // ── Types ─────────────────────────────────────────────────────────
 
@@ -372,11 +373,15 @@ export class CoherenceMonitor extends EventEmitter {
 
     // Check critical dynamic values via LiveConfig
     // autoApply should generally be true (default) — if false, verify it's intentional
-    const autoApply = liveConfig.get<boolean>('updates.autoApply', true);
+    // Report what governs installs: updates.enabled false turns auto-apply off.
+    const autoApply = effectiveAutoApply({
+      enabled: liveConfig.get<unknown>('updates.enabled', undefined),
+      autoApply: liveConfig.get<unknown>('updates.autoApply', undefined),
+    });
     results.push({
       name: 'config-auto-apply',
       passed: true, // Just report the value — both true and false are valid
-      message: `updates.autoApply = ${autoApply}`,
+      message: `effective auto-apply = ${autoApply} (updates.enabled false turns it off)`,
     });
 
     return results;
