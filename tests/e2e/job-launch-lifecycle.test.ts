@@ -118,6 +118,11 @@ if [ "$1" = "--version" ]; then
   printf '%s\\n' '2.1.322 (Claude Code)'
   exit 0
 fi
+# A built-in job of the throwaway agent (the boot-time health check, commitment detection, ...)
+# is not under test: it exits at once and is not logged, so it neither holds one of the two job
+# slots for two minutes (it did: the trigger below answered 'queued', #4106 on 2026-11-29 and
+# another PR on 2026-11-27, three tests failing together) nor adds a second --effort to the log.
+case "\${INSTAR_JOB_SLUG:-}" in ''|${JSON.stringify(SLUG)}|${JSON.stringify(GUARD_SLUG)}) ;; *) exit 0 ;; esac
 printf '%s\\n' "--launch--" "$@" >> ${JSON.stringify(argvLog)}
 echo "Mock Claude session started"
 sleep 120
@@ -217,8 +222,12 @@ sleep 120
   it('trigger → the run row carries launch.applied low', async () => {
     const trig = await api(`/jobs/${SLUG}/trigger`, { reason: 'e2e-job-launch' });
     expect(trig.status, `trigger refused: ${JSON.stringify(trig.data)}\n${output.slice(-3000)}`).toBe(200);
-    expect(trig.data.result).toBe('triggered');
-    const runs = await until(async () => { const r = await history(); return r && r.length > 0 ? r : undefined; }, 15_000);
+    // 'queued' is a correct answer too: a built-in job may be launching on this fresh boot and hold
+    // a slot for a moment. The mock above ends built-in jobs at once; the session monitor (5 s tick,
+    // sessions younger than 15 s skipped) then completes each one and runs the queue, one job per
+    // pass in priority order, so the run row still has to appear within the 90 s budget.
+    expect(['triggered', 'queued'], `unexpected trigger result: ${JSON.stringify(trig.data)}`).toContain(trig.data.result);
+    const runs = await until(async () => { const r = await history(); return r && r.length > 0 ? r : undefined; }, trig.data.result === 'queued' ? 90_000 : 15_000);
     expect(runs, `no run row appeared:\n${output.slice(-3000)}`).toBeDefined();
     firstRow = structuredClone(runs![0]);
     expect(firstRow.framework).toBe('claude-code');
@@ -229,15 +238,26 @@ sleep 120
     expect(firstRow.launch!.requested).toEqual({ thinkingMode: 'low' });
     expect(firstRow.launch!.applied).toEqual([{ feature: 'thinkingMode', requestedValue: 'low', value: 'low', channel: 'argv' }]);
     expect(firstRow.launch!.dropped).toEqual([]);
-  }, 30_000);
+  }, 110_000);
 
   it('the spawned process really received --effort low', async () => {
-    const seen = await until(async () => (fs.existsSync(argvLog) && fs.readFileSync(argvLog, 'utf-8').includes('--launch--') ? true : undefined), 15_000);
-    expect(seen, 'mock claude was never launched').toBe(true);
-    const argv = fs.readFileSync(argvLog, 'utf-8').split('\n');
+    // Wait for the launch that carries the flag, not for the first launch line. On a loaded
+    // verifier (main 70780484, 2026-11-28 16:52 PST) the log already held a `--launch--` block
+    // with no `--effort` when this read happened, so the assertion saw `[]`. The server's own
+    // headless one-shot calls spawn the same configured binary with `-p <prompt> --model …` and
+    // no `--effort` (anthropic-headless oneShotCompletion.ts / agenticSessionHeadless.ts, resolved
+    // through frameworkBinaryPaths['claude-code']), and the mock logs every invocation whose $1 is
+    // not --version, so such a block can land before the job's own argv (where `--effort` is
+    // argv[2], one printf write). The flag still has to appear within the budget; when it does not,
+    // the whole argv log is in the failure message so the extra launch is named, not guessed at.
+    const readArgv = () => (fs.existsSync(argvLog) ? fs.readFileSync(argvLog, 'utf-8') : '');
+    const seen = await until(async () => (readArgv().includes('--effort') ? true : undefined), 15_000);
+    const log = readArgv();
+    expect(seen, `mock claude was never launched with --effort; argv log:\n${log}`).toBe(true);
+    const argv = log.split('\n');
     const at = argv.flatMap((a, i) => (a === '--effort' ? [i] : []));
-    expect(at, 'mock claude was not launched with exactly one --effort').toHaveLength(1);
-    expect(argv[at[0] + 1]).toBe('low');
+    expect(at, `mock claude was not launched with exactly one --effort; argv log:\n${log}`).toHaveLength(1);
+    expect(argv[at[0] + 1], `--effort carried the wrong level; argv log:\n${log}`).toBe('low');
   }, 20_000);
 
   it('the CLI version lands on the row; the row differs from before ONLY in launch.cliVersion', async () => {

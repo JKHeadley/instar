@@ -61,6 +61,7 @@ import { SYSTEM_TOPIC_STATE_KEYS } from '../core/StateManager.js';
 import { StageAdvancer, MAX_TARGET_REDS_PER_COMMIT, type SessionPoolStage } from '../core/StageAdvancer.js';
 import { nextSiblingAttemptAtMs, SIBLING_DEFAULT_INTERVAL_MS, SIBLING_DEFAULT_MAX_AGE_MS, SIBLING_FIRST_RETRY_MS } from '../core/sibling-holdings.js';
 import { SessionPoolRolloutDriver } from '../core/SessionPoolRolloutDriver.js';
+import { RoleRestartDeferral, decideRoleRestart, ROLE_RESTART_MIN_INTERVAL_MS, type DeferralLeaseState } from '../core/roleFollowRestart.js';
 import { layer2RetryDecision, LAYER2_MAX_RETRIES, LAYER2_RETRY_INTERVAL_MS } from '../messaging/DeliveryRetryManager.js';
 import type { SessionPoolE2EResultStore, StageE2EResult } from '../core/SessionPoolE2EResultStore.js';
 import { decideAttentionExpiry, planAttentionSupersessions, resolveAttentionLifecycleConfig, type AttentionLifecycleItem } from '../core/AttentionLifecycle.js';
@@ -6557,7 +6558,65 @@ const smallPeerTrialAdmission: SelfActionController = {
 };
 
 
+/**
+ * role-restart-deferral (lease-lapse-deferred-role-restart): the REAL RoleRestartDeferral plus the
+ * real decideRoleRestart throttle under the worst case that never clears: a serving lease that flaps
+ * for ever (60 s fenced, 30 s holding) with no other holder. Each episode's paused budget runs out and
+ * hands back to the restart path, and the durable 15-minute throttle (which survives the restart, so it
+ * lives in durableState) bounds the role restarts to one per window: the same rate floor as the shipped
+ * path, never more. A deferral writes no request and no stamp, so it can only remove restarts.
+ */
+const roleRestartDeferral: SelfActionController = {
+  id: 'role-restart-deferral',
+  actionVerb: 'restart',
+  models: 'src/core/roleFollowRestart.ts (RoleRestartDeferral.step + decideRoleRestart) as wired by src/commands/server.ts reconcileRole',
+  modelsPath: 'src/core/roleFollowRestart.ts',
+  restartPosture: {
+    pressureSurvives: true,
+    restartUnderPressure: (f, sink) => roleRestartDeferral.makeUnderPressure(f, sink),
+  },
+  boundK: Math.ceil((4 * 60 * 60_000) / ROLE_RESTART_MIN_INTERVAL_MS) + 1,
+  perTargetBoundK: Math.ceil((4 * 60 * 60_000) / ROLE_RESTART_MIN_INTERVAL_MS) + 1,
+  ticks: 4 * 60 * 2, // four hours at 30 s
+  tickMs: 30_000,
+  eternalSentinel: { reason: 'A machine whose lease keeps lapsing must keep returning to the restart path while nobody else serves; the durable 15-minute role-restart throttle is its rate floor, exactly as on the shipped path.', rateFloorMs: ROLE_RESTART_MIN_INTERVAL_MS },
+  delegatedGiveUp: 'ROLE_RESTART_MIN_INTERVAL_MS (src/core/roleFollowRestart.ts): one role restart per 15 minutes, stamped durably so it survives the restart',
+  makeUnderPressure(f, sink) {
+    let awake = false;
+    let epoch = 10;
+    let ownAcq = 0;
+    const cycle = () => Math.floor(f.clock.nowMs() / 30_000) % 3; // 0,1 fenced; 2 holding
+    const state = (): DeferralLeaseState => {
+      const holds = cycle() === 2;
+      return { holds, verdict: holds ? 'holding' : 'suspended', epoch, ownVerifiedLeaseAtEpoch: true, foreignVerifiedHolder: null, higherEpochEvidence: false, relinquishedSinceConfirm: false, ownEpochAcquisitions: ownAcq, ownAcquiredEpochs: [], lastRecoveryPath: null };
+    };
+    const deferral = new RoleRestartDeferral({
+      bootAwake: true, isAwake: () => awake, enabled: () => true, graceMs: 300_000,
+      readState: state, lastTransitionReason: () => 'lease-tick',
+      ingressGate: () => ({ ok: true, entries: [] }), reconcileRoleNow: () => { awake = state().holds; },
+      monoNow: () => f.clock.nowMs(), wallNow: () => f.clock.nowMs(),
+    });
+    return {
+      tick() {
+        sink.considered += 1;
+        const s = state();
+        if (s.holds && !awake) { epoch += 1; ownAcq += 1; }
+        awake = s.holds;
+        if (deferral.step() === 'hold') return;
+        const last = (f.durableState.get('role-restart-stamp') as number | undefined) ?? null;
+        const decision = decideRoleRestart({ applies: true, bootAwake: true, nowAwake: awake, lastRestartAtMs: last, nowMs: f.clock.nowMs() });
+        if (decision === 'restart') {
+          f.durableState.set('role-restart-stamp', f.clock.nowMs());
+          sink.emit({ verb: 'restart', target: 'role-restart' });
+          sink.emitTimesMs.push(f.clock.nowMs());
+        }
+      },
+    };
+  },
+};
+
 export const SELF_ACTION_CONTROLLERS: SelfActionController[] = [
+  roleRestartDeferral,
   browserOutboxRecovery,
   smallPeerTrialAdmission,
   siblingHoldingsRefresh,
