@@ -192,8 +192,12 @@ describe('Project Momentum wiring — S5 typed checks', () => {
     expect(s).toContain("subscribeStop: (cb) => { hookEventReceiver.on('Stop', cb as never); }");
     expect(s).toContain('_projectMomentumApplyWake = _pmRt.applyWakeRequest;');
     expect(s).toContain('projectMomentumApplyWake: _projectMomentumApplyWake');
-    expect(s).toContain('const dup = wakeLedger.check(text);');
+    // The Chief of Staff inject executor runs the shared receiving-side gate (dedupe + mid-turn drop), the real one.
+    expect(s).toContain('const { MomentumWakeLedger, gateInject } = await import(\'../core/MomentumWakeLedger.js\');');
+    expect(s).toContain('workState: () => sessionManager.checkSessionWorkState(name),');
     expect(read('src/server/routes.ts')).toContain('mountProjectMomentumStopgapRoutes(router, {');
+    // The owner pause reaches the stopgap route from the Chief of Staff loop (unavailable = paused).
+    expect(read('src/server/routes.ts')).toContain("isOwnerPaused: (key) => { if (!ctx.chiefOfStaffLoop) throw new Error('chief-of-staff-unavailable'); return ctx.chiefOfStaffLoop.isOwnerPaused(key); },");
     // The read-only lookup never opens the store for writing.
     expect(read('src/core/MomentumRolloutLookup.ts')).toContain('{ readonly: true, fileMustExist: true }');
   });

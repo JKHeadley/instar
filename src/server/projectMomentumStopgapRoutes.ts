@@ -25,6 +25,8 @@ export interface StopgapRouteDeps {
   intervalMs: number;
   /** The conversation's session work state; 'unknown' when it can't be read here (another machine, a failed probe). */
   turnState: (conversationKey: string) => Promise<'running' | 'idle' | 'unknown'>;
+  /** The owner pause (§4.2). Throws when unreadable (read as paused). */
+  isOwnerPaused?: (conversationKey: string) => boolean;
   /** Apply a plan: write the episode (open), close the open wake intent (already-woken), or leave it to the wake pass. */
   apply: (key: string, plan: WakeRequestPlan) => { outcome: string };
   /** The priority register (§2): bound projects and PR 3678's owner-confirmed priorities. Throws when unreadable. */
@@ -73,9 +75,12 @@ export function mountProjectMomentumStopgapRoutes(router: Router, d: StopgapRout
   router.post('/work/projects/:key/momentum/wake-request', async (req, res) => {
     if (!d.bearerOk(req)) { res.status(401).json({ error: 'unauthorized' }); return; }
     if (!d.enabled()) { res.status(503).json({ error: 'momentum-off' }); return; }
-    const read = gate(req, res); if (!read) return;
     const key = String(req.params.key ?? '');
     if (!/^(telegram:\d{1,20}|app:[0-9a-f-]{36})$/.test(key)) { res.status(400).json({ error: 'bad-key' }); return; }
+    // §4.2, before the readiness and union gate: the stopgap wakes directly on a 503, so a paused project must be
+    // answered owner-paused even while the union is incomplete or Momentum isn't running here. Unreadable = paused.
+    if (d.isOwnerPaused) { let paused = true; try { paused = d.isOwnerPaused(key); } catch { paused = true; } if (paused) { res.status(409).json({ error: 'owner-paused' }); return; } }
+    const read = gate(req, res); if (!read) return;
     const body = (req.body ?? {}) as { idleStartMs?: unknown; alreadyWoken?: unknown };
     let turnState: 'running' | 'idle' | 'unknown' = 'unknown';
     try { turnState = await d.turnState(key); } catch { turnState = 'unknown'; } // unreadable: never open an episode on it
@@ -86,6 +91,8 @@ export function mountProjectMomentumStopgapRoutes(router: Router, d: StopgapRout
     const out = d.apply(key, plan);
     // Momentum has sent this episode's wake, or is sending it now: the stopgap must not wake it directly too.
     if (out.outcome === 'already-sent') { res.status(409).json({ error: 'already-sent', episodeKey: plan.episode.episodeKey }); return; }
+    // Paused by the owner: nobody wakes it, the stopgap included.
+    if (out.outcome === 'owner-paused') { res.status(409).json({ error: 'owner-paused' }); return; }
     if (out.outcome === 'attempts-spent') { res.status(409).json({ error: 'attempts-spent', episodeKey: plan.episode.episodeKey }); return; }
     if (out.outcome !== 'emitted' && out.outcome !== 'noop') { res.status(503).json({ error: 'not-recorded', outcome: out.outcome }); return; }
     res.json({ action: plan.action, episodeKey: plan.episode.episodeKey });

@@ -66,3 +66,36 @@ export class MomentumWakeLedger {
     } catch { /* @silent-fallback-ok: see above */ }
   }
 }
+
+/** Is this injected text a Project Momentum wake (it carries `[momentum-wake <id>]`, the same form `wakeMarkers` reads)? */
+export function isMomentumWake(text: string): boolean { return /\[momentum-wake [0-9a-f]{8,64}\]/.test(text); }
+
+/**
+ * §5.3 receiving-side check: a Momentum wake for a session whose new turn has already started is dropped (its
+ * check-back settles it as turn-started). Only a definite `working` drops; idle or indeterminate delivers.
+ */
+export function dropForRunningTurn(workState: 'working' | 'idle' | 'indeterminate'): boolean { return workState === 'working'; }
+
+/**
+ * The Chief of Staff inject executor's Momentum gate, run before a text is injected into a session (§5.3):
+ * a wake id already delivered, or a second wake for the same stop episode within minutes, is dropped; a Momentum
+ * wake for a session definitely mid-turn is dropped; otherwise the text is injected and recorded as delivered.
+ * A drop still counts as delivered for the caller (the session has, or is about to finish, a turn).
+ */
+export async function gateInject(o: {
+  text: string;
+  ledger: Pick<MomentumWakeLedger, 'check' | 'recordDelivered'>;
+  workState: () => Promise<'working' | 'idle' | 'indeterminate'>;
+  inject: () => void;
+}): Promise<{ delivered: boolean; dropped: string | null }> {
+  const dup = o.ledger.check(o.text);
+  if (dup.drop) return { delivered: false, dropped: dup.why ?? 'duplicate' };
+  if (isMomentumWake(o.text)) {
+    let ws: 'working' | 'idle' | 'indeterminate' = 'indeterminate';
+    try { ws = await o.workState(); } catch { ws = 'indeterminate'; } // @silent-fallback-ok: unknown state delivers, the pre-existing behaviour
+    if (dropForRunningTurn(ws)) return { delivered: false, dropped: 'turn-running' };
+  }
+  o.inject();
+  o.ledger.recordDelivered(o.text);
+  return { delivered: true, dropped: null };
+}

@@ -17,7 +17,7 @@
  */
 import path from 'node:path';
 import { MomentumTurnEndQueue } from '../core/MomentumTurnEndQueue.js';
-import { MomentumCaptureService, MomentumWakeService, latestFreshness, type CaptureRecord } from '../core/MomentumCaptureService.js';
+import { MomentumCaptureService, MomentumWakeService, latestFreshness, authorToken, type CaptureRecord } from '../core/MomentumCaptureService.js';
 import type { MomentumUnionRead } from '../core/ProjectMomentumUnion.js';
 import type { SourceReading } from '../core/MomentumWaitCheck.js';
 import { DegradationReporter } from '../monitoring/DegradationReporter.js';
@@ -36,6 +36,10 @@ export interface CaptureRuntimeDeps {
   /** Subscribe to native Stop hook events; returns an unsubscribe, or null when there is no receiver. */
   subscribeStop: ((cb: (payload: Record<string, unknown>) => void) => void) | null;
   runningSessions: () => Array<{ id?: string; tmuxSession: string; telegramTopicId?: number; framework?: string; startedAt: string }>;
+  /** A local session's work state; absent or another machine's session reads as unknown. */
+  sessionWorkState?: (tmuxSession: string) => Promise<'working' | 'idle' | 'indeterminate'>;
+  /** The agent's own GitHub logins (a push to someone else's PR isn't progress). */
+  ownLogins?: () => ReadonlySet<string> | null;
   /** Deterministic readers by evidence type (S3). */
   readers: Partial<Record<string, (ref: string) => Promise<SourceReading>>>;
   scrub: (text: string) => { text: string; error?: unknown; truncated?: unknown };
@@ -48,6 +52,21 @@ export interface CaptureRuntimeDeps {
   machineId?: string;
   /** Codex turn-end capture (CMT-2416): the newest rollout bound for a conversation since a session start. */
   latestRolloutPath?: (conversationId: string, sinceMs: number, tmuxSession?: string) => string | null;
+}
+
+/**
+ * Capture's progress fingerprints for linked sources, through the deterministic readers. A PR's carries its head
+ * commit's author (STATE:HEAD:AUTHOR) for §6's own-push rule; a failed read is null. At most 100 sources a turn.
+ */
+export async function captureFingerprints(readers: Partial<Record<string, (ref: string) => Promise<SourceReading>>>, ids: string[]): Promise<Map<string, string | null>> {
+  const out = new Map<string, string | null>();
+  for (const id of ids.slice(0, 100)) {
+    const i = id.indexOf(':');
+    const reader = i > 0 ? readers[id.slice(0, i)] : undefined;
+    if (!reader) { out.set(id, null); continue; }
+    try { const r = await reader(id.slice(i + 1)); out.set(id, r.ok ? (id.startsWith('pr:') ? `${r.fingerprint}:${authorToken(r.headAuthor ?? '')}` : r.fingerprint) : null); } catch { out.set(id, null); }
+  }
+  return out;
 }
 
 function report(what: string, reason: string, impact: string): void {
@@ -76,24 +95,24 @@ export function buildCaptureRuntime(d: CaptureRuntimeDeps): { capture: MomentumC
   }
   const capture = new MomentumCaptureService({
     enabled: d.enabled,
+    isOwnerPaused: d.isOwnerPaused,
     readUnion: d.union,
     write: d.write,
-    readFingerprints: async (ids) => {
-      const out = new Map<string, string | null>();
-      for (const id of ids.slice(0, 100)) {
-        const i = id.indexOf(':');
-        const reader = i > 0 ? d.readers[id.slice(0, i)] : undefined;
-        if (!reader) { out.set(id, null); continue; }
-        try { const r = await reader(id.slice(i + 1)); out.set(id, r.ok ? r.fingerprint : null); } catch { out.set(id, null); }
-      }
-      return out;
-    },
+    readFingerprints: (ids) => captureFingerprints(d.readers, ids),
     scrub: d.scrub,
+    ownLogins: d.ownLogins,
     checkpointRef: d.checkpointRef,
     onSkipped: (e, n) => report('turn-end skipped', `a turn end for ${e.conversationKey} could not be recorded after ${n} tries`, 'This project is assessed at its next turn end or re-assessment instead.'),
     intervalMs: d.intervalMs,
   }, queue);
   const wake = new MomentumWakeService({
+    sessionWorking: d.sessionWorkState ? async (key: string) => {
+      const m = /^telegram:(\d+)$/.exec(key);
+      const s = m ? d.runningSessions().find((x) => x.telegramTopicId === Number(m[1])) : undefined;
+      if (!s) return null;
+      const ws = await d.sessionWorkState!(s.tmuxSession);
+      return ws === 'working' ? true : ws === 'idle' ? false : null;
+    } : undefined,
     enabled: d.enabled,
     holdsLease: d.holdsLease,
     readUnion: d.union,
@@ -141,6 +160,10 @@ export function buildCaptureRuntime(d: CaptureRuntimeDeps): { capture: MomentumC
     if (plan.action === 'refused') return { outcome: 'refused' };
     const r = d.union();
     if (!r.complete) return { outcome: 'union-incomplete' };
+    // §4.2: an owner-paused project gets no stop-record and no wake from this route either (unreadable = paused).
+    let paused = true;
+    try { paused = d.isOwnerPaused(key); } catch { paused = true; }
+    if (paused) return { outcome: 'owner-paused' };
     if (plan.action === 'use-episode') {
       // Momentum has spent this episode's attempts: say so, so the stopgap's own ladder (one wake, one retry, the
       // Chief of Staff alarm) takes the project instead of it going quiet.
@@ -159,7 +182,8 @@ export function buildCaptureRuntime(d: CaptureRuntimeDeps): { capture: MomentumC
     // Momentum's own wake sent and not yet checked back, or minted moments ago (the wake pass may be inside its claim
     // right now). The stopgap's own earlier direct wake doesn't block its retry: that is a new attempt.
     const momentumOwn = prior && prior.reason !== 'stopgap-direct';
-    if (prior && momentumOwn && (prior.state === 'sent' || (prior.state === 'minted' && now - prior.mintedAt < d.intervalMs))) return { outcome: 'already-sent' };
+    const unconfirmed = prior?.state === 'minted' && typeof prior.reason === 'string' && prior.reason.startsWith('claim-unconfirmed') && now < prior.checkBackAt;
+    if (prior && momentumOwn && (prior.state === 'sent' || unconfirmed || (prior.state === 'minted' && now - prior.mintedAt < d.intervalMs))) return { outcome: 'already-sent' };
     const attempt = prior && prior.state === 'minted' ? prior.attempt : (prior?.attempt ?? 0) + 1;
     return d.write({ type: 'wake-intent', conversationKey: key, keyParts: ['wake', wakeIntentId(plan.episode.episodeKey, attempt)], body: {
       id: wakeIntentId(plan.episode.episodeKey, attempt), episodeKey: plan.episode.episodeKey, conversationKey: key, attempt,

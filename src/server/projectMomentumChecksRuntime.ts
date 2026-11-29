@@ -38,6 +38,41 @@ export interface ChecksRuntimeDeps {
   writeResult: (conversationKey: string, writerRole: 'server' | 'origin-runner', body: Record<string, unknown>) => { outcome: string };
 }
 
+/**
+ * The command runner's path guards (§5.2), on real paths: a working tree may not be, contain, or sit inside the agent
+ * home's .instar or .claude; a named path must resolve (symlinks followed) inside the tree and away from secret and
+ * config directories; a tool must resolve inside the tree's own node_modules.
+ */
+export function commandPathGuards(agentHome: string): { workspaceAllowed: (cwd: string) => boolean; resolveInTree: (cwd: string, rel: string) => string | null; toolBin: (cwd: string, tool: string) => string | null } {
+  const real = (p: string): string | null => { try { return fs.realpathSync(p); } catch { return null; } };
+  const inside = (child: string, parent: string): boolean => { const r = path.relative(parent, child); return r === '' || (!r.startsWith('..') && !path.isAbsolute(r)); };
+  return {
+    workspaceAllowed: (cwd) => {
+      const w = real(cwd);
+      const home = real(agentHome) ?? agentHome;
+      if (!w) return false;
+      // The agent home (or anything containing it) would expose its secrets; a tree inside its .instar or .claude is also refused.
+      if (inside(home, w)) return false;
+      if (inside(w, path.join(home, '.instar')) || inside(w, path.join(home, '.claude'))) return false;
+      return true;
+    },
+    resolveInTree: (cwd, rel) => {
+      const root = real(cwd);
+      const r = root ? real(path.resolve(root, rel)) : null;
+      if (!root || !r || !inside(r, root)) return null;
+      const relReal = path.relative(root, r);
+      if (/(^|\/)\.(instar|claude|git|ssh|aws|codex|gemini)(\/|$)|(^|\/)\.env(\.|$)/.test(relReal)) return null;
+      return r;
+    },
+    toolBin: (cwd, tool) => {
+      const root = real(cwd);
+      const b = root ? real(path.join(root, 'node_modules', '.bin', tool)) : null;
+      // The binary must resolve inside the tree's own node_modules (no network fetch, no binary from elsewhere).
+      return root && b && inside(b, path.join(root, 'node_modules')) ? b : null;
+    },
+  };
+}
+
 /** Where a project's environment allowlist lives on this machine (never replicated). */
 export function envAllowlistPath(stateDir: string, conversationKey: string): string {
   // Named by a hash of the key, so two keys can never share a file and no key can shape the path.
@@ -67,8 +102,6 @@ export async function buildChecksRuntime(d: ChecksRuntimeDeps): Promise<{ runner
   const sandbox = new SandboxRuntimeRunner({ settingsDir: path.join(d.stateDir, 'project-momentum', 'sandbox') });
 
   const agentHome = path.resolve(path.dirname(d.stateDir));
-  const real = (p: string): string | null => { try { return fs.realpathSync(p); } catch { return null; } };
-  const inside = (child: string, parent: string): boolean => { const r = path.relative(parent, child); return r === '' || (!r.startsWith('..') && !path.isAbsolute(r)); };
 
   const runner = new MomentumCommandRunner({
     selfMachineId: d.selfMachineId,
@@ -86,29 +119,7 @@ export async function buildChecksRuntime(d: ChecksRuntimeDeps): Promise<{ runner
       // Never guess: a session without a stated framework or working directory is couldn't-check.
       return { cwd: s.cwd ?? null, framework: s.framework ?? null, envAllowlist: readEnvAllowlist(d.stateDir, key) };
     },
-    workspaceAllowed: (cwd) => {
-      const w = real(cwd);
-      const home = real(agentHome) ?? agentHome;
-      if (!w) return false;
-      // The agent home (or anything containing it) would expose its secrets; a tree inside its .instar or .claude is also refused.
-      if (inside(home, w)) return false;
-      if (inside(w, path.join(home, '.instar')) || inside(w, path.join(home, '.claude'))) return false;
-      return true;
-    },
-    resolveInTree: (cwd, rel) => {
-      const root = real(cwd);
-      const r = root ? real(path.resolve(root, rel)) : null;
-      if (!root || !r || !inside(r, root)) return null;
-      const relReal = path.relative(root, r);
-      if (/(^|\/)\.(instar|claude|git|ssh|aws|codex|gemini)(\/|$)|(^|\/)\.env(\.|$)/.test(relReal)) return null;
-      return r;
-    },
-    toolBin: (cwd, tool) => {
-      const root = real(cwd);
-      const b = root ? real(path.join(root, 'node_modules', '.bin', tool)) : null;
-      // The binary must resolve inside the tree's own node_modules (no network fetch, no binary from elsewhere).
-      return root && b && inside(b, path.join(root, 'node_modules')) ? b : null;
-    },
+    ...commandPathGuards(agentHome),
     withTestSlot: async (lane, fileCount, run) => {
       const sem = getHostTestRunnerSemaphore();
       let id: string | null = null;

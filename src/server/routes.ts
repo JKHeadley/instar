@@ -3557,6 +3557,7 @@ export function createRoutes(ctx: RouteContext): Router {
       const w = await ctx.sessionManager.checkSessionWorkState(s.tmuxSession);
       return w === 'idle' ? 'idle' : w === 'working' ? 'running' : 'unknown';
     },
+    isOwnerPaused: (key) => { if (!ctx.chiefOfStaffLoop) throw new Error('chief-of-staff-unavailable'); return ctx.chiefOfStaffLoop.isOwnerPaused(key); },
     apply: (key, plan) => (ctx.projectMomentumApplyWake ? ctx.projectMomentumApplyWake(key, plan) : { outcome: 'disabled' }),
     priorities: ctx.chiefOfStaffLoop ? () => {
       const reg = ctx.chiefOfStaffLoop!.priorityRegister();
@@ -3620,7 +3621,8 @@ export function createRoutes(ctx: RouteContext): Router {
       const view = foldProjectMomentum(conversationKey, read.entries, now);
       const revOf = (id: string) => view.waits.find((w) => w.waitId === id)?.revision ?? null;
       return planSelfJudgment({
-        view: { waits: view.waits.map((w) => ({ waitId: w.waitId, revision: w.revision, holds: w.holds })), nodes: view.nodes.map((n) => ({ nodeId: n.nodeId, parentId: n.parentId, checkAccepted: n.checkAccepted, checkAcceptedAt: n.checkAcceptedAt, acceptanceHash: n.acceptanceHash, doneItemId: n.doneItemId })) },
+        // Waits the fold derives (a dependency, a root with nothing runnable) are never self-judged: only the judge looks at them (§3).
+        view: { waits: view.waits.filter((w) => !w.synthetic).map((w) => ({ waitId: w.waitId, revision: w.revision, holds: w.holds })), nodes: view.nodes.map((n) => ({ nodeId: n.nodeId, parentId: n.parentId, checkAccepted: n.checkAccepted, checkAcceptedAt: n.checkAcceptedAt, acceptanceHash: n.acceptanceHash, doneItemId: n.doneItemId })) },
         req: sjReq,
         outage,
         now,

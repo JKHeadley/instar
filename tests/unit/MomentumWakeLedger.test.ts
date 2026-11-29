@@ -40,3 +40,19 @@ describe('MomentumWakeLedger', () => {
     expect(fs.existsSync(path.join(dir, 'project-momentum', 'delivered-wakes.jsonl'))).toBe(false);
   });
 });
+
+describe('receiving-side turn check (§5.3)', () => {
+  it('drops a Momentum wake only for a session definitely mid-turn', async () => {
+    const { isMomentumWake, dropForRunningTurn } = await import('../../src/core/MomentumWakeLedger.js');
+    expect(isMomentumWake('[Project Momentum] continue [momentum-episode telegram:1@2] [momentum-wake 0123456789abcdef]')).toBe(true);
+    expect(isMomentumWake('Chief of Staff restart, no marker')).toBe(false);
+    // The real brief (32-hex wake ids from wakeIntentId) is recognised.
+    const { wakeBrief } = await import('../../src/core/MomentumCaptureService.js');
+    const { wakeIntentId } = await import('../../src/core/MomentumStall.js');
+    expect(isMomentumWake(wakeBrief({ episodeKey: 'telegram:1@2', conversationKey: 'telegram:1', idleStartMs: 0, turnEnds: 2, lastTurnEndMs: 0, stalledNodes: ['n1'], wakeIntentId: null, closedAtMs: null }, wakeIntentId('telegram:1@2', 1)))).toBe(true);
+    expect(isMomentumWake('[momentum-wake not-hex-at-all!!]')).toBe(false);
+    expect(dropForRunningTurn('working')).toBe(true);
+    expect(dropForRunningTurn('idle')).toBe(false);
+    expect(dropForRunningTurn('indeterminate')).toBe(false);
+  });
+});

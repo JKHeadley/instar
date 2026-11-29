@@ -17,6 +17,7 @@ import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 import type { InstarConfig } from '../../src/core/types.js';
 import { buildCaptureRuntime } from '../../src/server/projectMomentumCaptureRuntime.js';
 import type { MomentumUnionEntry } from '../../src/core/ProjectMomentumFold.js';
+import { createConversationBindAuth } from '../../src/core/conversationBindToken.js';
 
 const KEY = 'telegram:150870';
 const servers: AgentServer[] = [];
@@ -56,10 +57,21 @@ function boot(enabled: boolean) {
     cosClaim: null, isOwnerPaused: () => false, isParked: () => false, intervalMs: 180_000,
   });
   stops.push(rt.stop);
+  // The bound session's write path: the real bind-token auth, the Chief of Staff's binding answer, and the replicated
+  // emitter (here appending to the same union the read route serves, as a committed journal entry would).
+  const bindAuth = createConversationBindAuth(stateDir);
+  const emitter = { emit: (_store: string, _rk: string, build: (h: unknown, origin: string) => Record<string, unknown> | null) => {
+    const data = build({ physical: now + ++seq, logical: 0, node: 'm1' }, 'm1');
+    if (!data) return { outcome: 'dropped:invalid' };
+    entries.push({ origin: 'm1', data } as MomentumUnionEntry);
+    return { outcome: 'emitted', seq };
+  } };
   const server = new AgentServer({ config, sessionManager, state: new StateManager(stateDir), initiativeTracker: new InitiativeTracker(stateDir),
-    projectMomentumUnion: union, projectMomentumApplyWake: rt.applyWakeRequest } as never);
+    projectMomentumUnion: union, projectMomentumApplyWake: rt.applyWakeRequest, conversationBindAuth: bindAuth,
+    chiefOfStaffLoop: { bindingSummary: (k: string) => (k === KEY ? { closed: false } : null), priorityRegister: () => ({ projects: [] }), projectsSummary: () => [], isOwnerPaused: () => false, on: () => undefined } as never,
+    replicatedRecordEmitter: emitter as never } as never);
   servers.push(server);
-  return { app: server.getApp() as express.Express, entries };
+  return { app: server.getApp() as express.Express, entries, bindToken: bindAuth.mint('echo-project-momentum', [150870]) };
 }
 
 afterAll(async () => {
@@ -83,8 +95,8 @@ describe('Project Momentum — production wiring', () => {
     expect(wake.status).toBe(200);
     expect(wake.body.action).toBe('open-episode');
     expect(entries.some((e) => e.data.recordType === 'stop-record')).toBe(true);
-    // The priority register route is mounted; with no Chief of Staff in this boot it answers 503, never "not set".
-    expect((await request(app).get('/work/projects/momentum/priorities').set(auth)).status).toBe(503);
+    // The priority register route is mounted and reads through the Chief of Staff this boot passes.
+    expect((await request(app).get('/work/projects/momentum/priorities').set(auth)).status).toBe(200);
   });
 
   it('off: the read route is 503, the enrolled list is empty, and the wake request is 503', async () => {
@@ -92,6 +104,26 @@ describe('Project Momentum — production wiring', () => {
     expect((await request(app).get(`/work/projects/${KEY}/momentum`).set(auth)).status).toBe(503);
     expect((await request(app).get('/work/projects/momentum/enrolled').set(auth)).body).toEqual({ enabled: false, keys: [] });
     expect((await request(app).post(`/work/projects/${KEY}/momentum/wake-request`).set(auth).send({ idleStartMs: Date.now() })).status).toBe(503);
+  });
+
+  it('on: the bound session writes a node through the real write route, and it reads back; a forged caller writes nothing', async () => {
+    const { app, entries, bindToken } = boot(true);
+    const node = { nodeId: 'n2', parentId: 'n1', title: 'Replay', result: 'the 51 cases pass', check: { type: 'pr-merged', spec: '4100' }, target: '2026-11-30T00:00:00Z', forecast: 'tonight', status: 'active', confidence: 'medium', dependsOn: [] };
+    const before = entries.length;
+    expect((await request(app).post(`/work/projects/${KEY}/momentum/nodes`).set(auth).set('X-Instar-Session', 'echo-project-momentum').send(node)).status).toBe(401); // bearer alone is not the session
+    expect(entries.length).toBe(before);
+    const ok = await request(app).post(`/work/projects/${KEY}/momentum/nodes`).set(auth).set('X-Instar-Bind-Token', bindToken).send(node);
+    expect(ok.status).toBe(201);
+    expect(entries.at(-1)!.data).toMatchObject({ recordType: 'milestone-node', writerRole: 'project-session', conversationKey: KEY });
+    const view = await request(app).get(`/work/projects/${KEY}/momentum`).set(auth);
+    expect(view.body.momentum.nodes.map((n: { nodeId: string }) => n.nodeId)).toContain('n2');
+  });
+
+  it('off: the write route is 503 and writes nothing', async () => {
+    const { app, entries, bindToken } = boot(false);
+    const before = entries.length;
+    expect((await request(app).post(`/work/projects/${KEY}/momentum/nodes`).set(auth).set('X-Instar-Bind-Token', bindToken).send({ nodeId: 'x' })).status).toBe(503);
+    expect(entries.length).toBe(before);
   });
 
   it('refuses a caller without the bearer token', async () => {

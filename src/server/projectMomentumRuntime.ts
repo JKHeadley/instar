@@ -26,6 +26,8 @@ export interface ProjectMomentumRuntimeDeps {
   /** Session ownership (SessionOwnershipRegistry.ownerOf): who owns a topic or conversation now. */
   ownerOf: (sessionKey: string) => string | null;
   runningSessions: () => Array<{ id?: string; tmuxSession: string; telegramTopicId?: number; cwd?: string; framework?: string; startedAt: string }>;
+  /** The session manager's work-state read for a tmux session (SessionManager.checkSessionWorkState). */
+  sessionWorkState?: (tmuxSession: string) => Promise<'working' | 'idle' | 'indeterminate'>;
   /** Native Stop hook events (HookEventReceiver). */
   subscribeStop: ((cb: (payload: Record<string, unknown>) => void) => void) | null;
   /** The Chief of Staff attempt path (ChiefOfStaffActionProtocol.claim), or null when it isn't running. */
@@ -125,7 +127,10 @@ export async function startProjectMomentumRuntime(union: () => MomentumUnionRead
     let _pmOutageSeed: import('../core/MomentumOutageRecorder.js').OutageSnapshot | null = null;
     try { const r0 = union(); if (r0.complete) _pmOutageSeed = latestOutageSnapshot(r0.entries); } catch { /* @silent-fallback-ok: no readable outage state ⇒ start with none open; self-judging stays locked, the safe side */ }
     const _pmWaitCheck = waitCheck;
+    // Bound once the capture runtime exists (below): a released node re-assesses its project at once (§4.3).
+    let _pmReassess: ((k: string) => void) | null = null;
     const judge = new MomentumJudgeService({
+      onNodeReleased: (k) => _pmReassess?.(k),
       enabled: () => d.liveConfig.get<boolean>('projectMomentum.enabled', false) === true,
       holdsLease: () => (d.holdsLease()),
       readUnion: union,
@@ -138,7 +143,7 @@ export async function startProjectMomentumRuntime(union: () => MomentumUnionRead
         daily: { requests: 2_000, inputTokens: 8_000_000, outputTokens: 800_000, costCents: Math.floor(_pmDaily * _pmJudgeReserve / 100) },
         run: async (signal, reportUsage) => d.intelligence!.evaluate(prompt, { model: 'balanced', temperature: 0, maxTokens: 400, signal, attribution: { component: 'momentum-judge' }, onUsage: (u) => reportUsage({ inputTokens: u.inputTokens ?? 0, outputTokens: u.outputTokens ?? 0 }),
           provenance: { decisionPoint: kind === 'wait' ? DP_MOMENTUM_WAIT_JUDGMENT : DP_MOMENTUM_DONE_JUDGMENT, promptId: `momentum-${kind}-judgment-v1`,
-            optionsPresented: kind === 'wait' ? ['blocks', 'not-blocking', 'couldnt-check'] : kind === 'accept' || kind === 'probe' ? ['accepted', 'rejected', 'couldnt-check'] : ['done', 'not-done', 'couldnt-check'],
+            optionsPresented: kind === 'wait' ? ['blocks', 'not-blocking', 'couldnt-check'] : kind === 'accept' || kind === 'probe' || kind === 'drop' ? ['accepted', 'rejected', 'couldnt-check'] : ['done', 'not-done', 'couldnt-check'],
             context: buildBoundedContext({ promptIdentitySha256: buildStructuredSha256Identity(prompt), promptChars: prompt.length, judgmentKind: kind }) } }),
       }) : null,
       spend: _pmSpend,
@@ -188,7 +193,42 @@ export async function startProjectMomentumRuntime(union: () => MomentumUnionRead
     },
     subscribeStop: d.subscribeStop,
     runningSessions: d.runningSessions,
+    sessionWorkState: d.sessionWorkState,
     readers: _pmReaders as never,
+    ownLogins: (() => {
+      // The agent's own identities (§6): its GitHub login (read through the PR reader's runner, retried with backoff
+      // 1, 2, 4 ... up to 30 minutes) and its git commit email (`git config user.email` in the project directory; an
+      // agent's commits often carry an email no GitHub account links, so the head commit has no login). Until neither
+      // is known the answer is null: a same-state new head reads as couldn't-check, never a stall. With a GitHub runner,
+      // the answer stays null until its login has loaded too: an email alone would misread an own push whose commit
+      // email IS linked to the account (the head then shows the login), so it would read as someone else's.
+      const own = new Set<string>();
+      let delay = 60_000;
+      let loginKnown = false;
+      const tryLoad = () => {
+        if (!_pmGh || loginKnown) return;
+        void _pmGh(['api', 'user', '--jq', '.login']).then((r) => {
+          const l = r.code === 0 ? r.stdout.trim() : '';
+          if (/^[A-Za-z0-9-]{1,39}(\[bot\])?$/.test(l)) { own.add(l); loginKnown = true; return; }
+          throw new Error('no-login');
+        }).catch(() => { const t = setTimeout(tryLoad, delay); t.unref?.(); delay = Math.min(delay * 2, 30 * 60_000); }); // @silent-fallback-ok: unknown login is couldn't-check
+      };
+      tryLoad();
+      const startedAt = Date.now(); let reported = false;
+      void import('node:child_process').then(({ execFile }) => execFile('git', ['config', 'user.email'], { cwd: d.config.projectDir, timeout: 5_000 }, (err, out) => {
+        const e = err ? '' : String(out).trim().toLowerCase();
+        if (/^[^\s@:]{1,64}@[^\s@:]{1,190}$/.test(e)) own.add(e);
+      })).catch(() => { /* @silent-fallback-ok: no git email leaves the login as the only identity */ });
+      return () => {
+        if (!_pmGh) return own.size > 0 ? own : new Set<string>();
+        if (loginKnown) return own;
+        // Still unknown after 30 minutes: say so once. Pushes stay couldn't-check (never guessed from the email alone, §5).
+        if (Date.now() - startedAt > 30 * 60_000) {
+          if (!reported) { reported = true; try { void import('../monitoring/DegradationReporter.js').then(({ DegradationReporter }) => DegradationReporter.getInstance().report({ feature: 'ProjectMomentum.ownIdentity', primary: 'The agent GitHub login (gh api user)', fallback: 'push progress reads as couldn\'t-check', reason: 'gh api user has not answered for 30 minutes', impact: 'Pushes to linked pull requests are not counted as progress or as stalls until the login loads.' })); } catch { /* @silent-fallback-ok: the report is best effort */ } }
+        }
+        return null;
+      };
+    })(),
     scrub: (text) => { const s = scrubForStore(text, { maxBytes: 64 * 1024 }); return { text: s.text, error: s.error, truncated: s.truncated }; },
     checkpointRef: (sid) => {
       const src = d.checkpointSource();
@@ -203,6 +243,7 @@ export async function startProjectMomentumRuntime(union: () => MomentumUnionRead
     machineId: d.selfMachineId,
     latestRolloutPath: d.codexRolloutFor ?? ((lookup) => (c: string, since: number, tmux?: string) => (tmux ? lookup.latestRolloutPath(c, since, tmux) : null))(new MomentumRolloutLookup(d.config.stateDir)),
   });
+  _pmReassess = (k) => { void cap.capture.released(k).catch(() => { /* @silent-fallback-ok: the scheduled assessment still runs */ }); };
   // Daily priority suggestions (§2, §2a): one judge-lane call a day on the lease holder, one owner card, verdicts read back.
   const { MomentumPrioritySuggestionService } = await import('../core/MomentumPrioritySuggestionService.js');
   const { priorityCardOps } = await import('./momentumPriorityCard.js');
@@ -233,7 +274,8 @@ export async function startProjectMomentumRuntime(union: () => MomentumUnionRead
       const late = v.nodes.filter((n) => n.status !== 'done' && Date.parse(n.target) < Date.now());
       // Categories, not counts: the evidence fingerprint behind a refusal must not change with a count.
       if (late.length) out.push('steps past their target');
-      if (v.waits.length) out.push('open waits');
+      // Open, project-filed waits only: an ended wait, or one the fold derives (a dependency, nothing runnable), is not the project's own wait.
+      if (v.waits.some((w) => !w.synthetic && !w.standing.ended)) out.push('open waits');
       const f = latestFreshness(r.entries, k);
       if (f && (f.verdict === 'stalled' || f.verdict === 'drifting')) out.push(`Momentum's last assessment: ${String(f.verdict)}`);
       return out;

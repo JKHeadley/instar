@@ -45,6 +45,17 @@ export interface Coverage {
   projects: Array<{ key: string; nextAssessmentAt: number | null; overdueMs: number }>;
 }
 
+/** The physical time of a project's first momentum record (its enrollment, as the fold sees it), or null. */
+function firstRecordAt(entries: ReadonlyArray<MomentumUnionEntry>, key: string): number | null {
+  let first: number | null = null;
+  for (const e of entries) {
+    if (e.data.conversationKey !== key) continue;
+    const p = (e.data.hlc as { physical?: unknown } | undefined)?.physical;
+    if (typeof p === 'number' && (first === null || p < first)) first = p;
+  }
+  return first;
+}
+
 export function coverage(entries: ReadonlyArray<MomentumUnionEntry>, now: number): Coverage {
   const hb = latestHeartbeat(entries);
   return {
@@ -52,7 +63,9 @@ export function coverage(entries: ReadonlyArray<MomentumUnionEntry>, now: number
     heartbeatPassComplete: hb === null ? null : hb.passComplete,
     projects: enrolledKeys(entries, now).map((key) => {
       const f = latestFreshness(entries, key);
-      const next = typeof f?.nextAssessmentAt === 'number' ? f.nextAssessmentAt : null;
+      // A project never assessed is due from its enrollment (its first momentum record): enrollment reconciliation
+      // makes its first look due at once, so a scheduler frozen before that look shows as overdue, never as 0.
+      const next = typeof f?.nextAssessmentAt === 'number' ? f.nextAssessmentAt : f ? null : firstRecordAt(entries, key);
       return { key, nextAssessmentAt: next, overdueMs: next === null ? 0 : Math.max(0, now - next) };
     }),
   };

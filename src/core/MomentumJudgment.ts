@@ -47,7 +47,9 @@ export interface AcceptCheckJudgment { ok: true; verdict: 'accepted' | 'rejected
 export interface CouldNotCheck { ok: false; reason: string }
 
 const MAX_FIELD = 2000;
-const fence = (label: string, value: string) => `<untrusted-data label="${label}">\n${value.slice(0, MAX_FIELD)}\n</untrusted-data>`;
+/** Untrusted text can't close or reopen its fence: any `untrusted-data` tag inside it is defanged. */
+const defang = (s: string) => s.replace(/<\s*(\/?)\s*untrusted-data/gi, '‹$1untrusted-data');
+const fence = (label: string, value: string) => `<untrusted-data label="${defang(label).replace(/"/g, "'")}">\n${defang(value.slice(0, MAX_FIELD))}\n</untrusted-data>`;
 
 function truncationNote(t: Truncation[]): string {
   if (t.length === 0) return '';
@@ -130,6 +132,17 @@ export function parseAcceptCheck(raw: string): AcceptCheckJudgment | CouldNotChe
   if (!j || typeof j.reason !== 'string' || j.reason.trim() === '') return { ok: false, reason: 'unparseable-answer' };
   if (j.verdict === 'accepted' || j.verdict === 'rejected') return { ok: true, verdict: j.verdict, reason: j.reason.slice(0, 600) };
   return { ok: false, reason: 'judge-could-not-check' };
+}
+
+/** §3: dropping a node needs a judge verdict. The session proposes a drop by writing `dropped`. */
+export function buildDropJudgmentPrompt(node: DoneJudgmentInput['node'] & { dependents: string[] }): string {
+  return [
+    PREAMBLE,
+    'A project session wants to drop this node from its plan, so it will never be done. Decide whether dropping it is right: the result is no longer needed, or another node delivers it. Refuse a drop that only makes the plan look finished or removes work the end goal still needs.',
+    fence('the node title and intended result', `${node.title}\n${node.result}`),
+    `Nodes that depend on it: ${node.dependents.length ? node.dependents.join(', ') : 'none'}.`,
+    'Answer with exactly one JSON object and nothing else: {"verdict":"accepted"|"rejected"|"couldnt-check","reason":"<one or two sentences>"}',
+  ].join('\n');
 }
 
 export function buildDoneJudgmentPrompt(i: DoneJudgmentInput): string {

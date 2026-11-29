@@ -20,7 +20,7 @@ const node: MomentumUnionEntry = { origin: 'm1', data: { recordType: 'milestone-
 const fresh = (verdict: string): MomentumUnionEntry => ({ origin: 'm1', data: { recordType: 'momentum-freshness', writerRole: 'server', conversationKey: KEY, recordKey: 'f', op: 'put', hlc: { physical: NOW - 5 * MIN, logical: 0, node: 'm1' }, body: { conversationKey: KEY, at: NOW - 5 * MIN, lastTurnEndAt: NOW - 20 * MIN, verdict, stalledNodes: ['n1'], nextAssessmentAt: NOW - MIN } } });
 const heartbeat: MomentumUnionEntry = { origin: 'm1', data: { recordType: 'momentum-state', writerRole: 'server', conversationKey: 'momentum:agent', recordKey: 'h', op: 'put', hlc: { physical: NOW - 2 * MIN, logical: 0, node: 'm1' }, body: { kind: 'heartbeat', at: new Date(NOW - 2 * MIN).toISOString(), passComplete: true } } };
 
-function app(opts: { enabled?: boolean; ready?: boolean; entries?: MomentumUnionEntry[]; complete?: boolean; turnState?: 'running' | 'idle' | 'unknown'; applied?: WakeRequestPlan[]; applyOutcome?: string }) {
+function app(opts: { enabled?: boolean; ready?: boolean; entries?: MomentumUnionEntry[]; complete?: boolean; turnState?: 'running' | 'idle' | 'unknown'; applied?: WakeRequestPlan[]; applyOutcome?: string; paused?: boolean | 'throws' }) {
   const a = express();
   a.use(express.json());
   const router = express.Router();
@@ -31,6 +31,7 @@ function app(opts: { enabled?: boolean; ready?: boolean; entries?: MomentumUnion
     readUnion: () => ({ complete: opts.complete ?? true, entries: opts.entries ?? [] }),
     intervalMs: 3 * MIN,
     turnState: async () => opts.turnState ?? 'idle',
+    isOwnerPaused: () => { if (opts.paused === 'throws') throw new Error('x'); return opts.paused === true; },
     apply: (_k, plan) => { opts.applied?.push(plan); return { outcome: opts.applyOutcome ?? 'emitted' }; },
     now: () => NOW,
   });
@@ -78,6 +79,22 @@ describe('stopgap routes', () => {
     const r = await request(app({ entries: [node, fresh('stalled')], applyOutcome: 'already-sent' })).post(`/work/projects/${KEY}/momentum/wake-request`).set(auth).send({ idleStartMs: NOW - 20 * MIN, alreadyWoken: true });
     expect(r.status).toBe(409);
     expect(r.body.error).toBe('already-sent');
+  });
+
+  it('an owner-paused (or unreadable-pause) project answers owner-paused before any other refusal, and nothing is applied', async () => {
+    for (const paused of [true, 'throws'] as const) {
+      const applied: WakeRequestPlan[] = [];
+      const r = await request(app({ entries: [node, fresh('stalled')], turnState: 'unknown', paused, applied })).post(`/work/projects/${KEY}/momentum/wake-request`).set(auth).send({ idleStartMs: NOW - 20 * MIN, alreadyWoken: true });
+      expect(r.status).toBe(409);
+      expect(r.body.error).toBe('owner-paused');
+      expect(applied).toHaveLength(0);
+    }
+    // Even when Momentum can't answer (union incomplete, or not running here): a 503 would make the stopgap wake directly.
+    for (const o of [{ complete: false }, { ready: false }]) {
+      const r = await request(app({ entries: [node, fresh('stalled')], paused: true, ...o })).post(`/work/projects/${KEY}/momentum/wake-request`).set(auth).send({ idleStartMs: NOW - 20 * MIN });
+      expect(r.status).toBe(409);
+      expect(r.body.error).toBe('owner-paused');
+    }
   });
 
   it('flag on but Momentum not running here is 503 (unknown), never "off"', async () => {

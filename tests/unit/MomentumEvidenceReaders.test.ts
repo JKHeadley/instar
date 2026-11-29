@@ -19,10 +19,23 @@ function seams(over: Partial<EvidenceReaderSeams> = {}): EvidenceReaderSeams {
 }
 
 describe('createEvidenceReaders', () => {
-  it('reads a PR state with a fingerprint that moves on a new head', async () => {
+  it('reads a PR state with a STATE:HEAD fingerprint (unchanged format)', async () => {
     const r = createEvidenceReaders(seams());
-    expect(await r.pr!('4078')).toEqual({ ok: true, state: 'open', fingerprint: 'OPEN:abc', terminal: false });
+    expect(await r.pr!('4078')).toMatchObject({ ok: true, state: 'open', fingerprint: 'OPEN:abc', terminal: false });
     expect((await r.pr!('not-a-number')).ok).toBe(false);
+  });
+
+  it('reports the head commit’s author beside the fingerprint, and the fingerprint moves on a new head', async () => {
+    let head = 'def';
+    const r = createEvidenceReaders({ ...seams(), gh: async () => ({ code: 0, stdout: JSON.stringify({ state: 'OPEN', headRefOid: head, commits: [{ oid: 'abc', authors: [{ login: 'someone' }] }, { oid: 'def', authors: [{ login: 'echo-agent' }] }] }), stderr: '' }) });
+    expect(await r.pr!('4078')).toMatchObject({ fingerprint: 'OPEN:def', headAuthor: 'echo-agent' });
+    head = 'fed';
+    expect(await r.pr!('4078')).toMatchObject({ fingerprint: 'OPEN:fed', headAuthor: '' }); // the new head isn't in the list: no author, never guessed
+  });
+
+  it('an agent commit whose email no GitHub account links reports the email (the head has no login)', async () => {
+    const r = createEvidenceReaders({ ...seams(), gh: async () => ({ code: 0, stdout: JSON.stringify({ state: 'OPEN', headRefOid: 'aa1', commits: [{ oid: 'aa1', authors: [{ login: '', email: 'Echo@Instar.Local', name: 'Instar Agent (echo)' }] }] }), stderr: '' }) });
+    expect(await r.pr!('4106')).toMatchObject({ fingerprint: 'OPEN:aa1', headAuthor: 'echo@instar.local' });
   });
   it('a failing or slow gh is a failed read, never a state', async () => {
     expect(await createEvidenceReaders(seams({ gh: async () => ({ code: 1, stdout: '', stderr: 'auth' }) })).pr!('1')).toEqual({ ok: false, reason: 'gh-failed' });

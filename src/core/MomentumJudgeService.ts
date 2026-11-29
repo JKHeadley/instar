@@ -19,7 +19,7 @@
  */
 import type { MomentumUnionRead } from './ProjectMomentumUnion.js';
 import { foldProjectMomentum } from './ProjectMomentumFold.js';
-import { buildWaitJudgmentPrompt, parseWaitJudgment, buildAcceptCheckPrompt, parseAcceptCheck, buildDoneJudgmentPrompt, parseDoneJudgment, neutralWaitLine, type Disposition } from './MomentumJudgment.js';
+import { buildWaitJudgmentPrompt, parseWaitJudgment, buildAcceptCheckPrompt, parseAcceptCheck, buildDoneJudgmentPrompt, parseDoneJudgment, buildDropJudgmentPrompt, neutralWaitLine, type Disposition } from './MomentumJudgment.js';
 import { MomentumOutageRecorder, classifyJudgeError, type OutageSnapshot } from './MomentumOutageRecorder.js';
 import type { WaitCheckOutcome } from './MomentumWaitCheck.js';
 import type { MomentumSpendLedger } from './MomentumSpendLedger.js';
@@ -32,6 +32,12 @@ export const JUDGE_PROBE_PROMPT = 'Reply with exactly this JSON and nothing else
 
 export const WAIT_JUDGMENT_MAX_CENTS = 3;
 export const DONE_JUDGMENT_MAX_CENTS = 5;
+/** Unreadable-evidence couldn't-checks in a row before the judge rules on the wait's objective alone. */
+export const UNREADABLE_LOOKS_BEFORE_OBJECTIVE_ONLY = 3;
+/** An objective-only ruling is provisional: it is re-asked (and its source probed) this soon, so it never stands on no evidence. */
+export const OBJECTIVE_ONLY_RECHECK_MS = 60 * 60_000;
+/** How soon another objective-only look may follow one on the same wait revision. */
+export const OBJECTIVE_ONLY_REPEAT_MS = 24 * 3_600_000;
 
 export interface JudgeRecord { type: 'wait-judgment' | 'done-judgment' | 'momentum-state'; conversationKey: string; recordKeyParts: string[]; body: Record<string, unknown> }
 
@@ -42,8 +48,10 @@ export interface MomentumJudgeServiceDeps {
   /** The latest wait-check pass, or null. */
   lastPass: () => { outcomes: WaitCheckOutcome[]; lastPassComplete: boolean | null; lastPassAt: number | null } | null;
   /** Server-resolved evidence states for a wait, keyed by source id. */
-  evidenceFor: (conversationKey: string, evidence: ReadonlyArray<{ type: string; ref: string }>) => Array<{ type: string; ref: string; state: string | null; changedSinceLastLook: boolean }>;
-  judge: ((prompt: string, kind: 'wait' | 'accept' | 'done' | 'probe') => Promise<string>) | null;
+  evidenceFor: (conversationKey: string, evidence: ReadonlyArray<{ type: string; ref: string }>) => Array<{ type: string; ref: string; state: string | null; changedSinceLastLook: boolean; readAttempted?: boolean }>;
+  judge: ((prompt: string, kind: 'wait' | 'accept' | 'done' | 'drop' | 'probe') => Promise<string>) | null;
+  /** A verdict released a node (§4.3): the project is re-assessed, and woken through the normal path if it then stalls. */
+  onNodeReleased?: (conversationKey: string) => void;
   spend: Pick<MomentumSpendLedger, 'reserve' | 'charge'> | null;
   write: (r: JudgeRecord) => { outcome: string };
   tripwire: () => TripwireState;
@@ -108,7 +116,7 @@ export function checkResultsFor(entries: ReadonlyArray<{ data: Record<string, un
 }
 
 /** The judge's rulings for one node and acceptance hash, of one kind, oldest first. `couldnt-check` rulings carry a retry time. */
-function rulingsFor(entries: ReadonlyArray<{ data: Record<string, unknown> }>, conversationKey: string, nodeId: string, hash: string, kind: 'accept-check' | 'done'): Array<{ verdict: string; at: number; retryAfter: number | null }> {
+function rulingsFor(entries: ReadonlyArray<{ data: Record<string, unknown> }>, conversationKey: string, nodeId: string, hash: string, kind: 'accept-check' | 'done' | 'drop'): Array<{ verdict: string; at: number; retryAfter: number | null }> {
   const out: Array<{ verdict: string; at: number; retryAfter: number | null }> = [];
   for (const e of entries) {
     const d = e.data as { recordType?: string; conversationKey?: string; writerRole?: string; body?: Record<string, unknown>; hlc?: { physical?: number } };
@@ -217,7 +225,7 @@ export class MomentumJudgeService {
   }
 
   /** One judge call through the spend ledger and the outage recorder. While an outage is open only the probe calls. */
-  private async ask(prompt: string, kind: 'wait' | 'accept' | 'done', maxCents: number): Promise<AskResult> {
+  private async ask(prompt: string, kind: 'wait' | 'accept' | 'done' | 'drop', maxCents: number): Promise<AskResult> {
     if (!this.d.judge || !this.d.spend) return { kind: 'skipped', why: 'no-judge' };
     if (this.outage.isOpen()) return { kind: 'skipped', why: 'outage-open' };
     if (this.calls >= (this.d.maxCallsPerPass ?? 20)) return { kind: 'skipped', why: 'pass-call-cap' };
@@ -256,6 +264,7 @@ export class MomentumJudgeService {
 
     const flagged = new Map((freshPass ? pass!.outcomes : []).map((o) => [`${o.conversationKey}\u0000${o.waitId}`, o]));
     const keys = [...new Set(read.entries.filter((e) => e.data.recordType === 'momentum-wait' || e.data.recordType === 'milestone-node').map((e) => String(e.data.conversationKey)))];
+    const released = new Set<string>();
     for (const key of keys) {
       const view = foldProjectMomentum(key, read.entries, now);
       for (const w of view.waits) {
@@ -265,8 +274,9 @@ export class MomentumJudgeService {
         if (o?.quotaClear) {
           if (!w.standing.ended) {
             const dispositions = Object.fromEntries(w.holds.map((n) => [n, 'not-blocking' as Disposition]));
-            this.d.write({ type: 'wait-judgment', conversationKey: key, recordKeyParts: [w.waitId, revision, 'quota'], body: { waitId: w.waitId, waitRevision: revision, dispositions, category: 'quota-throttle', deterministic: 'quota-reading', reasonNeutral: 'quota usable again (authoritative reading)', recheckAt: null } });
+            const qw = this.d.write({ type: 'wait-judgment', conversationKey: key, recordKeyParts: [w.waitId, revision, 'quota'], body: { waitId: w.waitId, waitRevision: revision, dispositions, category: 'quota-throttle', deterministic: 'quota-reading', reasonNeutral: 'quota usable again (authoritative reading)', recheckAt: null } });
             result.judged += 1;
+            if (qw.outcome === 'emitted') released.add(key); // the release wakes the project like any other (§4.3)
           }
           continue;
         }
@@ -284,8 +294,24 @@ export class MomentumJudgeService {
         const recheckDue = !!lastJudge && (lastJudge.recheckAt ? now >= Date.parse(lastJudge.recheckAt) : Number.isFinite(deadline) && now >= deadline && lastJudge.hlc.physical < deadline);
         if (!firstLook && !needsReview && !changed && !recheckDue) continue;
         if (trip.wait.tripped) { result.skipped.push({ what: `wait ${key}/${w.waitId}`, why: 'tripwire' }); continue; }
-        const prompt = buildWaitJudgmentPrompt({ wait: w, evidence: this.d.evidenceFor(key, w.evidence), activeNodes: view.nodes.map((n) => ({ nodeId: n.nodeId, title: n.title, result: n.result })), now: new Date(now).toISOString(), truncations: [] });
-        const ans = await this.ask(prompt, 'wait', WAIT_JUDGMENT_MAX_CENTS);
+        const evidenceNow = this.d.evidenceFor(key, w.evidence);
+        const prompt = buildWaitJudgmentPrompt({ wait: w, evidence: evidenceNow, activeNodes: view.nodes.map((n) => ({ nodeId: n.nodeId, title: n.title, result: n.result })), now: new Date(now).toISOString(), truncations: [] });
+        // Floor (§5: never guess): a wait whose cited evidence can't be read at all gets no verdict and costs no call.
+        // A source not read yet in this process (restart, lease move, a new wait before its first pass) is not
+        // unreadable: the look waits for the pass, with no record. After 3 unreadable couldn't-checks in a row the judge
+        // rules on the wait's objective alone (the prompt says the state could not be read), so a dead reference can't
+        // hold its nodes as unknown forever.
+        const noReading = w.evidence.length > 0 && evidenceNow.every((e) => e.state === null);
+        if (noReading && evidenceNow.some((e) => e.readAttempted === false)) { result.skipped.push({ what: `wait ${key}/${w.waitId}`, why: 'evidence-not-read-yet' }); continue; }
+        let unreadableStreak = 0; for (let i = judgeRecs.length - 1; i >= 0 && judgeRecs[i].couldNotCheck && judgeRecs[i].couldNotCheckReason === 'evidence-unreadable'; i--) unreadableStreak++;
+        // The objective-only look happens at most once per wait revision: after any settled ruling the floor stands again.
+        // Only an evidence-based ruling settles the floor. An objective-only look may repeat, at most once a day per wait
+        // revision and only after another 3 unreadable looks, so a dead reference can't hold its nodes as unknown
+        // forever while an outage of hours costs at most one call (§10 R33).
+        const lastObjective = [...judgeRecs].reverse().find((j) => j.objectiveOnly);
+        const objectiveAllowed = !judgeRecs.some((j) => !j.couldNotCheck && !j.objectiveOnly) && (!lastObjective || now - lastObjective.hlc.physical >= OBJECTIVE_ONLY_REPEAT_MS);
+        const unreadable = noReading && (unreadableStreak < UNREADABLE_LOOKS_BEFORE_OBJECTIVE_ONLY || !objectiveAllowed);
+        const ans: AskResult = unreadable ? { kind: 'failed', why: 'evidence-unreadable' } : await this.ask(prompt, 'wait', WAIT_JUDGMENT_MAX_CENTS);
         if (ans.kind === 'skipped') { result.skipped.push({ what: `wait ${key}/${w.waitId}`, why: ans.why }); continue; }
         const parsed = ans.kind === 'failed' ? { ok: false as const, reason: ans.why } : parseWaitJudgment(ans.raw, w.holds);
         if (!parsed.ok) {
@@ -296,11 +322,35 @@ export class MomentumJudgeService {
           result.couldNotCheck += 1;
           continue;
         }
-        const recheckAt = parsed.recheckAt && Date.parse(parsed.recheckAt) > now ? parsed.recheckAt : null;
-        this.d.write({ type: 'wait-judgment', conversationKey: key, recordKeyParts: [w.waitId, revision, String(now)], body: { waitId: w.waitId, waitRevision: revision, dispositions: parsed.dispositions, category: parsed.category, reason: parsed.reason, reasonNeutral: neutralWaitLine({ ...parsed, recheckAt }, w.evidence.map((e) => e.type)), recheckAt } });
+        // §4.2: a ruling made on the objective alone (the evidence unreadable) is provisional: rechecked within the hour,
+        // so the source is probed again and the judge rules on the evidence once it reads.
+        const objectiveOnly = noReading;
+        const asked = parsed.recheckAt && Date.parse(parsed.recheckAt) > now ? parsed.recheckAt : null;
+        const recheckAt = objectiveOnly ? new Date(Math.min(asked ? Date.parse(asked) : Infinity, now + OBJECTIVE_ONLY_RECHECK_MS)).toISOString() : asked;
+        const wrote = this.d.write({ type: 'wait-judgment', conversationKey: key, recordKeyParts: [w.waitId, revision, String(now)], body: { waitId: w.waitId, waitRevision: revision, dispositions: parsed.dispositions, category: parsed.category, reason: parsed.reason, reasonNeutral: neutralWaitLine({ ...parsed, recheckAt }, w.evidence.map((e) => e.type)), recheckAt, ...(objectiveOnly ? { objectiveOnly: true } : {}) } });
         result.judged += 1;
+        if (wrote.outcome === 'emitted' && Object.values(parsed.dispositions).includes('not-blocking')) released.add(key);
       }
 
+      // Proposed drops (§3), ruled even under a tripped done tripwire (a drop is not a done): once per node content; couldn't-check backs off; the node stays open meanwhile.
+      for (const n of view.nodes) {
+        if (!n.dropPending) continue;
+        // Keyed by the node's content: a rejection stands until the content changes (re-proposing by rewriting costs nothing).
+        const rev = n.acceptanceHash;
+        const rs = rulingsFor(read.entries, key, n.nodeId, rev, 'drop');
+        if (rs.some((r) => r.verdict === 'accepted' || r.verdict === 'rejected')) continue;
+        const lastR = rs[rs.length - 1];
+        if (lastR?.retryAfter !== null && lastR?.retryAfter !== undefined && now < lastR.retryAfter) continue;
+        const dependents = view.nodes.filter((m) => m.dependsOn.includes(n.nodeId)).map((m) => m.nodeId);
+        const ans = await this.ask(buildDropJudgmentPrompt({ nodeId: n.nodeId, title: n.title, result: n.result, check: n.check, dependents }), 'drop', DONE_JUDGMENT_MAX_CENTS);
+        if (ans.kind === 'skipped') { result.skipped.push({ what: `drop ${key}/${n.nodeId}`, why: ans.why }); continue; }
+        const p = ans.kind === 'answer' ? parseAcceptCheck(ans.raw) : null; // same answer shape: accepted | rejected | couldnt-check
+        if (p?.ok) { this.d.write({ type: 'done-judgment', conversationKey: key, recordKeyParts: [n.nodeId, rev, 'drop'], body: { kind: 'drop', nodeId: n.nodeId, acceptanceHash: rev, nodeRevision: rev, verdict: p.verdict, reason: p.reason } }); result.judged += 1; }
+        else {
+          this.d.write({ type: 'done-judgment', conversationKey: key, recordKeyParts: [n.nodeId, rev, 'drop', String(now)], body: { kind: 'drop', nodeId: n.nodeId, acceptanceHash: rev, nodeRevision: rev, verdict: 'couldnt-check', retryAfter: new Date(now + rulingRetryMs(trailingCouldNotCheck(rs))).toISOString() } });
+          result.couldNotCheck += 1;
+        }
+      }
       // Check acceptance and done judgments. A tripped done tripwire keeps every node on its fixed default.
       if (trip.done.tripped) continue;
       for (const n of view.nodes) {
@@ -344,6 +394,7 @@ export class MomentumJudgeService {
     }
     if (freshPass) this.consumedPassAt = pass!.lastPassAt;
     result.outage = this.outage.snapshot();
+    for (const k of released) { try { this.d.onNodeReleased?.(k); } catch { /* @silent-fallback-ok: the next turn end or scheduled assessment still re-assesses */ } }
     return result;
   }
 }

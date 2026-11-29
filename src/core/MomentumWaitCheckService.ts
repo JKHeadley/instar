@@ -77,11 +77,16 @@ export class MomentumWaitCheckService {
   getStatus(): MomentumWaitCheckStatus { return this.status; }
 
   /** What the judge is shown for each piece of a wait's evidence: the last state read, and whether it changed in the last pass. */
-  evidenceFor(conversationKey: string, evidence: ReadonlyArray<{ type: string; ref: string }>): Array<{ type: string; ref: string; state: string | null; changedSinceLastLook: boolean }> {
+  evidenceFor(conversationKey: string, evidence: ReadonlyArray<{ type: string; ref: string }>): Array<{ type: string; ref: string; state: string | null; changedSinceLastLook: boolean; readAttempted: boolean }> {
     const passAt = this.status.lastPassAt;
     return evidence.map((e) => {
-      const s = this.state.states.get(sourceId(e as never, conversationKey));
-      return { type: e.type, ref: e.ref, state: s?.state ?? null, changedSinceLastLook: !!s && s.changedAt !== null && s.changedAt === passAt };
+      const id = sourceId(e as never, conversationKey);
+      const s = this.state.states.get(id);
+      // Whether this process has tried to read the source at all (after a restart or a lease move, not yet): a source
+      // never read is "not looked at yet", never "unreadable" (§5: the floor applies only to a read that failed).
+      const src = this.state.sources.get(id);
+      const readAttempted = !!s || (!!src && src.lastReadAt !== null);
+      return { type: e.type, ref: e.ref, state: s?.state ?? null, changedSinceLastLook: !!s && s.changedAt !== null && s.changedAt === passAt, readAttempted };
     });
   }
 

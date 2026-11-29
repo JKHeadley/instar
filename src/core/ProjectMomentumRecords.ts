@@ -221,6 +221,12 @@ export function validateNodeRevision(raw: unknown): MilestoneNodeRevision {
 }
 
 /** Validate a session-written wait. Evidence comes from the closed typed list only (§4.1). */
+/** `dep.` and `idle.` name the fold's synthetic waits; a written wait can never take one (it would shadow the ruling). */
+function reservedFree(v: string): string {
+  if (v.startsWith('dep.') || v.startsWith('idle.')) throw new MomentumValidationError('waitId', 'must not start with dep. or idle. (reserved for synthetic waits)');
+  return v;
+}
+
 export function validateWait(raw: unknown): MomentumWait {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new MomentumValidationError('wait', 'must be an object');
   const r = raw as Record<string, unknown>;
@@ -239,7 +245,7 @@ export function validateWait(raw: unknown): MomentumWait {
   if (holds.length === 0) throw new MomentumValidationError('holds', 'must name at least one node');
   const wait: MomentumWait = {
     conversationKey: conversationKey(r.conversationKey),
-    waitId: id(r.waitId, 'waitId'),
+    waitId: reservedFree(id(r.waitId, 'waitId')),
     objective: text(r.objective, 'objective', MOMENTUM_FIELD_CAPS.objective) as string,
     accountableParty: oneOf(r.accountableParty, 'accountableParty', ACCOUNTABLE),
     reason: oneOf(r.reason, 'reason', WAIT_REASONS),

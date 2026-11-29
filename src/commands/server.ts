@@ -32182,13 +32182,15 @@ export async function startServer(options: StartOptions): Promise<void> {
                     if (t === null || !name || !sessionManager.isSessionAlive(name)) throw new Error('no-live-session');
                     // Project Momentum receiver-side dedupe (§5.3): a wake id already delivered, or a second wake for the
                     // same stop episode within minutes, is dropped here; it counts as delivered (the session has one).
-                    const { MomentumWakeLedger } = await import('../core/MomentumWakeLedger.js');
-                    const wakeLedger = new MomentumWakeLedger(config.stateDir);
-                    const dup = wakeLedger.check(text);
-                    if (dup.drop) return { injectId: `${name}:${idempotencyKey}:${dup.why}` };
-                    sessionManager.injectTelegramMessage(name, t, `[chief-of-staff automated — not operator words; key ${idempotencyKey}]\n${text}`);
-                    wakeLedger.recordDelivered(text);
-                    return { injectId: `${name}:${idempotencyKey}` };
+                    // §5.3, the receiving side: a duplicate wake, or a Momentum wake for a session whose new turn already
+                    // started, is dropped (the check-back then settles it as turn-started); it counts as delivered here.
+                    const { MomentumWakeLedger, gateInject } = await import('../core/MomentumWakeLedger.js');
+                    const g = await gateInject({
+                      text: text ?? '', ledger: new MomentumWakeLedger(config.stateDir),
+                      workState: () => sessionManager.checkSessionWorkState(name),
+                      inject: () => sessionManager.injectTelegramMessage(name, t, `[chief-of-staff automated — not operator words; key ${idempotencyKey}]\n${text}`),
+                    });
+                    return { injectId: g.dropped ? `${name}:${idempotencyKey}:${g.dropped}` : `${name}:${idempotencyKey}` };
                   },
                   liveSession: (conversationKey) => {
                     const t = topicOf(conversationKey);
@@ -37212,6 +37214,7 @@ export async function startServer(options: StartOptions): Promise<void> {
     let _projectMomentumChecks: import('../core/MomentumCheckService.js').MomentumCheckService | undefined;
     if (_projectMomentumUnion) {
       const _pmRt = await (await import('../server/projectMomentumRuntime.js')).startProjectMomentumRuntime(_projectMomentumUnion, {
+        sessionWorkState: (tmux: string) => sessionManager.checkSessionWorkState(tmux),
         config, liveConfig, holdsLease: () => (leaseCoordinatorRef ? leaseCoordinatorRef.holdsLease() : true), cosLoop: () => _cosLoop,
         localVerify: () => localVerifyService, subscriptionPool, commitmentTracker, topicMemory, intelligence: sharedIntelligence,
         emitter: replicatedRecordEmitter, selfMachineId: _meshSelfId ?? 'local',

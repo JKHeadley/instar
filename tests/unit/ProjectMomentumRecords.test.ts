@@ -48,6 +48,14 @@ function wait(over: Record<string, unknown> = {}) {
 
 const ctx = { countDroppedField: () => {}, countJailReject: () => {} };
 
+describe('ProjectMomentumRecords — reserved wait ids', () => {
+  it('refuses a written wait under a synthetic id (dep. or idle.), which would shadow the ruling', () => {
+    expect(() => validateWait(wait({ waitId: 'dep.0123456789ab' }))).toThrow(/reserved/);
+    expect(() => validateWait(wait({ waitId: 'idle.0123456789ab' }))).toThrow(/reserved/);
+    expect(validateWait(wait({ waitId: 'w.dep' })).waitId).toBe('w.dep');
+  });
+});
+
 describe('ProjectMomentumRecords — node validation', () => {
   it('accepts a well-formed node revision', () => {
     const n = validateNodeRevision(node());

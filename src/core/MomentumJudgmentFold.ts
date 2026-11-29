@@ -26,11 +26,17 @@ export interface FoldedJudgment {
   selfJudged: boolean;
   /** A judge record that settled nothing (the call failed or the answer was unusable). */
   couldNotCheck: boolean;
+  /** Why it settled nothing, when the record says (for example `evidence-unreadable`). */
+  couldNotCheckReason?: string | null;
   expiresAt: string | null;
   /** The judge's next recheck time for this wait, when it set one. */
   recheckAt: string | null;
+  /** Ruled on the objective alone (the evidence unreadable): provisional, never counted as settled. */
+  objectiveOnly?: boolean;
   outageId: number | null;
   hlc: HlcTimestamp;
+  /** Set on the standing judgment by `latestJudgments`: whether any look at this revision settled something (§4.1 `unjudged`). */
+  everSettled?: boolean;
 }
 
 const ZERO_HLC: HlcTimestamp = { physical: 0, logical: 0, node: '' } as HlcTimestamp;
@@ -80,8 +86,10 @@ export function judgmentsFor(entries: ReadonlyArray<MomentumUnionEntry>, convers
     const couldNotCheck = !selfJudged && (b.couldNotCheck !== undefined || (vals.length > 0 && vals.every((v) => v === 'couldnt-check')));
     out.push({
       waitId, waitRevision: revision, dispositions, writerRole: role, selfJudged, couldNotCheck,
+      couldNotCheckReason: typeof b.couldNotCheck === 'string' ? b.couldNotCheck : null,
       expiresAt: typeof b.expiresAt === 'string' ? b.expiresAt : null,
       recheckAt: typeof b.recheckAt === 'string' ? b.recheckAt : null,
+      objectiveOnly: b.objectiveOnly === true && role === 'judge',
       outageId, hlc: hlcOf(e),
     });
   }
@@ -107,13 +115,28 @@ export function latestJudgments(entries: ReadonlyArray<MomentumUnionEntry>, conv
     const rev = currentRevision(waitId);
     if (rev === null) continue;
     let standing: FoldedJudgment | null = null;
+    let settled = false;
+    // Couldn't-check looks since the standing settled ruling because its evidence became unreadable.
+    let unreadableSince = 0;
     for (const j of judgmentsFor(entries, conversationKey, waitId, rev, now, outages)) {
+      if (!j.couldNotCheck && !j.objectiveOnly) settled = true;
       // An expired self-judged keep no longer stands, and nothing earlier comes back in its place: the wait holds (the safe side).
       if (j.selfJudged && j.expiresAt && Date.parse(j.expiresAt) <= now) { standing = null; continue; }
-      if (j.couldNotCheck && standing?.selfJudged) continue;
+      // A couldn't-check never replaces a settled ruling on the same revision; it only moves the next recheck.
+      // A provisional (objective-only) ruling that holds nodes lapses at the next look that still can't read the evidence
+      // (unknown again); one that released them stands.
+      const provisionalHold = !!standing?.objectiveOnly && Object.values(standing.dispositions).some((d) => d === 'blocks');
+      // A settled ruling that holds nodes lapses after 3 looks in a row that couldn't read its evidence (the evidence was
+      // removed or became private): the wait reads unknown, never covered on evidence nobody can see any more.
+      const holdsSomething = !!standing && Object.values(standing.dispositions).some((d) => d === 'blocks');
+      if (j.couldNotCheck && j.couldNotCheckReason === 'evidence-unreadable' && standing && !standing.couldNotCheck && holdsSomething) unreadableSince += 1;
+      if (!j.couldNotCheck) unreadableSince = 0;
+      const lapsed = unreadableSince >= 3;
+      if (lapsed && j.couldNotCheck && standing && !standing.couldNotCheck) settled = false; // unknown again, not covered
+      if (j.couldNotCheck && standing && !standing.couldNotCheck && !provisionalHold && !lapsed) { const s: FoldedJudgment = standing; if (!s.selfJudged && j.recheckAt) standing = { ...s, recheckAt: j.recheckAt }; continue; }
       standing = j;
     }
-    if (standing) out.set(waitId, standing);
+    if (standing) out.set(waitId, { ...standing, everSettled: settled });
   }
   return out;
 }
@@ -124,15 +147,18 @@ export interface WaitStanding { waitId: string; ended: boolean; blockedNodes: st
  * For each wait: has it ended, and which nodes does it still hold? Then the set of held nodes.
  * A wait with no judgment yet holds all of its nodes (the conservative side).
  */
-export function waitStandings(waits: ReadonlyArray<{ waitId: string; holds: string[] }>, judgments: Map<string, FoldedJudgment>): { standings: WaitStanding[]; heldNodes: Set<string> } {
+export function waitStandings(waits: ReadonlyArray<{ waitId: string; holds: string[] }>, judgments: Map<string, FoldedJudgment>, uncoveredUntilJudged: ReadonlyMap<string, ReadonlySet<string>> = new Map()): { standings: WaitStanding[]; heldNodes: Set<string> } {
   const heldNodes = new Set<string>();
   const standings: WaitStanding[] = [];
   for (const w of waits) {
     const j = judgments.get(w.waitId);
-    const blocked = w.holds.filter((n) => !j || j.dispositions[n] !== 'not-blocking');
+    // §4.1: a wait filed again unchanged after the judge released a node covers that node only once it is judged again.
+    const unc = j ? undefined : uncoveredUntilJudged.get(w.waitId);
+    const blocked = w.holds.filter((n) => (unc ? !unc.has(n) : !j || j.dispositions[n] !== 'not-blocking'));
     const ended = !!j && blocked.length === 0;
     for (const n of blocked) heldNodes.add(n);
-    standings.push({ waitId: w.waitId, ended, blockedNodes: blocked, unjudged: !j });
+    // §4.1: a wait whose every look so far came back couldn't-check is still unjudged (it reads like unknown, never all-held).
+    standings.push({ waitId: w.waitId, ended, blockedNodes: blocked, unjudged: !j || j.everSettled === false });
   }
   return { standings, heldNodes };
 }

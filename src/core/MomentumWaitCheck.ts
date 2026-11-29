@@ -25,7 +25,7 @@ export type DeterministicEvidenceType = Exclude<EvidenceType, 'message-ref'>;
 
 /** A deterministic reading of one source. `fingerprint` changes exactly when the state does. */
 export type SourceReading =
-  | { ok: true; fingerprint: string; state: string; statedRetryAt?: number | null; quotaUsable?: boolean; terminal?: boolean }
+  | { ok: true; fingerprint: string; state: string; statedRetryAt?: number | null; quotaUsable?: boolean; terminal?: boolean; headAuthor?: string }
   | { ok: false; reason: string; statedRetryAt?: number | null };
 
 export interface EvidenceReaders {
@@ -98,7 +98,11 @@ export async function runWaitCheckPass(args: {
     for (const w of p.waits) {
       for (const ev of w.evidence) {
         const id = sourceId(ev, p.conversationKey);
-        const due = Date.parse(w.reviewDeadline);
+        // The sooner of the judge's recheck time and the writer's review deadline (§4.2: a tripped source gets one
+        // probe read when a dependent wait's recheckAt comes due).
+        const rd = Date.parse(w.reviewDeadline);
+        const rc = w.standing?.recheckAt ? Date.parse(w.standing.recheckAt) : NaN;
+        const due = Number.isFinite(rc) && (!Number.isFinite(rd) || rc < rd) ? rc : rd;
         const g = bySource.get(id) ?? { ev, key: p.conversationKey, waits: [], earliest: null };
         g.waits.push({ key: p.conversationKey, wait: w });
         if (Number.isFinite(due)) g.earliest = g.earliest === null ? due : Math.min(g.earliest, due);

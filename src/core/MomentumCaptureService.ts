@@ -27,6 +27,7 @@ import { assessTurn, nextEpisode, mintWake, type StopEpisode, type WakeIntent } 
 import type { MomentumTurnEndQueue, TurnEndEvent } from './MomentumTurnEndQueue.js';
 import { compareHlc } from './TopicPinReplicatedStore.js';
 import crypto from 'node:crypto';
+import { featureEvidence } from '../monitoring/FeatureEvidenceLog.js';
 import type { HlcTimestamp } from './HybridLogicalClock.js';
 
 export const EXCERPT_MAX_BYTES = 8 * 1024;
@@ -49,6 +50,14 @@ export interface CaptureDeps {
    * end recorded, so any machine can assess any turn from the replicated freshness records.
    */
   readFingerprints: (sourceIds: string[]) => Promise<Map<string, string | null>>;
+  /**
+   * The GitHub logins that are this agent's own (§6: progress is output the project's session authored or pushed).
+   * A push to a PR opened by anyone else is churn, not progress; a PR's state change (merged, closed) still counts.
+   * null while the agent's own login isn't known yet: a same-state new head is then couldn't-check, never a stall.
+   */
+  ownLogins?: () => ReadonlySet<string> | null;
+  /** §4.2: an owner-paused project gets no stop-records (and no wakes). A pause that can't be read writes no stop-record either (fail closed). */
+  isOwnerPaused?: (conversationKey: string) => boolean;
   scrub: (text: string) => { text: string; error?: unknown; truncated?: unknown };
   /** A reference to the session's latest transcript checkpoint, or null (replication off or none yet). */
   checkpointRef: (claudeSessionId: string | null) => Record<string, unknown> | null;
@@ -136,8 +145,21 @@ export class MomentumCaptureService {
    * fingerprints and the freshness, and close the open episode on progress. It never opens or extends an
    * episode, because only a turn end proves the session is idle.
    */
+  /**
+   * A scheduled (due) re-assessment. §5.3: when it finds a runnable node with no covering wait and no linked progress
+   * since the previous turn end, the stall is woken straight away, so a project that made progress, ended its turn
+   * and went quiet is not left waiting for another turn end (the 28 Nov quiet window).
+   */
   async reassess(conversationKey: string): Promise<boolean> {
-    return (await this.assess(conversationKey, null)) === 'ok';
+    return (await this.assess(conversationKey, null, { openOnStall: true, quietForMs: this.d.intervalMs })) === 'ok';
+  }
+
+  /**
+   * §4.3: a judge verdict released a node. Re-assess now and, if the project is stalled with no open episode, open one
+   * from its last turn end, so the release wakes it through the normal path instead of waiting for another turn.
+   */
+  async released(conversationKey: string): Promise<boolean> {
+    return (await this.assess(conversationKey, null, { openOnStall: true })) === 'ok';
   }
 
   /**
@@ -157,11 +179,15 @@ export class MomentumCaptureService {
     return [...keys].filter((k) => {
       const f = latestFreshness(read.entries, k);
       if (!f) return true;
-      return typeof f.nextAssessmentAt === 'number' && f.nextAssessmentAt <= now;
+      if (typeof f.nextAssessmentAt === 'number') return f.nextAssessmentAt <= now;
+      // Idle with no next look: due again once something is runnable and uncovered (a judge release whose re-assessment
+      // was lost to a restart, an incomplete union or a failed write).
+      if (f.verdict !== 'idle') return false;
+      try { return foldProjectMomentum(k, read.entries, now).nodes.some((n) => (n.runnable && !n.heldByWait) || n.heldUnjudged); } catch { return false; }
     }).sort();
   }
 
-  private async assess(key: string, turn: { eventId: string; at: number; tmuxSession: string; framework: string; lastMessage: string | null; claudeSessionId: string | null } | null): Promise<'ok' | 'retry' | 'failed'> {
+  private async assess(key: string, turn: { eventId: string; at: number; tmuxSession: string; framework: string; lastMessage: string | null; claudeSessionId: string | null } | null, opts: { openOnStall?: boolean; quietForMs?: number } = {}): Promise<'ok' | 'retry' | 'failed'> {
     const read = this.d.readUnion();
     if (!read.complete) return 'retry';
     const now = this.now();
@@ -193,16 +219,28 @@ export class MomentumCaptureService {
     const cur = new Map<string, string | null>([...rawCur].map(([id, fp]) => [boundSourceId(id), fp]));
     const linked = new Map([...rawLinked].map(([n, ids]) => [n, ids.map(boundSourceId)]));
     const ids = [...new Set([...linked.values()].flat())];
+    let own: ReadonlySet<string> | null;
+    try { own = this.d.ownLogins ? this.d.ownLogins() : new Set<string>(); } catch { own = null; }
     const inputs: Parameters<typeof assessTurn>[0] = view.nodes.map((n) => {
       const nids = linked.get(n.nodeId) ?? [];
       // A node with no linked sources can never show progress: no progress is the truth, not unknown.
+      // A node held only by waits no look has settled yet is unknown (§4.1), never covered: the next look stays scheduled.
+      if (n.heldUnjudged) {
+        const hids = linked.get(n.nodeId) ?? [];
+        const ch = hids.filter((id) => prevFp[id] !== undefined && !!cur.get(id) && cur.get(id) !== prevFp[id]).map((id) => sourceProgressed(id, prevFp[id], cur.get(id)!, own));
+        const moved = ch.includes(true);
+        // Runnable for the verdict whatever its dependencies say: a root-idle wait holds a node that is not runnable by
+        // construction, and an unjudged hold must read couldn't-check (next look scheduled), never idle.
+        return { nodeId: n.nodeId, runnable: (n.status === 'planned' || n.status === 'active') && !n.inCycle, coveredByWait: false, linkedOutputsAt: [], progressed: moved, unknown: !moved };
+      }
       if (nids.length === 0) return { nodeId: n.nodeId, runnable: n.runnable, coveredByWait: n.heldByWait, linkedOutputsAt: [] };
       const failed = nids.some((id) => !cur.get(id));
       const noBaseline = nids.every((id) => prevFp[id] === undefined);
-      const moved = nids.some((id) => prevFp[id] !== undefined && !!cur.get(id) && cur.get(id) !== prevFp[id]);
-      // Progress is decided by fingerprint alone (no clock comparison across machines). Otherwise a failed read
-      // or a first look (no baseline yet) is unknown, never a stall.
-      return { nodeId: n.nodeId, runnable: n.runnable, coveredByWait: n.heldByWait, linkedOutputsAt: [], progressed: moved, unknown: !moved && (failed || noBaseline) };
+      const changes = nids.filter((id) => prevFp[id] !== undefined && !!cur.get(id) && cur.get(id) !== prevFp[id]).map((id) => sourceProgressed(id, prevFp[id], cur.get(id)!, own));
+      const moved = changes.includes(true);
+      // Progress is decided by fingerprint alone (no clock comparison across machines). Otherwise a failed read,
+      // a first look (no baseline yet) or a push whose author can't be told yet is unknown, never a stall.
+      return { nodeId: n.nodeId, runnable: n.runnable, coveredByWait: n.heldByWait, linkedOutputsAt: [], progressed: moved, unknown: !moved && (failed || noBaseline || changes.includes('unknown')) };
     });
     const a = assessTurn(inputs, 0, []);
     // Only the current linked sources are kept; a failed read keeps the last known fingerprint.
@@ -233,10 +271,29 @@ export class MomentumCaptureService {
     if (turn) {
       next = nextEpisode(curEpisode, { conversationKey: key, tmuxSession: turn.tmuxSession, at: turn.at, framework: turn.framework, eventId: turn.eventId }, a);
     } else {
-      // A re-assessment only closes an open episode on progress or when nothing is runnable.
+      // A re-assessment closes an open episode on progress or when nothing is runnable; a due re-assessment or a release
+      // opens one on a stall.
       next = curEpisode && (a.verdict === 'progress' || a.verdict === 'idle') ? { ...curEpisode, closedAtMs: now } : null;
+      // Only after a real turn end (a freshness written at one) at least one interval ago: the session ended its turn
+      // and has stayed quiet, so the stall is real and a wake can't land mid-turn. Dated now, so a reopened stall never
+      // reuses (and overwrites) a closed episode's key or inherits its spent attempts.
+      // (A due re-assessment waits one interval of quiet; a judge's release needs only the real turn end, since the
+      // receiving side still drops a wake for a session that is mid-turn.)
+      const quietSinceTurnEnd = typeof latest?.eventId === 'string' && typeof latest?.lastTurnEndAt === 'number' && now - latest.lastTurnEndAt >= (opts.quietForMs ?? 0);
+      // And only once the project has a previous turn end with a baseline for the stalled nodes' sources: after a first
+      // turn end there is nothing to compare that turn against, so quiet after it is not a stall since the previous
+      // turn end (§6), and it never opens an episode.
+      const prevBase = fpOf(latest?.baseFingerprints);
+      const turnBaselined = typeof latest?.baseLastTurnEndAt === 'number' && a.stalledNodes.every((nid) => (linked.get(nid) ?? []).every((id) => prevBase[id] !== undefined));
+      if (!next && !curEpisode && opts.openOnStall && quietSinceTurnEnd && turnBaselined && (a.verdict === 'stalled' || a.verdict === 'drifting')) {
+        next = nextEpisode(null, { conversationKey: key, tmuxSession: '', at: now, framework: '', eventId: `reassess:${now}` }, a);
+      }
     }
     if (!next) return 'ok';
+    // An unreadable pause writes no stop-record either (§4.2, the same side the wake path takes).
+    let paused = false;
+    try { paused = this.d.isOwnerPaused?.(key) === true; } catch { paused = true; }
+    if (paused && next.closedAtMs === null) return 'ok';
     let excerpt: string | null = null;
     if (turn?.lastMessage && next.closedAtMs === null) {
       const s = this.d.scrub(turn.lastMessage);
@@ -249,6 +306,30 @@ export class MomentumCaptureService {
     });
     return stop.outcome === 'emitted' ? 'ok' : 'failed';
   }
+}
+
+/**
+ * Does a changed fingerprint count as the project's progress? For a PR (`STATE:HEAD:AUTHOR`, the author being the
+ * head commit's): a state change always does; a new head when its commit is by one of the agent's own logins, and
+ * `unknown` while that can't be told (login not known yet, or no author on the commit). Every other source: any change.
+ * Known limit: every session of one agent shares its GitHub login, so another session of the same agent pushing to
+ * a PR this node names counts too; per-session push attribution is not recorded by any source today.
+ */
+/** A PR author as stored in a capture fingerprint: a short hash, so a long email can't push it past the stored cap. */
+export function authorToken(author: string): string {
+  return author ? `h-${crypto.createHash('sha256').update(author.toLowerCase()).digest('hex').slice(0, 16)}` : '';
+}
+
+export function sourceProgressed(id: string, before: string, after: string, ownLogins: ReadonlySet<string> | null): boolean | 'unknown' {
+  if (!id.startsWith('pr:')) return true;
+  const [s0, h0 = ''] = before.split(':');
+  const [s1, h1 = '', author = ''] = after.split(':');
+  if (s0 !== s1) return true;
+  // Only a new head counts (a stored fingerprint from before the author was added differs in format only).
+  if (h0 === h1) return false;
+  if (ownLogins === null || author === '') return 'unknown';
+  if (author.startsWith('h-')) return [...ownLogins].some((o) => authorToken(o) === author);
+  return ownLogins.has(author) || ownLogins.has(author.toLowerCase());
 }
 
 /** Source ids are record keys; a long one is bound to the validator's limit by a stable hash. */
@@ -270,6 +351,8 @@ export interface WakeDeps {
   reassess?: (conversationKey: string) => Promise<boolean>;
   /** The Chief of Staff's next-action time for this project (ms), or null: a deferral is held until then. */
   nextActionAllowedAt?: (conversationKey: string) => number | null;
+  /** Is the project's session mid-turn right now? true = definitely working; false/null = idle or unknown. */
+  sessionWorking?: (conversationKey: string) => Promise<boolean | null>;
   intervalMs: number;
   now?: () => number;
 }
@@ -304,6 +387,9 @@ export function wakeBrief(ep: StopEpisode, wakeId: string): string {
   ].join(' ');
 }
 
+/** How long a stall's wake may wait for a session that reads as working before it is sent anyway. */
+const WORKING_HOLD_MAX_MS = 60 * 60_000;
+
 export class MomentumWakeService {
   private ticking = false;
   constructor(private readonly d: WakeDeps) {}
@@ -311,6 +397,19 @@ export class MomentumWakeService {
 
   private record(key: string, w: WakeIntent & Record<string, unknown>): boolean {
     return this.d.write({ type: 'wake-intent', conversationKey: key, keyParts: ['wake', w.id], body: w }).outcome === 'emitted';
+  }
+
+  /**
+   * Ladder evidence (feature-ladders `projectMomentum`), a signal only. `wake-sent` is the denominator; a settle is
+   * `wake-turn-started` / `wake-lost` only for a wake whose send was recorded (an unconfirmed mint settles under its own
+   * reason, outside the ratios); a refusal or deferral is counted once per wake id.
+   */
+  private evidence(key: string, w: WakeIntent & Record<string, unknown>, reason: string): void {
+    try {
+      const input = { kind: (reason === 'wake-lost' || reason === 'wake-refused' || reason === 'wake-declined' ? 'held' : 'fired') as 'held' | 'fired', reason, subject: key, context: { attempt: Number(w.attempt) || 0 } };
+      if (reason === 'wake-refused' || reason === 'wake-declined') featureEvidence.recordAtMostEvery('projectMomentum', `${reason}:${w.id}`, 24 * 3_600_000, input);
+      else featureEvidence.record('projectMomentum', input);
+    } catch { /* @silent-fallback-ok: evidence is a signal; the wake record is the authority */ }
   }
 
   async tick(): Promise<{ sent: number; refused: number; checkedBack: number } | null> {
@@ -335,14 +434,30 @@ export class MomentumWakeService {
             // check-back: a turn end after the send means the wake landed; none means it is lost.
             if (now < prior.checkBackAt) continue;
             const turnSince = lastTurnEnd > (prior.sentAt ?? prior.mintedAt);
+            // A long woken turn hasn't ended yet: not lost (that would spend another attempt and push toward park).
+            if (!turnSince && this.d.sessionWorking) {
+              let working: boolean | null = null;
+              try { working = await this.d.sessionWorking(key); } catch { working = null; } // @silent-fallback-ok: unknown settles as before
+              // Working at the check-back: the wake started a turn. Settle it as turn-started (never lost, which would
+              // spend another attempt on an inject the receiver drops).
+              if (working === true) {
+                if (this.record(key, { ...prior, state: 'turn-started', reason: 'session-working' } as WakeIntent & Record<string, unknown>)) { this.evidence(key, prior as WakeIntent & Record<string, unknown>, prior.state === 'sent' ? 'wake-turn-started' : 'wake-unconfirmed-settled'); checkedBack++; }
+                continue;
+              }
+            }
             if (!this.record(key, { ...prior, state: turnSince ? 'turn-started' : 'lost' })) continue;
+            this.evidence(key, prior as WakeIntent & Record<string, unknown>, prior.state === 'sent' ? (turnSince ? 'wake-turn-started' : 'wake-lost') : 'wake-unconfirmed-settled');
             checkedBack++;
             if (turnSince) continue; // the woken turn ended; the next tick treats it as turn-started
             attempt = prior.attempt + 1;
           } else if (prior.state === 'turn-started') {
             // The woken turn ended and the episode is still open (that turn made no progress): one interval later,
-            // the next attempt may go out under the same brakes.
-            if (now - lastTurnEnd < this.d.intervalMs) continue;
+            // the next attempt may go out under the same brakes. A turn still running (no turn end since the wake) waits,
+            // for at most an hour: a session that reads as working for good (a background process under its pane) must
+            // not hide a stall, so after that the next attempt goes out and the attempts cap brings in the Chief of Staff.
+            const since = prior.sentAt ?? prior.mintedAt;
+            if (lastTurnEnd <= since) { if (now - since < WORKING_HOLD_MAX_MS) continue; }
+            else if (now - lastTurnEnd < this.d.intervalMs) continue;
             attempt = prior.attempt + 1;
           } else if (prior.state === 'lost') {
             attempt = prior.attempt + 1;
@@ -371,14 +486,35 @@ export class MomentumWakeService {
           if (this.d.reassess) { try { await this.d.reassess(key); } catch { /* @silent-fallback-ok: the next tick tries again */ } }
           continue;
         }
+        // A session the owning machine reports as mid-turn is not woken yet: the wake waits for its turn to end, so it
+        // never spends a Chief of Staff restart attempt (and its backoff) on an inject the receiver would drop.
+        // (Not again after a wake that already waited its hour on a session reading as working, while no turn has ended
+        // since: that hour is spent. After a real turn end the hold applies again.)
+        const holdSpent = prior?.reason === 'session-working' && lastTurnEnd <= (prior.sentAt ?? prior.mintedAt);
+        if (this.d.sessionWorking && !holdSpent) {
+          let working: boolean | null = null;
+          try { working = await this.d.sessionWorking(key); } catch { working = null; } // @silent-fallback-ok: unknown proceeds; the receiver still gates
+          // Bounded, from durable times (a restart or a lease move never restarts it): an hour after the later of the
+          // stall and the session's last turn end, it is sent anyway, in case the turn is hung or the session reads as
+          // working for good; the receiver still drops it if a turn really is running.
+          if (working === true && now - Math.max(ep.idleStartMs, lastTurnEnd) < WORKING_HOLD_MAX_MS) continue;
+        }
         const w = mintWake(ep, attempt, now, this.d.intervalMs);
         if (!this.record(key, w as WakeIntent & Record<string, unknown>)) continue; // the intent must be durable before the wake goes out
         let out: ClaimOutcome;
-        try { out = await this.d.claim({ conversationKey: key, action: 'restart-inject', payload: { text: wakeBrief(ep, w.id) } }); } catch (err) { out = { outcome: 'rejected', reason: `claim-error:${(err as Error).message ?? 'x'}`.slice(0, 120) }; }
+        try { out = await this.d.claim({ conversationKey: key, action: 'restart-inject', payload: { text: wakeBrief(ep, w.id) } }); } catch (err) {
+          // The claim threw (a lost reply): the wake may have gone out. It stays minted, is never resent, and its
+          // check-back settles it like a sent wake (a turn end after it means it landed).
+          const at = this.now();
+          if (this.record(key, { ...w, state: 'minted', reason: `claim-unconfirmed:${(err as Error)?.message ?? 'x'}`.slice(0, 120), sentAt: at, checkBackAt: at + this.d.intervalMs } as WakeIntent & Record<string, unknown>)) this.evidence(key, w as WakeIntent & Record<string, unknown>, 'wake-unconfirmed');
+          continue;
+        }
         const v = claimVerdict(out);
         const at = this.now();
         const deferred = !v.sent && /next-action-not-allowed/.test(v.reason ?? '');
-        this.record(key, { ...w, state: v.sent ? 'sent' : deferred ? 'declined' : 'refused', reason: v.reason, sentAt: at, checkBackAt: at + this.d.intervalMs, ...(v.sent ? {} : { refusedAt: at }) });
+        if (this.record(key, { ...w, state: v.sent ? 'sent' : deferred ? 'declined' : 'refused', reason: v.reason, sentAt: at, checkBackAt: at + this.d.intervalMs, ...(v.sent ? {} : { refusedAt: at }) })) {
+          this.evidence(key, w as WakeIntent & Record<string, unknown>, v.sent ? 'wake-sent' : deferred ? 'wake-declined' : 'wake-refused');
+        }
         if (v.sent) sent++; else refused++;
       }
       return { sent, refused, checkedBack };

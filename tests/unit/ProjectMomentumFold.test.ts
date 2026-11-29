@@ -98,7 +98,7 @@ describe('foldProjectMomentum — wait judgments (S4)', () => {
   it('an unjudged wait holds its nodes, so they are not runnable', () => {
     const v = foldProjectMomentum(KEY, [rec('milestone-node', nodeBody('a')), rec('momentum-wait', waitBody())]);
     expect(v.nodes[0]).toMatchObject({ heldByWait: true, runnable: false });
-    expect(v.waits[0].standing).toEqual({ ended: false, blockedNodes: ['a'], unjudged: true });
+    expect(v.waits[0].standing).toEqual({ ended: false, blockedNodes: ['a'], unjudged: true, recheckAt: null });
   });
 
   it('a judge verdict of not-blocking for the current revision ends the wait and frees the node', () => {
@@ -112,9 +112,30 @@ describe('foldProjectMomentum — wait judgments (S4)', () => {
   it('a verdict for an older wait revision no longer counts once the project revises the wait', () => {
     const w1 = rec('momentum-wait', waitBody());
     const rev1 = `${(w1.data.hlc as { physical: number }).physical}.0.m1`;
-    const v = foldProjectMomentum(KEY, [rec('milestone-node', nodeBody('a')), w1, rec('wait-judgment', { waitId: 'w1', waitRevision: rev1, dispositions: { a: 'not-blocking' } }, 'judge'), rec('momentum-wait', waitBody({ objective: 'new reason' }))]);
+    const v = foldProjectMomentum(KEY, [rec('milestone-node', nodeBody('a')), w1, rec('wait-judgment', { waitId: 'w1', waitRevision: rev1, dispositions: { a: 'not-blocking' } }, 'judge'), rec('momentum-wait', waitBody({ objective: 'new reason', evidence: [{ type: 'pr', ref: '2' }] }))]);
     expect(v.waits[0].standing.unjudged).toBe(true);
     expect(v.nodes[0].runnable).toBe(false);
+  });
+
+  it('a wait filed again unchanged after the judge ended it covers nothing until judged (§4.1)', () => {
+    const w1 = rec('momentum-wait', waitBody());
+    const rev1 = `${(w1.data.hlc as { physical: number }).physical}.0.m1`;
+    const ended = rec('wait-judgment', { waitId: 'w1', waitRevision: rev1, dispositions: { a: 'not-blocking' } }, 'judge');
+    const same = foldProjectMomentum(KEY, [rec('milestone-node', nodeBody('a')), w1, ended, rec('momentum-wait', waitBody({ objective: 'still waiting, honest' }))]);
+    expect(same.waits[0].standing.unjudged).toBe(true);
+    expect(same.nodes[0].runnable).toBe(true);
+    // The same evidence under a new wait id is the same wait.
+    const renamed = foldProjectMomentum(KEY, [rec('milestone-node', nodeBody('a')), w1, ended, rec('momentum-wait', waitBody({ waitId: 'w2' }))]);
+    expect(renamed.nodes[0].runnable).toBe(true);
+    // Holding another node too: the released node stays uncovered, the new one is held until the first look.
+    const wider = foldProjectMomentum(KEY, [rec('milestone-node', nodeBody('a')), rec('milestone-node', nodeBody('b')), w1, ended, rec('momentum-wait', waitBody({ holds: ['a', 'b'] }))]);
+    expect(wider.nodes.find((n) => n.nodeId === 'a')!.runnable).toBe(true);
+    expect(wider.nodes.find((n) => n.nodeId === 'b')!.runnable).toBe(false);
+    // Repeating the evidence ref, or new evidence the ended look didn't see: the same ref repeated is still a subset.
+    const dup = foldProjectMomentum(KEY, [rec('milestone-node', nodeBody('a')), w1, ended, rec('momentum-wait', waitBody({ evidence: [{ type: 'pr', ref: '1' }, { type: 'pr', ref: '1' }] }))]);
+    expect(dup.nodes[0].runnable).toBe(true);
+    const fresh = foldProjectMomentum(KEY, [rec('milestone-node', nodeBody('a')), w1, ended, rec('momentum-wait', waitBody({ evidence: [{ type: 'pr', ref: '1' }, { type: 'pr', ref: '2' }] }))]);
+    expect(fresh.nodes[0].runnable).toBe(false);
   });
 
   it('a session’s own verdict without a recorded outage counts for nothing', () => {

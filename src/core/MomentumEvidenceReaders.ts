@@ -61,12 +61,19 @@ export function createEvidenceReaders(s: EvidenceReaderSeams): Partial<Record<De
       if (!PR_RE.test(ref)) return { ok: false, reason: 'bad-ref' };
       if (!s.gh) return { ok: false, reason: 'no-github-runner' };
       try {
-        const r = await withTimeout(s.gh(['pr', 'view', ref, '--repo', s.repo, '--json', 'state,mergedAt,headRefOid']), timeout);
+        const r = await withTimeout(s.gh(['pr', 'view', ref, '--repo', s.repo, '--json', 'state,mergedAt,headRefOid,commits']), timeout);
         if (r.code !== 0) return { ok: false, reason: 'gh-failed' };
-        const j = JSON.parse(r.stdout) as { state?: string; mergedAt?: string | null; headRefOid?: string };
+        const j = JSON.parse(r.stdout) as { state?: string; mergedAt?: string | null; headRefOid?: string; commits?: Array<{ oid?: string; authors?: Array<{ login?: unknown; email?: unknown }> }> };
         const state = String(j.state ?? '');
         if (!['OPEN', 'CLOSED', 'MERGED'].includes(state)) return { ok: false, reason: 'unknown-state' };
-        return { ok: true, state: state.toLowerCase(), fingerprint: `${state}:${j.headRefOid ?? ''}`, terminal: state !== 'OPEN' };
+        // The head commit's author (§6: progress is a push by the project's own identity, not churn on a shared PR).
+        // Kept out of the fingerprint, so every stored fingerprint and artifact hash keeps its STATE:HEAD format.
+        const head = j.headRefOid ? (j.commits ?? []).find((c) => c.oid === j.headRefOid) : undefined; // exact head only: never guessed
+        // The author's GitHub login, or (an email no account links has no login) the author's email, lower-cased.
+        const login = head?.authors?.map((a) => a.login).find((l): l is string => typeof l === 'string' && l.length > 0);
+        const email = head?.authors?.map((a) => a.email).find((l): l is string => typeof l === 'string' && /^[^\s@:]{1,64}@[^\s@:]{1,190}$/.test(l));
+        const headAuthor = login ? login.replace(/[^A-Za-z0-9_.\[\]-]/g, '').slice(0, 60) : email ? email.toLowerCase().slice(0, 254) : '';
+        return { ok: true, state: state.toLowerCase(), fingerprint: `${state}:${j.headRefOid ?? ''}`, terminal: state !== 'OPEN', headAuthor };
       } catch (e) {
         return { ok: false, reason: (e as Error).message === 'timeout' ? 'timeout' : 'unparseable' };
       }

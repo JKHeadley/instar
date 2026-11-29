@@ -35,6 +35,32 @@ describe('latestJudgments', () => {
     const m = latestJudgments([outage(), j({ dispositions: { n1: 'not-blocking' }, outageId: 1 }, 'project-session'), j({ dispositions: { n1: 'couldnt-check' }, couldNotCheck: 'timeout' }, 'judge')], KEY, rev, NOW);
     expect(m.get('w1')!.selfJudged).toBe(true);
   });
+  it('a judge couldn’t-check never replaces a settled judge ruling; it only moves the recheck', () => {
+    const m = latestJudgments([j({ dispositions: { n1: 'not-blocking' } }), j({ dispositions: { n1: 'couldnt-check' }, couldNotCheck: 'timeout', recheckAt: '2026-11-29T02:00:00Z' })], KEY, rev, NOW);
+    expect(m.get('w1')!.dispositions).toEqual({ n1: 'not-blocking' });
+    expect(m.get('w1')!.recheckAt).toBe('2026-11-29T02:00:00Z');
+  });
+  it('an objective-only ruling is provisional: never settled, and the next couldn’t-check replaces it (unknown again)', () => {
+    const one = latestJudgments([j({ dispositions: { n1: 'blocks' }, objectiveOnly: true })], KEY, rev, NOW);
+    expect(one.get('w1')!.everSettled).toBe(false);
+    const two = latestJudgments([j({ dispositions: { n1: 'blocks' }, objectiveOnly: true }), j({ dispositions: { n1: 'couldnt-check' }, couldNotCheck: 'evidence-unreadable' })], KEY, rev, NOW);
+    expect(two.get('w1')!.couldNotCheck).toBe(true);
+    expect(two.get('w1')!.everSettled).toBe(false);
+    // An objective-only release stands through a later couldn't-check (releasing is the side that exposes a stall).
+    const rel = latestJudgments([j({ dispositions: { n1: 'not-blocking' }, objectiveOnly: true }), j({ dispositions: { n1: 'couldnt-check' }, couldNotCheck: 'evidence-unreadable' })], KEY, rev, NOW);
+    expect(rel.get('w1')!.dispositions).toEqual({ n1: 'not-blocking' });
+  });
+  it('a settled blocks ruling lapses after 3 looks in a row that could not read its evidence (unknown, never covered)', () => {
+    const cc = () => j({ dispositions: { n1: 'couldnt-check' }, couldNotCheck: 'evidence-unreadable' });
+    const two = latestJudgments([j({ dispositions: { n1: 'blocks' } }), cc(), cc()], KEY, rev, NOW);
+    expect(two.get('w1')!.dispositions).toEqual({ n1: 'blocks' });
+    const three = latestJudgments([j({ dispositions: { n1: 'blocks' } }), cc(), cc(), cc()], KEY, rev, NOW);
+    expect(three.get('w1')!.couldNotCheck).toBe(true);
+    expect(three.get('w1')!.everSettled).toBe(false);
+    // Other couldn't-check reasons (a judge timeout) never make a settled ruling lapse.
+    const timeouts = latestJudgments([j({ dispositions: { n1: 'blocks' } }), ...[1, 2, 3].map(() => j({ dispositions: { n1: 'couldnt-check' }, couldNotCheck: 'timeout' }))], KEY, rev, NOW);
+    expect(timeouts.get('w1')!.dispositions).toEqual({ n1: 'blocks' });
+  });
   it('drops a record with an invalid disposition or another writer role', () => {
     expect(latestJudgments([j({ dispositions: { n1: 'maybe' } })], KEY, rev, NOW).size).toBe(0);
     expect(latestJudgments([j({ dispositions: { n1: 'not-blocking' } }, 'server')], KEY, rev, NOW).size).toBe(0);
