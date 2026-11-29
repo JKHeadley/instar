@@ -12,7 +12,7 @@ import http from 'node:http';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { SafeFsExecutor } from '../../../src/core/SafeFsExecutor.js';
 import {
-  EVIDENCE_FILE, RESULT_FILE, attemptBranch, buildClaudeSandboxSettings, buildSandboxRuntimeSettings, confinedEnv, credentialReadDenies, isToolingPath, nodeInstallReadAllows,
+  EVIDENCE_FILE, RESULT_FILE, attemptBranch, buildClaudeSandboxSettings, buildSandboxRuntimeSettings, confinedEnv, confinedNodeBinDir, credentialReadDenies, isToolingPath, nodeInstallReadAllows,
   pathSlug, resolveExecuteConfig, systemTempDenies, systemTempRoots, testRunnerSemaphoreFiles, CANARY_PROBE_DETAIL_BUDGET, CLAUDE_CONFINED_PERMISSION_ARGS, clampProbeDetail, confinedCacheEnv, effectiveLatchUntil, CANARY_VERSION,
 } from '../../../src/feedback-factory/execute/executePolicy.js';
 import { ChangeSetError, applyChangeSet, buildChangeSet, claudeDirBreach, checkSpecDraft, credentialShaped, secretGate, readBaseFile, addsCredentialShape, sourcePaths, testEntries, toolingPathsTouched } from '../../../src/feedback-factory/execute/changeSet.js';
@@ -183,11 +183,34 @@ describe('policy', () => {
   });
 
   it('confined environment drops every credential-shaped variable', () => {
-    const env = confinedEnv({ PATH: '/bin', HOME: '/u', GH_TOKEN: 'x', MY_API_KEY: 'y', INSTAR_AUTH_TOKEN: 'z', SSH_AUTH_SOCK: '/s' } as NodeJS.ProcessEnv, { TMPDIR: '/t', SOME_SECRET: 'no' });
+    const env = confinedEnv({ PATH: '/bin', HOME: '/u', GH_TOKEN: 'x', MY_API_KEY: 'y', INSTAR_AUTH_TOKEN: 'z', SSH_AUTH_SOCK: '/s' } as NodeJS.ProcessEnv, { TMPDIR: '/t', SOME_SECRET: 'no' }, '/nonexistent/bin/node');
     expect(env).toMatchObject({ PATH: '/bin', HOME: '/u', TMPDIR: '/t', GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' });
     for (const k of ['GH_TOKEN', 'MY_API_KEY', 'INSTAR_AUTH_TOKEN', 'SSH_AUTH_SOCK', 'SOME_SECRET']) expect(env[k]).toBeUndefined();
     expect(isCredentialEnvName('CLAUDE_CODE_OAUTH_TOKEN')).toBe(true);
     expect(isCredentialEnvName('PATH')).toBe(false);
+  });
+
+  it('confined PATH finds the running Node install first, by its real path (the one the sandbox re-allows)', () => {
+    // Studio 2026-11-28: the server ran a node symlink into runtime v24, while /opt/homebrew/bin/node
+    // linked to runtime v22 under the read-denied home, so every confined probe said "node: command not found".
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'confined-node-'));
+    try {
+      const realBin = path.join(root, 'runtime', 'node-v24', 'bin');
+      fs.mkdirSync(realBin, { recursive: true });
+      fs.writeFileSync(path.join(realBin, 'node'), '');
+      const linkDir = path.join(root, 'agent', 'bin');
+      fs.mkdirSync(linkDir, { recursive: true });
+      fs.symlinkSync(path.join(realBin, 'node'), path.join(linkDir, 'node'));
+      const realDir = fs.realpathSync(realBin);
+      expect(confinedNodeBinDir(path.join(linkDir, 'node'))).toBe(realDir);
+      const env = confinedEnv({ PATH: `/opt/homebrew/bin${path.delimiter}${realDir}${path.delimiter}/usr/bin` } as NodeJS.ProcessEnv, {}, path.join(linkDir, 'node'));
+      // First, and not duplicated further down.
+      expect(env.PATH.split(path.delimiter)).toEqual([realDir, '/opt/homebrew/bin', '/usr/bin']);
+      // No real path: the inherited PATH is kept as it was.
+      expect(confinedEnv({ PATH: '/bin' } as NodeJS.ProcessEnv, {}, path.join(root, 'missing', 'node')).PATH).toBe('/bin');
+    } finally {
+      SafeFsExecutor.safeRmSync(root, { recursive: true, force: true, operation: 'execute-units confined-node-path' });
+    }
   });
 
   it('branch and directory names stay inside the safe charset and short', () => {
