@@ -33,3 +33,8 @@ Independent source and focused-plan review concurs with frozen manifest 21b4d68e
 **Reviewer:** /root/main_search_failure_review
 
 The reviewer independently inspected the three fixture changes and full focused plan before execution. A fresh final-artifact concurrence will be obtained for the exact final bytes after actual results are recorded. Historical review metadata is preserved.
+
+**Repair-lane second pass (2026-11-28):** echo-pipeline-strategy, an independent read and a re-read of the 2026-11-27 dissent on restored release fragments, CONCUR at staged tree `ffc5202fdc3a2872f3514c639b57d7b5f602f33e`.
+- After merging current main, no consumed fragment returns.
+- The two `.gitleaks.toml` allowlist entries are fully anchored SHA-256 fixture checksums, not credentials.
+
