@@ -262,6 +262,9 @@ export const DP_CARTOGRAPHER_SUMMARY_AUTHOR = 'cartographer-summary-author';
 /** Uncertain Telegram delivery → read-only diagnosis, never replay authority. */
 export const DP_TELEGRAM_ORIGIN_RECOVERY = 'telegram-origin-recovery';
 
+/** Project Momentum: a referenced exchange in the project's own topic → still-waiting / resolved / couldn't-check (signal only). */
+export const DP_MOMENTUM_WAIT_CHECK = 'momentum-wait-check';
+
 /** Project spec + referenced committed files → drift signal. */
 export const DP_PROJECT_DRIFT_CHECK = 'project-drift-check';
 
@@ -570,6 +573,16 @@ export const PROVENANCE_COVERAGE: ReadonlyArray<ProvenanceCoverageEntry> = [
   //    tool-authored text → content-bearing. ─────────────────────────────────
 
   // — Sentinels —
+  {
+    decisionPoint: DP_MOMENTUM_WAIT_CHECK,
+    component: 'momentum-wait-check',
+    status: 'wired',
+    volumeClass: 'budget:720',
+    contentClass: 'content-bearing',
+    gradingPosture: 'measurement-only',
+    gradingReason: 'The answer only asks the judge to look sooner; its correctness is settled by the later wait-judgment and by what happened when the wait ended (spec §5.4), not at this call.',
+    reason: 'Closed three-way answer over the project\'s own topic messages; provenance stores the prompt identity and size, never the message text.',
+  },
   {
     decisionPoint: DP_INPUT_GUARD,
     component: 'InputGuard',

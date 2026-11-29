@@ -28,6 +28,8 @@ export interface ProjectMomentumRouteDeps {
   syncOn: () => boolean;
   readUnion: () => MomentumUnionRead;
   bearerOk: (req: Request) => boolean;
+  /** The wait-check service's last pass, or null when the service isn't running. */
+  waitCheckStatus?: () => import('../core/MomentumWaitCheckService.js').MomentumWaitCheckStatus | null;
 }
 
 export interface NeutralMomentumView {
@@ -66,6 +68,16 @@ export function neutralView(v: ProjectMomentumView): NeutralMomentumView {
 }
 
 export function mountProjectMomentumRoutes(router: Router, deps: ProjectMomentumRouteDeps): void {
+  // The wait-check service's last pass (spec §4.2). Registered before the `:key` routes. Agent bearer or owner only;
+  // it carries wait ids, source ids and reasons, never a message body.
+  router.get('/work/projects/momentum/wait-check', (req: Request, res: Response) => {
+    res.set('Cache-Control', 'no-store');
+    if (!deps.enabled()) { res.status(503).json({ error: 'project-momentum-off' }); return; }
+    if (needsViewer(req, deps.bearerOk) !== 'owner') { res.status(403).json({ error: 'momentum-not-permitted' }); return; }
+    const s = deps.waitCheckStatus ? deps.waitCheckStatus() : null;
+    if (!s) { res.status(503).json({ error: 'wait-check-not-running', detail: 'The wait-check service runs on the Chief of Staff lease holder once the feature is on.' }); return; }
+    res.json({ ...s, lastPassAt: s.lastPassAt ? new Date(s.lastPassAt).toISOString() : null });
+  });
   router.get('/work/projects/:key/momentum', (req: Request, res: Response) => {
     res.set('Cache-Control', 'no-store');
     if (!deps.enabled()) {

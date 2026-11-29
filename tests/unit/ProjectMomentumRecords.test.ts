@@ -155,6 +155,18 @@ describe('ProjectMomentumRecords — envelope schema', () => {
     expect((out.body as Record<string, unknown>).runnable).toBeUndefined();
   });
 
+  it('accepts a spend block only under the agent-wide key, with a strict body', () => {
+    const spend = { day: '2026-11-29', blockId: 'b-1', holder: 'm1', component: 'momentum-wait-check', reservedCents: 10, usedCents: null, settled: false };
+    const rec = (over: Record<string, unknown> = {}) => ({ recordType: 'momentum-spend', writerRole: 'server', conversationKey: 'momentum:spend', recordKey: 'momentum-spend:2026-11-29:b-1', op: 'put', body: spend, ...over });
+    expect(projectMomentumStoreSchema.validate(rec(), ctx)).not.toBeNull();
+    expect(projectMomentumStoreSchema.validate(rec({ conversationKey: KEY }), ctx)).toBeNull();
+    expect(projectMomentumStoreSchema.validate(rec({ body: { ...spend, reservedCents: -1 } }), ctx)).toBeNull();
+    expect(projectMomentumStoreSchema.validate(rec({ body: { ...spend, component: 'other' } }), ctx)).toBeNull();
+    expect(((projectMomentumStoreSchema.validate(rec({ body: { ...spend, extra: 1 } }), ctx) as Record<string, unknown>).body as Record<string, unknown>).extra).toBeUndefined();
+    // and no other type may use the agent-wide key
+    expect(projectMomentumStoreSchema.validate(base({ conversationKey: 'momentum:spend', body: node({ conversationKey: undefined as never }) }), ctx)).toBeNull();
+  });
+
   it('refuses deletes (compaction is additive, §1)', () => {
     expect(projectMomentumStoreSchema.validate(base({ op: 'delete' }), ctx)).toBeNull();
   });

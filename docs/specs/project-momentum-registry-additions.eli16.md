@@ -18,7 +18,7 @@ There is no pilot. First, a throwaway test agent replays our past stalls and a s
 
 ## Main trade-offs
 
-It costs some quota to check waits often. Justin's view is that waiting too long between checks wastes far more. The judge can wake projects and mark steps done, so it is tested against what the old stopgap would have done before it runs on real projects. Other agents get it only after Echo's results pass the usual review.
+It costs some quota to check waits often. Justin's view is that waiting too long between checks wastes far more. Most checks cost nothing, because the server reads things like a pull request or a test run directly. Only a message goes to a small, cheap model (GPT Luna), and that model sees only messages in the project's own conversation. A quota wait clears when the account it names has room again. Instar can't yet measure each project's own share of quota, so that comes in a later step. The judge can wake projects and mark steps done, so it is tested against what the old stopgap would have done before it runs on real projects. Other agents get it only after Echo's results pass the usual review.
 
 ## How it gets built
 

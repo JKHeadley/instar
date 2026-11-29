@@ -1971,6 +1971,8 @@ export class AgentServer {
     ownedRepos?: () => import('./ownedRepoRoutes.js').OwnedRepoRouteDeps | null;
     /** Project Momentum complete union read (docs/specs/project-momentum-registry-additions.md §1); absent ⇒ the read route answers incomplete. */
     projectMomentumUnion?: () => import('../core/ProjectMomentumUnion.js').MomentumUnionRead;
+    /** Project Momentum wait-check service (spec §4.2); absent while the feature is off. */
+    projectMomentumWaitCheck?: import('../core/MomentumWaitCheckService.js').MomentumWaitCheckService;
     /** identity-security piece 2b: the owner record on this machine (GET /owner-record). */
     ownerRecord?: () => import('./ownerRecordRoutes.js').OwnerRecordRouteDeps | null;
     /** Work Board (docs/specs/work-board-asks.md): the runtime (null while off) and the seams it reads late. */
@@ -7222,6 +7224,7 @@ export class AgentServer {
       diskSteward: options.diskSteward ?? null,
       ownedRepos: options.ownedRepos ?? null,
       projectMomentumUnion: options.projectMomentumUnion ?? null,
+      projectMomentumWaitCheck: options.projectMomentumWaitCheck ?? null,
       ownerRecord: options.ownerRecord ?? null,
       workBoard: options.workBoard ?? null,
       workBoardLate: options.workBoardLate ?? null,

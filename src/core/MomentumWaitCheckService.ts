@@ -1,0 +1,159 @@
+/**
+ * The Project Momentum wait-check service (docs/specs/project-momentum-registry-additions.md §4.2).
+ *
+ * It runs inside the Instar server on the Chief of Staff lease holder, independent of any session.
+ * Each tick it reads the complete momentum union, folds every enrolled project's waits, skips
+ * owner-paused projects, and runs one wait-check pass. A tick that finds the union incomplete does
+ * nothing and reports couldn't-check, never "all clear".
+ *
+ * This slice (S3) only produces signals. Its outcome is which waits the judge should look at now,
+ * which quota waits cleared, which sources could not be checked, and outage notes. The judge (S4)
+ * and the wakes (S6) consume it. No record is written here, and no project is woken or paused.
+ *
+ * message-ref evidence is read only when the message sits in the project's own Telegram topic.
+ * That is the project's own audience. Any other reference is couldn't-check, because no
+ * project-audience check exists for foreign conversations.
+ */
+import { runWaitCheckPass, newWaitCheckState, type EvidenceReaders, type WaitCheckOutcome, type SourceReading } from './MomentumWaitCheck.js';
+import { foldProjectMomentum } from './ProjectMomentumFold.js';
+import type { MomentumUnionRead } from './ProjectMomentumUnion.js';
+import { buildChangePrompt, parseChangeAnswer, fingerprintOf } from './MomentumSmallModelCheck.js';
+import { DEFAULT_WAIT_CHECK, type WaitCheckConfig } from './MomentumWaitSchedule.js';
+import type { MomentumSpendLedger } from './MomentumSpendLedger.js';
+import { LlmQueueAdmissionError } from '../monitoring/LlmQueue.js';
+
+/** Booked per small-model call against the spend blocks (the provider reports tokens, not cost). */
+export const WAIT_CHECK_CALL_CENTS = 0.25;
+
+export interface MomentumWaitCheckServiceDeps {
+  enabled: () => boolean;
+  holdsLease: () => boolean;
+  readUnion: () => MomentumUnionRead;
+  isOwnerPaused: (conversationKey: string) => boolean;
+  deterministicReaders: EvidenceReaders['deterministic'];
+  /** The referenced Telegram message and the messages after it in the same topic (oldest first), or null when the anchor is unknown. */
+  readTelegramThread: (topicId: number, messageId: number) => Array<{ text: string; fromUser: boolean; timestamp: string }> | null;
+  /** The metered small-model call (Momentum's own LlmQueue component), or null when unavailable. */
+  smallModel: ((prompt: string) => Promise<string>) | null;
+  /** Fenced spend blocks (§4.2). A call runs only after its block is durable; no ledger means no small-model calls. */
+  spend: Pick<MomentumSpendLedger, 'reserve' | 'charge' | 'settleAll' | 'reset'> | null;
+  cfg?: WaitCheckConfig;
+  maxSourcesPerPass?: number;
+  now?: () => number;
+  log?: (msg: string) => void;
+}
+
+export interface MomentumWaitCheckStatus {
+  lastPassAt: number | null;
+  lastPassComplete: boolean | null;
+  lastReason: string | null;
+  outcomes: WaitCheckOutcome[];
+  outageNotes: string[];
+  /** Projects left out of the pass: owner-paused, or with a pause state that could not be read. */
+  skipped: Array<{ conversationKey: string; reason: 'owner-paused' | 'pause-unreadable' }>;
+}
+
+const MSG_REF_RE = /^telegram:(\d{1,15})\/(\d{1,15})$/;
+
+export class MomentumWaitCheckService {
+  private state = newWaitCheckState();
+  private timer: ReturnType<typeof setInterval> | null = null;
+  private ticking = false;
+  private status: MomentumWaitCheckStatus = { lastPassAt: null, lastPassComplete: null, lastReason: null, outcomes: [], outageNotes: [], skipped: [] };
+  /** The objective behind each (project, message-ref) pair, set per pass. */
+  private refObjective = new Map<string, string>();
+
+  constructor(private readonly d: MomentumWaitCheckServiceDeps) {}
+
+  start(): void {
+    if (this.timer) return;
+    const every = (this.d.cfg ?? DEFAULT_WAIT_CHECK).intervalMs;
+    this.timer = setInterval(() => { void this.tick(); }, every);
+    this.timer.unref?.();
+  }
+
+  stop(): void { if (this.timer) clearInterval(this.timer); this.timer = null; }
+
+  getStatus(): MomentumWaitCheckStatus { return this.status; }
+
+  async tick(): Promise<MomentumWaitCheckStatus> {
+    const now = this.d.now ? this.d.now() : Date.now();
+    if (this.ticking) return this.status;
+    if (!this.d.enabled() || !this.d.holdsLease()) {
+      // Not running here: drop the in-memory schedule and stop serving an old pass as current.
+      if (this.status.lastPassAt !== null) {
+        this.state = newWaitCheckState();
+        this.d.spend?.reset();
+        this.status = { lastPassAt: null, lastPassComplete: null, lastReason: this.d.enabled() ? 'not-lease-holder' : 'off', outcomes: [], outageNotes: [], skipped: [] };
+      }
+      return this.status;
+    }
+    this.ticking = true;
+    try {
+      const read = this.d.readUnion();
+      if (!read.complete) {
+        this.status = { ...this.status, lastPassAt: now, lastPassComplete: false, lastReason: read.reason ?? 'read-failed' };
+        return this.status;
+      }
+      // Projects are the conversations with tree or wait records; agent-wide records (spend) are not projects.
+      const keys = [...new Set(read.entries.filter((e) => e.data.recordType === 'milestone-node' || e.data.recordType === 'momentum-wait').map((e) => String(e.data.conversationKey ?? '')).filter(Boolean))];
+      this.refObjective.clear();
+      const skipped: MomentumWaitCheckStatus['skipped'] = [];
+      const projects = keys.map((key) => {
+        const view = foldProjectMomentum(key, read.entries);
+        let paused = true; // an unreadable pause state skips the project (no checks), the safe side, and is reported
+        try {
+          paused = this.d.isOwnerPaused(key);
+          if (paused) skipped.push({ conversationKey: key, reason: 'owner-paused' });
+        } catch {
+          skipped.push({ conversationKey: key, reason: 'pause-unreadable' });
+        }
+        for (const w of view.waits) for (const ev of w.evidence) {
+          const k = `${key}\u0000${ev.ref}`;
+          if (ev.type === 'message-ref' && !this.refObjective.has(k)) this.refObjective.set(k, w.objective);
+        }
+        return { conversationKey: key, waits: view.waits, ownerPaused: paused };
+      });
+      const readers: EvidenceReaders = { deterministic: this.d.deterministicReaders, smallModel: (input) => this.readMessageRef(input.ref, input.conversationKey) };
+      let passResult: Awaited<ReturnType<typeof runWaitCheckPass>>;
+      try {
+        passResult = await runWaitCheckPass({ projects, readers, state: this.state, now, cfg: this.d.cfg, maxSources: this.d.maxSourcesPerPass ?? 50 });
+      } finally {
+        this.d.spend?.settleAll(); // settle open blocks at the end of every pass
+      }
+      const { outcomes, outageNotes } = passResult;
+      const unreadable = skipped.some((s) => s.reason === 'pause-unreadable');
+      // A pass that had to skip projects it couldn't classify is not complete: "no outcomes" must never read as "nothing waiting".
+      this.status = { lastPassAt: now, lastPassComplete: !unreadable, lastReason: unreadable ? 'pause-unreadable' : null, outcomes, outageNotes, skipped };
+      for (const n of outageNotes) this.d.log?.(`[project-momentum] evidence source down: ${n}`);
+      return this.status;
+    } catch (e) {
+      this.status = { ...this.status, lastPassAt: now, lastPassComplete: false, lastReason: `pass-failed:${(e as Error).message ?? 'unknown'}`.slice(0, 160) };
+      return this.status;
+    } finally {
+      this.ticking = false;
+    }
+  }
+
+  private async readMessageRef(ref: string, conversationKey: string): Promise<SourceReading> {
+    const m = MSG_REF_RE.exec(ref);
+    const objective = this.refObjective.get(`${conversationKey}\u0000${ref}`);
+    if (!m || objective === undefined) return { ok: false, reason: 'bad-ref' };
+    if (conversationKey !== `telegram:${m[1]}`) return { ok: false, reason: 'outside-project-audience' };
+    const thread = this.d.readTelegramThread(Number(m[1]), Number(m[2]));
+    if (!thread || thread.length === 0) return { ok: false, reason: 'message-not-found' };
+    if (!this.d.smallModel) return { ok: false, reason: 'no-small-model' };
+    if (!this.d.spend || !this.d.spend.reserve('momentum-wait-check', WAIT_CHECK_CALL_CENTS)) return { ok: false, reason: 'no-spend-block' };
+    const evidence = { messages: thread.map((x) => ({ author: x.fromUser ? 'person' : 'agent', at: x.timestamp, text: x.text })) };
+    const { prompt } = buildChangePrompt(objective, evidence);
+    try {
+      const raw = await this.d.smallModel(prompt);
+      this.d.spend.charge('momentum-wait-check', WAIT_CHECK_CALL_CENTS);
+      return parseChangeAnswer(raw, fingerprintOf(evidence));
+    } catch (e) {
+      // A call the queue refused never ran and costs nothing; any other failure may have cost something, so count it.
+      if (!(e instanceof LlmQueueAdmissionError)) this.d.spend.charge('momentum-wait-check', WAIT_CHECK_CALL_CENTS);
+      return { ok: false, reason: 'small-model-failed' }; // admission refusals and provider errors are couldn't-check
+    }
+  }
+}

@@ -154,6 +154,7 @@ export const COMPONENT_CATEGORY: Readonly<Record<string, ComponentCategory>> = {
   'correction-class-review': 'reflector', // standards/process class review proposal for each correction
   'completion-claim-verify': 'reflector', // observe-only completion evidence assessment
   'telegram-origin-recovery': 'reflector', // diagnose unknown acceptance; never authorizes retries
+  'momentum-wait-check': 'sentinel',     // Project Momentum: has a referenced exchange changed? (signal only; docs/specs/project-momentum-registry-additions.md §4.2)
   'mentor-stage-b': 'reflector',         // classify mentor signals → forensic findings
   'skillLearning.drafter': 'sentinel',   // skill-learning arbiter + drafter (capable tier; docs/specs/skill-learning-sentinel.md §3.3-3.5)
   'skillLearning.reviewer': 'sentinel',  // skill-learning cross-family v1 reviewer (§3.5 table)

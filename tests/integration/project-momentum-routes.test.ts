@@ -11,7 +11,7 @@ import type { MomentumUnionRead } from '../../src/core/ProjectMomentumUnion.js';
 const KEY = 'telegram:150870';
 const TOKEN = 'test-token';
 
-function app(opts: { enabled: boolean; read: MomentumUnionRead; syncOn?: boolean; dashboard?: boolean }) {
+function app(opts: { enabled: boolean; read: MomentumUnionRead; syncOn?: boolean; dashboard?: boolean; waitCheck?: unknown }) {
   const a = express();
   if (opts.dashboard) a.use((_req, res, next) => { res.locals.dashboardScopedSession = true; next(); });
   const router = express.Router();
@@ -20,6 +20,7 @@ function app(opts: { enabled: boolean; read: MomentumUnionRead; syncOn?: boolean
     syncOn: () => opts.syncOn ?? true,
     readUnion: () => opts.read,
     bearerOk: (req) => req.header('authorization') === `Bearer ${TOKEN}`,
+    waitCheckStatus: () => (opts.waitCheck ?? null) as never,
   });
   a.use(router);
   return a;
@@ -82,5 +83,15 @@ describe('GET /work/projects/:key/momentum', () => {
     expect(res.status).toBe(200);
     expect(res.body.complete).toBe(false);
     expect(res.body.couldNotCheck).toEqual(['peer-stream-incomplete']);
+  });
+
+  it('serves the wait-check status to the owner or bearer, 503 when the service is not running, 403 otherwise', async () => {
+    const status = { lastPassAt: Date.parse('2026-11-29T00:30:00Z'), lastPassComplete: true, lastReason: null, outcomes: [], outageNotes: [] };
+    const ok = await request(app({ enabled: true, read: { complete: true, entries: [] }, waitCheck: status })).get('/work/projects/momentum/wait-check').set('Authorization', `Bearer ${TOKEN}`);
+    expect(ok.status).toBe(200);
+    expect(ok.body.lastPassAt).toBe('2026-11-29T00:30:00.000Z');
+    expect((await request(app({ enabled: true, read: { complete: true, entries: [] } })).get('/work/projects/momentum/wait-check').set('Authorization', `Bearer ${TOKEN}`)).status).toBe(503);
+    expect((await request(app({ enabled: true, read: { complete: true, entries: [] }, waitCheck: status })).get('/work/projects/momentum/wait-check')).status).toBe(403);
+    expect((await request(app({ enabled: false, read: { complete: true, entries: [] }, waitCheck: status })).get('/work/projects/momentum/wait-check').set('Authorization', `Bearer ${TOKEN}`)).status).toBe(503);
   });
 });

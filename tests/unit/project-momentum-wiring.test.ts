@@ -110,3 +110,29 @@ describe('Project Momentum wiring — S2 write routes', () => {
     expect(read('src/core/WriteDomainRegistry.ts')).toContain('project-momentum-record kind for POST /work/projects/:key/momentum/{nodes,waits}');
   });
 });
+
+describe('Project Momentum wiring — S3 wait-check service', () => {
+  it('server.ts builds the service only with the union reader, on Momentum’s own LlmQueue, and starts it', () => {
+    const src = read('src/commands/server.ts');
+    expect(src).toContain('if (_projectMomentumUnion) {');
+    expect(src).toContain("component: 'momentum-wait-check'");
+    expect(src).toContain('new _PmLlmQueue({ maxConcurrent: 2, interactiveReservePct: 0,');
+    expect(src).toContain('_projectMomentumWaitCheck.start();');
+    expect(src).toContain('projectMomentumWaitCheck: _projectMomentumWaitCheck');
+    expect(src).toContain('holdsLease: () => (leaseCoordinatorRef ? leaseCoordinatorRef.holdsLease() : true)');
+    // Read live, so turning the feature off stops the checks without a restart.
+    expect(src).toContain("enabled: () => liveConfig.get<boolean>('projectMomentum.enabled', false) === true,");
+    // Cost is booked at the estimate: the provider reports tokens, never a cost of 0.
+    expect(src).toContain('onUsage: (u) => reportUsage({ inputTokens: u.inputTokens ?? 0, outputTokens: u.outputTokens ?? 0 })');
+    expect(src).not.toMatch(/momentum-wait-check[\s\S]{0,1200}costCents: u\.costCents/);
+    // No utilisation figure is unknown, never room.
+    expect(src).toContain('room: room.usedPct === null ? null : !room.walled');
+    // Fenced spend blocks, written as momentum-spend records under the agent-wide key, passed to the service.
+    expect(src).toContain("type: 'momentum-spend', writerRole: 'server', conversationKey: _pmRecords.MOMENTUM_SPEND_KEY");
+    expect(src).toContain('spend: _pmSpend,');
+  });
+  it('routes expose the wait-check status', () => {
+    expect(read('src/server/routes.ts')).toContain('waitCheckStatus: () => ctx.projectMomentumWaitCheck?.getStatus() ?? null');
+    expect(read('src/server/AgentServer.ts')).toContain('projectMomentumWaitCheck: options.projectMomentumWaitCheck ?? null');
+  });
+});

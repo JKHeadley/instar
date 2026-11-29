@@ -63,6 +63,10 @@ const PENDING_BASELINE = [
   'skillLearning.drafter', 'skillLearning.reviewer',
   // conversation-graph-suggestions (2026-11-11): advice-only grouping proposals; graded by the owner's Accept/Reject taps until a bench task lands.
   'ConversationGraphSuggestions',
+  // project-momentum-registry-additions §4.2 (S3, 2026-11-28): signal-only change check over the project's own topic; it can only
+  // ask the judge to look sooner. Graded by its decision-quality seam (DP_MOMENTUM_WAIT_CHECK) against the later wait-judgment
+  // and the §10 replay on a throwaway agent, until a bench battery lands in the research tree. Off by default.
+  'momentum-wait-check',
   'ConversationSilenceJudge', // never-silent-conversation §3.7: its benchmark IS the held-out pane corpus that gates its actions (tracked CMT-1781); actions ship off until then
 ].sort();
 

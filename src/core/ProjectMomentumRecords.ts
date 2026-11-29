@@ -17,6 +17,9 @@ import { isValidConversationKey } from './ChiefOfStaffStore.js';
 export const PROJECT_MOMENTUM_RECORD_KIND = 'project-momentum-record';
 export const PROJECT_MOMENTUM_STORE_KEY = 'projectMomentum';
 
+/** The one agent-wide key: `momentum-spend` records belong to no project (spec §1, §4.2). */
+export const MOMENTUM_SPEND_KEY = 'momentum:spend';
+
 /** Who wrote a record. Stamped by the server from the route, never taken from the body (§1). */
 export type MomentumWriterRole = 'project-session' | 'judge' | 'server' | 'origin-runner' | 'chief-of-staff' | 'scheduler';
 
@@ -265,6 +268,21 @@ const KNOWN = ['recordType', 'writerRole', 'conversationKey', 'body'] as const;
  * conversation key are re-checked on every replica, so a peer can't land a record that a
  * route would have refused.
  */
+/** A `momentum-spend` block body (§4.2), strictly shaped; anything else is refused. */
+export function validateSpendBlock(b: unknown): Record<string, unknown> {
+  const o = b as Record<string, unknown>;
+  const ok = !!o && typeof o === 'object'
+    && typeof o.day === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(o.day)
+    && typeof o.blockId === 'string' && /^[A-Za-z0-9-]{1,64}$/.test(o.blockId)
+    && typeof o.holder === 'string' && o.holder.length > 0 && o.holder.length <= 128
+    && (o.component === 'momentum-wait-check' || o.component === 'momentum-judge')
+    && typeof o.reservedCents === 'number' && Number.isFinite(o.reservedCents) && o.reservedCents > 0 && o.reservedCents <= 100
+    && (o.usedCents === null || (typeof o.usedCents === 'number' && Number.isFinite(o.usedCents) && o.usedCents >= 0))
+    && typeof o.settled === 'boolean';
+  if (!ok) throw new MomentumValidationError('body', 'a spend block');
+  return { day: o.day, blockId: o.blockId, holder: o.holder, component: o.component, reservedCents: o.reservedCents, usedCents: o.usedCents, settled: o.settled };
+}
+
 export const projectMomentumStoreSchema: StoreFieldSchema = {
   knownFields: KNOWN as unknown as ReadonlyArray<string>,
   validate(raw: Readonly<Record<string, unknown>>, ctx: StoreValidateContext): Record<string, unknown> | null {
@@ -274,7 +292,8 @@ export const projectMomentumStoreSchema: StoreFieldSchema = {
     if (typeof type !== 'string' || !(type in WRITERS_BY_TYPE)) return null;
     const writer = raw.writerRole;
     if (typeof writer !== 'string' || !WRITERS_BY_TYPE[type as MomentumRecordType].includes(writer as MomentumWriterRole)) return null;
-    if (!isValidConversationKey(raw.conversationKey)) return null;
+    // Spend records sit under the fixed agent-wide key, and only they may.
+    if (type === 'momentum-spend' ? raw.conversationKey !== MOMENTUM_SPEND_KEY : !isValidConversationKey(raw.conversationKey)) return null;
     const body = raw.body;
     if (!body || typeof body !== 'object' || Array.isArray(body)) return null;
     let validatedBody: Record<string, unknown> = body as Record<string, unknown>;
@@ -282,6 +301,7 @@ export const projectMomentumStoreSchema: StoreFieldSchema = {
       // Replicate only the validated shape, so an unknown field never rides along to a future reader.
       if (type === 'milestone-node') validatedBody = validateNodeRevision(body) as unknown as Record<string, unknown>;
       if (type === 'momentum-wait') validatedBody = validateWait(body) as unknown as Record<string, unknown>;
+      if (type === 'momentum-spend') validatedBody = validateSpendBlock(body);
     } catch {
       return null;
     }

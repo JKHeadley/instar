@@ -2208,6 +2208,7 @@ export interface RouteContext {
   diskSteward?: (() => DiskStewardRouteDeps | null) | null;
   ownedRepos?: (() => OwnedRepoRouteDeps | null) | null;
   projectMomentumUnion?: (() => import('../core/ProjectMomentumUnion.js').MomentumUnionRead) | null;
+  projectMomentumWaitCheck?: import('../core/MomentumWaitCheckService.js').MomentumWaitCheckService | null;
   ownerRecord?: (() => OwnerRecordRouteDeps | null) | null;
   /** Work Board (docs/specs/work-board-asks.md): the runtime, null while off. Read lazily. */
   workBoard?: (() => import('../core/WorkBoardRuntime.js').WorkBoardRuntime | null) | null;
@@ -3535,6 +3536,7 @@ export function createRoutes(ctx: RouteContext): Router {
     enabled: () => projectMomentumEnabled(ctx.config),
     syncOn: () => (ctx.config as { multiMachine?: { stateSync?: { projectMomentum?: { enabled?: boolean } } } }).multiMachine?.stateSync?.projectMomentum?.enabled !== false,
     readUnion: () => (ctx.projectMomentumUnion ? ctx.projectMomentumUnion() : { complete: false, entries: [], reason: 'read-failed' }),
+    waitCheckStatus: () => ctx.projectMomentumWaitCheck?.getStatus() ?? null,
     // An agent with no auth token configured has no bearer: never hand every caller the neutral view.
     bearerOk: (req) => !!ctx.config.authToken && bearerMatches(req, ctx.config.authToken),
   });
