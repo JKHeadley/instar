@@ -845,7 +845,8 @@ import { isRelayChainLoop } from '../messaging/MessageRouter.js';
 import { buildResentNotice, isValidMessageId } from '../threadline/InboundIdLedger.js';
 import { recordDuplicateAck, projectInboundRow } from '../threadline/inboundIdLedgerWiring.js';
 import { ScopeCoherenceTracker } from '../core/ScopeCoherenceTracker.js';
-import type { ScopeCoherenceState } from '../core/ScopeCoherenceTracker.js';
+import { ScopeCoherenceStore } from '../core/ScopeCoherenceStore.js';
+import { isValidSessionId } from '../core/scopeCoherenceRules.js';
 import type { HookEventReceiver } from '../monitoring/HookEventReceiver.js';
 import type { NativeHookEventIngest } from '../monitoring/NativeHookEvents.js';
 import { boundCommandReporterPayload } from '../monitoring/NativeHookEvents.js';
@@ -1332,6 +1333,8 @@ export interface RouteContext {
   attribution?: import('../core/attribution/attributionRuntime.js').AttributionRuntime | null;
   /** Stops the lease coverage peer poller when AgentServer shuts down. */
   jobCoverageStop?: (() => void) | null;
+  /** Stops the scope-coherence hourly sweep (docs/specs/scope-coherence-per-session.md item 6); late-bound by createRoutes. */
+  scopeCoherenceStop?: (() => void) | null;
   /** Installed by createRoutes: feeds a device-authenticated app message through
    * the same inbound core the lifeline forward uses (mobile-operator-chat spec). */
   mobileInbound?: { ingest: (req: any, res: any, trust: MobileInboundTrust) => Promise<void> } | null;
@@ -11928,52 +11931,122 @@ export function createRoutes(ctx: RouteContext): Router {
   //
   // Tracks implementation depth for the scope coherence checkpoint system.
   // The 232nd Lesson: Implementation depth narrows scope.
+  // Per session (docs/specs/scope-coherence-per-session.md): every route names a
+  // session; the files live under state/scope-coherence/<machine>/. One store per
+  // server runs the hourly sweep (once at start, then hourly, unref'd).
 
-  router.get('/scope-coherence', (_req, res) => {
-    const tracker = new ScopeCoherenceTracker(ctx.state);
-    res.json(tracker.getState());
+  const scopeStore = new ScopeCoherenceStore({ instarDir: ctx.config.stateDir });
+  const scopeTracker = new ScopeCoherenceTracker({ baseDir: ctx.config.stateDir }, undefined, { store: scopeStore });
+  scopeStore.start();
+  ctx.scopeCoherenceStop = () => scopeStore.stop();
+
+  /** sessionId under the id contract, or a 400 reason. */
+  const scopeSessionId = (raw: unknown, required: boolean): { ok: true; id: string | null } | { ok: false; error: string } => {
+    if (raw === undefined || raw === null || raw === '') {
+      return required ? { ok: false, error: 'sessionId is required' } : { ok: true, id: null };
+    }
+    if (typeof raw !== 'string') return { ok: false, error: 'sessionId must be a string' };
+    if (!isValidSessionId(raw)) return { ok: false, error: 'sessionId must be 1 to 1024 bytes of UTF-8' };
+    return { ok: true, id: raw };
+  };
+
+  const scopeIdentity503 = (res: ExpressResponse): void => {
+    const r = scopeTracker.resolve();
+    res.status(503).json({ error: 'scope-identity-unavailable', resolver: r.resolver });
+  };
+
+  const isScopeSummaryBody = (b: Record<string, unknown>): boolean => {
+    if (b.version !== 2 || b.scope !== 'machine' || !Array.isArray(b.sessions) || b.sessions.length > 200) return false;
+    if (typeof b.resolver !== 'string') return false;
+    return (b.sessions as unknown[]).every((e) => {
+      if (!e || typeof e !== 'object') return false;
+      const r = e as Record<string, unknown>;
+      return typeof r.key === 'string' && /^[0-9a-f]{32}$/.test(r.key)
+        && typeof r.implementationDepth === 'number' && Number.isFinite(r.implementationDepth)
+        && typeof r.lastActivity === 'string' && !Number.isNaN(Date.parse(r.lastActivity));
+    });
+  };
+
+  router.get('/scope-coherence', async (req, res) => {
+    const sid = scopeSessionId(req.query.sessionId, false);
+    if (!sid.ok) { res.status(400).json({ error: sid.error }); return; }
+    if (sid.id) {
+      // Like record and reset: an unreadable identity is a 503, not an empty session.
+      if (!scopeTracker.resolve().machine) { scopeIdentity503(res); return; }
+      res.json(scopeTracker.getState(sid.id));
+      return;
+    }
+    const local = await scopeTracker.summary();
+    if (req.query.scope !== 'pool') { res.json(local); return; }
+    reaperPoolLimiter(req, res, async () => {
+      const { peers, failed, peersQueried } = await readReaperPoolPeers('/scope-coherence', isScopeSummaryBody);
+      res.json({
+        ...local,
+        pool: {
+          peersQueried,
+          // Grouped by the peer the pool read actually contacted; ids inside a body are ignored.
+          machines: peers.map((p) => {
+            const resolver = String(p.body.resolver);
+            const healthy = resolver === 'ok' || resolver === 'local';
+            return healthy
+              ? { machineId: p.machineId, nickname: p.nickname, status: 'ok', resolver, truncated: p.body.truncated === true, sessions: p.body.sessions }
+              : { machineId: p.machineId, nickname: p.nickname, status: 'unknown', reason: resolver };
+          }),
+          unknown: failed.map((f) => ({
+            machineId: f.machineId,
+            status: 'unknown',
+            reason: f.error === 'invalid-body' || f.error === 'route-missing' ? 'older-version-or-invalid' : f.error,
+          })),
+        },
+      });
+    });
   });
 
   router.post('/scope-coherence/record', (req, res) => {
     const { toolName, toolInput } = req.body || {};
+    const sid = scopeSessionId(req.body?.sessionId, true);
+    if (!sid.ok) { res.status(400).json({ error: sid.error }); return; }
     if (!toolName || typeof toolName !== 'string') {
       res.status(400).json({ error: 'toolName is required' });
       return;
     }
-    const tracker = new ScopeCoherenceTracker(ctx.state);
-    tracker.recordAction(toolName, toolInput || {});
-    res.json(tracker.getState());
+    const out = scopeTracker.recordAction(sid.id!, toolName, toolInput && typeof toolInput === 'object' ? toolInput : {});
+    if (!out.ok) {
+      if (out.reason === 'identity-unavailable') { scopeIdentity503(res); return; }
+      if (out.reason === 'session-cap') { res.status(429).json({ error: 'scope-session-cap' }); return; }
+      res.status(400).json({ error: out.reason });
+      return;
+    }
+    res.json(out.state);
   });
 
-  router.get('/scope-coherence/check', (_req, res) => {
-    const tracker = new ScopeCoherenceTracker(ctx.state);
-    const result = tracker.shouldTriggerCheckpoint();
-
-    // Enrich with active job context if triggering
+  router.get('/scope-coherence/check', (req, res) => {
+    const sid = scopeSessionId(req.query.sessionId, true);
+    if (!sid.ok) { res.status(400).json({ error: sid.error }); return; }
+    // Read-only: the checkpoint hook records its own prompts.
+    const result = scopeTracker.shouldTriggerCheckpoint(sid.id!);
     let jobContext = null;
     if (result.trigger) {
-      const activeJob = ctx.state.get<{
-        slug: string;
-        name: string;
-        description: string;
-      }>('active-job');
-      if (activeJob) {
-        jobContext = {
-          slug: activeJob.slug,
-          name: activeJob.name,
-          description: activeJob.description,
-        };
-      }
-      tracker.recordCheckpointShown();
+      const activeJob = ctx.state.get<{ slug: string; name: string; description: string }>('active-job');
+      if (activeJob) jobContext = { slug: activeJob.slug, name: activeJob.name, description: activeJob.description };
     }
-
     res.json({ ...result, jobContext });
   });
 
-  router.post('/scope-coherence/reset', (_req, res) => {
-    const tracker = new ScopeCoherenceTracker(ctx.state);
-    tracker.reset();
-    res.json({ reset: true });
+  router.post('/scope-coherence/reset', (req, res) => {
+    if (req.body && Object.prototype.hasOwnProperty.call(req.body, 'all')) {
+      res.status(400).json({ error: 'there is no machine-wide reset; name a sessionId' });
+      return;
+    }
+    const sid = scopeSessionId(req.body?.sessionId, true);
+    if (!sid.ok) { res.status(400).json({ error: sid.error }); return; }
+    const out = scopeTracker.reset(sid.id!);
+    if (!out.ok) {
+      if (out.reason === 'identity-unavailable') { scopeIdentity503(res); return; }
+      res.status(400).json({ error: out.reason });
+      return;
+    }
+    res.json({ reset: true, files: out.reset });
   });
 
   // NOTE: Must come AFTER all specific /context/* routes to avoid param capture.

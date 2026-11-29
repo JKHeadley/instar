@@ -1,0 +1,140 @@
+{
+  "ts": "2026-11-29T19:32:43.321Z",
+  "slug": "scope-coherence-per-session",
+  "headCommit": "8a913a6197cf1849bb0f49a66e92331f8911683f",
+  "suggestedTier": 2,
+  "declaredTier": 2,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "irreversibility: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator",
+    "migration / fleet-rollout surface: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator (fleet migration machinery)",
+    "new capability: new route (router.<verb>() added",
+    "new capability: new exported class / subsystem added",
+    "new capability: new config key added"
+  ],
+  "belowFloor": false,
+  "files": 9,
+  "loc": 1740,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "scripts/blocking-decision-surfaces-baseline.json",
+      "src/core/PostUpdateMigrator.ts",
+      "src/core/ScopeCoherenceStore.ts",
+      "src/core/ScopeCoherenceTracker.ts",
+      "src/core/scopeCoherenceRules.ts",
+      "src/data/awareness/scope-checkpoint-per-session.md",
+      "src/server/AgentServer.ts",
+      "src/server/routes.ts",
+      "src/templates/hooks/session-start.sh"
+    ],
+    "addedLines": 1300,
+    "deletedLines": 440
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Hook and migration change reaching every agent on update (migration/fleet risk floor); converged and approved spec, three independent code reviews, all three test tiers.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-11-29T19-25-58-669Z-scope-coherence-per-session-24a66ce0.json",
+      "hash": "d8a9dc372be1e7e3d6525593882dbc2d5d1b4ced",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/scope-coherence-per-session.md",
+      "hash": "4b3f9026677e0a937f1347458f309b6a587a4983",
+      "stagedHash": "4b3f9026677e0a937f1347458f309b6a587a4983"
+    },
+    "spec": {
+      "path": "docs/specs/scope-coherence-per-session.md",
+      "hash": "162ebc00067e673c3aa0d4fbfddd353820060ebb",
+      "stagedHash": "162ebc00067e673c3aa0d4fbfddd353820060ebb",
+      "staged": true,
+      "convergenceReport": {
+        "path": "docs/specs/reports/scope-coherence-per-session-convergence.md",
+        "stagedHash": "f428d7c8f727eef82b2cffcd633292f96e346834"
+      }
+    },
+    "template": "a33b7e354c2b936bb350305efddc4de1f6e1d658",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing"
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "scripts/blocking-decision-surfaces-baseline.json",
+        "added": 2,
+        "deleted": 2,
+        "baseBlob": "bf7ea8a81a026bfa21debb96372958ca6736f1e2",
+        "stagedBlob": "7fbb4c34ba97f61424637deb4ed55680619dfce7"
+      },
+      {
+        "path": "src/core/PostUpdateMigrator.ts",
+        "added": 320,
+        "deleted": 177,
+        "baseBlob": "17f615a4246e32e3eedae38f296a05608b14498a",
+        "stagedBlob": "e06e83b2d4018d32356b035ad54a1ce5de226da1"
+      },
+      {
+        "path": "src/core/ScopeCoherenceStore.ts",
+        "added": 454,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "8f11f75f5573c50897e5446e437ae79adbc29171"
+      },
+      {
+        "path": "src/core/ScopeCoherenceTracker.ts",
+        "added": 84,
+        "deleted": 228,
+        "baseBlob": "79e5b6d4ecccac4abe49c7f2e15a62e46421a089",
+        "stagedBlob": "787843776bf032532895fd5aa2675d1ed7ae139b"
+      },
+      {
+        "path": "src/core/scopeCoherenceRules.ts",
+        "added": 275,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "05389133a25488e88fbf213de764c49c6d0f1465"
+      },
+      {
+        "path": "src/data/awareness/scope-checkpoint-per-session.md",
+        "added": 4,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "f54a2d3527242686a5f9f4638406afbbfdfb0389"
+      },
+      {
+        "path": "src/server/AgentServer.ts",
+        "added": 2,
+        "deleted": 0,
+        "baseBlob": "ece068ae9c6cf8e1df4856bf47ead2c468ad84e2",
+        "stagedBlob": "5203ac8727bc74e8acc45e9c7f088eb658ae2227"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 103,
+        "deleted": 30,
+        "baseBlob": "8c6bfeed53816faf578f60b477e7b95612a45565",
+        "stagedBlob": "e16ccc283d2b86590187b0c6e54d58c757b42622"
+      },
+      {
+        "path": "src/templates/hooks/session-start.sh",
+        "added": 56,
+        "deleted": 3,
+        "baseBlob": "8367f5c32090bb7be8c08e2a29551d63b9265e56",
+        "stagedBlob": "ff373cad9c04fa98dabd8f01a2322ccc0f11f017"
+      }
+    ]
+  }
+}

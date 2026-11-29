@@ -983,6 +983,7 @@ export class AgentServer {
   }) => Promise<{ ok: boolean; agentMessage?: boolean; reason?: string }>;
   private routeContext: {
     jobCoverageStop?: (() => void) | null;
+    scopeCoherenceStop?: (() => void) | null;
     telegramOrigin?: import('../messaging/telegram-origin/TelegramOriginRuntime.js').TelegramOriginRuntime | null;
     wsManager: import('./WebSocketManager.js').WebSocketManager | null;
     directDesktopAccess?: DirectDesktopAccess | null;
@@ -10820,6 +10821,7 @@ export class AgentServer {
     if (this.documentRecheckTimer) { clearInterval(this.documentRecheckTimer); this.documentRecheckTimer = null; }
     this.attribution?.stop();
     this.routeContext?.jobCoverageStop?.();
+    this.routeContext?.scopeCoherenceStop?.();
     this.mobilePairing?.push?.stop();
     await this.mobilePairing?.sameNetwork?.stop().catch(() => { /* @silent-fallback-ok — closing a listener that is already gone */ });
     this.mobilePairing?.stop();

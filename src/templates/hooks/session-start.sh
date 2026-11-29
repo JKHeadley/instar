@@ -48,9 +48,62 @@ if [ "$HEALTH" != "200" ]; then
   exit 0
 fi
 
-# Reset scope coherence state — prevents accumulated counts from prior sessions
-# leaking into this session and causing false-positive hook triggers.
-curl -s -X POST "http://localhost:${PORT}/scope-coherence/reset" -o /dev/null 2>/dev/null || true
+# Reset THIS session's scope-coherence count (docs/specs/scope-coherence-per-session.md
+# item 8): read session_id and source from the hook input (bounded read), reset only
+# on source startup|clear, same id order as the collector (session_id first, then
+# INSTAR_SESSION_ID), body built by json.dumps, bearer token when one could be read
+# (an install with authentication off accepts the call without it).
+SC_RESET_PY=$(cat <<'SCOPE_RESET_PY'
+import json, os, select, sys, time, urllib.request
+buf = b''
+end = time.time() + 1.0
+try:
+    fd = sys.stdin.fileno()
+    while time.time() < end and len(buf) < 65536:
+        r, _, _ = select.select([fd], [], [], max(0.0, end - time.time()))
+        if not r:
+            break
+        chunk = os.read(fd, 8192)
+        if not chunk:
+            break
+        buf += chunk
+        try:
+            json.loads(buf.decode('utf-8', 'replace'))
+            break
+        except Exception:
+            pass
+except Exception:
+    pass
+try:
+    inp = json.loads(buf.decode('utf-8', 'replace') or '{}')
+except Exception:
+    inp = {}
+if not isinstance(inp, dict):
+    inp = {}
+if inp.get('source') in ('startup', 'clear'):
+    sid = inp.get('session_id')
+    if not (isinstance(sid, str) and sid):
+        sid = os.environ.get('INSTAR_SESSION_ID', '')
+    try:
+        sid_bytes = len(sid.encode('utf-8', 'surrogatepass')) if sid else 0
+    except Exception:
+        sid_bytes = 0
+    if 0 < sid_bytes <= 1024:
+        headers = {'Content-Type': 'application/json'}
+        tok = os.environ.get('SC_AUTH_TOKEN', '')
+        if tok:
+            headers['Authorization'] = 'Bearer ' + tok
+        req = urllib.request.Request('http://localhost:%s/scope-coherence/reset' % sys.argv[1],
+                                     data=json.dumps({'sessionId': sid}).encode('utf-8'),
+                                     headers=headers, method='POST')
+        try:
+            urllib.request.urlopen(req, timeout=3)
+        except Exception:
+            pass
+SCOPE_RESET_PY
+)
+# The script comes from -c so the hook input stays on stdin.
+SC_AUTH_TOKEN="$AUTH_TOKEN" python3 -c "$SC_RESET_PY" "$PORT" >/dev/null 2>&1 || true
 
 # Record session start for reflection metrics (usage-based reflection trigger)
 curl -s -X POST "http://localhost:${PORT}/reflection/session-start" \
