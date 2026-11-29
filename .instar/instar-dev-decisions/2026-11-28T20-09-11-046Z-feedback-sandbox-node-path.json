@@ -1,0 +1,65 @@
+{
+  "ts": "2026-11-28T20:09:11.046Z",
+  "slug": "feedback-sandbox-node-path",
+  "headCommit": "95305b7efcf6de48718fc77f1d49d85df92625f3",
+  "suggestedTier": 1,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 1,
+  "loc": 23,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/feedback-factory/execute/executePolicy.ts"
+    ],
+    "addedLines": 22,
+    "deletedLines": 1
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Confined PATH ordering: the running node's real bin dir first; no permission change.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-11-28T20-08-37-567Z-feedback-sandbox-node-path-bd8968d9.json",
+      "hash": "dc220cb4efef0418ebc9e745acc2705d1cb07ce0",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/feedback-sandbox-node-path.md",
+      "hash": "ab8ed13d6b517975dfb82fe496cc36d866fd3dda",
+      "stagedHash": "ab8ed13d6b517975dfb82fe496cc36d866fd3dda"
+    },
+    "spec": null,
+    "template": "a33b7e354c2b936bb350305efddc4de1f6e1d658",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "Second-pass review": {
+        "present": true,
+        "chars": 1221
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/feedback-factory/execute/executePolicy.ts",
+        "added": 22,
+        "deleted": 1,
+        "baseBlob": "4a53281f43bcceb44b5435ee0d47475b7d2575cd",
+        "stagedBlob": "006ce1aaba1e75853ea90df2d377ff288704af98"
+      }
+    ]
+  }
+}

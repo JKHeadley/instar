@@ -1,0 +1,21 @@
+{
+  "version": 2,
+  "slug": "gemini-cli-alive-spawn-cap-isolation",
+  "sessionId": "befa5ed4-0ffc-4be7-b2c5-1f807c6e18b1",
+  "timestamp": "2026-11-29T06:11:58.621Z",
+  "artifactPath": "upgrades/side-effects/gemini-cli-alive-spawn-cap-isolation.md",
+  "artifactSha256": "203f378a5678808e6d0e118afcefc7a2f189345ba9b22c5fcb2ce3179720a2fb",
+  "coveredFiles": [
+    "docs/specs/gemini-cli-alive-spawn-cap-isolation.eli16.md",
+    "tests/e2e/gemini-cli-alive-lifecycle.test.ts",
+    "upgrades/next/gemini-cli-alive-spawn-cap-isolation.md",
+    "upgrades/side-effects/gemini-cli-alive-spawn-cap-isolation.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Test-only fixture isolation for one e2e file (same seam as #4064); no runtime change; revert undoes it.",
+  "eli16Path": "docs/specs/gemini-cli-alive-spawn-cap-isolation.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/gemini-cli-alive-spawn-cap-isolation.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}
