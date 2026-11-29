@@ -74,7 +74,7 @@ These paths have no next pass, and the holder's liveness is not what they decide
 - `expected` is not null;
 - the committed lease has the same epoch and the same holder as `expected`, and a **higher nonce**. Nonces only rise per holder and are part of the signed record, so a higher nonce means a later re-sign: a renewal, a shortened window, or a tombstone. A later re-sign makes the claim's decision stale whichever way the expiry moved;
 - the committed holder is not this machine. A machine reclaiming its own lease is never refused on its own newer record. Otherwise a renewal saved locally whose push failed would keep `selfIssued` behind the store and refuse every later reclaim;
-- the committed lease's signature verifies (`FencedLease.verifyLease`). A record with a bad signature never causes a refusal.
+- the committed lease's signature verifies (`FencedLease.verifyLease`). A record with a bad signature never causes a refusal. `GitLeaseStoreDeps` gains a `verifyLease` dependency, wired from the `fencedLease` that `server.ts` already builds just before the store. A wiring test proves the store gets the real verifier, not a stub.
 
 Everything else proceeds exactly as today, including the existing refusal of a higher committed epoch. A committed lease that is older than `expected` never refuses. On machines with the tunnel medium, the coordinator's view folds in tunnel observations and can legitimately be newer than the git copy.
 
@@ -87,7 +87,7 @@ This spec closes that gap at its source. Whenever the coordinator reads a lease 
 
 The stamp means exactly what a tunnel observation's stamp means: "a new signed renewal from this holder was seen now". It lapses through the existing `failoverThresholdMs` window, and it is also never honoured past the record's own `expiresAt`. A record that is merely re-read, with no higher nonce, stamps nothing, so a holder that stops renewing still goes stale on schedule. Nothing about this is persisted. After a restart, the first read of a still-unexpired renewal stamps it again, so a restart cannot turn a refused claim into a successful one.
 
-**A refusal ends the attempt.** When the store returns `stale-renewal`, `acquireIfEligible` returns false instead of retrying in its loop. Its next tick decides from a view that already contains the renewal, with the renewal stamped as fresh. There is no separate hold.
+**A refusal ends the attempt.** When the store returns `stale-renewal`, `acquireIfEligible` returns false instead of retrying in its loop. Its next tick decides from a view that already contains the renewal, with the renewal stamped as fresh. There is no separate hold. `peerTakeoverEligible()`, the hint that wakes acquisition on a fast pull, reads the same stamped freshness, so it stops waking acquisition for a holder whose git renewals are fresh.
 
 `casWrite`'s result type gains an optional `reason` field, which carries `stale-renewal`.
 
@@ -114,10 +114,10 @@ Because this is a total order on records, any number of replicas merging any num
 ### 2.4 The four untimed spawn calls
 
 Each of the four `new-session` calls now:
-- carries a unique attempt id as a session environment variable (`new-session -e INSTAR_SPAWN_ATTEMPT=<uuid>`, supported since tmux 3.0; installed machines run 3.x);
+- already passes `-e INSTAR_SESSION_ID=<fresh id per spawn>`. That id is the attempt identity; no new variable is added;
 - gets a client timeout of 10 seconds, enforced with `killSignal: 'SIGKILL'`, so a client that ignores `SIGTERM` still returns control to the thread.
 
-Only a timeout error takes the new path. Any other tmux error keeps today's handling. On a timeout, the spawn runs `show-environment -t =<name> INSTAR_SPAWN_ATTEMPT`, with a 5-second limit, also enforced with `SIGKILL`. The worst case on the thread is therefore 15 seconds. That is far below the roughly 60 seconds of failed health checks after which the supervisor restarts the server.
+Only a timeout error takes the new path. Any other tmux error keeps today's handling. On a timeout, the spawn runs `show-environment -t =<name> INSTAR_SESSION_ID`, with a 5-second limit, also enforced with `SIGKILL`. The worst case on the thread is therefore 15 seconds. That is far below the roughly 60 seconds of failed health checks after which the supervisor restarts the server.
 
 - **The value equals this attempt's id.** tmux created this spawn's session slowly, and the spawn continues as a success.
 - **Anything else** (absent session, a different id, or a session from before the id existed) **means the spawn failed** with the existing "Failed to create tmux session" error. A session from someone else, including a same-name session from another spawn, is never mistaken for this one.
@@ -202,7 +202,7 @@ Every test file touched is run whole on the exact pushed tree before a test-line
 | Blocking diagnosis | judgment-candidate; floor: no diagnosis; arbiter: accumulators with no threshold, a ring of 32 named entries over 1 s, covered fraction logged | changes nothing the server does |
 | Line thresholds | judgment-candidate; floor: no line; arbiter: every synchronous network git call gets start and end lines, and local calls get an end line over 2 s | server process only |
 | Spawn client timeout | judgment-candidate; floor: today's unbounded wait; arbiter: 10 s, then the session's attempt id decides success or failure; no recheck sleep and no late kill | four new-session calls |
-| Spawn attempt identity | invariant; basis: enumerable-domain; evidence: the session either carries this attempt's id or it does not; a creation-time check cannot tell same-second or concurrent same-name sessions apart | INSTAR_SPAWN_ATTEMPT set at creation |
+| Spawn attempt identity | invariant; basis: enumerable-domain; evidence: the session either carries this attempt's id or it does not; a creation-time check cannot tell same-second or concurrent same-name sessions apart | INSTAR_SESSION_ID, already set at creation |
 
 ## Multi-machine posture
 
@@ -232,7 +232,7 @@ Every test file touched is run whole on the exact pushed tree before a test-line
 - **dev-agent-live:** Echo's Studio and M5 from release. Check the first diagnosis line on the next logged gap, and the stale-renewal refusal count.
 - **graduation criterion:** not applicable: no switch to graduate. A review on 2026-12-15, registered as a tracked commitment when the PR merges, counts three things on development agents:
   - diagnosis lines on logged gaps;
-  - `stale-renewal` refusals, each logged with the refused-against holder and nonce. The next `acquireIfEligible` decision line also carries the nonce it decided on, so a reviewer can check that each refusal was followed by a pass that did not claim, or by a claim at a later lease state;
+  - `stale-renewal` refusals, each logged with the refused-against holder and nonce and the decision reason (`current-lease-expired`, `holder-presumed-dead`, `holder-not-renewing`), counted per reason. The next `acquireIfEligible` decision line also carries the nonce it decided on, so a reviewer can check that each refusal was followed by a pass that did not claim, or by a claim at a later lease state;
   - renewal-freshness stamps taken from git, by holder.
 - **fleet:** on at release, with the rest of the release.
 - **ladder:** not applicable: on-by-default lease safety and diagnosis fixes with no switch.
