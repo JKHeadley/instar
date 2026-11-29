@@ -1,0 +1,20 @@
+{
+  "version": 2,
+  "slug": "feedback-pipeline-owner-bound-visibility",
+  "sessionId": "e45492ce-e22d-4f78-85a4-a864a45e9da6",
+  "timestamp": "2026-11-29T06:34:07.356Z",
+  "artifactPath": "upgrades/side-effects/feedback-pipeline-owner-bound-visibility.md",
+  "artifactSha256": "68b6d1eb43b125a05811cfc44510771c1f1dbc9c8b445e2cabff1f0bf82f55ad",
+  "coveredFiles": [
+    "docs/specs/feedback-pipeline-owner-bound-visibility.eli16.md",
+    "docs/specs/feedback-pipeline-owner-bound-visibility.md",
+    "upgrades/side-effects/feedback-pipeline-owner-bound-visibility.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Docs only: the fix design for owner-bound visibility of feedback-pipeline work items (CMT-2350), required before the pipeline runs outside development agents; no runtime change.",
+  "eli16Path": "docs/specs/feedback-pipeline-owner-bound-visibility.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/feedback-pipeline-owner-bound-visibility.md",
+  "secondPass": "not-required",
+  "reviewerConcurred": null
+}
