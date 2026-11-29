@@ -1,0 +1,31 @@
+{
+  "version": 2,
+  "slug": "ladder-entry-projections-calibration",
+  "sessionId": "d46b6499-411b-4e0b-8c2c-ea0fa7c75309",
+  "timestamp": "2026-11-28T23:54:32.389Z",
+  "artifactPath": "upgrades/side-effects/ladder-entry-projections-calibration.md",
+  "artifactSha256": "91c15a2db959989328416b21fb8d6a6809c4acc6220bf24920440e329ad3a8e5",
+  "coveredFiles": [
+    ".instar/instar-dev-decisions/2026-11-27T02-37-35-398Z-ladder-entry-projections-calibration.json",
+    "docs/specs/ladder-entry-projections-calibration.eli16.md",
+    "docs/specs/projection-calibration.eli16.md",
+    "docs/specs/projection-calibration.md",
+    "docs/specs/reports/projection-calibration-convergence.md",
+    "src/data/feature-ladders.json",
+    "tests/e2e/codex-pooled-followup-alive.test.ts",
+    "tests/helpers/codexFollowupFixture.ts",
+    "tests/helpers/codexFollowupTerminal.ts",
+    "tests/integration/codex-pooled-followup-http.test.ts",
+    "tests/unit/codex-cli-provider-execjson.test.ts",
+    "tests/unit/codex-pooled-followup.test.ts",
+    "upgrades/next/ladder-entry-projections-calibration.md",
+    "upgrades/side-effects/ladder-entry-projections-calibration.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Repair-lane reconciliation of the second-pass dissent; main merged; reader CONCUR.",
+  "eli16Path": "docs/specs/ladder-entry-projections-calibration.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/ladder-entry-projections-calibration.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}
