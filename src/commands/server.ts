@@ -132,6 +132,7 @@ import { TopicReachabilityVerifier } from '../monitoring/TopicReachabilityVerifi
 import { probeTranscript } from '../monitoring/transcriptProber.js';
 import { SingleInstanceLock, installReleaseHandlers } from '../core/SingleInstanceLock.js';
 import { resolveDevAgentGate, resolveStateSyncStores } from '../core/devAgentGate.js';
+import { resolveFinalStateSyncStores } from '../core/resolveStateSyncStores.js';
 import { startBootSlowCallbackAttributor } from '../monitoring/BootSlowCallbackAttributor.js';
 import { resolveWriteAdmissionGate } from '../core/writeAdmissionGate.js';
 import { chiefOfStaffInboundVerdict, chiefOfStaffRefusalLine, chiefOfStaffRefusesInbound, makeChiefOfStaffGate, CHIEF_OF_STAFF_NO_OWNER_NOTICE } from '../core/chiefOfStaffOwner.js';
@@ -6712,45 +6713,12 @@ export async function startServer(options: StartOptions): Promise<void> {
     const _ownedRepoOn = !!coherenceJournal && resolveDevAgentGate((config as { noDataLoss?: { repos?: { enabled?: boolean } } }).noDataLoss?.repos?.enabled, config) && _stateSyncStoresBase?.ownedRepo?.enabled !== false;
     // Telegram topic names (docs/specs/topic-name-replication.md): on wherever the journal runs; `enabled: false` is the kill switch.
     _telegramTopicNamesOn = !!coherenceJournal && _stateSyncStoresBase?.telegramTopicNames?.enabled !== false;
-    const _stateSyncStoresResolved: import('../core/ReplicatedRecordEnvelope.js').StateSyncStores | undefined = (() => {
-      let s = _stateSyncStoresBase ?? {};
-      s = { ...s, failureCallout: { enabled: !!coherenceJournal && resolveCorrectionLearningMode(config).failureCalloutsEnabled && (config.multiMachine?.stateSync?.failureCallout as { enabled?: boolean } | undefined)?.enabled !== false } };
-      // On wherever the journal is live: a yes or no belongs to the person, not one machine
-      // (docs/specs/recommended-services.md). Without the journal there is no applier, so it isn't advertised.
-      const _recommendedServicesOn = !!coherenceJournal && _stateSyncStoresBase?.recommendedServices?.enabled !== false;
-      if (_recommendedServicesOn) s = { ...s, recommendedServices: { enabled: true } };
-      // The email outbox rides the same condition: a live row must reach a successor (backup-email-sending).
-      if (_recommendedServicesOn && _stateSyncStoresBase?.emailOutbox?.enabled !== false) s = { ...s, emailOutbox: { enabled: true } };
-      if (_appNativeOn) s = { ...s, appConversations: { enabled: true }, mobileDeviceKeyLedger: { enabled: true }, ...(_appUnreadOn ? { readMarkers: { enabled: true } } : {}), listPins: { enabled: true } };
-      if (resolveDevAgentGate(config.ecosystemIdeas?.enabled, config)) s = { ...s, ecosystemIdeas: { enabled: true } };
-      if (_accountFollowMeEnabled) s = { ...s, subscriptionAccountMeta: { enabled: true } };
-      if (_pinReplicateEnabled) s = { ...s, topicPins: { enabled: true } };
-      if (_staleOwnerReleaseResolved) s = { ...s, topicClaimAnnotations: { enabled: true } };
-      // Chief of Staff (docs/specs/chief-of-staff-topic.md §1.2): its records — check-ins, notes,
-      // bindings, last-tick — must be agent-wide, never machine-local. The store follows the feature
-      // switch; without it every record was refused 'disabled' and a check-in never counted anywhere.
-      if (_chiefOfStaffStoreOn) s = { ...s, chiefOfStaff: { enabled: true } };
-      // Work Board (docs/specs/work-board-asks.md, Multi-machine posture): cards are the agent's, never
-      // one machine's, so the store is forced on with the feature.
-      if (_workBoardOn) s = { ...s, workBoard: { enabled: true } };
-      // Trust journey: authority replication is part of stage 0 and forced on wherever the journal
-      // runs, never behind a flag (trust-journey spec 6a "Backup, config, rollback").
-      const _trustJourneyStoreOn = !!coherenceJournal;
-      if (_trustJourneyStoreOn) s = { ...s, trustJourney: { enabled: true }, trustJourneyOutcomes: { enabled: true } };
-      // Project apps (docs/specs/project-apps.md §5): offers and the owner's answers are the agent's.
-      if (_projectAppsOn) s = { ...s, projectApps: { enabled: true } };
-      // Project apps part 2 (docs/specs/project-apps-sandbox.md §3.2): the custom apps' code and data are
-      // the agent's, so their own kind is forced on with `projectApps.custom.enabled`.
-      if (_projectAppsCustomOn) s = { ...s, projectAppBlobs: { enabled: true } };
-      // Conversations suggestions (docs/specs/conversation-graph-suggestions-replicated-decisions.md): the owner's
-      // decisions are the agent's, so the store is on wherever the journal runs; `enabled: false` is the kill switch.
-      if (_suggestionDecisionsOn) s = { ...s, conversationGraphSuggestions: { enabled: true } };
-      // Owned-repository registry (docs/specs/no-data-loss-on-machine-death.md §1.8): the records follow
-      // `noDataLoss.repos.enabled` (development-agent gate); `ownedRepo.enabled: false` is the kill switch.
-      if (_ownedRepoOn) s = { ...s, ownedRepo: { enabled: true } };
-      if (_telegramTopicNamesOn) s = { ...s, telegramTopicNames: { enabled: true } };
-      return _ownedRepoOn || s.failureCallout?.enabled || _recommendedServicesOn || _appNativeOn || _accountFollowMeEnabled || _pinReplicateEnabled || _workBoardOn || _projectAppsOn || _trustJourneyStoreOn || _suggestionDecisionsOn || _telegramTopicNamesOn || _staleOwnerReleaseResolved || _chiefOfStaffStoreOn || _stateSyncStoresBase ? s : _stateSyncStoresBase;
-    })();
+    const _stateSyncStoresResolved: import('../core/ReplicatedRecordEnvelope.js').StateSyncStores | undefined = resolveFinalStateSyncStores({
+      _stateSyncStoresBase, coherenceJournal, config,
+      _appNativeOn, _appUnreadOn, _accountFollowMeEnabled, _pinReplicateEnabled, _staleOwnerReleaseResolved,
+      _chiefOfStaffStoreOn, _workBoardOn, _projectAppsOn, _projectAppsCustomOn, _suggestionDecisionsOn,
+      _ownedRepoOn, _telegramTopicNamesOn,
+    });
 
     // WS2 send-side: the generic journal-backed record emitter (the concrete emitter
     // the per-store managers' emit hooks call). Needs the journal sink, the HLC clock,

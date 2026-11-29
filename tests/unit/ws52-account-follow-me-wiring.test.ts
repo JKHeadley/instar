@@ -43,7 +43,8 @@ describe('WS5.2 server.ts wiring (source touchpoints)', () => {
   });
   it('injects the accountFollowMe-gated store entry so the emitter gate resolves on accountFollowMe', () => {
     expect(serverSrc).toContain('_accountFollowMeEnabled');
-    expect(serverSrc).toContain("subscriptionAccountMeta: { enabled: true }");
+    expect(serverSrc.slice(serverSrc.indexOf('= resolveFinalStateSyncStores({'), serverSrc.indexOf('});', serverSrc.indexOf('= resolveFinalStateSyncStores({')))).toContain('_accountFollowMeEnabled');
+    expect(read('src/core/resolveStateSyncStores.ts')).toContain("subscriptionAccountMeta: { enabled: true }");
   });
   it('wires the SubscriptionPool meta-replication emit adapter, gated on the emitter + accountFollowMe', () => {
     expect(serverSrc).toContain('subscriptionPool.setMetaReplicationEmitter');

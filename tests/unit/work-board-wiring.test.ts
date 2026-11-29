@@ -40,7 +40,8 @@ describe('Work Board wiring — 1. SOURCE assertions', () => {
     const src = read('src/commands/server.ts');
     expect(src).toContain("await import('../core/WorkCardStore.js')");
     expect(src).toContain('replicatedKindRegistry.register(WORK_CARD_KIND_REGISTRATION)');
-    expect(src).toContain('if (_workBoardOn) s = { ...s, workBoard: { enabled: true } };');
+    expect(read('src/core/resolveStateSyncStores.ts')).toContain('if (_workBoardOn) s = { ...s, workBoard: { enabled: true } };');
+    expect(src.slice(src.indexOf('= resolveFinalStateSyncStores({'), src.indexOf('});', src.indexOf('= resolveFinalStateSyncStores({')))).toContain('_workBoardOn');
     expect(src).toContain('new WorkBoardRuntime({');
     expect(src).toContain('workBoard: () => _workBoardRuntime');
     expect(src).toContain("if (kind === 'work-card-record') _workBoardRuntime?.onCommitted(entries, null);");
