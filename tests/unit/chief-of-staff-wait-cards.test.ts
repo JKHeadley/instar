@@ -493,3 +493,140 @@ describe('Chief of Staff wait cards — wiring (the loop calls sync; never on th
     expect(src).toContain('board: () => _workBoardRuntime?.svc ?? null,');
   });
 });
+
+/** What a card written by the build before the field looks like: every mirror in its journal without a wait kind. */
+function stripKind(board: UnionEntry[]) {
+  for (const e of board) { const m = (e.data as { mirror?: Record<string, unknown> | null }).mirror; if (m && typeof m === 'object') delete m.waitKind; }
+}
+
+describe('Chief of Staff wait cards — stored wait kind (needs-you-owner-source-adapters §6)', () => {
+  const SERVER_P: WorkPrincipal = { kind: 'agent', server: true };
+  it('records the wait kind on the card it opens, and serves it only while the wait is open', () => {
+    const t = rig();
+    t.check('waiting-on-user'); t.sync();
+    expect(t.card()!.card.mirror?.waitKind).toBe('answer');
+    const json = cardJson(t.svc, t.card()!, { isOwner: true, isAgent: false, personKey: 'justin' } as never, (k) => k);
+    expect(json.waitKind).toBe('answer');
+    t.check('waiting-on-user', 'All checks pass.', { p1: 'pass' }); t.sync();
+    expect(t.card()!.card.mirror?.waitKind).toBe('confirm');
+    t.check('moving'); t.sync();
+    expect(t.card()!.card.mirror?.cleared).toBe(true);
+    expect(cardJson(t.svc, t.card()!, { isOwner: true, isAgent: false, personKey: 'justin' } as never, (k) => k).waitKind).toBeUndefined();
+  });
+
+  it('backfills a card written before the field, once, without moving the fence', () => {
+    const t = rig();
+    t.check('waiting-on-user', 'All checks pass.', { p1: 'pass' }); t.sync();
+    const id = waitCardId(CK);
+    const { waitKind: _drop, ...old } = t.card()!.card.mirror!;
+    // A card written by the previous build: its journal records carry the same mirror without a wait kind.
+    stripKind(t.board); t.svc.rebuild();
+    expect(t.card()!.card.mirror?.waitKind).toBeUndefined();
+    expect(t.sync().edited).toEqual([id]);
+    const after = t.card()!.card.mirror!;
+    expect(after).toMatchObject({ ref: old.ref, hlc: old.hlc, waitKind: 'confirm' });
+    const n = t.board.length;
+    t.sync();
+    expect(t.board.length).toBe(n);
+  });
+
+  it('a holder behind the card writes no wait kind', () => {
+    const t = rig();
+    t.check('waiting-on-user'); t.sync();
+    const stale = t.cos.slice();
+    t.check('waiting-on-user', 'later', { p1: 'pass' }); t.sync();
+    const id = waitCardId(CK);
+    stripKind(t.board); t.svc.rebuild();
+    void id;
+    const n = t.board.length;
+    const wc = new ChiefOfStaffWaitCards({ enabled: () => true, board: () => t.svc });
+    wc.sync({ union: stale, projects: [t.project], states: new Map([[CK, foldProjectCheckState(stale, CK, { checkCadenceHours: 24, maxRestartsWithoutProgress: 3, breakerRestartsPerWeek: 5 }, new Date(t.now()))]]) });
+    expect(t.board.length).toBe(n);
+  });
+
+  it('the record validator accepts only the two kinds; an older reader without it keeps the record', () => {
+    const t = rig();
+    t.check('waiting-on-user'); t.sync();
+    const id = waitCardId(CK);
+    const r = t.svc.edit(SERVER_P, id, { mirror: { ...t.card()!.card.mirror!, waitKind: 'maybe' as never } });
+    expect(r.ok).toBe(false);
+  });
+});
+
+describe('the wait card mirror is a fence that never moves backwards (needs-you-owner-source-adapters §6)', () => {
+  it('a late backfill carrying an older Chief of Staff record keeps the newer mirror, in any replication order', () => {
+    const t = rig();
+    const SERVER_P: WorkPrincipal = { kind: 'agent', server: true };
+    t.check('waiting-on-user', 'All checks pass.', { p1: 'pass' }); t.sync();
+    const id = waitCardId(CK);
+    const older = t.card()!.card.mirror!;
+    t.check('waiting-on-user', 'A new question.', { p1: 'fail' }); t.sync();
+    const newer = t.card()!.card.mirror!;
+    expect(newer.waitKind).toBe('answer');
+    // A lagging holder's backfill lands after the newer edit: it names the older record.
+    expect(t.svc.edit(SERVER_P, id, { mirror: { ...older, waitKind: 'confirm' } }).ok).toBe(true);
+    expect(t.card()!.card.mirror).toMatchObject({ ref: newer.ref, waitKind: 'answer' });
+  });
+});
+
+describe('the same mirrored record keeps its wait kind once set', () => {
+  it('a later copy of the same record without the field, or with another kind, does not erase or change it', () => {
+    const t = rig();
+    const SERVER_P: WorkPrincipal = { kind: 'agent', server: true };
+    t.check('waiting-on-user', 'All checks pass.', { p1: 'pass' }); t.sync();
+    const id = waitCardId(CK);
+    const m = t.card()!.card.mirror!;
+    expect(m.waitKind).toBe('confirm');
+    const { waitKind: _w, ...noKind } = m;
+    t.svc.edit(SERVER_P, id, { mirror: noKind });
+    expect(t.card()!.card.mirror?.waitKind).toBe('confirm');
+    t.svc.edit(SERVER_P, id, { mirror: { ...m, waitKind: 'answer' } });
+    expect(t.card()!.card.mirror?.waitKind).toBe('confirm');
+  });
+});
+
+describe('the backfill only fills an unset wait kind', () => {
+  it('a stored kind that differs from the computed one causes no write, tick after tick', () => {
+    const t = rig();
+    t.check('waiting-on-user', 'All checks pass.', { p1: 'pass' }); t.sync();
+    // Another holder stored a different kind for this same record.
+    for (const e of t.board) { const m = (e.data as { mirror?: Record<string, unknown> | null }).mirror; if (m && typeof m === 'object') m.waitKind = 'answer'; }
+    t.svc.rebuild();
+    const n = t.board.length;
+    expect(t.sync().edited).toEqual([]);
+    t.sync();
+    expect(t.board.length).toBe(n);
+  });
+});
+
+describe('a clear at the same mirrored record is never undone', () => {
+  it('a late copy of the open mirror at the same revision keeps the clear', () => {
+    const t = rig();
+    const SERVER_P: WorkPrincipal = { kind: 'agent', server: true };
+    t.check('waiting-on-user'); t.sync();
+    const id = waitCardId(CK);
+    const open = t.card()!.card.mirror!;
+    expect(t.svc.edit(SERVER_P, id, { mirror: { ...open, cleared: true } }).ok).toBe(true);
+    // A delayed backfill of the same record, written before the clear was seen.
+    t.svc.edit(SERVER_P, id, { mirror: { ...open, waitKind: 'answer' } });
+    expect(t.card()!.card.mirror).toMatchObject({ ref: open.ref, cleared: true, waitKind: 'answer' });
+  });
+});
+
+describe('a cleared mirror keeps its own episode fields at the same revision', () => {
+  it.each(['clear-first', 'backfill-first'] as const)('in either order (%s)', (order) => {
+    const t = rig();
+    const SERVER_P: WorkPrincipal = { kind: 'agent', server: true };
+    t.check('waiting-on-user'); t.sync();
+    const id = waitCardId(CK);
+    const open = t.card()!.card.mirror!;
+    const { waitKind: _w, ...openNoKind } = open;
+    const cleared = { ...openNoKind, cleared: true, waitRef: 'ref-of-the-clear', waitSince: '2026-11-18T03:00:00.000Z' };
+    const stale = { ...openNoKind, waitRef: 'ref-of-a-lagging-holder', waitKind: 'answer' as const };
+    stripKind(t.board); t.svc.rebuild();
+    for (const m of order === 'clear-first' ? [cleared, stale] : [stale, cleared]) t.svc.edit(SERVER_P, id, { mirror: m });
+    const got = t.card()!.card.mirror!;
+    expect(got).toMatchObject({ ref: open.ref, cleared: true, waitKind: 'answer' });
+    if (order === 'clear-first') expect(got.waitRef).toBe('ref-of-the-clear');
+  });
+});

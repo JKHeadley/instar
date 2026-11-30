@@ -97,7 +97,9 @@ export function chiefOfStaffNeedRows(cos, now) {
     if (p.pausedBy) continue;
     if (p.breakerTripped) out.push(row(`cos:breaker:${p.conversationKey}`, `${title(p)} hit its weekly restart limit`, 'Unpark it or close it.', projectHref(p)));
     else if (p.parked) out.push(row(`cos:parked:${p.conversationKey}`, `${title(p)} is parked after ${p.restartsWithoutProgress || 0} restarts without progress`, 'Unpark it or close it.', projectHref(p)));
-    else if (p.lastVerdict === 'waiting-on-user') out.push(row(`cos:waiting:${p.conversationKey}`, `${title(p)} is waiting on you`, 'The project is waiting for your reply in its conversation.', projectHref(p)));
+    else if (p.lastVerdict === 'waiting-on-user') out.push({ ...row(`cos:waiting:${p.conversationKey}`, `${title(p)} is waiting on you`, 'The project is waiting for your reply in its conversation.', projectHref(p)),
+      // The current wait's kind from the Chief of Staff's own record (needs-you-owner-source-adapters §6); data, never shown.
+      ...(p.waitKind === 'confirm' || p.waitKind === 'answer' ? { waitKind: p.waitKind } : {}) });
   }
   if (d.projects.length) {
     if (!d.lease.live) out.push(row('cos:paused', 'Your Chief of Staff is paused until you check in', 'Say anything in its conversation.', href));
@@ -164,7 +166,7 @@ export const NEED_SOURCES = [
     rows: ({ cos }, now) => chiefOfStaffNeedRows(cos, now) },
   // Work board (work-board-asks.md §7 Home, Detectors "Waiting on you"): one row per card waiting on the owner. 503 = feature off = nothing waiting.
   { id: 'workBoard', page: 'work/board', reads: { wb: '/work-board' },
-    rows: ({ wb }, now) => { const rows = workBoardNeedRows(wb, now); return rows === null ? UNREADABLE : rows.map((r) => ({ ...row(r.key, r.main, r.sub, r.href), ...(r.ownerAction === false ? { ownerAction: false } : {}), ...(r.cardId ? { board: { cardId: r.cardId, href: r.href, covers: r.covers || [], linkable: !!r.linkable, serverOwned: !!r.serverOwned, createdAt: r.createdAt || '' } } : {}) })); } },
+    rows: ({ wb }, now) => { const rows = workBoardNeedRows(wb, now); return rows === null ? UNREADABLE : rows.map((r) => ({ ...row(r.key, r.main, r.sub, r.href), ...(r.ownerAction === false ? { ownerAction: false } : {}), ...(r.cardId ? { board: { cardId: r.cardId, href: r.href, covers: r.covers || [], linkable: !!r.linkable, serverOwned: !!r.serverOwned, createdAt: r.createdAt || '', ...(r.waitKind ? { waitKind: r.waitKind } : {}) } } : {}) })); } },
   // Documents that ask the owner for a decision (document-decisions.md §3.7). 503 = documents off here = nothing waiting.
   { id: 'document-decisions', page: 'work/documents', reads: { waiting: '/docs/decisions/waiting' },
     rows: ({ waiting }) => documentDecisionNeedRows(waiting) },
@@ -300,9 +302,16 @@ export function linkCoveredRows(rows) {
  * operator, plus which sources are unread (say "checking", never "quiet") or failed (say
  * partial, never "quiet"). A failed read keeps its last good rows for graceMs. 503 means off.
  */
-export function surfacedNeeds(known, now = Date.now(), graceMs = 120000, { raw = false } = {}) {
-  const out = { rows: [], pending: [], failed: [] };
-  const add = (source, rows) => out.rows.push(...(raw ? rows.map(row => ({ ...row, source })) : rows));
+export function surfacedNeeds(known, now = Date.now(), graceMs = 120000, { raw = false, exclude = null } = {}) {
+  // `built`: the sources whose rows this call built from a good read (not a grace copy, not off).
+  const out = { rows: [], pending: [], failed: [], built: [] };
+  // `exclude`: rows the server's owner-admission gate proved are not owner asks (needs-you-owner-source-adapters §1),
+  // named `<source>#<index in that source's rows>` so two rows sharing a key are told apart, dropped before rows are
+  // linked or combined so a merged row never keeps a hidden row's words or link.
+  const add = (source, rows) => {
+    const kept = exclude && exclude.size ? rows.filter((_r, i) => !exclude.has(`${source}#${i}`)) : rows;
+    out.rows.push(...(raw ? kept.map(row => ({ ...row, source })) : kept));
+  };
   for (const s of NEED_SOURCES) {
     const k = known && known[s.id];
     if (s.when && !s.when(known || {})) continue;
@@ -318,6 +327,7 @@ export function surfacedNeeds(known, now = Date.now(), graceMs = 120000, { raw =
     if (rows === UNREADABLE) { out.failed.push(s.id); if (k.rows && now - (k.rowsAt || 0) <= graceMs) add(s.id, k.rows); continue; }
     k.rows = rows;
     k.rowsAt = now;
+    out.built.push(s.id);
     add(s.id, rows);
   }
   if (!raw) out.rows = linkCoveredRows(out.rows);

@@ -1,0 +1,205 @@
+{
+  "ts": "2026-11-30T14:59:13.123Z",
+  "slug": "needs-you-owner-core-filter",
+  "headCommit": "0315b90a8d7e573e8d0f4d245839e92eb7d7322c",
+  "suggestedTier": 2,
+  "declaredTier": 2,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 13,
+  "loc": 568,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "dashboard/console/home-model.js",
+      "dashboard/console/needs-actions.js",
+      "dashboard/console/needs-model.js",
+      "dashboard/console/needs-strip.js",
+      "dashboard/console/work-model.js",
+      "src/core/ChiefOfStaffLoop.ts",
+      "src/core/ChiefOfStaffWaitCards.ts",
+      "src/core/OwnerNeedsCardAdmission.ts",
+      "src/core/WorkCardStore.ts",
+      "src/core/workBoardViews.ts",
+      "src/server/needsRoutes.ts",
+      "src/server/ownerNeedsSources.ts",
+      "src/server/routes.ts"
+    ],
+    "addedLines": 431,
+    "deletedLines": 137
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Needs-you owner projection across every client contract plus a replicated work-card fold rule; approved Tier 2 spec piece 1",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-11-30T14-58-46-328Z-needs-you-owner-core-filter-7b0a8b2f.json",
+      "hash": "7bcf29c5db9188d6ec5274d394403a6486f2436b",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/needs-you-owner-core-filter.md",
+      "hash": "803a3dfc755ecd60215ea008129a45fa53eef95f",
+      "stagedHash": "803a3dfc755ecd60215ea008129a45fa53eef95f"
+    },
+    "spec": {
+      "path": "docs/specs/needs-you-owner-source-adapters.md",
+      "hash": "573166cdfa0adfaba263fb36dc20bcc317f239b4",
+      "stagedHash": "573166cdfa0adfaba263fb36dc20bcc317f239b4",
+      "staged": false,
+      "convergenceReport": {
+        "path": "docs/specs/reports/needs-you-owner-source-adapters-convergence.md",
+        "stagedHash": "76ff91c90e57720bb3e74b7a06a0b1f649c1ec99"
+      }
+    },
+    "template": "a33b7e354c2b936bb350305efddc4de1f6e1d658",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 1405
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 622
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 452
+      },
+      "4. Signal vs authority compliance": {
+        "present": true,
+        "chars": 496
+      },
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 255
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 1358
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 774
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 617
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 503
+      },
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 525
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 1521
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 5483
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "dashboard/console/home-model.js",
+        "added": 2,
+        "deleted": 0,
+        "baseBlob": "fc53ca62e1ca1f384f19eb526597553e6fefa976",
+        "stagedBlob": "57d9bac706ee704353d48753375bd0a47d8f8a2d"
+      },
+      {
+        "path": "dashboard/console/needs-actions.js",
+        "added": 9,
+        "deleted": 1,
+        "baseBlob": "036caddabfb18907464fc49ca29059085e246abc",
+        "stagedBlob": "03d8a4bb45839bea80b45cca4b904b9f028f9eed"
+      },
+      {
+        "path": "dashboard/console/needs-model.js",
+        "added": 15,
+        "deleted": 5,
+        "baseBlob": "25abb570b4d0f3b7ac451aadf741a0b1bc495fec",
+        "stagedBlob": "cde6e7f84bba38db83faa5452c53fdee5be54bd8"
+      },
+      {
+        "path": "dashboard/console/needs-strip.js",
+        "added": 6,
+        "deleted": 5,
+        "baseBlob": "0c35f19813a278c39fa52056b6a3142498e9678b",
+        "stagedBlob": "e7379f90711fb5d6d622d4b514be311eba4b8c0d"
+      },
+      {
+        "path": "dashboard/console/work-model.js",
+        "added": 2,
+        "deleted": 0,
+        "baseBlob": "023f9b72656b5a612971f84e498a317558156c66",
+        "stagedBlob": "0ff4d2fe7829e1f8e34a48dabd3badb9b63b15be"
+      },
+      {
+        "path": "src/core/ChiefOfStaffLoop.ts",
+        "added": 5,
+        "deleted": 3,
+        "baseBlob": "735a476795e03b86a940c6528e0a35fb409a326c",
+        "stagedBlob": "fbd1d7b99c73066b37d90c7a0e0df52ca63ba59c"
+      },
+      {
+        "path": "src/core/ChiefOfStaffWaitCards.ts",
+        "added": 29,
+        "deleted": 7,
+        "baseBlob": "3368f218ea895cf44264145cbfa6b1d29dcc400e",
+        "stagedBlob": "d5ede57dac1995aeff2ea15c728f458c2ec5db16"
+      },
+      {
+        "path": "src/core/OwnerNeedsCardAdmission.ts",
+        "added": 66,
+        "deleted": 21,
+        "baseBlob": "81b593f467814fcbf13b89facfefa9de18b8aa1d",
+        "stagedBlob": "291d182cd52389c18177e2aa17f4a07674b94b07"
+      },
+      {
+        "path": "src/core/WorkCardStore.ts",
+        "added": 24,
+        "deleted": 2,
+        "baseBlob": "c62d542f0f05703253e6b3576d93c907a5c5ee4a",
+        "stagedBlob": "50c30f7d7942f90c9a529570dcf8c45444d6aa7b"
+      },
+      {
+        "path": "src/core/workBoardViews.ts",
+        "added": 2,
+        "deleted": 0,
+        "baseBlob": "a357f698043cb3b625a101180007fadad729bc09",
+        "stagedBlob": "c988d3ad31c46751f17111ab586626a965ddffc0"
+      },
+      {
+        "path": "src/server/needsRoutes.ts",
+        "added": 177,
+        "deleted": 76,
+        "baseBlob": "fa3f8f585292df262693adf27cae26cb49ea1140",
+        "stagedBlob": "58987f1f00c06e5319ea7e4e0b4cd6a637a1c22f"
+      },
+      {
+        "path": "src/server/ownerNeedsSources.ts",
+        "added": 91,
+        "deleted": 17,
+        "baseBlob": "7a1427b6572b8dc754a870dd7a5f670634025421",
+        "stagedBlob": "343205f8a141de4a1b2b9cc89a8c90ada36a7e0e"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 3,
+        "deleted": 0,
+        "baseBlob": "9bc36d4b6e7db5cff7b37b932608d94907d58765",
+        "stagedBlob": "37087632672065168a11eb1cf515f5553d3b023a"
+      }
+    ]
+  }
+}

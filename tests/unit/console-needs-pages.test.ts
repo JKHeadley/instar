@@ -35,11 +35,11 @@ describe('Needs-you transport contract', () => {
   it('sends the in-place contract on every Needs page without changing other reads', () => {
     expect(readHeaders('/needs', 'owner-token')).toEqual({
       Authorization: 'Bearer owner-token',
-      'X-Instar-Needs-Contract': 'in-place-v1',
+      'X-Instar-Needs-Contract': 'in-place-v2',
     });
     expect(readHeaders('/needs?cursor=next', 'owner-token')).toEqual({
       Authorization: 'Bearer owner-token',
-      'X-Instar-Needs-Contract': 'in-place-v1',
+      'X-Instar-Needs-Contract': 'in-place-v2',
     });
     expect(readHeaders('/health', 'owner-token')).toEqual({ Authorization: 'Bearer owner-token' });
   });
@@ -92,8 +92,21 @@ describe('paging the Needs-you strip', () => {
     expect(host.querySelector('a, .needs-consent')).toBeNull();
     expect(host.textContent).not.toMatch(/Old referral|Unavailable credential|Nonlocal step/);
     expect(host.textContent).toContain('Could not check one source.');
-    expect(host.textContent).toContain('2 items were left out because they had no verified owner action.');
+    expect(host.textContent).toContain('2 items were left out because they are the agent’s own work, not requests for you.');
     expect(host.textContent).toContain('Some requests cannot be completed on this device.');
+  });
+
+  it('draws a schema 2 legacy row exactly as today, with its link, beside the in-place rows (needs-you-owner-source-adapters §1)', async () => {
+    const response = { ok: true, data: { schemaVersion: 2, count: 3, complete: true, items: [
+      { title: 'Physical step', action: { kind: 'instructions', steps: ['First'] } },
+      { id: 'need:plan:x', title: 'Choose the layout', why: 'Pick a layout', source: 'plans', legacy: true, parser: 'legacy-v1', action: { kind: 'href', href: '#/work/plans?s=needsYou' } },
+      { title: 'Not legacy without its parser', legacy: true, action: { kind: 'href', href: '#/elsewhere' } },
+    ] } };
+    await mount(vi.fn().mockResolvedValue(response));
+    const links = [...host.querySelectorAll('a.needs-row')];
+    expect(links.map(link => [link.getAttribute('href'), link.querySelector('.needs-title')?.textContent])).toEqual([['#/work/plans?s=needsYou', 'Choose the layout']]);
+    expect([...host.querySelectorAll('ol li')].map((item) => item.textContent)).toEqual(['First']);
+    expect(host.textContent).not.toContain('Not legacy without its parser');
   });
 
   it('passes the exact reference to the signed adapter and refreshes a stale request', async () => {

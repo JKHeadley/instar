@@ -1,0 +1,437 @@
+/**
+ * Needs-you owner source adapters, piece 1 (docs/specs/needs-you-owner-source-adapters.md §1-§3, appendix):
+ * the provider's three results, every composer source's declared disposition, the schema 1 noise filter for
+ * in-place-v1 and no-header clients (426 retired), and the in-place-v2 contract plumbing, including the four
+ * server checks owed to the Apple app session.
+ */
+import express from 'express';
+import request from 'supertest';
+import path from 'node:path';
+import { createHash } from 'node:crypto';
+import { describe, it, expect } from 'vitest';
+import { mountNeedsRoutes, createNeedsComposer, NEEDS_LEGACY_PARSER, type NeedsDeps, type NeedsSelfRead, type NeedItem } from '../../src/server/needsRoutes.js';
+import { createOwnerNeedsSourceProvider, OWNER_NEEDS_SOURCE_DISPOSITIONS, ownerNeedsSourceDisposition } from '../../src/server/ownerNeedsSources.js';
+import type { OwnerNeedsCandidate } from '../../src/core/OwnerNeedsCardAdmission.js';
+
+const CONSOLE = path.resolve(__dirname, '../../dashboard/console');
+const NOW = Date.parse('2026-11-30T15:00:00Z');
+const iso = (mins: number) => new Date(NOW + mins * 60000).toISOString();
+
+function reader(over: Record<string, NeedsSelfRead>) {
+  return async (p: string): Promise<NeedsSelfRead> => over[p] ?? { status: 503, body: { error: 'off' } };
+}
+const lanes = (waiting: unknown[]) => ({
+  lanes: [
+    { lane: 'waiting-on-you', cards: waiting },
+    { lane: 'with-agent', cards: [] }, { lane: 'waiting-on-others', cards: [] }, { lane: 'done', cards: [], total: 0 }, { lane: 'archived', cards: [] },
+  ],
+  waitingOnYou: waiting.length, policy: 'every-agent-card', behind: null, settings: { softOpenCards: 30 },
+});
+const card = (id: string, title: string, extra: Record<string, unknown> = {}) => ({ id, title, needLine: 'Needs your approval before the agent starts', lane: 'waiting-on-you', status: 'needs-approval', createdAt: iso(-60), ...extra });
+const waitCard = (id: string, ck: string, title: string, waitKind: 'answer' | 'confirm') =>
+  card(id, title, { status: 'with-person', needLine: 'Yours to do', covers: [`cos:waiting:${ck}`], serverOwned: true, waitKind });
+
+/** A trust runtime whose stored change kind is the only fact the provider reads for the hidden case. */
+const trustRuntime = (kinds: Record<string, string>) => ({
+  store: { request: (id: string) => (kinds[id] ? { requestId: id, change: { kind: kinds[id] } } : null) },
+  service: {},
+}) as never;
+const openTrust = (requestId: string, changeKind: string) => ({ requestId, changeKind, status: 'open', adapter: 'telegram', delivered: true, summary: ['A change.'], expiresAt: iso(60) });
+
+const common = {
+  '/attention?scope=pool&status=OPEN': { status: 200, body: { items: [
+    { id: 'att-raw-17', status: 'OPEN', priority: 'HIGH', source: 'agent', category: 'decision', title: 'Pick a logo', updatedAt: iso(-5) },
+  ] } },
+  '/commitments?scope=mesh': { status: 200, body: { scope: 'mesh', commitments: [] } },
+  '/pool': { status: 200, body: { machines: [], selfMachineId: 'm_self' } },
+};
+
+/** Live-shaped noise: what the 29 Nov replay said the gate must hide, plus real asks it must keep. */
+const noisy = (): Record<string, NeedsSelfRead> => ({
+  ...common,
+  '/chief-of-staff': { status: 200, body: { lease: { live: false }, projects: [
+    { conversationKey: 'telegram:100', title: 'Looks done project', lastVerdict: 'waiting-on-user', waitKind: 'confirm' },
+    { conversationKey: 'telegram:142440', title: 'Real question project', lastVerdict: 'waiting-on-user', waitKind: 'answer' },
+  ] } },
+  '/work-board': { status: 200, body: lanes([
+    waitCard('wc_1000000000000000', 'telegram:100', 'Looks done project looks done and needs your OK', 'confirm'),
+    waitCard('wc_ddb230fb7f79c504', 'telegram:142440', 'Real question project is waiting on you', 'answer'),
+    card('wc_b473f0d3db7fa5ab', 'Stop duplicate facts (EVO-001)'),
+    card('wc_2000000000000000', 'Internal cleanup', { agentInternal: true, ownerAction: false }),
+  ]) },
+  '/repos?scope=pool': { status: 200, body: { defects: [{ key: 'repos:no-remote:m_self', machineId: 'm_self', title: 'Repository without a backup copy', kind: 'no-remote', repos: ['example'] }] } },
+  '/trust/requests': { status: 200, body: { requests: [openTrust('tr-coord', 'one-action'), openTrust('tr-policy', 'board-policy')] } },
+});
+const noisyTrust = trustRuntime({ 'tr-coord': 'one-action', 'tr-policy': 'board-policy' });
+
+function app(over: Record<string, NeedsSelfRead>, extra: Partial<NeedsDeps> = {}) {
+  const a = express();
+  mountNeedsRoutes(a, { read: reader(over), bearerOk: () => true, boardFor: () => { throw new Error('unexpected team read'); }, consoleDir: CONSOLE,
+    agentName: () => 'Echo', machineId: () => 'm_self', now: () => NOW, ...extra });
+  return a;
+}
+const gated = (over: Record<string, NeedsSelfRead>, extra: Partial<NeedsDeps> = {}) => app(over, { ownerCardCandidate: createOwnerNeedsSourceProvider(noisyTrust), ...extra });
+
+describe('dispositions (§1, §2)', () => {
+  it('every one of the 20 composer sources has a declared disposition; an unknown source is legacy', async () => {
+    const { NEED_SOURCES } = await import(path.join(CONSOLE, 'needs-model.js'));
+    const composer = ['attention', 'promises', ...NEED_SOURCES.map((s: { id: string }) => s.id)];
+    expect(composer).toHaveLength(20);
+    for (const id of composer) expect(Object.hasOwn(OWNER_NEEDS_SOURCE_DISPOSITIONS, id), id).toBe(true);
+    expect(ownerNeedsSourceDisposition('a-source-added-next-year')).toBe('legacy');
+    const provider = createOwnerNeedsSourceProvider(null);
+    const item = { id: 'need:x', source: 'a-source-added-next-year', refs: [] } as unknown as NeedItem;
+    expect(await provider(item, undefined, { row: {}, rows: [] })).toEqual({ legacy: true });
+  });
+
+  it('hides only proven kinds, from stored source facts; everything else is kept as today', async () => {
+    const p = createOwnerNeedsSourceProvider(trustRuntime({ 'tr-coord': 'one-action', 'tr-policy': 'board-policy' }));
+    const it = (source: string, id: string, refs: string[] = []) => ({ id, source, refs } as unknown as NeedItem);
+    const ctx = (row: Record<string, unknown> = {}, rows: Array<{ row: Record<string, unknown>; source: string }> = []) => ({ row, rows });
+    const confirmCard = { row: { key: 'need:work:wc_1', board: { serverOwned: true, covers: ['cos:waiting:telegram:1'], waitKind: 'confirm' } }, source: 'workBoard' };
+    const answerCard = { row: { key: 'need:work:wc_2', board: { serverOwned: true, covers: ['cos:waiting:telegram:2'], waitKind: 'answer' } }, source: 'workBoard' };
+    const cosConfirm = { row: { key: 'need:cos:waiting:telegram:1', waitKind: 'confirm' }, source: 'chief-of-staff' };
+    const cosAnswer = { row: { key: 'need:cos:waiting:telegram:2', waitKind: 'answer' }, source: 'chief-of-staff' };
+    // A card still saying confirm while the Chief of Staff's current record says answer (a lagging card).
+    const laggingCard = { row: { key: 'need:work:wc_5', board: { serverOwned: true, covers: ['cos:waiting:telegram:2'], waitKind: 'confirm' } }, source: 'workBoard' };
+    const hidden = [
+      [it('repos', 'need:repos:x'), ctx()],
+      [it('merging', 'need:merging'), ctx()],
+      [it('health', 'need:health:sessions-full'), ctx({ ownerAction: false })],
+      [it('context', 'need:context:x'), ctx({ ownerAction: false })],
+      [it('chief-of-staff', 'need:cos:paused'), ctx()],
+      [it('chief-of-staff', 'need:cos:expiring'), ctx()],
+      [it('chief-of-staff', 'need:cos:waiting:telegram:1'), ctx(cosConfirm.row)],
+      [it('workBoard', 'need:work:wc_1'), ctx(confirmCard.row, [cosConfirm, confirmCard])],
+      [it('workBoard', 'need:work:wc_3'), ctx({ ownerAction: false })],
+      [it('trust-requests', 'need:trust:tr-coord', ['tr-coord']), ctx()],
+    ] as const;
+    for (const [item, c] of hidden) expect(await p(item, undefined, c), item.id).toBeUndefined();
+    const kept = [
+      [it('health', 'need:health:imessage'), ctx()],
+      [it('context', 'need:context:y'), ctx()],
+      [it('chief-of-staff', 'need:cos:waiting:telegram:2'), ctx(cosAnswer.row, [answerCard])],
+      [it('chief-of-staff', 'need:cos:waiting:telegram:2'), ctx(cosAnswer.row, [confirmCard])], // a card never hides the current record
+      [it('chief-of-staff', 'need:cos:waiting:telegram:9'), ctx({ key: 'need:cos:waiting:telegram:9' })], // no wait kind: unknown, kept
+      [it('workBoard', 'need:work:wc_5'), ctx(laggingCard.row, [cosAnswer, laggingCard])], // lagging card: kept
+      [it('workBoard', 'need:work:wc_1'), ctx(confirmCard.row, [confirmCard])], // Chief of Staff not in this read: kept
+      [it('chief-of-staff', 'need:cos:parked:telegram:2'), ctx()],
+      [it('workBoard', 'need:work:wc_2'), ctx(answerCard.row)],
+      [it('workBoard', 'need:work:wc_4'), ctx({})],
+      [it('trust-requests', 'need:trust:tr-policy', ['tr-policy']), ctx()], // no device request: kept as today
+      [it('trust-requests', 'need:trust:tr-gone', ['tr-gone']), ctx()], // unreadable record: kept, never hidden
+      [it('accounts', 'need:account:a::m'), ctx()],
+      [it('shipping-approvals', 'need:pr:3824'), ctx()],
+      [it('attention', 'decision|pick a logo'), ctx()],
+      [it('document-decisions', 'need:doc-decision:x'), ctx()],
+    ] as const;
+    for (const [item, c] of kept) expect(await p(item, undefined, c), item.id).toEqual({ legacy: true });
+  });
+});
+
+describe('schema 1 noise filter (§1)', () => {
+  const plain = (): Record<string, NeedsSelfRead> => ({
+    ...common,
+    '/work-board': { status: 200, body: lanes([card('wc_b473f0d3db7fa5ab', 'Stop duplicate facts (EVO-001)')]) },
+    '/trust/requests': { status: 200, body: { requests: [openTrust('tr-policy', 'board-policy')] } },
+    '/chief-of-staff': { status: 200, body: { lease: { live: true, expiresAt: iso(60 * 24 * 5) }, projects: [{ conversationKey: 'telegram:142440', title: 'Real question project', lastVerdict: 'waiting-on-user' }] } },
+  });
+
+  it('with nothing hidden, the gated answer is byte-identical to the flag-off answer, with or without a v1 header', async () => {
+    const off = await request(app(plain())).get('/needs').expect(200);
+    for (const header of [undefined, 'in-place-v1']) {
+      const r = request(gated(plain())).get('/needs');
+      const on = await (header ? r.set('X-Instar-Needs-Contract', header) : r).expect(200);
+      expect(on.text).toBe(off.text);
+    }
+    expect(JSON.parse(off.text).schemaVersion).toBe(1);
+  });
+
+  it('never answers 426: a no-header owner read with the gate on gets schema 1', async () => {
+    const r = await request(gated(noisy())).get('/mobile/needs');
+    // The bearer stands in for the owner here; the device path shares the handler.
+    expect(r.status).not.toBe(426);
+    const n = await request(gated(noisy())).get('/needs').expect(200);
+    expect(n.body.schemaVersion).toBe(1);
+    expect(n.body).not.toHaveProperty('divertedCount');
+  });
+
+  it('removes proven non-asks and keeps every real or unsure ask with its link', async () => {
+    const off = (await request(app(noisy())).get('/needs').expect(200)).body;
+    const on = (await request(gated(noisy())).get('/needs').expect(200)).body;
+    const ids = (b: { items: NeedItem[] }) => b.items.map((i) => i.id);
+    // Today's list carries the noise...
+    expect(ids(off)).toEqual(expect.arrayContaining(['need:cos:paused', 'need:cos:waiting:telegram:100', 'need:repos:no-remote:m_self', 'need:trust:tr-coord']));
+    // ...the filtered list drops exactly it.
+    expect(ids(on)).not.toEqual(expect.arrayContaining(['need:cos:paused']));
+    for (const gone of ['need:cos:paused', 'need:cos:waiting:telegram:100', 'need:repos:no-remote:m_self', 'need:trust:tr-coord', 'need:work:wc_2000000000000000']) {
+      expect(ids(on), gone).not.toContain(gone);
+    }
+    const kept = ['need:cos:waiting:telegram:142440', 'need:work:wc_b473f0d3db7fa5ab', 'need:trust:tr-policy', 'decision|pick a logo'];
+    for (const id of kept) expect(ids(on), id).toContain(id);
+    // Each kept row is today's row, byte for byte (its words and its link).
+    for (const id of kept) expect(on.items.find((i: NeedItem) => i.id === id)).toEqual(off.items.find((i: NeedItem) => i.id === id));
+    expect(on.count).toBe(on.items.length);
+    expect(on.items.every((i: NeedItem) => !('legacy' in i) && !('presentation' in i))).toBe(true);
+  });
+
+  it('a combined row is removed only when every row it merges is hidden', async () => {
+    const over = noisy();
+    // An attention item with the same words as the hidden lease row collapses into one row with it.
+    over['/attention?scope=pool&status=OPEN'] = { status: 200, body: { items: [
+      { id: 'att-1', status: 'OPEN', priority: 'HIGH', source: 'agent', category: 'decision', title: 'Your Chief of Staff is paused until you check in', updatedAt: iso(-5) },
+    ] } };
+    const off = (await request(app(over)).get('/needs').expect(200)).body;
+    const on = (await request(gated(over)).get('/needs').expect(200)).body;
+    const same = (b: { items: NeedItem[] }) => b.items.filter((i: NeedItem) => i.title === 'Your Chief of Staff is paused until you check in');
+    // Today the two collapse into one row that takes the hidden lease row's link.
+    expect(same(off)).toEqual([expect.objectContaining({ action: { kind: 'href', href: '#/work/chats' } })]);
+    // Filtered, the kept attention ask survives with its OWN destination, never the hidden row's.
+    expect(same(on)).toEqual([expect.objectContaining({ source: 'attention', action: { kind: 'attention' } })]);
+  });
+
+  it('a wait card that lags the current Chief of Staff record, or a Chief of Staff read that failed, hides nothing', async () => {
+    const over = noisy();
+    // The Chief of Staff now records an answer wait for project 100; its card still mirrors the earlier confirm.
+    over['/chief-of-staff'] = { status: 200, body: { lease: { live: true, expiresAt: iso(60 * 24 * 5) }, projects: [
+      { conversationKey: 'telegram:100', title: 'Looks done project', lastVerdict: 'waiting-on-user', waitKind: 'answer' },
+    ] } };
+    const lagging = (await request(gated(over)).get('/needs').expect(200)).body;
+    expect(lagging.items.map((i: NeedItem) => i.id)).toContain('need:cos:waiting:telegram:100');
+    const v2lag = (await request(gated(over)).get('/needs').set('X-Instar-Needs-Contract', 'in-place-v2').expect(200)).body;
+    expect(v2lag.items.map((i: NeedItem) => i.id)).toContain('need:work:wc_1000000000000000');
+    // The lagging card never stands in for the current ask: the Chief of Staff row keeps its conversation link.
+    expect(v2lag.items.find((i: NeedItem) => i.id === 'need:cos:waiting:telegram:100')).toMatchObject({ legacy: true, action: { kind: 'href', href: '#/work/chats?c=telegram%3A100' } });
+    over['/chief-of-staff'] = { status: 500, body: {} };
+    const failed = (await request(gated(over)).get('/needs').expect(200)).body;
+    expect(failed.items.map((i: NeedItem) => i.id)).toContain('need:work:wc_1000000000000000');
+    expect(failed.couldNotCheck).toContain('the Chief of Staff');
+  });
+
+  it('a failed source never becomes a basis for hiding: its grace rows stay as today', async () => {
+    const over = noisy();
+    let now = NOW;
+    const a = gated(over, { now: () => now });
+    const first = (await request(a).get('/needs').expect(200)).body;
+    expect(first.items.map((i: NeedItem) => i.id)).not.toContain('need:work:wc_1000000000000000');
+    // The Chief of Staff read now fails: the wait card's confirm can no longer be checked against its current record.
+    over['/chief-of-staff'] = { status: 500, body: {} };
+    now += 30_000; // past the shared cache, inside the failed-source grace
+    const second = (await request(a).get('/needs').expect(200)).body;
+    expect(second.couldNotCheck).toContain('the Chief of Staff');
+    expect(second.items.map((i: NeedItem) => i.id)).toContain('need:cos:waiting:telegram:100');
+  });
+
+  it('a source switched off after a good read is no basis for hiding (its earlier rows are not this read\'s)', async () => {
+    const over = noisy();
+    let now = NOW;
+    const a = gated(over, { now: () => now });
+    expect((await request(a).get('/needs').expect(200)).body.items.map((i: NeedItem) => i.id)).not.toContain('need:work:wc_1000000000000000');
+    over['/chief-of-staff'] = { status: 503, body: { error: 'chief-of-staff not enabled on this agent' } };
+    now += 30_000;
+    const off = (await request(a).get('/needs').expect(200)).body;
+    expect(off.items.map((i: NeedItem) => i.id)).toContain('need:work:wc_1000000000000000');
+  });
+
+  it('a source switched off between two reads at the same clock is no basis for hiding', async () => {
+    const over = noisy();
+    const c = createNeedsComposer({ read: reader(over), consoleDir: CONSOLE, agentName: () => 'Echo', machineId: () => 'm_self', now: () => NOW,
+      ownerCardCandidate: createOwnerNeedsSourceProvider(noisyTrust) });
+    expect((await c.owner(undefined, 'v1')).items.map((i) => i.id)).not.toContain('need:work:wc_1000000000000000');
+    over['/chief-of-staff'] = { status: 503, body: { error: 'chief-of-staff not enabled on this agent' } };
+    expect((await c.owner(undefined, 'v1')).items.map((i) => i.id)).toContain('need:work:wc_1000000000000000');
+  });
+
+  it('two rows sharing a key are told apart: hiding one keeps the other, with its own words', async () => {
+    const over = noisy();
+    over['/work-board'] = { status: 200, body: lanes([
+      card('wc_4000000000000000', 'Internal copy', { agentInternal: true, ownerAction: false }),
+      card('wc_4000000000000000', 'The real ask on this card'),
+    ]) };
+    const on = (await request(gated(over)).get('/needs').expect(200)).body;
+    expect(on.items.find((i: NeedItem) => i.id === 'need:work:wc_4000000000000000')).toMatchObject({ title: 'The real ask on this card', action: { kind: 'href', href: '#/work/board?card=wc_4000000000000000' } });
+  });
+
+  it('keeps schema 1 paging exactly as today: a title-only refresh does not stale a schema 1 cursor', async () => {
+    const many = Array.from({ length: 150 }, (_, i) => ({ id: `x${i}`, topicId: 1000 + i, status: 'OPEN', priority: 'HIGH', category: 'decision', title: `Decide ${i}`, updatedAt: iso(-i) }));
+    const cards = [card('wc_3000000000000000', 'A card whose title changes')];
+    const over = { ...common, '/attention?scope=pool&status=OPEN': { status: 200, body: { items: many } }, '/work-board': { status: 200, body: lanes(cards) } };
+    let now = NOW;
+    const a = gated(over, { now: () => now });
+    const first = (await request(a).get('/needs').expect(200)).body;
+    cards[0].title = 'The same card, renamed'; // the row's id and link are unchanged
+    now += 20_000;
+    expect((await request(a).get(`/needs?cursor=${first.continuation.nextCursor}`)).status).toBe(200);
+  });
+});
+
+describe('in-place-v2 (§1, §3, appendix)', () => {
+  const v2 = (a: express.Express, url = '/needs') => request(a).get(url).set('X-Instar-Needs-Contract', 'in-place-v2');
+
+  it('sends schema 2 only to v2 clients with the gate on; legacy rows keep their link and say how to parse them', async () => {
+    const off = (await v2(app(noisy())).expect(200)).body;
+    expect(off.schemaVersion).toBe(1); // gate off: today's list for every client
+    const b = (await v2(gated(noisy())).expect(200)).body;
+    expect(b.schemaVersion).toBe(2);
+    const ids = b.items.map((i: NeedItem) => i.id);
+    for (const gone of ['need:cos:paused', 'need:cos:waiting:telegram:100', 'need:work:wc_1000000000000000', 'need:repos:no-remote:m_self', 'need:trust:tr-coord', 'need:work:wc_2000000000000000']) expect(ids, gone).not.toContain(gone);
+    const evo = b.items.find((i: NeedItem) => i.id === 'need:work:wc_b473f0d3db7fa5ab');
+    expect(evo).toMatchObject({ legacy: true, parser: NEEDS_LEGACY_PARSER, action: { kind: 'href', href: '#/work/board?card=wc_b473f0d3db7fa5ab' } });
+    expect(b.divertedCount).toBeGreaterThanOrEqual(6);
+  });
+
+  it('never suppresses a Chief of Staff wait row behind a card (one row per card is adapter (b)): both stay as today', async () => {
+    const b = (await v2(gated(noisy())).expect(200)).body;
+    const ids = b.items.map((i: NeedItem) => i.id);
+    expect(ids).toContain('need:work:wc_ddb230fb7f79c504');
+    expect(b.items.find((i: NeedItem) => i.id === 'need:cos:waiting:telegram:142440')).toMatchObject({ legacy: true, action: { kind: 'href', href: '#/work/chats?c=telegram%3A142440' } });
+  });
+
+  it('an admitted instructions row names its reviewed template beside the two-key action', async () => {
+    const b = await createNeedsComposer({ read: reader(noisy()), consoleDir: CONSOLE, agentName: () => 'Echo', machineId: () => 'm_self', now: () => NOW,
+      ownerCardCandidate: (item) => (item.source === 'attention' ? {
+        responsibility: 'owner-required', ownerAction: 'physical', handoffs: [], presentation: 'update-instar-phone',
+        actions: [{ kind: 'instructions', template: 'update-instar-phone' }], verifiesCurrentOwnerRequest: () => true,
+      } : { legacy: true }) }).owner(undefined, 'v2');
+    const row = b.items.find((i) => i.source === 'attention')!;
+    expect(row).toMatchObject({ presentation: 'update-instar-phone', template: 'update-instar-phone', ownerAction: 'physical' });
+    expect(Object.keys(row.action).sort()).toEqual(['kind', 'steps']);
+  });
+
+  it('a provider that cannot answer keeps the row as today and names its source as not checked', async () => {
+    const b = await createNeedsComposer({ read: reader(noisy()), consoleDir: CONSOLE, agentName: () => 'Echo', machineId: () => 'm_self', now: () => NOW,
+      ownerCardCandidate: (item) => { if (item.source === 'trust-requests') throw new Error('trust store unreadable'); return { legacy: true }; } }).owner(undefined, 'v2');
+    expect(b.items.filter((i) => i.source === 'trust-requests').every((i) => i.legacy === true)).toBe(true);
+    expect(b.items.some((i) => i.source === 'trust-requests')).toBe(true);
+    expect(b.complete).toBe(false);
+    expect(b.couldNotCheck).toContain('changes waiting for approval');
+  });
+
+  it('the schema 2 digest covers an answer row\'s options', async () => {
+    const many = Array.from({ length: 150 }, (_, i) => ({ id: `x${i}`, topicId: 1000 + i, status: 'OPEN', priority: 'HIGH', category: 'decision', title: `Decide ${i}`, updatedAt: iso(-i) }));
+    const options = ['A', 'B'];
+    const titleHash = 'c'.repeat(64);
+    const over = { ...common, '/attention?scope=pool&status=OPEN': { status: 200, body: { items: many } }, '/work-board': { status: 200, body: lanes([card('wc_ddb230fb7f79c504', 'Q')]) } };
+    const a = gated(over, { ownerCardCandidate: (item) => (item.source === 'workBoard' ? {
+      responsibility: 'owner-required', ownerAction: 'approve', handoffs: [], presentation: 'work-card-question',
+      actions: [{ kind: 'answer', cardId: 'wc_ddb230fb7f79c504', questionId: 'wc:wc_ddb230fb7f79c504:q:r1', options: [...options], titleHash }],
+      detail: { cardId: 'wc_ddb230fb7f79c504', cardTitle: 'Q', titleHash, question: 'Which?', cardRead: '/work-board/cards/wc_ddb230fb7f79c504' },
+      verifiesCurrentOwnerRequest: () => true,
+    } : { legacy: true }) });
+    const first = (await v2(a).expect(200)).body;
+    expect(first.items.some((i: NeedItem) => i.action.kind === 'answer') || first.continuation).toBeTruthy();
+    expect((await v2(a, `/needs?cursor=${first.continuation.nextCursor}`)).status).toBe(200);
+    options.push('C');
+    expect((await v2(a, `/needs?cursor=${first.continuation.nextCursor}`)).status).toBe(409);
+  });
+
+  it('(c) a legacy attention row carries the raw attention item id as askId', async () => {
+    const b = (await v2(gated(noisy())).expect(200)).body;
+    const att = b.items.find((i: NeedItem) => i.source === 'attention');
+    expect(att).toMatchObject({ legacy: true, askId: 'att-raw-17', action: { kind: 'attention' } });
+    expect(b.items.filter((i: NeedItem) => i.source !== 'attention').every((i: NeedItem) => !('askId' in i))).toBe(true);
+  });
+
+  it('keeps a pending owner-approved action as a typed legacy row (schema 2 only)', async () => {
+    const pending = [{ purpose: 'threadline-delete', actionKey: 'thread:abc', title: 'Delete the conversation with Dawn?', why: 'Asked by a session at 21:04.' }];
+    const b = (await v2(gated(noisy(), { pendingActionApprovals: () => pending })).expect(200)).body;
+    expect(b.items.find((i: NeedItem) => i.source === 'action-approvals')).toMatchObject({
+      id: 'approval:threadline-delete:thread:abc', legacy: true, parser: 'legacy-v1', title: 'Delete the conversation with Dawn?',
+      action: { kind: 'action-approval', purpose: 'threadline-delete', actionKey: 'thread:abc' },
+    });
+    expect(b.sources.find((s: { id: string }) => s.id === 'action-approvals')).toMatchObject({ state: 'ok' });
+    const one = (await request(gated(noisy(), { pendingActionApprovals: () => pending })).get('/needs').expect(200)).body;
+    expect(one.items.some((i: NeedItem) => i.source === 'action-approvals')).toBe(false);
+    const offFeature = (await v2(gated(noisy(), { pendingActionApprovals: () => null })).expect(200)).body;
+    expect(offFeature.sources.find((s: { id: string }) => s.id === 'action-approvals')).toMatchObject({ state: 'off' });
+  });
+
+  it('keeps the exact owner-approved action pair, however long, so the phone can sign it', async () => {
+    // The registered purpose and the challenge route's own 512-character limit.
+    const actionKey = `thread:${'k'.repeat(503)}`;
+    expect(actionKey).toHaveLength(510);
+    const pending = [{ purpose: 'thread-delete', actionKey, title: 'Delete it?', why: 'Asked now.' },
+      { purpose: 'thread-delete', actionKey: `${actionKey}-2`, title: 'Delete the other?', why: 'Asked now.' }];
+    const b = (await v2(gated(noisy(), { pendingActionApprovals: () => pending })).expect(200)).body;
+    const rows = b.items.filter((i: NeedItem) => i.source === 'action-approvals');
+    expect(rows.map((r: NeedItem) => r.action)).toEqual([
+      { kind: 'action-approval', purpose: 'thread-delete', actionKey },
+      { kind: 'action-approval', purpose: 'thread-delete', actionKey: `${actionKey}-2` },
+    ]);
+    expect((rows[1].action as { actionKey: string }).actionKey).toHaveLength(512);
+    expect(rows[0].id).toBe(`approval:thread-delete:${actionKey}`);
+  });
+
+  it('(d) row ids are unique across the whole list', async () => {
+    const over = noisy();
+    // Two attention groups and every other source in one read.
+    over['/attention?scope=pool&status=OPEN'] = { status: 200, body: { items: [
+      { id: 'a1', status: 'OPEN', priority: 'HIGH', source: 'agent', category: 'decision', title: 'Pick a logo', updatedAt: iso(-5) },
+      { id: 'a2', status: 'OPEN', priority: 'HIGH', source: 'agent', category: 'review', title: 'Pick a logo', updatedAt: iso(-4) },
+    ] } };
+    const pending = [{ purpose: 'p', actionKey: 'k', title: 'Approve one action', why: 'Asked now.' }];
+    const b = (await v2(gated(over, { pendingActionApprovals: () => pending })).expect(200)).body;
+    const ids = b.items.map((i: NeedItem) => i.id);
+    expect(new Set(ids).size).toBe(ids.length);
+    expect(b.count).toBe(ids.length);
+  });
+
+  it('a cursor is bound to its contract, and the page digest covers the title', async () => {
+    const many = Array.from({ length: 150 }, (_, i) => ({ id: `x${i}`, topicId: 1000 + i, status: 'OPEN', priority: 'HIGH', category: 'decision', title: `Decide ${i}`, updatedAt: iso(-i) }));
+    const cards = [card('wc_3000000000000000', 'A card whose title changes')];
+    const over = { ...common, '/attention?scope=pool&status=OPEN': { status: 200, body: { items: many } }, '/work-board': { status: 200, body: lanes(cards) } };
+    const a = gated(over);
+    const v1First = (await request(a).get('/needs').expect(200)).body;
+    const v2First = (await v2(a).expect(200)).body;
+    expect(v2First.continuation.nextCursor).toBeTruthy();
+    expect((await v2(a, `/needs?cursor=${v1First.continuation.nextCursor}`)).status).toBe(409);
+    expect((await v2(a, `/needs?cursor=${v2First.continuation.nextCursor}`)).status).toBe(200);
+    cards[0].title = 'The same card, renamed'; // same id and action, new words
+    expect((await v2(a, `/needs?cursor=${v2First.continuation.nextCursor}`)).status).toBe(409);
+  });
+});
+
+describe('the Apple app contract (appendix): typed detail through the gate', () => {
+  const title = 'Stop duplicate and short-lived facts from filling the saved memory list (EVO-001) — a title well past the two hundred characters a schema 1 row keeps, with “quotes”, an ellipsis… and  two spaces, so nothing may trim, fold or cut it before the owner reads it';
+  const question = 'Which layout should ship first?\n\nA keeps the list; B shows cards.  (Two spaces kept.)';
+  const titleHash = createHash('sha256').update(title).digest('hex');
+  const answerCandidate = (): OwnerNeedsCandidate => ({
+    responsibility: 'owner-required', ownerAction: 'approve', handoffs: [], presentation: 'work-card-question',
+    actions: [{ kind: 'answer', cardId: 'wc_ddb230fb7f79c504', questionId: 'wc:wc_ddb230fb7f79c504:q:r1', options: ['A', 'B'], titleHash }],
+    detail: { cardId: 'wc_ddb230fb7f79c504', cardTitle: title, titleHash, question, cardRead: '/work-board/cards/wc_ddb230fb7f79c504' },
+    verifiesCurrentOwnerRequest: (a) => a.kind === 'answer' && a.questionId === 'wc:wc_ddb230fb7f79c504:q:r1',
+  });
+  const headSha = 'a'.repeat(40);
+  const prCandidate = (detail = true): OwnerNeedsCandidate => ({
+    responsibility: 'owner-required', ownerAction: 'approve', handoffs: [], presentation: 'code-owner-approval',
+    actions: [{ kind: 'approval', requestId: `pr:3824:${headSha}` }],
+    ...(detail ? { detail: { pr: 3824, headSha, prTitle: 'Face ID approve route', prSummary: 'Adds the in-place approve route.', githubUrl: 'https://github.com/JKHeadley/instar/pull/3824/files', approveAvailable: true } } : {}),
+    verifiesCurrentOwnerRequest: () => true,
+  });
+  const over = (): Record<string, NeedsSelfRead> => ({ ...common,
+    '/work-board': { status: 200, body: lanes([card('wc_ddb230fb7f79c504', 'Real question')]) },
+    '/green-pr-automerge': { status: 503, body: { error: 'off' } },
+  });
+  const run = (candidate: () => OwnerNeedsCandidate) => createNeedsComposer({ read: reader(over()), consoleDir: CONSOLE, agentName: () => 'Echo', machineId: () => 'm_self', now: () => NOW,
+    ownerCardCandidate: (item) => (item.source === 'workBoard' ? candidate() : { legacy: true }) }).owner(undefined, 'v2');
+
+  it('(a) detail.cardTitle and question are byte-exact', async () => {
+    const b = await run(answerCandidate);
+    const row = b.items.find((i) => i.source === 'workBoard')!;
+    expect(row).toMatchObject({ presentation: 'work-card-question', title: 'Answer a question about your project', action: { kind: 'answer', cardId: 'wc_ddb230fb7f79c504', options: ['A', 'B'], titleHash } });
+    const detail = row.detail as Record<string, unknown>;
+    expect(detail.cardTitle).toBe(title);
+    expect(detail.question).toBe(question);
+    expect(JSON.parse(JSON.stringify(b)).items.find((i: NeedItem) => i.source === 'workBoard').detail.cardTitle).toBe(title);
+    expect(detail.cardRead).toBe('/work-board/cards/wc_ddb230fb7f79c504');
+  });
+
+  it('(b) the pull request fields travel inside detail; without them the row stays as today', async () => {
+    const b = await run(() => prCandidate());
+    const row = b.items.find((i) => i.source === 'workBoard')!;
+    expect(row.detail).toEqual({ pr: 3824, headSha, prTitle: 'Face ID approve route', prSummary: 'Adds the in-place approve route.', githubUrl: 'https://github.com/JKHeadley/instar/pull/3824/files', approveAvailable: true });
+    for (const k of ['pr', 'headSha', 'prTitle', 'githubUrl', 'approveAvailable']) expect(row).not.toHaveProperty(k);
+    const bare = await run(() => prCandidate(false));
+    expect(bare.items.find((i) => i.source === 'workBoard')).toMatchObject({ legacy: true, parser: 'legacy-v1', action: { kind: 'href' } });
+  });
+});

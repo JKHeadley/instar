@@ -208,9 +208,10 @@ describe('Needs-you in-place action floor — dark runtime', () => {
       }
       if (item.title === 'Update Instar on your phone') {
         return { responsibility: 'owner-required', ownerAction: 'physical', presentation: 'update-instar-phone', actions: [{ kind: 'instructions', template: 'update-instar-phone' }], handoffs: [],
+          verifiesCurrentOwnerRequest: () => true,
           withdrawal: { ask, record: [...withdrawals.values()][0] ?? null } };
       }
-      return null;
+      return undefined;
     }, async req => req.get('X-Test-Coordinator') === 'test' ? {
       withAskLock: (_project, run) => run({
         authority: () => ({ principal: 'coordinator', leaseEpoch: 1 }),
@@ -224,15 +225,17 @@ describe('Needs-you in-place action floor — dark runtime', () => {
     closers.push(listener);
     config.port = (listener.address() as { port: number }).port;
     const ownerRead = () => request(app).get('/needs').set('Authorization', 'Bearer e2e-token').set('X-Instar-AgentId', 'needs-e2e');
-    const baseline = await ownerRead().set('X-Instar-Needs-Contract', 'in-place-v1').expect(200);
+    const baseline = await ownerRead().set('X-Instar-Needs-Contract', 'in-place-v2').expect(200);
     const attention = new LocalAttentionItems(config.stateDir);
     for (const [id, title] of [['agent-cleanup', 'Disk cleanup is ready'], ['owner-phone-update', 'Update Instar on your phone']]) {
       expect(attention.raise({ id, title, summary: 'A test observation.', category: 'desktop', priority: 'HIGH', source: 'agent' })).toBe(true);
     }
 
-    const older = await ownerRead().expect(426);
-    expect(older.body).not.toHaveProperty('items');
-    const result = await ownerRead().set('X-Instar-Needs-Contract', 'in-place-v1').expect(200);
+    // needs-you-owner-source-adapters §1: an older client gets schema 1 (426 retired), with every real or unsure row.
+    const older = await ownerRead().expect(200);
+    expect(older.body.schemaVersion).toBe(1);
+    expect(older.body.items.map((item: { title: string }) => item.title)).toEqual(expect.arrayContaining(['Update Instar on your phone']));
+    const result = await ownerRead().set('X-Instar-Needs-Contract', 'in-place-v2').expect(200);
     expect(result.body.schemaVersion).toBe(2);
     expect(result.body.items).toEqual([expect.objectContaining({
       title: 'Update Instar on your phone', ownerAction: 'physical', action: { kind: 'instructions', steps: expect.arrayContaining(['Open Instar again.']) },
@@ -244,10 +247,10 @@ describe('Needs-you in-place action floor — dark runtime', () => {
     await retire().send(ask).expect(403);
     for (let n = 0; n < 2; n++) await retire().set('X-Test-Coordinator', 'test').send(ask).expect(200);
     expect(withdrawals.size).toBe(1);
-    const hidden = await ownerRead().set('X-Instar-Needs-Contract', 'in-place-v1').expect(200);
+    const hidden = await ownerRead().set('X-Instar-Needs-Contract', 'in-place-v2').expect(200);
     expect(hidden.body.items).toEqual([]);
     ask = { ...ask, episode: 'episode-2' };
-    const next = await ownerRead().set('X-Instar-Needs-Contract', 'in-place-v1').expect(200);
+    const next = await ownerRead().set('X-Instar-Needs-Contract', 'in-place-v2').expect(200);
     expect(next.body.items.map((item: { title: string }) => item.title)).toEqual(['Update Instar on your phone']);
   });
 });

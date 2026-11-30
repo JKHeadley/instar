@@ -3505,6 +3505,9 @@ export function createRoutes(ctx: RouteContext): Router {
   }
   mountNeedsRoutes(router, {
     ownerCardCandidate: ownerNeedsCandidate,
+    // Schema 2 keeps pending owner-approved actions as typed legacy rows (needs-you-owner-source-adapters appendix).
+    pendingActionApprovals: () => ((ctx.config as { security?: { ownerApprovedActions?: { enabled?: boolean } } }).security?.ownerApprovedActions?.enabled === true
+      && ctx.ownerApprovedActionPending ? ctx.ownerApprovedActionPending.list() : null),
     withdrawalJournalFor: ctx.ownerNeedsWithdrawalJournalFor,
     canary: ownerNeedsCandidate ? undefined : needsCanary,
     appBuildFor: (id) => {

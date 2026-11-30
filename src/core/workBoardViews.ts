@@ -134,6 +134,8 @@ export function cardJson(svc: WorkBoardService, v: CardView, viewer: Viewer, nam
     ...(c.brief ? { brief: c.brief } : {}),
     // The Needs-you items this card is about (work-board-cards-appear §3); a server-owned card is written by the Chief of Staff itself.
     covers: c.covers, createdAt: c.createdAt, ...(isServerOwnedCard(c) ? { serverOwned: true } : {}),
+    // A Chief of Staff wait card's stored wait kind while its wait is open (needs-you-owner-source-adapters §6).
+    ...(isServerOwnedCard(c) && c.mirror?.waitKind && c.mirror.cleared !== true ? { waitKind: c.mirror.waitKind } : {}),
     // A phone-only card keeps `outward` in its record so it needs its own approve under every board
     // policy, but approving an app version sends nothing outside the team and spends nothing.
     carrier: principalJson(c.carrier, name), outward: c.outward && !extra?.phoneOnly,

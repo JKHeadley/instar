@@ -1,4 +1,12 @@
-export const needsContractHeaders = Object.freeze({ 'X-Instar-Needs-Contract': 'in-place-v1' });
+// The console strip reads schema 2 (needs-you-owner-source-adapters §1): admitted rows with typed actions, and rows
+// kept exactly as today marked legacy with their existing links.
+export const needsContractHeaders = Object.freeze({ 'X-Instar-Needs-Contract': 'in-place-v2' });
+export const LEGACY_PARSER = 'legacy-v1';
+
+/** A schema 2 row kept exactly as today: drawn as an ordinary row with its own link. */
+export function isLegacyRow(row) {
+  return !!row && row.legacy === true && row.parser === LEGACY_PARSER;
+}
 
 export function readHeaders(path, token) {
   const needs = typeof path === 'string' && path.split('?', 1)[0] === '/needs';

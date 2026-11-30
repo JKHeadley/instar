@@ -156,7 +156,7 @@ export type By = { kind: 'person'; personKey: string; proof: 'pin' | 'presence';
 export interface CardRequester { personKey: string; isOwner: boolean }
 /** Why a gate-written card's pickup is held (§3 "Pickup hold"). */
 export type PickupHold = { kind: 'recording-session'; conversationKey: string } | { kind: 'backfill' };
-export interface CardMirror { ref: string; hlc: HlcTimestamp; waitSince?: string; note?: string; waitRef?: string; cleared?: boolean }
+export interface CardMirror { ref: string; hlc: HlcTimestamp; waitSince?: string; note?: string; waitRef?: string; cleared?: boolean; /** The Chief of Staff wait's kind (needs-you-owner-source-adapters §6); older readers drop it. */ waitKind?: 'answer' | 'confirm' }
 
 /** A done-when item's state as a card's brief shows it. */
 export const BRIEF_CHECK_STATUSES = ['passes', 'needs-you', 'unknown', 'fails'] as const;
@@ -331,8 +331,9 @@ function vFields(raw: Record<string, unknown>, requireAll: boolean): Record<stri
       if (m.note !== undefined && !(typeof m.note === 'string' && m.note.length <= MIRROR_NOTE_MAX)) return null;
       if (m.waitRef !== undefined && !isStr(m.waitRef, MIRROR_REF_MAX)) return null;
       if (m.cleared !== undefined && typeof m.cleared !== 'boolean') return null;
+      if (m.waitKind !== undefined && m.waitKind !== 'answer' && m.waitKind !== 'confirm') return null;
       const h = m.hlc as HlcTimestamp;
-      out.mirror = { ref: m.ref, hlc: { physical: h.physical, logical: h.logical, node: h.node }, ...(m.waitSince !== undefined ? { waitSince: m.waitSince } : {}), ...(m.note !== undefined ? { note: m.note } : {}), ...(m.waitRef !== undefined ? { waitRef: m.waitRef } : {}), ...(m.cleared === true ? { cleared: true } : {}) };
+      out.mirror = { ref: m.ref, hlc: { physical: h.physical, logical: h.logical, node: h.node }, ...(m.waitSince !== undefined ? { waitSince: m.waitSince } : {}), ...(m.note !== undefined ? { note: m.note } : {}), ...(m.waitRef !== undefined ? { waitRef: m.waitRef } : {}), ...(m.cleared === true ? { cleared: true } : {}), ...(m.waitKind !== undefined ? { waitKind: m.waitKind as 'answer' | 'confirm' } : {}) };
     } else out.mirror = null;
   }
   if (has('brief')) {
@@ -817,6 +818,27 @@ export function foldCard(cardId: string, records: FoldRecord[], policies: FoldRe
           if (k === 'need' && f.needLockedToRequest) continue;
           const cur = (f as unknown as Record<string, unknown>)[k];
           if (sameValue(cur, v[k])) continue;
+          // The mirror is a fence and never moves backwards (needs-you-owner-source-adapters §6): an edit carrying an
+          // older Chief of Staff record than the one the card already mirrors, such as a late backfill from a holder
+          // that lagged, keeps the newer mirror in every machine's fold, whatever order the records replicate in.
+          if (k === 'mirror' && cur && v.mirror) {
+            const c = cur as CardMirror; const n = v.mirror as CardMirror;
+            const order = compareHlc(n.hlc, c.hlc);
+            if (order < 0) continue;
+            // The same record mirrored again (a delayed backfill, or an older build that does not know the field): field
+            // by field, a clear is never undone and a set wait kind is never erased or changed, whatever the order.
+            if (order === 0 && n.ref === c.ref) {
+              const kind = c.waitKind ?? n.waitKind;
+              // A cleared mirror keeps its own episode fields (waitRef, waitSince, note: close repair reads them); an open
+              // copy of the same record can only add the wait kind to it.
+              const base = c.cleared && !n.cleared ? c : n;
+              const merged: CardMirror = { ...base, ...(c.cleared || n.cleared ? { cleared: true } : {}), ...(kind ? { waitKind: kind } : {}) };
+              if (!kind) delete merged.waitKind;
+              if (sameValue(cur, merged)) continue;
+              (f as unknown as Record<string, unknown>)[k] = merged;
+              continue;
+            }
+          }
           (f as unknown as Record<string, unknown>)[k] = v[k];
           if ((MATERIAL_FIELDS as ReadonlyArray<string>).includes(k)) {
             changed.push(k);

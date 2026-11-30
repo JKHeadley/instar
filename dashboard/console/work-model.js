@@ -548,6 +548,8 @@ export function workBoardNeedRows(wb) {
     serverOwned: c.serverOwned === true,
     createdAt: typeof c.createdAt === 'string' ? c.createdAt : '',
     cardId: c.id,
+    // The Chief of Staff wait card's stored wait kind (needs-you-owner-source-adapters §6): `confirm` is not an owner ask.
+    ...(c.serverOwned === true && (c.waitKind === 'confirm' || c.waitKind === 'answer') ? { waitKind: c.waitKind } : {}),
     ...(c.ownerAction === false || c.agentInternal === true ? { ownerAction: false } : {}),
   }));
   // Internal policy-blocked work is diagnostic data, never an owner request. Genuine asks are in the waiting lane.

@@ -174,18 +174,20 @@ describe('needs read: the owner', () => {
       },
     });
     const read = (principal: string) => request(app).get('/needs')
-      .set('X-Instar-Needs-Contract', 'in-place-v1').set('X-Fixture-Principal', principal);
+      .set('X-Instar-Needs-Contract', 'in-place-v2').set('X-Fixture-Principal', principal);
     const [eligible, other] = await Promise.all([read('eligible-device'), read('other-device')]);
     expect(eligible.status).toBe(200);
     expect(eligible.body.items).toEqual([expect.objectContaining({ title: 'Review a trust change' })]);
     expect(other.status).toBe(200);
-    expect(other.body.items).toEqual([]);
+    // No candidate for this device: the row stays exactly as today, marked legacy (needs-you-owner-source-adapters §1).
+    expect(other.body.items).toEqual([expect.objectContaining({ legacy: true, parser: 'legacy-v1', title: 'Approval requiring a device', action: { kind: 'href', href: '#/work/board?card=wc_0123456789abcdef' } })]);
     expect(other.body.divertedCount).toBe(0);
     const [stale, failed] = await Promise.all([read('stale'), read('source-failure')]);
     expect(stale.body.items).toEqual([]);
     expect(stale.body.notes).not.toContain('Some requests are temporarily unavailable.');
     expect(stale.body.couldNotCheckApprovalCount).toBe(0);
-    expect(failed.body.items).toEqual([]);
+    // A pending ask whose check is unavailable keeps today's row and link (unknown is not "no").
+    expect(failed.body.items).toEqual([expect.objectContaining({ legacy: true, parser: 'legacy-v1', title: 'Approval requiring a device' })]);
     expect(failed.body.notes).toContain("Couldn't check one approval.");
     expect(failed.body.couldNotCheckApprovalCount).toBe(1);
     expect(failed.body.divertedCount).toBe(0);

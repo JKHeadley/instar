@@ -3,7 +3,7 @@
 // complete read returns zero; a failed read, a failed source or a read still loading keeps it, says
 // "could not check …", and marks the count incomplete.
 import { el } from './ui.js';
-import { canRenderStrictAction, createStrictAction } from './needs-actions.js';
+import { canRenderStrictAction, createStrictAction, isLegacyRow } from './needs-actions.js';
 
 export const STRIP_ROWS = 3;
 // Its own period, apart from the pages' 30 s refresh, so a leak of either is visible on its own.
@@ -40,8 +40,8 @@ export function stripModel(res, { expanded = false } = {}) {
   const notes = strict && Array.isArray(d.notes) ? d.notes.filter((note) => typeof note === 'string' && note.trim()) : [];
   const diverted = strict && Number.isSafeInteger(d.divertedCount) && d.divertedCount > 0
     ? d.divertedCount : 0;
-  const divertNote = diverted === 1 ? '1 item was left out because it had no verified owner action.'
-    : diverted ? `${diverted} items were left out because they had no verified owner action.` : '';
+  const divertNote = diverted === 1 ? '1 item was left out because it is the agent’s own work, not a request for you.'
+    : diverted ? `${diverted} items were left out because they are the agent’s own work, not requests for you.` : '';
   const complete = d.complete === true && missed.length === 0 && notes.length === 0;
   const truncated = !page && (d.truncated === true || count > items.length);
   const omitted = Math.max(0, count - items.length);
@@ -136,7 +136,8 @@ export function mountNeedsStrip(host, { get, hrefFor, open: startOpen, home = fa
     const m = stripModel(answer, { expanded });
     const pageLength = m.rows.length;
     if (m.strict) {
-      m.rows = m.rows.filter((row) => canRenderStrictAction(row, signedAdapters));
+      // A legacy row keeps its link; an in-place row is drawn only where this device can finish it.
+      m.rows = m.rows.filter((row) => isLegacyRow(row) || canRenderStrictAction(row, signedAdapters));
       if (m.rows.length < pageLength) {
         m.line = [m.line, 'Some requests cannot be completed on this device.'].filter(Boolean).join(' ');
       }
@@ -164,7 +165,7 @@ export function mountNeedsStrip(host, { get, hrefFor, open: startOpen, home = fa
     }
     const heading = el('h2', { class: 'needs-heading', tabindex: '-1', text: m.title });
     const renderRow = (r) => {
-      if (m.strict) {
+      if (m.strict && !isLegacyRow(r)) {
         const adapters = Object.fromEntries(Object.entries(signedAdapters).map(([kind, invoke]) => [kind, async (id, control) => {
           if (actionBusy) return;
           actionBusy = true;

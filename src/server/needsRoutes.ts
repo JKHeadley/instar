@@ -33,9 +33,13 @@ import { tierAtLeast } from '../permissions/TeamAccess.js';
 import { scrubSecrets } from '../monitoring/scrubSecrets.js';
 import { operatorError } from '../core/storageMachineName.js';
 import { withdrawOwnerNeedsAsk, type OwnerNeedsWithdrawalJournal } from '../core/OwnerNeedsWithdrawal.js';
-import { admitOwnerNeedsCard, ownerNeedsPresentation, type OwnerNeedsAction, type OwnerNeedsActionKind, type OwnerNeedsCandidate } from '../core/OwnerNeedsCardAdmission.js';
+import { admitOwnerNeedsCard, ownerNeedsPresentation, OWNER_NEEDS_DETAIL_PRESENTATIONS, type OwnerNeedsAction, type OwnerNeedsActionKind, type OwnerNeedsCandidate, type OwnerNeedsDetail, type OwnerNeedsPresentation } from '../core/OwnerNeedsCardAdmission.js';
 
 export const NEEDS_SCHEMA_VERSION = 1;
+/** The owner read's in-place contract (needs-you-owner-source-adapters §1): only this header gets schema 2. */
+export const NEEDS_CONTRACT_V2 = 'in-place-v2';
+/** The parser hint on a schema 2 row kept exactly as today (its existing link action). */
+export const NEEDS_LEGACY_PARSER = 'legacy-v1';
 /** One answer is shared by every caller for this long (the phones, the console and the Mac app poll). */
 export const NEEDS_CACHE_MS = 10_000;
 /** The most rows one answer carries; the count still counts them all. */
@@ -112,14 +116,25 @@ export interface NeedItem {
   title: string;
   /** Why this needs the person (the row's own reason, or the source's). */
   why: string;
-  detail: string | null;
+  /** Schema 1: a string or null. Schema 2: a typed object for the presentations that carry one (§3). */
+  detail: string | null | OwnerNeedsDetail;
   tone: 'bad' | 'attn' | 'unknown';
   source: string;
   sourceLabel: string;
   /** href = a console hash (or /dashboard path); topic = a conversation; attention = the attention topic; promise = a promise. */
-  action: { kind: 'href'; href: string } | { kind: 'topic'; topicId: number } | { kind: 'attention' } | { kind: 'promise'; id: string; origin: string | null } | OwnerNeedsAction;
+  action: { kind: 'href'; href: string } | { kind: 'topic'; topicId: number } | { kind: 'attention' } | { kind: 'promise'; id: string; origin: string | null }
+    | { kind: 'action-approval'; purpose: string; actionKey: string } | OwnerNeedsAction;
   /** Present only for admitted in-place owner requests. */
   ownerAction?: OwnerNeedsActionKind;
+  /** Schema 2: the reviewed presentation key of an admitted row. */
+  presentation?: OwnerNeedsPresentation;
+  /** Schema 2: an admitted instructions row's reviewed template key (outside its two-key action). */
+  template?: string;
+  /** Schema 2: a row kept exactly as today, with its existing action, and how to parse it. */
+  legacy?: true;
+  parser?: typeof NEEDS_LEGACY_PARSER;
+  /** Schema 2: a legacy attention row's raw attention item id, so a phone opens its own attention panel. */
+  askId?: string;
   refs: string[];
   /**
    * The work-board card that stands in for this item (docs/specs/work-board-cards-appear.md §3): the row keeps its
@@ -167,12 +182,23 @@ export interface NeedsDeps {
   agentName: () => string | null;
   machineId: () => string | null;
   now?: () => number;
-  /** Absent until this agent's clients and sources support in-place actions. */
-  // undefined: audience-authorized row lacks a declaration. null: no verified audience or current ask.
-  ownerCardCandidate?: (item: NeedItem, request?: Request) => OwnerNeedsCandidate | null | undefined | Promise<OwnerNeedsCandidate | null | undefined>;
+  /**
+   * The owner-admission gate's source provider (needs-you-owner-source-adapters §1). Absent = the flag is off.
+   * A candidate admits in place (schema 2); `undefined` hides the row (proven agent work, finished, or a known
+   * non-ask); `{ legacy: true }` keeps it exactly as today. Called with no request for the schema 1 noise filter,
+   * which needs only whether a row is hidden.
+   */
+  ownerCardCandidate?: (item: NeedItem, request?: Request, context?: OwnerNeedsSourceContext) => OwnerNeedsSourceResult | Promise<OwnerNeedsSourceResult>;
+  /** The owner-approved sensitive actions waiting on the owner (in-process registry); null = the feature is off here. */
+  pendingActionApprovals?: () => ReadonlyArray<{ purpose: string; actionKey: string; title: string; why: string }> | null;
   /** Must resolve strict coordinator authority from the request, never from submitted fields. */
   withdrawalJournalFor?: (req: Request) => Promise<OwnerNeedsWithdrawalJournal | null>;
 }
+
+export type OwnerNeedsSourceResult = OwnerNeedsCandidate | { legacy: true } | undefined;
+/** What the provider may read besides the item: its raw row and this read's other source rows (§4). */
+export interface OwnerNeedsSourceContext { row: Record<string, unknown>; rows: ReadonlyArray<{ row: Record<string, unknown>; source: string }> }
+const isLegacyResult = (r: OwnerNeedsSourceResult): r is { legacy: true } => !!r && (r as { legacy?: unknown }).legacy === true;
 
 /** The console directory next to this file, in both the source and the built layout. */
 export function resolveConsoleDir(): string {
@@ -245,17 +271,22 @@ function toItem(row: Rec, source: string): NeedItem {
   if (a.kind === 'topic' && Number.isFinite(Number(a.topicId))) action = { kind: 'topic', topicId: Number(a.topicId) };
   else if (a.kind === 'promise' && typeof a.id === 'string') action = { kind: 'promise', id: a.id, origin: typeof a.origin === 'string' ? a.origin : null };
   else if (a.kind === 'href' && typeof a.href === 'string' && /^(#\/|\/dashboard\/|\/docs\/[0-9a-f-]{36}$)/.test(a.href)) action = { kind: 'href', href: a.href };
+  // A pending owner-approved action keeps its typed action, so the phone's Face ID card survives (appendix).
+  // The exact server-written pair the phone signs, never shortened (the challenge route looks it up exactly).
+  else if (a.kind === 'action-approval' && typeof a.purpose === 'string' && typeof a.actionKey === 'string'
+    && a.purpose.length > 0 && a.purpose.length <= 120 && a.actionKey.length > 0 && a.actionKey.length <= 512) action = { kind: 'action-approval', purpose: a.purpose, actionKey: a.actionKey };
   else action = { kind: 'attention' };
   const sub = clean(row.sub, DETAIL_MAX);
   const detail = clean(row.detail, DETAIL_MAX);
   return {
-    id: clean(row.key, 240) || `${source}:${clean(row.main, 80)}`,
+    // An action-approval row's id is its exact pair, so two keys sharing a long prefix stay two rows.
+    id: action.kind === 'action-approval' ? `approval:${action.purpose}:${action.actionKey}` : clean(row.key, 240) || `${source}:${clean(row.main, 80)}`,
     title: clean(row.main, TITLE_MAX) || 'Something needs you',
-    why: sub || DEFAULT_WHY[source] || `From ${NEED_SOURCE_LABELS[source] || source}.`,
+    why: sub || DEFAULT_WHY[source] || `From ${NEED_SOURCE_LABELS[source] || STRICT_SOURCE_LABELS[source] || source}.`,
     detail: detail || null,
     tone: row.tone === 'bad' ? 'bad' : row.tone === 'unknown' ? 'unknown' : 'attn',
     source,
-    sourceLabel: NEED_SOURCE_LABELS[source] || source,
+    sourceLabel: NEED_SOURCE_LABELS[source] || STRICT_SOURCE_LABELS[source] || source,
     action,
     refs: Array.isArray(row.refs) ? row.refs.filter((x): x is string => typeof x === 'string').slice(0, 8).map((x) => clean(x, 80)) : [],
     ...cardOf(row.card),
@@ -278,15 +309,29 @@ function cardOf(c: unknown): { card?: NeedItem['card'] } {
   return { card: { id: r.id, href: r.href, label: clean(r.label, 80) || 'Has a card on the work board' } };
 }
 
+/**
+ * Which list an owner read builds (needs-you-owner-source-adapters §1). `v1` (an `in-place-v1` client or no header):
+ * schema 1, today's list minus proven non-asks when the gate is on. `v2` (`in-place-v2`): schema 2 when the gate is on.
+ * With the gate off every client gets today's list.
+ */
+export type NeedsContract = 'v1' | 'v2';
+
 export interface NeedsComposer {
   /** The owner's full list (every source). */
-  owner: (request?: Request) => Promise<Omit<NeedsAnswer, 'viewer'>>;
+  owner: (request?: Request, contract?: NeedsContract) => Promise<Omit<NeedsAnswer, 'viewer'>>;
   /** A team person's list: their work board only. */
   team: (board: NeedsSelfRead | null) => Promise<Omit<NeedsAnswer, 'viewer'>>;
 }
 
 type Composed = Omit<NeedsAnswer, 'viewer'>;
-type ComposerDeps = Pick<NeedsDeps, 'read' | 'consoleDir' | 'agentName' | 'machineId' | 'now' | 'ownerCardCandidate'>;
+type ComposerDeps = Pick<NeedsDeps, 'read' | 'consoleDir' | 'agentName' | 'machineId' | 'now' | 'ownerCardCandidate' | 'pendingActionApprovals'>;
+/** legacy: the gate is off. filtered: schema 1 with proven non-asks removed. strict: schema 2. */
+type ComposeMode = 'legacy' | 'filtered' | 'strict';
+
+/** Sources only schema 2 carries; their labels stay out of NEED_SOURCE_LABELS so schema 1 and team answers are unchanged. */
+const STRICT_SOURCE_LABELS: Record<string, string> = { 'action-approvals': 'actions waiting for your approval' };
+/** Sources whose own row flag `ownerAction: false` already proves agent work (the composer floor, before any provider). */
+const AGENT_WORK_FLAG_SOURCES = new Set(['workBoard', 'repos', 'context', 'health']);
 
 function page(answer: Composed, start: number): Composed {
   return { ...answer, items: answer.items.slice(start, start + NEEDS_MAX_ITEMS) };
@@ -296,7 +341,7 @@ function page(answer: Composed, start: number): Composed {
 export function createNeedsComposer(deps: ComposerDeps): NeedsComposer {
   const full = createFullComposer(deps);
   return {
-    owner: async request => page(await full.owner(request), 0),
+    owner: async (request, contract) => page(await full.owner(request, contract), 0),
     team: async (board) => page(await full.team(board), 0),
   };
 }
@@ -308,61 +353,72 @@ function createFullComposer(deps: ComposerDeps): NeedsComposer {
   const legacyKnown: Record<string, Rec> = {};
   const base = () => ({ schemaVersion: NEEDS_SCHEMA_VERSION, generatedAt: new Date(now()).toISOString(), machineId: deps.machineId(), agent: { name: deps.agentName() } });
 
-  const finish = async (rows: Array<{ row: Rec; source: string }>, sources: NeedsAnswer['sources'], notes: string[], ownerView = false, request?: Request) => {
+  /** The provider's verdict for one source row, behind the composer's own agent-work floor. */
+  const classify = async (it: NeedItem, row: Rec, source: string, request: Request | undefined, rows: ReadonlyArray<{ row: Rec; source: string }>): Promise<OwnerNeedsSourceResult> => {
+    if (AGENT_WORK_FLAG_SOURCES.has(source) && row.ownerAction === false) return undefined;
+    return deps.ownerCardCandidate!(it, request, { row, rows });
+  };
+
+  const finish = async (rows: Array<{ row: Rec; source: string }>, sources: NeedsAnswer['sources'], notes: string[], mode: ComposeMode = 'legacy', request?: Request, providerFailed = new Set<string>()) => {
     const seen = new Set<string>();
+    const ids = new Set<string>();
     const items: NeedItem[] = [];
     const heldRows = new Set<string>();
     const divertedRows = new Set<string>();
     const unavailableApprovals = new Set<string>();
-    const failedProviders = new Set<string>();
+    // Row ids are unique across the whole schema 2 list (Apple app contract); a clash keeps both rows.
+    const push = (item: NeedItem) => {
+      let id = item.id;
+      if (mode === 'strict') for (let n = 2; ids.has(id); n++) id = `${item.id}#${item.source}${n > 2 ? n : ''}`;
+      ids.add(id);
+      items.push(id === item.id ? item : { ...item, id });
+    };
+    const keepAsToday = (it: NeedItem, row: Rec) => {
+      seen.add(JSON.stringify([it.source, it.id]));
+      const askId = it.source === 'attention' && typeof row.askId === 'string' && row.askId.length > 0 && row.askId.length <= 200 ? row.askId : null;
+      push({ ...it, legacy: true, parser: NEEDS_LEGACY_PARSER, ...(askId ? { askId } : {}) });
+    };
     for (const { row, source } of rows) {
       const it = toItem(row, source);
-      const rowKey = ownerView && deps.ownerCardCandidate ? JSON.stringify([source, it.id]) : it.id;
+      const rowKey = mode === 'strict' ? JSON.stringify([source, it.id]) : it.id;
       if (seen.has(rowKey)) continue;
-      if (ownerView && deps.ownerCardCandidate) {
-        if ((source === 'workBoard' || source === 'repos' || source === 'context' || source === 'health') && row.ownerAction === false) {
-          divertedRows.add(rowKey);
-          continue;
-        }
-        let candidate: OwnerNeedsCandidate | null | undefined;
-        try { candidate = await deps.ownerCardCandidate(it, request); }
-        catch {
-          failedProviders.add(source);
-          continue;
-        }
-        if (!candidate) {
-          if (candidate === undefined) divertedRows.add(rowKey);
-          continue;
-        }
-        const admitted = admitOwnerNeedsCard(candidate);
-        if (admitted.disposition === 'hold') {
-          if (!candidate.ownerAction && admitted.reason !== 'source-unavailable') divertedRows.add(rowKey);
+      if (mode !== 'strict') { seen.add(rowKey); push(it); continue; }
+      // Only a shown row claims its key: a later copy of a held or hidden row is still decided on its own.
+      let result: OwnerNeedsSourceResult;
+      // A provider that cannot answer leaves the row as today: unsure never hides (§1).
+      try { result = await classify(it, row, source, request, rows); } catch { providerFailed.add(source); keepAsToday(it, row); continue; }
+      if (result === undefined) { divertedRows.add(rowKey); continue; }
+      if (isLegacyResult(result) || result === null) { keepAsToday(it, row); continue; }
+      const candidate = result;
+      const admitted = admitOwnerNeedsCard(candidate);
+      if (admitted.disposition === 'hold') {
+        // Unknown is not "no": a source that cannot confirm its ask right now, or whose owner dependency is unknown,
+        // keeps today's row and link (§1). A resolved or withdrawn request (request-unavailable) is gone; an adapter
+        // that declares a link or an invalid action is held as before (a migrated source never falls back to a link).
+        if (admitted.reason === 'source-unavailable' || admitted.reason === 'owner-dependency-unknown') {
           if (admitted.reason === 'source-unavailable' && candidate.ownerAction === 'approve') unavailableApprovals.add(rowKey);
-          if (admitted.reason !== 'request-unavailable' && candidate.responsibility === 'owner-required') heldRows.add(rowKey);
+          keepAsToday(it, row);
           continue;
         }
-        if (admitted.disposition === 'route-to-agent') {
-          divertedRows.add(rowKey);
-          continue;
-        }
-        if (admitted.disposition !== 'show') continue;
-        const presentation = ownerNeedsPresentation(candidate.presentation, admitted.action.kind);
-        if (!presentation) {
-          heldRows.add(rowKey);
-          continue;
-        }
-        divertedRows.delete(rowKey);
-        unavailableApprovals.delete(rowKey);
-        heldRows.delete(rowKey);
-        const { card: _card, alsoOpens: _alsoOpens, ...plain } = it;
-        const { action, ownerAction } = admitted;
-        items.push({ ...plain, title: presentation.title, why: presentation.why, detail: presentation.detail, ownerAction, action });
-      } else {
-        items.push(it);
+        if (!candidate.ownerAction) divertedRows.add(rowKey);
+        if (admitted.reason !== 'request-unavailable' && candidate.responsibility === 'owner-required') heldRows.add(rowKey);
+        continue;
       }
+      if (admitted.disposition === 'route-to-agent') { divertedRows.add(rowKey); continue; }
+      if (admitted.disposition !== 'show') continue;
+      const presentation = ownerNeedsPresentation(candidate.presentation, admitted.action.kind);
+      if (!presentation) { heldRows.add(rowKey); continue; }
+      const wantsDetail = OWNER_NEEDS_DETAIL_PRESENTATIONS.has(presentation.key);
+      // A presentation that must show the owner what they act on, without that detail, stays as today.
+      if (wantsDetail && !candidate.detail) { keepAsToday(it, row); continue; }
+      const { card: _card, alsoOpens: _alsoOpens, ...plain } = it;
+      const { action, ownerAction } = admitted;
       seen.add(rowKey);
+      // An instructions row names its reviewed template beside the two-key action (appendix).
+      const template = action.kind === 'instructions' ? admitted.template : undefined;
+      push({ ...plain, presentation: presentation.key, ...(template ? { template } : {}), title: presentation.title, why: presentation.why, detail: wantsDetail ? candidate.detail! : presentation.detail, ownerAction, action });
     }
-    sources = sources.map(s => failedProviders.has(s.id) ? { ...s, state: 'failed' } : s);
+    sources = sources.map((s) => (providerFailed.has(s.id) && s.state === 'ok' ? { ...s, state: 'failed' } : s));
     const couldNotCheck = sources.filter((s) => s.state === 'failed').map((s) => s.label);
     const held = heldRows.size > 0;
     const divertedCount = divertedRows.size;
@@ -373,11 +429,13 @@ function createFullComposer(deps: ComposerDeps): NeedsComposer {
     if (couldNotCheckApprovalCount) ownerNotes.push(couldNotCheckApprovalCount === 1
       ? "Couldn't check one approval." : `Couldn't check ${couldNotCheckApprovalCount} approvals.`);
     const withPosture = sources.map((s) => (NEED_SOURCE_POSTURE[s.id] ? { ...s, posture: NEED_SOURCE_POSTURE[s.id].posture } : s));
-    return { ...base(), ...(ownerView && deps.ownerCardCandidate ? { schemaVersion: 2, divertedCount, couldNotCheckApprovalCount } : {}), count: items.length, complete: couldNotCheck.length === 0, items, truncated: items.length > NEEDS_MAX_ITEMS, sources: withPosture, couldNotCheck, notes: ownerNotes };
+    return { ...base(), ...(mode === 'strict' ? { schemaVersion: 2, divertedCount, couldNotCheckApprovalCount } : {}), count: items.length, complete: couldNotCheck.length === 0, items, truncated: items.length > NEEDS_MAX_ITEMS, sources: withPosture, couldNotCheck, notes: ownerNotes };
   };
 
-  const owner = async (request?: Request) => {
-    const known = deps.ownerCardCandidate ? {} as Record<string, Rec> : legacyKnown;
+  const owner = async (request?: Request, contract?: NeedsContract) => {
+    const mode: ComposeMode = !deps.ownerCardCandidate ? 'legacy' : (contract ?? 'v2') === 'v2' ? 'strict' : 'filtered';
+    const strict = mode === 'strict';
+    const known = strict ? {} as Record<string, Rec> : legacyKnown;
     const { needs: N, home: H } = await loadModels(dir);
     const t = now();
     const cache = new Map<string, Promise<Rec>>();
@@ -397,7 +455,29 @@ function createFullComposer(deps: ComposerDeps): NeedsComposer {
     await boundedAll(later.map((s) => () => readSource(s)), NEEDS_MAX_CONCURRENT_READS);
     for (const s of all) if (s.when && !later.includes(s)) delete known[s.id as string]; // not read here (not a maintainer's agent): not a source
 
-    const surfaced = N.surfacedNeeds(known, t, NEEDS_GRACE_MS, { raw: !!deps.ownerCardCandidate }) as { rows: Rec[]; pending: string[]; failed: string[] };
+    let surfaced = N.surfacedNeeds(known, t, NEEDS_GRACE_MS, { raw: strict }) as { rows: Rec[]; pending: string[]; failed: string[]; built: string[] };
+    // The rows each source produced on THIS read. A source that failed (its rows, if any, are the grace copy) is
+    // never a basis for hiding: unknown keeps every row as today (§1).
+    // Only rows this very call built count (`built`): a source now off or failed keeps older rows in `known`.
+    const freshRows: Array<{ row: Rec; source: string; index: number }> = [];
+    for (const s of all) {
+      const id = s.id as string; const k = known[id];
+      if (k && Array.isArray(k.rows) && surfaced.built.includes(id)) (k.rows as Rec[]).forEach((r, index) => freshRows.push({ row: r, source: id, index }));
+    }
+    const providerFailed = new Set<string>();
+    if (mode === 'filtered') {
+      // The schema 1 noise filter (§1): the provider runs on each source row BEFORE rows are linked and combined, so a
+      // merged row is made only of rows that are not hidden and never keeps a hidden row's words or link. A row merged
+      // with a kept row therefore stays. Attention and promise rows are never hidden.
+      const hidden = new Set<string>();
+      for (const { row, source, index } of freshRows) {
+        let result: OwnerNeedsSourceResult = { legacy: true };
+        // A provider that cannot answer keeps the row as today and names its source as not checked.
+        try { result = await classify(toItem(row, source), row, source, undefined, freshRows); } catch { providerFailed.add(source); }
+        if (result === undefined) hidden.add(`${source}#${index}`);
+      }
+      if (hidden.size) surfaced = N.surfacedNeeds(known, t, NEEDS_GRACE_MS, { raw: false, exclude: hidden }) as typeof surfaced;
+    }
     const attention = await get(homeReads[0]);
     const commitments = await get(homeReads[1]);
     const pool = await get(homeReads[2]);
@@ -406,21 +486,17 @@ function createFullComposer(deps: ComposerDeps): NeedsComposer {
     const peers = pd && Array.isArray(pd.machines) ? (pd.machines as Rec[]).filter((m) => m && !m.isSelf && m.machineId !== pd.selfMachineId).length : null;
     const queue = H.buildNeeds(attention, t, names);
     const promised = H.buildPromised(commitments, t, peers);
-    const combined = (deps.ownerCardCandidate ? {} : H.combineNeeds(queue, promised, surfaced)) as Rec;
+    const combined = (strict ? {} : H.combineNeeds(queue, promised, surfaced)) as Rec;
 
     // Which source each surfaced row came from: the rows each source produced on this read.
     const rowSource = new Map<string, string>();
     for (const s of all) { const k = known[s.id as string]; if (k && Array.isArray(k.rows)) for (const r of k.rows as Rec[]) rowSource.set(String(r.key), s.id as string); }
+    const combinedRows = Array.isArray(combined.all) ? (combined.all as Rec[]) : [];
     const queueKeys = new Set(((queue && (queue.all as Rec[])) || []).map((r: Rec) => String(r.key)));
-    const legacyRows = (Array.isArray(combined.all) ? (combined.all as Rec[]) : []).filter((r) => r.tone !== 'unknown').map((row) => ({
+    const legacyRows = combinedRows.filter((r) => r.tone !== 'unknown').map((row) => ({
       row,
       source: rowSource.get(String(row.key)) ?? (queueKeys.has(String(row.key)) ? 'attention' : 'promises'),
     }));
-    const rows = deps.ownerCardCandidate ? [
-      ...((queue.all as Rec[] | undefined) ?? []).filter(row => !row.stale && row.tone !== 'unknown').map(row => ({ row, source: 'attention' })),
-      ...surfaced.rows.filter(row => row.tone !== 'unknown').map(row => ({ row, source: String(row.source) })),
-      ...((promised.all as Rec[] | undefined) ?? []).filter(row => row.tone === 'attn').map(row => ({ row, source: 'promises' })),
-    ] : legacyRows;
 
     const sources: NeedsAnswer['sources'] = [
       { id: 'attention', label: NEED_SOURCE_LABELS.attention, state: attention.ok && Number.isFinite(queue.count) ? 'ok' : 'failed' },
@@ -433,6 +509,16 @@ function createFullComposer(deps: ComposerDeps): NeedsComposer {
       const reads = Object.values(k.results as Rec);
       const state = surfaced.failed.includes(id) ? 'failed' : reads.every((r) => !(r as Rec).ok && /switched off/.test(String((r as Rec).reason))) ? 'off' : 'ok';
       sources.push({ id, label: NEED_SOURCE_LABELS[id] || id, state });
+    }
+    // Pending owner-approved actions (schema 2 only): typed legacy rows, so the phone's Face ID card survives (appendix).
+    const approvalRows: Array<{ row: Rec; source: string }> = [];
+    if (strict && deps.pendingActionApprovals) {
+      let pending: ReturnType<NonNullable<NeedsDeps['pendingActionApprovals']>> | undefined;
+      try { pending = deps.pendingActionApprovals(); } catch { pending = undefined; } // @silent-fallback-ok — named as could-not-check below
+      sources.push({ id: 'action-approvals', label: STRICT_SOURCE_LABELS['action-approvals'], state: pending === undefined ? 'failed' : pending === null ? 'off' : 'ok' });
+      for (const p of pending ?? []) {
+        approvalRows.push({ source: 'action-approvals', row: { key: `approval:${p.purpose}:${p.actionKey}`, main: p.title, sub: p.why, tone: 'attn', action: { kind: 'action-approval', purpose: p.purpose, actionKey: p.actionKey } } });
+      }
     }
     // A pooled read that some machine did not answer is incomplete even when it found nothing (the missing
     // machine may hold the need), so each one is named as could-not-check.
@@ -454,12 +540,18 @@ function createFullComposer(deps: ComposerDeps): NeedsComposer {
       const i = sources.findIndex((x) => x.id === id);
       if (i >= 0 && sources[i].state === 'ok') sources[i] = { ...sources[i], state: 'failed', label };
     }
-    if (promised?.coverage === 'partial view' && (deps.ownerCardCandidate || combined.coverage === 'partial view')) {
+    if (promised?.coverage === 'partial view' && (strict || combined.coverage === 'partial view')) {
       const i = sources.findIndex((x) => x.id === 'promises');
       if (i >= 0 && sources[i].state === 'ok') sources[i] = { ...sources[i], state: 'failed', label: 'promises on other machines' };
     }
-    const notes = (deps.ownerCardCandidate ? [] : [combined.statusNote, queue && queue.statusNote]).filter((x): x is string => typeof x === 'string' && x.length > 0).map((x) => clean(x, 300));
-    return finish(rows, sources, [...new Set(notes)], true, request);
+    const notes = (strict ? [] : [combined.statusNote, queue && queue.statusNote]).filter((x): x is string => typeof x === 'string' && x.length > 0).map((x) => clean(x, 300));
+    const rows = strict ? [
+      ...((queue.all as Rec[] | undefined) ?? []).filter(row => !row.stale && row.tone !== 'unknown').map(row => ({ row, source: 'attention' })),
+      ...surfaced.rows.filter(row => row.tone !== 'unknown').map(row => ({ row, source: String(row.source) })),
+      ...((promised.all as Rec[] | undefined) ?? []).filter(row => row.tone === 'attn').map(row => ({ row, source: 'promises' })),
+      ...approvalRows,
+    ] : legacyRows;
+    return finish(rows, sources, [...new Set(notes)], mode, request, providerFailed);
   };
 
   const team = async (board: NeedsSelfRead | null) => {
@@ -574,7 +666,13 @@ export function mountNeedsRoutes(router: Router, deps: NeedsDeps & { canary?: Ne
   const signingKey = randomBytes(32);
   const snapshot = (answer: Composed) => {
     const hash = createHash('sha256');
-    for (const item of answer.items) hash.update(JSON.stringify([item.id, item.action]));
+    // Schema 1 keeps its digest (id and action), so its paging is unchanged. Schema 2's covers what a row asks and how
+    // it is presented, so a page cannot silently change under a cursor (§1).
+    for (const item of answer.items) {
+      if (answer.schemaVersion !== 2) { hash.update(JSON.stringify([item.id, item.action])); continue; }
+      const options = item.action && typeof item.action === 'object' && 'options' in item.action ? item.action.options : null;
+      hash.update(JSON.stringify([item.id, item.action, item.legacy === true, item.title, options]));
+    }
     return { answer, digest: hash.digest('base64url') };
   };
   type Snapshot = ReturnType<typeof snapshot>;
@@ -583,7 +681,9 @@ export function mountNeedsRoutes(router: Router, deps: NeedsDeps & { canary?: Ne
   let last: { at: number; first: Snapshot } | null = null;
   const ownerFresh = () => {
     if (!inFlight) {
-      inFlight = composer.owner().then(snapshot).then((full) => {
+      // Schema 1 (gate off, or the gate's noise filter) is the same for every owner: whether a row is hidden
+      // never depends on who asks, so this shared answer and its cache serve every schema 1 owner read.
+      inFlight = composer.owner(undefined, 'v1').then(snapshot).then((full) => {
         last = { at: now(), first: { ...full, answer: page(full.answer, 0) } };
         return full;
       }).finally(() => { inFlight = null; });
@@ -594,10 +694,10 @@ export function mountNeedsRoutes(router: Router, deps: NeedsDeps & { canary?: Ne
     res.set('Cache-Control', 'no-store');
     const role = needsViewer(req, deps.bearerOk);
     if (!role) { res.status(403).json({ error: 'needs-viewer-unknown', detail: 'This phone is not linked to a person on this agent.' }); return; }
-    if (role === 'owner' && deps.ownerCardCandidate && req.get('X-Instar-Needs-Contract') !== 'in-place-v1') {
-      res.status(426).json({ error: 'needs-client-update-required', detail: 'Update Instar to see requests you can finish here.' });
-      return;
-    }
+    // needs-you-owner-source-adapters §1: only an `in-place-v2` owner client receives schema 2, and only with the
+    // gate on. Every other client gets schema 1 (the gate's noise filter when it is on); 426 is retired.
+    const contract: NeedsContract = req.get('X-Instar-Needs-Contract') === NEEDS_CONTRACT_V2 ? 'v2' : 'v1';
+    const strict = role === 'owner' && !!deps.ownerCardCandidate && contract === 'v2';
     try {
       const cursor = req.query.cursor;
       // Four bytes of page position plus a 32-byte signature, encoded without padding.
@@ -608,12 +708,13 @@ export function mountNeedsRoutes(router: Router, deps: NeedsDeps & { canary?: Ne
       }
       const canaryRow = cursor === undefined && role === 'owner' && deps.canary && !deps.ownerCardCandidate ? deps.canary.synthetic(req.query.canary) : null;
       const full = role === 'owner'
-        ? deps.ownerCardCandidate
-          ? snapshot(await composer.owner(req))
+        ? strict
+          ? snapshot(await composer.owner(req, 'v2'))
           : (!cursorBytes && !canaryRow && last && now() - last.at < NEEDS_CACHE_MS ? last.first : await ownerFresh())
         : snapshot(await composer.team(teamMayReadBoard(req) ? deps.boardFor(req) : null));
       const device = deviceAdmissionIdentity(req);
-      const principal = [role, device?.keyHash ?? null, devicePersonOf(req)?.userId ?? null];
+      // A cursor is bound to its reader and its contract: a schema 1 cursor never pages a schema 2 list.
+      const principal = [role, device?.keyHash ?? null, devicePersonOf(req)?.userId ?? null, ...(strict ? ['in-place-v2'] : [])];
       const token = (offset: number) => {
         const position = Buffer.alloc(4);
         position.writeUInt32BE(offset);

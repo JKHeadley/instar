@@ -218,6 +218,16 @@ export function humanTimeUtc(iso: string): string {
 export function waitIdOf(ref: string): string { return createHash('sha256').update(ref).digest('hex').slice(0, 8); }
 
 export type WaitKind = 'answer' | 'confirm';
+
+/**
+ * The one rule for a wait's kind (needs-you-owner-source-adapters §6): `confirm` when every automatic done item
+ * passes and a judgment item is left, else `answer`. The wait-card writer stores it; the Chief of Staff read serves it.
+ */
+export function waitKindOf(doneDefinition: ReadonlyArray<{ id: string; kind: string }>, lastDoneItems: Record<string, string> | null): WaitKind {
+  const det = doneDefinition.filter((i) => i.kind === 'deterministic');
+  const allPass = det.length === 0 || (lastDoneItems !== null && det.every((i) => lastDoneItems[i.id] === 'pass'));
+  return allPass && doneDefinition.some((i) => i.kind === 'judgment') ? 'confirm' : 'answer';
+}
 export type WaitCardBrief = CardBrief;
 
 const ASK_MAX = 300;
@@ -349,9 +359,7 @@ export class ChiefOfStaffWaitCards {
     else if (!project || !st || !st.lastVerdict || st.lastVerdict === 'unknown') return;
     else if (st.parked || st.breakerTripped) clearing = 'parked';
     else if (st.lastVerdict === 'waiting-on-user') {
-      const det = project.doneDefinition.filter((i) => i.kind === 'deterministic');
-      const allPass = det.length === 0 || (st.lastDoneItems !== null && det.every((i) => st.lastDoneItems![i.id] === 'pass'));
-      wait = { kind: allPass && project.doneDefinition.some((i) => i.kind === 'judgment') ? 'confirm' : 'answer' };
+      wait = { kind: waitKindOf(project.doneDefinition, st.lastDoneItems) };
     } else clearing = 'verdict';
 
     const v = svc.view(cardId);
@@ -363,7 +371,18 @@ export class ChiefOfStaffWaitCards {
     // a card closed on a clearing record (cleared mirror) that reads open with no claim (a competing `created` with
     // other material voided its claim) is closed again; after an owner's reopen that waits for a newer clearing record.
     const repair = !!card?.created && card.mirror?.cleared === true && !card.done && !card.currentClaim && !!clearing;
-    if (card?.created && card.mirror && compareHlc(newest.hlc, card.mirror.hlc) <= 0 && !repair) return;
+    if (card?.created && card.mirror && compareHlc(newest.hlc, card.mirror.hlc) <= 0 && !repair) {
+      // Backfill (needs-you-owner-source-adapters §6): a card that already reflects the newest record but predates the
+      // stored wait kind gets it once, keeping the same ref and hlc so the fence does not move. Only when the card's
+      // mirror IS the newest record (equal hlc): a holder whose data is behind writes nothing.
+      if (wait && compareHlc(newest.hlc, card.mirror.hlc) === 0 && card.mirror.cleared !== true && card.mirror.waitKind === undefined
+        && !card.redacted && !card.archives.length && !card.holds.length) {
+        const k = svc.edit(SERVER, cardId, { mirror: { ...card.mirror, waitKind: wait.kind } });
+        if (!k.ok) this.once(`${ck}:wait-kind:${k.error}`, 'cos-wait-card-edit-refused', { conversationKey: ck, step: 'wait-kind', reason: k.error });
+        else out.edited.push(cardId);
+      }
+      return;
+    }
     if (card && (card.redacted || card.archives.length || card.holds.length)) return; // a person's word wins
 
     if (wait && project) {
@@ -381,7 +400,7 @@ export class ChiefOfStaffWaitCards {
         const r = svc.createCard(SERVER, {
           ...text, doneWhen: [{ id: WAIT_CARD_ITEM, text: 'The Chief of Staff no longer marks this project waiting on you.', certify: 'agent-may-certify' }],
           carrier: 'owner', outward: false, links: [], projectKey: ck, covers: [waitCoverKey(ck)],
-          mirror: { ...mirrorOf, waitSince: since, waitRef: start.rec.ref, ...(realNote ? { note: realNote } : {}) },
+          mirror: { ...mirrorOf, waitSince: since, waitRef: start.rec.ref, ...(realNote ? { note: realNote } : {}), waitKind: wait.kind },
         }, { cardId, counted: true });
         if (!r.ok) {
           // Brake: a capacity refusal (the daily ceiling) is tried again only once a newer Chief of Staff record arrives
@@ -404,6 +423,9 @@ export class ChiefOfStaffWaitCards {
         // The brief is not material: refreshing it on a finished card voids nothing and reopens nothing. Written only
         // when it differs, so a card carries the brief from the first newer check after an upgrade, then stays quiet.
         const keepText = composeWaitCard(project, wait.kind, st?.lastDoneItems ?? null, card.mirror?.note ?? realNote, card.mirror?.waitSince ?? start.rec.at, card.mirror?.waitRef ?? start.rec.ref, svc.limits());
+        // No wait kind here: this card is finished (never in the owner's waiting lane) and its mirror names an older
+        // record than the kind computed now, so writing it would pair a kind with the wrong revision. A new wait
+        // episode reopens the card through the branch below, which writes the kind with its own record.
         if (!sameBrief(card.brief, keepText.brief)) {
           const b = svc.edit(SERVER, cardId, { brief: keepText.brief });
           if (!b.ok) this.once(`${ck}:brief:${b.error}`, 'cos-wait-card-edit-refused', { conversationKey: ck, step: 'brief', reason: b.error });
@@ -419,8 +441,8 @@ export class ChiefOfStaffWaitCards {
       // longer carries a wait id, so when the new wait reads word for word like the old one, say "again".
       if (newEpisode && finished && text.need === card.need) text = composeWaitCard(project, wait.kind, st?.lastDoneItems ?? null, note, since, waitRef, svc.limits(), { again: !card.need.includes('Waiting on you again since') });
       const changed = text.title !== card.title || text.need !== card.need || text.recommendation !== card.recommendation || text.whyYou !== card.whyYou || !sameBrief(card.brief, text.brief);
-      if (!changed && !newEpisode) return;
-      const r = svc.edit(SERVER, cardId, { ...text, mirror: { ...mirrorOf, waitSince: since, waitRef, ...(note ? { note } : {}) } }, { serverOwnedRewrite: finished });
+      if (!changed && !newEpisode && card.mirror?.waitKind === wait.kind) return;
+      const r = svc.edit(SERVER, cardId, { ...text, mirror: { ...mirrorOf, waitSince: since, waitRef, ...(note ? { note } : {}), waitKind: wait.kind } }, { serverOwnedRewrite: finished });
       if (!r.ok) { this.once(`${ck}:edit:${r.error}`, 'cos-wait-card-edit-refused', { conversationKey: ck, reason: r.error }); out.skipped.push({ cardId, reason: r.error }); return; }
       (newEpisode && finished ? out.reopened : out.edited).push(cardId);
       return;
