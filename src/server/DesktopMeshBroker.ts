@@ -1,10 +1,10 @@
 import { createHash, timingSafeEqual } from 'node:crypto';
 import { mintDesktopLockedAssertion, mintDesktopOperatorAssertion } from '../core/DesktopOperatorAssertion.js';
 import { sign as signMachinePayload } from '../core/MachineIdentity.js';
-import { signRequest } from './machineAuth.js';
 import type { PeerEndpointKind } from './peerUrlGuard.js';
 import type { RopeResultRecorder } from './poolPeerFetch.js';
-import { desktopPeerRopes, fetchDesktopPeerOverRopes, type DesktopRope } from './desktopPeerRopeFetch.js';
+import { desktopPeerRopes, signedDesktopPeerFetch, type DesktopRope } from './desktopPeerRopeFetch.js';
+import { peerKeyOrEmpty } from './machineAuth.js';
 
 interface DesktopPeer {
   machineId: string; url: string; kind: PeerEndpointKind;
@@ -22,6 +22,9 @@ interface RemoteRequest {
 export interface DesktopMeshBrokerDeps {
   selfMachineId: string;
   signingKeyPem: string;
+  /** A peer's signing public key (PEM), from the machine registry: verifies a signed
+   *  sequence refusal so the call is retried once. Absent → no retry. */
+  peerSigningKey?: (machineId: string) => string | null | undefined;
   peers: () => DesktopPeer[];
   verifyFrontSession: (token: string) => boolean;
   now?: () => number;
@@ -171,11 +174,18 @@ export class DesktopMeshBroker {
   }
 
   /** A ticket is one-use at this relay and at the target. */
-  consumeTicket(ticket: string): { requestId: string; url: string } | null {
+  consumeTicket(ticket: string): { requestId: string; url: string; machineId: string } | null {
     const row = this.tickets.get(ticket);
     this.tickets.delete(ticket);
-    if (!row || this.now() >= row.expiresAtMs || !this.requests.has(row.requestId)) return null;
-    return { requestId: row.requestId, url: row.url };
+    const request = row ? this.requests.get(row.requestId) : undefined;
+    if (!row || this.now() >= row.expiresAtMs || !request) return null;
+    // The target's id keys the stream relay's peer floor and its refusal check.
+    return { requestId: row.requestId, url: row.url, machineId: request.machineId };
+  }
+
+  /** A target's signing public key (PEM) for the stream relay's refusal check. */
+  peerSigningKey(machineId: string): string | null {
+    return peerKeyOrEmpty(() => this.d.peerSigningKey?.(machineId)) || null;
   }
 
   close(): void {
@@ -250,13 +260,10 @@ export class DesktopMeshBroker {
     let response: Response;
     let rope: DesktopRope;
     try {
-      ({ response, rope } = await fetchDesktopPeerOverRopes({
+      ({ response, rope } = await signedDesktopPeerFetch({
         machineId: peer.machineId, ropes: desktopPeerRopes(peer), path: endpoint,
-        init: {
-          method: 'POST', headers: { 'Content-Type': 'application/json',
-            ...signRequest(this.d.selfMachineId, this.d.signingKeyPem, body) },
-          body: JSON.stringify(body), redirect: 'manual',
-        },
+        selfMachineId: this.d.selfMachineId, signingKeyPem: this.d.signingKeyPem,
+        peerPublicKeyPem: peerKeyOrEmpty(() => this.d.peerSigningKey?.(peer.machineId)), body,
         budgetMs: 3_000, connectCheckCapMs: 1_000, signal, record: this.d.recordRopeResult,
         fetchImpl: this.doFetch, now: this.now, connectCheck: this.d.ropeConnectCheck,
       }));

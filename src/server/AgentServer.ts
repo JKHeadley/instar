@@ -1,3 +1,5 @@
+import { performance } from 'node:perf_hooks';
+import { RingBuffer } from '../messaging/slack/RingBuffer.js';
 import { pendingUpdateRestartTarget, readRestartRequestFile, replaceRestartRequestFile, withRestartRequestFileAsync } from '../core/restartRequestFile.js';
 import { workBoardEnabled } from '../core/WorkCardStore.js';
 // Governed by (docs/STANDARDS-REGISTRY.md cites this file as enforcement of):
@@ -10,6 +12,7 @@ import { INSTAR_MACHINE_HEADER } from '../core/BootClaimHold.js';
 import { projectTitlesByTopic, topicDisplayName } from './conversationFallbackTitle.js';
 import { orgDecisionJournal } from '../core/OrgActionCheck.js';
 import { bootReadiness } from './BootReadiness.js';
+import { ownerTreeProjectMembership } from '../core/ownerTreeProjectMembership.js';
 import { cardPlacementsFromBoard, projectSuggestionSources } from '../core/workFrontDoorsGraph.js';
 import { createPairingOutcomeNotice } from './pairingOutcomeNotice.js';
 import {GraphSourceInventoryBinding} from './GraphSourceInventoryBinding.js';
@@ -36,6 +39,7 @@ import { holdAllSetups } from '../recommended/setupState.js';
 import { currentAgentDisplay } from '../messaging/messageOrigin.js';
 import { resolveSessionPlatform } from './sessionPlatform.js';
 import express, { type Express, type Request, type Response } from 'express';
+import { installAsyncRouteErrorForwarding } from './asyncRouteErrors.js';
 import {createConversationGraphSurface,createConversationGraphOffRouter} from './ConversationGraphSurface.js';
 import {createConversationGraphDefaultSurface} from './ConversationGraphDefaultSurface.js';
 import { setMoveAftercare } from '../core/OverloadShedPlanner.js';
@@ -48,6 +52,7 @@ import { createHash, createHmac, timingSafeEqual, createPrivateKey, createPublic
 import { ApprovalLedger } from '../core/ApprovalLedger.js';
 import { resolveMeshBindHost } from '../core/MeshUrlAdvertiser.js';
 import { resolveDevAgentGate } from '../core/devAgentGate.js';
+import { ConversationGraphCosTreeImporter } from './ConversationGraphCosTreeImporter.js';
 import { resolveCorrectionLearningMode } from '../core/correctionLearningMode.js';
 import { JobCostReport } from '../scheduler/JobCostReport.js';
 import { mountJobCostRoutes } from './jobCostRoutes.js';
@@ -273,6 +278,8 @@ import { ConversationUnreadService, type TelegramRowLike } from '../core/Convers
 import type { ConversationReadMarkerStore } from '../core/ConversationReadMarkers.js';
 import { ConversationListPinStore } from '../core/ConversationListPins.js';
 import { isAppConversationKey } from '../core/appConversationText.js';
+import { HistoryAcquisitionChat } from './historyAcquisitionRoutes.js';
+import { HistoryAcquisitionWorker, type AcquisitionConnection } from '../import/HistoryAcquisitionWorker.js';
 import { createMobileConversationRouter, appOwnerName } from './mobileConversationRoutes.js';
 import { createMobilePinRouter, recordTelegramPin } from './mobilePinRoutes.js';
 import { createConversationSearchRouter, isMeaningSearchEnabled, type ConversationSearchRouteDeps } from './mobileConversationSearchRoutes.js';
@@ -340,7 +347,7 @@ import { WindowsDesktopHost, resolveWindowsDesktopVideo } from '../core/WindowsD
 import { windowsDesktopLocalSend } from '../core/WindowsDesktopLocalTransport.js';
 import { discoverWindowsDesktopCompanion } from '../core/WindowsDesktopCompanionDiscovery.js';
 import { readWindowsDesktopBootstrapStatus } from '../core/WindowsDesktopBootstrapStatus.js';
-import { desktopPeerRopes, fetchDesktopPeerOverRopes } from './desktopPeerRopeFetch.js';
+import { desktopPeerRopes, signedDesktopPeerFetch, desktopOwnCheckReason, DESKTOP_CHECK_FAILURE_RE } from './desktopPeerRopeFetch.js';
 import { desktopRouteAccess } from './desktopRouteContext.js';
 import { parsePeerDesktopSetup, readBoundedText } from './desktopSetupRoutes.js';
 import type { DesktopHost } from '../core/DesktopHost.js';
@@ -406,7 +413,7 @@ import { OwnerApprovedActionStore } from './OwnerApprovedActionStore.js';
 import { PendingApprovalRegistry } from './PendingApprovalRegistry.js';
 import { DesktopAssertionReplayStore } from '../core/DesktopAssertionReplayStore.js';
 import { verifyDesktopOperatorAssertion, type DesktopOperatorAssertion } from '../core/DesktopOperatorAssertion.js';
-import { signRequest } from './machineAuth.js';
+import { signedMachineFetch, configureMachineAuthRetryRecorder, peerKeyOrEmpty } from './machineAuth.js';
 import { verifiedEntityName } from '../messaging/shared/channelIdentity.js';
 import { DesktopMeshBroker } from './DesktopMeshBroker.js';
 import { PendingRelayStore as SpendAlertRelayStore } from '../messaging/pending-relay-store.js';
@@ -581,6 +588,7 @@ export class AgentServer {
   /** "Make this group a project" phone confirm, filled by the conversation graph surface once it opens (conversation-groups-phone §3). */
   readonly groupProjectConfirm: import('./ConversationGroupProjectDrafts.js').GroupProjectConfirmHolder = { confirm: null };
   /** Native app conversations (docs/specs/mobile-native-conversations.md); null when off at boot. */
+  private historyAcquisitionWorker: HistoryAcquisitionWorker | null = null;
   appConversations: AppConversationService | null = null;
   /** native-conversation-base §3c: Telegram files resolved on the serving machine. */
   platformMedia: PlatformMediaForSession | null = null;
@@ -751,6 +759,31 @@ export class AgentServer {
   }
 
   /**
+   * One signed POST to a pool peer through poolPeerFetch, retried once on a verified signed
+   * sequence refusal (anti-replay-sender-retry §2.5 rows 8 and 9). The peer key comes from the
+   * identity manager's registry; without it a refusal is not retried and the caller's existing
+   * failure path runs.
+   */
+  private async signedPoolPeerCall(
+    options: { recordRopeResult?: import('./poolPeerFetch.js').RopeResultRecorder; coordinator?: { managers?: { identityManager?: { loadSigningKey(): string; getSigningPublicKeyPem?(machineId: string): string | null } } } | null },
+    self: string,
+    peer: { machineId: string; url: string; kind: PeerEndpointKind },
+    route: string,
+    body: unknown,
+  ): Promise<globalThis.Response> {
+    const idm = options.coordinator!.managers!.identityManager!;
+    const { response } = await signedMachineFetch({
+      url: `${peer.url.replace(/\/$/, '')}${route}`,
+      selfMachineId: self, signingKeyPem: idm.loadSigningKey(),
+      expectedPeer: { machineId: peer.machineId, publicKeyPem: peerKeyOrEmpty(() => idm.getSigningPublicKeyPem?.(peer.machineId)) },
+      build: () => ({ body }),
+      attemptTimeoutMs: 15_000,
+      fetchImpl: (_url, init) => poolPeerFetch(options.recordRopeResult, peer, route, init),
+    });
+    return response;
+  }
+
+  /**
    * Instar Documents sync (instar-document-viewer §5.1): pull pages of rows and blobs from every peer
    * every PULL_INTERVAL_MS. Independent of team access, so owner-only documents replicate too.
    */
@@ -758,13 +791,8 @@ export class AgentServer {
     if (this.documentPuller) return;
     const self = options.coordinator?.identity?.machineId;
     if (!self || !options.resolvePeerUrls) return;
-    const call = async (peer: { machineId: string; url: string; kind: PeerEndpointKind }, route: string, body: unknown): Promise<globalThis.Response> => {
-      const key = options.coordinator!.managers!.identityManager!.loadSigningKey();
-      return poolPeerFetch(options.recordRopeResult, peer, route, {
-        method: 'POST', headers: { 'Content-Type': 'application/json', ...signRequest(self, key, body) },
-        body: JSON.stringify(body), signal: AbortSignal.timeout(15_000),
-      });
-    };
+    const call = (peer: { machineId: string; url: string; kind: PeerEndpointKind }, route: string, body: unknown): Promise<globalThis.Response> =>
+      this.signedPoolPeerCall(options, self, peer, route, body);
     this.documentPuller = new DocumentPuller(
       () => (isDocumentsEnabled(options.config) ? this.openDocuments(options.config.stateDir)?.store ?? null : null),
       () => (options.resolvePeerUrls?.() ?? []).map((peer) => ({
@@ -784,7 +812,7 @@ export class AgentServer {
   /** The regular exchange of access rows. Silent with no peers, so a one-machine agent sees nothing. */
   private startTeamPuller(options: {
     config: InstarConfig;
-    coordinator?: { enabled?: boolean; leaseObservedAt?(machineId: string): number | null; setLeaseHold?(hold: () => boolean): void; identity?: { machineId: string } | null; managers?: { identityManager?: { loadSigningKey(): string } } } | null;
+    coordinator?: { enabled?: boolean; leaseObservedAt?(machineId: string): number | null; setLeaseHold?(hold: () => boolean): void; identity?: { machineId: string } | null; managers?: { identityManager?: { loadSigningKey(): string; getSigningPublicKeyPem?(machineId: string): string | null } } } | null;
     resolvePeerUrls?: () => Array<{ machineId: string; url: string; kind: PeerEndpointKind }>;
     recordRopeResult?: import('./poolPeerFetch.js').RopeResultRecorder;
     sleepWakeDetector?: import('../core/SleepWakeDetector.js').SleepWakeDetector;
@@ -796,13 +824,8 @@ export class AgentServer {
     if (!svc || svc.teamPuller || !self || !options.resolvePeerUrls) return;
     fs.mkdirSync(path.join(options.config.stateDir, TEAM_ACCESS_DIR), { recursive: true, mode: 0o700 });
     this.teamConversationChange = (ref, change) => options.sessionManager.applyConversationChange!(ref, change);
-    const call = async (peer: { machineId: string; url: string; kind: PeerEndpointKind }, route: string, body: unknown): Promise<globalThis.Response> => {
-      const key = options.coordinator!.managers!.identityManager!.loadSigningKey();
-      return poolPeerFetch(options.recordRopeResult, peer, route, {
-        method: 'POST', headers: { 'Content-Type': 'application/json', ...signRequest(self, key, body) },
-        body: JSON.stringify(body), signal: AbortSignal.timeout(15_000),
-      });
-    };
+    const call = (peer: { machineId: string; url: string; kind: PeerEndpointKind }, route: string, body: unknown): Promise<globalThis.Response> =>
+      this.signedPoolPeerCall(options, self, peer, route, body);
     this.teamSwitchPeers = () => (options.resolvePeerUrls?.() ?? []).map((peer) => ({
       machineId: peer.machineId,
       turnOn: async (setting: TeamSwitchSetting, requestedBy?: string | null): Promise<LocalApply> => {
@@ -967,6 +990,8 @@ export class AgentServer {
   private siblingHoldingsStop: (() => void) | null = null;
   /** The pool registry, for the document-decisions peer gate (document-decisions §6). */
   private docPoolRegistry: import('../core/MachinePoolRegistry.js').MachinePoolRegistry | null = null;
+  /** work-front-doors §3.1: brings Chief of Staff tree placements into the conversation graph (import tier). Null without a Chief of Staff or a graph. */
+  readonly conversationGraphCosTreeImport: import('./ConversationGraphCosTreeImporter.js').ConversationGraphCosTreeImporter | null = null;
   private deliverA2aToMachine?: (input: {
     machineId: string;
     targetAgent: string;
@@ -1498,6 +1523,8 @@ export class AgentServer {
     releaseReadinessSentinel?: import('../monitoring/ReleaseReadinessSentinel.js').ReleaseReadinessSentinel;
     greenPrAutoMerger?: import('../monitoring/GreenPrAutoMerger.js').GreenPrAutoMerger;
     localVerify?: import('../localVerify/LocalVerifyService.js').LocalVerifyService;
+    /** Line Steward routes (test-machine-version-self-heal A5); absent ⇒ every steward route 503s. */
+    lineSteward?: import('../localVerify/lineSteward/lineStewardRoutes.js').LineStewardRouteDeps;
     localVerifyStatus?: import('../localVerify/StatusReconciler.js').StatusReconciler;
     localVerifyHelper?: import('../localVerify/helper/helperWiring.js').HelperRuntime;
     guardLatchStore?: import('../monitoring/GuardLatchStore.js').GuardLatchStore;
@@ -1626,6 +1653,8 @@ export class AgentServer {
     spawnAdmission?: import('../core/SpawnAdmission.js').SpawnAdmission;
     /** Native app conversations: the bootstrap-wired service (server.ts). Absent ⇒ default-constructed when the gate is on. */
     appConversations?: AppConversationService;
+    /** Trusted pilot bootstrap after the local provider and delivery connection have been proven. */
+    historyAcquisitionConnection?: AcquisitionConnection;
     conversationGraphReplicationRuntime?: import('./ConversationGraphReplicationRuntime.js').ConversationGraphReplicationRuntime;
     conversationGraphDefault?: import('./ConversationGraphDefault.js').ConversationGraphDefault;
     conversationGraphDelegationRuntime?: import('./ConversationGraphDelegationRuntime.js').ConversationGraphDelegationRuntime;
@@ -2064,6 +2093,9 @@ export class AgentServer {
     this.state = options.state;
     this.hookEventReceiver = options.hookEventReceiver ?? undefined;
     this.toneGate = options.messagingToneGate ?? null;
+    // A rejected async route handler answers 500 through errorHandler instead of
+    // reaching the process-level crash policy (2026-11-29 Studio crash, asyncRouteErrors.ts).
+    installAsyncRouteErrorForwarding();
     this.app = express();
     // SEC-118-R1: an error answer to a request whose body was never read closes the connection
     // instead of draining the rest (mounted first so every refusal is covered).
@@ -2821,6 +2853,12 @@ export class AgentServer {
     // their own machineAuth scheme (Ed25519 signatures, not bearer tokens).
     if (options.coordinator?.enabled) {
       const coord = options.coordinator;
+      // anti-replay-sender-retry §2.7: per-machine retry and signed-refusal records.
+      const retryLogPath = path.join(options.config.projectDir, 'logs', 'machine-auth-retries.jsonl');
+      configureMachineAuthRetryRecorder((row) => {
+        try { fs.mkdirSync(path.dirname(retryLogPath), { recursive: true }); fs.appendFileSync(retryLogPath, JSON.stringify(row) + '\n'); }
+        catch { /* @silent-fallback-ok: the retry record is evidence only; a failed append never changes a send or a refusal */ }
+      });
       const machineRouteContext: MachineRouteContext = {
         identityManager: coord.managers.identityManager,
         heartbeatManager: coord.managers.heartbeatManager,
@@ -2838,11 +2876,15 @@ export class AgentServer {
           if (!this.directDesktopAccess) throw new Error('desktop-target-unavailable');
           const target = this.directDesktopAccess.targetInfo();
           let probe: Awaited<ReturnType<DirectDesktopAccess['probe']>>;
+          const checkStarted = Date.now();
           try {
             probe = await this.directDesktopAccess.probe();
-          } catch {
+          } catch (error) {
+            // A fixed word for the asking front's log, and the same line here.
+            const checkFailure = desktopOwnCheckReason(error);
+            console.warn(`[desktop] could not check this machine's desktop for a peer: ${checkFailure} after ${Date.now() - checkStarted} ms`);
             return { ...target, ready: false,
-              unavailableReason: DESKTOP_CHECK_FAILED_REASON };
+              unavailableReason: DESKTOP_CHECK_FAILED_REASON, checkFailure };
           }
           const reason = desktopProbeUnavailableReason(probe);
           return { ...target, ready: probe.ready,
@@ -3109,6 +3151,29 @@ export class AgentServer {
       // token type, minted only by POST /dashboard/session/step-up).
       (req: Request) => this.dashboardStepUpSessions.verify(req.get('X-Instar-Step-Up') ?? undefined),
     ));
+    // Capture the routes under investigation before their first filesystem call.
+    // Fixed route keys keep request data, path parameters and credentials out.
+    const stallRoutes = new Set([
+      'GET /sessions', 'GET /chief-of-staff', 'GET /needs', 'GET /docs',
+      'GET /messages/inbox', 'GET /messages/dead-letter', 'GET /conversations',
+      'POST /review/evaluate',
+    ]);
+    const requestStarts = new RingBuffer<{
+      id: number; route: string; startedMs: number; pool: boolean;
+    }>(128);
+    let requestSequence = 0;
+    this.app.use((req, _res, next) => {
+      const route = `${req.method} ${req.path.toLowerCase().replace(/\/$/, '')}`;
+      if (stallRoutes.has(route)) {
+        requestStarts.push({
+          id: ++requestSequence,
+          route,
+          startedMs: performance.now(),
+          pool: route === 'GET /sessions' && req.query.scope === 'pool',
+        });
+      }
+      next();
+    });
     // Per-path request-timeout overrides for LLM-backed / third-party routes
     // (outbound messaging + the standards-conformance gate). The map and its
     // matching logic are the single source of truth in middleware.ts so a
@@ -4560,6 +4625,7 @@ export class AgentServer {
         this.desktopMeshBroker = new DesktopMeshBroker({
           selfMachineId: this.meshSelfId,
           signingKeyPem: options.localSigningKeyPem || options.coordinator.managers.identityManager.loadSigningKey(),
+          peerSigningKey: machineId => peerKeyOrEmpty(() => options.coordinator?.managers.identityManager.getSigningPublicKeyPem(machineId)) || null,
           peers: options.resolvePeerUrls,
           recordRopeResult: options.recordRopeResult,
           verifyFrontSession: token => this.verifyDesktopOperatorSession(token),
@@ -6791,6 +6857,7 @@ export class AgentServer {
         { ...cadenceRaw, enabled: true },
       ) : null);
     const routeCtx: import('./routes.js').RouteContext = {
+      requestStartSnapshot: () => ({ timeOriginMs: performance.timeOrigin, entries: requestStarts.toArray() }),
       plannedRestartLeaseAdmission: options.plannedRestartLeaseAdmission,
       windowLifecycleNow: options.windowLifecycleNow,
       windowRunLivenessAuthority,
@@ -6896,6 +6963,7 @@ export class AgentServer {
       releaseReadinessSentinel: options.releaseReadinessSentinel ?? null,
       greenPrAutoMerger: options.greenPrAutoMerger ?? null,
       localVerify: options.localVerify ?? null,
+      lineSteward: options.lineSteward ?? null,
       localVerifyStatus: options.localVerifyStatus ?? null,
       localVerifyHelper: options.localVerifyHelper ?? null,
       guardLatchStore: options.guardLatchStore ?? null,
@@ -7129,12 +7197,10 @@ export class AgentServer {
         // Every rope in order: a dead first rope (e.g. a WSL-internal LAN
         // address) no longer hides a live Tailscale rope. Signed once — a rope
         // is only skipped when the request provably never reached a server.
-        const { response } = await fetchDesktopPeerOverRopes({
+        const { response } = await signedDesktopPeerFetch({
           machineId, ropes: desktopPeerRopes(peer), path: '/api/desktop/setup',
-          init: {
-            method: 'POST', headers: { 'Content-Type': 'application/json', ...signRequest(this.meshSelfId, key, body) },
-            body: JSON.stringify(body), redirect: 'manual',
-          },
+          selfMachineId: this.meshSelfId, signingKeyPem: key,
+          peerPublicKeyPem: peerKeyOrEmpty(() => options.coordinator?.managers.identityManager.getSigningPublicKeyPem(machineId)), body,
           budgetMs: 8_000, connectCheckCapMs: 2_000, record: options.recordRopeResult,
         });
         const raw = await readBoundedText(response, 8_192);
@@ -7163,15 +7229,14 @@ export class AgentServer {
         }
         const key = options.localSigningKeyPem || options.coordinator.managers.identityManager.loadSigningKey();
         const body = {};
-        const { response } = await fetchDesktopPeerOverRopes({
+        const { response } = await signedDesktopPeerFetch({
           machineId, ropes: desktopPeerRopes(peer), path: '/api/desktop/availability',
-          init: {
-            method: 'POST', headers: { 'Content-Type': 'application/json', ...signRequest(this.meshSelfId, key, body) },
-            body: JSON.stringify(body), redirect: 'manual',
-          },
+          selfMachineId: this.meshSelfId, signingKeyPem: key,
+          peerPublicKeyPem: peerKeyOrEmpty(() => options.coordinator?.managers.identityManager.getSigningPublicKeyPem(machineId)), body,
           budgetMs: 3_000, connectCheckCapMs: 1_000, record: options.recordRopeResult,
         });
-        if (!response.ok) throw new Error('desktop-peer-unavailable');
+        // The status rides along so the front's log can say why (desktopPeerCheckReason).
+        if (!response.ok) throw Object.assign(new Error('desktop-peer-unavailable'), { status: response.status });
         const reader = response.body?.getReader();
         if (!reader) throw new Error('desktop-peer-response-empty');
         const chunks: Uint8Array[] = [];
@@ -7188,12 +7253,13 @@ export class AgentServer {
           chunks.push(value);
         }
         const raw = Buffer.concat(chunks.map(chunk => Buffer.from(chunk)), bytes).toString('utf8');
-        const result = JSON.parse(raw) as { machineId?: unknown; label?: unknown; ready?: unknown; unavailableReason?: unknown };
+        const result = JSON.parse(raw) as { machineId?: unknown; label?: unknown; ready?: unknown; unavailableReason?: unknown; checkFailure?: unknown };
         if (result.machineId !== machineId || typeof result.label !== 'string' || typeof result.ready !== 'boolean') {
           throw new Error('desktop-peer-identity-mismatch');
         }
         return { machineId, label: result.label.slice(0, 80), ready: result.ready,
-          ...(typeof result.unavailableReason === 'string' ? { unavailableReason: result.unavailableReason.slice(0, DESKTOP_PEER_REASON_MAX) } : {}) };
+          ...(typeof result.unavailableReason === 'string' ? { unavailableReason: result.unavailableReason.slice(0, DESKTOP_PEER_REASON_MAX) } : {}),
+          ...(typeof result.checkFailure === 'string' && DESKTOP_CHECK_FAILURE_RE.test(result.checkFailure) ? { checkFailure: result.checkFailure } : {}) };
       },
       selfUnblockRunStore: this.selfUnblockRunStore,
       selfUnblockChecklist: this.selfUnblockChecklist,
@@ -8243,7 +8309,29 @@ export class AgentServer {
         try { return projectTitlesByTopic(options.chiefOfStaffLoop?.projectsSummary() ?? []); }
         catch { return new Map(); } // @silent-fallback-ok — the title is only a fallback for a missing name
       };
+      const connection = this.appConversations ? options.historyAcquisitionConnection : undefined;
+      let historyAcquisition: HistoryAcquisitionChat;
+      try {
+        const previous = path.join(options.config.stateDir, 'history-acquisition', 'jobs.sqlite');
+        if (connection || fs.lstatSync(previous, {throwIfNoEntry:false})) {
+          // A withdrawn connection still gets local expiry and deletion. Its worker cannot
+          // perform browser/mail actions or publish notices, or accept a new chat action.
+          this.historyAcquisitionWorker = new HistoryAcquisitionWorker({
+            stateDir:options.config.stateDir,
+            connection:connection ?? {available:() => [], accounts:() => [], delivery:() => undefined},
+            authorized:chat => !!connection && historyAcquisition.authorized(chat),
+          });
+        }
+      } catch {
+        DegradationReporter.getInstance().report({feature:'HistoryAcquisition.worker',primary:'Open the history acquisition worker',
+          fallback:'Keep the existing-file import available',reason:'acquisition-worker-unavailable',
+          impact:'Automatic history acquisition stays unavailable on this machine',internalOnly:true});
+      }
+      historyAcquisition = new HistoryAcquisitionChat(this.mobilePairing, this.appConversations, connection ? this.historyAcquisitionWorker : null);
+      this.app.use(historyAcquisition.router());
+      this.historyAcquisitionWorker?.startPolling(notice => historyAcquisition.publish(notice), !connection);
       const conversationFlatDeps: import('./mobileConversationRoutes.js').MobileConversationRouteDeps = {
+        historyAcquisition,
         unread: this.conversationUnread,
         // Conversation-list pins: server.ts builds it replicated; a server built without it keeps pins on this machine only.
         listPins: options.conversationListPins !== undefined ? options.conversationListPins : (this.appConversations ? new ConversationListPinStore({ stateDir: options.config.stateDir }) : null),
@@ -8297,10 +8385,19 @@ export class AgentServer {
         telegramTopics: options.telegram ? () => {
           // A topic with no stored name shows its bound project's title, never "Name not available yet" (2026-11-20).
           const projectTitles = cosProjectTitles();
-          return options.telegram!.getAllTopicMappings().map((m) => {
-          const last = options.telegram!.getTopicHistory(m.topicId, 1)[0];
+          const mappings = options.telegram!.getAllTopicMappings();
+          // Previews read only the tail cache or the background index, never the log itself: a
+          // per-topic getTopicHistory here scanned the whole log once per cold topic on the
+          // request path (2026-11-27 Laptop stall). A topic not indexed yet shows no preview.
+          const tg = options.telegram!;
+          const latest = typeof tg.latestTopicEntries === 'function' ? tg.latestTopicEntries(mappings.map((m) => m.topicId)) : null;
+          const rows = mappings.map((m) => {
+          // An adapter without the index (test doubles) keeps the old per-topic read.
+          const last = latest ? latest.get(m.topicId) ?? undefined : tg.getTopicHistory(m.topicId, 1)[0];
           return { topicId: m.topicId, topicName: topicDisplayName(m.topicId, m.topicName, projectTitles), lastActivity: last?.timestamp ?? null, lastPreview: typeof last?.text === 'string' ? deviceTextForRow(last.text).slice(0, 140) : null };
           });
+          const unknown = latest ? [...latest.values()].some((v) => v === undefined) : false;
+          return unknown ? Object.assign(rows, { partial: true as const }) : rows;
         } : undefined,
       };
       this.app.use(createMobileConversationRouter(conversationFlatDeps));
@@ -8656,6 +8753,11 @@ export class AgentServer {
     // work-front-doors stage 2b (spec §3.2): each open card's conversation and its project's conversation, so a
     // project's page shows the card as proposed until the card-record graph authority exists. Read-only.
     const graphTelegramChatId=():string=>String((options.config.messaging.find(row=>row.type==='telegram'&&row.enabled)?.config as {chatId?:unknown}|undefined)?.chatId??'');
+    // The projects registry places a project's own Telegram topic in the tree (read-only; no Chief of Staff tracking).
+    const graphRegistryProjects = () => options.initiativeTracker ? options.initiativeTracker.list({ kind: 'project' }) : [];
+    // Membership takes the registry keys from the same project list the tree places (one registry read a response).
+    const graphProjectMembership = (refs: readonly import('../core/conversationGraph.js').ConversationRef[], registryProjects?: ReadonlySet<string>) =>
+      ownerTreeProjectMembership(refs, options.chiefOfStaffLoop?.creationPlacementSnapshot() ?? null, registryProjects ?? new Set());
     const graphMayPresent=(ref:import('../core/conversationGraph.js').NodeRef)=>{
       if(ref.kind!=='conversation'||ref.platform!=='app')return true;
       if(options.workBoard){const board=options.workBoard();if(!board){if(!workBoardEnabled(options.config))return true;throw new Error('work-card-visibility-unavailable');}return !board.hiddenConversationKeys().has(ref.conversationKey);}
@@ -8686,7 +8788,7 @@ export class AgentServer {
       this.app.use(createConversationGraphSurface({stateDir:options.config.stateDir,agentId:options.conversationGraphReplicationRuntime.agentId,
         runtime:options.conversationGraphReplicationRuntime,readEnabled:true,correctionsEnabled:graphSurfaceConfig.correctionsEnabled,
         identity:options.coordinator.managers.identityManager,scope:options.coherenceGate??null,
-        chiefOfStaffTopicId:graphChiefOfStaffTopicId,suggestions:graphSuggestions,groupProjects:graphGroupProjects,cardPlacements:graphCardPlacements,mayPresent:graphMayPresent,
+        chiefOfStaffTopicId:graphChiefOfStaffTopicId,suggestions:graphSuggestions,groupProjects:graphGroupProjects,cardPlacements:graphCardPlacements,treeProjectMembership:graphProjectMembership,registryProjects:graphRegistryProjects,mayPresent:graphMayPresent,
         telegramChatId:String((options.config.messaging.find(row=>row.type==='telegram'&&row.enabled)?.config as {chatId?:unknown}|undefined)?.chatId??''),
         pairing:this.mobilePairing,verifyDashboardOwner:token=>this.verifyDashboardOperatorSession(token),dashboardPolicy:()=>readConversationGraphOwnerPolicy({stateDir:options.config.stateDir,forceFileKey:options.config.secrets?.forceFileKey}),initializeDashboardPolicy:()=>{if(options.liveConfig instanceof LiveConfig)initializeConversationGraphOwnerPolicy({stateDir:options.config.stateDir,forceFileKey:options.config.secrets?.forceFileKey,liveConfig:options.liveConfig});},forceFileKey:options.config.secrets?.forceFileKey,
         ...(options.config.authToken?{history:{selfMachineId:options.conversationGraphReplicationRuntime.machineId,
@@ -8697,7 +8799,7 @@ export class AgentServer {
       graphSurfaceMounted=true;
       const owned=options.conversationGraphDefault;
       this.app.use(createConversationGraphDefaultSurface({manager:owned,stateDir:options.config.stateDir,readEnabled:true,correctionsEnabled:graphSurfaceConfig.correctionsEnabled,
-        chiefOfStaffTopicId:graphChiefOfStaffTopicId,suggestions:graphSuggestions,groupProjects:graphGroupProjects,cardPlacements:graphCardPlacements,mayPresent:graphMayPresent,
+        chiefOfStaffTopicId:graphChiefOfStaffTopicId,suggestions:graphSuggestions,groupProjects:graphGroupProjects,cardPlacements:graphCardPlacements,treeProjectMembership:graphProjectMembership,registryProjects:graphRegistryProjects,mayPresent:graphMayPresent,
         scope:options.coherenceGate??null,telegramChatId:String((options.config.messaging.find(row=>row.type==='telegram'&&row.enabled)?.config as {chatId?:unknown}|undefined)?.chatId??''),pairing:this.mobilePairing,
         verifyDashboardOwner:token=>this.verifyDashboardOperatorSession(token),dashboardPolicy:()=>readConversationGraphOwnerPolicy({stateDir:options.config.stateDir,forceFileKey:options.config.secrets?.forceFileKey}),initializeDashboardPolicy:()=>{if(options.liveConfig instanceof LiveConfig)initializeConversationGraphOwnerPolicy({stateDir:options.config.stateDir,forceFileKey:options.config.secrets?.forceFileKey,liveConfig:options.liveConfig});},forceFileKey:options.config.secrets?.forceFileKey,
         onRuntime:runtime=>{if(this.mobilePairing&&this.appConversations){try{const ledger=this.appConversations.initializeNativeSigning(this.mobilePairing.devices);if(ledger)this.mobilePairing.keyLedger=ledger;}catch{console.warn('Phone signing is unavailable after local identity setup; existing authentication remains unchanged.');}}if(owned.identity)startOwnedGraphInventory?.(runtime,owned.identity);},
@@ -8707,6 +8809,31 @@ export class AgentServer {
     // 503 `conversation-graph-off` instead of Express's HTML "Cannot GET".
     // Mounted at the end of route setup, just before the error handler, so it
     // only ever answers a graph request nothing else handled.
+    // work-front-doors §3.1 / §7 stage 2: import the Chief of Staff tree into the graph (import tier, never displacing a
+    // placement). Dev-gated switch, and it waits until every graph member advertises a build that verifies import receipts.
+    // The Chief of Staff tree writes continue unchanged (stopping them is tracked as CMT-2074).
+    if(options.chiefOfStaffLoop&&(options.conversationGraphReplicationRuntime||options.conversationGraphDefault)){
+      const loop=options.chiefOfStaffLoop as unknown as {treeRecords?:()=>import('../core/ConversationGraphCosTreeImport.js').CosTreeRecordInput[]|null};
+      (this as {conversationGraphCosTreeImport:unknown}).conversationGraphCosTreeImport=new ConversationGraphCosTreeImporter({
+        runtime:()=>options.conversationGraphReplicationRuntime??options.conversationGraphDefault?.runtime??null,
+        identity:()=>options.conversationGraphDefault?.identity??options.coordinator?.managers?.identityManager??null,
+        tree:()=>typeof loop.treeRecords==='function'?loop.treeRecords():null,
+        enabled:()=>{
+          const live=typeof options.liveConfig?.get==='function'?options.liveConfig.get<boolean|undefined>('multiMachine.conversationGraph.cosTreeImport',undefined):undefined;
+          return resolveDevAgentGate(live??options.config.multiMachine?.conversationGraph?.cosTreeImport,options.config);
+        },
+        // The latest heartbeat that carried flags; no registry or no row = unknown, which keeps the import shut.
+        advertises:(machineId)=>{
+          const reg=this.docPoolRegistry;if(!reg)return null;
+          try{const cap=reg.getCapacities().find(c=>c.machineId===machineId);return cap?.seamlessnessFlags?cap.seamlessnessFlags.conversationGraphImportAuthority===true:null;}
+          catch{return null;} // @silent-fallback-ok — an unreadable machine list keeps the import shut (unknown)
+        },
+        telegramChatId:graphTelegramChatId,
+        rootConversation:()=>{const t=graphChiefOfStaffTopicId();const chat=graphTelegramChatId();return t!==null&&chat?{kind:'conversation',platform:'telegram',chatId:chat,topicId:t}:null;},
+        projectOf:ref=>{if(ref.platform!=='telegram'||ref.chatId!==graphTelegramChatId())return undefined;return options.coherenceGate?.currentTopicBindings?.()[String(ref.topicId)]?.projectName??null;},
+      });
+      this.conversationGraphCosTreeImport!.start();
+    }
     const graphOff=!graphSurfaceMounted;
     // No graph surface here: a phone project confirm answers a lasting refusal, never "try again" forever.
     if(graphOff)this.groupProjectConfirm.off=true;
@@ -10737,6 +10864,8 @@ export class AgentServer {
   }
 
   async stop(): Promise<void> {
+    this.conversationGraphCosTreeImport?.stop();
+    await this.historyAcquisitionWorker?.close();
     await this.stopGraphSourceInventory();
     this.siblingHoldingsStop?.();
     if (this.teamPullTimer) clearInterval(this.teamPullTimer);

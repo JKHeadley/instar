@@ -134,16 +134,19 @@ export function createCliVersionReader(deps: CliVersionReaderDeps): CliVersionRe
   };
 
   const runProbe = async (bin: string): Promise<string> => {
+    // The real-server E2E fixture needs headroom when the verifier runs it in parallel.
+    // Keep both deadlines at their normal values unless the fixture explicitly opts in.
+    const scale = process.env.INSTAR_TEST_JOB_LAUNCH_VERSION_PROBE_SCALE === '5' ? 5 : 1;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const backstop = new Promise<string>((resolve) => {
-      timer = setTimeout(() => resolve(CLI_VERSION_UNKNOWN), CLI_VERSION_PROBE_BACKSTOP_MS);
+      timer = setTimeout(() => resolve(CLI_VERSION_UNKNOWN), CLI_VERSION_PROBE_BACKSTOP_MS * scale);
     });
     const attempt = (async () => {
       try {
         const { stdout } = await deps.execFile(bin, ['--version'], {
           shell: false,
           cwd: neutralCwd(),
-          timeout: CLI_VERSION_PROBE_TIMEOUT_MS,
+          timeout: CLI_VERSION_PROBE_TIMEOUT_MS * scale,
           killSignal: 'SIGKILL',
           encoding: 'utf-8',
           windowsHide: true,

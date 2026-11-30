@@ -19,6 +19,7 @@ import { storageMachineName } from '../../core/storageMachineName.js';
 import { groupTestFilesByConfig } from '../../localVerify/inventory.js';
 import { createHash, randomUUID } from 'node:crypto';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import type { InitiativeTracker } from '../../core/InitiativeTracker.js';
 import type { Cluster, FeedbackItem } from '../processor/types.js';
@@ -33,7 +34,7 @@ import { FeedbackExecuteStore, OPEN_PR_STATES, type ExecutionRow, type Execution
 import {
   ATTEMPT_RESTART_HOLD_MS, GITHUB_OUTAGE_NOTICE_MS, CANARY_CLEAR_COOLDOWN_MS, CANARY_PROBE_DETAIL_BUDGET, CANARY_RETRY_LADDER_MS, CANARY_VERSION, CONFINED_COMMAND_TIMEOUT_MS, CONFINED_RELATED_TIMEOUT_MS, commandFailureTail, DAY_MS, HOUR_MS, DEPS_RETRY_LADDER_MS, EVIDENCE_FILE, EXECUTE_TICK_MIN_INTERVAL_MS, EXECUTION_LEASE_MS, HOLD_LABEL, PREVIOUS_REVIEW_FILE,
   MERGE_ARMED_DEADLINE_MS, MERGE_RETRY_DELAY_MS, SANDBOX_RUNTIME_VERSION, VERIFY_QUIET_MS, WORKSPACE_DISK_CAP_BYTES,
-  buildClaudeSandboxSettings, buildSandboxRuntimeSettings, clampProbeDetail, confinedCacheEnv, confinedEnv, effectiveLatchUntil, pathSlug, publishFork, safeSlug, type ConfinementPaths, type ExecuteLiveConfig,
+  buildClaudeSandboxSettings, buildSandboxRuntimeSettings, clampProbeDetail, confinedCacheEnv, confinedEnv, effectiveLatchUntil, pathSlug, publishFork, safeSlug, testModelCacheDir, type ConfinementPaths, type ExecuteLiveConfig,
 } from './executePolicy.js';
 import {
   ChangeSetError, applyChangeSet, buildChangeSet, checkSpecDraft, readBaseFile, secretGate, sourcePaths, testEntries, toolingPathsTouched, type ChangeEntry, type ChangeSet,
@@ -714,7 +715,13 @@ export class FeedbackExecutorService {
 
   private confinementPaths(workspace: string, publishClone: string, tmpDir: string, depsDir: string): ConfinementPaths {
     return { workspace, publishClone, tmpDir, depsCache: depsDir, agentHome: this.opts.paths.agentHome, testRunnerHoldersFile: this.opts.paths.testRunnerHoldersFile,
-      ...(this.opts.paths.homeDir ? { homeDir: this.opts.paths.homeDir } : {}) };
+      ...(this.opts.paths.homeDir ? { homeDir: this.opts.paths.homeDir } : {}),
+      testModelCache: this.testModelCache() };
+  }
+
+  /** The pinned test embedding-model cache every confined command may read (never write); see ConfinementPaths.testModelCache. */
+  private testModelCache(): string {
+    return testModelCacheDir(this.opts.paths.homeDir ?? os.homedir());
   }
 
   private depsInUse(): Set<string> {
@@ -1310,7 +1317,7 @@ export class FeedbackExecutorService {
       fs.mkdirSync(runTmp, { recursive: true, mode: 0o700 });
       return this.opts.runner.run({
         command, cwd, settings: buildSandboxRuntimeSettings(this.confinementPaths(cwd, p.publishClone, runTmp, depsDir), reportDir ? { extraWrite: [reportDir] } : {}),
-        env: confinedEnv(process.env, confinedCacheEnv(runTmp)), timeoutMs,
+        env: confinedEnv(process.env, { ...confinedCacheEnv(runTmp), INSTAR_TEST_EMBEDDING_CACHE: this.testModelCache() }), timeoutMs,
       });
     };
     const limit = (r: { timedOut: boolean; outputCapped: boolean }) => (r.timedOut ? 'limit:command-wall-clock' : r.outputCapped ? 'limit:output' : null);

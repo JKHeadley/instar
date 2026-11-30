@@ -1,0 +1,10 @@
+{
+  "version": 1,
+  "about": "Rule tests: tests that scan the repository as text or data instead of importing the code a change touches. The pre-push check picks tests by following imports, so it never selects these; they then fail a full verify run for a reason the author could have seen in a second. Every file listed here runs before every push (scripts/pre-push-rule-tests.mjs). Add a file when scripts/rule-test-candidates.mjs shows it failing pull requests repeatedly; keep each one fast.",
+  "tests": [
+    { "file": "tests/unit/no-silent-fallbacks.test.ts", "why": "Counts silent fallbacks in src against a recorded baseline. 20 failed verify runs on 19 pull requests, 21 to 29 Nov 2026." },
+    { "file": "tests/unit/feature-ladders-coverage.test.ts", "why": "Every spec that names a feature ladder must name a real entry. 16 failed verify runs on 16 pull requests in the same nine days." },
+    { "file": "tests/unit/feature-delivery-completeness.test.ts", "why": "Release-note fragments and agent-awareness text must carry their required sections. 5 failed verify runs on 5 pull requests." },
+    { "file": "tests/unit/write-domain-conformance-ratchet.test.ts", "why": "Write-domain registry conformance against a recorded baseline. 4 failed verify runs on 4 pull requests." }
+  ]
+}
