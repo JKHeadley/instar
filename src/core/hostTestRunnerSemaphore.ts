@@ -1786,6 +1786,9 @@ export class HostTestRunnerSemaphore {
         }
         return n;
       }
+      if (take.reason === 'error') {
+        throw Object.assign(new Error('Cannot write test runner storm slot'), { code: take.code });
+      }
       // Occupied: sweepable when the claimant is dead or over the TTL ceiling.
       const info = this.readSlot(slotPath);
       if (info && (!this.pidAlive(info.pid) || this.now() - info.at > HOST_TEST_TTL_MAX_MS)) {
@@ -1798,6 +1801,9 @@ export class HostTestRunnerSemaphore {
               /* @silent-fallback-ok: slot fd close is benign */
             }
             return n;
+          }
+          if (retake.reason === 'error') {
+            throw Object.assign(new Error('Cannot write reclaimed test runner storm slot'), { code: retake.code });
           }
         }
         // Lost the reclaim race — treat as held by the winner.
