@@ -1,0 +1,95 @@
+# Side-Effects Review — record slow synchronous child processes
+
+**Version / slug:** `sync-call-recorder`
+**Date:** `2026-11-29`
+**Author:** `echo`
+**Second-pass reviewer:** `Engine Feature Optimization (re-read requested by the Chief of Staff, 1be22e3b); merge on green plus CONCUR`
+
+## Summary of the change
+
+Agent servers on the Studio, the M5 and the Laptop freeze for 8 to 64 s at low CPU. The Laptop's native samples show the main thread inside `SyncProcessRunner::Spawn` under timer callbacks, and the Studio's supervisor saw a synchronous-op marker in flight at a restart. Nothing names which child or which caller, and only 118 of the 473 synchronous spawn call sites in `src/` go through `withSyncOp`.
+
+This change wraps `child_process.execFileSync`, `spawnSync` and `execSync` once, as the first thing in `startServer`, and publishes the wrappers to every ES-module importer with `module.syncBuiltinESMExports()`. A test proves that a named ESM import sees them. Each call gets two monotonic clock reads. A call of at least 250 ms is recorded as one JSON line in `logs/sync-calls.jsonl`: the function, the command's basename, the duration, and the caller's function name, file basename and line. A stack is captured only for such slow calls.
+
+Bounds:
+- at most 60 records per minute (the rest are counted, and the count rides on the next record);
+- writes are asynchronous;
+- the file is trimmed to its last 500 lines every 100 writes.
+
+Never recorded: arguments, the full command line, paths, the environment or output.
+
+It replaces #4158's async_hooks window, which Engine measured at 2.3 to 2.8 times slower on a busy loop and which could not name promise-held or sync-spawn stalls. It also adds the Chief of Staff's warning to `instar dev:profile-node`: it can crash a live server (SIGPROF plus onnxruntime) and leaves an inspector port open.
+
+Files:
+- `src/monitoring/SyncCallRecorder.ts` (new);
+- `src/commands/server.ts` (one import, one call);
+- `src/cli.ts` (the dev:profile-node description);
+- `src/data/awareness/sync-call-recorder.md` (new feature note);
+- `tests/unit/SyncCallRecorder.test.ts` (new).
+
+Tier 1. Size: 5 files, about 190 lines of source and 120 of tests. Effort: one build, two bugs found by its own tests and fixed (caller frames from files named like the module; quoted execSync paths with spaces).
+
+## Decision-point inventory
+
+No decision point. The wrapper never changes arguments, results, errors or exceptions (tested). It only reads the clock.
+
+---
+
+## 1. Over-block
+
+No block/allow surface — over-block not applicable.
+
+## 2. Under-block
+
+No block/allow surface. Not covered:
+- asynchronous `spawn` and `exec`, which don't block the loop;
+- synchronous fs calls, which the Chief asked to add only if measured as free. That's left for a follow-up measurement, because fs calls are far more frequent than spawns and the wrapper costs about 39 ns each;
+- calls before `startServer` runs (CLI-only paths);
+- a long synchronous JavaScript function with no child process.
+
+## 3. Level-of-abstraction fit
+
+The lowest common point: every synchronous spawn, wrapped or not, goes through these three functions. That is better than labelling 355 more call sites one by one. `withSyncOp` and #4122's blocking log stay as they are. This adds the missing caller-level detail across all callers, including the 75% outside `withSyncOp`.
+
+## 4. Signal vs authority compliance
+
+- [x] No — this change has no block/allow surface.
+
+## 4b. Judgment-point check
+
+No new static heuristic at a competing-signals decision point. The 250 ms threshold only decides what to write down.
+
+## 5. Interactions
+
+- **Measured cost** (M5, through the heavy-work wrapper, two rounds each): the wrapper's own cost is about 39 ns per call, against 0.9 ns unwrapped. Per-spawn time was 1.96 and 1.67 ms off, 1.94 and 2.00 ms on, within this machine's variation; a spawn itself costs about 1.7 to 2.0 ms. Event-loop delay p99 was 1.3 to 1.5 ms both off and on.
+- **Shadowing:** `withSyncOp`, the in-flight marker and #4122's log still run inside the same calls. Their timing includes the wrapper's 39 ns.
+- **Libraries:** code that captured the original function before boot, such as a module evaluated earlier and holding `require('child_process').execFileSync` in a local variable, keeps the unwrapped original. That only means it isn't measured.
+- **Errors:** a recording fault is caught and counted; the call's own result or exception is returned unchanged (tested).
+
+## 6. External surfaces
+
+- A new local file, `logs/sync-calls.jsonl` (at most 500 lines). It holds command basenames, durations and caller function, file and line only.
+- A new feature note that tells agents to read it during a freeze, and not to run dev:profile-node on a live server.
+- No network, no port, no operator action.
+
+## 6b. Operator-surface quality
+
+No operator surface — not applicable.
+
+## 6c. Delight the user
+
+- Screenshots: no visible change — a background diagnostic log; nothing a person sees moves.
+
+## 7. Multi-machine posture (Cross-Machine Coherence)
+
+Machine-local by design: a synchronous spawn blocks one process on one host, so each machine records its own file. No replication, no notices, no URLs, no status-surface change.
+
+## 8. Rollback cost
+
+Set `monitoring.syncCallRecorder.enabled: false` (read at boot), or revert and ship the next patch. The log file can be deleted at any time. No migration.
+
+---
+
+## Second-pass review
+
+Required before merge by the Chief of Staff: Engine re-reads. Its verdict is appended here before merge.
