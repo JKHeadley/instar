@@ -25771,6 +25771,19 @@ export async function startServer(options: StartOptions): Promise<void> {
       });
       setActiveClaudeKeyHealth(claudeKeyHealth);
       setClaudeCallOutcomeListener((outcome) => claudeKeyHealth.noteCallOutcome(outcome));
+      // The no-key case: the stored login the server's own checks use stops working (CMT-110). Says so
+      // once per login through the degradation reporter; ClaudeKeyHealth above owns the key case.
+      {
+        const { InternalCallLoginHealth } = await import('../monitoring/InternalCallLoginHealth.js');
+        const { addClaudeCallOutcomeListener } = await import('../core/claudeChildAuth.js');
+        const internalCallLoginHealth = new InternalCallLoginHealth({
+          report: (event) => DegradationReporter.getInstance().report(event),
+          hasConfiguredKey: () => Boolean(configuredClaudeOauthKey()),
+          machineName: os.hostname().replace(/\.local$/, ''),
+          log: (m) => console.log(m),
+        });
+        addClaudeCallOutcomeListener((outcome, context) => internalCallLoginHealth.noteOutcome(outcome, context));
+      }
       sessionManager.prependInteractiveLoginExpiredSink((signal) => claudeKeyHealth.handle(signal));
       void claudeKeyHealth.boot().catch((err) => { /* @silent-fallback-ok: logged, and later signals still reach the monitor */ console.warn(`[ClaudeKeyHealth] boot failed: ${err instanceof Error ? err.message : String(err)}`); });
 
