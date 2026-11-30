@@ -133,10 +133,14 @@ export async function runPrompt(
       { timeout: 5000 },
     );
   } catch (err) {
+    // Never forward the raw execFile error: its message and `cmd` embed the
+    // full argv, and the prompt (private conversation text) is one of those
+    // args. The message flows into degradation/feedback reports, so keep only
+    // diagnostics: exit code/signal and tmux's own stderr.
+    const sanitized = describeSendFailure(err);
     throw new UnexpectedError(
-      `Failed to send prompt: ${(err as Error).message}`,
+      `Failed to send prompt: ${sanitized}`,
       ANTHROPIC_INTERACTIVE_POOL_ID,
-      err,
     );
   }
 
@@ -177,6 +181,27 @@ export async function runPrompt(
     Date.now() - startTs,
     { budgetMs: maxWaitMs },
   );
+}
+
+/**
+ * Build a prompt-free description of a failed `tmux send-keys` call.
+ * Uses only the exit code, signal, timeout flag and tmux's stderr — never
+ * the error message or `cmd`, which include the literal prompt argument.
+ */
+function describeSendFailure(err: unknown): string {
+  const e = (err ?? {}) as {
+    code?: unknown;
+    signal?: unknown;
+    killed?: unknown;
+    stderr?: unknown;
+  };
+  const parts: string[] = ['tmux send-keys failed'];
+  if (e.code !== undefined && e.code !== null) parts.push(`code=${String(e.code)}`);
+  if (e.signal) parts.push(`signal=${String(e.signal)}`);
+  if (e.killed) parts.push('killed (timeout)');
+  const stderr = typeof e.stderr === 'string' ? e.stderr.trim().slice(0, 200) : '';
+  if (stderr) parts.push(`stderr: ${stderr}`);
+  return parts.join(' ');
 }
 
 function extractResponse(

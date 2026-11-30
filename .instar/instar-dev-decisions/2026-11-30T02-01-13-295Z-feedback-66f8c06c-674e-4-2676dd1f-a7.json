@@ -1,0 +1,20 @@
+{
+  "ts": "2026-11-30T02:01:13.295Z",
+  "slug": "feedback-66f8c06c-674e-4-2676dd1f-a7",
+  "gate": "feedback-executor",
+  "attemptId": "feedback-66f8c06c-674e-46d1-9ffb-d7fb92b88950:a7",
+  "initiativeId": "feedback-66f8c06c-674e-46d1-9ffb-d7fb92b88950",
+  "kind": "fix",
+  "suggestedTier": null,
+  "declaredTier": null,
+  "files": 1,
+  "scope": {
+    "basis": "feedback-executor-change-set-including-deleted",
+    "files": [
+      "src/providers/adapters/anthropic-interactive-pool/promptRunner.ts"
+    ]
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass"
+}
