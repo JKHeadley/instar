@@ -170,6 +170,10 @@ sleep 120
     env.INSTAR_TEST_JOB_LAUNCH_VERSION_PROBE_SCALE = '5';
     env.INSTAR_TEST_REGISTRY_DIR = path.join(temporary, 'registry');
     env.npm_config_cache = path.join(temporary, 'npm-cache');
+    // The child is a test process too: mark it, and give it its own HOME.
+    env.VITEST = 'true';
+    env.HOME = path.join(temporary, 'home');
+    fs.mkdirSync(env.HOME, { recursive: true });
     child = spawn(process.execPath, [CLI, 'server', 'start', '--foreground', '--no-telegram', '--dir', project], { cwd: project, env, stdio: ['ignore', 'pipe', 'pipe'] });
     child.stdout!.on('data', (c) => { output += String(c); });
     child.stderr!.on('data', (c) => { output += String(c); });

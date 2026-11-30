@@ -25,9 +25,8 @@ function globalCleanupCandidates():string[]{
  return found.sort();
 }
 /** The server refuses to boot without the configured framework's CLI. CI has no Codex, and maxSessions is 0, so nothing ever runs it:
- * use a real codex when one is found, otherwise a stand-in that only answers --version, kept in the fixture folder so cleanup removes it. */
+ * always a stand-in that only answers --version, kept in the fixture folder so cleanup removes it. */
 function codexBinary(fixtureDir:string):string{
- const found=(process.env.PATH??'').split(path.delimiter).map(dir=>path.join(dir,'codex')).find(file=>{try{fs.accessSync(file,fs.constants.X_OK);return true;}catch{return false;}});if(found)return found;
  const dir=path.join(fixtureDir,'fakebin'),file=path.join(dir,'codex');fs.mkdirSync(dir,{recursive:true});fs.writeFileSync(file,'#!/bin/sh\necho "codex-cli 0.0.0-test"\n',{mode:0o755});return file;
 }
 export function normalCliFixtureConfig(projectDir:string,port:number,token:string,pin:string){
@@ -47,6 +46,8 @@ it('boots the real CLI and preserves owner-created effort across a same-file col
  const exited=(process:ChildProcess)=>process.exitCode!==null||process.signalCode!==null;
  const stop=async()=>{if(!child||exited(child))return;const owned=child;owned.kill('SIGTERM');for(let i=0;i<60&&!exited(owned);i++)await pause(100);if(!exited(owned)){owned.kill('SIGKILL');await new Promise<void>(resolve=>owned.once('exit',()=>resolve()));}child=undefined;};
  const childEnv:NodeJS.ProcessEnv={};for(const key of ['PATH','HOME','TMPDIR','LANG','LC_ALL','SHELL','USER','LOGNAME','TERM'])if(process.env[key]!==undefined)childEnv[key]=process.env[key];childEnv.INSTAR_TEST_REGISTRY_DIR=registry;childEnv.npm_config_cache=path.join(temporary,'npm-cache');
+ // The child is a test process too: mark it, and give it its own HOME.
+ childEnv.VITEST='true';childEnv.HOME=path.join(temporary,'home');fs.mkdirSync(childEnv.HOME,{recursive:true});
  const start=async()=>{const candidates=globalCleanupCandidates();for(const file of [path.join(os.homedir(),'Library','LaunchAgents',`ai.instar.${config.projectName}.plist`),path.join(os.homedir(),'.config','systemd','user',`instar-${config.projectName}.service`)])if(fs.existsSync(file))throw new Error('normal CLI launch refused: fixture label collides with a host service');censuses.push({at:new Date().toISOString(),readOnly:true,candidates});if(candidates.length)throw new Error('normal CLI launch refused: global cleanup candidates exist');generation++;output+=`\n--- generation ${generation} ---\n`;child=spawn(process.execPath,[path.resolve('dist/cli.js'),'server','start','--foreground','--no-telegram','--dir',project],{cwd:project,env:childEnv,stdio:['ignore','pipe','pipe']});child.stdout!.on('data',chunk=>{output+=String(chunk);});child.stderr!.on('data',chunk=>{output+=String(chunk);});for(let i=0;i<350;i++){if(exited(child))throw new Error(`CLI exited ${child.exitCode}; see preserved fixture log`);try{const result=await request('/health');if(result.status===200)return;}catch{/* bounded readiness polling of own loopback child */}await pause(100);}throw new Error('normal CLI fixture did not listen');};
  try{
   await start();expect((await request('/conversation-graph/roots',undefined,undefined,false)).status).toBeGreaterThanOrEqual(400);expect((await request('/conversation-graph/roots')).status).toBe(403);
