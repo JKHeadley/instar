@@ -56,15 +56,38 @@ describe('readLedgerTail reads backwards and equals the whole-file read', () => 
     for (const n of [1, 50, 200, 5_000]) expect(readLedgerTail(paths, n)).toEqual(oldTail(paths.ledger, n));
   });
 
-  it('every boundary position: a multi-byte character split at each byte offset of the chunk edge', () => {
+  it('a multi-byte character lying exactly across the 64 KiB read edge, at each of its byte offsets', () => {
     const paths = freshPaths();
     fs.mkdirSync(paths.baseDir, { recursive: true });
-    for (let shift = 0; shift < 6; shift++) {
-      const head = ev(0, 'a'.repeat(64 * 1024 - 60 + shift));
-      const body = [head, ev(1, '✓✓✓字字'), ev(2, 'tail')].join('\n') + '\n';
+    const CHUNK = 64 * 1024;
+    const mark = '字'; // 3 bytes in UTF-8
+    for (let k = 0; k < 3; k++) {
+      // Tail: one line holding the mark, then a short last line. The edge is CHUNK bytes before EOF.
+      const last = ev(2, 'end') + '\n';
+      // Choose the mark line's padding so the edge lands k bytes into the mark.
+      const markLinePrefix = '{"v":1,"kind":"acquire","pid":1,"note":"';
+      const markLineSuffix = '"}\n';
+      const afterMark = Buffer.byteLength(markLineSuffix + last);
+      // bytes from the mark's first byte to EOF = 3 + afterMark; we want the edge (EOF - CHUNK) at mark start + k.
+      const padAfter = CHUNK - (3 - k) - afterMark;
+      const markLine = markLinePrefix + mark + 'z'.repeat(padAfter) + markLineSuffix;
+      const head = ev(0, 'x'.repeat(5_000)) + '\n';
+      const body = head + markLine + last;
+      const buf = Buffer.from(body);
+      const edge = buf.length - CHUNK;
+      const markAt = buf.indexOf(Buffer.from(mark));
+      expect(edge - markAt).toBe(k); // the edge really falls k bytes into the character
       fs.writeFileSync(paths.ledger, body);
       expect(readLedgerTail(paths, 10)).toEqual(oldTail(paths.ledger, 10));
+      expect(JSON.stringify(readLedgerTail(paths, 10))).toContain(mark);
     }
+  });
+
+  it('maxLines 0 keeps every line, as the old read did', () => {
+    const paths = freshPaths();
+    fs.mkdirSync(paths.baseDir, { recursive: true });
+    fs.writeFileSync(paths.ledger, [ev(1), ev(2), ev(3)].join('\n') + '\n');
+    expect(readLedgerTail(paths, 0)).toEqual(oldTail(paths.ledger, 0));
   });
 
   it('handles no final newline, CRLF lines, blank lines and a torn last line like the old read', () => {

@@ -10,7 +10,7 @@
 Every 15 s the machine-load report asks whether the test-runner suite lane is full. It asked through `HostTestRunnerSemaphore.status()`. That also reads the event ledger with `readLedgerTail(paths, 50)`, which read the whole ledger file synchronously just to keep the last 50 lines. The live ledger grows to 5 MB before it rotates; on Justin's Laptop it was 4.8 MB on 2026-11-29. A Laptop CPU profile from 27 Nov put 46% of a 37 s event-loop stall in `readLedgerTail` under `machineLoadReport.doSample`. The comment above the wiring already said `status()` must not run on this timer.
 
 Two changes:
-- **`suiteSaturated()`:** a new method that returns exactly `status().suite.saturated` from the tuning and holders files only, never the ledger, the admitted list or the turn history. The load report uses it. The live-holder count is moved into one private helper that `status()` and `suiteSaturated()` share, so the two can't disagree.
+- **`suiteSaturated()`:** a new method that returns exactly `status().suite.saturated` through the same `resolveContext()` and `readHolders()` reads (the tuning file, the holders file with its proof and witness files, and the turn check's idempotent directory create), never the event ledger, the admitted list or the turn history. The load report uses it. The live-holder count is moved into one private helper that `status()` and `suiteSaturated()` share, so the two can't disagree.
 - **`readLedgerTail`:** it now reads each file backwards from its end in 64 KiB steps, only as far as the wanted lines need. Lines are split on the newline byte before decoding, so a multi-byte character on a chunk edge is never cut. Its result is unchanged; a test compares it against the old whole-file read for many file shapes. This helps `status()`'s other callers too (the status route and the tuning-baseline check).
 
 Files: `src/core/hostTestRunnerSemaphore.ts`, `src/commands/server.ts` (one line and a comment), `tests/unit/host-test-runner-ledger-tail.test.ts` (new). Tier 1: small, reversible, no new decision.
@@ -77,4 +77,9 @@ Revert and ship the next patch. No state, file format or config change.
 
 ## Second-pass review
 
-Pending: an independent read-only reviewer on the exact tree before the test slot. Its verdict is appended here.
+Independent read-only reviewer (Claude Sonnet 5.5) on 16aed3db3: CONCERN, code correct. It checked: suiteSaturated() equals status().suite.saturated in every case; readTailLines matches the old read on an empty file, no final newline, CRLF, blank and lone-CR lines, BOM, a line over 64 KiB and maxLines above the line count; no off-by-one; the 15 s timer is the only caller that needed switching. Dispositions:
+1. The boundary test never put a multi-byte character on the chunk edge. FIXED: the new test places a 3-byte character across the 64 KiB edge at each of its byte offsets and asserts the edge really falls inside it.
+2. maxLines 0 returned nothing where the old read returned every line. FIXED, and tested.
+3. The readSync return value was ignored. FIXED: only the bytes read are used.
+4. Three other status() callers use only liveHolders (machine census, Local Verify polls). ACCEPTED: they now pay only the bounded tail read.
+5. The doc understated what readHolders reads. FIXED above.

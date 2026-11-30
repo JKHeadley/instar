@@ -594,6 +594,8 @@ const LEDGER_TAIL_CHUNK_BYTES = 64 * 1024;
  * boundary is never cut. Throws like readFileSync when the file cannot be opened.
  */
 function readTailLines(file: string, maxLines: number): string[] {
+  // The old whole-file read kept every line for maxLines <= 0 (slice(-0)); keep that.
+  if (!(maxLines > 0)) maxLines = Number.POSITIVE_INFINITY;
   const fd = fs.openSync(file, 'r');
   try {
     let pos = fs.fstatSync(fd).size;
@@ -602,8 +604,9 @@ function readTailLines(file: string, maxLines: number): string[] {
     while (pos > 0 && lines.length < maxLines) {
       const len = Math.min(LEDGER_TAIL_CHUNK_BYTES, pos);
       pos -= len;
-      const chunk = Buffer.alloc(len);
-      fs.readSync(fd, chunk, 0, len, pos);
+      const full = Buffer.alloc(len);
+      // Use the bytes actually read: a file truncated since fstat reads short.
+      const chunk = full.subarray(0, fs.readSync(fd, full, 0, len, pos));
       let buf: Buffer = carry.length ? Buffer.concat([chunk, carry]) : chunk;
       // Everything after the first newline in `buf` is complete lines; the part
       // before it may continue into the previous chunk, so it is carried.

@@ -12,7 +12,7 @@ Separately, when the event log is read for other purposes, such as the status pa
 
 ## Safeguards
 
-The answer is exactly the same as before, and a test checks it both when the runner is free and when it's full. The new backwards read gives exactly the same lines as the old full read, and tests compare the two on many kinds of file, including unusual characters that sit right on the edge between two pieces. Nothing about the files, the settings or what the server does with the answer changes.
+The answer is exactly the same as before, and a test checks it both when the runner is free and when it's full. The new backwards read gives exactly the same lines as the old full read, and tests compare the two on many kinds of file, including unusual characters that sit right on the edge between two pieces. An independent reviewer checked the first version and found it correct; its suggestions, a sharper test for those edge characters and two small safety touches, are in. Nothing about the files, the settings or what the server does with the answer changes.
 
 ## What a reader needs to decide
 
