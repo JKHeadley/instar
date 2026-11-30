@@ -519,7 +519,10 @@ describe('activePublishRuns (ANY publish.yml run, not just this commit)', () => 
 
 describe('ACTIVE_RUN_STATUSES are values the installed gh accepts', () => {
   let ghOk = false;
-  try { execFileSync('gh', ['--version'], { stdio: 'ignore' }); ghOk = true; } catch { ghOk = false; }
+  // Opt-in: RUN_LIVE_CLI_TESTS=1 starts the installed CLI.
+  if (process.env.RUN_LIVE_CLI_TESTS === '1') {
+    try { execFileSync('gh', ['--version'], { stdio: 'ignore' }); ghOk = true; } catch { ghOk = false; }
+  }
   it.skipIf(!ghOk)('gh run list accepts every status we query (an invalid one fails every query)', () => {
     const help = spawnSync('gh', ['run', 'list', '--status', 'definitely-not-a-status'], { encoding: 'utf-8' });
     const m = /valid values are \{([^}]+)\}/.exec(`${help.stderr}${help.stdout}`);
