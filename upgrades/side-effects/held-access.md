@@ -20,7 +20,7 @@ Changes:
 - `src/core/MessagingToneGate.ts` — new exported `B17_HELD_ACCESS_SUBCLAUSE`, rendered in the existing `renderApprovalNotErrand` section (every review except `health-alert`, no phrase pre-filter, reach data still once per prompt). REACH sub-clause carve-out narrowed from "a secret, 2FA code or CAPTCHA" to "a one-time code (2FA, SMS), a CAPTCHA, or a secret the reach does NOT show the agent holding", pointing held-access asks to the new sub-clause. Per-line reach belt 240 → 400 (fields are clamped at build; the belt never cuts decision input). Static template `TONE_GATE_PROMPT_TEMPLATE` byte-identical.
 - `src/server/routes.ts` — the outbound review builds reach from `buildPlaywrightRegistry()` (the same per-request registry the `/playwright-profiles` routes use, with the real vault-name lister) instead of a registry whose vault lister returned `[]`. Test override `ctx.playwrightRegistry` still wins.
 - `src/data/awareness/access-you-already-hold.md` — awareness entry (no migration needed; feature notes rebuild on update).
-- Live data on Echo (not in the diff): `headley-google` now carries an `apple / headley.justin@gmail.com` operator account bound to the vault password, so `resolve('apple')` returns it.
+- Live data on Echo (not in the diff): `headley-google` now carries an `apple / owner-personal@example.com` operator account bound to the vault password, so `resolve('apple')` returns it.
 
 Tier 1 (prompt wording plus wider DATA to an existing LLM rule; a revert fully undoes it; no state, no new authority).
 

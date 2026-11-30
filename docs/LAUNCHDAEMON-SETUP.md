@@ -62,7 +62,7 @@ If you want to point at a different database location (e.g., a shared volume), s
   "enabled": true,
   "config": {
     "dbPath": "/path/to/your/chat.db",
-    "authorizedContacts": ["+14081234567"]
+    "authorizedContacts": ["+15555550100"]
   }
 }
 ```

@@ -2,7 +2,7 @@
 
 ## What happened
 
-On 2026-10-22 the Claude login for one subscription account (headley.justin@gmail.com) on the Mac Studio stopped working at about 04:10. For the next eight hours every Claude session the agent started under that login showed `Login expired · Please run /login` and did nothing. That included the operator's own "Instar Agent Management" conversation, which silently stopped answering. The automatic sign-in repair, which exists exactly for this, never started. The operator had to type `/login` by hand.
+On 2026-10-22 the Claude login for one subscription account (owner-personal@example.com) on the Mac Studio stopped working at about 04:10. For the next eight hours every Claude session the agent started under that login showed `Login expired · Please run /login` and did nothing. That included the operator's own "Instar Agent Management" conversation, which silently stopped answering. The automatic sign-in repair, which exists exactly for this, never started. The operator had to type `/login` by hand.
 
 ## Why the repair never started
 
