@@ -31,6 +31,9 @@ export interface MessageDeliverySessionManager {
   isConfinedWriteRefused(tmuxSession: string): boolean;
   frameworkForSession(tmuxSession: string): string | undefined;
   sendInput(tmuxSession: string, input: string): boolean;
+  /** Run a short pane write in turn with that pane's in-flight message submits (CMT-2537).
+   *  Optional so narrow fakes keep working; without it the write runs directly. */
+  runPaneWrite?(tmuxSession: string, label: string, write: () => boolean): boolean;
 }
 
 export interface MessageDeliveryTmuxOpsDeps {
@@ -73,16 +76,23 @@ export function createMessageDeliveryTmuxOps(deps: MessageDeliveryTmuxOpsDeps): 
       if (sessionManager.frameworkForSession(tmuxSession) === CODEX_CLI_FRAMEWORK) {
         return sessionManager.sendInput(tmuxSession, typed);
       }
-      try {
-        const target = `=${tmuxSession}:`;
-        // Chunked — see src/core/tmuxLiteralSend.ts (`send-keys -l` payload
-        // is one argv element and blows ARG_MAX on large text).
-        for (const chunk of chunkLiteralForTmux(typed)) {
-          exec(tmuxBin, buildLiteralSendArgs(target, chunk), { encoding: 'utf-8', timeout: 5000 });
-        }
-        exec(tmuxBin, ['send-keys', '-t', target, 'Enter'], { encoding: 'utf-8', timeout: 5000 });
-        return true;
-      } catch { /* @silent-fallback-ok — send-keys boolean return */ return false; }
+      const typeAndSubmit = (): boolean => {
+        try {
+          const target = `=${tmuxSession}:`;
+          // Chunked — see src/core/tmuxLiteralSend.ts (`send-keys -l` payload
+          // is one argv element and blows ARG_MAX on large text).
+          for (const chunk of chunkLiteralForTmux(typed)) {
+            exec(tmuxBin, buildLiteralSendArgs(target, chunk), { encoding: 'utf-8', timeout: 5000 });
+          }
+          exec(tmuxBin, ['send-keys', '-t', target, 'Enter'], { encoding: 'utf-8', timeout: 5000 });
+          return true;
+        } catch { /* @silent-fallback-ok — send-keys boolean return */ return false; }
+      };
+      // Same keystrokes as before, but never between another message's paste and its Enter:
+      // the server thread is free during that wait now, so the write takes its turn (CMT-2537).
+      return sessionManager.runPaneWrite
+        ? sessionManager.runPaneWrite(tmuxSession, 'peer message', typeAndSubmit)
+        : typeAndSubmit();
     },
     getOutputLineCount(tmuxSession: string): number {
       try {
