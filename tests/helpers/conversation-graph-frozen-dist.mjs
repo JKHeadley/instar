@@ -31,7 +31,32 @@ function makeSnapshotDirectoriesWritable(directory) {
     if (entry.isDirectory()) makeSnapshotDirectoriesWritable(path.join(directory, entry.name));
   }
 }
-export async function freezeGraphDist(repository,critical,onPhase=()=>{}){
+/** The first path that differs between the two readings, for the failure message (which file another
+ * lane changed is the whole diagnosis; the message alone could not say). */
+export function firstChange(names,afterNames,before,after,sourceBefore,sourceAfter,copied){
+ const added=afterNames.find(name=>!names.includes(name))??names.find(name=>!afterNames.includes(name));if(added)return added;
+ const index=before.findIndex((row,i)=>JSON.stringify(row)!==JSON.stringify(after[i]));if(index>=0)return before[index].path;
+ const module=sourceBefore.findIndex((row,i)=>JSON.stringify(row)!==JSON.stringify(sourceAfter[i]));if(module>=0){const row=sourceBefore[module];return row.sourceSha256!==sourceAfter[module]?.sourceSha256?'src/'+row.module+'.ts':'dist/'+row.module+'.js';}
+ const copiedByPath=new Map(copied.map(row=>[row.path,row]));const short=before.find(row=>{const c=copiedByPath.get(row.path);return!c||c.bytes!==row.bytes||c.executable!==row.executable;});return short?short.path:'unknown';
+}
+/**
+ * Another lane may rewrite part of the build (a test that rebuilds or touches dist) while ~10,000 files
+ * are copied, which used to fail this fixture outright. The check stays exactly as strict: each attempt
+ * copies afresh and must prove the source did not change while it was copied. A changed build is retried
+ * a bounded number of times, with a short wait for the other lane's write to finish; every other
+ * failure, and a build that keeps changing, still fails.
+ */
+// budgetMs bounds the whole retry, so the e2e test's 180 s startup wait still covers a last copy (about
+// 6 s, up to 70 s on a very busy disk), the cleanup and the server start after it.
+export async function retryChangedSnapshot(once,{attempts=4,waitMs=2000,budgetMs=60000,onPhase=()=>{},log=line=>process.stderr.write(line),now=Date.now}={}){
+ const started=now();
+ for(let attempt=1;;attempt++){
+  try{return await once();}
+  catch(error){if(error?.message!=='fixture-build-changed-during-snapshot'||attempt>=attempts||now()-started+waitMs*attempt>budgetMs)throw error;onPhase(`snapshot-retry-${attempt}`);log(JSON.stringify({fixtureSnapshotChanged:error.fixtureRelativeModule??'unknown',attempt})+'\n');await new Promise(resolve=>setTimeout(resolve,waitMs*attempt));if(now()-started>budgetMs)throw error;}
+ }
+}
+export function freezeGraphDist(repository,critical,onPhase=()=>{},options={}){return retryChangedSnapshot(()=>freezeGraphDistOnce(repository,critical,onPhase),{...options,onPhase});}
+async function freezeGraphDistOnce(repository,critical,onPhase){
  onPhase('inventory-start');const sourceBefore=selected(repository,critical),names=await packageFiles(repository),before=fileMeta(repository,names);onPhase('inventory-ready');const root=fs.mkdtempSync(path.join(os.tmpdir(),'conversation-graph-code-'));fs.chmodSync(root,0o700);let SafeFsExecutor;
  const thaw=()=>makeSnapshotDirectoriesWritable(root);
  try{
@@ -49,7 +74,7 @@ export async function freezeGraphDist(repository,critical,onPhase=()=>{}){
   // The source did not change while it was copied (same names, sizes and times), and the copy has the
   // same names and sizes; the critical modules are also checked by content just below.
   const shape=rows=>JSON.stringify(rows.map(row=>[row.path,row.bytes,row.executable]).sort((a,b)=>a[0]<b[0]?-1:a[0]>b[0]?1:0));
-  if(JSON.stringify(names)!==JSON.stringify(afterNames)||JSON.stringify(sourceBefore)!==JSON.stringify(sourceAfter)||JSON.stringify(before)!==JSON.stringify(after)||shape(before)!==shape(copied))throw new Error('fixture-build-changed-during-snapshot');
+  if(JSON.stringify(names)!==JSON.stringify(afterNames)||JSON.stringify(sourceBefore)!==JSON.stringify(sourceAfter)||JSON.stringify(before)!==JSON.stringify(after)||shape(before)!==shape(copied)){const error=new Error('fixture-build-changed-during-snapshot');error.fixtureRelativeModule=firstChange(names,afterNames,before,after,sourceBefore,sourceAfter,copied);throw error;}
   const modules=sourceBefore.map(value=>{const copiedFile=copied.find(file=>file.path===`dist/${value.module}.js`);if(!copiedFile||copiedFile.sha256!==value.loadedDistSha256)throw new Error('fixture-module-snapshot-mismatch');return value;});
   const manifestPath=path.join(root,'frozen-code-manifest.json'),assetManifest={format:'isolated-declared-package-v1',assetSelection:'package-json-files-exact-declared-roots',treeSha256:sha(JSON.stringify(copied)),fileCount:copied.length,files:copied,modules};const metadata=fs.openSync(manifestPath,'wx',0o400);try{fs.writeFileSync(metadata,JSON.stringify(assetManifest));fs.fsyncSync(metadata);}finally{fs.closeSync(metadata);}
   onPhase('verify-ready');directories(root,'',0o500,true);const frozenMetadata=JSON.stringify(fileMeta(root,names));onPhase('readonly-ready');

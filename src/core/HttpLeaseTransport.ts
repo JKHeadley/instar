@@ -19,6 +19,9 @@
 
 import { signRequest, verifyLeaseAck, verifyLeaseAckIdentity, newReqNonce, type LeaseAck } from '../server/machineAuth.js';
 import { PeerFailureLogGate } from './PeerFailureLogGate.js';
+
+import { classifyLeaseWireError, type LeaseWireErrorClass } from './leaseWireErrorClass.js';
+export { classifyLeaseWireError, type LeaseWireErrorClass };
 import type { PeerEndpointResolver, ResolvedEndpoint } from './PeerEndpointResolver.js';
 import type { PeerEndpointRecorder } from './PeerEndpointRecorder.js';
 import type { LeaseTransport } from './LeaseCoordinator.js';
@@ -204,10 +207,33 @@ export class HttpLeaseTransport implements LeaseTransport {
   private logFailure(key: string, detail: string): void {
     const line = this.logGate.failed(key, detail);
     if (line) this.log(line);
+    this.notePeerResult(key, false, detail);
   }
   private logSuccess(key: string): void {
     const line = this.logGate.succeeded(key);
     if (line) this.log(line);
+    this.notePeerResult(key, true, '');
+  }
+
+  /**
+   * lease-lapse-deferred-role-restart §2.3 — per-peer tunnel health for the lapse attribution record.
+   * Bounded by the peer set; the error class is an enumerated value, never raw error text, so no URL,
+   * hostname or query string reaches the record.
+   */
+  private readonly peerHealth = new Map<string, { lastOkAt: number | null; consecutiveFailures: number; lastErrorClass: LeaseWireErrorClass | null }>();
+
+  private notePeerResult(key: string, ok: boolean, detail: string): void {
+    const peer = /\b(m_[0-9a-f]{6,})\b/.exec(key)?.[1];
+    if (!peer) return;
+    const row = this.peerHealth.get(peer) ?? { lastOkAt: null, consecutiveFailures: 0, lastErrorClass: null };
+    if (ok) { row.lastOkAt = this.now(); row.consecutiveFailures = 0; }
+    else { row.consecutiveFailures += 1; row.lastErrorClass = classifyLeaseWireError(detail); }
+    this.peerHealth.set(peer, row);
+  }
+
+  /** Read-only per-peer tunnel health (copies). */
+  peerHealthSnapshot(): Array<{ peer: string; lastOkAt: number | null; consecutiveFailures: number; lastErrorClass: LeaseWireErrorClass | null }> {
+    return [...this.peerHealth.entries()].map(([peer, r]) => ({ peer, ...r }));
   }
 
   private now(): number {

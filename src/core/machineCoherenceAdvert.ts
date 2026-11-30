@@ -37,6 +37,7 @@ import {
   MC_BLOCK_BYTES_MAX,
   type CoherenceConfigView,
 } from './machineCoherenceManifest.js';
+import { clampVerifierAdvert, type VerifierAdvertBlock } from './verifierAdvertShape.js';
 
 /** The guard's own resolved posture on a machine (spec §3.2 N2; feeds the §3.4 election). */
 export type CoherenceGuardPosture = 'live' | 'dry-run' | 'dark';
@@ -78,6 +79,13 @@ export interface CoherenceAdvert {
   flags: Record<string, string>;
   /** Present iff THIS machine holds an OPEN, successfully-RAISED local machine-coherence item (R2-M1/M2, R4-M1). */
   alarm?: CoherenceAlarmMarker;
+  /**
+   * The lead's signed verifier fingerprint block (test-machine-version-self-heal, "Advert
+   * extension"): present only when the emitter computed its components and holds a machine
+   * signer. Shape-clamped on receive; a bad block is DROPPED (the advert stands), so a peer
+   * reads `components-unavailable`, never a skew.
+   */
+  verifier?: VerifierAdvertBlock;
 }
 
 /** A stored clamp-rejection marker — REPLACES the peer's advert for evaluation (M4: rejected ≠ absent). */
@@ -112,6 +120,8 @@ export function buildCoherenceAdvert(
     instarVersion: string;
     beatSeq: number;
     alarm?: CoherenceAlarmMarker;
+    /** The lead's signed verifier block; the caller builds it (buildVerifierAdvert) and omits it when it cannot. */
+    verifier?: VerifierAdvertBlock | null;
   },
 ): CoherenceAdvert {
   return {
@@ -122,12 +132,13 @@ export function buildCoherenceAdvert(
     beatSeq: opts.beatSeq,
     flags: buildCoherenceFlags(view),
     ...(opts.alarm ? { alarm: opts.alarm } : {}),
+    ...(opts.verifier ? { verifier: opts.verifier } : {}),
   };
 }
 
 /** Result of the receive clamp: a clean (rebuilt) advert, or a named rejection. */
 export type ClampAdvertResult =
-  | { ok: true; advert: CoherenceAdvert; markerDropReason?: string }
+  | { ok: true; advert: CoherenceAdvert; markerDropReason?: string; verifierDropReason?: string }
   | { ok: false; reason: string };
 
 const GUARD_POSTURES: readonly string[] = ['live', 'dry-run', 'dark'];
@@ -230,9 +241,20 @@ export function clampCoherenceAdvert(raw: unknown): ClampAdvertResult {
     }
   }
 
-  const advert: CoherenceAdvert = { ...base, ...(alarm ? { alarm } : {}) };
+  // Verifier block: shape-clamped separately — a bad block drops the BLOCK, never the advert
+  // (the peer then reads components-unavailable). Signature verification happens at the
+  // consumer, which has the key lookup; the clamp only bounds shape and bytes.
+  let verifierDropReason: string | undefined;
+  let verifier: VerifierAdvertBlock | undefined;
+  if (a.verifier !== undefined) {
+    const v = clampVerifierAdvert(a.verifier);
+    if (v.ok) verifier = v.block;
+    else verifierDropReason = v.reason;
+  }
+
+  const advert: CoherenceAdvert = { ...base, ...(alarm ? { alarm } : {}), ...(verifier ? { verifier } : {}) };
   if (Buffer.byteLength(JSON.stringify(advert), 'utf8') > MC_BLOCK_BYTES_MAX) {
     return { ok: false, reason: 'block-oversize' };
   }
-  return { ok: true, advert, ...(markerDropReason ? { markerDropReason } : {}) };
+  return { ok: true, advert, ...(markerDropReason ? { markerDropReason } : {}), ...(verifierDropReason ? { verifierDropReason } : {}) };
 }

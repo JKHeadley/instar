@@ -1,0 +1,76 @@
+{
+  "version": 3,
+  "slug": "test-machine-version-self-heal-lead",
+  "sessionId": "374bb5ad-c885-45ea-943f-5043cf97b8bf",
+  "timestamp": "2026-11-29T05:04:50.338Z",
+  "artifactPath": "upgrades/side-effects/test-machine-version-self-heal-lead.md",
+  "artifactSha256": "4d1bcad90c6ccdb6a1a1c159ba093d903eb20a22732d476a5b37fa61bc05026f",
+  "specPath": "docs/specs/test-machine-version-self-heal.md",
+  "coveredFiles": [
+    "docs/specs/reports/test-machine-version-self-heal-convergence.md",
+    "docs/specs/test-machine-version-self-heal.eli16.md",
+    "docs/specs/test-machine-version-self-heal.md",
+    "src/commands/server.ts",
+    "src/core/AutoUpdater.ts",
+    "src/core/BackupManager.ts",
+    "src/core/MeshRpc.ts",
+    "src/core/PostUpdateMigrator.ts",
+    "src/core/UpdateChecker.ts",
+    "src/core/machineCoherenceAdvert.ts",
+    "src/core/machineCoherenceManifest.ts",
+    "src/core/poolSignedReads.ts",
+    "src/data/awareness/line-steward.md",
+    "src/data/state-coherence-registry.json",
+    "src/localVerify/LocalVerifyService.ts",
+    "src/localVerify/lineSteward/LineSteward.ts",
+    "src/localVerify/lineSteward/config.ts",
+    "src/localVerify/lineSteward/fenceStore.ts",
+    "src/localVerify/lineSteward/lineEpisodesPull.ts",
+    "src/localVerify/lineSteward/lineState.ts",
+    "src/localVerify/lineSteward/lineStewardRoutes.ts",
+    "src/localVerify/lineSteward/verifierAdvert.ts",
+    "src/localVerify/lineSteward/verifierComponents.ts",
+    "src/localVerify/lineSteward/wiring.ts",
+    "src/localVerify/localVerifyWiring.ts",
+    "src/localVerify/peer.ts",
+    "src/scaffold/templates.ts",
+    "src/server/AgentServer.ts",
+    "src/server/middleware.ts",
+    "src/server/routes.ts",
+    "tests/e2e/line-steward-lifecycle.test.ts",
+    "tests/integration/line-steward-routes.test.ts",
+    "tests/unit/line-steward-fence-store.test.ts",
+    "tests/unit/line-steward-lead.test.ts",
+    "tests/unit/line-steward-verifier-advert.test.ts",
+    "tests/unit/localVerify/borrowedWiring.test.ts",
+    "tests/unit/localVerify/peerVerifier.test.ts",
+    "tests/unit/signedPoolReads-awareness-migration.test.ts",
+    "upgrades/next/test-machine-version-self-heal-lead.md",
+    "upgrades/side-effects/test-machine-version-self-heal-lead.md"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "Lead half of a converged, approved Tier-2 spec (6 rounds): a new monitor with alarms, fence records that own a config bit, a signed advert block, a new signed pool read and an exact-install route; the rollback is a config flag or a revert, but the surface is fleet-wide and crosses machines, so the full chain applies",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "toolchain": {
+    "buildSkill": {
+      "name": "instar-dev",
+      "version": "2a81a1438e62",
+      "verified": true
+    },
+    "reviewSkills": [
+      {
+        "name": "spec-converge",
+        "outcome": "converged",
+        "verified": false,
+        "iterations": 6
+      }
+    ],
+    "convergence": {
+      "reportPath": "docs/specs/reports/test-machine-version-self-heal-convergence.md",
+      "iterations": 6,
+      "verified": true
+    }
+  }
+}

@@ -1,0 +1,21 @@
+{
+  "version": 2,
+  "slug": "windows-owned-file-picker",
+  "sessionId": "178c0ba2-d67d-4ec2-a895-bea21e5c71b0",
+  "timestamp": "2026-11-29T18:28:12.080Z",
+  "artifactPath": "upgrades/side-effects/windows-owned-file-picker.md",
+  "artifactSha256": "5a74650cbbacc530969a03c712505d1cc297b1335b094cdc9977f0317b157334",
+  "specPath": "docs/specs/windows-owned-file-picker.md",
+  "coveredFiles": [
+    ".instar/instar-dev-traces/2026-11-29T18-23-44-087Z-windows-owned-file-picker-a18ea675.json",
+    "docs/specs/windows-owned-file-picker.md",
+    "src/core/PostUpdateMigrator.ts",
+    "tests/integration/normal-chrome-browser-update.test.ts",
+    "tests/unit/PostUpdateMigrator-normalChromeBrowser.test.ts",
+    "tests/unit/normal-chrome-browser-skill.test.ts",
+    "upgrades/side-effects/windows-owned-file-picker.md"
+  ],
+  "phase": "complete",
+  "secondPass": "not-required",
+  "reviewerConcurred": null
+}

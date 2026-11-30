@@ -1,0 +1,47 @@
+{
+  "version": 3,
+  "slug": "windows-owned-file-picker",
+  "sessionId": "b6518667-3f3a-4d07-8674-13edbcf1d2a5",
+  "timestamp": "2026-11-29T14:27:06.410Z",
+  "artifactPath": "upgrades/side-effects/windows-owned-file-picker.md",
+  "artifactSha256": "30323d35c3fa3f9a9cb73ce7a27e3049d721a9fdc23284698b23f5e22fac71ef",
+  "specPath": "docs/specs/windows-owned-file-picker.md",
+  "coveredFiles": [
+    "docs/specs/reports/windows-owned-file-picker-convergence.md",
+    "docs/specs/windows-owned-file-picker.eli16.md",
+    "docs/specs/windows-owned-file-picker.md",
+    "scripts/blocking-decision-surfaces-baseline.json",
+    "src/core/PostUpdateMigrator.ts",
+    "src/data/builtinSkillContent.ts",
+    "src/templates/scripts/browser/native-drive.ps1",
+    "src/templates/scripts/browser/ndrive.sh",
+    "tests/integration/normal-chrome-browser-update.test.ts",
+    "tests/unit/normal-chrome-browser-skill.test.ts",
+    "upgrades/side-effects/windows-owned-file-picker.md"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "The change handles secret input and adds a guarded Windows file-disclosure operation. The update path also refreshes a managed skill.",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "toolchain": {
+    "buildSkill": {
+      "name": "instar-dev",
+      "version": "2a81a1438e62",
+      "verified": true
+    },
+    "reviewSkills": [
+      {
+        "name": "spec-converge",
+        "outcome": "converged",
+        "verified": false,
+        "iterations": 9
+      }
+    ],
+    "convergence": {
+      "reportPath": "docs/specs/reports/windows-owned-file-picker-convergence.md",
+      "iterations": 9,
+      "verified": true
+    }
+  }
+}

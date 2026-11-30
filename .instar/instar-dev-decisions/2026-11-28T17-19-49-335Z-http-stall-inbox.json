@@ -1,0 +1,117 @@
+{
+  "ts": "2026-11-28T17:19:49.335Z",
+  "slug": "http-stall-inbox",
+  "headCommit": "3c1501ac1a064d142bac502802d3c0fcec0c88ba",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 4,
+  "loc": 75,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/data/awareness/http-stall-diagnostics.md",
+      "src/messaging/MessageStore.ts",
+      "src/server/AgentServer.ts",
+      "src/server/routes.ts"
+    ],
+    "addedLines": 71,
+    "deletedLines": 4
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Inbox reads keep the existing storage layout and filtering. Both the read change and bounded, authenticated request timing are reversible without data migration.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-11-28T17-19-01-641Z-http-stall-inbox-63337564.json",
+      "hash": "747a136885094c6771a93b10803804af8ebc5e01",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/http-stall-inbox.md",
+      "hash": "f1d82b185593426552e63dcb7c098b2c62e01eef",
+      "stagedHash": "f1d82b185593426552e63dcb7c098b2c62e01eef"
+    },
+    "spec": null,
+    "template": "a33b7e354c2b936bb350305efddc4de1f6e1d658",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 131
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 222
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 120
+      },
+      "4. Signal vs authority compliance": {
+        "present": true,
+        "chars": 169
+      },
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": {
+        "present": true,
+        "chars": 207
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 237
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 158
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 125
+      },
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 123
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 106
+      }
+    },
+    "secondPassStatus": "not-required",
+    "perFileLines": [
+      {
+        "path": "src/data/awareness/http-stall-diagnostics.md",
+        "added": 4,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "77c20e205b997b306911d9db807dcbd777ee05f8"
+      },
+      {
+        "path": "src/messaging/MessageStore.ts",
+        "added": 34,
+        "deleted": 4,
+        "baseBlob": "5b81b40e5795c6380b00f5dcb174867f47bef30d",
+        "stagedBlob": "9173c2b9bb1a2cea29fec28019b4752650f5dc10"
+      },
+      {
+        "path": "src/server/AgentServer.ts",
+        "added": 26,
+        "deleted": 0,
+        "baseBlob": "04ea20c4d7780d5c60685251a9aab3495dc48306",
+        "stagedBlob": "695b2944c0ddf6542e60c9bf8093cd6f0c7a5e71"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 7,
+        "deleted": 0,
+        "baseBlob": "7c3720eb3757413e112f2f8236ac84a9f4b3ba58",
+        "stagedBlob": "4bd781a317ce809ec10913be9c248943ceb0fdd8"
+      }
+    ]
+  }
+}

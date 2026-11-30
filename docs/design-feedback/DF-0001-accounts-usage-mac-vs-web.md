@@ -39,7 +39,7 @@ Read from the private web dashboard capture.
 8. **It shows where each account is signed in**, as a row of ticked chips: "Justin's Mac Studio", "Office PC", "Mac Mini".
 9. **Numbers sit on one line** in a column wide enough for "100%", right-aligned.
 
-Two things on the web are not perfect and are fixed alongside the Mac work so the two end up the same: the list mixes email addresses with friendly names ("account-a@example.com" beside "Team - F"), and accounts tied on the same percentage have no stated tie-break. See problems 11 and 12.
+Two things on the web are not perfect and are fixed alongside the Mac work so the two end up the same: the list mixes email addresses with friendly names ("account-a@example.com" beside "Team - F"), and accounts tied on the same percentage have no stated tie-break. See problems 12 and 13.
 
 ## Diagnosis of the Mac version
 
