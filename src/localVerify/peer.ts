@@ -16,6 +16,7 @@ import type { MachineSignature } from '../core/AppRecordSignatures.js';
 import { ATTEMPT_ID_RE, MAIN_VERIFY_PR, isValidSha, validateRecord, type LocalVerifyRecord } from './record.js';
 import type { FailureDetail, IsolationInput } from './orchestrator.js';
 import { IMPORT_RELATED_RERUN } from './policy.js';
+import { isValidDeadlineScale } from './peerDeadlineScale.js';
 import { parseFileCounts, type FileCountsRow } from './mainFileCounts.js';
 import type { HelperEvent } from './borrowedNotices.js';
 import { parseLikelyFailingWire, type FirstPartGroup, type LikelyFailingWire } from './firstPart.js';
@@ -51,6 +52,13 @@ export interface RemoteMarker {
    * without one accepts no import-related clear (spec local-verify-import-related-rerun.md).
    */
   offeredFlakyOnMain?: Array<{ file: string; tests: string[] }>;
+  /**
+   * docs/specs/local-verify-per-peer-lane-limit.md D1: the deadline scale this attempt was sent
+   * with, in [1, 2]; absent = 1. Fixed at dispatch and never re-read from live config.
+   */
+  deadlineScale?: number;
+  /** Same spec, receipt grace: when a signed `done` result was first observed. Persisted. */
+  doneObservedAt?: number;
 }
 
 /** The offered list of a marker as file → names; anything missing or malformed is an EMPTY list. Pure. */
@@ -106,6 +114,13 @@ export interface PeerRunRequest extends DispatchedInputs {
   likelyFailing?: LikelyFailingWire;
   /** PR verifies: the coordinator's assignment of this pull request for the first-part trial. */
   firstPartGroup?: FirstPartGroup;
+  /**
+   * Per-peer hang-limit scale (spec local-verify-per-peer-lane-limit.md D1): a finite number in
+   * [1, 2], fixed at dispatch. Absent means 1. Never sent (and refused) for `main` or
+   * `main-arbitration`: those always run at today's constants. Covered by the result signature
+   * through `requestDigest` over the body as parsed.
+   */
+  deadlineScale?: number;
 }
 
 export type PeerRefusal =
@@ -295,10 +310,19 @@ export interface PeerTarget {
   url: string;
   /**
    * Operator opt-in for ONE peer: it is still offered a verify when the resource check reads
-   * `machine-busy` or `load-unknown` (a machine that is shared with other work and whose owner
-   * has said verification comes first). Present only when the setting is exactly `true`.
+   * `machine-busy`, `machine-busy-cpu` or `load-unknown` (a machine that is shared with other work and
+   * whose owner has said verification comes first). Present only when the setting is exactly `true`.
+   * Never overrides `machine-saturated`, `machine-offline`, memory pressure, size or pool membership (CMT-2085 D2b) on a FRESH
+   * reading. A stale report's own verdict is not trusted: it reads `load-unknown`, or the heartbeat's raw
+   * load average when that is recent. On `load-unknown` or busy the opt-in admits it for pull requests: build amendment 1, accepted by the verifier owner.
    */
   takesWorkWhenBusy?: true;
+  /** docs/specs/local-verify-per-peer-lane-limit.md D1: this peer's deadline scale in (1, 2]; absent = 1. */
+  deadlineScale?: number;
+  /** Same spec, D2: the per-core load this peer counts as busy when it reports no processor-idle window, in [1, 8]. */
+  busyLoadPerCore?: number;
+  /** Fields of this entry that were present but out of range and so ignored (for the configuration audit). */
+  ignoredFields?: Array<'deadlineScale' | 'busyLoadPerCore'>;
 }
 
 /** The coordinator's narrow HTTP seam to its peers (Bearer auth lives in the implementation). */
@@ -384,12 +408,14 @@ export function parsePeerRunRequest(body: unknown): PeerRunRequest | null {
   const b = body as Record<string, unknown>;
   const keys = ['attemptId', 'pr', 'headSha', 'baseSha', 'baseRefName', 'verifierVersion', 'policyHash', 'coordinatorMachineId', 'leaseEpoch'];
   const extra = Object.keys(b).filter((k) => !keys.includes(k));
-  if (!keys.every((k) => k in b) || extra.some((k) => k !== 'isolation' && k !== 'preflightRediscoverable' && k !== 'kind' && k !== 'fileCounts' && k !== 'likelyFailing' && k !== 'firstPartGroup' && k !== 'smallPeerTrial')) return null;
+  if (!keys.every((k) => k in b) || extra.some((k) => k !== 'isolation' && k !== 'preflightRediscoverable' && k !== 'kind' && k !== 'fileCounts' && k !== 'likelyFailing' && k !== 'firstPartGroup' && k !== 'smallPeerTrial' && k !== 'deadlineScale')) return null;
   if (b.smallPeerTrial !== undefined && (b.kind !== undefined || !parseSmallPeerTrialPolicy(b.smallPeerTrial))) return null;
   // The likely-failing field is bounded and strict: a malformed one refuses the whole request.
   if (b.likelyFailing !== undefined && parseLikelyFailingWire(b.likelyFailing) === null) return null;
   if (b.firstPartGroup !== undefined && b.firstPartGroup !== 'with' && b.firstPartGroup !== 'without') return null;
   if (b.kind !== undefined && b.kind !== 'main' && b.kind !== 'main-arbitration') return null;
+  // The peer enforces the scale bound itself; main and arbitration always run unscaled.
+  if (b.deadlineScale !== undefined && (!isValidDeadlineScale(b.deadlineScale) || (b.kind !== undefined && b.deadlineScale !== 1))) return null;
   // Per-file counts are asked of a `main` verify only, and only as `true`.
   if (b.fileCounts !== undefined && (b.fileCounts !== true || b.kind !== 'main')) return null;
   if (b.preflightRediscoverable !== undefined && typeof b.preflightRediscoverable !== 'boolean') return null;
@@ -558,14 +584,24 @@ export function parsePeers(v: unknown, selfMachineId: string): PeerTarget[] {
   const out: PeerTarget[] = [];
   for (const p of v) {
     if (!p || typeof p !== 'object') continue;
-    const { machineId, url } = p as { machineId?: unknown; url?: unknown };
+    const { machineId, url, deadlineScale, busyLoadPerCore } = p as { machineId?: unknown; url?: unknown; deadlineScale?: unknown; busyLoadPerCore?: unknown };
     if (typeof machineId !== 'string' || !machineId || machineId === selfMachineId) continue;
     if (typeof url !== 'string' || !/^https?:\/\/[^\s/]+(:\d+)?\/?$/.test(url)) continue;
     if (out.some((o) => o.machineId === machineId)) continue;
-    const target: PeerTarget = { machineId, url: url.replace(/\/$/, '') };
-    // Exactly `true` only: a string, a number or a typo never opts a machine in.
-    if ((p as { takesWorkWhenBusy?: unknown }).takesWorkWhenBusy === true) target.takesWorkWhenBusy = true;
-    out.push(target);
+    const ignored: Array<'deadlineScale' | 'busyLoadPerCore'> = [];
+    const scaleOk = deadlineScale === undefined || isValidDeadlineScale(deadlineScale);
+    if (!scaleOk) ignored.push('deadlineScale');
+    const busyOk = busyLoadPerCore === undefined || (typeof busyLoadPerCore === 'number' && Number.isFinite(busyLoadPerCore) && busyLoadPerCore >= 1 && busyLoadPerCore <= 8);
+    if (!busyOk) ignored.push('busyLoadPerCore');
+    out.push({
+      machineId, url: url.replace(/\/$/, ''),
+      // A scale of exactly 1 is the default and is not carried, so an unscaled entry stays byte-identical.
+      ...(scaleOk && typeof deadlineScale === 'number' && deadlineScale > 1 ? { deadlineScale } : {}),
+      ...(busyOk && typeof busyLoadPerCore === 'number' ? { busyLoadPerCore } : {}),
+      ...(ignored.length > 0 ? { ignoredFields: ignored } : {}),
+      // Exactly `true` only: a string, a number or a typo never opts a machine in.
+      ...((p as { takesWorkWhenBusy?: unknown }).takesWorkWhenBusy === true ? { takesWorkWhenBusy: true as const } : {}),
+    });
     if (out.length >= PEER_LIMITS.maxPeers) break;
   }
   return out;

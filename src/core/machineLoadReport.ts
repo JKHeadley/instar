@@ -41,6 +41,12 @@ export interface MachineLoadReport {
   loadPerCore: number | null;
   /** CPU idle %, measured from `os.cpus()` deltas between samples (null on the first sample). */
   cpuIdlePct: number | null;
+  /**
+   * The lowest `cpuIdlePct` of the last VERDICT_WINDOW samples (spec
+   * local-verify-per-peer-lane-limit.md D2), so one quiet 15 s window cannot make a busy
+   * machine look free. Omitted when fewer than 2 samples carry a reading; omitted by older code.
+   */
+  cpuIdlePctWindow?: number;
   /** Available memory % (free + inactive + purgeable on macOS; MemAvailable on Linux). */
   memAvailablePct: number | null;
   /** The OS's own memory-pressure level; null when unreadable. */
@@ -102,6 +108,12 @@ export const LOAD_SAMPLE_INTERVAL_MS = 15_000;
 export const LOAD_BOOT_GRACE_MS = 2 * 60_000;
 /** Verdict window: a row matches when ≥2 of the last 3 samples meet it (B2). */
 export const VERDICT_WINDOW = 3;
+
+/** The minimum non-null `cpuIdlePct` over the window, when at least 2 samples carry one. */
+export function windowedIdle(samples: ReadonlyArray<{ cpuIdlePct: number | null }>): { cpuIdlePctWindow?: number } {
+  const vals = samples.slice(-VERDICT_WINDOW).map((s) => s.cpuIdlePct).filter((v): v is number => typeof v === 'number' && Number.isFinite(v));
+  return vals.length >= 2 ? { cpuIdlePctWindow: Math.min(...vals) } : {};
+}
 export const VERDICT_QUORUM = 2;
 
 export const LOAD_THRESHOLDS = {
@@ -271,6 +283,8 @@ export function clampLoadReport(raw: unknown): MachineLoadReport | null {
     totalMemBytes: numOrNull(r.totalMemBytes, 1, Number.MAX_SAFE_INTEGER),
     loadPerCore: numOrNull(r.loadPerCore, 0, 10_000),
     cpuIdlePct: numOrNull(r.cpuIdlePct, 0, 100),
+    // Windowed idle (only when the sender carries it: an older report clamps byte-identical).
+    ...(r.cpuIdlePctWindow !== undefined && numOrNull(r.cpuIdlePctWindow, 0, 100) !== null ? { cpuIdlePctWindow: numOrNull(r.cpuIdlePctWindow, 0, 100) as number } : {}),
     memAvailablePct: numOrNull(r.memAvailablePct, 0, 100),
     memPressureNative: typeof r.memPressureNative === 'string' && PRESSURES.has(r.memPressureNative) ? (r.memPressureNative as NativeMemoryPressure) : null,
     // Swap (only when the sender carries it: a report from older code clamps byte-identical).
@@ -567,6 +581,7 @@ export class MachineLoadSampler {
         totalMemBytes: totalMem,
         loadPerCore,
         cpuIdlePct: sample.cpuIdlePct,
+        ...windowedIdle(this.samples),
         memAvailablePct: sample.memAvailablePct,
         memPressureNative,
         swapUsedBytes,

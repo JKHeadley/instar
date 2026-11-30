@@ -175,7 +175,7 @@ import {
   type TopicProfileOrchestratorDeps,
 } from '../core/TopicProfileOrchestrator.js';
 import { TopicSpawnBriefStore, formatCarriedBriefBlock } from '../core/TopicSpawnBriefStore.js';
-import { effectivePending, heavyFit, peerMemoryReason, selfHeavyJobProfile } from '../core/machineResourceProfile.js';
+import { effectivePending, heavyFit, HEAVY_WORK_FLOOR, PENDING_HEAVY_PER_CORE, peerMemoryReason, selfHeavyJobProfile } from '../core/machineResourceProfile.js';
 import { acceptedHeavy, heavyReservations } from '../core/heavyWorkPlacement.js';
 import { CodexResumeMap, type CodexSpawnFence } from '../core/CodexResumeMap.js';
 import { resolveStageBProductionActivation } from '../core/StageBActivationGate.js';
@@ -27904,7 +27904,7 @@ export async function startServer(options: StartOptions): Promise<void> {
               stateDir: config.stateDir,
               // Resource-aware placement §4: a full verify is heavy work — skip a peer the
               // pool cannot size, or that is below the floor, busy or unmeasured.
-              peerFit: (machineId) => {
+              peerFit: (machineId, peerEntry) => {
                 // No pool registry at all (pool dark): today's behaviour, no filter.
                 if (!_resourcePoolRegistryRef) return { eligible: true, reason: 'pool-unavailable', score: null };
                 const cap = _resourcePoolRegistryRef.getCapacity(machineId);
@@ -27913,8 +27913,16 @@ export async function startServer(options: StartOptions): Promise<void> {
                 // is out of the line (with a notice), even when its overall verdict is only elevated.
                 const memReason = peerMemoryReason(cap);
                 if (memReason) return { eligible: false, reason: 'memory-pressure', score: null, memoryReason: memReason };
-                const fit = heavyFit(cap, effectivePending(cap, heavyReservations.count(machineId)));
+                // CMT-2085 D2: at this seam only, busy is read from the windowed processor-idle reading first,
+                // falling back to load average at the peer's own busyLoadPerCore (absent = the floor).
+                const pendingHere = effectivePending(cap, heavyReservations.count(machineId));
+                const fit = heavyFit(cap, pendingHere, Date.now(), 0,
+                  { busyRule: 'cpu-first', ...(peerEntry?.busyLoadPerCore !== undefined ? { loadThreshold: peerEntry.busyLoadPerCore } : {}) });
+                const win = cap.loadReport?.cpuIdlePctWindow;
                 return { eligible: fit.eligible, reason: fit.reason, score: fit.loadPerCore,
+                  // CMT-2085 D2b: the reading behind the decision, carried into the audit row so the threshold can be sized from use.
+                  reading: { cpuIdlePctWindow: typeof win === 'number' ? win : null, loadPerCore: fit.loadPerCore,
+                    chargePts: pendingHere * PENDING_HEAVY_PER_CORE * 100, loadThreshold: peerEntry?.busyLoadPerCore ?? HEAVY_WORK_FLOOR.maxLoadPerCore },
                   smallPeerHeadroom: fit.profile.reason === 'below-floor' && fit.headroom === 'headroom' };
               },
               authToken: String(config.authToken ?? ''),

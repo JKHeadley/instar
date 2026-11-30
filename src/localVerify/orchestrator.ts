@@ -268,6 +268,8 @@ export interface VerifyRunInput {
   /** Already-scrubbed base environment (allowlisted by the service). */
   baseEnv: Record<string, string>;
   deadlines?: LocalVerifyDeadlines;
+  /** CMT-2085 D1: the peer deadline scale these deadlines were derived from (absent = 1). */
+  deadlineScale?: number;
   namedFlakeRetry?: { quarantined: ReadonlyArray<{ file: string; test: string }>; unavailable?: true };
 }
 
@@ -1379,6 +1381,8 @@ export async function runVerify(input: VerifyRunInput, seams: OrchestratorSeams)
     }
   }
   if (input.attempt) record.attempt = { id: input.attempt.id, coordinatorMachineId: input.attempt.coordinatorMachineId, leaseEpoch: input.attempt.leaseEpoch };
+  // CMT-2085 D1: a scaled peer run records the deadlines it actually used (the resolved `d`), signed with the record.
+  if (input.attempt && typeof input.deadlineScale === 'number' && input.deadlineScale > 1) record.effectiveLimits = { scale: input.deadlineScale, deadlines: d };
   if (flakyRetried.length > 0) record.flakyRetried = flakyRetried.slice(0, FLAKY_RETRIED_MAX);
   if (preflight) record.preflight = preflight;
   if (outcome === 'failure' && input.kind !== 'main' && boundedFailedFiles) {

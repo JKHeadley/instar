@@ -11,6 +11,8 @@ This adds one opt-in for one machine at a time. On the coordinator, the machine'
 - A machine that has measured room is always offered the run first. The opted-in machine only gets work the others cannot take right now.
 - Every time the opt-in is used, the Local Verify log gets a `peer-busy-allowed` line naming the machine, the reason it overrode and the load reading (at most once per reason every ten minutes).
 
+Changed by CMT-2085 (`local-verify-per-peer-lane-limit.md`): a machine that reads saturated, impaired or offline is no longer reached by the opt-in, the opted-in machine is a tie-breaker only when it has room outright, and the log line is now `peer-fit-decision` with decision `admitted-busy-optin`.
+
 Only the exact value `true` counts. A missing setting, a string or a number leaves the machine exactly as it is today.
 
 What it does not do: it does not change the busy line for sessions or other heavy work, and it does not lengthen the time limits for a test run. A machine that is too loaded to finish inside those limits will still fail its run, so give it enough shards. Three such failures in a row take it out of the line for half an hour and raise a notice, as for any peer.

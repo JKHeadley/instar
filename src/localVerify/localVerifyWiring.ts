@@ -76,9 +76,11 @@ export interface LocalVerifyConfigBlock {
   /**
    * Coordinator: peers it may hand verifies to (`[{ machineId, url }]`, at most 3). Default none.
    * An entry may add `takesWorkWhenBusy: true`: that one machine is still offered pull requests
-   * when it reads busy or has no fresh load reading.
+   * when it reads busy or has no fresh load reading. It may add `deadlineScale` ([1, 2]): pull-request
+   * checks sent to it are held to that many times the stall limits; and `busyLoadPerCore` ([1, 8]):
+   * the per-core load counted as busy when it reports no processor-idle window (CMT-2085).
    */
-  peers?: Array<{ machineId: string; url: string; takesWorkWhenBusy?: true }>;
+  peers?: Array<{ machineId: string; url: string; takesWorkWhenBusy?: true; deadlineScale?: number; busyLoadPerCore?: number }>;
   /**
    * Operator controls on the queue: hold a change, and move a change to the front, without a
    * restart (default false; docs/specs/local-verify-queue-controls.md). Read live.
@@ -653,7 +655,7 @@ export function wireLocalVerifyPeers(
     lease: { holdsLease(): boolean; leaseEpoch(): number | null; holderMachineId(): string | null } | null;
     fetchImpl?: typeof fetch;
     /** Resource-aware placement §4: a peer's fit for a full verify; absent ⇒ no filter. */
-    peerFit?: (machineId: string) => import('./LocalVerifyService.js').PeerFit;
+    peerFit?: (machineId: string, peer?: import('./peer.js').PeerTarget) => import('./LocalVerifyService.js').PeerFit;
     /** SEC-113 D1: the agent state dir, for this machine's signer and the pinned peer keys. Absent ⇒ unsigned answers and no peer dispatch. */
     stateDir?: string;
   },

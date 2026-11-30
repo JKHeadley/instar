@@ -182,19 +182,19 @@ function seedHolding(stateDir: string, holding: Record<string, unknown> | null) 
 
 const trustFile = (stateDir: string) => JSON.parse(fs.readFileSync(path.join(stateDir, 'state', 'local-verify', 'peer-trust.json'), 'utf-8')) as { holding: { holder: string; epoch: number; since?: unknown } | null };
 
-function coordinator(o: { stateDir?: string; clock?: Clock; verifierVersion?: string; enabled?: boolean; lease?: ReturnType<typeof leaseCtl>; peer?: ReturnType<typeof fakePeer> } = {}) {
+function coordinator(o: { stateDir?: string; clock?: Clock; verifierVersion?: string; enabled?: boolean; lease?: ReturnType<typeof leaseCtl>; peer?: ReturnType<typeof fakePeer>; peerExtra?: Record<string, unknown> } = {}) {
   const h = harness({ stateDir: o.stateDir, clock: o.clock, verifierVersion: o.verifierVersion });
   const peer = o.peer ?? fakePeer();
   const lease = o.lease ?? leaseCtl();
   let enabled: unknown = o.enabled ?? true;
-  h.svc.setPeerWiring({ peers: () => [{ machineId: 'peer1', url: 'http://peer1:4042' }], client: peer.client, lease: lease.view, keyLookupFactory: pinnedPeerKeys });
+  h.svc.setPeerWiring({ peers: () => [{ machineId: 'peer1', url: 'http://peer1:4042', ...(o.peerExtra ?? {}) }], client: peer.client, lease: lease.view, keyLookupFactory: pinnedPeerKeys });
   h.svc.setPeerWorksThroughRestart(() => enabled);
   return { ...h, peer, lease, setEnabled: (v: unknown) => { enabled = v; } };
 }
 
 /** A coordinator that has ticked once at epoch 7 (holding since 7) and dispatched PR 2 to the peer. */
-async function dispatched(o: { enabled?: boolean } = {}) {
-  const c = coordinator({ enabled: o.enabled });
+async function dispatched(o: { enabled?: boolean; peerExtra?: Record<string, unknown> } = {}) {
+  const c = coordinator({ enabled: o.enabled, peerExtra: o.peerExtra });
   seedHolding(c.stateDir, { holder: 'coord', epoch: 7, since: 7 });
   await c.svc.tick();
   await c.svc.request(1); // runs here
@@ -206,12 +206,12 @@ async function dispatched(o: { enabled?: boolean } = {}) {
 }
 
 /** The same state dir after a restart: a new service at the next epoch, booted. */
-async function restarted(prev: ReturnType<typeof coordinator>, o: { epoch?: number | null; holder?: string | null; verifierVersion?: string; enabled?: boolean } = {}) {
+async function restarted(prev: ReturnType<typeof coordinator>, o: { epoch?: number | null; holder?: string | null; verifierVersion?: string; enabled?: boolean; peerExtra?: Record<string, unknown> } = {}) {
   prev.svc.shutdown();
   const peer = fakePeer();
   for (const r of prev.peer.runs()) peer.prime(r);
   const lease = leaseCtl({ epoch: o.epoch === undefined ? 8 : o.epoch, holder: o.holder === undefined ? 'coord' : o.holder });
-  const c = coordinator({ stateDir: prev.stateDir, clock: prev.clock, verifierVersion: o.verifierVersion, enabled: o.enabled, lease, peer });
+  const c = coordinator({ stateDir: prev.stateDir, clock: prev.clock, verifierVersion: o.verifierVersion, enabled: o.enabled, lease, peer, peerExtra: o.peerExtra });
   await c.svc.boot();
   return c;
 }
@@ -419,8 +419,8 @@ function rawMarkerEpochReads(f: string, text: string, allowed: Set<string>): str
 // ── A + B on the service ─────────────────────────────────────────────
 
 describe('A: dispatch to an idle peer during a restart pause', () => {
-  async function pausedCoordinator(enabled: boolean) {
-    const c = coordinator({ enabled });
+  async function pausedCoordinator(enabled: boolean, peerExtra?: Record<string, unknown>) {
+    const c = coordinator({ enabled, peerExtra });
     await c.svc.request(1); // runs here: the pause waits on it
     c.svc.setUpdatePendingProvider(() => ({ pending: true, pendingSinceMs: c.clock.t, otherBlockers: false }));
     await c.svc.tick();
@@ -428,6 +428,13 @@ describe('A: dispatch to an idle peer during a restart pause', () => {
     await c.runTimers();
     return c;
   }
+
+  // CMT-2085 D1: a scaled attempt is never restart-through eligible, so a scaled peer is offered nothing while paused.
+  it('setting on: a peer with deadlineScale 2 is offered nothing during the restart pause', async () => {
+    const c = await pausedCoordinator(true, { deadlineScale: 2 });
+    expect(c.peer.runs()).toHaveLength(0);
+    expect(reserved(c)).toBeUndefined();
+  });
 
   it('setting off: nothing is sent while paused (today)', async () => {
     const c = await pausedCoordinator(false);
@@ -690,6 +697,37 @@ describe('C: a peer attempt survives this coordinator\'s own restart', () => {
     expect(c2.svc.snapshot().queue.find((e) => e.pr === 2)?.remoteAttempts).toBe(1);
   });
 
+  // CMT-2085 D1: with the switch on, a scaled attempt is not judged by progress at 60 min; its 120-minute bound is its single deadline.
+  it('switch on: a scaled attempt running with no progress is kept past 60 min and ended at its 120-minute bound', async () => {
+    const { c, req } = await dispatched({ peerExtra: { deadlineScale: 2 } });
+    c.peer.setResult(() => ({ state: 'running' }));
+    c.advance(90 * 60_000);
+    await c.svc.tick();
+    expect(reserved(c)?.attemptId).toBe(req.attemptId);
+    expect(c.audits('peer-attempt-judged').filter((e) => (e as { side?: string }).side === 'coordinator')).toHaveLength(0);
+    c.advance(31 * 60_000);
+    await c.svc.tick();
+    expect(reserved(c)).toBeUndefined();
+    expect(c.audits('peer-attempt-abandoned').at(-1)).toMatchObject({ reason: 'run-bound' });
+  });
+
+  // CMT-2085 D1: a scaled attempt is never restart-through eligible, whatever the switch says.
+  it('a scaled attempt (deadlineScale 2) abandons on a lease change even with the switch on, and is never adopted', async () => {
+    const { c, req } = await dispatched({ peerExtra: { deadlineScale: 2 } });
+    expect(req).toMatchObject({ deadlineScale: 2 });
+    const c2 = await restarted(c, { peerExtra: { deadlineScale: 2 } });
+    await c2.svc.tick();
+    expect(reserved(c2)).toBeUndefined();
+    expect(c2.audits('peer-attempt-adopted')).toHaveLength(0);
+    expect(c2.audits('peer-attempt-abandoned').at(-1)).toMatchObject({ reason: 'lease-changed:disabled' });
+
+    // Control: the same lease change with an unscaled peer adopts (the switch is on).
+    const u = await dispatched();
+    const u2 = await restarted(u.c);
+    await u2.svc.tick();
+    expect(reserved(u2)?.adoptedEpoch).toBe(8);
+  });
+
   it('setting off: an adopted marker and a waiting marker both abandon with lease-changed:disabled', async () => {
     const { c } = await dispatched();
     const c2 = await restarted(c);
@@ -783,13 +821,13 @@ describe('E: at the review point the coordinator judges the peer\'s progress', (
 });
 
 describe('E: the peer judges its own attempt on its own progress files', () => {
-  async function peerRunning(o: { enabled?: boolean; start?: boolean } = {}) {
+  async function peerRunning(o: { enabled?: boolean; start?: boolean; req?: Partial<PeerRunRequest> } = {}) {
     const agentHome = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'lvpwtr-home-')));
     dirs.push(agentHome);
     const h = harness({ peerOnly: true, machineId: 'peer1', agentHome });
     h.svc.setPeerWiring({ peerRoleEnabled: () => true, lease: { holdsLease: () => false, leaseEpoch: () => 7, holderMachineId: () => 'coord' } });
     h.svc.setPeerWorksThroughRestart(() => o.enabled ?? true);
-    expect(await h.svc.peerRun(runReq(), { holdsLease: false, holderMachineId: 'coord' })).toEqual({ ok: true, attemptId: ATT });
+    expect(await h.svc.peerRun(runReq(o.req), { holdsLease: false, holderMachineId: 'coord' })).toEqual({ ok: true, attemptId: ATT });
     // The run child is gone while the attempt still reads as running (its exit not handled yet).
     if (o.start === false) (h.svc as unknown as { inFlight: unknown }).inFlight = null;
     const p = verifyPaths(agentHome, sha('a'));
@@ -825,6 +863,20 @@ describe('E: the peer judges its own attempt on its own progress files', () => {
     expect(h.svc.peerResult(ATT)).toMatchObject({ state: 'running', progress: { finishedFiles: 62, running: [{ file: 'tests/e2e/new.test.ts', lane: 'e2e', recordedMs: null }] } });
     expect(h.audits('peer-attempt-judged').at(-1)).toMatchObject({ side: 'peer', verdict: 'progressing' });
     expect(h.audits('peer-attempt-self-cancelled')).toEqual([]);
+  });
+
+  it('a scaled run is ended by this machine at its 120-minute bound even while progressing, with no progress judgement (CMT-2085 D1)', async () => {
+    const { h, write } = await peerRunning({ req: { deadlineScale: 2 } });
+    write(0, [{ file: 'tests/integration/x.test.ts', startedAt: h.clock.t }]);
+    for (let i = 1; i <= 121; i++) {
+      h.advance(MIN);
+      write(i, [{ file: 'tests/integration/x.test.ts', startedAt: h.clock.t - 30_000 }]);
+      await h.svc.tick();
+      if (i === 120) expect(h.svc.peerResult(ATT)).toMatchObject({ state: 'running' });
+    }
+    expect(h.audits('peer-attempt-self-cancelled').at(-1)).toMatchObject({ attemptId: ATT, reason: 'run-bound' });
+    expect(h.audits('peer-attempt-judged')).toEqual([]);
+    expect(h.svc.peerResult(ATT)).toEqual({ state: 'unknown' });
   });
 
   it('stalled past the review point ends it', async () => {

@@ -48,7 +48,8 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { SafeFsExecutor } from '../core/SafeFsExecutor.js';
-import { exitSeenPath, MERGE_HANDOFF_RESTART_HOLD_MS, mergeHoldPath, PEER_RESTART_HOLD_MS, peerHoldPath, plannedRestartBypassesHolds, readPlannedRestartVerifyState, VERIFY_RESTART_HOLD_MS } from '../core/PlannedRestartVerifyGuard.js';
+import { exitSeenPath, MERGE_HANDOFF_RESTART_HOLD_MS, mergeHoldPath, peerEntryHoldBound, peerHoldPath, plannedRestartBypassesHolds, readPlannedRestartVerifyState, VERIFY_RESTART_HOLD_MS } from '../core/PlannedRestartVerifyGuard.js';
+import { carrierScale, isValidDeadlineScale, PEER_IMPORT_GRACE_MS, peerAttemptHoldUntil, sameEffectiveLimits, scaledPeerLimits } from './peerDeadlineScale.js';
 import { executionKey, recordKey, validateRecord, isValidPr, isValidSha, MAIN_VERIFY_PR, type FlakyRetry, type LocalVerifyRecord } from './record.js';
 import { PreflightReplayStore, replayKey, type PreflightReplay } from './preflightReplay.js';
 import { FailedFileDiagnosisCoordinator } from './FailedFileDiagnosisCoordinator.js';
@@ -57,7 +58,7 @@ import type { DiagnosisMode } from './failedFileDiagnosis.js';
 import type { DiagnosisPeerClient, DiagnosisPeerRequest } from './failedFileDiagnosisPeer.js';
 import { MainHealth, MAIN_HEALTH_LIMITS, MAIN_VERIFY_LIMITS, releaseCollapsesInto, type CommitInfo, decideMainEnqueue, decideMainErrorRetry, decideMainHeadEnqueue, decideMainRearmAfterGreen, noteHeadSuperseded, oldestUnverifiedAfterGreen, supersededAtFor, type MainHealthSnapshot } from './mainHealth.js';
 import { isMergeEligible } from '../../scripts/local-verify-floor.mjs';
-import { IMPORT_RELATED_RERUN, LOCAL_VERIFY_DEADLINES, LOCAL_VERIFY_LIMITS, computePolicyHash } from './policy.js';
+import { IMPORT_RELATED_RERUN, LOCAL_VERIFY_DEADLINES, LOCAL_VERIFY_LIMITS, computePolicyHash, type LocalVerifyDeadlines } from './policy.js';
 import { readPeerDrain, type PeerDrainView } from './peerDrain.js';
 import { boundedHead } from '../core/boundedInput.js';
 import { WaitingList, type Waiter } from './waitingList.js';
@@ -92,6 +93,8 @@ import { FirstPartReport, observation, redMainEpisode, type FirstPartEvidence, t
 /** A verify peer's fit for a full verify (resource-aware placement §4). */
 export interface PeerFit {
   smallPeerHeadroom?: boolean;
+  /** CMT-2085 D2b: the reading behind the decision, for the audit row (absent from older seams). */
+  reading?: { cpuIdlePctWindow: number | null; loadPerCore: number | null; chargePts: number; loadThreshold: number };
   eligible: boolean;
   reason: string;
   score: number | null;
@@ -126,11 +129,11 @@ export const MEMORY_CARE = Object.freeze({
 /** A peer skipped for the same reason is audited at most this often. */
 export const PEER_SKIP_AUDIT_MS = 10 * 60_000;
 /**
- * The only resource-check refusals a peer's `takesWorkWhenBusy` opt-in overrides: a load reading
- * above the busy line, or no fresh reading. `memory-pressure`, `machine-too-small` and
- * `not-in-pool` are never overridden.
+ * The only resource-check refusals a peer's `takesWorkWhenBusy` opt-in overrides: a busy reading
+ * (load average, or the processor-idle reading at the peer seam, CMT-2085 D2), or no fresh reading.
+ * `machine-saturated`, `machine-offline`, `memory-pressure`, `machine-too-small` and `not-in-pool` are never overridden.
  */
-export const PEER_BUSY_OVERRIDABLE: ReadonlySet<string> = new Set(['machine-busy', 'load-unknown']);
+export const PEER_BUSY_OVERRIDABLE: ReadonlySet<string> = new Set(['machine-busy', 'machine-busy-cpu', 'load-unknown']);
 
 /** Repeat-flake escalation (one tracked item per file, re-raised when the flake keeps recurring). */
 export const FLAKY_REPEAT = Object.freeze({ count: 3, windowMs: 7 * 24 * 60 * 60_000, keep: 20 });
@@ -473,6 +476,8 @@ export interface QueueEntry {
   peerLikelyFailing?: LikelyFailingWire;
   /** Peer: the coordinator's assignment of this pull request for the first-part trial. */
   peerFirstPartGroup?: FirstPartGroup;
+  /** Peer: the deadline scale the coordinator sent (CMT-2085 D1), in (1, 2]; absent = 1. In memory only (the attempt file keeps it). */
+  peerDeadlineScale?: number;
 }
 
 export { MAIN_VERIFY_LIMITS };
@@ -738,7 +743,7 @@ interface InFlight {
 /** Peer side: what this machine knows about the attempts coordinators handed it. */
 interface PeerAttemptState {
   /** `requestDigest`: the digest of the request body exactly as received (SEC-113 D1), signed with the answer. */
-  current: { attemptId: string; pr: number; headSha: string; state: 'running' | 'done'; acceptedAt: number; record?: LocalVerifyRecord; run?: PeerMainRun; requestDigest?: string } | null;
+  current: { attemptId: string; pr: number; headSha: string; state: 'running' | 'done'; acceptedAt: number; record?: LocalVerifyRecord; run?: PeerMainRun; requestDigest?: string; deadlineScale?: number } | null;
   /** The last few finished attempts (so a late poll still finds its result). */
   results: Array<{ attemptId: string; record: LocalVerifyRecord; run?: PeerMainRun; requestDigest?: string }>;
   /** attemptId → when it was cancelled or abandoned; a peer-run for one is refused. */
@@ -794,6 +799,36 @@ export function runSlowdown(ratios: readonly number[]): number {
   return Math.max(1, median);
 }
 
+/** CMT-2085 D1: a reserved attempt's run bound, from the scale it was sent with (absent = 1). */
+export function remoteRunBoundMs(m: { deadlineScale?: unknown }): number {
+  return scaledPeerLimits(carrierScale(m)).maxRunMs;
+}
+
+/** CMT-2085 receipt grace: a signed done result's receipt is missing only after max(sentAt + bound, doneObservedAt + 5 min). */
+export function receiptDeadlineMs(m: { sentAt: number; deadlineScale?: unknown; doneObservedAt?: number }): number {
+  const bound = m.sentAt + remoteRunBoundMs(m);
+  return typeof m.doneObservedAt === 'number' && Number.isFinite(m.doneObservedAt) ? Math.max(bound, m.doneObservedAt + PEER_IMPORT_GRACE_MS) : bound;
+}
+
+/**
+ * CMT-2085 D1 import check: null when the record's effective limits match `scaledPeerLimits(marker scale)`
+ * (absent on both sides = scale 1), else a short reason. Pure.
+ */
+export function peerRecordScaleRefusal(record: unknown, m: { deadlineScale?: unknown }): string | null {
+  const want = carrierScale(m);
+  const eff = (record as { effectiveLimits?: { scale?: unknown; deadlines?: unknown } } | null)?.effectiveLimits;
+  if (eff === undefined) return want === 1 ? null : 'limits-missing';
+  if (!isValidDeadlineScale(eff.scale)) return 'scale-out-of-range';
+  if (eff.scale !== want) return 'scale-differs';
+  if (!eff.deadlines || typeof eff.deadlines !== 'object' || !sameEffectiveLimits(eff.deadlines as LocalVerifyDeadlines, scaledPeerLimits(want).deadlines)) return 'limits-differ';
+  return null;
+}
+
+/** The reading carried into a peer-fit audit row: the seam's reading when present, else the score as load per core. */
+function fitReading(fit: PeerFit): Record<string, unknown> {
+  return fit.reading ? { ...fit.reading } : { loadPerCore: typeof fit.score === 'number' ? fit.score : null };
+}
+
 function isRemoteMarker(v: unknown): v is RemoteMarker {
   if (!v || typeof v !== 'object') return false;
   const m = v as RemoteMarker;
@@ -803,7 +838,10 @@ function isRemoteMarker(v: unknown): v is RemoteMarker {
     && (m.state === 'sending' || m.state === 'accepted') && !!d
     && (d.kind === 'main' ? d.pr === MAIN_VERIFY_PR : d.kind === undefined && isValidPr(d.pr)) && isValidSha(d.headSha) && isValidSha(d.baseSha)
     && typeof d.baseRefName === 'string' && typeof d.verifierVersion === 'string' && typeof d.policyHash === 'string'
-    && (m.requestDigest === undefined || (typeof m.requestDigest === 'string' && /^[0-9a-f]{64}$/.test(m.requestDigest)));
+    && (m.requestDigest === undefined || (typeof m.requestDigest === 'string' && /^[0-9a-f]{64}$/.test(m.requestDigest)))
+    // CMT-2085 D1: a marker carrying an out-of-range scale is not a marker (restores as unreserved).
+    && (m.deadlineScale === undefined || isValidDeadlineScale(m.deadlineScale))
+    && (m.doneObservedAt === undefined || Number.isFinite(m.doneObservedAt));
 }
 
 /**
@@ -1021,10 +1059,11 @@ export class LocalVerifyService {
   private mainRunObserver: MainRunObserver | null = null;
   /** The run machine's borrowed-helper side (practice record, loopback proxy, baseline results); type-only dependency. */
   private borrowedSeam: BorrowedRunSeam | null = null;
-  private peerFitFn: ((machineId: string) => PeerFit) | null = null;
-  private readonly peerSkipAudited = new Map<string, number>();
   /** Peers kept by their `takesWorkWhenBusy` opt-in at the last fit; such a peer is offered pull requests only, never `main`. */
   private peerBusyAllowedNow = new Set<string>();
+  /** CMT-2085 D2: the second argument is the parsed peer entry (its `busyLoadPerCore`); fakes may ignore it. */
+  private peerFitFn: ((machineId: string, peer?: PeerTarget) => PeerFit) | null = null;
+  private readonly peerSkipAudited = new Map<string, number>();
   /** Machines out of the line for memory now (machineId → since). */
   private memoryHeld = new Map<string, { since: number; reason: string }>();
   /** Open memory notices (machineId → when the machine was first seen fine again, or null). */
@@ -1045,8 +1084,10 @@ export class LocalVerifyService {
   private peerHoldCount = 0;
   private peerHoldFilePresent = true;
   private peerHoldWriteFailed = false;
+  /** CMT-2085: out-of-range peer config already audited (peer:field:value), bounded. */
+  private readonly peerConfigIgnoredAudited = new Set<string>();
   /** Attempts already reported as holding the current planned restart. */
-  private readonly peerHoldsAudited = new Map<string, { pr: number; sentAt: number; requestedAt: number | null }>();
+  private readonly peerHoldsAudited = new Map<string, { pr: number; sentAt: number; holdUntil?: number; requestedAt: number | null }>();
   private dispatching: QueueEntry | null = null;
   private dispatchScheduled = false;
   private dispatchRunning = false;
@@ -1516,7 +1557,7 @@ export class LocalVerifyService {
     for (const a of this.qualifyingPeerAttempts(now)) {
       holds.push({
         name: `local-verify:peer-pr-${a.pr}`,
-        until: Math.min(a.sentAt + PEER_RESTART_HOLD_MS, now + maxDeferralMs),
+        until: Math.min(peerEntryHoldBound(a.sentAt, a.holdUntil), now + maxDeferralMs),
         reason: `a peer verify of PR #${a.pr} is running`,
       });
     }
@@ -2200,7 +2241,7 @@ export class LocalVerifyService {
     client?: PeerClient | null;
     lease?: { holdsLease(): boolean; leaseEpoch(): number | null; holderMachineId(): string | null } | null;
     /** Resource-aware placement §4: a peer's fit for a full verify (heavy work). Absent ⇒ today's order, no filter. */
-    peerFit?: ((machineId: string) => PeerFit) | null;
+    peerFit?: ((machineId: string, peer?: PeerTarget) => PeerFit) | null;
     /** `monitoring.localVerify.mainOnPeers`, read at each dispatch. */
     mainOnPeers?: (() => boolean) | null;
     /** SEC-113 D1, peer side: this machine's signer for peer answers. Absent ⇒ answers go out unsigned (and are refused). */
@@ -2310,35 +2351,52 @@ export class LocalVerifyService {
     const kept: Array<{ peer: PeerTarget; score: number; i: number }> = [];
     peers.forEach((peer, i) => {
       let fit: PeerFit;
-      try { fit = fitFn(peer.machineId); } catch { fit = { eligible: true, reason: 'fit-unreadable', score: null }; } // @silent-fallback-ok: an unreadable fit keeps today's behaviour for that peer (no filter), never a silent drop
+      try { fit = fitFn(peer.machineId, peer); } catch { fit = { eligible: true, reason: 'fit-unreadable', score: null }; } // @silent-fallback-ok: an unreadable fit keeps today's behaviour for that peer (no filter), never a silent drop
       this.noteMemory(peer.machineId, fit.eligible ? null : (fit.memoryReason ?? null), 'peer');
       if (fit.eligible || (fit.smallPeerHeadroom && this.smallPeerPolicy(peer.machineId))) {
         kept.push({ peer, score: typeof fit.score === 'number' && Number.isFinite(fit.score) ? fit.score : Number.POSITIVE_INFINITY, i });
         return;
       }
       // Operator opt-in on this one peer (`takesWorkWhenBusy: true`): a busy or unmeasured reading
-      // does not keep it out. Short memory, a machine below the floor and a machine outside the
-      // pool still do. It sorts after every peer with measured headroom, each use is audited, and
+      // does not keep it out. Saturated, short memory, below the floor and outside the pool still do.
+      // It sorts after every peer with measured headroom, each use is audited with the reading, and
       // it is offered pull requests only: a load-induced red on `main` would hold the whole line.
       if (peer.takesWorkWhenBusy === true && PEER_BUSY_OVERRIDABLE.has(fit.reason)) {
         kept.push({ peer, score: Number.POSITIVE_INFINITY, i });
         this.peerBusyAllowedNow.add(peer.machineId);
-        const allowKey = `${peer.machineId}:allowed:${fit.reason}`;
-        if (now - (this.peerSkipAudited.get(allowKey) ?? 0) >= PEER_SKIP_AUDIT_MS) {
-          this.peerSkipAudited.set(allowKey, now);
-          this.audit({ event: 'peer-busy-allowed', machineId: peer.machineId, reason: fit.reason, loadPerCore: fit.score });
-        }
+        this.auditPeerFitDecision(peer.machineId, 'admitted-busy-optin', fit, now);
         return;
       }
       const key = `${peer.machineId}:${fit.reason}`;
       const last = this.peerSkipAudited.get(key) ?? 0;
       if (now - last >= PEER_SKIP_AUDIT_MS) {
         this.peerSkipAudited.set(key, now);
-        this.audit({ event: 'peer-skipped-resource', machineId: peer.machineId, reason: fit.reason });
+        this.audit({ event: 'peer-skipped-resource', machineId: peer.machineId, reason: fit.reason, decision: 'skipped', ...fitReading(fit) });
       }
     });
     kept.sort((a, b) => (a.score - b.score) || (a.i - b.i));
     return kept.map((k) => k.peer);
+  }
+
+  /**
+   * CMT-2085 D2b: an opted-in peer arbitrates only when its fit admits it outright. The opt-in's reach is pull
+   * requests, so neither a reason it can override nor a worse one (saturated, short memory, outside the pool,
+   * below the floor) leaves the peer an arbiter. A peer without the opt-in is never excluded here (unchanged).
+   */
+  private optedInWithoutRoom(peer: PeerTarget): boolean {
+    if (peer.takesWorkWhenBusy !== true || !this.peerFitFn) return false;
+    try {
+      const fit = this.peerFitFn(peer.machineId, peer);
+      return !fit.eligible;
+    } catch { return true; } // @silent-fallback-ok: an unreadable fit on an opted-in peer is the safe side for an arbitration (the owner is told when no arbiter is left)
+  }
+
+  /** CMT-2085 D2b: one audit row for an opt-in admission or a refusal at reserve, with the reading; bounded per (peer, decision, reason). */
+  private auditPeerFitDecision(machineId: string, decision: 'admitted-busy-optin' | 'skipped-at-reserve', fit: PeerFit, now: number): void {
+    const key = `${machineId}:${decision}:${fit.reason}`;
+    if (now - (this.peerSkipAudited.get(key) ?? 0) < PEER_SKIP_AUDIT_MS) return;
+    this.peerSkipAudited.set(key, now);
+    this.audit({ event: 'peer-fit-decision', machineId, decision, reason: fit.reason, ...fitReading(fit) });
   }
 
   private smallPeerPolicy(machineId: string): SmallPeerTrialPolicy | null {
@@ -2393,7 +2451,21 @@ export class LocalVerifyService {
     if (this.cfg.peerOnly) return [];
     let v: unknown = null;
     try { v = this.peersSetting ? this.peersSetting() : null; } catch { v = null; } // @silent-fallback-ok: an unreadable setting means no peers (local only)
-    return parsePeers(v, this.cfg.machineId);
+    const peers = parsePeers(v, this.cfg.machineId);
+    // CMT-2085: an out-of-range deadlineScale / busyLoadPerCore keeps the peer at the default; audited once per (peer, field, value) per process.
+    for (const p of peers) {
+      if (!p.ignoredFields) continue;
+      const raw = Array.isArray(v) ? (v.find((x) => (x as { machineId?: unknown } | null)?.machineId === p.machineId) as Record<string, unknown> | undefined) : undefined;
+      for (const field of p.ignoredFields) {
+        const value = String(raw?.[field]).slice(0, 40);
+        const key = `${p.machineId}:${field}:${value}`;
+        if (this.peerConfigIgnoredAudited.has(key)) continue;
+        if (this.peerConfigIgnoredAudited.size >= 64) this.peerConfigIgnoredAudited.clear(); // bounded dedupe (a repeat audit is harmless)
+        this.peerConfigIgnoredAudited.add(key);
+        this.audit({ event: 'peer-config-ignored', machineId: p.machineId, field, value });
+      }
+    }
+    return peers;
   }
 
   private leaseState(): { holds: boolean; epoch: number | null; holder: string | null; unreadable?: true } {
@@ -2507,11 +2579,15 @@ export class LocalVerifyService {
     this.saveTrust();
     const client = this.peerClient;
     const lease = this.leaseState();
-    const candidates = this.configuredPeers().filter((p) => p.machineId !== forPeer && !this.smallPeerPolicy(p.machineId) && !t.quarantine[p.machineId]);
+    // CMT-2085 D2b: an arbiter always runs at scale 1, so a peer held to scaled limits is never one.
+    // Nor is an opted-in peer that does not fit outright (read fresh: this path never goes through fitPeers).
+    const candidates = this.configuredPeers().filter((p) => p.machineId !== forPeer && !this.smallPeerPolicy(p.machineId) && !t.quarantine[p.machineId] && carrierScale(p) === 1 && !this.optedInWithoutRoom(p));
     for (const peer of client && lease.holds ? candidates : []) {
       const st = await client!.status(peer).catch(() => null);
       if (!st || st.inFlight || st.slotBusy || st.verifierVersion !== this.cfg.verifierVersion || st.policyHash !== this.policyHash) continue;
       if (!this.peerPinned(peer.machineId, st.signerKeyHash)) continue;
+      // Again at the moment of sending: the reading may have moved while an earlier candidate or this status was awaited.
+      if (this.optedInWithoutRoom(peer)) continue;
       const req: PeerRunRequest = {
         attemptId: crypto.randomBytes(16).toString('hex'), pr: MAIN_VERIFY_PR, headSha: head, baseSha: head, baseRefName: 'main',
         verifierVersion: this.cfg.verifierVersion, policyHash: this.policyHash, coordinatorMachineId: this.cfg.machineId, leaseEpoch: lease.epoch, kind: 'main-arbitration',
@@ -2533,14 +2609,20 @@ export class LocalVerifyService {
     if (!a || !this.peerClient) return;
     const peer = this.configuredPeers().find((p) => p.machineId === a.peer);
     const expired = this.now() - a.sentAt > PEER_LIMITS.maxRunMs;
-    if (!peer || expired) { t.arbitration = null; this.saveTrust(); this.settleDisagreement(a.forPeer, 'no-arbiter'); return; }
+    if (!peer || expired) {
+      // CMT-2085 D2b: an expired arbitration is cancelled on the arbiter, so it cannot run on past its constant bound.
+      if (peer && expired) void this.peerClient.cancel(peer, a.attemptId).catch(() => { /* @silent-fallback-ok: the peer's own run bound ends it */ });
+      t.arbitration = null; this.saveTrust(); this.settleDisagreement(a.forPeer, 'no-arbiter'); return;
+    }
     const res = await this.peerClient.result(peer, a.attemptId).catch(() => null);
     if (!res || res.state !== 'done') return;
     t.arbitration = null;
     this.saveTrust();
     const r = res.record;
     const shapeOk = r.kind === 'main' && r.headSha === a.head && r.attempt?.id === a.attemptId && r.machineId === a.peer
-      && r.verifierVersion === this.cfg.verifierVersion && r.policyHash === this.policyHash;
+      && r.verifierVersion === this.cfg.verifierVersion && r.policyHash === this.policyHash
+      // CMT-2085 D2b: an arbitration always runs at scale 1 with the constant limits.
+      && peerRecordScaleRefusal(r, {}) === null;
     const unverified = shapeOk ? this.peerResultUnverified(res, { requestDigest: a.requestDigest } as RemoteMarker, a.peer) : 'request-mismatch';
     if (unverified || r.outcome === 'error') {
       this.audit({ event: 'peer-arbitration-unusable', peer: a.peer, attemptId: a.attemptId, reason: unverified ?? 'error' });
@@ -2607,6 +2689,9 @@ export class LocalVerifyService {
         results: Array.isArray(o.results) ? o.results.slice(-PEER_RESULTS_KEPT) : [],
         tombstones: o.tombstones && typeof o.tombstones === 'object' ? o.tombstones : {},
       };
+      // CMT-2085 D1: a restored scale outside [1, 2] is dropped (reads as 1), never trusted.
+      const cur = this.peerState.current;
+      if (cur && cur.deadlineScale !== undefined && !isValidDeadlineScale(cur.deadlineScale)) delete cur.deadlineScale;
     } catch {
       this.peerState = { current: null, results: [], tombstones: {} }; // @silent-fallback-ok: no peer state yet (first boot)
     }
@@ -2732,12 +2817,15 @@ export class LocalVerifyService {
       ...(req.kind === 'main' && req.fileCounts === true ? { peerFileCounts: true as const } : {}),
       ...(req.likelyFailing ? { peerLikelyFailing: req.likelyFailing } : {}),
       ...(req.firstPartGroup ? { peerFirstPartGroup: req.firstPartGroup } : {}),
+      // CMT-2085 D1: the parser already refused a scale outside [1, 2] and any scale other than 1 for main kinds.
+      ...(isValidDeadlineScale(req.deadlineScale) && req.deadlineScale > 1 ? { peerDeadlineScale: req.deadlineScale } : {}),
     };
     if (trial) {
       try { bindTrial(this.cfg.stateDir, req, this.cfg.machineId); }
       catch (err) { this.audit({event:'small-peer-binding-failed', detail:String(err)}); return refuse('state-unwritable'); }
     }
-    this.peerState.current = { attemptId: req.attemptId, pr: req.pr, headSha: req.headSha, state: 'running', acceptedAt: this.now(), requestDigest: requestDigest(req) };
+    this.peerState.current = { attemptId: req.attemptId, pr: req.pr, headSha: req.headSha, state: 'running', acceptedAt: this.now(), requestDigest: requestDigest(req),
+      ...(entry.peerDeadlineScale !== undefined ? { deadlineScale: entry.peerDeadlineScale } : {}) };
     if (!this.persistPeerState()) {
       // Without the durable record a restart could not tombstone this attempt: never start it.
       this.peerState.current = null;
@@ -3039,7 +3127,8 @@ export class LocalVerifyService {
       this.judgedVerdicts.set(cur.attemptId, j.verdict);
       return j.verdict !== 'progressing';
     };
-    const why = age > PEER_LIMITS.maxRunMs && ends() ? 'run-bound'
+    // CMT-2085 D1: a scaled attempt never enters the progress judge; its scaled run bound is its single deadline.
+    const why = age > remoteRunBoundMs(cur) && (carrierScale(cur) > 1 || ends()) ? 'run-bound'
       : !this.peerRoleOn() ? 'peer-disabled'
         : this.leaseView && lease.holds ? 'became-lease-holder' : null;
     if (!why) return;
@@ -3124,7 +3213,10 @@ export class LocalVerifyService {
     } else {
       // Anything else (crash, invalid record, a capacity requeue, a verifier mismatch) is an
       // infrastructure error for this attempt: the coordinator counts it and runs the PR again.
-      record = { ...this.syntheticError(f.entry, r && typeof r.kind === 'string' ? `peer-${r.kind}` : 'peer-crash'), attempt: f.entry.peerAttempt };
+      record = { ...this.syntheticError(f.entry, r && typeof r.kind === 'string' ? `peer-${r.kind}` : 'peer-crash'), attempt: f.entry.peerAttempt,
+        // CMT-2085 D1: the same derivation the orchestrator writes, from the input this attempt ran with.
+        ...(f.entry.peerDeadlineScale !== undefined && isValidDeadlineScale(f.entry.peerDeadlineScale) && f.entry.peerDeadlineScale > 1
+          ? { effectiveLimits: { scale: f.entry.peerDeadlineScale, deadlines: scaledPeerLimits(f.entry.peerDeadlineScale).deadlines } } : {}) };
       // Only this made-up record takes the evidence known at the start. A real record that came
       // back without the field stays without it, so it reads as unknown, never as "no first parts".
       if (record.kind !== 'main' && f.runInput?.firstPartEvidence) record.firstPart = f.runInput.firstPartEvidence;
@@ -3247,6 +3339,8 @@ export class LocalVerifyService {
         this.notePeerSkew(peer.machineId, h);
         if (!st || st.inFlight || st.slotBusy || st.verifierVersion !== this.cfg.verifierVersion || st.policyHash !== this.policyHash) continue;
         if (!this.peerPinned(peer.machineId, st.signerKeyHash)) continue; // SEC-113 D1: never burn a run whose answer could not be verified
+        // CMT-2085 D1 (early check): a scaled peer is offered nothing while the restart pause is on.
+        if (restartPause && carrierScale(peer) > 1) continue;
         // The choice for this peer: the same order and the same turn rule as the local slot.
         // `null` = nothing to hand off; 'skip-peer' = this peer is offered nothing now.
         // `restartPause` is read when the choice is made (it is read again before reserving): while
@@ -3258,11 +3352,13 @@ export class LocalVerifyService {
           const hold = this.holdDecision();
           const held = new Set(hold.active ? hold.heldPrs.map((x) => x.pr) : []);
           const sorted = this.orderQueue([...this.queue], this.now());
-          // A peer kept only by its busy opt-in is offered pull requests, never `main`.
-          const prOnly = restartPause || !!trial || this.peerBusyAllowedNow.has(peer.machineId);
+          // CMT-2085 D1/D2b: a peer held to scaled limits, or kept only by its busy opt-in, never takes `main`
+          // (arbitration is chosen separately and excludes both: startArbitration).
+          const busyAdmitted = this.peerBusyAllowedNow.has(peer.machineId);
+          const prOnly = restartPause || !!trial || carrierScale(peer) > 1 || busyAdmitted;
           let chosen = sorted.find((e) => (!prOnly || e.kind !== 'main') && this.dispatchable(e, held));
-          // Nothing for a busy-opted-in peer ends its turn only: a later peer may still take `main`.
-          if (!chosen) return this.peerBusyAllowedNow.has(peer.machineId) ? 'skip-peer' : null;
+          // Nothing for a pull-request-only peer ends its turn only: a later peer may still take `main`.
+          if (!chosen) return busyAdmitted || carrierScale(peer) > 1 ? 'skip-peer' : null;
           if (chosen.kind === 'main') {
             // A free peer takes `main` under the same fair share as the local slot (never by
             // priority alone, which would hand it every opening and starve the waiting PRs).
@@ -3317,6 +3413,8 @@ export class LocalVerifyService {
         const pausedNow = this.notePause();
         if (pausedNow && !this.peerWorksThroughRestartOn()) return;
         restartPause = pausedNow; // the choice made again below (and any later one) follows the pause as it is now
+        // CMT-2085 D1 (final check): a scaled attempt is never restart-through eligible, so it is never sent during the pause.
+        if (pausedNow && carrierScale(peer) > 1) continue;
         if (!pauseDispatchAllowed({ enabled: true, paused: pausedNow, verifierChanged: this.verifierChangedOnDisk(),
           bypassHolds: pausedNow && plannedRestartBypassesHolds(this.cfg.stateDir), ...(entry.kind === 'main' ? { kind: 'main' as const } : {}) })) return;
         if (this.queue.some((e) => e.remote?.machineId === peer.machineId) || this.stopped) continue;
@@ -3327,8 +3425,17 @@ export class LocalVerifyService {
           if (repicks++ < 3) pi--;
           continue;
         }
+        // CMT-2085 D2b: the whole per-peer fit again at the moment of reserving (the reading may have moved
+        // during the base read). It honours the opt-in the same way; a peer now busy-admitted never takes main.
+        if (this.peerFitFn && !trial) {
+          let again: PeerFit;
+          try { again = this.peerFitFn(peer.machineId, peer); } catch { again = { eligible: true, reason: 'fit-unreadable', score: null }; } // @silent-fallback-ok: as fitPeers, an unreadable fit keeps the peer
+          const optin = !again.eligible && peer.takesWorkWhenBusy === true && PEER_BUSY_OVERRIDABLE.has(again.reason);
+          if (!again.eligible && !optin) { this.auditPeerFitDecision(peer.machineId, 'skipped-at-reserve', again, this.now()); continue; }
+          if (optin && entry.kind === 'main') { this.auditPeerFitDecision(peer.machineId, 'skipped-at-reserve', again, this.now()); continue; }
+        }
         if (trial && (JSON.stringify(this.smallPeerPolicy(peer.machineId)) !== JSON.stringify(trial)
-          || !this.peerFitFn?.(peer.machineId).smallPeerHeadroom || entry.kind === 'main')) continue;
+          || !this.peerFitFn?.(peer.machineId, peer).smallPeerHeadroom || entry.kind === 'main')) continue;
         // The head is fixed here, before the snapshot: a reserved entry is never retargeted.
         if (entry.kind === 'main') this.retargetStaleMain(entry);
         // Computed ONCE, before the marker exists: the list that is sent is the list the marker remembers.
@@ -3341,6 +3448,8 @@ export class LocalVerifyService {
             ...(entry.kind === 'main' ? { kind: 'main' as const } : {}) },
           // Files and test names only (no failure lines): what a returned import-related clear is checked against.
           ...(iso && iso.flakyOnMain.length > 0 ? { offeredFlakyOnMain: iso.flakyOnMain.map((f) => ({ file: f.file, tests: f.tests.map((t) => t.test) })) } : {}),
+          // CMT-2085 D1: fixed at dispatch from the peer entry; a main verify is never scaled (and never offered to a scaled peer).
+          ...(entry.kind !== 'main' && peer.deadlineScale !== undefined && isValidDeadlineScale(peer.deadlineScale) && peer.deadlineScale > 1 ? { deadlineScale: peer.deadlineScale } : {}),
         };
         // Same spec, B: an attempt sent during a restart pause is stamped with the restart episode, so it
         // does not hold that episode's restart.
@@ -3355,6 +3464,7 @@ export class LocalVerifyService {
           // Borrowed helpers' baseline results: asked only of a `main` verify, only when a helper is configured here or on a peer.
           ...(isMain && this.borrowedCall('wants-file-counts', (b) => b.wantsMainFileCounts(), false) ? { fileCounts: true as const } : {}),
           ...(isMain ? {} : this.firstPartWire(entry.pr)),
+          ...(marker.deadlineScale !== undefined ? { deadlineScale: marker.deadlineScale } : {}),
         };
         // SEC-113 D1: the digest of exactly what is sent; the peer signs it back with its answer.
         marker.requestDigest = requestDigest(req);
@@ -3571,7 +3681,8 @@ export class LocalVerifyService {
         // docs/specs/local-verify-peer-works-through-restart.md C.3: current, wait, adopt or abandon. With
         // the setting off every lease change abandons and cancels as before (`lease-changed:disabled`).
         const decision = markerEpochDecision(m, {
-          enabled: this.peerWorksThroughRestartOn(), lease, self: this.cfg.machineId, holding: this.trust().holding,
+          // CMT-2085 D1: a scaled attempt is never restart-through eligible, whatever the switch says.
+          enabled: this.peerWorksThroughRestartOn() && carrierScale(m) === 1, lease, self: this.cfg.machineId, holding: this.trust().holding,
           entry: this.queue.includes(entry) ? entry : null, verifierVersion: this.cfg.verifierVersion, policyHash: this.policyHash,
         });
         if (decision.action === 'abandon') { this.abandonRemote(entry, decision.reason, { failure: false, cancel: true }); continue; }
@@ -3594,7 +3705,7 @@ export class LocalVerifyService {
             this.audit({ event: 'peer-attempt-adoption-waiting', pr: entry.pr, attemptId: m.attemptId, epoch: lease.epoch, why: decision.why });
           }
           // A waiting attempt is judged like any other from the review point on (adoption never resets sentAt).
-          if (now - m.sentAt <= PEER_LIMITS.maxRunMs) continue;
+          if (now - m.sentAt <= remoteRunBoundMs(m)) continue;
         }
         const peer = this.configuredPeers().find((p) => p.machineId === m.machineId);
         if (!peer || !this.peerClient) { this.abandonRemote(entry, 'peer-not-configured', { failure: false, cancel: false }); continue; }
@@ -3636,7 +3747,8 @@ export class LocalVerifyService {
           continue;
         }
         if (res === null) {
-          if (age > PEER_LIMITS.maxRunMs && this.remoteAttemptEnds(m, age, null)) this.abandonRemote(entry, 'unreachable-past-run-bound', { failure: true, cancel: true });
+          // CMT-2085 D1: a scaled attempt is never restart-through eligible; its scaled run bound is its single deadline.
+          if (age > remoteRunBoundMs(m) && (carrierScale(m) > 1 || this.remoteAttemptEnds(m, age, null))) this.abandonRemote(entry, 'unreachable-past-run-bound', { failure: true, cancel: true });
           else this.peerFailure(peer, h, 'result-unreachable');
           continue;
         }
@@ -3646,13 +3758,13 @@ export class LocalVerifyService {
         }
         if (res.state === 'running') {
           // Spec E: with the setting on, the review point judges progress; off, it ends the attempt as before.
-          if (age > PEER_LIMITS.maxRunMs && this.remoteAttemptEnds(m, age, res.progress ?? null)) this.abandonRemote(entry, 'run-bound', { failure: true, cancel: true });
+          if (age > remoteRunBoundMs(m) && (carrierScale(m) > 1 || this.remoteAttemptEnds(m, age, res.progress ?? null))) this.abandonRemote(entry, 'run-bound', { failure: true, cancel: true });
           else if (m.state === 'sending') { m.state = 'accepted'; this.persistQueue(); }
           continue;
         }
         // The lease is read again NOW (the result fetch awaited): a lease lost or moved meanwhile imports nothing.
         const leaseNow = this.leaseState();
-        const adoptionOn = this.peerWorksThroughRestartOn();
+        const adoptionOn = this.peerWorksThroughRestartOn() && carrierScale(m) === 1; // CMT-2085 D1: never for a scaled attempt
         const why = importRefusal(res.record, m, { repo: this.cfg.repo, verifierVersion: this.cfg.verifierVersion, policyHash: this.policyHash, holdsLease: leaseNow.holds, leaseEpoch: leaseNow.epoch, coordinatorMachineId: this.cfg.machineId, adoptionOn,
           // A record's borrowed helper must be one the peer itself reported as its own.
           knownHelpers: [...new Set([...(this.peerHealth.get(peer.machineId)?.status?.helpers ?? []), ...this.borrowedCall<string[]>('peer-helpers', (b) => b.peerHelpersSeen(peer.machineId), [])])] });
@@ -3679,9 +3791,19 @@ export class LocalVerifyService {
           if (unverified === 'signature-bad' || unverified === 'request-mismatch') this.notePeerResultTampered(peer, h, unverified);
           continue;
         }
+        // CMT-2085 D1, after the signature: the record's limits must be the ones this attempt was sent with.
+        // A mismatch is a failed attempt into the retry path; it never opens the peer's breaker.
+        const scaleWhy = peerRecordScaleRefusal(res.record, m);
+        if (scaleWhy) {
+          this.audit({ event: 'peer-record-scale-mismatch', pr: entry.pr, peer: peer.machineId, attemptId: m.attemptId, reason: scaleWhy });
+          this.abandonRemote(entry, `rejected:peer-record-scale-mismatch`, { failure: false, cancel: false });
+          continue;
+        }
         if (m.trialReceiptExpected) {
           if (!trialReceipt) {
-            if (age > PEER_LIMITS.maxRunMs) this.abandonRemote(entry, 'missing-trial-receipt', {failure:false, cancel:true});
+            // CMT-2085 receipt grace: missing only after max(run bound, first seen done + 5 min); persisted so a restart never resets it.
+            if (m.doneObservedAt === undefined) { m.doneObservedAt = this.now(); this.persistQueue(); }
+            if (this.now() >= receiptDeadlineMs(m)) this.abandonRemote(entry, 'missing-trial-receipt', {failure:false, cancel:true});
             continue;
           }
           if (trialReceipt.receipt.outcome !== 'completed' || !validTrialReceipt(res.record.smallPeerReceipt, m.attemptId)
@@ -3757,19 +3879,21 @@ export class LocalVerifyService {
   }
 
   /** Coordinator view of the peers for `GET /local-verify`. */
-  peersInfo(): { configured: Array<{ machineId: string; healthy: boolean; status: PeerStatus | null; consecutiveFailures: number; openUntil: string | null }>;
-    reserved: Array<{ pr: number; peer: string; attemptId: string; state: string; sentAt: string; sentDuringPause: string | null; adoptedEpoch: number | null }>;
+  peersInfo(): { configured: Array<{ machineId: string; healthy: boolean; status: PeerStatus | null; consecutiveFailures: number; openUntil: string | null; deadlineScale: number; busyLoadPerCore: number | null }>;
+    reserved: Array<{ pr: number; peer: string; attemptId: string; state: string; sentAt: string; sentDuringPause: string | null; adoptedEpoch: number | null; deadlineScale: number }>;
     trust: ReturnType<LocalVerifyService['peerTrustInfo']>;
     worksThroughRestart: boolean; restartEpisode: { id: string; startedAt: string } | null } {
     const now = this.now();
     return {
       configured: this.configuredPeers().map((p) => {
         const h = this.peerHealth.get(p.machineId);
-        return { machineId: p.machineId, healthy: peerHealthy(h, now), status: h?.status ?? null, consecutiveFailures: h?.consecutiveFailures ?? 0, openUntil: h?.openUntil ? new Date(h.openUntil).toISOString() : null };
+        return { machineId: p.machineId, healthy: peerHealthy(h, now), status: h?.status ?? null, consecutiveFailures: h?.consecutiveFailures ?? 0, openUntil: h?.openUntil ? new Date(h.openUntil).toISOString() : null,
+          // CMT-2085: the peer's configured time-limit scale (1 = normal) and its load-average fallback threshold.
+          deadlineScale: carrierScale(p), busyLoadPerCore: p.busyLoadPerCore ?? null };
       }),
       // docs/specs/local-verify-peer-works-through-restart.md Visibility: display only (never compared with the lease here).
       reserved: this.queue.filter((e) => e.remote).map((e) => ({ pr: e.pr, peer: e.remote!.machineId, attemptId: e.remote!.attemptId, state: e.remote!.state, sentAt: new Date(e.remote!.sentAt).toISOString(),
-        sentDuringPause: e.remote!.sentDuringPause ?? null, adoptedEpoch: e.remote!.adoptedEpoch ?? null })),
+        sentDuringPause: e.remote!.sentDuringPause ?? null, adoptedEpoch: e.remote!.adoptedEpoch ?? null, deadlineScale: carrierScale(e.remote!) })),
       trust: this.peerTrustInfo(),
       worksThroughRestart: this.peerWorksThroughRestartOn(),
       restartEpisode: this.restartEpisode ? { id: this.restartEpisode.id, startedAt: new Date(this.restartEpisode.startedAt).toISOString() } : null,
@@ -3979,7 +4103,7 @@ export class LocalVerifyService {
   }
 
   /** Accepted peer attempts under the live lease whose peer answered within two poll periods. */
-  private qualifyingPeerAttempts(now: number): Array<{ attemptId: string; pr: number; sentAt: number; lastPollOkAt: number }> {
+  private qualifyingPeerAttempts(now: number): Array<{ attemptId: string; pr: number; sentAt: number; lastPollOkAt: number; holdUntil: number }> {
     const reserved = this.queue.filter((e) => e.remote);
     if (reserved.length === 0) return [];
     const lease = this.leaseState();
@@ -3992,12 +4116,13 @@ export class LocalVerifyService {
       const lastPollOkAt = this.remoteLastOkAt.get(m.attemptId);
       return lease.holds && markerCurrent(m, lease, on) && !(episode !== null && m.sentDuringPause === episode) && m.state === 'accepted'
         && lastPollOkAt !== undefined && now - lastPollOkAt <= 2 * PEER_LIMITS.pollMs
-        ? [{ attemptId: m.attemptId, pr: e.pr, sentAt: m.sentAt, lastPollOkAt }] : [];
+        // CMT-2085 D1: each attempt carries its own hold end (scaled run bound + import grace + one poll).
+        ? [{ attemptId: m.attemptId, pr: e.pr, sentAt: m.sentAt, lastPollOkAt, holdUntil: peerAttemptHoldUntil(m.sentAt, carrierScale(m)) }] : [];
     });
   }
 
   /** The audit trail for a restart that waited on peer work: once per attempt per pending request. */
-  private auditPeerHolds(attempts: ReadonlyArray<{ attemptId: string; pr: number; sentAt: number }>, now: number): void {
+  private auditPeerHolds(attempts: ReadonlyArray<{ attemptId: string; pr: number; sentAt: number; holdUntil: number }>, now: number): void {
     if (attempts.length === 0 && this.peerHoldsAudited.size === 0) return;
     const restart = readPlannedRestartVerifyState(this.cfg.stateDir, now);
     // The updater never writes its restart request while restartHolds() names an attempt, so that
@@ -4007,7 +4132,7 @@ export class LocalVerifyService {
     try { update = (this.updateProvider ?? this.seams.updatePending)?.() ?? null; } catch { update = null; }
     const updateHold = !restart.pending && update?.restartHeldForPeer === true;
     for (const [attemptId, held] of [...this.peerHoldsAudited]) {
-      const pastBound = now >= held.sentAt + PEER_RESTART_HOLD_MS;
+      const pastBound = now >= peerEntryHoldBound(held.sentAt, held.holdUntil);
       if (!restart.pending && !updateHold) { if (pastBound) this.endPeerHold(attemptId, 'bound-reached'); else this.peerHoldsAudited.delete(attemptId); continue; }
       // Checked before the request identity: the bypass writer stamps a new requestedAt.
       if (plannedRestartBypassesHolds(this.cfg.stateDir)) { this.endPeerHold(attemptId, 'bypass'); continue; }
@@ -4017,9 +4142,9 @@ export class LocalVerifyService {
     }
     if (!updateHold && (!restart.pending || !restart.hold)) return;
     for (const a of attempts) {
-      const bound = a.sentAt + PEER_RESTART_HOLD_MS;
+      const bound = peerEntryHoldBound(a.sentAt, a.holdUntil);
       if (this.peerHoldsAudited.has(a.attemptId) || bound <= now) continue;
-      this.peerHoldsAudited.set(a.attemptId, { pr: a.pr, sentAt: a.sentAt, requestedAt: restart.pending ? restart.pendingSinceMs : (update?.pendingSinceMs ?? null) });
+      this.peerHoldsAudited.set(a.attemptId, { pr: a.pr, sentAt: a.sentAt, holdUntil: a.holdUntil, requestedAt: restart.pending ? restart.pendingSinceMs : (update?.pendingSinceMs ?? null) });
       this.audit({ event: 'restart-held-for-peer', attemptId: a.attemptId, pr: a.pr, boundAt: new Date(bound).toISOString() });
     }
   }
@@ -4748,6 +4873,9 @@ export class LocalVerifyService {
       // PR verifies: an isolation re-run needs this machine's last green main record.
       ...(entry.kind === 'main' ? {} : { isolation: this.childIsolation(entry) }),
       namedFlakeRetry: this.namedFlakeRetryInput(),
+      // CMT-2085 D1, peer side: a scaled PR attempt runs under the scaled limits (never a main verify: the parser refused it).
+      ...(entry.kind !== 'main' && entry.peerDeadlineScale !== undefined && isValidDeadlineScale(entry.peerDeadlineScale)
+        ? { deadlines: scaledPeerLimits(entry.peerDeadlineScale).deadlines, deadlineScale: entry.peerDeadlineScale } : {}),
       // PR verifies: stop the other lanes once one lane has a failure its re-run did not clear.
       ...(entry.kind !== 'main' && this.failFastOn() ? { failFast: true } : {}),
       ...(entry.kind !== 'main' ? { preflightMode: replay || entry.preflightBypassRetry ? 'off' as const : this.preflightMode() } : {}),
