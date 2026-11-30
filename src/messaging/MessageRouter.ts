@@ -238,7 +238,8 @@ export class MessageRouter implements IMessageRouter {
     const current = await this.store.get(env.message.id).catch(() => null);
     if (current && current.delivery.phase !== 'relaying') return;
     if (outcome.kind === 'received') {
-      await this.setPhase(env, 'received', `relayed to machine ${env.message.to.machine} via ${outcome.via} (signed ack)`);
+      await this.setPhase(env, 'received', `relayed to machine ${env.message.to.machine} via ${outcome.via} (signed ack)`,
+        { relayedTo: { machine: env.message.to.machine, via: outcome.via, at: new Date().toISOString() } });
       return;
     }
     const reason = outcome.kind === 'refused' ? `refused on ${env.message.to.machine}: ${outcome.code}` : outcome.reason;
@@ -308,7 +309,9 @@ export class MessageRouter implements IMessageRouter {
     const ttlMs = (m.ttlMinutes ?? DEFAULT_TTL[m.type] ?? 30) * 60_000;
     const rawAge = typeof envelope.transport.age === 'number' ? envelope.transport.age : null;
     if (rawAge !== null && rawAge > ttlMs) return { outcome: 'refused', code: 'expired' };
-    if (await this.store.exists(m.id) || (await this.store.isDeadLettered?.(m.id))) return { outcome: 'duplicate' };
+    // An archived id (delivered, or relayed with a signed ack, then expired) is a duplicate too:
+    // archiving must never let a late resend of the same id be delivered a second time.
+    if (await this.store.exists(m.id) || (await this.store.isDeadLettered?.(m.id)) || (await this.store.isArchived?.(m.id))) return { outcome: 'duplicate' };
 
     // A delivery notice about a message this machine sent: apply it, never type it.
     if (m.type === 'delivery-notice') {
@@ -370,11 +373,20 @@ export class MessageRouter implements IMessageRouter {
       if (typeof parsed.aboutMessageId === 'string') about = parsed.aboutMessageId;
       if (typeof parsed.reason === 'string') reason = parsed.reason.slice(0, 500);
     } catch { return; } // @silent-fallback-ok: an unparseable notice names nothing; there is nothing to apply
-    const orig = about ? await this.store.get(about).catch(() => null) : null;
+    let orig = about ? await this.store.get(about).catch(() => null) : null;
+    // A copy archived as relayed can still be told it failed: the notice and the expiry can race.
+    let archived = false;
+    if (!orig && about && this.store.getArchived) { orig = await this.store.getArchived(about).catch(() => null); archived = !!orig; }
     if (!orig) return;
     if (orig.message.to.machine !== signer || orig.message.from.machine !== this.config.localMachine) return;
     if (orig.delivery.phase !== 'relaying' && orig.delivery.phase !== 'received') return;
     const why = `refused on ${signer}: ${reason}`;
+    if (archived) {
+      if (await this.store.deadLetterArchived?.(orig.message.id, why)) {
+        try { this.config.onDeliveryFailure?.(orig, why); } catch { /* @silent-fallback-ok: notice is best-effort */ }
+      }
+      return;
+    }
     await this.setPhase(orig, 'failed', why);
     try { this.config.onDeliveryFailure?.(orig, why); } catch { /* @silent-fallback-ok: notice is best-effort */ }
   }
@@ -694,7 +706,9 @@ export class MessageRouter implements IMessageRouter {
   }
 
   async getMessage(messageId: string): Promise<MessageEnvelope | null> {
-    return this.store.get(messageId);
+    // An expired message whose life ended normally is archived, not gone: a session checking what
+    // happened to a message still finds it (and its phase) here.
+    return (await this.store.get(messageId)) ?? (await this.store.getArchived?.(messageId) ?? null);
   }
 
   async getInbox(agentName: string, filter?: MessageFilter): Promise<MessageEnvelope[]> {
