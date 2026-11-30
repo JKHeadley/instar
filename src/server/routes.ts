@@ -3496,7 +3496,7 @@ export function createRoutes(ctx: RouteContext): Router {
     notice: (why) => DegradationReporter.getInstance().report({ feature: 'NeedsYou.canary', primary: 'Show everything that needs the person in one list', fallback: 'Each page still shows its own needs; the list may be missing some.', reason: `The Needs-you canary missed twice: ${why}.`, impact: 'The Needs-you list on the console and the apps may be incomplete or failing.' }),
   });
   const ownerNeedsCandidate = ctx.ownerNeedsCandidate ?? (ctx.config.needsYou?.ownerAdmission?.enabled === true
-    ? createOwnerNeedsSourceProvider(ctx.trustAccountPath, () => ctx.workBoard?.()?.svc ?? null) : undefined);
+    ? createOwnerNeedsSourceProvider(ctx.trustAccountPath, () => ctx.workBoard?.()?.svc ?? null, () => ctx.subscriptionRelogin?.store ?? null) : undefined);
   // The legacy canary can't inject a typed owner action or negotiate the strict client contract.
   if (!ownerNeedsCandidate) {
     setTimeout(() => {
@@ -43101,6 +43101,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
       // Machines whose blockers could not be read (failed read, or an older peer without the
       // field): unknown, never "nothing blocked".
       const blockersUnknown: string[] = ctx.subscriptionRelogin && !localBlockers ? [selfMachineId] : [];
+      const episodesUnknown: string[] = [];
       if (!ctx.subscriptionRelogin) unavailable.push({ machineId: selfMachineId, reason: 'feature-unavailable' });
       const query = new URLSearchParams();
       if (state) query.set('state', state);
@@ -43157,6 +43158,8 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
             episodes.push({ ...episode, machineId: peer.machineId, machineNickname: nickname, remote: true } as typeof episodes[number]);
           }
           if (!Array.isArray(body.blockers)) blockersUnknown.push(peer.machineId);
+          // An answer without an episode list told us nothing about that machine's repairs: unknown, never "none".
+          if (!Array.isArray(body.episodes)) episodesUnknown.push(peer.machineId);
           for (const blocker of Array.isArray(body.blockers) ? body.blockers : []) {
             if (typeof blocker?.accountId !== 'string' || typeof blocker?.reason !== 'string') continue;
             blockers.push({ accountId: blocker.accountId, framework: blocker.framework, reason: blocker.reason,
@@ -43166,7 +43169,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
           failed.push({ machineId: peer.machineId, error: isReloginPeerTimeout(error) ? 'timeout' : 'unreachable' });
         }
       }));
-      res.json({ enabled: true, episodes, blockers, scope: 'pool', pool: { failed, unavailable, blockersUnknown, configs, configsMissing,
+      res.json({ enabled: true, episodes, blockers, scope: 'pool', pool: { failed, unavailable, blockersUnknown, episodesUnknown, configs, configsMissing,
         ...(req.query.retryTimeout === '1' ? { expectedMachines: [
           { machineId: selfMachineId, nickname: selfMachineNickname },
           ...(ctx.listPoolMachines?.() ?? []).map(({ machineId, nickname }) => ({ machineId, nickname })),

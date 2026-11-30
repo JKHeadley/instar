@@ -1,0 +1,157 @@
+{
+  "ts": "2026-11-30T16:16:45.346Z",
+  "slug": "needs-you-adapter-c",
+  "headCommit": "1444eb1653571c2e591ca5f23577e31addbca888",
+  "suggestedTier": 2,
+  "declaredTier": 2,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 7,
+  "loc": 178,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "dashboard/console/accounts-model.js",
+      "dashboard/console/needs-actions.js",
+      "dashboard/console/needs-model.js",
+      "dashboard/console/needs-strip.js",
+      "src/server/needsRoutes.ts",
+      "src/server/ownerNeedsSources.ts",
+      "src/server/routes.ts"
+    ],
+    "addedLines": 164,
+    "deletedLines": 14
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Needs-you owner projection, accounts source adapter (c) per approved Tier 2 spec section 7, phone-confirmation admission held on a recorded design question; five Codex rounds (rounds 4 and 5 concur) and the picture review",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-11-30T16-16-12-422Z-needs-you-adapter-c-38fee1d8.json",
+      "hash": "80ca2534623d2464137306f6fc8fb89be087a03b",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/needs-you-adapter-c.md",
+      "hash": "42e7adcb62043f3f009b07762e002e3a28d3a162",
+      "stagedHash": "42e7adcb62043f3f009b07762e002e3a28d3a162"
+    },
+    "spec": {
+      "path": "docs/specs/needs-you-owner-source-adapters.md",
+      "hash": "573166cdfa0adfaba263fb36dc20bcc317f239b4",
+      "stagedHash": "573166cdfa0adfaba263fb36dc20bcc317f239b4",
+      "staged": false,
+      "convergenceReport": {
+        "path": "docs/specs/reports/needs-you-owner-source-adapters-convergence.md",
+        "stagedHash": "76ff91c90e57720bb3e74b7a06a0b1f649c1ec99"
+      }
+    },
+    "template": "a33b7e354c2b936bb350305efddc4de1f6e1d658",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 817
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 1576
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 391
+      },
+      "4. Signal vs authority compliance": {
+        "present": true,
+        "chars": 325
+      },
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 344
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 819
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 971
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 330
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 110
+      },
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 435
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 1185
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 4211
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "dashboard/console/accounts-model.js",
+        "added": 5,
+        "deleted": 1,
+        "baseBlob": "c7507aa89b3ea9039b07cbe609c06bf0ae225af9",
+        "stagedBlob": "01433e81db8a7cddbdaab778f91c09f61f65eae7"
+      },
+      {
+        "path": "dashboard/console/needs-actions.js",
+        "added": 11,
+        "deleted": 0,
+        "baseBlob": "41048659d2756a8eea33580c8a0099c252190b9e",
+        "stagedBlob": "e70f8d8170cc329fcdd1fa1652b331fc1da79f15"
+      },
+      {
+        "path": "dashboard/console/needs-model.js",
+        "added": 9,
+        "deleted": 1,
+        "baseBlob": "e388aed98f5027778fba18f4a7ed73fecd20ae81",
+        "stagedBlob": "860eabc40ee2b1e9f12dc0657a18369b3adb1b69"
+      },
+      {
+        "path": "dashboard/console/needs-strip.js",
+        "added": 2,
+        "deleted": 1,
+        "baseBlob": "56805f302c28046e3ac5a71989ba46e90892ce6e",
+        "stagedBlob": "e447e8fdc6543d8e5f2fa6b98395b3d270ffb1a6"
+      },
+      {
+        "path": "src/server/needsRoutes.ts",
+        "added": 18,
+        "deleted": 7,
+        "baseBlob": "376443ba6c264c98e01c1dbb7dc2e182c285e12b",
+        "stagedBlob": "fc714d60b73298b586f4206ad29244a81e75a08b"
+      },
+      {
+        "path": "src/server/ownerNeedsSources.ts",
+        "added": 114,
+        "deleted": 2,
+        "baseBlob": "4c8a0d47737192939d88aa3b2f1a2a794d6c887a",
+        "stagedBlob": "0ab688796e03304643f8c7fc393381eacc79a487"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 5,
+        "deleted": 2,
+        "baseBlob": "0f1d05008cade30857e0949d419a2495c70de27e",
+        "stagedBlob": "0937c3fa3444aac832ae272a4db64f2fbd07f12f"
+      }
+    ]
+  }
+}

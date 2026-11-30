@@ -198,7 +198,15 @@ export interface NeedsDeps {
 
 export type OwnerNeedsSourceResult = OwnerNeedsCandidate | { legacy: true } | undefined;
 /** What the provider may read besides the item: its raw row and this read's other source rows (§4). */
-export interface OwnerNeedsSourceContext { row: Record<string, unknown>; rows: ReadonlyArray<{ row: Record<string, unknown>; source: string }> }
+export interface OwnerNeedsSourceContext {
+  row: Record<string, unknown>;
+  rows: ReadonlyArray<{ row: Record<string, unknown>; source: string }>;
+  /**
+   * The reads each source made on THIS call, by source id, in the console's result shape (§4: "the source results this
+   * read already fetched"). Only sources built from a good read on this call appear: a grace copy never does.
+   */
+  results?: Readonly<Record<string, Readonly<Record<string, Rec>>>>;
+}
 const isLegacyResult = (r: OwnerNeedsSourceResult): r is { legacy: true } => !!r && (r as { legacy?: unknown }).legacy === true;
 
 /** The console directory next to this file, in both the source and the built layout. */
@@ -381,12 +389,12 @@ function createFullComposer(deps: ComposerDeps): NeedsComposer {
   const base = () => ({ schemaVersion: NEEDS_SCHEMA_VERSION, generatedAt: new Date(now()).toISOString(), machineId: deps.machineId(), agent: { name: deps.agentName() } });
 
   /** The provider's verdict for one source row, behind the composer's own agent-work floor. */
-  const classify = async (it: NeedItem, row: Rec, source: string, request: Request | undefined, rows: ReadonlyArray<{ row: Rec; source: string }>): Promise<OwnerNeedsSourceResult> => {
+  const classify = async (it: NeedItem, row: Rec, source: string, request: Request | undefined, rows: ReadonlyArray<{ row: Rec; source: string }>, results?: OwnerNeedsSourceContext['results']): Promise<OwnerNeedsSourceResult> => {
     if (AGENT_WORK_FLAG_SOURCES.has(source) && row.ownerAction === false) return undefined;
-    return deps.ownerCardCandidate!(it, request, { row, rows });
+    return deps.ownerCardCandidate!(it, request, { row, rows, ...(results ? { results } : {}) });
   };
 
-  const finish = async (rows: Array<{ row: Rec; source: string }>, sources: NeedsAnswer['sources'], notes: string[], mode: ComposeMode = 'legacy', request?: Request, providerFailed = new Set<string>()) => {
+  const finish = async (rows: Array<{ row: Rec; source: string }>, sources: NeedsAnswer['sources'], notes: string[], mode: ComposeMode = 'legacy', request?: Request, providerFailed = new Set<string>(), results?: OwnerNeedsSourceContext['results']) => {
     const seen = new Set<string>();
     const ids = new Set<string>();
     const items: NeedItem[] = [];
@@ -417,7 +425,7 @@ function createFullComposer(deps: ComposerDeps): NeedsComposer {
       // Only a shown row claims its key: a later copy of a held or hidden row is still decided on its own.
       let result: OwnerNeedsSourceResult;
       // A provider that cannot answer leaves the row as today: unsure never hides (§1).
-      try { result = await classify(it, row, source, request, rows); } catch { providerFailed.add(source); keepAsToday(it, row); continue; }
+      try { result = await classify(it, row, source, request, rows, results); } catch { providerFailed.add(source); keepAsToday(it, row); continue; }
       if (result === undefined) { divertedRows.add(rowKey); continue; }
       if (isLegacyResult(result) || result === null) { keepAsToday(it, row); continue; }
       const candidate = result;
@@ -497,6 +505,9 @@ function createFullComposer(deps: ComposerDeps): NeedsComposer {
       if (k && Array.isArray(k.rows) && surfaced.built.includes(id)) (k.rows as Rec[]).forEach((r, index) => freshRows.push({ row: r, source: id, index }));
     }
     const providerFailed = new Set<string>();
+    // This call's own reads, for the sources it built rows from (never a grace copy).
+    const builtResults: Record<string, Readonly<Record<string, Rec>>> = {};
+    for (const id of surfaced.built) { const k = known[id]; if (k && k.results && typeof k.results === 'object') builtResults[id] = k.results as Record<string, Rec>; }
     if (mode === 'filtered') {
       // The schema 1 noise filter (§1): the provider runs on each source row BEFORE rows are linked and combined, so a
       // merged row is made only of rows that are not hidden and never keeps a hidden row's words or link. A row merged
@@ -505,7 +516,7 @@ function createFullComposer(deps: ComposerDeps): NeedsComposer {
       for (const { row, source, index } of freshRows) {
         let result: OwnerNeedsSourceResult = { legacy: true };
         // A provider that cannot answer keeps the row as today and names its source as not checked.
-        try { result = await classify(toItem(row, source), row, source, undefined, freshRows); } catch { providerFailed.add(source); }
+        try { result = await classify(toItem(row, source), row, source, undefined, freshRows, builtResults); } catch { providerFailed.add(source); }
         if (result === undefined) hidden.add(`${source}#${index}`);
       }
       if (hidden.size) surfaced = N.surfacedNeeds(known, t, NEEDS_GRACE_MS, { raw: false, exclude: hidden }) as typeof surfaced;
@@ -583,7 +594,7 @@ function createFullComposer(deps: ComposerDeps): NeedsComposer {
       ...((promised.all as Rec[] | undefined) ?? []).filter(row => row.tone === 'attn').map(row => ({ row, source: 'promises' })),
       ...approvalRows,
     ] : legacyRows;
-    return finish(rows, sources, [...new Set(notes)], mode, request, providerFailed);
+    return finish(rows, sources, [...new Set(notes)], mode, request, providerFailed, builtResults);
   };
 
   const team = async (board: NeedsSelfRead | null) => {

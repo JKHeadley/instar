@@ -54,6 +54,17 @@ export function cardPageFor(row) {
 }
 
 /**
+ * The words that let the owner match a sign-in prompt on their phone to this row (needs-you-owner-source-adapters §7):
+ * "<account> on <machine>", quoted from the row's typed detail. Null for every other row or a detail without both names.
+ */
+export function signInMatchLine(row) {
+  if (!row || row.presentation !== 'subscription-signin-phone' || !row.detail || typeof row.detail !== 'object') return null;
+  const { account, machine } = row.detail;
+  if (typeof account !== 'string' || !account.trim() || typeof machine !== 'string' || !machine.trim()) return null;
+  return `${account.trim()} on ${machine.trim()}`;
+}
+
+/**
  * Rows the strip can draw: legacy rows, in-place rows this device can finish, and card rows it cannot sign, drawn as a
  * link to the card's own page. Nothing that reaches the list is reduced to a count here when its card can be opened.
  */

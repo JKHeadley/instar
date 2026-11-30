@@ -145,7 +145,15 @@ export const NEED_SOURCES = [
       const blockers = relogin.ok && Array.isArray(relogin.data && relogin.data.blockers) ? relogin.data.blockers : [];
       const page = buildAccountsPage(pool, now, { episodes, blockers });
       if (!page.ok) return pool.data && pool.data.enabled === false ? [] : UNREADABLE;
-      return page.needs.map((n) => row(`account:${n.key}`, n.title, n.sub, '#/capacity/accounts?s=needs', [String(n.label || '').split(' · ').pop()].filter(Boolean)));
+      // `relogin` names the one repair episode this row stands for, by its stable id (needs-you-owner-source-adapters §7),
+      // with the verified account and machine names the page already required before offering the sign-in. Data only.
+      // Whether this machine's blockers were read: unread blockers leave "no other reason to sign in" unknown (null).
+      const rd = relogin.ok && relogin.data && typeof relogin.data === 'object' ? relogin.data : null;
+      const unknownBlockers = rd && rd.pool && Array.isArray(rd.pool.blockersUnknown) ? new Set(rd.pool.blockersUnknown) : null;
+      const blockersRead = (machineId) => Boolean(rd && Array.isArray(rd.blockers) && (rd.scope !== 'pool' || (unknownBlockers && !unknownBlockers.has(machineId))));
+      return page.needs.map((n) => ({ ...row(`account:${n.key}`, n.title, n.sub, '#/capacity/accounts?s=needs', [String(n.label || '').split(' · ').pop()].filter(Boolean)),
+        relogin: { episodeId: n.episodeId ?? null, accountId: n.accountId, machineId: n.machineId, action: n.action, independent: n.independentSignIn === true ? true : n.independentSignIn === false && blockersRead(n.machineId) ? false : null,
+          account: n.accountName ?? null, machine: n.machine ?? null } }));
     } },
   { id: 'agents', page: 'people/agents', reads: { pairing: '/threadline/pairing', invites: '/threadline/pairing/invites' },
     rows: ({ pairing, invites }, now) => waitingCards(pairingModel(pairing, invites, undefined, now), now)

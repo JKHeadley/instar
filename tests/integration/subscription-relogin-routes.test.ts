@@ -222,6 +222,18 @@ describe('/subscription-relogin routes', () => {
       reason: 'profile-unresolved', remote: true })]);
     // This host's runtime here exposes no blockers read, and machine-3 predates the field: unknown, not clear.
     expect(list.body.pool.blockersUnknown.sort()).toEqual(['machine-1', 'machine-3']);
+    // Both peers sent an episode list (empty): known, so no machine is named for episodes.
+    expect(list.body.pool.episodesUnknown).toEqual([]);
+  });
+
+  it('names a peer that answered without an episode list, never reading it as "no repairs" (needs-you-owner-source-adapters §7)', async () => {
+    const bare = express();
+    bare.get('/subscription-relogin', (_req, res) => res.json({ enabled: true, blockers: [] }));
+    const a = await listen(bare); extraServers.push(a);
+    peerUrls = [{ machineId: 'machine-2', url: a.url }];
+    const list = await api('/subscription-relogin?scope=pool');
+    expect(list.body.pool.failed).toEqual([]);
+    expect(list.body.pool.episodesUnknown).toEqual(['machine-2']);
   });
 
   it('keeps remote pool status and one-click dispatch alive when the dashboard host has no local runtime', async () => {

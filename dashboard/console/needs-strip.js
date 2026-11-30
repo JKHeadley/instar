@@ -3,7 +3,7 @@
 // complete read returns zero; a failed read, a failed source or a read still loading keeps it, says
 // "could not check …", and marks the count incomplete.
 import { el } from './ui.js';
-import { createStrictAction, drawableStrictRows, isLegacyRow } from './needs-actions.js';
+import { createStrictAction, drawableStrictRows, isLegacyRow, signInMatchLine } from './needs-actions.js';
 
 export const STRIP_ROWS = 3;
 // Its own period, apart from the pages' 30 s refresh, so a leak of either is visible on its own.
@@ -185,6 +185,7 @@ export function mountNeedsStrip(host, { get, hrefFor, open: startOpen, home = fa
         return el('li', {}, el('div', { class: 'needs-row' }, el('div', { class: 'needs-text' },
           el('span', { class: 'needs-title', text: r.title }),
           el('span', { class: 'needs-why', text: r.why || '' }),
+          ...(signInMatchLine(r) ? [el('span', { class: 'needs-why needs-match', text: signInMatchLine(r) })] : []),
           createStrictAction(r, adapters))));
       }
       const href = hrefFor ? hrefFor(r.action) : null;
