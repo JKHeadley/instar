@@ -28172,7 +28172,9 @@ export async function startServer(options: StartOptions): Promise<void> {
             // synchronously) and rewrites the holders file — on a 15 s timer that
             // would inflate the very event-loop lag this report measures.
             spawnCapSaturated: () => { const st = spawnSemMod.getHostSpawnSemaphore().peek(); return st.liveHolders >= st.cap; },
-            testRunnerSaturated: () => testSemMod.getHostTestRunnerSemaphore().status().suite.saturated,
+            // suiteSaturated(), not status(): status() also reads the event ledger (up to
+            // 5 MB, synchronously) and the turn history, which this answer never uses.
+            testRunnerSaturated: () => testSemMod.getHostTestRunnerSemaphore().suiteSaturated(),
             log: (line) => console.log(pc.dim(`  [load-report] ${line}`)),
             // trustworthy-machine-load C1: admission feeds on every verdict and is
             // advertised in the report (late-bound; null until constructed below).
