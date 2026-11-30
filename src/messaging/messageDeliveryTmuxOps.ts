@@ -1,0 +1,96 @@
+// RULE 3: EXEMPT — the only capture-pane here counts a pane's lines to pick inline vs file delivery (moved unchanged from
+// server.ts); it infers no agent-framework state. The framework is read from the session's own INSTAR_FRAMEWORK, not a pane.
+/**
+ * The tmux operations `MessageDelivery` uses to type an agent-to-agent message
+ * into a running session (`POST /messages/send`, sender notices).
+ *
+ * This body used to live inline in `src/commands/server.ts`. It typed the text
+ * and pressed Enter once, for every framework. Codex's TUI discards an Enter
+ * that arrives before it has committed the typed text, so messages from other
+ * agents stayed unsent in the Codex composer. SessionManager's own injection
+ * path already handles Codex (it waits 1.5 s instead of 0.5 s, presses Enter
+ * twice, and records the stranded-draft marker StuckInputSentinel uses to rescue
+ * an unsent draft), so a Codex session is now handed to it through the public
+ * `sendInput` funnel. Every other session keeps the exact keystrokes this block
+ * always sent.
+ *
+ * Kept as a factory with an injectable `exec` so its behaviour can be tested
+ * without starting the server.
+ */
+
+import { execFileSync } from 'node:child_process';
+import { chunkLiteralForTmux, buildLiteralSendArgs } from '../core/tmuxLiteralSend.js';
+import { sanitizeTypedText } from '../core/terminalControlBytes.js';
+import type { TmuxOperations } from './MessageDelivery.js';
+import { CODEX_CLI_FRAMEWORK } from '../core/frameworkFacts.js';
+
+/** The slice of SessionManager these operations read and write through. */
+export interface MessageDeliverySessionManager {
+  listRunningSessions(): ReadonlyArray<{ tmuxSession: string; id: string }>;
+  isSessionAlive(tmuxSession: string): boolean;
+  isConfinedWriteRefused(tmuxSession: string): boolean;
+  frameworkForSession(tmuxSession: string): string | undefined;
+  sendInput(tmuxSession: string, input: string): boolean;
+}
+
+export interface MessageDeliveryTmuxOpsDeps {
+  sessionManager: MessageDeliverySessionManager;
+  tmuxBin: string;
+  /** Defaults to `execFileSync`; injected by tests. */
+  exec?: (file: string, args: string[], opts: { encoding: 'utf-8'; timeout: number }) => string;
+}
+
+export function createMessageDeliveryTmuxOps(deps: MessageDeliveryTmuxOpsDeps): TmuxOperations {
+  const { sessionManager, tmuxBin } = deps;
+  const exec = deps.exec ?? ((file, args, opts) => execFileSync(file, args, opts));
+  return {
+    currentSessionGeneration: (name) => sessionManager.listRunningSessions().find((s) => s.tmuxSession === name)?.id ?? null,
+    isSessionGeneration: (tmuxSession, sessionId) =>
+      sessionManager.listRunningSessions().some((s) => s.tmuxSession === tmuxSession && s.id === sessionId),
+    getForegroundProcess(tmuxSession: string): string {
+      try {
+        return exec(tmuxBin, ['list-panes', '-t', `=${tmuxSession}:`, '-F', '#{pane_current_command}'], {
+          encoding: 'utf-8', timeout: 5000,
+        }).trim().split('\n')[0] || 'unknown';
+      } catch { /* @silent-fallback-ok — tmux query, delivery layer handles unknown */ return 'unknown'; }
+    },
+    isSessionAlive(tmuxSession: string): boolean {
+      return sessionManager.isSessionAlive(tmuxSession);
+    },
+    hasActiveHumanInput(_tmuxSession: string): boolean {
+      // Agent sessions don't have human input — safe to inject
+      return false;
+    },
+    sendKeys(tmuxSession: string, text: string): boolean {
+      // D3 (docs/specs/confined-spawn-subscription-reroute.md): no Instar writer types into a confined session.
+      if (sessionManager.isConfinedWriteRefused(tmuxSession)) return false;
+      // SEC-137: peer-authored text is typed key-by-key, so a CR, Ctrl-U or ESC inside it would act
+      // as a keystroke (early submit, erased sender tag). Same cleaning as SessionManager.rawInject.
+      const typed = sanitizeTypedText(text);
+      // Codex drops an Enter that lands before it has committed the typed text. SessionManager's
+      // framework-aware inject waits longer, presses Enter twice and records the stranded-draft
+      // marker StuckInputSentinel rescues. It returns false (never throws) when the send fails.
+      if (sessionManager.frameworkForSession(tmuxSession) === CODEX_CLI_FRAMEWORK) {
+        return sessionManager.sendInput(tmuxSession, typed);
+      }
+      try {
+        const target = `=${tmuxSession}:`;
+        // Chunked — see src/core/tmuxLiteralSend.ts (`send-keys -l` payload
+        // is one argv element and blows ARG_MAX on large text).
+        for (const chunk of chunkLiteralForTmux(typed)) {
+          exec(tmuxBin, buildLiteralSendArgs(target, chunk), { encoding: 'utf-8', timeout: 5000 });
+        }
+        exec(tmuxBin, ['send-keys', '-t', target, 'Enter'], { encoding: 'utf-8', timeout: 5000 });
+        return true;
+      } catch { /* @silent-fallback-ok — send-keys boolean return */ return false; }
+    },
+    getOutputLineCount(tmuxSession: string): number {
+      try {
+        const output = exec(tmuxBin, ['capture-pane', '-t', `=${tmuxSession}:`, '-p'], {
+          encoding: 'utf-8', timeout: 5000,
+        });
+        return output.split('\n').length;
+      } catch { /* @silent-fallback-ok — capture-pane line count, 0 triggers inline delivery */ return 0; }
+    },
+  };
+}
