@@ -130,3 +130,19 @@ New tests: a short first write still produces the complete journal; a write maki
 
 
 **Verify run at 6d7e5855b** (Studio, 22:08 PT): one end-to-end file red, `tests/e2e/messages-cross-machine-wiring.test.ts`. It is a source-scan test that pins the exact text `{ redirect: 'manual' as const }` for required-generation relays in `CrossMachineRelayQueue`. The migration kept the behaviour but dropped `as const`. FIXED by restoring the exact form; every other assertion of that file was checked by the same patterns on this tree, and the verify run found no other red file.
+
+**Review 3, round 3** (Identity, static, on 51d6d319a): a torn append could leave an unterminated fragment that swallows the next durable record on reload. Per the Chief of Staff, a fresh read-only auditor (Claude Sonnet 5.5) then listed every remaining write, fsync, close, rename and reload failure in `NonceStore.ts`, and all were fixed together:
+- **Torn append (Identity):** every appended record, refused or accepted, starts with a newline as its record boundary. Loaders skip blank lines. Tests: a record after a torn one survives a reload, and so does an accepted nonce after a half line.
+- **BLOCKING 1, an unreadable journal read as empty:** `existsSync` hid EIO, EACCES and ELOOP, so every old nonce was forgotten. Now only ENOENT counts as empty; any other read error throws, so the store fails closed. A symlinked journal is refused at start. Tests added.
+- **BLOCKING 2, signing after a non-durable rename:** a real directory-fsync failure after compaction now marks the rename not yet durable. Until a directory fsync succeeds, a refused record does not count as durable, so no refusal is signed. Tested.
+- **close fails after fsync:** the record counts as durable. Tested.
+- **fsync fails after a full write:** the nonce is still kept in memory (refusing it again is safe); the refusal goes unsigned.
+- **Memory and disk divergence:** prune keeps every in-window nonce held in memory (now a nonce-to-time map) and writes it back, so compaction never forgets one. Tested.
+- **Torn line with a whole nonce string:** the nonce is salvaged on load and prune. Tested.
+- **First creation:** the journal file is created at start and its directory fsynced once.
+- **Timer:** a failing prune never escapes the interval; a failing compaction write leaves the journal and memory as they were.
+- **Temp files:** each gets a unique name opened with `wx`; stale ones are swept at start. Tested.
+- **Retention:** clamped to at least 2 x the timestamp window + 5 s. `nonce-store-config.test.ts` now pairs its 5 s retention with a 1 s window. AgentBus (2 x window) gains 5 s.
+- **Future-dated records:** clamped to now when setting the startup grace.
+- **Accepted as is:** accepted nonces are not fsynced (by design; reboot time covers it); one process per state directory (already required); the darwin fsync is not F_FULLFSYNC (bounded by reboot time).
+- **Results:** 27 compaction and receiver tests, plus all 13 other NonceStore-importing unit files (257 tests), green.

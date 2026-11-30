@@ -128,9 +128,20 @@ describe('NonceStore.prune compacts crash-safely', () => {
     store.prune();
     expect(calls).toBe(2);
     expect(file(dir)).not.toContain('old-3');
-    // The in-memory set was not replaced: the unexpired nonces are still refused.
+    // The unexpired nonces are still refused.
     const r = store.validate(now, 'live-accepted', 1, 'peer-a');
     expect(r.valid).toBe(false);
+    // The rename may not be durable: a refused record does not count as durable, so no refusal
+    // is signed, until a directory sync succeeds.
+    calls = 99; // let later fsyncs succeed except we make the next directory sync fail too
+    let dirFails = true;
+    vi.spyOn(fs, 'fsyncSync').mockImplementation(((fd: number) => realFsync(fd)) as never);
+    const syncDirSpy = (store as unknown as { syncDirImpl: (d: string) => void });
+    const realSyncDir = syncDirSpy.syncDirImpl;
+    (store as unknown as { syncDirImpl: (d: string) => void }).syncDirImpl = (d) => { if (dirFails) throw Object.assign(new Error('EIO'), { code: 'EIO' }); realSyncDir(d); };
+    expect(store.recordRefusedNonceDurably('while-not-durable')).toBe(false);
+    dirFails = false;
+    expect(store.recordRefusedNonceDurably('after-dir-sync')).toBe(true);
     store.destroy();
   });
 
@@ -144,6 +155,120 @@ describe('NonceStore.prune compacts crash-safely', () => {
     fs.appendFileSync(path.join(dir, 'nonces.jsonl'), entry('old-4', 10 * 60_000) + '\n');
     store.prune();
     expect(file(dir)).not.toContain('old-4');
+    store.destroy();
+  });
+
+  it('a torn append (a prefix written, then a failure) never swallows the next record: it survives a reload', () => {
+    const dir = fresh();
+    const store = seeded(dir);
+    store.initialize();
+    const real = fs.writeSync.bind(fs) as (...a: unknown[]) => number;
+    let torn = true;
+    vi.spyOn(fs, 'writeSync').mockImplementation(((fd: number, buf: Buffer, off: number, len: number) => {
+      // The first durable append writes half its bytes, then the disk fails.
+      if (torn && Buffer.isBuffer(buf)) { torn = false; real(fd, buf, off, Math.floor(len / 2)); throw Object.assign(new Error('EIO'), { code: 'EIO' }); }
+      return real(fd, buf, off, len);
+    }) as never);
+    expect(store.recordRefusedNonceDurably('torn-one')).toBe(false);
+    expect(store.recordRefusedNonceDurably('after-torn')).toBe(true);
+    vi.restoreAllMocks();
+    const restarted = new NonceStore(dir, { pruneIntervalMs: 24 * 60 * 60_000 });
+    restarted.initialize();
+    const r = restarted.validate(now, 'after-torn', 1, 'peer-a');
+    expect(r.valid).toBe(false);
+    if (!r.valid) expect(r.code).toBe('nonce');
+    store.destroy(); restarted.destroy();
+  });
+
+  it('an accepted nonce appended after a torn line also survives a reload', () => {
+    const dir = fresh();
+    const store = seeded(dir);
+    store.initialize();
+    fs.appendFileSync(path.join(dir, 'nonces.jsonl'), '{"nonce":"half-writ'); // a torn earlier line, no newline
+    expect(store.validate(now, 'accepted-after-torn', 99, 'peer-b').valid).toBe(true);
+    const restarted = new NonceStore(dir, { pruneIntervalMs: 24 * 60 * 60_000 });
+    restarted.initialize();
+    const r = restarted.validate(now, 'accepted-after-torn', 100, 'peer-b');
+    expect(r.valid).toBe(false);
+    if (!r.valid) expect(r.code).toBe('nonce');
+    store.destroy(); restarted.destroy();
+  });
+
+  it('an unreadable journal (not merely missing) fails closed instead of being treated as empty', () => {
+    const dir = fresh();
+    seeded(dir);
+    const store = new NonceStore(dir, { pruneIntervalMs: 24 * 60 * 60_000 });
+    const real = fs.readFileSync.bind(fs) as (...a: unknown[]) => unknown;
+    vi.spyOn(fs, 'readFileSync').mockImplementation(((p: unknown, ...rest: unknown[]) => {
+      if (String(p).endsWith('nonces.jsonl')) throw Object.assign(new Error('EIO'), { code: 'EIO' });
+      return real(p, ...rest);
+    }) as never);
+    expect(() => store.initialize()).toThrow(/EIO/);
+    expect(() => store.validate(now, 'live-accepted', 1, 'peer-a')).toThrow();
+    store.destroy();
+  });
+
+  it('a symlinked journal is refused at start', () => {
+    const dir = fresh();
+    fs.mkdirSync(dir, { recursive: true });
+    const target = path.join(dir, 'elsewhere.jsonl');
+    fs.writeFileSync(target, entry('x', 1_000) + '\n');
+    fs.symlinkSync(target, path.join(dir, 'nonces.jsonl'));
+    const store = new NonceStore(dir, { pruneIntervalMs: 24 * 60 * 60_000 });
+    expect(() => store.initialize()).toThrow(/symbolic link/);
+    store.destroy();
+  });
+
+  it('a torn line whose nonce string is whole keeps that nonce on load and through prune', () => {
+    const dir = fresh();
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, 'nonces.jsonl'), entry('ok-1', 1_000) + '\n{"nonce":"torn-but-whole","timest\n');
+    const store = new NonceStore(dir, { pruneIntervalMs: 24 * 60 * 60_000 });
+    store.initialize();
+    store.prune();
+    for (const n of ['ok-1', 'torn-but-whole']) {
+      const r = store.validate(now, n, 1, 'peer-a');
+      expect(r.valid).toBe(false);
+    }
+    expect(file(dir)).toContain('torn-but-whole');
+    store.destroy();
+  });
+
+  it('prune keeps an in-window nonce that is only in memory, and writes it back to the journal', () => {
+    const dir = fresh();
+    const store = seeded(dir);
+    store.initialize();
+    const spy = vi.spyOn(fs, 'appendFileSync').mockImplementation((() => { throw Object.assign(new Error('ENOSPC'), { code: 'ENOSPC' }); }) as never);
+    expect(() => store.validate(now, 'memory-only', 5, 'peer-c')).toThrow(/ENOSPC/);
+    spy.mockRestore();
+    store.prune();
+    expect(store.validate(now, 'memory-only', 6, 'peer-c').valid).toBe(false);
+    expect(file(dir)).toContain('memory-only');
+    store.destroy();
+  });
+
+  it('a close failure after a successful fsync still counts the record as durable', () => {
+    const dir = fresh();
+    const store = seeded(dir);
+    store.initialize();
+    const realClose = fs.closeSync.bind(fs) as (fd: number) => void;
+    let failNext = true;
+    vi.spyOn(fs, 'closeSync').mockImplementation(((fd: number) => { realClose(fd); if (failNext) { failNext = false; throw Object.assign(new Error('EIO'), { code: 'EIO' }); } }) as never);
+    expect(store.recordRefusedNonceDurably('close-failed')).toBe(true);
+    store.destroy();
+  });
+
+  it('stale compaction temp files are swept at start, and retention outlasts the replay window', () => {
+    const dir = fresh();
+    const store0 = seeded(dir);
+    void store0;
+    const stale = path.join(dir, 'nonces.jsonl.12345.abc.compact.tmp');
+    fs.writeFileSync(stale, 'junk');
+    const store = new NonceStore(dir, { pruneIntervalMs: 24 * 60 * 60_000, nonceMaxAgeMs: 1_000 });
+    store.initialize();
+    expect(fs.existsSync(stale)).toBe(false);
+    // nonceMaxAgeMs 1 s is clamped to at least 2 x 30 s + 5 s: a 50 s old entry survives prune.
+    expect(store.validate(now, 'live-accepted', 1, 'peer-a').valid).toBe(false);
     store.destroy();
   });
 });

@@ -90,7 +90,9 @@ describe('NonceStore configurable parameters', () => {
 
   describe('custom nonceMaxAgeMs', () => {
     it('prunes nonces older than custom max age', () => {
-      store = new NonceStore(tmpDir, { nonceMaxAgeMs: 5_000 }); // 5 seconds
+      // Retention is clamped to at least 2 x timestampWindowMs + 5 s (a replay stays valid for the
+      // window both ways), so a short retention needs a short window: 1 s window -> 7 s retention.
+      store = new NonceStore(tmpDir, { nonceMaxAgeMs: 5_000, timestampWindowMs: 1_000 });
 
       // Write an "old" nonce entry (10s ago) directly to disk
       const filePath = path.join(tmpDir, 'nonces.jsonl');
