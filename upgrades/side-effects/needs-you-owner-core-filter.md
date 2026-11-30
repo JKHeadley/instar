@@ -112,6 +112,12 @@ The flag off restores today's list for every client, with no restart needed beyo
 
 The change implements piece 1 exactly as the converged spec's §1 to §3 and appendix lay it out, with clean seams for pieces 2 to 4: the adapters return candidates through the same provider, `answer` and the typed `detail` are already validated, and the provider receives this read's rows. Tests: one new file, five changed unit files and fourteen dependent unit files, all passing. Two e2e files were updated to the retired-426 contract and await a test-line run, because they start a server. The change is clear to commit locally. Pushing waits on the Chief of Staff's line rule (#4168 merged).
 
+## Design Standards rulings applied after the first commit (2026-11-30)
+
+Design Standards answered the two design questions this review raised, and gave two more instructions. Each is its own commit with a test.
+
+1. **A judgment-only project's wait is `answer`.** `waitKindOf` returns `confirm` only when the project has at least one automatic done item, every automatic item passes, and a judgment item is left. A project whose done list has only judgment items has no automatic evidence of being finished, so its wait may be a real question, and it is never hidden. Reason: the Chief of Staff's rule that hiding a real ask is worse than noise. A wait card that stored `confirm` under the earlier rule is still kept, because a card hides only when the Chief of Staff's current record also says `confirm`, and that record now says `answer`. No such card exists outside this unpushed branch.
+
 ## Second-pass review (if required)
 
 **Reviewer:** Codex (codex exec, codex-cli 0.172.0, GPT family, read-only sandbox)

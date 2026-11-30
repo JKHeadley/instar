@@ -220,12 +220,17 @@ export function waitIdOf(ref: string): string { return createHash('sha256').upda
 export type WaitKind = 'answer' | 'confirm';
 
 /**
- * The one rule for a wait's kind (needs-you-owner-source-adapters §6): `confirm` when every automatic done item
- * passes and a judgment item is left, else `answer`. The wait-card writer stores it; the Chief of Staff read serves it.
+ * The one rule for a wait's kind (needs-you-owner-source-adapters §6): `confirm` when the project has at least one
+ * automatic done item, every automatic item passes, and a judgment item is left; else `answer`. The wait-card writer
+ * stores it; the Chief of Staff read serves it.
+ *
+ * A project whose done list has only judgment items is always `answer`: with no automatic item there is no evidence
+ * the work is finished, so its wait may be a real question, and a `confirm` wait is hidden from Needs you. Hiding a
+ * real ask is worse than showing noise (Design Standards ruling, 2026-11-30, applying the Chief of Staff's rule).
  */
 export function waitKindOf(doneDefinition: ReadonlyArray<{ id: string; kind: string }>, lastDoneItems: Record<string, string> | null): WaitKind {
   const det = doneDefinition.filter((i) => i.kind === 'deterministic');
-  const allPass = det.length === 0 || (lastDoneItems !== null && det.every((i) => lastDoneItems[i.id] === 'pass'));
+  const allPass = det.length > 0 && lastDoneItems !== null && det.every((i) => lastDoneItems[i.id] === 'pass');
   return allPass && doneDefinition.some((i) => i.kind === 'judgment') ? 'confirm' : 'answer';
 }
 export type WaitCardBrief = CardBrief;

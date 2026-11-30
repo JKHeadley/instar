@@ -1,0 +1,19 @@
+{
+  "version": 2,
+  "slug": "needs-you-owner-core-filter",
+  "sessionId": "d64bd569-d592-4223-bae6-cb42b478f789",
+  "timestamp": "2026-11-30T15:03:28.687Z",
+  "artifactPath": "upgrades/side-effects/needs-you-owner-core-filter.md",
+  "artifactSha256": "ded6ec3be0086b08a7de9dc484f9b6794a2776f1fa2a4303b678a39be52f3cb0",
+  "specPath": "docs/specs/needs-you-owner-source-adapters.md",
+  "coveredFiles": [
+    "src/core/ChiefOfStaffWaitCards.ts",
+    "tests/unit/chief-of-staff-wait-cards.test.ts",
+    "upgrades/side-effects/needs-you-owner-core-filter.md"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "Needs-you owner projection across every client contract plus a replicated work-card fold rule; approved Tier 2 spec piece 1 (Design Standards rulings)",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

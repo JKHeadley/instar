@@ -12,7 +12,7 @@ import type { HlcTimestamp } from '../../src/core/HybridLogicalClock.js';
 import { WorkBoardService, resolveWorkBoardSettings, type WorkPrincipal } from '../../src/core/WorkBoardService.js';
 import { workCardRecordStoreSchema, type UnionEntry } from '../../src/core/WorkCardStore.js';
 import { buildBindingPut, buildCheckEvent, buildOwnerPauseEvent, buildLifecycleEvent, buildLastTick, foldProjectCheckState, type ProjectCheckState, type CosVerdict } from '../../src/core/ChiefOfStaffStore.js';
-import { ChiefOfStaffWaitCards, resolveOwnerNeedsWaitIdentity, waitCardId, composeWaitCard, inertText, waitAsk, humanTimeUtc, WAIT_CARD_ITEM, type WaitCardProject } from '../../src/core/ChiefOfStaffWaitCards.js';
+import { ChiefOfStaffWaitCards, resolveOwnerNeedsWaitIdentity, waitCardId, waitKindOf, composeWaitCard, inertText, waitAsk, humanTimeUtc, WAIT_CARD_ITEM, type WaitCardProject } from '../../src/core/ChiefOfStaffWaitCards.js';
 import { cardJson } from '../../src/core/workBoardViews.js';
 
 const OWNER: WorkPrincipal = { kind: 'person', personKey: 'justin', proof: 'pin', isOwner: true };
@@ -628,5 +628,24 @@ describe('a cleared mirror keeps its own episode fields at the same revision', (
     const got = t.card()!.card.mirror!;
     expect(got).toMatchObject({ ref: open.ref, cleared: true, waitKind: 'answer' });
     if (order === 'clear-first') expect(got.waitRef).toBe('ref-of-the-clear');
+  });
+});
+
+describe('a project whose done list has only judgment items waits for an answer, never a confirm', () => {
+  // Design Standards ruling 2026-11-30: with no automatic item there is no evidence the work is done, so the wait may
+  // be a real question; a confirm wait is hidden from Needs you, and hiding a real ask is worse than noise.
+  const J = { id: 'j1', kind: 'judgment' };
+  const D = { id: 'd1', kind: 'deterministic' };
+  it('judgment only: answer, whatever the recorded items say', () => {
+    expect(waitKindOf([J], null)).toBe('answer');
+    expect(waitKindOf([J], {})).toBe('answer');
+    expect(waitKindOf([J, { id: 'j2', kind: 'judgment' }], { j1: 'pass' })).toBe('answer');
+  });
+  it('automatic items all passing with a judgment item left: confirm; otherwise answer', () => {
+    expect(waitKindOf([J, D], { d1: 'pass' })).toBe('confirm');
+    expect(waitKindOf([J, D], { d1: 'fail' })).toBe('answer');
+    expect(waitKindOf([J, D], null)).toBe('answer');
+    expect(waitKindOf([D], { d1: 'pass' })).toBe('answer');
+    expect(waitKindOf([], null)).toBe('answer');
   });
 });
