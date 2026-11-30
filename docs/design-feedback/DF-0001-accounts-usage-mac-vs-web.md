@@ -3,12 +3,20 @@
 | | |
 |---|---|
 | Entry | DF-0001 |
-| Date of feedback | 2026-11-21, 12:12 PST |
+| Date of feedback | 2026-11-21, 12:12:47 PST (2026-11-21T20:12:47Z) |
+| Card | `wc_9274836e974be592` — the original agent-created project case card; not yet the server-owned feedback card |
+| Source message | Justin’s original Telegram message `146785` in conversation topic `141385`, recorded 2026-11-21T20:12:47Z; human-authored, not forwarded |
 | From | Justin, in the Chief of Staff conversation |
 | Screen | Accounts usage list (Claude and Codex accounts with their usage limits) |
 | Surfaces | Mac app (the worse one), web dashboard (the better one) |
 | Screenshots | Kept in the agent's private store, not in this public repository (they show real account names): the web dashboard capture (good) and the Mac app capture (worse) |
 | Standard | `docs/DESIGN-STANDARD.md` |
+
+## Source and card verification
+
+The original Telegram history was read again on 2026-11-23. It records this message as from Justin, with human authorship and no forwarding, and its words match the excerpt below. The case card above was read from the Work Board and was created on 2026-11-21T20:16:04.024Z. It currently has no verified source or requester binding and remains in its original approval state. Naming that real card here does not grant approval or make it the server-owned feedback card described in the approved design plan.
+
+The genuine server feedback binding must be established before the complete entry lint is activated. This record has no grandfathering exemption, and no fix, card completion or cross-platform acceptance is certified by adding its source metadata. The unedited message and original screenshots remain private.
 
 ## The owner's words
 
@@ -28,7 +36,7 @@ Read from the private web dashboard capture.
 8. **It shows where each account is signed in**, as a row of ticked chips: "Justin's Mac Studio", "Office PC", "Mac Mini".
 9. **Numbers sit on one line** in a column wide enough for "100%", right-aligned.
 
-Two things on the web are not perfect and are fixed alongside the Mac work so the two end up the same: the list mixes email addresses with friendly names ("account-a@example.com" beside "Team - F"), and accounts tied on the same percentage have no stated tie-break. See problems 11 and 12.
+Two things on the web are not perfect and are fixed alongside the Mac work so the two end up the same: the list mixes email addresses with friendly names ("account-a@example.com" beside "Team - F"), and accounts tied on the same percentage have no stated tie-break. See problems 12 and 13.
 
 ## Diagnosis of the Mac version
 
@@ -167,7 +175,15 @@ This section is the brief for the Apple app session, which is building the fix. 
 | Diagnosis | Complete, 2026-11-21 |
 | Rules | Added to `docs/DESIGN-STANDARD.md` (17 added, 5 sharpened), each marked "Earned from: DF-0001" |
 | Fix | In progress by the Apple app session |
-| Server and web changes | Not started; listed above |
+| Server and web changes | Stage 1 merged in PR 3643 on 2026-11-22, commit efebc69fab1a8de7a618faf3ef1541cf28205147: fixed limit order, canonical names and rounded 75/90 tones with rolled-over readings excluded. This does not certify every server/web item in this diagnosis. |
 | Automatic checks for the new rules | Not built yet; the rules marked "machine" in the standard say what each check measures |
 | Closed | No. Closes when the side-by-side captures pass every rule listed above |
 
+
+## Stage 1 And Native Adoption Record
+
+The approved standard merged in PR 3642 (f16742a3e327d1048bd39fb3ed4fd9448b01e58e). The first server usage-data increment then merged in PR 3643. The app contract is: retain the received 5-hour, Weekly and Fable weekly order; use the supplied name and tone; do not color a rolled-over value or select it as the fullest active limit; preserve an explicit older-server fallback. Apple and Windows owners acknowledged this contract. The web sort, naming, full design comparison and every remaining problem above still require their own evidence; merging this increment does not close this entry.
+
+Windows has separate scoped design acceptances for synthetic usage color/provenance views at source ad0eab75d9fe2e578fe9f49fdb746cf88738decb, the carried Accounts layout at 0aae648542d14f8e1e32b9dff606c80f5a13961d, and navigation/status wrapping at 405421ab5bac143ba3b219975d0b0e5b08eaa428. Those drafts remain separate from release. Their records are observed and unsigned, not an independent Windows rebuild. Light-theme native proof and the broader Accounts requirements remain open. Original failed views are retained privately. The register does not certify Apple usage parity from a navigation release, nor close Android, Linux, native install or release requirements.
+
+The gate foundation is being built under project approval 147024. Local synthetic Accounts captures and focused component tests are development evidence, not an active merge gate or completion of the automatic checks above.

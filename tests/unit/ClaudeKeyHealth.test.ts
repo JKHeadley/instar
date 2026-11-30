@@ -88,6 +88,28 @@ describe('reading the CLI', () => {
     expect(classifyClaudeAuthFailure(NOT_LOGGED_IN)).toBe('no-auth');
   });
 
+  // CMT-110: the real Claude Code 2.1.332 output for a stored login past its hard limit (M5, 2026-11-29).
+  const EXPIRED = JSON.stringify({ type: 'result', subtype: 'success', is_error: true, api_error_status: null, num_turns: 1,
+    result: 'Failed to authenticate: this login reached its time limit and cannot be renewed. Run `claude auth login` to sign in again, or use `claude setup-token` and set CLAUDE_CODE_OAUTH_TOKEN for unattended jobs' });
+
+  it('names a login past its time limit as expired; other "Failed to authenticate" stays no verdict, as before', () => {
+    expect(classifyClaudeAuthFailure(EXPIRED)).toBe('expired');
+    expect(classifyClaudeAuthFailure(JSON.stringify({ is_error: true, api_error_status: null, result: 'Failed to authenticate: invalid grant' }))).toBeNull();
+  });
+
+  it('an expired or signed-out outcome on a key agent asks for no probe', async () => {
+    const { r, make } = rig();
+    const h = make();
+    h.noteCallOutcome('expired');
+    h.noteCallOutcome('signed-out');
+    await new Promise((res) => setTimeout(res, 0));
+    expect(r.probed).toEqual([]);
+  });
+
+  it('a key probe that reads an expired stored login stays inconclusive, so a good key is never called rejected', () => {
+    expect(interpretProbe(true, EXPIRED)).toBe('inconclusive');
+  });
+
   it('treats any other failure or unreadable output as not an auth verdict', () => {
     expect(classifyClaudeAuthFailure(JSON.stringify({ is_error: true, api_error_status: 429, result: 'limit' }))).toBeNull();
     expect(classifyClaudeAuthFailure(JSON.stringify({ is_error: true, api_error_status: 500, result: 'boom' }))).toBeNull();

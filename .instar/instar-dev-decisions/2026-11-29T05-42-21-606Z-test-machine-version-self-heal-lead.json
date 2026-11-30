@@ -1,0 +1,146 @@
+{
+  "ts": "2026-11-29T05:42:21.606Z",
+  "slug": "test-machine-version-self-heal-lead",
+  "headCommit": "e6d543bd0c0aec244e11dc21641e911437d19bde",
+  "suggestedTier": 2,
+  "declaredTier": 2,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 5,
+  "loc": 269,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/core/machineCoherenceAdvert.ts",
+      "src/core/verifierAdvertShape.ts",
+      "src/data/stageBCertifiedSet.ts",
+      "src/localVerify/lineSteward/verifierAdvert.ts",
+      "src/localVerify/lineSteward/verifierComponents.ts"
+    ],
+    "addedLines": 147,
+    "deletedLines": 122
+  },
+  "causalAutopsy": null,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "gap",
+    "gapItem": "ACT-1322",
+    "component": "LineSteward"
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Follow-up to the lead-half commit: the advert block shape moves to a pure core module so the Stage-B certified closure stays out of the Local Verify policy tree; no behaviour change, same spec",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-11-29T05-38-36-624Z-test-machine-version-self-heal-lead-a1cd0c8e.json",
+      "hash": "4970c7bf1007579a20cf347a8b27facb20cd698f",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/test-machine-version-self-heal-lead.md",
+      "hash": "f1b2905f4976bc15fed91723af57a4cef501de44",
+      "stagedHash": "f1b2905f4976bc15fed91723af57a4cef501de44"
+    },
+    "spec": {
+      "path": "docs/specs/test-machine-version-self-heal.md",
+      "hash": "fb745b3861b0075c758b1a716c6145d305984618",
+      "stagedHash": "fb745b3861b0075c758b1a716c6145d305984618",
+      "staged": false,
+      "convergenceReport": {
+        "path": "docs/specs/reports/test-machine-version-self-heal-convergence.md",
+        "stagedHash": "7f442d79b075537f9a27f8b774c7489e3404ff0e"
+      }
+    },
+    "template": "a33b7e354c2b936bb350305efddc4de1f6e1d658",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 1275
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 1379
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 630
+      },
+      "4. Signal vs authority compliance": {
+        "present": true,
+        "chars": 915
+      },
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 501
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 1864
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 1738
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 893
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 585
+      },
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 99
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 52
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 3270
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/core/machineCoherenceAdvert.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "f85809c42a68f6c4dbb99f85a0c25e85a12264d6",
+        "stagedBlob": "52c3f51f31d222ce143c4cc77d99590580c028ba"
+      },
+      {
+        "path": "src/core/verifierAdvertShape.ts",
+        "added": 130,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "2d4602fb61890560f19dd65fdb505c46bd5c5703"
+      },
+      {
+        "path": "src/data/stageBCertifiedSet.ts",
+        "added": 4,
+        "deleted": 0,
+        "baseBlob": "d00f47d587d31628a0d67866fe76784ecb8b7013",
+        "stagedBlob": "f5ef8ed90a77868eceb93b19708d230b5c634f14"
+      },
+      {
+        "path": "src/localVerify/lineSteward/verifierAdvert.ts",
+        "added": 10,
+        "deleted": 86,
+        "baseBlob": "8adb80f884b20a4996544649f50398b6e8f9096d",
+        "stagedBlob": "701ebc8cf3528822ba7ef06c980bf61afe9414e6"
+      },
+      {
+        "path": "src/localVerify/lineSteward/verifierComponents.ts",
+        "added": 2,
+        "deleted": 35,
+        "baseBlob": "bb3325c24aa4a0a9aac4ad20a8ee372ea58709af",
+        "stagedBlob": "a17cd638413caf3fd80f791bb3174ba742dd7be6"
+      }
+    ]
+  }
+}

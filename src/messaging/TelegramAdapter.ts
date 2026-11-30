@@ -26,6 +26,7 @@ import { recordTelegramEditRejection, takeTelegramEditRejection } from './Telegr
 
 import fs from 'node:fs';
 import { verifiedChannelIdentity, nameIdsInText } from './shared/channelIdentity.js';
+import { LogLineCounter } from './shared/LogLineCounter.js';
 import { assertTelegramPayloadVisible, InvisiblePayloadRefusedError } from './invisible-payload.js';
 import { telegramFetch } from './telegram-egress.js';
 import { withOriginBotAuthoredText } from './telegram-origin/OriginBotEgress.js';
@@ -682,6 +683,8 @@ export class TelegramAdapter implements MessagingAdapter {
   private topicToPurpose: Map<number, string> = new Map();
   private registryPath: string;
   private messageLogPath: string;
+  /** Rotation check without rereading the log per append (LogLineCounter, 2026-11-27 stall). */
+  private logLineCounter!: LogLineCounter;
   /** Durable append-seam dedupe, seeded from the bounded JSONL on first use. */
   private loggedMessageKeys = new Set<string>();
   private messageLogDedupeSeeded = false;
@@ -1408,14 +1411,28 @@ export class TelegramAdapter implements MessagingAdapter {
    * cost of repeated history reads to O(limit) instead of a full synchronous
    * re-read of the (up to 75k-line) message log per call. Holds the most recent
    * TAIL_CACHE_LIMIT entries per topic, which covers every production caller
-   * (live-tail + handoff hash use 500, respawn history far less). Log rotation
+   * (window-lifecycle routes and notifier checks use 1,000, live-tail + handoff hash 500). Log rotation
    * is irrelevant to it — rotation only drops OLD lines, and the cache only
    * holds the newest.
    */
   private topicTailCache = new Map<number, LogEntry[]>();
+  /** Unregistered topics whose tail is still cached, oldest first; bounded by UNREGISTERED_TAIL_LIMIT. */
+  private unregisteredTails = new Set<number>();
+  private static readonly UNREGISTERED_TAIL_LIMIT = 64;
   /** One-time batch seed done (all live topics seeded in a single file pass). */
   private tailCacheSeeded = false;
-  private static readonly TAIL_CACHE_LIMIT = 500;
+  /**
+   * Newest logged entry per topic, built once in the background (latestTopicEntries) so the
+   * conversation list's previews never scan the log on the request path (2026-11-27 Laptop stall:
+   * GET /mobile/conversations scanned the whole 30 MB log once per cold topic). null until built.
+   */
+  private latestEntryIndex: Map<number, LogEntry> | null = null;
+  /** Entries logged while the index was being built; applied over it when the build finishes. */
+  private latestEntryPending: Map<number, LogEntry> | null = null;
+  private latestEntryBuild: Promise<void> | null = null;
+  // 1,000: the window-lifecycle routes and the AgentServer notifier checks ask for 1,000 entries; at
+  // 500 those requests bypassed the cache and read the whole log on every call (2026-11-27 stall).
+  private static readonly TAIL_CACHE_LIMIT = 1_000;
 
   // Shared infrastructure modules (Phase 1 extraction)
   private sharedLogger: MessageLogger | null = null;
@@ -1741,6 +1758,9 @@ export class TelegramAdapter implements MessagingAdapter {
   }
 
   async start(): Promise<void> {
+    // Build the list-preview index in the background right away, so the first conversation list
+    // after a start rarely finds it missing (it yields between 1 MB chunks).
+    setImmediate(() => { void this.buildLatestEntryIndex(); });
     if (this.polling) return;
     // HARDENED (v1.3.270 incident): without a usable bot token (empty/normalized
     // placeholder), getUpdates 404s forever — a zombie poll loop that looks alive
@@ -3521,6 +3541,7 @@ export class TelegramAdapter implements MessagingAdapter {
   // ── Topic-Session Registry ─────────────────────────────────
 
   registerTopicSession(topicId: number, sessionName: string, topicName?: string): void {
+    this.unregisteredTails.delete(topicId);
     this.topicToSession.set(topicId, sessionName);
     this.sessionToTopic.set(sessionName, topicId);
     // A generated topic-N string is a lookup failure, never a topic title.
@@ -3541,13 +3562,23 @@ export class TelegramAdapter implements MessagingAdapter {
     const sessionName = this.topicToSession.get(topicId);
     this.topicToSession.delete(topicId);
     if (sessionName) this.sessionToTopic.delete(sessionName);
-    // Reclaim the topic's tail cache — a long-lived server churning through
-    // many topics must not retain ≤500 entries per topic-ever-seen forever
-    // (second-pass reviewer finding). A later read simply re-seeds via the
-    // lazy per-topic path. The version COUNTER is deliberately kept: it is
-    // ~8 bytes, and resetting it on a re-registered topic could collide with
-    // a LiveTailSource.lastSeenVersion snapshot and silently gate a real change.
-    this.topicTailCache.delete(topicId);
+    // Tail cache retention: the tails of the UNREGISTERED_TAIL_LIMIT (64) most recently
+    // unregistered topics are kept, so register/unregister churn on a topic does not force a fresh
+    // log scan each time (2026-11-27 stall review). Beyond that bound the oldest unregistered tail
+    // is reclaimed, so a long-lived server churning through many topics does not keep up to
+    // TAIL_CACHE_LIMIT entries for every topic it has ever seen; a later read re-seeds it via the
+    // lazy per-topic path. The version COUNTER is deliberately kept: it is ~8 bytes, and resetting it
+    // on a re-registered topic could collide with a LiveTailSource.lastSeenVersion snapshot and
+    // silently gate a real change.
+    if (this.topicTailCache.has(topicId)) {
+      this.unregisteredTails.delete(topicId);
+      this.unregisteredTails.add(topicId);
+      while (this.unregisteredTails.size > TelegramAdapter.UNREGISTERED_TAIL_LIMIT) {
+        const oldest = this.unregisteredTails.values().next().value as number;
+        this.unregisteredTails.delete(oldest);
+        if (!this.topicToSession.has(oldest)) this.topicTailCache.delete(oldest);
+      }
+    }
     this.saveRegistry();
   }
 
@@ -4825,6 +4856,84 @@ export class TelegramAdapter implements MessagingAdapter {
   }
 
   /**
+   * The newest logged entry for each topic, for list previews, without touching the log on the
+   * request path. A topic in the tail cache answers from it; otherwise from the background index.
+   * `undefined` = not known yet (the index is still building; it is started here if needed), `null`
+   * = the log holds no entry for that topic.
+   */
+  latestTopicEntries(topicIds: readonly number[]): Map<number, LogEntry | null | undefined> {
+    const out = new Map<number, LogEntry | null | undefined>();
+    let needIndex = false;
+    for (const id of topicIds) {
+      const tail = this.topicTailCache.get(id);
+      if (tail && tail.length) { out.set(id, tail[tail.length - 1]!); continue; }
+      if (this.latestEntryIndex) { out.set(id, this.latestEntryIndex.get(id) ?? null); continue; }
+      out.set(id, undefined);
+      needIndex = true;
+    }
+    if (needIndex) void this.buildLatestEntryIndex();
+    return out;
+  }
+
+  /**
+   * Build the per-topic newest-entry index with async 1 MB reads, yielding between chunks so the
+   * event loop keeps serving requests. One build per process; a failed build is retried on the
+   * next request. Appends during the build go to `latestEntryPending` and win over the file.
+   */
+  buildLatestEntryIndex(): Promise<void> {
+    if (this.latestEntryIndex) return Promise.resolve();
+    if (this.latestEntryBuild) return this.latestEntryBuild;
+    this.latestEntryPending = new Map();
+    const run = async () => {
+      const built = new Map<number, LogEntry>();
+      let handle: fs.promises.FileHandle | null = null;
+      try {
+        handle = await fs.promises.open(this.messageLogPath, 'r');
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err;
+      }
+      if (handle) {
+        try {
+          const size = (await handle.stat()).size;
+          const CHUNK = 1024 * 1024;
+          const buf = Buffer.alloc(CHUNK);
+          let carry = Buffer.alloc(0);
+          for (let pos = 0; pos < size; pos += CHUNK) {
+            const { bytesRead } = await handle.read(buf, 0, Math.min(CHUNK, size - pos), pos);
+            if (bytesRead <= 0) break;
+            const joined = Buffer.concat([carry, buf.subarray(0, bytesRead)]);
+            const nl = joined.lastIndexOf(0x0a);
+            const complete = nl < 0 ? Buffer.alloc(0) : joined.subarray(0, nl);
+            carry = Buffer.from(nl < 0 ? joined : joined.subarray(nl + 1));
+            for (const line of complete.toString('utf-8').split('\n')) this.indexLogLine(built, line);
+            await new Promise<void>((resolve) => setImmediate(resolve));
+          }
+          if (carry.length) this.indexLogLine(built, carry.toString('utf-8'));
+        } finally {
+          await handle.close().catch(() => { /* @silent-fallback-ok: closing a read-only handle */ });
+        }
+      }
+      for (const [id, entry] of this.latestEntryPending ?? []) built.set(id, entry);
+      this.latestEntryIndex = built;
+      this.latestEntryPending = null;
+    };
+    this.latestEntryBuild = run().catch((err) => {
+      console.error(`[telegram] latest-entry index build failed: ${err}`);
+      this.latestEntryPending = null;
+    }).finally(() => { this.latestEntryBuild = null; });
+    return this.latestEntryBuild;
+  }
+
+  private indexLogLine(index: Map<number, LogEntry>, line: string): void {
+    if (!line) return;
+    try {
+      const entry: LogEntry = JSON.parse(line);
+      const topicId = entry.topicId ?? (entry as unknown as { channelId?: number }).channelId;
+      if (typeof topicId === 'number') index.set(topicId, entry);
+    } catch { /* @silent-fallback-ok — a malformed log line is skipped, as every log reader here does */ }
+  }
+
+  /**
    * Get recent messages for a topic (for thread history on respawn, the live-tail
    * streamer, and the handoff hash).
    *
@@ -4862,7 +4971,7 @@ export class TelegramAdapter implements MessagingAdapter {
       this.topicTailCache.set(topicId, seeded);
       return this.authorshipJoin.join(seeded.slice(-limit));
     }
-    // Oversized request (no production caller) — direct scan, leave the cache's
+    // Oversized request (over 1,000; no production caller) — direct scan, leave the cache's
     // "most recent TAIL_CACHE_LIMIT entries" invariant untouched.
     return this.authorshipJoin.join(this.scanLogForTopic(topicId, limit));
   }
@@ -5087,24 +5196,61 @@ export class TelegramAdapter implements MessagingAdapter {
   private scanLogForTopic(topicId: number, limit: number): LogEntry[] {
     if (!fs.existsSync(this.messageLogPath)) return [];
 
-    // Read the file to find matching entries.
-    // Log rotation caps at 75,000 lines, so this is bounded.
-    const content = fs.readFileSync(this.messageLogPath, 'utf-8');
-    const lines = content.split('\n').filter(Boolean);
-
-    // Scan from end to find matching entries (most recent first).
+    // Read backwards in 1 MB chunks and stop once `limit` entries are found
+    // (the getTopicHistoryBefore pattern). The previous whole-file
+    // readFileSync + split + parse of a log that can exceed 100 MB was the
+    // measured event-loop stall on an idle Laptop (2026-11-27, 1.3.2084:
+    // scanLogForTopic + readFileSync ~56% of self-time). The scan now stops as
+    // soon as it has `limit` entries. The tail-cache seed asks for
+    // TAIL_CACHE_LIMIT (1,000), so a quiet topic with fewer entries still reads
+    // and parses the whole log once per process, in 1 MB pieces, and is then
+    // served from the cache.
     // Lines written via the shared MessageLogger carry `channelId` instead of
     // `topicId` (same compat dance as MessageLogger.search) — accept both so the
     // scan (and the tail-cache seed built from it) sees every writer's entries.
     const matching: LogEntry[] = [];
-    for (let i = lines.length - 1; i >= 0 && matching.length < limit; i--) {
-      try {
-        const entry: LogEntry = JSON.parse(lines[i]);
-        const entryTopicId = entry.topicId ?? (entry as unknown as { channelId?: number }).channelId;
-        if (entryTopicId === topicId) {
-          matching.unshift(entry); // Maintain chronological order
+    const CHUNK = 1024 * 1024;
+    let fd: number;
+    try { fd = fs.openSync(this.messageLogPath, 'r'); } catch (err) {
+      // A log removed between the exists check and open reads as empty, as the existsSync guard
+      // does. Any other open failure (EMFILE, EACCES) throws, as the old readFileSync did, so the
+      // caller does not cache an empty history for a topic that has one.
+      if ((err as NodeJS.ErrnoException).code === 'ENOENT') return []; // @silent-fallback-ok: a missing log is an empty history
+      throw err;
+    }
+    try {
+      let pos = fs.fstatSync(fd).size;
+      // The partial first line of each chunk is kept as bytes and joined to the
+      // previous chunk before decoding, so a character split across chunks survives.
+      let carry = Buffer.alloc(0);
+      while (pos > 0 && matching.length < limit) {
+        const size = Math.min(CHUNK, pos);
+        pos -= size;
+        const read = Buffer.alloc(size);
+        // A short read means the log shrank under us (another writer rotated or truncated it in
+        // place); stop with the entries already found rather than decode the missing bytes.
+        if (fs.readSync(fd, read, 0, size, pos) < size) break;
+        let buf = Buffer.concat([read, carry]);
+        if (pos > 0) {
+          const nl = buf.indexOf(0x0a);
+          if (nl < 0) { carry = buf; continue; }
+          carry = buf.subarray(0, nl);
+          buf = buf.subarray(nl + 1);
+        } else {
+          carry = Buffer.alloc(0);
         }
-      } catch { /* skip malformed */ }
+        const lines = buf.toString('utf-8').split('\n');
+        for (let i = lines.length - 1; i >= 0 && matching.length < limit; i--) {
+          if (!lines[i]) continue;
+          try {
+            const entry: LogEntry = JSON.parse(lines[i]);
+            const entryTopicId = entry.topicId ?? (entry as unknown as { channelId?: number }).channelId;
+            if (entryTopicId === topicId) matching.unshift(entry); // Maintain chronological order
+          } catch { /* skip malformed */ }
+        }
+      }
+    } finally {
+      try { fs.closeSync(fd); } catch { /* @silent-fallback-ok: closing a read-only handle */ }
     }
 
     return matching;
@@ -5252,6 +5398,8 @@ export class TelegramAdapter implements MessagingAdapter {
   private rememberLoggedEntry(entry: LogEntry, dedupeKey: string): void {
     this.loggedMessageKeys.add(dedupeKey);
     if (typeof entry.topicId !== 'number') return;
+    if (this.latestEntryIndex) this.latestEntryIndex.set(entry.topicId, entry);
+    else if (this.latestEntryPending) this.latestEntryPending.set(entry.topicId, entry);
     this.topicContentVersion.set(entry.topicId, (this.topicContentVersion.get(entry.topicId) ?? 0) + 1);
     const tail = this.topicTailCache.get(entry.topicId);
     if (tail) {
@@ -5269,7 +5417,13 @@ export class TelegramAdapter implements MessagingAdapter {
       // Only check rotation when file exceeds ~20MB
       if (stat.size < 20 * 1024 * 1024) return;
 
-      const content = fs.readFileSync(this.messageLogPath, 'utf-8');
+      // A newline count below the limit cannot hide more than 100,000 non-empty lines (N newlines
+      // are at most N + 1 lines), so only then is the whole log read and decides exactly, as before.
+      this.logLineCounter ??= new LogLineCounter(this.messageLogPath);
+      if (this.logLineCounter.newlines(stat) < 100_000) return;
+
+      const raw = fs.readFileSync(this.messageLogPath);
+      const content = raw.toString('utf-8');
       const lines = content.split('\n').filter(Boolean);
       if (lines.length > 100_000) {
         const kept = lines.slice(-75_000);
@@ -5282,9 +5436,16 @@ export class TelegramAdapter implements MessagingAdapter {
           throw rotateErr;
         }
         console.log(`[telegram] Rotated message log: ${lines.length} -> ${kept.length} lines`);
+        const rotated = fs.statSync(this.messageLogPath);
+        this.logLineCounter.adopt(kept.length, rotated.size, rotated.ino);
+      } else {
+        // The newline count overstated non-empty lines (blank lines): adopt the exact count from
+        // this read, so later appends again only count their own bytes.
+        this.logLineCounter.adopt(lines.length, raw.length, stat.ino); // bytes on disk, not the decoded length
       }
     } catch {
       // @silent-fallback-ok — log rotation non-critical
+      this.logLineCounter?.reset();
     }
   }
 
@@ -6845,6 +7006,9 @@ export class TelegramAdapter implements MessagingAdapter {
         username: msg.from.username,
         firstName: msg.from.first_name,
         messageThreadId: numericTopicId,
+        // Native platform receipt only; quoted text never establishes a reply target.
+        ...(Number.isSafeInteger(msg.reply_to_message?.message_id) && Number(msg.reply_to_message?.message_id) > 0
+          ? { replyToMessageId: msg.reply_to_message!.message_id } : {}),
         // A new poller sends `media` on every message (empty here), so a receiver can tell it from an old one.
         media: [],
         // TOPIC-PROFILE-SPEC §10.1 round-5: forwarded content never matches

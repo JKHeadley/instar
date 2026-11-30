@@ -44,6 +44,12 @@ export interface DevGatedFeature {
 
 export const DEV_GATED_FEATURES: DevGatedFeature[] = [
   {
+    name: 'bootSlowCallbacks',
+    configPath: 'monitoring.bootSlowCallbacks',
+    description: 'Boot slow-callback attributor (fb-756ec068-89d): for 120 s after boot, logs any callback that holds the event loop over 1 s with the code that scheduled it; omitted ⇒ live on a development agent, dark on the fleet.',
+    justification: 'Observation only: an async_hooks hook that times callbacks and writes at most 20 log lines, then disables itself; an internal error disables the hook, never the callback. No gate, notice, state file or outward action. false turns it off.',
+  },
+  {
     name: 'noDataLossRepos',
     configPath: 'noDataLoss.repos.enabled',
     description: 'The owned-repository registry (docs/specs/no-data-loss-on-machine-death.md increment 1): every repository this agent works in on each machine, its remotes, single-copy work and age, at GET /repos[?scope=pool]; a repository with no remote, or unpushed work past the grace window, is a Needs-you row; omitted => live on a development agent, dark on the fleet.',
@@ -478,6 +484,12 @@ export const DEV_GATED_FEATURES: DevGatedFeature[] = [
     configPath: 'multiMachine.seamlessness.ws3OneVoice',
     description: 'WS3 one-voice gate — the SpeakerElection that gives a multi-machine conversation a single outbound voice (no double-replies across machines).',
     justification: 'Coordinates between the operator\'s OWN machines only — no external egress; when dark/single-machine the election returns "speak" unconditionally (byte-for-byte today\'s behavior) and never engages below 2 online machines; a verdict only WITHHOLDS a duplicate send (the safe direction), never fabricates one. No destructive action, no third-party spend. Operator directive 2026-06-13 topic 13481.',
+  },
+  {
+    name: 'deferRoleRestartOnSelfLapse',
+    configPath: 'multiMachine.deferRoleRestartOnSelfLapse',
+    description: 'Deferred role restart after a pure serving-lease self-lapse (docs/specs/lease-lapse-deferred-role-restart.md): the demote keeps every safety effect but skips the restart while the lease still names this machine and nobody else holds it, within a bounded paused-time budget.',
+    justification: 'Changes only WHEN this machine\'s own role restart happens after its own fence trips; the fence (holdsLease false) and the scheduler pause are unchanged, so no authority is granted. Refused whenever any awake-boot actor lacks a live role gate; a verified takeover, relinquish or exhausted budget restarts as today; an explicit false restores the shipped path byte for byte. No external egress, no spend. Approved by the Chief of Staff 2026-11-28 (e28792e5).',
   },
   {
     name: 'writeAdmission',
