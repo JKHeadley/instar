@@ -5,8 +5,9 @@ import { resolveCodexNativeCanaryBinary, runCodexNativeModelCanary } from '../..
 
 // No credentials or native transcript fixture. On unsupported hosts the public
 // resolver must stay unavailable; a missing installed CLI is an explicit skip.
-const installed = process.platform === 'darwin' ? await resolveCodexNativeCanaryBinary('/usr/local/bin/codex') : null;
-const unavailable = installed ? '' : ' [unavailable: supported macOS installed native Codex not found; no live proof]';
+// Opt-in: RUN_LIVE_CLI_TESTS=1 starts the installed CLI.
+const installed = process.env.RUN_LIVE_CLI_TESTS === '1' && process.platform === 'darwin' ? await resolveCodexNativeCanaryBinary('/usr/local/bin/codex') : null;
+const unavailable = installed ? '' : ' [unavailable: RUN_LIVE_CLI_TESTS is not 1, or supported macOS installed native Codex not found; no live proof]';
 describe('Actual credential-free Codex native format lifecycle', () => {
   it.skipIf(!installed)(`parses two actual native turns under the kernel sandbox and closes every owned resource${unavailable}`, async () => {
     const result = await runCodexNativeModelCanary({ cliPath: installed!, scratchParent: os.tmpdir(), signal: new AbortController().signal });
