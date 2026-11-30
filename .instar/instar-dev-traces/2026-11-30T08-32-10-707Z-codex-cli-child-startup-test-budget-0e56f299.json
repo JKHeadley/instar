@@ -1,0 +1,21 @@
+{
+  "version": 2,
+  "slug": "codex-cli-child-startup-test-budget",
+  "sessionId": "7cd3761e-222e-4484-b589-2ec94da8b735",
+  "timestamp": "2026-11-30T08:32:10.707Z",
+  "artifactPath": "upgrades/side-effects/codex-cli-child-startup-test-budget.md",
+  "artifactSha256": "d8aa484f9d337ad3c493408ff4e78c2975a37d4c9b89b9cc17920d46a0118127",
+  "coveredFiles": [
+    "tests/unit/CodexCliIntelligenceProvider.test.ts",
+    "upgrades/codex-cli-child-startup-test-budget.eli16.md",
+    "upgrades/next/codex-cli-child-startup-test-budget.md",
+    "upgrades/side-effects/codex-cli-child-startup-test-budget.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "This test-only timing bound is narrow and reversible; a one-file revert restores the previous behavior, and no shipped runtime code changes.",
+  "eli16Path": "upgrades/codex-cli-child-startup-test-budget.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/codex-cli-child-startup-test-budget.md",
+  "secondPass": "not-required",
+  "reviewerConcurred": null
+}
