@@ -7206,12 +7206,16 @@ export class AgentServer {
         }
         const key = options.localSigningKeyPem || options.coordinator.managers.identityManager.loadSigningKey();
         const body = {};
+        const selfId = this.meshSelfId;
+        // Signed at the first send, after any connect check, so a dead rope's check cannot
+        // leave an old sequence number to be overtaken (desktopPeerRopeFetch header).
+        const availabilityInit = (): Omit<RequestInit, 'signal'> => ({
+          method: 'POST', headers: { 'Content-Type': 'application/json', ...signRequest(selfId, key, body) },
+          body: JSON.stringify(body), redirect: 'manual',
+        });
         const { response } = await fetchDesktopPeerOverRopes({
           machineId, ropes: desktopPeerRopes(peer), path: '/api/desktop/availability',
-          init: {
-            method: 'POST', headers: { 'Content-Type': 'application/json', ...signRequest(this.meshSelfId, key, body) },
-            body: JSON.stringify(body), redirect: 'manual',
-          },
+          initAtSend: availabilityInit,
           budgetMs: 3_000, connectCheckCapMs: 1_000, record: options.recordRopeResult,
         });
         // The status rides along so the front's log can say why (desktopPeerCheckReason).

@@ -22,6 +22,18 @@
  * The connect check runs only when an admissible rope remains after the current
  * one, so a single-rope peer behaves exactly as before. The whole call, including
  * the checks, stays inside the caller's time budget.
+ *
+ * Signing. By default the caller signs ONCE, before the loop, and the same headers
+ * ride every rope: if a "never reached a server" judgment is wrong, the receiver's
+ * nonce check refuses the second copy, so a call can never run twice. A caller may
+ * instead pass `initAtSend`: the init is then built lazily, once, immediately
+ * before the FIRST fetch (after any connect check, which never sends the request),
+ * and that same init is reused on every later rope. This keeps the run-at-most-once
+ * property and removes the delay between signing and sending: the receiver keeps a
+ * per-machine sequence watermark, so a request signed and then held for a connect
+ * check (up to `connectCheckCapMs`) is overtaken by later-signed requests and
+ * refused as a replay (2026-11-29: the Studio's availability probe to the Mama PC
+ * failed every time this way while its Tailscale rope was marked dead).
  */
 import { connect } from 'node:net';
 import { desktopPeerUrlAllowed } from './DesktopPeerUrlGate.js';
@@ -100,8 +112,12 @@ export interface DesktopRopeFetchOptions {
   machineId: string;
   ropes: DesktopRope[];
   path: string;
-  /** Request init without `signal`; the helper supplies the time budget. */
-  init: Omit<RequestInit, 'signal'>;
+  /** Request init without `signal`; the helper supplies the time budget. Required
+   *  unless `initAtSend` is given. */
+  init?: Omit<RequestInit, 'signal'>;
+  /** Build the (signed) init lazily, once, right before the first fetch, and reuse it on
+   *  every later rope (see the header). When set, `init` is ignored and may be omitted. */
+  initAtSend?: () => Omit<RequestInit, 'signal'>;
   /** Total time for the whole call, every rope and check included. */
   budgetMs: number;
   /** Longest a connect check may take before the next rope is tried. */
@@ -126,6 +142,8 @@ export class DesktopPeerUnreachableError extends Error {
  * reached, and rethrows an ambiguous failure from the rope that was in use.
  */
 export async function fetchDesktopPeerOverRopes(o: DesktopRopeFetchOptions): Promise<{ response: Response; rope: DesktopRope }> {
+  const initFor = o.initAtSend ?? (o.init ? () => o.init as Omit<RequestInit, 'signal'> : null);
+  if (!initFor) throw new TypeError('fetchDesktopPeerOverRopes needs init or initAtSend');
   const now = o.now ?? Date.now;
   const deadline = now() + o.budgetMs;
   const allowed = o.allowed ?? desktopPeerUrlAllowed;
@@ -135,6 +153,7 @@ export async function fetchDesktopPeerOverRopes(o: DesktopRopeFetchOptions): Pro
     if (now() >= deadline) break;
     if (await allowed(rope)) admissible.push(rope);
   }
+  let sentInit: Omit<RequestInit, 'signal'> | undefined;
   for (let index = 0; index < admissible.length; index++) {
     const rope = admissible[index];
     const remaining = deadline - now();
@@ -154,7 +173,7 @@ export async function fetchDesktopPeerOverRopes(o: DesktopRopeFetchOptions): Pro
     try {
       const response = await poolPeerFetch(o.record,
         { machineId: o.machineId, url: rope.url.replace(/\/+$/, ''), kind: rope.kind }, o.path,
-        { ...o.init, signal: o.signal ? AbortSignal.any([o.signal, timeout]) : timeout }, o.fetchImpl);
+        { ...(sentInit ??= initFor()), signal: o.signal ? AbortSignal.any([o.signal, timeout]) : timeout }, o.fetchImpl);
       return { response, rope };
     } catch (error) {
       if (hasNext && !o.signal?.aborted && isConnectClassFailure(error)) continue;
