@@ -106,7 +106,8 @@ describe('anti-replay: out-of-order arrival over two routes against a real recei
     expect(a.response.status).toBe(200);
     expect(handled.map((h) => h.marker)).toEqual(['B', 'A']);
     expect(handled.filter((h) => h.marker === 'A')).toHaveLength(1);
-    expect(records.map((r) => r.event)).toEqual(['refusal-verified', 'retried', 'retry-accepted']);
+    // Both servers share this process's recorder: the receiver's signed refusal, then the sender's three rows.
+    expect(records.map((r) => r.event)).toEqual(['sequence-refusal-signed', 'refusal-verified', 'retried', 'retry-accepted']);
 
     // A replay of A's original, refused bytes is refused as a reused nonce, and never handled.
     const replay = await fetch(firstAttemptOfA!.url, firstAttemptOfA!.init);
