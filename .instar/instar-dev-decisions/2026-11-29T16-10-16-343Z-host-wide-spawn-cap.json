@@ -1,0 +1,184 @@
+{
+  "ts": "2026-11-29T16:10:16.343Z",
+  "slug": "host-wide-spawn-cap",
+  "headCommit": "bf94d965a6a4e9005a0127a74d0d20d249c1f95f",
+  "suggestedTier": 2,
+  "declaredTier": 2,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "new capability: new route (router.<verb>() added",
+    "new capability: new exported class / subsystem added"
+  ],
+  "belowFloor": false,
+  "files": 10,
+  "loc": 1674,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/server.ts",
+      "src/config/ConfigDefaults.ts",
+      "src/core/hostSpawnDeclarations.ts",
+      "src/core/hostSpawnSemaphore.ts",
+      "src/core/types.ts",
+      "src/data/awareness/host-wide-spawn-cap.md",
+      "src/data/feature-ladders.json",
+      "src/data/stageBCertifiedSet.ts",
+      "src/data/state-coherence-registry.json",
+      "src/server/routes.ts"
+    ],
+    "addedLines": 1598,
+    "deletedLines": 76
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Fleet-wide admission semantics for every LLM subprocess spawn (shared host cap, quarantine + recount barrier, operator ceiling route, new host files, config keys with migration); safety-invariant and fleet-rollout signals; converged (6 rounds) + approved spec; three independent second-pass rounds (3+6, 1+4 findings folded, round 3 concurs) with full three-tier tests",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-11-29T16-08-56-651Z-host-wide-spawn-cap-3fe14a4e.json",
+      "hash": "5073496822864b727f12955f2e71fbedae99789c",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/host-wide-spawn-cap.md",
+      "hash": "422a72ca58e237a0bf75ab817db798fb00d816e7",
+      "stagedHash": "422a72ca58e237a0bf75ab817db798fb00d816e7"
+    },
+    "spec": {
+      "path": "docs/specs/host-wide-spawn-cap.md",
+      "hash": "755a71fcc60d752453294c502e2192eca5c9b865",
+      "stagedHash": "755a71fcc60d752453294c502e2192eca5c9b865",
+      "staged": false,
+      "convergenceReport": {
+        "path": "docs/specs/reports/host-wide-spawn-cap-convergence.md",
+        "stagedHash": "417e8299d6de645545bc85ca46b137bf8e143415"
+      }
+    },
+    "template": "a33b7e354c2b936bb350305efddc4de1f6e1d658",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 2230
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 3385
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 425
+      },
+      "4. Signal vs authority compliance": {
+        "present": true,
+        "chars": 580
+      },
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 665
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 1112
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 1482
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 986
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 488
+      },
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 111
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 113
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 4498
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/commands/server.ts",
+        "added": 31,
+        "deleted": 6,
+        "baseBlob": "14c558eab0f1b5309a0f6d05b606cfdf373dce34",
+        "stagedBlob": "59aaa25cc80aba3a7dbd41825e23c2405d3ffd5f"
+      },
+      {
+        "path": "src/config/ConfigDefaults.ts",
+        "added": 7,
+        "deleted": 0,
+        "baseBlob": "987d9843761cf24296df1e95f8085760de67280e",
+        "stagedBlob": "82e6a04eae271d8da407a6ff1a0684c65c15120e"
+      },
+      {
+        "path": "src/core/hostSpawnDeclarations.ts",
+        "added": 410,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "d215b427829536e0239488af759d27b20988f0df"
+      },
+      {
+        "path": "src/core/hostSpawnSemaphore.ts",
+        "added": 1031,
+        "deleted": 57,
+        "baseBlob": "5165028ece02b378ff29a44dd83ed0c2c91b0f55",
+        "stagedBlob": "b8edd966e98d177d0c90a0b233435f0c538f630b"
+      },
+      {
+        "path": "src/core/types.ts",
+        "added": 12,
+        "deleted": 0,
+        "baseBlob": "8dce23e267657fe723521aefa8f998434976fb9b",
+        "stagedBlob": "78674ee08af500a70b2218c75946359b532b74ea"
+      },
+      {
+        "path": "src/data/awareness/host-wide-spawn-cap.md",
+        "added": 9,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "a240de9d577d56fca68df14a97ec1bf9fd40cc29"
+      },
+      {
+        "path": "src/data/feature-ladders.json",
+        "added": 2,
+        "deleted": 1,
+        "baseBlob": "1cf8706f45590a7f4c66077dec21ab64fbf32359",
+        "stagedBlob": "7e7608a7ea5697d8d6e6066baea9acde8c02af83"
+      },
+      {
+        "path": "src/data/stageBCertifiedSet.ts",
+        "added": 4,
+        "deleted": 0,
+        "baseBlob": "d00f47d587d31628a0d67866fe76784ecb8b7013",
+        "stagedBlob": "b9abf31b11f64a38b045cc2c78367f8d54851fa0"
+      },
+      {
+        "path": "src/data/state-coherence-registry.json",
+        "added": 5,
+        "deleted": 1,
+        "baseBlob": "1346180d097c9cb71f4f674636c6ec82b48124e1",
+        "stagedBlob": "9d3ae755d3ad86ad9d7fb0295a0e20e2eb60c160"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 87,
+        "deleted": 11,
+        "baseBlob": "951f3dfb0bcdfad693080615582e5fc7931c3034",
+        "stagedBlob": "634e8cc8ba422715b1a6410913f1c3d89f31f211"
+      }
+    ]
+  }
+}

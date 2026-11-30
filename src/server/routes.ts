@@ -17166,29 +17166,105 @@ export function createRoutes(ctx: RouteContext): Router {
   // Reports the live holder count (this host + foreign, never-reclaimed), the
   // cap, the bounded-acquire budget, and the live concurrent-poller count
   // (P3 waiters). Always available — the cap is a safety floor that ships ON.
+  // Host-wide spawn cap (docs/specs/host-wide-spawn-cap.md D1.3/D3): this read is LOCK-FREE
+  // (`listHolders()` + the cached caps view) so a polling care page can never push `acquire()`
+  // past its 2 s lock deadline; `status()`'s lock-and-rewrite is not on any polled route.
   router.get('/spawn-limiter', (_req, res) => {
     try {
-      const status = getHostSpawnSemaphore().status();
+      const sem = getHostSpawnSemaphore();
+      const holders = sem.listHolders();
+      const peek = sem.peek();
+      const shared = sem.sharedView();
+      const liveInteractive = holders.filter((h) => h.lane === 'interactive').length;
+      const hostname = os.hostname();
+      const localHolders = holders.filter((h) => h.hostname === hostname).length;
+      const cap = peek.cap;
+      const ceilingFile = sem.operatorCeiling();
       res.json({
-        cap: status.cap,
-        liveHolders: status.liveHolders,
-        localHolders: status.localHolders,
-        foreignHolders: status.foreignHolders,
-        available: Math.max(0, status.cap - status.liveHolders),
-        saturated: status.liveHolders >= status.cap,
+        cap,
+        liveHolders: holders.length,
+        localHolders,
+        foreignHolders: holders.length - localHolders,
+        available: Math.max(0, cap - holders.length),
+        saturated: peek.holdersUnreadable === true || holders.length >= cap,
         waiters: activeSpawnPollers(),
         acquireMs: configuredSpawnAcquireMs(),
         waitersMax: configuredSpawnWaitersMax(),
-        holdersPath: status.holdersPath,
+        holdersPath: sem.getHoldersPath(),
         // F5 interactive-priority reservation (Registry First: read it, never guess).
-        interactivePriority: status.interactivePriority,
-        liveInteractive: status.liveInteractive,
-        liveBackground: status.liveBackground,
+        interactivePriority: shared
+          ? { enabled: shared.ri > 0 || shared.rb > 0, ri: shared.ri, rb: shared.rb }
+          : sem.status().interactivePriority,
+        liveInteractive,
+        liveBackground: holders.length - liveInteractive,
+        ...(peek.holdersUnreadable ? { holdersUnreadable: true } : {}),
+        // D1: the host view. `ownCap` is what this process resolved; `effectiveCap` is what it enforces.
+        ...(shared ? {
+          effectiveCap: shared.effectiveCap,
+          effectiveCapSource: shared.effectiveCapSource,
+          ownCap: shared.ownCap,
+          ceiling: shared.ceiling,
+          hostCeiling: shared.hostCeiling,
+          ceilingSource: shared.ceilingSource,
+          ceilingScope: 'per-user-home',
+          operatorCeiling: ceilingFile ? { value: ceilingFile.operatorCeiling, by: ceilingFile.by, agentId: clampTestRunnerField(ceilingFile.agentId), at: ceilingFile.at, ...(ceilingFile.unreadable ? { unreadable: true } : {}) } : null,
+          // D1.2: the ceiling file is present but unreadable; the value above is the last known one (or the floor), never "no override".
+          ...(shared.ceilingUnreadable ? { ceilingUnreadable: true } : {}),
+          pressure: shared.pressureTier,
+          // D3: refusals since this process started, by `${lane}:${reason}` (audit rows are debounced per key).
+          refused: sem.refusedCounts(),
+          reservation: { ri: shared.ri, rb: shared.rb },
+          declarations: shared.declarations,
+          foreignDeclarations: shared.foreignDeclarations,
+          staleLiveDeclarations: shared.staleLiveDeclarations,
+          declarationsIgnored: shared.declarationsIgnored,
+          setBy: shared.setBy ? { agentId: clampTestRunnerField(shared.setBy.agentId), pid: shared.setBy.pid } : null,
+          aboveCeiling: shared.aboveCeiling.slice(0, 16),
+        } : {}),
       });
     } catch (err) {
       // Observability must never throw — report an honest error rather than 500.
       res.status(500).json({ error: 'spawn-limiter status unavailable', detail: operatorError(err, res.app?.locals?.stateDir) });
     }
+  });
+
+  // D1.2 operator ceiling — the acceptance matrix, tested row by row:
+  //   operator session (console PIN unlock, `X-Instar-Operator-Session`) → may LOWER or CLEAR from any origin;
+  //   bearer on loopback, no forwarding header, verified `X-Instar-AgentId` → may LOWER only (strictly below the current effective ceiling), labelled by: 'agent';
+  //   bearer through the tunnel / with a forwarding header, or without the agent header → 403;
+  //   a value outside `[4, hostCeiling]` (or non-null non-integer) → 400.
+  router.patch('/spawn-limiter', (req, res) => {
+    const sem = getHostSpawnSemaphore();
+    const hostCeiling = sem.ownCeiling();
+    if (hostCeiling === null) { res.status(503).json({ error: 'shared-cap-off', detail: 'this process does not run the host-wide spawn cap' }); return; }
+    const body = (req.body && typeof req.body === 'object' ? req.body : {}) as Record<string, unknown>;
+    if (!('operatorCeiling' in body)) { res.status(400).json({ error: 'body must be {"operatorCeiling": <integer 4..hostCeiling> | null}' }); return; }
+    const value = body.operatorCeiling;
+    if (!(value === null || (typeof value === 'number' && Number.isSafeInteger(value) && value >= 4 && value <= hostCeiling))) {
+      res.status(400).json({ error: 'out-of-range', range: [4, hostCeiling], detail: 'a ceiling below 4 would silence every agent on the host with one call' });
+      return;
+    }
+    const operatorSession = ctx.verifyDashboardOperatorSession?.(req.get('X-Instar-Operator-Session')) === true;
+    const current = sem.sharedView();
+    const currentEffectiveCeiling = current?.ceiling ?? hostCeiling;
+    if (!operatorSession) {
+      const remote = req.socket?.remoteAddress ?? '';
+      const loopback = remote === '127.0.0.1' || remote === '::1' || remote === '::ffff:127.0.0.1';
+      const forwarded = req.headers['x-forwarded-for'] !== undefined || req.headers['cf-connecting-ip'] !== undefined || req.headers['x-real-ip'] !== undefined;
+      const agentHeader = req.headers['x-instar-agentid'];
+      const agentId = Array.isArray(agentHeader) ? agentHeader[0] : agentHeader;
+      if (!loopback || forwarded) { res.status(403).json({ error: 'operator-session-required', detail: 'a bearer may lower the host ceiling from this machine only; through the tunnel the console PIN session is needed' }); return; }
+      if (!agentId || agentId !== ctx.config.projectName) { res.status(403).json({ error: 'agent_id_header_required', expected: ctx.config.projectName }); return; }
+      if (value === null) { res.status(403).json({ error: 'operator-session-required', detail: 'clearing the ceiling raises the host: an operator step' }); return; }
+      if (value >= currentEffectiveCeiling) { res.status(403).json({ error: 'not-lower', detail: `a bearer may only lower the ceiling (currently ${currentEffectiveCeiling})`, current: currentEffectiveCeiling }); return; }
+      const r = sem.setOperatorCeiling(value, { by: 'agent', agentId }, current?.operatorCeiling ?? null);
+      if (!r.ok) { res.status(r.reason === 'stale' ? 409 : 503).json({ error: r.reason }); return; }
+      res.json({ ok: true, operatorCeiling: value, by: 'agent', effectiveCeiling: Math.min(hostCeiling, value) });
+      return;
+    }
+    const r = sem.setOperatorCeiling(value, { by: 'operator', agentId: ctx.config.projectName }, current?.operatorCeiling ?? null);
+    if (!r.ok) { res.status(r.reason === 'stale' ? 409 : r.reason === 'out-of-range' ? 400 : 503).json({ error: r.reason }); return; }
+    res.json({ ok: true, operatorCeiling: value, by: 'operator', effectiveCeiling: value === null ? hostCeiling : Math.min(hostCeiling, value) });
   });
 
   // ── Test-Runner Concurrency Bound: host-wide vitest-root cap (test-runner-concurrency-bound §2.7) ──

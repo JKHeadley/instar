@@ -356,6 +356,10 @@ export const STAGE_B_CERTIFIED_SET = {
       "reason": "cross-cutting utility shared far beyond Codex delivery, certified by its own suite; binding it would re-freeze releases on unrelated churn"
     },
     {
+      "file": "src/core/hostSpawnDeclarations.ts",
+      "reason": "pure companion of hostSpawnSemaphore (host-wide cap arithmetic, no I/O), certified by its own unit suite; same cross-cutting reason as the semaphore"
+    },
+    {
       "file": "src/core/hostSpawnSemaphore.ts",
       "reason": "cross-cutting utility shared far beyond Codex delivery, certified by its own suite; binding it would re-freeze releases on unrelated churn"
     },

@@ -1,0 +1,109 @@
+{
+  "ts": "2026-11-29T16:15:43.386Z",
+  "slug": "host-wide-spawn-cap",
+  "headCommit": "ad2570a6bdd83a742b975b46b85353e597b54d26",
+  "suggestedTier": 1,
+  "declaredTier": 2,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 1,
+  "loc": 3,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/core/hostSpawnSemaphore.ts"
+    ],
+    "addedLines": 2,
+    "deletedLines": 1
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Amend of the PR A commit (fleet-wide admission semantics, converged + approved spec, three second-pass rounds, round 3 concurs): the pre-push gate's fileURLToPath fix in the lazy version reader, no behaviour change, fold tests green",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-11-29T16-13-38-745Z-host-wide-spawn-cap-d50ec7b6.json",
+      "hash": "dca33bedcee3a6ec7fa4d3bbf0a374ac972f6989",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/host-wide-spawn-cap.md",
+      "hash": "c5d28c5e39cb7956dc935ff88676254ba2bbadbe",
+      "stagedHash": "c5d28c5e39cb7956dc935ff88676254ba2bbadbe"
+    },
+    "spec": {
+      "path": "docs/specs/host-wide-spawn-cap.md",
+      "hash": "755a71fcc60d752453294c502e2192eca5c9b865",
+      "stagedHash": "755a71fcc60d752453294c502e2192eca5c9b865",
+      "staged": false,
+      "convergenceReport": {
+        "path": "docs/specs/reports/host-wide-spawn-cap-convergence.md",
+        "stagedHash": "417e8299d6de645545bc85ca46b137bf8e143415"
+      }
+    },
+    "template": "a33b7e354c2b936bb350305efddc4de1f6e1d658",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 2230
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 3385
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 425
+      },
+      "4. Signal vs authority compliance": {
+        "present": true,
+        "chars": 580
+      },
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 665
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 1112
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 1482
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 986
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 488
+      },
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 111
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 113
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 4735
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/core/hostSpawnSemaphore.ts",
+        "added": 2,
+        "deleted": 1,
+        "baseBlob": "b8edd966e98d177d0c90a0b233435f0c538f630b",
+        "stagedBlob": "da934b78cf652e69949284a880c3152e69fb6baf"
+      }
+    ]
+  }
+}

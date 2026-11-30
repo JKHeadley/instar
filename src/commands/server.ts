@@ -124,7 +124,7 @@ import { guardProcessStdio } from '../core/pipeErrorGuard.js';
 import { planInboundLossNotices } from '../core/inboundLossRouting.js';
 import { heartbeatFreshEnoughToRerecord } from '../core/MachineHeartbeat.js';
 import { slackRespawnBootstrapIds } from '../core/slackRefreshBinding.js';
-import { configureHostSpawnSemaphore } from '../core/hostSpawnSemaphore.js';
+import { feedSpawnCapPressure, spawnCapSaturated, wireHostSpawnSemaphore } from '../core/hostSpawnBoot.js';
 import { SpawningTopicsRegistry } from '../core/SpawningTopicsRegistry.js';
 import { planCredentialIdentityRepair } from '../core/CredentialIdentityRepairPlan.js';
 import { TopicReachabilityVerifier } from '../monitoring/TopicReachabilityVerifier.js';
@@ -5231,12 +5231,8 @@ export async function startServer(options: StartOptions): Promise<void> {
   // byte-identical to the all-or-nothing cap.
   const _ipCfg = config.intelligence?.spawnCap?.interactivePriority;
   const _ipEnabled = resolveDevAgentGate(_ipCfg?.enabled, config);
-  configureHostSpawnSemaphore({
-    maxConcurrent: config.intelligence?.spawnCap?.maxConcurrent,
-    acquireMs: config.intelligence?.spawnCap?.acquireMs,
-    waitersMax: config.intelligence?.spawnCap?.waitersMax,
-    interactivePriority: { enabled: _ipEnabled, ri: _ipCfg?.ri ?? 2, rb: _ipCfg?.rb ?? 2 },
-  });
+  // Host-wide shared cap (docs/specs/host-wide-spawn-cap.md D1): wiring lives in hostSpawnBoot.ts.
+  wireHostSpawnSemaphore(config, { enabled: _ipEnabled, ri: _ipCfg?.ri ?? 2, rb: _ipCfg?.rb ?? 2 });
 
   // LiveConfig: dynamic config re-reading for long-running server process.
   // Solves the "Written But Not Re-Read" class of bugs — sessions modify
@@ -28160,7 +28156,6 @@ export async function startServer(options: StartOptions): Promise<void> {
         // The first sample is awaited so the first heartbeat carries a report.
         try {
           const loadMod = await import('../core/machineLoadReport.js');
-          const spawnSemMod = await import('../core/hostSpawnSemaphore.js');
           const testSemMod = await import('../core/hostTestRunnerSemaphore.js');
           _machineLoadSampler = new loadMod.MachineLoadSampler({
             eventLoopLagP99Ms: () => _eventLoopLagReader?.() ?? null,
@@ -28171,12 +28166,12 @@ export async function startServer(options: StartOptions): Promise<void> {
             // peek(), not status(): status() spin-acquires the host lock (up to 2 s,
             // synchronously) and rewrites the holders file — on a 15 s timer that
             // would inflate the very event-loop lag this report measures.
-            spawnCapSaturated: () => { const st = spawnSemMod.getHostSpawnSemaphore().peek(); return st.liveHolders >= st.cap; },
+            spawnCapSaturated,
             testRunnerSaturated: () => testSemMod.getHostTestRunnerSemaphore().status().suite.saturated,
             log: (line) => console.log(pc.dim(`  [load-report] ${line}`)),
             // trustworthy-machine-load C1: admission feeds on every verdict and is
             // advertised in the report (late-bound; null until constructed below).
-            onSample: (v) => _workAdmission?.observe(v),
+            onSample: (v) => { _workAdmission?.observe(v); feedSpawnCapPressure(_machineLoadSampler?.read()?.memPressureNative); },
             admission: () => _workAdmission?.advert() ?? null,
             // Resource-aware placement §1/§3: this machine's heavy-work override and the
             // heavy helper spawns it accepted, read live at every report.

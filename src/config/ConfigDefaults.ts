@@ -153,6 +153,13 @@ const SHARED_DEFAULTS: Record<string, unknown> = {
         ri: 2,
         rb: 2,
       },
+      // Host-wide shared cap (docs/specs/host-wide-spawn-cap.md): the effective cap is the MAX
+      // of the host's live declarations under the memory ceiling. `sharedCap` is the visible
+      // kill switch (false ⇒ this process enforces only its own value and fails certification).
+      sharedCap: true,
+      declarationHeartbeatMs: 60000,
+      reserveShare: 0.5,
+      interactiveTurnWindowMs: 1800000,
     },
     // Test-Runner Concurrency Bound — the spawn cap's sibling for vitest roots
     // (docs/specs/test-runner-concurrency-bound.md §2.9). These values mirror

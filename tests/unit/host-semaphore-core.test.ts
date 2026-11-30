@@ -93,6 +93,12 @@ describe('hostSemaphoreCore — extraction', () => {
       'resolveSpawnAcquireMs',
       'resolveSpawnCap',
       'resolveSpawnWaitersMax',
+      // docs/specs/host-wide-spawn-cap.md (D1): the shared host cap ADDED these; nothing above was removed.
+      'HoldersUnreadableError',
+      'sharedCapEnvOff',
+      'spawnCapSource',
+      'startHostSpawnDeclarationHeartbeat',
+      'stopHostSpawnDeclarationHeartbeat',
     ];
     const actual = Object.keys(spawnModule).sort();
     expect(actual).toEqual(expected.sort());
