@@ -285,7 +285,9 @@ describe('UnjustifiedStopGate — timing + fail-open', () => {
     expect(out.ok).toBe(false);
     if (!out.ok) {
       expect(out.failure.kind).toBe('llmUnavailable');
-      expect(out.failure.detail).toContain('network unreachable');
+      // Raw error text is kept out of the detail (it can carry prompt content).
+      expect(out.failure.detail).toContain('authority call failed (other)');
+      expect(out.failure.detail).not.toContain('network unreachable');
     }
   });
 });

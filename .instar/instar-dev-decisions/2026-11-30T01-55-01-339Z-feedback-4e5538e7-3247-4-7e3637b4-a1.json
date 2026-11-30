@@ -1,0 +1,20 @@
+{
+  "ts": "2026-11-30T01:55:01.339Z",
+  "slug": "feedback-4e5538e7-3247-4-7e3637b4-a1",
+  "gate": "feedback-executor",
+  "attemptId": "feedback-4e5538e7-3247-41e7-9e86-aabccbc37a93:a1",
+  "initiativeId": "feedback-4e5538e7-3247-41e7-9e86-aabccbc37a93",
+  "kind": "fix",
+  "suggestedTier": null,
+  "declaredTier": null,
+  "files": 1,
+  "scope": {
+    "basis": "feedback-executor-change-set-including-deleted",
+    "files": [
+      "src/core/UnjustifiedStopGate.ts"
+    ]
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass"
+}

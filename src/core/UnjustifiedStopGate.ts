@@ -40,6 +40,7 @@ import { DP_UNJUSTIFIED_STOP_GATE } from '../data/provenanceCoverage.js';
 import { buildStructuredSha256Identity, CONTENT_FULL_KEY } from './JudgmentProvenanceLog.js';
 import { scrubForStore } from './durableSecretScrub.js';
 import { scrubSecrets } from '../monitoring/scrubSecrets.js';
+import { classifyLlmError } from './llmErrorClass.js';
 import { resolveDevAgentGate, type DevAgentGateConfig } from './devAgentGate.js';
 import type { StopGateBreakerState, StopGateBreakerStateStore } from './StopGateBreakerState.js';
 import { emptyStopGateBreakerState, normalizeStopGateBreakerState } from './StopGateBreakerState.js';
@@ -782,9 +783,23 @@ export class UnjustifiedStopGate {
       if (msg === 'timeout') {
         return { ok: false, failure: { kind: 'timeout', detail: `>${timeoutMs}ms`, latencyMs } };
       }
+      // Never copy the raw error message: a CLI failure message echoes the
+      // command line (the full prompt, conversation excerpts, local paths),
+      // and this detail becomes the degradation report. Report a fixed error
+      // class plus the exit status when the error carries one. The echoed
+      // prompt is removed before classifying so its own words (e.g. "JSON")
+      // cannot pick the label.
+      let classifiable: unknown = err;
+      if (err instanceof Error && prompt && msg.includes(prompt)) {
+        const copy = Object.assign(Object.create(Object.getPrototypeOf(err)) as Error, err);
+        copy.message = msg.split(prompt).join(' ');
+        classifiable = copy;
+      }
+      const code = (err as { code?: unknown } | null)?.code;
+      const exitStatus = typeof code === 'number' && Number.isInteger(code) ? `, exit status ${code}` : '';
       return {
         ok: false,
-        failure: { kind: 'llmUnavailable', detail: msg, latencyMs },
+        failure: { kind: 'llmUnavailable', detail: `authority call failed (${classifyLlmError(classifiable)}${exitStatus})`, latencyMs },
       };
     }
 
