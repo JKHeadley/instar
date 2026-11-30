@@ -15,10 +15,10 @@
  * wrapper adds two monotonic clock reads to each call. Only a call that took at least
  * `thresholdMs` (default 250) is recorded, and only then is a stack captured to name the caller.
  *
- * What a record holds: the function (`execFileSync`/`spawnSync`/`execSync`), the command's
- * BASENAME only (for execSync, the basename of its first word), the duration, and the caller's
- * function name, file basename and line. Never arguments, the full command line, paths, the
- * environment or output.
+ * What a record holds: the function (`execFileSync`/`spawnSync`/`execSync`), the program name
+ * ONLY when it is in a fixed list of programs this code starts (else 'other'; every execSync shell
+ * string is 'sh'), the duration, and the caller's function name, file basename and line. Never
+ * arguments, the command line, paths, the environment or output.
  *
  * Bounds: at most `maxRecordsPerMinute` records written per minute (the rest are counted, and the
  * count rides on the next record), lines appended asynchronously to `logs/sync-calls.jsonl`, and
@@ -62,63 +62,28 @@ export interface SyncCallRecorderOptions {
 
 const MAX_NAME = 80;
 
-/** Words that run the NEXT word as the command, skipped along with their own -options. */
-const PREFIX_WORDS = new Set(['env', 'sudo', 'exec', 'nohup', 'command', 'time', 'nice']);
-/** Shells whose `-c` script is looked into for its own first command. */
-const SHELLS = new Set(['sh', 'bash', 'zsh', 'dash']);
-/** A leading `NAME=value` environment assignment (never logged: it can hold a secret). */
-const ENV_ASSIGNMENT = /^[A-Za-z_][A-Za-z0-9_]*=/;
 /**
- * ALLOWLIST: only a plain program name is ever written (letters, digits, dot, underscore, plus,
- * hyphen; starting with a letter or digit; at most 64). Anything else is written as 'other', so
- * an odd input can never smuggle a value into the log.
+ * The ONLY program names ever written: the programs this codebase's synchronous calls really
+ * start (from the literal and path-variable first arguments of its execFileSync/spawnSync calls).
+ * Anything else is written as 'other', and every shell string (execSync) as 'sh'. There is no
+ * parsing of command lines at all, so nothing in a command (an argument, an option value, an
+ * environment assignment, a token) can ever reach the log. The caller's function and line
+ * already name the call site.
  */
-const PLAIN_NAME = /^[A-Za-z0-9][A-Za-z0-9._+-]{0,63}$/;
+export const KNOWN_PROGRAMS: ReadonlySet<string> = new Set([
+  'asdf', 'bash', 'brew', 'bw', 'claude', 'cmd.exe', 'codesign', 'codex', 'cp', 'curl', 'defaults', 'df', 'du',
+  'find', 'gemini', 'gh', 'git', 'ioreg', 'kill', 'launchctl', 'loginctl', 'lsof', 'node', 'npm', 'npx',
+  'osascript', 'otool', 'plutil', 'pmset', 'powershell.exe', 'ps', 'python3', 'rm', 'secret-tool', 'security',
+  'sh', 'sleep', 'sqlite3', 'ssh', 'ssh-keygen', 'sshd', 'sudo', 'sw_vers', 'sysctl', 'systemctl', 'tailscale',
+  'tmux', 'top', 'vm_stat', 'which', 'wmic', 'wslpath', 'xattr', 'xcode-select', 'zstd',
+]);
 
-/** Split a shell command into words; quotes may sit inside a word (B="two words") and are removed. */
-function shellWords(command: string): string[] {
-  const words: string[] = [];
-  const re = /(?:[^\s"']+|"[^"]*"|'[^']*')+/g;
-  let m: RegExpExecArray | null;
-  while ((m = re.exec(command)) !== null) words.push(m[0].replace(/"([^"]*)"|'([^']*)'/g, '$1$2'));
-  return words;
-}
-
-function plainBasename(word: string): string {
-  if (!word || ENV_ASSIGNMENT.test(word)) return 'other';
-  const base = word.split(/[\\/]/).filter(Boolean).pop() ?? '';
-  return PLAIN_NAME.test(base) ? base : 'other';
-}
-
-/** The first real command word of a shell string: env assignments and prefix words (with -options) skipped. */
-function firstCommandWord(words: string[]): { word: string; rest: string[] } {
-  let afterPrefix = false;
-  for (let i = 0; i < words.length; i++) {
-    const w = words[i];
-    if (ENV_ASSIGNMENT.test(w)) continue;
-    if (afterPrefix && w.startsWith('-')) continue;
-    if (PREFIX_WORDS.has(w.split(/[\\/]/).pop() ?? w)) { afterPrefix = true; continue; }
-    return { word: w, rest: words.slice(i + 1) };
-  }
-  return { word: '', rest: [] };
-}
-
-/**
- * The command's basename, never its arguments, directory or environment, and only if it is a
- * plain program name (else 'other'). For execSync (a shell string), leading NAME=value words and
- * prefix words such as env or sudo are skipped; for `sh -c '<script>'` the script's own first
- * command is appended as `sh>git`. So `TOKEN=abc git push` records `git`, never the assignment.
- */
+/** 'sh' for a shell string; the program's basename only if it is in KNOWN_PROGRAMS; else 'other'. */
 export function commandBasename(fn: SyncFnName, first: unknown): string {
-  const s = typeof first === 'string' ? first : '';
-  if (fn !== 'execSync') return plainBasename(s);
-  const { word, rest } = firstCommandWord(shellWords(s.trim()));
-  const base = plainBasename(word);
-  if (SHELLS.has(base) && rest[0] === '-c' && typeof rest[1] === 'string') {
-    const inner = plainBasename(firstCommandWord(shellWords(rest[1])).word);
-    return `${base}>${inner}`;
-  }
-  return base;
+  if (fn === 'execSync') return 'sh';
+  if (typeof first !== 'string') return 'other';
+  const base = first.split(/[\\/]/).filter(Boolean).pop() ?? '';
+  return KNOWN_PROGRAMS.has(base) ? base : 'other';
 }
 
 /** The first stack frame outside this file and Node's internals: function, file basename, line. */
@@ -135,6 +100,9 @@ export function callerFrom(stack: string | undefined): SyncCallRecord['caller'] 
   }
   return null;
 }
+
+/** Set on every wrapper function, shared by every loaded copy of this module (two bundles, dist plus src). */
+const WRAPPED_MARK = Symbol.for('instar.syncCallRecorder.wrapped');
 
 /** The one recorder wrapping the REAL child_process module in this process (module-level guard). */
 let realModuleRecorder: SyncCallRecorder | null = null;
@@ -178,6 +146,7 @@ export class SyncCallRecorder {
     for (const name of WRAPPED) {
       const orig = cp[name];
       if (typeof orig !== 'function') continue;
+      if ((orig as unknown as Record<symbol, unknown>)[WRAPPED_MARK]) continue; // already wrapped by another copy of this module
       this.originals[name] = orig as (...a: unknown[]) => unknown;
       cp[name] = this.wrap(name, orig as (...a: unknown[]) => unknown);
     }
@@ -220,6 +189,7 @@ export class SyncCallRecorder {
       }
     };
     Object.defineProperty(wrapped, 'name', { value: orig.name });
+    Object.defineProperty(wrapped, WRAPPED_MARK, { value: true });
     return wrapped;
   }
 
