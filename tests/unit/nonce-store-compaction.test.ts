@@ -1,0 +1,88 @@
+/**
+ * NonceStore.prune() compacts the nonce journal crash-safely (Identity's review of #4164):
+ * the survivors go to a new file, fsynced, then renamed over the old one. A crash or I/O
+ * failure at any step must leave the old journal whole, so an unexpired nonce, whether
+ * accepted or a refused reservation, is never lost to a compaction.
+ */
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { NonceStore } from '../../src/core/NonceStore.js';
+import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
+
+const dirs: string[] = [];
+const fresh = () => { const d = fs.mkdtempSync(path.join(os.tmpdir(), 'nonce-compact-')); dirs.push(d); return d; };
+afterEach(() => {
+  vi.restoreAllMocks();
+  while (dirs.length) SafeFsExecutor.safeRmSync(dirs.pop()!, { recursive: true, force: true, operation: 'tests/unit/nonce-store-compaction.test.ts' });
+});
+
+const now = Date.now();
+const entry = (nonce: string, ageMs: number) => JSON.stringify({ nonce, timestamp: now - ageMs });
+function seeded(dir: string, extra: Partial<ConstructorParameters<typeof NonceStore>[1]> = {}) {
+  fs.mkdirSync(dir, { recursive: true });
+  // Two expired entries, two unexpired: one accepted, one refused reservation.
+  fs.writeFileSync(path.join(dir, 'nonces.jsonl'), [entry('old-1', 10 * 60_000), entry('live-accepted', 5_000), entry('old-2', 9 * 60_000), entry('live-refused', 1_000)].join('\n') + '\n');
+  return new NonceStore(dir, { pruneIntervalMs: 24 * 60 * 60_000, ...extra });
+}
+const file = (dir: string) => fs.readFileSync(path.join(dir, 'nonces.jsonl'), 'utf-8');
+
+describe('NonceStore.prune compacts crash-safely', () => {
+  it('keeps unexpired entries, drops expired ones, and never truncates the journal in place', () => {
+    const dir = fresh();
+    const store = seeded(dir);
+    const inPlace = vi.spyOn(fs, 'writeFileSync');
+    store.initialize(); // runs a prune
+    store.prune();
+    const left = file(dir).trim().split('\n').map((l) => JSON.parse(l).nonce);
+    expect(left).toEqual(['live-accepted', 'live-refused']);
+    expect(inPlace.mock.calls.filter((c) => String(c[0]).endsWith('nonces.jsonl'))).toHaveLength(0);
+    expect(fs.readdirSync(dir).filter((n) => n.includes('.compact.tmp'))).toEqual([]);
+    store.destroy();
+  });
+
+  it('a failing compaction (injected) leaves the old journal and the in-memory set as they were', () => {
+    const dir = fresh();
+    const store = seeded(dir, { replaceDurably: () => { throw Object.assign(new Error('EIO'), { code: 'EIO' }); } });
+    const original = file(dir);
+    store.initialize();
+    store.prune();
+    expect(file(dir)).toBe(original);
+    // Both unexpired nonces are still known: a held copy is refused as a reused nonce.
+    for (const n of ['live-accepted', 'live-refused']) {
+      const r = store.validate(now, n, 1, 'peer-a');
+      expect(r.valid).toBe(false);
+      if (!r.valid) expect(r.code).toBe('nonce');
+    }
+    store.destroy();
+  });
+
+  it('a crash between writing the new file and the rename (rename fails) leaves the old journal whole and no temp file', () => {
+    const dir = fresh();
+    const store = seeded(dir);
+    const original = file(dir);
+    vi.spyOn(fs, 'renameSync').mockImplementation(() => { throw Object.assign(new Error('simulated crash'), { code: 'EIO' }); });
+    store.initialize();
+    store.prune();
+    expect(file(dir)).toBe(original);
+    expect(fs.readdirSync(dir).filter((n) => n.includes('.compact.tmp'))).toEqual([]);
+    store.destroy();
+  });
+
+  it('a reservation recorded after a failed compaction is still on disk for the next start', () => {
+    const dir = fresh();
+    let fail = true;
+    const store = seeded(dir, { replaceDurably: (p, c) => { if (fail) throw new Error('EIO'); fs.writeFileSync(p, c); } });
+    store.initialize();
+    expect(store.recordRefusedNonceDurably('later-refused')).toBe(true);
+    fail = false;
+    store.prune();
+    const restarted = new NonceStore(dir, { pruneIntervalMs: 24 * 60 * 60_000 });
+    restarted.initialize();
+    const r = restarted.validate(now, 'later-refused', 1, 'peer-a');
+    expect(r.valid).toBe(false);
+    if (!r.valid) expect(r.code).toBe('nonce');
+    store.destroy(); restarted.destroy();
+  });
+});

@@ -12,6 +12,7 @@
  */
 
 import fs from 'node:fs';
+import { SafeFsExecutor } from './SafeFsExecutor.js';
 import path from 'node:path';
 
 // ── Constants (defaults) ─────────────────────────────────────────────
@@ -44,6 +45,8 @@ export interface NonceStoreConfig {
   monoClock?: () => number;
   /** Test seam: replaces the durable append+fsync of a refused nonce. */
   writeDurably?: (filePath: string, line: string) => void;
+  /** Test seam: replaces the crash-safe whole-file replace used by prune(). */
+  replaceDurably?: (filePath: string, content: string) => void;
 }
 
 /** Why a request failed the anti-replay check. `lastSeen` is set only for `sequence`. */
@@ -67,6 +70,7 @@ export class NonceStore {
   private readonly wallClock: () => number;
   private readonly monoClock: () => number;
   private readonly writeDurablyImpl: (filePath: string, line: string) => void;
+  private readonly replaceDurablyImpl: (filePath: string, content: string) => void;
   private readonly startedWallMs: number;
   private readonly startedMonoMs: number;
   /** Newest nonce-entry wall time found on disk at load: the latest pre-restart record. */
@@ -80,6 +84,7 @@ export class NonceStore {
     this.wallClock = config?.wallClock ?? Date.now;
     this.monoClock = config?.monoClock ?? (() => performance.now());
     this.writeDurablyImpl = config?.writeDurably ?? defaultWriteDurably;
+    this.replaceDurablyImpl = config?.replaceDurably ?? defaultReplaceDurably;
     this.startedWallMs = this.wallClock();
     this.startedMonoMs = this.monoClock();
   }
@@ -222,7 +227,12 @@ export class NonceStore {
   }
 
   /**
-   * Prune expired nonces from memory and rewrite the file.
+   * Prune expired nonces from memory and compact the file, crash-safely: the
+   * surviving entries go to a new file that is fsynced and then renamed over the
+   * old one (and the directory fsynced). A crash or I/O failure at any step leaves
+   * the old file whole, so an unexpired nonce is never lost to a compaction; on a
+   * failure the in-memory set is left as it was too. It runs every 5 minutes on a
+   * file that holds about a minute of nonces, so the syncs are small and bounded.
    */
   prune(): void {
     const cutoff = Date.now() - this.nonceMaxAgeMs;
@@ -249,8 +259,12 @@ export class NonceStore {
       }
     }
 
-    // Rewrite file with only surviving entries
-    fs.writeFileSync(filePath, surviving.join('\n') + (surviving.length ? '\n' : ''));
+    try {
+      this.replaceDurablyImpl(filePath, surviving.join('\n') + (surviving.length ? '\n' : ''));
+    } catch {
+      // @silent-fallback-ok: a failed compaction keeps the old, whole file and the in-memory set; the next prune tries again
+      return;
+    }
     this.nonces = survivingNonces;
   }
 
@@ -285,6 +299,30 @@ export class NonceStore {
 }
 
 /** Append one line and flush it to disk (open, write, fsync, close). */
+/** Write `content` to a sibling temp file, fsync it, rename it over `filePath`, fsync the directory. */
+function defaultReplaceDurably(filePath: string, content: string): void {
+  const tmp = `${filePath}.${process.pid}.compact.tmp`;
+  const fd = fs.openSync(tmp, 'w', 0o600);
+  try {
+    fs.writeSync(fd, content);
+    fs.fsyncSync(fd);
+  } finally {
+    fs.closeSync(fd);
+  }
+  try {
+    fs.renameSync(tmp, filePath);
+  } catch (error) {
+    try { SafeFsExecutor.safeUnlinkSync(tmp, { operation: 'NonceStore:failed-compaction-temp' }); } catch { /* @silent-fallback-ok: the original error is rethrown */ }
+    throw error;
+  }
+  try {
+    const dirFd = fs.openSync(path.dirname(filePath), 'r');
+    try { fs.fsyncSync(dirFd); } finally { fs.closeSync(dirFd); }
+  } catch {
+    // @silent-fallback-ok: some filesystems refuse a directory fsync; the rename already replaced the file whole
+  }
+}
+
 function defaultWriteDurably(filePath: string, line: string): void {
   const fd = fs.openSync(filePath, 'a');
   try {

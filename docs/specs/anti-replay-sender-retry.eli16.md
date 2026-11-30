@@ -25,6 +25,7 @@ Third, the sending computer checks that signed note. If the note is genuine and 
 - The receiving computer accepts nothing it would turn away today. Writing the refused request down as used makes it slightly stricter, never looser.
 - A fake refusal from someone on the network cannot trigger a retry, because only the receiver can sign the note.
 - It retries once, never in a loop, and never on any other kind of refusal.
+- The list of used request numbers is now tidied safely. The old way rewrote the file in place, so a crash at the wrong moment could lose recent entries; that was true on every machine before this change. Now a new copy is written and saved first, then swapped in, so a crash leaves the old list whole.
 - The retry fits inside the time the first try was already allowed. If too little of that time is left, it doesn't retry. So a step that must finish by a deadline, like renewing which computer is in charge, never runs late because of the retry.
 - Nothing can run twice: the first attempt was refused before it ran, and is now marked so it can never run later.
 
