@@ -1,0 +1,20 @@
+{
+  "version": 2,
+  "slug": "needs-you-grace",
+  "sessionId": "218c8010-93fd-451a-a9ec-13104175c620",
+  "timestamp": "2026-11-30T16:33:34.250Z",
+  "artifactPath": "upgrades/side-effects/needs-you-grace.md",
+  "artifactSha256": "0fd42d7dfc4cf335bf2d0674746ce2b07abc61ce442ccad6f858193d2d7907b7",
+  "specPath": "docs/specs/needs-you-owner-source-adapters.md",
+  "coveredFiles": [
+    "src/server/needsRoutes.ts",
+    "tests/unit/needs-v2-grace.test.ts",
+    "upgrades/next/needs-you-grace.md",
+    "upgrades/side-effects/needs-you-grace.md"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "Needs-you schema 2 keeps a failed source's last good rows as legacy rows for the schema 1 grace period, per the approved adapters spec; six Codex rounds, no blocking finding in the last two",
+  "secondPass": "true",
+  "reviewerConcurred": false
+}

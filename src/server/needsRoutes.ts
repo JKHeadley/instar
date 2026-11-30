@@ -51,6 +51,8 @@ export const NEEDS_MAX_CONCURRENT_READS = 6;
 export const NEEDS_READ_TIMEOUT_MS = 20_000;
 /** A source whose read failed keeps its last good rows this long (the console's own grace). */
 export const NEEDS_GRACE_MS = 120_000;
+/** Schema 2 keeps a grace copy per owner principal; at most this many principals (oldest dropped first). */
+export const NEEDS_GRACE_PRINCIPALS = 32;
 const TITLE_MAX = 200;
 const DETAIL_MAX = 400;
 
@@ -352,11 +354,13 @@ function page(answer: Composed, start: number): Composed {
  * both name the same wait episode. A card that lags a new episode, a missing episode on either side, or a card that was
  * hidden leaves the Chief of Staff row as today. Not a hide: the card row carries the same ask.
  */
-function suppressCoveredWaits(items: NeedItem[], shownRows: Map<NeedItem, { row: Rec; source: string }>): void {
+function suppressCoveredWaits(items: NeedItem[], shownRows: Map<NeedItem, { row: Rec; source: string; grace?: true }>): void {
   const cardEpisodes = new Set<string>();
   for (const it of items) {
     const from = shownRows.get(it);
     if (!from || from.source !== 'workBoard') continue;
+    // A grace copy was never classified on this read, so it never stands in for a current Chief of Staff row.
+    if (from.grace) continue;
     const b = from.row.board && typeof from.row.board === 'object' ? from.row.board as Rec : null;
     if (!b || b.serverOwned !== true || typeof b.waitEpisode !== 'string' || !Array.isArray(b.covers)) continue;
     for (const k of b.covers) if (typeof k === 'string' && k.startsWith('cos:waiting:')) cardEpisodes.add(`${k}|${b.waitEpisode}`);
@@ -365,6 +369,8 @@ function suppressCoveredWaits(items: NeedItem[], shownRows: Map<NeedItem, { row:
   for (let i = items.length - 1; i >= 0; i--) {
     const from = shownRows.get(items[i]);
     if (!from || from.source !== 'chief-of-staff') continue;
+    // A grace copy stays as today: it is never removed on another row's evidence.
+    if (from.grace) continue;
     // The row key is the cover key with the composer's `need:` prefix.
     const key = typeof from.row.key === 'string' ? from.row.key.replace(/^need:/, '') : '';
     if (!key.startsWith('cos:waiting:') || typeof from.row.waitEpisode !== 'string') continue;
@@ -386,6 +392,31 @@ function createFullComposer(deps: ComposerDeps): NeedsComposer {
   const dir = deps.consoleDir ?? resolveConsoleDir();
   // Kept across reads so a failed source keeps its last good rows for the grace period (needs-model.js).
   const legacyKnown: Record<string, Rec> = {};
+  // Schema 2's own last good raw rows (its rows differ from schema 1's), per owner principal (§4), so a source whose
+  // read fails after a good read keeps its rows for the same grace period: served as legacy rows only, never admitted
+  // (no real ask is lost). Each read works in its own store; only a built source's rows are committed back here, newest
+  // read wins, so overlapping reads never see each other's results.
+  // Per source: its last good rows, or a deletion marker (`rows: null`) when a read found it is not a source any more.
+  // `seq` is the read's start order, so a slower, older read never overwrites or revives what a newer read wrote.
+  const strictLastGood = new Map<string, Map<string, { rows: Rec[] | null; rowsAt: number; seq: number }>>();
+  let strictReadSeq = 0;
+  /** Schema 2 reads in flight per principal: such a principal's ordering state is never evicted. */
+  const strictInFlight = new Map<string, number>();
+  /**
+   * Bounded: past NEEDS_GRACE_PRINCIPALS, drop (idle longest first) only principals with no read in flight and no live
+   * grace rows. Principals with live rows or a read in flight are kept even past the cap: they are owner principals
+   * active in the last two minutes. Run after each commit and again when a read stops being in flight.
+   */
+  const sweepStrictGrace = (t: number) => {
+    if (strictLastGood.size <= NEEDS_GRACE_PRINCIPALS) return;
+    const live = (m: Map<string, { rows: Rec[] | null; rowsAt: number }>) => [...m.values()].some((g) => !!g.rows && g.rows.length > 0 && t - g.rowsAt <= NEEDS_GRACE_MS);
+    for (const [k, m] of strictLastGood) if (strictLastGood.size > NEEDS_GRACE_PRINCIPALS && !strictInFlight.has(k) && !live(m)) strictLastGood.delete(k);
+  };
+  const strictPrincipal = (req?: Request): string => {
+    if (!req) return 'direct';
+    const device = deviceAdmissionIdentity(req);
+    return JSON.stringify([device?.keyHash ?? null, devicePersonOf(req)?.userId ?? null]);
+  };
   const base = () => ({ schemaVersion: NEEDS_SCHEMA_VERSION, generatedAt: new Date(now()).toISOString(), machineId: deps.machineId(), agent: { name: deps.agentName() } });
 
   /** The provider's verdict for one source row, behind the composer's own agent-work floor. */
@@ -394,7 +425,7 @@ function createFullComposer(deps: ComposerDeps): NeedsComposer {
     return deps.ownerCardCandidate!(it, request, { row, rows, ...(results ? { results } : {}) });
   };
 
-  const finish = async (rows: Array<{ row: Rec; source: string }>, sources: NeedsAnswer['sources'], notes: string[], mode: ComposeMode = 'legacy', request?: Request, providerFailed = new Set<string>(), results?: OwnerNeedsSourceContext['results']) => {
+  const finish = async (rows: Array<{ row: Rec; source: string; grace?: true }>, sources: NeedsAnswer['sources'], notes: string[], mode: ComposeMode = 'legacy', request?: Request, providerFailed = new Set<string>(), results?: OwnerNeedsSourceContext['results']) => {
     const seen = new Set<string>();
     const ids = new Set<string>();
     const items: NeedItem[] = [];
@@ -402,9 +433,9 @@ function createFullComposer(deps: ComposerDeps): NeedsComposer {
     const divertedRows = new Set<string>();
     const unavailableApprovals = new Set<string>();
     /** The source row behind each shown schema 2 item (the one-row-per-card pass reads it). */
-    const shownRows = new Map<NeedItem, { row: Rec; source: string }>();
+    const shownRows = new Map<NeedItem, { row: Rec; source: string; grace?: true }>();
     // Row ids are unique across the whole schema 2 list (Apple app contract); a clash keeps both rows.
-    const push = (item: NeedItem, from?: { row: Rec; source: string }) => {
+    const push = (item: NeedItem, from?: { row: Rec; source: string; grace?: true }) => {
       let id = item.id;
       if (mode === 'strict') for (let n = 2; ids.has(id); n++) id = `${item.id}#${item.source}${n > 2 ? n : ''}`;
       ids.add(id);
@@ -412,20 +443,24 @@ function createFullComposer(deps: ComposerDeps): NeedsComposer {
       items.push(shown);
       if (from) shownRows.set(shown, from);
     };
-    const keepAsToday = (it: NeedItem, row: Rec) => {
+    const keepAsToday = (it: NeedItem, row: Rec, grace?: true) => {
       seen.add(JSON.stringify([it.source, it.id]));
       const askId = it.source === 'attention' && typeof row.askId === 'string' && row.askId.length > 0 && row.askId.length <= 200 ? row.askId : null;
-      push({ ...it, legacy: true, parser: NEEDS_LEGACY_PARSER, ...(askId ? { askId } : {}) }, { row, source: it.source });
+      push({ ...it, legacy: true, parser: NEEDS_LEGACY_PARSER, ...(askId ? { askId } : {}) }, { row, source: it.source, ...(grace ? { grace } : {}) });
     };
-    for (const { row, source } of rows) {
+    // What a provider may read as "this read's other rows" (§4): never a grace copy, which cannot be verified now.
+    const contextRows = rows.filter((r) => !r.grace).map(({ row, source }) => ({ row, source }));
+    for (const { row, source, grace } of rows) {
       const it = toItem(row, source);
       const rowKey = mode === 'strict' ? JSON.stringify([source, it.id]) : it.id;
       if (seen.has(rowKey)) continue;
       if (mode !== 'strict') { seen.add(rowKey); push(it); continue; }
+      // A failed source's last good row (grace copy): kept exactly as today with its link, never admitted or hidden.
+      if (grace) { keepAsToday(it, row, grace); continue; }
       // Only a shown row claims its key: a later copy of a held or hidden row is still decided on its own.
       let result: OwnerNeedsSourceResult;
       // A provider that cannot answer leaves the row as today: unsure never hides (§1).
-      try { result = await classify(it, row, source, request, rows, results); } catch { providerFailed.add(source); keepAsToday(it, row); continue; }
+      try { result = await classify(it, row, source, request, contextRows, results); } catch { providerFailed.add(source); keepAsToday(it, row); continue; }
       if (result === undefined) { divertedRows.add(rowKey); continue; }
       if (isLegacyResult(result) || result === null) { keepAsToday(it, row); continue; }
       const candidate = result;
@@ -474,6 +509,16 @@ function createFullComposer(deps: ComposerDeps): NeedsComposer {
 
   const owner = async (request?: Request, contract?: NeedsContract) => {
     const mode: ComposeMode = !deps.ownerCardCandidate ? 'legacy' : (contract ?? 'v2') === 'v2' ? 'strict' : 'filtered';
+    if (mode !== 'strict') return compose(mode, request);
+    const principalKey = strictPrincipal(request);
+    strictInFlight.set(principalKey, (strictInFlight.get(principalKey) ?? 0) + 1);
+    try { return await compose(mode, request, principalKey, ++strictReadSeq); } finally {
+      const n = (strictInFlight.get(principalKey) ?? 1) - 1;
+      if (n > 0) strictInFlight.set(principalKey, n); else { strictInFlight.delete(principalKey); sweepStrictGrace(now()); }
+    }
+  };
+
+  const compose = async (mode: ComposeMode, request?: Request, principalKey = '', seq = 0) => {
     const strict = mode === 'strict';
     const known = strict ? {} as Record<string, Rec> : legacyKnown;
     const { needs: N, home: H } = await loadModels(dir);
@@ -495,7 +540,29 @@ function createFullComposer(deps: ComposerDeps): NeedsComposer {
     await boundedAll(later.map((s) => () => readSource(s)), NEEDS_MAX_CONCURRENT_READS);
     for (const s of all) if (s.when && !later.includes(s)) delete known[s.id as string]; // not read here (not a maintainer's agent): not a source
 
+    // Schema 2 grace: seed this read's own store with the principal's last good rows for each source it read.
+    const lastGood = strict ? strictLastGood.get(principalKey) : undefined;
+    if (lastGood) {
+      // Most recently used last, so eviction drops the principal idle longest.
+      strictLastGood.delete(principalKey); strictLastGood.set(principalKey, lastGood);
+      for (const [id, g] of lastGood) if (g.rows && t - g.rowsAt <= NEEDS_GRACE_MS && known[id]) known[id] = { ...known[id], rows: g.rows, rowsAt: g.rowsAt };
+    }
     let surfaced = N.surfacedNeeds(known, t, NEEDS_GRACE_MS, { raw: strict }) as { rows: Rec[]; pending: string[]; failed: string[]; built: string[] };
+    if (strict) {
+      const writes: Array<[string, { rows: Rec[] | null; rowsAt: number; seq: number }]> = [];
+      for (const s of all) {
+        const id = s.id as string;
+        if (surfaced.built.includes(id) && Array.isArray(known[id]?.rows)) writes.push([id, { rows: known[id].rows as Rec[], rowsAt: t, seq }]);
+        // A conditional source this read did not ask about is not a source any more (schema 1 drops its history too).
+        else if (s.when && !later.includes(s)) writes.push([id, { rows: null, rowsAt: t, seq }]);
+      }
+      // Every write is recorded, an empty result and a deletion marker included, so an older read in flight can never
+      // publish rows a newer read found gone; per source, the newest read wins.
+      let store = strictLastGood.get(principalKey);
+      if (!store && writes.length) { store = new Map(); strictLastGood.set(principalKey, store); }
+      if (store) for (const [id, w] of writes) { const prev = store.get(id); if (!prev || prev.seq < w.seq) store.set(id, w); }
+      sweepStrictGrace(t);
+    }
     // The rows each source produced on THIS read. A source that failed (its rows, if any, are the grace copy) is
     // never a basis for hiding: unknown keeps every row as today (§1).
     // Only rows this very call built count (`built`): a source now off or failed keeps older rows in `known`.
@@ -590,7 +657,9 @@ function createFullComposer(deps: ComposerDeps): NeedsComposer {
     const notes = (strict ? [] : [combined.statusNote, queue && queue.statusNote]).filter((x): x is string => typeof x === 'string' && x.length > 0).map((x) => clean(x, 300));
     const rows = strict ? [
       ...((queue.all as Rec[] | undefined) ?? []).filter(row => !row.stale && row.tone !== 'unknown').map(row => ({ row, source: 'attention' })),
-      ...surfaced.rows.filter(row => row.tone !== 'unknown').map(row => ({ row, source: String(row.source) })),
+      // A failed source's rows here are its grace copy (surfacedNeeds adds them only inside NEEDS_GRACE_MS).
+      ...surfaced.rows.filter(row => row.tone !== 'unknown').map(row => (surfaced.failed.includes(String(row.source))
+        ? { row, source: String(row.source), grace: true as const } : { row, source: String(row.source) })),
       ...((promised.all as Rec[] | undefined) ?? []).filter(row => row.tone === 'attn').map(row => ({ row, source: 'promises' })),
       ...approvalRows,
     ] : legacyRows;
