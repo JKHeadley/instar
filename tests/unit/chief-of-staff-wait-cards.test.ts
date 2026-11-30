@@ -14,11 +14,12 @@ import { workCardRecordStoreSchema, type UnionEntry } from '../../src/core/WorkC
 import { buildBindingPut, buildCheckEvent, buildOwnerPauseEvent, buildLifecycleEvent, buildLastTick, foldProjectCheckState, type ProjectCheckState, type CosVerdict } from '../../src/core/ChiefOfStaffStore.js';
 import { ChiefOfStaffWaitCards, resolveOwnerNeedsWaitIdentity, waitCardId, composeWaitCard, inertText, waitAsk, humanTimeUtc, WAIT_CARD_ITEM, type WaitCardProject } from '../../src/core/ChiefOfStaffWaitCards.js';
 import { cardJson } from '../../src/core/workBoardViews.js';
+import { momentumCardOps, composeMomentumOwnerCard, MOMENTUM_CARD_ITEM, MOMENTUM_FEATURE_OFF_TEXT } from '../../src/core/ChiefOfStaffWaitCards.js';
 
 const OWNER: WorkPrincipal = { kind: 'person', personKey: 'justin', proof: 'pin', isOwner: true };
 const CK = 'telegram:135786';
 
-function rig(opts: { softOpenCards?: number; maxAgentCardsPerDay?: number; enabled?: boolean } = {}) {
+function rig(opts: { softOpenCards?: number; maxAgentCardsPerDay?: number; enabled?: boolean; momentumOwnerWait?: () => boolean; momentumOff?: () => boolean } = {}) {
   let clock = Date.parse('2026-11-18T03:00:00Z');
   let logical = 0;
   const tick = () => ({ physical: clock, logical: logical++, node: 'm_a' } as HlcTimestamp);
@@ -50,7 +51,7 @@ function rig(opts: { softOpenCards?: number; maxAgentCardsPerDay?: number; enabl
   };
   const logs: Array<{ event: string; detail: Record<string, unknown> }> = [];
   let conversations = 0;
-  const wc = new ChiefOfStaffWaitCards({ enabled: () => opts.enabled ?? true, board: () => svc, ensureConversation: () => { conversations++; }, log: (event, detail) => logs.push({ event, detail }) });
+  const wc = new ChiefOfStaffWaitCards({ enabled: () => opts.enabled ?? true, board: () => svc, ensureConversation: () => { conversations++; }, log: (event, detail) => logs.push({ event, detail }), ...(opts.momentumOwnerWait ? { momentumOwnerWait: opts.momentumOwnerWait } : {}), ...(opts.momentumOff ? { momentumOff: opts.momentumOff } : {}) });
   const states = (): Map<string, ProjectCheckState> => new Map([[CK, foldProjectCheckState(cos, CK, { checkCadenceHours: 24, maxRestartsWithoutProgress: 3, breakerRestartsPerWeek: 5 }, new Date(clock))]]);
   const sync = (projects: WaitCardProject[] = [project]) => wc.sync({ union: cos, projects, states: states() });
   const card = () => svc.view(waitCardId(CK));
@@ -491,5 +492,144 @@ describe('Chief of Staff wait cards — wiring (the loop calls sync; never on th
     expect(src).toContain("waitCards: new (await import('../core/ChiefOfStaffWaitCards.js')).ChiefOfStaffWaitCards({");
     expect(src).toContain("resolveDevAgentGate(liveConfig.get<boolean | undefined>('workBoard.chiefOfStaffCards', undefined), config)");
     expect(src).toContain('board: () => _workBoardRuntime?.svc ?? null,');
+  });
+});
+
+describe('Chief of Staff wait cards — a Project Momentum wait facet never clears a card (s12 §1)', () => {
+  it('a moving check that carries a facet leaves the card open; a plain moving check closes it', () => {
+    const t = rig();
+    t.check('waiting-on-user');
+    expect(t.sync().opened).toEqual([waitCardId(CK)]);
+    t.advance(60_000);
+    t.add(buildCheckEvent({ conversationKey: CK, verdict: 'moving', evidenceHash: 'x'.repeat(64), evidenceIds: [], progressSeen: false, machine: 'm_a', at: new Date(t.now()).toISOString(), note: 'all steps waiting', doneItems: { p1: 'fail' }, waitFacet: 'all-held' }));
+    expect(t.sync().closed).toEqual([]);
+    expect(t.card()!.card.done).toBeFalsy();
+    t.check('moving', 'PR 1 opened');
+    expect(t.sync().closed).toEqual([waitCardId(CK)]);
+  });
+  it('the wait identity carries across a facet check (the owner wait is still owed)', () => {
+    const t = rig();
+    t.check('waiting-on-user', 'Please approve.');
+    const before = resolveOwnerNeedsWaitIdentity(t.cos, CK, { revision: 'd1', action: 'approve' });
+    t.advance(60_000);
+    t.add(buildCheckEvent({ conversationKey: CK, verdict: 'moving', evidenceHash: 'x'.repeat(64), evidenceIds: [], progressSeen: false, machine: 'm_a', at: new Date(t.now()).toISOString(), note: 'all steps waiting', waitFacet: 'all-held' }));
+    t.check('waiting-on-user', 'Please approve.');
+    expect(resolveOwnerNeedsWaitIdentity(t.cos, CK, { revision: 'd1', action: 'approve' })?.episode).toBe(before?.episode);
+  });
+});
+
+describe('Chief of Staff wait cards — S12b admission: a legacy answer card closes once when Momentum owns the wait (s12 §2b)', () => {
+  it('feature off (no Momentum owner wait): the legacy card opens and stays as before', () => {
+    const t = rig({ momentumOwnerWait: () => false });
+    t.check('waiting-on-user');
+    expect(t.sync().opened).toEqual([waitCardId(CK)]);
+    t.check('waiting-on-user');
+    expect(t.sync().closed).toEqual([]);
+  });
+  it('a legacy answer card already open when Momentum takes the owner wait is closed on the next record, once', () => {
+    let owned = false;
+    const t = rig({ momentumOwnerWait: () => owned });
+    t.check('waiting-on-user');
+    expect(t.sync().opened).toEqual([waitCardId(CK)]);
+    owned = true; t.advance(60_000);
+    t.add(buildCheckEvent({ conversationKey: CK, verdict: 'moving', evidenceHash: 'x'.repeat(64), evidenceIds: [], progressSeen: false, machine: 'm_a', at: new Date(t.now()).toISOString(), note: 'waiting on you', doneItems: { p1: 'fail' }, waitFacet: 'owner' }));
+    expect(t.sync().closed).toEqual([waitCardId(CK)]);
+    const ev = t.card()!.card.evidence.find((e) => e.itemId === WAIT_CARD_ITEM);
+    expect(ev?.text).toMatch(/Project Momentum now tracks this wait/);
+    t.advance(60_000);
+    t.add(buildCheckEvent({ conversationKey: CK, verdict: 'moving', evidenceHash: 'x'.repeat(64), evidenceIds: [], progressSeen: false, machine: 'm_a', at: new Date(t.now()).toISOString(), note: 'waiting on you', doneItems: { p1: 'fail' }, waitFacet: 'owner' }));
+    expect(t.sync().closed).toEqual([]); // once
+    expect(t.sync().opened).toEqual([]);
+  });
+  it('a throwing Momentum read leaves the legacy card as it was', () => {
+    const t = rig({ momentumOwnerWait: () => { throw new Error('union'); } });
+    t.check('waiting-on-user');
+    expect(t.sync().opened).toEqual([waitCardId(CK)]);
+  });
+});
+
+describe('Momentum owner cards on the real Work Board (s12 §2b)', () => {
+  const BOARD_ID = 'wc_0123456789abcdef';
+  it('opens an owner-carried card whose need is the one instruction line (inert, scrubbed), asks the Done question, and reads the Done tap', () => {
+    const t = rig();
+    const ops = momentumCardOps(() => t.svc, (x) => x.replace(/sk-[A-Za-z0-9]+/g, '[REDACTED]'));
+    const r = ops.open({ boardCardId: BOARD_ID, conversationKey: CK, projectTitle: 'Windows app', instruction: 'Plug the Windows PC in and press the power button ![x](http://evil) sk-abc123' });
+    expect(r).toEqual({ ok: true });
+    const v = t.svc.view(BOARD_ID)!;
+    expect(v.card.need).not.toMatch(/sk-abc123/);
+    expect(v.card.need).not.toContain('](');
+    expect(v.card.need).not.toMatch(/dashboard/i);
+    expect(v.card.title).toBe('Windows app needs one step from you');
+    expect(v.card.openQuestion?.text).toMatch(/Tap Done/);
+    expect(ops.isOpen(BOARD_ID)).toBe(true);
+    expect(ops.doneTaps(BOARD_ID)).toEqual([]);
+    expect(t.svc.tap(OWNER, BOARD_ID, { action: 'answer', questionId: v.card.openQuestion!.id, answer: 'Done' }).ok).toBe(true);
+    expect(ops.doneTaps(BOARD_ID)).toHaveLength(1);
+    // An unresolved look: the card stays open and asks again.
+    expect(ops.notDoneYet(BOARD_ID)).toEqual({ ok: true });
+    expect(t.svc.view(BOARD_ID)!.card.openQuestion?.text).toMatch(/does not read as done yet/);
+  });
+  it('closes on the agent\'s own evidence, idempotently per tag', () => {
+    const t = rig();
+    const ops = momentumCardOps(() => t.svc);
+    expect(ops.open({ boardCardId: BOARD_ID, conversationKey: CK, projectTitle: 'P', instruction: 'Sign the paper form' }).ok).toBe(true);
+    expect(ops.close(BOARD_ID, 'The step reads as done.', 'tag-1')).toEqual({ ok: true });
+    expect(ops.isOpen(BOARD_ID)).toBe(false);
+    expect(ops.close(BOARD_ID, 'The step reads as done.', 'tag-1')).toEqual({ ok: true });
+    expect(t.svc.view(BOARD_ID)!.card.evidence.filter((e) => e.itemId === MOMENTUM_CARD_ITEM)).toHaveLength(1);
+  });
+  it('no board: refused, never thrown', () => {
+    const ops = momentumCardOps(() => null);
+    expect(ops.open({ boardCardId: BOARD_ID, conversationKey: CK, projectTitle: 'P', instruction: 'x' })).toEqual({ ok: false, error: 'board-unavailable' });
+    expect(ops.doneTaps(BOARD_ID)).toEqual([]);
+    expect(ops.isOpen(BOARD_ID)).toBe(false);
+  });
+  it('the card text never carries a dashboard hand-off or the objective', () => {
+    const c = composeMomentumOwnerCard('Proj', 'Tap approve on your phone');
+    for (const v of [c.title, c.need, c.recommendation, c.whyYou]) expect(v).not.toMatch(/dashboard/i);
+    expect(c.need).toBe('Tap approve on your phone');
+  });
+});
+
+describe('Momentum owner cards when Project Momentum is switched off (s12 Rollback, S3)', () => {
+  const BOARD_ID = 'wc_00000000000000aa';
+  it('the sync closes every open Momentum card once, with the feature-off text, even when the Chief of Staff cards are off', () => {
+    let off = false;
+    const t = rig({ enabled: false, momentumOff: () => off });
+    const ops = momentumCardOps(() => t.svc);
+    expect(ops.open({ boardCardId: BOARD_ID, conversationKey: CK, projectTitle: 'P', instruction: 'Sign the paper form' }).ok).toBe(true);
+    expect(t.sync().closed).toEqual([]); // Momentum on: untouched
+    off = true;
+    expect(t.sync().closed).toEqual([BOARD_ID]);
+    expect(ops.isOpen(BOARD_ID)).toBe(false);
+    expect(ops.closedHow(BOARD_ID)).toBe('feature-off');
+    expect(t.svc.view(BOARD_ID)!.card.evidence.find((e) => e.itemId === MOMENTUM_CARD_ITEM)?.text).toBe(MOMENTUM_FEATURE_OFF_TEXT);
+    expect(t.sync().closed).toEqual([]); // once
+  });
+  it('a card a person archived is left as it is; with no Momentum card on the board the sweep writes nothing', () => {
+    const t = rig({ momentumOff: () => true });
+    const before = t.board.length;
+    t.sync();
+    expect(t.board.length).toBe(before);
+    const ops = momentumCardOps(() => t.svc);
+    expect(ops.open({ boardCardId: BOARD_ID, conversationKey: CK, projectTitle: 'P', instruction: 'Sign the paper form' }).ok).toBe(true);
+    expect(t.svc.tap(OWNER, BOARD_ID, { action: 'archive' }).ok).toBe(true);
+    expect(t.sync().closed).toEqual([]);
+    expect(ops.closedHow(BOARD_ID)).toBe('person');
+  });
+});
+
+describe('the feature-off sweep remembers one clean sweep', () => {
+  it('with no Momentum card the board is scanned once, not on every sync; Momentum back on resets it', () => {
+    let off = true;
+    const t = rig({ momentumOff: () => off });
+    const orig = t.svc.entries.bind(t.svc);
+    let scans = 0;
+    (t.svc as unknown as { entries: () => unknown }).entries = () => { scans++; return orig(); };
+    t.sync(); t.sync(); t.sync();
+    expect(scans).toBe(1);
+    off = false; t.sync();
+    off = true; t.sync();
+    expect(scans).toBe(2);
   });
 });

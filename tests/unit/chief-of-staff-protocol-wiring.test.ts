@@ -55,7 +55,10 @@ describe('Chief of Staff protocol wiring — 2. SOLE CLAIMER (only the check-in 
       const p = path.join(dir, d.name);
       return d.isDirectory() ? walk(p) : p.endsWith('.ts') ? [p] : [];
     });
-    const offenders = walk(path.join(ROOT, 'src')).filter((f) => !f.endsWith('ChiefOfStaffActionProtocol.ts') && /_cosProtocol\??\.claim\(|protocol\.claim\(\{ conversationKey/.test(fs.readFileSync(f, 'utf-8')));
+    // One sanctioned second caller: Project Momentum's wake pass reaches the same protocol through the `cosClaim` seam
+    // server.ts hands the Momentum runtime (S6 onward); it claims nothing on its own. Every other call site is refused.
+    const claims = (text: string) => text.split('\n').filter((l) => /_cosProtocol\??\.claim\(|protocol\.claim\(\{ conversationKey/.test(l) && !/\bcosClaim: \(i\) => \(_cosProtocol \? _cosProtocol\.claim\(i\)/.test(l));
+    const offenders = walk(path.join(ROOT, 'src')).filter((f) => !f.endsWith('ChiefOfStaffActionProtocol.ts') && claims(fs.readFileSync(f, 'utf-8')).length > 0);
     expect(offenders.map((f) => path.basename(f))).toEqual(['ChiefOfStaffLoop.ts']);
   });
 });

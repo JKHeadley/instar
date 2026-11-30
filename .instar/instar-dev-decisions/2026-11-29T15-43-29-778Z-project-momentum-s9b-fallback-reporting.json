@@ -1,0 +1,183 @@
+{
+  "ts": "2026-11-29T15:43:29.778Z",
+  "slug": "project-momentum-s9b-fallback-reporting",
+  "headCommit": "321ef0c9902e2dc96ddf080aa966613702da09d2",
+  "suggestedTier": 2,
+  "declaredTier": null,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 12,
+  "loc": 101,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/core/MomentumCaptureService.ts",
+      "src/core/MomentumCodexTurnEnds.ts",
+      "src/core/MomentumCommandRunner.ts",
+      "src/core/MomentumJudgeService.ts",
+      "src/core/MomentumJudgment.ts",
+      "src/core/MomentumPrioritySuggestionService.ts",
+      "src/core/MomentumSpendLedger.ts",
+      "src/core/MomentumTurnEndQueue.ts",
+      "src/core/ProjectMomentumRecords.ts",
+      "src/core/momentumDegradationReporter.ts",
+      "src/server/projectMomentumCaptureRuntime.ts",
+      "src/server/projectMomentumChecksRuntime.ts"
+    ],
+    "addedLines": 84,
+    "deletedLines": 17
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "missing",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-11-29T15-39-07-465Z-project-momentum-s9b-fallback-reporting-426ed6e8.json",
+      "hash": "6add5f0134608668831fa3334e2e1b14cdbd6a2e",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/project-momentum-s9b-fallback-reporting.md",
+      "hash": "be7c45161b11f77b0b4e595d5aa9cb451a83edb7",
+      "stagedHash": "be7c45161b11f77b0b4e595d5aa9cb451a83edb7"
+    },
+    "spec": {
+      "path": "docs/specs/project-momentum-registry-additions.md",
+      "hash": "051459054d0d4f99868d5b0f7d9e2ed146a103f4",
+      "stagedHash": "051459054d0d4f99868d5b0f7d9e2ed146a103f4",
+      "staged": false,
+      "convergenceReport": {
+        "path": "docs/specs/reports/project-momentum-registry-additions-convergence.md",
+        "stagedHash": "ed4a2ab93a4b220d9b484dc64aa0911a3bdd46da"
+      }
+    },
+    "template": "a33b7e354c2b936bb350305efddc4de1f6e1d658",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 37
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 92
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 126
+      },
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": {
+        "present": true,
+        "chars": 710
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 128
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 76
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 27
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 795
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/core/MomentumCaptureService.ts",
+        "added": 17,
+        "deleted": 4,
+        "baseBlob": "74ade41bc6f5eea740fd3e4e6817f46409e1f2be",
+        "stagedBlob": "73eb5791174875866d8d0670e7b737da709e4c7c"
+      },
+      {
+        "path": "src/core/MomentumCodexTurnEnds.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "807cea9d50a7a3db994944cfb3922555ec8a6324",
+        "stagedBlob": "a0df681cd9271f262e400416a75909bf3adf2f22"
+      },
+      {
+        "path": "src/core/MomentumCommandRunner.ts",
+        "added": 4,
+        "deleted": 2,
+        "baseBlob": "1dfe78423026d3442c103fdd6f24bbbc5f212bdb",
+        "stagedBlob": "aeef528e878b16a9659965bfc76abd5c7954bb1f"
+      },
+      {
+        "path": "src/core/MomentumJudgeService.ts",
+        "added": 1,
+        "deleted": 0,
+        "baseBlob": "2f6171dcf9e26da9d6ba86d82d014a76aae09127",
+        "stagedBlob": "1d2c596e4136e5d7e7708a3d4111494c8ed2bd28"
+      },
+      {
+        "path": "src/core/MomentumJudgment.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "615849a77f978f5418f14232bc5dfc7a6192356a",
+        "stagedBlob": "c249f66cc8a11e8a5055ac89b1ebf542455ba9b1"
+      },
+      {
+        "path": "src/core/MomentumPrioritySuggestionService.ts",
+        "added": 6,
+        "deleted": 2,
+        "baseBlob": "7cdb4aeb1faef7ef5e6ed5244f7f09d681ce57da",
+        "stagedBlob": "e85e673bd215ef16d079bb61d0b4e09d99b28e4b"
+      },
+      {
+        "path": "src/core/MomentumSpendLedger.ts",
+        "added": 9,
+        "deleted": 2,
+        "baseBlob": "6dc090455fe8172a6ac4b40f759636ca854119fa",
+        "stagedBlob": "d4827953330a5d310f8f50a9f775c416a3a2b38b"
+      },
+      {
+        "path": "src/core/MomentumTurnEndQueue.ts",
+        "added": 6,
+        "deleted": 2,
+        "baseBlob": "2a008487bb24950c35ff44061f5b5b460c936ab3",
+        "stagedBlob": "2d7c6b05d19166ea984607f78850eac0434ea44c"
+      },
+      {
+        "path": "src/core/ProjectMomentumRecords.ts",
+        "added": 1,
+        "deleted": 0,
+        "baseBlob": "9b296b6663145dc0728c289c4c0c6c6e428e98f1",
+        "stagedBlob": "b48a15902ae225a3b10952afea7e4b597379a1ad"
+      },
+      {
+        "path": "src/core/momentumDegradationReporter.ts",
+        "added": 35,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "46ef037dbc95f7f40fb147fb6249979ca04a57ab"
+      },
+      {
+        "path": "src/server/projectMomentumCaptureRuntime.ts",
+        "added": 2,
+        "deleted": 2,
+        "baseBlob": "f2fae2dfbe58f4fcf42535adf8eaddf39540cf2f",
+        "stagedBlob": "e3e4397d51bc10277f8a51ca01937707bada363a"
+      },
+      {
+        "path": "src/server/projectMomentumChecksRuntime.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "63d0e77e753667d1a42adf489c6eff71298b3eb9",
+        "stagedBlob": "ef969ec87a78dca5f3d4fc64b8b748f5749dafd2"
+      }
+    ]
+  }
+}

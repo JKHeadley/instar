@@ -34,7 +34,7 @@ import type { HlcTimestamp } from './HybridLogicalClock.js';
 import {
   CHIEF_OF_STAFF_STORE_KEY,
   buildIntent, buildOutcome, deriveIntentKey, foldIntentState, latestPerKey, compareHlc,
-  type CosAction, type CosTransition, type IntentState, type UnionEntry,
+  type CosAction, type CosTransition, type IntentState, type UnionEntry, type CosAdmittedBy,
 } from './ChiefOfStaffStore.js';
 
 // ── commands (carried over the mesh; also used locally) ──────────────────────
@@ -54,7 +54,16 @@ export interface CosActionCommand {
    *  the VERIFIED command (same key, same holder, same signature) rather than rejecting. */
   claimedAt: string;
   /** Action payload (continuation / redirect text, run duration). Bounded by the caller. */
-  payload: { text?: string; durationHours?: number };
+  payload: {
+    text?: string; durationHours?: number;
+    /** s10 §4.2: a Momentum wake's own id and episode, typed (never read from the text). Present only under the S10 gate. */
+    momentumWakeId?: string; momentumEpisodeKey?: string;
+  };
+  /**
+   * s10 §7.2: which rule admitted this attempt (the fold's `allowedBy`). Present only while the S10 gate is open, and
+   * then inside the signed canonical command, so the owning machine cannot alter it.
+   */
+  admittedBy?: CosAdmittedBy;
 }
 
 export interface CosSettleCommand {
@@ -89,13 +98,34 @@ export type CosRejectReason =
   | 'dedupe-index-unreadable'
   | 'durability-failed'
   | 'executor-failed'
-  | 'intent-not-found';
+  | 'intent-not-found'
+  // s10 §4.2: a different delivery is held for the binding (the owning machine's reservation refuses it again).
+  | 'momentum-outstanding'
+  // s10 §4.2 (internal P8): the intake dropped the nudge before typing it because a turn is running. Not an attempt.
+  | 'turn-running'
+  // s10 §4.3: the binding is draining; every automated nudge is refused until its delivery settles.
+  | 'draining'
+  // s10 §4.1: a fenced takeover is pending, or the reservation's generation moved on.
+  | 'reservation-unknown'
+  | 'stale-generation'
+  // s10 §4.1: the delivery id already has a terminal outcome (consumed, cancelled, outcome-unknown): nothing typed.
+  | 'terminal';
 
-export function canonicalCommand(c: { conversationKey: string; leaseEpoch: number; sequence: number; action: string; claimedAt?: string; payload?: { text?: string; durationHours?: number } }): string {
+export function canonicalCommand(c: { conversationKey: string; leaseEpoch: number; sequence: number; action: string; claimedAt?: string; payload?: { text?: string; durationHours?: number; momentumWakeId?: string; momentumEpisodeKey?: string }; admittedBy?: string }): string {
   // The payload (injected text, duration) and the claim time are INSIDE the signature, so a
   // forwarder cannot alter what gets injected and a replay cannot carry a fresher claimedAt.
   const payload = JSON.stringify({ text: c.payload?.text ?? null, durationHours: c.payload?.durationHours ?? null });
-  return `cos:${c.conversationKey}:${c.leaseEpoch}:${c.sequence}:${c.action}:${c.claimedAt ?? ''}:${payload}`;
+  // s10 §7.2: `admittedBy`, when present (the S10 gate is open), is signed too. Absent, the canonical form is unchanged.
+  // s10: the typed Momentum ids and `admittedBy`, when present (the S10 gate is open), are signed too. Absent, the
+  // canonical form is unchanged, so an older peer verifies every command it would have verified before.
+  const typed = c.payload?.momentumWakeId ? `:wake=${c.payload.momentumWakeId}:episode=${c.payload.momentumEpisodeKey ?? ''}` : '';
+  return `cos:${c.conversationKey}:${c.leaseEpoch}:${c.sequence}:${c.action}:${c.claimedAt ?? ''}:${payload}${typed}${c.admittedBy ? `:admittedBy=${c.admittedBy}` : ''}`;
+}
+
+/** s10 §4.2: the delivery id a claim carries: its typed Momentum wake id, otherwise its own intent key K (never parsed from text). */
+export function claimDeliveryId(payload: { momentumWakeId?: string } | undefined, intentKey: string): string {
+  const w = payload?.momentumWakeId;
+  return typeof w === 'string' && /^[0-9a-f]{8,64}$/.test(w) ? w : intentKey;
 }
 
 export function canonicalSettle(c: { conversationKey: string; intentKey: string }): string {
@@ -200,15 +230,27 @@ export interface CosProtocolDeps {
   /** The operator check-in lease (§4), derived by PR 3; PR 2 takes it as a dep. */
   operatorLeaseLive(): boolean;
   /** Derived `nextActionAllowedAt` ISO for the conversation (null = none) and the newest check age in ms. */
-  actionGate(conversationKey: string): { nextActionAllowedAt: string | null; newestCheckAgeMs: number | null; paused?: boolean };
+  actionGate(conversationKey: string): { nextActionAllowedAt: string | null; newestCheckAgeMs: number | null; paused?: boolean; allowedBy?: CosAdmittedBy };
   /** Freshness ceiling for the fold at execution (§2.4 step 2c): 2 ticks. */
   laggingFoldMs: number;
   withConversationLock<T>(conversationKey: string, fn: () => Promise<T>): Promise<T>;
   executors: {
     startRun(input: { conversationKey: string; idempotencyKey: string; durationHours?: number; text?: string }): Promise<{ runId: string }>;
-    inject(input: { conversationKey: string; idempotencyKey: string; text: string }): Promise<{ injectId: string }>;
+    /**
+     * s10 §4.2: `refused` means the intake typed nothing (`turn-running`: a turn is running, not an attempt;
+     * `momentum-outstanding` / `draining` / `reservation-unknown` / `stale-generation`: the owning machine's reservation
+     * refused it). An inject that typed returns no `refused`.
+     */
+    inject(input: { conversationKey: string; idempotencyKey: string; text: string; momentumWakeId?: string; momentumEpisodeKey?: string }): Promise<{ injectId: string; refused?: 'turn-running' | 'momentum-outstanding' | 'draining' | 'reservation-unknown' | 'stale-generation' | 'terminal' }>;
     liveSession(conversationKey: string): boolean;
   };
+  /**
+   * s10 §4.2: the binding's held delivery as the replicated reservation shows it on this machine (null: none, or the
+   * binding is not in S10 mode, or the S10 gate is closed). The owning machine's `reserve` enforces it again.
+   */
+  momentumHeld?: (conversationKey: string) => { deliveryId: string; aliases: string[] } | null;
+  /** s10 §7.2: the S10 version gate; open, the claim carries the fold's `allowedBy` as `admittedBy` (signed). */
+  s10GateOpen?: () => boolean;
   /** Send a command to another machine; the protocol calls it only when owner ≠ self. */
   route(targetMachineId: string, command: CosActionCommand | CosSettleCommand): Promise<unknown>;
   /** Max duration for a CoS-started run (config `chiefOfStaff.maxRunHours`). */
@@ -321,15 +363,27 @@ export class ChiefOfStaffActionProtocol {
     const sequence = ++this.sequence + Math.floor(this.d.now() % 1_000_000) * 1000; // unique per holder process + time
     const intentKey = deriveIntentKey(input.conversationKey, leaseEpoch, sequence);
     if (!intentKey) return { outcome: 'rejected', reason: 'invalid-command' };
+    // s10 §4.2: refused while the binding's reservation holds a different delivery. The claim's delivery id is W for a
+    // Momentum wake (so a declined W retried as the same attempt passes its own reservation) and K otherwise.
+    if (this.d.momentumHeld && (input.action === 'restart-inject' || input.action === 'redirect')) {
+      let held: { deliveryId: string; aliases: string[] } | null = null;
+      try { held = this.d.momentumHeld(input.conversationKey); } catch { held = null; } // @silent-fallback-ok: an unreadable read model defers to the owning machine's reserve, which refuses again as the authority
+      const did = claimDeliveryId(input.payload, intentKey);
+      if (held && held.deliveryId !== did && !held.aliases.includes(did)) return { outcome: 'rejected', reason: 'momentum-outstanding' };
+    }
+    let admittedBy: CosAdmittedBy | undefined;
+    if (this.d.s10GateOpen && this.safeBool(() => this.d.s10GateOpen!() === true, false)) {
+      try { admittedBy = this.d.actionGate(input.conversationKey).allowedBy ?? 'none'; } catch { admittedBy = undefined; } // @silent-fallback-ok: no admittedBy is counted by S12's rule (the older-build path)
+    }
     const claimedAt = new Date(this.d.now()).toISOString();
     const cmd: CosActionCommand = {
       type: 'cos-action', conversationKey: input.conversationKey, action: input.action, leaseEpoch, sequence,
-      holderMachineId: this.d.machineId, holderSignature: this.d.sign(canonicalCommand({ conversationKey: input.conversationKey, leaseEpoch, sequence, action: input.action, claimedAt, payload: input.payload })),
-      claimedAt, payload: input.payload,
+      holderMachineId: this.d.machineId, holderSignature: this.d.sign(canonicalCommand({ conversationKey: input.conversationKey, leaseEpoch, sequence, action: input.action, claimedAt, payload: input.payload, ...(admittedBy ? { admittedBy } : {}) })),
+      claimedAt, payload: input.payload, ...(admittedBy ? { admittedBy } : {}),
     };
     const r = this.d.journal.emit(intentKey, buildIntent({
       conversationKey: input.conversationKey, action: input.action, leaseEpoch, sequence,
-      claimedAt, machine: this.d.machineId, holderSignature: cmd.holderSignature,
+      claimedAt, machine: this.d.machineId, holderSignature: cmd.holderSignature, ...(admittedBy ? { admittedBy } : {}),
     }));
     if (r.outcome !== 'emitted' && r.outcome !== 'accepted') return { outcome: 'rejected', reason: 'durability-failed' };
     // Early exit after one local flush (never the arbiter — the owner's lock is).
@@ -416,7 +470,7 @@ export class ChiefOfStaffActionProtocol {
         // The command IS the claim — verified against the current holder's key — so write an
         // identical intent record here (same key; the substrate keeps one per key) and proceed.
         const claimedAt = typeof cmd.claimedAt === 'string' && /^\d{4}-\d{2}-\d{2}T/.test(cmd.claimedAt) ? cmd.claimedAt : new Date(this.d.now()).toISOString();
-        const w = this.d.journal.emit(key, buildIntent({ conversationKey: cmd.conversationKey, action: cmd.action, leaseEpoch: cmd.leaseEpoch, sequence: cmd.sequence, claimedAt, machine: cmd.holderMachineId, holderSignature: cmd.holderSignature }));
+        const w = this.d.journal.emit(key, buildIntent({ conversationKey: cmd.conversationKey, action: cmd.action, leaseEpoch: cmd.leaseEpoch, sequence: cmd.sequence, claimedAt, machine: cmd.holderMachineId, holderSignature: cmd.holderSignature, ...(cmd.admittedBy && (['none', 'chain', 'floor', 'backoff'] as const).includes(cmd.admittedBy) ? { admittedBy: cmd.admittedBy } : {}) }));
         if (w.seq !== undefined) { try { await this.d.journal.awaitDurable(w.seq); } catch { /* @silent-fallback-ok: resolves to the SAFE side by design (refuse / stand down / no side effect) — the Chief of Staff action protocol must never act on an unreadable seam; every refusal is recorded or returned, never swallowed into action (docs/specs/chief-of-staff-topic.md §2.4) */ /* the executing wait below fails closed */ } }
         try { this.rebuildIndex(); } catch { /* @silent-fallback-ok: resolves to the SAFE side by design (refuse / stand down / no side effect) — the Chief of Staff action protocol must never act on an unreadable seam; every refusal is recorded or returned, never swallowed into action (docs/specs/chief-of-staff-topic.md §2.4) */ return { outcome: 'rejected', reason: 'dedupe-index-unreadable' } as CosProtocolOutcome; }
         mine = foldIntentState(this.safeUnion()).get(key);
@@ -460,7 +514,14 @@ export class ChiefOfStaffActionProtocol {
           return { outcome: 'started', runId };
         }
         const text = cmd.payload?.text ?? '';
-        const { injectId } = await this.d.executors.inject({ conversationKey: cmd.conversationKey, idempotencyKey: key, text });
+        const { injectId, refused } = await this.d.executors.inject({ conversationKey: cmd.conversationKey, idempotencyKey: key, text, ...(cmd.payload?.momentumWakeId ? { momentumWakeId: cmd.payload.momentumWakeId, ...(cmd.payload.momentumEpisodeKey ? { momentumEpisodeKey: cmd.payload.momentumEpisodeKey } : {}) } : {}) });
+        if (refused) {
+          // s10 §4.2: nothing was typed. A turn-running drop is recorded `rejected` (reason turn-running), so it never
+          // counts toward backoff, park or the breaker; a reservation refusal likewise.
+          await this.writeOutcome(key, 'rejected', 'ownership-machine', refused);
+          this.index.set(key, { state: 'rejected' });
+          return { outcome: 'rejected', reason: refused };
+        }
         await this.writeOutcome(key, 'started', 'ownership-machine', undefined, { injectId });
         this.index.set(key, { state: 'started', injectId });
         return { outcome: 'started', injectId };

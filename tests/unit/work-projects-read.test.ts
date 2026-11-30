@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import express from 'express';
 import request from 'supertest';
-import { composeProjects, projectState, mountProjectsRoutes, PROJECT_STATE_WORDS, PROJECTS_MAX_CARDS_PER_PROJECT, type CosProjectRow } from '../../src/server/workProjectsRoutes.js';
+import { composeProjects, projectState, mountProjectsRoutes, PROJECT_STATE_WORDS, PROJECTS_MAX_CARDS_PER_PROJECT, WAIT_FACET_WORDS, type CosProjectRow } from '../../src/server/workProjectsRoutes.js';
 
 const proj = (over: Partial<CosProjectRow> = {}): CosProjectRow => ({
   conversationKey: 'telegram:142909', title: 'Android app', goal: 'An Android app at the iPhone level.', lastVerdict: 'moving', lastCheckAt: '2026-11-16T08:30:50.653Z', parked: false,
@@ -191,5 +191,20 @@ describe('why a project is not known', () => {
     expect(composeProjects([proj({ lastVerdict: null, lastNote: null })], board([])).projects[0].why).toBeNull();
     const { projectsView } = await import('../../dashboard/console/projects-model.js');
     expect(projectsView(a).active.find((r: { state: string }) => r.state === 'unknown').whyLine).toMatch(/^Why it's not known: Merge status unreadable/);
+  });
+});
+
+
+describe('Project Momentum wait facet on a row (s12 §1)', () => {
+  it('a moving check with a facet reads as the facet, never as progress', () => {
+    const a = composeProjects([proj({ lastWaitFacet: 'all-held' })], board([]));
+    expect(a.projects[0]).toMatchObject({ state: 'moving', stateWords: 'All steps waiting', waitFacet: 'all-held' });
+    expect(WAIT_FACET_WORDS['fix-in-progress']).toBe('Held: fix in progress');
+    expect(WAIT_FACET_WORDS.owner).toBe('Waiting on you');
+  });
+  it('no facet, an unknown facet, or a verdict that is not moving: the row is as before', () => {
+    expect(composeProjects([proj({})], board([])).projects[0]).toMatchObject({ stateWords: 'Moving', waitFacet: null });
+    expect(composeProjects([proj({ lastWaitFacet: 'something-new' })], board([])).projects[0]).toMatchObject({ stateWords: 'Moving', waitFacet: null });
+    expect(composeProjects([proj({ lastVerdict: 'stalled', lastWaitFacet: 'all-held' })], board([])).projects[0]).toMatchObject({ state: 'stalled', waitFacet: null });
   });
 });

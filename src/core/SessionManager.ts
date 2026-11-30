@@ -45,7 +45,8 @@ import { paneShowsClaudeWorking } from './claudeActivityIndicators.js';
 // ONE definition, imported by both this probe and the stand-down drain predicate
 // (a leaf module, so no load-order cycle — see baselineProcessPatterns.ts).
 import { BASELINE_PROCESS_PATTERNS, CLAUDE_TOOL_SHELL_PATTERN, isMcpLauncherShell, isToolShellCommand } from './baselineProcessPatterns.js';
-import { chunkLiteralForTmux, buildLiteralSendArgs } from './tmuxLiteralSend.js';
+import { chunkLiteralForTmux, buildLiteralSendArgs, noteLiteralSend, withLiteralSendSource, currentLiteralSendSource } from './tmuxLiteralSend.js';
+import { markerCarry } from './MomentumWakeReceipt.js';
 import { isReadyPromptTail, classifyPaneReadiness, type PaneReadiness } from './claudeReadinessProbe.js';
 import { RerouteRefusedError } from './rerouteRefusedError.js';
 import { SessionCapacityRefusedError } from './sessionCapacityRefusedError.js';
@@ -9941,8 +9942,12 @@ rm()  { "${shimRunner}" rm  "$@"; }
     const topicTag = buildInjectionTag(topicId, safeTopic, safeName, telegramUserId, opts?.reDelivered, opts?.signedByAgent);
     const taggedText = `${topicTag} ${transformed}`;
 
+    // Project Momentum S10 (§4.1): an inbound message carries its message id and sender into the send log (a caller's
+    // own source scope, such as a reserved nudge, is kept).
+    const inboundTag = typeof messageId === 'number' && messageId > 0 ? { source: 'unreserved' as const, kind: 'inbound', messageId: String(messageId), ...(typeof telegramUserId === 'number' ? { fromUserId: telegramUserId } : {}) } : null;
+    const send = (t: string): boolean => (inboundTag && !currentLiteralSendSource() ? withLiteralSendSource(inboundTag, () => this.injectMessage(tmuxSession, t)) : this.injectMessage(tmuxSession, t)) !== false;
     if (taggedText.length <= FILE_THRESHOLD) {
-      return this.injectMessage(tmuxSession, taggedText) !== false;
+      return send(taggedText);
     }
 
     // Write full message to a project-local inbound file readable by sandboxed agents.
@@ -9958,8 +9963,13 @@ rm()  { "${shimRunner}" rm  "$@"; }
     // messages, i.e. exactly this branch. buildInjectionTag(topicId) with a
     // falsy flag returns `[telegram:N]`, byte-identical to the previous literal.
     const refTag = buildInjectionTag(topicId, safeTopic, undefined, undefined, opts?.reDelivered, opts?.signedByAgent);
-    const ref = `${refTag} [Long message saved to ${filepath} — read it to see the full message]`;
-    return this.injectMessage(tmuxSession, ref) !== false;
+    // Project Momentum S10 (reviewer blocker 1): the reference line carries the text's exact markers (wake id, Chief of
+    // Staff key, episode key), so a long automated nudge still lands its markers in the turn that reads it.
+    // Only a reserved Momentum send carries markers onto the reference line: an owner or peer message that merely quotes
+    // marker text, and every send with the flag off, stays byte-identical to before.
+    const carry = currentLiteralSendSource()?.source === 'reserved' ? markerCarry(text) : '';
+    const ref = `${refTag} [Long message saved to ${filepath} — read it to see the full message]${carry ? ` ${carry}` : ''}`;
+    return send(ref);
   }
 
   /**
@@ -10463,6 +10473,8 @@ rm()  { "${shimRunner}" rm  "$@"; }
     if (this.confinedWriteRefused(tmuxSession, 'text')) return;
     text = this.guardConfinedToolsText(tmuxSession, text);
     const exactTarget = `=${tmuxSession}:`;
+    // Project Momentum S10 (§4.1): one send-log report per whole send, tagged by the caller's source scope.
+    noteLiteralSend(tmuxSession, text);
     const postPasteDelaySec = framework === 'codex-cli' ? '1.5' : '0.5';
     const enterPresses = framework === 'codex-cli' ? 2 : 1;
     // SEC-137: a tab typed key-by-key can trigger completion; send it inside a paste instead.

@@ -15,6 +15,7 @@ import {
   buildOwnerNeedsCompletion,
   ownerNeedsCompletionRecordKey,
   confirmsOwnerNeedsDecision,
+  buildLinkedProgressEvent, linkedProgressRecordKey, foldLinkedProgress, boundProgressEvidenceIds, LINKED_PROGRESS_WRITER, COS_LIFECYCLE_EVENTS, unknownLifecycleEvents,
   type UnionEntry,
 } from '../../src/core/ChiefOfStaffStore.js';
 import { JOURNAL_KINDS, DEFAULT_RETENTION } from '../../src/core/CoherenceJournal.js';
@@ -442,5 +443,142 @@ describe('owner decision journal reconciliation', () => {
     expect(confirmsOwnerNeedsDecision(withdrawal, [withdrawal], [completion])).toBe(false);
     const changed = { ...completion, data: { ...completion.data, evidenceHash: 'b'.repeat(64) } };
     expect(confirmsOwnerNeedsDecision(completion, [completion], [changed])).toBe(false);
+  });
+});
+
+// ── Project Momentum S12 (docs/specs/project-momentum-s12-states.md §1, §6, §7) ──
+
+describe('ChiefOfStaffStore — S12 linked-progress lifecycle events (§7)', () => {
+  const bHlc = hlc(1);
+  const lp = (changeKey: string, observedH: number, atH = observedH, node = 'm_a', binding = bHlc) => entry(buildLinkedProgressEvent(CK, binding, { changeKey, firstObservedAt: iso(T0 + observedH * H), attemptKey: null }, iso(T0 + atH * H)), hlc(atH * H + 1, 0, node));
+  const raw = (over: Record<string, unknown>) => ({ recordType: 'binding-lifecycle', conversationKey: CK, event: 'linked-progress', bindingHlc: bHlc, by: LINKED_PROGRESS_WRITER, at: iso(T0), changeKey: 'a'.repeat(64), firstObservedAt: iso(T0), attemptKey: null, ...over });
+
+  it('is a known lifecycle event, so it is no longer counted as unknown', () => {
+    expect(COS_LIFECYCLE_EVENTS).toContain('linked-progress');
+    expect(unknownLifecycleEvents([lp('a'.repeat(64), 1)])).toEqual({});
+  });
+  it('accepts Momentum\'s own write with its fields, and refuses any other writer', () => {
+    expect(chiefOfStaffRecordStoreSchema.validate(raw({}), ctx())).toMatchObject({ event: 'linked-progress', changeKey: 'a'.repeat(64), by: 'project-momentum' });
+    expect(chiefOfStaffRecordStoreSchema.validate(raw({ by: 'chief-of-staff' }), ctx())).toBeNull();
+    expect(chiefOfStaffRecordStoreSchema.validate(raw({ by: 'owner-tap' }), ctx())).toBeNull();
+  });
+  it('keeps a copy without its change key (an older build stored only the base fields), and the fold ignores it', () => {
+    const kept = chiefOfStaffRecordStoreSchema.validate(raw({ changeKey: undefined, firstObservedAt: undefined, attemptKey: undefined }), ctx());
+    expect(kept).toEqual({ recordType: 'binding-lifecycle', conversationKey: CK, event: 'linked-progress', bindingHlc: bHlc, by: 'project-momentum', at: iso(T0) });
+    expect(foldLinkedProgress([{ data: { ...kept!, hlc: hlc(5) }, origin: 'm_a' }], CK, null)).toEqual([]);
+  });
+  it('refuses a malformed change key or first-observed time, and an over-long attempt key', () => {
+    expect(chiefOfStaffRecordStoreSchema.validate(raw({ changeKey: 'xyz' }), ctx())).toBeNull();
+    expect(chiefOfStaffRecordStoreSchema.validate(raw({ firstObservedAt: 'yesterday' }), ctx())).toBeNull();
+    expect(chiefOfStaffRecordStoreSchema.validate(raw({ attemptKey: 'k'.repeat(300) }), ctx())).not.toBeNull();
+    expect(chiefOfStaffRecordStoreSchema.validate(raw({ attemptKey: 'k'.repeat(301) }), ctx())).toBeNull();
+  });
+  it('one record key per change key, so two machines writing one change write one record', () => {
+    expect(linkedProgressRecordKey(CK, 'a'.repeat(64))).toBe(`lifecycle:${CK}:linked:${'a'.repeat(64)}`);
+    const a = buildLinkedProgressEvent(CK, bHlc, { changeKey: 'a'.repeat(64), firstObservedAt: iso(T0), attemptKey: null }, iso(T0))(hlc(1), 'm_a');
+    const b = buildLinkedProgressEvent(CK, bHlc, { changeKey: 'a'.repeat(64), firstObservedAt: iso(T0), attemptKey: null }, iso(T0 + H))(hlc(2, 0, 'm_b'), 'm_b');
+    expect(a!.recordKey).toBe(b!.recordKey);
+    expect(buildLinkedProgressEvent(CK, bHlc, { changeKey: 'nothex', firstObservedAt: iso(T0), attemptKey: null }, iso(T0))(hlc(1), 'm_a')).toBeNull();
+  });
+  it('the fold dedupes by change key at the earliest first-observed time, and binds to the current binding', () => {
+    const k = 'b'.repeat(64);
+    const out = foldLinkedProgress([lp(k, 3, 3, 'm_b'), lp(k, 2, 4, 'm_a'), lp('c'.repeat(64), 5)], CK, bHlc);
+    expect(out).toEqual([{ changeKey: k, firstObservedAt: iso(T0 + 2 * H) }, { changeKey: 'c'.repeat(64), firstObservedAt: iso(T0 + 5 * H) }]);
+    expect(foldLinkedProgress([lp(k, 2)], CK, hlc(99))).toEqual([]); // an older binding's change counts for nothing
+  });
+});
+
+describe('ChiefOfStaffStore — S12 check-event fields (§1, §6)', () => {
+  const base = { recordType: 'check-event', conversationKey: CK, verdict: 'moving', evidenceHash: SHA, evidenceIds: [], progressSeen: false, machine: 'm_a', at: iso(T0) };
+  it('keeps a wait facet from its closed list and refuses any other', () => {
+    expect(chiefOfStaffRecordStoreSchema.validate({ ...base, waitFacet: 'all-held' }, ctx())).toMatchObject({ waitFacet: 'all-held' });
+    expect(chiefOfStaffRecordStoreSchema.validate({ ...base, waitFacet: 'fix-in-progress' }, ctx())).toMatchObject({ waitFacet: 'fix-in-progress' });
+    expect(chiefOfStaffRecordStoreSchema.validate({ ...base, waitFacet: 'waiting' }, ctx())).toBeNull();
+    expect(chiefOfStaffRecordStoreSchema.validate(base, ctx())).not.toHaveProperty('waitFacet');
+  });
+  it('bounds progress evidence ids at 256 ids of 128 characters', () => {
+    const ids = (n: number, len = 10) => Array.from({ length: n }, (_, i) => `${i}`.padStart(len, 'x'));
+    expect(chiefOfStaffRecordStoreSchema.validate({ ...base, progressEvidenceIds: ids(256) }, ctx())).not.toBeNull();
+    expect(chiefOfStaffRecordStoreSchema.validate({ ...base, progressEvidenceIds: ids(257) }, ctx())).toBeNull();
+    expect(chiefOfStaffRecordStoreSchema.validate({ ...base, progressEvidenceIds: ids(1, 128) }, ctx())).not.toBeNull();
+    expect(chiefOfStaffRecordStoreSchema.validate({ ...base, progressEvidenceIds: ids(1, 129) }, ctx())).toBeNull();
+    expect(chiefOfStaffRecordStoreSchema.validate({ ...base, progressEvidenceTruncated: true }, ctx())).toMatchObject({ progressEvidenceTruncated: true });
+    expect(chiefOfStaffRecordStoreSchema.validate({ ...base, progressEvidenceTruncated: 'yes' }, ctx())).toBeNull();
+  });
+  it('boundProgressEvidenceIds keeps what fits and says when anything did not', () => {
+    expect(boundProgressEvidenceIds(['prs:o/r', 'done:a'])).toEqual({ ids: ['prs:o/r', 'done:a'], truncated: false });
+    expect(boundProgressEvidenceIds(['ok', 'x'.repeat(129)])).toEqual({ ids: ['ok'], truncated: true });
+    expect(boundProgressEvidenceIds(['x'.repeat(128)]).truncated).toBe(false);
+    const many = Array.from({ length: 257 }, (_, i) => `id${i}`);
+    expect(boundProgressEvidenceIds(many.slice(0, 256))).toMatchObject({ truncated: false });
+    expect(boundProgressEvidenceIds(many)).toMatchObject({ truncated: true });
+    expect(boundProgressEvidenceIds(many).ids).toHaveLength(256);
+  });
+});
+
+describe('ChiefOfStaffStore — S12 repeat-wake floor (§7)', () => {
+  const cfg = { checkCadenceHours: 24, maxRestartsWithoutProgress: 3, breakerRestartsPerWeek: 5 };
+  const momentum = { floorHours: 1, floorWakesPerWeek: 10 };
+  const attempt = (seq: number, h: number) => {
+    const k = `${CK}:1:${seq}`;
+    return [
+      entry(buildIntent({ conversationKey: CK, action: 'restart-inject', leaseEpoch: 1, sequence: seq, claimedAt: iso(T0 + h), machine: 'm_a', holderSignature: 's' }), hlc(h)),
+      entry(buildOutcome({ intentKey: k, transition: 'executing', writer: 'ownership-machine', machine: 'm_b', at: iso(T0 + h + 1) }), hlc(h + 1)),
+      entry(buildOutcome({ intentKey: k, transition: 'started', writer: 'ownership-machine', machine: 'm_b', at: iso(T0 + h + 2), runId: `r${seq}` }), hlc(h + 2)),
+    ];
+  };
+  let n = 0;
+  const linked = (h: number) => entry(buildLinkedProgressEvent(CK, hlc(1), { changeKey: (++n).toString(16).padStart(64, '0'), firstObservedAt: iso(T0 + h), attemptKey: null }, iso(T0 + h)), hlc(h + 3));
+  const now = new Date(T0 + 30 * H);
+
+  it('without Momentum (no floor config) a linked change is ignored: the full cadence holds', () => {
+    const st = foldProjectCheckState([...attempt(1, 0), linked(10 * 60_000)], CK, cfg, now);
+    expect(st.nextActionAllowedAt).toBe(iso(T0 + 24 * H)); expect(st.floorApplied).toBe(false); expect(st.lastLinkedProgressAt).toBeNull();
+  });
+  it('with a linked change since the last attempt, the next attempt is allowed one floor after it', () => {
+    const st = foldProjectCheckState([...attempt(1, 0), linked(10 * 60_000)], CK, { ...cfg, momentum }, now);
+    expect(st.nextActionAllowedAt).toBe(iso(T0 + H)); expect(st.floorApplied).toBe(true); expect(st.restartsWithoutProgress).toBe(0);
+  });
+  it('no linked change since the last attempt: no floor (the boundary is the attempt itself)', () => {
+    const st = foldProjectCheckState([linked(-60_000), ...attempt(1, 0)], CK, { ...cfg, momentum }, now);
+    expect(st.floorApplied).toBe(false); expect(st.nextActionAllowedAt).toBe(iso(T0 + 24 * H));
+  });
+  it('a linked change resets restartsWithoutProgress, as progressSeen does', () => {
+    const recs = [...attempt(1, 0), ...attempt(2, H), linked(2 * H)];
+    expect(foldProjectCheckState(recs, CK, cfg, now).restartsWithoutProgress).toBe(2);
+    expect(foldProjectCheckState(recs, CK, { ...cfg, momentum }, now).restartsWithoutProgress).toBe(0);
+  });
+  it('after a floor wake with no progress the next attempt waits the full cadence; doubling and the park are unchanged', () => {
+    const one = foldProjectCheckState([...attempt(1, 0), linked(10 * 60_000), ...attempt(2, H)], CK, { ...cfg, momentum }, now);
+    expect(one.floorApplied).toBe(false); expect(one.nextActionAllowedAt).toBe(iso(T0 + H + 24 * H)); expect(one.floorWakesInWindow).toBe(1);
+    const three = foldProjectCheckState([...attempt(1, 0), linked(10 * 60_000), ...attempt(2, H), ...attempt(3, 26 * H), ...attempt(4, 75 * H)], CK, { ...cfg, momentum }, new Date(T0 + 80 * H));
+    expect(three.restartsWithoutProgress).toBe(3); expect(three.parked).toBe(true);
+  });
+  it('a progress-followed attempt never counts toward the weekly breaker', () => {
+    const recs: UnionEntry[] = [];
+    for (let i = 1; i <= 6; i++) recs.push(...attempt(i, i * 2 * H), linked(i * 2 * H + 30 * 60_000));
+    expect(foldProjectCheckState(recs, CK, cfg, new Date(T0 + 20 * H)).breakerTripped).toBe(true); // without Momentum: as before
+    const st = foldProjectCheckState(recs, CK, { ...cfg, momentum }, new Date(T0 + 20 * H));
+    expect(st.breakerTripped).toBe(false); expect(st.restartsInWindow).toBe(0); expect(st.parked).toBe(false);
+  });
+  it('the weekly floor-wake cap: the eleventh floor-shortened wake falls back to the full cadence, and nothing parks', () => {
+    const recs: UnionEntry[] = [];
+    for (let i = 0; i <= 10; i++) recs.push(...attempt(i + 1, i * 2 * H), linked(i * 2 * H + 30 * 60_000));
+    const st = foldProjectCheckState(recs, CK, { ...cfg, momentum }, new Date(T0 + 21 * H));
+    expect(st.floorWakesInWindow).toBe(10); expect(st.floorApplied).toBe(false);
+    expect(st.nextActionAllowedAt).toBe(iso(T0 + 20 * H + 24 * H)); expect(st.parked).toBe(false); expect(st.breakerTripped).toBe(false);
+    const under = foldProjectCheckState(recs.slice(0, recs.length - 4), CK, { ...cfg, momentum }, new Date(T0 + 19 * H));
+    expect(under.floorWakesInWindow).toBe(9); expect(under.floorApplied).toBe(true);
+    expect(foldProjectCheckState(recs.slice(0, 8), CK, { ...cfg, momentum: { floorHours: 1, floorWakesPerWeek: 0 } }, now).floorApplied).toBe(false);
+  });
+  it('floor-shortened wakes older than 7 days leave the cap', () => {
+    const recs: UnionEntry[] = [];
+    for (let i = 0; i <= 10; i++) recs.push(...attempt(i + 1, i * 2 * H), linked(i * 2 * H + 30 * 60_000));
+    expect(foldProjectCheckState(recs, CK, { ...cfg, momentum }, new Date(T0 + 9 * 24 * H)).floorWakesInWindow).toBe(0);
+  });
+  it('the newest check\'s wait facet is reported, and an old facet does not stick', () => {
+    const c = (h: number, facet?: 'all-held') => entry(buildCheckEvent({ conversationKey: CK, verdict: 'moving', evidenceHash: SHA, evidenceIds: [], progressSeen: false, machine: 'm_a', at: iso(T0 + h), ...(facet ? { waitFacet: facet } : {}) }), hlc(h));
+    expect(foldProjectCheckState([c(0), c(H, 'all-held')], CK, cfg, now).lastWaitFacet).toBe('all-held');
+    expect(foldProjectCheckState([c(0, 'all-held'), c(H)], CK, cfg, now).lastWaitFacet).toBeNull();
   });
 });

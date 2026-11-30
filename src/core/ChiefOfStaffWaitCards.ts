@@ -52,6 +52,17 @@ export interface WaitCardsDeps {
   /** Create the card's conversation (idempotent; the key is derived from the card id). */
   ensureConversation?: (cardId: string) => void;
   log?: (event: string, detail: Record<string, unknown>) => void;
+  /**
+   * s12 §2b Admission: the project has a Project Momentum owner wait. Momentum asks the owner itself, so a legacy
+   * `answer` wait card still open for it is closed once (a confirm-done card is the loop's own and is unchanged).
+   * Absent or false: unchanged.
+   */
+  momentumOwnerWait?: (conversationKey: string) => boolean;
+  /**
+   * s12 Rollback: Project Momentum is switched off (`projectMomentum.enabled` false). Every Momentum owner card still
+   * open on the board is closed, on the agent's own evidence, with the feature-off text. Absent: never swept.
+   */
+  momentumOff?: () => boolean;
 }
 
 export interface WaitCardsSyncInput {
@@ -63,7 +74,7 @@ export interface WaitCardsSyncInput {
 
 export interface WaitCardsSyncResult { opened: string[]; edited: string[]; reopened: string[]; closed: string[]; skipped: Array<{ cardId: string; reason: string }> }
 
-interface SourceRec { ref: string; hlc: HlcTimestamp; kind: 'check' | 'lifecycle'; at: string; verdict?: CosVerdict; event?: string; by?: string; bindingHlc?: HlcTimestamp; note?: string; askId?: string; complete?: boolean; effective?: boolean }
+interface SourceRec { ref: string; hlc: HlcTimestamp; kind: 'check' | 'lifecycle'; at: string; verdict?: CosVerdict; event?: string; by?: string; bindingHlc?: HlcTimestamp; note?: string; askId?: string; complete?: boolean; effective?: boolean; waitFacet?: string }
 
 /**
  * Every Chief of Staff record per project that can open or clear a wait, oldest first by HLC, from one pass over
@@ -75,7 +86,7 @@ function sourcesByProject(union: UnionEntry[]): Map<string, SourceRec[]> {
     const d = e.data;
     if (typeof d.conversationKey !== 'string' || typeof d.recordKey !== 'string' || !isHlc(d.hlc)) continue;
     let rec: (SourceRec & { ck: string }) | null = null;
-    if (d.recordType === 'check-event') rec = { ck: d.conversationKey, ref: d.recordKey, hlc: d.hlc, kind: 'check', at: String(d.at ?? ''), verdict: d.verdict as CosVerdict, note: typeof d.note === 'string' ? d.note : undefined };
+    if (d.recordType === 'check-event') rec = { ck: d.conversationKey, ref: d.recordKey, hlc: d.hlc, kind: 'check', at: String(d.at ?? ''), verdict: d.verdict as CosVerdict, note: typeof d.note === 'string' ? d.note : undefined, ...(typeof d.waitFacet === 'string' ? { waitFacet: d.waitFacet } : {}) };
     else if (d.recordType === 'binding-lifecycle') rec = { ck: d.conversationKey, ref: d.recordKey, hlc: d.hlc, kind: 'lifecycle', at: String(d.at ?? ''), event: String(d.event ?? ''), by: String(d.by ?? ''), ...(isHlc(d.bindingHlc) ? { bindingHlc: d.bindingHlc } : {}),
       ...(typeof d.askId === 'string' ? { askId: d.askId } : {}), complete: typeof d.who === 'string' && typeof d.quote === 'string' && typeof d.messageRef === 'string' && /^\d{4}-\d{2}-\d{2}T/.test(String(d.at ?? '')) };
     if (!rec) continue;
@@ -109,7 +120,9 @@ function isHlc(v: unknown): v is HlcTimestamp {
  * owner pause written by the owner's own tap; a close of the CURRENT binding (an older binding's close does not count).
  */
 function clears(s: SourceRec, bindingHlc: HlcTimestamp | null): boolean {
-  if (s.kind === 'check') return !!s.verdict && s.verdict !== 'waiting-on-user' && s.verdict !== 'unknown';
+  // A check that carries a Project Momentum wait facet (s12 §1) says `moving` only because every step is waiting: it
+  // never clears a wait card (an owner wait is still owed, whatever the facet's verdict word).
+  if (s.kind === 'check') return !s.waitFacet && !!s.verdict && s.verdict !== 'waiting-on-user' && s.verdict !== 'unknown';
   if (s.event === 'owner-pause') return s.effective === true;
   if (s.event === 'closed' || s.event === 'owner-ask-completed') return !!bindingHlc && !!s.bindingHlc && compareHlc(s.bindingHlc, bindingHlc) === 0;
   return false;
@@ -172,8 +185,9 @@ export function resolveOwnerNeedsWaitIdentity(
 }
 
 /** The evidence a close rests on, in words, from the clearing record itself (so a retry writes the same text). */
-function clearingText(kind: 'closed' | 'paused' | 'parked' | 'verdict', rec: SourceRec): string {
+function clearingText(kind: 'closed' | 'paused' | 'parked' | 'verdict' | 'momentum', rec: SourceRec): string {
   const day = rec.at.slice(0, 10) || 'a recorded date';
+  if (kind === 'momentum') return 'Project Momentum now tracks this wait and asks you itself, with one direct step, only when you are really needed.';
   if (kind === 'closed') return `The project was closed on ${day}.`;
   if (kind === 'paused') return `You paused this project on ${day}.`;
   if (kind === 'parked') return 'The Chief of Staff parked this project; its own line in Needs you asks you to unpark it.';
@@ -309,7 +323,15 @@ export class ChiefOfStaffWaitCards {
   /** The Chief of Staff record a create was refused at, per project (machine-local brake: retried on a newer record only). */
   private refusedAt = new Map<string, string>();
 
+  /** A feature-off sweep left no open Momentum card (reset when Momentum is back on). */
+  private momentumSwept = false;
+
   constructor(private readonly d: WaitCardsDeps) {}
+
+  private momentumOwns(ck: string): boolean {
+    if (!this.d.momentumOwnerWait) return false;
+    try { return this.d.momentumOwnerWait(ck) === true; } catch { return false; } // @silent-fallback-ok: unreadable leaves the legacy card as it was
+  }
 
   private once(key: string, event: string, detail: Record<string, unknown>): void {
     if (this.logged.has(key)) return;
@@ -320,6 +342,19 @@ export class ChiefOfStaffWaitCards {
 
   sync(input: WaitCardsSyncInput): WaitCardsSyncResult {
     const out: WaitCardsSyncResult = { opened: [], edited: [], reopened: [], closed: [], skipped: [] };
+    // s12 Rollback: with Momentum off, its owner cards close (they are not the Chief of Staff's own cards, so this runs
+    // whatever `workBoard.chiefOfStaffCards` says). With none on the board it writes nothing.
+    let off = false;
+    try { off = this.d.momentumOff?.() === true; } catch { off = false; } // @silent-fallback-ok: an unreadable switch leaves Momentum's cards as they are
+    // One clean sweep is remembered (machine-local): the board is scanned again only once Momentum has been back on.
+    if (!off) this.momentumSwept = false;
+    else if (!this.momentumSwept) {
+      try {
+        const r = momentumCardOps(this.d.board).sweepFeatureOff();
+        out.closed.push(...r.closed);
+        if (r.failed === 0 && r.scanned) this.momentumSwept = true;
+      } catch (err) { this.once('momentum-sweep', 'cos-momentum-card-sweep-failed', { error: (err as Error)?.message }); } // @silent-fallback-ok: retried at the next sync
+    }
     if (!this.d.enabled()) return out;
     const svc = this.d.board();
     if (!svc) return out;
@@ -343,7 +378,7 @@ export class ChiefOfStaffWaitCards {
     const st = input.states.get(ck) ?? null;
     // What the newest record says. `unknown`, or a project this read cannot see, changes nothing (absence is not evidence).
     let wait: { kind: WaitKind } | null = null;
-    let clearing: 'closed' | 'paused' | 'parked' | 'verdict' | null = null;
+    let clearing: 'closed' | 'paused' | 'parked' | 'verdict' | 'momentum' | null = null;
     if (bs.closed) clearing = 'closed';
     else if (bs.pausedBy) clearing = 'paused';
     else if (!project || !st || !st.lastVerdict || st.lastVerdict === 'unknown') return;
@@ -352,7 +387,11 @@ export class ChiefOfStaffWaitCards {
       const det = project.doneDefinition.filter((i) => i.kind === 'deterministic');
       const allPass = det.length === 0 || (st.lastDoneItems !== null && det.every((i) => st.lastDoneItems![i.id] === 'pass'));
       wait = { kind: allPass && project.doneDefinition.some((i) => i.kind === 'judgment') ? 'confirm' : 'answer' };
+      // s12 §2b: a project with a Momentum owner wait gets Momentum's own card; the legacy answer card closes once.
+      if (wait.kind === 'answer' && this.momentumOwns(ck)) { wait = null; clearing = 'momentum'; }
     } else clearing = 'verdict';
+    // s12 §2b: the feature turned on while a legacy answer card was open (the verdict now reads moving with the owner facet).
+    if (clearing === 'verdict' && this.momentumOwns(ck)) clearing = 'momentum';
 
     const v = svc.view(cardId);
     const exists = svc.recordsOf(cardId).length > 0;
@@ -438,7 +477,7 @@ export class ChiefOfStaffWaitCards {
       // wait, or after the wait's own start once the mirror already moved past the close; and after any reopen.
       const startHlc = card.mirror?.cleared ? (sources.find((s) => s.ref === card.mirror!.waitRef)?.hlc ?? card.mirror.hlc) : (card.mirror?.hlc ?? null);
       const after = (h: HlcTimestamp) => (!startHlc || compareHlc(h, startHlc) > 0) && (!lastReopen || compareHlc(h, lastReopen) > 0);
-      const clearRec = clearing === 'parked'
+      const clearRec = clearing === 'parked' || clearing === 'momentum'
         ? (after(newest.hlc) ? newest : null)
         : sources.find((s) => clears(s, bs.bindingHlc) && after(s.hlc)) ?? null;
       if (!clearRec) return; // nothing newer than the reopen yet: the next clearing record closes it
@@ -458,4 +497,132 @@ export class ChiefOfStaffWaitCards {
       if (!m.ok) this.once(`${ck}:mirror:${m.error}`, 'cos-wait-card-close-refused', { conversationKey: ck, step: 'mirror', reason: m.error });
     }
   }
+}
+
+// ── Project Momentum owner cards (docs/specs/project-momentum-s12-states.md §2b) ──────────────────────────────────
+
+/** The one done item a Momentum card carries: the agent certifies it only from the judge's look. */
+export const MOMENTUM_CARD_ITEM = 'momentum-owner-step';
+const MOMENTUM_DONE_QUESTION = 'Tap Done once you have done this step.';
+const MOMENTUM_NOT_DONE_QUESTION = 'That step does not read as done yet. Tap Done again once it is.';
+
+/**
+ * A Momentum owner card's text: the existing `answer` kind, with the need text the judge's one validated instruction
+ * line (inert, credential-scrubbed). Never "open the dashboard", never the session's objective text.
+ */
+export function composeMomentumOwnerCard(projectTitle: string, instruction: string, scrub: (t: string) => string = (t) => t): { title: string; need: string; recommendation: string; whyYou: string; brief: WaitCardBrief } {
+  const step = inertText(scrub(instruction)).slice(0, 200) || 'One step needs you.';
+  const name = inertText(projectTitle).slice(0, 120) || 'A project';
+  return {
+    title: `${name} needs one step from you`.slice(0, 300),
+    need: step,
+    recommendation: 'Do the step, then tap Done. The agent checks it and the project carries on.',
+    whyYou: 'Only you can do this step. Everything an agent can do or decide is handled without you.',
+    brief: { ask: step },
+  };
+}
+
+export interface MomentumCardOps {
+  /** Open the card (server-owned, carried by the owner) and ask the one Done question. */
+  open(input: { boardCardId: string; conversationKey: string; projectTitle: string; instruction: string }): { ok: true } | { ok: false; error: string };
+  /** Close the card on the agent's own evidence (the wait ended, or it is no longer eligible). Idempotent per tag. */
+  close(boardCardId: string, text: string, tag: string): { ok: boolean; error?: string };
+  /** The owner's Done taps (answers to the card's questions), oldest first. */
+  doneTaps(boardCardId: string): Array<{ tapId: string; at: number }>;
+  /** After a look that read unresolved: say so, and ask for Done again. */
+  notDoneYet(boardCardId: string): { ok: boolean; error?: string };
+  /** The card exists and is not finished, removed, held or archived by a person. */
+  isOpen(boardCardId: string): boolean;
+  /** Why a card that is no longer open closed: the feature-off sweep, the agent's own close, or a person. Null: still open. */
+  closedHow(boardCardId: string): 'feature-off' | 'agent' | 'person' | null;
+  /** Close every Momentum card still open (the feature was switched off): the closed card ids, how many closes failed, and whether the board could be read. */
+  sweepFeatureOff(): { closed: string[]; failed: number; scanned: boolean };
+}
+
+/** The evidence a feature-off close carries (also how the next pass recognises it and records `feature-off`). */
+export const MOMENTUM_FEATURE_OFF_TEXT = 'Project Momentum was switched off, so this step is no longer tracked here.';
+const MOMENTUM_COVER_PREFIX = 'cos:waiting:momentum-owner:';
+
+/** The Momentum cards on the Work Board, through the existing Needs-you path the legacy wait cards feed. */
+export function momentumCardOps(board: () => WorkBoardService | null, scrub: (t: string) => string = (t) => t): MomentumCardOps {
+  const svc = () => { const b = board(); if (!b) throw new Error('board-unavailable'); return b; };
+  return {
+    open(input) {
+      let b: WorkBoardService;
+      try { b = svc(); } catch { return { ok: false, error: 'board-unavailable' }; } // @silent-fallback-ok: no board is a refusal the pass logs and retries
+      if (b.atSoftBudget()) return { ok: false, error: 'soft-open-cards' };
+      const text = composeMomentumOwnerCard(input.projectTitle, input.instruction, scrub);
+      const r = b.createCard(SERVER, {
+        ...text, doneWhen: [{ id: MOMENTUM_CARD_ITEM, text: 'The step reads as done at the agent\'s next look.', certify: 'agent-may-certify' }],
+        carrier: 'owner', outward: false, links: [], projectKey: input.conversationKey, covers: [`cos:waiting:momentum-owner:${input.conversationKey}`],
+      }, { cardId: input.boardCardId, counted: true });
+      if (!r.ok) return { ok: false, error: r.error };
+      const q = b.setWaitingOn(SERVER, input.boardCardId, { principal: 'owner', question: { text: MOMENTUM_DONE_QUESTION } });
+      if (!q.ok) return { ok: false, error: `question:${q.error}` };
+      return { ok: true };
+    },
+    close(boardCardId, text, tag) {
+      let b: WorkBoardService;
+      try { b = svc(); } catch { return { ok: false, error: 'board-unavailable' }; } // @silent-fallback-ok: no board is a refusal the pass logs and retries
+      const v = b.view(boardCardId);
+      if (!v?.card.created) return { ok: true };
+      if (v.card.done || v.card.currentClaim || v.card.redacted) return { ok: true };
+      const t = createHash('sha256').update(tag).digest('hex').slice(0, 16);
+      if (!v.card.evidence.some((e) => e.itemId === MOMENTUM_CARD_ITEM && e.counts)) {
+        const e = b.addEvidence(SERVER, boardCardId, { itemId: MOMENTUM_CARD_ITEM, text }, { recordKey: `wc:${boardCardId}:v:mo-${t}` });
+        if (!e.ok) return { ok: false, error: e.error };
+      }
+      const c = b.claimDone(SERVER, boardCardId, { recordKey: `wc:${boardCardId}:c:mo-${t}` });
+      return c.ok ? { ok: true } : { ok: false, error: c.error };
+    },
+    doneTaps(boardCardId) {
+      let b: WorkBoardService;
+      try { b = svc(); } catch { return []; } // @silent-fallback-ok: no board reads no taps; they are read at the next pass
+      const v = b.view(boardCardId);
+      if (!v?.card.created) return [];
+      return v.card.taps.filter((t) => t.action === 'answer' && t.by.kind === 'person').map((t) => ({ tapId: t.id, at: Date.parse(t.at) })).filter((t) => Number.isFinite(t.at)).sort((x, y) => x.at - y.at);
+    },
+    notDoneYet(boardCardId) {
+      let b: WorkBoardService;
+      try { b = svc(); } catch { return { ok: false, error: 'board-unavailable' }; } // @silent-fallback-ok: no board is a refusal the pass logs and retries
+      const v = b.view(boardCardId);
+      if (!v?.card.created || v.card.openQuestion) return { ok: true };
+      const q = b.setWaitingOn(SERVER, boardCardId, { principal: 'owner', question: { text: MOMENTUM_NOT_DONE_QUESTION } });
+      return q.ok ? { ok: true } : { ok: false, error: q.error };
+    },
+    isOpen(boardCardId) {
+      let b: WorkBoardService;
+      try { b = svc(); } catch { return false; } // @silent-fallback-ok: no board reads as no open card
+      const v = b.view(boardCardId);
+      return !!v?.card.created && !v.card.done && !v.card.currentClaim && !v.card.redacted && v.card.archives.length === 0 && v.card.holds.length === 0;
+    },
+    closedHow(boardCardId) {
+      let b: WorkBoardService;
+      try { b = svc(); } catch { return null; } // @silent-fallback-ok: no board: unknown, the record stays as it is
+      const v = b.view(boardCardId);
+      if (!v?.card.created) return null;
+      const open = !v.card.done && !v.card.currentClaim && !v.card.redacted && v.card.archives.length === 0 && v.card.holds.length === 0;
+      if (open) return null;
+      if (v.card.evidence.some((e) => e.itemId === MOMENTUM_CARD_ITEM && e.counts && e.text === MOMENTUM_FEATURE_OFF_TEXT)) return 'feature-off';
+      if (v.card.redacted || v.card.archives.length || v.card.holds.length) return 'person';
+      return 'agent';
+    },
+    sweepFeatureOff() {
+      let b: WorkBoardService;
+      try { b = svc(); } catch { return { closed: [], failed: 0, scanned: false }; } // @silent-fallback-ok: no board: nothing swept, tried again next sync
+      const ids = new Set<string>();
+      for (const e of b.entries()) {
+        const d = e.data;
+        if (d.recordType === 'created' && typeof d.cardId === 'string' && Array.isArray(d.covers) && (d.covers as unknown[]).some((c) => typeof c === 'string' && c.startsWith(MOMENTUM_COVER_PREFIX))) ids.add(d.cardId);
+      }
+      const closed: string[] = []; let failed = 0;
+      for (const id of ids) {
+        const v = b.view(id);
+        if (!v?.card.created || v.card.done || v.card.currentClaim || v.card.redacted || v.card.archives.length || v.card.holds.length) continue; // a person's word wins
+        const r = this.close(id, MOMENTUM_FEATURE_OFF_TEXT, `${id}|feature-off`);
+        if (r.ok) closed.push(id); else failed++;
+      }
+      return { closed, failed, scanned: true };
+    },
+  };
 }

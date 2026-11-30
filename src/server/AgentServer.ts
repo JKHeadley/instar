@@ -1993,6 +1993,19 @@ export class AgentServer {
     diskSteward?: () => import('./diskStewardRoutes.js').DiskStewardRouteDeps | null;
     /** Owned-repository registry (docs/specs/no-data-loss-on-machine-death.md §1.7): GET /repos. */
     ownedRepos?: () => import('./ownedRepoRoutes.js').OwnedRepoRouteDeps | null;
+    /** Project Momentum complete union read (docs/specs/project-momentum-registry-additions.md §1); absent ⇒ the read route answers incomplete. */
+    projectMomentumUnion?: () => import('../core/ProjectMomentumUnion.js').MomentumUnionRead;
+    /** Project Momentum wait-check service (spec §4.2); absent while the feature is off. */
+    projectMomentumWaitCheck?: import('../core/MomentumWaitCheckService.js').MomentumWaitCheckService;
+    /** Project Momentum judge (spec §5); absent while the feature is off. */
+    projectMomentumJudge?: import('../core/MomentumJudgeService.js').MomentumJudgeService;
+    /** Project Momentum typed checks (spec §5.2); absent while the feature is off. */
+    projectMomentumChecks?: import('../core/MomentumCheckService.js').MomentumCheckService;
+    projectMomentumApplyWake?: (key: string, plan: import('../core/MomentumStopgapBridge.js').WakeRequestPlan) => { outcome: string };
+    /** Project Momentum S12b's owner-wait and agent-fixable pass (acknowledgement routes); absent unless built. */
+    projectMomentumOwnerFix?: import('../core/MomentumOwnerFixService.js').MomentumOwnerFixService;
+    /** Project Momentum S12b version gate (every pool machine on the S12b build); absent: closed. */
+    projectMomentumS12bGateOpen?: () => boolean;
     /** identity-security piece 2b: the owner record on this machine (GET /owner-record). */
     ownerRecord?: () => import('./ownerRecordRoutes.js').OwnerRecordRouteDeps | null;
     /** Work Board (docs/specs/work-board-asks.md): the runtime (null while off) and the seams it reads late. */
@@ -7280,6 +7293,13 @@ export class AgentServer {
       agentWorktreeReaper: options.agentWorktreeReaper ?? null,
       diskSteward: options.diskSteward ?? null,
       ownedRepos: options.ownedRepos ?? null,
+      projectMomentumUnion: options.projectMomentumUnion ?? null,
+      projectMomentumWaitCheck: options.projectMomentumWaitCheck ?? null,
+      projectMomentumJudge: options.projectMomentumJudge ?? null,
+      projectMomentumChecks: options.projectMomentumChecks ?? null,
+      projectMomentumApplyWake: options.projectMomentumApplyWake ?? null,
+      projectMomentumOwnerFix: options.projectMomentumOwnerFix ?? null,
+      projectMomentumS12bGateOpen: options.projectMomentumS12bGateOpen ?? null,
       ownerRecord: options.ownerRecord ?? null,
       workBoard: options.workBoard ?? null,
       workBoardLate: options.workBoardLate ?? null,
