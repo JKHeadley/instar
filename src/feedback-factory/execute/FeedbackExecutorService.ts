@@ -196,6 +196,9 @@ export const UNPARSEABLE_REVIEW_REASKS = 2;
 /** Consecutive failed close attempts before one degradation report (spec §3). */
 export const REVIEW_FAILED_CLOSE_REPORT_AFTER = 3;
 
+/** How long a queue-link remote read that found no GitHub slug is trusted before it is read again. */
+const LINK_SLUG_RETRY_MS = 5 * 60_000;
+
 const PR_BODY_FOOTER = '🤖 Generated with [Claude Code](https://claude.com/claude-code)';
 
 /** Which preparation step a (scrubbed) failure message points at; an id-shaped value the audit keeps. */
@@ -240,6 +243,9 @@ export class FeedbackExecutorService {
   private running = false;
   private lastStartedAt = 0;
   private availability: ExecutorAvailability | null = null;
+  /** The origin remote's slug for queue links, read when no availability check has run (see slugForLinks); slug null = not a GitHub remote / unreadable, re-read after LINK_SLUG_RETRY_MS. */
+  private linkSlug: { repo: string; slug: string | null; at: number } | null = null;
+  private linkSlugReading = false;
 
   constructor(private readonly opts: FeedbackExecutorServiceOptions) {
     this.now = opts.clock ?? Date.now;
@@ -2327,17 +2333,52 @@ export class FeedbackExecutorService {
     return ['claimed', 'running', 'verifying', 'pr-open', 'spec-pr-open', 'merge-armed'].includes(latest.state);
   }
 
-  /** Queue execution state + PR link for an item (feeds the triage queue). */
-  executionStateFor(initiativeId: string): { state: string; prLink: string | null } {
+  /**
+   * The slug queue links use: the last availability check's, else the source repository's origin
+   * remote read directly (the fallback disarm and the stop paths already use), so open fixes keep
+   * their link after a restart or an availability reset instead of waiting for the next tick.
+   * The real port reads the remote with a short synchronous `git remote get-url` (it is async only
+   * in signature), so the first queue read after a reset runs that one git command on the request
+   * path; its answer is stored in the promise callback, so that read itself still has no link and
+   * the dashboard names it "could not check", never nothing waiting. The answer is cached, a
+   * non-GitHub or unreadable remote too, for LINK_SLUG_RETRY_MS, so a queue read never re-runs git
+   * each time.
+   */
+  private slugForLinks(): string | null {
+    const known = this.availability?.slug;
+    if (known) return known;
+    const repo = this.opts.config().sourceRepoPath;
+    if (!repo) return null;
+    const cached = this.linkSlug?.repo === repo ? this.linkSlug : null;
+    if (cached && (cached.slug !== null || this.now() - cached.at < LINK_SLUG_RETRY_MS)) return cached.slug;
+    if (!this.linkSlugReading) {
+      this.linkSlugReading = true;
+      const at = this.now();
+      void this.opts.git.githubRemote(repo).then(
+        (r) => { this.linkSlugReading = false; this.linkSlug = { repo, slug: r?.slug ?? null, at }; },
+        () => { this.linkSlugReading = false; this.linkSlug = { repo, slug: null, at }; /* @silent-fallback-ok: the link stays null (shown as could-not-check); re-read after LINK_SLUG_RETRY_MS */ },
+      );
+    }
+    return cached ? cached.slug : null;
+  }
+
+  /**
+   * Queue execution state + PR link for an item (feeds the triage queue). `reviewFailed`: the
+   * current head failed the independent review, so the PR is not waiting for the owner's approval.
+   */
+  executionStateFor(initiativeId: string): { state: string; prLink: string | null; reviewFailed: boolean } {
     const latest = this.opts.store.latestFor(initiativeId);
-    if (!latest) return { state: 'queued', prLink: null };
-    const slug = this.availability?.slug;
+    if (!latest) return { state: 'queued', prLink: null, reviewFailed: false };
+    const slug = latest.prNumber ? this.slugForLinks() : null;
     const prLink = latest.prNumber && slug ? `https://github.com/${slug}/pull/${latest.prNumber}` : null;
     const map: Record<ExecutionState, string> = {
       claimed: 'running', running: 'running', verifying: 'running', 'pr-open': 'pr-open', 'spec-pr-open': 'spec-pr-open', 'merge-armed': 'pr-open',
       merged: 'merged', failed: 'failed', 'not-reproducible': 'failed', held: 'failed', stopped: 'queued', 'would-start': 'queued',
     };
-    return { state: map[latest.state] ?? 'queued', prLink };
+    // The verdict at the current head only: the `review-failed:*` reason is not cleared by a later
+    // pass, a reviewer-away retry or a code-owned wait, so it cannot say what the head is now.
+    const reviewFailed = latest.reviewVerdict === 'fail' && latest.reviewSha !== null && latest.reviewSha === latest.headSha;
+    return { state: map[latest.state] ?? 'queued', prLink, reviewFailed };
   }
 
   summary(): Record<string, unknown> {

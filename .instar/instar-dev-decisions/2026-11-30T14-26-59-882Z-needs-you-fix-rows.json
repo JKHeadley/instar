@@ -1,0 +1,140 @@
+{
+  "ts": "2026-11-30T14:26:59.882Z",
+  "slug": "needs-you-fix-rows",
+  "headCommit": "b76937263208226e131e25d3109bccd19602fdae",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 6,
+  "loc": 100,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "dashboard/console/development-model.js",
+      "dashboard/console/needs-model.js",
+      "src/data/awareness/feedback-fix-approval-rows.md",
+      "src/feedback-factory/execute/FeedbackExecutorService.ts",
+      "src/feedback-factory/triage/FeedbackTriageService.ts",
+      "src/server/CapabilityIndex.ts"
+    ],
+    "addedLines": 85,
+    "deletedLines": 15
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "The dashboard action list stops treating failed reviews and unpublished fixes as owner decisions.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-11-30T14-26-14-336Z-needs-you-fix-rows-aed6ff02.json",
+      "hash": "f7ed02043db2abd3bf2a52be85eb131b6122dd32",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/needs-you-fix-rows.md",
+      "hash": "e4a9d814213c842ceeb221924976852b44d57fe9",
+      "stagedHash": "e4a9d814213c842ceeb221924976852b44d57fe9"
+    },
+    "spec": null,
+    "template": "a33b7e354c2b936bb350305efddc4de1f6e1d658",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 866
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 1570
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 513
+      },
+      "4. Signal vs authority compliance": {
+        "present": true,
+        "chars": 397
+      },
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 259
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 1453
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 668
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 793
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 239
+      },
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 539
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 2458
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 1844
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "dashboard/console/development-model.js",
+        "added": 26,
+        "deleted": 5,
+        "baseBlob": "e6dce63fc04a1e50666fad0c9e3875ee1b55420b",
+        "stagedBlob": "30ad60c6819b276166a602ae534b424485d21e1a"
+      },
+      {
+        "path": "dashboard/console/needs-model.js",
+        "added": 6,
+        "deleted": 2,
+        "baseBlob": "25abb570b4d0f3b7ac451aadf741a0b1bc495fec",
+        "stagedBlob": "25f9c1debbf5713872e700d4866c9cea4fbb429b"
+      },
+      {
+        "path": "src/data/awareness/feedback-fix-approval-rows.md",
+        "added": 4,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "9484214e9c0362585bc5ed206cd68ab91773c11a"
+      },
+      {
+        "path": "src/feedback-factory/execute/FeedbackExecutorService.ts",
+        "added": 46,
+        "deleted": 5,
+        "baseBlob": "0e18b1304ca5a8fa439fdd0c824878c9a391442d",
+        "stagedBlob": "2551af6310c960dae5a0b085ed6944a0392697ee"
+      },
+      {
+        "path": "src/feedback-factory/triage/FeedbackTriageService.ts",
+        "added": 2,
+        "deleted": 2,
+        "baseBlob": "94f8f030cd8b66deb9254380876bdfcc1c6595ce",
+        "stagedBlob": "3da73b47c5d81a458dffc256eb649251f8fe8974"
+      },
+      {
+        "path": "src/server/CapabilityIndex.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "a6fad87cda1a0ebe72c9af59a544100846ea4221",
+        "stagedBlob": "ad014397e08e0cae973baadbd37f6b2552a1cb0e"
+      }
+    ]
+  }
+}

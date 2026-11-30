@@ -483,7 +483,14 @@ describe('verification and publication', () => {
     // Clones are removed after publication.
     expect(fs.existsSync(row.workspace!)).toBe(false);
     expect(fs.existsSync(row.publishClone!)).toBe(false);
-    expect(h.exec.executionStateFor(initiativeId)).toEqual({ state: 'pr-open', prLink: 'https://github.com/owner/repo/pull/100' });
+    expect(h.exec.executionStateFor(initiativeId)).toEqual({ state: 'pr-open', prLink: 'https://github.com/owner/repo/pull/100', reviewFailed: false });
+    // After a restart (no availability check yet) the link comes from the source repository's origin
+    // remote, read synchronously on the queue request the first time: null only until that read answers, never until the next tick.
+    (h.exec as unknown as { availability: unknown }).availability = null;
+    expect(h.exec.executionStateFor(initiativeId).prLink).toBeNull();
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(h.exec.executionStateFor(initiativeId)).toEqual({ state: 'pr-open', prLink: 'https://github.com/owner/repo/pull/100', reviewFailed: false });
+    expect(h.service.queue().find((i) => i.initiativeId === initiativeId)).toMatchObject({ executionState: 'pr-open', prLink: 'https://github.com/owner/repo/pull/100', reviewFailed: false });
   });
 
   it('a test that passes at base fails the check (the fix proved nothing)', async () => {

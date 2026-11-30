@@ -378,6 +378,45 @@ describe('needs read: the owner', () => {
     expect(a.sources.some((s) => s.id === 'feedback')).toBe(false);
   });
 
+  describe('fixes waiting on GitHub (feedback source)', () => {
+    const watcherBody = { lastTickAt: NOW - 60000, lastSuccessfulListAt: NOW - 60000, breaker: { open: false }, invariantOk: true, gate: { rollback: [] }, snapshot: { at: NOW - 60000, entries: [] }, episodes: [], armed: [], armedCount: 0, stuckRed: [] };
+    const withQueue = (items: unknown[]) => composer({ '/green-pr-automerge': { status: 200, body: watcherBody }, '/feedback-factory/triage/queue': { status: 200, body: { items } } }).owner();
+    const LINK = 'https://github.com/owner/repo/pull/100';
+    const fixRows = (a: { items: Array<{ source: string; title: string }> }) => a.items.filter((i) => i.source === 'feedback');
+
+    it('an open fix with its link is one item, and the source is complete', async () => {
+      const a = await withQueue([{ rank: 1, initiativeId: 'i1', executionState: 'pr-open', prLink: LINK, reviewFailed: false }]);
+      expect(fixRows(a).map((i) => i.title)).toEqual(['A fix is waiting for your approval on GitHub.']);
+      expect(a.couldNotCheck).not.toContain(NEED_SOURCE_LABELS.feedback);
+    });
+
+    it('an open fix whose link is not known yet is "could not check", never no row and complete', async () => {
+      const a = await withQueue([{ rank: 1, initiativeId: 'i1', executionState: 'pr-open', prLink: null, reviewFailed: false }]);
+      expect(fixRows(a)).toEqual([]);
+      expect(a.couldNotCheck).toContain(NEED_SOURCE_LABELS.feedback);
+      expect(a.complete).toBe(false);
+      expect(a.sources.find((s) => s.id === 'feedback')?.state).toBe('failed');
+    });
+
+    it('a linked fix is still listed beside an unlinked one, and the source is still named as could not check', async () => {
+      const a = await withQueue([
+        { rank: 1, initiativeId: 'i1', executionState: 'pr-open', prLink: LINK, reviewFailed: false },
+        { rank: 2, initiativeId: 'i2', executionState: 'spec-pr-open', prLink: null, reviewFailed: false },
+      ]);
+      expect(fixRows(a)).toHaveLength(1);
+      expect(a.couldNotCheck).toContain(NEED_SOURCE_LABELS.feedback);
+    });
+
+    it('a fix that failed its review is not listed as waiting for approval, with or without its link', async () => {
+      const a = await withQueue([
+        { rank: 1, initiativeId: 'i1', executionState: 'pr-open', prLink: LINK, reviewFailed: true },
+        { rank: 2, initiativeId: 'i2', executionState: 'pr-open', prLink: null, reviewFailed: true },
+      ]);
+      expect(fixRows(a)).toEqual([]);
+      expect(a.couldNotCheck).not.toContain(NEED_SOURCE_LABELS.feedback);
+    });
+  });
+
   it('scrubs a credential out of a row before any screen sees it', async () => {
     const a = await composer({ '/attention?scope=pool&status=OPEN': attention([{ id: 'x', status: 'OPEN', priority: 'URGENT', category: 'decision', title: 'Token sk-ant-api03-ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghij0123456789 leaked', updatedAt: iso(-1) }]) }).owner();
     expect(JSON.stringify(a.items)).not.toContain('sk-ant-api03-ABCDEFGHIJ');

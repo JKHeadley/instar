@@ -3,7 +3,7 @@
 // and every state's own page leads with it, so neither can miss one. Pure: it reads nothing itself and touches no DOM. Rows are built with
 // each page's own model, so Home and the page cannot disagree.
 
-import { buildShipping, stoppedLead, operatorTodos, sourceState, agentOwnedStop } from './development-model.js';
+import { buildShipping, stoppedLead, operatorTodos, sourceState, agentOwnedStop, fixesWithoutLink } from './development-model.js';
 import { buildAccountsPage } from './accounts-model.js';
 import { pairingModel, waitingCards } from './agents-model.js';
 import { buildTrustRequests } from './allowed-model.js';
@@ -135,7 +135,9 @@ export const NEED_SOURCES = [
   // Four reads, on a slower beat, and only where the merge watcher says this is a maintainer's agent.
   { id: 'feedback', page: 'work/development', everyTicks: 4, when: (known) => sourceState(known.merging && known.merging.results && known.merging.results.watcher) === 'ok',
     reads: { readiness: '/feedback-factory/readiness-authorities/proposal', triageProposal: '/feedback-factory/triage/authority/proposal', execute: '/feedback-factory/execute/status', queue: '/feedback-factory/triage/queue' },
-    rows: (r) => operatorTodos(r).map((t, i) => row(`feedback:${t.action || t.kind}:${i}`, t.sentence, t.detail, '#/work/development?s=feedback')) },
+    rows: (r) => operatorTodos(r).map((t, i) => row(`feedback:${t.action || t.kind}:${i}`, t.sentence, t.detail, '#/work/development?s=feedback')),
+    // An open fix whose GitHub link is not known yet cannot be listed, so this source could not check everything.
+    incomplete: (r) => sourceState(r.queue) === 'ok' && fixesWithoutLink(r.queue.data).length > 0 },
   { id: 'accounts', page: 'capacity/accounts', reads: { pool: '/subscription-pool?scope=pool', relogin: '/subscription-relogin?scope=pool' },
     rows: ({ pool, relogin }, now) => {
       const episodes = relogin.ok && Array.isArray(relogin.data && relogin.data.episodes) ? relogin.data.episodes : [];
@@ -319,6 +321,8 @@ export function surfacedNeeds(known, now = Date.now(), graceMs = 120000, { raw =
     k.rows = rows;
     k.rowsAt = now;
     add(s.id, rows);
+    // Rows that were read, but the source says part of it could not be checked: keep the rows, name the source.
+    if (typeof s.incomplete === 'function' && s.incomplete(k.results)) out.failed.push(s.id);
   }
   if (!raw) out.rows = linkCoveredRows(out.rows);
   return out;
