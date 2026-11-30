@@ -1237,17 +1237,25 @@ export async function wakeup(options: WakeupOptions): Promise<void> {
     process.exit(1);
   }
   const signingKeyPem = fs.readFileSync(signingKeyPath, 'utf-8');
-  const { signRequest } = await import('../server/machineAuth.js');
+  const { signedMachineFetch, configureMachineAuthRetryRecorder } = await import('../server/machineAuth.js');
+  // The CLI's retries go to the same record file as the server's (spec §2.7), so the
+  // handoff drill sees this side's refusals and retries too.
+  const retryLogPath = path.join(config.projectDir, 'logs', 'machine-auth-retries.jsonl');
+  configureMachineAuthRetryRecorder((row) => {
+    try { fs.mkdirSync(path.dirname(retryLogPath), { recursive: true }); fs.appendFileSync(retryLogPath, JSON.stringify({ ...row, source: 'cli' }) + '\n'); }
+    catch { /* @silent-fallback-ok: the retry record is evidence only; a failed append never changes the handoff */ }
+  });
+  // The awake machine's key, from the registry this command already read: it verifies a
+  // signed sequence refusal so each step is retried once (anti-replay-sender-retry rows 14-15).
+  const awakePeer = { machineId: awake.machineId, publicKeyPem: mgr.getSigningPublicKeyPem(awake.machineId) ?? '' };
   const { sign: signData } = await import('../core/MachineIdentity.js');
 
   try {
     // Step 1: Get challenge from the awake machine
-    const challengeHeaders = signRequest(identity.machineId, signingKeyPem, {}, 1);
-    const challengeResp = await fetch(`${serverUrl}/api/handoff/challenge`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', ...challengeHeaders },
-      body: JSON.stringify({}),
-      signal: AbortSignal.timeout(10_000),
+    const { response: challengeResp } = await signedMachineFetch({
+      url: `${serverUrl}/api/handoff/challenge`,
+      selfMachineId: identity.machineId, signingKeyPem, expectedPeer: awakePeer,
+      build: () => ({ body: {} }), attemptTimeoutMs: 10_000,
     });
 
     if (!challengeResp.ok) {
@@ -1268,13 +1276,11 @@ export async function wakeup(options: WakeupOptions): Promise<void> {
     const challengeMessage = `${challenge}|${identity.machineId}|${awake.machineId}|${bodyHash}`;
     const challengeSignature = signData(challengeMessage, signingKeyPem);
     const handoffBody = { challenge, challengeSignature };
-    const handoffHeaders = signRequest(identity.machineId, signingKeyPem, handoffBody, 2);
-
-    const handoffResp = await fetch(`${serverUrl}/api/handoff/request`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', ...handoffHeaders },
-      body: JSON.stringify(handoffBody),
-      signal: AbortSignal.timeout(15_000),
+    // A refused request never reaches the route, so the challenge is still unspent on the retry.
+    const { response: handoffResp } = await signedMachineFetch({
+      url: `${serverUrl}/api/handoff/request`,
+      selfMachineId: identity.machineId, signingKeyPem, expectedPeer: awakePeer,
+      build: () => ({ body: handoffBody }), attemptTimeoutMs: 15_000,
     });
 
     if (!handoffResp.ok) {

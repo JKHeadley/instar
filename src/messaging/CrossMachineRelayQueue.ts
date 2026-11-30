@@ -15,7 +15,7 @@
 
 import type { MessageEnvelope } from './types.js';
 import { machineRelayBody, GENERATION_RELAY_MACHINE_PATH, RELAY_MACHINE_PATH } from './types.js';
-import { verifyRelayAnswer, type RelayAnswer } from '../server/machineAuth.js';
+import { verifyRelayAnswer, type RelayAnswer, signedMachineFetch } from '../server/machineAuth.js';
 
 export const RELAY_ATTEMPT_TIMEOUT_MS = 10_000;
 
@@ -33,8 +33,9 @@ export interface CrossMachineRelayQueueDeps {
   addressesFor: (machineId: string) => string[];
   /** Re-sign the envelope for this attempt (fresh timestamp + current age). */
   resignForAttempt: (envelope: MessageEnvelope) => void;
-  /** Machine-auth request headers for this body. */
-  signRequestHeaders: (body: unknown) => Record<string, string>;
+  /** This machine's signing key: every attempt is signed by signedMachineFetch
+   *  (anti-replay-sender-retry), which retries once on a signed sequence refusal. */
+  signingKeyPem: string;
   /** The target's signing public key, or null when unknown. */
   peerPublicKey: (machineId: string) => string | null;
   /** The pass ended: persist the phase, notify. Never throws. */
@@ -106,20 +107,25 @@ export class CrossMachineRelayQueue {
     let timedOut = false;
     let acklessSuccess = false;
     for (const base of addresses) {
-      this.deps.resignForAttempt(envelope);
-      const requestBody = machineRelayBody(envelope);
-      const headers = this.deps.signRequestHeaders(requestBody);
-      const reqNonce = headers['X-Nonce'];
+      let reqNonce = '';
       let status = 0;
       let body: RelayResponseBody | null = null;
       try {
-        const res = await this.fetchImpl(`${base.replace(/\/+$/, '')}${envelope.message.to.sessionGenerationRequired ? GENERATION_RELAY_MACHINE_PATH : RELAY_MACHINE_PATH}`, {
-          method: 'POST',
-          ...(envelope.message.to.sessionGenerationRequired ? { redirect: 'manual' as const } : {}),
-          headers: { 'Content-Type': 'application/json', ...headers },
-          body: JSON.stringify(requestBody),
-          signal: AbortSignal.timeout(RELAY_ATTEMPT_TIMEOUT_MS),
+        // Each attempt (and a retry after a signed sequence refusal) re-runs
+        // resignForAttempt, so the envelope carries a fresh timestamp and signature.
+        const sent = await signedMachineFetch({
+          url: `${base.replace(/\/+$/, '')}${envelope.message.to.sessionGenerationRequired ? GENERATION_RELAY_MACHINE_PATH : RELAY_MACHINE_PATH}`,
+          selfMachineId: this.deps.localMachine,
+          signingKeyPem: this.deps.signingKeyPem,
+          // With no known key no refusal can verify, so there is no retry (today's behavior).
+          expectedPeer: { machineId: machine, publicKeyPem: peerKey ?? '' },
+          build: () => { this.deps.resignForAttempt(envelope); return { body: machineRelayBody(envelope) }; },
+          init: envelope.message.to.sessionGenerationRequired ? { redirect: 'manual' } : {},
+          attemptTimeoutMs: RELAY_ATTEMPT_TIMEOUT_MS,
+          fetchImpl: (u, i) => this.fetchImpl(u, i),
         });
+        const res = sent.response;
+        reqNonce = sent.headers['X-Nonce'];
         status = res.status;
         try { body = (await res.json()) as RelayResponseBody; } catch { body = null; } // @silent-fallback-ok: a non-JSON body is an unsigned answer; the pass moves on
       } catch (err) {

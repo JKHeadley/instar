@@ -39,7 +39,19 @@ export interface NonceStoreConfig {
   nonceMaxAgeMs?: number;
   /** Interval between automatic prune runs (default: 5 min). */
   pruneIntervalMs?: number;
+  /** Test seams for the signed-refusal startup grace (anti-replay-sender-retry §2.4). */
+  wallClock?: () => number;
+  monoClock?: () => number;
+  /** Test seam: replaces the durable append+fsync of a refused nonce. */
+  writeDurably?: (filePath: string, line: string) => void;
 }
+
+/** Why a request failed the anti-replay check. `lastSeen` is set only for `sequence`. */
+export type NonceRefusal = { valid: false; reason: string; code: 'timestamp' | 'nonce' | 'sequence'; lastSeen?: number };
+
+/** How long after start the receiver signs no sequence refusal: the timestamp
+ *  window counted in both directions (anti-replay-sender-retry §2.4). */
+export const SIGNED_REFUSAL_GRACE_MS = 60_000;
 
 // ── NonceStore ───────────────────────────────────────────────────────
 
@@ -52,12 +64,56 @@ export class NonceStore {
   private timestampWindowMs: number;
   private nonceMaxAgeMs: number;
   private pruneIntervalMs: number;
+  private readonly wallClock: () => number;
+  private readonly monoClock: () => number;
+  private readonly writeDurablyImpl: (filePath: string, line: string) => void;
+  private readonly startedWallMs: number;
+  private readonly startedMonoMs: number;
+  /** Newest nonce-entry wall time found on disk at load: the latest pre-restart record. */
+  private newestPersistedAtLoad = 0;
 
   constructor(stateDir: string, config?: NonceStoreConfig) {
     this.stateDir = stateDir;
     this.timestampWindowMs = config?.timestampWindowMs ?? DEFAULT_TIMESTAMP_WINDOW_MS;
     this.nonceMaxAgeMs = config?.nonceMaxAgeMs ?? DEFAULT_NONCE_MAX_AGE_MS;
     this.pruneIntervalMs = config?.pruneIntervalMs ?? DEFAULT_PRUNE_INTERVAL_MS;
+    this.wallClock = config?.wallClock ?? Date.now;
+    this.monoClock = config?.monoClock ?? (() => performance.now());
+    this.writeDurablyImpl = config?.writeDurably ?? defaultWriteDurably;
+    this.startedWallMs = this.wallClock();
+    this.startedMonoMs = this.monoClock();
+  }
+
+  /**
+   * True while the receiver must not sign a sequence refusal (§2.4): during the
+   * first 60 s of monotonic uptime, and until the wall clock is 60 s past the
+   * newest pre-restart record (the newest nonce entry found at load, or the start
+   * time). An accepted nonce lost in a fast host crash could otherwise earn a
+   * signed refusal once ordinary traffic refills the high mark.
+   */
+  signingGraceActive(): boolean {
+    this.initialize();
+    if (this.monoClock() - this.startedMonoMs < SIGNED_REFUSAL_GRACE_MS) return true;
+    const newestBefore = Math.max(this.newestPersistedAtLoad, this.startedWallMs);
+    return this.wallClock() < newestBefore + SIGNED_REFUSAL_GRACE_MS;
+  }
+
+  /**
+   * Record a refused nonce as used, flushed to disk before returning (§2.4), so a
+   * held copy of the refused request is refused as `Nonce already seen` even
+   * after a restart. Returns false (and records nothing new on disk) if the
+   * durable write fails; the caller then sends the refusal unsigned.
+   */
+  recordRefusedNonceDurably(nonce: string): boolean {
+    this.initialize();
+    try {
+      this.writeDurablyImpl(this.noncePath, JSON.stringify({ nonce, timestamp: this.wallClock() }) + '\n');
+    } catch {
+      // @silent-fallback-ok: a failed write is reported to the caller as false, which then refuses unsigned (no retry is unlocked)
+      return false;
+    }
+    this.nonces.add(nonce);
+    return true;
   }
 
   /**
@@ -102,7 +158,7 @@ export class NonceStore {
     nonce: string,
     sequence: number,
     peerId: string,
-  ): { valid: true } | { valid: false; reason: string } {
+  ): { valid: true } | NonceRefusal {
     const verdict = this.check(timestamp, nonce, sequence, peerId);
     if (!verdict.valid) return verdict;
 
@@ -125,25 +181,25 @@ export class NonceStore {
     nonce: string,
     sequence: number,
     peerId: string,
-  ): { valid: true } | { valid: false; reason: string } {
+  ): { valid: true } | NonceRefusal {
     this.initialize();
 
     // 1. Timestamp window
     const ts = typeof timestamp === 'string' ? new Date(timestamp).getTime() : timestamp;
     const age = Math.abs(Date.now() - ts);
     if (age > this.timestampWindowMs) {
-      return { valid: false, reason: `Timestamp outside ${this.timestampWindowMs / 1000}s window (age: ${Math.round(age / 1000)}s)` };
+      return { valid: false, code: 'timestamp', reason: `Timestamp outside ${this.timestampWindowMs / 1000}s window (age: ${Math.round(age / 1000)}s)` };
     }
 
     // 2. Nonce uniqueness
     if (this.nonces.has(nonce)) {
-      return { valid: false, reason: 'Nonce already seen (replay detected)' };
+      return { valid: false, code: 'nonce', reason: 'Nonce already seen (replay detected)' };
     }
 
     // 3. Sequence number (monotonic per peer)
     const lastSeq = this.sequences[peerId] ?? -1;
     if (sequence <= lastSeq) {
-      return { valid: false, reason: `Sequence ${sequence} <= last seen ${lastSeq} from ${peerId}` };
+      return { valid: false, code: 'sequence', lastSeen: lastSeq, reason: `Sequence ${sequence} <= last seen ${lastSeq} from ${peerId}` };
     }
 
     return { valid: true };
@@ -215,6 +271,7 @@ export class NonceStore {
       try {
         const entry: NonceEntry = JSON.parse(line);
         this.nonces.add(entry.nonce);
+        if (typeof entry.timestamp === 'number' && entry.timestamp > this.newestPersistedAtLoad) this.newestPersistedAtLoad = entry.timestamp;
       } catch {
         // Skip corrupt entries
       }
@@ -224,5 +281,16 @@ export class NonceStore {
   private persistNonce(nonce: string): void {
     const entry: NonceEntry = { nonce, timestamp: Date.now() };
     fs.appendFileSync(this.noncePath, JSON.stringify(entry) + '\n');
+  }
+}
+
+/** Append one line and flush it to disk (open, write, fsync, close). */
+function defaultWriteDurably(filePath: string, line: string): void {
+  const fd = fs.openSync(filePath, 'a');
+  try {
+    fs.writeSync(fd, line);
+    fs.fsyncSync(fd);
+  } finally {
+    fs.closeSync(fd);
   }
 }

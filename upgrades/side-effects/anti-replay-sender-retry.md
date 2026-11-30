@@ -1,0 +1,112 @@
+# Side-Effects Review — anti-replay sender retry (signed sequence refusals)
+
+**Version / slug:** `anti-replay-sender-retry`
+**Date:** `2026-11-29`
+**Author:** `echo`
+**Spec:** `docs/specs/anti-replay-sender-retry.md` (converged 2026-11-29T17:56:58Z over 6 rounds, approved by echo; not a constitution or protected-list amendment)
+**Second-pass reviewer:** `independent general-purpose subagent, read-only (review 1, 2026-11-29 14:51 PST); a fresh review of the final tree before push; Identity and Security Levels on the PR (CoS f72179a2)`
+
+## Summary of the change
+
+Two signed requests from one machine can reach another machine in the wrong order: one over Tailscale, one over the tunnel, or two processes with drifted counters. The receiver then refuses the lower-numbered one as a possible replay. That refusal was final, so a message relay, a lease renewal, a handoff step or a pool pull failed for no real reason. On 2026-11-29 the Laptop and Mama refused Studio requests this way (403 "Anti-replay check failed").
+
+What changes:
+- **Receiver** (`machineAuth.ts`, `NonceStore.ts`): `NonceStore.validate` returns a typed `code`. On a `sequence` refusal, and only after the request's own signature has verified, the receiver records the refused nonce as used, with an fsync before signing. It then signs the refusal with its machine key over a domain-separated message. The message binds receiver, sender, refused nonce, body hash, refused sequence and its high mark. For 60 s of uptime, and until its wall clock is 60 s past the newest pre-restart record, it sends refusals unsigned (startup grace). Any failure while recording or signing sends the refusal unsigned.
+- **Sender** (`signedMachineFetch` in `machineAuth.ts`): one shared helper signs each attempt from a `build()` closure. On a 403 carrying a refusal it verifies the signature with the caller's `expectedPeer` key; it never looks a key up by the id in the header. It then retries exactly once with a fresh nonce, a fresh timestamp and a sequence above the signed high mark. That only happens if the caller's abort signal has not fired and `mayRetry()` allows it. Anything else (an unsigned 403, a mismatched or bad signature, another status, a network error) returns as before, with one attempt.
+- **Sequence source:** one shared counter, `max(now, previous + 1)`, plus a per-peer floor raised only by a verified signed high mark.
+- **All 20 senders migrated** (spec §2.5): handoff, reply-marker, live-tail, identity (two), lease mesh and legacy, three message senders, the generation read, the pool pullers (`AgentServer.signedPoolPeerCall`), the desktop setup, availability and broker (`signedDesktopPeerFetch`), the recovery-channel pull and lease dialBack in `server.ts`, the CLI handoff (two), and the WebSocket stream-relay redial.
+  - `signedDesktopPeerFetch` keeps #4155's sign-at-send: it runs the admission and connect checks first, then gives the helper only reachable ropes.
+- **Records:** `logs/machine-auth-retries.jsonl` gets one row per retry outcome (`refusal-verified`, `retried`, `retry-accepted`, `retry-refused`, `retry-error`, `retry-prepare-failed`, `skipped-aborted`, `sequence-refusal-unsigned-grace`). The CLI writes to the same file with `source: cli`.
+- **No-bypass tests:** `signRequest` may be called only in `machineAuth.ts` and `index.ts`, and `signRequestFor` only in `machineAuth.ts` and `DesktopMeshStreamRelay.ts`. A new direct signer fails the unit suite.
+
+Tier 2 (authentication and cross-machine state). Roughly 34 files, about 2,300 lines added and 230 removed, most of it tests.
+
+## Decision-point inventory
+
+From the spec's "Decision points touched" table. Every one is an invariant on cryptographic evidence, not a heuristic:
+- **The sender retries** only on a receiver signature bound to this attempt's sender, nonce, body hash and sequence. One retry, freshly signed.
+- **The receiver signs** only on the typed `sequence` branch, after the request verified.
+- **The receiver records the refused nonce as used.** This is stricter, never looser.
+- **Startup grace:** refusals stay unsigned (today's behavior) until uptime and wall-clock conditions hold.
+- **Verification key:** the caller's `expectedPeer` key only.
+- **Receiver acceptance** is otherwise unchanged.
+
+---
+
+## 1. Over-block
+
+The receiver now also refuses a refused attempt's own nonce if it reappears. That nonce was already refused, so no legitimate request is newly rejected. The sender gains attempts and never loses any. No issue identified.
+
+## 2. Under-block
+
+These still fail exactly as today:
+- A second refusal of the retry. It's returned as is; there's no loop. The records measure whether a second retry would ever have helped.
+- Refusals during a receiver's startup grace, which stay unsigned. They're recorded as `sequence-refusal-unsigned-grace` so they aren't mistaken for forgeries.
+- Receivers on older releases: there's no signed header, so there's no retry.
+- `Nonce already seen` and timestamp refusals, which aren't retried by design.
+
+A forged or replayed refusal can't unlock a retry. The signature is bound to this attempt. A replay of an accepted request always gets the unsigned `Nonce already seen`, because the nonce is checked before the sequence; tests pin the check order and the retention bound.
+
+## 3. Level-of-abstraction fit
+
+Right layer. The refusal is issued by the machine-auth middleware, so the proof comes from there. Retrying in one helper rather than in 20 callers keeps the trust rule in one place. The no-bypass scan makes the single path structural, so it doesn't depend on people remembering it.
+
+## 4. Signal vs authority compliance
+
+- [x] No new blocking authority. The receiver's acceptance rule is unchanged, and it only becomes stricter by also recording refused nonces. The sender's retry acts only on a cryptographic signature from the peer it already trusts for acks, not on brittle text matching. The helper never parses the body.
+
+## 4b. Judgment-point check
+
+No static heuristic at a competing-signals point. The retry count of one is a fixed bound chosen for load (spec decision table), not a judgment.
+
+## 5. Interactions
+
+- **Lease hedge:** the losing attempt can receive a signed refusal and retry inside its own attempt. `mayRetry()` and the abort signal stop a retry after the hedge settles (tested). If the retried renewal lands after the hedge window, it's still adopted through `finish(true)`; only the late-confirm notice is lost (spec §2.6, accepted).
+- **Generation read:** the retry's nonce is bound into the proof (tested), and the shared rope budget is honored through `mayRetry()`.
+- **Relay queue:** a re-sign failure is logged per address instead of ending the pass. The outcome is the same (unreachable); only the reason text differs (accepted).
+- **Desktop ropes:** the retry runs only while more than one connect-check cap of budget is left, so a near-expired call keeps its 403 instead of turning into "unreachable".
+- **Stream relay redial:** recorded as `retry-error` on an error or close before the socket opens, `skipped-aborted` after a cancel, and `retry-accepted` only after the guard.
+- **Receiver flush:** one fsync per sequence refusal, about 1,300 a day on the M5. The event-loop cost is measured in the throwaway-agent drill (maturation plan), not assumed.
+
+## 6. External surfaces
+
+- **Wire protocol:** two new response headers on a 403 the receiver already sends, `X-Machine-Auth-Sequence-Refusal` and `X-Machine-Auth-Last-Seen`. Older senders ignore them.
+- **Files:** a new per-machine log, `logs/machine-auth-retries.jsonl`, holding machine ids, retry outcomes and timings; no message content.
+- **Agents and users:** they see fewer spurious failures between machines. There's no operator action and no switch.
+
+## 6b. Operator-surface quality
+
+No operator surface — not applicable.
+
+## 6c. Delight the user
+
+- Screenshots: no visible change. The fix removes failures that people saw as "message not delivered" or a handoff step failing; nothing on screen moves.
+
+## 7. Multi-machine posture (Cross-Machine Coherence)
+
+- **The retry, the signed refusal and the sequence source:** unified, running the same way on every machine against every peer.
+- **The retry record:** machine-local by nature; the signed pool read already proxies logs for cross-machine reading.
+- **Mixed pool:** the retry takes effect only against upgraded receivers. Against an older receiver the sender behaves exactly as today, and the sequence change helps against any receiver.
+
+## 8. Rollback cost
+
+Revert and ship the next patch. There's no state migration; the nonce file format is unchanged. A refused nonce recorded as used expires like any other entry within 60 s. Mixed versions interoperate in both directions.
+
+---
+
+## Class-Closure Declaration (display-only mirror)
+
+- **`defectClass`**: `unbounded-self-action`.
+- **`closure`**: `n/a`.
+- **Reason:** the retry is one extra attempt inside a single caller-driven send, never a loop or a controller. It fires at most once per call, only on a receiver signature bound to that attempt. The retried response is returned as is, even if it is refused again. Nothing re-drives it, and no timer, notice, spawn or restart is added.
+
+## Second-pass review
+
+**Reviewer:** independent general-purpose subagent, read-only, given the spec and the diff but not my conclusions (2026-11-29 14:51 PST, tree on base 6ab40fd3d).
+
+**Verdict:** no security hole and no double-execution path. One blocking finding (an integration test that faked only the monotonic clock) and ten non-blocking. All dispositions are recorded in the review record:
+- Fixed: retry record order; stream-relay ending records; the no-bypass scan extended to `signRequestFor`; the receiver key fallback; the desktop retry budget minimum; the CLI recorder; and the spec's durability wording.
+- Accepted with reasons: the relay re-sign logging and the lease late-confirm window.
+- Finding 10 (missing tests): all done. That includes the four non-class senders in `tests/unit/anti-replay-inline-senders.test.ts`: the pool pullers as behaviour against a real local HTTP peer, and the CLI handoff, recovery pull and dialBack as wiring.
+
+Concur, with the fixes applied. A fresh independent review of the final committed tree is required before push, because #4155's merge reshaped `signedDesktopPeerFetch`.
