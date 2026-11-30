@@ -304,7 +304,7 @@ describe('in-place-v2 (§1, §3, appendix)', () => {
     expect(b.divertedCount).toBeGreaterThanOrEqual(6);
   });
 
-  it('never suppresses a Chief of Staff wait row behind a card (one row per card is adapter (b)): both stay as today', async () => {
+  it('without a shared wait episode, a Chief of Staff wait row is never suppressed behind its card: both stay as today (adapter b, §6)', async () => {
     const b = (await v2(gated(noisy())).expect(200)).body;
     const ids = b.items.map((i: NeedItem) => i.id);
     expect(ids).toContain('need:work:wc_ddb230fb7f79c504');

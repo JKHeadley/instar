@@ -334,7 +334,8 @@ export function registerWorkBoardRoutes(router: Router, deps: WorkBoardRouteDeps
     if (p.kind === 'session') {
       const c = deps.caller(req); const v0 = isCardId(id) ? svc.view(id) : null;
       if (!v0 || !v0.card.created || !sessionMayUse(c, v0)) { res.status(404).json({ error: 'not-found' }); return; }
-      p = { kind: 'session', conversationKey: v0.card.conversationKey };
+      // The session's own binding rides along: a question it writes is stamped with it, never with the card's key it was mapped to.
+      p = { kind: 'session', conversationKey: v0.card.conversationKey, binding: p.conversationKey };
     }
     const { pin: _pin, kind: _k, recordType: _rt, ...rest } = body;
     const fields = (body.fields && typeof body.fields === 'object' ? body.fields : rest) as Record<string, unknown>;

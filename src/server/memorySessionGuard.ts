@@ -67,6 +67,10 @@ export const MEMORY_SESSION_ROUTES: readonly Rule[] = [
   // agent-work-cards-default §2: a progress note from the session doing the work — the card's own conversation OR the
   // conversation that recorded the request (a Telegram topic session, most often). The handler checks the binding.
   { method: 'POST', pattern: /^\/work-board\/cards\/wc_[0-9a-f]{16}\/notes$/, limit: 'any', denyPlacePrefix: PEER_PLACE_PREFIX },
+  // needs-you-owner-source-adapters §6: a project's own session puts its question on its Chief of Staff wait card. The
+  // handler checks that the session's binding names that project's conversation, and runs only on the lease holder.
+  { method: 'GET', pattern: /^\/chief-of-staff\/projects\/[^/]+\/question$/, limit: 'any', denyPlacePrefix: PEER_PLACE_PREFIX },
+  { method: 'POST', pattern: /^\/chief-of-staff\/projects\/[^/]+\/question$/, limit: 'any', denyPlacePrefix: PEER_PLACE_PREFIX },
   // agent-work-cards-default §3: a scoped session records a commitment; the conversation is derived from its binding.
   { method: 'POST', pattern: /^\/commitments$/, limit: 'any', denyPlacePrefix: PEER_PLACE_PREFIX },
   { method: 'POST', pattern: /^\/messaging\/preflight$/, limit: 'any' },

@@ -148,6 +148,24 @@ export type CardLink = { label: string; url: string } | { label: string; attachm
 export type Carrier = 'agent' | { personKey: string };
 export type Principal = 'agent' | 'none' | { personKey: string };
 /**
+ * Who wrote a `waiting-on` record (needs-you-owner-source-adapters §6), stamped by the service from how the request
+ * authenticated, never from a body: a scoped session (its own binding), the Chief of Staff question action on behalf
+ * of a project session, or the bearer otherwise. Records written before the field exist carry none (legacy).
+ */
+export type QuestionWriter = { via: 'session'; conversationKey: string } | { via: 'project-session'; conversationKey: string } | { via: 'bearer' };
+const WRITER_KEY_RE = /^[A-Za-z0-9_.:@-]{1,200}$/;
+/** The only writer shapes a record may carry; any other shape makes the record invalid. */
+export function vQuestionWriter(v: unknown): QuestionWriter | null {
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return null;
+  const w = v as Record<string, unknown>;
+  const keys = Object.keys(w).sort().join(',');
+  if (w.via === 'bearer') return keys === 'via' ? { via: 'bearer' } : null;
+  if ((w.via === 'session' || w.via === 'project-session') && keys === 'conversationKey,via' && typeof w.conversationKey === 'string' && WRITER_KEY_RE.test(w.conversationKey)) {
+    return { via: w.via, conversationKey: w.conversationKey };
+  }
+  return null;
+}
+/**
  * `isOwner` on a person write is stamped by the SERVER from the team record (agent-work-cards-default §3
  * "Gate-only fields"), never accepted from a body; absent on records older than this field.
  */
@@ -362,6 +380,8 @@ const KNOWN_FIELDS = [
   'day', 'decision', 'metrics',
   // agent-work-cards-default: request-to-card fields, notes, holds, re-pickups and the gate's first run.
   'refs', 'requester', 'requestTextHash', 'recordedAsHash', 'pickupHold', 'eventId', 'eventIds', 'writerBinding', 'teamKey', 'newestAgentRecordId',
+  // needs-you-owner-source-adapters §6: the stamped question writer and the wait episode it is bound to.
+  'writer', 'waitRef', 'leaseEpoch',
 ] as const;
 
 export const workCardRecordStoreSchema: StoreFieldSchema = {
@@ -448,7 +468,13 @@ export const workCardRecordStoreSchema: StoreFieldSchema = {
         if (typeof p === 'object' && !question) return null; // a person is waited on only with a question
         if (r.supersedes !== undefined && !isRecordId(r.supersedes)) return null;
         if (r.supersedes !== undefined && !isStr(r.reason, SCHEMA_MAX.reason)) return null;
-        return { ...base, principal: p, ...(question ? { question } : {}), ...(r.supersedes !== undefined ? { supersedes: r.supersedes, reason: r.reason } : {}) };
+        // The stamped writer (§6): only the three shapes; `waitRef` (the Chief of Staff wait episode) only beside a project-session writer.
+        let writer: QuestionWriter | undefined;
+        if (r.writer !== undefined) { const w = vQuestionWriter(r.writer); if (!w) return null; writer = w; }
+        if (r.waitRef !== undefined && (writer?.via !== 'project-session' || !isStr(r.waitRef, MIRROR_REF_MAX))) return null;
+        // The Chief of Staff lease epoch a project-session question was written under (the fold's lease fence, §6).
+        if (r.leaseEpoch !== undefined && (writer?.via !== 'project-session' || !Number.isSafeInteger(r.leaseEpoch) || (r.leaseEpoch as number) < 0)) return null;
+        return { ...base, principal: p, ...(question ? { question } : {}), ...(r.supersedes !== undefined ? { supersedes: r.supersedes, reason: r.reason } : {}), ...(writer ? { writer } : {}), ...(r.waitRef !== undefined ? { waitRef: r.waitRef } : {}), ...(r.leaseEpoch !== undefined ? { leaseEpoch: r.leaseEpoch } : {}) };
       }
       case 'tap': {
         if (by.kind !== 'person') return null;
@@ -603,7 +629,7 @@ export interface FoldRecord { id: string; hlc: HlcTimestamp; origin: string; d: 
 export type CardStatus = 'removed' | 'unknown' | 'archived' | 'held' | 'needs-approval' | 'not-started' | 'claims-done' | 'done' | 'parked'
   | 'waiting-on-person' | 'with-person' | 'quiet' | 'with-agent';
 
-export interface QuestionState { id: string; text: string; options?: string[]; principal: Principal; state: 'open' | 'answered' | 'replaced'; replacedBy?: string; reason?: string; answer?: string; answeredBy?: string; at: string }
+export interface QuestionState { id: string; text: string; options?: string[]; principal: Principal; state: 'open' | 'answered' | 'replaced'; replacedBy?: string; reason?: string; answer?: string; answeredBy?: string; at: string; /** Stamped writer (§6); absent on records written before it existed (legacy). */ writer?: QuestionWriter; /** The Chief of Staff wait episode a project-session question is bound to. */ waitRef?: string; /** The Chief of Staff lease epoch it was written under. */ leaseEpoch?: number }
 export interface EvidenceState { id: string; itemId: string; text: string; attachmentIds?: string[]; materialHash: string; reopens: string[]; at: string; by: By; counts: boolean }
 export interface ClaimState { id: string; materialHash: string; reopens: string[]; evidenceIds: string[]; at: string; counts: boolean; confirmedBy?: string }
 export interface TapState { id: string; action: TapAction; by: By; at: string; hlc: HlcTimestamp; materialHash?: string; questionId?: string; answer?: string; claimId?: string; retryOf?: string; names?: string; closeAs?: CloseAs; note?: string; titleHash?: string }
@@ -870,6 +896,20 @@ export function foldCard(cardId: string, records: FoldRecord[], policies: FoldRe
       case 'waiting-on': {
         const open = f.questions.find((q) => q.state === 'open');
         const q = v.question as { text: string; options?: string[] } | undefined;
+        // The lease fence (needs-you-owner-source-adapters §6): a project's question written under an OLDER Chief of Staff
+        // lease epoch than the project's open question never replaces it, whatever the clocks say. A holder that lost the
+        // lease after its journal accepted the record cannot take the owner's question away from the current holder's.
+        // The newest epoch among ALL of this project's questions, answered or not: an answered newer question still fences.
+        const w = v.writer as QuestionWriter | undefined;
+        const newer = q && w?.via === 'project-session' && typeof v.leaseEpoch === 'number'
+          ? f.questions.filter((x) => x.writer?.via === 'project-session' && x.writer.conversationKey === w.conversationKey && typeof x.leaseEpoch === 'number' && x.leaseEpoch > (v.leaseEpoch as number))
+            .sort((a, b) => (b.leaseEpoch as number) - (a.leaseEpoch as number))[0]
+          : undefined;
+        if (q && newer) {
+          f.questions.push({ id: rec.id, text: q.text, ...(q.options ? { options: q.options } : {}), principal: v.principal as Principal, state: 'replaced', replacedBy: newer.id,
+            reason: 'written under an older Chief of Staff lease', at, writer: w, ...(typeof v.waitRef === 'string' ? { waitRef: v.waitRef } : {}), leaseEpoch: v.leaseEpoch as number });
+          break;
+        }
         if (open) {
           // The WRITE route requires a replacement to name the open question and give a reason. A record
           // that does not (two machines asked at once, neither having seen the other) still replaces the
@@ -878,7 +918,7 @@ export function foldCard(cardId: string, records: FoldRecord[], policies: FoldRe
           open.reason = v.supersedes === open.id ? (v.reason as string) : 'another question was asked at the same time on another machine';
         }
         f.waitingOn = v.principal as Principal;
-        if (q) f.questions.push({ id: rec.id, text: q.text, ...(q.options ? { options: q.options } : {}), principal: v.principal as Principal, state: 'open', at });
+        if (q) f.questions.push({ id: rec.id, text: q.text, ...(q.options ? { options: q.options } : {}), principal: v.principal as Principal, state: 'open', at, ...(v.writer ? { writer: v.writer as QuestionWriter } : {}), ...(typeof v.waitRef === 'string' ? { waitRef: v.waitRef } : {}), ...(typeof v.leaseEpoch === 'number' ? { leaseEpoch: v.leaseEpoch } : {}) });
         break;
       }
       case 'tap': {

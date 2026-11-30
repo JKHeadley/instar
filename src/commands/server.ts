@@ -32352,7 +32352,7 @@ export async function startServer(options: StartOptions): Promise<void> {
               // Renewal checks read the peer key on every status call; cache it briefly (2026-11-29 freeze fix).
               const cosRenewalKey = storeMod.cachedKeyLookup((m) => meshIdMgr.getSigningPublicKeyPem(m));
               const loop = new loopMod.ChiefOfStaffLoop({
-                now: () => Date.now(), machineId: meshSelfId, enabled: cosEnabled, holdsLease: () => cosLease.holdsLease(), config: cosCfg,
+                now: () => Date.now(), machineId: meshSelfId, enabled: cosEnabled, holdsLease: () => cosLease.holdsLease(), leaseEpoch: () => cosLease.currentEpoch(), waitCardsDurable: (seq) => (_workBoardRuntime ? _workBoardRuntime.awaitDurable(seq) : Promise.reject(new Error('work-board-not-ready'))), config: cosCfg,
                 journal: { emit: (recordKey, build) => { const r = cosEmitter.emit(storeMod.CHIEF_OF_STAFF_STORE_KEY, recordKey, build); return { outcome: r.outcome, ...(r.seq !== undefined ? { seq: r.seq } : {}) }; }, loadUnion: () => protocol['d'].journal.loadUnion(), loadUnionComplete: cosLoadUnionComplete, loadUnionCompleteReadOnly: () => cosLoadUnionComplete(false), creationSourceVersion: () => creationPlacementSourceVersion(config.stateDir, cosJournal.streamStatuses().filter(s => s.kind === storeMod.CHIEF_OF_STAFF_RECORD_KIND)), awaitDurable: (seq) => protocol['d'].journal.awaitDurable(seq) },
                 verifyRenewal: (r) => { const m = String(r.machine ?? ''); const pem = cosRenewalKey(m); const canonical = `cos-renewal:${r.renewedAt}:${r.renewedVia}:${r.principal}:${m}`; return pem ? idMod.verify(canonical, String(r.machineSignature ?? ''), pem) : false; },
                 gather, judge, protocol,

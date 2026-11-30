@@ -1,0 +1,247 @@
+{
+  "ts": "2026-11-30T15:55:44.343Z",
+  "slug": "needs-you-adapter-b",
+  "headCommit": "77af1cf7c77c825f67e9e5fdaec32ad851a6eb54",
+  "suggestedTier": 2,
+  "declaredTier": 2,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "new capability: new route (router.<verb>() added"
+  ],
+  "belowFloor": false,
+  "files": 18,
+  "loc": 608,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "dashboard/console/needs-actions.js",
+      "dashboard/console/needs-model.js",
+      "dashboard/console/needs-strip.js",
+      "dashboard/console/work-model.js",
+      "src/commands/server.ts",
+      "src/core/ChiefOfStaffLoop.ts",
+      "src/core/ChiefOfStaffWaitCards.ts",
+      "src/core/WorkBoardRuntime.ts",
+      "src/core/WorkBoardService.ts",
+      "src/core/WorkCardStore.ts",
+      "src/core/workBoardViews.ts",
+      "src/data/awareness/chief-of-staff-project-question.md",
+      "src/server/chiefOfStaffQuestionRoute.ts",
+      "src/server/memorySessionGuard.ts",
+      "src/server/needsRoutes.ts",
+      "src/server/ownerNeedsSources.ts",
+      "src/server/routes.ts",
+      "src/server/workBoardRoutes.ts"
+    ],
+    "addedLines": 578,
+    "deletedLines": 30
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "blocked",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Needs-you owner projection in place for Work Board asks, a new lease-holder write with a replicated record field and fold rule; approved Tier 2 spec piece 3",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-11-30T15-55-13-665Z-needs-you-adapter-b-05b89974.json",
+      "hash": "213eb59f71a7159e13c50c89ebb41bd7bea6538f",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/needs-you-adapter-b.md",
+      "hash": "c5b7879ecd4a45474bb26dffe7843b9401d86b10",
+      "stagedHash": "c5b7879ecd4a45474bb26dffe7843b9401d86b10"
+    },
+    "spec": {
+      "path": "docs/specs/needs-you-owner-source-adapters.md",
+      "hash": "573166cdfa0adfaba263fb36dc20bcc317f239b4",
+      "stagedHash": "573166cdfa0adfaba263fb36dc20bcc317f239b4",
+      "staged": false,
+      "convergenceReport": {
+        "path": "docs/specs/reports/needs-you-owner-source-adapters-convergence.md",
+        "stagedHash": "76ff91c90e57720bb3e74b7a06a0b1f649c1ec99"
+      }
+    },
+    "template": "a33b7e354c2b936bb350305efddc4de1f6e1d658",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 1391
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 764
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 622
+      },
+      "4. Signal vs authority compliance": {
+        "present": true,
+        "chars": 692
+      },
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 308
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 4989
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 929
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 770
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 309
+      },
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 541
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 526
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 7188
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "dashboard/console/needs-actions.js",
+        "added": 31,
+        "deleted": 0,
+        "baseBlob": "03d8a4bb45839bea80b45cca4b904b9f028f9eed",
+        "stagedBlob": "41048659d2756a8eea33580c8a0099c252190b9e"
+      },
+      {
+        "path": "dashboard/console/needs-model.js",
+        "added": 3,
+        "deleted": 2,
+        "baseBlob": "cde6e7f84bba38db83faa5452c53fdee5be54bd8",
+        "stagedBlob": "e388aed98f5027778fba18f4a7ed73fecd20ae81"
+      },
+      {
+        "path": "dashboard/console/needs-strip.js",
+        "added": 3,
+        "deleted": 2,
+        "baseBlob": "e7379f90711fb5d6d622d4b514be311eba4b8c0d",
+        "stagedBlob": "56805f302c28046e3ac5a71989ba46e90892ce6e"
+      },
+      {
+        "path": "dashboard/console/work-model.js",
+        "added": 4,
+        "deleted": 0,
+        "baseBlob": "0ff4d2fe7829e1f8e34a48dabd3badb9b63b15be",
+        "stagedBlob": "041b7185797fed439fb66ec3771279cc7a7188fa"
+      },
+      {
+        "path": "src/commands/server.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "f9ce606ed21e2d7272aa1a86c10bcc0a782e8730",
+        "stagedBlob": "eb52c69ebd8f499af6b98d496bf1d182b7228928"
+      },
+      {
+        "path": "src/core/ChiefOfStaffLoop.ts",
+        "added": 63,
+        "deleted": 4,
+        "baseBlob": "fbd1d7b99c73066b37d90c7a0e0df52ca63ba59c",
+        "stagedBlob": "41eb9bcf20f9afd369072eb58c390bccc3bda1e9"
+      },
+      {
+        "path": "src/core/ChiefOfStaffWaitCards.ts",
+        "added": 170,
+        "deleted": 1,
+        "baseBlob": "49f312ef6fcf4b95dcd5b4acb3774dba8d6fbd13",
+        "stagedBlob": "f38e751778bc02cfdfa8c4bc495e4c08af87dd0f"
+      },
+      {
+        "path": "src/core/WorkBoardRuntime.ts",
+        "added": 3,
+        "deleted": 0,
+        "baseBlob": "b4bd93478221c273b66059e0b9a78ee04be2bf27",
+        "stagedBlob": "bce7ccf9df3a433e77775988091f22a61a791ea4"
+      },
+      {
+        "path": "src/core/WorkBoardService.ts",
+        "added": 41,
+        "deleted": 7,
+        "baseBlob": "07388b65339deff8ad7f5c55cc9b4f47c9dfb330",
+        "stagedBlob": "a2c8cd644b4db6bcdde24e8b406e557cbb76b0a9"
+      },
+      {
+        "path": "src/core/WorkCardStore.ts",
+        "added": 43,
+        "deleted": 3,
+        "baseBlob": "50c30f7d7942f90c9a529570dcf8c45444d6aa7b",
+        "stagedBlob": "13787864897a7c2c8cbf6702c6dab5cc4c5e33ea"
+      },
+      {
+        "path": "src/core/workBoardViews.ts",
+        "added": 3,
+        "deleted": 0,
+        "baseBlob": "c988d3ad31c46751f17111ab586626a965ddffc0",
+        "stagedBlob": "2a183d0d7bc7a41c93c223017a62a64cf9ffe8ea"
+      },
+      {
+        "path": "src/data/awareness/chief-of-staff-project-question.md",
+        "added": 4,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "8d06bbb90fd6b774507c6cc2242fdd5190a2cba7"
+      },
+      {
+        "path": "src/server/chiefOfStaffQuestionRoute.ts",
+        "added": 42,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "978d3a80c5a214ff20565e7dfc8be95377afca89"
+      },
+      {
+        "path": "src/server/memorySessionGuard.ts",
+        "added": 4,
+        "deleted": 0,
+        "baseBlob": "c35d187ee5c3219e80e5813bc35d7af97a8dfb2f",
+        "stagedBlob": "d3f0d9d64a61417fed8614aec2550c8b8dab4fb9"
+      },
+      {
+        "path": "src/server/needsRoutes.ts",
+        "added": 35,
+        "deleted": 4,
+        "baseBlob": "d3bc30097491cf93db2f4797d9f50ac6b29fae5f",
+        "stagedBlob": "376443ba6c264c98e01c1dbb7dc2e182c285e12b"
+      },
+      {
+        "path": "src/server/ownerNeedsSources.ts",
+        "added": 108,
+        "deleted": 4,
+        "baseBlob": "56969fb37bef02987c7e4504847fbd51fc94954d",
+        "stagedBlob": "4c8a0d47737192939d88aa3b2f1a2a794d6c887a"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 18,
+        "deleted": 1,
+        "baseBlob": "37087632672065168a11eb1cf515f5553d3b023a",
+        "stagedBlob": "0f1d05008cade30857e0949d419a2495c70de27e"
+      },
+      {
+        "path": "src/server/workBoardRoutes.ts",
+        "added": 2,
+        "deleted": 1,
+        "baseBlob": "4f0caa5e21711cd8eadcd425c12a93c08891d5e0",
+        "stagedBlob": "b69376ca0849194b547b94fb4f07a122aad4ac97"
+      }
+    ]
+  }
+}

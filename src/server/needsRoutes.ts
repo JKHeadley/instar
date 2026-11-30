@@ -338,6 +338,32 @@ function page(answer: Composed, start: number): Composed {
   return { ...answer, items: answer.items.slice(start, start + NEEDS_MAX_ITEMS) };
 }
 
+/**
+ * One row per card (needs-you-owner-source-adapters §6), schema 2: a Chief of Staff "waiting on you" row is dropped only
+ * after the Chief of Staff's own wait card was classified and survives in this same list (admitted or kept as today) AND
+ * both name the same wait episode. A card that lags a new episode, a missing episode on either side, or a card that was
+ * hidden leaves the Chief of Staff row as today. Not a hide: the card row carries the same ask.
+ */
+function suppressCoveredWaits(items: NeedItem[], shownRows: Map<NeedItem, { row: Rec; source: string }>): void {
+  const cardEpisodes = new Set<string>();
+  for (const it of items) {
+    const from = shownRows.get(it);
+    if (!from || from.source !== 'workBoard') continue;
+    const b = from.row.board && typeof from.row.board === 'object' ? from.row.board as Rec : null;
+    if (!b || b.serverOwned !== true || typeof b.waitEpisode !== 'string' || !Array.isArray(b.covers)) continue;
+    for (const k of b.covers) if (typeof k === 'string' && k.startsWith('cos:waiting:')) cardEpisodes.add(`${k}|${b.waitEpisode}`);
+  }
+  if (!cardEpisodes.size) return;
+  for (let i = items.length - 1; i >= 0; i--) {
+    const from = shownRows.get(items[i]);
+    if (!from || from.source !== 'chief-of-staff') continue;
+    // The row key is the cover key with the composer's `need:` prefix.
+    const key = typeof from.row.key === 'string' ? from.row.key.replace(/^need:/, '') : '';
+    if (!key.startsWith('cos:waiting:') || typeof from.row.waitEpisode !== 'string') continue;
+    if (cardEpisodes.has(`${key}|${from.row.waitEpisode}`)) items.splice(i, 1);
+  }
+}
+
 /** Direct callers receive the same bounded first page as before. */
 export function createNeedsComposer(deps: ComposerDeps): NeedsComposer {
   const full = createFullComposer(deps);
@@ -367,17 +393,21 @@ function createFullComposer(deps: ComposerDeps): NeedsComposer {
     const heldRows = new Set<string>();
     const divertedRows = new Set<string>();
     const unavailableApprovals = new Set<string>();
+    /** The source row behind each shown schema 2 item (the one-row-per-card pass reads it). */
+    const shownRows = new Map<NeedItem, { row: Rec; source: string }>();
     // Row ids are unique across the whole schema 2 list (Apple app contract); a clash keeps both rows.
-    const push = (item: NeedItem) => {
+    const push = (item: NeedItem, from?: { row: Rec; source: string }) => {
       let id = item.id;
       if (mode === 'strict') for (let n = 2; ids.has(id); n++) id = `${item.id}#${item.source}${n > 2 ? n : ''}`;
       ids.add(id);
-      items.push(id === item.id ? item : { ...item, id });
+      const shown = id === item.id ? item : { ...item, id };
+      items.push(shown);
+      if (from) shownRows.set(shown, from);
     };
     const keepAsToday = (it: NeedItem, row: Rec) => {
       seen.add(JSON.stringify([it.source, it.id]));
       const askId = it.source === 'attention' && typeof row.askId === 'string' && row.askId.length > 0 && row.askId.length <= 200 ? row.askId : null;
-      push({ ...it, legacy: true, parser: NEEDS_LEGACY_PARSER, ...(askId ? { askId } : {}) });
+      push({ ...it, legacy: true, parser: NEEDS_LEGACY_PARSER, ...(askId ? { askId } : {}) }, { row, source: it.source });
     };
     for (const { row, source } of rows) {
       const it = toItem(row, source);
@@ -417,8 +447,9 @@ function createFullComposer(deps: ComposerDeps): NeedsComposer {
       seen.add(rowKey);
       // An instructions row names its reviewed template beside the two-key action (appendix).
       const template = action.kind === 'instructions' ? admitted.template : undefined;
-      push({ ...plain, presentation: presentation.key, ...(template ? { template } : {}), title: presentation.title, why: presentation.why, detail: wantsDetail ? candidate.detail! : presentation.detail, ownerAction, action });
+      push({ ...plain, presentation: presentation.key, ...(template ? { template } : {}), title: presentation.title, why: presentation.why, detail: wantsDetail ? candidate.detail! : presentation.detail, ownerAction, action }, { row, source });
     }
+    if (mode === 'strict') suppressCoveredWaits(items, shownRows);
     sources = sources.map((s) => (providerFailed.has(s.id) && s.state === 'ok' ? { ...s, state: 'failed' } : s));
     const couldNotCheck = sources.filter((s) => s.state === 'failed').map((s) => s.label);
     const held = heldRows.size > 0;

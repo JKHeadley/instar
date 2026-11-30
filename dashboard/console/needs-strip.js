@@ -3,7 +3,7 @@
 // complete read returns zero; a failed read, a failed source or a read still loading keeps it, says
 // "could not check …", and marks the count incomplete.
 import { el } from './ui.js';
-import { canRenderStrictAction, createStrictAction, isLegacyRow } from './needs-actions.js';
+import { createStrictAction, drawableStrictRows, isLegacyRow } from './needs-actions.js';
 
 export const STRIP_ROWS = 3;
 // Its own period, apart from the pages' 30 s refresh, so a leak of either is visible on its own.
@@ -137,7 +137,8 @@ export function mountNeedsStrip(host, { get, hrefFor, open: startOpen, home = fa
     const pageLength = m.rows.length;
     if (m.strict) {
       // A legacy row keeps its link; an in-place row is drawn only where this device can finish it.
-      m.rows = m.rows.filter((row) => isLegacyRow(row) || canRenderStrictAction(row, signedAdapters));
+      // A card approval or answer this device cannot sign opens the card's own page (§6), never a count.
+      m.rows = drawableStrictRows(m.rows, signedAdapters);
       if (m.rows.length < pageLength) {
         m.line = [m.line, 'Some requests cannot be completed on this device.'].filter(Boolean).join(' ');
       }

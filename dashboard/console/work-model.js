@@ -550,6 +550,10 @@ export function workBoardNeedRows(wb) {
     cardId: c.id,
     // The Chief of Staff wait card's stored wait kind (needs-you-owner-source-adapters §6): `confirm` is not an owner ask.
     ...(c.serverOwned === true && (c.waitKind === 'confirm' || c.waitKind === 'answer') ? { waitKind: c.waitKind } : {}),
+    // Its open wait episode (data, never shown): one row per card only for the same episode (§6).
+    ...(c.serverOwned === true && typeof c.waitEpisode === 'string' && /^[0-9a-f]{16}$/.test(c.waitEpisode) ? { waitEpisode: c.waitEpisode } : {}),
+    // An open question on the card (data): a wait card with one is never hidden as a confirm (§6).
+    ...(c.question ? { hasQuestion: true } : {}),
     ...(c.ownerAction === false || c.agentInternal === true ? { ownerAction: false } : {}),
   }));
   // Internal policy-blocked work is diagnostic data, never an owner request. Genuine asks are in the waiting lane.
