@@ -1318,6 +1318,14 @@ export class AppConversationStore {
     })();
   }
 
+  /**
+   * Every stored delivery event for one message, oldest first (app-send-replicated-repeat §3.1):
+   * its state, time and writer. Read only to word the repeat line; it never decides delivery.
+   */
+  deliveryEventsFor(messageId: string): Array<{ state: string; at: string; machineId: string }> {
+    return this.db.prepare('SELECT state, at, machineId FROM deliveries WHERE messageId = ? ORDER BY at ASC').all(messageId) as Array<{ state: string; at: string; machineId: string }>;
+  }
+
   deliveryState(messageId: string): ReducedDeliveryState | null {
     const r = this.db.prepare('SELECT deliveryState FROM messages WHERE messageId = ?').get(messageId) as { deliveryState: ReducedDeliveryState } | undefined;
     return r ? r.deliveryState : null;

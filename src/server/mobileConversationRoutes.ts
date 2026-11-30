@@ -57,7 +57,7 @@ import {
 } from '../core/appMediaTypes.js';
 import { detectOutboundCredential } from '../messaging/outbound-credential-guard.js';
 import { isExactStopMessage } from '../core/MessageSentinel.js';
-import { APP_STOPPED_BEFORE_DELIVERY, STOP_NOT_CONFIRMED, STOPPED_MAYBE_DELIVERED, buildAppForward, dispatchStoredAppMessage, type AppUrgent } from '../core/appConversationPool.js';
+import { APP_STOPPED_BEFORE_DELIVERY, STOP_NOT_CONFIRMED, STOPPED_MAYBE_DELIVERED, buildAppForward, dispatchStoredAppMessage, repeatNoteFor, type AppUrgent } from '../core/appConversationPool.js';
 import type { RouteOutcome } from '../core/SessionRouter.js';
 import { getAppPoolMoves } from '../core/appConversationMove.js';
 import { cleanText } from '../core/MobilePairing.js';
@@ -1098,9 +1098,11 @@ export function createMobileConversationRouter(deps: MobileConversationRouteDeps
     }
     // Publish and append with no await between them (media review finding 1): nothing can remove
     // a blob after it is published and before the event that references it is stored.
+    // app-send-replicated-repeat §3.2: a message already stored here (another machine's copy) is evidence.
+    let alreadyStored = false;
     try {
       if (msg.kind === 'media-message') publishMediaMessage(s, uploadIds, msg);
-      else s.store.append(msg);
+      else alreadyStored = s.store.append(msg).appended === false;
     } catch (err) {
       requests.release(deviceId, requestId);
       s.deps.reportDegradation?.('AppConversations.persist', err instanceof Error ? err.message : String(err));
@@ -1244,8 +1246,10 @@ export function createMobileConversationRouter(deps: MobileConversationRouteDeps
     let originVerdict: OriginVerdict = 'unknown';
     try {
       const credTeam = credRemovedKinds.length > 0 && (sender?.role === 'owner' || sender?.role === 'team' || !sender);
+      const repeatNote = repeatNoteFor(s, messageId, { alreadyStored });
       const r = await dispatchStoredAppMessage(s, { key, alias, title: conv.title ?? 'Untitled', event: msg, ownerName: sender?.name ?? s.ownerName(), memoryPersonId,
-        ...(credRemovedKinds.length > 0 ? { sessionNote: sessionRemovedKeyNote(credTeam && !!deps.credentialNotice) } : {}) });
+        ...(credRemovedKinds.length > 0 ? { sessionNote: sessionRemovedKeyNote(credTeam && !!deps.credentialNotice) } : {}),
+        ...(repeatNote ? { repeatNote } : {}) });
       // SEC-164 §4.5: the person who pasted the key gets one fixed notice in the same conversation.
       if (credTeam && deps.credentialNotice) {
         try { deps.credentialNotice({ conversationKey: key, messageId }); } catch { /* @silent-fallback-ok — the notice reports its own failures; the message is already delivered */ }

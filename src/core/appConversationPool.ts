@@ -22,6 +22,8 @@ import { isAppConversationKey } from './appConversationText.js';
 import type { AppAttachment } from './appMediaTypes.js';
 import type { MachineCapacity } from './types.js';
 import type { DrainDispatchResult } from './QueueDrainLoop.js';
+import { featureEvidence } from '../monitoring/FeatureEvidenceLog.js';
+import { buildRepeatNote } from './appSendRepeatNote.js';
 
 // ── Words the person reads ──────────────────────────────────────────────────────────────────────
 
@@ -491,6 +493,31 @@ export interface DeliverStoredInput {
   memoryPersonId: string | null;
   /** SEC-164 §4.5: a one-line note for the session only (never stored), e.g. that a key was removed. */
   sessionNote?: string;
+  /** app-send-replicated-repeat §3.1: the possible-repeat line, written inside the tag (see `repeatNoteFor`). */
+  repeatNote?: string;
+}
+
+/**
+ * app-send-replicated-repeat §2, §3.2: the possible-repeat line for a message about to be handed
+ * off on the send route or the owner's receive side, or undefined. Read before the hand-off, so
+ * it reflects only earlier events. Never blocks: a switch, store or name failure means no line
+ * (or "another machine"), and the hand-off goes ahead exactly as before. The drain does not call it.
+ */
+export function repeatNoteFor(s: AppConversationService, messageId: string, opts: { alreadyStored?: boolean } = {}): string | undefined {
+  const rl = s.deps.repeatLine;
+  if (!rl) return undefined;
+  let on = false;
+  try { on = rl.enabled(); } catch { on = false; } // @silent-fallback-ok — a switch that cannot be read is off: no line, today's behaviour
+  if (!on) return undefined;
+  let events: Array<{ state: string; at: string; machineId: string }>;
+  try { events = s.store.deliveryEventsFor(messageId); } catch { return undefined; } // @silent-fallback-ok — no record read means no line; the message is still handed off
+  if (events.length === 0) {
+    if (opts.alreadyStored) featureEvidence.record('multiMachine.appSendRepeat', { kind: 'fired', reason: 'stored-without-delivery', subject: messageId, context: { messageId } });
+    return undefined;
+  }
+  const note = buildRepeatNote(events, rl.machineName) ?? undefined;
+  featureEvidence.record('multiMachine.appSendRepeat', { kind: 'fired', reason: note ? 'handed-off-with-line' : 'handed-off-no-line', subject: messageId, context: { messageId, earliestState: events[0].state } });
+  return note;
 }
 
 /**
@@ -520,6 +547,7 @@ export async function dispatchStoredAppMessage(s: AppConversationService, input:
     ownerName: input.ownerName, memoryPersonId: input.memoryPersonId, originVerdict,
     ...(originClient ? { originClient } : {}),
     ...(notes.length > 0 ? { notes } : {}),
+    ...(input.repeatNote ? { repeatNote: input.repeatNote } : {}),
   });
   if (outcome === 'delivered') pending.ack();
   return { outcome, originVerdict };
@@ -638,9 +666,11 @@ async function deliverForwarded(s: AppConversationService, key: string, f: AppFo
     if (verdict !== 'deliver') { actOnUrgent(s, key, { ...f, urgent: verdict === 'kill' ? 'stop' : 'pause' }, f.event.messageId); return; }
   }
   if (teamPersonMissing(f)) { refuseForward(s, key, f, f.event.messageId, 'a team send with no person'); return; }
+  const repeatNote = repeatNoteFor(s, f.event.messageId);
   const r = await dispatchStoredAppMessage(s, {
     key, alias, title: conv.title ?? 'Untitled', event: f.event,
     ownerName: forwardSpeakerName(s, f), memoryPersonId: f.memoryPersonId,
+    ...(repeatNote ? { repeatNote } : {}),
   });
   s.appendDelivery(key, f.event.messageId, r.outcome, f.seed);
 }

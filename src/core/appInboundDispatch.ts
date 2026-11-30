@@ -48,6 +48,11 @@ export interface AppDispatchInput {
    */
   origin?: 'system';
   systemSource?: 'work-board';
+  /**
+   * app-send-replicated-repeat §3.1: the server-written possible-repeat line. It goes inside the
+   * tag's brackets, which only the server writes, never into the context or message files.
+   */
+  repeatNote?: string;
 }
 
 export type AppDispatchOutcome = 'delivered' | 'refused';
@@ -161,12 +166,14 @@ function toSpawnOptions(p: AppProfile | null): SpawnEngine {
 const HISTORY = 30;
 
 /** The injection tag. Title and owner name are re-cleaned here (defense in depth). */
-export function appInjectionTag(alias: number, title: string, ownerName: string, verdict: AppDispatchInput['originVerdict'], client: DeviceClient = 'phone', system?: 'work-board'): string {
+export function appInjectionTag(alias: number, title: string, ownerName: string, verdict: AppDispatchInput['originVerdict'], client: DeviceClient = 'phone', system?: 'work-board', repeatNote?: string): string {
   const t = cleanConversationTitle(title) ?? 'Untitled';
+  // app-send-replicated-repeat §3.1: the repeat line sits inside the brackets; brackets in it are removed.
+  const repeat = repeatNote ? ` repeat: ${repeatNote.replace(/[\[\]\r\n]/g, ' ')}` : '';
   // A system brief never renders as a person speaking (Work Board §6, Truthful Provenance).
-  if (system) return `[app:${alias} "${t}" system:${system}]`;
+  if (system) return `[app:${alias} "${t}" system:${system}${repeat}]`;
   const o = cleanConversationTitle(ownerName) ?? 'Operator';
-  return `[app:${alias} "${t}" from ${o}${verdict === 'verified' ? ` ${signedTag(client)}` : ''}]`;
+  return `[app:${alias} "${t}" from ${o}${verdict === 'verified' ? ` ${signedTag(client)}` : ''}${repeat}]`;
 }
 
 /**
@@ -247,10 +254,14 @@ export function createAppInboundDispatch(deps: AppInboundDispatchDeps): AppInbou
     // second one beside it (spec §3.1). If it was refused, this message starts the session below.
     await waitForStart(deps, `app:${input.conversationKey}`);
     const channelKey = String(input.alias);
-    const tag = appInjectionTag(input.alias, input.title, input.ownerName, input.originVerdict, input.originClient ?? 'phone', system);
+    // app-send-replicated-repeat §3.1: the long-form choice and the message file use the tag
+    // without the repeat line; the session sees the line in the tag of whichever form it gets.
+    const plainTag = appInjectionTag(input.alias, input.title, input.ownerName, input.originVerdict, input.originClient ?? 'phone', system);
+    const tag = input.repeatNote ? appInjectionTag(input.alias, input.title, input.ownerName, input.originVerdict, input.originClient ?? 'phone', system, input.repeatNote) : plainTag;
     const { ctxPath, contextData, fileFor } = writeContext(deps, input);
-    const full = `${tag} ${input.text} (IMPORTANT: Read ${ctxPath} for conversation history and app relay instructions — you MUST relay your response back.)`;
-    let bootstrap = full;
+    const body = `${input.text} (IMPORTANT: Read ${ctxPath} for conversation history and app relay instructions — you MUST relay your response back.)`;
+    const full = `${plainTag} ${body}`;
+    let bootstrap = `${tag} ${body}`;
     if (full.length > 500) {
       const msgPath = fileFor(`msg-${input.alias}-${Date.now()}-${Math.random().toString(36).slice(2, 10)}.txt`);
       fs.writeFileSync(msgPath, `${full}\n\n${contextData}`, { mode: 0o600, flag: 'wx' }); /* state-registry: app-conversations */

@@ -141,6 +141,12 @@ export const DEV_GATED_FEATURES: DevGatedFeature[] = [
     justification: 'Live on a development agent so the first real two-machine move proves it. Held from the fleet until then: a duplicate is still possible when an attempt reached another machine before its delivery event replicates, and nothing has run across two real machines yet.',
   },
   {
+    name: 'appSendRepeatLine',
+    configPath: 'multiMachine.appSendRepeat.line.enabled',
+    description: 'A possible-repeat line (docs/specs/app-send-replicated-repeat.md): when an app message about to be handed to a session already has an earlier hand-off on record, the session gets one server-written line inside the tag saying it may be a repeat and what to do either way. Never suppresses, reroutes or changes what the phone shows.',
+    justification: 'Additive text only, so safe live on a development agent. Held from the fleet until the live two-host proof passes there (the line shown on a true repeat, absent on an ordinary message), because it changes how every agent behaves on a warning that can be false; fleet follow-up dated Fri 4 Dec 2026.',
+  },
+  {
     name: 'overloadShed',
     configPath: 'monitoring.overloadShed.enabled',
     description: 'Overload shed (trustworthy-machine-load Part D): once this machine has refused new work for 3 minutes, proposes moving one existing Telegram conversation at a time to a healthy machine through the ownership reconciler, and drives started transfers to claim or abort independently of pins.',

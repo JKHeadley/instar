@@ -3001,6 +3001,11 @@ export interface MultiMachineConfig {
      * ordinary local API token. */
     sharedBearerToken?: string;
   };
+  /**
+   * app-send-replicated-repeat: tell a session when an app message it is handed may be a repeat
+   * (an earlier hand-off is on record). Dev-gated: config omits `enabled`; live on a development agent.
+   */
+  appSendRepeat?: { line?: { enabled?: boolean } };
   /** Local-first direct endpoint observation. Dev-gated and dry-run first. */
   observedEndpoints?: {
     enabled?: boolean;

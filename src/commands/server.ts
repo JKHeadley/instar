@@ -11202,6 +11202,14 @@ export async function startServer(options: StartOptions): Promise<void> {
             const row = id ? _listPoolMachines?.().find((m) => m.machineId === id) : undefined;
             return id ? verifiedEntityName(id, row?.nickname) : null;
           },
+          // app-send-replicated-repeat: dev-gated possible-repeat line; names only machines in the current pool.
+          repeatLine: {
+            enabled: () => resolveDevAgentGate(config.multiMachine?.appSendRepeat?.line?.enabled, config),
+            machineName: (machineId: string) => {
+              const row = _listPoolMachines?.().find((m) => m.machineId === machineId);
+              return row ? verifiedEntityName(machineId, row.nickname) : null;
+            },
+          },
           registry: conversationRegistry,
           requests: new MobileChatRequestStore(config.stateDir),
           holdsLease: () => (coordinator.enabled ? coordinator.holdsLease() : true),

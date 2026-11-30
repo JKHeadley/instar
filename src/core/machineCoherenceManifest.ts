@@ -258,6 +258,13 @@ export const COHERENCE_CRITICAL_FLAGS: CoherenceCriticalFlag[] = [
     guarantee: 'every peer applies the same evidence posture when promoting directly observed machine endpoints',
   },
   {
+    key: 'appSendRepeat.line.enabled',
+    configPath: 'multiMachine.appSendRepeat.line.enabled',
+    resolution: 'dev-gate',
+    readSource: 'live',
+    guarantee: 'every machine that hands an app message to a session words a possible repeat the same way',
+  },
+  {
     key: 'recoveryKeyEscrow.enabled',
     configPath: 'multiMachine.recoveryKeyEscrow.enabled',
     resolution: 'dev-gate+dryRun',
