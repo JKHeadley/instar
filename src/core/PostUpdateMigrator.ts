@@ -222,6 +222,7 @@ import {
 import { readRegistryHighWater, setRegistryHighWater } from './registryHighWater.js';
 import { ITERATIVE_CONVERGING_AUDIT_SKILL_CONTENT } from '../data/builtinSkillContent.js';
 import { SUBSCRIPTION_SIGNIN_SKILL_CONTENT } from '../data/builtinSkillContent.js';
+import { NORMAL_CHROME_BROWSER_WINDOWS_PICKER_MARKER, NORMAL_CHROME_BROWSER_WINDOWS_PICKER_NOTE } from '../data/builtinSkillContent.js';
 import { NORMAL_CHROME_BROWSER_LINUX_SECTION, NORMAL_CHROME_BROWSER_SKILL_CONTENT, NORMAL_CHROME_BROWSER_SKILL_WINDOWS_APPENDIX, NORMAL_CHROME_BROWSER_WINDOWS_BLANK_PAGE_HEADING, NORMAL_CHROME_BROWSER_WINDOWS_BLANK_PAGE_NOTE, NORMAL_CHROME_BROWSER_PAGE_NOT_RENDERING_ROW, NORMAL_CHROME_BROWSER_PAGE_NOT_RENDERING_ROW_ANCHOR, NORMAL_CHROME_BROWSER_LAUNCH_ROW_ANCHOR, NORMAL_CHROME_BROWSER_LAUNCH_ROW_FLAG_SENTENCE } from '../data/builtinSkillContent.js';
 import { ensureAgentOwnedMemoryAllHomes } from './AgentOwnedMemory.js';
 import { migrateStageBReleaseConfig, verifyBundledStageBReleaseEvidence } from './StageBActivationGate.js';
@@ -2812,6 +2813,28 @@ export function migrateConfigIdleKillVetoBackoffDefault(config: Record<string, u
 }
 
 /**
+ * Line Steward defaults (docs/specs/test-machine-version-self-heal.md, Maturation plan "fleet"):
+ * `monitoring.localVerify.selfHeal` is written once, without `enabled` (the dev-agent gate decides),
+ * and only when the agent has a `monitoring.localVerify` block at all. Never touches `peer`.
+ * Returns true iff the block was written.
+ */
+export function migrateConfigLineStewardDefaults(config: Record<string, unknown>): boolean {
+  const monitoring = config.monitoring as Record<string, unknown> | undefined;
+  if (!monitoring || typeof monitoring !== 'object' || Array.isArray(monitoring)) return false;
+  const lv = monitoring.localVerify as Record<string, unknown> | undefined;
+  if (!lv || typeof lv !== 'object' || Array.isArray(lv)) return false;
+  if (Object.prototype.hasOwnProperty.call(lv, 'selfHeal')) return false;
+  lv.selfHeal = {
+    // enabled OMITTED — resolveDevAgentGate decides (live-on-dev / dark-on-fleet).
+    closeHysteresisMs: 300_000, attemptSpacingMs: 600_000, retryBackoffMs: [3_600_000, 14_400_000, 86_400_000],
+    reminderBackoffMs: [7_200_000, 21_600_000, 86_400_000], maxDailyReminders: 3, flappingEpisodes: 3, flappingWindowMs: 86_400_000,
+    tickMs: 60_000, advertFreshnessBeats: 3, restartHoldMaxMs: 7_200_000, untilHorizonDays: 30, attemptsKept: 20, ringKeep: 50,
+    ringCeiling: 300, ackExpiryMs: 86_400_000, noteMaxChars: 200, attemptBodyMaxBytes: 8192, maxActiveFences: 16, outOfLineAlarmMs: 1_800_000,
+  };
+  return true;
+}
+
+/**
  * Skill-learning sentinel config defaults (docs/specs/skill-learning-sentinel.md
  * §3, frontloaded decision 20). Adds the whole `monitoring.skillLearning` block
  * ONLY when absent — never a partial rewrite of an operator's block. The values
@@ -3408,6 +3431,7 @@ export class PostUpdateMigrator {
     this.migrateNormalChromeBrowserSkill(result);
     this.migrateAccountActionSafetySkill(result);
     this.migrateNormalChromeWindowsBlankPageNote(result);
+    this.migrateNormalChromeWindowsPickerNote(result);
     this.migrateAgentOwnedMemory(result);
     this.migrateTestAsSelfSkill(result);
     this.migrateInstarDevBuildLocationRegrounding(result);
@@ -7530,6 +7554,27 @@ export class PostUpdateMigrator {
       result.upgraded.push('skills/normal-chrome-browser/SKILL.md (Windows blank-page note: ERR page-not-rendering and the occlusion fix)');
     } catch (err) {
       result.errors.push(`skills/normal-chrome-browser/SKILL.md blank-page note: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  }
+
+  private migrateNormalChromeWindowsPickerNote(result: MigrationResult): void {
+    const file = path.join(this.config.projectDir, '.claude', 'skills', 'normal-chrome-browser', 'SKILL.md');
+    try {
+      if (!fs.existsSync(file)) return;
+      const current = fs.readFileSync(file, 'utf8');
+      if (!current.includes('name: normal-chrome-browser') || current.includes(NORMAL_CHROME_BROWSER_WINDOWS_PICKER_MARKER)) return;
+      const crlf = current.includes('\r\n');
+      const newline = crlf ? '\r\n' : '\n';
+      const note = crlf ? NORMAL_CHROME_BROWSER_WINDOWS_PICKER_NOTE.replace(/\n/g, newline) : NORMAL_CHROME_BROWSER_WINDOWS_PICKER_NOTE;
+      const anchor = `${newline}${newline}**The interactive-desktop bridge (why a WSL agent can reach the desktop at all).**`;
+      const at = current.indexOf(anchor);
+      const next = at >= 0 && at === current.lastIndexOf(anchor)
+        ? current.replace(anchor, () => newline + newline + note + anchor)
+        : current + newline + newline + note + newline;
+      fs.writeFileSync(file, next);
+      result.upgraded.push('skills/normal-chrome-browser/SKILL.md (Windows file picker and secret input)');
+    } catch (err) {
+      result.errors.push(`skills/normal-chrome-browser/SKILL.md picker note: ${err instanceof Error ? err.message : String(err)}`);
     }
   }
 
@@ -20036,6 +20081,10 @@ An agent created in a temporary folder (\`/tmp\`, \`/private/tmp\`, \`/var/folde
     } else {
       result.skipped.push('config.json: monitoring.idleKillVetoBackoff already present');
     }
+    if (migrateConfigLineStewardDefaults(config)) {
+      patched = true;
+      result.upgraded.push('config.json: Line Steward (monitoring.localVerify.selfHeal) defaults added; enabled follows the dev-agent gate');
+    }
 
     if (patched) {
       try {
@@ -20987,7 +21036,7 @@ An agent created in a temporary folder (\`/tmp\`, \`/private/tmp\`, \`/var/folde
    * Get the content of a named hook template.
    * Used by init.ts to share canonical hook content without duplication.
    */
-  getHookContent(name: 'signin-profile-guard' | 'telegram-origin-guard' | 'session-start' | 'clear-seed' | 'post-compact' | 'pre-compact-steer' | 'mcp-health-autorefresh' | 'compaction-recovery' | 'external-operation-gate' | 'deferral-detector' | 'analysis-paralysis-guard' | 'self-stop-guard' | 'standdown-guard' | 'fold-marker-guard' | 'slopcheck-guard' | 'post-action-reflection' | 'external-communication-guard' | 'scope-coherence-collector' | 'scope-coherence-checkpoint' | 'claim-intercept' | 'claim-intercept-response' | 'telegram-topic-context' | 'response-review' | 'stop-gate-router' | 'attribution-gate' | 'auto-approve-permissions' | 'skill-usage-telemetry' | 'build-stop-hook' | 'model-tier-skill-entry' | 'model-tier-reconciler' | 'completion-claim-observe'): string {
+  getHookContent(name: 'signin-profile-guard' | 'telegram-origin-guard' | 'session-start' | 'clear-seed' | 'post-compact' | 'pre-compact-steer' | 'mcp-health-autorefresh' | 'compaction-recovery' | 'external-operation-gate' | 'deferral-detector' | 'analysis-paralysis-guard' | 'self-stop-guard' | 'standdown-guard' | 'fold-marker-guard' | 'slopcheck-guard' | 'post-action-reflection' | 'external-communication-guard' | 'scope-coherence-collector' | 'scope-coherence-checkpoint' | 'pr-hand-lease-guard' | 'doorway-scan-guard' | 'claim-intercept' | 'claim-intercept-response' | 'telegram-topic-context' | 'response-review' | 'stop-gate-router' | 'attribution-gate' | 'auto-approve-permissions' | 'skill-usage-telemetry' | 'build-stop-hook' | 'model-tier-skill-entry' | 'model-tier-reconciler' | 'completion-claim-observe'): string {
     switch (name) {
       case 'signin-profile-guard': return signinProfileGuardHook();
       case 'telegram-origin-guard': return originToolGuardHook();
@@ -21008,6 +21057,8 @@ An agent created in a temporary folder (\`/tmp\`, \`/private/tmp\`, \`/var/folde
       case 'external-communication-guard': return this.getExternalCommunicationGuardHook();
       case 'scope-coherence-collector': return this.getScopeCoherenceCollectorHook();
       case 'scope-coherence-checkpoint': return this.getScopeCoherenceCheckpointHook();
+      case 'pr-hand-lease-guard': return this.getPrHandLeaseGuardHook();
+      case 'doorway-scan-guard': return this.getDoorwayScanGuardHook();
       case 'claim-intercept': return this.getClaimInterceptHook();
       case 'claim-intercept-response': return this.getClaimInterceptResponseHook();
       case 'telegram-topic-context': return this.getTelegramTopicContextHook();

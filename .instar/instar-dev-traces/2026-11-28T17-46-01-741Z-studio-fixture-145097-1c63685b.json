@@ -1,0 +1,20 @@
+{
+  "version": 2,
+  "slug": "studio-fixture-145097",
+  "sessionId": "e894d554-8cae-4606-bba0-244d656f2be7",
+  "timestamp": "2026-11-28T17:46:01.741Z",
+  "artifactPath": "upgrades/side-effects/studio-fixture-145097.md",
+  "artifactSha256": "8140ee89a219b519211791f6fe9cff2a4216f65dcd55afa5174d5d39c4c15242",
+  "coveredFiles": [
+    "tests/unit/crossModelReviewer-piece3.test.ts",
+    "tests/unit/feedback-readiness-authority-proposal.test.ts",
+    "upgrades/side-effects/studio-fixture-145097.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Narrow reversible main-line repair.",
+  "eli16Path": "upgrades/side-effects/studio-fixture-145097.md",
+  "sideEffectsPath": "upgrades/side-effects/studio-fixture-145097.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

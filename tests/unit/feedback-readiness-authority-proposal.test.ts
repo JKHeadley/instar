@@ -6,7 +6,7 @@
  * arbiter (prompt/schema/decision point + resolved provider/model) later compare. Both
  * sides of every decision are covered: approvable vs blocked, and each status → action.
  */
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import {
   buildReadinessAuthorityProposal,
   reportedModelFor,
@@ -191,11 +191,15 @@ describe('a codex proposal names a model this machine can run', () => {
   ])('CLI "%s" proposes %s (after the route warms the version cache)', async (version, expected) => {
     __resetCodexCapabilityCache();
     const { bin, dir } = fakeCodex(version);
+    vi.stubEnv('INSTAR_CODEX_VERSION_PROBE_SCALE', '5');
     try {
       await refreshCodexCliVersion(bin);
       expect(buildReadinessAuthorityProposal({ ...BASE, route, codexBinaryPath: bin }).proposal?.modelFamily).toBe(expected);
       expect(reportedModelFor('codex-cli', 'capable', undefined, bin)).toBe(expected);
-    } finally { SafeFsExecutor.safeRmSync(dir, { recursive: true, force: true, operation: 'proposal-codex cleanup' }); }
+    } finally {
+      vi.unstubAllEnvs();
+      SafeFsExecutor.safeRmSync(dir, { recursive: true, force: true, operation: 'proposal-codex cleanup' });
+    }
   });
   it('without a binary path the tier map decides', () => {
     expect(buildReadinessAuthorityProposal({ ...BASE, route }).proposal?.modelFamily).toBe('gpt-6.2-astra');

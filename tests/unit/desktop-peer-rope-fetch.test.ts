@@ -2,6 +2,9 @@ import { describe, expect, it, vi } from 'vitest';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import {
+  DESKTOP_CHECK_FAILURE_RE,
+  desktopOwnCheckReason,
+  desktopPeerCheckReason,
   desktopPeerRopes,
   fetchDesktopPeerOverRopes,
   isConnectClassFailure,
@@ -180,5 +183,146 @@ describe('DesktopMeshBroker rope fallback', () => {
     expect(broker.consumeTicket('t'.repeat(32))?.url).toBe('https://live-mini.dawn-tunnel.dev');
     broker.close();
     expect(requestId).toBeDefined();
+  });
+});
+
+describe('desktopPeerCheckReason', () => {
+  it('names each failure with a fixed word and never the raw text', () => {
+    expect(desktopPeerCheckReason(Object.assign(new Error('desktop-peer-unavailable'), { status: 401 }))).toBe('http-401');
+    expect(desktopPeerCheckReason(new Error('desktop-peer-unavailable'))).toBe('unavailable');
+    expect(desktopPeerCheckReason(new Error('desktop-peer-unreachable'))).toBe('unreachable');
+    expect(desktopPeerCheckReason(new Error('desktop-peer-response-bound'))).toBe('response-bound');
+    expect(desktopPeerCheckReason(new DOMException('The operation timed out.', 'TimeoutError'))).toBe('timeout');
+    expect(desktopPeerCheckReason(new DOMException('This operation was aborted', 'AbortError'))).toBe('timeout');
+    expect(desktopPeerCheckReason(connectRefused())).toBe('connect');
+    expect(desktopPeerCheckReason(new Error('secret path /Users/someone/x'))).toBe('other');
+    expect(desktopPeerCheckReason(Object.assign(new Error('desktop-peer-unavailable'), { status: 9999 }))).toBe('unavailable');
+    expect(desktopPeerCheckReason(null)).toBe('other');
+    expect(desktopPeerCheckReason(Object.assign(new Error('peer-starting'), { name: 'PoolPeerBootingError' }))).toBe('starting');
+    expect(desktopPeerCheckReason(new SyntaxError('Unexpected token < in JSON'))).toBe('reply-invalid');
+    expect(desktopPeerCheckReason(Object.assign(new TypeError('fetch failed'), { cause: Object.assign(new Error('socket'), { code: 'UND_ERR_SOCKET' }) }))).toBe('reset');
+  });
+});
+
+describe('desktopOwnCheckReason', () => {
+  it('names a failed own-desktop check with a fixed word the front may log', () => {
+    expect(desktopOwnCheckReason(new DOMException('This operation was aborted', 'AbortError'))).toBe('timeout');
+    expect(desktopOwnCheckReason(new Error('windows-desktop-companion-refused'))).toBe('windows-desktop-companion-refused');
+    expect(desktopOwnCheckReason(new Error('windows-desktop-probe-invalid'))).toBe('windows-desktop-probe-invalid');
+    expect(desktopOwnCheckReason(connectRefused())).toBe('connect');
+    expect(desktopOwnCheckReason(Object.assign(new TypeError('fetch failed'), { cause: Object.assign(new Error('socket'), { code: 'ECONNRESET' }) }))).toBe('reset');
+    expect(desktopOwnCheckReason(new Error('helper said: user Alice at /Users/alice'))).toBe('other');
+    expect(desktopOwnCheckReason(new Error('windows-desktop-Bad Text'))).toBe('other');
+    expect(desktopOwnCheckReason(undefined)).toBe('other');
+  });
+
+  it('every word it can return passes the front check, and free text does not', () => {
+    for (const word of ['timeout', 'connect', 'reset', 'other', 'windows-desktop-video-stalled']) {
+      expect(DESKTOP_CHECK_FAILURE_RE.test(word)).toBe(true);
+    }
+    for (const bad of ['', 'Could not check', 'a b', 'x'.repeat(61), 'path/to', 'ÄÖ']) {
+      expect(DESKTOP_CHECK_FAILURE_RE.test(bad)).toBe(false);
+    }
+  });
+});
+
+describe('fetchDesktopPeerOverRopes — initAtSend (sign at the first send)', () => {
+  const headerOf = (call: unknown[]): string | undefined => {
+    const init = call[1] as RequestInit | undefined;
+    return (init?.headers as Record<string, string> | undefined)?.['X-Sequence'];
+  };
+
+  it('signs after a dead rope\'s connect check, so the sent request carries the later number', async () => {
+    let sequence = 100;
+    const events: string[] = [];
+    const initAtSend = vi.fn(() => {
+      sequence += 1;
+      events.push(`sign:${sequence}`);
+      return { method: 'POST', body: '{}', redirect: 'manual' as const, headers: { 'X-Sequence': String(sequence) } };
+    });
+    const fetchImpl = vi.fn(async () => new Response('{}', { status: 200 }));
+    const { rope } = await fetchDesktopPeerOverRopes({
+      ...base, path: '/api/desktop/availability', ropes: [TAILSCALE, TUNNEL],
+      init: { method: 'POST', body: '{}', redirect: 'manual', headers: { 'X-Sequence': '1' } },
+      initAtSend, fetchImpl: fetchImpl as unknown as typeof fetch,
+      connectCheck: async url => { events.push(`check:${url}`); return url !== TAILSCALE.url; },
+    });
+    expect(rope).toEqual(TUNNEL);
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+    expect(initAtSend).toHaveBeenCalledTimes(1);
+    expect(events).toEqual([`check:${TAILSCALE.url}`, 'sign:101']);
+    expect(headerOf(fetchImpl.mock.calls[0] as unknown[])).toBe('101');
+  });
+
+  it('after a fetch was attempted, later ropes reuse the same signed init (same nonce and sequence on the wire)', async () => {
+    let sequence = 0;
+    const initAtSend = vi.fn(() => ({ method: 'POST', body: '{}', redirect: 'manual' as const, headers: { 'X-Sequence': String(++sequence) } }));
+    const fetchImpl = vi.fn()
+      .mockRejectedValueOnce(connectRefused())
+      .mockResolvedValueOnce(new Response('{}', { status: 200 }));
+    await fetchDesktopPeerOverRopes({
+      ...base, ropes: [LAN, TAILSCALE], initAtSend, fetchImpl: fetchImpl as unknown as typeof fetch,
+      connectCheck: async () => true,
+    });
+    expect(initAtSend).toHaveBeenCalledTimes(1);
+    expect(headerOf(fetchImpl.mock.calls[0] as unknown[])).toBe('1');
+    expect(headerOf(fetchImpl.mock.calls[1] as unknown[])).toBe('1');
+  });
+
+  it('initAtSend alone (no init), as the availability probe calls it, signs once and sends', async () => {
+    const initAtSend = vi.fn(() => ({ method: 'POST', body: '{}', redirect: 'manual' as const, headers: { 'X-Sequence': '42' } }));
+    const fetchImpl = vi.fn(async () => new Response('{}', { status: 200 }));
+    const { response } = await fetchDesktopPeerOverRopes({
+      machineId: MACHINE, path: '/api/desktop/availability', budgetMs: 3_000, connectCheckCapMs: 1_000,
+      ropes: [TAILSCALE, TUNNEL], allowed: async () => true, initAtSend,
+      fetchImpl: fetchImpl as unknown as typeof fetch, connectCheck: async url => url !== TAILSCALE.url,
+    });
+    expect(response.status).toBe(200);
+    expect(initAtSend).toHaveBeenCalledTimes(1);
+    expect(headerOf(fetchImpl.mock.calls[0] as unknown[])).toBe('42');
+  });
+
+  it('neither init nor initAtSend → refuses before any fetch', async () => {
+    const fetchImpl = vi.fn();
+    await expect(fetchDesktopPeerOverRopes({
+      machineId: MACHINE, path: '/api/desktop/availability', budgetMs: 1_000, connectCheckCapMs: 100,
+      ropes: [TAILSCALE], allowed: async () => true, fetchImpl: fetchImpl as unknown as typeof fetch,
+    })).rejects.toThrow('needs init or initAtSend');
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
+
+  it('no admissible rope reached → initAtSend is never called', async () => {
+    const initAtSend = vi.fn(() => ({ method: 'POST' }));
+    await expect(fetchDesktopPeerOverRopes({
+      ...base, ropes: [LAN, TAILSCALE], initAtSend, allowed: async () => false,
+    })).rejects.toThrow('desktop-peer-unreachable');
+    expect(initAtSend).not.toHaveBeenCalled();
+  });
+
+  it('without the option, the once-made headers ride every rope unchanged', async () => {
+    const fetchImpl = vi.fn()
+      .mockRejectedValueOnce(connectRefused())
+      .mockResolvedValueOnce(new Response('{}', { status: 200 }));
+    await fetchDesktopPeerOverRopes({
+      ...base, ropes: [LAN, TAILSCALE],
+      init: { method: 'POST', body: '{}', redirect: 'manual', headers: { 'X-Sequence': '7' } },
+      fetchImpl: fetchImpl as unknown as typeof fetch, connectCheck: async () => true,
+    });
+    expect(headerOf(fetchImpl.mock.calls[0] as unknown[])).toBe('7');
+    expect(headerOf(fetchImpl.mock.calls[1] as unknown[])).toBe('7');
+  });
+});
+
+describe('initAtSend wiring: the availability probe signs at send', () => {
+  it('desktopProbePeer passes initAtSend; setup and the broker are unchanged', async () => {
+    const { readFileSync } = await import('node:fs');
+    const server = readFileSync(new URL('../../src/server/AgentServer.ts', import.meta.url), 'utf8');
+    const broker = readFileSync(new URL('../../src/server/DesktopMeshBroker.ts', import.meta.url), 'utf8');
+    const probe = server.slice(server.indexOf('desktopProbePeer: async'), server.indexOf("'/api/desktop/availability'") + 400);
+    expect(probe).toContain('initAtSend: availabilityInit');
+    expect(probe).not.toContain('availabilityInit()');
+    expect(probe).not.toMatch(/\binit:/);
+    expect(server.match(/initAtSend/g)?.length).toBe(1);
+    expect(broker).not.toContain('initAtSend');
   });
 });

@@ -440,6 +440,7 @@ const PRE_VERB_FLAGS_NO_VALUE: ReadonlySet<string> = new Set([
   '--no-pager',
   '-P',
   '--no-replace-objects',
+  '--no-lazy-fetch', // turns off promisor remote-helper execution on local object reads
   '--literal-pathspecs',
   '--glob-pathspecs',
   '--noglob-pathspecs',
@@ -1792,12 +1793,29 @@ function isSourceTreeCheckBypassed(
   return false;
 }
 
-const FEEDBACK_ATTEMPT_CLONE_DIR = /^feedback-[a-z0-9-]+-a\d+(-publish|-base)?$/;
+// Every clone the executor makes with createClone: the workspace, the publish clone, and the base,
+// head, gate and reference check clones (attemptPaths in FeedbackExecutorService). Missing -head, the
+// head check's base-ref pin was refused as the source tree and every verified attempt stalled in
+// `verifying` (2026-11-29, attempt feedback-66f8c06c:a6, tick result `degraded`).
+const FEEDBACK_ATTEMPT_CLONE_DIR = /^feedback-[a-z0-9-]+-a\d+(-publish|-base|-head|-gate|-reference)?$/;
 const FEEDBACK_ATTEMPT_CLONE_VERBS: ReadonlySet<string> = new Set([
   'checkout', 'add', 'commit', 'push', 'status', 'diff', 'rev-parse', 'ls-files', 'log', 'show', 'cat-file',
 ]);
 
-/** True when `target` is an executor attempt clone (or inside one): `<…>/.worktrees/feedback-<slug>-a<n>[-publish|-base]/…`. */
+/**
+ * `update-ref <ref> <sha>` in an attempt clone, only to pin `main` (local or origin's) at the attempt's
+ * full 40-hex base SHA. An attempt clone is cloned from the agent home, so its `origin/main` is the
+ * home's LOCAL `main`, which can be months behind (2026-11-28: 2,755 commits); every lint that diffs
+ * against `origin/main` then saw that whole span as new and the base lint gate failed. No flags, no
+ * old-value, no delete, no other ref.
+ */
+export function isAttemptBaseRefPin(verbArgs: readonly string[]): boolean {
+  return verbArgs.length === 2
+    && (verbArgs[0] === 'refs/remotes/origin/main' || verbArgs[0] === 'refs/heads/main')
+    && /^[0-9a-f]{40}$/.test(verbArgs[1]);
+}
+
+/** True when `target` is an executor attempt clone (or inside one): `<…>/.worktrees/feedback-<slug>-a<n>[-publish|-base|-head|-gate|-reference]/…`. */
 export function isFeedbackAttemptClonePath(target: string): boolean {
   const parts = path.resolve(target).split(path.sep);
   for (let i = parts.length - 1; i > 0; i--) {
@@ -1810,6 +1828,7 @@ function isFeedbackAttemptCloneInvocation(verb: string, verbArgs: readonly strin
   if (targets.length === 0 || !targets.every((t) => isFeedbackAttemptClonePath(t))) return false;
   if (verb === 'config') return isWorktreeIdentityConfigWrite(verbArgs);
   if (verb === 'checkout') return verbArgs.includes('--detach') && !verbArgs.some((a) => a === '--' || a.startsWith('-b') || a === '-B' || a === '--orphan');
+  if (verb === 'update-ref') return isAttemptBaseRefPin(verbArgs);
   return FEEDBACK_ATTEMPT_CLONE_VERBS.has(verb);
 }
 

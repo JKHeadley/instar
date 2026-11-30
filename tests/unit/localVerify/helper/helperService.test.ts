@@ -8,6 +8,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { SafeFsExecutor } from '../../../../src/core/SafeFsExecutor.js';
 import { HELPER_LIMITS, parseHelperAnswer, verifyHelperAnswer, type HelperSliceAnswer } from '../../../../src/localVerify/helper/helperProtocol.js';
 import { buildPerFile, readHelperPaused } from '../../../../src/localVerify/helper/HelperService.js';
+import { liftPeerDrain, setPeerDrain } from '../../../../src/localVerify/peerDrain.js';
 import { outcomeDigest } from '../../../../src/localVerify/laneReport.js';
 import { HEAD, UNIT_A, UNIT_B, UNIT_SCAN, UNIT_TMUX, helperRig, id32, machineKeys, memoryTreeHash, pins, sha, treeFiles, type HelperRig } from '../../../helpers/borrowedHelperFixture.js';
 import { fakeManifest, vitestReport } from '../../../helpers/fakeSandboxDriver.js';
@@ -166,6 +167,25 @@ describe('HelperService — admission', () => {
     expect(body(await n.send(n.slice({ files: [], prepare: true }), n.route)).reason).toBe('no-signer');
     const d = helperRig({ driver: null }, dirs);
     expect(body(await d.send(d.slice({ files: [], prepare: true }), d.route)).reason).toBe('no-sandbox');
+  });
+});
+
+describe('HelperService — peer drain (docs/specs/local-verify-peer-drain.md)', () => {
+  it('a drained machine answers a new slice and a preparation owner-busy, and busyNow reflects queued work', async () => {
+    const r = helperRig({}, dirs);
+    setPeerDrain(r.dir, { until: null, reason: 'window', setBy: 'test' }, Date.now());
+    expect(body(await r.send(r.slice({ files: [], prepare: true }), r.route)).state).toBe('owner-busy');
+    expect(r.svc.busyNow()).toBe(false);
+    liftPeerDrain(r.dir);
+    expect(body(await r.send(r.slice({ files: [], prepare: true }), r.route)).state).not.toBe('owner-busy');
+  });
+
+  it('a drain written during the slow GitHub check still refuses the slice (re-check before acceptance)', async () => {
+    const r = helperRig({}, dirs);
+    const real = r.github.isOnMain.bind(r.github);
+    r.github.isOnMain = async (repo: string, s: string) => { setPeerDrain(r.dir, { until: null, reason: 'mid-offer', setBy: 'test' }, Date.now()); return real(repo, s); };
+    expect(body(await r.send(r.slice({ files: [], prepare: true }), r.route)).state).toBe('owner-busy');
+    expect(r.svc.busyNow()).toBe(false);
   });
 });
 

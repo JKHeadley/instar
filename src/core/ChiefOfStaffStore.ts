@@ -171,6 +171,19 @@ const KNOWN_FIELDS = [
 
 /** A lifecycle event name a later build may add: one or more lower-case words joined by '-'. */
 const UNKNOWN_EVENT_RE = /^[a-z]+(-[a-z]+)*$/;
+/** Every prefix a known record's recordKey begins with: the record types, the conversation-key platforms (tree, intent and
+ *  outcome keys start with a conversation key), and the lifecycle/check/settle/owner-ask key namespaces. An unknown record
+ *  type may not use any of these as its name (CMT-2419). */
+const RESERVED_KEY_PREFIXES: ReadonlySet<string> = new Set([
+  'tree', 'binding', 'binding-lifecycle', 'check-event', 'intent', 'outcome', 'renewal', 'graduation', 'last-tick', 'note', 'owner-ask-withdrawal',
+  'telegram', 'app', 'slack', 'imessage', 'whatsapp', 'lifecycle', 'lc', 'check', 'cos-settle', 'owner-ask-completion',
+]);
+const KEY_NAMESPACE_RE = /^([a-z]+(?:-[a-z]+)*):/;
+/** True when a recordKey sits in a namespace that only an unknown record type may own (CMT-2419). */
+function inUnknownNamespace(recordKey: string): boolean {
+  const m = KEY_NAMESPACE_RE.exec(recordKey);
+  return m !== null && !RESERVED_KEY_PREFIXES.has(m[1]);
+}
 const isIso = (v: unknown): v is string => typeof v === 'string' && ISO_RE.test(v);
 const isMachine = (v: unknown): v is string => typeof v === 'string' && MACHINE_ID_RE.test(v);
 const isShortText = (v: unknown, max: number): v is string => typeof v === 'string' && v.length > 0 && v.length <= max;
@@ -239,6 +252,12 @@ export const chiefOfStaffRecordStoreSchema: StoreFieldSchema = {
     }
     const completionKey = typeof raw.recordKey === 'string' && raw.recordKey.startsWith('owner-ask-completion:');
     if (completionKey && (raw.recordType !== 'binding-lifecycle' || raw.event !== 'owner-ask-completed' || raw.op !== 'put')) return null;
+    // A namespace outside RESERVED_KEY_PREFIXES belongs to unknown record types only (CMT-2419). No builder writes a known
+    // record or a delete there, so one is malformed. Rejecting it here (as any malformed record already is) means an unknown
+    // put can never share a key with a known record, in the per-origin peer merge or in any fold reading the union directly.
+    if (raw.op === 'delete' || (typeof raw.recordType === 'string' && (COS_RECORD_TYPES as ReadonlyArray<string>).includes(raw.recordType))) {
+      if (typeof raw.recordKey === 'string' && inUnknownNamespace(raw.recordKey)) return null;
+    }
     if (raw.op === 'delete') {
       // Only `tree` is ever tombstoned (unparent). Everything else is immutable.
       const deletedAt = isIso(raw.deletedAt) ? raw.deletedAt : undefined;
@@ -249,7 +268,24 @@ export const chiefOfStaffRecordStoreSchema: StoreFieldSchema = {
       return { recordType: 'tree', ...(deletedAt !== undefined ? { deletedAt } : {}) };
     }
     const type = raw.recordType;
-    if (typeof type !== 'string' || !(COS_RECORD_TYPES as ReadonlyArray<string>).includes(type)) return null;
+    if (typeof type !== 'string') return null;
+    if (!(COS_RECORD_TYPES as ReadonlyArray<string>).includes(type)) {
+      // Forward-compatible reader (CMT-2419): a record type this build does not know is stored and IGNORED,
+      // never rejected. A rejected entry marks the writer's whole peer stream suspect and stops every later
+      // batch at that entry, so one new record type would freeze all Chief of Staff replication from that
+      // writer on every older machine (and on every machine after a rollback). Only the bounded type name is
+      // kept; every fold selects records by exact recordType, so nothing reads an unknown one.
+      // Its key must be namespaced by its own type, and the type must not be a prefix any known record's key uses,
+      // so an unknown record can never share a recordKey with (and win over) a known one in latestPerKey or in the
+      // per-origin winner the peer reader picks before any fold runs.
+      if (type.length > 64 || !UNKNOWN_EVENT_RE.test(type) || RESERVED_KEY_PREFIXES.has(type)) return null;
+      if (typeof raw.recordKey !== 'string' || !raw.recordKey.startsWith(`${type}:`)) return null;
+      for (const k of Object.keys(raw)) {
+        if (k === 'recordType' || k === 'op' || k === 'recordKey') continue;
+        if ((KNOWN_FIELDS as ReadonlyArray<string>).includes(k)) ctx.countDroppedField();
+      }
+      return { recordType: type };
+    }
     const ck = raw.conversationKey;
     switch (type as CosRecordType) {
       case 'tree': {
@@ -451,7 +487,7 @@ export interface BindingInput {
 export function buildBindingPut(b: BindingInput): Build {
   return (hlc, origin, observed) => {
     if (!isValidConversationKey(b.conversationKey)) return null;
-    return envelope(`binding:${b.conversationKey}`, hlc, origin, observed, 'put', { recordType: 'binding', ...b });
+    return envelope(`binding:${b.conversationKey}`, hlc, origin, observed, 'put', { ...b, recordType: 'binding' });
   };
 }
 
@@ -495,7 +531,7 @@ export interface CheckEventInput {
 export function buildCheckEvent(c: CheckEventInput): Build {
   return (hlc, origin, observed) => {
     if (!isValidConversationKey(c.conversationKey)) return null;
-    return envelope(`check:${c.conversationKey}:${hlcKey(hlc)}`, hlc, origin, observed, 'put', { recordType: 'check-event', ...c });
+    return envelope(`check:${c.conversationKey}:${hlcKey(hlc)}`, hlc, origin, observed, 'put', { ...c, recordType: 'check-event' });
   };
 }
 
@@ -528,7 +564,7 @@ export function buildIntent(i: IntentInput): Build {
   return (hlc, origin, observed) => {
     const key = deriveIntentKey(i.conversationKey, i.leaseEpoch, i.sequence);
     if (!key) return null;
-    return envelope(key, hlc, origin, observed, 'put', { recordType: 'intent', ...i });
+    return envelope(key, hlc, origin, observed, 'put', { ...i, recordType: 'intent' });
   };
 }
 
@@ -537,14 +573,14 @@ export interface OutcomeInput { intentKey: string; transition: Exclude<CosTransi
 export function buildOutcome(o: OutcomeInput): Build {
   return (hlc, origin, observed) => {
     if (!isShortText(o.intentKey, 300) || o.transition === ('claimed' as string)) return null;
-    return envelope(deriveOutcomeKey(o.intentKey, o.transition), hlc, origin, observed, 'put', { recordType: 'outcome', ...o });
+    return envelope(deriveOutcomeKey(o.intentKey, o.transition), hlc, origin, observed, 'put', { ...o, recordType: 'outcome' });
   };
 }
 
 export interface RenewalInput { renewedAt: string; renewedVia: 'telegram' | 'app' | 'console'; principal: string; eventRef?: string; machine: string; machineSignature: string }
 
 export function buildRenewal(r: RenewalInput): Build {
-  return (hlc, origin, observed) => envelope(`renewal:${hlcKey(hlc)}`, hlc, origin, observed, 'put', { recordType: 'renewal', ...r });
+  return (hlc, origin, observed) => envelope(`renewal:${hlcKey(hlc)}`, hlc, origin, observed, 'put', { ...r, recordType: 'renewal' });
 }
 
 export function buildGraduation(date: string, metrics: Record<string, unknown>, decision: 'pass' | 'incomplete' | 'fail'): Build {
@@ -555,7 +591,7 @@ export function buildGraduation(date: string, metrics: Record<string, unknown>, 
 export function noteRecordKey(n: { machine: string; at: string; kind: 'note' | 'immediate'; nonce: string }): string { return `note:${n.kind}:${n.at}:${n.machine}:${n.nonce}`; }
 export function buildNoteSent(n: { machine: string; at: string; kind: 'note' | 'immediate'; itemKeys: string[]; nonce: string }): Build {
   const { nonce, ...rec } = n;
-  return (hlc, origin, observed) => isMachine(n.machine) ? envelope(noteRecordKey({ ...n, nonce }), hlc, origin, observed, 'put', { recordType: 'note', ...rec }) : null;
+  return (hlc, origin, observed) => isMachine(n.machine) ? envelope(noteRecordKey({ ...n, nonce }), hlc, origin, observed, 'put', { ...rec, recordType: 'note' }) : null;
 }
 
 export interface NoteState { lastNoteAt: string | null; immediatesLast24h: number }
@@ -600,6 +636,11 @@ export function latestPerKey(entries: UnionEntry[]): Map<string, { data: Record<
     const hlc = hlcOf(e.data);
     const key = typeof e.data.recordKey === 'string' ? e.data.recordKey : null;
     if (!hlc || key === null) continue;
+    // A record type this build does not know is stored for forward compatibility and never takes part in a merge.
+    if (e.data.op !== 'delete' && !(typeof e.data.recordType === 'string' && (COS_RECORD_TYPES as ReadonlyArray<string>).includes(e.data.recordType))) continue;
+    // A known record sitting in a namespace an unknown type may own is never trusted either: an unknown put at that key
+    // can displace it in the per-origin peer merge, so counting it would let that displacement silently drop data.
+    if (inUnknownNamespace(key)) continue;
     const cur = winner.get(key);
     if (!cur || compareHlc(hlc, cur.hlc) > 0) winner.set(key, { data: e.data, origin: e.origin, hlc });
   }
@@ -1003,7 +1044,9 @@ export interface LeaseState {
   renewedAt: string | null;
   expiresAt: string | null;
   live: boolean;
-  /** Renewals ignored because their signature did not verify or their time was implausible. */
+  /** Renewals ignored because their time was implausible, or because their signature did not
+   *  verify. Only renewals newer than the accepted one are signature-checked (older ones cannot
+   *  change the answer), so an invalid renewal older than the accepted one is not counted. */
   ignored: number;
 }
 
@@ -1020,22 +1063,57 @@ export function deriveLeaseExpiry(
   now: Date,
   clockToleranceMs = 2 * 60 * 60 * 1000,
 ): LeaseState {
-  let best: string | null = null;
+  // The answer is the NEWEST signature-valid renewal, so check candidates newest first and
+  // stop at the first that verifies. Verifying every renewal ever recorded was O(history) in
+  // synchronous key reads and Ed25519 checks on every status call (GET /capabilities runs it
+  // at each session start), and it held the Studio's event loop for about a second
+  // (2026-11-29 freeze capture). The result is identical: an older renewal can never
+  // outrank a newer valid one.
   let ignored = 0;
   const nowMs = now.getTime();
+  const candidates: Array<{ t: number; at: string; d: Record<string, unknown> }> = [];
   for (const e of entries) {
     const d = e.data;
     if (d.recordType !== 'renewal' || !isIso(d.renewedAt)) continue;
     const t = Date.parse(d.renewedAt as string);
     if (t - nowMs > clockToleranceMs) { ignored++; continue; }
+    candidates.push({ t, at: d.renewedAt as string, d });
+  }
+  candidates.sort((a, b) => b.t - a.t);
+  let best: string | null = null;
+  for (const c of candidates) {
     let ok = false;
-    try { ok = verifySignature(d) === true; } catch { ok = false; }
-    if (!ok) { ignored++; continue; }
-    if (best === null || t > Date.parse(best)) best = d.renewedAt as string;
+    try { ok = verifySignature(c.d) === true; } catch { ok = false; }
+    if (ok) { best = c.at; break; }
+    ignored++;
   }
   if (best === null) return { renewedAt: null, expiresAt: null, live: false, ignored };
   const expiresAt = new Date(Date.parse(best) + operatorLeaseHours * 3_600_000).toISOString();
   return { renewedAt: best, expiresAt, live: Date.parse(expiresAt) > nowMs, ignored };
+}
+
+/**
+ * A short-lived cache for the renewal verifier's peer-key lookup. The production lookup
+ * (`getSigningPublicKeyPem`) reads a key file synchronously on every call; the lease is
+ * derived on every Chief of Staff status read. Keys change only on an identity rotation,
+ * so a cache of a few seconds removes the repeated reads without holding a rotated key
+ * for long: after `ttlMs` the next lookup reads the file again. A missing key (null) is
+ * cached for the same time, so a machine with no registered key costs one read per window.
+ */
+export function cachedKeyLookup(
+  lookup: (machineId: string) => string | null | undefined,
+  ttlMs = 30_000,
+  nowMs: () => number = () => Date.now(),
+): (machineId: string) => string | null {
+  const cache = new Map<string, { pem: string | null; at: number }>();
+  return (machineId: string) => {
+    const hit = cache.get(machineId);
+    const t = nowMs();
+    if (hit && t - hit.at < ttlMs) return hit.pem;
+    const pem = lookup(machineId) ?? null;
+    cache.set(machineId, { pem, at: t });
+    return pem;
+  };
 }
 
 /** Per-machine last-tick markers (the §2.9 liveness input; classification happens on the
