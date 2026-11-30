@@ -4,7 +4,12 @@
  */
 import { describe, it, expect, afterEach } from 'vitest';
 import { execFileSync as esmExecFileSync } from 'node:child_process';
-import { SyncCallRecorder, commandBasename, callerFrom, type SyncCallRecord } from '../../src/monitoring/SyncCallRecorder.js';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import cpModule from 'node:child_process';
+import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
+import { SyncCallRecorder, commandBasename, callerFrom, installSyncCallRecorder, SYNC_CALLS_FILE, type SyncCallRecord } from '../../src/monitoring/SyncCallRecorder.js';
 
 function fakeCp() {
   const calls: unknown[][] = [];
@@ -92,12 +97,62 @@ describe('commandBasename and callerFrom', () => {
     expect(commandBasename('execFileSync', '/usr/local/bin/git')).toBe('git');
     expect(commandBasename('execSync', '"/a b/tmux" capture-pane -t =x')).toBe('tmux');
     expect(commandBasename('spawnSync', 'C:\\Tools\\git.exe')).toBe('git.exe');
-    expect(commandBasename('execFileSync', undefined)).toBe('(unknown)');
+    expect(commandBasename('execFileSync', undefined)).toBe('other');
+  });
+
+  it('never logs a leading environment assignment or a prefix word: the first real command only', () => {
+    expect(commandBasename('execSync', 'FOO=secret cmd --flag')).toBe('cmd');
+    expect(commandBasename('execSync', 'TOKEN=abc123 git push origin')).toBe('git');
+    expect(commandBasename('execSync', 'A=1 B="two words" /usr/bin/env -i PATH=/x sudo -E /opt/bin/tool arg')).toBe('tool');
+    expect(commandBasename('execSync', 'TOKEN=abc123')).toBe('other');
+    expect(commandBasename('execSync', 'sh -c "TOKEN=zz git push"')).toBe('sh>git');
+    expect(commandBasename('execSync', "bash -c 'echo hi'")).toBe('bash>echo');
+    expect(commandBasename('execFileSync', '/bin/we\nird;name')).toBe('other');
+    expect(commandBasename('execSync', '$(cat secret) x')).toBe('other');
+    for (const c of ['FOO=secret cmd', 'TOKEN=abc123 git push', 'TOKEN=abc123', 'sh -c "TOKEN=abc123 git"']) expect(commandBasename('execSync', c)).not.toMatch(/secret|abc123/);
   });
 
   it('skips this module and node internals, and returns the first app frame', () => {
     const stack = ['Error', '    at SyncCallRecorder.wrap (/x/dist/monitoring/SyncCallRecorder.js:10:5)', '    at node:child_process:900:1', '    at SessionMonitor.poll (/x/dist/monitoring/SessionMonitor.js:242:9)'].join('\n');
     expect(callerFrom(stack)).toEqual({ fn: 'SessionMonitor.poll', file: 'SessionMonitor.js', line: 242 });
     expect(callerFrom(undefined)).toBeNull();
+  });
+});
+
+describe('SyncCallRecorder on the real module and the real file', () => {
+  let dir: string;
+  afterEach(() => { if (dir) SafeFsExecutor.safeRmSync(dir, { recursive: true, force: true, operation: 'tests/unit/SyncCallRecorder.test.ts' }); });
+
+  it('wraps the real module only once per process, however many instances ask', () => {
+    const before = cpModule.execFileSync;
+    const a = new SyncCallRecorder({ projectDir: '/tmp/x', write: () => {} }).install();
+    const once = cpModule.execFileSync;
+    const b = new SyncCallRecorder({ projectDir: '/tmp/x', write: () => {} }).install();
+    expect(cpModule.execFileSync).toBe(once);
+    expect(installSyncCallRecorder({ projectDir: '/tmp/x' })).toBe(a);
+    b.uninstall(); // not the installed one: must not restore anything
+    expect(cpModule.execFileSync).toBe(once);
+    a.uninstall();
+    expect(cpModule.execFileSync).toBe(before);
+  });
+
+  it('enabled false leaves the real functions identical', () => {
+    const before = { e: cpModule.execFileSync, s: cpModule.spawnSync, x: cpModule.execSync };
+    expect(installSyncCallRecorder({ projectDir: '/tmp/x', monitoring: { syncCallRecorder: { enabled: false } } })).toBeNull();
+    expect({ e: cpModule.execFileSync, s: cpModule.spawnSync, x: cpModule.execSync }).toEqual(before);
+  });
+
+  it('creates logs/ when missing, appends real lines, and trims to maxLines', async () => {
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), 'scr-'));
+    const { cp } = fakeCp();
+    const rec = new SyncCallRecorder({ projectDir: dir, thresholdMs: 0, maxLines: 3, trimEvery: 1, maxRecordsPerMinute: 100, clock: clockSteps(Array(20).fill(5)) }).install(cp);
+    for (let i = 0; i < 6; i++) (cp.execFileSync as (...a: unknown[]) => unknown)(`cmd${i}`);
+    const file = path.join(dir, SYNC_CALLS_FILE);
+    for (let i = 0; i < 50 && !(fs.existsSync(file) && fs.readFileSync(file, 'utf-8').includes('cmd5')); i++) await new Promise((r) => setTimeout(r, 20));
+    await new Promise((r) => setTimeout(r, 100));
+    const lines = fs.readFileSync(file, 'utf-8').trim().split('\n');
+    expect(lines.length).toBeLessThanOrEqual(3);
+    expect(lines.map((l) => JSON.parse(l).cmd)).toContain('cmd5');
+    rec.uninstall();
   });
 });

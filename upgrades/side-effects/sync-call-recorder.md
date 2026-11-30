@@ -92,4 +92,9 @@ Set `monitoring.syncCallRecorder.enabled: false` (read at boot), or revert and s
 
 ## Second-pass review
 
-Required before merge by the Chief of Staff: Engine re-reads. Its verdict is appended here before merge.
+Required before merge by the Chief of Staff: Engine re-reads.
+
+Round 1 (Engine plus an independent read-only reviewer, head d780cc1ba): CONCERN on two blocking points, cost confirmed fine. Engine's own workload, alternating off and on, gave no measurable difference (event-loop p99 11.5 to 12.4 ms either way), and return values, errors, execSync with encoding and spawnSync ENOENT were identical with it on and off.
+1. Environment prefix leak: `TOKEN=abc123 git push` was logged as `TOKEN=abc123`. Fixed, using the Chief of Staff's allowlist rule. Only a plain program name (letters, digits, `._+-`, at most 64) is ever written, otherwise `other`. For execSync, leading NAME=value words and prefix words such as env, sudo, exec and nohup (with their -options) are skipped. For `sh|bash|zsh|dash -c '<script>'`, the script's own first command is written as `sh>git`. Quotes inside a word (B="two words") are tokenized correctly. Tests cover each case, and that no secret value ever appears.
+2. Double wrap across instances: fixed with a module-level guard. The real module is wrapped at most once per process, whichever instance asks; installSyncCallRecorder returns the installed recorder; a non-installed instance's uninstall restores nothing. Tested.
+Also fixed: the stack read sits in its own try, so a throwing stack formatter can't replace a call's result. Writes are now serialized, because a real-file test showed a concurrent trim could drop an appended line. New tests: enabled false leaves the real functions identical; a missing logs/ is created; trimming keeps the newest lines.

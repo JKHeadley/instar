@@ -14,7 +14,7 @@ We tried two other ways tonight and dropped both. The usual profiler once crashe
 
 ## Safeguards
 
-It only notes times; it never changes what the helper does or returns. It writes at most 60 lines a minute and keeps the last 500. It records only the helper's short name, the time and the code location, never what was passed to it or what came back. It can be switched off in the settings.
+It only notes times; it never changes what the helper does or returns. It writes at most 60 lines a minute and keeps the last 500. It records only the helper's short name, the time and the code location, never what was passed to it or what came back. The name is written only if it is a plain program name like "git"; anything unusual is written as "other". A setting placed in front of a command, such as a password given as TOKEN=..., is always skipped. It can be switched off in the settings.
 
 ## What a reader needs to decide
 
