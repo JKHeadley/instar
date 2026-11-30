@@ -26,6 +26,7 @@ The server now checks, before it creates anything in Telegram, that the project 
 - The reply now says a first message was sent only when it really appeared in the chat; a message the quiet-notification rules held back is reported as held.
 - Creating a chat gets the same longer time allowance as sending a message, and if it still finishes too late the chat number is written to the agent's problem log (whether the late finish succeeded or failed), and the note says plainly when the chat still needs filing, so nobody opens a second chat by retrying blind.
 - Ordinary and issue chats work exactly as before. Chief of Staff monitoring is not touched.
+- If the chat finishes after the request has already timed out, the recovery message now names the chat by its verified name when one is known, or says the name is unresolved, next to its number.
 
 ## What a reader needs to decide
 

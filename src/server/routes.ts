@@ -23010,10 +23010,10 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
           feature: 'routes.telegramProjectTopic',
           primary: 'Return the created project topic id to the caller',
           fallback: 'Record the topic id here after the request deadline answered first',
-          reason: `project ${projectId} topic ${projectTopicId} finished after the request timeout (binding ${projectBindingCommitted ? 'saved' : 'not saved'})`,
+          reason: `project ${projectId} ${topicRef(projectTopicId)} finished after the request timeout (binding ${projectBindingCommitted ? 'saved' : 'not saved'})`,
           impact: projectBindingCommitted
             ? 'Look the topic up with GET /projects/:id before retrying, so a second chat is not opened.'
-            : `The topic is not bound; reconcile topic ${projectTopicId} through the versioned registry update before retrying, so a second chat is not opened.`,
+            : `The topic is not bound; reconcile ${topicRef(projectTopicId)} through the versioned registry update before retrying, so a second chat is not opened.`,
         });
       }
     }
