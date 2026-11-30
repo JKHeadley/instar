@@ -42,6 +42,10 @@ export interface ProjectEvidence {
   baseline: { prs: Array<Record<string, unknown>>; worktrees: Array<Record<string, unknown>> };
   /** Measured input size for grouping (§5 Model calls). */
   inputChars: number;
+  /** Amendment ask 1: direction sources not read for this project (unknown, never empty). Absent: none. */
+  unknownSources?: string[];
+  /** Amendment ask 3: whether the project's bound session could be reached. Absent: not known. */
+  sessionReach?: import('./PurposeVerdict.js').SessionReach;
 }
 
 /** The project's current purpose record, as the record builder keeps it (§3, §4). */
@@ -51,6 +55,8 @@ export interface PurposeFacts {
   revision: number;
   direction: Array<{ messageId: string; text: string; verified: boolean; access: unknown }>;
   deliverables: Array<{ id: string; what: string }>;
+  /** Amendment ask 2: the project's own open commitments (`cmt:<id>`), counted as on-purpose deliverables. */
+  commitments?: Array<{ id: string; what: string }>;
   access: Record<string, unknown>;
   /** The binding is a Telegram topic, an app conversation, or none (§7). */
 }
@@ -205,7 +211,7 @@ export class PurposeReviewService {
     // The last full review's flagged projects feed the window scope (§2).
     const verdicts = bodies(entries, 'purpose-verdict');
     const lastDailyId = slots.filter((s) => s.kind === 'daily' && s.state === 'complete').sort((a, b) => Number(b.scheduledAt) - Number(a.scheduledAt))[0]?.slotId;
-    const flagged = new Set(verdicts.filter((v) => v.slotId === lastDailyId && ['drifted', 'partly', 'couldnt-check'].includes(String(v.verdict))).map((v) => String(v.conversationKey)));
+    const flagged = new Set(verdicts.filter((v) => v.slotId === lastDailyId && ['drifted', 'partly', 'couldnt-check', 'unreachable'].includes(String(v.verdict))).map((v) => String(v.conversationKey)));
     return { lastDailyWindowEnd: lastDaily, lastWindowEnd: lastWindow, lastSelfCheckAt: lastSelf, ranSlotIds: ran, finalizedDates: finalized, tz, flagged };
   }
 
@@ -330,6 +336,8 @@ export class PurposeReviewService {
         conversationKey: p.key, title: byKey.get(p.key)?.title ?? p.key,
         purpose: p.facts.direction.filter((q) => q.verified).map((q) => ({ messageId: q.messageId, text: q.text })),
         deliverables: p.facts.deliverables, shipped: p.ev.shipped, inProgress: p.ev.inProgress, earlierContext: p.ev.earlierContext, truncations: p.ev.truncations,
+        ...(p.facts.commitments?.length ? { commitments: p.facts.commitments } : {}),
+        ...(p.ev.unknownSources?.length ? { unknownSources: p.ev.unknownSources } : {}),
       }));
       const ans = await this.d.ask(component, buildVerdictPrompt(callProjects, kind), GROUP_ESTIMATE_CENTS);
       if (!this.d.holdsLease()) return 'lease-lost';
@@ -355,7 +363,8 @@ export class PurposeReviewService {
         });
         const outcome = a.couldntCheck
           ? { verdict: 'couldnt-check' as VerdictValue, couldntCheck: a.couldntCheck, held: ['couldnt-check'], supportOnly: false, items }
-          : chooseVerdict({ couldntCheck: null, lifecycle: p.ev.lifecycle, items, predicates: a.predicates }, new Set(p.facts.deliverables.map((x) => x.id)));
+          : chooseVerdict({ couldntCheck: null, lifecycle: p.ev.lifecycle, items, predicates: a.predicates, sessionReach: p.ev.sessionReach, unknownSources: p.ev.unknownSources },
+            new Set(p.facts.deliverables.map((x) => x.id)), new Set((p.facts.commitments ?? []).map((x) => x.id)));
         const ref = this.writeVerdict(plan, epoch, p.key, outcome, p.facts.recordRef, p.ev.coverage, p.facts.access, a.verdictWhy);
         manifest.push({ conversationKey: p.key, verdictRef: ref });
         this.d.evidenceRow?.('verdict', { verdict: outcome.verdict });

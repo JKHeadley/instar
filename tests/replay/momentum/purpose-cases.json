@@ -966,5 +966,69 @@
    "tests/unit/PurposeSlotFinality.test.ts",
    "tests/unit/purpose-runtime-dispatch.test.ts"
   ]
+ },
+ {
+  "case": 132,
+  "title": "Unknown is never empty. An app-bound project, and a project whose session messages are kept on another machine, have nothing else in the window: each is couldnt-check (source unknown), never no-delivery-observed.",
+  "tests": [
+   "tests/unit/PurposeEvidence.test.ts",
+   "tests/unit/PurposeOpenPrs.test.ts",
+   "tests/unit/PurposeReviewService.test.ts",
+   "tests/unit/PurposeSessionMessages.test.ts",
+   "tests/unit/PurposeVerdict.test.ts"
+  ]
+ },
+ {
+  "case": 133,
+  "title": "Commitment work is on purpose. Work tied to the project's own open commitment CMT-087 is never drifted; tied to another project's commitment it is.",
+  "tests": [
+   "tests/unit/PurposeCommitments.test.ts",
+   "tests/unit/PurposeReviewService.test.ts",
+   "tests/unit/PurposeVerdict.test.ts"
+  ]
+ },
+ {
+  "case": 134,
+  "title": "Unreachable. A project whose owning machine is marked away and has no evidence item gets the unreachable verdict and no brief.",
+  "tests": [
+   "tests/unit/PurposeVerdict.test.ts",
+   "tests/unit/PurposeReviewService.test.ts"
+  ]
+ },
+ {
+  "case": 135,
+  "title": "Reach probe failure reads not known, is reported, and never gives unreachable.",
+  "tests": [
+   "tests/unit/PurposeEvidence.test.ts"
+  ]
+ },
+ {
+  "case": 136,
+  "title": "Comparison recorded. A window slot pairs with the prototype's timed folder; agree and disagree are each recorded once; a missing file waits out its grace period.",
+  "tests": [
+   "tests/unit/PurposePrototypeComparison.test.ts"
+  ]
+ },
+ {
+  "case": 137,
+  "title": "Cutover refused on graduation evidence: 7 daily reviews, 21 window checks, 30 comparable pairs and 80% agreement.",
+  "tests": [
+   "tests/unit/PurposeCutover.test.ts",
+   "tests/unit/PurposePrototypeComparison.test.ts"
+  ]
+ },
+ {
+  "case": 138,
+  "title": "Substantial side-quest work with no item classed a side quest is couldnt-check (unclassifiable); an explicit side-quest class tagged with the project's own commitment stays a side quest.",
+  "tests": [
+   "tests/unit/PurposeVerdict.test.ts"
+  ]
+ },
+ {
+  "case": 139,
+  "title": "An agent with config unset whose default-path prototype verdict folders exist is gated on the comparison; only prototypeComparison none lifts it.",
+  "tests": [
+   "tests/unit/PurposePrototypeComparison.test.ts"
+  ]
  }
 ]

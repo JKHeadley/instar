@@ -70,3 +70,18 @@ describe('S11 gathering evidence (§5, §6)', () => {
     expect(readingsFromUnion([forged])).toEqual([]);
   });
 });
+
+describe('S11 amendment asks 1 and 3: unknown sources and session reach on the evidence', () => {
+  it('S11 case 135: the reach is carried to the verdict and the coverage; a probe that throws reads as not known, never unreachable', () => {
+    const e = gatherEvidence([], sources({ sessionMessages: () => [], sessionReach: () => ({ state: 'unreachable', reason: 'its machine m-laptop is marked away' }) }), KEY, W, 3_000);
+    expect(e.sessionReach).toEqual({ state: 'unreachable', reason: 'its machine m-laptop is marked away' });
+    expect((e.coverage as { sessionReach?: unknown }).sessionReach).toEqual(e.sessionReach);
+    const thrown = gatherEvidence([], sources({ sessionMessages: () => [], sessionReach: () => { throw new Error('boom'); } }), KEY, W, 3_000);
+    expect(thrown.sessionReach).toEqual({ state: 'unknown', reason: 'probe-failed' });
+  });
+  it('S11 case 132 (evidence half): an app-bound project\'s topic posts are unknown, not an empty list', () => {
+    const e = gatherEvidence([], sources({ sessionMessages: () => [], outgoing: () => ({ unknown: 'an app conversation\'s posts are not read by this review' }) }), 'app:00000000-0000-0000-0000-000000000000', W, 3_000);
+    expect(e.couldntCheck).toBeNull();
+    expect(e.unknownSources).toEqual(['topic posts (an app conversation\'s posts are not read by this review)']);
+  });
+});

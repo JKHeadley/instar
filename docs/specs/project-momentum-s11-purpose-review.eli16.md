@@ -54,3 +54,13 @@ Only two are left. Neither one stops the build.
 
 1. If many pull requests are pushed by other tools before the system ever sees them, a lot of work will show as unattributed. Then a separate decision will be needed about checking at push time. The trial week will show how big this is.
 2. No message from Justin was found saying only he may close projects. Holding every proposed close for him is this design's own choice. He will be asked once, on a decision card before the switch to acting, whether he wants that, or would rather let the Chief of Staff close projects the review finds abandoned.
+
+## After the first review (29 November)
+
+The session that runs today's hand-made purpose check reviewed this and asked for four changes, which are now in:
+
+- **Fuller evidence.** The review now reads open pull requests and the messages sessions send each other and the Chief of Staff, as well as chat posts. If a source can't be read, it says "couldn't check" instead of pretending nothing happened.
+- **Own commitments count.** A project's own tracked commitments count as on-purpose work, so side work it promised is not flagged as drift.
+- **Unreachable sessions.** A session that can't be reached gets its own verdict, separate from idle or drifted.
+- **Agreement before switchover.** The built-in review must agree with the hand-made check before it can take over. It needs 7 daily reviews, 21 window checks, and at least 30 compared verdicts agreeing 80% of the time.
+

@@ -13,7 +13,8 @@ import crypto from 'node:crypto';
 import { momentumDegradationReporter } from './momentumDegradationReporter.js';
 import { WORKTREE_READING_MAX_ENTRIES, WORKTREE_ENTRY_MAX_COMMITS } from './PurposeReviewRecords.js';
 
-export type GitRunner = (cwd: string, args: string[], input?: string) => Promise<{ code: number; stdout: string }>;
+/** A read-only git call. `timedOut` is set when the call was killed for running too long (never a plain non-zero exit). */
+export type GitRunner = (cwd: string, args: string[], input?: string) => Promise<{ code: number; stdout: string; timedOut?: boolean }>;
 
 export interface WorktreeInput {
   path: string;

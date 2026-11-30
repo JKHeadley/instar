@@ -185,3 +185,37 @@ describe('S11 replay: the purpose review pass', () => {
     expect(w.log.some((l) => l.type === 'momentum-state' && l.body.kind === 'purpose-timezone')).toBe(true);
   });
 });
+
+describe('S11 replay: the amendment after PR review (Project Alignment, 29 Nov 14:52)', () => {
+  it('S11 case 134 (pass half): an unreachable session with nothing in the window records unreachable, and no brief', async () => {
+    const w = world('c134', { answer: () => answerFor([KEY], { substantialSideQuest: false }), evidence: () => w.ev({ sessionReach: { state: 'unreachable', reason: 'its machine m-laptop is marked away' } }) });
+    await w.svc.tick();
+    check(w.log, [{ kind: 'record', type: 'purpose-verdict', match: { conversationKey: KEY, verdict: 'unreachable' } }, { kind: 'no-record', type: 'purpose-brief' }]);
+  });
+
+  it('S11 case 132 (pass half): a quiet window with an unread source is couldn\'t-check, never no-delivery-observed', async () => {
+    const w = world('c132', { answer: () => answerFor([KEY], { substantialSideQuest: false }), evidence: () => w.ev({ unknownSources: ['session-to-session messages and check-ins (kept on m-laptop)'] }) });
+    await w.svc.tick();
+    check(w.log, [{ kind: 'record', type: 'purpose-verdict', match: { conversationKey: KEY, verdict: 'couldnt-check' } }, { kind: 'no-record', type: 'purpose-verdict', match: { verdict: 'no-delivery-observed' } }]);
+  });
+
+  it('S11 case 133 (pass half): side work the call ties to the project\'s own open commitment is not drift', async () => {
+    const refs = ['smsg:1', 'smsg:2'];
+    const text = JSON.stringify({ projects: [{ conversationKey: KEY, couldntCheck: null, items: refs.map((ref) => ({ ref, class: 'necessary-support', servesDeliverable: 'cmt:CMT-087', linkAsksForWork: null })), predicates: { substantialSideQuest: false, shippedSideQuestOutweighs: false, verifiedNotStarted: false }, verdictWhy: 'w', reviewerNote: '', proposedDeliverables: [], needsCorrection: false }] });
+    const prompts: string[] = [];
+    const w = world('c133', { answer: (p) => { prompts.push(p); return { kind: 'answer', costCents: 10, text }; }, evidence: () => w.ev({ inProgress: refs.map((ref) => ({ ref, source: 'message', excerpt: 'feeder backoff' })) }) });
+    const base = await w.d.purpose(KEY);
+    w.d.purpose = async () => ({ ...base, commitments: [{ id: 'cmt:CMT-087', what: 'embedding feeder backoff' }] });
+    w.svc = new PurposeReviewService(w.d);
+    await w.svc.tick();
+    expect(prompts[0]).toMatch(/cmt:CMT-087: embedding feeder backoff/);
+    check(w.log, [{ kind: 'no-record', type: 'purpose-verdict', match: { verdict: 'drifted' } }, { kind: 'record', type: 'purpose-verdict', match: { conversationKey: KEY, verdict: 'no-delivery-observed' } }]);
+    // Without the commitment on the facts (closed since), the same support work is a side quest.
+    const prompts2: string[] = [];
+    const w2 = world('c133b', { answer: (p) => { prompts2.push(p); return { kind: 'answer', costCents: 10, text }; }, evidence: () => w2.ev({ inProgress: refs.map((ref) => ({ ref, source: 'message', excerpt: 'feeder backoff' })) }) });
+    await w2.svc.tick();
+    expect(prompts2[0]).not.toMatch(/cmt:CMT-087/);
+    const v2 = w2.store.entries.find((e) => e.data.recordType === 'purpose-verdict')?.data.body as { items: Array<{ class: string }> };
+    expect(v2.items.map((i) => i.class)).toEqual(['side-quest', 'side-quest']);
+  });
+});

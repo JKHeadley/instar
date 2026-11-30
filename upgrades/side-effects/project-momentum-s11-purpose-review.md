@@ -133,3 +133,64 @@ Reviewer: an independent code-review subagent with no author context. It read on
 
 Concur: second-pass reviewer, 2026-11-29 11:28 PT. A green unit-lane run is still required before commit.
 
+## Follow-up: amendment after PR review (Project Alignment, 29 Nov 14:52)
+
+Project Alignment reviewed PR 4146 and asked for four changes before cutover; the spec section "Amendment after PR review (Project Alignment, 29 Nov 14:52)" states them, with replay cases 132 to 137. Same switch, same capability gate, observe first.
+
+**What changed**
+- **Ask 1, busy-drift wiring.** `openPrs` is no longer a constant empty list: open pull requests are listed once per window through the existing `gh pr list --json` path, tied to a project only by a `purpose-pr-link` or a bound unpushed worktree reading, and read for commits and patch ids from the holder's checkout through `purposeWorktreeGit` (`src/core/PurposeOpenPrs.ts`). Session-to-session messages and Chief of Staff check-ins are read from this machine's message store (`src/core/PurposeSessionMessages.ts`), every envelope rather than the newest 200. An app-bound project's topic posts and session messages, session messages of a conversation another machine owns, and an open-PR list cut at its limit are now `unknown` (`SourceRead` in `PurposeEvidence.ts`), never an empty list; while any source is unknown no absence verdict is given (`couldnt-check (source unknown: ...)`).
+- **Ask 2, commitments.** Open CommitmentTracker records bound to the project's own conversation ride on its facts as `cmt:<id>` deliverables (`PurposeCommitments.ts`, wired in `projectMomentumRuntime.ts`); necessary support naming one stands, a tag never overrides an explicit side-quest class, and "substantial" with nothing classed a side quest is couldn't-check.
+- **Ask 3, unreachable.** A new verdict value, given only on positive evidence (owner machine marked away, or the listed session's process gone) and only with no evidence item in the window. Rating `unconfirmed`; no brief; joins the flagged set for the next window.
+- **Ask 4, comparison and gate.** `src/core/PurposePrototypeComparison.ts` records one `purpose-outcome` row (`subjectType: prototype-comparison`) per slot verdict in observe mode, read-only from `projectMomentum.purposeReview.prototypeVerdictsDir`, under the stated match rule. `planCutover` refuses until 7 daily reviews, 21 window checks and, with a prototype, 30 comparable pairs at 80% or more agreement; the coverage route shows `graduation`.
+
+**1. Over-block.** The unknown rule makes some quiet projects couldn't-check instead of `no-delivery-observed`: every app-bound project, every project whose conversation another machine owns (their session messages are on that machine), and every project while the open-PR list is at its limit. That is the honest reading; the couldn't-check rate by reason shows its size. Cutover is now refused until the comparison threshold is met, which can hold Echo in observe mode longer than the slot counts alone would. A forge list that fails now also makes open-PR evidence couldn't-check for every project in the slot, as the merged read already did.
+
+**2. Under-block.** The reach rule is deliberately narrow: a session owned by another live machine, or a project with no session running, is "not known", so a quiet project whose session was reaped reads `no-delivery-observed`, not `unreachable`. A message from a session whose name is neither in the running list nor on the project's topic posts since a day before the window is not attributed. A skipped unreadable envelope is not seen (it is reported). Commitment credit needs the call to class the item on purpose and name the commitment; an explicit side-quest class stands. The comparison treats the prototype's "blocked" as quiet, so a disagreement between "blocked" and S11's `no-delivery-observed` with a blocker is not seen (both read not drifting).
+
+**3. Level-of-abstraction fit.** All new reads are model-free modules with injected runners (git, store fs, prototype reader), called from the existing evidence path; the comparison is one more pass extension; the gate is in the existing pure `planCutover`. No new record type: one new `purpose-outcome` subject type and four optional fields in its field table. No server.ts change; nothing inside the `_stateSyncStoresResolvedBeforeMomentum` IIFE.
+
+**4. Signal vs authority.** Every addition is a signal, except the cutover gate, which can only refuse (the review stays in observe mode). The comparison never changes a verdict, rating or send.
+
+**5. Interactions.** The message store is read, never written or re-indexed (a test checks the directory is unchanged). Git reads use only `cat-file -e`, `merge-base`, `rev-list`, `diff-tree` and `patch-id` through the existing read-only runner. The prototype folder is listed and read only. The no-silent-fallbacks ratchet stays at 493 (each new catch reports through `momentumDegradationReporter` or carries a justified `@silent-fallback-ok`).
+
+**6. External surfaces.** Two new optional config keys, never written by migration: `projectMomentum.purposeReview.prototypeVerdictsDir` and `projectMomentum.purposeReview.chiefOfStaffSessions`. The coverage route gains `graduation`. One more `gh` call per window (open pull requests).
+
+**7. Multi-machine posture.** Unchanged in kind: the holder reads its own checkout, its own store (only for conversations it owns) and its own copy of the prototype folder; the comparison rows replicate through the existing kind under the same capability gate.
+
+**8. Rollback cost.** Turning the switch off stops the new reads and the comparison at the next tick; comparison rows stay and are ignored. Reverting the code removes the gate; no stored state needs repair.
+
+**Tests.** New: `tests/unit/PurposeCommitments.test.ts`, `tests/unit/PurposeOpenPrs.test.ts`, `tests/unit/PurposeSessionMessages.test.ts`, `tests/unit/PurposePrototypeComparison.test.ts`. Extended: `tests/unit/PurposeVerdict.test.ts`, `tests/unit/PurposeEvidence.test.ts`, `tests/unit/PurposeCutover.test.ts` (existing cases now carry the graduation evidence), `tests/unit/PurposeReviewService.test.ts`, `tests/unit/purpose-review-wiring.test.ts`. Not yet run in this build session.
+
+### Follow-up corrections after the first independent read (CONCERN)
+
+- **Open-PR list truncation.** The list limit is now 1,000, and a list at its limit is unknown, never complete (331 were open on 29 Nov; the first limit was 200).
+- **Comparison required without config.** `resolvePrototypeComparison` treats the default `.instar/state/handoffs/project-alignment` under the project directory as the prototype folder whenever it holds check folders; a relative configured folder resolves against the project directory; only `prototypeComparison: 'none'` waives it, and a failing default-path listing fails closed.
+- **Unknown narrowed.** A project with no session is a known-empty read; another machine's conversation is unknown for that project only; an unreadable envelope is reported by name and skipped; app conversations stay unknown.
+- **Prototype reads.** A folder whose listing fails or with an unreadable file is unknown that tick (nothing recorded); file read failures are reported.
+- **Stale commitments fixed.** The record cache kept the facts with commitments attached, and the builder can return a cached record, so a commitment closed since the last slot kept crediting work when the list went empty. The cache now stores facts without commitments and the current list is attached on every read (`PurposeCommitments.ts`).
+- **Commitment tags.** A `cmt:` tag never overrides an explicit side-quest class and gives no credit unless the commitment is the project's own open one; "substantial" with nothing classed a side quest is `couldnt-check (unclassifiable)` (case 138).
+- **Nits.** A git timeout (`timedOut` on the runner) is a failed read, not "no checkout"; at most 50 commits per pull request get a patch id, a longer one is partial; commitment text is scrubbed.
+- **Under-block, revised.** A quiet project with no session now reads `no-delivery-observed` again (known empty), so a project whose session was reaped before it sent anything looks quiet, as the prototype's "idle" does.
+
+New tests: `tests/unit/PurposeCommitments.test.ts`, plus the truncation, timeout, cap, other-machine, no-session, default-path and folder-unknown cases in the files above.
+
+### Follow-up second pass
+
+Reviewer: an independent second-pass reviewer subagent with no author context. It read `git diff HEAD` directly.
+
+- **Read 1: CONCERN, 9 items.**
+  1. The PR list was truncated at 200.
+  2. The comparison gate could be bypassed when the config was unset.
+  3. Quiet or remote projects were read as unknown.
+  4. A null listing collapsed to empty.
+  5. Stale commitments were taken from the cached record.
+  6. The `cmt:` override could mask drift.
+  7. Nits.
+  8. Message text was not scrubbed.
+  9. Tests checked source strings only.
+- **Read 2: Concur.** Three minor notes remain:
+  - A session that ended mid-window with no topic post reads as known-empty. This is a stated trade-off.
+  - The `prototypeComparison: 'none'` waiver is a config write. It stays an explicit owner or operator setting, and a later slice should record who set it.
+  - A folder that stays unreadable past the 3-day lookback leaves no record.
+
+- **Follow-up re-read (16:08, 29 Nov): Concur.** The fixture fix is in PurposeCutover.test.ts case 88. The `daily` slot moves to scheduledAt 100, after the seven graduation dailies. It was a fixture error, not a product bug, and the case now also proves the latest of seven completed dailies is chosen.

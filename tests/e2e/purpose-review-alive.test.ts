@@ -97,6 +97,18 @@ describe('Project Momentum S11 — production wiring', () => {
     expect((rec!.data.body as { sessionName: string }).sessionName).toBe('echo-project-momentum');
   });
 
+  it('gate open: the cutover route refuses until the graduation evidence and the prototype comparison exist (amendment ask 4)', async () => {
+    const { app } = boot(true);
+    // The prototype's verdict folders sit at the default path with no config set: the comparison is required.
+    const proto = path.join(dirs[dirs.length - 1], '.instar/state/handoffs/project-alignment/purpose-check-2026-11-29');
+    fs.mkdirSync(proto, { recursive: true });
+    fs.writeFileSync(path.join(proto, 'engine-verdict.md'), 'Verdict: on purpose\n');
+    const r = await request(app).post('/work/projects/momentum/purpose/cutover').set(auth).send({});
+    expect(r.status).toBe(409);
+    expect(r.body.ok).toBe(false);
+    expect(typeof r.body.reason).toBe('string');
+  });
+
   it('gate closed: the routes answer 503 or enabled:false, and the review pass does nothing', async () => {
     const { app, entries, rt, bindToken } = boot(false);
     expect((await request(app).get('/work/projects/momentum/purpose/coverage').set(auth)).body).toEqual({ enabled: false });

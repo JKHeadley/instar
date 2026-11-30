@@ -23,6 +23,7 @@ This adds slice S11 of Project Momentum: the daily purpose review, built into In
 - **The pass** runs inside the Momentum lease holder's own pass (a new `passEntries` seam in the capture runtime), not on a timer of its own. Each machine keeps only its own worktree readings and custody pass.
 - **Request ids**: the Chief of Staff inject path mints `cos-` (or `momentum-` for a Momentum wake) ids, the session-to-session intake mints `prj-<project>-` ids, and owner messages get `req-` ids at intake.
 - **More bearer routes** under `/work/projects/momentum/purpose/`: `adjudications`, `attribution`, `owner-assessments`, `tree-mismatches`, `cutover` and `rollback`.
+- **After Project Alignment's review** (spec section "Amendment after PR review"): open pull requests, session-to-session messages and Chief of Staff check-ins now count as direction evidence; a source that cannot be read is "unknown", never an empty list; a project's own open commitments count as on-purpose work; a new `unreachable` verdict; and in observe mode each verdict is compared with the prototype's verdict files (`projectMomentum.purposeReview.prototypeVerdictsDir`), with cutover refused until 7 daily reviews, 21 window checks and 80% agreement over at least 30 compared pairs.
 - **`instar dev:open-pr`**: Instar's own pull-request path for a bound project session (pre-push reading, push, `gh pr create` with a `Project:` line, then the link).
 
 ## What to Tell Your User

@@ -6,8 +6,9 @@
  * next tick, while the use-time access filter keeps running (it is keyed on the configured dir, §7, F20).
  */
 // RULE 3: EXEMPT — the only stdout it parses is GitHub's documented `gh pr list --json <fields>` output (merged pull
-// requests in a window); it infers no agent-framework or provider state, and any non-zero exit or unparseable output is
-// a failed read ("evidence reader failed": the project is couldn't-check), never a state.
+// requests in a window, and open pull requests' numbers and head commits) and git's own plumbing output through the
+// read-only worktree runner; it infers no agent-framework or provider state, and any non-zero exit or unparseable output
+// is a failed read ("evidence reader failed": the project is couldn't-check), never a state.
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
@@ -25,7 +26,12 @@ import { LlmQueueAdmissionError } from '../monitoring/LlmQueue.js';
 import { isSecretPlaceholder } from '../core/SecretMigrator.js';
 import { buildPurposeRecord, type CandidateMessage } from '../core/PurposeRecordBuilder.js';
 import { poolSearchCandidates, type PoolSearchAnswer } from '../core/PurposePoolHistory.js';
-import { gatherEvidence } from '../core/PurposeEvidence.js';
+import { gatherEvidence, readingsFromUnion, linksFromUnion, type SourceRead, type SessionMessage } from '../core/PurposeEvidence.js';
+import { readOpenPrList, openPrEvidence, readOpenPrCommits, OpenPrCommitCache, OPEN_PR_LIST_LIMIT, type OpenPrList } from '../core/PurposeOpenPrs.js';
+import { readStoreWindow, projectSessionMessageRead, type StoreSnapshot } from '../core/PurposeSessionMessages.js';
+import { prototypeComparisonExtension, graduationEvidence, resolvePrototypeComparison, type PrototypeReader } from '../core/PurposePrototypeComparison.js';
+import type { SessionReach } from '../core/PurposeVerdict.js';
+import { withOpenCommitments, withoutCommitments } from '../core/PurposeCommitments.js';
 import { purposeReviewAccessFilter, type PurposeAccess } from '../core/PurposeReviewAccessFilter.js';
 import { PurposeDeliveryRows, PurposeCustody } from '../core/PurposeDeliveryStore.js';
 import { PurposeBriefIntake, PurposeBriefSender, purposeBriefHandler, purposeBriefCurrentHandler, createAskCurrent, type BriefCurrentFacts } from '../core/PurposeBriefIntake.js';
@@ -117,6 +123,11 @@ export interface PurposeRuntimeArgs {
   handToStall?: (key: string) => { outcome: string };
   /** The live-config writer (LiveConfig.set), used only by the dispatch cutover and its rollback. */
   liveConfigSet?: (dotPath: string, value: unknown) => void;
+  /**
+   * Amendment ask 2: the open commitments bound to a project's conversation (CommitmentTracker records whose topic or
+   * source conversation is the project's), or null when the tracker cannot be read. Absent: none are known.
+   */
+  commitments?: (conversationKey: string) => Array<{ id: string; what: string }> | null;
   server?: PurposeReviewServerInputs;
   log?: (m: string) => void;
 }
@@ -167,10 +178,11 @@ export interface PurposeRuntime {
  * with stdin), 15 s timeout, 8 MB cap; any failure reads as a failed read (code 1), never as an empty success.
  * Exported so the unit test drives the exact runner the pass uses.
  */
-export const purposeWorktreeGit = async (cwd: string, args: string[], input?: string): Promise<{ code: number; stdout: string }> => {
+export const purposeWorktreeGit = async (cwd: string, args: string[], input?: string): Promise<{ code: number; stdout: string; timedOut?: boolean }> => {
   const { execFile } = await import('node:child_process');
   return new Promise((res) => {
-    const ch = execFile('git', args, { cwd, timeout: 15_000, maxBuffer: 8 * 1024 * 1024 }, (err, stdout) => res({ code: err ? 1 : 0, stdout: String(stdout ?? '') }));
+    // A call killed by the timeout says so (`timedOut`), so a slow read is never mistaken for a missing commit.
+    const ch = execFile('git', args, { cwd, timeout: 15_000, maxBuffer: 8 * 1024 * 1024 }, (err, stdout) => res({ code: err ? 1 : 0, stdout: String(stdout ?? ''), ...(err && (err as { killed?: boolean }).killed ? { timedOut: true } : {}) }));
     if (input !== undefined) { ch.stdin?.end(input); }
   });
 };
@@ -365,8 +377,20 @@ export function startPurposeReviewRuntime(a: PurposeRuntimeArgs): PurposeRuntime
       write: (r) => { if (r.type === 'purpose-record') lastHash = String((r.body as { coverage?: { inputHash?: string } }).coverage?.inputHash ?? ''); return write(r); },
       scrub: a.scrub, leaseEpoch: () => epochNow(), now: () => Date.now(),
     }, { conversationKey: key, title });
-    if (facts.recordRef && lastHash) records.set(key, { inputHash: lastHash, revision: facts.revision, facts });
-    return facts;
+    // Amendment ask 2: the project's own open commitments ride on its facts as on-purpose deliverables (`cmt:<id>`). The
+    // cache keeps the facts WITHOUT them (the builder can hand back a cached record), and the current list is attached on
+    // every read, so a commitment closed since the last slot drops out even when the list goes empty.
+    if (facts.recordRef && lastHash) records.set(key, { inputHash: lastHash, revision: facts.revision, facts: withoutCommitments(facts) });
+    return withOpenCommitments(facts, commitmentsOf(key));
+  };
+  const commitmentsOf = (key: string): Array<{ id: string; what: string }> => {
+    if (!a.commitments) return [];
+    const list = a.commitments(key);
+    if (list === null) {
+      momentumDegradationReporter.report({ feature: 'ProjectMomentum.purposeReview.commitments', primary: 'Read the project\'s open commitments as on-purpose deliverables', fallback: 'Judge the project without them this slot', reason: 'commitment tracker unreadable', impact: 'Side work the project tracks as a commitment may read as a side quest in this slot.' }, key);
+      return [];
+    }
+    return list.map((c) => ({ id: c.id, what: a.scrub(c.what) }));
   };
   let repoResolved: string | null | undefined = a.repo ?? undefined;
   const repoName = async (): Promise<string | null> => {
@@ -390,6 +414,61 @@ export function startPurposeReviewRuntime(a: PurposeRuntimeArgs): PurposeRuntime
     } catch { return null; } // @silent-fallback-ok: a failed forge read is "evidence reader failed": the project is couldn't-check, never "nothing merged"
   };
   const mergedCache = new Map<string, Promise<Awaited<ReturnType<typeof repoMerged>>>>();
+  // Amendment ask 1: the forge's open pull requests, listed once per window (the same gh path as the merged read). Null
+  // is a failed read: every project's open-PR evidence is then couldn't-check, never "no open pull requests". A list that
+  // comes back at its limit may have been cut (Instar had 331 open on 29 Nov), so it is unknown, never complete.
+  const repoOpen = async (): Promise<OpenPrList> => {
+    if (!a.gh) return null;
+    const repo = await repoName();
+    if (!repo) return null;
+    const r = await a.gh(['pr', 'list', '--repo', repo, '--state', 'open', '--json', 'number,headRefOid', '--limit', String(OPEN_PR_LIST_LIMIT)]);
+    return r.code === 0 ? readOpenPrList(r.stdout, OPEN_PR_LIST_LIMIT) : null;
+  };
+  const openCache = new Map<string, Promise<OpenPrList>>();
+  const openCommits = new OpenPrCommitCache();
+  // Amendment ask 1: one read of this machine's message store per window, shared by every project in the slot.
+  const storeDir = path.join(a.stateDir, 'messages', 'store');
+  const storeFs = { list: (d: string) => fs.promises.readdir(d), read: (f: string) => fs.promises.readFile(f, 'utf8') };
+  const storeCache = new Map<string, Promise<StoreSnapshot>>();
+  const agentName = String((a.config as { projectName?: unknown })?.projectName ?? '');
+  /** The session names and ids bound to a project: running here now, or named on its own topic posts in the window. */
+  const sessionsOf = (key: string, w: { start: number; end: number }): Set<string> => {
+    const out = new Set<string>();
+    const t = topicOf(key);
+    if (t === null) return out;
+    for (const r of a.server?.sessionManager?.listRunningSessions() ?? []) if (Number(r.telegramTopicId) === t) { out.add(r.tmuxSession); if (typeof r.id === 'string') out.add(r.id); }
+    if (tm && tm.isReady()) for (const m of tm.getRecentMessages(t, 500)) if (!m.fromUser && m.sessionName && Date.parse(m.timestamp) > w.start - 86_400_000) out.add(m.sessionName);
+    return out;
+  };
+  const cosSessions = (): Set<string> => {
+    const named = a.liveConfig.get<unknown>('projectMomentum.purposeReview.chiefOfStaffSessions', undefined);
+    const out = new Set<string>(Array.isArray(named) ? named.filter((x): x is string => typeof x === 'string') : []);
+    for (const r of a.server?.sessionManager?.listRunningSessions() ?? []) if (/chief-of-staff/i.test(r.tmuxSession)) out.add(r.tmuxSession);
+    return out;
+  };
+  const sessionMessagesFor = (key: string, w: { start: number; end: number }): Promise<SourceRead<SessionMessage>> => projectSessionMessageRead({
+    conversationKey: key, agentName, ownerMachine: ownerMachineOf(key), selfMachine: a.selfMachineId,
+    sessions: () => sessionsOf(key, w), cosSessions,
+    snapshot: () => {
+      const ck = `${w.start}:${w.end}`;
+      if (!storeCache.has(ck)) { storeCache.clear(); storeCache.set(ck, readStoreWindow(storeDir, w, storeFs)); }
+      return storeCache.get(ck)!;
+    },
+  });
+  /**
+   * Amendment ask 3: can the project's bound session be reached? Unreachable only on positive evidence: its owning
+   * machine is marked away, or the session is listed here but its process is gone. Anything else is reachable or not known.
+   */
+  const reachOf = (key: string): SessionReach => {
+    const owner = ownerMachineOf(key);
+    if (owner !== a.selfMachineId) return awayMachines().has(owner) ? { state: 'unreachable', reason: `its machine ${owner.slice(0, 60)} is marked away` } : { state: 'unknown', reason: 'owned by another machine' };
+    const t = topicOf(key);
+    const sm = a.server?.sessionManager;
+    if (t === null || !sm) return { state: 'unknown', reason: t === null ? 'no session binding for this conversation kind' : 'no session manager' };
+    const r = sm.listRunningSessions().find((x) => Number(x.telegramTopicId) === t);
+    if (!r) return { state: 'unknown', reason: 'no session running' };
+    return sm.isSessionAlive(r.tmuxSession) ? { state: 'reachable' } : { state: 'unreachable', reason: 'its session is listed but its process is gone' };
+  };
   // §8 Sending a brief: ownership re-resolved at dispatch (a session that lost ownership never receives it).
   const ownerMachineOf = (key: string): string => { const t = topicOf(key); try { return a.ownerOf?.(t !== null ? String(t) : key) ?? a.selfMachineId; } catch { return a.selfMachineId; } }; // @silent-fallback-ok: no ownership record means this machine (single-machine or unregistered), the registry's own convention
   const localSessionFor = (key: string): string | null => {
@@ -539,13 +618,23 @@ export function startPurposeReviewRuntime(a: PurposeRuntimeArgs): PurposeRuntime
       const stamps = purposeReviewHub.replyLink() as unknown as { stamps?: (f: { conversationKey?: string; sinceMs?: number }) => Array<{ outgoingMessageId: string; purposeReplyOf: string; requestId: string | null; path: string }> } | null;
       const stampList = stamps?.stamps ? stamps.stamps({ conversationKey: key, sinceMs: win.start }) : [];
       const read = a.union();
+      // Amendment ask 1: open pull requests tied to the project, with commits and patch ids from this checkout.
+      if (!openCache.has(ck)) { openCache.clear(); openCache.set(ck, repoOpen()); }
+      const open = await openPrEvidence({
+        conversationKey: key, list: await openCache.get(ck)!, links: linksFromUnion(read.entries), readings: readingsFromUnion(read.entries), cache: openCommits,
+        read: (pr) => readOpenPrCommits(purposeWorktreeGit, a.projectDir, pr),
+      });
+      const sessionMsgs = await sessionMessagesFor(key, win);
       const evd = gatherEvidence(read.entries, {
         mergedPrs: () => merged,
-        openPrs: () => [],
+        openPrs: () => open,
+        sessionMessages: () => sessionMsgs,
+        sessionReach: reachOf,
         outgoing: (k, w) => {
           const t = topicOf(k);
           if (!tm || !tm.isReady()) return null;
-          if (t === null) return [];
+          // An app conversation's history is not read here: unknown, never "sent nothing" (Amendment ask 1).
+          if (t === null) return { unknown: 'an app conversation\'s posts are not read by this review' };
           const msgs = tm.getRecentMessages(t, 500);
           return msgs.filter((m) => !m.fromUser && Date.parse(m.timestamp) > w.start && Date.parse(m.timestamp) <= w.end).map((m) => {
             const st = stampList.find((s) => s.outgoingMessageId === String(m.messageId));
@@ -778,6 +867,35 @@ export function startPurposeReviewRuntime(a: PurposeRuntimeArgs): PurposeRuntime
       enabled: gateOpen(), configuredMode: c.mode, cutoverMode: modeNow(), effectiveMode: effectiveMode(modeNow(), p), pool: p, poolGrowth: growthNote, stuckPushReason,
       lastOutcome: service.status().lastOutcome, uninstrumentedReplyPaths: ['threadline'], ownerAsks: ownerAskVolume(a.union().entries, Date.now()),
       components: Object.fromEntries(PURPOSE_COMPONENTS.map((k) => [k, { capCents: c.split[k], spentCents: spend.spentToday(k) }])),
+      // Amendment ask 4: the graduation evidence the cutover is gated on (daily reviews, window checks, prototype agreement).
+      graduation: graduationEvidence(a.union().entries),
+    };
+  };
+  /** Amendment ask 4: the prototype's verdict folder, read only (a listing and file reads), or null when not configured. */
+  // Resolved on every use against the project directory; the default path counts whenever it holds check folders.
+  const prototypeComparison = () => resolvePrototypeComparison({
+    configuredDir: a.liveConfig.get<unknown>('projectMomentum.purposeReview.prototypeVerdictsDir', undefined), projectDir: a.projectDir,
+    waiver: a.liveConfig.get<unknown>('projectMomentum.purposeReview.prototypeComparison', undefined),
+  });
+  const prototypeReader = (): PrototypeReader | null => {
+    const dir = prototypeComparison().dir;
+    if (!dir) return null;
+    const listOf = (d: string): string[] | null => { try { return fs.readdirSync(d); } catch (e) {
+      momentumDegradationReporter.report({ feature: 'ProjectMomentum.purposeReview.prototypeComparison', primary: 'Read the prototype review\'s verdict folder', fallback: 'Record no comparison this tick; the next tick retries', reason: String((e as Error)?.message ?? e).slice(0, 200), impact: 'The comparison the cutover waits for is late.' }, 'list');
+      return null;
+    } };
+    return {
+      list: () => listOf(dir),
+      files: (folder) => listOf(path.join(dir, folder)),
+      // Missing is absent (the grace period covers late writes); any other read failure is reported and leaves the folder
+      // unknown for this tick, never "no prototype verdict".
+      read: (folder, file) => {
+        try { return fs.readFileSync(path.join(dir, folder, file), 'utf8'); } catch (e) {
+          if ((e as NodeJS.ErrnoException)?.code === 'ENOENT') return null;
+          momentumDegradationReporter.report({ feature: 'ProjectMomentum.purposeReview.prototypeComparison', primary: 'Read a prototype verdict file', fallback: 'Leave the folder uncompared this tick; the next tick retries', reason: String((e as Error)?.message ?? e).slice(0, 200), impact: 'The comparison the cutover waits for is late.' }, `read:${folder}`);
+          return { failed: String((e as Error)?.message ?? e).slice(0, 80) };
+        }
+      },
     };
   };
   /** The pass extensions (§8 tree check, re-asks, held decisions; §9 self-review, standing project; §10 documents, outcomes; §5 attribution). */
@@ -858,6 +976,8 @@ export function startPurposeReviewRuntime(a: PurposeRuntimeArgs): PurposeRuntime
         },
         grade: (g) => { featureEvidence.record('projectMomentum.purposeReview', { kind: 'outcome', outcome: g.outcome, reason: g.decisionPoint, subject: g.subjectRef.slice(0, 200) }); },
       }),
+      // Amendment ask 4: observe mode's side-by-side comparison with the prototype's verdict files (read only).
+      prototypeComparisonExtension({ reader: () => prototypeReader(), zone: () => (a.config as { timezone?: string })?.timezone || 'America/Los_Angeles' }),
       attributionJobExtension({
         details, standingSessionBound: () => { const k = cfg().standingProjectKey; return !!k && !!localSessionFor(k); },
         // The adjudicator gets the linked message and the cited work only, never either model reading (§5).
@@ -888,7 +1008,7 @@ export function startPurposeReviewRuntime(a: PurposeRuntimeArgs): PurposeRuntime
       return r.outcome === 'emitted' || r.outcome === 'accepted' ? { status: 202, body: { recorded: true } } : { status: 503, body: { error: 'not-recorded', outcome: r.outcome } };
     },
     cutover: async () => {
-      const out = await runCutover({ entries: a.union().entries, configuredDir: a.liveConfig.get<string | undefined>('projectMomentum.purposeReview.dir', undefined) ?? null, dispatchDir: purposeDispatchDirFor(a.stateDir), observeDir: purposeObserveDirFor(a.stateDir), prototypeDir: prototypeDir(), now: Date.now() }, {
+      const out = await runCutover({ entries: a.union().entries, configuredDir: a.liveConfig.get<string | undefined>('projectMomentum.purposeReview.dir', undefined) ?? null, dispatchDir: purposeDispatchDirFor(a.stateDir), observeDir: purposeObserveDirFor(a.stateDir), prototypeDir: prototypeDir(), ...(() => { const c = prototypeComparison(); return { prototypeVerdictsDir: c.dir, prototypeVerdictsRequired: c.required, prototypeComparisonWaived: c.waived }; })(), now: Date.now() }, {
         renderInto: async (dir, slotId) => {
           const slot = a.union().entries.map((e) => e.data.body as Record<string, unknown>).find((x) => x.slotId === slotId && x.state === 'complete');
           if (!slot || typeof slot.folderDate !== 'string') return { outcome: 'no-slot' };

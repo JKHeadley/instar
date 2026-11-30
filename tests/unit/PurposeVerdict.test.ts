@@ -156,3 +156,65 @@ describe('S11 trends and the standing project (§5, §9)', () => {
     expect(standingRating('drifting', { missedSlot: false, otherFailure: null }).rating).toBe('drifting');
   });
 });
+
+// ── Amendment after PR review (Project Alignment, 29 Nov 14:52) ───────────────────────────────────────────────────
+describe('S11 amendment ask 2: a project\'s own commitments count as on purpose', () => {
+  const OWN = new Set(['cmt:CMT-087']);
+  const choose = (items: VerdictItem[], p: Partial<VerdictPredicates>, own: ReadonlySet<string> = OWN) => chooseVerdict({ couldntCheck: null, lifecycle: 'active', items, predicates: pred(p) }, new Set(), own);
+  it('S11 case 133: support or on-purpose work tied to the project\'s own open commitment (CMT-087) is not drift', () => {
+    const items = [msg('smsg:1', 'necessary-support', { servesDeliverable: 'cmt:CMT-087' }), msg('smsg:2', 'serves-purpose', { servesDeliverable: 'cmt:CMT-087' })];
+    const o = choose(items, {});
+    expect(o.verdict).toBe('no-delivery-observed');
+    expect(o.items.map((i) => i.class)).toEqual(['necessary-support', 'serves-purpose']);
+  });
+  it('a cmt: tag never overrides an explicit side-quest class, and a commitment that is not the project\'s own gives no credit', () => {
+    expect(choose([msg('smsg:1', 'side-quest', { servesDeliverable: 'cmt:CMT-087' })], { substantialSideQuest: true }).verdict).toBe('drifted');
+    const foreign = choose([msg('smsg:1', 'serves-purpose', { servesDeliverable: 'cmt:CMT-999' }), msg('smsg:2', 'necessary-support', { servesDeliverable: 'cmt:CMT-999' })], { substantialSideQuest: true });
+    expect(foreign.items.map((i) => i.class)).toEqual(['side-quest', 'side-quest']);
+    expect(foreign.verdict).toBe('drifted');
+  });
+  it('S11 case 138: "substantial side-quest work" with no item classed a side quest is couldn\'t-check (unclassifiable), never no-delivery-observed', () => {
+    const o = choose([msg('smsg:1', 'serves-purpose', { servesDeliverable: 'cmt:CMT-087' })], { substantialSideQuest: true });
+    expect(o).toMatchObject({ verdict: 'couldnt-check', couldntCheck: 'unclassifiable' });
+    expect(choose([], { substantialSideQuest: true }).verdict).toBe('couldnt-check');
+  });
+  it('the prompt lists the open commitments as on-purpose deliverables', () => {
+    const p = buildVerdictPrompt([{ conversationKey: 'telegram:141868', title: 'Engine', purpose: [], deliverables: [], commitments: [{ id: 'cmt:CMT-087', what: 'fix the memory feeder' }], shipped: [], inProgress: [], earlierContext: [], truncations: [] }], 'window');
+    expect(p).toMatch(/Open commitments this project owns \(on purpose\): cmt:CMT-087: fix the memory feeder/);
+  });
+});
+
+describe('S11 amendment ask 3: unreachable is its own verdict', () => {
+  it('S11 case 134: an unreachable session with no evidence item is unreachable, neither quiet nor drifted', () => {
+    const o = chooseVerdict({ couldntCheck: null, lifecycle: 'active', items: [], predicates: pred(), sessionReach: { state: 'unreachable', reason: 'its machine m-laptop is marked away' } });
+    expect(o.verdict).toBe('unreachable');
+    // A reachable or unknown session in the same quiet window is no-delivery-observed.
+    expect(chooseVerdict({ couldntCheck: null, lifecycle: 'active', items: [], predicates: pred(), sessionReach: { state: 'unknown' } }).verdict).toBe('no-delivery-observed');
+  });
+  it('with evidence the items decide; the reach is recorded beside the verdict', () => {
+    const o = chooseVerdict({ couldntCheck: null, lifecycle: 'active', items: [msg('m1')], predicates: pred({ substantialSideQuest: true }), sessionReach: { state: 'unreachable' } });
+    expect(o.verdict).toBe('drifted');
+    expect(o.held).toContain('session-unreachable');
+    // Lifecycle and couldn't-check still come first.
+    expect(chooseVerdict({ couldntCheck: null, lifecycle: 'paused', items: [], predicates: pred(), sessionReach: { state: 'unreachable' } }).verdict).toBe('paused');
+    expect(chooseVerdict({ couldntCheck: 'x', lifecycle: 'active', items: [], predicates: pred(), sessionReach: { state: 'unreachable' } }).verdict).toBe('couldnt-check');
+  });
+});
+
+describe('S11 amendment ask 1: an unread source is unknown, never empty', () => {
+  it('S11 case 132: absence verdicts become couldn\'t-check while a direction source is unknown; positive findings stand', () => {
+    const quiet = chooseVerdict({ couldntCheck: null, lifecycle: 'active', items: [], predicates: pred(), unknownSources: ['session-to-session messages and check-ins (kept on m-laptop)'] });
+    expect(quiet.verdict).toBe('couldnt-check');
+    expect(quiet.couldntCheck).toMatch(/^source unknown: session-to-session/);
+    const notStarted = chooseVerdict({ couldntCheck: null, lifecycle: 'active', items: [], predicates: pred({ verifiedNotStarted: true }), unknownSources: ['topic posts (app)'] });
+    expect(notStarted.verdict).toBe('couldnt-check');
+    const aligned = chooseVerdict({ couldntCheck: null, lifecycle: 'active', items: [shipped('pr:1')], predicates: pred(), unknownSources: ['topic posts (app)'] });
+    expect(aligned.verdict).toBe('aligned');
+    const drifted = chooseVerdict({ couldntCheck: null, lifecycle: 'active', items: [msg('m1')], predicates: pred({ substantialSideQuest: true }), unknownSources: ['topic posts (app)'] });
+    expect(drifted.verdict).toBe('drifted');
+  });
+  it('the prompt names each unread source as unknown', () => {
+    const p = buildVerdictPrompt([{ conversationKey: 'app:00000000-0000-0000-0000-000000000000', title: 'App', purpose: [], deliverables: [], unknownSources: ['topic posts (an app conversation)'], shipped: [], inProgress: [], earlierContext: [], truncations: [] }], 'daily');
+    expect(p).toMatch(/Not read \(unknown, never empty\): topic posts \(an app conversation\)/);
+  });
+});

@@ -54,6 +54,7 @@ export function plain(text: string): string {
 const VERDICT_WORDS: Record<string, string> = {
   aligned: 'on purpose', partly: 'partly on purpose: on-purpose work shipped alongside substantial side work',
   drifted: 'drifting from its purpose', 'no-delivery-observed': 'nothing shipped in this period', 'not-started': 'not started yet',
+  unreachable: 'its session could not be reached, so nothing could be read from it',
   finished: 'finished', paused: 'paused', closed: 'closed', 'couldnt-check': 'could not be checked today',
 };
 

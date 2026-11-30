@@ -390,6 +390,7 @@ export async function startProjectMomentumRuntime(union: () => MomentumUnionRead
   // S11: the built-in daily purpose review. Always constructed while Momentum runs, so the hub's use-time access filter
   // works even with the review's own flag off (§7, F20); every slot, call, write and send re-reads the flag and the gate.
   const { startPurposeReviewRuntime } = await import('./purposeReviewServiceRuntime.js');
+  const { projectCommitments } = await import('../core/PurposeCommitments.js');
   const { planWakeRequest: _pmPlanWake } = await import('../core/MomentumStopgapBridge.js');
   const { purposeGateOpen } = await import('../core/PurposeReviewRecords.js');
   // S11 §12: its own queue instance (one call at a time, its own hard daily ceiling), so its four components never draw
@@ -423,6 +424,8 @@ export async function startProjectMomentumRuntime(union: () => MomentumUnionRead
     scrub: (t) => scrubForStore(t, { maxBytes: 64 * 1024 }).text,
     server: d.purposeReview, ownerOf: d.ownerOf, log: (m) => console.log(m),
     workBoard: () => d.workBoard?.()?.svc ?? null,
+    // S11 amendment ask 2: a project's own open commitments (bound by topic or by source conversation) are on purpose.
+    commitments: (key) => projectCommitments(d.commitmentTracker.getActive(), key, Date.now(), (t) => scrubForStore(t, { maxBytes: 4 * 1024 }).text),
     liveConfigSet: (p, v) => { const lc = d.liveConfig as unknown as { set?: (p: string, v: unknown) => void }; if (!lc.set) throw new Error('no-config-writer'); lc.set(p, v); },
     // §8 Re-asks: a deliverable handed over after 3 unanswered re-asks enters Momentum's own stall path (an episode the
     // ordinary wake pass handles under its brakes), never a wake of the review's own.

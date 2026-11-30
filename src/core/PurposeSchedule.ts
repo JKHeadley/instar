@@ -242,7 +242,7 @@ export function eligibleSet(
  */
 export function byUrgency<T extends { priority: 'high' | 'normal' | 'low'; nextDueAt: number | null; previousVerdict: string | null }>(rows: ReadonlyArray<T>): T[] {
   const pr = { high: 0, normal: 1, low: 2 } as const;
-  const prevRank = (v: string | null) => (v === 'drifted' ? 0 : v === 'partly' ? 1 : v === 'couldnt-check' || v === null ? 2 : v === 'no-delivery-observed' || v === 'not-started' ? 3 : 4);
+  const prevRank = (v: string | null) => (v === 'drifted' ? 0 : v === 'partly' ? 1 : v === 'couldnt-check' || v === 'unreachable' || v === null ? 2 : v === 'no-delivery-observed' || v === 'not-started' ? 3 : 4);
   return [...rows].sort((a, b) => pr[a.priority] - pr[b.priority]
     || (a.nextDueAt ?? Number.MAX_SAFE_INTEGER) - (b.nextDueAt ?? Number.MAX_SAFE_INTEGER)
     || prevRank(a.previousVerdict) - prevRank(b.previousVerdict));

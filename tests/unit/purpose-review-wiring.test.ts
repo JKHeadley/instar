@@ -121,3 +121,33 @@ describe('S11 source pins', () => {
     expect(read('src/data/awareness/project-momentum-purpose-review.md')).toMatch(/^---\ntitle: Daily purpose review\n---/);
   });
 });
+
+describe('S11 amendment after PR review: the four asks are wired into the real pass', () => {
+  const rt = read('src/server/purposeReviewServiceRuntime.ts');
+  it('ask 1: open pull requests, session messages and app-bound topic posts are real reads, never a constant empty list', () => {
+    expect(rt).not.toContain('openPrs: () => []');
+    expect(rt).toContain('openPrs: () => open');
+    expect(rt).toContain('read: (pr) => readOpenPrCommits(purposeWorktreeGit, a.projectDir, pr)');
+    expect(rt).toContain('sessionMessages: () => sessionMsgs');
+    expect(rt).toContain("if (t === null) return { unknown: ");
+    expect(rt).toContain("readStoreWindow(storeDir, w, storeFs)");
+    expect(rt).toContain('ownerMachine: ownerMachineOf(key), selfMachine: a.selfMachineId');
+  });
+  it('ask 2: the project\'s open commitments come from the commitment tracker onto its facts', () => {
+    expect(read('src/server/projectMomentumRuntime.ts')).toContain('commitments: (key) => projectCommitments(d.commitmentTracker.getActive(), key, Date.now()');
+    expect(rt).toContain('return withOpenCommitments(facts, commitmentsOf(key));');
+    expect(rt).toContain('facts: withoutCommitments(facts)');
+    expect(read('src/core/PurposeReviewService.ts')).toContain("new Set((p.facts.commitments ?? []).map((x) => x.id))");
+  });
+  it('ask 3: the session reach reaches the verdict', () => {
+    expect(rt).toContain('sessionReach: reachOf,');
+    expect(read('src/core/PurposeReviewService.ts')).toContain('sessionReach: p.ev.sessionReach, unknownSources: p.ev.unknownSources');
+  });
+  it('ask 4: the comparison runs as a pass extension and the cutover reads the verdict folder', () => {
+    expect(rt).toContain('prototypeComparisonExtension({ reader: () => prototypeReader()');
+    expect(rt).toContain('prototypeVerdictsDir: c.dir, prototypeVerdictsRequired: c.required, prototypeComparisonWaived: c.waived');
+    expect(rt).toContain("'projectMomentum.purposeReview.prototypeComparison'");
+    expect(rt).toContain("String(OPEN_PR_LIST_LIMIT)");
+    expect(rt).toContain('graduation: graduationEvidence(a.union().entries)');
+  });
+});

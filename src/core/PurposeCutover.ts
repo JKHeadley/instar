@@ -11,9 +11,17 @@
 import path from 'node:path';
 import type { MomentumUnionEntry } from './ProjectMomentumFold.js';
 import type { PurposeWrite } from './PurposeReviewService.js';
+import { graduationEvidence, graduationShortfall, GRADUATION } from './PurposePrototypeComparison.js';
 
 export type CutoverRefusal =
   | 'no-completed-daily-slot'
+  // Amendment after PR review, ask 4: the graduation evidence (7 daily reviews, 21 window checks, and on an agent with
+  // a prototype, at least 30 comparable pairs agreeing at 80% or more with the prototype's verdicts).
+  | 'graduation-daily-reviews'
+  | 'graduation-window-checks'
+  | 'comparison-not-configured'
+  | 'comparison-too-few-pairs'
+  | 'comparison-below-threshold'
   | 'dir-points-at-another-review'
   | 'close-policy-not-answered'
   | 'already-cut-over';
@@ -26,6 +34,15 @@ export interface CutoverInput {
   observeDir: string;
   /** The prototype folder the retirement itself replaces (Echo: Project Alignment's folder), or null on other agents. */
   prototypeDir: string | null;
+  /**
+   * Amendment ask 4: the prototype's verdict folder the observe-mode comparison reads (resolved against the project
+   * directory, the default path counting when it holds check folders), or null.
+   */
+  prototypeVerdictsDir?: string | null;
+  /** True when prototype verdicts exist at the resolved folder, configured or not (resolvePrototypeComparison). */
+  prototypeVerdictsRequired?: boolean;
+  /** True only on an explicit `prototypeComparison: 'none'`: the one setting that waives the comparison. */
+  prototypeComparisonWaived?: boolean;
   now: number;
 }
 
@@ -66,6 +83,13 @@ export function planCutover(i: CutoverInput): CutoverPlan {
   if (cutoverMode(i.entries) === 'builtin') return { ok: false, reason: 'already-cut-over' };
   const last = lastCompletedDailySlot(i.entries);
   if (!last) return { ok: false, reason: 'no-completed-daily-slot' };
+  // Graduation evidence first: a dir or policy question is not worth raising until the paired run has earned cutover.
+  // Required whenever a prototype exists in any form (its retire folder, a configured verdict folder, or verdict files at
+  // the default path), unless deliberately waived. Nothing here depends on config being set.
+  const hasPrototype = i.prototypeComparisonWaived !== true && (!!i.prototypeDir || !!i.prototypeVerdictsDir || i.prototypeVerdictsRequired === true);
+  if (hasPrototype && !i.prototypeVerdictsDir) return { ok: false, reason: 'comparison-not-configured' };
+  const short = graduationShortfall(graduationEvidence(i.entries), hasPrototype);
+  if (short) return { ok: false, reason: short };
   // The dir may be unset, already S11's dispatch folder, or the prototype folder this retirement replaces. Pointing at
   // another review (or at S11's own observe folder) refuses: the cutover never overwrites someone else's review.
   if (i.configuredDir && !same(i.configuredDir, i.dispatchDir) && !same(i.configuredDir, i.prototypeDir)) return { ok: false, reason: 'dir-points-at-another-review' };
@@ -95,6 +119,11 @@ const REFUSAL_TEXT: Record<CutoverRefusal, string> = {
   'dir-points-at-another-review': 'The purpose review cutover was refused: the priority suggestions already read another review folder. The review stays in observe mode until that is resolved.',
   'close-policy-not-answered': 'The purpose review cutover is waiting for the owner\'s answer on whether review-proposed closes keep waiting for him. The review stays in observe mode.',
   'already-cut-over': 'The purpose review is already cut over.',
+  'graduation-daily-reviews': `The purpose review cutover was refused: fewer than ${GRADUATION.dailyReviews} daily reviews have completed in observe mode. The review stays in observe mode.`,
+  'graduation-window-checks': `The purpose review cutover was refused: fewer than ${GRADUATION.windowChecks} window checks have completed in observe mode. The review stays in observe mode.`,
+  'comparison-not-configured': 'The purpose review cutover was refused: this agent has a prototype review, but no folder of its verdicts is configured to compare against. The review stays in observe mode.',
+  'comparison-too-few-pairs': `The purpose review cutover was refused: fewer than ${GRADUATION.minComparablePairs} of its verdicts have been compared with the prototype's. The review stays in observe mode.`,
+  'comparison-below-threshold': `The purpose review cutover was refused: its verdicts agree with the prototype's less than ${Math.round(GRADUATION.agreementThreshold * 100)}% of the time. The review stays in observe mode until the disagreements are read and resolved.`,
 };
 
 /**

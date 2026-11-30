@@ -48,8 +48,12 @@ export const AGENT_WIDE_TYPES: ReadonlySet<PurposeRecordType> = new Set([
   'purpose-slot', 'lease-claim', 'purpose-page', 'purpose-worktree-reading', 'purpose-delivery-receipt', 'purpose-intake-seen', 'purpose-final-marker', 'purpose-outcome',
 ]);
 
-/** Verdict values (§5). */
-export const VERDICT_VALUES = ['aligned', 'partly', 'drifted', 'no-delivery-observed', 'not-started', 'finished', 'paused', 'closed', 'couldnt-check'] as const;
+/**
+ * Verdict values (§5). `unreachable` (Amendment after PR review, ask 3): the project's bound session could not be reached
+ * and the window holds no evidence of its own, a finding distinct from a quiet session (`no-delivery-observed`) and from
+ * drift.
+ */
+export const VERDICT_VALUES = ['aligned', 'partly', 'drifted', 'no-delivery-observed', 'not-started', 'unreachable', 'finished', 'paused', 'closed', 'couldnt-check'] as const;
 export type VerdictValue = typeof VERDICT_VALUES[number];
 /** Result-file ratings the unchanged S8 reader accepts (§7). */
 export const RATING_VALUES = ['on-goal', 'drifting', 'stalled', 'unconfirmed', 'blocked', 'paused', 'finished', 'merged', 'closed'] as const;
@@ -158,8 +162,10 @@ export const PURPOSE_BODY_FIELDS: Readonly<Record<PurposeRecordType, Record<stri
     targets: req(list(16, str(200))), cardId: req(str(120)), note: opt(anyStr(600)), state: opt(oneOf(['open', 'approved', 'declined'])), at: AT,
   },
   'purpose-outcome': {
-    subjectType: req(oneOf(['verdict', 'brief', 'tree-mismatch', 'upstream', 'requested-by-sample'])), subjectRef: req(idv), leaseEpoch: EPOCH,
-    outcome: req(str(80)), path: opt(str(40)), assessed: opt(bool), at: AT,
+    subjectType: req(oneOf(['verdict', 'brief', 'tree-mismatch', 'upstream', 'requested-by-sample', 'prototype-comparison'])), subjectRef: req(idv), leaseEpoch: EPOCH,
+    outcome: req(str(80)), path: opt(str(40)), assessed: opt(bool),
+    // Amendment ask 4: the observe-mode side-by-side comparison with the prototype's verdict file (read-only source).
+    s11Verdict: opt(oneOf(VERDICT_VALUES)), prototypeVerdict: opt(str(40)), prototypeRef: opt(str(300)), slotId: opt(idv), at: AT,
   },
   'purpose-final-marker': { machineId: req(machine), slotId: req(idv), candidatePath: req(str(300)), candidateHash: req(hex64), epoch: req(int(1, Number.MAX_SAFE_INTEGER)), at: AT },
 };

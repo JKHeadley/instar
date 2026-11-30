@@ -12,6 +12,7 @@ import { newWorkSince, baselineSets, readingCoversWindow, entryComplete } from '
 import type { ProjectEvidence } from './PurposeReviewService.js';
 import type { MomentumUnionEntry } from './ProjectMomentumFold.js';
 import type { VerdictItem } from './PurposeVerdict.js';
+import { momentumDegradationReporter } from './momentumDegradationReporter.js';
 
 /** Excerpt bound per item and the open-PR diff excerpt (32 KB, a starting value) kept in pages. */
 export const ITEM_EXCERPT_CHARS = 600;
@@ -34,13 +35,32 @@ export function readRotatedSpan(files: ReadonlyArray<RotatedFile>, window: { sta
   return out;
 }
 
+/**
+ * Amendment ask 1: a direction source's read. An array is a complete read (possibly empty: nothing in the window); null
+ * is a failed reader (the project is couldn't-check, §5); `{ unknown }` is a source that cannot be read for this project
+ * (an app-bound conversation's topic history, a session whose messages sit on another machine). Unknown is never empty.
+ */
+export type SourceRead<T> = T[] | null | { unknown: string };
+
+const isUnknown = (v: unknown): v is { unknown: string } => !!v && typeof v === 'object' && !Array.isArray(v) && typeof (v as { unknown?: unknown }).unknown === 'string';
+
+/** A session-to-session or Chief of Staff check-in message the project's session sent (the local message store). */
+export interface SessionMessage { id: string; at: number; to: string; subject: string; body: string }
+
 export interface EvidenceSources {
   /** Merged pull requests in the window: number, head commit, forge createdAt and mergedAt. Null = the forge read failed. */
   mergedPrs: (window: { start: number; end: number }) => Array<{ pr: number; headSha: string; createdAt: number; mergedAt: number; title: string }> | null;
   /** Open pull requests credited to the project with their commits (id + patch id); null patch ids = no checkout here. */
-  openPrs: (conversationKey: string) => Array<{ pr: number; head: string; commits: Array<{ id: string; patchId: string | null }> }> | null;
+  openPrs: (conversationKey: string) => SourceRead<{ pr: number; head: string; commits: Array<{ id: string; patchId: string | null }>; truncated?: boolean }>;
   /** The project session's outgoing messages in the window, with any verified reply link. Null = unreadable. */
-  outgoing: (conversationKey: string, window: { start: number; end: number }) => Array<{ id: string; at: number; text: string; path: string; replyLink?: VerdictItem['replyLink']; linkedText?: string | null }> | null;
+  outgoing: (conversationKey: string, window: { start: number; end: number }) => SourceRead<{ id: string; at: number; text: string; path: string; replyLink?: VerdictItem['replyLink']; linkedText?: string | null }>;
+  /**
+   * Amendment ask 1: the session's messages to other sessions and its Chief of Staff check-ins, from the local message
+   * store (the prototype's `checkins()` read, without its 200-message inbox limit). Absent: not wired, which is unknown.
+   */
+  sessionMessages?: (conversationKey: string, window: { start: number; end: number }) => SourceRead<SessionMessage>;
+  /** Amendment ask 3: whether the project's bound session can be reached now. Absent: not known. */
+  sessionReach?: (conversationKey: string) => import('./PurposeVerdict.js').SessionReach;
   /** Server-recorded accepted check results in the window for this project. */
   checks: (conversationKey: string, window: { start: number; end: number }) => Array<{ ref: string; at: number }>;
   /** The registry lifecycle state. */
@@ -75,6 +95,7 @@ export function previousBaseline(entries: ReadonlyArray<MomentumUnionEntry>, con
 export function gatherEvidence(entries: ReadonlyArray<MomentumUnionEntry>, src: EvidenceSources, conversationKey: string, window: { start: number; end: number }, now: number): ProjectEvidence {
   const couldnt: string[] = [];
   const truncations: string[] = [];
+  const unknownSources: string[] = [];
   const readings = readingsFromUnion(entries);
   const links = linksFromUnion(entries);
   const base = baselineSets(previousBaseline(entries, conversationKey));
@@ -95,8 +116,10 @@ export function gatherEvidence(entries: ReadonlyArray<MomentumUnionEntry>, src: 
   const open = src.openPrs(conversationKey);
   const prBase: Array<Record<string, unknown>> = [];
   if (open === null) couldnt.push('evidence reader failed (open pull requests)');
-  for (const pr of open ?? []) {
+  else if (isUnknown(open)) unknownSources.push(`open pull requests (${open.unknown.slice(0, 100)})`);
+  for (const pr of Array.isArray(open) ? open : []) {
     if (pr.commits.some((c) => c.patchId === null)) { couldnt.push('couldn\'t check (no checkout)'); break; }
+    if (pr.truncated) truncations.push(`open pull request ${pr.pr}: only its newest commits were read`);
     const fresh = newWorkSince(base, pr.commits);
     if (fresh.length) inProgress.push({ ref: `pr:${pr.pr}@${pr.head.slice(0, 12)}`, source: 'open-pr-commit', excerpt: `${fresh.length} new commit(s)` });
     else earlier.push(`open pull request ${pr.pr}, unchanged since the last baseline`);
@@ -121,13 +144,30 @@ export function gatherEvidence(entries: ReadonlyArray<MomentumUnionEntry>, src: 
   }
   const out = src.outgoing(conversationKey, window);
   if (out === null) couldnt.push('evidence reader failed (session messages)');
-  for (const m of out ?? []) {
+  else if (isUnknown(out)) unknownSources.push(`topic posts (${out.unknown.slice(0, 100)})`);
+  for (const m of Array.isArray(out) ? out : []) {
     inProgress.push({ ref: `msg:${m.id}`, source: m.path === 'threadline' ? 'threadline' : 'message', excerpt: m.text.slice(0, ITEM_EXCERPT_CHARS), replyLink: m.path === 'threadline' ? null : m.replyLink ?? null, linkedMessage: m.linkedText ? m.linkedText.slice(0, ITEM_EXCERPT_CHARS) : null });
+  }
+  // Session-to-session messages and Chief of Staff check-ins: direction only, never a requester (no reply link is read
+  // from them here), never delivery. Each message names its recipient so the call can class relays for other projects.
+  const sm = src.sessionMessages ? src.sessionMessages(conversationKey, window) : { unknown: 'not wired on this machine' };
+  if (sm === null) couldnt.push('evidence reader failed (session-to-session messages)');
+  else if (isUnknown(sm)) unknownSources.push(`session-to-session messages and check-ins (${sm.unknown.slice(0, 100)})`);
+  for (const m of Array.isArray(sm) ? sm : []) {
+    if (!(m.at > window.start && m.at <= window.end)) continue;
+    inProgress.push({ ref: `smsg:${m.id}`.slice(0, 200), source: 'message', excerpt: `to ${m.to}: ${m.subject} | ${m.body}`.slice(0, ITEM_EXCERPT_CHARS), replyLink: null, linkedMessage: null });
+  }
+  let sessionReach: import('./PurposeVerdict.js').SessionReach | undefined;
+  try { sessionReach = src.sessionReach?.(conversationKey); } catch (e) {
+    // A reach probe that throws is "not known", never "unreachable": the verdict then rests on the evidence alone.
+    momentumDegradationReporter.report({ feature: 'ProjectMomentum.purposeReview.sessionReach', primary: 'Learn whether the project session can be reached', fallback: 'Treat the reach as not known', reason: String((e as Error)?.message ?? e).slice(0, 200), impact: 'An unreachable session in a quiet window reads as quiet, not unreachable.' }, conversationKey);
+    sessionReach = { state: 'unknown', reason: 'probe-failed' };
   }
   const inputChars = [...shipped, ...inProgress].reduce((s, i) => s + i.excerpt.length + 80, 0) + earlier.join('').length;
   return {
     couldntCheck: couldnt[0] ?? null, shipped, inProgress, earlierContext: earlier, truncations,
-    coverage: { window, machines: [...latestByMachine.keys()], unattributed: unattributed.slice(0, 50), truncations: truncations.slice(0, 20), uninstrumented: ['threadline'] },
+    coverage: { window, machines: [...latestByMachine.keys()], unattributed: unattributed.slice(0, 50), truncations: truncations.slice(0, 20), uninstrumented: ['threadline'], ...(unknownSources.length ? { unknown: unknownSources.slice(0, 10) } : {}), ...(sessionReach ? { sessionReach } : {}) },
     lifecycle: src.lifecycle(conversationKey), baseline: { prs: prBase, worktrees: wtBase }, inputChars,
+    ...(unknownSources.length ? { unknownSources } : {}), ...(sessionReach ? { sessionReach } : {}),
   };
 }
