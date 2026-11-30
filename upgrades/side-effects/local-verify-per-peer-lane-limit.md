@@ -177,4 +177,10 @@ The final staged tree is read by hash before commit; that verdict is recorded on
 
 Nothing edited from 15:20 on has been run.
 
-Reviewer: independent reviewer subagent (fresh, round 4); final verdict Concur.
+**After the push of e2a16da8a (19:42 PT): Pipeline's follow-up, at the Chief's direction.** Each row that carries a reading also carries the row's load verdict and the saturated signals on its latest sample (`loadReportSignals`, audit only, decides nothing). It shows how often a machine is refused as saturated while its processors are idle. One sample, not the two-of-three tally. Rows are still bounded per peer and reason, at most one per ten minutes.
+
+**Throughput's owner read (19:42 PT): concur, with five items, built here.** (1) An opted-in peer whose fit cannot be read, at the pick or at the reservation, is offered pull requests only, never main. (2) A test that a report over 60 s old with idle 90 is not room. (3) Boundary tests. (4) #4144's ELI16 names the current event. Its release note shipped with 1.3.2162 under the old name, so it is left as released; this change's own note records the rename. (5) A malformed `deadlineScale` or `doneObservedAt` on a saved marker is dropped alone instead of dropping the marker: without its scale the attempt is judged unscaled, and a record that ran under a scale is refused on import; it may be ended at 60 minutes, which counts once against the peer's breaker, and its restart hold falls to 66 minutes.
+
+**Round 5 (19:48 PT, fresh reader, tree 32d798c2): Concern raised.** The code held; one design sentence (amendment 5) was false after item 5. Corrected, with the minors: the unreadable-fit peer keeps its pull requests, signals are null beside a stale report, swap and session-boundary tests, two comments, one ELI16 paragraph. Left as is, recorded: no service test drives a dropped-scale marker through to the import refusal, and a finite far-future `doneObservedAt` still passes. The read of the corrected tree is recorded on the pull request.
+
+Reviewer: independent reviewer subagents (rounds 4 and 5); the final tree's verdict is on the pull request.

@@ -326,6 +326,10 @@ describe('C.2/C.3: markerCurrent and the adoption decision (pure)', () => {
     expect(cleanMarkerExtras(marker({ sentDuringPause: 'nope', adoptedEpoch: 8 }))).toEqual(marker({ adoptedEpoch: 8 }));
     expect(cleanMarkerExtras(marker({ sentDuringPause: 'c'.repeat(32), adoptedEpoch: -1 }))).toEqual(marker({ sentDuringPause: 'c'.repeat(32) }));
     expect(cleanMarkerExtras(marker({ adoptedEpoch: '8' as never }))).toEqual(marker());
+    // CMT-2085: the two D1 fields too, one at a time.
+    expect(cleanMarkerExtras(marker({ deadlineScale: 2, doneObservedAt: T0 }))).toEqual(marker({ deadlineScale: 2, doneObservedAt: T0 }));
+    for (const bad of [3, 0.5, Number.NaN, '2' as never]) expect(cleanMarkerExtras(marker({ deadlineScale: bad, doneObservedAt: T0 }))).toEqual(marker({ doneObservedAt: T0 }));
+    for (const bad of [Number.NaN, 'x' as never]) expect(cleanMarkerExtras(marker({ deadlineScale: 2, doneObservedAt: bad }))).toEqual(marker({ deadlineScale: 2 }));
   });
 });
 
@@ -769,6 +773,18 @@ describe('C: a peer attempt survives this coordinator\'s own restart', () => {
     const c2 = await restarted(c, { epoch: 7 });
     expect(reserved(c2)).toMatchObject({ attemptId: req.attemptId });
     expect(reserved(c2)?.sentDuringPause).toBeUndefined();
+  });
+
+  it('a malformed deadlineScale or doneObservedAt on disk is dropped alone; the marker and its attempt survive (CMT-2085)', async () => {
+    const { c, req } = await dispatched();
+    c.svc.shutdown();
+    const q = c.queueFile();
+    Object.assign(q.entries.find((x) => x.pr === 2)!.remote as Record<string, unknown>, { deadlineScale: 7, doneObservedAt: 'late' });
+    fs.writeFileSync(path.join(c.stateDir, 'state', 'local-verify', 'queue.json'), JSON.stringify(q));
+    const c2 = await restarted(c, { epoch: 7 });
+    expect(reserved(c2)).toMatchObject({ attemptId: req.attemptId });
+    expect(reserved(c2)?.deadlineScale).toBeUndefined();
+    expect(reserved(c2)?.doneObservedAt).toBeUndefined();
   });
 });
 

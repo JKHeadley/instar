@@ -499,6 +499,10 @@ export function cleanMarkerExtras(m: RemoteMarker): RemoteMarker {
   const out: RemoteMarker = { ...m };
   if (out.sentDuringPause !== undefined && !(typeof out.sentDuringPause === 'string' && /^[0-9a-f]{32}$/.test(out.sentDuringPause))) delete out.sentDuringPause;
   if (out.adoptedEpoch !== undefined && !(typeof out.adoptedEpoch === 'number' && Number.isSafeInteger(out.adoptedEpoch) && out.adoptedEpoch >= 0)) delete out.adoptedEpoch;
+  // CMT-2085 D1: without its scale the attempt is judged unscaled, and a record run under a scale is then refused on import (peer-record-scale-mismatch), never counted.
+  // Until then it has the unscaled run bound and hold, so it may be ended at 60 minutes (counted once against the peer).
+  if (out.deadlineScale !== undefined && !isValidDeadlineScale(out.deadlineScale)) delete out.deadlineScale;
+  if (out.doneObservedAt !== undefined && !(typeof out.doneObservedAt === 'number' && Number.isFinite(out.doneObservedAt))) delete out.doneObservedAt;
   return out;
 }
 

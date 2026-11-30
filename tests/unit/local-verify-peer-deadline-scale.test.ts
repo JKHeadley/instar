@@ -84,7 +84,7 @@ describe('peer deadline scale (CMT-2085 D1)', () => {
   });
 });
 
-import { clampLoadReport, windowedIdle } from '../../src/core/machineLoadReport.js';
+import { clampLoadReport, deriveLoadVerdict, loadReportSignals, windowedIdle } from '../../src/core/machineLoadReport.js';
 
 describe('windowed processor idle (CMT-2085 D2)', () => {
   it('is the minimum of the last 3 non-null samples, absent under 2', () => {
@@ -251,6 +251,46 @@ describe('processor-idle busy reading at the peer seam (CMT-2085 D2)', () => {
     expect(PEER_BUSY_OVERRIDABLE.has('machine-offline')).toBe(false);
   });
 
+  it('a report over 60 s old that carries idle 90 is never read as room; at exactly 60 s it still is', () => {
+    const aged = (ms: number, over: Partial<MachineCapacity> = {}): MachineCapacity => ({ ...cap({ lpc: 0.1, win: 90 }), loadReportAgeMs: ms, loadReportReceivedAt: new Date(NOW - 5_000).toISOString(), ...over });
+    expect(peerBusyReading(aged(60_000), 0, NOW)).toBe('room');
+    expect(peerBusyReading(aged(60_001), 0, NOW)).toBe('load-unknown');
+    expect(heavyFit(aged(60_001), 0, NOW, 0, SEAM)).toMatchObject({ eligible: false, reason: 'load-unknown' });
+    // With a recent heartbeat load average it falls back to that, not to the stale idle 90.
+    expect(peerBusyReading(aged(60_001, { loadAvg: 32 }), 0, NOW)).toBe('machine-busy');
+  });
+
+  it('boundaries: idle minus charge at 20 has room and 19.9 is busy; load equal to busyLoadPerCore has room and just over is busy', () => {
+    expect(peerBusyReading(cap({ lpc: 0.1, win: 20 }), 0, NOW)).toBe('room');
+    expect(peerBusyReading(cap({ lpc: 0.1, win: 19.9 }), 0, NOW)).toBe('machine-busy-cpu');
+    expect(peerBusyReading(cap({ lpc: 0.1, win: 69.9 }), 1, NOW)).toBe('machine-busy-cpu');
+    expect(peerBusyReading(cap({ lpc: 4 }), 0, NOW, 0, 4)).toBe('room');
+    expect(peerBusyReading(cap({ lpc: 4.01 }), 0, NOW, 0, 4)).toBe('machine-busy');
+  });
+
+  it('loadReportSignals names the saturated signals of the latest sample (audit only), in step with the verdict table', () => {
+    const r = (over: Record<string, unknown>) => ({ ...cap({ lpc: 0.1 }).loadReport!, ...over });
+    expect(loadReportSignals(r({}))).toEqual([]);
+    // Each name is the same predicate the verdict uses: alone it reads elevated, with load-high it reads saturated.
+    const one: Array<[string, Record<string, unknown>]> = [
+      ['cpu-idle-low', { cpuIdlePct: 1 }], ['load-high', { loadPerCore: 20 }], ['loop-lag-high', { eventLoopLagP99Ms: 400 }], ['memory-short', { memPressureNative: 'warn' }],
+    ];
+    const verdict = (over: Record<string, unknown>) => { const s = { atMs: 0, ...r(over) } as never; return deriveLoadVerdict([s, s], { inGrace: false }); };
+    for (const [name, over] of one) {
+      expect(loadReportSignals(r(over))).toEqual([name]);
+      expect(verdict(over)).toBe('elevated');
+      if (name !== 'load-high') expect(verdict({ ...over, loadPerCore: 20 })).toBe('saturated');
+    }
+    expect(loadReportSignals(r({ loadPerCore: 20, eventLoopLagP99Ms: 400 }))).toEqual(['load-high', 'loop-lag-high']);
+    expect(loadReportSignals(r({ sessionsActive: 9, sessionsMax: 10 }))).toEqual(['sessions-full']);
+    expect(loadReportSignals(r({ sessionsActive: 8, sessionsMax: 10 }))).toEqual([]);
+    // Swap counts only with live paging, from the report's bytes: 12.5 % of 64 GiB.
+    expect(loadReportSignals(r({ swapUsedBytes: 8 * 1024 ** 3, swapActive: true }))).toEqual(['memory-short']);
+    expect(loadReportSignals(r({ swapUsedBytes: 8 * 1024 ** 3, swapActive: false }))).toEqual([]);
+    expect(loadReportSignals(r({ swapUsedBytes: 1024 ** 3, swapActive: true }))).toEqual([]);
+    expect(loadReportSignals(r({ loadPerCore: null, cpuIdlePct: null, eventLoopLagP99Ms: null, sessionsActive: null }))).toEqual([]);
+  });
+
   it('without the option heavyFit is unchanged: a busy load average stays machine-busy even with a high idle window', () => {
     expect(heavyFit(cap({ lpc: 4, win: 50 }), 0, NOW)).toMatchObject({ eligible: false, reason: 'machine-busy' });
     expect(heavyFit(cap({ lpc: 0.1, win: 15 }), 0, NOW)).toMatchObject({ eligible: true, reason: 'fits' });
@@ -279,6 +319,7 @@ describe('the server peer seam opts into the processor-idle rule (CMT-2085 D2 so
     const src = fs.readFileSync(path.join(__dirname, '..', '..', 'src', 'commands', 'server.ts'), 'utf-8');
     const at = src.indexOf('peerFit: (machineId');
     expect(at).toBeGreaterThan(0);
-    expect(src.slice(at, at + 2000)).toMatch(/heavyFit\([^;]*busyRule: 'cpu-first'/);
+    expect(src.slice(at, at + 2400)).toMatch(/heavyFit\([^;]*busyRule: 'cpu-first'/);
+    expect(src.slice(at, at + 2400)).toMatch(/verdict: cap\.loadVerdict \?\? null, signals: cap\.loadReport && cap\.loadVerdict !== 'unknown' \? loadReportSignals\(cap\.loadReport\) : null/);
   });
 });

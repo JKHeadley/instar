@@ -218,6 +218,24 @@ const PAIR_SIGNALS: Array<(s: LoadSample) => boolean> = [
   (s) => s.eventLoopLagP99Ms !== null && s.eventLoopLagP99Ms > LOAD_THRESHOLDS.saturatedLagMs,
   memoryPairSignal,
 ];
+const PAIR_SIGNAL_NAMES = ['cpu-idle-low', 'load-high', 'loop-lag-high', 'memory-short'] as const;
+
+/**
+ * The saturated-row signals ONE report's latest sample shows, by name, for audit rows only: the verdict needs
+ * two of the last three samples, which a report does not carry, so this never decides anything (CMT-2085).
+ */
+export function loadReportSignals(r: MachineLoadReport): string[] {
+  const swapPct = typeof r.swapUsedBytes === 'number' && typeof r.totalMemBytes === 'number' && r.totalMemBytes > 0
+    ? (r.swapUsedBytes / r.totalMemBytes) * 100 : null;
+  const s: LoadSample = {
+    atMs: 0, loadPerCore: r.loadPerCore, cpuIdlePct: r.cpuIdlePct, memAvailablePct: r.memAvailablePct,
+    memPressureNative: r.memPressureNative, eventLoopLagP99Ms: r.eventLoopLagP99Ms,
+    sessionsActive: r.sessionsActive, sessionsMax: r.sessionsMax, swapUsedPctOfRam: swapPct, swapActive: r.swapActive ?? null,
+  };
+  const names: string[] = PAIR_SIGNAL_NAMES.filter((_, i) => PAIR_SIGNALS[i]!(s));
+  if (s.sessionsActive !== null && s.sessionsMax !== null && s.sessionsMax > 0 && s.sessionsActive >= s.sessionsMax - 1) names.push('sessions-full');
+  return names;
+}
 
 /**
  * Derive the verdict from the last samples (oldest first). Rows top to bottom:

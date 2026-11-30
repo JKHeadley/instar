@@ -94,7 +94,9 @@ import { FirstPartReport, observation, redMainEpisode, type FirstPartEvidence, t
 export interface PeerFit {
   smallPeerHeadroom?: boolean;
   /** CMT-2085 D2b: the reading behind the decision, for the audit row (absent from older seams). */
-  reading?: { cpuIdlePctWindow: number | null; loadPerCore: number | null; chargePts: number; loadThreshold: number };
+  reading?: { cpuIdlePctWindow: number | null; loadPerCore: number | null; chargePts: number; loadThreshold: number;
+    /** The row's load verdict, and the saturated signals on its latest sample (null: no report). Audit only. */
+    verdict?: string | null; signals?: string[] | null };
   eligible: boolean;
   reason: string;
   score: number | null;
@@ -838,10 +840,7 @@ function isRemoteMarker(v: unknown): v is RemoteMarker {
     && (m.state === 'sending' || m.state === 'accepted') && !!d
     && (d.kind === 'main' ? d.pr === MAIN_VERIFY_PR : d.kind === undefined && isValidPr(d.pr)) && isValidSha(d.headSha) && isValidSha(d.baseSha)
     && typeof d.baseRefName === 'string' && typeof d.verifierVersion === 'string' && typeof d.policyHash === 'string'
-    && (m.requestDigest === undefined || (typeof m.requestDigest === 'string' && /^[0-9a-f]{64}$/.test(m.requestDigest)))
-    // CMT-2085 D1: a marker carrying an out-of-range scale is not a marker (restores as unreserved).
-    && (m.deadlineScale === undefined || isValidDeadlineScale(m.deadlineScale))
-    && (m.doneObservedAt === undefined || Number.isFinite(m.doneObservedAt));
+    && (m.requestDigest === undefined || (typeof m.requestDigest === 'string' && /^[0-9a-f]{64}$/.test(m.requestDigest)));
 }
 
 /**
@@ -2351,7 +2350,7 @@ export class LocalVerifyService {
     const kept: Array<{ peer: PeerTarget; score: number; i: number }> = [];
     peers.forEach((peer, i) => {
       let fit: PeerFit;
-      try { fit = fitFn(peer.machineId, peer); } catch { fit = { eligible: true, reason: 'fit-unreadable', score: null }; } // @silent-fallback-ok: an unreadable fit keeps today's behaviour for that peer (no filter), never a silent drop
+      try { fit = fitFn(peer.machineId, peer); } catch { if (peer.takesWorkWhenBusy === true) this.peerBusyAllowedNow.add(peer.machineId); /* it may be busy: pull requests only */ fit = { eligible: true, reason: 'fit-unreadable', score: null }; } // @silent-fallback-ok: an unreadable fit keeps today's behaviour for that peer (no filter), never a silent drop
       this.noteMemory(peer.machineId, fit.eligible ? null : (fit.memoryReason ?? null), 'peer');
       if (fit.eligible || (fit.smallPeerHeadroom && this.smallPeerPolicy(peer.machineId))) {
         kept.push({ peer, score: typeof fit.score === 'number' && Number.isFinite(fit.score) ? fit.score : Number.POSITIVE_INFINITY, i });
@@ -3429,10 +3428,12 @@ export class LocalVerifyService {
         // during the base read). It honours the opt-in the same way; a peer now busy-admitted never takes main.
         if (this.peerFitFn && !trial) {
           let again: PeerFit;
-          try { again = this.peerFitFn(peer.machineId, peer); } catch { again = { eligible: true, reason: 'fit-unreadable', score: null }; } // @silent-fallback-ok: as fitPeers, an unreadable fit keeps the peer
+          let unreadable = false;
+          try { again = this.peerFitFn(peer.machineId, peer); } catch { unreadable = true; again = { eligible: true, reason: 'fit-unreadable', score: null }; } // @silent-fallback-ok: as fitPeers, an unreadable fit keeps the peer
           const optin = !again.eligible && peer.takesWorkWhenBusy === true && PEER_BUSY_OVERRIDABLE.has(again.reason);
           if (!again.eligible && !optin) { this.auditPeerFitDecision(peer.machineId, 'skipped-at-reserve', again, this.now()); continue; }
-          if (optin && entry.kind === 'main') { this.auditPeerFitDecision(peer.machineId, 'skipped-at-reserve', again, this.now()); continue; }
+          // An opted-in peer whose fit cannot be read may be busy: never main (as optedInWithoutRoom treats it for an arbitration).
+          if ((optin || (unreadable && peer.takesWorkWhenBusy === true)) && entry.kind === 'main') { this.auditPeerFitDecision(peer.machineId, 'skipped-at-reserve', again, this.now()); continue; }
         }
         if (trial && (JSON.stringify(this.smallPeerPolicy(peer.machineId)) !== JSON.stringify(trial)
           || !this.peerFitFn?.(peer.machineId, peer).smallPeerHeadroom || entry.kind === 'main')) continue;
@@ -6411,7 +6412,7 @@ export class LocalVerifyService {
       pausedMs: Number.isFinite(x.pausedMs) && (x.pausedMs as number) > 0 ? x.pausedMs : undefined,
       baseResolvedAt: Number.isFinite(x.baseResolvedAt) && (x.baseResolvedAt as number) > 0 ? x.baseResolvedAt : undefined,
       inFlight: x.inFlight === true ? true as const : undefined,
-      // A malformed optional marker field (sentDuringPause, adoptedEpoch) is dropped alone, never the marker.
+      // A malformed optional marker field (sentDuringPause, adoptedEpoch, deadlineScale, doneObservedAt) is dropped alone, never the marker.
       remote: isRemoteMarker(x.remote) ? cleanMarkerExtras(x.remote) : undefined,
       remoteAttempts: Number.isSafeInteger(x.remoteAttempts) && (x.remoteAttempts as number) > 0 ? x.remoteAttempts : undefined,
       peerRefunded: x.peerRefunded === true ? true as const : undefined,

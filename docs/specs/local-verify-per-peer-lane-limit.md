@@ -124,9 +124,10 @@ Pipeline Strategy's per-peer opt-in `takesWorkWhenBusy` in `LocalVerifyService.f
 3. Pipeline's `takesWorkWhenBusy` applies only when step 2 reads busy. A peer with the opt-in is admitted for PR verifies only, exactly as Pipeline's rule says. A peer without it is skipped.
 4. No `main` verify and no arbitration goes to a peer that is either busy-admitted (Pipeline) or scaled above 1 (this design). This is one rule.
 
-**One audit row shape.** Both `peer-skipped-resource` and the admission audit carry three things:
+**One audit row shape.** Both `peer-skipped-resource` and the admission audit carry four things:
 - the reading used: `cpuIdlePctWindow` with its charge, or `loadPerCore` with its threshold;
 - the busy outcome from step 2;
+- the row's load verdict, and which saturated signals its latest sample shows (added after Pipeline's composition check; the two-of-three tally behind the verdict is not in a report, so this is one sample, for the audit only);
 - the decision: `admitted`, `admitted-busy-optin`, `skipped` or `skipped-at-reserve`.
 
 Pipeline's field is read, never duplicated. If Pipeline's PR changes the field name or the audit shape, the build follows Pipeline's names.
@@ -145,7 +146,7 @@ These were written after the round-6 convergence and the 14:02 approval, so neit
 2. **The `peerFit` seam keeps its machine-id argument** and gains the parsed `PeerTarget` as an optional second argument (`(machineId, peer?)`). Test fakes that read only the id still work. The server seam reads `peer.busyLoadPerCore`.
 3. **The per-attempt hold applies at every scale**: `holdUntil` = sentAt + scaled run bound + 5 min + 60 s. That is 66 min unscaled, up from the flat 61. The 5 minutes are the receipt grace this design adds for every attempt (codex finding 3). An old-shape hold entry without `holdUntil` keeps 61 min.
 4. **The early pause check** (the per-peer refusal after the status read) uses the pause value from the pass's previous decision. It reads nothing new and has no side effect. The final check, at the reservation, reads the pause fresh.
-5. **A restored peer-side scale outside [1, 2] is dropped** (it reads as 1). A coordinator marker carrying one fails the marker check and restores unreserved.
+5. **A restored peer-side scale outside [1, 2] is dropped** (it reads as 1). A coordinator marker carrying one keeps its reservation and loses only that field, so it is judged unscaled and a record run under a scale is refused on import.
 
 ## Decision points touched
 

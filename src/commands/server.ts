@@ -176,6 +176,7 @@ import {
 } from '../core/TopicProfileOrchestrator.js';
 import { TopicSpawnBriefStore, formatCarriedBriefBlock } from '../core/TopicSpawnBriefStore.js';
 import { effectivePending, heavyFit, HEAVY_WORK_FLOOR, PENDING_HEAVY_PER_CORE, peerMemoryReason, selfHeavyJobProfile } from '../core/machineResourceProfile.js';
+import { loadReportSignals } from '../core/machineLoadReport.js';
 import { acceptedHeavy, heavyReservations } from '../core/heavyWorkPlacement.js';
 import { CodexResumeMap, type CodexSpawnFence } from '../core/CodexResumeMap.js';
 import { resolveStageBProductionActivation } from '../core/StageBActivationGate.js';
@@ -27922,7 +27923,8 @@ export async function startServer(options: StartOptions): Promise<void> {
                 return { eligible: fit.eligible, reason: fit.reason, score: fit.loadPerCore,
                   // CMT-2085 D2b: the reading behind the decision, carried into the audit row so the threshold can be sized from use.
                   reading: { cpuIdlePctWindow: typeof win === 'number' ? win : null, loadPerCore: fit.loadPerCore,
-                    chargePts: pendingHere * PENDING_HEAVY_PER_CORE * 100, loadThreshold: peerEntry?.busyLoadPerCore ?? HEAVY_WORK_FLOOR.maxLoadPerCore },
+                    chargePts: pendingHere * PENDING_HEAVY_PER_CORE * 100, loadThreshold: peerEntry?.busyLoadPerCore ?? HEAVY_WORK_FLOOR.maxLoadPerCore,
+                    verdict: cap.loadVerdict ?? null, signals: cap.loadReport && cap.loadVerdict !== 'unknown' ? loadReportSignals(cap.loadReport) : null },
                   smallPeerHeadroom: fit.profile.reason === 'below-floor' && fit.headroom === 'headroom' };
               },
               authToken: String(config.authToken ?? ''),

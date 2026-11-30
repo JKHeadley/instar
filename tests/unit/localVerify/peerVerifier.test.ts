@@ -1547,7 +1547,7 @@ describe('code review round 2 fixes', () => {
 // ── resource-aware placement §4: peers respect size and load ───────────
 
 describe('coordinator — peer fit (resource-aware placement)', () => {
-  function twoPeers(peerFit?: (id: string) => { eligible: boolean; reason: string; score: number | null; reading?: { cpuIdlePctWindow: number | null; loadPerCore: number | null; chargePts: number; loadThreshold: number } }, optIn: { mini?: true; m5pro?: true } = {}) {
+  function twoPeers(peerFit?: (id: string) => { eligible: boolean; reason: string; score: number | null; reading?: { cpuIdlePctWindow: number | null; loadPerCore: number | null; chargePts: number; loadThreshold: number; verdict?: string; signals?: string[] } }, optIn: { mini?: true; m5pro?: true } = {}) {
     const h = harness();
     const peer = fakePeer();
     const sentTo: string[] = [];
@@ -1664,6 +1664,16 @@ describe('coordinator — peer fit (resource-aware placement)', () => {
     expect(auditText(c)).toContain('"event":"peer-skipped-resource"');
   });
 
+  it('a saturated refusal logs the verdict and the signals behind it (CMT-2085, Pipeline follow-up)', async () => {
+    const c = twoPeers(() => ({ eligible: false, reason: 'machine-saturated', score: 20, reading: { cpuIdlePctWindow: 57, loadPerCore: 20, chargePts: 0, loadThreshold: 1, verdict: 'saturated', signals: ['load-high', 'loop-lag-high'] } }), { mini: true });
+    c.setForeignHolders([9001]);
+    await c.svc.request(1);
+    await c.runTimers();
+    expect(c.sentTo).toEqual([]);
+    const row = auditText(c).split('\n').filter(Boolean).map((l) => JSON.parse(l) as Record<string, unknown>).find((r) => r.event === 'peer-skipped-resource' && r.machineId === 'mini');
+    expect(row).toMatchObject({ reason: 'machine-saturated', decision: 'skipped', cpuIdlePctWindow: 57, verdict: 'saturated', signals: ['load-high', 'loop-lag-high'] });
+  });
+
   it('a peer with measured headroom is tried before an opted-in busy one, whatever the configured order or raw score', async () => {
     // `mini` is first in the configured list AND reports the lower raw score (a saturated verdict
     // can read busy at a low load figure). It must still sort behind the peer with real headroom.
@@ -1746,6 +1756,36 @@ describe('a main verify on whichever host is free', () => {
     await u.svc.request(1);
     await u.runTimers();
     expect(u.peer.runs()).toHaveLength(1);
+  });
+
+  it.each([[true, 0], [false, 1]] as const)('a peer whose fit cannot be read, opt-in %s: main sent %i time(s)', async (optIn, sent) => {
+    const c = coordinator({ mainOnPeers: true });
+    c.svc.setPeerWiring({ peers: () => [{ machineId: 'peer1', url: 'http://peer1:4042', ...(optIn ? { takesWorkWhenBusy: true as const } : {}) }], peerFit: () => { throw new Error('unreadable'); } });
+    c.setForeignHolders([9001]);
+    c.svc.noteMainHead(HEAD);
+    await c.runTimers();
+    expect(c.peer.runs().filter((r) => r.kind === 'main')).toHaveLength(sent);
+  });
+
+  it('an opted-in peer whose fit cannot be read is still offered the pull request waiting behind main', async () => {
+    const c = coordinator({ mainOnPeers: true });
+    c.svc.setPeerWiring({ peers: () => [{ machineId: 'peer1', url: 'http://peer1:4042', takesWorkWhenBusy: true }], peerFit: () => { throw new Error('unreadable'); } });
+    c.setForeignHolders([9001]);
+    c.svc.noteMainHead(HEAD);
+    await c.svc.request(1);
+    await c.runTimers();
+    expect(c.peer.runs().map((r) => [r.kind, r.pr])).toEqual([[undefined, 1]]);
+  });
+
+  it('an opted-in peer whose fit becomes unreadable at the reservation is not sent main', async () => {
+    const c = coordinator({ mainOnPeers: true });
+    let calls = 0;
+    c.svc.setPeerWiring({ peers: () => [{ machineId: 'peer1', url: 'http://peer1:4042', takesWorkWhenBusy: true }], peerFit: () => { if (++calls > 1) throw new Error('unreadable'); return { eligible: true, reason: 'fits', score: 0.2 }; } });
+    c.setForeignHolders([9001]);
+    c.svc.noteMainHead(HEAD);
+    await c.runTimers();
+    expect(calls).toBeGreaterThanOrEqual(2);
+    expect(c.peer.runs().filter((r) => r.kind === 'main')).toHaveLength(0);
   });
 
   // CMT-2085 D2b reserve-time case: fits at the first fit, busy at the re-check, main chosen -> not sent.
