@@ -127,6 +127,14 @@ describe('repeatNoteFor (the hand-off sites\' call)', () => {
     expect(n).toContain('which could not confirm it');
     expect(rec).toHaveBeenCalledWith('multiMachine.appSendRepeat', expect.objectContaining({ reason: 'handed-off-with-line', subject: 'm9' }));
   });
+  it('the row says whether the earlier delivery was recorded by another machine', () => {
+    const rec = vi.spyOn(featureEvidence, 'record').mockReturnValue(null);
+    const with_ = (self: string) => ({ deps: { machineId: () => self, repeatLine: { enabled: () => true, machineName: name } }, store: { deliveryEventsFor: () => [ev('delivered', '2026-11-29T19:01:00.000Z', 'm_a')] } }) as unknown as AppConversationService;
+    repeatNoteFor(with_('m_b'), 'm1');
+    expect(rec).toHaveBeenLastCalledWith('multiMachine.appSendRepeat', expect.objectContaining({ context: expect.objectContaining({ deliveredElsewhere: true }) }));
+    repeatNoteFor(with_('m_a'), 'm2');
+    expect(rec).toHaveBeenLastCalledWith('multiMachine.appSendRepeat', expect.objectContaining({ context: expect.objectContaining({ deliveredElsewhere: false }) }));
+  });
   it('a message already stored with no delivery event: no line, one stored-without-delivery row', () => {
     const rec = vi.spyOn(featureEvidence, 'record').mockReturnValue(null);
     expect(repeatNoteFor(svc([]), 'm9', { alreadyStored: true })).toBeUndefined();

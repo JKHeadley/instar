@@ -1,0 +1,109 @@
+{
+  "ts": "2026-11-30T08:45:50.932Z",
+  "slug": "app-send-repeat-line",
+  "headCommit": "c93117543b1f7baaa858ea1df5d4a5ea2e2e6110",
+  "suggestedTier": 1,
+  "declaredTier": 2,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 1,
+  "loc": 6,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/core/appConversationPool.ts"
+    ],
+    "addedLines": 5,
+    "deletedLines": 1
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Follow-up on the second reader's notes: wording, a measurement field and explicit hand-off counts",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-11-30T08-36-11-726Z-app-send-repeat-line-8058b6be.json",
+      "hash": "a0a09cd986cad1e552c97b90c6c9e02d4ac41a25",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/app-send-repeat-line.md",
+      "hash": "ce9890855aca55a1a54478a8d88d76c1f79fb2ee",
+      "stagedHash": "ce9890855aca55a1a54478a8d88d76c1f79fb2ee"
+    },
+    "spec": {
+      "path": "docs/specs/app-send-replicated-repeat.md",
+      "hash": "577b21d10a6ce8f455b96051647e82d1d3f063df",
+      "stagedHash": "577b21d10a6ce8f455b96051647e82d1d3f063df",
+      "staged": false,
+      "convergenceReport": {
+        "path": "docs/specs/reports/app-send-replicated-repeat-convergence.md",
+        "stagedHash": "0f50828cd1bb2f8bbd843500c15e10744471bfec"
+      }
+    },
+    "template": "a33b7e354c2b936bb350305efddc4de1f6e1d658",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 234
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 274
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 293
+      },
+      "4. Signal vs authority compliance": {
+        "present": true,
+        "chars": 244
+      },
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 164
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 482
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 376
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 581
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 209
+      },
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 37
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 130
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 1959
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/core/appConversationPool.ts",
+        "added": 5,
+        "deleted": 1,
+        "baseBlob": "b54ae1fcd75ca414c9e3262a4e7d3744bac715de",
+        "stagedBlob": "116cdd4415bf76a2c6e202f62cbe2096e67d5ac5"
+      }
+    ]
+  }
+}

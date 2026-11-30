@@ -6,12 +6,12 @@ When the phone resends an app message because it lost the first answer, and the 
 
 ## What to Tell Your User
 
-Nothing yet for most agents: this runs on development agents first. When it reaches everyone, a message you resend from the app after a machine change reaches the agent with a note that it may be a repeat, so the agent checks before acting twice, and still acts if the first try never ran.
+Nothing yet for most agents: this runs on development agents first. It warns, it does not stop the duplicate: after a change of machine the agent is told that a message may be a repeat, but it can still receive it twice, and it can still act twice if it does not check. When it reaches everyone, a message you resend from the app after a machine change reaches the agent with that note, so the agent checks before acting again, and still acts if the first try never ran.
 
 ## Summary of New Capabilities
 
 - A possible-repeat line in the tag of an app message whose earlier hand-off is on record (send route and owner forward), on development agents.
-- Feature evidence rows under `multiMachine.appSendRepeat` (handed-off-with-line, handed-off-no-line, stored-without-delivery) to measure how often a resend finds an earlier record.
+- Feature evidence rows under `multiMachine.appSendRepeat` (handed-off-with-line, handed-off-no-line, stored-without-delivery) to measure how often a resend finds an earlier record; each row says whether the earlier delivery was recorded by another machine (`deliveredElsewhere`), the size of what a later suppression would remove.
 
 ## Evidence
 

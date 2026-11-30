@@ -516,7 +516,11 @@ export function repeatNoteFor(s: AppConversationService, messageId: string, opts
     return undefined;
   }
   const note = buildRepeatNote(events, rl.machineName) ?? undefined;
-  featureEvidence.record('multiMachine.appSendRepeat', { kind: 'fired', reason: note ? 'handed-off-with-line' : 'handed-off-no-line', subject: messageId, context: { messageId, earliestState: events[0].state } });
+  // The size of what a suppression (CMT-133) would remove: a delivered event written by another machine.
+  let self = '';
+  try { self = s.deps.machineId(); } catch { self = ''; } // @silent-fallback-ok — an unknown self id only widens the measure; the line is unaffected
+  const deliveredElsewhere = events.some((e) => e.state === 'delivered' && e.machineId !== self);
+  featureEvidence.record('multiMachine.appSendRepeat', { kind: 'fired', reason: note ? 'handed-off-with-line' : 'handed-off-no-line', subject: messageId, context: { messageId, earliestState: events[0].state, deliveredElsewhere } });
   return note;
 }
 

@@ -441,6 +441,8 @@ async function run(name: string, replicate: 'nothing' | 'message-only' | 'messag
   await observe(w, name, { replicated: replicate }, { messageId, requestId, text: body.text, bBefore, rb, moved, outA, outB: B.outbox.splice(0) });
   // app-send-replicated-repeat §2: the double still happens (nothing is skipped), and B's hand-off
   // carries the line exactly when A's earlier delivery reached B and the switch is on.
+  // Deliberate: the double still happens. When CMT-133 suppresses it, these counts go red and are changed on purpose.
+  expect(notesOn(A, messageId).length + notesOn(B, messageId).length, 'the message is still handed off twice: the line warns, it does not stop the duplicate').toBe(2);
   expect(notesOn(A, messageId), 'A\'s first hand-off has no line').toEqual([null]);
   const bNotes = notesOn(B, messageId);
   expect(bNotes, 'B hands the resend off once').toHaveLength(1);

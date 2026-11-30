@@ -13,7 +13,7 @@ Files:
 - `src/core/AppConversationService.ts` — optional `repeatLine` dependency.
 - `src/commands/server.ts` — wires it: `resolveDevAgentGate(multiMachine.appSendRepeat.line.enabled)`, names from the current pool list.
 - `src/core/types.ts`, `src/core/devGatedFeatures.ts`, `src/core/machineCoherenceManifest.ts` — the config type, the dev-gated entry and the coherence manifest entry.
-- Tests: `tests/unit/app-send-repeat-note.test.ts` (new, 16), and `tests/integration/q4-same-id-real-router.test.ts` (line asserted per case, plus a switch-off case).
+- Tests: `tests/unit/app-send-repeat-note.test.ts` (new, 17), and `tests/integration/q4-same-id-real-router.test.ts` (line asserted per case, plus a switch-off case).
 - Spec companions: `tests/integration/q4-same-id-two-machines.test.ts` (the earlier route-level proof, unchanged), the spec, its ELI16 and the convergence report.
 
 Tier 2. 10 source files and about 150 added lines. 8 spec review rounds (Tier 2 cap 6, plus one narrow round and a split approved by the Chief of Staff). First commit attempt.
@@ -98,8 +98,15 @@ A small, additive signal. The review produced the line's closing sentence (from 
 
 ## Evidence pointers
 
-- `tests/unit/app-send-repeat-note.test.ts`: 16/16 (wrapped run on the M5, 2026-11-29 23:05 PT).
+- `tests/unit/app-send-repeat-note.test.ts`: 17/17 (wrapped run on the M5, 2026-11-30 00:40 PT).
 - `tests/integration/q4-same-id-real-router.test.ts`: 11/11, including the healed case with the line, the switch-off case, the no-line controls, the resent stop, the duplicate forward and the own-record-lost case (23:08 PT).
 - `tests/integration/q4-same-id-two-machines.test.ts`: 5/5.
 - Unit files: devGatedFeatures-wiring 344, machine-coherence-manifest 22, machine-coherence-evaluate 33, app-dispatch-engine 16, device-client-wording 9, app-conversation-identity 7, app-conversations-pool-consumers 14, documents-app-notes 2, work-board-wiring 19 — all pass.
 - `tsc --noEmit`: clean.
+
+## Follow-up after the second reader (Pipeline Strategy, 2026-11-30 00:35 PT): concur, three non-blocking points, all taken
+
+- Wording: the release note's "What to Tell Your User" now says plainly that the change warns and does not stop the duplicate. The agent can still receive a message twice, and act twice if it does not check, until CMT-133.
+- Measure for CMT-133: each `multiMachine.appSendRepeat` row carries `deliveredElsewhere`, true when a delivered event was written by another machine. That is the size of what a suppression would remove. A unit test covers both sides.
+- Tests: the real-router file now asserts two hand-offs in every repeat case, so CMT-133 turns these tests red on purpose. Re-run on the new tree: `tsc` clean, unit 17/17, real-router 11/11.
+

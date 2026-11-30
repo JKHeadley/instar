@@ -1,0 +1,21 @@
+{
+  "version": 2,
+  "slug": "app-send-repeat-line",
+  "sessionId": "4244f82a-98d2-467f-b9ae-c554caa155ed",
+  "timestamp": "2026-11-30T08:36:11.726Z",
+  "artifactPath": "upgrades/side-effects/app-send-repeat-line.md",
+  "artifactSha256": "fb3ad491f3e5629043b43a91124e1c60cbe129c4c6d2fc0bbb2f2f5850b8e549",
+  "specPath": "docs/specs/app-send-replicated-repeat.md",
+  "coveredFiles": [
+    "src/core/appConversationPool.ts",
+    "tests/integration/q4-same-id-real-router.test.ts",
+    "tests/unit/app-send-repeat-note.test.ts",
+    "upgrades/next/app-send-repeat-line.md",
+    "upgrades/side-effects/app-send-repeat-line.md"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "Follow-up on the second reader's notes: wording, a measurement field and explicit hand-off counts",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}
