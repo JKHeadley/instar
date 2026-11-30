@@ -509,6 +509,7 @@ import {
   type EvidenceMetadata,
   type EvidencePointer,
 } from '../core/UnjustifiedStopGate.js';
+import { observeStopCheckShadow } from '../core/JevFirstStopCheck.js';
 import { StopGateDb, dayKeyFor, type EvalMode } from '../core/StopGateDb.js';
 import { summarizeJobFailures, JOB_FAILURE_WINDOW_MS } from './jobFailureCurrency.js';
 import { randomUUID as cryptoRandomUUID } from 'node:crypto';
@@ -1871,6 +1872,8 @@ export interface RouteContext {
    *  when no intelligence provider is configured; the evaluate route
    *  fail-opens in that case. */
   unjustifiedStopGate: UnjustifiedStopGate | null;
+  /** CMT-2538: Jev-first stop-check shadow (dev-gated; never changes a stop decision). */
+  stopCheckJevFirst?: { gateway: import('../core/JevFirstDecision.js').JevFirstDecision; getPoint: () => import('../core/JevFirstDecision.js').JevPoint } | null;
   /** Stop-gate SQLite persistence (PR3). Null when not initialized;
    *  the evaluate route will still produce a response, just without
    *  persistence. */
@@ -7705,7 +7708,7 @@ export function createRoutes(ctx: RouteContext): Router {
     if (authority) {
       if (deferShadow) stopGateShadowInFlight += 1;
       try {
-        outcome = await authority.evaluate({
+        const evaluation = authority.evaluate({
           evidenceMetadata: body.evidenceMetadata,
           untrustedContent: body.untrustedContent,
         }, deferShadow
@@ -7716,6 +7719,27 @@ export function createRoutes(ctx: RouteContext): Router {
               onProviderSettled: () => { stopGateShadowInFlight -= 1; },
             }
           : {});
+        // CMT-2538 Jev-first stop check — SHADOW ONLY. It starts only after the
+        // incumbent call above settles and this response is written, is never
+        // awaited here, and the decision below comes from `evaluation` alone.
+        // Off unless the dev gate turns it on.
+        observeStopCheckShadow({
+          jev: ctx.stopCheckJevFirst ?? null,
+          content: body.untrustedContent,
+          incumbent: evaluation,
+          // No shadow work while this hook is still waiting (e.g. on evidence verification).
+          responded: res.headersSent ? Promise.resolve() : new Promise<void>((resolve) => { res.once('finish', () => resolve()); res.once('close', () => resolve()); }),
+          eventId,
+          onError: (err) => DegradationReporter.getInstance().report({
+            feature: 'jevFirstStopCheck.shadow',
+            primary: 'Jev-first stop-check shadow comparison',
+            fallback: 'no shadow row for this stop',
+            // A fixed code, never error text: the stop content must not reach reports.
+            reason: 'shadow-comparison-failed',
+            impact: 'One stop was not compared; the stop decision was unaffected.',
+          }),
+        });
+        outcome = await evaluation;
       } catch (err) {
         outcome = {
           ok: false,

@@ -31,6 +31,7 @@ import { JobScheduler } from '../../src/scheduler/JobScheduler.js';
 import { buildCommitmentJevFirst } from '../../src/core/JevFirstCommitment.js';
 import { buildPromptJevFirst, promptDetectState } from '../../src/core/JevFirstPrompt.js';
 import { InputDetector } from '../../src/monitoring/PromptGate.js';
+import { buildStopCheckJevFirst, observeStopCheckShadow } from '../../src/core/JevFirstStopCheck.js';
 import { CommitmentSentinel } from '../../src/monitoring/CommitmentSentinel.js';
 import { JudgmentProvenanceLog } from '../../src/core/JudgmentProvenanceLog.js';
 import { getFeatureMetricsRecorder } from '../../src/core/CircuitBreakingIntelligenceProvider.js';
@@ -163,6 +164,35 @@ describe('Decision-Quality E2E lifecycle (feature is alive)', () => {
     expect(res.status).toBe(200);
     expect(res.body.points).toEqual(expect.arrayContaining([expect.objectContaining({
       id: 'prompt-detect', decisions: 1, jevSettled: 0, incumbentHandled: 1, jevCalls: 1,
+    })]));
+  });
+
+  it('production stop-check factory shadows the stop route and is alive on /jev-first/summary (CMT-2538)', async () => {
+    // Built where the route context is assembled (startServer sits at tsc's TS2563 limit).
+    const serverSource = fs.readFileSync(path.join(__dirname, '../../src/server/AgentServer.ts'), 'utf8');
+    expect(serverSource).toMatch(/stopCheckJevFirst: options\.stopCheckJevFirst \?\? \(options\.unjustifiedStopGate \? stopCheckJevFirstFor\(options\) : null\)/);
+    expect(serverSource).toMatch(/readConfig: \(\) => options\.liveConfig\?\.get\?\.\('intelligence\.jevFirstStopCheck'/);
+    expect(serverSource).toMatch(/provenance: \(\) => options\.judgmentProvenance \?\? null/);
+    const routeSource = fs.readFileSync(path.join(__dirname, '../../src/server/routes.ts'), 'utf8');
+    expect(routeSource).toMatch(/observeStopCheckShadow\(\{[\s\S]*?incumbent: evaluation,[\s\S]*?\}\);\s*outcome = await evaluation;/);
+    expect(routeSource).toMatch(/observeStopCheckShadow\(\{[\s\S]*?responded: res\.headersSent \? Promise\.resolve\(\) : new Promise<void>\(\(resolve\) => \{ res\.once\('finish', \(\) => resolve\(\)\); res\.once\('close', \(\) => resolve\(\)\); \}\)/);
+    expect(DEV_GATED_FEATURES.filter((f) => f.configPath === 'intelligence.jevFirstStopCheck.enabled')).toHaveLength(1);
+    const provenance = new JudgmentProvenanceLog({ dir: path.join(stateDir, 'jev-first-stop-provenance') });
+    const askJev = vi.fn(async () => ({ model: 'jev-1.13.0', probability: 0.999, ms: 9, tokensIn: 70,
+      choice: { label: 'waiting_on_other', probabilities: { finished: 0, waiting_on_other: 0.999, blocked_error: 0, could_continue: 0.001, unclear: 0 } } }));
+    const { gateway, getPoint } = buildStopCheckJevFirst({ stateDir, developmentAgent: true,
+      readConfig: () => undefined, provenance: () => provenance, readKey: () => 'test-key', askJev });
+    expect(getPoint().stage).toBe('shadow');
+    expect(buildStopCheckJevFirst({ stateDir, developmentAgent: false, readConfig: () => undefined,
+      provenance: () => provenance, readKey: () => null, askJev }).getPoint().stage).toBe('off');
+    await observeStopCheckShadow({ jev: { gateway, getPoint }, eventId: 'e2e-stop-1',
+      content: { stopReason: 'Waiting on the Chief of Staff to approve the merge.', recentTurns: [] },
+      incumbent: Promise.resolve({ ok: true, result: { decision: 'allow', rule: 'U_LEGIT_MISSING_INFO' as never, evidencePointer: {}, rationale: 'waiting', latencyMs: 5 } }) });
+    expect(askJev).toHaveBeenCalledOnce();
+    const res = await request(app).get('/jev-first/summary').set(auth());
+    expect(res.status).toBe(200);
+    expect(res.body.points).toEqual(expect.arrayContaining([expect.objectContaining({
+      id: 'stop-check', decisions: 1, jevSettled: 0, incumbentHandled: 1, jevCalls: 1,
     })]));
   });
 

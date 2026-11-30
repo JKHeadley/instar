@@ -27,9 +27,22 @@ export interface JevPoint {
   fallbackSelection: 'benchmark' | 'incumbent-no-benchmark';
   /** Why rows from this point cannot yet be graded against an outcome. */
   gradingGap?: string;
+  /**
+   * Ask a choice question instead of a yes/no one. The point's probability is
+   * the summed probability of `yesChoices`; the full distribution is recorded.
+   */
+  choice?: JevChoiceQuestion;
 }
-export interface JevAnswer { model: string; probability: number; ms: number; tokensIn?: number }
-export interface FallbackAnswer { answer: boolean; model: string; ms?: number; tokensIn?: number; tokensOut?: number }
+export interface JevChoiceQuestion {
+  /** Label → plain criterion, sent to Jev verbatim. */
+  criteria: Record<string, string>;
+  /** Labels whose summed probability is the point's "yes" probability. */
+  yesChoices: string[];
+}
+export interface JevChoiceAnswer { label: string | null; probabilities: Record<string, number> }
+export interface JevAnswer { model: string; probability: number; ms: number; tokensIn?: number; choice?: JevChoiceAnswer }
+/** `detail` is a small structured label kept in the row for later grading (never free text). */
+export interface FallbackAnswer { answer: boolean; model: string; ms?: number; tokensIn?: number; tokensOut?: number; detail?: Record<string, string | number | boolean | null> }
 export interface JevDecisionResult {
   answer: boolean;
   source: 'jev' | 'incumbent';
@@ -55,7 +68,7 @@ export function classifyJevFailure(err: unknown): { kind: JevFailureKind; httpSt
 
 export interface JevFirstDeps {
   readKey: () => string | null;
-  askJev: (input: { key: string; state: string; question: string; model: string; timeoutMs: number }) => Promise<JevAnswer>;
+  askJev: (input: { key: string; state: string; question: string; model: string; timeoutMs: number; choice?: JevChoiceQuestion }) => Promise<JevAnswer>;
   recordDecision: (row: DecisionRowInput) => string | null | Promise<string | null>;
   random?: () => number;
   now?: () => number;
@@ -72,7 +85,18 @@ function validPoint(p: JevPoint): boolean {
     && p.timeoutMs >= 100 && p.timeoutMs <= 10_000
     && p.maxStateBytes > 0 && p.maxStateBytes <= 32_000
     && (p.settleOnly === undefined || p.settleOnly === 'yes' || p.settleOnly === 'no')
-    && p.auditRate >= 0 && p.auditRate <= 1;
+    && p.auditRate >= 0 && p.auditRate <= 1
+    && (p.choice === undefined || validChoice(p.choice));
+}
+
+function validChoice(c: JevChoiceQuestion): boolean {
+  const labels = Object.keys(c.criteria ?? {});
+  return labels.length >= 2 && labels.length <= 8
+    && labels.every((l) => /^[a-z][a-z0-9_]{0,31}$/.test(l) && typeof c.criteria[l] === 'string'
+      && c.criteria[l].trim().length > 0 && c.criteria[l].length <= 600)
+    && Array.isArray(c.yesChoices) && c.yesChoices.length >= 1 && c.yesChoices.length < labels.length
+    && new Set(c.yesChoices).size === c.yesChoices.length
+    && c.yesChoices.every((l) => labels.includes(l));
 }
 
 /** Pure threshold decision. Missing/invalid probabilities are uncertain. */
@@ -123,7 +147,7 @@ export class JevFirstDecision {
         else {
           const askStart = now();
           try {
-            jev = await this.deps.askJev({ key, state: scrub.text, question: point.question, model: point.model, timeoutMs: point.timeoutMs });
+            jev = await this.deps.askJev({ key, state: scrub.text, question: point.question, model: point.model, timeoutMs: point.timeoutMs, ...(point.choice ? { choice: point.choice } : {}) });
             jevElapsedMs = Math.max(0, now() - askStart);
             try { this.deps.onJevCall?.(point.id, jev); } catch {
               /* @silent-fallback-ok — a metrics write cannot change the decision */
@@ -183,9 +207,11 @@ export class JevFirstDecision {
       context: {
         stateSha256: stateHash, stateBytes: bytes, stage: point.stage, band: point.band,
         promptVersion: point.promptId, gradingGap: point.gradingGap ?? 'no-linked-outcome-for-commitment-prefilter',
-        jevModel: point.model, jevServedModel: jev?.model ?? null, jevProbability: jev?.probability ?? null, jevMs: jev?.ms ?? null,
+        jevModel: point.model, jevServedModel: point.choice ? (jev ? servedModelLabel(jev.model, point.model) : null) : jev?.model ?? null, jevProbability: jev?.probability ?? null, jevMs: jev?.ms ?? null,
         jevTokensIn: jev?.tokensIn ?? null, fallbackModel: incumbent?.model ?? null,
         fallbackSelection: point.fallbackSelection, benchmarkTaskId: point.benchmarkTaskId ?? null,
+        ...(point.choice ? { jevChoice: jev?.choice ?? null, jevYesChoices: point.choice.yesChoices } : {}),
+        ...(incumbent?.detail ? { fallbackDetail: incumbent.detail } : {}),
         handoffReason: reason, jevFailureKind: failure?.kind ?? null,
         jevHttpStatus: failure?.httpStatus ?? null, jevElapsedMs, auditDisagree,
         ...(linkFields ? { sessionName: linkFields.sessionName } : {}),
@@ -223,24 +249,71 @@ export class JevFirstDecision {
 
 /** Strict TypeSafe System One transport; inject `fetchImpl` in tests. */
 export function createJevAsk(fetchImpl: typeof fetch = fetch): JevFirstDeps['askJev'] {
-  return async ({ key, state, question, model, timeoutMs }) => {
+  return async ({ key, state, question, model, timeoutMs, choice }) => {
     const t0 = Date.now();
     const ctrl = new AbortController();
     const timer = setTimeout(() => ctrl.abort(), timeoutMs);
     try {
       const response = await fetchImpl('https://api.typesafe.ai/v1/systemone', {
         method: 'POST', headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ state, model, questions: { decision: { type: 'noul', instructions: question } } }),
+        body: JSON.stringify({ state, model, questions: { decision: choice
+          ? { type: 'choice', instructions: question, criteria: choice.criteria }
+          : { type: 'noul', instructions: question } } }),
         signal: ctrl.signal,
+        // A choice point carries a conversation; never let a redirect resend it elsewhere.
+        ...(choice ? { redirect: 'error' as const } : {}),
       });
       if (!response.ok) throw new Error(`Jev HTTP ${response.status}`);
-      const body = await response.json() as { model?: unknown; answers?: { decision?: { noul?: unknown } }; usage?: { input_tokens?: unknown } };
+      const body = await response.json() as { model?: unknown; answers?: { decision?: { noul?: unknown; choice?: unknown; probabilities?: unknown } }; usage?: { input_tokens?: unknown } };
+      const parsedChoice = choice ? readChoiceAnswer(body.answers?.decision, choice) : null;
       return {
         model: typeof body.model === 'string' ? body.model : '',
-        probability: typeof body.answers?.decision?.noul === 'number' ? body.answers.decision.noul : NaN,
+        probability: choice
+          ? parsedChoice?.probability ?? NaN
+          : typeof body.answers?.decision?.noul === 'number' ? body.answers.decision.noul : NaN,
         ms: Date.now() - t0,
         ...(typeof body.usage?.input_tokens === 'number' ? { tokensIn: body.usage.input_tokens } : {}),
+        ...(parsedChoice ? { choice: parsedChoice.answer } : {}),
       };
     } finally { clearTimeout(timer); }
   };
+}
+
+/**
+ * Read a choice answer. The "yes" probability is the sum over `yesChoices`
+ * (unique labels), clamped to [0, 1]. A distribution with a missing or extra
+ * label, a non-finite or out-of-range value, values whose two-decimal rounding
+ * intervals cannot sum to 1, or an unasked chosen label is invalid (NaN → the
+ * incumbent decides).
+ */
+export function readChoiceAnswer(raw: unknown, choice: JevChoiceQuestion): { probability: number; answer: JevChoiceAnswer } | null {
+  const r = raw as { choice?: unknown; probabilities?: unknown } | null | undefined;
+  const probs = r && typeof r === 'object' ? r.probabilities : null;
+  if (!probs || typeof probs !== 'object') return null;
+  const labels = Object.keys(choice.criteria);
+  const out: Record<string, number> = {};
+  let total = 0;
+  // Exactly the asked labels: an extra or missing key is a malformed answer.
+  if (Object.keys(probs).length !== labels.length) return { probability: NaN, answer: { label: null, probabilities: {} } };
+  for (const label of labels) {
+    const v = (probs as Record<string, unknown>)[label];
+    if (typeof v !== 'number' || !Number.isFinite(v) || v < 0 || v > 1) return { probability: NaN, answer: { label: null, probabilities: {} } };
+    out[label] = v;
+    total += v;
+  }
+  // The vendor rounds each label to two decimals: the distribution is possible only
+  // if 1 lies between the sums of each value's rounding interval.
+  const lo = labels.reduce((sum, l) => sum + Math.max(0, out[l] - 0.005), 0);
+  const hi = labels.reduce((sum, l) => sum + Math.min(1, out[l] + 0.005), 0);
+  if (lo > 1 + 1e-9 || hi < 1 - 1e-9) return { probability: NaN, answer: { label: null, probabilities: out } };
+  // The chosen label must be one that was asked.
+  if (typeof r?.choice !== 'string' || !labels.includes(r.choice)) return { probability: NaN, answer: { label: null, probabilities: out } };
+  // Rounded so a float sum such as 0.989999… settles the same as the 0.99 it stands for.
+  const yes = Math.min(1, Math.max(0, Math.round(choice.yesChoices.reduce((sum, l) => sum + out[l], 0) * 1e6) / 1e6));
+  return { probability: yes, answer: { label: r.choice, probabilities: out } };
+}
+
+/** The vendor's model string is untrusted: record only the pinned id or a fixed mismatch label. */
+export function servedModelLabel(served: unknown, pinned: string): string {
+  return served === pinned ? pinned : 'mismatch';
 }

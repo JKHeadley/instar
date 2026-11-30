@@ -488,6 +488,7 @@ import { readAcceptedFallbacks, scopeAcceptedFallbacks } from '../monitoring/gua
 import { GuardRegistry } from '../monitoring/GuardRegistry.js';
 import { DEV_GATED_FEATURES } from '../core/devGatedFeatures.js';
 import { topicRef } from '../messaging/shared/topicRef.js';
+import { buildStopCheckJevFirst } from '../core/JevFirstStopCheck.js';
 
 export function readMentorConfigFromDisk(
   stateDir: string | undefined,
@@ -1954,6 +1955,8 @@ export class AgentServer {
     oidcEnrolledRepos?: Array<{ owner: string; repo: string }>;
     /** UnjustifiedStopGate authority (PR3 — context-death spec). */
     unjustifiedStopGate?: import('../core/UnjustifiedStopGate.js').UnjustifiedStopGate;
+    /** CMT-2538 Jev-first stop-check shadow (dev-gated; never changes a stop decision). */
+    stopCheckJevFirst?: { gateway: import('../core/JevFirstDecision.js').JevFirstDecision; getPoint: () => import('../core/JevFirstDecision.js').JevPoint };
     /** Stop-gate SQLite persistence (PR3). */
     stopGateDb?: import('../core/StopGateDb.js').StopGateDb;
     /** notify-on-stop Layer B — surfaces genuinely-stuck unattended stops. */
@@ -7049,6 +7052,8 @@ export class AgentServer {
       sharedStateLedger: options.sharedStateLedger ?? null,
       ledgerSessionRegistry: options.ledgerSessionRegistry ?? null,
       unjustifiedStopGate: options.unjustifiedStopGate ?? null,
+      // CMT-2538: built here, not in startServer (which sits at tsc's TS2563 limit).
+      stopCheckJevFirst: options.stopCheckJevFirst ?? (options.unjustifiedStopGate ? stopCheckJevFirstFor(options) : null),
       stopGateDb: options.stopGateDb ?? null,
       stopNotifier: options.stopNotifier ?? null,
       initiativeTracker: options.initiativeTracker ?? null,
@@ -12383,4 +12388,24 @@ export class AgentServer {
   getModelTierSwap(): ModelSwapService | null {
     return this.modelTierSwap;
   }
+}
+
+/**
+ * CMT-2538 — the production Jev-first stop-check shadow, from the options the
+ * server already holds (config, live config, provenance log). Dev-gated and
+ * clamped to shadow inside the factory; the stop route never awaits it.
+ */
+function stopCheckJevFirstFor(options: {
+  config: { stateDir: string; developmentAgent?: boolean; secrets?: { forceFileKey?: boolean } };
+  liveConfig?: { get?<T>(path: string, def: T): T };
+  judgmentProvenance?: import('../core/JudgmentProvenanceLog.js').JudgmentProvenanceLog;
+}): ReturnType<typeof buildStopCheckJevFirst> {
+  return buildStopCheckJevFirst({
+    stateDir: options.config.stateDir,
+    forceFileKey: options.config.secrets?.forceFileKey,
+    developmentAgent: options.config.developmentAgent,
+    readConfig: () => options.liveConfig?.get?.('intelligence.jevFirstStopCheck', undefined as never)
+      ?? (options.config as { intelligence?: { jevFirstStopCheck?: { enabled?: boolean; stage?: 'off' | 'shadow' | 'live' } } }).intelligence?.jevFirstStopCheck,
+    provenance: () => options.judgmentProvenance ?? null,
+  });
 }
