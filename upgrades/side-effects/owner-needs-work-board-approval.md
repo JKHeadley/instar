@@ -20,3 +20,15 @@ The checked projection now rejects the account-status producer's explicit no-own
 The checked list continues to lead with its genuine in-place actions. Account nicknames, machine details and diagnostics stay on the existing Accounts surface. This change adds no destructive action or new wording at phone width. The existing first-screen suite passed.
 
 The checked Work Board projection excludes both types of checked card from the legacy approval aggregate. Existing callers that do not supply a checked result keep the same aggregate. The future signed binding writer still has to refuse bound cards at the legacy write boundary. This checkpoint changes only the offer.
+
+## Second-pass review
+
+**Reviewer:** independent Codex reviewer (codex-cli 0.172.0, GPT family, no author context), run 2026-11-29 17:05 PT, on the merge of main 3a104913a (final merge parent is main 90a5ffd86) into this branch (tree 2f2e2189, equal to the merge-tree reference based on the parent PR's head 573d143c). Verdict FAIL: findings 1-3 are on 3887's own dark projection and unchanged by the merge; `ownerStartDecision` has no production caller (verified by git grep), so none is reachable; they are deferred to the activation change owned by Design Standards (finding 2 needs a design decision).
+
+**Verdict:** FAIL, with no defect caused by the merge. The checked-in WorkCardStore.ts and workBoardViews.ts are byte-identical to this branch before the merge, and main changed one unrelated line in dashboard/console/work-model.js. The findings concern this PR's own dark projection, which no production caller supplies yet:
+
+1. Medium: with `ownerStartDecision: 'absent'`, a `not-started` card from a verified non-owner requester leaves `notStartedCards` but still lands in `waiting-on-you`, counts in `waitingOnYou`, and appears in My Board's `own` section (`laneFor` in WorkCardStore.ts handles only `needs-approval` and mirrors).
+2. Medium: the console still offers a primary Approve button on a checked card, because `cardActions` in work-model.js keys on `status === 'needs-approval'` and the renderer gives the client no checked-decision field. Removing the card from the bulk aggregate leaves the per-card legacy approval offer.
+3. Low: the mirror test never creates the open owner question it says it preserves, so it would still pass without the `!f.openQuestion` guard.
+
+Ruling (Design Standards, 2026-11-29): findings 1-3 are on 3887's own dark projection and unchanged by the merge. `ownerStartDecision` has no production caller (verified by `git grep` on the merged tree: it appears only in WorkCardStore.ts, WorkBoardService.ts and workBoardViews.ts, plus the unit test), so none of them is reachable. They are deferred to the activation change owned by Design Standards (finding 2 needs a design decision). The verdict stays FAIL. The merge itself is a clean text merge with main's code paths intact; main's later commit 90a5ffd86 (never-silent undelivered reason, #4025) touches none of this PR's files and was folded into the same merge.

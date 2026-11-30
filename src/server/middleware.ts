@@ -943,6 +943,7 @@ export function buildRequestTimeoutOverrides(opts?: {
     '/mobile/media/purge': opts?.defaultTimeoutMs ?? 30_000,
     '/spec/conformance-check': SPEC_REVIEW_TIMEOUT_MS,
     '/updates/apply': UPDATE_APPLY_TIMEOUT_MS,
+    '/updates/apply-exact': UPDATE_APPLY_TIMEOUT_MS,
     '/topic/import': TOPIC_IMPORT_TIMEOUT_MS,
     '/corrections/analyze': CORRECTIONS_ANALYZE_TIMEOUT_MS,
     '/cutover-readiness/parity-pass': parityBudgetMs,

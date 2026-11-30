@@ -67,11 +67,14 @@ describe('usage-wall-rescue spawn tagging (integration)', () => {
     SafeFsExecutor.safeRmSync(dir, { recursive: true, force: true, operation: 'tests/integration/usage-wall-rescue-spawn.test.ts:cleanup' });
   });
 
+  // One shared weekly reset for every account, so least used decides between them (with differing
+  // resets, reset-first placement would pick the sooner reset instead).
+  const SHARED_RESET = new Date(Date.now() + 2 * 86_400_000).toISOString();
   const add = (id: string, util: number) => {
     const home = path.join(dir, `.claude-${id}`);
     fs.mkdirSync(home, { recursive: true });
     pool.addFixture({ id, nickname: id, provider: 'anthropic', framework: 'claude-code', configHome: home, email: `${id}@example.test` });
-    pool.update(id, { lastQuota: { sevenDay: { utilizationPct: util, resetsAt: new Date(Date.now() + 2 * 86_400_000).toISOString() }, measuredAt: new Date().toISOString() } });
+    pool.update(id, { lastQuota: { sevenDay: { utilizationPct: util, resetsAt: SHARED_RESET }, measuredAt: new Date().toISOString() } });
     return home;
   };
 
