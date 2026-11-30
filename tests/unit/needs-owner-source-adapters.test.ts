@@ -499,3 +499,19 @@ describe('ladder evidence: negotiated-owner-read (needsYou.ownerAdmission, Desig
   });
 });
 
+describe('the schema 1 shared cache holds only principal-independent hidden verdicts (Design Standards ruling 2026-11-30)', () => {
+  it('schema 1 composes once for every owner reader and never shows the provider a request; schema 2 composes per request with it', async () => {
+    const seen: Array<'none' | 'request'> = [];
+    const base = createOwnerNeedsSourceProvider(noisyTrust);
+    const spy: NeedsDeps['ownerCardCandidate'] = (item, req, ctx) => { seen.push(req ? 'request' : 'none'); return base(item, req, ctx); };
+    const a = app(noisy(), { ownerCardCandidate: spy });
+    await request(a).get('/needs').expect(200);
+    const afterFirst = seen.length;
+    expect(afterFirst).toBeGreaterThan(0);
+    await request(a).get('/needs').set('X-Instar-Needs-Contract', 'in-place-v1').expect(200); // served from the shared cache
+    expect(seen.length).toBe(afterFirst);
+    expect(seen.every((r) => r === 'none')).toBe(true);
+    await request(a).get('/needs').set('X-Instar-Needs-Contract', 'in-place-v2').expect(200);
+    expect(seen.slice(afterFirst)).toContain('request');
+  });
+});

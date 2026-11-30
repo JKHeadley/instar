@@ -684,6 +684,11 @@ export function mountNeedsRoutes(router: Router, deps: NeedsDeps & { canary?: Ne
     if (!inFlight) {
       // Schema 1 (gate off, or the gate's noise filter) is the same for every owner: whether a row is hidden
       // never depends on who asks, so this shared answer and its cache serve every schema 1 owner read.
+      // SEAM (Design Standards ruling 2026-11-30): this shared cache may hold only hidden verdicts that do not depend
+      // on the principal. The provider is called here with no request, so it cannot read one. Any hidden check that
+      // reads the device principal (who is asking, which device, which person) must bypass this cache and compose
+      // per request, as the in-place-v2 path does; otherwise one reader's verdict would be served to another.
+      // E2E-PAIRING: EXEMPT — comment only at this seam; the cache behaviour is proven in tests/unit/needs-owner-source-adapters.test.ts.
       inFlight = composer.owner(undefined, 'v1').then(snapshot).then((full) => {
         last = { at: now(), first: { ...full, answer: page(full.answer, 0) } };
         return full;
