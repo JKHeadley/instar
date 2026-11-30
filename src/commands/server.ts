@@ -7303,7 +7303,6 @@ export async function startServer(options: StartOptions): Promise<void> {
         // single-machine mesh (no peers) broadcast is a no-op and isReachable()
         // stays true, so the lease behaves exactly as git-only. Multi-machine
         // meshes get RTT-bounded acquisition + the renewal-requires-medium rule.
-        let leaseSeq = Date.now();
         // multi-transport-mesh-comms (Layer 1) — the hedged-failover resolver,
         // built from the FLAT meshTransport config. Injected into the transport;
         // when meshTransport.enabled is false the transport falls back to the
@@ -7384,7 +7383,6 @@ export async function startServer(options: StartOptions): Promise<void> {
                 meshAckCapable: (e.endpoints?.length ?? 0) > 0 && !!idMgr.getSigningPublicKeyPem(id),
               }));
           },
-          nextSequence: () => ++leaseSeq,
           reachabilityWindowMs: seamlessness.leaseTtlMs,
           // P19 hung-socket brake, derived from config: must stay BELOW the
           // self-suspend horizon (leaseTtlMs) so one slow renewal can't burn
@@ -7889,7 +7887,6 @@ export async function startServer(options: StartOptions): Promise<void> {
         // CAS). A handoff is strictly 1:1, so peer() resolves the single
         // reachable counterpart. Solo agent (no peer) → sends are reachable
         // no-ops, so a single-machine mesh behaves exactly as before.
-        let handoffSeq = Date.now();
         handoffWireTransport = new HandoffWireTransport({
           selfMachineId,
           signingKeyPem: idMgr.loadSigningKey(),
@@ -7897,11 +7894,11 @@ export async function startServer(options: StartOptions): Promise<void> {
             const reg = idMgr.loadRegistry();
             for (const [id, e] of Object.entries(reg.machines ?? {})) {
               if (id === selfMachineId || !e.lastKnownUrl || e.revokedAt) continue;
-              return { machineId: id, url: e.lastKnownUrl as string };
+              const publicKeyPem = (() => { try { return idMgr.getSigningPublicKeyPem(id); } catch { return null; } })() /* @silent-fallback-ok: an unreadable key means no refusal retry, never a skipped peer */;
+              return { machineId: id, url: e.lastKnownUrl as string, ...(publicKeyPem ? { publicKeyPem } : {}) };
             }
             return null;
           },
-          nextSequence: () => ++handoffSeq,
           logger: (m) => console.log(pc.dim(m)),
         });
 
@@ -7909,20 +7906,19 @@ export async function startServer(options: StartOptions): Promise<void> {
         // exactly-once ledger is active. Broadcasts "this event was answered" to
         // standby peers so a post-handoff redelivery is deduped on the new holder.
         if (seamlessness.exactlyOnceIngress) {
-          let markerSeq = Date.now();
           replyMarkerTransport = new ReplyMarkerTransport({
             selfMachineId,
             signingKeyPem: idMgr.loadSigningKey(),
             peers: () => {
               const reg = idMgr.loadRegistry();
-              const out: { machineId: string; url: string }[] = [];
+              const out: { machineId: string; url: string; publicKeyPem?: string }[] = [];
               for (const [id, e] of Object.entries(reg.machines ?? {})) {
                 if (id === selfMachineId || !e.lastKnownUrl || e.revokedAt) continue;
-                out.push({ machineId: id, url: e.lastKnownUrl as string });
+                const publicKeyPem = (() => { try { return idMgr.getSigningPublicKeyPem(id); } catch { return null; } })() /* @silent-fallback-ok: an unreadable key means no refusal retry, never a skipped peer */;
+                out.push({ machineId: id, url: e.lastKnownUrl as string, ...(publicKeyPem ? { publicKeyPem } : {}) });
               }
               return out;
             },
-            nextSequence: () => ++markerSeq,
             logger: (m) => console.log(pc.dim(m)),
           });
         }
@@ -7957,25 +7953,24 @@ export async function startServer(options: StartOptions): Promise<void> {
           // constructed after the Telegram adapter is up — it needs the content
           // provider). Built here because it needs idMgr (signing key + peer
           // registry). No peers → broadcast is a reachable no-op.
-          let liveTailWireSeq = Date.now();
           liveTailSendTransport = new HttpLiveTailTransport({
             selfMachineId,
             signingKeyPem: idMgr.loadSigningKey(),
             peers: () => {
               const reg = idMgr.loadRegistry();
-              const out: { machineId: string; url: string; encryptionPublicKey: string }[] = [];
+              const out: { machineId: string; url: string; encryptionPublicKey: string; publicKeyPem?: string }[] = [];
               for (const [id, e] of Object.entries(reg.machines ?? {})) {
                 if (id === selfMachineId || !e.lastKnownUrl || e.revokedAt) continue;
                 const pem = idMgr.getEncryptionPublicKeyPem(id);
                 if (!pem) continue; // can't encrypt for a peer whose X25519 key we lack
                 try {
                   const encB64 = createPublicKey(pem).export({ type: 'spki', format: 'der' }).toString('base64');
-                  out.push({ machineId: id, url: e.lastKnownUrl, encryptionPublicKey: encB64 });
+                  const publicKeyPem = (() => { try { return idMgr.getSigningPublicKeyPem(id); } catch { return null; } })() /* @silent-fallback-ok: an unreadable key means no refusal retry, never a skipped peer */;
+                  out.push({ machineId: id, url: e.lastKnownUrl, encryptionPublicKey: encB64, ...(publicKeyPem ? { publicKeyPem } : {}) });
                 } catch { /* skip a peer with an unusable key */ }
               }
               return out;
             },
-            nextSequence: () => ++liveTailWireSeq,
             encryptFor: (content, recipientEncPubB64) => encryptForSync({ content }, recipientEncPubB64),
             reachabilityWindowMs: seamlessness.leaseTtlMs,
             logger: (m) => console.log(pc.dim(m)),
@@ -29226,10 +29221,11 @@ export async function startServer(options: StartOptions): Promise<void> {
               if (url && isPeerUrlAllowedForCredentials({ url, kind: 'last-known-url' }, (config.multiMachine as { peerUrlAllowlist?: string[] } | undefined)?.peerUrlAllowlist).ok) try {
                 const requestNonce = randomBytes(32).toString('hex');
                 const body = { requestNonce };
-                const headers = machineAuthMod.signRequest(meshSelfId, meshIdMgr.loadSigningKey(), body);
-                const response = await fetch(`${url.replace(/\/+$/, '')}/api/identity/recovery-channel/pull`, {
-                  method: 'POST', headers: { ...headers, 'Content-Type': 'application/json' },
-                  body: JSON.stringify(body), signal: AbortSignal.timeout(5000),
+                const { response } = await machineAuthMod.signedMachineFetch({
+                  url: `${url.replace(/\/+$/, '')}/api/identity/recovery-channel/pull`,
+                  selfMachineId: meshSelfId, signingKeyPem: meshIdMgr.loadSigningKey(),
+                  expectedPeer: { machineId: channelRoot, publicKeyPem: machineAuthMod.peerKeyOrEmpty(() => meshIdMgr.getSigningPublicKeyPem(channelRoot)) },
+                  build: () => ({ body }), attemptTimeoutMs: 5000,
                 });
                 if (!response.ok) return false;
                 const wire = await response.json() as {
@@ -29320,12 +29316,11 @@ export async function startServer(options: StartOptions): Promise<void> {
             dialBack: async (machineId, endpoint) => {
               const reqNonce = machineAuthMod.newReqNonce();
               const body = { reqNonce };
-              const headers = machineAuthMod.signRequest(meshSelfId, meshIdMgr.loadSigningKey(), body);
-              const response = await fetch(`${endpoint.url.replace(/\/+$/, '')}/api/lease/pull`, {
-                method: 'POST',
-                headers: { ...headers, 'Content-Type': 'application/json' },
-                body: JSON.stringify(body),
-                signal: AbortSignal.timeout(10_000),
+              const { response } = await machineAuthMod.signedMachineFetch({
+                url: `${endpoint.url.replace(/\/+$/, '')}/api/lease/pull`,
+                selfMachineId: meshSelfId, signingKeyPem: meshIdMgr.loadSigningKey(),
+                expectedPeer: { machineId, publicKeyPem: machineAuthMod.peerKeyOrEmpty(() => meshIdMgr.getSigningPublicKeyPem(machineId)) },
+                build: () => ({ body }), attemptTimeoutMs: 10_000,
               });
               if (!response.ok) return false;
               const data = await response.json() as { ack?: import('../server/machineAuth.js').LeaseAck; sig?: string };
