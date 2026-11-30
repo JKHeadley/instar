@@ -27,6 +27,7 @@
 import type { IntelligenceProvider, IntelligenceOptions } from './types.js';
 import type { IntelligenceFramework } from './intelligenceProviderFactory.js';
 import { featureEvidence } from '../monitoring/FeatureEvidenceLog.js';
+import { describeFailureSafely } from './safeErrorDetail.js';
 import {
   type ComponentCategory,
   isComponentCategory,
@@ -1816,8 +1817,10 @@ export class IntelligenceRouter implements IntelligenceProvider {
             reason: t.account
               ? // A sibling swap did NOT change door, so 'codex-cli → codex-cli' would read as
                 // a no-op. Name the ACCOUNT, which is the thing that actually changed.
-                `failure-swap: '${framework}' failed (${err instanceof Error ? err.message : 'error'}); served by sibling account '${t.account.accountId}' on the same door`
-              : `failure-swap: '${framework}' failed (${err instanceof Error ? err.message : 'error'}); served by '${target}'`,
+                // The failure is a fixed description, never err.message: a CLI error repeats its
+                // command line (the prompt), and this reason becomes a DegradationReporter report.
+                `failure-swap: '${framework}' failed (${describeFailureSafely(err)}); served by sibling account '${t.account.accountId}' on the same door`
+              : `failure-swap: '${framework}' failed (${describeFailureSafely(err)}); served by '${target}'`,
           });
           this.opts.onResolved?.(component ?? '(none)', framework); // real answer via swap → auto-resolve
           return result;
@@ -1921,7 +1924,9 @@ export class IntelligenceRouter implements IntelligenceProvider {
           category,
           from: primaryFramework,
           to: target,
-          reason: `nongating-failure-swap: '${primaryFramework}' invocation failed (${firstErr instanceof Error ? firstErr.message : 'error'}); served by '${target}'`,
+          // A fixed description of the first failure, never its message: the server reports this
+          // reason through DegradationReporter, and a CLI error's message repeats the prompt.
+          reason: `nongating-failure-swap: '${primaryFramework}' invocation failed (${describeFailureSafely(firstErr)}); served by '${target}'`,
         });
         this.opts.onResolved?.(component, primaryFramework); // a real answer via swap → auto-resolve
         return { ok: true, result };

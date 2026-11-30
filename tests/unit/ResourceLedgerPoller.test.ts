@@ -20,7 +20,8 @@ describe('ResourceLedgerPoller — capture→persist (Phase A, wiring integrity)
 
     const rows = ledger.rateLimitEvents();
     expect(rows).toHaveLength(1);
-    expect(rows[0]).toMatchObject({ kind: 'circuit-open', source: 'circuit-breaker', reason: '429 rate limited' });
+    // The durable row carries the breaker's fixed trip label, never the provider's message text.
+    expect(rows[0]).toMatchObject({ kind: 'circuit-open', source: 'circuit-breaker', reason: 'rate-limit: provider rate-limited' });
     expect(ledger.rateLimitSummary(t, 3_600_000).circuitOpenCount).toBe(1);
   });
 

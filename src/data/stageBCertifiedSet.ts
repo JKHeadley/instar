@@ -284,6 +284,10 @@ export const STAGE_B_CERTIFIED_SET = {
       "reason": "cross-cutting utility shared far beyond Codex delivery, certified by its own suite; binding it would re-freeze releases on unrelated churn"
     },
     {
+      "file": "src/core/safeErrorDetail.ts",
+      "reason": "pure helper that turns a failed command into fixed, prompt-free values (error class, exit code, signal, tmux failure kind); reached through the Codex provider's error path, never part of Codex delivery observation, composer, ledger or recovery; certified by its own suite"
+    },
+    {
       "file": "src/core/SafeFsExecutor.ts",
       "reason": "cross-cutting utility shared far beyond Codex delivery, certified by its own suite; binding it would re-freeze releases on unrelated churn"
     },
