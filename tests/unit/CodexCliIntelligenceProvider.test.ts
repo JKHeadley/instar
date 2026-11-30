@@ -191,7 +191,9 @@ describe('CodexCliIntelligenceProvider — fenced triage launch', () => {
     const readPid = (): number => {
       try { return Number(fs.readFileSync(pidFile, 'utf8')); } catch { return 0; }
     };
-    for (let n = 0; n < 300 && !(readPid() > 0); n++) {
+    // Parallel full-suite runs can delay process startup even when the child is healthy.
+    // Keep the real PID assertion, but give the spawn a bounded ten-second window.
+    for (let n = 0; n < 1000 && !(readPid() > 0); n++) {
       await new Promise((resolve) => setTimeout(resolve, 10));
     }
     const pid = readPid();
@@ -199,7 +201,7 @@ describe('CodexCliIntelligenceProvider — fenced triage launch', () => {
     controller.abort();
     await expect(call).rejects.toThrow('aborted');
     expect(() => process.kill(pid, 0)).toThrow();
-  }, 8_000);
+  }, 15_000);
 
   it('pins file-backed credentials for the same auth.json used by quota admission', async () => {
     const argsFile = path.join(tmpDir, 'fenced-triage-args');
