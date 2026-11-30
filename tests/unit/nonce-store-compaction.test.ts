@@ -85,4 +85,66 @@ describe('NonceStore.prune compacts crash-safely', () => {
     if (!r.valid) expect(r.code).toBe('nonce');
     store.destroy(); restarted.destroy();
   });
+
+  it('a short write is completed, never synced and published as a truncated journal', () => {
+    const dir = fresh();
+    const store = seeded(dir);
+    const real = fs.writeSync.bind(fs) as (...a: unknown[]) => number;
+    let first = true;
+    vi.spyOn(fs, 'writeSync').mockImplementation(((fd: number, buf: Buffer, off: number, len: number) => {
+      // The first call writes only part of what was asked.
+      if (first && Buffer.isBuffer(buf)) { first = false; return real(fd, buf, off, Math.max(1, Math.floor(len / 3))); }
+      return real(fd, buf, off, len);
+    }) as never);
+    store.initialize();
+    store.prune();
+    const left = file(dir).trim().split('\n').map((l) => JSON.parse(l).nonce);
+    expect(left).toEqual(['live-accepted', 'live-refused']);
+    store.destroy();
+  });
+
+  it('a write that makes no progress fails: the compaction keeps the old journal and a refused record is not treated as durable', () => {
+    const dir = fresh();
+    const store = seeded(dir);
+    const original = file(dir);
+    vi.spyOn(fs, 'writeSync').mockImplementation((() => 0) as never);
+    store.initialize();
+    store.prune();
+    expect(file(dir)).toBe(original);
+    expect(fs.readdirSync(dir).filter((n) => n.includes('.compact.tmp'))).toEqual([]);
+    expect(store.recordRefusedNonceDurably('never-durable')).toBe(false);
+    store.destroy();
+  });
+
+  it('a real I/O failure of the directory sync is not swallowed: the in-memory set is kept and the journal is the compacted one', () => {
+    const dir = fresh();
+    const store = seeded(dir);
+    store.initialize();
+    const realFsync = fs.fsyncSync.bind(fs);
+    let calls = 0;
+    // The temp file's fsync succeeds; the directory's fails with EIO.
+    vi.spyOn(fs, 'fsyncSync').mockImplementation(((fd: number) => { calls++; if (calls === 2) throw Object.assign(new Error('EIO'), { code: 'EIO' }); return realFsync(fd); }) as never);
+    fs.appendFileSync(path.join(dir, 'nonces.jsonl'), entry('old-3', 10 * 60_000) + '\n');
+    store.prune();
+    expect(calls).toBe(2);
+    expect(file(dir)).not.toContain('old-3');
+    // The in-memory set was not replaced: the unexpired nonces are still refused.
+    const r = store.validate(now, 'live-accepted', 1, 'peer-a');
+    expect(r.valid).toBe(false);
+    store.destroy();
+  });
+
+  it('an unsupported directory sync (EINVAL) is ignored and the compaction completes', () => {
+    const dir = fresh();
+    const store = seeded(dir);
+    store.initialize();
+    const realFsync = fs.fsyncSync.bind(fs);
+    let calls = 0;
+    vi.spyOn(fs, 'fsyncSync').mockImplementation(((fd: number) => { calls++; if (calls === 2) throw Object.assign(new Error('EINVAL'), { code: 'EINVAL' }); return realFsync(fd); }) as never);
+    fs.appendFileSync(path.join(dir, 'nonces.jsonl'), entry('old-4', 10 * 60_000) + '\n');
+    store.prune();
+    expect(file(dir)).not.toContain('old-4');
+    store.destroy();
+  });
 });
+

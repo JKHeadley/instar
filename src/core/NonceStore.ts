@@ -230,8 +230,9 @@ export class NonceStore {
    * Prune expired nonces from memory and compact the file, crash-safely: the
    * surviving entries go to a new file that is fsynced and then renamed over the
    * old one (and the directory fsynced). A crash or I/O failure at any step leaves
-   * the old file whole, so an unexpired nonce is never lost to a compaction; on a
-   * failure the in-memory set is left as it was too. It runs every 5 minutes on a
+   * the old file whole, or, after the rename, at worst brings the old (larger) journal
+   * back, so an unexpired nonce is never lost to a compaction. On a failure the
+   * in-memory set is left as it was too. It runs every 5 minutes on a
    * file that holds about a minute of nonces, so the syncs are small and bounded.
    */
   prune(): void {
@@ -262,7 +263,7 @@ export class NonceStore {
     try {
       this.replaceDurablyImpl(filePath, surviving.join('\n') + (surviving.length ? '\n' : ''));
     } catch {
-      // @silent-fallback-ok: a failed compaction keeps the old, whole file and the in-memory set; the next prune tries again
+      // @silent-fallback-ok: a failed compaction keeps the in-memory set; before the rename the old journal is untouched, after it a failed directory sync can only bring back the old (larger) journal; the next prune tries again
       return;
     }
     this.nonces = survivingNonces;
@@ -298,35 +299,68 @@ export class NonceStore {
   }
 }
 
-/** Append one line and flush it to disk (open, write, fsync, close). */
-/** Write `content` to a sibling temp file, fsync it, rename it over `filePath`, fsync the directory. */
-function defaultReplaceDurably(filePath: string, content: string): void {
-  const tmp = `${filePath}.${process.pid}.compact.tmp`;
-  const fd = fs.openSync(tmp, 'w', 0o600);
-  try {
-    fs.writeSync(fd, content);
-    fs.fsyncSync(fd);
-  } finally {
-    fs.closeSync(fd);
-  }
-  try {
-    fs.renameSync(tmp, filePath);
-  } catch (error) {
-    try { SafeFsExecutor.safeUnlinkSync(tmp, { operation: 'NonceStore:failed-compaction-temp' }); } catch { /* @silent-fallback-ok: the original error is rethrown */ }
-    throw error;
-  }
-  try {
-    const dirFd = fs.openSync(path.dirname(filePath), 'r');
-    try { fs.fsyncSync(dirFd); } finally { fs.closeSync(dirFd); }
-  } catch {
-    // @silent-fallback-ok: some filesystems refuse a directory fsync; the rename already replaced the file whole
+/**
+ * Write every byte of `text` to `fd`. fs.writeSync may write fewer bytes than asked; a short
+ * write must never be synced and treated as complete, so this loops on the remainder and
+ * throws if the disk accepts nothing.
+ */
+function writeAllSync(fd: number, text: string): void {
+  const buf = Buffer.from(text, 'utf-8');
+  let off = 0;
+  while (off < buf.length) {
+    const n = fs.writeSync(fd, buf, off, buf.length - off);
+    if (!(n > 0)) throw Object.assign(new Error('nonce journal write made no progress'), { code: 'EIO' });
+    off += n;
   }
 }
 
+/** Directory-fsync errors that mean "not supported here", not an I/O failure. */
+const DIR_SYNC_UNSUPPORTED = new Set(['EINVAL', 'ENOTSUP', 'EOPNOTSUPP', 'EISDIR', 'EPERM', 'EBADF']);
+
+/**
+ * Write `content` to a sibling temp file (every byte, then fsync), rename it over `filePath`,
+ * then fsync the directory.
+ *
+ * - Before the rename, any failure throws and the old journal is untouched; the temp file is
+ *   removed.
+ * - After the rename, the journal holds the compacted content. If the directory fsync then
+ *   fails with a real I/O error, it is rethrown: the rename may not be durable yet, so a crash
+ *   could bring back the OLD journal, a superset of the new one, and nothing is lost. The
+ *   caller keeps its in-memory set. Only a "not supported" directory fsync is ignored.
+ */
+function defaultReplaceDurably(filePath: string, content: string): void {
+  const tmp = `${filePath}.${process.pid}.compact.tmp`;
+  try {
+    const fd = fs.openSync(tmp, 'w', 0o600);
+    try {
+      writeAllSync(fd, content);
+      fs.fsyncSync(fd);
+    } finally {
+      fs.closeSync(fd);
+    }
+    fs.renameSync(tmp, filePath);
+  } catch (error) {
+    try { if (fs.existsSync(tmp)) SafeFsExecutor.safeUnlinkSync(tmp, { operation: 'NonceStore:failed-compaction-temp' }); } catch { /* @silent-fallback-ok: the original error is rethrown */ }
+    throw error;
+  }
+  let dirFd: number | null = null;
+  try {
+    dirFd = fs.openSync(path.dirname(filePath), 'r');
+    fs.fsyncSync(dirFd);
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException)?.code;
+    if (!code || !DIR_SYNC_UNSUPPORTED.has(code)) throw error;
+    // @silent-fallback-ok: this filesystem does not support a directory fsync; the rename itself replaced the file whole
+  } finally {
+    if (dirFd !== null) fs.closeSync(dirFd);
+  }
+}
+
+/** Append one line and flush it to disk (open, write every byte, fsync, close). */
 function defaultWriteDurably(filePath: string, line: string): void {
   const fd = fs.openSync(filePath, 'a');
   try {
-    fs.writeSync(fd, line);
+    writeAllSync(fd, line);
     fs.fsyncSync(fd);
   } finally {
     fs.closeSync(fd);
