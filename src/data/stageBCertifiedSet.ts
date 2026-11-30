@@ -432,6 +432,10 @@ export const STAGE_B_CERTIFIED_SET = {
       "reason": "cross-cutting utility shared far beyond Codex delivery, certified by its own suite; binding it would re-freeze releases on unrelated churn"
     },
     {
+      "file": "src/monitoring/scrubReportText.ts",
+      "reason": "pure text cleaner called by DegradationReporter on every report reason before it is logged, stored or sent; it only shortens and redacts text, never decides whether a report is recorded, and has no part in the certified Codex delivery observer, composer, ledger or recovery protocol; certified by its own unit suite"
+    },
+    {
       "file": "src/monitoring/ErrorCodeExtractor.ts",
       "reason": "cross-cutting utility shared far beyond Codex delivery, certified by its own suite; binding it would re-freeze releases on unrelated churn"
     },

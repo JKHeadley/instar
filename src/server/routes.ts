@@ -7234,18 +7234,8 @@ export function createRoutes(ctx: RouteContext): Router {
    * This is always a bug that needs investigation.
    */
   router.get('/health/degradations', (_req, res) => {
-    const reporter = DegradationReporter.getInstance();
-    const events = reporter.getEvents();
-    res.json({
-      total: events.length,
-      unreported: reporter.getUnreportedEvents().length,
-      events: events.map(e => ({
-        ...e,
-        // The daily digest raises unreported events to the person. One they hid isn't for them right now.
-        reported: e.reported || reporter.isHidden(e.feature),
-        narrative: DegradationReporter.narrativeFor(e),
-      })),
-    });
+    // Body built by the reporter (one place, so the route test exercises the real shape).
+    res.json(DegradationReporter.getInstance().degradationsResponse());
   });
 
   /**
