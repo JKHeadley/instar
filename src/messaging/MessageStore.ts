@@ -20,6 +20,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
+import { getLastDeliveredAt } from './types.js';
 import type {
   IMessageStore,
   MessageEnvelope,
@@ -27,6 +28,7 @@ import type {
   ThreadStatus,
   DeliveryState,
   MessageFilter,
+  RetryInboxEntry,
   MessagingStats,
 } from './types.js';
 import { maybeRotateJsonl } from '../utils/jsonl-rotation.js';
@@ -36,8 +38,18 @@ import { isSafeFileId, MAX_FILE_ID_BYTES } from '../core/safeFileId.js';
 
 const DIRS = ['store', 'index', 'dead-letter', 'pending', 'threads', 'threads/archive', 'drop', 'outbound'];
 
+const MESSAGE_SCAN_BATCH = 16;
+
+interface CachedRetryEntry {
+  revision: string;
+  recipient: string;
+  entry: RetryInboxEntry;
+}
+
 export class MessageStore implements IMessageStore {
   private readonly basePath: string;
+  private lastInboxSkipCount = 0;
+  private retryInboxCache = new Map<string, CachedRetryEntry>();
 
   constructor(basePath: string) {
     this.basePath = basePath;
@@ -260,7 +272,7 @@ export class MessageStore implements IMessageStore {
   }
 
   async queryInbox(agentName: string, filter?: MessageFilter): Promise<MessageEnvelope[]> {
-    const envelopes = this.readAllEnvelopes();
+    const envelopes = await this.readInboxEnvelopes();
 
     let results = envelopes.filter(e => {
       // Match messages addressed to this agent (or broadcast)
@@ -299,6 +311,61 @@ export class MessageStore implements IMessageStore {
     }
 
     return results;
+  }
+
+  async queryRetryInbox(agentName: string): Promise<RetryInboxEntry[]> {
+    const storeDir = path.join(this.basePath, 'store');
+    let files: string[];
+    try {
+      files = await fs.promises.readdir(storeDir);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+      this.retryInboxCache.clear();
+      return [];
+    }
+
+    const names = files.filter(file => file.endsWith('.json'));
+    const nextCache = new Map<string, CachedRetryEntry>();
+    const entries: RetryInboxEntry[] = [];
+    for (let offset = 0; offset < names.length; offset += MESSAGE_SCAN_BATCH) {
+      const batch = names.slice(offset, offset + MESSAGE_SCAN_BATCH);
+      const results = await Promise.all(batch.map(file => this.readRetryEntry(storeDir, file)));
+      for (const [index, cached] of results.entries()) {
+        if (!cached) continue;
+        nextCache.set(batch[index], cached);
+        if (cached.recipient === agentName || cached.recipient === '*') entries.push(cached.entry);
+      }
+    }
+    this.retryInboxCache = nextCache;
+    return entries.sort((a, b) =>
+      new Date(b.message.createdAt).getTime() - new Date(a.message.createdAt).getTime());
+  }
+
+  private async readRetryEntry(storeDir: string, file: string): Promise<CachedRetryEntry | null> {
+    const filePath = path.join(storeDir, file);
+    try {
+      const stat = await fs.promises.stat(filePath, { bigint: true });
+      // Replacement can preserve size and mtime. Inode and ctime detect that write.
+      const revision = [stat.dev, stat.ino, stat.size, stat.mtimeNs, stat.ctimeNs].join(':');
+      const cached = this.retryInboxCache.get(file);
+      if (cached?.revision === revision) return cached;
+      const { message, delivery } = JSON.parse(await fs.promises.readFile(filePath, 'utf8')) as MessageEnvelope;
+      return {
+        revision,
+        recipient: message.to.agent,
+        entry: {
+          message: { id: message.id, createdAt: message.createdAt, ttlMinutes: message.ttlMinutes, type: message.type },
+          delivery: {
+            phase: delivery.phase,
+            expiresAt: delivery.expiresAt,
+            lastDeliveredAt: delivery.phase === 'delivered' ? getLastDeliveredAt(delivery) : undefined,
+          },
+        },
+      };
+    } catch {
+      // @silent-fallback-ok: preserve the inbox scan's handling of unreadable, removed, and corrupt files.
+      return null;
+    }
   }
 
   async queryOutbox(agentName: string, filter?: MessageFilter): Promise<MessageEnvelope[]> {
@@ -582,6 +649,48 @@ export class MessageStore implements IMessageStore {
       else if (t.status === 'stale') stale++;
     }
     return { active, resolved, stale };
+  }
+
+  private async readInboxEnvelopes(): Promise<MessageEnvelope[]> {
+    const storeDir = path.join(this.basePath, 'store');
+    let files: string[];
+    try {
+      files = await fs.promises.readdir(storeDir);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+        this.lastInboxSkipCount = 0;
+        return [];
+      }
+      throw error;
+    }
+
+    const names = files.filter(file => file.endsWith('.json'));
+    const envelopes: MessageEnvelope[] = [];
+    let skippedEnvelopes = 0;
+    for (let offset = 0; offset < names.length; offset += MESSAGE_SCAN_BATCH) {
+      const batch = names.slice(offset, offset + MESSAGE_SCAN_BATCH);
+      const results = await Promise.all(batch.map(async file => {
+        try {
+          const data = await fs.promises.readFile(path.join(storeDir, file), 'utf8');
+          return JSON.parse(data) as MessageEnvelope;
+        } catch { // @silent-fallback-ok: counted here and reported as one count-only warning below
+          skippedEnvelopes++;
+          return null;
+        }
+      }));
+      for (const envelope of results) {
+        if (envelope) envelopes.push(envelope);
+      }
+    }
+    const previousInboxSkipCount = this.lastInboxSkipCount;
+    this.lastInboxSkipCount = skippedEnvelopes;
+    // A persistent unreadable file should not trigger synchronous diagnostics
+    // on every inbox poll. Report the onset of a degraded scan and count changes.
+    if (skippedEnvelopes > 0 && skippedEnvelopes !== previousInboxSkipCount) {
+      // The legacy degradation reporter performs synchronous disk I/O.
+      console.warn(`[MessageStore] Skipped ${skippedEnvelopes} inbox envelope file(s) that could not be read or parsed`);
+    }
+    return envelopes;
   }
 
   private readAllEnvelopes(): MessageEnvelope[] {

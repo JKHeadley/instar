@@ -583,10 +583,58 @@ export function listLedgerSegments(paths: TestRunnerPaths): string[] {
   }
 }
 
+/** Bytes read per step when reading a ledger file backwards from its end. */
+const LEDGER_TAIL_CHUNK_BYTES = 64 * 1024;
+
+/**
+ * The last `maxLines` non-empty lines of `file`, read backwards from its end in
+ * LEDGER_TAIL_CHUNK_BYTES steps, so the cost follows the lines wanted, not the
+ * file's size (the live ledger reaches 5 MB before it rotates). Lines are split on
+ * the newline byte before decoding, so a multi-byte character across a chunk
+ * boundary is never cut. Throws like readFileSync when the file cannot be opened.
+ */
+function readTailLines(file: string, maxLines: number): string[] {
+  // The old whole-file read kept every line for maxLines <= 0 (slice(-0)); keep that.
+  if (!(maxLines > 0)) maxLines = Number.POSITIVE_INFINITY;
+  const fd = fs.openSync(file, 'r');
+  try {
+    let pos = fs.fstatSync(fd).size;
+    let carry: Buffer = Buffer.alloc(0);
+    const lines: string[] = [];
+    while (pos > 0 && lines.length < maxLines) {
+      const len = Math.min(LEDGER_TAIL_CHUNK_BYTES, pos);
+      pos -= len;
+      const full = Buffer.alloc(len);
+      // Use the bytes actually read: a file truncated since fstat reads short.
+      const chunk = full.subarray(0, fs.readSync(fd, full, 0, len, pos));
+      let buf: Buffer = carry.length ? Buffer.concat([chunk, carry]) : chunk;
+      // Everything after the first newline in `buf` is complete lines; the part
+      // before it may continue into the previous chunk, so it is carried.
+      let end = buf.length;
+      for (let i = buf.length - 1; i >= 0 && lines.length < maxLines; i--) {
+        if (buf[i] !== 0x0a) continue;
+        const line = buf.subarray(i + 1, end).toString('utf-8');
+        if (line.trim().length > 0) lines.push(line);
+        end = i;
+      }
+      carry = buf.subarray(0, end);
+      buf = Buffer.alloc(0);
+    }
+    if (pos === 0 && carry.length && lines.length < maxLines) {
+      const first = carry.toString('utf-8');
+      if (first.trim().length > 0) lines.push(first);
+    }
+    return lines.reverse();
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+
 /**
  * Bounded, torn-line-tolerant read of the newest ledger events. Spans the
  * newest rotated SEGMENT when the live file carries no events (§2.9 —
- * rotation must not blind the baseline read).
+ * rotation must not blind the baseline read). Reads each file backwards from
+ * its end, only as far as `maxLines` lines need.
  */
 export function readLedgerTail(paths: TestRunnerPaths, maxLines = 200): TestRunnerLedgerEvent[] {
   const files = [paths.ledger];
@@ -594,15 +642,14 @@ export function readLedgerTail(paths: TestRunnerPaths, maxLines = 200): TestRunn
   if (segments.length > 0) files.push(segments[0]);
   const out: TestRunnerLedgerEvent[] = [];
   for (const file of files) {
-    let raw: string;
+    let lines: string[];
     try {
-      raw = fs.readFileSync(file, 'utf-8');
+      lines = readTailLines(file, maxLines);
     } catch {
       // @silent-fallback-ok: a missing live file / segment is an empty tail.
       continue;
     }
-    const lines = raw.split('\n').filter((l) => l.trim().length > 0);
-    for (const line of lines.slice(-maxLines)) {
+    for (const line of lines) {
       try {
         const obj = JSON.parse(line);
         if (obj && typeof obj === 'object' && typeof obj.kind === 'string') {
@@ -2463,25 +2510,8 @@ export class HostTestRunnerSemaphore {
 
   // ── Status (§2.7 — PURE read: lock-free, write-free, signal-free) ────
 
-  status(): {
-    cap: number;
-    targetedCap: number;
-    posture: TestPosture;
-    alternatingSuiteTurns: 'off' | 'observe' | 'enforce';
-    suiteTurn: { validity: 'valid' | 'unknown'; last: 'ordinary' | 'merge-gate' | null; handoffState: 'unused' | 'offered' | 'consumed' | null; nextSuiteClass: 'ordinary' | 'merge-gate' | 'unknown' };
-    clampActive: boolean;
-    ttlSignalArmed: boolean;
-    liveHolders: Array<{ pid: number; hostname: string; acquiredAt: number; ttlMs: number; state: string }>;
-    targetedHolders: Array<{ pid: number; hostname: string; acquiredAt: number; ttlMs: number; state: string }>;
-    admittedOpen: Array<{ pid: number; acquiredAt: number }>;
-    suite: { available: number; saturated: boolean };
-    targeted: { available: number; saturated: boolean };
-    recentEvents: TestRunnerLedgerEvent[];
-    skipHistogram: Record<string, number>;
-  } {
-    const ctx = this.resolveContext();
-    const read = this.readHolders();
-    const nowMs = this.now();
+  /** Live holders per lane, with the same virtual prune status() shows (nothing written, nothing signaled). */
+  private liveHoldersByLane(read: ReturnType<HostTestRunnerSemaphore['readHolders']>, nowMs: number): Record<TestLane, Array<{ pid: number; hostname: string; acquiredAt: number; ttlMs: number; state: string }>> {
     const clampField = (s: unknown): string =>
       String(s ?? '')
         .replace(/[^a-zA-Z0-9._:\-\/ ]/g, '')
@@ -2506,6 +2536,39 @@ export class HostTestRunnerSemaphore {
         state: 'held',
       });
     }
+    return liveByLane;
+  }
+
+  /**
+   * Whether the suite lane is full: exactly status().suite.saturated, but reading only
+   * the tuning and holders files, never the event ledger, the admitted list or the
+   * turn history. For callers on a timer, such as the 15 s machine-load report.
+   */
+  suiteSaturated(): boolean {
+    const ctx = this.resolveContext();
+    return this.liveHoldersByLane(this.readHolders(), this.now()).suite.length >= ctx.suiteCap.cap;
+  }
+
+  status(): {
+    cap: number;
+    targetedCap: number;
+    posture: TestPosture;
+    alternatingSuiteTurns: 'off' | 'observe' | 'enforce';
+    suiteTurn: { validity: 'valid' | 'unknown'; last: 'ordinary' | 'merge-gate' | null; handoffState: 'unused' | 'offered' | 'consumed' | null; nextSuiteClass: 'ordinary' | 'merge-gate' | 'unknown' };
+    clampActive: boolean;
+    ttlSignalArmed: boolean;
+    liveHolders: Array<{ pid: number; hostname: string; acquiredAt: number; ttlMs: number; state: string }>;
+    targetedHolders: Array<{ pid: number; hostname: string; acquiredAt: number; ttlMs: number; state: string }>;
+    admittedOpen: Array<{ pid: number; acquiredAt: number }>;
+    suite: { available: number; saturated: boolean };
+    targeted: { available: number; saturated: boolean };
+    recentEvents: TestRunnerLedgerEvent[];
+    skipHistogram: Record<string, number>;
+  } {
+    const ctx = this.resolveContext();
+    const read = this.readHolders();
+    const nowMs = this.now();
+    const liveByLane = this.liveHoldersByLane(read, nowMs);
     const recentEvents = readLedgerTail(this.paths, 50);
     let nextSuiteClass: 'ordinary' | 'merge-gate' | 'unknown' = 'unknown';
     if (this.turnHistoryEligible(ctx) && read.turn &&

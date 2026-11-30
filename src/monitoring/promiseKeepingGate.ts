@@ -1,4 +1,7 @@
 /**
+ * Governed by: Signal vs. Authority
+ * The live operator setting supplies authority for these record rules.
+ *
  * Whether promise keeping's record rules are live on this machine
  * (docs/specs/promise-keeping-before-the-deadline.md §3.4, §7): the check-in
  * reminder gate is enabled and not dry-run. Read live, so a dry-run flip lifts

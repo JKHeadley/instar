@@ -1,0 +1,19 @@
+{
+  "version": 2,
+  "slug": "promise-keeping-before-the-deadline",
+  "sessionId": "unknown",
+  "timestamp": "2026-11-30T17:10:08.234Z",
+  "artifactPath": "upgrades/side-effects/promise-keeping-before-the-deadline.md",
+  "artifactSha256": "414636565828d40c5681f78070f16ebf51643d303395651c27ce0e3223190aed",
+  "specPath": "docs/specs/promise-keeping-before-the-deadline.md",
+  "coveredFiles": [
+    "src/commands/server.ts",
+    "src/monitoring/promiseKeepingGate.ts",
+    "src/testing/selfActionRegistry.ts"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "Tier 2 matches the existing subsystem and route risk floor.",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}
