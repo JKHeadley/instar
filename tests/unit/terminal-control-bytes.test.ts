@@ -31,13 +31,16 @@ describe('sanitizeTypedText (SEC-137)', () => {
 });
 
 describe('every typed-text path uses the cleaner (SEC-137 wiring)', () => {
-  it('the server A2A live-session sendKeys cleans text before chunking it', async () => {
+  it('the server A2A live-session sendKeys cleans text before chunking or handing it to the codex inject', async () => {
     const fs = await import('node:fs');
-    const src = fs.readFileSync(new URL('../../src/commands/server.ts', import.meta.url), 'utf8');
+    // The server builds its MessageDelivery tmux operations with createMessageDeliveryTmuxOps.
+    const src = fs.readFileSync(new URL('../../src/messaging/messageDeliveryTmuxOps.ts', import.meta.url), 'utf8');
     const at = src.indexOf('sendKeys(tmuxSession: string, text: string): boolean {');
     expect(at).toBeGreaterThan(-1);
     const body = src.slice(at, src.indexOf('getOutputLineCount(', at));
-    expect(body).toContain('chunkLiteralForTmux(sanitizeTypedText(text))');
-    expect(body).not.toMatch(/chunkLiteralForTmux\(text\)/);
+    expect(body).toContain('const typed = sanitizeTypedText(text);');
+    expect(body).toContain('sessionManager.sendInput(tmuxSession, typed)');
+    expect(body).toContain('chunkLiteralForTmux(typed)');
+    expect(body).not.toMatch(/chunkLiteralForTmux\(text\)|sendInput\(tmuxSession, text\)/);
   });
 });
