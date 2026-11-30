@@ -81,7 +81,7 @@ import { execFileSync } from 'node:child_process';
 import crypto from 'node:crypto';
 import { registryMirrorPaths } from './standardsRegistryPath.js';
 import { SafeGitExecutor } from './SafeGitExecutor.js';
-import { ensureInstarBashPreToolUseHooks, ensureInstarUserPromptSubmitHooks, ensureInstarWildcardPreToolUseHooks, ensureInstarWritePreToolUseHooks, type SettingsMatcherEntry } from './instarSettingsHooks.js';
+import { ensureInstarBashPreToolUseHooks, ensureInstarOrgPolicyPreToolUseHooks, ensureInstarPostToolUseHooks, ensureInstarSlopcheckPreToolUseHook, ensureInstarStopHooks, ensureInstarUserPromptSubmitHooks, ensureInstarWildcardPreToolUseHooks, ensureInstarWritePreToolUseHooks, type SettingsMatcherEntry } from './instarSettingsHooks.js';
 import { resolveAgentHome as resolveAgentHomeForWorktree, ensureWorktreeSpotlightExclusion, ensureClaudeTranscriptSpotlightExclusion, ensureAgentDataSpotlightExclusion } from './InstarWorktreeManager.js';
 import { classifyTccProtectedPath, describeTccProtectedPath } from './TccProtectedPathGuard.js';
 import { fileURLToPath } from 'node:url';
@@ -18966,16 +18966,9 @@ An agent created in a temporary folder (\`/tmp\`, \`/private/tmp\`, \`/var/folde
 
     // Organization never rules check (org-never-actions §A): its own entries, found by command content,
     // not by matcher (the external-operation gate already owns an mcp__.* entry).
-    for (const matcher of ['Bash', 'mcp__.*']) {
-      const has = preToolUse.some(e => e.matcher === matcher && JSON.stringify(e.hooks ?? []).includes('org-policy-gate'));
-      if (!has) {
-        preToolUse.push({
-          matcher,
-          hooks: [{ type: 'command', command: 'bash "${CLAUDE_PROJECT_DIR}/.instar/hooks/instar/org-policy-gate.sh"', blocking: true, timeout: 12 }],
-        });
-        patched = true;
-        result.upgraded.push(`.claude/settings.json: added PreToolUse ${matcher} organization policy check`);
-      }
+    for (const msg of ensureInstarOrgPolicyPreToolUseHooks(preToolUse)) {
+      patched = true;
+      result.upgraded.push(msg);
     }
 
     // Add PostToolUse Write/Edit matcher for the working-set artifact recorder
@@ -18988,20 +18981,15 @@ An agent created in a temporary folder (\`/tmp\`, \`/private/tmp\`, \`/var/folde
     }
     const postToolUseRec = hooks.PostToolUse as Array<{ matcher?: string; hooks?: Array<{ command?: string; type?: string; timeout?: number }> }>;
     this.migrateSettingsHookPaths(postToolUseRec as unknown[], result);
-    const hasWsRecorder = postToolUseRec.some(e => e.hooks?.some(h => h.command?.includes('working-set-artifact-recorder.js')));
-    if (!hasWsRecorder) {
-      postToolUseRec.push({
-        matcher: 'Write|Edit|MultiEdit',
-        hooks: [{
-          type: 'command',
-          command: 'node "${CLAUDE_PROJECT_DIR}/.instar/hooks/instar/working-set-artifact-recorder.js"',
-          timeout: 5000,
-        }],
-      });
-      patched = true;
-      result.upgraded.push('.claude/settings.json: added PostToolUse Write/Edit matcher (working-set artifact recorder)');
-    } else {
-      result.skipped.push('.claude/settings.json: PostToolUse working-set recorder already present');
+    {
+      const addedPost = ensureInstarPostToolUseHooks(hooks);
+      for (const msg of addedPost) {
+        patched = true;
+        result.upgraded.push(msg);
+      }
+      if (!addedPost.some((m) => m.includes('working-set artifact recorder'))) {
+        result.skipped.push('.claude/settings.json: PostToolUse working-set recorder already present');
+      }
     }
 
     // Clean up legacy PostToolUse session-start (was noisy — fired every tool use)
@@ -19094,148 +19082,24 @@ An agent created in a temporary folder (\`/tmp\`, \`/private/tmp\`, \`/var/folde
     // Existing agents only get new Bash-matcher hooks through an explicit ensure
     // block here — there is no wholesale settings-template refresh on migration.
     {
-      const bashEntry = preToolUse.find(e => e.matcher === 'Bash') as
-        { matcher?: string; hooks?: Array<{ command?: string; type?: string; timeout?: number }> } | undefined;
-      const hasSlopcheck = bashEntry?.hooks?.some(h => h.command?.includes('slopcheck-guard'));
-      if (bashEntry && !hasSlopcheck) {
-        bashEntry.hooks = bashEntry.hooks ?? [];
-        bashEntry.hooks.push({
-          type: 'command',
-          command: 'node "${CLAUDE_PROJECT_DIR}/.instar/hooks/instar/slopcheck-guard.js"',
-          timeout: 5000,
-        });
+      for (const msg of ensureInstarSlopcheckPreToolUseHook(preToolUse)) {
         patched = true;
-        result.upgraded.push('.claude/settings.json: added PreToolUse slopcheck-guard hook');
-      } else if (!bashEntry) {
-        // No Bash matcher at all — create one with just slopcheck (rare; most
-        // agents already have a Bash matcher with dangerous-command-guard).
-        preToolUse.push({
-          matcher: 'Bash',
-          hooks: [{
-            type: 'command',
-            command: 'node "${CLAUDE_PROJECT_DIR}/.instar/hooks/instar/slopcheck-guard.js"',
-            timeout: 5000,
-          }] as never,
-        });
-        patched = true;
-        result.upgraded.push('.claude/settings.json: created PreToolUse Bash matcher with slopcheck-guard');
+        result.upgraded.push(msg);
       }
     }
 
-    // Ensure PostToolUse skill-usage-telemetry hook exists
-    {
-      const postToolUse = (hooks.PostToolUse || []) as Array<{ matcher?: string; hooks?: Array<{ command?: string }> }>;
-      const hasSkillTelemetry = postToolUse.some(e =>
-        e.matcher === 'Skill' && e.hooks?.some(h => h.command?.includes('skill-usage-telemetry'))
-      );
-      if (!hasSkillTelemetry) {
-        postToolUse.push({
-          matcher: 'Skill',
-          hooks: [{
-            type: 'command' as never,
-            command: 'bash "${CLAUDE_PROJECT_DIR}/.instar/hooks/instar/skill-usage-telemetry.sh"',
-            timeout: 3000,
-          } as never],
-        });
-        hooks.PostToolUse = postToolUse;
-        patched = true;
-        result.upgraded.push('.claude/settings.json: added PostToolUse skill-usage-telemetry hook');
-      }
-    }
 
-    // Model-Tier Escalation (FABLE-MODEL-ESCALATION-SPEC §10) — append-with-
-    // dedup registration for the two §5.4 signal hooks. Idempotent: appends
-    // only when missing, never reorders or removes.
-    {
-      const postToolUse = (hooks.PostToolUse || []) as Array<{ matcher?: string; hooks?: Array<{ command?: string; type?: string; timeout?: number }> }>;
-      const hasSkillEntry = postToolUse.some(e =>
-        e.matcher === 'Skill' && e.hooks?.some(h => h.command?.includes('model-tier-skill-entry'))
-      );
-      if (!hasSkillEntry) {
-        const skillEntry = postToolUse.find(e => e.matcher === 'Skill');
-        const hookDef = {
-          type: 'command' as never,
-          command: 'bash "${CLAUDE_PROJECT_DIR}/.instar/hooks/instar/model-tier-skill-entry.sh"',
-          timeout: 3000,
-        } as never;
-        if (skillEntry) {
-          skillEntry.hooks = skillEntry.hooks ?? [];
-          skillEntry.hooks.push(hookDef);
-        } else {
-          postToolUse.push({ matcher: 'Skill', hooks: [hookDef] });
-        }
-        hooks.PostToolUse = postToolUse;
-        patched = true;
-        result.upgraded.push('.claude/settings.json: added PostToolUse model-tier-skill-entry hook');
-      }
-    }
 
     // Migrate all hook paths from flat layout to instar/ subdirectory
     if (hooks.PostToolUse) {
       this.migrateSettingsHookPaths(hooks.PostToolUse as unknown[], result);
       patched = true;
     }
-    {
-      const stopHooks = (hooks.Stop ?? []) as Array<{ matcher?: string; hooks?: Array<{ command?: string; type?: string; timeout?: number }> }>;
-      const hasStopGateRouter = stopHooks.some(e =>
-        e.hooks?.some(h => h.command?.includes('stop-gate-router.js')),
-      );
-      if (!hasStopGateRouter) {
-        stopHooks.unshift({
-          matcher: '',
-          hooks: [{
-            type: 'command',
-            command: 'node "${CLAUDE_PROJECT_DIR}/.instar/hooks/instar/stop-gate-router.js"',
-            timeout: 5000,
-          }],
-        });
-        hooks.Stop = stopHooks;
-        patched = true;
-        result.upgraded.push('.claude/settings.json: added Stop stop-gate-router hook');
-      }
-    }
-    {
-      // Action-Claim Follow-Through Sentinel (signal-only Stop hook). Register in
-      // existing agents' Stop array (Migration Parity). The hook itself no-ops unless
-      // messaging.actionClaim.enabled, so registering it dark is safe.
-      const stopHooks = (hooks.Stop ?? []) as Array<{ matcher?: string; hooks?: Array<{ command?: string; type?: string; timeout?: number }> }>;
-      const hasActionClaim = stopHooks.some(e =>
-        e.hooks?.some(h => h.command?.includes('action-claim-followthrough.js')),
-      );
-      if (!hasActionClaim) {
-        stopHooks.push({
-          matcher: '',
-          hooks: [{
-            type: 'command',
-            command: 'node "${CLAUDE_PROJECT_DIR}/.instar/hooks/instar/action-claim-followthrough.js"',
-            timeout: 6000,
-          }],
-        });
-        hooks.Stop = stopHooks;
-        patched = true;
-        result.upgraded.push('.claude/settings.json: added Stop action-claim-followthrough hook');
-      }
-    }
-    {
-      // Verify-Before-Done observer: always register for migration parity; the
-      // hook itself dev-gates and noops when the route is dark/503.
-      const stopHooks = (hooks.Stop ?? []) as Array<{ matcher?: string; hooks?: Array<{ command?: string; type?: string; timeout?: number }> }>;
-      const hasCompletionClaim = stopHooks.some(e =>
-        e.hooks?.some(h => h.command?.includes('completion-claim-observe.js')),
-      );
-      if (!hasCompletionClaim) {
-        stopHooks.push({
-          matcher: '',
-          hooks: [{
-            type: 'command',
-            command: 'node "${CLAUDE_PROJECT_DIR}/.instar/hooks/instar/completion-claim-observe.js"',
-            timeout: 6000,
-          }],
-        });
-        hooks.Stop = stopHooks;
-        patched = true;
-        result.upgraded.push('.claude/settings.json: added Stop completion-claim-observe hook');
-      }
+    // Stop: stop-gate-router first, then the action-claim and completion-claim observers (both
+    // signal-only, dark until enabled). One shared source with init.
+    for (const msg of ensureInstarStopHooks(hooks)) {
+      patched = true;
+      result.upgraded.push(msg);
     }
     if (hooks.Stop) {
       this.migrateSettingsHookPaths(hooks.Stop as unknown[], result);
@@ -21003,7 +20867,7 @@ An agent created in a temporary folder (\`/tmp\`, \`/private/tmp\`, \`/var/folde
    * Get the content of a named hook template.
    * Used by init.ts to share canonical hook content without duplication.
    */
-  getHookContent(name: 'signin-profile-guard' | 'telegram-origin-guard' | 'session-start' | 'clear-seed' | 'post-compact' | 'pre-compact-steer' | 'mcp-health-autorefresh' | 'compaction-recovery' | 'external-operation-gate' | 'deferral-detector' | 'analysis-paralysis-guard' | 'self-stop-guard' | 'standdown-guard' | 'fold-marker-guard' | 'slopcheck-guard' | 'post-action-reflection' | 'external-communication-guard' | 'scope-coherence-collector' | 'scope-coherence-checkpoint' | 'pr-hand-lease-guard' | 'doorway-scan-guard' | 'claim-intercept' | 'claim-intercept-response' | 'telegram-topic-context' | 'response-review' | 'stop-gate-router' | 'attribution-gate' | 'auto-approve-permissions' | 'skill-usage-telemetry' | 'build-stop-hook' | 'model-tier-skill-entry' | 'model-tier-reconciler' | 'completion-claim-observe'): string {
+  getHookContent(name: 'signin-profile-guard' | 'telegram-origin-guard' | 'session-start' | 'clear-seed' | 'post-compact' | 'pre-compact-steer' | 'mcp-health-autorefresh' | 'compaction-recovery' | 'external-operation-gate' | 'deferral-detector' | 'analysis-paralysis-guard' | 'self-stop-guard' | 'standdown-guard' | 'fold-marker-guard' | 'slopcheck-guard' | 'post-action-reflection' | 'external-communication-guard' | 'scope-coherence-collector' | 'scope-coherence-checkpoint' | 'pr-hand-lease-guard' | 'doorway-scan-guard' | 'claim-intercept' | 'claim-intercept-response' | 'telegram-topic-context' | 'response-review' | 'stop-gate-router' | 'attribution-gate' | 'auto-approve-permissions' | 'skill-usage-telemetry' | 'build-stop-hook' | 'model-tier-skill-entry' | 'model-tier-reconciler' | 'completion-claim-observe' | 'working-set-artifact-recorder' | 'action-claim-followthrough'): string {
     switch (name) {
       case 'signin-profile-guard': return signinProfileGuardHook();
       case 'telegram-origin-guard': return originToolGuardHook();
@@ -21031,6 +20895,8 @@ An agent created in a temporary folder (\`/tmp\`, \`/private/tmp\`, \`/var/folde
       case 'telegram-topic-context': return this.getTelegramTopicContextHook();
       case 'response-review': return this.getResponseReviewHook();
       case 'stop-gate-router': return this.getStopGateRouterHook();
+      case 'working-set-artifact-recorder': return this.getWorkingSetArtifactRecorderHook();
+      case 'action-claim-followthrough': return this.getActionClaimFollowthroughHook();
       case 'attribution-gate': return this.getAttributionGateHook();
       case 'auto-approve-permissions': return this.getAutoApprovePermissionsHook();
       case 'skill-usage-telemetry': return this.getSkillUsageTelemetryHook();

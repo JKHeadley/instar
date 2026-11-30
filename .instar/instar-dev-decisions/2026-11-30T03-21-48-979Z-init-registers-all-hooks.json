@@ -1,0 +1,84 @@
+{
+  "ts": "2026-11-30T03:21:48.979Z",
+  "slug": "init-registers-all-hooks",
+  "headCommit": "e3d63bc57096ae56fdcef5840c2a6c919aaaea0e",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "irreversibility: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator",
+    "migration / fleet-rollout surface: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator (fleet migration machinery)"
+  ],
+  "belowFloor": true,
+  "files": 3,
+  "loc": 285,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/init.ts",
+      "src/core/PostUpdateMigrator.ts",
+      "src/core/instarSettingsHooks.ts"
+    ],
+    "addedLines": 126,
+    "deletedLines": 159
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Completeness fix: a fresh init now registers the nine hooks the update path already adds to existing agents, from one shared list, and installs the four scripts it was missing. Entry shapes are the same as the update path wrote; no new decision authority; signal-only hooks stay dark; a revert restores the old behaviour.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-11-30T03-19-42-975Z-init-registers-all-hooks-ddeb8d96.json",
+      "hash": "85d704cb83c8ddec3f35fdaab801f4b912529439",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/init-registers-all-hooks.md",
+      "hash": "b4e6d4d73c8fbd4794b2c0cb100e68c99ec08eab",
+      "stagedHash": "b4e6d4d73c8fbd4794b2c0cb100e68c99ec08eab"
+    },
+    "spec": null,
+    "template": "a33b7e354c2b936bb350305efddc4de1f6e1d658",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "Second-pass review": {
+        "present": true,
+        "chars": 738
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/commands/init.ts",
+        "added": 16,
+        "deleted": 2,
+        "baseBlob": "759e403fca18db45f10d680cbfbcddbd98e872cc",
+        "stagedBlob": "924b16cb83642a934c2934534a65292125c2d7cc"
+      },
+      {
+        "path": "src/core/PostUpdateMigrator.ts",
+        "added": 23,
+        "deleted": 157,
+        "baseBlob": "256ab69763ee50ef09e7db49c0b2e5c4eb3f3567",
+        "stagedBlob": "a04d32a6e4b5ef0192e6e2dea79663e6fb017591"
+      },
+      {
+        "path": "src/core/instarSettingsHooks.ts",
+        "added": 87,
+        "deleted": 0,
+        "baseBlob": "cb4d2566fdbbb4af30c27ba4b137f0af3fb4faaf",
+        "stagedBlob": "e3ab9a01096081732c3b058289a0a5b0f8249299"
+      }
+    ]
+  }
+}

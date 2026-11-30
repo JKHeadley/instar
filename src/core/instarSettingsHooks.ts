@@ -330,3 +330,90 @@ export function ensureInstarUserPromptSubmitHooks(hooks: Record<string, unknown>
   }
   return added;
 }
+
+// ── PostToolUse / Stop / PreToolUse registrations that init used to omit ─────────────────
+// A fresh init lacked these registrations that PostUpdateMigrator.migrateSettings adds, so a
+// brand-new agent ran without them until its first update. Shared here so the two paths cannot
+// drift (the parity test in tests/unit/init-settings-matches-migrated-settings.test.ts locks it).
+// Each ensure function is append-only and idempotent and returns the migration messages for what
+// it added. Entry shapes are written verbatim into settings.json: keep them byte-stable.
+
+type LooseEntry = { matcher?: string; hooks?: Array<Record<string, unknown> & { command?: string }> };
+
+const HOOKS_DIR = '${CLAUDE_PROJECT_DIR}/.instar/hooks/instar';
+
+/** PostToolUse: working-set artifact recorder (its own entry), skill telemetry (its own entry). */
+export function ensureInstarPostToolUseHooks(hooks: Record<string, unknown>): string[] {
+  const added: string[] = [];
+  const list = (hooks.PostToolUse ??= []) as LooseEntry[];
+  if (!list.some((e) => e.hooks?.some((h) => h.command?.includes('working-set-artifact-recorder.js')))) {
+    list.push({ matcher: 'Write|Edit|MultiEdit', hooks: [{ type: 'command', command: `node "${HOOKS_DIR}/working-set-artifact-recorder.js"`, timeout: 5000 }] });
+    added.push('.claude/settings.json: added PostToolUse Write/Edit matcher (working-set artifact recorder)');
+  }
+  if (!list.some((e) => e.matcher === 'Skill' && e.hooks?.some((h) => h.command?.includes('skill-usage-telemetry')))) {
+    list.push({ matcher: 'Skill', hooks: [{ type: 'command', command: `bash "${HOOKS_DIR}/skill-usage-telemetry.sh"`, timeout: 3000 }] });
+    added.push('.claude/settings.json: added PostToolUse skill-usage-telemetry hook');
+  }
+  if (!list.some((e) => e.matcher === 'Skill' && e.hooks?.some((h) => h.command?.includes('model-tier-skill-entry')))) {
+    const hookDef = { type: 'command', command: `bash "${HOOKS_DIR}/model-tier-skill-entry.sh"`, timeout: 3000 };
+    const skillEntry = list.find((e) => e.matcher === 'Skill');
+    if (skillEntry) {
+      skillEntry.hooks = skillEntry.hooks ?? [];
+      skillEntry.hooks.push(hookDef);
+    } else {
+      list.push({ matcher: 'Skill', hooks: [hookDef] });
+    }
+    added.push('.claude/settings.json: added PostToolUse model-tier-skill-entry hook');
+  }
+  return added;
+}
+
+/** Stop: stop-gate-router first, then the two signal-only observers (each is dark/no-op until enabled). */
+export function ensureInstarStopHooks(hooks: Record<string, unknown>): string[] {
+  const added: string[] = [];
+  const list = (hooks.Stop ??= []) as LooseEntry[];
+  if (!list.some((e) => e.hooks?.some((h) => h.command?.includes('stop-gate-router.js')))) {
+    list.unshift({ matcher: '', hooks: [{ type: 'command', command: `node "${HOOKS_DIR}/stop-gate-router.js"`, timeout: 5000 }] });
+    added.push('.claude/settings.json: added Stop stop-gate-router hook');
+  }
+  if (!list.some((e) => e.hooks?.some((h) => h.command?.includes('action-claim-followthrough.js')))) {
+    list.push({ matcher: '', hooks: [{ type: 'command', command: `node "${HOOKS_DIR}/action-claim-followthrough.js"`, timeout: 6000 }] });
+    added.push('.claude/settings.json: added Stop action-claim-followthrough hook');
+  }
+  if (!list.some((e) => e.hooks?.some((h) => h.command?.includes('completion-claim-observe.js')))) {
+    list.push({ matcher: '', hooks: [{ type: 'command', command: `node "${HOOKS_DIR}/completion-claim-observe.js"`, timeout: 6000 }] });
+    added.push('.claude/settings.json: added Stop completion-claim-observe hook');
+  }
+  return added;
+}
+
+/** PreToolUse: the organization never-rules check, its own entry per matcher (found by command, not matcher). */
+export function ensureInstarOrgPolicyPreToolUseHooks(preToolUse: unknown[]): string[] {
+  const added: string[] = [];
+  const list = preToolUse as LooseEntry[];
+  for (const matcher of ['Bash', 'mcp__.*']) {
+    const has = list.some((e) => e.matcher === matcher && JSON.stringify(e.hooks ?? []).includes('org-policy-gate'));
+    if (!has) {
+      list.push({ matcher, hooks: [{ type: 'command', command: `bash "${HOOKS_DIR}/org-policy-gate.sh"`, blocking: true, timeout: 12 }] });
+      added.push(`.claude/settings.json: added PreToolUse ${matcher} organization policy check`);
+    }
+  }
+  return added;
+}
+
+/** PreToolUse Bash: the package-legitimacy (slopcheck) guard; creates the Bash matcher when missing. */
+export function ensureInstarSlopcheckPreToolUseHook(preToolUse: unknown[]): string[] {
+  const list = preToolUse as LooseEntry[];
+  const bashEntry = list.find((e) => e.matcher === 'Bash');
+  const hook = { type: 'command', command: `node "${HOOKS_DIR}/slopcheck-guard.js"`, timeout: 5000 };
+  if (bashEntry && !bashEntry.hooks?.some((h) => h.command?.includes('slopcheck-guard'))) {
+    bashEntry.hooks = bashEntry.hooks ?? [];
+    bashEntry.hooks.push(hook);
+    return ['.claude/settings.json: added PreToolUse slopcheck-guard hook'];
+  }
+  if (!bashEntry) {
+    list.push({ matcher: 'Bash', hooks: [hook] });
+    return ['.claude/settings.json: created PreToolUse Bash matcher with slopcheck-guard'];
+  }
+  return [];
+}

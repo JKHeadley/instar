@@ -56,7 +56,7 @@ import { ensurePrerequisites } from '../core/Prerequisites.js';
 import { packageInstallCommand } from '../core/packageInstall.js';
 import { SUPPORTED_FRAMEWORKS } from '../core/TopicFrameworksStore.js';
 import type { IntelligenceFramework } from '../core/intelligenceProviderFactory.js';
-import { ensureInstarUserPromptSubmitHooks, INSTAR_BASH_PRETOOLUSE_HOOKS, INSTAR_MCP_PRETOOLUSE_HOOKS, INSTAR_WILDCARD_PRETOOLUSE_HOOKS, ensureInstarWildcardPreToolUseHooks, ensureInstarWritePreToolUseHooks, INSTAR_WRITE_PRETOOLUSE_HOOKS, INSTAR_WRITE_PRETOOLUSE_MATCHER, type SettingsMatcherEntry } from '../core/instarSettingsHooks.js';
+import { ensureInstarOrgPolicyPreToolUseHooks, ensureInstarPostToolUseHooks, ensureInstarSlopcheckPreToolUseHook, ensureInstarStopHooks, ensureInstarUserPromptSubmitHooks, INSTAR_BASH_PRETOOLUSE_HOOKS, INSTAR_MCP_PRETOOLUSE_HOOKS, INSTAR_WILDCARD_PRETOOLUSE_HOOKS, ensureInstarWildcardPreToolUseHooks, ensureInstarWritePreToolUseHooks, INSTAR_WRITE_PRETOOLUSE_HOOKS, INSTAR_WRITE_PRETOOLUSE_MATCHER, type SettingsMatcherEntry } from '../core/instarSettingsHooks.js';
 import { allocatePort, registerAgent, validateAgentName } from '../core/AgentRegistry.js';
 import { defaultIdentity } from '../scaffold/bootstrap.js';
 import { MachineIdentityManager, ensureGitignore } from '../core/MachineIdentity.js';
@@ -4745,9 +4745,12 @@ fi
   // Hooks that settings.json references for a new agent. Until now only the upgrade path wrote
   // these four, so a fresh init logged MODULE_NOT_FOUND on every tool call and every stop.
   // Shares the PostUpdateMigrator content so init and upgrade produce the same files.
-  for (const name of ['pr-hand-lease-guard', 'doorway-scan-guard', 'scope-coherence-collector', 'scope-coherence-checkpoint'] as const) {
+  // Also the four scripts that settings.json references through the shared registrations
+  // (instarSettingsHooks.ts) but that only the upgrade path used to write.
+  for (const name of ['pr-hand-lease-guard', 'doorway-scan-guard', 'scope-coherence-collector', 'scope-coherence-checkpoint', 'slopcheck-guard', 'working-set-artifact-recorder', 'action-claim-followthrough'] as const) {
     fs.writeFileSync(path.join(hooksDir, `${name}.js`), migrator.getHookContent(name), { mode: 0o755 });
   }
+  fs.writeFileSync(path.join(hooksDir, 'skill-usage-telemetry.sh'), migrator.getHookContent('skill-usage-telemetry'), { mode: 0o755 });
 }
 
 export function getHookEventReporterScript(): string {
@@ -5556,6 +5559,11 @@ function installClaudeSettings(projectDir: string, serverPort?: number): void {
     ensureInstarWritePreToolUseHooks(preToolUse as SettingsMatcherEntry[]);
   }
 
+  // PreToolUse: organization never-rules check and the package-legitimacy guard — the same shared
+  // ensure functions the update path uses, so a new agent is not missing them until its first update.
+  ensureInstarOrgPolicyPreToolUseHooks(hooks.PreToolUse as unknown[]);
+  ensureInstarSlopcheckPreToolUseHook(hooks.PreToolUse as unknown[]);
+
   // SessionStart: identity injection on all lifecycle events
   // Uses the correct Claude Code hook type (not PostToolUse or Notification)
   // The session-start.sh hook routes on the "source" field Claude Code passes in its stdin JSON
@@ -5639,6 +5647,9 @@ function installClaudeSettings(projectDir: string, serverPort?: number): void {
       hooks.Notification = filtered;
     }
   }
+
+  // PostToolUse: working-set recorder, skill telemetry and the model-tier skill signal (shared source).
+  ensureInstarPostToolUseHooks(hooks);
 
   // PostToolUse: scope coherence collector tracks implementation depth
   const scopeCollectorHook = {
@@ -5728,6 +5739,9 @@ function installClaudeSettings(projectDir: string, serverPort?: number): void {
   if (!hasCheckpoint) {
     stopHooks.push({ matcher: '', hooks: [scopeCheckpointHook] });
   }
+
+  // Stop: stop-gate-router first, then the two signal-only observers (shared source with the update path).
+  ensureInstarStopHooks(hooks);
 
   // Register autonomous stop hook — structural enforcement for /autonomous mode.
   // Keep stop-gate-router first when present so shadow telemetry sees every
