@@ -13,14 +13,38 @@
  * All I/O is injected. Never throws out of tick().
  */
 import crypto from 'node:crypto';
-import type { NeverSilentStore, Incident, Obligation, ConversationPlatform, SilenceClass } from './NeverSilentStore.js';
+import type { NeverSilentStore, Incident, Obligation, ConversationPlatform, SilenceClass, PendingNotice, PendingNoticeRender, PushBatch, OutcomeRow } from './NeverSilentStore.js';
 import type { ConversationSilenceJudge, SilenceVerdict } from './ConversationSilenceJudge.js';
 import { decideNeverSilentAction, renderNotice, ASK_BUTTON_TEXT, engineName, STALE_LOGIN_HOLD_MS, STALE_LOGIN_WAIT_REASON, type NeverSilentAction } from './NeverSilentPolicy.js';
 
 /** Why a never-silent notice did not go out. Bounded labels only, never message text. */
-export type NoticeUndeliveredReason = 'no-adapter' | 'held-quiet' | 'no-message-id';
-const NOTICE_UNDELIVERED_REASONS: ReadonlySet<string> = new Set<NoticeUndeliveredReason>(['no-adapter', 'held-quiet', 'no-message-id']);
+export type NoticeUndeliveredReason = 'no-adapter' | 'held-quiet' | 'no-message-id' | 'target-gone' | 'topic-closed' | 'chat-not-found';
+const NOTICE_UNDELIVERED_REASONS: ReadonlySet<string> = new Set<NoticeUndeliveredReason>(['no-adapter', 'held-quiet', 'no-message-id', 'target-gone', 'topic-closed', 'chat-not-found']);
 export interface NoticeUndelivered { undelivered: NoticeUndeliveredReason }
+
+/** Result of a second-route push (docs/specs/never-silent-notice-delivery.md §2.3). */
+export interface OwnerPushResult { outcome: 'accepted' | 'queued' | 'fanned' | 'unconfirmed' | 'unrouted'; reason?: string }
+
+// ── Delivery constants (never-silent-notice-delivery §2.2, §2.3, §9) ──────────
+/** Quick attempts at 0 s, 30 s and 150 s after the first. */
+export const QUICK_RETRY_GAPS_MS = [30_000, 120_000];
+/** `no-adapter` gets one retry after this wait (an adapter can come back after a reconnect). */
+export const NO_ADAPTER_WAIT_MS = 60_000;
+export const LATE_SPACING_START_MS = 10 * 60_000;
+export const LATE_SPACING_MAX_MS = 6 * 60 * 60_000;
+export const LATE_ATTEMPTS_PER_PLATFORM_PER_SWEEP = 5;
+export const BRAKE_FAILURES = 3;
+export const BRAKE_WINDOW_MS = 2 * 60_000;
+export const BRAKE_AUTO_CLEAR_MS = 10 * 60_000;
+export const NOTICE_SEND_DEADLINE_MS = 15_000;
+export const PUSH_DISPATCH_DEADLINE_MS = 20_000;
+export const PUSH_PER_CONVERSATION_WINDOW_MS = 6 * 60 * 60_000;
+export const PUSH_DAILY_CEILING = 6;
+export const PUSH_NOT_READY_CUTOFF_MS = 10 * 60_000;
+/** Failures that say the transport is failing (they feed the brake); per-chat answers never do. */
+const TRANSPORT_REASONS = (r: string): boolean => r.startsWith('threw:') || r === 'no-receipt' || r === 'no-message-id' || r === 'no-adapter';
+/** Answers that will not change on a retry: straight to the second route. */
+const NON_RETRYABLE = new Set(['held-quiet', 'topic-closed', 'target-gone', 'chat-not-found']);
 
 export interface NeverSilentConfig {
   enabled: boolean;
@@ -87,6 +111,19 @@ export interface NeverSilentDeps {
   sendNotice: (platform: ConversationPlatform, key: string, text: string, button?: { text: string; data: string }) => Promise<string | null | NoticeUndelivered>;
   repairStarted: (accountId: string | null) => boolean;
   accountHealthy: (accountId: string) => boolean;
+  /**
+   * Another machine has provably taken this conversation (ownership active there and no inbound
+   * message queued here), so this machine stops speaking for it (§2.3). Absent ⇒ never.
+   */
+  handedOff?: (platform: ConversationPlatform, key: string) => boolean;
+  /** Second route: one push to the owner's phones for a batch (§2.3). Absent ⇒ every push is `unrouted: no-push-route`. */
+  notifyOwner?: (batch: PushBatch) => Promise<OwnerPushResult>;
+  /** Cheap readiness for an `unrouted` notice's re-check: push on, credentials, a phone or a peer. */
+  pushReadiness?: () => boolean;
+  /** One measured outcome per notice (§2.4), written to the feature-evidence log with `subject`. */
+  recordOutcome?: (row: OutcomeRow) => void;
+  /** A bug signal (e.g. `held-quiet` after the floor fix), reported once per process. */
+  reportDegradation?: (what: string, detail: string) => void;
   log?: (event: Record<string, unknown>) => void;
   now?: () => number;
 }
@@ -150,6 +187,11 @@ export class NeverSilentWatcher {
   async tick(): Promise<void> {
     const cfg = this.d.config();
     if (!cfg.enabled) return;
+    this.sweepStartedAt = this.now();
+    this.lateTriesThisSweep.clear();
+    this.flushEvidenceOutbox();
+    try { await this.replayUnfinishedBatches(); } catch (err) { this.log({ event: 'replay-failed', error: String(err) }); }
+    try { await this.retryDue(); } catch (err) { this.log({ event: 'retry-sweep-failed', error: String(err) }); }
     let groups: ReturnType<NeverSilentStore['overdueConversations']> = [];
     try { groups = this.d.store.overdueConversations(this.now()); } catch (err) { this.log({ event: 'sweep-failed', error: String(err) }); }
     for (const g of groups) {
@@ -161,6 +203,7 @@ export class NeverSilentWatcher {
       finally { this.inflight.delete(k); }
     }
     try { await this.restoreMoved(); } catch (err) { this.log({ event: 'restore-failed', error: String(err) }); }
+    try { await this.dispatchPushBatch(); } catch (err) { this.log({ event: 'push-dispatch-failed', error: String(err) }); }
   }
 
   private async handleConversation(platform: ConversationPlatform, key: string, cfg: NeverSilentConfig): Promise<void> {
@@ -351,13 +394,11 @@ export class NeverSilentWatcher {
   private async sendWaitingIfUncovered(platform: ConversationPlatform, key: string, incident: Incident, open: Obligation[], cls: SilenceClass, waitingReason?: 'restarting-sign-in'): Promise<void> {
     const uncovered = open.filter((o) => !o.coveredBy.includes('waiting') && !o.standbySeenAt);
     if (!uncovered.length) return;
-    const text = renderNotice({ kind: 'waiting', count: uncovered.length, silenceClass: cls, framework: incident.framework, action: null, outcome: null, ...(waitingReason ? { waitingReason } : {}) });
-    const sent = await this.deliverNotice(platform, key, text);
-    if ('reason' in sent) { this.log({ event: 'notice-undelivered', incident: incident.id, kind: 'waiting', reason: sent.reason }); return; }
-    const id = sent.id;
-    this.d.store.markCovered(uncovered.map((o) => o.id), 'waiting');
-    this.log({ event: 'notice-sent', incident: incident.id, kind: 'waiting', class: cls, covered: uncovered.length });
-    this.d.store.appendNotice(incident.id, { kind: 'waiting', revision: `waiting|${cls}`, messageId: id, at: this.now(), covered: uncovered.map((o) => o.id) });
+    const render: PendingNoticeRender = { silenceClass: cls, ...(waitingReason ? { waitingReason } : {}) };
+    // A waiting notice already in flight carries on through its record (its retry re-renders it).
+    const fresh = this.d.store.getIncident(incident.id) ?? incident;
+    if (fresh.pending?.waiting) { this.updatePendingRender(fresh, 'waiting', `waiting|${cls}`, render); return; }
+    await this.firstSend(platform, key, fresh, 'waiting', `waiting|${cls}`, render);
   }
 
   private async sendStatus(platform: ConversationPlatform, key: string, incident: Incident, open: Obligation[],
@@ -380,16 +421,486 @@ export class NeverSilentWatcher {
       button = { text: ASK_BUTTON_TEXT(s.target), data: askCallbackData(nonce) };
       this.d.store.updateIncident(incident.id, { ask: { nonce, state: 'open', sentAt: this.now(), target: s.target } });
     }
+    void count; void button;
+    const render: PendingNoticeRender = { silenceClass: s.silenceClass, action: s.action, outcome: s.outcome, target: s.target, ...(s.askReason ? { askReason: s.askReason } : {}) };
+    const latest = this.d.store.getIncident(incident.id) ?? fresh;
+    // A newer revision replaces a pending status notice, keeping its attempts and first-attempt time (§2.1).
+    if (latest.pending?.status) { this.updatePendingRender(latest, 'status', revision, render); return; }
+    await this.firstSend(platform, key, latest, 'status', revision, render);
+  }
+
+  // ── Delivery: retry, park, second route, one outcome (never-silent-notice-delivery) ──
+
+  private sweepStartedAt = 0;
+  private readonly lateTriesThisSweep = new Map<ConversationPlatform, number>();
+  /** Transport failures per platform (in memory: a restart clears the brake, which only speeds routing). */
+  private readonly brakeFailures = new Map<ConversationPlatform, Array<{ at: number; key: string }>>();
+  private readonly brakeSetAt = new Map<ConversationPlatform, number>();
+  private readonly platformOkAt = new Map<ConversationPlatform, number>();
+  /** Notices that became push-bound during this sweep: sent as one batch at its end. */
+  private readonly pushBound: Array<{ incidentId: string; kind: 'waiting' | 'status' }> = [];
+  private readonly reported = new Set<string>();
+
+  /** A reader-visible send on this platform succeeded (egress hook): the channel works. */
+  onPlatformSendOk(platform: ConversationPlatform): void {
+    this.platformOkAt.set(platform, this.now());
+    if (this.brakeSetAt.has(platform)) {
+      this.brakeSetAt.delete(platform);
+      this.brakeFailures.delete(platform);
+      this.log({ event: 'brake-cleared', platform, by: 'send-ok' });
+    }
+  }
+
+  /** Is the per-platform brake set? Clears itself after BRAKE_AUTO_CLEAR_MS. */
+  brakeSet(platform: ConversationPlatform): boolean {
+    const at = this.brakeSetAt.get(platform);
+    if (at === undefined) return false;
+    if (this.now() - at >= BRAKE_AUTO_CLEAR_MS) {
+      this.brakeSetAt.delete(platform);
+      this.brakeFailures.delete(platform);
+      this.log({ event: 'brake-cleared', platform, by: 'timeout' });
+      return false;
+    }
+    return true;
+  }
+
+  private noteSendResult(platform: ConversationPlatform, key: string, reason: string | null): void {
+    if (reason === null) { this.onPlatformSendOk(platform); return; }
+    if (!TRANSPORT_REASONS(reason)) return;
+    const t = this.now();
+    const list = (this.brakeFailures.get(platform) ?? []).filter((f) => t - f.at < BRAKE_WINDOW_MS);
+    list.push({ at: t, key });
+    this.brakeFailures.set(platform, list);
+    const distinct = new Set(list.map((f) => f.key)).size;
+    if (distinct >= BRAKE_FAILURES && !this.brakeSetAt.has(platform)) {
+      this.brakeSetAt.set(platform, t);
+      this.log({ event: 'brake-set', platform, failures: list.length });
+    }
+  }
+
+  private renderPending(incident: Incident, p: Pick<PendingNotice, 'kind' | 'revision' | 'render'>, open: Obligation[]): { text: string; covered: Obligation[]; button?: { text: string; data: string } } | null {
+    if (p.kind === 'waiting') {
+      const covered = open.filter((o) => !o.coveredBy.includes('waiting') && !o.standbySeenAt);
+      if (!covered.length) return null;
+      const text = renderNotice({ kind: 'waiting', count: covered.length, silenceClass: p.render.silenceClass, framework: incident.framework, action: null, outcome: null,
+        ...(p.render.waitingReason ? { waitingReason: p.render.waitingReason } : {}) });
+      return { text, covered };
+    }
+    const alreadySent = incident.notices.some((n) => n.kind === 'status' && n.revision === p.revision);
+    const uncovered = open.filter((o) => !o.coveredBy.includes('status'));
+    if (!open.length || (alreadySent && !uncovered.length)) return null;
+    const count = alreadySent ? uncovered.length : open.length;
+    let button: { text: string; data: string } | undefined;
+    if (p.render.action === 'ask-fallback' && p.render.target && incident.ask?.state === 'open') {
+      button = { text: ASK_BUTTON_TEXT(p.render.target), data: askCallbackData(incident.ask.nonce) };
+    }
     const text = renderNotice({
-      kind: 'status', count, silenceClass: s.silenceClass, framework: fresh.framework, action: s.action, outcome: s.outcome,
-      target: s.target, repairStarted: this.safe(() => this.d.repairStarted(fresh.accountId), false), askReason: s.askReason,
+      kind: 'status', count, silenceClass: p.render.silenceClass, framework: incident.framework, action: (p.render.action ?? null) as NeverSilentAction,
+      outcome: p.render.outcome ?? null, target: p.render.target ?? null, repairStarted: this.safe(() => this.d.repairStarted(incident.accountId), false), askReason: p.render.askReason,
     });
-    const sent = await this.deliverNotice(platform, key, text, button);
-    if ('reason' in sent) { this.log({ event: 'notice-undelivered', incident: incident.id, kind: 'status', revision, reason: sent.reason }); return; }
-    const id = sent.id;
-    this.d.store.markCovered(open.map((o) => o.id), 'status');
-    this.log({ event: 'notice-sent', incident: incident.id, kind: 'status', revision, covered: open.length, ask: !!button });
-    this.d.store.appendNotice(incident.id, { kind: 'status', revision, messageId: id, at: this.now(), covered: open.map((o) => o.id) });
+    return { text, covered: open, ...(button ? { button } : {}) };
+  }
+
+  private updatePendingRender(incident: Incident, kind: 'waiting' | 'status', revision: string, render: PendingNoticeRender): void {
+    const p = incident.pending?.[kind];
+    if (!p || (p.revision === revision && JSON.stringify(p.render) === JSON.stringify(render))) return;
+    // Keeps attempts and first-attempt time: a flipping revision never restarts the budget (§2.1).
+    p.revision = revision; p.render = render;
+    this.d.store.commit();
+    this.log({ event: 'notice-revised', incident: incident.id, kind, revision });
+  }
+
+  private async firstSend(platform: ConversationPlatform, key: string, incident: Incident, kind: 'waiting' | 'status', revision: string, render: PendingNoticeRender): Promise<void> {
+    const open = this.d.store.openFor(platform, key);
+    const r = this.renderPending(incident, { kind, revision, render }, open);
+    if (!r) return;
+    const noticeKey = this.d.store.nextNoticeKey(incident.id, kind);
+    // The brake also covers first attempts: a backlog during an outage goes straight to the push (§2.2).
+    if (this.brakeSet(platform)) {
+      const p = this.newPending(noticeKey, kind, revision, render, r.covered, 'platform-degraded');
+      p.conversation.attempts = 0; p.conversation.state = 'parked'; p.conversation.parkedByBrake = true;
+      this.setPending(incident.id, kind, p);
+      this.log({ event: 'notice-parked', incident: incident.id, kind, reason: 'platform-degraded' });
+      this.becomePushBound(incident.id, kind);
+      return;
+    }
+    // Intent before dispatch (§2.1): the record exists before the first send goes out.
+    const p = this.newPending(noticeKey, kind, revision, render, r.covered, 'in-flight');
+    this.setPending(incident.id, kind, p);
+    const sent = await this.deliverNotice(platform, key, r.text, r.button);
+    if (!('reason' in sent)) {
+      this.noteSendResult(platform, key, null);
+      this.markDelivered(incident, kind, revision, r.covered, sent.id);
+      this.writeOutcome(incident.id, kind, noticeKey, 'fired', 'notice-sent', { kind, attempts: 1, late: false, covered: r.covered.length });
+      this.setPending(incident.id, kind, undefined);
+      return;
+    }
+    this.noteSendResult(platform, key, sent.reason);
+    this.d.store.delivery().counters.firstAttemptFailures++;
+    this.d.store.commit();
+    this.log({ event: 'notice-undelivered', incident: incident.id, kind, revision, reason: sent.reason, attempt: 1 });
+    this.afterFailedAttempt(incident.id, kind, sent.reason);
+  }
+
+  private newPending(noticeKey: string, kind: 'waiting' | 'status', revision: string, render: PendingNoticeRender, covered: Obligation[], reason: string): PendingNotice {
+    const t = this.now();
+    return {
+      noticeKey, kind, revision, render, obligations: covered.map((o) => o.id),
+      conversation: { state: 'retrying', attempts: 1, firstAttemptAt: t, nextAttemptAt: t, lastAttemptAt: t, lastReason: reason },
+      phone: { state: 'none' },
+    };
+  }
+
+  private setPending(incidentId: string, kind: 'waiting' | 'status', p: PendingNotice | undefined): void {
+    const inc = this.d.store.getIncident(incidentId);
+    if (!inc) return;
+    const pending = { ...(inc.pending ?? {}) };
+    if (p) pending[kind] = p; else delete pending[kind];
+    this.d.store.updateIncident(incidentId, { pending });
+  }
+
+  private markDelivered(incident: Incident, kind: 'waiting' | 'status', revision: string, covered: Obligation[], messageId: string): void {
+    this.d.store.markCovered(covered.map((o) => o.id), kind);
+    this.d.store.appendNotice(incident.id, { kind, revision, messageId, at: this.now(), covered: covered.map((o) => o.id) });
+    this.log({ event: 'notice-sent', incident: incident.id, kind, revision, covered: covered.length });
+  }
+
+  /** After a failed conversation attempt: schedule the next quick try, or park and route (§2.2). */
+  private afterFailedAttempt(incidentId: string, kind: 'waiting' | 'status', reason: string): void {
+    const inc = this.d.store.getIncident(incidentId);
+    const p = inc?.pending?.[kind];
+    if (!inc || !p) return;
+    const c = p.conversation;
+    c.lastReason = reason; c.lastAttemptAt = this.now();
+    if (reason === 'held-quiet' && !this.reported.has('held-quiet')) {
+      this.reported.add('held-quiet');
+      this.safe(() => this.d.reportDegradation?.('NeverSilent.heldQuiet', 'a never-silent notice was held as quiet; the never-silent floor was missed'), undefined);
+    }
+    if (reason === 'target-gone') {
+      // A deleted topic is never tried again; the push below is a courtesy (§2.2). Its messages are covered
+      // for this kind here, so the regular sweep does not start the same notice again.
+      c.state = 'gone';
+      this.d.store.markCovered(p.obligations, kind);
+      this.log({ event: 'notice-parked', incident: incidentId, kind, reason });
+      this.becomePushBound(incidentId, kind);
+      return;
+    }
+    if (c.state === 'parked') {
+      c.lateSpacingMs = Math.min((c.lateSpacingMs ?? LATE_SPACING_START_MS) * 2, LATE_SPACING_MAX_MS);
+      c.nextAttemptAt = this.now() + c.lateSpacingMs;
+      this.d.store.commit();
+      return;
+    }
+    const quick = !NON_RETRYABLE.has(reason) && (reason === 'no-adapter' ? c.attempts < 2 : c.attempts <= QUICK_RETRY_GAPS_MS.length);
+    if (quick) {
+      c.nextAttemptAt = this.now() + (reason === 'no-adapter' ? NO_ADAPTER_WAIT_MS : QUICK_RETRY_GAPS_MS[c.attempts - 1]!);
+      this.d.store.commit();
+      return;
+    }
+    c.state = 'parked';
+    c.lateSpacingMs = LATE_SPACING_START_MS;
+    c.nextAttemptAt = this.now() + LATE_SPACING_START_MS;
+    this.d.store.commit();
+    this.log({ event: 'notice-parked', incident: incidentId, kind, reason });
+    this.becomePushBound(incidentId, kind);
+  }
+
+  /** Decide the phone route for a parked or non-retryable notice (§2.3). */
+  private becomePushBound(incidentId: string, kind: 'waiting' | 'status'): void {
+    const inc = this.d.store.getIncident(incidentId);
+    const p = inc?.pending?.[kind];
+    if (!inc || !p || p.phone.state !== 'none') return;
+    const reason = p.conversation.lastReason;
+    // A deleted topic: its own outcome whatever the push does (the push is a courtesy).
+    if (reason === 'target-gone') this.writeOutcome(incidentId, kind, p.noticeKey, 'held', 'notice-target-gone', { kind, lastReason: reason });
+    // A slow but working session never buzzes a phone (parent §3.4).
+    if (kind === 'waiting' && p.render.silenceClass === 'working-slow' && !p.render.waitingReason) {
+      p.phone = { state: 'suppressed', reason: 'working-slow', at: this.now() };
+      this.d.store.commit();
+      this.writeOutcome(incidentId, kind, p.noticeKey, 'held', 'notice-slow-not-routed', { kind, lastReason: reason });
+      return;
+    }
+    p.phone = { state: 'dispatching', pushBoundAt: this.now() };
+    this.d.store.commit();
+    this.pushBound.push({ incidentId, kind });
+  }
+
+  /** Re-try due notices, under each conversation's lock (§2.2 "Retries run outside judging"). */
+  private async retryDue(): Promise<void> {
+    for (const inc of this.d.store.incidentsWithPending()) {
+      const k = `${inc.platform}:${inc.conversationKey}`;
+      if (this.inflight.has(k)) continue;
+      this.inflight.add(k);
+      try { await this.withLock(k, () => this.retryIncident(inc.id)); }
+      catch (err) { this.log({ event: 'retry-failed', incident: inc.id, error: String(err) }); }
+      finally { this.inflight.delete(k); }
+    }
+  }
+
+  private async retryIncident(incidentId: string): Promise<void> {
+    for (const kind of ['status', 'waiting'] as const) {
+      const inc = this.d.store.getIncident(incidentId);
+      const p = inc?.pending?.[kind];
+      if (!inc || inc.closedAt || !p) continue;
+      const { platform, conversationKey: key } = inc;
+      // A finished record (deleted topic, or handed off) stays on the incident until its messages close, so the
+      // regular sweep finds it and never starts the same notice again; it is not tried again.
+      if (p.conversation.state === 'gone' && p.conversation.handedOff
+        && !this.safe(() => this.d.handedOff?.(platform, key) ?? false, false)) {
+        // The other machine no longer provably holds it (gone dark, or it came back): this machine speaks again.
+        this.d.store.uncover(p.obligations, kind);
+        this.setPending(inc.id, kind, undefined);
+        this.log({ event: 'hand-off-undone', incident: inc.id, kind });
+        continue;
+      }
+      if (p.conversation.state === 'gone' && p.phone.state !== 'dispatching') continue;
+      if (this.safe(() => this.d.handedOff?.(platform, key) ?? false, false)) {
+        if (!p.outcome) this.writeOutcome(inc.id, kind, p.noticeKey, 'held', 'notice-handed-off', { kind });
+        // "Sends nothing" (§2.3): covered for its kind here, and the record kept as finished.
+        this.d.store.markCovered(p.obligations, kind);
+        p.conversation.state = 'gone';
+        p.conversation.handedOff = true;
+        if (p.phone.state === 'dispatching') p.phone = { ...p.phone, state: 'suppressed', reason: 'handed-off' };
+        this.d.store.commit();
+        this.log({ event: 'notice-dropped', incident: inc.id, kind, reason: 'handed-off' });
+        continue;
+      }
+      const open = this.d.store.openFor(platform, key);
+      const r = this.renderPending(inc, p, open);
+      if (!r) {
+        this.setPending(inc.id, kind, undefined);
+        this.log({ event: 'notice-dropped', incident: inc.id, kind, reason: open.length ? 'covered' : 'answered' });
+        continue;
+      }
+      // Phone route re-checks: an unrouted notice whose push may now work; a push not ready yet.
+      if (p.phone.state === 'unrouted') {
+        // Only a change from not-ready to ready re-tries the push: an unrouted result while "ready" never loops.
+        const ready = this.safe(() => this.d.pushReadiness?.() ?? false, false);
+        if (ready && p.phone.readyWhenUnrouted === false) {
+          p.phone = { state: 'dispatching', pushBoundAt: this.now(), reason: 'readiness-recheck' };
+          this.d.store.commit();
+          this.pushBound.push({ incidentId: inc.id, kind });
+        } else if (p.phone.readyWhenUnrouted !== ready) {
+          p.phone.readyWhenUnrouted = ready;
+          this.d.store.commit();
+        }
+      }
+      // A notice routed to the phone whose batch was never persisted (a restart mid-sweep) is routed again.
+      if (p.phone.state === 'dispatching' && !this.pushBound.some((b) => b.incidentId === inc.id && b.kind === kind)) {
+        const live = p.phone.dispatchId ? this.d.store.delivery().batches.some((b) => b.dispatchId === p.phone.dispatchId && !b.result) : false;
+        if (!live) this.pushBound.push({ incidentId: inc.id, kind });
+      }
+      const c = p.conversation;
+      if (c.state === 'delivered' || c.state === 'gone') continue;
+      const t = this.now();
+      let due = c.nextAttemptAt <= t;
+      if (c.state === 'parked') {
+        const brakeOn = this.brakeSet(platform);
+        if (c.parkedByBrake && !brakeOn) due = true;
+        const okAt = this.platformOkAt.get(platform);
+        if (!due && okAt !== undefined && okAt > c.lastAttemptAt && t - c.lastAttemptAt >= LATE_SPACING_START_MS) due = true;
+        if (brakeOn) due = false;
+        if (due) {
+          const n = this.lateTriesThisSweep.get(platform) ?? 0;
+          if (n >= LATE_ATTEMPTS_PER_PLATFORM_PER_SWEEP) continue;
+          this.lateTriesThisSweep.set(platform, n + 1);
+        }
+      } else if (this.brakeSet(platform)) {
+        // Quick retries skip while the brake is set: park and route now (§2.2).
+        c.state = 'parked'; c.parkedByBrake = true; c.lateSpacingMs = LATE_SPACING_START_MS;
+        c.nextAttemptAt = t + LATE_SPACING_START_MS; c.lastReason = 'platform-degraded';
+        this.d.store.commit();
+        this.becomePushBound(inc.id, kind);
+        continue;
+      }
+      if (!due) continue;
+      c.attempts += 1; c.lastAttemptAt = t; c.parkedByBrake = false;
+      this.d.store.commit(); // intent before dispatch (§2.1)
+      const sent = await this.deliverNotice(platform, key, r.text, r.button);
+      if (!('reason' in sent)) {
+        this.noteSendResult(platform, key, null);
+        const latest = this.d.store.getIncident(inc.id) ?? inc;
+        this.markDelivered(latest, kind, p.revision, r.covered, sent.id);
+        const lp = latest.pending?.[kind] ?? p;
+        if (!lp.outcome) this.writeOutcome(inc.id, kind, p.noticeKey, 'fired', 'notice-sent', { kind, attempts: c.attempts, late: c.state === 'parked' });
+        else { this.d.store.delivery().counters.lateDelivered++; this.d.store.commit(); }
+        // The conversation got it; a push still in flight keeps its own result.
+        if (lp.phone.state === 'dispatching') { lp.conversation.state = 'delivered'; this.d.store.commit(); }
+        else this.setPending(inc.id, kind, undefined);
+        continue;
+      }
+      this.noteSendResult(platform, key, sent.reason);
+      this.log({ event: 'notice-retry-failed', incident: inc.id, kind, reason: sent.reason, attempt: c.attempts });
+      this.afterFailedAttempt(inc.id, kind, sent.reason);
+    }
+  }
+
+  /** Send this sweep's push-bound notices as one batch (§2.3). */
+  private async dispatchPushBatch(): Promise<void> {
+    if (!this.pushBound.length) return;
+    const bound = this.pushBound.splice(0);
+    const t = this.now();
+    const d = this.d.store.delivery();
+    const day = new Date(t).toISOString().slice(0, 10);
+    if (d.daily.day !== day) d.daily = { day, count: 0 };
+    const members: PushBatch['members'] = [];
+    for (const b of bound) {
+      const inc = this.d.store.getIncident(b.incidentId);
+      const p = inc?.pending?.[b.kind];
+      if (!inc || !p || p.phone.state !== 'dispatching') continue;
+      if (this.safe(() => this.d.handedOff?.(inc.platform, inc.conversationKey) ?? false, false)) continue; // next retry pass closes it
+      const ck = `${inc.platform}:${inc.conversationKey}`;
+      const brake = this.brakeSet(inc.platform);
+      const prior = d.pushes[ck] ?? (brake ? d.pushes[`outage:${inc.platform}`] : undefined);
+      if (prior && t - prior.at < PUSH_PER_CONVERSATION_WINDOW_MS && prior.dispatchId !== undefined) {
+        const earlier = d.batches.find((x) => x.dispatchId === prior.dispatchId);
+        if (earlier && !earlier.result) { this.pushBound.push(b); continue; } // wait for its result
+        if (earlier?.result?.outcome === 'unrouted') {
+          p.phone = { state: 'unrouted', dispatchId: prior.dispatchId, at: t, reason: earlier.result.reason ?? 'earlier-unrouted', readyWhenUnrouted: this.safe(() => this.d.pushReadiness?.() ?? false, false) };
+          this.d.store.commit();
+          this.writeOutcome(inc.id, b.kind, p.noticeKey, 'error', 'notice-unrouted', { kind: b.kind, lastReason: p.conversation.lastReason, routeReason: p.phone.reason ?? null });
+          continue;
+        }
+        p.phone = { state: 'suppressed', dispatchId: prior.dispatchId, at: t, reason: 'recent-push' };
+        this.d.store.commit();
+        this.writeOutcome(inc.id, b.kind, p.noticeKey, 'held', 'notice-owner-suppressed', { kind: b.kind, lastReason: p.conversation.lastReason });
+        continue;
+      }
+      members.push({ incidentId: inc.id, kind: b.kind, noticeKey: p.noticeKey, platform: inc.platform, conversationKey: inc.conversationKey });
+    }
+    if (!members.length) return;
+    if (d.daily.count >= PUSH_DAILY_CEILING) {
+      for (const m of members) {
+        const p = this.d.store.getIncident(m.incidentId)?.pending?.[m.kind];
+        if (!p) continue;
+        p.phone = { state: 'over-ceiling', at: t, reason: 'daily-ceiling' };
+        this.d.store.commit();
+        this.writeOutcome(m.incidentId, m.kind, p.noticeKey, 'error', 'notice-unrouted', { kind: m.kind, lastReason: p.conversation.lastReason, routeReason: 'daily-ceiling' });
+      }
+      return;
+    }
+    const platforms = new Set(members.map((m) => m.platform));
+    const outage = platforms.size === 1 && this.brakeSet(members[0]!.platform) ? members[0]!.platform : undefined;
+    const batch: PushBatch = { dispatchId: crypto.randomBytes(8).toString('hex'), createdAt: t, members, ...(outage ? { platformOutage: outage } : {}) };
+    // Persist the batch and its records before sending (crash-safe, §2.3).
+    d.batches.push(batch);
+    d.daily.count += 1;
+    for (const m of members) {
+      d.pushes[`${m.platform}:${m.conversationKey}`] = { at: t, dispatchId: batch.dispatchId };
+      const p = this.d.store.getIncident(m.incidentId)?.pending?.[m.kind];
+      if (p) p.phone = { ...p.phone, state: 'dispatching', dispatchId: batch.dispatchId };
+    }
+    if (outage) d.pushes[`outage:${outage}`] = { at: t, dispatchId: batch.dispatchId };
+    this.d.store.commit();
+    await this.sendBatch(batch, false);
+  }
+
+  /** Boot: a batch persisted but never resolved is sent again with the same dispatch id (§2.3). */
+  private async replayUnfinishedBatches(): Promise<void> {
+    const d = this.d.store.delivery();
+    for (const b of d.batches.filter((x) => !x.result)) {
+      if (this.replayed.has(b.dispatchId)) continue;
+      this.replayed.add(b.dispatchId);
+      await this.sendBatch(b, true);
+    }
+  }
+  private readonly replayed = new Set<string>();
+
+  private async sendBatch(batch: PushBatch, replay: boolean): Promise<void> {
+    let r: OwnerPushResult;
+    if (!this.d.notifyOwner) r = { outcome: 'unrouted', reason: 'no-push-route' };
+    else {
+      r = await this.withDeadline(this.safeAsync(() => this.d.notifyOwner!(batch), { outcome: 'unconfirmed', reason: 'push-threw' } as OwnerPushResult),
+        PUSH_DISPATCH_DEADLINE_MS, { outcome: 'unconfirmed', reason: 'push-deadline' });
+    }
+    // A deduped send cannot say what the first one achieved: never counted as accepted (§2.3).
+    if (r.outcome === 'accepted' && r.reason === 'deduped') r = { outcome: 'unconfirmed', reason: replay ? 'replay-deduped' : 'deduped' };
+    const t = this.now();
+    const notReady = r.outcome === 'unrouted' && r.reason === 'push-not-ready';
+    const d = this.d.store.delivery();
+    if (notReady) {
+      // Not an outcome at first: tried again next sweep, until the 10-minute cutoff (§2.3).
+      let anyLeft = false;
+      for (const m of batch.members) {
+        const p = this.d.store.getIncident(m.incidentId)?.pending?.[m.kind];
+        if (!p || p.outcome) continue;
+        if (t - (p.phone.pushBoundAt ?? t) >= PUSH_NOT_READY_CUTOFF_MS) {
+          p.phone = { ...p.phone, state: 'unrouted', at: t, reason: 'push-not-ready', readyWhenUnrouted: false };
+          this.d.store.commit();
+          this.writeOutcome(m.incidentId, m.kind, p.noticeKey, 'error', 'notice-unrouted', { kind: m.kind, lastReason: p.conversation.lastReason, routeReason: 'push-not-ready' });
+        } else anyLeft = true;
+      }
+      if (anyLeft) { this.replayed.delete(batch.dispatchId); return; } // stays unfinished: replayed next sweep
+    }
+    batch.result = { outcome: r.outcome, ...(r.reason ? { reason: r.reason } : {}), at: t };
+    if (r.outcome === 'unrouted') {
+      // An unrouted push must not suppress the readiness re-check for its conversations.
+      for (const m of batch.members) {
+        const k = `${m.platform}:${m.conversationKey}`;
+        if (d.pushes[k]?.dispatchId === batch.dispatchId) delete d.pushes[k];
+      }
+      d.daily.count = Math.max(0, d.daily.count - 1);
+    }
+    this.d.store.commit();
+    this.log({ event: 'push-result', dispatchId: batch.dispatchId, members: batch.members.length, outcome: r.outcome, reason: r.reason ?? null, replay });
+    for (const m of batch.members) {
+      const inc = this.d.store.getIncident(m.incidentId);
+      const p = inc?.pending?.[m.kind];
+      if (!p || p.noticeKey !== m.noticeKey) continue;
+      p.phone = { ...p.phone, state: r.outcome, at: t, ...(r.reason ? { reason: r.reason } : {}),
+        ...(r.outcome === 'unrouted' ? { readyWhenUnrouted: this.safe(() => this.d.pushReadiness?.() ?? false, false) } : {}) };
+      this.d.store.commit();
+      if (p.outcome) {
+        if (r.outcome === 'accepted' && p.outcome.kind !== 'notice-target-gone') { d.counters.lateTold++; this.d.store.commit(); }
+      } else {
+        const reasonFor = { accepted: 'notice-owner-told', queued: 'notice-owner-queued', fanned: 'notice-owner-fanned', unconfirmed: 'notice-owner-fanned', unrouted: 'notice-unrouted' } as const;
+        this.writeOutcome(m.incidentId, m.kind, p.noticeKey, r.outcome === 'unrouted' ? 'error' : 'held', reasonFor[r.outcome],
+          { kind: m.kind, lastReason: p.conversation.lastReason, routeReason: r.reason ?? null, dispatchId: batch.dispatchId });
+      }
+      // Nothing left to do on either route: the record is finished.
+      // Delivered on both routes: finished. A `gone` record is kept (see retryIncident) until its messages close.
+      if (p.conversation.state === 'delivered') this.setPending(m.incidentId, m.kind, undefined);
+    }
+  }
+
+  /**
+   * Record a notice's one outcome (immutable) and its evidence row atomically, then append the row
+   * and clear the outbox entry (§2.4). A crash can repeat a row (same subject), never lose one.
+   */
+  private writeOutcome(incidentId: string, kind: 'waiting' | 'status' | null, noticeKey: string, evKind: OutcomeRow['kind'], reason: string, ctx: Record<string, string | number | boolean | null>): void {
+    const d = this.d.store.delivery();
+    if (kind) {
+      const p = this.d.store.getIncident(incidentId)?.pending?.[kind];
+      if (p?.outcome) return;
+      if (p) p.outcome = { kind: reason, at: this.now() };
+    }
+    const row: OutcomeRow = { subject: noticeKey, kind: evKind, reason, context: { incident: incidentId, ...ctx } };
+    d.evidenceOutbox.push(row);
+    const day = new Date(this.now()).toISOString().slice(0, 10);
+    const bucket = (d.outcomeDays[day] ??= {});
+    bucket[reason] = (bucket[reason] ?? 0) + 1;
+    this.d.store.commit();
+    this.log({ event: 'notice-outcome', incident: incidentId, noticeKey, outcome: reason });
+    this.flushEvidenceOutbox();
+  }
+
+  private flushEvidenceOutbox(): void {
+    const d = this.d.store.delivery();
+    if (!d.evidenceOutbox.length) return;
+    const rows = [...d.evidenceOutbox];
+    for (const row of rows) {
+      try { this.d.recordOutcome?.(row); } catch { return; /* @silent-fallback-ok — the row stays in the outbox and is appended on the next sweep */ }
+      d.evidenceOutbox.splice(d.evidenceOutbox.indexOf(row), 1);
+    }
+    this.d.store.commit();
+  }
+
+  private withDeadline<T>(p: Promise<T>, ms: number, onTimeout: T): Promise<T> {
+    return new Promise<T>((resolve) => {
+      const timer = setTimeout(() => resolve(onTimeout), ms);
+      (timer as { unref?: () => void }).unref?.();
+      p.then((v) => { clearTimeout(timer); resolve(v); }, () => { clearTimeout(timer); resolve(onTimeout); });
+    });
   }
 
   // ── The one-tap ask (Frontloaded Decision 2) ────────────────────────────────
@@ -462,7 +973,14 @@ export class NeverSilentWatcher {
   /** Send one notice and name why it did not go out, as a bounded label (CMT-2078). Never throws. */
   private async deliverNotice(platform: ConversationPlatform, key: string, text: string, button?: { text: string; data: string }): Promise<{ id: string } | { reason: string }> {
     try {
-      const r = await this.d.sendNotice(platform, key, text, button);
+      // A 15-second deadline (§2.2); a send that throws keeps its own error name below.
+      const timeout = Symbol('timeout');
+      const r = await new Promise<Awaited<ReturnType<NeverSilentDeps['sendNotice']>> | typeof timeout>((resolve, reject) => {
+        const timer = setTimeout(() => resolve(timeout), NOTICE_SEND_DEADLINE_MS);
+        (timer as { unref?: () => void }).unref?.();
+        this.d.sendNotice(platform, key, text, button).then((v) => { clearTimeout(timer); resolve(v); }, (e) => { clearTimeout(timer); reject(e); });
+      });
+      if (r === timeout) return { reason: 'threw:TimeoutError' };
       if (typeof r === 'string' && r) return { id: r };
       if (r && typeof r === 'object') return { reason: NOTICE_UNDELIVERED_REASONS.has(r.undelivered) ? r.undelivered : 'unknown-reason' };
       return { reason: 'no-receipt' };

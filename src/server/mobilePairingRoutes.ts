@@ -66,7 +66,8 @@ import { ownMachineId } from '../core/localOwnerTicket.js';
 import type { RouteContext } from './routes.js';
 import { MobileOwnNames, normalizeRequestHost, type TailscaleExec } from '../core/MobileOwnNames.js';
 import { MobileChatRequestStore, payloadHash, requestIdAgeOk, requestIdTime } from '../core/MobileChatRequests.js';
-import type { MobilePushService, PushTrigger } from '../core/MobilePush.js';
+import type { MobilePushService, PushTrigger, InfoSubject } from '../core/MobilePush.js';
+import { INFO_SUBJECT_TEXT } from '../core/MobilePush.js';
 import { detectOutboundCredential } from '../messaging/outbound-credential-guard.js';
 import { PairingInviteTelegram } from '../threadline/PairingInviteTelegram.js';
 import { APP_CONVERSATION_KEY_PATTERN, derivedEventId, hideCredentialSpans, removeAuthorityTokens } from '../core/appConversationText.js';
@@ -2219,6 +2220,8 @@ export function createMobilePairingRouter(svc: MobilePairingService, deps: Mobil
       ...(conversationKey ? { conversationKey } : {}),
       ...(conversationKey && typeof b.messageId === 'string' && /^[a-z0-9._:-]{1,128}$/.test(b.messageId) ? { messageId: b.messageId } : {}),
       ...(typeof b.priority === 'string' ? { priority: b.priority.slice(0, 20) } : {}),
+      // An information notice from a peer (never-silent-notice-delivery §2.3): fixed wording looked up here.
+      ...(kind === 'notice' && typeof b.infoSubject === 'string' && Object.prototype.hasOwnProperty.call(INFO_SUBJECT_TEXT, b.infoSubject) ? { infoSubject: b.infoSubject as InfoSubject } : {}),
     };
     res.status(202).json({ accepted: true });
     void svc.push.receive(trig, true).catch((err) => deps.reportDegradation?.('MobilePush.receive', err)); // @silent-fallback-ok — reported through DegradationReporter

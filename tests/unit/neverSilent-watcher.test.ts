@@ -249,7 +249,7 @@ describe('NeverSilentWatcher', () => {
     expect(h.sent.at(-1)!.text).not.toContain('moved this conversation');
   });
 
-  it('a failed notice send leaves the message uncovered so the next tick retries', async () => {
+  it('a failed notice send leaves the message uncovered and is retried after its 30-second backoff (never-silent-notice-delivery §2.2)', async () => {
     let fail = true;
     const sent: string[] = [];
     const h = harness({ sendNotice: async (_p, _k, text) => { if (fail) return null; sent.push(text); return '1'; } }, { judge: false });
@@ -258,6 +258,9 @@ describe('NeverSilentWatcher', () => {
     await h.w.tick();
     expect(sent).toHaveLength(0);
     fail = false;
+    await h.w.tick();
+    expect(sent).toHaveLength(0); // not on the very next sweep: the record waits its backoff
+    t += 30_000;
     await h.w.tick();
     expect(sent).toHaveLength(1);
   });

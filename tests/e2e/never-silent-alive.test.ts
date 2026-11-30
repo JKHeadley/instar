@@ -194,4 +194,33 @@ describe('never-silent conversations — production wiring', () => {
     expect(w.sent).toHaveLength(1);
     expect(w.sent[0]!.text).toMatch(/wasn't answered yet/);
   });
+
+  it('a notice that cannot be posted reaches the owner push through the production wiring, measured once (never-silent-notice-delivery)', async () => {
+    const { stateDir } = await boot();
+    const pushes: unknown[] = [];
+    const rows: Array<{ kind: string; reason: string; subject?: string }> = [];
+    const w = wiring(stateDir, {
+      sendTelegramNotice: async () => ({ undelivered: 'topic-closed' }),
+      notifyOwner: async (batch) => { pushes.push(batch); return { outcome: 'accepted' }; },
+      pushReadiness: () => true,
+      handedOff: () => false,
+      evidence: (kind, reason, _ctx, subject) => { rows.push({ kind, reason, ...(subject ? { subject } : {}) }); },
+    });
+    // The production wiring hands the watcher a real second route and the outcome recorder (not no-ops).
+    const deps = (w.ns.watcher as unknown as { d: Record<string, unknown> }).d;
+    expect(typeof deps.notifyOwner).toBe('function');
+    expect(typeof deps.recordOutcome).toBe('function');
+    expect(typeof deps.handedOff).toBe('function');
+    w.ns.observeLogged('telegram', '61', { messageId: '1', text: 'hello?', fromUser: true });
+    w.advance(121_000);
+    await w.ns.watcher.tick();
+    w.advance(30_000);
+    await w.ns.watcher.tick();
+    expect(pushes).toHaveLength(1);
+    const outcomes = rows.filter((r) => r.subject);
+    expect(outcomes).toHaveLength(1);
+    expect(outcomes[0]).toMatchObject({ kind: 'held', reason: 'notice-owner-told' });
+    // No per-attempt error rows any more.
+    expect(rows.filter((r) => r.reason === 'notice-undelivered')).toHaveLength(0);
+  });
 });

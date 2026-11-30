@@ -106,4 +106,18 @@ describe('never-silent HTTP pipeline', () => {
     expect(all.body.obligations[0]).toMatchObject({ state: 'answered' });
     expect(open.body.obligations).toHaveLength(0);
   });
+
+  it('serves the delivery summary and never the ask nonce (never-silent-notice-delivery §2.4)', async () => {
+    const h = setup(null);
+    h.ns.observeLogged('telegram', '45', { messageId: '1', text: 'hi', fromUser: true });
+    h.advance(61_000);
+    await h.ns.watcher.tick();
+    const inc = h.ns.store.snapshot().incidents[0]!;
+    h.ns.store.updateIncident(inc.id, { ask: { nonce: 'f'.repeat(24), state: 'open', sentAt: 1, target: 'codex-cli' } });
+    const res = await request(h.server.getApp()).get('/never-silent/incidents');
+    expect(res.status).toBe(200);
+    expect(res.body.delivery).toMatchObject({ counters: { firstAttemptFailures: 0 }, unfinishedBatches: 0 });
+    expect(res.body.delivery.outcomes14d['notice-sent']).toBe(1);
+    expect(JSON.stringify(res.body)).not.toContain('f'.repeat(24));
+  });
 });

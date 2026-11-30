@@ -21044,6 +21044,8 @@ export async function startServer(options: StartOptions): Promise<void> {
       const { buildNeverSilent } = await import('../monitoring/neverSilent/neverSilentWiring.js');
       const { setNeverSilentInstance } = await import('../server/neverSilentRoutes.js');
       const { sendNeverSilentTelegramNotice } = await import('../messaging/telegram-origin/OriginDeterministicSend.js');
+      const { classifyTopicSendError } = await import('../messaging/topicGone.js');
+      const { onPlatformSendOk } = await import('../messaging/platformSendOk.js');
       const { SecretStore: NsSecretStore } = await import('../core/SecretStore.js');
       // One referee provider per engine, built on first use (own breaker each); every call names its
       // account explicitly, so the referee never runs on the stuck engine's ambient login.
@@ -21133,24 +21135,85 @@ export async function startServer(options: StartOptions): Promise<void> {
         // A notice that does not go out names why, as a bounded label the watcher logs (CMT-2078).
         sendTelegramNotice: async (topicId, text, inboundMessageId, button) => {
           if (!nsTelegram) return { undelivered: 'no-adapter' };
-          const r = await sendNeverSilentTelegramNotice(nsTelegram, topicId, text, inboundMessageId, button ? [button] : undefined) as { recorded?: boolean; messageId?: number };
+          let r: { recorded?: boolean; messageId?: number };
+          try {
+            r = await sendNeverSilentTelegramNotice(nsTelegram, topicId, text, inboundMessageId, button ? [button] : undefined) as { recorded?: boolean; messageId?: number };
+          } catch (err) {
+            // never-silent-notice-delivery §2.2: name a per-chat answer here; anything else stays a thrown error.
+            const cls = classifyTopicSendError(err instanceof Error ? err.message : String(err));
+            if (cls === 'thread-gone') return { undelivered: 'target-gone' };
+            if (cls === 'topic-closed') return { undelivered: 'topic-closed' };
+            if (cls === 'chat-not-found') {
+              DegradationReporter.getInstance().report({ feature: 'NeverSilent.chatNotFound', primary: 'post a never-silent notice in the conversation',
+                fallback: 'the notice goes to the owner\'s phone instead', reason: 'Telegram answered "chat not found" (the bot may have been removed from the group)',
+                impact: 'Notices cannot be posted in that chat until the bot is back in it.' });
+              return { undelivered: 'chat-not-found' };
+            }
+            throw err;
+          }
           if (r && r.recorded === true) return { undelivered: 'held-quiet' };
           return r && typeof r.messageId === 'number' ? String(r.messageId) : { undelivered: 'no-message-id' };
         },
         sendSlackNotice: async (key, text) => {
           if (!_slackAdapter) return { undelivered: 'no-adapter' };
-          const ts = await _slackAdapter.sendToChannel(key, text);
+          let ts: string | null | undefined;
+          try { ts = await _slackAdapter.sendToChannel(key, text); }
+          catch (err) {
+            const code = (err as { code?: unknown })?.code;
+            const cls = classifyTopicSendError(typeof code === 'string' ? code : err instanceof Error ? err.message : String(err));
+            if (cls === 'topic-closed') return { undelivered: 'topic-closed' };
+            if (cls === 'chat-not-found') return { undelivered: 'chat-not-found' };
+            throw err;
+          }
           return ts || { undelivered: 'no-message-id' };
         },
-        evidence: (kind, reason, context) => {
+        evidence: (kind, reason, context, subject) => {
           const flat: Record<string, string | number | boolean | null> = {};
           for (const [k, v] of Object.entries(context)) {
             if (v === null || typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean') flat[k] = v;
           }
-          featureEvidence.record('monitoring.neverSilent', { kind, reason, context: flat });
+          featureEvidence.record('monitoring.neverSilent', { kind, reason, context: flat, ...(subject ? { subject } : {}) });
         },
+        // never-silent-notice-delivery §2.3: stop speaking only when another machine has provably taken the
+        // conversation (ownership active there, and that machine online) AND no inbound message for it is queued here.
+        handedOff: (platform, key) => {
+          try {
+            if (!_ownershipReadForDrain) return false;
+            const ownKey = platform === 'slack' ? String(slackChannelToSyntheticId(key)) : key;
+            const rec = _ownershipReadForDrain(ownKey);
+            if (!rec || rec.status !== 'active' || !rec.ownerMachineId || rec.ownerMachineId === _meshSelfId) return false;
+            // A dark owner cannot speak: only an owner this machine sees online counts (unknown ⇒ speak).
+            if (!(ws3PoolDeps?.poolMachineIds() ?? []).includes(rec.ownerMachineId)) return false;
+            if (_inboundQueue && (_inboundQueue.hasQueued(key) || _inboundQueue.hasQueued(ownKey))) return false;
+            return true;
+          } catch { return false; /* @silent-fallback-ok — default is to speak: a duplicate notice beats silence */ }
+        },
+        // Second route (§2.3): late-bound, since the push service is built inside AgentServer after this.
+        notifyOwner: async (batch) => {
+          const push = _agentServerRef?.mobilePairing?.push ?? null;
+          if (!push) return { outcome: 'unrouted', reason: 'push-not-ready' };
+          const r = await push.notifyInfo('unanswered-message', `never-silent:${batch.dispatchId}`);
+          // A deduped send cannot say what the first one achieved (§2.3): never upgraded to accepted.
+          if (r.deduped) return { outcome: 'unconfirmed', reason: 'deduped' };
+          if (r.accepted > 0) return { outcome: 'accepted' };
+          if (r.queued > 0) return { outcome: 'queued' };
+          if (r.fannedTo > 0) return { outcome: 'fanned' };
+          return { outcome: 'unrouted', reason: r.reason ?? 'no-eligible-phone' };
+        },
+        pushReadiness: () => {
+          const st = _agentServerRef?.mobilePairing?.push?.status() as { enabled?: boolean; keyConfigured?: boolean; fcmConfigured?: boolean; devices?: unknown[] } | undefined;
+          if (!st || !st.enabled) return false;
+          const phones = Array.isArray(st.devices) && st.devices.length > 0 && !!(st.keyConfigured || st.fcmConfigured);
+          const peers = (_agentServerRef?.mobilePairing?.pushPoolCtx?.resolvePeerUrls?.() ?? []).length > 0;
+          return phones || peers;
+        },
+        reportDegradation: (what, detail) => DegradationReporter.getInstance().report({ feature: what,
+          primary: 'post a never-silent notice in the conversation', fallback: 'the notice takes the second route',
+          reason: detail, impact: 'A notice was held instead of posted.' }),
       });
       setNeverSilentInstance({ store: neverSilent.store, enabled: () => nsCfg().enabled });
+      // never-silent-notice-delivery §2.2: a reader-visible send that went out tells the watcher the channel works.
+      onPlatformSendOk((platform) => { try { neverSilent.onPlatformSendOk(platform); } catch { /* @silent-fallback-ok — a signal only */ } });
       // lease-freshness-lapse-retry — count this machine's replies held at the send boundary for the lease. The
       // origin runtime boots before never-silent exists, so the recorder is assigned late (as readDetectorHealth is).
       // The conversation key follows the delivery notice: the topic for the main chat, the offset topic for the

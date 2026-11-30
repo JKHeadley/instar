@@ -54,10 +54,25 @@ export interface PushTrigger {
    * 2026-11-09: the notification detail "is terrible"). Fixed wording per subject, never caller text.
    */
   subject?: PushSubject;
+  /**
+   * An information notice (never-silent-notice-delivery §2.3): its own fixed wording, NOT an approval
+   * subject, so the approval-only filters do not apply and `instar.subject` is not set.
+   */
+  infoSubject?: InfoSubject;
   dedupeKey: string;
   priority?: string;
   sourceMachine: string;
 }
+
+/** Information notices: fixed wording, no action asked, never sent as an approval. */
+export type InfoSubject = 'unanswered-message';
+export const INFO_SUBJECT_TEXT: Record<InfoSubject, string> = {
+  'unanswered-message': "A message in one of your conversations hasn't been answered, and I couldn't post an update there.",
+};
+const isInfoSubject = (v: unknown): v is InfoSubject => typeof v === 'string' && Object.prototype.hasOwnProperty.call(INFO_SUBJECT_TEXT, v);
+
+/** What one information push achieved (never-silent-notice-delivery §2.3). */
+export interface InfoPushResult { eligible: number; accepted: number; queued: number; fannedTo: number; deduped: boolean; reason?: 'push-off' | 'no-credentials' | 'no-eligible-phone' | 'state-unreadable' }
 
 /** A notice the alert names. The device's own (caller-chosen) name is never put in an alert. */
 export type PushSubject = 'browser-approval' | 'phone-approval' | 'trust-request' | 'trust-device-change';
@@ -137,6 +152,8 @@ export interface MobilePushDeps {
    */
   canApprove?: (deviceId: string) => boolean;
   fanOut?: (t: PushTrigger) => void;
+  /** Fan out and count the peers whose POST came back ok (bounded by the caller's timeout). */
+  fanOutCounted?: (t: PushTrigger) => Promise<number>;
   reportDegradation?: (what: string, err: unknown) => void;
   now?: () => number;
   /**
@@ -264,17 +281,51 @@ export class MobilePushService {
 
   /** A trigger from this machine or a peer. Returns 'deduped' or 'accepted'. */
   async receive(t: PushTrigger, fromPeer: boolean): Promise<'deduped' | 'accepted' | 'off'> {
-    if (!this.deps.enabled()) return 'off';
+    return (await this.receiveDetailed(t, fromPeer)).status;
+  }
+
+  /**
+   * One information push to the owner's phones (never-silent-notice-delivery §2.3), with what it
+   * achieved: phones eligible, accepted by Apple/Google now, queued in a pending batch, and peers
+   * that took the fan-out. Never throws.
+   */
+  async notifyInfo(subject: InfoSubject, dedupeKey: string): Promise<InfoPushResult> {
+    const none = (reason: InfoPushResult['reason']): InfoPushResult => ({ eligible: 0, accepted: 0, queued: 0, fannedTo: 0, deduped: false, ...(reason ? { reason } : {}) });
+    if (!this.deps.enabled()) return none('push-off');
+    const trig: PushTrigger = { kind: 'notice', infoSubject: subject, dedupeKey, priority: 'HIGH', sourceMachine: this.deps.machineId };
+    let fannedTo = 0;
+    const fan = (async () => {
+      try {
+        const st = this.load();
+        if (st) { st.fanout.sent++; }
+        if (this.deps.fanOutCounted) fannedTo = await this.deps.fanOutCounted(trig);
+        else if (this.deps.fanOut) this.deps.fanOut(trig);
+      } catch (err) { this.deps.reportDegradation?.('MobilePush.fanOut', err); }
+    })();
+    let r: Awaited<ReturnType<MobilePushService['receiveDetailed']>>;
+    try { r = await this.receiveDetailed(trig, false); }
+    catch (err) { this.deps.reportDegradation?.('MobilePush.receive', err); r = { status: 'off', eligible: 0, accepted: 0, queued: 0, noCredentials: false }; }
+    await fan;
+    const out: InfoPushResult = { eligible: r.eligible, accepted: r.accepted, queued: r.queued, fannedTo, deduped: r.status === 'deduped' };
+    if (r.status === 'off') out.reason = this.load() ? 'push-off' : 'state-unreadable';
+    else if (r.status === 'accepted' && r.accepted + r.queued === 0) out.reason = r.eligible === 0 ? 'no-eligible-phone' : r.noCredentials ? 'no-credentials' : undefined;
+    return out;
+  }
+
+  /** `receive` with the per-device result. */
+  private async receiveDetailed(t: PushTrigger, fromPeer: boolean): Promise<{ status: 'deduped' | 'accepted' | 'off'; eligible: number; accepted: number; queued: number; noCredentials: boolean }> {
+    const tally = { eligible: 0, accepted: 0, queued: 0, noCredentials: false };
+    if (!this.deps.enabled()) return { status: 'off', ...tally };
     const st = this.load();
-    if (!st) return 'off';
+    if (!st) return { status: 'off', ...tally };
     const t0 = this.now();
     for (const [k, at] of Object.entries(st.dedupe)) if (t0 - at > DEDUPE_MS) delete st.dedupe[k];
     if (fromPeer) st.fanout.received++;
-    if (st.dedupe[t.dedupeKey] !== undefined) { st.fanout.deduped++; this.save(); return 'deduped'; }
+    if (st.dedupe[t.dedupeKey] !== undefined) { st.fanout.deduped++; this.save(); return { status: 'deduped', ...tally }; }
     st.dedupe[t.dedupeKey] = t0;
     this.save();
     const urgent = (t.priority ?? '').toUpperCase() === 'URGENT';
-    const payload: PushPayloadInput = { kind: t.kind, itemId: t.kind === 'item' || t.kind === 'document' ? t.itemId : undefined, ...(t.kind === 'document' ? (t.decide ? { decide: true } : { commentKey: t.commentKey }) : {}), conversationKey: t.kind === 'reply' ? t.conversationKey : undefined, messageId: t.kind === 'reply' ? t.messageId : undefined, ...(t.kind === 'notice' && t.subject ? { subject: t.subject } : {}), machine: t.sourceMachine, count: 1 };
+    const payload: PushPayloadInput = { kind: t.kind, itemId: t.kind === 'item' || t.kind === 'document' ? t.itemId : undefined, ...(t.kind === 'document' ? (t.decide ? { decide: true } : { commentKey: t.commentKey }) : {}), conversationKey: t.kind === 'reply' ? t.conversationKey : undefined, messageId: t.kind === 'reply' ? t.messageId : undefined, ...(t.kind === 'notice' && t.subject ? { subject: t.subject } : {}), ...(t.kind === 'notice' && !t.subject && isInfoSubject(t.infoSubject) ? { infoSubject: t.infoSubject } : {}), machine: t.sourceMachine, count: 1 };
     const apns: DeviceRecord[] = [];
     const fcm: DeviceRecord[] = [];
     for (const d of this.pushDevices()) {
@@ -304,14 +355,18 @@ export class MobilePushService {
         fcm.push(d);
       } else apns.push(d);
     }
+    tally.eligible = apns.length + fcm.length;
     // iPhones never wait for Android: the two lists go side by side, each one device after another.
     const apnsPass = async () => {
       for (const d of apns) {
         const ds = this.dev(st, d.id);
         prune(ds, t0);
         if (!ds.pending && this.dueFor(ds, urgent) <= t0) {
-          await this.send(d.id, payload, urgent && this.throttled(ds));
+          const label = await this.send(d.id, payload, urgent && this.throttled(ds));
+          if (label === 'sent') tally.accepted++;
+          else if (label === 'no-key') tally.noCredentials = true;
         } else {
+          tally.queued++;
           ds.pending = { count: (ds.pending?.count ?? 0) + 1, hasUrgent: (ds.pending?.hasUrgent ?? false) || urgent };
           ds.dueAt = this.dueFor(ds, ds.pending.hasUrgent);
           this.save();
@@ -330,14 +385,17 @@ export class MobilePushService {
         prune(ds, now);
         if (!ds.pending && this.dueFor(ds, urgent) <= now) {
           const out = await this.sendFcm(d.id, payload, urgent && this.throttled(ds));
-          if (out.keep) this.mergeFold(ds, { count: 1, hasUrgent: urgent });
+          if (out.label === 'sent') tally.accepted++;
+          else if (out.label === 'no-key') tally.noCredentials = true;
+          if (out.keep) { this.mergeFold(ds, { count: 1, hasUrgent: urgent }); tally.queued++; }
         } else {
           this.mergeFold(ds, { count: 1, hasUrgent: urgent });
+          tally.queued++;
         }
       }
     };
     await Promise.all([apnsPass(), fcmPass()]);
-    return 'accepted';
+    return { status: 'accepted', ...tally };
   }
 
   /** Keep a fold after an await: add to whatever arrived meanwhile, OR the URGENT mark, recompute the due time. */
@@ -818,7 +876,7 @@ function prune(ds: DeviceState, t0: number): void {
   if (ds.backoffUntil && ds.backoffUntil <= t0) ds.backoffUntil = null;
 }
 
-export interface PushPayloadInput { kind: 'item' | 'notice' | 'reply' | 'document' | 'aggregate'; subject?: PushSubject; itemId?: string; commentKey?: string; /** document-decisions §3.7 */ decide?: boolean | 'approve' | 'decline'; conversationKey?: string; messageId?: string; machine?: string; count: number; /** The app-conversation unread total for this phone (mobile-unread-messages §3.6). */ badge?: number }
+export interface PushPayloadInput { kind: 'item' | 'notice' | 'reply' | 'document' | 'aggregate'; subject?: PushSubject; /** never-silent-notice-delivery §2.3 */ infoSubject?: InfoSubject; itemId?: string; commentKey?: string; /** document-decisions §3.7 */ decide?: boolean | 'approve' | 'decline'; conversationKey?: string; messageId?: string; machine?: string; count: number; /** The app-conversation unread total for this phone (mobile-unread-messages §3.6). */ badge?: number }
 
 export function buildPayload(agentName: string, agentId: string, deviceId: string, p: PushPayloadInput): Record<string, unknown> {
   const body = bodyText(p, SUBJECT_TEXT);
@@ -835,7 +893,8 @@ function bodyText(p: PushPayloadInput, subjects: Record<PushSubject, string>): s
     : p.kind === 'reply' ? 'New reply'
     : p.kind === 'document' && p.decide ? 'A document asks for your decision'
     : p.kind === 'document' ? 'New answers to your comments'
-    : p.kind === 'notice' && p.subject && subjects[p.subject] ? subjects[p.subject] : 'Something needs you';
+    : p.kind === 'notice' && p.subject && subjects[p.subject] ? subjects[p.subject]
+    : p.kind === 'notice' && isInfoSubject(p.infoSubject) ? INFO_SUBJECT_TEXT[p.infoSubject] : 'Something needs you';
 }
 
 /** The generic body text for an Android notification: the APNs text, with no "Face ID". */

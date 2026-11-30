@@ -2819,6 +2819,15 @@ export class AgentServer {
         // An approval notice reaches an Android phone only when it can approve: active owner phone with a presence key.
         canApprove: (deviceId) => { const d = mp.devices.get(deviceId); return !!d?.presenceKey && activeOwnerPhone(mp, deviceId); },
         fanOut: (t) => fanOutPushTrigger(mp.pushPoolCtx, t),
+        // Counted fan-out for an information push (never-silent-notice-delivery §2.3): peers whose POST came back ok.
+        fanOutCounted: (t) => new Promise<number>((resolve) => {
+          const peers = (mp.pushPoolCtx?.resolvePeerUrls?.() ?? []).slice(0, 16).length;
+          if (!mp.pushPoolCtx || peers === 0) { resolve(0); return; }
+          let ok = 0; let left = peers; let done = false;
+          const finish = () => { if (!done) { done = true; resolve(ok); } };
+          const timer = setTimeout(finish, 15_000); timer.unref?.();
+          fanOutPushTrigger(mp.pushPoolCtx, t, (_m, good) => { if (good) ok++; left--; if (left <= 0) { clearTimeout(timer); finish(); } });
+        }),
         reportDegradation: (what, err) => DegradationReporter.getInstance().report({
           feature: what, primary: 'send a push notification to a paired phone', fallback: "no push for this event; the item is still in the app and the agent's other channels",
           reason: err instanceof Error ? err.message : String(err), impact: 'A phone notification was not sent.',
