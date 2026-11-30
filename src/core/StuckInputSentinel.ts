@@ -946,6 +946,24 @@ export class StuckInputSentinel {
     }
   }
 
+  /**
+   * Project Momentum S10 (docs/specs/project-momentum-s10-continuation.md §4.1, internal P4): has the Enter escalation
+   * for this session's current stuck text run its full course? The end of the keypress ladder (tier A); where tier C is
+   * enabled, finished means tier C resolved or failed. A ghost suggestion is never a finished escalation.
+   */
+  escalationFinished(tmuxSession: string): boolean {
+    const r = this.records.get(tmuxSession);
+    // A ghost suggestion is exhausted with no rung sent, so the attempts check already excludes it.
+    if (!r || r.attempts < this.maxAttempts) return false;
+    // Tier C resolved or failed; or it could not even be requested (no channel, no evidence, a refused send): finished.
+    return r.recoveryPhase === 'recovered' || r.recoveryPhase === 'gave-up' || (r.exhausted && r.recoveryPhase === 'none');
+  }
+
+  /** The Claude prompt-line reader, exported for Project Momentum S10's input reads (§4.1). */
+  static readPromptLine(pane: string): string | null {
+    return StuckInputSentinel.locatePromptText(pane.split('\n'))?.text ?? null;
+  }
+
   /** Test helper: read the in-memory record for a session. */
   getRecordForTest(tmuxSession: string): SessionStuckRecord | undefined {
     return this.records.get(tmuxSession);

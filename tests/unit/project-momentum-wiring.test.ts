@@ -62,7 +62,7 @@ describe('Project Momentum S12a wiring — SOURCE (docs/specs/project-momentum-s
     expect(src).toContain('selfReceive: selfStateSyncReceive },');
     const rt = read('src/server/projectMomentumRuntime.ts');
     expect(rt).toContain('? () => s12GateOpenFor(pool.machines(), { machineId: a.selfMachineId, advertises: pool.selfReceive()[PROJECT_MOMENTUM_S12_CAPABILITY] === true })');
-    expect(rt).toContain('const rt = await startProjectMomentumRuntime(union, { ...a.deps, s12GateOpen, s12bGateOpen, ...(s12b ? { s12b } : {}) });');
+    expect(rt).toContain('const rt = await startProjectMomentumRuntime(union, { ...a.deps, s12GateOpen, s12bGateOpen, ...(s10GateOpen ? { s10GateOpen } : {}), ...(s10Server ? { s10Server } : {}), ...(s12b ? { s12b } : {}) });');
     expect(rt).toContain('a.onReady?.({ freshAt: rt.freshAt, applyWakeRequest: rt.applyWakeRequest, facet: rt.facet, pacing: rt.pacing, ownerWait: rt.ownerWait, ownerFix: rt.ownerFix });');
     // The advert uses the capability's literal name; it must match the constant every gate reads.
     expect(src).toContain(`if (out.projectMomentum === true) out.${PROJECT_MOMENTUM_S12_CAPABILITY} = true;`);
@@ -72,7 +72,7 @@ describe('Project Momentum S12a wiring — SOURCE (docs/specs/project-momentum-s
     expect(src).toContain('writeProbe: _pmRecords.gatedMomentumWrite(() => d.s12GateOpen?.() === true,');
     expect(src).toContain('recordLinkedProgress: (k, c) =>');
     expect(src).toContain('cosActivity: (k) =>');
-    expect(src).toContain('return { waitCheck, judge, checks, freshAt: cap.freshAt, applyWakeRequest: cap.applyWakeRequest, facet, pacing, ownerFix, ownerWait };');
+    expect(src).toContain('return { waitCheck, judge, checks, freshAt: cap.freshAt, applyWakeRequest: cap.applyWakeRequest, facet, pacing, ownerFix, ownerWait, s10 };');
   });
   it('every fold of a project\'s pacing in the loop goes through the one CheckStateConfig helper', () => {
     const src = read('src/core/ChiefOfStaffLoop.ts');
@@ -153,7 +153,7 @@ describe('Project Momentum wiring — S3 wait-check service', () => {
     expect(src).toContain("startProjectMomentumForServer(() => ({");
     const rt = read('src/server/projectMomentumRuntime.ts');
     expect(rt).toContain('if (!a.journal || !projectMomentumEnabled(a.deps.config)) return { freshAt: null, applyWakeRequest: undefined, ownerFix: null, s12bGateOpen: null };');
-    expect(rt).toContain('const rt = await startProjectMomentumRuntime(union, { ...a.deps, s12GateOpen, s12bGateOpen, ...(s12b ? { s12b } : {}) });');
+    expect(rt).toContain('const rt = await startProjectMomentumRuntime(union, { ...a.deps, s12GateOpen, s12bGateOpen, ...(s10GateOpen ? { s10GateOpen } : {}), ...(s10Server ? { s10Server } : {}), ...(s12b ? { s12b } : {}) });');
     expect(src).toContain('holdsLease: () => (leaseCoordinatorRef ? leaseCoordinatorRef.holdsLease() : true), cosLoop: () => _cosLoop');
     expect(src).toContain('projectMomentumWaitCheck: _pm.waitCheck, projectMomentumJudge: _pm.judge');
   });
@@ -283,7 +283,8 @@ describe('Project Momentum S12b wiring — SOURCE (docs/specs/project-momentum-s
   });
   it('the runtime gates every S12b write, runs the pass after the judge, and attaches evidence only under the gate', () => {
     const src = read('src/server/projectMomentumRuntime.ts');
-    expect(src).toContain('write: _pmRecords.gatedMomentumWrite(_pmGate, (r: import(\'../core/MomentumOwnerFixService.js\').OwnerFixWrite) => {');
+    // S10: the S12b writer is also wrapped in the S10 gate (a delivery-stuck request's later states are S10 shapes).
+    expect(src).toContain('write: _pmRecords.gatedMomentumWrite(_pmGate, _pmRecords.gatedS10Write(() => { try { return _pmGate() && d.s10GateOpen?.() === true; } catch { return false; } }, (r: import(\'../core/MomentumOwnerFixService.js\').OwnerFixWrite) => {');
     expect(src).toContain('afterPass: async () => { await ownerFix!.tick(); },');
     expect(src).toContain('const _pmGate = () => { try { return d.s12GateOpen?.() === true && d.s12bGateOpen?.() === true; }');
     expect(src).toContain('s12bGateOpen: () => _pmGate(),');

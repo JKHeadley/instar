@@ -25,3 +25,7 @@ Everything stays switched off until Momentum is switched on. The judge's answers
 ## What the reader needs to decide
 
 Nothing. The pacing change was agreed by the Chief of Staff. The owner-facing choices (what access is checked before an ask, and what a card looks like) follow the owner's own rules for cards: real asks only, one tap, never the dashboard.
+
+## Note added with S10 (29 November)
+
+S10 adds one more pacing rule beside this slice's hourly floor. While a session keeps making ordered progress, it can be nudged again at each turn end, up to 24 times a day, outside the floor's weekly budget. The Chief of Staff still makes every pacing decision, and each nudge records which rule allowed it.

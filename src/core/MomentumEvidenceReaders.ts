@@ -63,7 +63,7 @@ export function createEvidenceReaders(s: EvidenceReaderSeams): Partial<Record<De
       try {
         const r = await withTimeout(s.gh(['pr', 'view', ref, '--repo', s.repo, '--json', 'state,mergedAt,headRefOid,commits']), timeout);
         if (r.code !== 0) return { ok: false, reason: 'gh-failed' };
-        const j = JSON.parse(r.stdout) as { state?: string; mergedAt?: string | null; headRefOid?: string; commits?: Array<{ oid?: string; authors?: Array<{ login?: unknown; email?: unknown }> }> };
+        const j = JSON.parse(r.stdout) as { state?: string; mergedAt?: string | null; headRefOid?: string; commits?: Array<{ oid?: string; committedDate?: unknown; authors?: Array<{ login?: unknown; email?: unknown }> }> };
         const state = String(j.state ?? '');
         if (!['OPEN', 'CLOSED', 'MERGED'].includes(state)) return { ok: false, reason: 'unknown-state' };
         // The head commit's author (§6: progress is a push by the project's own identity, not churn on a shared PR).
@@ -73,7 +73,9 @@ export function createEvidenceReaders(s: EvidenceReaderSeams): Partial<Record<De
         const login = head?.authors?.map((a) => a.login).find((l): l is string => typeof l === 'string' && l.length > 0);
         const email = head?.authors?.map((a) => a.email).find((l): l is string => typeof l === 'string' && /^[^\s@:]{1,64}@[^\s@:]{1,190}$/.test(l));
         const headAuthor = login ? login.replace(/[^A-Za-z0-9_.\[\]-]/g, '').slice(0, 60) : email ? email.toLowerCase().slice(0, 254) : '';
-        return { ok: true, state: state.toLowerCase(), fingerprint: `${state}:${j.headRefOid ?? ''}`, terminal: state !== 'OPEN', headAuthor };
+        // s10 §7.2: the event time of the current state (the merge for a merged PR, else the head commit's committed time).
+        const evt = state === 'MERGED' && typeof j.mergedAt === 'string' ? Date.parse(j.mergedAt) : typeof head?.committedDate === 'string' ? Date.parse(head.committedDate) : NaN;
+        return { ok: true, state: state.toLowerCase(), fingerprint: `${state}:${j.headRefOid ?? ''}`, terminal: state !== 'OPEN', headAuthor, ...(Number.isFinite(evt) ? { eventAt: evt } : {}) };
       } catch (e) {
         return { ok: false, reason: (e as Error).message === 'timeout' ? 'timeout' : 'unparseable' };
       }
@@ -82,12 +84,14 @@ export function createEvidenceReaders(s: EvidenceReaderSeams): Partial<Record<De
       if (!RUN_RE.test(ref)) return { ok: false, reason: 'bad-ref' };
       if (!s.gh) return { ok: false, reason: 'no-github-runner' };
       try {
-        const r = await withTimeout(s.gh(['api', `repos/${s.repo}/actions/runs/${ref}`, '--jq', '{status,conclusion}']), timeout);
+        const r = await withTimeout(s.gh(['api', `repos/${s.repo}/actions/runs/${ref}`, '--jq', '{status,conclusion,updated_at}']), timeout);
         if (r.code !== 0) return { ok: false, reason: 'gh-failed' };
-        const j = JSON.parse(r.stdout) as { status?: string; conclusion?: string | null };
+        const j = JSON.parse(r.stdout) as { status?: string; conclusion?: string | null; updated_at?: unknown };
         if (!j.status) return { ok: false, reason: 'unknown-state' };
         const state = j.status === 'completed' ? `completed:${j.conclusion ?? 'none'}` : j.status;
-        return { ok: true, state, fingerprint: state, terminal: j.status === 'completed' };
+        // s10 §7.2: a run's last state change (its completion, once completed) is its event time.
+        const evt = typeof j.updated_at === 'string' ? Date.parse(j.updated_at) : NaN;
+        return { ok: true, state, fingerprint: state, terminal: j.status === 'completed', ...(Number.isFinite(evt) ? { eventAt: evt } : {}) };
       } catch (e) {
         return { ok: false, reason: (e as Error).message === 'timeout' ? 'timeout' : 'unparseable' };
       }

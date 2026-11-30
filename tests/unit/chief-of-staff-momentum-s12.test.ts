@@ -66,8 +66,9 @@ const checkEvents = (w: World) => w.j.entries.filter((e) => e.data.recordType ==
 
 describe('S12 pacing config keys (§7, F1)', () => {
   it('defaults: floor 1 h, 10 floor wakes and 14 fix wakes a week', () => {
-    expect(clampMomentumPacing({}, 1)).toEqual({ repeatWakeFloorHours: 1, floorWakesPerWeek: 10, fixWakesPerWeek: 14 });
-    expect(clampMomentumPacing(null, 1)).toEqual({ ...MOMENTUM_PACING_DEFAULTS });
+    // S10 adds the chain's daily cap (projectMomentum.chainedWakesPerDay, default 24) beside the S12 keys.
+    expect(clampMomentumPacing({}, 1)).toEqual({ repeatWakeFloorHours: 1, floorWakesPerWeek: 10, fixWakesPerWeek: 14, chainedWakesPerDay: 24 });
+    expect(clampMomentumPacing(null, 1)).toEqual({ ...MOMENTUM_PACING_DEFAULTS, chainedWakesPerDay: 24 });
   });
   it('clamps the floor to [minCadenceHours, 24 h]', () => {
     expect(clampMomentumPacing({ repeatWakeFloorHours: 0.5 }, 1).repeatWakeFloorHours).toBe(1);

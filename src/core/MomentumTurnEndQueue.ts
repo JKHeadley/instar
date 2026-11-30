@@ -24,6 +24,24 @@ export interface TurnEndEvent {
   /** The session's last message, if the hook carried it (scrubbed before any record is written). */
   lastMessage: string | null;
   claudeSessionId: string | null;
+  // ── s10 §2 (docs/specs/project-momentum-s10-continuation.md): optional; an older queue line without them is assessed
+  // exactly as before (R72). The matcher's scan is written into the line BEFORE the transcript or rollout cursor commits.
+  /** The Codex `turn_id` or the Claude `promptId` of the turn that ended. */
+  turnId?: string;
+  /** The capturing cursor's turn counter (per binding, per capturing machine). */
+  turnSeq?: number;
+  /** The turn's marker scan (MomentumWakeReceipt.TurnScan), resolved against the delivery rows at assessment. */
+  receipt?: import('./MomentumWakeReceipt.js').TurnScan;
+  /** Claude: the server-derived transcript path. */
+  transcriptPath?: string;
+  /** Codex: the rollout the turn end came from. */
+  rolloutPath?: string;
+  /** The instar session incarnation that ended the turn. */
+  instarSessionId?: string;
+  /** The Stop payload disagreed with the derived binding (§2). */
+  bindingMismatch?: boolean;
+  /** s10 §5 background hold, computed here at capture on the owning machine. */
+  backgroundHold?: { kind: 'subagent' | 'background-task'; startedAt: number; untilMs: number; taskKey?: string } | null;
 }
 
 const MAX_LINE = 64 * 1024;
@@ -104,6 +122,31 @@ export class MomentumTurnEndQueue {
       } finally { fs.closeSync(fd); }
       return handled;
     } finally { this.consuming = false; }
+  }
+
+  /**
+   * s10 §4.1 (internal D2): is any turn-end line for this conversation still waiting past the cursor? Read-only. An
+   * unreadable queue answers true (a cancel must never race its own pending receipt).
+   */
+  pendingFor(conversationKey: string): boolean {
+    let size = 0;
+    try { size = fs.statSync(this.file).size; } catch { return false; } // @silent-fallback-ok: no queue file is nothing pending (the first append creates it)
+    const cursor = this.readCursor();
+    if (cursor >= size) return false;
+    try {
+      const fd = fs.openSync(this.file, 'r');
+      try {
+        const len = Math.min(size - cursor, 8 * 1024 * 1024);
+        const buf = Buffer.alloc(len);
+        const n = fs.readSync(fd, buf, 0, len, cursor);
+        const needle = JSON.stringify(conversationKey);
+        for (const line of buf.subarray(0, n).toString('utf8').split('\n')) if (line.includes(`"conversationKey":${needle}`)) return true;
+        return len < size - cursor; // an unread tail past the window may hold one
+      } finally { fs.closeSync(fd); }
+    } catch (err) {
+      momentumDegradationReporter.report({ feature: 'ProjectMomentum.turnEndQueue.pendingFor', primary: 'Read the durable turn-end queue past its cursor', fallback: 'Answer that a turn end may still be waiting', reason: `queue read failed: ${err instanceof Error ? err.message : String(err)}`, impact: 'A held delivery is not cancelled on this pass; it is re-checked at the next read-spacing.' });
+      return true;
+    }
   }
 
   /** Once everything is consumed and the file has grown large, start a fresh file and reset the cursor. */

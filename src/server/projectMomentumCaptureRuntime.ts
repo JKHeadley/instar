@@ -44,7 +44,7 @@ export interface CaptureRuntimeDeps {
   readers: Partial<Record<string, (ref: string) => Promise<SourceReading>>>;
   scrub: (text: string) => { text: string; error?: unknown; truncated?: unknown };
   checkpointRef: (claudeSessionId: string | null) => Record<string, unknown> | null;
-  cosClaim: ((input: { conversationKey: string; action: 'restart-inject'; payload: { text: string } }) => Promise<{ outcome: string; reason?: string; result?: unknown }>) | null;
+  cosClaim: ((input: { conversationKey: string; action: 'restart-inject'; payload: { text: string; momentumWakeId?: string; momentumEpisodeKey?: string } }) => Promise<{ outcome: string; reason?: string; result?: unknown }>) | null;
   isOwnerPaused: (conversationKey: string) => boolean;
   isParked: (conversationKey: string) => boolean;
   nextActionAllowedAt?: (conversationKey: string) => number | null;
@@ -59,6 +59,19 @@ export interface CaptureRuntimeDeps {
   /** s12 §3: registered resources a turn end's text references (wired only under the S12 version gate). */
   resourceRefsFor?: (text: string) => string[];
   resourceRefsGate?: () => boolean;
+  /**
+   * Project Momentum S10 (docs/specs/project-momentum-s10-continuation.md): the S10 runtime's capture hooks. Absent, the
+   * capture is S7's exactly. `queuePending` is bound here once the queue exists.
+   */
+  s10?: {
+    captureDeps: import('../core/MomentumS10.js').S10CaptureDeps;
+    claudeStop: (key: string, tmux: string, payload: Record<string, unknown>, at: number) => { fields: Partial<import('../core/MomentumTurnEndQueue.js').TurnEndEvent>; commit: () => void } | null;
+    noteRollout: (key: string, rollout: string) => void;
+    noteRolloutUnavailable?: (key: string) => void;
+    wake: import('../core/MomentumCaptureService.js').WakeS10Deps;
+    bindQueue: (pending: (key: string) => boolean) => void;
+    bindTickOne: (tickOne: (key: string) => Promise<unknown>) => void;
+  };
 }
 
 /**
@@ -72,6 +85,21 @@ export async function captureFingerprints(readers: Partial<Record<string, (ref: 
     const reader = i > 0 ? readers[id.slice(0, i)] : undefined;
     if (!reader) { out.set(id, null); continue; }
     try { const r = await reader(id.slice(i + 1)); out.set(id, r.ok ? (id.startsWith('pr:') ? `${r.fingerprint}:${authorToken(r.headAuthor ?? '')}` : r.fingerprint) : null); } catch { out.set(id, null); }
+  }
+  return out;
+}
+
+/** s10 §7.2: each linked source's current fingerprint (as captureFingerprints computes it) and its own event time. */
+export async function captureSourceReadings(readers: Partial<Record<string, (ref: string) => Promise<SourceReading>>>, ids: string[]): Promise<Map<string, { fp: string | null; eventAt: number | null }>> {
+  const out = new Map<string, { fp: string | null; eventAt: number | null }>();
+  for (const id of ids.slice(0, 100)) {
+    const i = id.indexOf(':');
+    const reader = i > 0 ? readers[id.slice(0, i)] : undefined;
+    if (!reader) { out.set(id, { fp: null, eventAt: null }); continue; }
+    try {
+      const r = await reader(id.slice(i + 1));
+      out.set(id, r.ok ? { fp: id.startsWith('pr:') ? `${r.fingerprint}:${authorToken(r.headAuthor ?? '')}` : r.fingerprint, eventAt: typeof r.eventAt === 'number' ? r.eventAt : null } : { fp: null, eventAt: null });
+    } catch { out.set(id, { fp: null, eventAt: null }); } // @silent-fallback-ok: a failed read has no fingerprint (no baseline, chain-order-unknown)
   }
   return out;
 }
@@ -92,11 +120,18 @@ export function buildCaptureRuntime(d: CaptureRuntimeDeps): { capture: MomentumC
         const s = d.runningSessions().find((x) => x.tmuxSession === tmux);
         // The event must come from the name's CURRENT incarnation (a delayed event from an earlier session reusing the name is dropped).
         if (!s || !sid || s.id !== sid || typeof s.telegramTopicId !== 'number' || s.telegramTopicId <= 0) return;
-        queue.append({
-          conversationKey: `telegram:${s.telegramTopicId}`, tmuxSession: tmux, framework: s.framework ?? 'unknown', at: Date.now(),
+        const at = Date.now();
+        const key = `telegram:${s.telegramTopicId}`;
+        // s10 §2: the transcript scan goes into the queue line BEFORE the transcript cursor commits.
+        let enrich: ReturnType<NonNullable<CaptureRuntimeDeps['s10']>['claudeStop']> = null;
+        try { enrich = d.s10 ? d.s10.claudeStop(key, tmux, payload, at) : null; } catch { enrich = null; } // @silent-fallback-ok: an unscannable Stop is captured the S7 way (its receipt reads unknown at assessment)
+        const id = queue.append({
+          conversationKey: key, tmuxSession: tmux, framework: s.framework ?? 'unknown', at,
           lastMessage: typeof payload.last_assistant_message === 'string' ? payload.last_assistant_message : null,
           claudeSessionId: typeof payload.session_id === 'string' ? payload.session_id : null,
+          ...(enrich ? { ...enrich.fields, instarSessionId: sid } : {}),
         });
+        if (id && enrich) enrich.commit();
       } catch { /* @silent-fallback-ok: a missed turn end is picked up by the next one or the stopgap; the hook path must never throw */ }
     });
   }
@@ -113,6 +148,7 @@ export function buildCaptureRuntime(d: CaptureRuntimeDeps): { capture: MomentumC
     cosActivity: d.cosActivity,
     ...(d.resourceRefsFor ? { resourceRefsFor: d.resourceRefsFor } : {}),
     ...(d.resourceRefsGate ? { resourceRefsGate: d.resourceRefsGate } : {}),
+    ...(d.s10 ? { s10: d.s10.captureDeps } : {}),
     onSkipped: (e, n) => report('turn-end skipped', `a turn end for ${e.conversationKey} could not be recorded after ${n} tries`, 'This project is assessed at its next turn end or re-assessment instead.'),
     intervalMs: d.intervalMs,
   }, queue);
@@ -134,7 +170,9 @@ export function buildCaptureRuntime(d: CaptureRuntimeDeps): { capture: MomentumC
     reassess: (k) => capture.reassess(k),
     nextActionAllowedAt: d.nextActionAllowedAt,
     intervalMs: d.intervalMs,
+    ...(d.s10 ? { s10: d.s10.wake } : {}),
   });
+  if (d.s10) { d.s10.bindQueue((k) => queue.pendingFor(k)); d.s10.bindTickOne((k) => wake.tickOne(k)); }
   const drainTimer = setInterval(() => { capture.drain().catch((err) => report('drain failed', String((err as Error)?.message ?? err), 'Turn ends wait in the queue for the next drain.')); }, 30_000); // report() forwards to DegradationReporter (ProjectMomentum.capture)
   drainTimer.unref?.();
   // The lease holder's due-assessment pass (§6): projects whose next assessment is due get re-assessed, then the wakes run.
@@ -158,7 +196,7 @@ export function buildCaptureRuntime(d: CaptureRuntimeDeps): { capture: MomentumC
     return typeof f?.at === 'number' ? f.at : null;
   };
   const codex = d.latestRolloutPath
-    ? startCodexCapture({ stateDir: d.stateDir, enabled: d.enabled, queue, runningSessions: d.runningSessions, latestRolloutPath: d.latestRolloutPath })
+    ? startCodexCapture({ stateDir: d.stateDir, enabled: d.enabled, queue, runningSessions: d.runningSessions, latestRolloutPath: d.latestRolloutPath, ...(d.s10 ? { noteRollout: d.s10.noteRollout, ...(d.s10.noteRolloutUnavailable ? { noteRolloutUnavailable: d.s10.noteRolloutUnavailable } : {}) } : {}) })
     : null;
   /**
    * Apply a stopgap wake request the bridge planned (§5.3). Every record is minted here, never taken from the client.

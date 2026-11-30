@@ -122,7 +122,30 @@ export type MeshCommand =
       holderMachineId: string;
       holderSignature: string;
       claimedAt: string;
-      payload: { text?: string; durationHours?: number };
+      payload: { text?: string; durationHours?: number; momentumWakeId?: string; momentumEpisodeKey?: string };
+      /** Project Momentum S10 §7.2: which rule admitted the attempt (signed inside the canonical command). */
+      admittedBy?: 'none' | 'chain' | 'floor' | 'backoff';
+    }
+  | {
+      // Project Momentum S10 (docs/specs/project-momentum-s10-continuation.md §5): the capturing machine tells the
+      // lease holder a turn end needs a wake pass for this conversation. Carries only the key and is never authority:
+      // the holder re-reads the union and runs tickOne. Registered-peer class; rate-limited by the sender.
+      type: 'momentum-turn-end';
+      conversationKey: string;
+    }
+  | {
+      // Project Momentum S10 §6: one stopgap action (a wake, or an Enter / Tab press) routed to the binding's OWNING
+      // machine's intake, which picks S7 or S10 behaviour when it executes. Registered-peer class; the handler is the
+      // gate (it refuses when the feature is off here, when this machine does not own the session, and every S10 rule).
+      type: 'momentum-stopgap';
+      conversationKey: string;
+      action: 'wake' | 'enter' | 'tab';
+      seq: number;
+      idleStartMs?: number;
+      subject?: string;
+      body?: string;
+      toSession?: string;
+      toMachine?: string;
     }
   | {
       // Chief of Staff §2.4 step 4: the holder asks the owner to SETTLE an open intent (find
@@ -748,6 +771,8 @@ export function checkCommandRBAC(command: MeshCommand, sender: MachineId, deps: 
     case 'a2a-topic-reply-inject':
     case 'cos-action':
     case 'cos-settle':
+    case 'momentum-turn-end':
+    case 'momentum-stopgap':
     case 'agent-identity-observe':
     case 'agent-identity-request':
       // agent-identity-observe / agent-identity-request (a2a-single-agent-identity

@@ -642,7 +642,8 @@ export class MomentumOwnerFixService {
   /** S3: open requests of a project whose wait lineage no longer stands are withdrawn. */
   private withdrawEnded(key: string, live: ReadonlySet<string>, now: number): void {
     for (const r of this.reqs.values()) {
-      if (r.conversationKey !== key || !requestOpen(r) || live.has(r.lineage)) continue;
+      // s10 §4.1: a delivery-stuck repair request belongs to no wait lineage; it stays open until acknowledged or stale.
+      if (r.conversationKey !== key || !requestOpen(r) || live.has(r.lineage) || r.cause === 'delivery-stuck') continue;
       const base = { requestId: r.requestId, kind: r.kind, ...(r.cause ? { cause: r.cause } : {}), lineage: r.lineage, ...r.fields };
       this.withdraw(r, base, now, 'ended');
     }

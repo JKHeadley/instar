@@ -42,6 +42,11 @@ export interface ProjectMomentumRouteDeps {
   s12bGateOpen?: () => boolean;
   /** S1: the bind-token lookups, so only the receiving conversation's own session can acknowledge. Absent: refused. */
   bindLookups?: Pick<SessionBindingLookups, 'verifyBindToken' | 'runningSession' | 'conversationKeyForId'>;
+  /**
+   * s10 §2, §4.3, §7.4: the S10 runtime's binding view (mode, held delivery) and the stall measure. Absent, or the gate
+   * closed with the binding in `s7` mode: the read carries no `continuation` (S12b exactly).
+   */
+  s10?: () => { active(): boolean; bindingView(k: string): { mode: string; held: unknown }; stallsFor(k: string): unknown } | null;
 }
 
 export interface NeutralMomentumView {
@@ -64,6 +69,8 @@ export interface ProjectMomentumAnswer {
    * Structural only (ids, flags, times); the bearer view also drops the evidence source ids.
    */
   states: ProjectWaitStates;
+  /** s10: the binding's mode (`s7`, `s10`, `draining`), its held delivery, and the stall-to-next-step measure. */
+  continuation?: { mode: string; held: unknown; stalls: unknown };
   /**
    * s12 §3 (S12b): the project's fixes. The bearer view shows fixed server text for the fix kind only; the judge's
    * `fixStep` is shown only on the owner's dashboard screen. Absent when S12b is not built.
@@ -165,6 +172,11 @@ export function mountProjectMomentumRoutes(router: Router, deps: ProjectMomentum
     let gateB = false;
     try { gateB = deps.s12bGateOpen?.() === true; } catch { gateB = false; } // @silent-fallback-ok: an unreadable pool reads as closed: the S12a answer exactly
     const fixes = gateB && deps.ownerFix && deps.ownerFix() ? fixViews(momentum, read.entries, now, bearer ? 'neutral' : 'full') : null;
+    let continuation: { mode: string; held: unknown; stalls: unknown } | null = null;
+    try {
+      const s10 = deps.s10?.() ?? null;
+      if (s10) { const bv = s10.bindingView(key); if (s10.active() || bv.mode !== 's7') continuation = { mode: bv.mode, held: bv.held, stalls: s10.stallsFor(key) }; }
+    } catch { continuation = null; } // @silent-fallback-ok: an unreadable S10 view is omitted; the momentum read stands on its own
     res.json({
       schemaVersion: PROJECT_MOMENTUM_SCHEMA_VERSION,
       conversationKey: key,
@@ -174,6 +186,7 @@ export function mountProjectMomentumRoutes(router: Router, deps: ProjectMomentum
       momentum: bearer ? neutralView(momentum) : momentum,
       states: bearer ? neutralStates(states) : states,
       ...(fixes ? { fixes } : {}),
+      ...(continuation ? { continuation } : {}),
     } satisfies ProjectMomentumAnswer);
   });
 }

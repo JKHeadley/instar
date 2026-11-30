@@ -1,5 +1,6 @@
 import { publishRestartRequestFileAsync } from '../core/restartRequestFile.js';
 import { creationPlacementSourceVersion } from '../core/CreationPlacementSnapshot.js';
+import { getProjectMomentumS10 } from '../server/projectMomentumS10Handle.js';
 import { readPeerMessageGeneration } from '../messaging/peerMessageTarget.js';
 import { resolveStallReconfirm } from '../core/StallReconfirm.js';
 import {ConversationGraphDelegationManager} from '../server/ConversationGraphDelegationManager.js';
@@ -1490,6 +1491,8 @@ let _projectMomentumPacing: ((key: string) => import('../core/ChiefOfStaffLoop.j
 /** Project Momentum S12b (§2b Admission): does a project have a Momentum owner wait (its legacy wait card closes once)? */
 let _projectMomentumOwnerWait: ((key: string) => boolean) | null = null;
 let _projectMomentumApplyWake: ((key: string, plan: import('../core/MomentumStopgapBridge.js').WakeRequestPlan) => { outcome: string }) | undefined;
+/** Project Momentum S10: the mesh send the turn-end nudge and the stopgap owner routing use (bound with the session router's client). */
+let _momentumMeshSend: ((machineId: string, command: Record<string, unknown>) => Promise<unknown>) | null = null;
 // Unread (mobile-unread-messages §3.3): the read-marker store and, once the server is up, its service.
 let _readMarkerStore: import('../core/ConversationReadMarkers.js').ConversationReadMarkerStore | null = null;
 let _listPinStore: import('../core/ConversationListPins.js').ConversationListPinStore | null = null;
@@ -6889,6 +6892,9 @@ export async function startServer(options: StartOptions): Promise<void> {
       // S12b (PROJECT_MOMENTUM_S12B_CAPABILITY): this build also validates every S12b shape (resource evidence, the
       // agent-wide registry and away records, the new causes and fields). An S12a build advertises only the line above.
       if (out.projectMomentum === true) out.projectMomentumS12b = true;
+      // S10 (PROJECT_MOMENTUM_S10_CAPABILITY): this build validates the wake-receipt and delivery-reservation types and
+      // every S10 shape (docs/specs/project-momentum-s10-continuation.md, Multi-machine posture).
+      if (out.projectMomentum === true) out.projectMomentumS10 = true;
       return out;
     };
 
@@ -31487,6 +31493,28 @@ export async function startServer(options: StartOptions): Promise<void> {
               if (!_cosProtocol) return { settled: 'unknown', reason: 'cos-disabled' };
               return _cosProtocol.settle(cmd as import('../core/ChiefOfStaffActionProtocol.js').CosSettleCommand);
             },
+            // Project Momentum S10 (§5): a capturing machine's turn-end nudge to the lease holder; never authority.
+            'momentum-turn-end': async (cmd) => {
+              const s10 = getProjectMomentumS10();
+              const k = (cmd as { conversationKey?: unknown }).conversationKey;
+              return s10 && typeof k === 'string' ? s10.turnEnd(k) : { ran: false, reason: 'momentum-off' };
+            },
+            // Project Momentum S10 (§6): a stopgap action routed to this machine's intake (the handler is the gate).
+            'momentum-stopgap': async (cmd) => {
+              const s10 = getProjectMomentumS10();
+              const c = cmd as { conversationKey?: unknown; action?: unknown; seq?: unknown; idleStartMs?: unknown; subject?: unknown; body?: unknown; toSession?: unknown; toMachine?: unknown };
+              const action = c.action === 'wake' || c.action === 'enter' || c.action === 'tab' ? c.action : null;
+              if (typeof c.conversationKey !== 'string' || !action || typeof c.seq !== 'number') return { status: 400, body: { error: 'bad-request' } };
+              if (!s10) {
+                // Momentum is not built here: the legacy stopgap behaviour, on this (owning) machine's own session.
+                const m = /^telegram:(\d+)$/.exec(c.conversationKey);
+                const sess = m ? sessionManager.listRunningSessions().find((x) => x.telegramTopicId === Number(m[1])) : undefined;
+                if (!sess) return { status: 409, body: { error: 'session-not-on-this-machine' } };
+                const { legacyStopgapExecute } = await import('../server/projectMomentumS10Runtime.js');
+                return legacyStopgapExecute({ tmuxSession: sess.tmuxSession, capturePane: (t) => sessionManager.captureOutput(t, 40), sendKey: (t, k) => sessionManager.sendKey(t, k) }, { action, seq: c.seq, ...(typeof c.subject === 'string' ? { subject: c.subject.slice(0, 200) } : {}), ...(typeof c.body === 'string' ? { body: c.body.slice(0, 8000) } : {}) });
+              }
+              return s10.stopgapExecute(c.conversationKey, { action, seq: c.seq, ...(typeof c.toSession === 'string' ? { toSession: c.toSession.slice(0, 120) } : {}), ...(typeof c.toMachine === 'string' ? { toMachine: c.toMachine.slice(0, 128) } : {}), ...(typeof c.idleStartMs === 'number' ? { idleStartMs: c.idleStartMs } : {}), ...(typeof c.subject === 'string' ? { subject: c.subject.slice(0, 200) } : {}), ...(typeof c.body === 'string' ? { body: c.body.slice(0, 8000) } : {}) });
+            },
             'a2a-inbox-deliver': async (cmd, sender) => {
               const c = cmd as import('../core/MeshRpc.js').MeshCommand & { type: 'a2a-inbox-deliver' };
               const { handleA2aMeshInbox } = await import('../core/A2aMeshInbox.js');
@@ -32049,6 +32077,9 @@ export async function startServer(options: StartOptions): Promise<void> {
             nonce: () => `${meshSelfId}:r:${Date.now()}:${++routerNonce}`,
             now: () => Date.now(),
           });
+          // Project Momentum S10 (§5, §6): the turn-end nudge and the stopgap's owner routing use this client.
+          (await import('../server/projectMomentumS10Handle.js')).setMomentumMeshSend((machineId, command) => _momentumMeshSend!(machineId, command));
+          _momentumMeshSend = async (machineId, command) => { const url = (_resolvePeerUrls?.() ?? []).find((p) => p.machineId === machineId)?.url; if (!url) throw new Error('no-url'); const res = await meshClient.send({ machineId, url }, command as never, 0, { timeoutMs: 15_000 }); if (!res.ok) throw new Error(`mesh:${res.reason ?? res.status}`); return res.result; };
           const peerUrl = (machineId: string): string | null => {
             const entry = meshIdMgr.getActiveMachines().find((m) => m.machineId === machineId)?.entry;
             if (!entry) return null;
@@ -32285,6 +32316,9 @@ export async function startServer(options: StartOptions): Promise<void> {
                 actionGate: (conversationKey) => _cosLoop?.actionGate(conversationKey) ?? { nextActionAllowedAt: null, newestCheckAgeMs: Number.POSITIVE_INFINITY },
                 laggingFoldMs: 30 * 60_000,
                 withConversationLock: (conversationKey, fn) => sessionManager.withConversationLock(lockRef(conversationKey), fn),
+                // Project Momentum S10 (§4.2, §7.2): the held delivery (momentum-outstanding) and the gate for admittedBy.
+                momentumHeld: (conversationKey) => getProjectMomentumS10()?.heldForCos(conversationKey) ?? null,
+                s10GateOpen: () => getProjectMomentumS10()?.active() === true,
                 executors: {
                   startRun: async ({ conversationKey, idempotencyKey, durationHours, text }) => {
                     const t = topicOf(conversationKey);
@@ -32313,10 +32347,14 @@ export async function startServer(options: StartOptions): Promise<void> {
                     _claimOwnershipForAutonomousSpawn?.(t);
                     return { runId: registeredRun };
                   },
-                  inject: async ({ conversationKey, text, idempotencyKey }) => {
+                  inject: async ({ conversationKey, text, idempotencyKey, momentumWakeId, momentumEpisodeKey }) => {
                     const t = topicOf(conversationKey);
                     const name = t === null ? null : telegram?.getSessionForTopic(t) ?? null;
                     if (t === null || !name || !sessionManager.isSessionAlive(name)) throw new Error('no-live-session');
+                    // Project Momentum S10 (§4.2): in an S10 binding the executor reserves before it injects (one delivery W
+                    // with K as its alias for a Momentum wake, else K); null means not an S10 binding: the path below.
+                    const _s10Inject = await getProjectMomentumS10()?.cosInject({ conversationKey, idempotencyKey, text: text ?? '', tmux: name, ...(momentumWakeId ? { momentumWakeId } : {}), ...(momentumEpisodeKey ? { momentumEpisodeKey } : {}) });
+                    if (_s10Inject) return _s10Inject;
                     // Project Momentum receiver-side dedupe (§5.3): a wake id already delivered, or a second wake for the
                     // same stop episode within minutes, is dropped here; it counts as delivered (the session has one).
                     // §5.3, the receiving side: a duplicate wake, or a Momentum wake for a session whose new turn already
@@ -37349,6 +37387,14 @@ export async function startServer(options: StartOptions): Promise<void> {
     // Project Momentum (docs/specs/project-momentum-registry-additions.md §1 union read, §4.2 wait-check, §5 judge): built
     // only when the journal runs and the feature is on. The wiring lives in one call (and one closure) so main()'s body
     // stays within TypeScript's control-flow analysis limit.
+    const _pmS10Server = (await import('../server/projectMomentumS10Wiring.js')).buildS10ServerHandles({
+      sessionManager, telegram: { getOwnerUserId: () => telegram?.getOwnerUserId() ?? null }, subscriptionPool, subagentTracker, messageRouter, projectName: config.projectName, selfMachineId: _meshSelfId ?? 'local',
+      // The ownership registry is keyed by topic id; an unregistered topic (single machine) is owned here, as the Chief of Staff reads it.
+      sessionRefresh: () => _sessionRefresh, inboundQueue: () => _inboundQueue, ownerOf: (k) => { const m = /^telegram:(\d+)$/.exec(k); return m ? (sessionOwnershipRegistry?.ownerOf(m[1]) ?? _meshSelfId ?? 'local') : null; },
+      stuckInputSentinel, projectDir: config.projectDir, standDownRegistry: () => _standDownRegistryRef(),
+      leaseHolder: () => (leaseCoordinatorRef?.currentLease() as { holder?: string } | null | undefined)?.holder ?? null,
+      meshSend: async (machineId, command) => { if (!_momentumMeshSend) throw new Error('mesh-unavailable'); return _momentumMeshSend(machineId, command); },
+    });
     const _pm = await (await import('../server/projectMomentumRuntime.js')).startProjectMomentumForServer(() => ({
       journal: coherenceJournal, registry: replicatedKindRegistry, selfMachineId: _meshSelfId ?? 'local',
       // The S12 version gate's inputs: every pool machine must advertise it (composed and re-read in the helper).
@@ -37364,11 +37410,16 @@ export async function startServer(options: StartOptions): Promise<void> {
         localSessionForTopic: (t) => { const name = telegram?.getSessionForTopic(t) ?? null; return name && sessionManager.isSessionAlive(name) ? name : null; },
         routerSend: (from, to, type, priority, subject, body) => messageRouter.send(from, to, type, priority, subject, body),
         localInject: async (name, t, text) => {
+          // Project Momentum S10 (§4.1): an S10 binding reserves this nudge too; null is the pre-S10 path below.
+          const _s10Fix = await getProjectMomentumS10()?.momentumInject(`telegram:${t}`, name, text);
+          if (_s10Fix) return _s10Fix;
           const { MomentumWakeLedger, gateInject } = await import('../core/MomentumWakeLedger.js');
           return gateInject({ text, ledger: new MomentumWakeLedger(config.stateDir), workState: () => sessionManager.checkSessionWorkState(name), inject: () => sessionManager.injectTelegramMessage(name, t, `[project-momentum automated — not operator words]\n${text}`) });
         },
         subscriptionAccounts: () => subscriptionPool.list().map((a) => ({ provider: String(a.provider), email: a.email })),
       },
+      // Project Momentum S10 (docs/specs/project-momentum-s10-continuation.md): the session-layer handles; dark behind the switch and the S10 gate.
+      s10Server: _pmS10Server,
       onReady: (pm) => { _projectMomentumFreshAt = pm.freshAt; _projectMomentumApplyWake = pm.applyWakeRequest; _projectMomentumFacet = pm.facet; _projectMomentumPacing = pm.pacing; _projectMomentumOwnerWait = pm.ownerWait; }, deps: {
         sessionWorkState: (tmux: string) => sessionManager.checkSessionWorkState(tmux),
         config, liveConfig, holdsLease: () => (leaseCoordinatorRef ? leaseCoordinatorRef.holdsLease() : true), cosLoop: () => _cosLoop,

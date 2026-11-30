@@ -119,10 +119,13 @@ export interface WakeIntent {
   mintedAt: number;
   /** When the check-back is due: one wait-check interval after the wake is sent. */
   checkBackAt: number;
-  state: 'minted' | 'sent' | 'turn-started' | 'lost' | 'declined' | 'refused';
+  /** `uncertain` (s10 §4.1): the delivery ended `outcome-unknown`; paced like `lost` (backoff, never the chain). */
+  state: 'minted' | 'sent' | 'turn-started' | 'lost' | 'declined' | 'refused' | 'uncertain';
   reason: string | null;
   /** When the wake was handed to the Chief of Staff path; the check-back counts turn ends after this. */
   sentAt?: number;
+  /** s10 §7.4: the hold reason before the send. */
+  holdReason?: import('./ProjectMomentumRecords.js').HoldReason;
 }
 
 export function mintWake(episode: StopEpisode, attempt: number, now: number, intervalMs: number): WakeIntent {

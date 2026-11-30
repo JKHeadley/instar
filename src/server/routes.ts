@@ -94,6 +94,8 @@ import { planSelfJudgment } from '../core/MomentumSelfJudge.js';
 import { checkResultsFor, latestOutageRecord } from '../core/MomentumJudgeService.js';
 import { writeEnvAllowlist } from './projectMomentumChecksRuntime.js';
 import { mountProjectMomentumStopgapRoutes } from './projectMomentumStopgapRoutes.js';
+import { getProjectMomentumS10, getMomentumMeshSend } from './projectMomentumS10Handle.js';
+import { legacyStopgapExecute } from './projectMomentumS10Runtime.js';
 import { readPurposeReview } from '../core/MomentumPurposeReview.js';
 import { projectMomentumEnabled } from '../core/ProjectMomentumRecords.js';
 import { projectTapPort } from './workProjectActions.js';
@@ -3578,9 +3580,46 @@ export function createRoutes(ctx: RouteContext): Router {
       return { ...reg, projects: ctx.chiefOfStaffLoop!.projectsSummary().map((p) => ({ conversationKey: p.conversationKey, title: p.title })) };
     } : undefined,
     purposeReview: () => readPurposeReview((ctx.liveConfig?.get<string | undefined>('projectMomentum.purposeReview.dir', undefined)) ?? (ctx.config as { projectMomentum?: { purposeReview?: { dir?: string } } }).projectMomentum?.purposeReview?.dir ?? null, Date.now()),
+    // Project Momentum S10 (§4.3, §6): the S10 runtime when Momentum is built here; otherwise the legacy stopgap action, locally.
+    s10: () => getProjectMomentumS10(),
+    legacyStopgap: async (key, sreq) => {
+      // §6: a parked project is refused like a paused one (unreadable: refused, the safe side).
+      let parked = true;
+      try { parked = ctx.chiefOfStaffLoop ? !!ctx.chiefOfStaffLoop.projectsSummary().find((p) => p.conversationKey === key)?.parked : false; } catch { parked = true; } // @silent-fallback-ok: unreadable is parked
+      if (parked) return { status: 409, body: { error: 'parked' } };
+      const m = /^telegram:(\d+)$/.exec(key);
+      const s = m ? ctx.sessionManager.listRunningSessions().find((x) => x.telegramTopicId === Number(m[1])) : undefined;
+      // A wake is an agent message, which the message router already delivers to another machine's session.
+      if (!s && sreq.action === 'wake' && ctx.messageRouter && sreq.toSession) {
+        return legacyStopgapExecute({ tmuxSession: sreq.toSession, routerSend: async (toSession, toMachine, subject, body) => {
+          const r = await ctx.messageRouter!.send({ agent: ctx.config.projectName, session: 'echo-project-alignment', machine: 'local' }, { agent: ctx.config.projectName, session: toSession, machine: toMachine }, 'handoff', 'high', subject, body) as { phase?: string };
+          return r.phase !== 'failed';
+        } }, sreq);
+      }
+      if (!s) {
+        // The session runs on another machine: route the action to its owner (its handler runs the legacy behaviour).
+        const owner = m ? ctx.sessionOwnershipRegistry?.ownerOf(m[1]) ?? null : null;
+        const send = getMomentumMeshSend();
+        if (!owner || owner === ctx.meshSelfId || !send) return { status: 409, body: { error: 'session-not-on-this-machine' } };
+        try {
+          const r = await send(owner, { type: 'momentum-stopgap', conversationKey: key, action: sreq.action, seq: sreq.seq, ...(sreq.subject ? { subject: sreq.subject } : {}), ...(sreq.body ? { body: sreq.body } : {}) }) as { status?: number; body?: Record<string, unknown> } | null;
+          return { status: typeof r?.status === 'number' ? r.status : 503, body: r?.body ?? { error: 'owner-no-answer' } };
+        } catch { return { status: 503, body: { error: 'owner-unreachable' } }; } // @silent-fallback-ok: the stopgap takes no action on a 503
+      }
+      return legacyStopgapExecute({
+        tmuxSession: s.tmuxSession,
+        capturePane: (t) => ctx.sessionManager.captureOutput(t, 40),
+        sendKey: (t, k) => ctx.sessionManager.sendKey(t, k),
+        routerSend: ctx.messageRouter ? async (toSession, toMachine, subject, body) => {
+          const r = await ctx.messageRouter!.send({ agent: ctx.config.projectName, session: 'echo-project-alignment', machine: 'local' }, { agent: ctx.config.projectName, session: toSession, machine: toMachine }, 'handoff', 'high', subject, body) as { delivered?: boolean; phase?: string };
+          return r.phase !== 'failed';
+        } : undefined,
+      }, sreq);
+    },
   });
   // Project Momentum (docs/specs/project-momentum-registry-additions.md §7): the read-only momentum view, off by default.
   mountProjectMomentumRoutes(router, {
+    s10: () => getProjectMomentumS10(),
     enabled: () => projectMomentumEnabled(ctx.config),
     syncOn: () => (ctx.config as { multiMachine?: { stateSync?: { projectMomentum?: { enabled?: boolean } } } }).multiMachine?.stateSync?.projectMomentum?.enabled !== false,
     readUnion: () => (ctx.projectMomentumUnion ? ctx.projectMomentumUnion() : { complete: false, entries: [], reason: 'read-failed' }),

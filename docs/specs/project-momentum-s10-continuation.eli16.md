@@ -72,3 +72,7 @@ Everything stays off until Momentum is switched on, and until every one of the a
 ## What the reader needs to know
 
 No new owner decision is asked for here. The owner's "Yes" approved the direction, and the Chief of Staff ruled on 29 November that this reading fits inside it. A session that keeps getting work done now gets its next step at every turn end, with no 30-minute wait. The other cases above still wait, and the measurement will show how often.
+
+## Gap found during the build (29 November)
+
+The build review found one narrow gap, now recorded as Known gap 13. When the repair clears a stuck nudge from a session's input box, a message pasted in that exact instant could be cleared with it. The window is only a few milliseconds. Owner messages are logged, so a respawn waits whenever one arrived, but a message lost this way is not recovered automatically.

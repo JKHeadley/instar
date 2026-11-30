@@ -34,3 +34,7 @@ The priority piece shows each project's priority, the one the owner set, next to
 The rehearsal piece replays 51 situations from this spec before Momentum runs on any real project. Four of them are the real stalls from 27 and 28 Nov. Each situation's expected outcome is written down before it runs. The rehearsal runs the real Momentum code and the real Chief of Staff pacing. Only the AI model's answers and the outside reads are scripted.
 
 It found real gaps, and they are fixed. A project could look busy but hide a stall. Someone else's push could count as the project's progress. A paused project could still be nudged by the backup checker. A ruling made without readable evidence could stand forever. Now each of the four real stalls is nudged at the minute it happened, never before. A paused project stays quiet, and a step whose evidence can't be read shows "couldn't check" instead of looking covered.
+
+## Note added with S10 (29 November)
+
+The turn-end continuation step (S10) changes three things. When a session finishes a turn and work is still waiting, Momentum checks right away. A productive run of turns can be nudged at each turn end, up to a daily cap. And every automated nudge goes through one slot on the machine running the session, so a session is never nudged twice for the same thing. The registry spec now points to S10 in the places where it changes how a stall is woken and checked back on.

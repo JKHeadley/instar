@@ -8,12 +8,34 @@
  * - POST /work/projects/:key/momentum/wake-request { idleStartMs, alreadyWoken? } → the server plans and mints the
  *   records itself (MomentumStopgapBridge.planWakeRequest); nothing the client sends is stored as a record.
  *   Momentum off → 503, so the stopgap wakes directly as it does today.
+ *
+ * Project Momentum S10 (docs/specs/project-momentum-s10-continuation.md §4.3, §6):
+ * - the enrolled list keeps draining bindings listed (mode `draining`) until they settle, with the flag off as well, as
+ *   `{ enabled, keys, bindings: [{ key, mode }] }`; with nothing draining and the flag off it is exactly `{ enabled: false, keys: [] }`;
+ * - POST /work/projects/:key/momentum/stopgap-wake { action: 'wake' | 'enter' | 'tab', seq, idleStartMs?, subject?, body? }:
+ *   every stopgap action, for every project, routed to the owning intake, which picks S7 or S10 behaviour when it executes
+ *   (S10: the wake is reserved with source `stopgap`, a key press refused; draining: both refused; S7 or unenrolled: the
+ *   script's own behaviour). The source is set by this route, never by marker text. Paused or parked projects are refused.
+ * - an S10 binding's wake-request names the server's own open episode and opens none; `alreadyWoken` is honoured only
+ *   when the owning machine's ledger holds a delivery row for that episode (R77b).
  */
 import type { Router, Request, Response } from 'express';
 import type { MomentumUnionRead } from '../core/ProjectMomentumUnion.js';
 import { enrolledKeys, coverage, planWakeRequest, type WakeRequestPlan } from '../core/MomentumStopgapBridge.js';
 import { registerRows, type PriorityRecord } from '../core/MomentumPriorityRegister.js';
 import type { PurposeReview } from '../core/MomentumPurposeReview.js';
+import { openEpisode } from '../core/MomentumCaptureService.js';
+import type { StopgapRequest } from './projectMomentumS10Runtime.js';
+
+/** The S10 runtime's stopgap surface (projectMomentumS10Runtime). */
+export interface StopgapS10Surface {
+  active(): boolean;
+  enrolled(enabled: boolean, enrolledKeys: string[]): { enabled: boolean; keys: string[]; bindings?: Array<{ key: string; mode: string }> };
+  bindingView(key: string): { mode: string };
+  stopgapRoute(key: string, req: StopgapRequest): Promise<{ status: number; body: Record<string, unknown> }>;
+  alreadyWokenBacked(key: string, episodeKey: string): boolean;
+  establishFor(key: string): boolean;
+}
 
 export interface StopgapRouteDeps {
   /** The feature flag. */
@@ -34,6 +56,10 @@ export interface StopgapRouteDeps {
   /** The newest daily purpose review (§2a), or null. */
   purposeReview?: () => PurposeReview | null;
   now?: () => number;
+  /** s10: the S10 runtime's stopgap surface, or null when Momentum is not built on this server. */
+  s10?: () => StopgapS10Surface | null;
+  /** s10 §6: the legacy stopgap action on this machine, for when Momentum is not built here (S7 behaviour, local only). */
+  legacyStopgap?: (key: string, req: StopgapRequest) => Promise<{ status: number; body: Record<string, unknown> }>;
 }
 
 export function mountProjectMomentumStopgapRoutes(router: Router, d: StopgapRouteDeps): void {
@@ -45,11 +71,43 @@ export function mountProjectMomentumStopgapRoutes(router: Router, d: StopgapRout
     if (!read.complete) { res.status(503).json({ error: 'momentum-union-incomplete', reason: read.reason ?? null }); return null; }
     return read;
   };
+  const s10Of = (): StopgapS10Surface | null => { try { return d.s10?.() ?? null; } catch { return null; } }; // @silent-fallback-ok: an unreadable S10 surface answers as before S10
   router.get('/work/projects/momentum/enrolled', (req, res) => {
     if (!d.bearerOk(req)) { res.status(401).json({ error: 'unauthorized' }); return; }
-    if (!d.enabled()) { res.json({ enabled: false, keys: [] }); return; }
+    const s10 = s10Of();
+    // §4.3: draining bindings stay listed until they settle, with the flag off as well.
+    if (!d.enabled()) { res.json(s10 ? s10.enrolled(false, []) : { enabled: false, keys: [] }); return; }
     const read = gate(req, res); if (!read) return;
-    res.json({ enabled: true, keys: enrolledKeys(read.entries, now()) });
+    const keys = enrolledKeys(read.entries, now());
+    const listing = s10 ? s10.enrolled(true, keys) : null;
+    res.json(listing && (s10!.active() || listing.bindings?.some((b) => b.mode === 'draining')) ? listing : { enabled: true, keys });
+  });
+  // §6: every stopgap action goes to the owning intake. The script never acts on a mode or an enrollment it read earlier.
+  router.post('/work/projects/:key/momentum/stopgap-wake', async (req, res) => {
+    if (!d.bearerOk(req)) { res.status(401).json({ error: 'unauthorized' }); return; }
+    const key = String(req.params.key ?? '');
+    if (!/^(telegram:\d{1,20}|app:[0-9a-f-]{36})$/.test(key)) { res.status(400).json({ error: 'bad-key' }); return; }
+    const b = (req.body ?? {}) as Record<string, unknown>;
+    const action = b.action === 'wake' || b.action === 'enter' || b.action === 'tab' ? b.action : null;
+    const seq = typeof b.seq === 'number' && Number.isSafeInteger(b.seq) && b.seq >= 0 ? b.seq : null;
+    if (!action || seq === null) { res.status(400).json({ error: 'bad-request' }); return; }
+    const sreq: StopgapRequest = {
+      action, seq,
+      ...(typeof b.idleStartMs === 'number' && Number.isFinite(b.idleStartMs) ? { idleStartMs: b.idleStartMs } : {}),
+      ...(typeof b.subject === 'string' ? { subject: b.subject.slice(0, 200) } : {}),
+      ...(typeof b.body === 'string' ? { body: b.body.slice(0, 8000) } : {}),
+      ...(typeof b.toSession === 'string' && /^[\w.-]{1,120}$/.test(b.toSession) ? { toSession: b.toSession } : {}),
+      ...(typeof b.toMachine === 'string' && /^[\w.-]{1,128}$/.test(b.toMachine) ? { toMachine: b.toMachine } : {}),
+    };
+    if (d.isOwnerPaused) { let paused = true; try { paused = d.isOwnerPaused(key); } catch { paused = true; } if (paused) { res.status(409).json({ error: 'paused' }); return; } } // @silent-fallback-ok: unreadable is paused, the safe side
+    const s10 = s10Of();
+    let out: { status: number; body: Record<string, unknown> };
+    try {
+      if (s10) out = await s10.stopgapRoute(key, sreq);
+      else if (d.legacyStopgap) out = await d.legacyStopgap(key, sreq);
+      else out = { status: 503, body: { error: 'stopgap-intake-unavailable' } };
+    } catch (err) { out = { status: 503, body: { error: 'stopgap-intake-failed', detail: String((err as Error)?.message ?? err).slice(0, 120) } }; } // @silent-fallback-ok: a failed intake answers 503; the script takes no action
+    res.status(out.status).json(out.body);
   });
   router.get('/work/projects/momentum/coverage', (req, res) => {
     if (!d.bearerOk(req)) { res.status(401).json({ error: 'unauthorized' }); return; }
@@ -82,6 +140,19 @@ export function mountProjectMomentumStopgapRoutes(router: Router, d: StopgapRout
     if (d.isOwnerPaused) { let paused = true; try { paused = d.isOwnerPaused(key); } catch { paused = true; } if (paused) { res.status(409).json({ error: 'owner-paused' }); return; } }
     const read = gate(req, res); if (!read) return;
     const body = (req.body ?? {}) as { idleStartMs?: unknown; alreadyWoken?: unknown };
+    // s10 §2, §6: the wake-request route tries to establish a Codex binding's cursor (R74), and an S10 binding's request
+    // names the server's own open episode (its key is the triggering turn's, never the idle minute), opening none.
+    const s10 = s10Of();
+    if (s10 && s10.active()) {
+      try { s10.establishFor(key); } catch { /* @silent-fallback-ok: an unestablished cursor leaves the binding in S7 mode */ }
+      if (s10.bindingView(key).mode !== 's7') {
+        const ep = openEpisode(read.entries, key);
+        if (body.alreadyWoken === true && !(ep && s10.alreadyWokenBacked(key, ep.episodeKey))) { res.json({ action: 'ignored', reason: 'already-woken-unbacked', episodeKey: ep?.episodeKey ?? null }); return; }
+        // An open episode is named and nothing is opened. With none yet (the binding just switched, R74), the stall rule
+        // below opens one, and the wake pass reserves its wake like any other.
+        if (ep) { res.json({ action: 'use-episode', episodeKey: ep.episodeKey, mode: s10.bindingView(key).mode }); return; }
+      }
+    }
     let turnState: 'running' | 'idle' | 'unknown' = 'unknown';
     try { turnState = await d.turnState(key); } catch { turnState = 'unknown'; } // unreadable: never open an episode on it
     const fresh = d.readUnion(); // re-read after the async probe

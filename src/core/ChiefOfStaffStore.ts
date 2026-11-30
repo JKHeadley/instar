@@ -104,7 +104,15 @@ export function isLegalTransition(from: CosTransition, to: CosTransition): boole
   return LEGAL_TRANSITIONS[from]?.includes(to) ?? false;
 }
 
-export const COS_LIFECYCLE_EVENTS = ['closed', 'reopened', 'unpark', 'owner-pause', 'owner-resume', 'owner-item-check', 'check-requested', 'owner-ask-completed', 'linked-progress'] as const;
+export const COS_LIFECYCLE_EVENTS = ['closed', 'reopened', 'unpark', 'owner-pause', 'owner-resume', 'owner-item-check', 'check-requested', 'owner-ask-completed', 'linked-progress',
+  // Project Momentum S10 (docs/specs/project-momentum-s10-continuation.md §5, §7.2): Momentum's server writes them; an older
+  // build stores and ignores them (forward-compatible reader).
+  'chain-link', 'background-live', 'background-live-void'] as const;
+/** s10 §7.2: which rule admitted an attempt (the fold's `allowedBy`, persisted on the claim as `admittedBy`). */
+export const COS_ADMITTED_BY = ['none', 'chain', 'floor', 'backoff'] as const;
+export type CosAdmittedBy = typeof COS_ADMITTED_BY[number];
+/** s10 §7.2: a consumed Momentum wake whose turn made an ordered linked change. */
+export interface ChainLinkRecord { attemptKey: string; changeKey: string; turnOpenedAt: string | null; turnEndAt: string }
 export type CosLifecycleEvent = typeof COS_LIFECYCLE_EVENTS[number];
 /**
  * The one writer of a `linked-progress` lifecycle event (docs/specs/project-momentum-s12-states.md §7): Project
@@ -185,6 +193,8 @@ const KNOWN_FIELDS = [
   'tickAt', 'withdrawal', 'completionAsk',
   // Project Momentum S12 (docs/specs/project-momentum-s12-states.md §1, §6, §7).
   'changeKey', 'firstObservedAt', 'attemptKey', 'waitFacet', 'progressEvidenceIds', 'progressEvidenceTruncated',
+  // Project Momentum S10 (docs/specs/project-momentum-s10-continuation.md §5, §7.2).
+  'turnOpenedAt', 'turnEndAt', 'admittedBy',
 ] as const;
 
 /** A lifecycle event name a later build may add: one or more lower-case words joined by '-'. */
@@ -366,6 +376,14 @@ export const chiefOfStaffRecordStoreSchema: StoreFieldSchema = {
           if (raw.attemptKey !== undefined && raw.attemptKey !== null && !isShortText(raw.attemptKey, 300)) return null;
           return { ...base, changeKey: raw.changeKey, firstObservedAt: raw.firstObservedAt, attemptKey: raw.attemptKey ?? null };
         }
+        if (raw.event === 'chain-link' || raw.event === 'background-live' || raw.event === 'background-live-void') {
+          // s10 §5, §7.2: only Momentum's server writes them, each bound to the attempt it describes.
+          if (raw.by !== LINKED_PROGRESS_WRITER || !isShortText(raw.attemptKey, 300)) return null;
+          const base = { recordType: type, conversationKey: ck, event: raw.event, bindingHlc: raw.bindingHlc, by: raw.by, at: raw.at, attemptKey: raw.attemptKey };
+          if (raw.event !== 'chain-link') return base;
+          if (typeof raw.changeKey !== 'string' || !SHA256_HEX_RE.test(raw.changeKey) || !isIso(raw.turnEndAt) || !(raw.turnOpenedAt === null || raw.turnOpenedAt === undefined || isIso(raw.turnOpenedAt))) return null;
+          return { ...base, changeKey: raw.changeKey, turnEndAt: raw.turnEndAt, turnOpenedAt: raw.turnOpenedAt ?? null };
+        }
         if (raw.event === 'owner-pause' || raw.event === 'owner-resume') {
           // Only the owner's own tap pauses or resumes (spec cos-owner-pause-record §3.1): never the Chief of Staff.
           if (raw.by !== 'owner-tap') return null;
@@ -422,7 +440,9 @@ export const chiefOfStaffRecordStoreSchema: StoreFieldSchema = {
         if (!isIso(raw.claimedAt)) return null;
         if (!isMachine(raw.machine)) return null;
         if (!isShortText(raw.holderSignature, 1024)) return null;
-        return { recordType: type, conversationKey: ck, action: raw.action, leaseEpoch: raw.leaseEpoch, sequence: raw.sequence, claimedAt: raw.claimedAt, machine: raw.machine, holderSignature: raw.holderSignature };
+        // s10 §7.2 (internal P3): which rule admitted the attempt, one of four values. An older build strips it.
+        if (raw.admittedBy !== undefined && !(typeof raw.admittedBy === 'string' && (COS_ADMITTED_BY as ReadonlyArray<string>).includes(raw.admittedBy))) return null;
+        return { recordType: type, conversationKey: ck, action: raw.action, leaseEpoch: raw.leaseEpoch, sequence: raw.sequence, claimedAt: raw.claimedAt, machine: raw.machine, holderSignature: raw.holderSignature, ...(typeof raw.admittedBy === 'string' ? { admittedBy: raw.admittedBy } : {}) };
       }
       case 'outcome': {
         if (!isShortText(raw.intentKey, 300)) return null;
@@ -591,6 +611,27 @@ export function buildLinkedProgressEvent(conversationKey: string, bindingHlc: Hl
   };
 }
 
+/** s10 §7.2: the record key of a chain link, one per consumed attempt. */
+export function chainLinkRecordKey(conversationKey: string, attemptKey: string): string { return `lifecycle:${conversationKey}:chain:${crypto.createHash('sha256').update(attemptKey).digest('hex').slice(0, 32)}`; }
+/** s10 §5: the record key of a background-live (or its void) event for an attempt. */
+export function backgroundLiveRecordKey(conversationKey: string, attemptKey: string, isVoid: boolean): string { return `lifecycle:${conversationKey}:${isVoid ? 'bg-void' : 'bg-live'}:${crypto.createHash('sha256').update(attemptKey).digest('hex').slice(0, 32)}`; }
+
+/** s10 §7.2: Momentum writes a chain link into the Chief of Staff journal (durable before the turn-end trigger runs). */
+export function buildChainLinkEvent(conversationKey: string, bindingHlc: HlcTimestamp, link: ChainLinkRecord, at: string): Build {
+  return (hlc, origin, observed) => {
+    if (!isValidConversationKey(conversationKey) || !SHA256_HEX_RE.test(link.changeKey) || !isIso(link.turnEndAt) || !isIso(at) || !isShortText(link.attemptKey, 300)) return null;
+    return envelope(chainLinkRecordKey(conversationKey, link.attemptKey), hlc, origin, observed, 'put', { recordType: 'binding-lifecycle', conversationKey, event: 'chain-link', bindingHlc, by: LINKED_PROGRESS_WRITER, at, attemptKey: link.attemptKey, changeKey: link.changeKey, turnEndAt: link.turnEndAt, turnOpenedAt: link.turnOpenedAt });
+  };
+}
+
+/** s10 §5: a woken turn ended with a background task live (`background-live`), or that exclusion is voided. */
+export function buildBackgroundLiveEvent(conversationKey: string, bindingHlc: HlcTimestamp, attemptKey: string, isVoid: boolean, at: string): Build {
+  return (hlc, origin, observed) => {
+    if (!isValidConversationKey(conversationKey) || !isIso(at) || !isShortText(attemptKey, 300)) return null;
+    return envelope(backgroundLiveRecordKey(conversationKey, attemptKey, isVoid), hlc, origin, observed, 'put', { recordType: 'binding-lifecycle', conversationKey, event: isVoid ? 'background-live-void' : 'background-live', bindingHlc, by: LINKED_PROGRESS_WRITER, at, attemptKey });
+  };
+}
+
 export function buildCheckEvent(c: CheckEventInput): Build {
   return (hlc, origin, observed) => {
     if (!isValidConversationKey(c.conversationKey)) return null;
@@ -621,7 +662,7 @@ export function buildOwnerNeedsCompletion(
   });
 }
 
-export interface IntentInput { conversationKey: string; action: CosAction; leaseEpoch: number; sequence: number; claimedAt: string; machine: string; holderSignature: string }
+export interface IntentInput { conversationKey: string; action: CosAction; leaseEpoch: number; sequence: number; claimedAt: string; machine: string; holderSignature: string; /** s10 §7.2: present only while the S10 gate is open. */ admittedBy?: CosAdmittedBy }
 
 export function buildIntent(i: IntentInput): Build {
   return (hlc, origin, observed) => {
@@ -1010,7 +1051,15 @@ export interface CheckStateConfig {
    * (null or absent: linked-progress entries are ignored and the pacing is exactly the Chief of Staff's own).
    * `floorHours` is already clamped to [minCadenceHours, 24]; `floorWakesPerWeek` to [0, 28].
    */
-  momentum?: { floorHours: number; floorWakesPerWeek: number } | null;
+  momentum?: {
+    floorHours: number; floorWakesPerWeek: number;
+    /**
+     * s10 §7.2, the progress-chained continuation: set only while the S10 gate is open (null or absent: no chain rule,
+     * chain-link and background-live events are ignored, and the result is exactly S12's). `chainedWakesPerDay` is
+     * already clamped to [0, 48]; 0 turns the chain off.
+     */
+    chain?: { chainedWakesPerDay: number } | null;
+  } | null;
 }
 
 export interface ProjectCheckState {
@@ -1040,6 +1089,35 @@ export interface ProjectCheckState {
   floorWakesInWindow: number;
   /** s12 §7: `nextActionAllowedAt` is the repeat-wake floor, not the full cadence backoff. */
   floorApplied: boolean;
+  /** s10 §7.2: which rule admits the next attempt (`none` with no earlier attempt). Present only with the chain input. */
+  allowedBy?: CosAdmittedBy;
+  /** s10 §7.2: attempts admitted by the chain in the rolling 24 hours ending at `now` (chain input only). */
+  chainedInDay?: number;
+}
+
+/** s10 §7.2: the chain links recorded for a project by consumed attempt key (earliest turnEndAt wins on a duplicate). */
+export function foldChainLinks(entries: UnionEntry[], conversationKey: string, bindingHlc: HlcTimestamp | null): Map<string, ChainLinkRecord> {
+  const out = new Map<string, ChainLinkRecord>();
+  for (const { data } of entries) {
+    if (data.recordType !== 'binding-lifecycle' || data.event !== 'chain-link' || data.conversationKey !== conversationKey || data.by !== LINKED_PROGRESS_WRITER) continue;
+    if (typeof data.attemptKey !== 'string' || typeof data.changeKey !== 'string' || !SHA256_HEX_RE.test(data.changeKey) || !isIso(data.turnEndAt)) continue;
+    if (bindingHlc && (!isHlc(data.bindingHlc) || compareHlc(data.bindingHlc, bindingHlc) !== 0)) continue;
+    const cur = out.get(data.attemptKey);
+    if (!cur || Date.parse(data.turnEndAt as string) < Date.parse(cur.turnEndAt)) out.set(data.attemptKey, { attemptKey: data.attemptKey, changeKey: data.changeKey, turnEndAt: data.turnEndAt as string, turnOpenedAt: isIso(data.turnOpenedAt) ? (data.turnOpenedAt as string) : null });
+  }
+  return out;
+}
+
+/** s10 §5: attempts provisionally excluded by a `background-live` event that no `background-live-void` undid. */
+export function foldBackgroundLive(entries: UnionEntry[], conversationKey: string): Set<string> {
+  const live = new Set<string>(); const voided = new Set<string>();
+  for (const { data } of entries) {
+    if (data.recordType !== 'binding-lifecycle' || data.conversationKey !== conversationKey || data.by !== LINKED_PROGRESS_WRITER || typeof data.attemptKey !== 'string') continue;
+    if (data.event === 'background-live') live.add(data.attemptKey);
+    if (data.event === 'background-live-void') voided.add(data.attemptKey);
+  }
+  for (const k of voided) live.delete(k);
+  return live;
 }
 
 /**
@@ -1083,16 +1161,22 @@ export function foldProjectCheckState(entries: UnionEntry[], conversationKey: st
   }
   checks.sort((a, b) => String(a.at).localeCompare(String(b.at)));
   const intents = foldIntentState(entries);
-  const attempts: Array<{ at: string; hlc: HlcTimestamp }> = [];
+  const attempts: Array<{ at: string; hlc: HlcTimestamp; intentKey: string; admittedBy: CosAdmittedBy | null }> = [];
+  const perKey = latestPerKey(entries);
   for (const st of intents.values()) {
     if (st.conversationKey !== conversationKey || !ACTION_ATTEMPT_ACTIONS.has(st.action)) continue;
     if (st.state === 'started' || st.state === 'lost') {
-      const claim = latestPerKey(entries).get(st.intentKey);
+      const claim = perKey.get(st.intentKey);
       const at = claim && isIso(claim.data.claimedAt) ? (claim.data.claimedAt as string) : new Date(st.intentHlc.physical).toISOString();
-      attempts.push({ at, hlc: st.intentHlc });
+      const ab = claim && typeof claim.data.admittedBy === 'string' && (COS_ADMITTED_BY as ReadonlyArray<string>).includes(claim.data.admittedBy) ? (claim.data.admittedBy as CosAdmittedBy) : null;
+      attempts.push({ at, hlc: st.intentHlc, intentKey: st.intentKey, admittedBy: ab });
     }
   }
   attempts.sort((a, b) => a.at.localeCompare(b.at));
+  // s10: the chain input (only while the S10 gate is open). Without it, chain links and background-live events are ignored.
+  const chainCfg = cfg.momentum?.chain ?? null;
+  const chainLinks = chainCfg ? foldChainLinks(entries, conversationKey, bindingState?.bindingHlc ?? null) : new Map<string, ChainLinkRecord>();
+  const bgLive = chainCfg ? foldBackgroundLive(entries, conversationKey) : new Set<string>();
 
   const last = checks.length ? checks[checks.length - 1] : null;
   let lastProgressAt: string | null = null;
@@ -1111,10 +1195,11 @@ export function foldProjectCheckState(entries: UnionEntry[], conversationKey: st
   // A linked change resets the count, as progressSeen does.
   const resetMs = Math.max(lastProgressAt ? Date.parse(lastProgressAt) : -Infinity, linkedMs.length ? linkedMs[linkedMs.length - 1] : -Infinity);
   const unparkAt = bindingState?.lastUnparkAt ?? null;
-  const sinceProgress = attempts.filter((a) => (!Number.isFinite(resetMs) || Date.parse(a.at) > resetMs) && (!unparkAt || a.at > unparkAt));
+  // s10 §5: a woken turn that ended with a background task live is provisionally not an attempt without progress.
+  const sinceProgress = attempts.filter((a) => (!Number.isFinite(resetMs) || Date.parse(a.at) > resetMs) && (!unparkAt || a.at > unparkAt) && !bgLive.has(a.intentKey));
   const nowMs = now.getTime();
   // A progress-followed attempt never counts toward the weekly breaker (s12 §7, amending parent §2.7).
-  const inWindow = attempts.filter((a, i) => nowMs - Date.parse(a.at) <= WEEK_MS && (!unparkAt || a.at > unparkAt) && !followed(i));
+  const inWindow = attempts.filter((a, i) => nowMs - Date.parse(a.at) <= WEEK_MS && (!unparkAt || a.at > unparkAt) && !followed(i) && !bgLive.has(a.intentKey));
   const restartsWithoutProgress = sinceProgress.length;
   const breakerTripped = inWindow.length > cfg.breakerRestartsPerWeek;
   const parked = breakerTripped || restartsWithoutProgress >= cfg.maxRestartsWithoutProgress;
@@ -1129,14 +1214,31 @@ export function foldProjectCheckState(entries: UnionEntry[], conversationKey: st
   // attempt; past floorWakesPerWeek of those in 7 days the floor is off (the full cadence, never a park).
   let floorWakesInWindow = 0;
   for (let j = 1; j < attempts.length; j++) {
-    if (followed(j - 1) && attemptMs[j] - attemptMs[j - 1] < cadenceMs && nowMs - attemptMs[j] <= WEEK_MS) floorWakesInWindow++;
+    if (nowMs - attemptMs[j] > WEEK_MS) continue;
+    // s10 §7.2 (GPT r4-4): with the chain input, an attempt that records which rule admitted it counts by that record
+    // (`floor` only); one recorded by an older build (no `admittedBy`) is counted by S12's rule.
+    if (chainCfg && attempts[j].admittedBy !== null) { if (attempts[j].admittedBy === 'floor') floorWakesInWindow++; continue; }
+    if (followed(j - 1) && attemptMs[j] - attemptMs[j - 1] < cadenceMs) floorWakesInWindow++;
   }
   let floorApplied = false;
   if (cfg.momentum && lastAttempt && followed(attempts.length - 1) && floorWakesInWindow < cfg.momentum.floorWakesPerWeek) {
     const floorMs = cfg.momentum.floorHours * 3_600_000;
     if (floorMs < backoffMs) { backoffMs = floorMs; floorApplied = true; }
   }
-  const nextActionAllowedAt = lastAttempt ? new Date(Date.parse(lastAttempt.at) + backoffMs).toISOString() : null;
+  let nextActionAllowedAt = lastAttempt ? new Date(Date.parse(lastAttempt.at) + backoffMs).toISOString() : null;
+  // s10 §7.2: the progress-chained continuation. The last attempt was a Momentum wake consumed by a backed receipt whose
+  // turn made an ordered linked change (a paired `chain-link`), and fewer than `chainedWakesPerDay` chained attempts were
+  // taken in the rolling 24 hours ending now: the next attempt is allowed at that receipt's `turnEndAt`.
+  let allowedBy: CosAdmittedBy | undefined;
+  let chainedInDay: number | undefined;
+  if (chainCfg) {
+    chainedInDay = attempts.filter((a) => a.admittedBy === 'chain' && nowMs - Date.parse(a.at) <= 24 * 3_600_000 && nowMs >= Date.parse(a.at)).length;
+    const link = lastAttempt ? chainLinks.get(lastAttempt.intentKey) : undefined;
+    if (lastAttempt && link && chainCfg.chainedWakesPerDay > 0 && chainedInDay < chainCfg.chainedWakesPerDay) {
+      nextActionAllowedAt = link.turnEndAt;
+      allowedBy = 'chain';
+    } else allowedBy = !lastAttempt ? 'none' : floorApplied ? 'floor' : 'backoff';
+  }
 
   return {
     conversationKey,
@@ -1157,6 +1259,8 @@ export function foldProjectCheckState(entries: UnionEntry[], conversationKey: st
     lastLinkedProgressAt,
     floorWakesInWindow,
     floorApplied,
+    ...(allowedBy !== undefined ? { allowedBy } : {}),
+    ...(chainedInDay !== undefined ? { chainedInDay } : {}),
   };
 }
 

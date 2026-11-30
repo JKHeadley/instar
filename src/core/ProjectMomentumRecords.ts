@@ -42,7 +42,51 @@ export type MomentumRecordType =
   | 'momentum-state'
   // S12 (docs/specs/project-momentum-s12-states.md, Version gate): server-only, each with its own body validator,
   // written only while every pool machine advertises `stateSync.projectMomentumS12`.
-  | S12RecordType;
+  | S12RecordType
+  // S10 (docs/specs/project-momentum-s10-continuation.md §3, §4.1): server-only, written only while every pool machine
+  // advertises `stateSync.projectMomentumS10`.
+  | S10RecordType;
+
+/** The record types S10 adds: the receipt (§3) and the replicated read model of a binding's reservation (§4.1). */
+export const S10_RECORD_TYPES = ['wake-receipt', 'delivery-reservation'] as const;
+export type S10RecordType = typeof S10_RECORD_TYPES[number];
+export function isS10RecordType(t: unknown): t is S10RecordType { return typeof t === 'string' && (S10_RECORD_TYPES as ReadonlyArray<string>).includes(t); }
+
+/**
+ * The S10 capability (docs/specs/project-momentum-s10-continuation.md, Multi-machine posture). An S12b build refuses the
+ * S10 record types (`store-schema-rejected`, the row is skipped) and strips S10's optional fields, so no binding is in
+ * S10 mode, and no S10 record or shape is written, until every pool machine advertises it.
+ */
+export const PROJECT_MOMENTUM_S10_CAPABILITY = 'projectMomentumS10';
+
+/** The S10 version gate: every pool machine, this one included, advertises the S12, S12b and S10 capabilities. */
+export function s10GateOpen(machines: ReadonlyArray<{ machineId: string; stateSyncReceive?: Record<string, boolean> | null }>, self: { machineId: string; advertises: boolean }): boolean {
+  if (!self.advertises) return false;
+  return machines.every((m) => m.machineId === self.machineId || (m.stateSyncReceive?.[PROJECT_MOMENTUM_S12_CAPABILITY] === true && m.stateSyncReceive?.[PROJECT_MOMENTUM_S12B_CAPABILITY] === true && m.stateSyncReceive?.[PROJECT_MOMENTUM_S10_CAPABILITY] === true));
+}
+
+/**
+ * Is this write an S10 shape (an S10 record type, a `delivery-stuck` request, or an `uncertain` wake settlement)? Every one
+ * of them is refused by an older peer's receive validator, so each is written only while the S10 gate is open.
+ */
+export function isS10Shape(r: { type: string; body?: Record<string, unknown> }): boolean {
+  if (isS10RecordType(r.type)) return true;
+  if (r.type === 'cos-request' && r.body?.cause === 'delivery-stuck') return true;
+  if (r.type === 'wake-intent' && r.body?.state === 'uncertain') return true;
+  return false;
+}
+
+/** A writer that refuses every S10 shape while the S10 gate is closed (re-read on every call). Everything else passes. */
+export function gatedS10Write<R extends { type: string; body?: Record<string, unknown> }>(gateOpen: () => boolean, write: (r: R) => { outcome: string }): (r: R) => { outcome: string } {
+  return (r) => {
+    if (isS10Shape(r)) {
+      let open = false;
+      try { open = gateOpen() === true; } catch { open = false; } // @silent-fallback-ok: an unreadable pool closes the gate (no S10 shape is written)
+      if (!open) return { outcome: 'gated:projectMomentumS10' };
+    }
+    return write(r);
+  };
+}
 
 /** The record types S12 adds. None is session-writable; each is written only under the version gate. */
 /** S12 record types that belong to no project and sit under the agent-wide key (`momentum:agent`). */
@@ -128,6 +172,8 @@ export const WRITERS_BY_TYPE: Readonly<Record<MomentumRecordType, ReadonlyArray<
   'fix-wake-delivered': ['server'],
   'handoff-ack': ['server'],
   'owner-reported-done': ['server'],
+  'wake-receipt': ['server'],
+  'delivery-reservation': ['server'],
 };
 
 /** Session-writable types. Every other type is refused on every session write route (§7). */
@@ -467,12 +513,21 @@ export function validateServerCaptureBody(type: 'momentum-freshness' | 'stop-rec
     if (o.driftLabel !== undefined && o.driftLabel !== null && o.driftLabel !== 'couldnt-check') throw new MomentumValidationError('driftLabel', 'couldnt-check');
     // s12 §3: registered resources the latest turn end referenced (a booking or cancellation record), by id. Optional.
     if (o.resourceRefs !== undefined && !(Array.isArray(o.resourceRefs) && o.resourceRefs.length <= 8 && o.resourceRefs.every((x) => typeof x === 'string' && ID_RE.test(x)))) throw new MomentumValidationError('resourceRefs', 'at most 8 resource ids');
+    // s10 §3: the turn this freshness belongs to and whether its receipt was written. Optional; an older reader drops them.
+    if (o.turnRef !== undefined && o.turnRef !== null && !str(o.turnRef, 120)) throw new MomentumValidationError('turnRef', 'a turn id of at most 120 characters');
+    if (o.turnSeq !== undefined && o.turnSeq !== null && !(Number.isSafeInteger(o.turnSeq) && (o.turnSeq as number) >= 0)) throw new MomentumValidationError('turnSeq', 'a whole number');
+    if (o.captureMachineId !== undefined && o.captureMachineId !== null && !(typeof o.captureMachineId === 'string' && S10_MACHINE_RE.test(o.captureMachineId))) throw new MomentumValidationError('captureMachineId', 'a machine id');
+    if (o.receiptScan !== undefined && o.receiptScan !== null && !(RECEIPT_SCANS as ReadonlyArray<unknown>).includes(o.receiptScan)) throw new MomentumValidationError('receiptScan', RECEIPT_SCANS.join(' | '));
     return {
       conversationKey: o.conversationKey, at: o.at, lastTurnEndAt: o.lastTurnEndAt, verdict: o.verdict, stalledNodes: o.stalledNodes, nextAssessmentAt: o.nextAssessmentAt,
       ...(o.fingerprints ? { fingerprints: o.fingerprints } : {}), ...(o.baseFingerprints ? { baseFingerprints: o.baseFingerprints } : {}), ...(o.turnFingerprints ? { turnFingerprints: o.turnFingerprints } : {}),
       eventId: o.eventId ?? null, baseLastTurnEndAt: o.baseLastTurnEndAt ?? null, reassessStep: o.reassessStep ?? 0,
       ...(o.driftLabel === 'couldnt-check' ? { driftLabel: 'couldnt-check' } : {}),
       ...(Array.isArray(o.resourceRefs) && o.resourceRefs.length ? { resourceRefs: o.resourceRefs } : {}),
+      ...(typeof o.turnRef === 'string' ? { turnRef: o.turnRef } : {}),
+      ...(typeof o.turnSeq === 'number' ? { turnSeq: o.turnSeq } : {}),
+      ...(typeof o.captureMachineId === 'string' ? { captureMachineId: o.captureMachineId } : {}),
+      ...(typeof o.receiptScan === 'string' ? { receiptScan: o.receiptScan } : {}),
     };
   }
   if (type === 'stop-record') {
@@ -480,11 +535,139 @@ export function validateServerCaptureBody(type: 'momentum-freshness' | 'stop-rec
     const ref = o.checkpointRef && typeof o.checkpointRef === 'object' ? o.checkpointRef as Record<string, unknown> : null;
     const refOk = ref === null || (str(ref.sessionId, 80) && num(ref.seq) && num(ref.toOffset) && str(ref.sourceMachineId, 128));
     if (!refOk) throw new MomentumValidationError('checkpointRef', 'a transcript checkpoint reference');
-    return { conversationKey: o.conversationKey, episodeKey: o.episodeKey, idleStartMs: o.idleStartMs, turnEnds: o.turnEnds, lastTurnEndMs: o.lastTurnEndMs, stalledNodes: o.stalledNodes, wakeIntentId: typeof o.wakeIntentId === 'string' ? o.wakeIntentId : null, closedAtMs: o.closedAtMs, lastEventId: typeof o.lastEventId === 'string' ? o.lastEventId.slice(0, 64) : null, excerpt: o.excerpt ?? null, checkpointRef: ref ? { sessionId: ref.sessionId, seq: ref.seq, toOffset: ref.toOffset, sourceMachineId: ref.sourceMachineId } : null };
+    return { conversationKey: o.conversationKey, episodeKey: o.episodeKey, idleStartMs: o.idleStartMs, turnEnds: o.turnEnds, lastTurnEndMs: o.lastTurnEndMs, stalledNodes: o.stalledNodes, wakeIntentId: typeof o.wakeIntentId === 'string' ? o.wakeIntentId : null, closedAtMs: o.closedAtMs, lastEventId: typeof o.lastEventId === 'string' ? o.lastEventId.slice(0, 64) : null, excerpt: o.excerpt ?? null, checkpointRef: ref ? { sessionId: ref.sessionId, seq: ref.seq, toOffset: ref.toOffset, sourceMachineId: ref.sourceMachineId } : null, ...validateS10StopFields(o) };
   }
-  const states = ['minted', 'sent', 'turn-started', 'lost', 'declined', 'refused'];
+  // s10 §4.1: `uncertain` settles a wake whose delivery ended `outcome-unknown` (written only under the S10 gate).
+  const states = ['minted', 'sent', 'turn-started', 'lost', 'declined', 'refused', 'uncertain'];
   if (!(str(o.id, 64) && str(o.episodeKey, 200) && num(o.attempt) && num(o.mintedAt) && num(o.checkBackAt) && typeof o.state === 'string' && states.includes(o.state) && (o.reason === null || o.reason === undefined || str(o.reason, 200)) && (o.refusedAt === undefined || num(o.refusedAt)) && (o.sentAt === undefined || num(o.sentAt)))) throw new MomentumValidationError('body', 'a wake intent');
-  return { conversationKey: o.conversationKey, id: o.id, episodeKey: o.episodeKey, attempt: o.attempt, mintedAt: o.mintedAt, checkBackAt: o.checkBackAt, state: o.state, reason: o.reason ?? null, ...(o.refusedAt !== undefined ? { refusedAt: o.refusedAt } : {}), ...(o.sentAt !== undefined ? { sentAt: o.sentAt } : {}) };
+  // s10 §7.4: the hold reason before the send, for the stall-to-next-step measure. Optional; an older reader drops it.
+  if (o.holdReason !== undefined && o.holdReason !== null && !(HOLD_REASONS as ReadonlyArray<unknown>).includes(o.holdReason)) throw new MomentumValidationError('holdReason', HOLD_REASONS.join(' | '));
+  return { conversationKey: o.conversationKey, id: o.id, episodeKey: o.episodeKey, attempt: o.attempt, mintedAt: o.mintedAt, checkBackAt: o.checkBackAt, state: o.state, reason: o.reason ?? null, ...(o.refusedAt !== undefined ? { refusedAt: o.refusedAt } : {}), ...(o.sentAt !== undefined ? { sentAt: o.sentAt } : {}), ...(typeof o.holdReason === 'string' ? { holdReason: o.holdReason } : {}) };
+}
+
+// ── S10: receipts, reservations and the S10 stop-record fields (docs/specs/project-momentum-s10-continuation.md) ──
+
+const S10_MACHINE_RE = /^[\w-]{1,128}$/;
+/** A delivery id: a wake id (hex), or a Chief of Staff idempotency key (`<conversationKey>:<epoch>:<sequence>`). */
+const DELIVERY_ID_RE = /^[A-Za-z0-9_.:@-]{8,300}$/;
+export const RECEIPT_SCANS = ['written', 'not-needed', 'unknown'] as const;
+/** §4.1: every automated nudge source. */
+export const DELIVERY_SOURCES = ['momentum', 'stopgap', 'cos', 'dispatch'] as const;
+export type DeliverySource = typeof DELIVERY_SOURCES[number];
+/** §4.1: a reservation's states; the last four are terminal. */
+export const RESERVATION_STATES = ['reserved', 'delivering', 'delivered', 'inject-failed', 'consumed', 'cancelled', 'outcome-unknown'] as const;
+export type ReservationState = typeof RESERVATION_STATES[number];
+export const TERMINAL_RESERVATION_STATES: ReadonlySet<ReservationState> = new Set(['inject-failed', 'consumed', 'cancelled', 'outcome-unknown']);
+export const BINDING_MODES = ['s7', 's10', 'draining'] as const;
+export type BindingMode = typeof BINDING_MODES[number];
+/** §4.1 held-unresolved sub-causes, and the repair step reached. */
+export const HELD_UNRESOLVED_CAUSES = ['input-present', 'input-unreadable', 'capture-unavailable', 'takeover-unfenced', 'queue-off'] as const;
+export const REPAIR_STEPS = ['escalation', 'clear', 'respawn', 'fence-wait', 'queue-off'] as const;
+/** §7.4: the hold reason before a send. */
+export const HOLD_REASONS = ['none', 'chain', 'repeat-wake-floor', 'restart-backoff', 'held', 'working-hold', 'background-hold', 'owner-turn-hold', 'rollout-unavailable'] as const;
+export type HoldReason = typeof HOLD_REASONS[number];
+/** §7.4: how an eligible stall closed. */
+export const STALL_CLOSES = ['open', 'answered', 'resolved', 'owner-resumed'] as const;
+
+/**
+ * s10 §5, §7.4: the optional S10 fields of a stop-record, checked and kept only when present (an older reader drops them).
+ * Malformed fields refuse the record, like every other field.
+ */
+export function validateS10StopFields(o: Record<string, unknown>): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  const num = (v: unknown) => typeof v === 'number' && Number.isFinite(v) && v >= 0;
+  if (o.progressThisTurn !== undefined) { if (typeof o.progressThisTurn !== 'boolean') throw new MomentumValidationError('progressThisTurn', 'a boolean'); out.progressThisTurn = o.progressThisTurn; }
+  if (o.triggeringTurnId !== undefined && o.triggeringTurnId !== null) { if (!(typeof o.triggeringTurnId === 'string' && o.triggeringTurnId.length <= 120 && !CONTROL_RE.test(o.triggeringTurnId))) throw new MomentumValidationError('triggeringTurnId', 'a turn id'); out.triggeringTurnId = o.triggeringTurnId; }
+  if (o.mode !== undefined) { if (o.mode !== 's7' && o.mode !== 's10') throw new MomentumValidationError('mode', 's7 | s10'); out.mode = o.mode; }
+  if (o.backgroundHold !== undefined && o.backgroundHold !== null) {
+    const b = o.backgroundHold as Record<string, unknown>;
+    if (!b || typeof b !== 'object' || (b.kind !== 'subagent' && b.kind !== 'background-task') || !num(b.startedAt) || !num(b.untilMs) || (b.taskKey !== undefined && !(typeof b.taskKey === 'string' && b.taskKey.length <= 80))) throw new MomentumValidationError('backgroundHold', 'a background hold');
+    out.backgroundHold = { kind: b.kind, startedAt: b.startedAt, untilMs: b.untilMs, ...(typeof b.taskKey === 'string' ? { taskKey: b.taskKey } : {}) };
+  }
+  if (o.backgroundLiveAttempt !== undefined && o.backgroundLiveAttempt !== null) { if (!(typeof o.backgroundLiveAttempt === 'string' && o.backgroundLiveAttempt.length <= 300 && !CONTROL_RE.test(o.backgroundLiveAttempt))) throw new MomentumValidationError('backgroundLiveAttempt', 'an attempt key'); out.backgroundLiveAttempt = o.backgroundLiveAttempt; }
+  if (o.ownerTurnHoldUntil !== undefined && o.ownerTurnHoldUntil !== null) { if (!num(o.ownerTurnHoldUntil)) throw new MomentumValidationError('ownerTurnHoldUntil', 'a time'); out.ownerTurnHoldUntil = o.ownerTurnHoldUntil; }
+  if (o.stall !== undefined && o.stall !== null) {
+    const st = o.stall as Record<string, unknown>;
+    const ok = !!st && typeof st === 'object' && num(st.turnEndAt) && (STALL_CLOSES as ReadonlyArray<unknown>).includes(st.state)
+      && (st.closedAt === undefined || st.closedAt === null || num(st.closedAt))
+      && (st.latencyMs === undefined || st.latencyMs === null || num(st.latencyMs))
+      && (st.kind === undefined || st.kind === null || st.kind === 'new-turn' || st.kind === 'queued-mid-turn')
+      && (st.holdReason === undefined || st.holdReason === null || (HOLD_REASONS as ReadonlyArray<unknown>).includes(st.holdReason))
+      && (st.source === undefined || st.source === null || (DELIVERY_SOURCES as ReadonlyArray<unknown>).includes(st.source))
+      && (st.outcomeUnknown === undefined || typeof st.outcomeUnknown === 'boolean');
+    if (!ok) throw new MomentumValidationError('stall', 'an eligible-stall entry');
+    out.stall = {
+      turnEndAt: st.turnEndAt, state: st.state,
+      ...(num(st.closedAt) ? { closedAt: st.closedAt } : {}), ...(num(st.latencyMs) ? { latencyMs: st.latencyMs } : {}),
+      ...(typeof st.kind === 'string' ? { kind: st.kind } : {}), ...(typeof st.holdReason === 'string' ? { holdReason: st.holdReason } : {}),
+      ...(typeof st.source === 'string' ? { source: st.source } : {}), ...(st.outcomeUnknown === true ? { outcomeUnknown: true } : {}),
+    };
+  }
+  return out;
+}
+
+/** §3 `wake-receipt` and §4.1 `delivery-reservation`: strictly shaped, only the listed fields replicate. */
+export function validateS10Body(type: S10RecordType, b: unknown): Record<string, unknown> {
+  if (!b || typeof b !== 'object' || Array.isArray(b)) throw new MomentumValidationError('body', 'an object');
+  const o = b as Record<string, unknown>;
+  if (!isValidConversationKey(o.conversationKey)) throw new MomentumValidationError('conversationKey', 'a project conversation key');
+  const num = (v: unknown) => typeof v === 'number' && Number.isFinite(v) && v >= 0;
+  const text = (v: unknown, max: number) => typeof v === 'string' && v.length > 0 && v.length <= max && !CONTROL_RE.test(v);
+  const did = (v: unknown) => typeof v === 'string' && DELIVERY_ID_RE.test(v);
+  if (type === 'wake-receipt') {
+    const bnd = o.binding as Record<string, unknown> | null;
+    const bindingOk = !!bnd && typeof bnd === 'object' && ((bnd.kind === 'codex-rollout' && typeof bnd.rolloutSha === 'string' && /^[0-9a-f]{64}$/.test(bnd.rolloutSha)) || (bnd.kind === 'claude-session' && text(bnd.claudeSessionId, 80)));
+    if (!bindingOk) throw new MomentumValidationError('binding', 'a codex-rollout or claude-session binding');
+    if (!text(o.framework, 40) || !(typeof o.captureMachineId === 'string' && S10_MACHINE_RE.test(o.captureMachineId)) || !text(o.instarSessionId, 120) || !text(o.turnId, 120)) throw new MomentumValidationError('body', 'a wake receipt');
+    if (!(Number.isSafeInteger(o.turnSeq) && (o.turnSeq as number) >= 0) || !num(o.turnEndAt) || !(o.turnOpenedAt === null || o.turnOpenedAt === undefined || num(o.turnOpenedAt)) || !text(o.turnEndEventId, 64) || !num(o.at)) throw new MomentumValidationError('body', 'a wake receipt');
+    if (!Array.isArray(o.deliveries) || o.deliveries.length > 8) throw new MomentumValidationError('deliveries', 'at most 8 deliveries');
+    const deliveries = (o.deliveries as unknown[]).map((x, i) => {
+      const d = x as Record<string, unknown>;
+      if (!d || typeof d !== 'object' || !did(d.id) || !(DELIVERY_SOURCES as ReadonlyArray<unknown>).includes(d.source) || !num(d.markerAt) || (d.kind !== 'new-turn' && d.kind !== 'queued-mid-turn')) throw new MomentumValidationError(`deliveries[${i}]`, 'a backed delivery');
+      return { id: d.id, source: d.source, markerAt: d.markerAt, kind: d.kind };
+    });
+    if (!Array.isArray(o.episodeKeys) || o.episodeKeys.length > 8 || !o.episodeKeys.every((k) => text(k, 200))) throw new MomentumValidationError('episodeKeys', 'at most 8 episode keys');
+    if (typeof o.linkedProgress !== 'boolean' || (o.scan !== 'complete' && o.scan !== 'unknown') || (o.unknownReason !== undefined && o.unknownReason !== null && !text(o.unknownReason, 60))) throw new MomentumValidationError('body', 'a wake receipt');
+    return {
+      conversationKey: o.conversationKey, framework: o.framework, binding: bnd!.kind === 'codex-rollout' ? { kind: 'codex-rollout', rolloutSha: bnd!.rolloutSha } : { kind: 'claude-session', claudeSessionId: bnd!.claudeSessionId },
+      captureMachineId: o.captureMachineId, instarSessionId: o.instarSessionId, turnId: o.turnId, turnSeq: o.turnSeq, turnOpenedAt: o.turnOpenedAt ?? null, turnEndAt: o.turnEndAt,
+      turnEndEventId: o.turnEndEventId, deliveries, episodeKeys: o.episodeKeys, linkedProgress: o.linkedProgress, scan: o.scan, ...(typeof o.unknownReason === 'string' ? { unknownReason: o.unknownReason } : {}), at: o.at,
+    };
+  }
+  if (!(BINDING_MODES as ReadonlyArray<unknown>).includes(o.mode) || !(Number.isSafeInteger(o.generation) && (o.generation as number) >= 0) || !num(o.at) || !(typeof o.ownerMachineId === 'string' && S10_MACHINE_RE.test(o.ownerMachineId))) throw new MomentumValidationError('body', 'a delivery reservation');
+  const nullable = (v: unknown, f: (x: unknown) => boolean) => v === null || v === undefined || f(v);
+  if (!nullable(o.deliveryId, did) || !nullable(o.source, (v) => (DELIVERY_SOURCES as ReadonlyArray<unknown>).includes(v)) || !nullable(o.state, (v) => (RESERVATION_STATES as ReadonlyArray<unknown>).includes(v)) || !nullable(o.episodeKey, (v) => text(v, 200))) throw new MomentumValidationError('body', 'a delivery reservation');
+  if (o.aliases !== undefined && !(Array.isArray(o.aliases) && o.aliases.length <= 2 && o.aliases.every(did))) throw new MomentumValidationError('aliases', 'at most 2 delivery ids');
+  if (o.heldUnresolved !== undefined && o.heldUnresolved !== null && !(HELD_UNRESOLVED_CAUSES as ReadonlyArray<unknown>).includes(o.heldUnresolved)) throw new MomentumValidationError('heldUnresolved', HELD_UNRESOLVED_CAUSES.join(' | '));
+  if (o.settledAt !== undefined && o.settledAt !== null && !num(o.settledAt)) throw new MomentumValidationError('settledAt', 'a time');
+  return {
+    conversationKey: o.conversationKey, ownerMachineId: o.ownerMachineId, mode: o.mode, generation: o.generation, deliveryId: o.deliveryId ?? null, aliases: Array.isArray(o.aliases) ? o.aliases : [],
+    source: o.source ?? null, episodeKey: o.episodeKey ?? null, state: o.state ?? null, ...(typeof o.heldUnresolved === 'string' ? { heldUnresolved: o.heldUnresolved } : {}),
+    ...(num(o.settledAt) ? { settledAt: o.settledAt } : {}), at: o.at,
+  };
+}
+
+/**
+ * s10 §4.1 "Never the owner": the lineage of a `delivery-stuck` repair request, derived from the binding and the delivery,
+ * so a card built on it can be traced back to it.
+ */
+export function deliveryStuckLineage(bindingKey: string, deliveryId: string): string {
+  return crypto.createHash('sha256').update(`delivery-stuck\u0000${bindingKey}\u0000${deliveryId}`).digest('hex').slice(0, 32);
+}
+
+/**
+ * s10 §4.1: the `owner-card` validator's lineage refusal. A stuck input box is agent-fixable, so any owner card whose
+ * lineage traces to a `cos-request` with cause `delivery-stuck` is refused, whatever its label says. `entries` is the
+ * union the writer reads (a lineage can only be traced against the records).
+ */
+export function ownerCardLineageRefused(entries: ReadonlyArray<{ data: { recordType?: unknown; body?: unknown } }>, card: { lineage?: unknown }): boolean {
+  if (typeof card.lineage !== 'string') return false;
+  for (const e of entries) {
+    if (e.data.recordType !== 'cos-request') continue;
+    const b = e.data.body as Record<string, unknown> | undefined;
+    if (b && b.cause === 'delivery-stuck' && b.lineage === card.lineage) return true;
+  }
+  return false;
 }
 
 // ── S12: judge answers on wait-judgment records (docs/specs/project-momentum-s12-states.md §0) ──────────────────
@@ -665,7 +848,7 @@ const isLineage = (v: unknown) => typeof v === 'string' && HEX32_RE.test(v);
 const isIdList = (max: number) => (v: unknown) => Array.isArray(v) && v.length <= max && v.every(isId);
 
 /** Why a request goes to the Chief of Staff session (s12 §2a: approvals, credentials and every escalation). */
-export const COS_REQUEST_CAUSES = ['owner-approval', 'owner-credential', 'security-category', 'fix-unresolved', 'handoff-failed', 'handoff-unacknowledged', 'horizon', 'unknown', 'cap-reached', 'owner-not-confirmed', 'recheck-unresolved'] as const;
+export const COS_REQUEST_CAUSES = ['owner-approval', 'owner-credential', 'security-category', 'fix-unresolved', 'handoff-failed', 'handoff-unacknowledged', 'horizon', 'unknown', 'cap-reached', 'owner-not-confirmed', 'recheck-unresolved', 'delivery-stuck'] as const;
 export type CosRequestCause = typeof COS_REQUEST_CAUSES[number];
 /** A fix episode's stages (s12 §3), each its own immutable record; the newest stage stands. */
 export const FIX_EPISODE_STAGES = ['opened', 'fix-wake-sent', 'fix-wake-refused', 'handoff-sent', 'handoff-send-failed', 'handoff-shared', 'escalated', 'recheck-unresolved', 'verified'] as const;
@@ -674,7 +857,7 @@ export type FixEpisodeStage = typeof FIX_EPISODE_STAGES[number];
 /** One field table per S12 record type: only these fields are kept, each checked; a missing required field refuses the record. */
 const S12_BODY_FIELDS: Readonly<Record<S12RecordType, Record<string, { f: FieldCheck; optional: boolean }>>> = {
   'owner-card': { cardId: req(isStr(200)), lineage: req(isLineage), waitId: req(isStr(80)), waitRevision: req(isStr(200)), service: req((v) => typeof v === 'string' && SERVICE_RE.test(v)), state: req(isOneOf(['open', 'closed'])), instruction: opt(isStr(S12_ANSWER_CAPS.instruction)), closeReason: opt(isOneOf(['wait-ended', 'ineligible', 'parked', 'owner-paused', 'feature-off'])), boardCardId: opt((v) => typeof v === 'string' && /^wc_[0-9a-f]{16}$/.test(v)), at: req(isNum) },
-  'cos-request': { requestId: req(isId), kind: req(isOneOf(['approval', 'credential', 'escalation'])), cause: opt(isOneOf(COS_REQUEST_CAUSES)), service: opt((v) => typeof v === 'string' && SERVICE_RE.test(v)), operation: opt(isOneOf(OWNER_APPROVAL_OPERATIONS)), amountCents: opt(isInt(0, S12_ANSWER_CAPS.amountCents)), termsRef: opt(isStr(S12_ANSWER_CAPS.termsRef)), lineage: req(isLineage), sendAttempts: req(isInt(0, 3)), state: req(isOneOf(['pending', 'sent', 'send-failed', 'fallback-note', 'withdrawn'])), ownerDecisionRequired: opt(isOneOf(['security-trade-off'])), episodeId: opt(isId), fixKind: opt(isOneOf(FIX_KINDS)), resourceId: opt(isId), recipient: opt(isValidConversationKey), sentTo: opt(isValidConversationKey), corrected: opt(isOneOf(ACCOUNTABLE)), sentPass: opt(isInt(0, Number.MAX_SAFE_INTEGER)), at: req(isNum) },
+  'cos-request': { requestId: req(isId), kind: req(isOneOf(['approval', 'credential', 'escalation'])), cause: opt(isOneOf(COS_REQUEST_CAUSES)), service: opt((v) => typeof v === 'string' && SERVICE_RE.test(v)), operation: opt(isOneOf(OWNER_APPROVAL_OPERATIONS)), amountCents: opt(isInt(0, S12_ANSWER_CAPS.amountCents)), termsRef: opt(isStr(S12_ANSWER_CAPS.termsRef)), lineage: req(isLineage), sendAttempts: req(isInt(0, 3)), state: req(isOneOf(['pending', 'sent', 'send-failed', 'fallback-note', 'withdrawn'])), ownerDecisionRequired: opt(isOneOf(['security-trade-off'])), episodeId: opt(isId), fixKind: opt(isOneOf(FIX_KINDS)), resourceId: opt(isId), recipient: opt(isValidConversationKey), sentTo: opt(isValidConversationKey), corrected: opt(isOneOf(ACCOUNTABLE)), sentPass: opt(isInt(0, Number.MAX_SAFE_INTEGER)), subCause: opt(isOneOf(HELD_UNRESOLVED_CAUSES)), step: opt(isOneOf(REPAIR_STEPS)), deliveryId: opt((v) => typeof v === 'string' && DELIVERY_ID_RE.test(v)), at: req(isNum) },
   'cos-request-ack': { requestId: req(isId), byConversation: opt(isValidConversationKey), bySession: opt(isStr(120)), at: req(isNum) },
   'machine-away': { machineId: req((v) => typeof v === 'string' && MACHINE_RE.test(v)), firstFailedAt: req(isNum), joinedAt: opt(isNum), services: opt((v) => Array.isArray(v) && v.length <= 64 && v.every((x) => typeof x === 'string' && SERVICE_RE.test(x))), listingAt: opt(isNum), state: opt(isOneOf(['away', 'back', 'reassessed'])), at: req(isNum) },
   'resource-registry': {
@@ -745,6 +928,7 @@ export const projectMomentumStoreSchema: StoreFieldSchema = {
       // S12 §0: the judge's answers are checked on receive too; an out-of-list answer drops the whole record.
       if (type === 'wait-judgment') validatedBody = validateWaitJudgmentBody(writer, body);
       if (isS12RecordType(type)) validatedBody = validateS12Body(type, body);
+      if (isS10RecordType(type)) validatedBody = validateS10Body(type, body);
     } catch {
       // @silent-fallback-ok — a body that fails its validator is refused by contract: the validator returns null and the envelope refuses the row (null drops it)
       return null;
