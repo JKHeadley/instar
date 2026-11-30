@@ -4220,38 +4220,16 @@ rm()  { "${shimRunner}" rm  "$@"; }
             // session animates its spinner) proves the turn genuinely ended on the throttle.
             // Strictly more conservative than the legacy single-glance emit.
             if (this.idleThrottleSettleGate) {
-              const settledSnapshot = await this.captureOutputMaybeAsync(session.tmuxSession, RATE_LIMIT_SETTLED_CAPTURE_LINES);
-              const { action, nextState } = nextIdleThrottleAction(
-                settledSnapshot,
-                this.idleThrottleSettle.get(session.tmuxSession),
-                now,
-              );
-              if (action === 'emit') {
-                featureEvidence.record('monitoring.idleThrottleSettleGate', { kind: 'fired', reason: 'settled-handed-to-rate-limit-sentinel', context: { session: session.tmuxSession, snapshotRead: settledSnapshot != null } });
-                this.idleThrottleSettle.delete(session.tmuxSession);
-                this.emit('rateLimitedAtIdle', session.tmuxSession);
-                continue; // Settled → sentinel owns recovery.
+              // Reads the tick's own 80-row capture (rawTail) — no second tmux call.
+              // A separate 45-row capture here failed whenever tmux was saturated
+              // (every pane-read-failed row on the dev agent landed inside a burst of
+              // indeterminate probes), and the decision only ever inspects the last
+              // RATE_LIMIT_SETTLED_CAPTURE_LINES rows, which the 80-row capture holds.
+              if (this.idleThrottleSettleTick(session.tmuxSession, rawTail, now) === 'handled') {
+                continue; // emit (sentinel owns recovery) or wait (re-sample next tick;
+                          // like the watchdog's 'waiting', no error nudge or idle-kill
+                          // while a throttle is present-but-unsettled).
               }
-              if (action === 'wait') {
-                if (!this.idleThrottleSettle.has(session.tmuxSession)) {
-                  featureEvidence.record('monitoring.idleThrottleSettleGate', { kind: 'held', reason: 'throttle-seen-waiting-to-settle', context: { session: session.tmuxSession } });
-                }
-                if (nextState) this.idleThrottleSettle.set(session.tmuxSession, nextState);
-                continue; // Not settled yet — re-sample next idle tick; do NOT emit, and
-                          // (like the watchdog's 'waiting') do not run the generic-error
-                          // nudge or idle-kill while a throttle is present-but-unsettled.
-              }
-              // 'fall-through': no current throttle in the settled window (a stale buffer
-              // line) → clear tracking and proceed to the normal idle machinery below.
-              if (this.idleThrottleSettle.has(session.tmuxSession) || settledSnapshot == null) {
-                // The row the gate exists for: a throttle string that never settled gets no hand-off.
-                if (settledSnapshot == null) {
-                  featureEvidence.recordAtMostEvery('monitoring.idleThrottleSettleGate', `read-failed:${session.tmuxSession}`, 3_600_000, { kind: 'error', reason: 'pane-read-failed', context: { session: session.tmuxSession } });
-                } else {
-                  featureEvidence.record('monitoring.idleThrottleSettleGate', { kind: 'held', reason: 'throttle-gone-before-settle-no-handoff', context: { session: session.tmuxSession } });
-                }
-              }
-              this.idleThrottleSettle.delete(session.tmuxSession);
             }
             if (!this.idlePromptSince.has(session.id)) {
               // Seed from the DURABLE idle-start instant when the record carries a
@@ -6637,6 +6615,46 @@ rm()  { "${shimRunner}" rm  "$@"; }
       // If we can't check processes, assume active (fail-safe: don't kill)
       return true;
     }
+  }
+
+  /**
+   * One idle tick of the settle-gate (monitoring.idleThrottleSettleGate), fed the
+   * tick's existing pane capture — it never calls tmux itself. Returns 'handled'
+   * when the caller must stop this session's idle handling for the tick (emitted
+   * to the RateLimitSentinel, or a throttle is present-but-unsettled), and
+   * 'continue' to proceed to the normal idle machinery. A null pane cannot come
+   * from the monitor tick today (a null capture is never idle-at-prompt); if a
+   * future caller passes one, the error row says so instead of a bare failure.
+   */
+  private idleThrottleSettleTick(tmuxSession: string, pane: string | null, now: number): 'handled' | 'continue' {
+    const { action, nextState } = nextIdleThrottleAction(pane, this.idleThrottleSettle.get(tmuxSession), now);
+    if (action === 'emit') {
+      featureEvidence.record('monitoring.idleThrottleSettleGate', { kind: 'fired', reason: 'settled-handed-to-rate-limit-sentinel', context: { session: tmuxSession } });
+      this.idleThrottleSettle.delete(tmuxSession);
+      this.emit('rateLimitedAtIdle', tmuxSession);
+      return 'handled';
+    }
+    if (action === 'wait') {
+      if (!this.idleThrottleSettle.has(tmuxSession)) {
+        featureEvidence.record('monitoring.idleThrottleSettleGate', { kind: 'held', reason: 'throttle-seen-waiting-to-settle', context: { session: tmuxSession } });
+      }
+      if (nextState) this.idleThrottleSettle.set(tmuxSession, nextState);
+      return 'handled';
+    }
+    // 'fall-through': no current throttle in the settled window (a stale buffer
+    // line) → clear tracking and proceed to the normal idle machinery.
+    if (pane == null) {
+      featureEvidence.recordAtMostEvery('monitoring.idleThrottleSettleGate', `read-failed:${tmuxSession}`, 3_600_000, {
+        kind: 'error',
+        reason: 'pane-read-failed',
+        context: { session: tmuxSession, cause: 'no-tick-capture' },
+      });
+    } else if (this.idleThrottleSettle.has(tmuxSession)) {
+      // The row the gate exists for: a throttle string that never settled gets no hand-off.
+      featureEvidence.record('monitoring.idleThrottleSettleGate', { kind: 'held', reason: 'throttle-gone-before-settle-no-handoff', context: { session: tmuxSession } });
+    }
+    this.idleThrottleSettle.delete(tmuxSession);
+    return 'continue';
   }
 
   // ── (§A) hot-path dispatchers: monitorTick awaits these. When
