@@ -12,11 +12,12 @@ binding-standards:
   - "Verify the State, Not Its Symbol: every sweep records what it checked; an unreadable or unscannable file is reported as unmeasured, never as clean"
 eli16-overview: credential-scrub-at-rest.eli16.md
 approved: true
-approved-by: "the Chief of Staff, message 3d4ab7c7-2cb1-4972-8173-3ff49c49731e (2026-11-21): option A, build part 1 now; not a constitution or protected-list change"
-review-convergence: "2026-11-21T19:28:55.340Z"
+approved-by: "echo (security session), 2026-11-30, after reading the related-work review in the convergence report: the only body change is the new Related work section, which changed no design; the design approval stands from the Chief of Staff, message 3d4ab7c7-2cb1-4972-8173-3ff49c49731e (2026-11-21); not a constitution or protected-list change (2.0 Rule 82)"
+review-convergence: "2026-11-30T21:49:57.435Z"
 review-iterations: 6
-review-completed-at: "2026-11-21T19:28:55.340Z"
+review-completed-at: "2026-11-30T21:49:57.435Z"
 review-report: "docs/specs/reports/credential-scrub-at-rest-convergence.md"
+related-work-review-sha256: 73d563a8dfe1f78aba5d5f7d3e615affffde97ecb55352cd556bfbf9243cf9ba
 cross-model-review: "codex-cli:gpt-6.2-astra"
 single-run-completable: true
 frontloaded-decisions: 7
@@ -50,6 +51,129 @@ The Chief of Staff's decisions that shape it:
 It is tracked as CMT-029, due 2026-11-26, with its own design. Until part 2 lands, keys already sitting in the message history stay there. New messages are clean from part 1 on.
 
 Build order: after SEC-151 (PR 3613), whose operator-only table this spec adds a row to (§8).
+
+## Related work
+
+```related-work-json
+{
+  "observedAt": "2026-11-30T21:48:16Z",
+  "paths": [
+    "src/core/credentialSweeper.ts",
+    "src/core/credentialSweepRunner.ts",
+    "src/core/outputCredentialScrub.ts",
+    "src/core/durableSecretScrub.ts",
+    "src/monitoring/HookEventReceiver.ts"
+  ],
+  "keywords": [
+    "credential scrub",
+    "sweeper",
+    "secret scrub",
+    "redact"
+  ],
+  "mergedLookbackHours": 96,
+  "sources": {
+    "open-projects": {
+      "coverage": "checked",
+      "evidence": "Read the agent's live initiatives (25) and projects (0) on 2026-11-30 and searched each record for credential, secret, scrub, key and SEC-164. No match; SEC-164 is tracked in the security session's queue, not as an initiative.",
+      "locator": "evidence:sec164-1d-reland-2026-11-30/initiatives-and-projects",
+      "matchCount": 0,
+      "matches": []
+    },
+    "open-specs": {
+      "coverage": "partial",
+      "evidence": "instar dev:claim-check keyword search over docs/specs returned 18 spec files. Read the two that own the same layer; the rest matched only on the words redact, sweeper or secret scrub in unrelated features (session leaks, imports, mobile pages, relogin).",
+      "limit": "Keyword search has limited semantic recall; untracked drafts on other machines are not covered.",
+      "locator": "repo:docs/specs",
+      "matchCount": 2,
+      "matches": [
+        {
+          "ref": "docs/specs/credential-scrub-at-rest.md",
+          "decision": "extend",
+          "reason": "This is the spec this slice implements; part 1d is its last slice."
+        },
+        {
+          "ref": "docs/specs/durable-output-hygiene-standard.md",
+          "decision": "reuse",
+          "reason": "Its durableSecretScrub patterns are the detection the sweeper reads; the sweeper adds at-rest cleanup and does not change that standard."
+        }
+      ]
+    },
+    "open-prs": {
+      "coverage": "checked",
+      "evidence": "instar dev:claim-check over the five paths listed two open PRs; an independent reviewer then searched open PRs for credential scrubbing and redaction and found five more.",
+      "locator": "https://github.com/JKHeadley/instar/pulls",
+      "matchCount": 7,
+      "matches": [
+        {
+          "ref": "#4171",
+          "decision": "extend",
+          "reason": "The draft PR for this same slice; the re-landed branch replaces its head."
+        },
+        {
+          "ref": "#4110",
+          "decision": "set-aside",
+          "reason": "Adds an early return for ForegroundFoldPrompt events in HookEventReceiver that runs before storage, so the fold event never reaches the hook-event files; it does not touch the line-mask or trim path this slice changes."
+        },
+        {
+          "ref": "#4167",
+          "decision": "set-aside",
+          "reason": "Keeps prompt and message text out of error reports and logs at the source; no at-rest masking, so it reduces what the sweeper finds but does not overlap its code."
+        },
+        {
+          "ref": "#4156",
+          "decision": "set-aside",
+          "reason": "Stop-evaluation failure redaction at the source; same family as #4167, no at-rest masking."
+        },
+        {
+          "ref": "#4157",
+          "decision": "set-aside",
+          "reason": "Prompt-send failure redaction at the source; same family as #4167, no at-rest masking."
+        },
+        {
+          "ref": "#4026",
+          "decision": "set-aside",
+          "reason": "Scrubbed replay input on the tone gate's provenance row; a different record, not in the sweeper's target list (sibling of #3944)."
+        },
+        {
+          "ref": "#3650",
+          "decision": "set-aside",
+          "reason": "SEC-157 deletes stored Secret Drop copies after 24 hours; secrets at rest but in a different store, which the sweeper's never-touch set already excludes."
+        }
+      ]
+    },
+    "recently-merged-prs": {
+      "coverage": "checked",
+      "evidence": "Searched merged PRs since 2026-11-27 for credential, secret and scrub, and git log of origin/main over the five paths for 96 hours.",
+      "locator": "https://github.com/JKHeadley/instar/pulls?q=is%3Amerged",
+      "matchCount": 3,
+      "matches": [
+        {
+          "ref": "#4018",
+          "decision": "set-aside",
+          "reason": "Edits src/core/durableSecretScrub.ts to scrub raw capture fields before JSON encoding; the sweeper reads that file's patterns but this is a different write path, with no overlap on files at rest."
+        },
+        {
+          "ref": "#3944",
+          "decision": "set-aside",
+          "reason": "Stop-gate provenance row scrubbing; a different record, not in the sweeper's target list."
+        },
+        {
+          "ref": "#3628",
+          "decision": "reuse",
+          "reason": "SEC-164 part 1c, this slice's merged parent; the sweeper uses its shared masking."
+        }
+      ]
+    },
+    "project-registry": {
+      "coverage": "checked",
+      "evidence": "The projects registry returned no projects on this agent; initiatives searched as above.",
+      "locator": "evidence:sec164-1d-reland-2026-11-30/project-registry",
+      "matchCount": 0,
+      "matches": []
+    }
+  }
+}
+```
 
 ## 1. Problem statement
 
