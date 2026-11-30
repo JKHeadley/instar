@@ -84,11 +84,12 @@ describe('SyncCallRecorder', () => {
   it('on the real module, an ES-module named import sees the wrapper (syncBuiltinESMExports)', () => {
     const out: string[] = [];
     rec = new SyncCallRecorder({ projectDir: '/tmp/x', thresholdMs: 150, write: (l) => out.push(l) }).install();
-    esmExecFileSync('/bin/sleep', ['0.3']);
+    // Distinctive on purpose: '0.3' also occurs in an ISO timestamp such as 10.307Z.
+    esmExecFileSync('/bin/sleep', ['0.300001']);
     rec.uninstall(); rec = null;
     expect(out).toHaveLength(1);
     expect(JSON.parse(out[0])).toMatchObject({ fn: 'execFileSync', cmd: 'sleep' });
-    expect(out[0]).not.toContain('0.3');
+    expect(out[0]).not.toContain('0.300001');
   });
 });
 
