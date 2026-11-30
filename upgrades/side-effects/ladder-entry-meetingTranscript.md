@@ -17,3 +17,13 @@ Tier 1: one data line, no code, no capability and no migration.
 
 ## Tests
 feature-ladders-coverage, MaturationLadder and feature-delivery-completeness pass.
+
+## Second-pass review
+
+**Reviewer:** fresh independent reviewer subagent (Claude Sonnet 5.5), neither the author nor the 27 November dissenter, given no author context (only the head and the earlier dissent text), read-only, 2026-11-29 19:57 PT.
+**Reviewed head:** 19ae4c4c6 (this commit adds only this record and its trace).
+**Independent read: concur.**
+
+Both points of the 27 November dissent (on head 4e214bb7f6) are resolved. The spec's frontmatter now reads `approved: true` with a recorded basis, and agent self-approval is allowed because the PR touches no CODEOWNERS path. The PR carries no labels, and no "do-not-merge" marker remains in its files. It is distinct work: main has no meeting-transcript skill. The ladder change against main is exactly one added line (the `meetingTranscript` entry), so main's newer entries are intact, and the entry is dark (nothing reads its flag yet). The three-dot diff is 10 files, all additions apart from that one ladder line, with no deletions. The spec keeps meeting content out of git, uses 0600/0700 permissions, has an erase route, treats transcript text as data, and bounds spend. No blocking issue.
+
+Non-blocking: the ladder entry has only a `fleet` rung, while the spec says the feature is dev-gated and graduates "on the dev rung". The build should add a `dev-agent-live` rung or correct the wording.
