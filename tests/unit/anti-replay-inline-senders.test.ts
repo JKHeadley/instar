@@ -113,17 +113,27 @@ describe('inline senders are wired through signedMachineFetch (wiring)', () => {
       expect(calls[0]).toMatch(/build: \(\) => \(/);
     }
     expect(src).toMatch(/configureMachineAuthRetryRecorder\(/);
+    expect(src).toContain('publicKeyPem: peerKeyOrEmpty(() => mgr.getSigningPublicKeyPem(awake.machineId))');
   });
 
   it('server.ts recovery-channel pull and lease dialBack verify the named peer and re-sign per attempt', () => {
     const src = read('src/commands/server.ts');
     const pull = callsWith(src, '/api/identity/recovery-channel/pull');
     expect(pull).toHaveLength(1);
-    expect(pull[0]).toContain('expectedPeer: { machineId: channelRoot, publicKeyPem: meshIdMgr.getSigningPublicKeyPem(channelRoot)');
+    expect(pull[0]).toContain('expectedPeer: { machineId: channelRoot, publicKeyPem: machineAuthMod.peerKeyOrEmpty(() => meshIdMgr.getSigningPublicKeyPem(channelRoot))');
     expect(pull[0]).toMatch(/build: \(\) => \(/);
     const dial = callsWith(src, '/api/lease/pull');
     expect(dial).toHaveLength(1);
-    expect(dial[0]).toContain('expectedPeer: { machineId, publicKeyPem: meshIdMgr.getSigningPublicKeyPem(machineId)');
+    expect(dial[0]).toContain('expectedPeer: { machineId, publicKeyPem: machineAuthMod.peerKeyOrEmpty(() => meshIdMgr.getSigningPublicKeyPem(machineId))');
     expect(dial[0]).toMatch(/build: \(\) => \(/);
+  });
+});
+
+describe('peerKeyOrEmpty: an unreadable key means no retry, never a failed send', () => {
+  it('returns the key, or an empty string on null or a throw', async () => {
+    const { peerKeyOrEmpty } = await import('../../src/server/machineAuth.js');
+    expect(peerKeyOrEmpty(() => 'PEM')).toBe('PEM');
+    expect(peerKeyOrEmpty(() => null)).toBe('');
+    expect(peerKeyOrEmpty(() => { throw new Error('identity file unreadable'); })).toBe('');
   });
 });

@@ -1237,7 +1237,7 @@ export async function wakeup(options: WakeupOptions): Promise<void> {
     process.exit(1);
   }
   const signingKeyPem = fs.readFileSync(signingKeyPath, 'utf-8');
-  const { signedMachineFetch, configureMachineAuthRetryRecorder } = await import('../server/machineAuth.js');
+  const { signedMachineFetch, configureMachineAuthRetryRecorder, peerKeyOrEmpty } = await import('../server/machineAuth.js');
   // The CLI's retries go to the same record file as the server's (spec §2.7), so the
   // handoff drill sees this side's refusals and retries too.
   const retryLogPath = path.join(config.projectDir, 'logs', 'machine-auth-retries.jsonl');
@@ -1247,7 +1247,7 @@ export async function wakeup(options: WakeupOptions): Promise<void> {
   });
   // The awake machine's key, from the registry this command already read: it verifies a
   // signed sequence refusal so each step is retried once (anti-replay-sender-retry rows 14-15).
-  const awakePeer = { machineId: awake.machineId, publicKeyPem: mgr.getSigningPublicKeyPem(awake.machineId) ?? '' };
+  const awakePeer = { machineId: awake.machineId, publicKeyPem: peerKeyOrEmpty(() => mgr.getSigningPublicKeyPem(awake.machineId)) };
   const { sign: signData } = await import('../core/MachineIdentity.js');
 
   try {

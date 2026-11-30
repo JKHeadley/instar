@@ -7890,7 +7890,7 @@ export async function startServer(options: StartOptions): Promise<void> {
             const reg = idMgr.loadRegistry();
             for (const [id, e] of Object.entries(reg.machines ?? {})) {
               if (id === selfMachineId || !e.lastKnownUrl || e.revokedAt) continue;
-              const publicKeyPem = idMgr.getSigningPublicKeyPem(id);
+              const publicKeyPem = (() => { try { return idMgr.getSigningPublicKeyPem(id); } catch { return null; } })() /* @silent-fallback-ok: an unreadable key means no refusal retry, never a skipped peer */;
               return { machineId: id, url: e.lastKnownUrl as string, ...(publicKeyPem ? { publicKeyPem } : {}) };
             }
             return null;
@@ -7910,7 +7910,7 @@ export async function startServer(options: StartOptions): Promise<void> {
               const out: { machineId: string; url: string; publicKeyPem?: string }[] = [];
               for (const [id, e] of Object.entries(reg.machines ?? {})) {
                 if (id === selfMachineId || !e.lastKnownUrl || e.revokedAt) continue;
-                const publicKeyPem = idMgr.getSigningPublicKeyPem(id);
+                const publicKeyPem = (() => { try { return idMgr.getSigningPublicKeyPem(id); } catch { return null; } })() /* @silent-fallback-ok: an unreadable key means no refusal retry, never a skipped peer */;
                 out.push({ machineId: id, url: e.lastKnownUrl as string, ...(publicKeyPem ? { publicKeyPem } : {}) });
               }
               return out;
@@ -7961,7 +7961,7 @@ export async function startServer(options: StartOptions): Promise<void> {
                 if (!pem) continue; // can't encrypt for a peer whose X25519 key we lack
                 try {
                   const encB64 = createPublicKey(pem).export({ type: 'spki', format: 'der' }).toString('base64');
-                  const publicKeyPem = idMgr.getSigningPublicKeyPem(id);
+                  const publicKeyPem = (() => { try { return idMgr.getSigningPublicKeyPem(id); } catch { return null; } })() /* @silent-fallback-ok: an unreadable key means no refusal retry, never a skipped peer */;
                   out.push({ machineId: id, url: e.lastKnownUrl, encryptionPublicKey: encB64, ...(publicKeyPem ? { publicKeyPem } : {}) });
                 } catch { /* skip a peer with an unusable key */ }
               }
@@ -29245,7 +29245,7 @@ export async function startServer(options: StartOptions): Promise<void> {
                 const { response } = await machineAuthMod.signedMachineFetch({
                   url: `${url.replace(/\/+$/, '')}/api/identity/recovery-channel/pull`,
                   selfMachineId: meshSelfId, signingKeyPem: meshIdMgr.loadSigningKey(),
-                  expectedPeer: { machineId: channelRoot, publicKeyPem: meshIdMgr.getSigningPublicKeyPem(channelRoot) ?? '' },
+                  expectedPeer: { machineId: channelRoot, publicKeyPem: machineAuthMod.peerKeyOrEmpty(() => meshIdMgr.getSigningPublicKeyPem(channelRoot)) },
                   build: () => ({ body }), attemptTimeoutMs: 5000,
                 });
                 if (!response.ok) return false;
@@ -29340,7 +29340,7 @@ export async function startServer(options: StartOptions): Promise<void> {
               const { response } = await machineAuthMod.signedMachineFetch({
                 url: `${endpoint.url.replace(/\/+$/, '')}/api/lease/pull`,
                 selfMachineId: meshSelfId, signingKeyPem: meshIdMgr.loadSigningKey(),
-                expectedPeer: { machineId, publicKeyPem: meshIdMgr.getSigningPublicKeyPem(machineId) ?? '' },
+                expectedPeer: { machineId, publicKeyPem: machineAuthMod.peerKeyOrEmpty(() => meshIdMgr.getSigningPublicKeyPem(machineId)) },
                 build: () => ({ body }), attemptTimeoutMs: 10_000,
               });
               if (!response.ok) return false;

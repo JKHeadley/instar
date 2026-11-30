@@ -188,28 +188,46 @@ describe('signedMachineFetch', () => {
     expect(records).toEqual([]);
   });
 
-  it('each attempt gets its own full attemptTimeoutMs, and the caller signal still cancels both', async () => {
+  it('attemptTimeoutMs is the whole call budget: the retry gets what is left, or is skipped when under a quarter remains', async () => {
     const lastSeen = Date.now() + 60_000;
     const wait = (ms: number, signal?: AbortSignal | null) => new Promise<void>((resolve, reject) => {
       const t = setTimeout(resolve, ms);
       signal?.addEventListener('abort', () => { clearTimeout(t); reject(Object.assign(new Error('aborted'), { name: 'AbortError' })); }, { once: true });
     });
-    // 40 ms per attempt under a 60 ms per-attempt timeout: 80 ms in all, more than one window.
     const h = harness(() => new Response('{}', { status: 200 }));
     let n = 0;
-    const slow = async (u: string, init: RequestInit) => {
-      await wait(40, init.signal);
+    const slowBy = (firstMs: number, retryMs: number) => async (u: string, init: RequestInit) => {
+      await wait(++n === 1 ? firstMs : retryMs, init.signal);
       const hd = init.headers as Record<string, string>;
-      return ++n === 1 ? refusalResponse({ nonce: hd['X-Nonce'], bodyHash: sha(String(init.body)), sequence: Number(hd['X-Sequence']) }, lastSeen) : h.fetchImpl(u, init);
+      return n === 1 ? refusalResponse({ nonce: hd['X-Nonce'], bodyHash: sha(String(init.body)), sequence: Number(hd['X-Sequence']) }, lastSeen) : h.fetchImpl(u, init);
     };
-    const r = await base(slow, { attemptTimeoutMs: 60 });
+    // 40 ms + 40 ms inside a 200 ms budget: the retry runs and succeeds.
+    let r = await base(slowBy(40, 40), { attemptTimeoutMs: 200 });
     expect(r.retried).toBe(true); expect(r.response.status).toBe(200);
 
+    // The first attempt used 170 of 200 ms: under a quarter is left, so no retry; the refusal stands.
+    __resetPeerFloors(); n = 0; records.length = 0;
+    r = await base(slowBy(170, 0), { attemptTimeoutMs: 200 });
+    expect(r.retried).toBe(false); expect(r.response.status).toBe(403); expect(n).toBe(1);
+    expect(records.at(-1)).toMatchObject({ event: 'skipped-aborted', detail: 'budget' });
+
+    // A hanging retry is cut at the call's budget, not given a second full window.
+    __resetPeerFloors(); n = 0;
+    const t0 = performance.now();
+    await expect(base(slowBy(40, 10_000), { attemptTimeoutMs: 200 })).rejects.toMatchObject({ name: expect.stringMatching(/Abort|Timeout/) });
+    expect(performance.now() - t0).toBeLessThan(400);
+
+    // The caller signal still cancels.
     __resetPeerFloors(); n = 0;
     const caller = new AbortController();
     setTimeout(() => caller.abort(), 60);
-    await expect(base(slow, { attemptTimeoutMs: 1_000, init: { signal: caller.signal } })).rejects.toMatchObject({ name: 'AbortError' });
-    expect(n).toBe(1);
+    await expect(base(slowBy(40, 40), { attemptTimeoutMs: 1_000, init: { signal: caller.signal } })).rejects.toMatchObject({ name: 'AbortError' });
+  });
+
+  it('an empty expected-peer key never retries, even with a well-formed signed refusal', async () => {
+    const h = harness((_n, init, hd) => refusalResponse({ nonce: hd['X-Nonce'], bodyHash: sha(String(init.body)), sequence: Number(hd['X-Sequence']) }, Date.now() + 60_000));
+    const r = await base(h.fetchImpl, { expectedPeer: { machineId: peer.machineId, publicKeyPem: '' } });
+    expect(r.retried).toBe(false); expect(h.calls).toHaveLength(1);
   });
 
   it('a refusal naming another nonce is not accepted', async () => {

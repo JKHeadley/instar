@@ -61,11 +61,12 @@ No static heuristic at a competing-signals point. The retry count of one is a fi
 
 ## 5. Interactions
 
-- **Lease hedge:** the losing attempt can receive a signed refusal and retry inside its own attempt. `mayRetry()` and the abort signal stop a retry after the hedge settles (tested). If the retried renewal lands after the hedge window, it's still adopted through `finish(true)`; only the late-confirm notice is lost (spec §2.6, accepted).
+- **Lease hedge:** the losing attempt can receive a signed refusal and retry inside its own attempt. The hedge's abort signal stops a retry once a winner confirms (tested). The retry shares the attempt's `requestTimeoutMs` budget, so a renewal never runs past the self-suspend horizon. Before a winner confirms, a retry can deliver the same lease record a second time, which the hedge already does by design across ropes; the receiver's adopt is by epoch, so a repeat is a no-op.
 - **Generation read:** the retry's nonce is bound into the proof (tested), and the shared rope budget is honored through `mayRetry()`.
 - **Relay queue:** a re-sign failure is logged per address instead of ending the pass. The outcome is the same (unreachable); only the reason text differs (accepted).
 - **Desktop ropes:** the retry runs only while more than one connect-check cap of budget is left, so a near-expired call keeps its 403 instead of turning into "unreachable".
 - **Stream relay redial:** recorded as `retry-error` on an error or close before the socket opens, `skipped-aborted` after a cancel, and `retry-accepted` only after the guard.
+- **Caller timeouts:** `attemptTimeoutMs` is the whole call's budget. The retry gets what is left and is skipped under a quarter of it, so no caller's timeout contract (lease TTL horizon, P19 brakes) is stretched. This is spec revision 9, from the final-tree review.
 - **Receiver flush:** one fsync per sequence refusal, about 1,300 a day on the M5. The event-loop cost is measured in the throwaway-agent drill (maturation plan), not assumed.
 
 ## 6. External surfaces
@@ -110,3 +111,12 @@ Revert and ship the next patch. There's no state migration; the nonce file forma
 - Finding 10 (missing tests): all done. That includes the four non-class senders in `tests/unit/anti-replay-inline-senders.test.ts`: the pool pullers as behaviour against a real local HTTP peer, and the CLI handoff, recovery pull and dialBack as wiring.
 
 Concur, with the fixes applied. A fresh independent review of the final committed tree is required before push, because #4155's merge reshaped `signedDesktopPeerFetch`.
+
+**Review 2** (independent reviewer, Claude Sonnet 5.5, read-only, on the final tree 6f94e3b06, 2026-11-29 19:56 PST): CONCUR, nothing blocking. Dispositions:
+1. A key lookup inside the WebSocket redial handler (and in the senders that now read a key before sending) could throw on an unreadable identity file. In a `ws` event handler that is an uncaught exception. FIXED: `peerKeyOrEmpty()` turns a throw into an empty key, so the call is sent without a retry. It's applied at every lookup this change added; `server.ts` guards inline because it loads machineAuth lazily. Tested.
+2. A per-attempt timeout let a refused-then-hanging call take about 2x `attemptTimeoutMs`, past the lease's self-suspend horizon. FIXED as spec revision 9: one shared budget, the retry gets what is left, and it's skipped under a quarter. Tested, including a hanging retry cut at the budget.
+3. A lease hedge retry can repeat a lease body that another rope delivered before the winner confirms. ACCEPTED: the hedge already sends the same body on several ropes, and the lease adopt is idempotent by epoch.
+4. An empty expected-peer key was safe only because `crypto.verify` throws on ''. FIXED: an explicit check, plus a test.
+5. The no-bypass scan matches only the literal names. ACCEPTED for this PR: grep finds no hand-rolled signer, and the `X-Sequence` header is set only in machineAuth.ts, bodyBudget.ts and the relay.
+6. `signedDesktopPeerFetch` would let a stray `initAtSend` replace its signed init. FIXED: the type omits it, and it's stripped at runtime.
+7. The nonce file's first creation has no directory fsync. ACCEPTED: the startup grace covers a lost first entry.

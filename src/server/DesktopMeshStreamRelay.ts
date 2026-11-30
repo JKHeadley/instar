@@ -2,7 +2,7 @@ import type { ClientRequest, IncomingMessage } from 'node:http';
 import crypto from 'node:crypto';
 import type { Duplex } from 'node:stream';
 import { WebSocket, WebSocketServer } from 'ws';
-import { learnPeerFloor, recordMachineAuthRetry, signRequestFor, verifySequenceRefusal, type SignedHeaders } from './machineAuth.js';
+import { learnPeerFloor, peerKeyOrEmpty, recordMachineAuthRetry, signRequestFor, verifySequenceRefusal, type SignedHeaders } from './machineAuth.js';
 
 const MAX_FRAME_BYTES = 1_400_000;
 const MAX_BUFFERED_BYTES = 1_600_000;
@@ -70,7 +70,7 @@ export class DesktopMeshStreamRelay {
     // refused upgrade leaves it unspent. On a 403 that carries a verified signed refusal, redial
     // once with fresh headers above that target's floor while the browser socket waits.
     const onUnexpected = (attempt: { ws: WebSocket; headers: SignedHeaders }) => (req: ClientRequest, res: IncomingMessage) => {
-      const key = targetMachineId ? this.peerSigningKey?.(targetMachineId) : null;
+      const key = targetMachineId ? (peerKeyOrEmpty(() => this.peerSigningKey?.(targetMachineId)) || null) : null;
       const remaining = HANDSHAKE_MS - (Date.now() - startedAt);
       const get = (n: string): string | null => { const v = res.headers[n.toLowerCase()]; return Array.isArray(v) ? v[0] ?? null : v ?? null; };
       const correlation = { peer: floorKey, url: upstreamUrl.toString() };

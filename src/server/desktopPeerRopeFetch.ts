@@ -194,7 +194,7 @@ export async function fetchDesktopPeerOverRopes(o: DesktopRopeFetchOptions): Pro
  * computed once, so the retry gets only the remaining budget. Without the peer's key a refusal
  * is not retried and the caller sees the refusal as before.
  */
-export async function signedDesktopPeerFetch(o: Omit<DesktopRopeFetchOptions, 'init' | 'deadlineAt'> & {
+export async function signedDesktopPeerFetch(o: Omit<DesktopRopeFetchOptions, 'init' | 'initAtSend' | 'deadlineAt'> & {
   selfMachineId: string;
   signingKeyPem: string;
   peerPublicKeyPem: string | null | undefined;
@@ -228,7 +228,11 @@ export async function signedDesktopPeerFetch(o: Omit<DesktopRopeFetchOptions, 'i
     }
     reachable.push(candidate);
   }
-  const prechecked = { ...o, ropes: reachable, allowed: async () => true, connectCheck: async () => true };
+  // The helper's signed init is the only init: a stray initAtSend (blocked by the type, guarded
+  // here too) would otherwise be preferred by the walk and replace the signature silently.
+  const { initAtSend: _ignored, ...rest } = o as typeof o & { initAtSend?: unknown };
+  void _ignored;
+  const prechecked = { ...rest, ropes: reachable, allowed: async () => true, connectCheck: async () => true };
   let rope: DesktopRope | undefined;
   const { response } = await signedMachineFetch({
     url: o.path,

@@ -157,6 +157,8 @@ export function verifySequenceRefusal(
   const header = get(MACHINE_AUTH_SEQUENCE_REFUSAL_HEADER);
   const lastSeenRaw = get(MACHINE_AUTH_LAST_SEEN_HEADER);
   if (!header || !lastSeenRaw) return { ok: false, reason: 'missing' };
+  // No key means no retry, stated rather than left to crypto.verify throwing on ''.
+  if (!expectedPeer.publicKeyPem) return { ok: false, reason: 'bad-signature' };
   const dot = header.indexOf('.');
   if (dot <= 0) return { ok: false, reason: 'missing' };
   const receiver = header.slice(0, dot);
@@ -507,6 +509,14 @@ function recordRetry(event: MachineAuthRetryEvent, f: { peer: string; url: strin
   try { retryRecorder({ at: new Date().toISOString(), event, peer: f.peer, path: pathOnly, ...(f.correlationId ? { correlationId: f.correlationId } : {}), ...(f.status !== undefined ? { status: f.status } : {}), ...(f.detail ? { detail: f.detail } : {}) }); } catch { /* @silent-fallback-ok: a record failure never changes the send */ }
 }
 
+/**
+ * A peer's signing key for refusal verification, or '' when the lookup throws (an unreadable
+ * identity file). An empty key means the call is sent without a retry, never a failed send.
+ */
+export function peerKeyOrEmpty(lookup: () => string | null | undefined): string {
+  try { return lookup() ?? ''; } catch { return ''; } // @silent-fallback-ok: no key → no retry; the send itself proceeds unchanged
+}
+
 export interface SignedMachineFetchInput {
   url: string;
   selfMachineId: string;
@@ -517,7 +527,12 @@ export interface SignedMachineFetchInput {
   /** Extra headers, signal, redirect. The helper always sends POST. */
   init?: Omit<RequestInit, 'body' | 'method'> & { headers?: Record<string, string> };
   fetchImpl?: (url: string, init: RequestInit) => Promise<FetchResponse>;
-  /** A fresh timeout per attempt, combined with init.signal. */
+  /**
+   * The whole call's time budget, across the first attempt and its retry, combined with
+   * init.signal. The retry gets only what is left, and is skipped when less than a quarter
+   * of the budget remains, so a caller's timeout (a lease TTL horizon, a P19 brake) is never
+   * stretched by the retry.
+   */
   attemptTimeoutMs?: number;
   /** Checked after a refusal verifies, just before the retry is sent. */
   mayRetry?: () => boolean;
@@ -534,11 +549,14 @@ export async function signedMachineFetch(input: SignedMachineFetchInput): Promis
   const peer = input.expectedPeer.machineId;
   // prepare() runs build() and signs, synchronously; send() does the network call.
   // They are separate so a failed retry preparation can return the first refusal untouched.
+  const startedAt = performance.now();
+  const budgetLeft = (): number | null => (input.attemptTimeoutMs ? input.attemptTimeoutMs - (performance.now() - startedAt) : null);
   const prepare = (): { init: RequestInit; headers: SignedHeaders; bodyString: string } => {
     const built = input.build();
     const bodyString = JSON.stringify(built.body === undefined ? {} : built.body);
     const headers = signRequestFor(input.selfMachineId, input.signingKeyPem, peer, bodyString);
-    const signals = [input.init?.signal, input.attemptTimeoutMs ? AbortSignal.timeout(input.attemptTimeoutMs) : undefined].filter((s): s is AbortSignal => !!s);
+    const left = budgetLeft();
+    const signals = [input.init?.signal, left !== null ? AbortSignal.timeout(Math.max(1, Math.ceil(left))) : undefined].filter((s): s is AbortSignal => !!s);
     const init: RequestInit = {
       ...input.init,
       method: 'POST',
@@ -574,6 +592,11 @@ export async function signedMachineFetch(input: SignedMachineFetchInput): Promis
   }
   if (input.init?.signal?.aborted || (input.mayRetry && !input.mayRetry())) {
     recordRetry('skipped-aborted', { peer, url: input.url, correlationId });
+    return { response: first.response, headers: first.headers, retried: false };
+  }
+  const left = budgetLeft();
+  if (left !== null && input.attemptTimeoutMs && left < input.attemptTimeoutMs / 4) {
+    recordRetry('skipped-aborted', { peer, url: input.url, correlationId, detail: 'budget' });
     return { response: first.response, headers: first.headers, retried: false };
   }
   // Prepare first: a throw from build() or signing returns the original refusal untouched.

@@ -412,7 +412,7 @@ import { OwnerApprovedActionStore } from './OwnerApprovedActionStore.js';
 import { PendingApprovalRegistry } from './PendingApprovalRegistry.js';
 import { DesktopAssertionReplayStore } from '../core/DesktopAssertionReplayStore.js';
 import { verifyDesktopOperatorAssertion, type DesktopOperatorAssertion } from '../core/DesktopOperatorAssertion.js';
-import { signedMachineFetch, configureMachineAuthRetryRecorder } from './machineAuth.js';
+import { signedMachineFetch, configureMachineAuthRetryRecorder, peerKeyOrEmpty } from './machineAuth.js';
 import { verifiedEntityName } from '../messaging/shared/channelIdentity.js';
 import { DesktopMeshBroker } from './DesktopMeshBroker.js';
 import { PendingRelayStore as SpendAlertRelayStore } from '../messaging/pending-relay-store.js';
@@ -774,7 +774,7 @@ export class AgentServer {
     const { response } = await signedMachineFetch({
       url: `${peer.url.replace(/\/$/, '')}${route}`,
       selfMachineId: self, signingKeyPem: idm.loadSigningKey(),
-      expectedPeer: { machineId: peer.machineId, publicKeyPem: idm.getSigningPublicKeyPem?.(peer.machineId) ?? '' },
+      expectedPeer: { machineId: peer.machineId, publicKeyPem: peerKeyOrEmpty(() => idm.getSigningPublicKeyPem?.(peer.machineId)) },
       build: () => ({ body }),
       attemptTimeoutMs: 15_000,
       fetchImpl: (_url, init) => poolPeerFetch(options.recordRopeResult, peer, route, init),
@@ -4622,7 +4622,7 @@ export class AgentServer {
         this.desktopMeshBroker = new DesktopMeshBroker({
           selfMachineId: this.meshSelfId,
           signingKeyPem: options.localSigningKeyPem || options.coordinator.managers.identityManager.loadSigningKey(),
-          peerSigningKey: machineId => options.coordinator?.managers.identityManager.getSigningPublicKeyPem(machineId),
+          peerSigningKey: machineId => peerKeyOrEmpty(() => options.coordinator?.managers.identityManager.getSigningPublicKeyPem(machineId)) || null,
           peers: options.resolvePeerUrls,
           recordRopeResult: options.recordRopeResult,
           verifyFrontSession: token => this.verifyDesktopOperatorSession(token),
@@ -7197,7 +7197,7 @@ export class AgentServer {
         const { response } = await signedDesktopPeerFetch({
           machineId, ropes: desktopPeerRopes(peer), path: '/api/desktop/setup',
           selfMachineId: this.meshSelfId, signingKeyPem: key,
-          peerPublicKeyPem: options.coordinator.managers.identityManager.getSigningPublicKeyPem(machineId), body,
+          peerPublicKeyPem: peerKeyOrEmpty(() => options.coordinator?.managers.identityManager.getSigningPublicKeyPem(machineId)), body,
           budgetMs: 8_000, connectCheckCapMs: 2_000, record: options.recordRopeResult,
         });
         const raw = await readBoundedText(response, 8_192);
@@ -7229,7 +7229,7 @@ export class AgentServer {
         const { response } = await signedDesktopPeerFetch({
           machineId, ropes: desktopPeerRopes(peer), path: '/api/desktop/availability',
           selfMachineId: this.meshSelfId, signingKeyPem: key,
-          peerPublicKeyPem: options.coordinator.managers.identityManager.getSigningPublicKeyPem(machineId), body,
+          peerPublicKeyPem: peerKeyOrEmpty(() => options.coordinator?.managers.identityManager.getSigningPublicKeyPem(machineId)), body,
           budgetMs: 3_000, connectCheckCapMs: 1_000, record: options.recordRopeResult,
         });
         // The status rides along so the front's log can say why (desktopPeerCheckReason).

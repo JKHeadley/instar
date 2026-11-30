@@ -55,7 +55,7 @@ import { listAgents } from '../core/AgentRegistry.js';
 import type { AgentRegistryEntry } from '../core/types.js';
 import type { MachineIdentityManager } from '../core/MachineIdentity.js';
 import { sign, verify } from '../core/MachineIdentity.js';
-import { signedMachineFetch } from '../server/machineAuth.js';
+import { signedMachineFetch, peerKeyOrEmpty } from '../server/machineAuth.js';
 import { DegradationReporter } from '../monitoring/DegradationReporter.js';
 import type { NonceStore } from '../core/NonceStore.js';
 import type { SecurityLog } from '../core/SecurityLog.js';
@@ -1518,7 +1518,7 @@ export class MessageRouter implements IMessageRouter {
         url,
         selfMachineId: this.config.localMachine,
         signingKeyPem: this.crossMachine.signingKeyPem,
-        expectedPeer: { machineId: target, publicKeyPem: this.crossMachine.identityManager.getSigningPublicKeyPem(target) ?? '' },
+        expectedPeer: { machineId: target, publicKeyPem: peerKeyOrEmpty(() => this.crossMachine!.identityManager.getSigningPublicKeyPem(target)) },
         build: () => ({ body: machineRelayBody(envelope) }),
         init: envelope.message.to.sessionGenerationRequired ? { redirect: 'manual' } : {},
         attemptTimeoutMs: 10_000, // Cross-machine gets longer timeout

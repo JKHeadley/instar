@@ -4,6 +4,7 @@ import { sign as signMachinePayload } from '../core/MachineIdentity.js';
 import type { PeerEndpointKind } from './peerUrlGuard.js';
 import type { RopeResultRecorder } from './poolPeerFetch.js';
 import { desktopPeerRopes, signedDesktopPeerFetch, type DesktopRope } from './desktopPeerRopeFetch.js';
+import { peerKeyOrEmpty } from './machineAuth.js';
 
 interface DesktopPeer {
   machineId: string; url: string; kind: PeerEndpointKind;
@@ -184,7 +185,7 @@ export class DesktopMeshBroker {
 
   /** A target's signing public key (PEM) for the stream relay's refusal check. */
   peerSigningKey(machineId: string): string | null {
-    return this.d.peerSigningKey?.(machineId) ?? null;
+    return peerKeyOrEmpty(() => this.d.peerSigningKey?.(machineId)) || null;
   }
 
   close(): void {
@@ -262,7 +263,7 @@ export class DesktopMeshBroker {
       ({ response, rope } = await signedDesktopPeerFetch({
         machineId: peer.machineId, ropes: desktopPeerRopes(peer), path: endpoint,
         selfMachineId: this.d.selfMachineId, signingKeyPem: this.d.signingKeyPem,
-        peerPublicKeyPem: this.d.peerSigningKey?.(peer.machineId), body,
+        peerPublicKeyPem: peerKeyOrEmpty(() => this.d.peerSigningKey?.(peer.machineId)), body,
         budgetMs: 3_000, connectCheckCapMs: 1_000, signal, record: this.d.recordRopeResult,
         fetchImpl: this.doFetch, now: this.now, connectCheck: this.d.ropeConnectCheck,
       }));
