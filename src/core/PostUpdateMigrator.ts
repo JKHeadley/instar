@@ -81,7 +81,7 @@ import { execFileSync } from 'node:child_process';
 import crypto from 'node:crypto';
 import { registryMirrorPaths } from './standardsRegistryPath.js';
 import { SafeGitExecutor } from './SafeGitExecutor.js';
-import { ensureInstarBashPreToolUseHooks, ensureInstarWildcardPreToolUseHooks, ensureInstarWritePreToolUseHooks, type SettingsMatcherEntry } from './instarSettingsHooks.js';
+import { ensureInstarBashPreToolUseHooks, ensureInstarUserPromptSubmitHooks, ensureInstarWildcardPreToolUseHooks, ensureInstarWritePreToolUseHooks, type SettingsMatcherEntry } from './instarSettingsHooks.js';
 import { resolveAgentHome as resolveAgentHomeForWorktree, ensureWorktreeSpotlightExclusion, ensureClaudeTranscriptSpotlightExclusion, ensureAgentDataSpotlightExclusion } from './InstarWorktreeManager.js';
 import { classifyTccProtectedPath, describeTccProtectedPath } from './TccProtectedPathGuard.js';
 import { fileURLToPath } from 'node:url';
@@ -18933,25 +18933,11 @@ An agent created in a temporary folder (\`/tmp\`, \`/private/tmp\`, \`/var/folde
       }
     }
 
-    // Add UserPromptSubmit hook for Telegram topic context injection
-    if (!hooks.UserPromptSubmit) {
-      hooks.UserPromptSubmit = [];
-    }
-    const userPromptSubmit = hooks.UserPromptSubmit as Array<{ matcher?: string; hooks?: unknown[] }>;
-    const hasTelegramTopicContext = userPromptSubmit.some(e =>
-      (e.hooks as Array<{ command?: string }> | undefined)?.some(h => h.command?.includes('telegram-topic-context')),
-    );
-    if (!hasTelegramTopicContext) {
-      userPromptSubmit.push({
-        matcher: '',
-        hooks: [{
-          type: 'command',
-          command: 'bash "${CLAUDE_PROJECT_DIR}/.instar/hooks/instar/telegram-topic-context.sh"',
-          timeout: 5000,
-        }],
-      });
+    // UserPromptSubmit hooks (telegram-topic-context, model-tier-reconciler): one shared source with
+    // init, so a new agent and an updated agent register the same entries.
+    for (const label of ensureInstarUserPromptSubmitHooks(hooks)) {
       patched = true;
-      result.upgraded.push('.claude/settings.json: added UserPromptSubmit telegram-topic-context hook');
+      result.upgraded.push(`.claude/settings.json: added UserPromptSubmit ${label} hook`);
     }
 
     // Add PreToolUse MCP matcher for external operation gate
@@ -19181,25 +19167,6 @@ An agent created in a temporary folder (\`/tmp\`, \`/private/tmp\`, \`/var/folde
         hooks.PostToolUse = postToolUse;
         patched = true;
         result.upgraded.push('.claude/settings.json: added PostToolUse model-tier-skill-entry hook');
-      }
-    }
-    {
-      const userPromptSubmit = (hooks.UserPromptSubmit || []) as Array<{ matcher?: string; hooks?: Array<{ command?: string; type?: string; timeout?: number }> }>;
-      const hasReconciler = userPromptSubmit.some(e =>
-        e.hooks?.some(h => h.command?.includes('model-tier-reconciler'))
-      );
-      if (!hasReconciler) {
-        userPromptSubmit.push({
-          matcher: '',
-          hooks: [{
-            type: 'command' as never,
-            command: 'node "${CLAUDE_PROJECT_DIR}/.instar/hooks/instar/model-tier-reconciler.js"',
-            timeout: 5000,
-          } as never],
-        });
-        hooks.UserPromptSubmit = userPromptSubmit;
-        patched = true;
-        result.upgraded.push('.claude/settings.json: added UserPromptSubmit model-tier-reconciler hook');
       }
     }
 
