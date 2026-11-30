@@ -1,0 +1,79 @@
+{
+  "ts": "2026-11-30T04:04:37.920Z",
+  "slug": "update-steps-hard-time-limit",
+  "headCommit": "6ea9d63e22bb6aec29aa00c6c4ceaa240b136233",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "new capability: new exported class / subsystem added"
+  ],
+  "belowFloor": true,
+  "files": 2,
+  "loc": 274,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/core/UpdateChecker.ts",
+      "src/core/deadlineExec.ts"
+    ],
+    "addedLines": 248,
+    "deletedLines": 26
+  },
+  "causalAutopsy": null,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "One-shot, per-command deadline, not a self-triggered loop: the watchdog signals the process group once per command at its limit (SIGTERM then one SIGKILL after a grace period) and is cancelled when the command ends. It adds no retry or re-drive; the existing bounded retry in applyUpdate (3 attempts, fixed delays) is unchanged."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Enforcement-only change: update commands keep their existing limits but are now stopped by a separate watchdog process that signals the whole process group, and failures name the step and limit. No new decision authority and no change to what an update does when on time; it touches the update path, so it has real-process tests, three fresh-reviewer passes and a revert restores the old behaviour.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-11-30T03-58-44-732Z-update-steps-hard-time-limit-81752dbb.json",
+      "hash": "4e3f98fa587f71368a5a1929ee37eeac1ab3b6b0",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/update-steps-hard-time-limit.md",
+      "hash": "ba2adad2879f00edebb59e2722fa181e62a6d0cf",
+      "stagedHash": "ba2adad2879f00edebb59e2722fa181e62a6d0cf"
+    },
+    "spec": null,
+    "template": "a33b7e354c2b936bb350305efddc4de1f6e1d658",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "Second-pass review": {
+        "present": true,
+        "chars": 1006
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/core/UpdateChecker.ts",
+        "added": 14,
+        "deleted": 26,
+        "baseBlob": "1a0a605b009dbb0bf85df419b4026d5fe92cdc98",
+        "stagedBlob": "6af2830e167720f8f0e4759be4508a6ae64b4468"
+      },
+      {
+        "path": "src/core/deadlineExec.ts",
+        "added": 234,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "c8f6b398022e3aee66535a83004df3022e4001ff"
+      }
+    ]
+  }
+}
