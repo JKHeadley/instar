@@ -23,7 +23,11 @@ export const OWNER_NEEDS_SOURCE_DISPOSITIONS: Readonly<Record<string, 'hidden' |
   promises: 'legacy',
   health: 'mixed', // hidden when ownerAction === false
   repos: 'hidden',
-  merging: 'hidden',
+  // E2E-PAIRING: EXEMPT — one disposition value in an existing provider; no route added; GET /needs stays covered by
+  // tests/e2e/needs-read-alive.test.ts and the composed read is tested in tests/unit/needs-owner-source-adapters.test.ts.
+  // Legacy, not hidden (Design Standards ruling 2026-11-30, correcting the spec's §2 row): agent-only stops are already
+  // dropped by agentOwnedStop before this provider, so a merging row that reaches it waits on the owner's PIN.
+  merging: 'legacy',
   'shipping-approvals': 'legacy', // adapter (a), piece 2
   feedback: 'legacy',
   accounts: 'legacy', // adapter (c), piece 4; automatic repair produces no row today

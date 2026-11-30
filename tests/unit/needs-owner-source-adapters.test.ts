@@ -96,7 +96,6 @@ describe('dispositions (§1, §2)', () => {
     const laggingCard = { row: { key: 'need:work:wc_5', board: { serverOwned: true, covers: ['cos:waiting:telegram:2'], waitKind: 'confirm' } }, source: 'workBoard' };
     const hidden = [
       [it('repos', 'need:repos:x'), ctx()],
-      [it('merging', 'need:merging'), ctx()],
       [it('health', 'need:health:sessions-full'), ctx({ ownerAction: false })],
       [it('context', 'need:context:x'), ctx({ ownerAction: false })],
       [it('chief-of-staff', 'need:cos:paused'), ctx()],
@@ -121,6 +120,7 @@ describe('dispositions (§1, §2)', () => {
       [it('trust-requests', 'need:trust:tr-policy', ['tr-policy']), ctx()], // no device request: kept as today
       [it('trust-requests', 'need:trust:tr-gone', ['tr-gone']), ctx()], // unreadable record: kept, never hidden
       [it('accounts', 'need:account:a::m'), ctx()],
+      [it('merging', 'need:merging'), ctx()], // waits on the owner's PIN: kept as today (ruling 2026-11-30)
       [it('shipping-approvals', 'need:pr:3824'), ctx()],
       [it('attention', 'decision|pick a logo'), ctx()],
       [it('document-decisions', 'need:doc-decision:x'), ctx()],
@@ -145,6 +145,23 @@ describe('schema 1 noise filter (§1)', () => {
       expect(on.text).toBe(off.text);
     }
     expect(JSON.parse(off.text).schemaVersion).toBe(1);
+  });
+
+  it('a merging stop that waits on the owner stays as today with its link; an agent-only stop never reaches the list', async () => {
+    // Design Standards ruling 2026-11-30 (correcting the spec's §2 row): merging is legacy, not hidden.
+    const watcherAt = (stops: unknown[]) => ({ ...common, '/green-pr-automerge': { status: 200, body: {
+      lastTickAt: iso(-1), lastSuccessfulListAt: iso(-1), breaker: { open: false }, invariantOk: true,
+      gate: { rollback: [{ by: 'x' }], rollbackStops: stops }, snapshot: { at: iso(-1), entries: [] }, episodes: [], armed: [], armedCount: 0, stuckRed: [] } } });
+    for (const header of [undefined, 'in-place-v2']) {
+      const r = request(gated(watcherAt([{ class: 'operator' }]))).get('/needs');
+      const body = (await (header ? r.set('X-Instar-Needs-Contract', header) : r).expect(200)).body;
+      const row = body.items.find((i: NeedItem) => i.source === 'merging');
+      expect(row, String(header)).toBeTruthy();
+      if (header) expect(row).toMatchObject({ legacy: true, action: { kind: 'href', href: '#/work/development' } });
+      const agentOnly = request(gated(watcherAt([{ class: 'agent' }]))).get('/needs');
+      const b2 = (await (header ? agentOnly.set('X-Instar-Needs-Contract', header) : agentOnly).expect(200)).body;
+      expect(b2.items.some((i: NeedItem) => i.source === 'merging'), String(header)).toBe(false);
+    }
   });
 
   it('never answers 426: a no-header owner read with the gate on gets schema 1', async () => {
