@@ -177,6 +177,52 @@ describe('Inter-Agent Messaging API routes', () => {
       expect(stored!.delivery.phase).toBe('delivered');
     });
 
+    it('answers 400 with a plain error when to.machine is missing, empty or not a string (nothing is stored or sent)', async () => {
+      injected.length = 0;
+      const before = (await messageStore.queryInbox?.('test-agent', {}))?.length;
+      for (const to of [
+        { agent: 'test-agent', session: 'session-2' },
+        { agent: 'test-agent', session: 'session-2', machine: '' },
+        { agent: 'test-agent', session: 'session-2', machine: '   ' },
+        { agent: 'test-agent', session: 'session-2', machine: 7 },
+        { agent: 'test-agent', session: 'session-2', machine: null },
+      ]) {
+        const res = await request(app)
+          .post('/messages/send')
+          .set('Authorization', `Bearer ${AUTH_TOKEN}`)
+          .send({
+            from: { agent: 'test-agent', session: 'session-1', machine: 'test-machine' },
+            to,
+            type: 'info',
+            priority: 'medium',
+            subject: 'No machine',
+            body: 'must be refused',
+          })
+          .expect(400);
+        expect(res.body.error).toContain('to.machine is required');
+        expect(res.body.error).toContain('"local"');
+      }
+      expect(injected).toHaveLength(0);
+      if (before !== undefined) expect((await messageStore.queryInbox!('test-agent', {})).length).toBe(before);
+    });
+
+    it('still accepts the named machine forms: "local", this machine id, "*"', async () => {
+      for (const machine of ['local', 'test-machine', '*']) {
+        const res = await request(app)
+          .post('/messages/send')
+          .set('Authorization', `Bearer ${AUTH_TOKEN}`)
+          .send({
+            from: { agent: 'test-agent', session: 'session-1', machine: 'test-machine' },
+            to: { agent: 'test-agent', session: 'dead-session', machine },
+            type: 'info',
+            priority: 'medium',
+            subject: `Machine ${machine}`,
+            body: 'accepted',
+          });
+        expect(res.status, `machine=${machine}`).toBe(201);
+      }
+    });
+
     it('queues a same-agent message whose target session is not running (201, phase=queued)', async () => {
       const res = await request(app)
         .post('/messages/send')

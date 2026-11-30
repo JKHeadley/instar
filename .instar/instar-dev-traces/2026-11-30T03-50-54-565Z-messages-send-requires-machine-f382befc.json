@@ -1,0 +1,24 @@
+{
+  "version": 2,
+  "slug": "messages-send-requires-machine",
+  "sessionId": "5bae2dd6-88ca-4f46-8974-67ed17b9ad60",
+  "timestamp": "2026-11-30T03:50:54.565Z",
+  "artifactPath": "upgrades/side-effects/messages-send-requires-machine.md",
+  "artifactSha256": "df00037f47050228e7198b3819b8bc2f48e5caf545bfb0697af711886798fbac",
+  "coveredFiles": [
+    "docs/specs/messages-send-requires-machine.eli16.md",
+    "src/messaging/MessageFormatter.ts",
+    "src/server/routes.ts",
+    "tests/integration/messaging-routes.test.ts",
+    "tests/unit/message-formatter.test.ts",
+    "upgrades/next/messages-send-requires-machine.md",
+    "upgrades/side-effects/messages-send-requires-machine.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Small input-validation change: the message-send route refuses a missing or blank target machine with a plain 400 instead of failing later with a misleading error; the same-agent reply hint now names the machine. Nothing is defaulted, messages that name a machine behave as before, and a revert restores the old behaviour.",
+  "eli16Path": "docs/specs/messages-send-requires-machine.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/messages-send-requires-machine.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

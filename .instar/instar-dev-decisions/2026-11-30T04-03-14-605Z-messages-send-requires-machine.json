@@ -1,0 +1,73 @@
+{
+  "ts": "2026-11-30T04:03:14.605Z",
+  "slug": "messages-send-requires-machine",
+  "headCommit": "6ea9d63e22bb6aec29aa00c6c4ceaa240b136233",
+  "suggestedTier": 1,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 2,
+  "loc": 11,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/messaging/MessageFormatter.ts",
+      "src/server/routes.ts"
+    ],
+    "addedLines": 10,
+    "deletedLines": 1
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Small input-validation change: the message-send route refuses a missing or blank target machine with a plain 400 instead of failing later with a misleading error; the same-agent reply hint now names the machine. Nothing is defaulted, messages that name a machine behave as before, and a revert restores the old behaviour.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-11-30T03-50-54-565Z-messages-send-requires-machine-f382befc.json",
+      "hash": "17bc661496552a9602ca96c0da59ff8c9faffd43",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/messages-send-requires-machine.md",
+      "hash": "794b86809ee5647e8f2c46325037a2674c10c413",
+      "stagedHash": "794b86809ee5647e8f2c46325037a2674c10c413"
+    },
+    "spec": null,
+    "template": "a33b7e354c2b936bb350305efddc4de1f6e1d658",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "Second-pass review": {
+        "present": true,
+        "chars": 1082
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/messaging/MessageFormatter.ts",
+        "added": 2,
+        "deleted": 1,
+        "baseBlob": "903858e5c0715501c27f6337c74141637ef2400c",
+        "stagedBlob": "ddf02ea9d39bb30279db785d30048f9b7f72ec43"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 8,
+        "deleted": 0,
+        "baseBlob": "9bc36d4b6e7db5cff7b37b932608d94907d58765",
+        "stagedBlob": "5f573f625a2ca781e2f28d40b677c49d9363f17d"
+      }
+    ]
+  }
+}
