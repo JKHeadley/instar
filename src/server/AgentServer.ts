@@ -39,6 +39,7 @@ import { holdAllSetups } from '../recommended/setupState.js';
 import { currentAgentDisplay } from '../messaging/messageOrigin.js';
 import { resolveSessionPlatform } from './sessionPlatform.js';
 import express, { type Express, type Request, type Response } from 'express';
+import { installAsyncRouteErrorForwarding } from './asyncRouteErrors.js';
 import {createConversationGraphSurface,createConversationGraphOffRouter} from './ConversationGraphSurface.js';
 import {createConversationGraphDefaultSurface} from './ConversationGraphDefaultSurface.js';
 import { setMoveAftercare } from '../core/OverloadShedPlanner.js';
@@ -1504,6 +1505,8 @@ export class AgentServer {
     releaseReadinessSentinel?: import('../monitoring/ReleaseReadinessSentinel.js').ReleaseReadinessSentinel;
     greenPrAutoMerger?: import('../monitoring/GreenPrAutoMerger.js').GreenPrAutoMerger;
     localVerify?: import('../localVerify/LocalVerifyService.js').LocalVerifyService;
+    /** Line Steward routes (test-machine-version-self-heal A5); absent ⇒ every steward route 503s. */
+    lineSteward?: import('../localVerify/lineSteward/lineStewardRoutes.js').LineStewardRouteDeps;
     localVerifyStatus?: import('../localVerify/StatusReconciler.js').StatusReconciler;
     localVerifyHelper?: import('../localVerify/helper/helperWiring.js').HelperRuntime;
     guardLatchStore?: import('../monitoring/GuardLatchStore.js').GuardLatchStore;
@@ -2072,6 +2075,9 @@ export class AgentServer {
     this.state = options.state;
     this.hookEventReceiver = options.hookEventReceiver ?? undefined;
     this.toneGate = options.messagingToneGate ?? null;
+    // A rejected async route handler answers 500 through errorHandler instead of
+    // reaching the process-level crash policy (2026-11-29 Studio crash, asyncRouteErrors.ts).
+    installAsyncRouteErrorForwarding();
     this.app = express();
     // SEC-118-R1: an error answer to a request whose body was never read closes the connection
     // instead of draining the rest (mounted first so every refusal is covered).
@@ -6932,6 +6938,7 @@ export class AgentServer {
       releaseReadinessSentinel: options.releaseReadinessSentinel ?? null,
       greenPrAutoMerger: options.greenPrAutoMerger ?? null,
       localVerify: options.localVerify ?? null,
+      lineSteward: options.lineSteward ?? null,
       localVerifyStatus: options.localVerifyStatus ?? null,
       localVerifyHelper: options.localVerifyHelper ?? null,
       guardLatchStore: options.guardLatchStore ?? null,
@@ -7199,12 +7206,16 @@ export class AgentServer {
         }
         const key = options.localSigningKeyPem || options.coordinator.managers.identityManager.loadSigningKey();
         const body = {};
+        const selfId = this.meshSelfId;
+        // Signed at the first send, after any connect check, so a dead rope's check cannot
+        // leave an old sequence number to be overtaken (desktopPeerRopeFetch header).
+        const availabilityInit = (): Omit<RequestInit, 'signal'> => ({
+          method: 'POST', headers: { 'Content-Type': 'application/json', ...signRequest(selfId, key, body) },
+          body: JSON.stringify(body), redirect: 'manual',
+        });
         const { response } = await fetchDesktopPeerOverRopes({
           machineId, ropes: desktopPeerRopes(peer), path: '/api/desktop/availability',
-          init: {
-            method: 'POST', headers: { 'Content-Type': 'application/json', ...signRequest(this.meshSelfId, key, body) },
-            body: JSON.stringify(body), redirect: 'manual',
-          },
+          initAtSend: availabilityInit,
           budgetMs: 3_000, connectCheckCapMs: 1_000, record: options.recordRopeResult,
         });
         // The status rides along so the front's log can say why (desktopPeerCheckReason).

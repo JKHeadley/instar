@@ -225,3 +225,104 @@ describe('desktopOwnCheckReason', () => {
     }
   });
 });
+
+describe('fetchDesktopPeerOverRopes — initAtSend (sign at the first send)', () => {
+  const headerOf = (call: unknown[]): string | undefined => {
+    const init = call[1] as RequestInit | undefined;
+    return (init?.headers as Record<string, string> | undefined)?.['X-Sequence'];
+  };
+
+  it('signs after a dead rope\'s connect check, so the sent request carries the later number', async () => {
+    let sequence = 100;
+    const events: string[] = [];
+    const initAtSend = vi.fn(() => {
+      sequence += 1;
+      events.push(`sign:${sequence}`);
+      return { method: 'POST', body: '{}', redirect: 'manual' as const, headers: { 'X-Sequence': String(sequence) } };
+    });
+    const fetchImpl = vi.fn(async () => new Response('{}', { status: 200 }));
+    const { rope } = await fetchDesktopPeerOverRopes({
+      ...base, path: '/api/desktop/availability', ropes: [TAILSCALE, TUNNEL],
+      init: { method: 'POST', body: '{}', redirect: 'manual', headers: { 'X-Sequence': '1' } },
+      initAtSend, fetchImpl: fetchImpl as unknown as typeof fetch,
+      connectCheck: async url => { events.push(`check:${url}`); return url !== TAILSCALE.url; },
+    });
+    expect(rope).toEqual(TUNNEL);
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+    expect(initAtSend).toHaveBeenCalledTimes(1);
+    expect(events).toEqual([`check:${TAILSCALE.url}`, 'sign:101']);
+    expect(headerOf(fetchImpl.mock.calls[0] as unknown[])).toBe('101');
+  });
+
+  it('after a fetch was attempted, later ropes reuse the same signed init (same nonce and sequence on the wire)', async () => {
+    let sequence = 0;
+    const initAtSend = vi.fn(() => ({ method: 'POST', body: '{}', redirect: 'manual' as const, headers: { 'X-Sequence': String(++sequence) } }));
+    const fetchImpl = vi.fn()
+      .mockRejectedValueOnce(connectRefused())
+      .mockResolvedValueOnce(new Response('{}', { status: 200 }));
+    await fetchDesktopPeerOverRopes({
+      ...base, ropes: [LAN, TAILSCALE], initAtSend, fetchImpl: fetchImpl as unknown as typeof fetch,
+      connectCheck: async () => true,
+    });
+    expect(initAtSend).toHaveBeenCalledTimes(1);
+    expect(headerOf(fetchImpl.mock.calls[0] as unknown[])).toBe('1');
+    expect(headerOf(fetchImpl.mock.calls[1] as unknown[])).toBe('1');
+  });
+
+  it('initAtSend alone (no init), as the availability probe calls it, signs once and sends', async () => {
+    const initAtSend = vi.fn(() => ({ method: 'POST', body: '{}', redirect: 'manual' as const, headers: { 'X-Sequence': '42' } }));
+    const fetchImpl = vi.fn(async () => new Response('{}', { status: 200 }));
+    const { response } = await fetchDesktopPeerOverRopes({
+      machineId: MACHINE, path: '/api/desktop/availability', budgetMs: 3_000, connectCheckCapMs: 1_000,
+      ropes: [TAILSCALE, TUNNEL], allowed: async () => true, initAtSend,
+      fetchImpl: fetchImpl as unknown as typeof fetch, connectCheck: async url => url !== TAILSCALE.url,
+    });
+    expect(response.status).toBe(200);
+    expect(initAtSend).toHaveBeenCalledTimes(1);
+    expect(headerOf(fetchImpl.mock.calls[0] as unknown[])).toBe('42');
+  });
+
+  it('neither init nor initAtSend → refuses before any fetch', async () => {
+    const fetchImpl = vi.fn();
+    await expect(fetchDesktopPeerOverRopes({
+      machineId: MACHINE, path: '/api/desktop/availability', budgetMs: 1_000, connectCheckCapMs: 100,
+      ropes: [TAILSCALE], allowed: async () => true, fetchImpl: fetchImpl as unknown as typeof fetch,
+    })).rejects.toThrow('needs init or initAtSend');
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
+
+  it('no admissible rope reached → initAtSend is never called', async () => {
+    const initAtSend = vi.fn(() => ({ method: 'POST' }));
+    await expect(fetchDesktopPeerOverRopes({
+      ...base, ropes: [LAN, TAILSCALE], initAtSend, allowed: async () => false,
+    })).rejects.toThrow('desktop-peer-unreachable');
+    expect(initAtSend).not.toHaveBeenCalled();
+  });
+
+  it('without the option, the once-made headers ride every rope unchanged', async () => {
+    const fetchImpl = vi.fn()
+      .mockRejectedValueOnce(connectRefused())
+      .mockResolvedValueOnce(new Response('{}', { status: 200 }));
+    await fetchDesktopPeerOverRopes({
+      ...base, ropes: [LAN, TAILSCALE],
+      init: { method: 'POST', body: '{}', redirect: 'manual', headers: { 'X-Sequence': '7' } },
+      fetchImpl: fetchImpl as unknown as typeof fetch, connectCheck: async () => true,
+    });
+    expect(headerOf(fetchImpl.mock.calls[0] as unknown[])).toBe('7');
+    expect(headerOf(fetchImpl.mock.calls[1] as unknown[])).toBe('7');
+  });
+});
+
+describe('initAtSend wiring: the availability probe signs at send', () => {
+  it('desktopProbePeer passes initAtSend; setup and the broker are unchanged', async () => {
+    const { readFileSync } = await import('node:fs');
+    const server = readFileSync(new URL('../../src/server/AgentServer.ts', import.meta.url), 'utf8');
+    const broker = readFileSync(new URL('../../src/server/DesktopMeshBroker.ts', import.meta.url), 'utf8');
+    const probe = server.slice(server.indexOf('desktopProbePeer: async'), server.indexOf("'/api/desktop/availability'") + 400);
+    expect(probe).toContain('initAtSend: availabilityInit');
+    expect(probe).not.toContain('availabilityInit()');
+    expect(probe).not.toMatch(/\binit:/);
+    expect(server.match(/initAtSend/g)?.length).toBe(1);
+    expect(broker).not.toContain('initAtSend');
+  });
+});

@@ -1,0 +1,18 @@
+{
+  "version": 2,
+  "slug": "windows-owned-file-picker",
+  "sessionId": "110a9f7c-b89e-48bb-a794-93dc049a9e1a",
+  "timestamp": "2026-11-29T20:18:26.722Z",
+  "artifactPath": "upgrades/side-effects/windows-owned-file-picker.md",
+  "artifactSha256": "247115d7bd623961c55e40d3866edb49cc79948ddff39033b2814d3152c5269d",
+  "specPath": "docs/specs/windows-owned-file-picker.md",
+  "coveredFiles": [
+    "scripts/blocking-decision-surfaces-baseline.json",
+    "src/templates/scripts/browser/ndrive.sh",
+    "tests/unit/normal-chrome-browser-skill.test.ts",
+    "upgrades/side-effects/windows-owned-file-picker.md"
+  ],
+  "phase": "complete",
+  "secondPass": "not-required",
+  "reviewerConcurred": null
+}

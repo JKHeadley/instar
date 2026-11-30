@@ -368,8 +368,10 @@ export const MC_VALUE_MAX = 32;
 export const MC_FLAGS_BYTES_MAX = 2048;
 /** the §3.2 alarm marker sub-budget. */
 export const MC_MARKER_BYTES_MAX = 1536;
-/** whole coherenceAdvert block. */
-export const MC_BLOCK_BYTES_MAX = 3584;
+/** the lead's signed `verifier` sub-block (test-machine-version-self-heal, "Advert extension"). */
+export const MC_VERIFIER_BYTES_MAX = 1536;
+/** whole coherenceAdvert block: fixed fields + flags, the alarm marker, and the verifier block. */
+export const MC_BLOCK_BYTES_MAX = 3584 + MC_VERIFIER_BYTES_MAX;
 /** alarm marker rowIdentityHashes clamp (>= any ratchet-passing manifest's row count). */
 export const MC_MARKER_ROWS_MAX = 72;
 /** per-row identity hash length (truncated, hex). */

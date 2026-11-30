@@ -10,7 +10,7 @@ import {
   CHIEF_OF_STAFF_KIND_REGISTRATION, CHIEF_OF_STAFF_RECORD_KIND, CHIEF_OF_STAFF_STORE_KEY,
   chiefOfStaffRecordStoreSchema, LEGAL_TRANSITIONS, isLegalTransition,
   buildOwnerNeedsWithdrawal, buildTreePut, buildTreeTombstone, buildBindingPut, buildLifecycleEvent, buildCheckEvent, buildIntent, buildOutcome, buildRenewal, buildGraduation, buildLastTick,
-  foldBindingState, foldIntentState, foldProjectCheckState, deriveLeaseExpiry, foldLastTicks, latestPerKey, deriveIntentKey, deriveOutcomeKey,
+  foldBindingState, foldIntentState, foldProjectCheckState, deriveLeaseExpiry, cachedKeyLookup, foldLastTicks, latestPerKey, deriveIntentKey, deriveOutcomeKey,
   findOwnerNeedsWithdrawal,
   buildOwnerNeedsCompletion,
   ownerNeedsCompletionRecordKey,
@@ -285,9 +285,63 @@ describe('ChiefOfStaffStore — deriveLeaseExpiry', () => {
     expect(deriveLeaseExpiry([renewal(0, true)], verify, 72, new Date(T0 + 72 * H - 1)).live).toBe(true);
     expect(deriveLeaseExpiry([renewal(0, true)], verify, 72, new Date(T0 + 72 * H)).live).toBe(false);
   });
+  it('checks the newest renewals first and stops at the first valid one (one verify for a long history)', () => {
+    const history = Array.from({ length: 500 }, (_, i) => renewal(i * 60_000, true));
+    let calls = 0;
+    const counting = (r: Record<string, unknown>) => { calls++; return verify(r); };
+    const st = deriveLeaseExpiry(history, counting, 72, new Date(T0 + 600 * 60_000));
+    expect(st.renewedAt).toBe(iso(T0 + 499 * 60_000));
+    expect(calls).toBe(1);
+  });
+  it('a newer invalid renewal is skipped and counted; the next valid one wins; older ones are not checked', () => {
+    let calls = 0;
+    const counting = (r: Record<string, unknown>) => { calls++; return verify(r); };
+    const st = deriveLeaseExpiry([renewal(1 * H, true), renewal(2 * H, true), renewal(4 * H, false), renewal(3 * H, false)], counting, 72, new Date(T0 + 5 * H));
+    expect(st.renewedAt).toBe(iso(T0 + 2 * H));
+    expect(st.ignored).toBe(2);
+    expect(calls).toBe(3);
+  });
+  it('ties on the same instant resolve as the full scan did (first valid in input order)', () => {
+    const a = entry(buildRenewal({ renewedAt: iso(T0 + 2 * H), renewedVia: 'telegram', principal: 'owner:1', machine: 'm_a', machineSignature: 'bad' }), hlc(1));
+    const b = entry(buildRenewal({ renewedAt: iso(T0 + 2 * H), renewedVia: 'app', principal: 'owner:1', machine: 'm_b', machineSignature: 'good' }), hlc(2));
+    const st = deriveLeaseExpiry([a, b, renewal(1 * H, true)], verify, 72, new Date(T0 + 3 * H));
+    expect(st.renewedAt).toBe(iso(T0 + 2 * H)); expect(st.ignored).toBe(1);
+  });
+  it('matches a reference full scan on random histories', () => {
+    const reference = (list: ReturnType<typeof renewal>[], now: number) => {
+      let best: string | null = null;
+      for (const e of list) { const d = e.data; const t = Date.parse(d.renewedAt as string); if (t - now > 2 * H) continue; if (!verify(d)) continue; if (best === null || t > Date.parse(best)) best = d.renewedAt as string; }
+      return best;
+    };
+    let seed = 7; const rnd = () => { seed = (seed * 1103515245 + 12345) % 2147483648; return seed / 2147483648; };
+    for (let run = 0; run < 200; run++) {
+      const list = Array.from({ length: 1 + Math.floor(rnd() * 12) }, () => renewal(Math.floor(rnd() * 20) * H, rnd() > 0.4));
+      const now = T0 + 10 * H;
+      expect(deriveLeaseExpiry(list, verify, 72, new Date(now)).renewedAt).toBe(reference(list, now));
+    }
+  });
+  it('same result as checking every renewal, for any input order', () => {
+    const list = [renewal(0, true), renewal(10 * H, false), renewal(5 * H, true), renewal(7 * H, false), renewal(2 * H, true)];
+    const expected = iso(T0 + 5 * H);
+    for (let k = 0; k < list.length; k++) {
+      const rotated = [...list.slice(k), ...list.slice(0, k)];
+      expect(deriveLeaseExpiry(rotated, verify, 72, new Date(T0 + 11 * H)).renewedAt).toBe(expected);
+    }
+  });
   it('a renewal from the future beyond clock tolerance is ignored; a verifier that throws counts as invalid', () => {
     expect(deriveLeaseExpiry([renewal(3 * H, true)], verify, 72, new Date(T0)).live).toBe(false);
     expect(deriveLeaseExpiry([renewal(0, true)], () => { throw new Error('boom'); }, 72, new Date(T0)).live).toBe(false);
+  });
+});
+
+describe('ChiefOfStaffStore — cachedKeyLookup', () => {
+  it('reads each machine key once per window, and again after the window', () => {
+    let reads = 0; let now = 0;
+    const get = cachedKeyLookup((m) => { reads++; return m === 'm_a' ? 'PEM-A' : null; }, 30_000, () => now);
+    expect(get('m_a')).toBe('PEM-A'); expect(get('m_a')).toBe('PEM-A'); expect(reads).toBe(1);
+    expect(get('m_b')).toBeNull(); expect(get('m_b')).toBeNull(); expect(reads).toBe(2);
+    now = 30_000;
+    expect(get('m_a')).toBe('PEM-A'); expect(reads).toBe(3);
   });
 });
 
