@@ -1,0 +1,96 @@
+{
+  "ts": "2026-11-30T01:19:58.946Z",
+  "slug": "context-budget-practice-fold",
+  "headCommit": "9fa21516b199319482a18a4cdb380a90e46a081a",
+  "suggestedTier": 1,
+  "declaredTier": 2,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 2,
+  "loc": 14,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/server.ts",
+      "src/monitoring/foldAudit.ts"
+    ],
+    "addedLines": 11,
+    "deletedLines": 3
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Share the live queue handle with fold readers and retain only enumerated audit failure evidence.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-11-30T01-17-38-441Z-context-budget-practice-fold-f4927de0.json",
+      "hash": "02df10c5ada33fe43ded6ff2d7a7383d728abac2",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/context-budget-practice-fold.md",
+      "hash": "2c39e20b0aa98319b349bc49a34fc2ef4681da16",
+      "stagedHash": "2c39e20b0aa98319b349bc49a34fc2ef4681da16"
+    },
+    "spec": {
+      "path": "docs/specs/context-budget-layered-summaries.md",
+      "hash": "d9b62412a051afef04abb0e18b3047c3c81b8e3c",
+      "stagedHash": "d9b62412a051afef04abb0e18b3047c3c81b8e3c",
+      "staged": false,
+      "convergenceReport": {
+        "path": "docs/specs/reports/context-budget-layered-summaries-convergence.md",
+        "stagedHash": "0db6e4dff7a5c2cf592d5afd5413728e0be48c4e"
+      }
+    },
+    "template": "a33b7e354c2b936bb350305efddc4de1f6e1d658",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 231
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 213
+      },
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": {
+        "present": true,
+        "chars": 251
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 222
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 184
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 103
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/commands/server.ts",
+        "added": 3,
+        "deleted": 0,
+        "baseBlob": "292fe27300237c73d92bd77b509e3b5fdf99ba0d",
+        "stagedBlob": "e1f6a58e05a404aeac1e3142a26c685cbb5b0467"
+      },
+      {
+        "path": "src/monitoring/foldAudit.ts",
+        "added": 8,
+        "deleted": 3,
+        "baseBlob": "7c749695ccde2f5169b849d26fa411d9d9090df6",
+        "stagedBlob": "dc4c1ff18fcb782d387dd1167af8d1001e83d557"
+      }
+    ]
+  }
+}

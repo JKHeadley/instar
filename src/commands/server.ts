@@ -34197,6 +34197,9 @@ export async function startServer(options: StartOptions): Promise<void> {
                   bootSessionId,
                 });
                 _inboundQueue.onLeaseAcquired(null);
+                // First boot has no swept store. Share the live engine's store
+                // with fold custody and waiting-count readers after activation.
+                _sweptInboundStore = store;
                 // Expose the stop hook for the emergency-stop integration and
                 // the engine for the /pool/queue route via module state.
                 _inboundQueueStop = (sk: string) => { stoppedTopics.add(sk); _inboundQueue?.onOperatorStop(sk); };

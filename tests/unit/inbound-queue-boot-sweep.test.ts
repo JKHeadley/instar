@@ -50,6 +50,21 @@ function makeDeps(over: Partial<BootSweepDeps> = {}): BootSweepDeps & {
   return d as ReturnType<typeof makeDeps>;
 }
 
+it('shares the newly opened queue store with fold readers on an empty first boot', () => {
+  expect(runInboundQueueBootSweep(makeDeps()).store).toBeNull();
+  const store = PendingInboundStore.open('echo', dir);
+  try {
+    expect(store.sessionCounts()).toEqual([]);
+    seedRow(store, '141133', 'first');
+    expect(store.sessionCounts()).toEqual([{ session_key: '141133', count: 1, min_seq: 1 }]);
+    const server = fs.readFileSync(path.join(process.cwd(), 'src/commands/server.ts'), 'utf8');
+    expect(server).toMatch(/_inboundQueue\.onLeaseAcquired\(null\);[\s\S]{0,240}_sweptInboundStore = store;/);
+    expect(server).toContain('inboundHoldCarrier(() => _sweptInboundStore)');
+  } finally {
+    store.close();
+  }
+});
+
 function seedStore(): PendingInboundStore {
   return PendingInboundStore.open('echo', dir);
 }

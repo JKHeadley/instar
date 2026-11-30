@@ -20,6 +20,7 @@ import { LayerStore, rowRefFor, type LayerMeta } from '../../src/monitoring/cont
 import { foldMarkerPath, listFoldMarkers } from '../../src/monitoring/foldMarker.js';
 import { listStagedFoldPackets } from '../../src/monitoring/foldPacket.js';
 import { readShadowFolds } from '../../src/monitoring/foldShadowLog.js';
+import { LlmCircuitOpenError } from '../../src/core/LlmCircuitBreaker.js';
 import { HANDOFF_SCHEMA } from '../../src/monitoring/foldHandoff.js';
 import { finalAssistantText } from '../../src/scheduler/jobTranscriptEvidence.js';
 import type { IntelligenceProvider } from '../../src/core/types.js';
@@ -120,6 +121,14 @@ describe('runShadowFoldOnStop', () => {
     expect(listFoldMarkers(h.stateDir)).toEqual([]);
     expect(readShadowFolds(h.stateDir).map((r) => r.outcome)).toEqual(['graded']);
     expect(h.events.filter((e) => e.startsWith('model FoldAudit'))).toHaveLength(1);
+  });
+
+  it('keeps an audit circuit reason in the durable fold log', async () => {
+    const h = harness();
+    h.d.intelligence = { evaluate: async () => { throw new LlmCircuitOpenError(1000); } };
+    const row = await runSampled(h.d);
+    expect(row).toMatchObject({ outcome: 'aborted', reason: 'audit-invalid: provider-circuit-open' });
+    expect(readShadowFolds(h.stateDir)[0]?.reason).toBe('audit-invalid: provider-circuit-open');
   });
 
   it('an armed wait is cancelled when the inject fails or throws; the arm happens before the inject', async () => {

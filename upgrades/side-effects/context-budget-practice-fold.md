@@ -51,3 +51,11 @@ The independent second pass found that the general process probe could report fa
 The third Studio practice reached injection on the correct duration parent. The matcher missed Claude Code's blank lines outside the paired paste wrapper. It now trims only the text it tries as a wrapper. The extracted request still has to match exactly and an unwrapped request keeps its original bytes. The prompt hook tolerates leading whitespace when recognizing a stale handoff or a Telegram envelope.
 
 The independent second pass confirmed that only the outer envelope is normalized, exact request-body and parent checks still apply, and the stale-prompt regression exercises the padded wrapper. Fresh-install hook registration is tracked by Easy Setup.
+
+## First-boot queue visibility and audit reasons
+
+On an empty state directory, the boot sweep correctly returns no store. After the queue engine opens its store and acquires tenure, it publishes the same handle for fold counts and carrier cleanup. This uses the existing engine and gate. No second database is opened and a gated-off or failed initial engine does not publish a new store.
+
+The audit records a fixed category for a provider circuit, a rate limit, a call failure, or an invalid verdict. The existing fold log retains these category codes. Provider error text and prompts never become audit detail. Pool-based login selection for internal provider calls remains with CMT-2088.
+
+The independent reviewer concurred that the published handle follows the existing engine lifetime and that fold telemetry contains only fixed audit categories.
