@@ -34,6 +34,7 @@
  */
 
 import fs from 'node:fs';
+import { timedSync } from '../monitoring/timedSync.js';
 import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
@@ -637,6 +638,10 @@ function readTailLines(file: string, maxLines: number): string[] {
  * its end, only as far as `maxLines` lines need.
  */
 export function readLedgerTail(paths: TestRunnerPaths, maxLines = 200): TestRunnerLedgerEvent[] {
+  return timedSync('hostTestRunner.readLedgerTail', () => readLedgerTailUntimed(paths, maxLines));
+}
+
+function readLedgerTailUntimed(paths: TestRunnerPaths, maxLines: number): TestRunnerLedgerEvent[] {
   const files = [paths.ledger];
   const segments = listLedgerSegments(paths).sort().reverse();
   if (segments.length > 0) files.push(segments[0]);
@@ -2549,7 +2554,11 @@ export class HostTestRunnerSemaphore {
     return this.liveHoldersByLane(this.readHolders(), this.now()).suite.length >= ctx.suiteCap.cap;
   }
 
-  status(): {
+  status(): ReturnType<HostTestRunnerSemaphore['statusUntimed']> {
+    return timedSync('hostTestRunner.status', () => this.statusUntimed());
+  }
+
+  private statusUntimed(): {
     cap: number;
     targetedCap: number;
     posture: TestPosture;

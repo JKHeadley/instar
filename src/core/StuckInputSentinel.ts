@@ -74,6 +74,7 @@
  */
 
 import fs from 'node:fs';
+import { timedSync } from '../monitoring/timedSync.js';
 import path from 'node:path';
 import type { SessionManager } from './SessionManager.js';
 import { CLAUDE_WORKING_INDICATORS } from './claudeActivityIndicators.js';
@@ -477,7 +478,7 @@ export class StuckInputSentinel {
         this.sessionManager.clearStrandedDraftMarker(tmuxSession);
         return;
       }
-      pane = this.sessionManager.captureOutput(tmuxSession, 30);
+      pane = timedSync('StuckInputSentinel.captureOutput', () => this.sessionManager.captureOutput(tmuxSession, 30));
     } catch (err) {
       console.error(`[StuckInputSentinel] capture failed for "${tmuxSession}": ${err instanceof Error ? err.message : err}`);
       return;

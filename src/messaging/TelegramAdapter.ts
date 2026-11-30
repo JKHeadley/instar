@@ -1,4 +1,5 @@
 import { categoryForAttention } from './notificationCategories.js';
+import { timedSync } from '../monitoring/timedSync.js';
 import { notificationStamper, responseNotificationStamper, withNotificationEnvelope } from './notificationStampers.js';
 const stampNotification = notificationStamper('src/messaging/TelegramAdapter.ts');
 const stampResponse = responseNotificationStamper('src/messaging/TelegramAdapter.ts');
@@ -4983,6 +4984,10 @@ export class TelegramAdapter implements MessagingAdapter {
    * trigger a per-topic file scan of their own.
    */
   private seedTailCacheFromLog(): void {
+    timedSync('TelegramAdapter.seedTailCacheFromLog', () => this.seedTailCacheFromLogUntimed());
+  }
+
+  private seedTailCacheFromLogUntimed(): void {
     for (const id of this.topicToSession.keys()) {
       if (!this.topicTailCache.has(id)) this.topicTailCache.set(id, []);
     }
@@ -5194,6 +5199,10 @@ export class TelegramAdapter implements MessagingAdapter {
   }
 
   private scanLogForTopic(topicId: number, limit: number): LogEntry[] {
+    return timedSync('TelegramAdapter.scanLogForTopic', () => this.scanLogForTopicUntimed(topicId, limit));
+  }
+
+  private scanLogForTopicUntimed(topicId: number, limit: number): LogEntry[] {
     if (!fs.existsSync(this.messageLogPath)) return [];
 
     // Read backwards in 1 MB chunks and stop once `limit` entries are found
@@ -5378,6 +5387,10 @@ export class TelegramAdapter implements MessagingAdapter {
   private seedMessageLogDedupe(): void {
     if (this.messageLogDedupeSeeded) return;
     this.messageLogDedupeSeeded = true;
+    timedSync('TelegramAdapter.seedMessageLogDedupe', () => this.seedMessageLogDedupeUntimed());
+  }
+
+  private seedMessageLogDedupeUntimed(): void {
     if (!fs.existsSync(this.messageLogPath)) return;
     try {
       const lines = fs.readFileSync(this.messageLogPath, 'utf-8').split('\n').filter(Boolean);

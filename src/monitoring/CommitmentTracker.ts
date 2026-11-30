@@ -18,6 +18,7 @@
  */
 
 import { EventEmitter } from 'node:events';
+import { timedSync } from './timedSync.js';
 import fs from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
@@ -2913,7 +2914,11 @@ export class CommitmentTracker extends EventEmitter {
     for (const { before, after } of releases) this.emitPersistedMutationEffects(before, after);
   }
 
-  private saveStore(): { state: 'committed' } | { state: 'deferred' } | {
+  private saveStore(): ReturnType<CommitmentTracker['saveStoreUntimed']> {
+    return timedSync('CommitmentTracker.saveStore', () => this.saveStoreUntimed());
+  }
+
+  private saveStoreUntimed(): { state: 'committed' } | { state: 'deferred' } | {
     state: 'failed'; errorClass: 'mkdir' | 'temp-write' | 'rename';
   } {
     // Coalesce writes during a batched sweep (see `batchingSaves`): mark dirty

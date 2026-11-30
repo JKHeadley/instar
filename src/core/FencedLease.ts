@@ -19,6 +19,7 @@
  */
 
 import type { LeaseRecord } from './types.js';
+import { timedSync } from '../monitoring/timedSync.js';
 
 /**
  * A keyed fenced lease (context-budget-layered-summaries §9.3): one lock per
@@ -289,7 +290,7 @@ export class FencedLease {
   /** Verify a lease's signature against its claimed holder's registered key. */
   verifyLease(lease: LeaseRecord): boolean {
     if (!lease || typeof lease.holder !== 'string' || typeof lease.epoch !== 'number') return false;
-    return this.crypto.verify(FencedLease.canonicalize(lease), lease.signature, lease.holder);
+    return timedSync('FencedLease.verifyLease', () => this.crypto.verify(FencedLease.canonicalize(lease), lease.signature, lease.holder));
   }
 
   // ── Expiry + epoch ────────────────────────────────────────────────

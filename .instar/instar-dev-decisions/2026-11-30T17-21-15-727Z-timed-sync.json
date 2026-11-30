@@ -1,0 +1,256 @@
+{
+  "ts": "2026-11-30T17:21:15.727Z",
+  "slug": "timed-sync",
+  "headCommit": "6f631bfb1a0a96203ebf9399a6c721b2db1df5a6",
+  "suggestedTier": 2,
+  "declaredTier": 2,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "safety-invariant proximity: src/messaging/TelegramAdapter.ts matches Telegram adapter",
+    "safety-invariant proximity: src/monitoring/TokenLedger.ts matches token handling"
+  ],
+  "belowFloor": false,
+  "files": 19,
+  "loc": 419,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "scripts/timed-sync-bench.mts",
+      "src/core/CartographerTree.ts",
+      "src/core/CoherenceJournal.ts",
+      "src/core/EvolutionArchive.ts",
+      "src/core/FencedLease.ts",
+      "src/core/JournalSyncApplier.ts",
+      "src/core/LeaseCoordinator.ts",
+      "src/core/MachineHeartbeat.ts",
+      "src/core/StuckInputSentinel.ts",
+      "src/core/hostTestRunnerSemaphore.ts",
+      "src/data/awareness/sync-call-recorder.md",
+      "src/data/feature-ladders.json",
+      "src/messaging/MessageStore.ts",
+      "src/messaging/TelegramAdapter.ts",
+      "src/monitoring/CommitmentTracker.ts",
+      "src/monitoring/SyncCallRecorder.ts",
+      "src/monitoring/TokenLedger.ts",
+      "src/monitoring/neverSilent/NeverSilentWatcher.ts",
+      "src/monitoring/timedSync.ts"
+    ],
+    "addedLines": 352,
+    "deletedLines": 67
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Touches the Telegram adapter, token ledger and lease files as a passthrough; converged and approved spec; the recorder is a signal nothing decides on",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-11-30T17-16-56-304Z-timed-sync-00d5be7a.json",
+      "hash": "8751f2683b68f5f37bd9d559645f7994cdf8a857",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/timed-sync.md",
+      "hash": "cbd67311563769ae4a13a30cd667a89661593442",
+      "stagedHash": "cbd67311563769ae4a13a30cd667a89661593442"
+    },
+    "spec": {
+      "path": "docs/specs/timed-sync.md",
+      "hash": "00c475fbe28b5e039755f4d3d6585d09e18f9fc2",
+      "stagedHash": "00c475fbe28b5e039755f4d3d6585d09e18f9fc2",
+      "staged": true,
+      "convergenceReport": {
+        "path": "docs/specs/reports/timed-sync-convergence.md",
+        "stagedHash": "018df5f7fa886026fc754facca73cf50d3ce7f7d"
+      }
+    },
+    "template": "a33b7e354c2b936bb350305efddc4de1f6e1d658",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 273
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 171
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 166
+      },
+      "4. Signal vs authority compliance": {
+        "present": true,
+        "chars": 12
+      },
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 5
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 1019
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 325
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 91
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 166
+      },
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 36
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 15
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 558
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "scripts/timed-sync-bench.mts",
+        "added": 72,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "74f68aaba470bf0c3317d78ff28501bd614ac8dc"
+      },
+      {
+        "path": "src/core/CartographerTree.ts",
+        "added": 3,
+        "deleted": 2,
+        "baseBlob": "108aedeab214b42a60fba2bcd7eb8dac5161ac66",
+        "stagedBlob": "136d8f7e35ad937b6a00536514a79f1edcccfc4e"
+      },
+      {
+        "path": "src/core/CoherenceJournal.ts",
+        "added": 10,
+        "deleted": 0,
+        "baseBlob": "e8cb39304c93d6916f9f3360446d6606c8ff4eb4",
+        "stagedBlob": "2907c13214672c731576e2b9d4fa0b283d4af21e"
+      },
+      {
+        "path": "src/core/EvolutionArchive.ts",
+        "added": 5,
+        "deleted": 0,
+        "baseBlob": "de78f7051a02b4408cf49913d6c23757fefc0290",
+        "stagedBlob": "756c910cc364620a8774dacb56cde4f8ad657816"
+      },
+      {
+        "path": "src/core/FencedLease.ts",
+        "added": 2,
+        "deleted": 1,
+        "baseBlob": "ef387009289731126ca594a61f9f43106cfadada",
+        "stagedBlob": "325bc9e2ac2b6045999e8b8c1986544c2a1bc77f"
+      },
+      {
+        "path": "src/core/JournalSyncApplier.ts",
+        "added": 5,
+        "deleted": 0,
+        "baseBlob": "6d610a3fa044257877eaba886b5903ef00e84523",
+        "stagedBlob": "6befbab07ccf736c8eaf02e4d09bda3e317eb457"
+      },
+      {
+        "path": "src/core/LeaseCoordinator.ts",
+        "added": 6,
+        "deleted": 1,
+        "baseBlob": "34c300946c4dd37ee2358b1fcef8bf84fd374f9c",
+        "stagedBlob": "cab6cce2c69f6433f8b968be95f6024ec5d2b101"
+      },
+      {
+        "path": "src/core/MachineHeartbeat.ts",
+        "added": 5,
+        "deleted": 0,
+        "baseBlob": "028c1decdff9911c309ecf433db0b85514f1c746",
+        "stagedBlob": "9dc024de536d50cc2dc8c7762ec33180789f817b"
+      },
+      {
+        "path": "src/core/StuckInputSentinel.ts",
+        "added": 2,
+        "deleted": 1,
+        "baseBlob": "be5c10054d5297118d4861af431a7690aa99e546",
+        "stagedBlob": "85db606243ea4bdd646ad8bde578518e270f55a8"
+      },
+      {
+        "path": "src/core/hostTestRunnerSemaphore.ts",
+        "added": 10,
+        "deleted": 1,
+        "baseBlob": "ae700e40c86159d27202af7783fc73655d995b23",
+        "stagedBlob": "ed3e81f8910619453764404724bc427784574f12"
+      },
+      {
+        "path": "src/data/awareness/sync-call-recorder.md",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "a41dba1be821087380ef0ccd31f42abb19ea5b21",
+        "stagedBlob": "97fc9b8be7c0b71203c0511b2c42f4b26ba52c27"
+      },
+      {
+        "path": "src/data/feature-ladders.json",
+        "added": 2,
+        "deleted": 1,
+        "baseBlob": "f17b83ab5ee6799314970ada943bfc4e295461ad",
+        "stagedBlob": "d379758c78f17043393b2a2489c352d5161ea91c"
+      },
+      {
+        "path": "src/messaging/MessageStore.ts",
+        "added": 2,
+        "deleted": 2,
+        "baseBlob": "99acb0058a96667c7768ed3513300dd5165c1a71",
+        "stagedBlob": "584676d7fb1ef25a17fa3b3b09af3402d59a21e0"
+      },
+      {
+        "path": "src/messaging/TelegramAdapter.ts",
+        "added": 13,
+        "deleted": 0,
+        "baseBlob": "b719c3a8b72255c857c82e429b7bc775bc03ce11",
+        "stagedBlob": "65b0bfaf91e7be5124ad60371c624bf067e786fb"
+      },
+      {
+        "path": "src/monitoring/CommitmentTracker.ts",
+        "added": 6,
+        "deleted": 1,
+        "baseBlob": "20e2773d61a3dad2c9b85c0ac8bc29f064c004e4",
+        "stagedBlob": "e6ec72e7440c0857dcdf8c6c18b0cf68b712b92f"
+      },
+      {
+        "path": "src/monitoring/SyncCallRecorder.ts",
+        "added": 147,
+        "deleted": 55,
+        "baseBlob": "c7e650255ab768161f10bf6dd3c2d7dfef1eeb98",
+        "stagedBlob": "7892a847d18fb80758c4d4e69fe50de5a92051dd"
+      },
+      {
+        "path": "src/monitoring/TokenLedger.ts",
+        "added": 5,
+        "deleted": 0,
+        "baseBlob": "297e2c5143177b83f02185bacedb0c5f8d2dedca",
+        "stagedBlob": "7c815c60a982290b6ddf70a36fe5f4049bd3ecfd"
+      },
+      {
+        "path": "src/monitoring/neverSilent/NeverSilentWatcher.ts",
+        "added": 2,
+        "deleted": 1,
+        "baseBlob": "72704fcab73109f15d178819d2d9ecd5b71b9ccb",
+        "stagedBlob": "3e56c6fc7367d2bebb4cb78501c124c90ea61d47"
+      },
+      {
+        "path": "src/monitoring/timedSync.ts",
+        "added": 54,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "8afebe2dd5896d10da87873d289690c62edc5354"
+      }
+    ]
+  }
+}

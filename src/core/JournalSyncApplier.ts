@@ -50,6 +50,7 @@
  */
 
 import crypto from 'node:crypto';
+import { timedSync } from '../monitoring/timedSync.js';
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -1083,6 +1084,10 @@ export class JournalSyncApplier {
   }
 
   private persistMeta(machineId: string, meta: PeerMeta): void {
+    timedSync('JournalSyncApplier.persistMeta', () => this.persistMetaUntimed(machineId, meta));
+  }
+
+  private persistMetaUntimed(machineId: string, meta: PeerMeta): void {
     this.ensurePeersDir();
     const metaPath = this.metaPath(machineId);
     const tmp = metaPath + '.tmp';

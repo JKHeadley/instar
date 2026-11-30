@@ -1,0 +1,51 @@
+{
+  "version": 3,
+  "slug": "timed-sync",
+  "sessionId": "unknown",
+  "timestamp": "2026-11-30T17:16:56.304Z",
+  "artifactPath": "upgrades/side-effects/timed-sync.md",
+  "artifactSha256": "ddb31fcedd5d7080836e6cb0bc3deefe1832d5dbeba99c8558a3ef7159106626",
+  "specPath": "docs/specs/timed-sync.md",
+  "coveredFiles": [
+    "docs/specs/reports/timed-sync-convergence.md",
+    "docs/specs/timed-sync.eli16.md",
+    "docs/specs/timed-sync.md",
+    "scripts/timed-sync-bench.mts",
+    "src/core/CartographerTree.ts",
+    "src/core/CoherenceJournal.ts",
+    "src/core/EvolutionArchive.ts",
+    "src/core/FencedLease.ts",
+    "src/core/JournalSyncApplier.ts",
+    "src/core/LeaseCoordinator.ts",
+    "src/core/MachineHeartbeat.ts",
+    "src/core/StuckInputSentinel.ts",
+    "src/core/hostTestRunnerSemaphore.ts",
+    "src/data/awareness/sync-call-recorder.md",
+    "src/data/feature-ladders.json",
+    "src/messaging/MessageStore.ts",
+    "src/messaging/TelegramAdapter.ts",
+    "src/monitoring/CommitmentTracker.ts",
+    "src/monitoring/SyncCallRecorder.ts",
+    "src/monitoring/TokenLedger.ts",
+    "src/monitoring/neverSilent/NeverSilentWatcher.ts",
+    "src/monitoring/timedSync.ts",
+    "tests/e2e/timed-sync-wiring-alive.test.ts",
+    "tests/integration/timed-sync-log.test.ts",
+    "tests/unit/SyncCallRecorder.test.ts",
+    "tests/unit/timed-sync.test.ts",
+    "upgrades/next/timed-sync.md",
+    "upgrades/side-effects/timed-sync.md"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "Touches the Telegram adapter, token ledger and lease files as a passthrough; converged and approved spec; the recorder is a signal nothing decides on",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "toolchain": {
+    "convergence": {
+      "reportPath": "docs/specs/reports/timed-sync-convergence.md",
+      "iterations": 7,
+      "verified": true
+    }
+  }
+}

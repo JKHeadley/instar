@@ -20,9 +20,12 @@
  * string is 'sh'), the duration, and the caller's function name, file basename and line. Never
  * arguments, the command line, paths, the environment or output.
  *
- * Bounds: at most `maxRecordsPerMinute` records written per minute (the rest are counted, and the
- * count rides on the next record), lines appended asynchronously to `logs/sync-calls.jsonl`, and
- * the file trimmed to the last `maxLines` lines every `trimEvery` writes. Signal only: it never
+ * Bounds: at most `maxRecordsPerMinute` records written per minute of each kind (child process, timedSync), so
+ * one cannot crowd out the other; at most `maxPending` lines of each kind waiting behind a slow or hung append (drops
+ * are counted, and each record carries the process's count so far); lines appended asynchronously to
+ * `logs/sync-calls.jsonl`, which holds at most `maxBytes`; a full one is renamed to `.1`, replacing the last, and if
+ * that fails nothing is appended, so the two files stay bounded and are never read back. `installSyncCallRecorder` writes one start line, a record carries the process's
+ * fault count once there is one, and the first failed append warns: an empty log is not read as "no slow call". Signal only: it never
  * changes a call's arguments, result, errors or timing beyond the two clock reads, and any fault in
  * recording is swallowed and counted. Always on; `monitoring.syncCallRecorder.enabled: false`
  * switches it off at the next boot.
@@ -31,6 +34,9 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { createRequire } from 'node:module';
+import { sharedRecorder, setSharedRecorder } from './timedSync.js';
+
+export { timedSync } from './timedSync.js';
 
 export const SYNC_CALLS_FILE = 'logs/sync-calls.jsonl';
 
@@ -38,29 +44,52 @@ type SyncFnName = 'execFileSync' | 'spawnSync' | 'execSync';
 const WRAPPED: SyncFnName[] = ['execFileSync', 'spawnSync', 'execSync'];
 
 export interface SyncCallRecord {
+  /** When the line was made: the end of the call. Its start is `ms` earlier. */
   at: string;
-  fn: SyncFnName;
+  /** The process that made it: two servers can share the log during a handover. */
+  pid: number;
+  /** The wrapped child_process function; 'fs' for a `timedSync` site (then `cmd` is its label); 'recorder' for the start line. */
+  fn: SyncFnName | 'fs' | 'recorder';
   cmd: string;
   ms: number;
   caller: { fn: string; file: string; line: number } | null;
-  /** Records dropped by the per-minute cap since the previous written record. */
+  /** Records dropped in this process so far: a per-minute cap, the waiting ceiling, a log that cannot be rotated or written. */
   dropped?: number;
+  /** Recording faults in this process so far (a throwing clock or writer, a failed append). */
+  faults?: number;
 }
 
 export interface SyncCallRecorderOptions {
   projectDir: string;
   thresholdMs?: number;
   maxRecordsPerMinute?: number;
-  maxLines?: number;
-  trimEvery?: number;
+  /** The log's size limit in bytes; a full log becomes the one previous file, `<log>.1`. */
+  maxBytes?: number;
+  /** Lines of each kind waiting for an append; more are dropped and counted. */
+  maxPending?: number;
   now?: () => number;
   /** Monotonic clock in ms (default performance.now). */
   clock?: () => number;
-  /** Line sink (tests). Default: async append to logs/sync-calls.jsonl with trimming. */
+  /** Line sink (tests). Default: async append to logs/sync-calls.jsonl with rotation. */
   write?: (line: string) => void;
 }
 
 const MAX_NAME = 80;
+
+/** A console that throws must never reach the write chain (an unhandled rejection ends the server) or the boot. */
+function warnSafely(text: string): void {
+  try { console.warn(`[sync-call-recorder] ${text}`); } catch { /* @silent-fallback-ok: there is nowhere left to say it */ }
+}
+
+/**
+ * A function name as written in source. A name made at run time (a computed key, a defined `name`) can hold anything,
+ * so a name of another shape, over 80 characters, or with five digits in a row or 24 characters of hex, is written as '(other)'.
+ */
+const FN_NAME = /^(?:new |get |set )?(?:[A-Za-z_$][\w$]*|<anonymous>)(?:\.(?:(?:get |set )?#?[A-Za-z_$][\w$]*|<anonymous>|<computed>|<instance_members_initializer>)){0,4}(?: \[as [A-Za-z_$][\w$]*\])?$/;
+function safeFnName(name: string): string {
+  if (!name) return '(anonymous)';
+  return name.length <= MAX_NAME && FN_NAME.test(name) && !/\d{5}|[0-9a-fA-F]{24}/.test(name) ? name : '(other)';
+}
 
 /**
  * The ONLY program names ever written: the programs this codebase's synchronous calls really
@@ -86,38 +115,52 @@ export function commandBasename(fn: SyncFnName, first: unknown): string {
   return KNOWN_PROGRAMS.has(base) ? base : 'other';
 }
 
-/** The first stack frame outside this file and Node's internals: function, file basename, line. */
-export function callerFrom(stack: string | undefined): SyncCallRecord['caller'] {
+/**
+ * The first stack frame outside this file and Node's internals: function, file basename, line.
+ * With `label`, frames of the labelled function itself, in its own file, are passed over (a site wrapped inside its own method would
+ * otherwise only repeat its label), unless there is no other frame.
+ */
+export function callerFrom(stack: string | undefined, label?: string): SyncCallRecord['caller'] {
   if (!stack) return null;
+  const own = label?.split('.').pop();
+  let ownFrame: SyncCallRecord['caller'] = null;
   for (const raw of stack.split('\n').slice(1)) {
     const line = raw.trim();
     if (!line.startsWith('at ') || line.includes('node:')) continue;
     const m = line.match(/^at (?:async )?(.*?) \((.*):(\d+):\d+\)$/) ?? line.match(/^at (?:async )?()(.*):(\d+):\d+$/);
     if (!m) continue;
     const file = (m[2] ?? '').split(/[\\/]/).filter(Boolean).pop() ?? '';
-    if (/^SyncCallRecorder\.(?:ts|js)$/.test(file)) continue; // this module's own wrapper frame
-    return { fn: (m[1] || '(anonymous)').slice(0, MAX_NAME), file: file.slice(0, MAX_NAME), line: Number(m[3]) };
+    if (/^(?:SyncCallRecorder|timedSync)\.(?:ts|js)$/.test(file)) continue; // this module's and timedSync's own frames
+    const frame = { fn: safeFnName(m[1] ?? ''), file: /^[A-Za-z][\w.-]{0,75}\.(?:[cm]?[jt]s|tsx)$/.test(file) && !/\d{5}/.test(file) ? file : '(other)', line: Number(m[3]) };
+    if (own && (frame.fn === own || frame.fn.endsWith(`.${own}`)) && (!ownFrame || ownFrame.file === frame.file)) { ownFrame ??= frame; continue; }
+    return frame;
   }
-  return null;
+  return ownFrame;
 }
 
 /** Set on every wrapper function, shared by every loaded copy of this module (two bundles, dist plus src). */
 const WRAPPED_MARK = Symbol.for('instar.syncCallRecorder.wrapped');
 
-/** The one recorder wrapping the REAL child_process module in this process (module-level guard). */
-let realModuleRecorder: SyncCallRecorder | null = null;
+/** The registered recorder; an object under the shared key whose properties throw counts as none, and an install replaces it. */
+function registered(): ReturnType<typeof sharedRecorder> {
+  try { return sharedRecorder(); } catch { return null; } // @silent-fallback-ok: see above
+}
+
+/** Only a fixed-shape name is ever written as a label; anything else (a path, a message) is 'other'. */
+const LABEL = /^[A-Za-z][A-Za-z0-9_]{0,39}(?:\.[A-Za-z][A-Za-z0-9_]{0,39}){0,2}$/;
 
 export class SyncCallRecorder {
   private readonly thresholdMs: number;
   private readonly maxPerMinute: number;
-  private readonly maxLines: number;
-  private readonly trimEvery: number;
+  private readonly maxBytes: number;
   private readonly now: () => number;
   private readonly clock: () => number;
-  private readonly write: (line: string) => void;
+  /** Takes a line; calls `done` once, when it has been appended or given up. */
+  private readonly write: (line: string, kind: 'child' | 'timed', done: () => void) => void;
   private readonly file: string;
-  private minuteStart = 0;
-  private inMinute = 0;
+  private readonly maxPending: number;
+  private readonly window = { child: { start: 0, count: 0, pending: 0 }, timed: { start: 0, count: 0, pending: 0 } };
+  private readonly warned = new Set<string>();
   private dropped = 0;
   private writes = 0;
   private faults = 0;
@@ -127,12 +170,12 @@ export class SyncCallRecorder {
   constructor(opts: SyncCallRecorderOptions) {
     this.thresholdMs = opts.thresholdMs ?? 250;
     this.maxPerMinute = Math.max(1, opts.maxRecordsPerMinute ?? 60);
-    this.maxLines = Math.max(1, opts.maxLines ?? 500);
-    this.trimEvery = Math.max(1, opts.trimEvery ?? 100);
+    this.maxBytes = Math.max(1, opts.maxBytes ?? 512 * 1024);
+    this.maxPending = Math.max(1, opts.maxPending ?? 200);
     this.now = opts.now ?? Date.now;
     this.clock = opts.clock ?? (() => performance.now());
     this.file = path.join(opts.projectDir, SYNC_CALLS_FILE);
-    this.write = opts.write ?? ((line) => this.appendAsync(line));
+    this.write = opts.write ? ((line, _kind, done) => { opts.write!(line); done(); }) : ((line, _kind, done) => this.appendAsync(line, done));
   }
 
   /** Wrap the three functions on `target` (default: the real child_process module). Idempotent. */
@@ -140,7 +183,7 @@ export class SyncCallRecorder {
     if (this.target) return this;
     // Process-wide guard: the real module is wrapped at most once, whichever instance asks, so a
     // second startServer in one process never stacks wrappers or records each call twice.
-    if (!target && realModuleRecorder) return this;
+    if (!target && registered()) return this;
     const req = createRequire(import.meta.url);
     const cp = (target ?? req('node:child_process')) as Record<string, unknown>;
     for (const name of WRAPPED) {
@@ -152,7 +195,7 @@ export class SyncCallRecorder {
     }
     this.target = cp;
     if (!target) {
-      realModuleRecorder = this;
+      setSharedRecorder(this);
       try { (req('node:module') as { syncBuiltinESMExports?: () => void }).syncBuiltinESMExports?.(); } catch { this.faults += 1; } // @silent-fallback-ok: without the sync only CommonJS callers are measured; never stops the server
     }
     return this;
@@ -162,8 +205,8 @@ export class SyncCallRecorder {
   uninstall(): void {
     if (!this.target) return;
     for (const name of WRAPPED) if (this.originals[name]) this.target[name] = this.originals[name];
-    if (realModuleRecorder === this) {
-      realModuleRecorder = null;
+    if (registered() === this) {
+      setSharedRecorder(null);
       try { (createRequire(import.meta.url)('node:module') as { syncBuiltinESMExports?: () => void }).syncBuiltinESMExports?.(); } catch { this.faults += 1; } // @silent-fallback-ok: test-only restore
     }
     this.target = null;
@@ -173,19 +216,38 @@ export class SyncCallRecorder {
     return { writes: this.writes, dropped: this.dropped, faults: this.faults };
   }
 
+  /** The monotonic start. A clock that throws must never stop the measured work. */
+  startTimed(): number {
+    try { return this.clock(); } catch { this.faults += 1; return Number.NaN; } // @silent-fallback-ok: the call runs unmeasured
+  }
+
+  /** `timedSync`'s end. */
+  endTimed(label: string, t0: number): void {
+    this.finish('fs', () => (LABEL.test(label) ? label : 'other'), t0, label);
+  }
+
+  /** Never throws: it runs in a finally, where a throw would replace the call's own result. */
+  private finish(fn: SyncCallRecord['fn'], cmd: () => string, t0: number, label?: string): void {
+    try {
+      const ms = this.clock() - t0;
+      if (!(ms >= this.thresholdMs)) return;
+      this.emit(fn, cmd, ms, label);
+    } catch { this.faults += 1; } // @silent-fallback-ok: recording is signal only and must never affect the measured call
+  }
+
+  /** One line per process, so a log with no slow call can be told from a recorder that is not there. */
+  writeStart(): void {
+    try { this.write(JSON.stringify({ at: new Date(this.now()).toISOString(), pid: process.pid, fn: 'recorder', cmd: 'start', ms: 0, caller: null, ...(this.faults > 0 ? { faults: this.faults } : {}) } satisfies SyncCallRecord), 'child', () => {}); } catch { this.faults += 1; } // @silent-fallback-ok: counted; recording never affects the server
+  }
+
   private wrap(name: SyncFnName, orig: (...a: unknown[]) => unknown): (...a: unknown[]) => unknown {
     const self = this;
     const wrapped = function (this: unknown, ...args: unknown[]): unknown {
-      const t0 = self.clock();
+      const t0 = self.startTimed();
       try {
         return orig.apply(this, args);
       } finally {
-        const ms = self.clock() - t0;
-        if (ms >= self.thresholdMs) {
-          let stack: string | undefined;
-          try { stack = new Error().stack; } catch { stack = undefined; } // @silent-fallback-ok: a throwing stack formatter must never replace the call's own result
-          self.record(name, args[0], ms, stack);
-        }
+        self.finish(name, () => commandBasename(name, args[0]), t0);
       }
     };
     Object.defineProperty(wrapped, 'name', { value: orig.name });
@@ -194,36 +256,59 @@ export class SyncCallRecorder {
   }
 
   /** Never throws: a recording fault is counted, and the call's own result or error stands. */
-  private record(fn: SyncFnName, first: unknown, ms: number, stack: string | undefined): void {
+  private emit(fn: SyncCallRecord['fn'], cmd: () => string, ms: number, label?: string): void {
     try {
       const now = this.now();
-      if (now - this.minuteStart >= 60_000) { this.minuteStart = now; this.inMinute = 0; }
-      if (this.inMinute >= this.maxPerMinute) { this.dropped += 1; return; }
-      this.inMinute += 1;
-      const rec: SyncCallRecord = { at: new Date(now).toISOString(), fn, cmd: commandBasename(fn, first), ms: Math.round(ms), caller: callerFrom(stack) };
-      if (this.dropped > 0) { rec.dropped = this.dropped; this.dropped = 0; }
-      this.write(JSON.stringify(rec));
+      const kind = fn === 'fs' ? 'timed' : 'child';
+      const w = this.window[kind];
+      if (now - w.start >= 60_000) { w.start = now; w.count = 0; }
+      if (w.count >= this.maxPerMinute) { this.dropped += 1; return; }
+      if (w.pending >= this.maxPending) { this.dropped += 1; return; }
+      // The place is taken before the stack is formatted: a formatter is code, and may itself reach a recorded call.
+      w.count += 1;
+      w.pending += 1;
+      let handed = false;
+      try {
+        // Only for a line that is kept: formatting a stack is the dear part.
+        let stack: unknown;
+        try { stack = new Error().stack; } catch { this.faults += 1; } // @silent-fallback-ok: counted; a throwing stack formatter leaves the caller unnamed
+        if (stack !== undefined && typeof stack !== 'string') { this.faults += 1; stack = undefined; }
+        const rec: SyncCallRecord = { at: new Date(now).toISOString(), pid: process.pid, fn, cmd: cmd(), ms: Math.round(ms), caller: callerFrom(stack as string | undefined, label) };
+        if (this.dropped > 0) rec.dropped = this.dropped;
+        if (this.faults > 0) rec.faults = this.faults;
+        this.write(JSON.stringify(rec), kind, () => { w.pending -= 1; });
+        handed = true;
+      } finally {
+        if (!handed) { w.pending -= 1; this.dropped += 1; }
+      }
     } catch { this.faults += 1; } // @silent-fallback-ok: recording is signal only and must never affect the measured call
   }
 
-  /** Writes run one after another (appends and trims never overlap, so no line is lost to a trim). */
+  /** Writes run one after another (a rename and an append never overlap within this process). */
   private chain: Promise<void> = Promise.resolve();
 
-  private appendAsync(line: string): void {
+  private appendAsync(line: string, done: () => void): void {
     this.writes += 1;
-    const trim = this.writes % this.trimEvery === 0;
     this.chain = this.chain.then(async () => {
+      const text = line + '\n';
       await fs.promises.mkdir(path.dirname(this.file), { recursive: true });
-      await fs.promises.appendFile(this.file, line + '\n', 'utf-8');
-      if (trim) {
-        const lines = (await fs.promises.readFile(this.file, 'utf-8')).split('\n').filter((l) => l.length > 0);
-        if (lines.length > this.maxLines) {
-          const tmp = `${this.file}.tmp`;
-          await fs.promises.writeFile(tmp, lines.slice(-this.maxLines).join('\n') + '\n', 'utf-8');
-          await fs.promises.rename(tmp, this.file);
+      let size = 0;
+      try { size = (await fs.promises.stat(this.file)).size; } catch (err) { if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err; } // @silent-fallback-ok: no log yet
+      if (size > 0 && size + Buffer.byteLength(text) > this.maxBytes) {
+        try { await fs.promises.rename(this.file, `${this.file}.1`); } catch (err) {
+          // @silent-fallback-ok: counted and said once. A log that cannot be rotated is not appended to; another server's rename (ENOENT) is fine.
+          if ((err as NodeJS.ErrnoException).code !== 'ENOENT') { this.dropped += 1; this.fault('rotate', err); return; }
         }
       }
-    }).catch(() => { this.faults += 1; }); // @silent-fallback-ok: a failed log write is counted, never thrown into the caller; the chain continues
+      await fs.promises.appendFile(this.file, text, 'utf-8');
+    }).catch((err: unknown) => { this.dropped += 1; this.fault('write', err); }).finally(done); // @silent-fallback-ok: a failed log write is counted, never thrown into the caller; the chain continues
+  }
+
+  private fault(doing: 'write' | 'rotate', err: unknown): void {
+    this.faults += 1;
+    if (this.warned.has(doing)) return;
+    this.warned.add(doing);
+    warnSafely(`cannot ${doing} ${SYNC_CALLS_FILE} (${(err as NodeJS.ErrnoException)?.code ?? 'error'}); an empty or old log does not mean there was no slow call`);
   }
 }
 
@@ -232,7 +317,14 @@ export function installSyncCallRecorder(config: { projectDir: string; monitoring
   try {
     const cfg = config.monitoring?.syncCallRecorder;
     if (cfg?.enabled === false) return null;
-    if (realModuleRecorder) return realModuleRecorder;
-    return new SyncCallRecorder({ projectDir: config.projectDir, thresholdMs: cfg?.thresholdMs }).install();
-  } catch { return null; } // @silent-fallback-ok: a diagnostic that cannot install must never stop the server booting
+    const existing = registered() as SyncCallRecorder | null; // only a recorder registers itself
+    if (existing) return existing;
+    const rec = new SyncCallRecorder({ projectDir: config.projectDir, thresholdMs: cfg?.thresholdMs }).install();
+    rec.writeStart();
+    return rec;
+  } catch (err) {
+    // @silent-fallback-ok: a diagnostic that cannot install must never stop the server booting; said once
+    warnSafely(`not installed: ${err instanceof Error ? err.message : 'error'}`);
+    return null;
+  }
 }

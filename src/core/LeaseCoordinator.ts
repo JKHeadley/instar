@@ -1,4 +1,5 @@
 import {NativeDecommissionLeasePermit} from './NativeDecommissionLeasePermit.js';
+import { timedSync } from '../monitoring/timedSync.js';
 import {LocalLeaseStore} from './LocalLeaseStore.js';
 import {GitLeaseStore} from './GitLeaseStore.js';
 import { evaluateStallReconfirm, stallGapMsFor, awakeGapMs, lostInGapMs, lostWithinMs, AWAKE_STAMP_INTERVAL_MS, type StallReconfirmSettings, type StallReconfirmVerdict } from './StallReconfirm.js';
@@ -718,7 +719,11 @@ export class LeaseCoordinator {
    * A tunnel lease is folded in only if acceptTunnelLease passes (valid sig,
    * ≥ git floor, fresh nonce).
    */
-  private effectiveView(): { lease: LeaseRecord | null; epoch: number; gitEpoch: number; verifiedObservation: LeaseRecord | null } {
+  private effectiveView(): ReturnType<LeaseCoordinator['effectiveViewUntimed']> {
+    return timedSync('LeaseCoordinator.effectiveView', () => this.effectiveViewUntimed());
+  }
+
+  private effectiveViewUntimed(): { lease: LeaseRecord | null; epoch: number; gitEpoch: number; verifiedObservation: LeaseRecord | null } {
     const git = this.d.store.read();
     let bestLease = git.lease;
     let epoch = git.epoch;
