@@ -8,10 +8,13 @@ import express from 'express';
 import request from 'supertest';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, afterEach } from 'vitest';
 import { mountNeedsRoutes, createNeedsComposer, NEEDS_LEGACY_PARSER, type NeedsDeps, type NeedsSelfRead, type NeedItem } from '../../src/server/needsRoutes.js';
 import { createOwnerNeedsSourceProvider, OWNER_NEEDS_SOURCE_DISPOSITIONS, ownerNeedsSourceDisposition } from '../../src/server/ownerNeedsSources.js';
 import type { OwnerNeedsCandidate } from '../../src/core/OwnerNeedsCardAdmission.js';
+import fs from 'node:fs';
+import os from 'node:os';
+import { FeatureEvidenceLog, setFeatureEvidenceLog } from '../../src/monitoring/FeatureEvidenceLog.js';
 
 const CONSOLE = path.resolve(__dirname, '../../dashboard/console');
 const NOW = Date.parse('2026-11-30T15:00:00Z');
@@ -452,3 +455,47 @@ describe('the Apple app contract (appendix): typed detail through the gate', () 
     expect(bare.items.find((i) => i.source === 'workBoard')).toMatchObject({ legacy: true, parser: 'legacy-v1', action: { kind: 'href' } });
   });
 });
+
+describe('ladder evidence: negotiated-owner-read (needsYou.ownerAdmission, Design Standards ruling 2026-11-30)', () => {
+  afterEach(() => setFeatureEvidenceLog(null));
+  const rows = (dir: string) => {
+    const f = path.join(dir, 'logs/feature-evidence.jsonl');
+    return fs.existsSync(f) ? fs.readFileSync(f, 'utf8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l)) : [];
+  };
+
+  it('each in-place-v2 owner read the gate serves as schema 2 records one row, matching the ladder metric', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'needs-ladder-'));
+    setFeatureEvidenceLog(new FeatureEvidenceLog({ projectDir: dir, machine: 'm_self', instarVersion: '0' }));
+    const a = gated(noisy());
+    await request(a).get('/needs').set('X-Instar-Needs-Contract', 'in-place-v2').expect(200);
+    await request(a).get('/needs').set('X-Instar-Needs-Contract', 'in-place-v2').expect(200);
+    const got = rows(dir);
+    expect(got).toHaveLength(2);
+    // The exact `where` of the ladder's metric in src/data/feature-ladders.json.
+    const ladders = JSON.parse(fs.readFileSync(path.resolve(__dirname, '../../src/data/feature-ladders.json'), 'utf8'));
+    const find = (o: unknown): Record<string, unknown> | null => {
+      if (Array.isArray(o)) { for (const x of o) { const r = find(x); if (r) return r; } return null; }
+      if (o && typeof o === 'object') {
+        const r = o as Record<string, unknown>;
+        if (r.id === 'needsYou.ownerAdmission') return r;
+        for (const v of Object.values(r)) { const f = find(v); if (f) return f; }
+      }
+      return null;
+    };
+    const metric = (find(ladders)!.rungs as any)['dev-agent-live'].metrics.find((m: { id: string }) => m.id === 'negotiated-owner-read');
+    for (const row of got) {
+      for (const [k, v] of Object.entries(metric.ref.where)) expect(row[k], k).toBe(v);
+      expect(row.context).toMatchObject({ schemaVersion: 2, start: 0 });
+    }
+  });
+
+  it('a schema 1 read, a gate-off read and a team read record nothing', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'needs-ladder-'));
+    setFeatureEvidenceLog(new FeatureEvidenceLog({ projectDir: dir, machine: 'm_self', instarVersion: '0' }));
+    await request(gated(noisy())).get('/needs').expect(200);
+    await request(gated(noisy())).get('/needs').set('X-Instar-Needs-Contract', 'in-place-v1').expect(200);
+    await request(app(noisy())).get('/needs').set('X-Instar-Needs-Contract', 'in-place-v2').expect(200);
+    expect(rows(dir)).toHaveLength(0);
+  });
+});
+
