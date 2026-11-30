@@ -50,6 +50,13 @@ export interface CompletionClaimVerifierOptions {
   /** CMT-1679 replay-input capture; resolved by the construction site via resolveDevAgentGate. */
   recordReplayInput?: boolean;
   generalObservation?: boolean;
+  /**
+   * CMT-2205: while the check blocks nothing (dryRun), admit only this share of
+   * turns (0..1, deterministic by message hash). Unadmitted turns have no effect
+   * in observe-only mode. Ignored once dryRun is off: every turn is then admitted.
+   * Default 1 (every turn).
+   */
+  generalObservationSampleRate?: number;
   recorder?: ClaimObservationRecorder;
   bootId?: string;
   admissionQueue?: ClaimObservationAdmissionQueue;
@@ -73,6 +80,8 @@ export interface CompletionClaimStats {
   falsePositiveDispositions: number;
   falseNegativeDispositions: number;
   canaryDriftSignals: number;
+  /** CMT-2205: enqueue attempts left out by the observe-only general-observation sample. */
+  unsampledTurns: number;
   generalAdmittedTurns: number;
   generalClaims: number;
   protectedCueGaps: number;
@@ -145,6 +154,19 @@ export class CompletionClaimVerifier {
     this.counters = this.readStats();
   }
 
+  /**
+   * CMT-2205: true when this turn is in the observe-only general-observation
+   * sample. Deterministic by message hash, so a repeated message gets the same
+   * answer and a replay can reproduce the sample. Always true when the check can
+   * act (dryRun off), when general observation is off, or at rate >= 1.
+   */
+  inObserveOnlySample(message: string): boolean {
+    const rate = this.opts.generalObservationSampleRate;
+    if (!this.opts.dryRun || !this.opts.generalObservation || rate === undefined || !(rate < 1)) return true;
+    if (!(rate > 0)) return false;
+    return generalSampleBucket(message) < rate;
+  }
+
   static mightContainCompletionClaim(message: string): boolean {
     // Drop-only prefilter: tense/action stems deliberately broad; never decides a positive.
     return /\b(done|sent|ship|shipped|deploy|deployed|handed|commit|committed|push|pushed|merge|merged|restart|restarted|fixed|live|getting\s+.+\s+done)\b/i.test(message);
@@ -163,6 +185,8 @@ export class CompletionClaimVerifier {
     if (!this.opts.enabled) return { accepted: false, reason: 'disabled' };
     if (!this.opts.generalObservation && !CompletionClaimVerifier.mightContainCompletionClaim(message)) return { accepted: false, reason: 'prefilter-skip' };
     if (Buffer.byteLength(message, 'utf8') > 32_768) { this.bump('coverageIncompleteTurns'); return { accepted: false, reason: 'input-bound' }; }
+    // Counts enqueue attempts left out (a retried excluded attempt counts again).
+    if (!this.inObserveOnlySample(message)) { this.bump('unsampledTurns'); return { accepted: false, reason: 'not-sampled' }; }
     const fingerprint = completionFingerprint(message, evidence);
     const result = this.admissionQueue.enqueue({ message, evidence, onArbitrated, context }, fingerprint);
     if (!result.accepted && result.reason === 'duplicate') this.bump('duplicateTurns');
@@ -399,7 +423,7 @@ function emptyStats(): CompletionClaimStats {
   return {
     candidateTurns: 0, classifiedTurns: 0, noClaimTurns: 0, invalidOutputTurns: 0,
     providerUnavailableTurns: 0, flaggedTurns: 0, duplicateTurns: 0,
-    falsePositiveDispositions: 0, falseNegativeDispositions: 0, canaryDriftSignals: 0,
+    falsePositiveDispositions: 0, falseNegativeDispositions: 0, canaryDriftSignals: 0, unsampledTurns: 0,
     generalAdmittedTurns: 0, generalClaims: 0, protectedCueGaps: 0, coverageIncompleteTurns: 0, corpusDrops: 0, retentionFailures: 0,
     verdicts: { corroborated: 0, 'uncorroborated-contradicted': 0, 'uncorroborated-unknown': 0, 'not-eligible': 0 },
     generalVerdicts: { supported: 0, refuted: 0, unverifiable: 0 },
@@ -473,4 +497,9 @@ export function decideVerdict(claim: CompletionClaim, evidence: TurnEvidence): C
 function normalizeTarget(value: string | undefined): string | undefined {
   const normalized = value?.trim().toLowerCase().replace(/^refs\/heads\//, '');
   return normalized || undefined;
+}
+
+/** A stable [0, 1) bucket for a message (first 32 bits of its SHA-256). */
+export function generalSampleBucket(message: string): number {
+  return createHash('sha256').update(message, 'utf8').digest().readUInt32BE(0) / 0x1_0000_0000;
 }

@@ -5755,6 +5755,9 @@ export class AgentServer {
           maxConcurrent: cfg.maxConcurrent,
           queueTtlMs: cfg.queueTtlMs,
           generalObservation: cfg.generalObservation !== false,
+          // CMT-2205: while the check blocks nothing, observe a deterministic quarter of
+          // turns instead of every one (it was ~155M input tokens a week in dry run).
+          generalObservationSampleRate: typeof cfg.generalObservationSampleRate === 'number' ? cfg.generalObservationSampleRate : 0.25,
           recorder,
           admissionQueue,
           bootId: randomUUID(),

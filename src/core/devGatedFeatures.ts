@@ -924,7 +924,7 @@ export const DEV_GATED_FEATURES: DevGatedFeature[] = [
     name: 'completionClaimVerification',
     configPath: 'monitoring.completionClaimVerification.enabled',
     description: 'Dark general factual-claim observation, deterministic cheap verification, and scrubbed local benchmark corpus.',
-    justification: 'Observe-only v1: never blocks, rewrites, delays, sends, corrects, or authorizes. Every bounded Claude-authored response is eligible; unsupported capacity/PR facts stay unverifiable, uncertainty floors only round upward, provider-bound data is scrubbed under a same-origin door policy, and all corpus rows are automation-ineligible.',
+    justification: 'Observe-only v1: never blocks, rewrites, delays, sends, corrects, or authorizes. While dryRun, a deterministic sample of bounded Claude-authored responses is observed (generalObservationSampleRate, default 0.25; CMT-2205); every response is eligible once dryRun is off; unsupported capacity/PR facts stay unverifiable, uncertainty floors only round upward, provider-bound data is scrubbed under a same-origin door policy, and all corpus rows are automation-ineligible.',
   },
   {
     name: 'completionClaimReplayInput',

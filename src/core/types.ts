@@ -8369,6 +8369,8 @@ export interface MonitoringConfig {
     enabled?: boolean;
     dryRun?: boolean;
     generalObservation?: boolean;
+    /** CMT-2205: share of turns observed while dryRun (0..1, default 0.25); ignored once dryRun is off. */
+    generalObservationSampleRate?: number;
     maxAuditBytes?: number;
     maxCorpusBytes?: number;
     maxQueued?: number;
