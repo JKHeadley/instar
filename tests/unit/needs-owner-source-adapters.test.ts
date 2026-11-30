@@ -14,6 +14,8 @@ import { createOwnerNeedsSourceProvider, OWNER_NEEDS_SOURCE_DISPOSITIONS, ownerN
 import type { OwnerNeedsCandidate } from '../../src/core/OwnerNeedsCardAdmission.js';
 import fs from 'node:fs';
 import os from 'node:os';
+import http from 'node:http';
+import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 import { FeatureEvidenceLog, setFeatureEvidenceLog } from '../../src/monitoring/FeatureEvidenceLog.js';
 
 const CONSOLE = path.resolve(__dirname, '../../dashboard/console');
@@ -459,14 +461,19 @@ describe('the Apple app contract (appendix): typed detail through the gate', () 
 });
 
 describe('ladder evidence: negotiated-owner-read (needsYou.ownerAdmission, Design Standards ruling 2026-11-30)', () => {
-  afterEach(() => setFeatureEvidenceLog(null));
+  const dirs: string[] = [];
+  afterEach(() => {
+    setFeatureEvidenceLog(null);
+    for (const d of dirs.splice(0)) SafeFsExecutor.safeRmSync(d, { recursive: true, force: true, operation: 'tests/unit/needs-owner-source-adapters.test.ts' });
+  });
+  const tmp = () => { const d = fs.mkdtempSync(path.join(os.tmpdir(), 'needs-ladder-')); dirs.push(d); return d; };
   const rows = (dir: string) => {
     const f = path.join(dir, 'logs/feature-evidence.jsonl');
     return fs.existsSync(f) ? fs.readFileSync(f, 'utf8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l)) : [];
   };
 
   it('each in-place-v2 owner read the gate serves as schema 2 records one row, matching the ladder metric', async () => {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'needs-ladder-'));
+    const dir = tmp();
     setFeatureEvidenceLog(new FeatureEvidenceLog({ projectDir: dir, machine: 'm_self', instarVersion: '0' }));
     const a = gated(noisy());
     await request(a).get('/needs').set('X-Instar-Needs-Contract', 'in-place-v2').expect(200);
@@ -492,7 +499,7 @@ describe('ladder evidence: negotiated-owner-read (needsYou.ownerAdmission, Desig
   });
 
   it('a schema 1 read, a gate-off read and a team member\'s in-place-v2 read record nothing', async () => {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'needs-ladder-'));
+    const dir = tmp();
     setFeatureEvidenceLog(new FeatureEvidenceLog({ projectDir: dir, machine: 'm_self', instarVersion: '0' }));
     await request(gated(noisy())).get('/needs').expect(200);
     await request(gated(noisy())).get('/needs').set('X-Instar-Needs-Contract', 'in-place-v1').expect(200);
@@ -511,8 +518,39 @@ describe('ladder evidence: negotiated-owner-read (needsYou.ownerAdmission, Desig
     expect(rows(dir)).toHaveLength(0);
   });
 
+  it('a reader that goes away before the list is sent records nothing', async () => {
+    const dir = tmp();
+    setFeatureEvidenceLog(new FeatureEvidenceLog({ projectDir: dir, machine: 'm_self', instarVersion: '0' }));
+    let release!: () => void;
+    let entered!: () => void;
+    const reached = new Promise<void>((r) => { entered = r; });
+    const gate = new Promise<void>((r) => { release = r; });
+    const base = reader(noisy());
+    const slow = async (p: string) => { if (p.startsWith('/attention')) { entered(); await gate; } return base(p); };
+    const a = express();
+    mountNeedsRoutes(a, { read: slow, bearerOk: () => true, boardFor: () => { throw new Error('unexpected team read'); }, consoleDir: CONSOLE,
+      agentName: () => 'Echo', machineId: () => 'm_self', now: () => NOW, ownerCardCandidate: createOwnerNeedsSourceProvider(noisyTrust) });
+    const server = a.listen(0);
+    try {
+      const port = (server.address() as { port: number }).port;
+      const closed = new Promise<void>((r) => a.once('needs-test-closed', r));
+      server.once('connection', (sock) => sock.once('close', () => a.emit('needs-test-closed')));
+      const req = http.get({ port, path: '/needs', headers: { 'X-Instar-Needs-Contract': 'in-place-v2' } });
+      req.on('error', () => { /* aborted on purpose */ });
+      await reached;
+      req.destroy();
+      await closed;
+      release();
+      await new Promise((r) => setTimeout(r, 100));
+      expect(rows(dir)).toHaveLength(0);
+    } finally {
+      release();
+      await new Promise<void>((r) => server.close(() => r()));
+    }
+  });
+
   it('only a delivered schema 2 body counts: a HEAD, a 304 and a refused cursor record nothing; each served page records one', async () => {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'needs-ladder-'));
+    const dir = tmp();
     setFeatureEvidenceLog(new FeatureEvidenceLog({ projectDir: dir, machine: 'm_self', instarVersion: '0' }));
     const many = Array.from({ length: 150 }, (_, i) => ({ id: `x${i}`, topicId: 1000 + i, status: 'OPEN', priority: 'HIGH', category: 'decision', title: `Decide ${i}`, updatedAt: iso(-i) }));
     const a = gated({ ...common, '/attention?scope=pool&status=OPEN': { status: 200, body: { items: many } } });

@@ -743,17 +743,20 @@ export function mountNeedsRoutes(router: Router, deps: NeedsDeps & { canary?: Ne
       }
       const caller = principalOf(req);
       const appBuild = role === 'owner' && caller.kind === 'device' ? deps.appBuildFor?.(caller.deviceId) : undefined;
-      res.json({ ...answer, viewer: { role, ...(appBuild ? { appBuild } : {}) } } satisfies NeedsAnswer);
       // Ladder evidence (needsYou.ownerAdmission, `negotiated-owner-read`): one row per in-place-v2 owner page that
-      // the gate actually delivered as a schema 2 body: a GET answered 200. A HEAD (Express routes it here and strips
-      // the body) or a conditional GET answered 304 delivered no list, so it is not a sample. Best effort: a failed
-      // append drops the sample, never the answer. owner-ask-preservation and owner-ask-lost will be recorded by the
-      // replay route (piece 4).
+      // the gate actually delivered as a schema 2 body: a GET answered 200 whose response finished. A HEAD (Express
+      // routes it here and strips the body), a conditional GET answered 304, or a reader that went away before the
+      // body was sent delivered no list, so none is a sample. Best effort: a failed append drops the sample, never
+      // the answer. owner-ask-preservation and owner-ask-lost will be recorded by the replay route (piece 4).
       // E2E-PAIRING: EXEMPT — no route added; one evidence row on an existing read, proven through the mounted handler in
       // tests/unit/needs-owner-source-adapters.test.ts; GET /needs stays covered by tests/e2e/needs-read-alive.test.ts.
-      if (strict && req.method === 'GET' && res.statusCode === 200) featureEvidence.record('needsYou.ownerAdmission', { kind: 'fired', reason: 'negotiated-owner-read', context: {
-        principal: caller.kind, schemaVersion: 2, start, count: answer.count, divertedCount: answer.divertedCount ?? 0, complete: answer.complete,
-      } });
+      if (strict && req.method === 'GET') {
+        const context = { principal: caller.kind, schemaVersion: 2, start, count: answer.count, divertedCount: answer.divertedCount ?? 0, complete: answer.complete };
+        res.once('finish', () => {
+          if (res.statusCode === 200) featureEvidence.record('needsYou.ownerAdmission', { kind: 'fired', reason: 'negotiated-owner-read', context });
+        });
+      }
+      res.json({ ...answer, viewer: { role, ...(appBuild ? { appBuild } : {}) } } satisfies NeedsAnswer);
     } catch (err) {
       // The list could not be built at all: say so; a surface shows "could not check" and keeps the strip.
       res.status(500).json({ error: 'needs-read-failed', detail: clean(operatorError(err), 200) });
