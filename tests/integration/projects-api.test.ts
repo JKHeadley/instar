@@ -130,6 +130,20 @@ auto_advance: true
     );
   }
 
+  // Opt-in: RUN_LIVE_CLI_TESTS=1 uses the installed gh. Without it a stand-in that always fails answers.
+  const savedGhPath = process.env.INSTAR_GH_PATH;
+  let ghStandInDir: string | null = null;
+  beforeAll(() => {
+    if (process.env.RUN_LIVE_CLI_TESTS === '1') return;
+    ghStandInDir = fs.mkdtempSync(path.join(os.tmpdir(), 'projects-api-gh-'));
+    process.env.INSTAR_GH_PATH = path.join(ghStandInDir, 'gh');
+    fs.writeFileSync(process.env.INSTAR_GH_PATH, '#!/bin/sh\nexit 1\n', { mode: 0o755 });
+  });
+  afterAll(() => {
+    if (savedGhPath === undefined) delete process.env.INSTAR_GH_PATH; else process.env.INSTAR_GH_PATH = savedGhPath;
+    if (ghStandInDir) SafeFsExecutor.safeRmSync(ghStandInDir, { recursive: true, force: true, operation: 'tests/integration/projects-api.test.ts:gh-stand-in' });
+  });
+
   beforeAll(async () => {
     project = createTempProject();
     targetRepo = fs.mkdtempSync(path.join(os.tmpdir(), 'projects-api-target-'));

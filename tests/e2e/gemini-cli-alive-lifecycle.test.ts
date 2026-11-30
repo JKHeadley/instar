@@ -79,7 +79,8 @@ describe('Gemini CLI body — feature is alive (E2E)', () => {
     expect(inner).toBeInstanceOf(GeminiCliIntelligenceProvider);
   });
 
-  it.skipIf(!haveGemini && !liveGeminiSmokeEnabled)(
+  // Opt-in: RUN_LIVE_CLI_TESTS=1 starts the installed CLI.
+  it.skipIf(!(process.env.RUN_LIVE_CLI_TESTS === '1') || (!haveGemini && !liveGeminiSmokeEnabled))(
     'a REAL one-shot returns the expected smoke text through the production provider',
     async () => {
       expect(geminiPath).not.toBeNull();
