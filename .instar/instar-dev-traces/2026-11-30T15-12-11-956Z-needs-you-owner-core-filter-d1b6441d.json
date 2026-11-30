@@ -1,0 +1,21 @@
+{
+  "version": 2,
+  "slug": "needs-you-owner-core-filter",
+  "sessionId": "d64bd569-d592-4223-bae6-cb42b478f789",
+  "timestamp": "2026-11-30T15:12:11.956Z",
+  "artifactPath": "upgrades/side-effects/needs-you-owner-core-filter.md",
+  "artifactSha256": "dcf5caf104e8a65918af95bb16a65272695e3dba82f8704b331524fe1a5a7883",
+  "specPath": "docs/specs/needs-you-owner-source-adapters.md",
+  "coveredFiles": [
+    ".instar/instar-dev-traces/orphan-deferral-overrides.jsonl",
+    "src/core/ChiefOfStaffWaitCards.ts",
+    "src/server/needsRoutes.ts",
+    "tests/unit/needs-owner-source-adapters.test.ts",
+    "upgrades/side-effects/needs-you-owner-core-filter.md"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "Needs-you owner projection across every client contract plus a replicated work-card fold rule; approved Tier 2 spec piece 1 (Design Standards rulings)",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

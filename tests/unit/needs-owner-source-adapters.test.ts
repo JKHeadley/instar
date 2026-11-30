@@ -160,7 +160,9 @@ describe('schema 1 noise filter (§1)', () => {
       const body = (await (header ? r.set('X-Instar-Needs-Contract', header) : r).expect(200)).body;
       const row = body.items.find((i: NeedItem) => i.source === 'merging');
       expect(row, String(header)).toBeTruthy();
-      if (header) expect(row).toMatchObject({ legacy: true, action: { kind: 'href', href: '#/work/development' } });
+      expect(row.action, String(header)).toMatchObject({ kind: 'href', href: '#/work/development' });
+      if (header) expect(row).toMatchObject({ legacy: true });
+      else expect(row).not.toHaveProperty('legacy');
       const agentOnly = request(gated(watcherAt([{ class: 'agent' }]))).get('/needs');
       const b2 = (await (header ? agentOnly.set('X-Instar-Needs-Contract', header) : agentOnly).expect(200)).body;
       expect(b2.items.some((i: NeedItem) => i.source === 'merging'), String(header)).toBe(false);
@@ -489,13 +491,45 @@ describe('ladder evidence: negotiated-owner-read (needsYou.ownerAdmission, Desig
     }
   });
 
-  it('a schema 1 read, a gate-off read and a team read record nothing', async () => {
+  it('a schema 1 read, a gate-off read and a team member\'s in-place-v2 read record nothing', async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'needs-ladder-'));
     setFeatureEvidenceLog(new FeatureEvidenceLog({ projectDir: dir, machine: 'm_self', instarVersion: '0' }));
     await request(gated(noisy())).get('/needs').expect(200);
     await request(gated(noisy())).get('/needs').set('X-Instar-Needs-Contract', 'in-place-v1').expect(200);
     await request(app(noisy())).get('/needs').set('X-Instar-Needs-Contract', 'in-place-v2').expect(200);
+    // A team member's phone, against the gated handler: never the owner, so schema 1 and no sample.
+    const team = express();
+    team.use((req, _res, next) => {
+      Object.assign(req, { instarPrincipal: { kind: 'device', deviceId: 'd-team' }, instarDevicePerson: { ok: true, userId: 'u-team', name: 'P', telegramUserId: null, role: 'team', tier: 'member' } });
+      next();
+    });
+    mountNeedsRoutes(team, { read: reader(noisy()), bearerOk: () => false, boardFor: async () => ({ status: 200, body: lanes([]) }), consoleDir: CONSOLE,
+      agentName: () => 'Echo', machineId: () => 'm_self', now: () => NOW, ownerCardCandidate: createOwnerNeedsSourceProvider(noisyTrust) } as never);
+    const t = (await request(team).get('/needs').set('X-Instar-Needs-Contract', 'in-place-v2').expect(200)).body;
+    expect(t.viewer.role).toBe('member');
+    expect(t.schemaVersion).not.toBe(2);
     expect(rows(dir)).toHaveLength(0);
+  });
+
+  it('only a delivered schema 2 body counts: a HEAD, a 304 and a refused cursor record nothing; each served page records one', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'needs-ladder-'));
+    setFeatureEvidenceLog(new FeatureEvidenceLog({ projectDir: dir, machine: 'm_self', instarVersion: '0' }));
+    const many = Array.from({ length: 150 }, (_, i) => ({ id: `x${i}`, topicId: 1000 + i, status: 'OPEN', priority: 'HIGH', category: 'decision', title: `Decide ${i}`, updatedAt: iso(-i) }));
+    const a = gated({ ...common, '/attention?scope=pool&status=OPEN': { status: 200, body: { items: many } } });
+    const v2 = (url = '/needs') => request(a).get(url).set('X-Instar-Needs-Contract', 'in-place-v2');
+    const first = await v2().expect(200);
+    expect(rows(dir)).toHaveLength(1);
+    await request(a).head('/needs').set('X-Instar-Needs-Contract', 'in-place-v2').expect(200);
+    expect(rows(dir)).toHaveLength(1);
+    expect(first.headers.etag).toBeTruthy();
+    await v2().set('If-None-Match', first.headers.etag).expect(304);
+    expect(rows(dir)).toHaveLength(1);
+    await v2('/needs?cursor=' + 'A'.repeat(48)).expect(409);
+    expect(rows(dir)).toHaveLength(1);
+    await v2(`/needs?cursor=${first.body.continuation.nextCursor}`).expect(200);
+    const got = rows(dir);
+    expect(got).toHaveLength(2);
+    expect(got[1].context.start).toBeGreaterThan(0);
   });
 });
 

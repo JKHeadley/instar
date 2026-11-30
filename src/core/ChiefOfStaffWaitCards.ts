@@ -227,6 +227,8 @@ export type WaitKind = 'answer' | 'confirm';
  * A project whose done list has only judgment items is always `answer`: with no automatic item there is no evidence
  * the work is finished, so its wait may be a real question, and a `confirm` wait is hidden from Needs you. Hiding a
  * real ask is worse than showing noise (Design Standards ruling, 2026-11-30, applying the Chief of Staff's rule).
+ * Scope: the stored and served wait kind that decides Needs-you visibility. The daily note's own confirm-done offer
+ * (`ChiefOfStaffLoop.derivedNeeds`) is a separate action, not a visibility rule, and is unchanged.
  */
 export function waitKindOf(doneDefinition: ReadonlyArray<{ id: string; kind: string }>, lastDoneItems: Record<string, string> | null): WaitKind {
   const det = doneDefinition.filter((i) => i.kind === 'deterministic');
