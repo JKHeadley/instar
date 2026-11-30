@@ -1,0 +1,65 @@
+{
+  "ts": "2026-11-30T20:21:37.447Z",
+  "slug": "related-work-first-step",
+  "headCommit": "6f631bfb1a0a96203ebf9399a6c721b2db1df5a6",
+  "suggestedTier": 1,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 1,
+  "loc": 1,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "skills/spec-converge/SKILL.md"
+    ],
+    "addedLines": 1,
+    "deletedLines": 0
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Wording-only addition of three pilot questions inside the existing related-work review block; no gate, no code, rollback is a revert.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-11-30T20-19-45-415Z-related-work-first-step-5ad279a2.json",
+      "hash": "f1cc7ea25d6d283c2781aba3346e638603763956",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/related-work-first-step.md",
+      "hash": "97a7f72ae24b1a686bd0f922b2b861aa6dfe551f",
+      "stagedHash": "97a7f72ae24b1a686bd0f922b2b861aa6dfe551f"
+    },
+    "spec": null,
+    "template": "a33b7e354c2b936bb350305efddc4de1f6e1d658",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "Second-pass review": {
+        "present": true,
+        "chars": 121
+      }
+    },
+    "secondPassStatus": "not-required",
+    "perFileLines": [
+      {
+        "path": "skills/spec-converge/SKILL.md",
+        "added": 1,
+        "deleted": 0,
+        "baseBlob": "5f9ff44098ab55ffeb7e18e293cefefc9c7158cd",
+        "stagedBlob": "fd523e0f0aa8213644a159ea620eab6fc1b592da"
+      }
+    ]
+  }
+}
