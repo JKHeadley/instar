@@ -55,7 +55,7 @@ import { listAgents } from '../core/AgentRegistry.js';
 import type { AgentRegistryEntry } from '../core/types.js';
 import type { MachineIdentityManager } from '../core/MachineIdentity.js';
 import { sign, verify } from '../core/MachineIdentity.js';
-import { signRequest } from '../server/machineAuth.js';
+import { signedMachineFetch, peerKeyOrEmpty } from '../server/machineAuth.js';
 import { DegradationReporter } from '../monitoring/DegradationReporter.js';
 import type { NonceStore } from '../core/NonceStore.js';
 import type { SecurityLog } from '../core/SecurityLog.js';
@@ -169,7 +169,6 @@ export class MessageRouter implements IMessageRouter {
   private readonly config: MessageRouterConfig;
   private readonly crossMachine: CrossMachineDeps | null;
   /** Monotonic sequence counter for Machine-HMAC outgoing requests */
-  private machineSequence: number = 0;
   /** Optional summary sentinel for intelligent routing */
   private summarySentinel: import('./SessionSummarySentinel.js').SessionSummarySentinel | null = null;
 
@@ -197,7 +196,7 @@ export class MessageRouter implements IMessageRouter {
           env.transport.age = Number.isFinite(created) ? Math.max(0, Date.now() - created) : 0;
           this.signEnvelope(env);
         },
-        signRequestHeaders: (body) => signRequest(config.localMachine, cm.signingKeyPem, body, this.machineSequence++) as unknown as Record<string, string>,
+        signingKeyPem: cm.signingKeyPem,
         peerPublicKey: (m) => cm.identityManager.getSigningPublicKeyPem(m) ?? null,
         onOutcome: (env, outcome) => this.onRelayOutcome(env, outcome),
         log: (line) => console.warn(line),
@@ -1510,26 +1509,19 @@ export class MessageRouter implements IMessageRouter {
     if (!this.crossMachine) return false;
 
     try {
-      const sequence = this.machineSequence++;
-      const requestBody = machineRelayBody(envelope);
-      const machineHeaders = signRequest(
-        this.config.localMachine,
-        this.crossMachine.signingKeyPem,
-        requestBody,
-        sequence,
-      );
-
       const relayPath = envelope.message.to.sessionGenerationRequired ? GENERATION_RELAY_MACHINE_PATH : RELAY_MACHINE_PATH;
       const url = targetUrl.replace(/\/+$/, '') + relayPath;
-      const response = await fetch(url, {
-        method: 'POST',
-        ...(envelope.message.to.sessionGenerationRequired ? { redirect: 'manual' as const } : {}),
-        headers: {
-          'Content-Type': 'application/json',
-          ...machineHeaders,
-        },
-        body: JSON.stringify(requestBody),
-        signal: AbortSignal.timeout(10_000), // Cross-machine gets longer timeout
+      const target = envelope.message.to.machine;
+      // anti-replay-sender-retry: signed by the shared helper, which retries once on a
+      // signed sequence refusal. With no known peer key nothing can verify, so no retry.
+      const { response } = await signedMachineFetch({
+        url,
+        selfMachineId: this.config.localMachine,
+        signingKeyPem: this.crossMachine.signingKeyPem,
+        expectedPeer: { machineId: target, publicKeyPem: peerKeyOrEmpty(() => this.crossMachine!.identityManager.getSigningPublicKeyPem(target)) },
+        build: () => ({ body: machineRelayBody(envelope) }),
+        init: envelope.message.to.sessionGenerationRequired ? { redirect: 'manual' } : {},
+        attemptTimeoutMs: 10_000, // Cross-machine gets longer timeout
       });
 
       return response.ok;

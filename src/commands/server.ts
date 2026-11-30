@@ -62,6 +62,7 @@ import { createHmac } from 'node:crypto';
 import fs from 'node:fs';
 import { classifyWindowsDesktopBootstrapError, writeWindowsDesktopBootstrapStatus,
   type WindowsDesktopBootstrapStatus } from '../core/WindowsDesktopBootstrapStatus.js';
+import { prepareWslInteropForServer } from '../core/WslInteropSocket.js';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -117,8 +118,6 @@ import { buildHandoffContinuationInstruction, type HandoffCommitment } from '../
 import { BASELINE_PROCESS_PATTERNS } from '../core/baselineProcessPatterns.js';
 import { StandDownAudit } from '../core/StandDownAudit.js';
 import { resolveStandardsRegistry } from '../core/standardsRegistryPath.js';
-import { chunkLiteralForTmux, buildLiteralSendArgs } from '../core/tmuxLiteralSend.js';
-import { sanitizeTypedText } from '../core/terminalControlBytes.js';
 import { parseStandardsRegistry } from '../core/StandardsRegistryParser.js';
 import { loadConfig, getInstarVersion, ensureStateDir, detectTmuxPath, detectGeminiPath, detectClaudePath, readConfiguredAnthropicKey } from '../core/Config.js';
 import { handleProcessLevelError } from '../core/uncaughtExceptionPolicy.js';
@@ -134,6 +133,7 @@ import { probeTranscript } from '../monitoring/transcriptProber.js';
 import { SingleInstanceLock, installReleaseHandlers } from '../core/SingleInstanceLock.js';
 import { resolveDevAgentGate, resolveStateSyncStores } from '../core/devAgentGate.js';
 import { startBootSlowCallbackAttributor } from '../monitoring/BootSlowCallbackAttributor.js';
+import { installSyncCallRecorder } from '../monitoring/SyncCallRecorder.js';
 import { resolveWriteAdmissionGate } from '../core/writeAdmissionGate.js';
 import { chiefOfStaffInboundVerdict, chiefOfStaffRefusalLine, chiefOfStaffRefusesInbound, makeChiefOfStaffGate, CHIEF_OF_STAFF_NO_OWNER_NOTICE } from '../core/chiefOfStaffOwner.js';
 import { chiefOfStaffStoreEnabled } from '../core/ChiefOfStaffStore.js';
@@ -404,6 +404,7 @@ import { MessageStore } from '../messaging/MessageStore.js';
 import { MessageFormatter } from '../messaging/MessageFormatter.js';
 import { MessageDelivery } from '../messaging/MessageDelivery.js';
 import type { TmuxOperations } from '../messaging/MessageDelivery.js';
+import { createMessageDeliveryTmuxOps } from '../messaging/messageDeliveryTmuxOps.js';
 import { MessageRouter } from '../messaging/MessageRouter.js';
 import { resolveSessionTarget } from '../messaging/sessionAddressResolver.js';
 import { SenderNotifier } from '../messaging/SenderNotifier.js';
@@ -5169,6 +5170,10 @@ function setupServerLog(stateDir: string): void {
 
 export async function startServer(options: StartOptions): Promise<void> {
   const config = loadConfig(options.dir);
+  // Sync-call recorder: names every synchronous child process (execFileSync/spawnSync/execSync)
+  // that holds the event loop >= 250 ms — command basename, duration, caller — in
+  // logs/sync-calls.jsonl. Installed first so every later subsystem's calls are covered. Signal only.
+  installSyncCallRecorder(config as { projectDir: string; monitoring?: { syncCallRecorder?: { enabled?: boolean; thresholdMs?: number } } });
   // Boot slow-callback attributor (fb-756ec068-89d): for the first 2 min after boot, logs any
   // callback that holds the event loop over 1 s, with the stack that scheduled it. Observation
   // only; dev-gated (live on development agents, dark on the fleet).
@@ -7329,7 +7334,6 @@ export async function startServer(options: StartOptions): Promise<void> {
         // single-machine mesh (no peers) broadcast is a no-op and isReachable()
         // stays true, so the lease behaves exactly as git-only. Multi-machine
         // meshes get RTT-bounded acquisition + the renewal-requires-medium rule.
-        let leaseSeq = Date.now();
         // multi-transport-mesh-comms (Layer 1) — the hedged-failover resolver,
         // built from the FLAT meshTransport config. Injected into the transport;
         // when meshTransport.enabled is false the transport falls back to the
@@ -7410,7 +7414,6 @@ export async function startServer(options: StartOptions): Promise<void> {
                 meshAckCapable: (e.endpoints?.length ?? 0) > 0 && !!idMgr.getSigningPublicKeyPem(id),
               }));
           },
-          nextSequence: () => ++leaseSeq,
           reachabilityWindowMs: seamlessness.leaseTtlMs,
           // P19 hung-socket brake, derived from config: must stay BELOW the
           // self-suspend horizon (leaseTtlMs) so one slow renewal can't burn
@@ -7915,7 +7918,6 @@ export async function startServer(options: StartOptions): Promise<void> {
         // CAS). A handoff is strictly 1:1, so peer() resolves the single
         // reachable counterpart. Solo agent (no peer) → sends are reachable
         // no-ops, so a single-machine mesh behaves exactly as before.
-        let handoffSeq = Date.now();
         handoffWireTransport = new HandoffWireTransport({
           selfMachineId,
           signingKeyPem: idMgr.loadSigningKey(),
@@ -7923,11 +7925,11 @@ export async function startServer(options: StartOptions): Promise<void> {
             const reg = idMgr.loadRegistry();
             for (const [id, e] of Object.entries(reg.machines ?? {})) {
               if (id === selfMachineId || !e.lastKnownUrl || e.revokedAt) continue;
-              return { machineId: id, url: e.lastKnownUrl as string };
+              const publicKeyPem = (() => { try { return idMgr.getSigningPublicKeyPem(id); } catch { return null; } })() /* @silent-fallback-ok: an unreadable key means no refusal retry, never a skipped peer */;
+              return { machineId: id, url: e.lastKnownUrl as string, ...(publicKeyPem ? { publicKeyPem } : {}) };
             }
             return null;
           },
-          nextSequence: () => ++handoffSeq,
           logger: (m) => console.log(pc.dim(m)),
         });
 
@@ -7935,20 +7937,19 @@ export async function startServer(options: StartOptions): Promise<void> {
         // exactly-once ledger is active. Broadcasts "this event was answered" to
         // standby peers so a post-handoff redelivery is deduped on the new holder.
         if (seamlessness.exactlyOnceIngress) {
-          let markerSeq = Date.now();
           replyMarkerTransport = new ReplyMarkerTransport({
             selfMachineId,
             signingKeyPem: idMgr.loadSigningKey(),
             peers: () => {
               const reg = idMgr.loadRegistry();
-              const out: { machineId: string; url: string }[] = [];
+              const out: { machineId: string; url: string; publicKeyPem?: string }[] = [];
               for (const [id, e] of Object.entries(reg.machines ?? {})) {
                 if (id === selfMachineId || !e.lastKnownUrl || e.revokedAt) continue;
-                out.push({ machineId: id, url: e.lastKnownUrl as string });
+                const publicKeyPem = (() => { try { return idMgr.getSigningPublicKeyPem(id); } catch { return null; } })() /* @silent-fallback-ok: an unreadable key means no refusal retry, never a skipped peer */;
+                out.push({ machineId: id, url: e.lastKnownUrl as string, ...(publicKeyPem ? { publicKeyPem } : {}) });
               }
               return out;
             },
-            nextSequence: () => ++markerSeq,
             logger: (m) => console.log(pc.dim(m)),
           });
         }
@@ -7983,25 +7984,24 @@ export async function startServer(options: StartOptions): Promise<void> {
           // constructed after the Telegram adapter is up — it needs the content
           // provider). Built here because it needs idMgr (signing key + peer
           // registry). No peers → broadcast is a reachable no-op.
-          let liveTailWireSeq = Date.now();
           liveTailSendTransport = new HttpLiveTailTransport({
             selfMachineId,
             signingKeyPem: idMgr.loadSigningKey(),
             peers: () => {
               const reg = idMgr.loadRegistry();
-              const out: { machineId: string; url: string; encryptionPublicKey: string }[] = [];
+              const out: { machineId: string; url: string; encryptionPublicKey: string; publicKeyPem?: string }[] = [];
               for (const [id, e] of Object.entries(reg.machines ?? {})) {
                 if (id === selfMachineId || !e.lastKnownUrl || e.revokedAt) continue;
                 const pem = idMgr.getEncryptionPublicKeyPem(id);
                 if (!pem) continue; // can't encrypt for a peer whose X25519 key we lack
                 try {
                   const encB64 = createPublicKey(pem).export({ type: 'spki', format: 'der' }).toString('base64');
-                  out.push({ machineId: id, url: e.lastKnownUrl, encryptionPublicKey: encB64 });
+                  const publicKeyPem = (() => { try { return idMgr.getSigningPublicKeyPem(id); } catch { return null; } })() /* @silent-fallback-ok: an unreadable key means no refusal retry, never a skipped peer */;
+                  out.push({ machineId: id, url: e.lastKnownUrl, encryptionPublicKey: encB64, ...(publicKeyPem ? { publicKeyPem } : {}) });
                 } catch { /* skip a peer with an unusable key */ }
               }
               return out;
             },
-            nextSequence: () => ++liveTailWireSeq,
             encryptFor: (content, recipientEncPubB64) => encryptForSync({ content }, recipientEncPubB64),
             reachabilityWindowMs: seamlessness.leaseTtlMs,
             logger: (m) => console.log(pc.dim(m)),
@@ -21161,15 +21161,17 @@ export async function startServer(options: StartOptions): Promise<void> {
           catch { return null; } // @silent-fallback-ok — no key ⇒ the referee alone
         },
         refereeFor: nsRefereeFor,
+        // A notice that does not go out names why, as a bounded label the watcher logs (CMT-2078).
         sendTelegramNotice: async (topicId, text, inboundMessageId, button) => {
-          if (!nsTelegram) return null;
+          if (!nsTelegram) return { undelivered: 'no-adapter' };
           const r = await sendNeverSilentTelegramNotice(nsTelegram, topicId, text, inboundMessageId, button ? [button] : undefined) as { recorded?: boolean; messageId?: number };
-          return r && r.recorded !== true && typeof r.messageId === 'number' ? String(r.messageId) : null;
+          if (r && r.recorded === true) return { undelivered: 'held-quiet' };
+          return r && typeof r.messageId === 'number' ? String(r.messageId) : { undelivered: 'no-message-id' };
         },
         sendSlackNotice: async (key, text) => {
-          if (!_slackAdapter) return null;
+          if (!_slackAdapter) return { undelivered: 'no-adapter' };
           const ts = await _slackAdapter.sendToChannel(key, text);
-          return ts || null;
+          return ts || { undelivered: 'no-message-id' };
         },
         evidence: (kind, reason, context) => {
           const flat: Record<string, string | number | boolean | null> = {};
@@ -22275,49 +22277,9 @@ export async function startServer(options: StartOptions): Promise<void> {
     };
     const messageFormatter = new MessageFormatter();
     const tmuxBin = config.sessions.tmuxPath;
-    const tmuxOps: TmuxOperations = {
-      currentSessionGeneration: (name) => sessionManager.listRunningSessions().find((s) => s.tmuxSession === name)?.id ?? null,
-      isSessionGeneration: (tmuxSession, sessionId) =>
-        sessionManager.listRunningSessions().some((s) => s.tmuxSession === tmuxSession && s.id === sessionId),
-      getForegroundProcess(tmuxSession: string): string {
-        try {
-          return execFileSync(tmuxBin, ['list-panes', '-t', `=${tmuxSession}:`, '-F', '#{pane_current_command}'], {
-            encoding: 'utf-8', timeout: 5000,
-          }).trim().split('\n')[0] || 'unknown';
-        } catch { /* @silent-fallback-ok — tmux query, delivery layer handles unknown */ return 'unknown'; }
-      },
-      isSessionAlive(tmuxSession: string): boolean {
-        return sessionManager.isSessionAlive(tmuxSession);
-      },
-      hasActiveHumanInput(_tmuxSession: string): boolean {
-        // Agent sessions don't have human input — safe to inject
-        return false;
-      },
-      sendKeys(tmuxSession: string, text: string): boolean {
-        // D3 (docs/specs/confined-spawn-subscription-reroute.md): no Instar writer types into a confined session.
-        if (sessionManager.isConfinedWriteRefused(tmuxSession)) return false;
-        try {
-          const target = `=${tmuxSession}:`;
-          // Chunked — see src/core/tmuxLiteralSend.ts (`send-keys -l` payload
-          // is one argv element and blows ARG_MAX on large text).
-          // SEC-137: peer-authored text is typed key-by-key here, so a CR, Ctrl-U or ESC inside it would act
-          // as a keystroke (early submit, erased sender tag). Same cleaning as SessionManager.rawInject.
-          for (const chunk of chunkLiteralForTmux(sanitizeTypedText(text))) {
-            execFileSync(tmuxBin, buildLiteralSendArgs(target, chunk), { encoding: 'utf-8', timeout: 5000 });
-          }
-          execFileSync(tmuxBin, ['send-keys', '-t', target, 'Enter'], { encoding: 'utf-8', timeout: 5000 });
-          return true;
-        } catch { /* @silent-fallback-ok — send-keys boolean return */ return false; }
-      },
-      getOutputLineCount(tmuxSession: string): number {
-        try {
-          const output = execFileSync(tmuxBin, ['capture-pane', '-t', `=${tmuxSession}:`, '-p'], {
-            encoding: 'utf-8', timeout: 5000,
-          });
-          return output.split('\n').length;
-        } catch { /* @silent-fallback-ok — capture-pane line count, 0 triggers inline delivery */ return 0; }
-      },
-    };
+    // A codex-cli session is typed into through SessionManager's framework-aware inject (longer wait,
+    // two Enters, stranded-draft marker); every other session keeps the single-Enter literal send.
+    const tmuxOps: TmuxOperations = createMessageDeliveryTmuxOps({ sessionManager, tmuxBin });
     const messageDelivery = new MessageDelivery(messageFormatter, tmuxOps);
     const machineId = coordinator.identity?.machineId ?? os.hostname();
     // Build cross-machine deps if multi-machine is enabled
@@ -25801,6 +25763,19 @@ export async function startServer(options: StartOptions): Promise<void> {
       });
       setActiveClaudeKeyHealth(claudeKeyHealth);
       setClaudeCallOutcomeListener((outcome) => claudeKeyHealth.noteCallOutcome(outcome));
+      // The no-key case: the stored login the server's own checks use stops working (CMT-110). Says so
+      // once per login through the degradation reporter; ClaudeKeyHealth above owns the key case.
+      {
+        const { InternalCallLoginHealth } = await import('../monitoring/InternalCallLoginHealth.js');
+        const { addClaudeCallOutcomeListener } = await import('../core/claudeChildAuth.js');
+        const internalCallLoginHealth = new InternalCallLoginHealth({
+          report: (event) => DegradationReporter.getInstance().report(event),
+          hasConfiguredKey: () => Boolean(configuredClaudeOauthKey()),
+          machineName: os.hostname().replace(/\.local$/, ''),
+          log: (m) => console.log(m),
+        });
+        addClaudeCallOutcomeListener((outcome, context) => internalCallLoginHealth.noteOutcome(outcome, context));
+      }
       sessionManager.prependInteractiveLoginExpiredSink((signal) => claudeKeyHealth.handle(signal));
       void claudeKeyHealth.boot().catch((err) => { /* @silent-fallback-ok: logged, and later signals still reach the monitor */ console.warn(`[ClaudeKeyHealth] boot failed: ${err instanceof Error ? err.message : String(err)}`); });
 
@@ -28223,7 +28198,9 @@ export async function startServer(options: StartOptions): Promise<void> {
             // synchronously) and rewrites the holders file — on a 15 s timer that
             // would inflate the very event-loop lag this report measures.
             spawnCapSaturated: () => { const st = spawnSemMod.getHostSpawnSemaphore().peek(); return st.liveHolders >= st.cap; },
-            testRunnerSaturated: () => testSemMod.getHostTestRunnerSemaphore().status().suite.saturated,
+            // suiteSaturated(), not status(): status() also reads the event ledger (up to
+            // 5 MB, synchronously) and the turn history, which this answer never uses.
+            testRunnerSaturated: () => testSemMod.getHostTestRunnerSemaphore().suiteSaturated(),
             log: (line) => console.log(pc.dim(`  [load-report] ${line}`)),
             // trustworthy-machine-load C1: admission feeds on every verdict and is
             // advertised in the report (late-bound; null until constructed below).
@@ -28475,7 +28452,7 @@ export async function startServer(options: StartOptions): Promise<void> {
                 // WS1.1 capability advertisement (spec invariant 5): a bounded
                 // fixed-size summary, never an inventory. Reported live each
                 // heartbeat so a queue going dark withdraws the capability.
-                seamlessnessFlags: { ws11DeliverReceive: !!_inboundQueue, ws12DrainReceive: !!_drainRunner, appConversationsPool: _appPoolAdvertised(), memoryPrivacyEnforced: _memoryPrivacyEnforced(), dashboardCreateReceive: _sessionPoolStage() !== 'dark' && !!telegram && !!_topicProfileCtxRef?.spawnForTopic, ws44PoolLinks: !!_poolLink, ws44PoolCache: !!_poolPollCache, ws43JournalLease: JOB_LEASE_POOL_AUTHORITY_READY && resolveDevAgentGate(config.multiMachine?.seamlessness?.ws43JournalLease, config) && (config.multiMachine?.seamlessness?.ws43JournalLeaseDryRun ?? !resolveDevAgentGate(undefined, config)) !== true, stateSyncReceive: selfStateSyncReceive(), documentsDecisionRows: true, teamLogComputerRows: true, documentsOrigin: (config.tunnel as { type?: string; hostname?: string } | undefined)?.type === 'named' && (config.tunnel as { hostname?: string } | undefined)?.hostname ? `https://${String((config.tunnel as { hostname?: string }).hostname).toLowerCase()}` : null, undatedActionStateOwnerMachineId: config.evolutionActions?.undatedResurfacer?.stateOwnerMachineId?.trim() || null },
+                seamlessnessFlags: { ws11DeliverReceive: !!_inboundQueue, ws12DrainReceive: !!_drainRunner, appConversationsPool: _appPoolAdvertised(), memoryPrivacyEnforced: _memoryPrivacyEnforced(), dashboardCreateReceive: _sessionPoolStage() !== 'dark' && !!telegram && !!_topicProfileCtxRef?.spawnForTopic, ws44PoolLinks: !!_poolLink, ws44PoolCache: !!_poolPollCache, ws43JournalLease: JOB_LEASE_POOL_AUTHORITY_READY && resolveDevAgentGate(config.multiMachine?.seamlessness?.ws43JournalLease, config) && (config.multiMachine?.seamlessness?.ws43JournalLeaseDryRun ?? !resolveDevAgentGate(undefined, config)) !== true, stateSyncReceive: selfStateSyncReceive(), documentsDecisionRows: true, teamLogComputerRows: true, documentsOrigin: (config.tunnel as { type?: string; hostname?: string } | undefined)?.type === 'named' && (config.tunnel as { hostname?: string } | undefined)?.hostname ? `https://${String((config.tunnel as { hostname?: string }).hostname).toLowerCase()}` : null, undatedActionStateOwnerMachineId: config.evolutionActions?.undatedResurfacer?.stateOwnerMachineId?.trim() || null, conversationGraphImportAuthority: true },
                 // Machine-coherence advert (machine-coherence-guard §3.2).
                 // Emission is UNCONDITIONAL (M3, normative): it ships live with
                 // the code, regardless of the sentinel's dev-gate/enabled/dryRun
@@ -29275,10 +29252,11 @@ export async function startServer(options: StartOptions): Promise<void> {
               if (url && isPeerUrlAllowedForCredentials({ url, kind: 'last-known-url' }, (config.multiMachine as { peerUrlAllowlist?: string[] } | undefined)?.peerUrlAllowlist).ok) try {
                 const requestNonce = randomBytes(32).toString('hex');
                 const body = { requestNonce };
-                const headers = machineAuthMod.signRequest(meshSelfId, meshIdMgr.loadSigningKey(), body);
-                const response = await fetch(`${url.replace(/\/+$/, '')}/api/identity/recovery-channel/pull`, {
-                  method: 'POST', headers: { ...headers, 'Content-Type': 'application/json' },
-                  body: JSON.stringify(body), signal: AbortSignal.timeout(5000),
+                const { response } = await machineAuthMod.signedMachineFetch({
+                  url: `${url.replace(/\/+$/, '')}/api/identity/recovery-channel/pull`,
+                  selfMachineId: meshSelfId, signingKeyPem: meshIdMgr.loadSigningKey(),
+                  expectedPeer: { machineId: channelRoot, publicKeyPem: machineAuthMod.peerKeyOrEmpty(() => meshIdMgr.getSigningPublicKeyPem(channelRoot)) },
+                  build: () => ({ body }), attemptTimeoutMs: 5000,
                 });
                 if (!response.ok) return false;
                 const wire = await response.json() as {
@@ -29369,12 +29347,11 @@ export async function startServer(options: StartOptions): Promise<void> {
             dialBack: async (machineId, endpoint) => {
               const reqNonce = machineAuthMod.newReqNonce();
               const body = { reqNonce };
-              const headers = machineAuthMod.signRequest(meshSelfId, meshIdMgr.loadSigningKey(), body);
-              const response = await fetch(`${endpoint.url.replace(/\/+$/, '')}/api/lease/pull`, {
-                method: 'POST',
-                headers: { ...headers, 'Content-Type': 'application/json' },
-                body: JSON.stringify(body),
-                signal: AbortSignal.timeout(10_000),
+              const { response } = await machineAuthMod.signedMachineFetch({
+                url: `${endpoint.url.replace(/\/+$/, '')}/api/lease/pull`,
+                selfMachineId: meshSelfId, signingKeyPem: meshIdMgr.loadSigningKey(),
+                expectedPeer: { machineId, publicKeyPem: machineAuthMod.peerKeyOrEmpty(() => meshIdMgr.getSigningPublicKeyPem(machineId)) },
+                build: () => ({ body }), attemptTimeoutMs: 10_000,
               });
               if (!response.ok) return false;
               const data = await response.json() as { ack?: import('../server/machineAuth.js').LeaseAck; sig?: string };
@@ -32444,13 +32421,15 @@ export async function startServer(options: StartOptions): Promise<void> {
                 if (buttons.length && telegram) { const id = await telegram.sendOfferList(cosTopic, text, buttons); if (id === null) throw new Error('note-with-buttons-failed'); return; }
                 await sendAutomationReply('chief-of-staff', cosTopic, { text, metadata: { provenance: 'automation' } }, cosAuthor());
               };
+              // Renewal checks read the peer key on every status call; cache it briefly (2026-11-29 freeze fix).
+              const cosRenewalKey = storeMod.cachedKeyLookup((m) => meshIdMgr.getSigningPublicKeyPem(m));
               const loop = new loopMod.ChiefOfStaffLoop({
                 momentumFreshAt: (k) => (_projectMomentumFreshAt ? _projectMomentumFreshAt(k) : null),
                 momentumFacet: (k) => (_projectMomentumFacet ? _projectMomentumFacet(k) : null),
                 momentumPacing: (k) => (_projectMomentumPacing ? _projectMomentumPacing(k) : null),
                 now: () => Date.now(), machineId: meshSelfId, enabled: cosEnabled, holdsLease: () => cosLease.holdsLease(), config: cosCfg,
                 journal: { emit: (recordKey, build) => { const r = cosEmitter.emit(storeMod.CHIEF_OF_STAFF_STORE_KEY, recordKey, build); return { outcome: r.outcome, ...(r.seq !== undefined ? { seq: r.seq } : {}) }; }, loadUnion: () => protocol['d'].journal.loadUnion(), loadUnionComplete: cosLoadUnionComplete, loadUnionCompleteReadOnly: () => cosLoadUnionComplete(false), creationSourceVersion: () => creationPlacementSourceVersion(config.stateDir, cosJournal.streamStatuses().filter(s => s.kind === storeMod.CHIEF_OF_STAFF_RECORD_KIND)), awaitDurable: (seq) => protocol['d'].journal.awaitDurable(seq) },
-                verifyRenewal: (r) => { const m = String(r.machine ?? ''); const pem = meshIdMgr.getSigningPublicKeyPem(m); const canonical = `cos-renewal:${r.renewedAt}:${r.renewedVia}:${r.principal}:${m}`; return pem ? idMod.verify(canonical, String(r.machineSignature ?? ''), pem) : false; },
+                verifyRenewal: (r) => { const m = String(r.machine ?? ''); const pem = cosRenewalKey(m); const canonical = `cos-renewal:${r.renewedAt}:${r.renewedVia}:${r.principal}:${m}`; return pem ? idMod.verify(canonical, String(r.machineSignature ?? ''), pem) : false; },
                 gather, judge, protocol,
                 mirrorInitiativeStatus: (id, status) => { try { (initiativeTracker as unknown as { update?: (id: string, patch: Record<string, unknown>) => unknown }).update?.(id, { status }); } catch { /* @silent-fallback-ok: the binding is the authority; the mirror retries next tick (§1.2) */ } },
                 sendNote: sendToCos, sendImmediate: sendToCos,
@@ -37232,6 +37211,11 @@ export async function startServer(options: StartOptions): Promise<void> {
     if (process.platform === 'linux' && /microsoft|wsl/i.test(os.release())) {
       let bootstrapStatus: WindowsDesktopBootstrapStatus = { state: 'off' };
       if (config.remoteDesktop?.enabled === true && config.remoteDesktop.frontMachineId) {
+        // A systemd user service starts without WSL_INTEROP, and at WSL boot the
+        // interop socket can appear a few seconds later. Set it for this process
+        // (and so for the installer and every later Windows call) first.
+        // One statement on purpose: this function sits at TypeScript's control-flow size limit.
+        await prepareWslInteropForServer();
         try {
           execFileSync(process.execPath,
             [path.resolve(__dirname, '../../scripts/install-windows-desktop-companion.mjs'), '--enable'],

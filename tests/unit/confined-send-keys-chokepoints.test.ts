@@ -11,7 +11,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
-const FILES = ['src/core/SessionManager.ts', 'src/commands/server.ts', ...fs.readdirSync(path.join(ROOT, 'src/server')).filter((f) => f.endsWith('.ts')).map((f) => `src/server/${f}`)];
+const FILES = ['src/core/SessionManager.ts', 'src/commands/server.ts', 'src/messaging/messageDeliveryTmuxOps.ts', ...fs.readdirSync(path.join(ROOT, 'src/server')).filter((f) => f.endsWith('.ts')).map((f) => `src/server/${f}`)];
 // Quoted argv forms (single, double, backtick) and the shell-string form; an arbitrarily constructed argv is a known limit.
 const SITE_RE = /['"`]send-keys['"`]|\bsend-keys -t\b|buildLiteralSendArgs\(/;
 const GUARD_RE = /confinedWriteRefused\(|isConfinedWriteRefused\(/;
@@ -68,6 +68,7 @@ describe('every raw tmux send-keys site is guarded for confined sessions or allo
       const next = src.indexOf("'send-keys'", at);
       expect(GUARD_RE.test(src.slice(at, next)), `${fn} consults the guard before its first send-keys`).toBe(true);
     }
-    expect(/sendKeys\(tmuxSession: string, text: string\): boolean \{\n[^\n]*\n\s*if \(sessionManager\.isConfinedWriteRefused\(tmuxSession\)\) return false;/.test(fs.readFileSync(path.join(ROOT, 'src/commands/server.ts'), 'utf8'))).toBe(true);
+    // The server's MessageDelivery tmux operations (built by createMessageDeliveryTmuxOps) refuse first.
+    expect(/sendKeys\(tmuxSession: string, text: string\): boolean \{\n[^\n]*\n\s*if \(sessionManager\.isConfinedWriteRefused\(tmuxSession\)\) return false;/.test(fs.readFileSync(path.join(ROOT, 'src/messaging/messageDeliveryTmuxOps.ts'), 'utf8'))).toBe(true);
   });
 });

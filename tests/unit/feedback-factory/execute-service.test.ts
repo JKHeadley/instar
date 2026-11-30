@@ -2228,6 +2228,14 @@ describe('focused review round regressions', () => {
     for (const r of verify) {
       expect(r.settings.filesystem.allowWrite).toContain(r.cwd);
       for (const other of clones.filter((c) => c !== r.cwd)) expect(r.settings.filesystem.allowWrite).not.toContain(other);
+      // `vitest related` always runs the real embedding-model setup, which reads the pinned model cache
+      // under the read-denied home (2026-11-29: every related gate died in setup with "no tests").
+      // Each check run names the cache, may read it, and may never write it.
+      const cache = r.env.INSTAR_TEST_EMBEDDING_CACHE;
+      expect(cache && path.isAbsolute(cache)).toBe(true);
+      expect(r.settings.filesystem.allowRead).toContain(cache);
+      expect(r.settings.filesystem.denyWrite).toContain(cache);
+      expect(r.settings.filesystem.allowWrite).not.toContain(cache);
     }
   });
 

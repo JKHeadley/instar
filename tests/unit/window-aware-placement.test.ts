@@ -52,16 +52,16 @@ describe('default spawn path (UsageWallRescue.spawnAccount)', () => {
   const A = acct('a', { fiveHour: win(10, 0.5), sevenDay: win(40, 144), windowsListed: ['fiveHour', 'sevenDay'] });
   const B = acct('b', { sevenDay: win(20, 2), windowsListed: ['sevenDay'] });
 
-  it('switch off: today\'s rule (least used); switch on: the shared tiered score', () => {
+  it('switch off: soonest weekly reset, then least used; switch on: the shared tiered score', () => {
     expect(rescueWith([A, B]).spawnAccount()?.accountId).toBe('b'); // 20 < 40 today too
     const C = acct('c', { sevenDay: win(5, 150), windowsListed: ['sevenDay'] });
-    expect(rescueWith([C, B]).spawnAccount()?.accountId).toBe('c'); // today: least used
+    expect(rescueWith([C, B]).spawnAccount()?.accountId).toBe('b'); // B's weekly window resets first (reset-first placement)
     const rows: PlacementShadowInput[] = [];
     const on: WindowAwareDeps = { enabled: () => true, record: (r) => rows.push(r) };
     expect(rescueWith([C, B], on).spawnAccount({ model: 'claude-opus-5-5', modelSource: 'explicit', sessionName: 'echo-x' })?.accountId).toBe('b');
     expect(rows).toHaveLength(1);
-    expect(rows[0]).toMatchObject({ caller: 'spawn-default', oldPick: 'c', newPick: 'b', executed: 'b', sessionName: 'echo-x', modelSource: 'explicit' });
-    expect(rows[0].reasons).toContain('window-pairing');
+    expect(rows[0]).toMatchObject({ caller: 'spawn-default', oldPick: 'b', newPick: 'b', executed: 'b', sessionName: 'echo-x', modelSource: 'explicit' });
+    expect(rows[0].reasons).toEqual([]); // both rules agree, so there is nothing to explain
   });
 
   it('with every fresh account\'s weekly window rolled it still returns an account', () => {
@@ -84,7 +84,7 @@ describe('default spawn path (UsageWallRescue.spawnAccount)', () => {
 
   it('an unreadable switch is off', () => {
     const C = acct('c', { sevenDay: win(5, 150) });
-    expect(rescueWith([C, B], { enabled: () => { throw new Error('boom'); } }).spawnAccount()?.accountId).toBe('c');
+    expect(rescueWith([C, B], { enabled: () => { throw new Error('boom'); } }).spawnAccount()?.accountId).toBe('b');
   });
 });
 

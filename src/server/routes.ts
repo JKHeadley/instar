@@ -8666,9 +8666,11 @@ export function createRoutes(ctx: RouteContext): Router {
 
   router.post('/backups', async (_req, res) => {
     try {
-      const { BackupManager } = await import('../core/BackupManager.js');
-      const manager = new BackupManager(ctx.config.stateDir, ctx.config.backup);
-      const snapshot = manager.createSnapshot('manual');
+      // The bulk copy runs in a worker thread: on a large state directory the
+      // synchronous copy held the event loop until the supervisor restarted the
+      // server (2026-11-29 Studio, 11:27 PT). See backupSnapshotJob.ts.
+      const { createManualSnapshotOffThread } = await import('../core/backupSnapshotJob.js');
+      const snapshot = await createManualSnapshotOffThread({ stateDir: ctx.config.stateDir, config: ctx.config.backup });
       res.json(snapshot);
     } catch (err) {
       res.status(500).json({ error: err instanceof Error ? operatorError(err, res.app?.locals?.stateDir) : 'Backup failed' });
@@ -14712,6 +14714,12 @@ export function createRoutes(ctx: RouteContext): Router {
   })();
 
   router.post('/sessions/spawn', spawnLimiter, async (req, res) => {
+    // A request with no parsed body (no JSON content type) must be refused, not
+    // throw: on 2026-11-29 it crashed the Studio server.
+    if (req.body === null || typeof req.body !== 'object' || Array.isArray(req.body)) {
+      res.status(400).json({ error: 'a JSON object body with "name" and "prompt" is required' });
+      return;
+    }
     const { name, prompt, model, jobSlug, framework, ultracode, topicId, topicName, requireTopicBinding, spawnRole, targetMachineId, workWeight, placement } = req.body;
     if (placement !== undefined && placement !== 'auto') {
       res.status(400).json({ error: '"placement" must be "auto" (or omitted)' });

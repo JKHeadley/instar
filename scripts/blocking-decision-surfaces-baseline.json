@@ -151,13 +151,13 @@
     },
     {
       "path": "src/templates/scripts/browser/native-drive.ps1",
-      "sha256": "74f2071c3a53ad92b305ed0d6b4ac5cfc73b6df0671da946adb7c9e1be6aad92",
-      "reason": "normal-chrome-cross-platform + normal-chrome-windows-occlusion: PP's Windows normal-Chrome driver, the live-tested v5 (Mama PC, 2026-10-21, VERDICT PASS) plus the occlusion launch flag and the named ERR page-not-rendering read failure (live-run on the Mama PC 2026-11-19); it refuses only its own bad arguments or an unsafe moment (no bound target, focus not on the target, operator active, a flag outside its allowlist) and gates no message, session or other agent action"
+      "sha256": "5599050c0fc996bc3de6303d85a85aa5c7c41373207da7244959752e777afbdb",
+      "reason": "normal-chrome-cross-platform + normal-chrome-windows-occlusion: PP's Windows normal-Chrome driver, the live-tested v5 (Mama PC, 2026-10-21, VERDICT PASS) plus the occlusion launch flag and the named ERR page-not-rendering read failure (live-run on the Mama PC 2026-11-19), plus exact owned file-picker selection (live disposable proof on Mama 2026-11-29); it refuses only its own bad arguments or an unsafe moment (no bound target, focus not on the target, operator active, a flag outside its allowlist) and gates no message, session or other agent action"
     },
     {
       "path": "src/templates/scripts/browser/ndrive.sh",
-      "sha256": "d14c4fb79764308e26413b439214ffd9334df5823bfb6f4bbc8da74543266265",
-      "reason": "normal-chrome-cross-platform: the WSL wrapper for native-drive.ps1 (the Instar entry point on Windows); it refuses only its own bad arguments (no powershell.exe, the operator's Chrome profile folder, a non-local or malformed profile path, a non-URL in a url slot, a non-chrome.exe executable, an unattended-machine override with no operator record) or an unsafe moment (canfocus before invoke), and gates no message, session or other agent action"
+      "sha256": "2c2e5fb7b7203271ed23e3e1a7ef7ee6faf70825a217933a36f4fa797f25aab7",
+      "reason": "normal-chrome-cross-platform: the WSL wrapper for native-drive.ps1 (the Instar entry point on Windows); it refuses only its own bad arguments (no powershell.exe, the operator's Chrome profile folder, a non-local or malformed profile path, a non-URL in a url slot, a non-chrome.exe executable, an unattended-machine override with no operator record) or an unsafe moment (canfocus before invoke, or a missing or mismatched expected host or origin for owned file-picker commands), and gates no message, session or other agent action"
     },
     {
       "path": "src/templates/scripts/emit-session-clock.sh",

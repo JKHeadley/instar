@@ -16,6 +16,7 @@ import { isQuietReceipt, type QuietReceipt } from '../messaging/NotificationSele
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import type { ClaudeCallOutcome } from './claudeChildAuth.js';
 
 export type ClaudeKeyStatus = 'ok' | 'suspect' | 'dead';
 export type ClaudeKeyProbeResult = 'ok' | 'rejected' | 'no-auth' | 'inconclusive';
@@ -202,9 +203,14 @@ export class ClaudeKeyHealth {
     this.keyWatch.unref?.();
   }
 
-  /** A signal from an internal call. Asks for a probe, decides nothing. */
-  noteCallOutcome(outcome: 'ok' | 'rejected' | 'no-auth'): void {
+  /**
+   * A signal from an internal call. Asks for a probe, decides nothing. A pool login read as
+   * signed out, or a stored login read as expired, says nothing about the configured key (and a
+   * probe would read it as inconclusive), so neither is a reason to probe: unchanged since CMT-110.
+   */
+  noteCallOutcome(outcome: ClaudeCallOutcome): void {
     if (!this.deps.currentKey()) return;
+    if (outcome === 'signed-out' || outcome === 'expired') return;
     if (outcome === 'ok') {
       // Only worth a probe while dead: this is the fast way back from a false alarm.
       if (this.state.status === 'dead') this.background(this.runProbe({ force: true }));
