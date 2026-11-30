@@ -31,7 +31,7 @@ import { readOpenPrList, openPrEvidence, readOpenPrCommits, OpenPrCommitCache, O
 import { readStoreWindow, projectSessionMessageRead, type StoreSnapshot } from '../core/PurposeSessionMessages.js';
 import { prototypeComparisonExtension, graduationEvidence, resolvePrototypeComparison, type PrototypeReader } from '../core/PurposePrototypeComparison.js';
 import type { SessionReach } from '../core/PurposeVerdict.js';
-import { withOpenCommitments, withoutCommitments } from '../core/PurposeCommitments.js';
+import { withOpenCommitments, withoutCommitments, type CommitmentsRead } from '../core/PurposeCommitments.js';
 import { purposeReviewAccessFilter, type PurposeAccess } from '../core/PurposeReviewAccessFilter.js';
 import { PurposeDeliveryRows, PurposeCustody } from '../core/PurposeDeliveryStore.js';
 import { PurposeBriefIntake, PurposeBriefSender, purposeBriefHandler, purposeBriefCurrentHandler, createAskCurrent, type BriefCurrentFacts } from '../core/PurposeBriefIntake.js';
@@ -125,7 +125,8 @@ export interface PurposeRuntimeArgs {
   liveConfigSet?: (dotPath: string, value: unknown) => void;
   /**
    * Amendment ask 2: the open commitments bound to a project's conversation (CommitmentTracker records whose topic or
-   * source conversation is the project's), or null when the tracker cannot be read. Absent: none are known.
+   * source conversation is the project's), or null when the tracker cannot be read. A null, a throw, or no reader wired
+   * all read as unknown (never an empty list): the verdict then never gives `drifted` (`commitments-unknown`).
    */
   commitments?: (conversationKey: string) => Array<{ id: string; what: string }> | null;
   server?: PurposeReviewServerInputs;
@@ -383,13 +384,22 @@ export function startPurposeReviewRuntime(a: PurposeRuntimeArgs): PurposeRuntime
     if (facts.recordRef && lastHash) records.set(key, { inputHash: lastHash, revision: facts.revision, facts: withoutCommitments(facts) });
     return withOpenCommitments(facts, commitmentsOf(key));
   };
-  const commitmentsOf = (key: string): Array<{ id: string; what: string }> => {
-    if (!a.commitments) return [];
-    const list = a.commitments(key);
-    if (list === null) {
-      momentumDegradationReporter.report({ feature: 'ProjectMomentum.purposeReview.commitments', primary: 'Read the project\'s open commitments as on-purpose deliverables', fallback: 'Judge the project without them this slot', reason: 'commitment tracker unreadable', impact: 'Side work the project tracks as a commitment may read as a side quest in this slot.' }, key);
-      return [];
+  // Three outcomes, never collapsed: the list (which may be empty), unknown because the tracker returned null or threw
+  // (reported), or unknown because no tracker is wired on this machine. Unknown rides on the facts as
+  // `commitmentsUnknown`, so the verdict never reads side work a commitment might cover as drift.
+  const commitmentsOf = (key: string): CommitmentsRead => {
+    if (!a.commitments) return { unknown: 'commitment tracker not wired on this machine' };
+    const unreadable = (reason: string): CommitmentsRead => {
+      momentumDegradationReporter.report({ feature: 'ProjectMomentum.purposeReview.commitments', primary: 'Read the project\'s open commitments as on-purpose deliverables', fallback: 'Mark the commitments unknown this slot (drifted is not given)', reason, impact: 'This slot cannot tell whether side work serves a commitment, so the project is not called drifted on it.' }, key);
+      return { unknown: reason };
+    };
+    let list: ReturnType<NonNullable<PurposeRuntimeArgs['commitments']>>;
+    try { list = a.commitments(key); } catch (e) {
+      // @silent-fallback-ok: not silent; the throw is reported (unreadable) and read as unknown, never as an empty list.
+      // Its message is scrubbed: it reaches the record's coverage and the prompt.
+      return unreadable(`commitment tracker threw: ${a.scrub(String((e as Error)?.message ?? e)).slice(0, 80)}`);
     }
+    if (list === null) return unreadable('commitment tracker unreadable');
     return list.map((c) => ({ id: c.id, what: a.scrub(c.what) }));
   };
   let repoResolved: string | null | undefined = a.repo ?? undefined;

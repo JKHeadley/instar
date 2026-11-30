@@ -99,7 +99,7 @@ export function projectSection(owner: string, r: PurposeProjectResult, entries: 
   const prev = bodiesOf(entries, 'purpose-verdict').filter((v) => v.conversationKey === r.key && typeof v.slotId === 'string' && v.slotId.startsWith('daily-') && v.slotId < r.slot.slotId)
     .sort((a, b) => String(b.slotId).localeCompare(String(a.slotId)))[0];
   const sideNow = r.outcome.items.filter((i) => i.class === 'side-quest').length;
-  const trends = trendFindings({ verdict: r.outcome.verdict, supportOnly: r.outcome.supportOnly, sideQuestCount: sideNow, missedDate: false },
+  const trends = trendFindings({ verdict: r.outcome.verdict, supportOnly: r.outcome.supportOnly, sideQuestCount: sideNow, missedDate: false, commitmentsUnknown: r.outcome.held.includes('commitments-unknown') },
     prev ? { verdict: String(prev.verdict), supportOnly: prev.supportOnly === true, sideQuestCount: Array.isArray(prev.items) ? (prev.items as Array<{ class?: unknown }>).filter((i) => i.class === 'side-quest').length : 0 } : null);
   const TREND: Record<string, string> = { 'missed-date': 'A deliverable date was missed.', 'worsened-verdict': 'This is worse than yesterday.', 'grown-side-quest': 'Side work grew since yesterday.', 'support-only-consecutive': 'Only support work shipped on consecutive days.' };
   for (const t of trends) lines.push(TREND[t] ?? t);

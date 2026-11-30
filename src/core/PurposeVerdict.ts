@@ -52,6 +52,12 @@ export interface VerdictInput {
    * listed, no verdict that rests on absence (`no-delivery-observed`, `not-started`) is given: it is couldn't-check.
    */
   unknownSources?: ReadonlyArray<string>;
+  /**
+   * Set, with its reason, when the project's open commitments could not be read this slot (the tracker returned null,
+   * threw, or is not wired here). Unknown is never an empty list: `drifted` is not given, and `commitments-unknown` is
+   * held. Absent: the commitment list was read (it may be empty).
+   */
+  commitmentsUnknown?: string | null;
 }
 
 /** Amendment ask 3: the project's bound session at slot time, with the reason when it could not be reached. */
@@ -147,6 +153,27 @@ export function chooseVerdict(input: VerdictInput, deliverableIds: ReadonlySet<s
   if (noDelivery) held.push('no-delivery-observed');
   const pick: VerdictValue | null = drifted ? 'drifted' : partly ? 'partly' : aligned ? 'aligned' : notStarted ? 'not-started' : noDelivery ? 'no-delivery-observed' : null;
   if (!pick) return { ...base, verdict: 'couldnt-check', couldntCheck: 'unclassifiable', held: ['unclassifiable'], supportOnly: false };
+  // An unread commitment list is unknown, never empty. Commitment credit only ever moves work toward on purpose (a `cmt:`
+  // tag turns side quests into support, never the reverse), so a missing list can only overstate side work: an unseen
+  // commitment could turn `drifted` into `partly` or `no-delivery-observed`, and `partly` into `aligned`. `aligned`,
+  // `no-delivery-observed` and `not-started` already read the least side work and stand. `partly` stands as the value
+  // too, because it is not a worsened direction and rests on shipped on-purpose work that was seen; but its side-work
+  // findings are not acted on while commitments are unknown (routedRequesters routes nothing and trendFindings reports
+  // no worsening or growth from a slot holding `commitments-unknown`). `drifted` is never given. Its place goes to the
+  // least harmful existing value below it in RANK that the evidence still supports: `partly` (RANK 1) when that
+  // predicate held too; otherwise `couldnt-check (commitments unknown: ...)`. RANK 2 (`no-delivery-observed` /
+  // `not-started`) is not used: it would claim no shipped work or no substantial side work when the call saw some,
+  // and it rests on absence with a source unread, which ask 1 already refuses. couldn't-check is unranked, so it never
+  // reads as a worsened verdict and sends no drift brief. The drift predicate is kept as `drifted-unconfirmed`, not
+  // `drifted`, and the reason is on the record (here and in the verdict's coverage).
+  const cu = typeof input.commitmentsUnknown === 'string' && input.commitmentsUnknown.length > 0 ? input.commitmentsUnknown : null;
+  if (cu) held.push('commitments-unknown');
+  if (pick === 'drifted' && cu) {
+    const capped = held.map((h) => (h === 'drifted' ? 'drifted-unconfirmed' : h));
+    if (partly) return { ...base, verdict: 'partly', held: capped };
+    const why = `commitments unknown: ${cu}`.slice(0, 120);
+    return { ...base, verdict: 'couldnt-check', couldntCheck: why, held: ['couldnt-check', ...capped], supportOnly: false };
+  }
   // Amendment ask 1: a verdict that rests on absence needs every direction source read. An unread source is unknown,
   // never empty, so "nothing shipped and nothing substantial seen" cannot be concluded while one is unread.
   const unknown = (input.unknownSources ?? []).filter((x) => typeof x === 'string' && x.length > 0);
@@ -164,21 +191,29 @@ export function routeFinding(requestedBy: string, drifting: string): { ownerDocu
   return { ownerDocumentLine: true, cosRequest: false, briefTo: null };
 }
 
-/** Should a finding be routed at all (judgment, §5): only substantial side-quest work with a recorded requester. */
-export function routedRequesters(outcome: VerdictOutcome, substantial: boolean): string[] {
-  if (!substantial) return [];
+/**
+ * Should a finding be routed at all (judgment, §5): only substantial side-quest work with a recorded requester. Never
+ * while `commitments-unknown` is held: an unseen commitment of the project's own could make that work on purpose, so
+ * neither a requester brief, a Chief of Staff request, nor the owner document's "pulled off its purpose" line (all
+ * driven from this list) is produced from such a slot.
+ */
+export function routedRequesters(outcome: Pick<VerdictOutcome, 'items' | 'held'>, substantial: boolean): string[] {
+  if (!substantial || outcome.held.includes('commitments-unknown')) return [];
   return [...new Set(outcome.items.filter((i) => i.class === 'side-quest' && i.requestedBy).map((i) => i.requestedBy as string))];
 }
 
 const RANK: Record<string, number> = { aligned: 0, partly: 1, 'no-delivery-observed': 2, 'not-started': 2, drifted: 3 }; // `unreachable` is unranked: a reach finding, never a worsened direction
 
 /** Trend findings (§5): a missed date, a worsened verdict, a grown side quest, consecutive support-only days. */
-export function trendFindings(today: { verdict: string; supportOnly: boolean; sideQuestCount: number; missedDate: boolean }, yesterday: { verdict: string; supportOnly: boolean; sideQuestCount: number } | null): string[] {
+export function trendFindings(today: { verdict: string; supportOnly: boolean; sideQuestCount: number; missedDate: boolean; commitmentsUnknown?: boolean }, yesterday: { verdict: string; supportOnly: boolean; sideQuestCount: number } | null): string[] {
   const out: string[] = [];
   if (today.missedDate) out.push('missed-date');
   if (!yesterday) return out;
-  if (RANK[today.verdict] !== undefined && RANK[yesterday.verdict] !== undefined && RANK[today.verdict] > RANK[yesterday.verdict]) out.push('worsened-verdict');
-  if (today.sideQuestCount > yesterday.sideQuestCount) out.push('grown-side-quest');
+  // A slot whose commitment list was unread counts work a commitment might cover as side quests, so neither a worse
+  // verdict nor grown side work is reported from it; the date and support-only findings do not depend on that list.
+  const sideWorkKnown = today.commitmentsUnknown !== true;
+  if (sideWorkKnown && RANK[today.verdict] !== undefined && RANK[yesterday.verdict] !== undefined && RANK[today.verdict] > RANK[yesterday.verdict]) out.push('worsened-verdict');
+  if (sideWorkKnown && today.sideQuestCount > yesterday.sideQuestCount) out.push('grown-side-quest');
   if (today.supportOnly && yesterday.supportOnly) out.push('support-only-consecutive');
   return out;
 }
@@ -206,6 +241,8 @@ export interface VerdictCallProject {
   commitments?: Array<{ id: string; what: string }>;
   /** Amendment ask 1: direction sources that could not be read for this project (unknown, never empty). */
   unknownSources?: string[];
+  /** The commitment read was unknown this slot (the reason): the call must not read it as "no commitments". */
+  commitmentsUnknown?: string;
   shipped: Array<{ ref: string; source: ItemSource; excerpt: string }>;
   inProgress: Array<{ ref: string; source: ItemSource; excerpt: string; linkedMessage?: string | null }>;
   earlierContext: string[];
@@ -237,6 +274,7 @@ export function buildVerdictPrompt(projects: ReadonlyArray<VerdictCallProject>, 
     for (const q of p.purpose) lines.push(`- [${q.messageId}] ${strip(q.text)}`);
     lines.push(`Deliverables: ${p.deliverables.map((d) => `${d.id}: ${strip(d.what)}`).join('; ') || 'none'}`);
     if (p.commitments?.length) lines.push(`Open commitments this project owns (on purpose): ${p.commitments.map((d) => `${d.id}: ${strip(d.what).slice(0, 300)}`).join('; ')}`);
+    else if (p.commitmentsUnknown) lines.push(`Open commitments this project owns: not read (unknown, never empty): ${strip(p.commitmentsUnknown).slice(0, 120)}`);
     lines.push(FENCE);
     for (const s of p.shipped) lines.push(`shipped ${s.ref} (${s.source}): ${strip(s.excerpt)}`);
     for (const s of p.inProgress) lines.push(`in-progress ${s.ref} (${s.source}): ${strip(s.excerpt)}${s.linkedMessage ? ` | linked request: ${strip(s.linkedMessage)}` : ''}`);

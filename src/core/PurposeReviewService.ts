@@ -57,6 +57,11 @@ export interface PurposeFacts {
   deliverables: Array<{ id: string; what: string }>;
   /** Amendment ask 2: the project's own open commitments (`cmt:<id>`), counted as on-purpose deliverables. */
   commitments?: Array<{ id: string; what: string }>;
+  /**
+   * Set when this slot's commitment read was unknown (the tracker unreadable, threw, or not wired here), with the
+   * reason. Unknown is never an empty list: the verdict never gives `drifted` on it (PurposeVerdict `commitments-unknown`).
+   */
+  commitmentsUnknown?: string;
   access: Record<string, unknown>;
   /** The binding is a Telegram topic, an app conversation, or none (§7). */
 }
@@ -155,6 +160,14 @@ const GROUP_ESTIMATE_CENTS = 15;
 const MAX_INPUT_CHARS = 60_000;
 
 const bodies = (entries: ReadonlyArray<MomentumUnionEntry>, type: string) => entries.filter((e) => e.data.recordType === type).map((e) => (e.data.body ?? {}) as Record<string, unknown>);
+
+/**
+ * The verdict's coverage with the commitment read added when it was unknown, so a reader of the record sees the
+ * evidence was incomplete and why (the tracker unreadable, threw, or not wired here). A complete read adds nothing.
+ */
+export function coverageWith(coverage: Record<string, unknown>, facts: Pick<PurposeFacts, 'commitmentsUnknown'>): Record<string, unknown> {
+  return facts.commitmentsUnknown ? { ...coverage, commitments: { unknown: facts.commitmentsUnknown } } : coverage;
+}
 
 export class PurposeReviewService {
   private running = false;
@@ -320,7 +333,7 @@ export class PurposeReviewService {
       if (!this.d.holdsLease()) return 'lease-lost'; // re-check before each write (§1)
       const reason = facts.couldntCheck ?? ev.couldntCheck;
       if (reason) {
-        this.writeVerdict(plan, epoch, row.key, { verdict: 'couldnt-check', couldntCheck: reason, held: ['couldnt-check'], supportOnly: false, items: [] }, facts.recordRef, ev.coverage, facts.access);
+        this.writeVerdict(plan, epoch, row.key, { verdict: 'couldnt-check', couldntCheck: reason, held: ['couldnt-check'], supportOnly: false, items: [] }, facts.recordRef, coverageWith(ev.coverage, facts), facts.access);
         manifest.push({ conversationKey: row.key, omission: 'couldnt-check', reason });
         continue;
       }
@@ -337,6 +350,7 @@ export class PurposeReviewService {
         purpose: p.facts.direction.filter((q) => q.verified).map((q) => ({ messageId: q.messageId, text: q.text })),
         deliverables: p.facts.deliverables, shipped: p.ev.shipped, inProgress: p.ev.inProgress, earlierContext: p.ev.earlierContext, truncations: p.ev.truncations,
         ...(p.facts.commitments?.length ? { commitments: p.facts.commitments } : {}),
+        ...(p.facts.commitmentsUnknown ? { commitmentsUnknown: p.facts.commitmentsUnknown } : {}),
         ...(p.ev.unknownSources?.length ? { unknownSources: p.ev.unknownSources } : {}),
       }));
       const ans = await this.d.ask(component, buildVerdictPrompt(callProjects, kind), GROUP_ESTIMATE_CENTS);
@@ -363,9 +377,9 @@ export class PurposeReviewService {
         });
         const outcome = a.couldntCheck
           ? { verdict: 'couldnt-check' as VerdictValue, couldntCheck: a.couldntCheck, held: ['couldnt-check'], supportOnly: false, items }
-          : chooseVerdict({ couldntCheck: null, lifecycle: p.ev.lifecycle, items, predicates: a.predicates, sessionReach: p.ev.sessionReach, unknownSources: p.ev.unknownSources },
+          : chooseVerdict({ couldntCheck: null, lifecycle: p.ev.lifecycle, items, predicates: a.predicates, sessionReach: p.ev.sessionReach, unknownSources: p.ev.unknownSources, commitmentsUnknown: p.facts.commitmentsUnknown },
             new Set(p.facts.deliverables.map((x) => x.id)), new Set((p.facts.commitments ?? []).map((x) => x.id)));
-        const ref = this.writeVerdict(plan, epoch, p.key, outcome, p.facts.recordRef, p.ev.coverage, p.facts.access, a.verdictWhy);
+        const ref = this.writeVerdict(plan, epoch, p.key, outcome, p.facts.recordRef, coverageWith(p.ev.coverage, p.facts), p.facts.access, a.verdictWhy);
         manifest.push({ conversationKey: p.key, verdictRef: ref });
         this.d.evidenceRow?.('verdict', { verdict: outcome.verdict });
         if (outcome.verdict !== 'couldnt-check') this.d.evidenceRow?.('verdict-judged', { verdict: outcome.verdict });
@@ -399,7 +413,7 @@ export class PurposeReviewService {
   }
 
   private omit(plan: SlotPlan, epoch: number, p: { key: string; facts: PurposeFacts; ev: ProjectEvidence }, manifest: Array<Record<string, unknown>>, reason: string): void {
-    this.writeVerdict(plan, epoch, p.key, { verdict: 'couldnt-check', couldntCheck: reason, held: ['couldnt-check'], supportOnly: false, items: [] }, p.facts.recordRef, p.ev.coverage, p.facts.access);
+    this.writeVerdict(plan, epoch, p.key, { verdict: 'couldnt-check', couldntCheck: reason, held: ['couldnt-check'], supportOnly: false, items: [] }, p.facts.recordRef, coverageWith(p.ev.coverage, p.facts), p.facts.access);
     manifest.push({ conversationKey: p.key, omission: 'couldnt-check', reason });
   }
 

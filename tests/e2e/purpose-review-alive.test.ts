@@ -30,7 +30,14 @@ const dirs: string[] = [];
 const stops: Array<() => void> = [];
 const auth = { Authorization: 'Bearer e2e-token' };
 
-function boot(gateOpen: boolean) {
+type BootOpts = {
+  /** The commitment reader startProjectMomentumRuntime passes (CommitmentTracker); absent keeps the default boot. */
+  commitments?: Parameters<typeof startPurposeReviewRuntime>[0]['commitments'];
+  /** Projects the Chief of Staff registry lists, so a review pass has something to judge. */
+  projects?: Array<{ conversationKey: string; title: string }>;
+};
+
+function boot(gateOpen: boolean, opts: BootOpts = {}) {
   const dir = fs.mkdtempSync(path.join(process.env.TMPDIR ?? os.tmpdir(), 'purpose-e2e-'));
   dirs.push(dir);
   const stateDir = path.join(dir, '.instar');
@@ -60,8 +67,9 @@ function boot(gateOpen: boolean) {
     momentumEnabled: () => true, holdsLease: () => true, emitter: emitter as never,
     poolAdverts: () => ({ machines: [{ machineId: 'm-studio', stateSyncReceive: { [PURPOSE_REVIEW_CAPABILITY]: gateOpen } }], selfAdvertises: gateOpen }),
     // The same composition startProjectMomentumRuntime uses: Momentum on, the switch on, every pool machine advertising.
-    gateFor: (ad) => purposeGateOpen({ momentumEnabled: true, builtinEnabled: true }, ad.machines, { machineId: 'm-studio', advertises: ad.selfAdvertises }), model: null, gh: null, cosLoop: () => null, topicMemory: undefined, subscribeStop: null,
+    gateFor: (ad) => purposeGateOpen({ momentumEnabled: true, builtinEnabled: true }, ad.machines, { machineId: 'm-studio', advertises: ad.selfAdvertises }), model: null, gh: null, cosLoop: () => (opts.projects ? { projectsSummary: () => opts.projects } : null), topicMemory: undefined, subscribeStop: null,
     stallStanding: () => false, scrub: (t) => t,
+    ...(opts.commitments ? { commitments: opts.commitments } : {}),
   });
   stops.push(rt.stop);
   const bindAuth = createConversationBindAuth(stateDir);
@@ -115,6 +123,24 @@ describe('Project Momentum S11 — production wiring', () => {
     expect((await request(app).post(`/work/projects/${KEY}/momentum/purpose/pr-link`).set(auth).set('X-Instar-Bind-Token', bindToken).send({ pr: 1, headSha: 'abcdef1' })).status).toBe(503);
     expect(await rt.service.tick()).toBe('off');
     expect(entries).toHaveLength(0);
+  });
+
+  it('gate open: a review pass with the commitment tracker unreadable records commitments unknown on the verdict, never drifted (case 140)', async () => {
+    // The production reader returns null when the tracker cannot be read, and may throw; both read as unknown.
+    for (const commitments of [() => null, () => { throw new Error('tracker file locked'); }]) {
+      const { entries, rt } = boot(true, { commitments, projects: [{ conversationKey: KEY, title: 'Project Momentum' }] });
+      // One real pass through the running review (the same tick its interval drives).
+      const out = await rt.service.tick();
+      expect(out).not.toBe('off');
+      const verdicts = entries.filter((e) => e.data.recordType === 'purpose-verdict' && e.data.conversationKey === KEY).map((e) => e.data.body as { verdict: string; coverage: { commitments?: { unknown?: string } } });
+      expect(verdicts.length).toBeGreaterThan(0);
+      for (const v of verdicts) {
+        expect(v.verdict).not.toBe('drifted');
+        expect(v.coverage.commitments?.unknown).toMatch(/^commitment tracker (unreadable|threw: tracker file locked)/);
+      }
+      for (const s of stops.splice(0)) s();
+      purposeReviewHub.resetForTests();
+    }
   });
 
   it('the coverage route refuses a caller without the bearer token; the priority register still serves', async () => {

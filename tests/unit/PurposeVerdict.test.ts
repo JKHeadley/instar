@@ -4,6 +4,8 @@ import {
   chooseVerdict, requesterFor, routeFinding, routedRequesters, trendFindings, standingRating, buildVerdictPrompt, parseVerdictAnswer,
   requesterCoverage, drawSample, adjudicatorFor, attributionReport, wilson95, type VerdictItem, type VerdictPredicates,
 } from '../../src/core/PurposeVerdict.js';
+import { withOpenCommitments } from '../../src/core/PurposeCommitments.js';
+import type { PurposeFacts } from '../../src/core/PurposeReviewService.js';
 
 const pred = (o: Partial<VerdictPredicates> = {}): VerdictPredicates => ({ substantialSideQuest: false, shippedSideQuestOutweighs: false, verifiedNotStarted: false, ...o });
 const shipped = (ref: string, cls: VerdictItem['class'] = 'serves-purpose', extra: Partial<VerdictItem> = {}): VerdictItem => ({ ref, kind: 'shipped', source: 'merged-pr', class: cls, ...extra });
@@ -216,5 +218,76 @@ describe('S11 amendment ask 1: an unread source is unknown, never empty', () => 
   it('the prompt names each unread source as unknown', () => {
     const p = buildVerdictPrompt([{ conversationKey: 'app:00000000-0000-0000-0000-000000000000', title: 'App', purpose: [], deliverables: [], unknownSources: ['topic posts (an app conversation)'], shipped: [], inProgress: [], earlierContext: [], truncations: [] }], 'daily');
     expect(p).toMatch(/Not read \(unknown, never empty\): topic posts \(an app conversation\)/);
+  });
+});
+
+describe('S11 case 140: an unread commitment list is unknown, never empty', () => {
+  // The facts go through the real attach step (withOpenCommitments), then the verdict reads the marker exactly as the
+  // pass does (`commitmentsUnknown: p.facts.commitmentsUnknown`).
+  const facts = (): PurposeFacts => ({ couldntCheck: null, recordRef: 'a'.repeat(64), revision: 1, direction: [], deliverables: [], access: { kind: 'all-bearers' } });
+  const sideWorkOnly = [msg('smsg:1', 'side-quest'), msg('smsg:2', 'necessary-support', { servesDeliverable: 'cmt:CMT-087' })];
+  const judge = (f: PurposeFacts, items: VerdictItem[] = sideWorkOnly, p: Partial<VerdictPredicates> = { substantialSideQuest: true }) =>
+    chooseVerdict({ couldntCheck: null, lifecycle: 'active', items, predicates: pred(p), commitmentsUnknown: f.commitmentsUnknown }, new Set(), new Set((f.commitments ?? []).map((x) => x.id)));
+  for (const [label, reason] of [['returns null', 'commitment tracker unreadable'], ['throws', 'commitment tracker threw: disk I/O error'], ['is not wired', 'commitment tracker not wired on this machine']] as const) {
+    it(`side work only, tracker ${label}: couldn't-check with the reason, never drifted`, () => {
+      const f = withOpenCommitments(facts(), { unknown: reason });
+      expect(f.commitmentsUnknown).toBe(reason);
+      expect(f).not.toHaveProperty('commitments');
+      const o = judge(f);
+      expect(o.verdict).not.toBe('drifted');
+      expect(o).toMatchObject({ verdict: 'couldnt-check', couldntCheck: `commitments unknown: ${reason}` });
+      expect(o.held).toContain('commitments-unknown');
+      expect(o.held).toContain('drifted-unconfirmed');
+      expect(o.held).not.toContain('drifted');
+    });
+  }
+  it('the other side of the boundary: a readable, empty tracker still gives drifted', () => {
+    const f = withOpenCommitments(facts(), []);
+    expect(f.commitmentsUnknown).toBeUndefined();
+    const o = judge(f);
+    expect(o.verdict).toBe('drifted');
+    expect(o.held).toContain('drifted');
+    expect(o.held).not.toContain('commitments-unknown');
+  });
+  it('shipped side work that outweighs, with no shipped on-purpose work, is also capped (the second drift floor)', () => {
+    const f = withOpenCommitments(facts(), { unknown: 'commitment tracker unreadable' });
+    expect(judge(f, [shipped('pr:9', 'side-quest')], {}).verdict).toBe('couldnt-check');
+    expect(judge(withOpenCommitments(facts(), []), [shipped('pr:9', 'side-quest')], {}).verdict).toBe('drifted');
+  });
+  it('drifted beside partly falls to partly, the seen-evidence value just below it; the reason is held', () => {
+    const items = [shipped('pr:1'), shipped('pr:2', 'side-quest'), msg('smsg:1')];
+    const p = { substantialSideQuest: true, shippedSideQuestOutweighs: true };
+    expect(judge(withOpenCommitments(facts(), []), items, p).verdict).toBe('drifted');
+    const o = judge(withOpenCommitments(facts(), { unknown: 'commitment tracker unreadable' }), items, p);
+    expect(o.verdict).toBe('partly');
+    expect(o.held).toEqual(expect.arrayContaining(['partly', 'commitments-unknown', 'drifted-unconfirmed']));
+    expect(o.held).not.toContain('drifted');
+  });
+  it('values that do not rest on drift stand, with commitments-unknown held beside them', () => {
+    const f = withOpenCommitments(facts(), { unknown: 'commitment tracker unreadable' });
+    const aligned = judge(f, [shipped('pr:1')], {});
+    expect(aligned.verdict).toBe('aligned');
+    expect(aligned.held).toContain('commitments-unknown');
+    expect(judge(f, [], {}).verdict).toBe('no-delivery-observed');
+  });
+  it('no requester finding is routed while commitments are unknown, even from partly; readable commitments still route', () => {
+    const cos = { requestId: 'cos-1', requester: 'chief-of-staff' as const };
+    const items = [shipped('pr:1'), ...Array.from({ length: 6 }, (_, i) => msg(`m${i}`, 'side-quest', { replyLink: cos, linkAsksForWork: { asks: true, reason: 'asked to route' } }))];
+    const unknown = judge(withOpenCommitments(facts(), { unknown: 'commitment tracker unreadable' }), items, { substantialSideQuest: true });
+    expect(unknown.verdict).toBe('partly');
+    expect(routedRequesters(unknown, true)).toEqual([]);
+    const known = judge(withOpenCommitments(facts(), []), items, { substantialSideQuest: true });
+    expect(known.verdict).toBe('partly');
+    expect(routedRequesters(known, true)).toEqual(['chief-of-staff']);
+  });
+  it('trendFindings reports no worsening or growth from a slot with commitments unknown; the date finding stays', () => {
+    const today = { verdict: 'partly', supportOnly: false, sideQuestCount: 4, missedDate: true };
+    const yesterday = { verdict: 'aligned', supportOnly: false, sideQuestCount: 1 };
+    expect(trendFindings({ ...today, commitmentsUnknown: true }, yesterday)).toEqual(['missed-date']);
+    expect(trendFindings(today, yesterday)).toEqual(['missed-date', 'worsened-verdict', 'grown-side-quest']);
+  });
+  it('the prompt says the commitment list was not read, never "none"', () => {
+    const p = buildVerdictPrompt([{ conversationKey: 'telegram:141868', title: 'Engine', purpose: [], deliverables: [], commitmentsUnknown: 'commitment tracker unreadable', shipped: [], inProgress: [], earlierContext: [], truncations: [] }], 'window');
+    expect(p).toMatch(/Open commitments this project owns: not read \(unknown, never empty\): commitment tracker unreadable/);
   });
 });

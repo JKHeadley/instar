@@ -61,6 +61,7 @@ The session that runs today's hand-made purpose check reviewed this and asked fo
 
 - **Fuller evidence.** The review now reads open pull requests and the messages sessions send each other and the Chief of Staff, as well as chat posts. If a source can't be read, it says "couldn't check" instead of pretending nothing happened.
 - **Own commitments count.** A project's own tracked commitments count as on-purpose work, so side work it promised is not flagged as drift.
+- **Unknown commitments are not "none".** If the list of a project's commitments can't be read, the review never calls the project drifted on that slot. It says it couldn't check (or "partly" when on-purpose work also shipped) and notes why, because a commitment it couldn't see might explain the side work.
 - **Unreachable sessions.** A session that can't be reached gets its own verdict, separate from idle or drifted.
 - **Agreement before switchover.** The built-in review must agree with the hand-made check before it can take over. It needs 7 daily reviews, 21 window checks, and at least 30 compared verdicts agreeing 80% of the time.
 

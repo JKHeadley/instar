@@ -10,6 +10,8 @@ import path from 'node:path';
 import { purposeReviewHub, purposeDispatchDir } from '../../src/server/purposeReviewRuntime.js';
 import { startPurposeReviewRuntime } from '../../src/server/purposeReviewServiceRuntime.js';
 import { PURPOSE_REVIEW_CAPABILITY } from '../../src/core/PurposeReviewRecords.js';
+import { chooseVerdict } from '../../src/core/PurposeVerdict.js';
+import type { PurposeFacts } from '../../src/core/PurposeReviewService.js';
 import { isNotificationCategory } from '../../src/messaging/notificationCategories.js';
 import type { PurposeReview } from '../../src/core/MomentumPurposeReview.js';
 
@@ -38,13 +40,14 @@ describe('S11 hub defaults (before the runtime starts)', () => {
 });
 
 describe('S11 runtime fills every seam', () => {
-  function start(gateOpen: boolean) {
+  function start(gateOpen: boolean, extra: Partial<Parameters<typeof startPurposeReviewRuntime>[0]> = {}) {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 's11-wiring-'));
     const rt = startPurposeReviewRuntime({
       union: () => ({ complete: true, entries: [] }), stateDir: dir, projectDir: dir, selfMachineId: 'm-studio', repo: 'o/r', config: { projectMomentum: { enabled: true, purposeReview: { builtin: { enabled: true } } } },
       liveConfig: { get: <T,>(_p: string, f: T) => f }, momentumEnabled: () => true, holdsLease: () => true, emitter: undefined,
       poolAdverts: () => ({ machines: [{ machineId: 'm-studio', stateSyncReceive: { [PURPOSE_REVIEW_CAPABILITY]: true } }], selfAdvertises: gateOpen }),
       gateFor: (ad) => ad.selfAdvertises, model: null, gh: null, cosLoop: () => null, topicMemory: undefined, subscribeStop: null, stallStanding: () => false, scrub: (t) => t,
+      ...extra,
     });
     stops.push(rt.stop);
     return { rt, dir };
@@ -80,6 +83,31 @@ describe('S11 runtime fills every seam', () => {
     expect(rt).toContain("cutoverMode(a.union().entries) === 'builtin' ? 'dispatch' : 'observe'");
     expect(rt).toContain('config: () => ({ ...cfg(), mode: modeNow() })');
     expect(read('src/server/purposeReviewRoutes.ts')).toContain("op('/work/projects/momentum/purpose/rollback', (ops, b) => ops.rollback(b), { ungated: true });");
+  });
+  it('case 140: an unreadable, throwing or unwired commitment reader reaches the verdict as unknown, never as an empty list', async () => {
+    // The facts the pass hands the verdict come from the runtime's own purpose seam (PurposeReviewService deps.purpose).
+    const factsVia = async (extra: Partial<Parameters<typeof startPurposeReviewRuntime>[0]>): Promise<PurposeFacts> => {
+      const { rt } = start(true, extra);
+      return (rt.service as unknown as { d: { purpose: (k: string) => Promise<PurposeFacts> } }).d.purpose('telegram:141868');
+    };
+    const judge = (f: PurposeFacts) => chooseVerdict({ couldntCheck: null, lifecycle: 'active', items: [{ ref: 'smsg:1', kind: 'in-progress', source: 'message', class: 'side-quest' }], predicates: { substantialSideQuest: true, shippedSideQuestOutweighs: false, verifiedNotStarted: false }, commitmentsUnknown: f.commitmentsUnknown }, new Set(), new Set((f.commitments ?? []).map((x) => x.id)));
+    const nulled = await factsVia({ commitments: () => null });
+    expect(nulled.commitmentsUnknown).toBe('commitment tracker unreadable');
+    expect(nulled).not.toHaveProperty('commitments');
+    const thrown = await factsVia({ commitments: () => { throw new Error('tracker file locked sk-live-123'); }, scrub: (t) => t.replace(/sk-live-\S+/, '[secret]') });
+    expect(thrown.commitmentsUnknown).toBe('commitment tracker threw: tracker file locked [secret]');
+    const unwired = await factsVia({});
+    expect(unwired.commitmentsUnknown).toBe('commitment tracker not wired on this machine');
+    for (const f of [nulled, thrown, unwired]) {
+      const o = judge(f);
+      expect(o.verdict).toBe('couldnt-check');
+      expect(o.held).toContain('commitments-unknown');
+    }
+    // A readable, empty tracker is a real empty list: no marker, and the same side work is drifted.
+    const empty = await factsVia({ commitments: () => [] });
+    expect(empty.commitmentsUnknown).toBeUndefined();
+    expect(empty.commitments).toEqual([]);
+    expect(judge(empty).verdict).toBe('drifted');
   });
   it('with the gate closed the handlers refuse and nothing is due', async () => {
     const { rt } = start(false);

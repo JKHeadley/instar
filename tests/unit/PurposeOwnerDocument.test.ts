@@ -82,4 +82,23 @@ describe('S11 owner document (§10)', () => {
   it('plain(): strips commands, paths and code marks', () => {
     expect(plain('see `x` at /Users/a/b.ts and run git push now')).toBe('see x at and run now');
   });
+
+  it('S11 case 140 (document half): with commitments unknown, a partly slot names no requester and reports no worsening or growth; readable commitments still do', () => {
+    const items = [
+      { ref: 'pr:1', kind: 'shipped' as const, source: 'merged-pr' as const, class: 'serves-purpose' as const },
+      { ref: 'm1', kind: 'in-progress' as const, source: 'message' as const, class: 'side-quest' as const, requestedBy: 'chief-of-staff' },
+      { ref: 'm2', kind: 'in-progress' as const, source: 'message' as const, class: 'side-quest' as const, requestedBy: 'chief-of-staff' },
+    ];
+    const prev = rec('purpose-verdict', A, { conversationKey: A, slotId: 'daily-20261128', verdict: 'aligned', items: [], access: OPEN });
+    const doc = (held: string[]) => buildOwnerDocument({ ...base, owner: 'justin', slot, results: [result(A, 'partly', { items, held })], entries: [prev], slotVerdicts: [] })!.markdown;
+    const unknown = doc(['drifted-unconfirmed', 'partly', 'commitments-unknown']);
+    expect(unknown).not.toContain('pulled this project off its purpose');
+    expect(unknown).not.toContain('This is worse than yesterday.');
+    expect(unknown).not.toContain('Side work grew since yesterday.');
+    // Positive control: the same slot with its commitments read routes the finding and reports the trend.
+    const known = doc(['partly']);
+    expect(known).toContain('Requests from the Chief of Staff pulled this project off its purpose');
+    expect(known).toContain('This is worse than yesterday.');
+    expect(known).toContain('Side work grew since yesterday.');
+  });
 });

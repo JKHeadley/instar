@@ -1030,5 +1030,16 @@
   "tests": [
    "tests/unit/PurposePrototypeComparison.test.ts"
   ]
+ },
+ {
+  "case": 140,
+  "title": "Commitments unknown. A project whose only evidence is side work, with its commitment list unread (the tracker returned null, threw, or is not wired), is couldn't-check (commitments unknown) with commitments-unknown held and the reason on the coverage, never drifted; drifted beside partly falls to partly. The same project with a readable, empty list is drifted.",
+  "tests": [
+   "tests/unit/PurposeVerdict.test.ts",
+   "tests/unit/PurposeReviewService.test.ts",
+   "tests/unit/PurposeCommitments.test.ts",
+   "tests/unit/purpose-review-wiring.test.ts",
+   "tests/unit/PurposeOwnerDocument.test.ts"
+  ]
  }
 ]

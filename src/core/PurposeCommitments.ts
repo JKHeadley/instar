@@ -33,18 +33,25 @@ export function projectCommitments(all: ReadonlyArray<CommitmentView>, conversat
 }
 
 /**
- * Attach the current list to a project's facts, replacing whatever a cached record carried: an empty list clears it.
- * Ids take the `cmt:` prefix the verdict reads.
+ * What a commitment read gave this slot: the list (which may be empty), or `unknown` with a reason when the tracker
+ * could not be read or is not wired here. Unknown is never empty: it rides on the facts as `commitmentsUnknown`, so the
+ * verdict cannot read side work a commitment might have covered as drift (PurposeVerdict `commitments-unknown`).
  */
-export function withOpenCommitments(facts: PurposeFacts, current: ReadonlyArray<{ id: string; what: string }>): PurposeFacts {
-  const { commitments: _stale, ...rest } = facts;
-  void _stale;
-  return { ...rest, commitments: current.slice(0, 50).map((c) => ({ id: `${COMMITMENT_DELIVERABLE_PREFIX}${c.id}`.slice(0, 200), what: c.what.slice(0, 400) })) };
+export type CommitmentsRead = ReadonlyArray<{ id: string; what: string }> | { unknown: string };
+
+/**
+ * Attach the current read to a project's facts, replacing whatever a cached record carried: an empty list clears it, and
+ * an unknown read clears the list and sets `commitmentsUnknown` instead. Ids take the `cmt:` prefix the verdict reads.
+ */
+export function withOpenCommitments(facts: PurposeFacts, current: CommitmentsRead): PurposeFacts {
+  const rest = withoutCommitments(facts);
+  if (!Array.isArray(current)) return { ...rest, commitmentsUnknown: String((current as { unknown: string }).unknown || 'unknown').slice(0, 120) };
+  return { ...rest, commitments: (current as ReadonlyArray<{ id: string; what: string }>).slice(0, 50).map((c) => ({ id: `${COMMITMENT_DELIVERABLE_PREFIX}${c.id}`.slice(0, 200), what: c.what.slice(0, 400) })) };
 }
 
-/** The facts as cached by the record builder: without commitments, which are always read fresh. */
+/** The facts as cached by the record builder: without commitments (or an unknown marker), which are always read fresh. */
 export function withoutCommitments(facts: PurposeFacts): PurposeFacts {
-  const { commitments: _drop, ...rest } = facts;
-  void _drop;
+  const { commitments: _drop, commitmentsUnknown: _unknown, ...rest } = facts;
+  void _drop; void _unknown;
   return rest;
 }

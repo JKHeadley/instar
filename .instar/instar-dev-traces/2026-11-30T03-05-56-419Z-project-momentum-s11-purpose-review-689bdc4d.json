@@ -1,0 +1,40 @@
+{
+  "version": 2,
+  "slug": "project-momentum-s11-purpose-review",
+  "sessionId": "unknown",
+  "timestamp": "2026-11-30T03:05:56.419Z",
+  "artifactPath": "upgrades/side-effects/project-momentum-s11-purpose-review.md",
+  "artifactSha256": "bf06ef889b4a57f9bfe73a1216f85ad935082c48f78b32701ff4245ad066471a",
+  "specPath": "docs/specs/project-momentum-s11-purpose-review.md",
+  "coveredFiles": [
+    "docs/specs/project-momentum-s11-purpose-review.eli16.md",
+    "docs/specs/project-momentum-s11-purpose-review.md",
+    "src/core/PurposeCommitments.ts",
+    "src/core/PurposeOwnerDocument.ts",
+    "src/core/PurposeReviewService.ts",
+    "src/core/PurposeVerdict.ts",
+    "src/server/purposeReviewServiceRuntime.ts",
+    "tests/e2e/purpose-review-alive.test.ts",
+    "tests/replay/momentum/purpose-cases.json",
+    "tests/unit/PurposeCommitments.test.ts",
+    "tests/unit/PurposeOwnerDocument.test.ts",
+    "tests/unit/PurposeReviewService.test.ts",
+    "tests/unit/PurposeVerdict.test.ts",
+    "tests/unit/purpose-review-wiring.test.ts",
+    "upgrades/side-effects/project-momentum-s11-purpose-review.md"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "New built-in daily purpose review: new replicated records, mesh commands and a spend ledger, all dark behind its flag.",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "guard",
+    "guardEvidence": {
+      "enforcementType": "ratchet",
+      "citation": "tests/unit/PurposeSpend.test.ts",
+      "howCaught": "Each slot runs once under its lease-claim; daily spend has a hard ceiling with peer-acknowledged reservations; re-asks are capped at 3 with doubling gaps; a brief is never re-sent after an unknown outcome; the pool-growth copy retries at most every 10 minutes and stops once resolved."
+    }
+  }
+}

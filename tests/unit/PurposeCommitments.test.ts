@@ -37,4 +37,15 @@ describe('S11 amendment ask 2: stale commitments never ride on cached facts', ()
     expect(withOpenCommitments(cached, []).commitments).toEqual([]);
     expect(withoutCommitments(cached)).not.toHaveProperty('commitments');
   });
+  it('an unknown read clears the list and carries its reason; the next readable read clears the marker (case 140)', () => {
+    const cached = withOpenCommitments(facts(), [{ id: 'CMT-087', what: 'feeder fix' }]);
+    const unknown = withOpenCommitments(cached, { unknown: 'commitment tracker unreadable' });
+    expect(unknown).not.toHaveProperty('commitments');
+    expect(unknown.commitmentsUnknown).toBe('commitment tracker unreadable');
+    // The cache never holds the marker either: it is read fresh every slot, like the list.
+    expect(withoutCommitments(unknown)).not.toHaveProperty('commitmentsUnknown');
+    const readable = withOpenCommitments(unknown, []);
+    expect(readable.commitments).toEqual([]);
+    expect(readable).not.toHaveProperty('commitmentsUnknown');
+  });
 });

@@ -199,6 +199,46 @@ describe('S11 replay: the amendment after PR review (Project Alignment, 29 Nov 1
     check(w.log, [{ kind: 'record', type: 'purpose-verdict', match: { conversationKey: KEY, verdict: 'couldnt-check' } }, { kind: 'no-record', type: 'purpose-verdict', match: { verdict: 'no-delivery-observed' } }]);
   });
 
+  it('S11 case 140 (pass half): with the commitment list unknown, side work only is couldn\'t-check, never drifted, and the coverage says why', async () => {
+    const refs = ['smsg:1', 'smsg:2'];
+    const prompts: string[] = [];
+    const inProgress = refs.map((ref) => ({ ref, source: 'message' as const, excerpt: 'feeder backoff' }));
+    const w = world('c140', { answer: (p) => { prompts.push(p); return answerFor([KEY], { substantialSideQuest: true, refs }); }, evidence: () => w.ev({ inProgress }) });
+    const base = await w.d.purpose(KEY);
+    w.d.purpose = async () => ({ ...base, commitmentsUnknown: 'commitment tracker unreadable' });
+    w.svc = new PurposeReviewService(w.d);
+    await w.svc.tick();
+    expect(prompts[0]).toMatch(/Open commitments this project owns: not read \(unknown, never empty\): commitment tracker unreadable/);
+    check(w.log, [{ kind: 'no-record', type: 'purpose-verdict', match: { verdict: 'drifted' } }, { kind: 'record', type: 'purpose-verdict', match: { conversationKey: KEY, verdict: 'couldnt-check' } }]);
+    const v = w.store.entries.find((e) => e.data.recordType === 'purpose-verdict')?.data.body as { couldntCheck: string; predicates: { held: string[] }; coverage: Record<string, unknown> };
+    expect(v.couldntCheck).toBe('commitments unknown: commitment tracker unreadable');
+    expect(v.predicates.held).toEqual(expect.arrayContaining(['commitments-unknown', 'drifted-unconfirmed']));
+    expect(v.coverage.commitments).toEqual({ unknown: 'commitment tracker unreadable' });
+    expect(w.store.entries.some((e) => e.data.recordType === 'purpose-brief' && (e.data.body as { stage?: string }).stage === 'drifted')).toBe(false);
+    // The other side: the same window with a readable, empty commitment list is drifted.
+    const w2 = world('c140b', { answer: () => answerFor([KEY], { substantialSideQuest: true, refs }), evidence: () => w2.ev({ inProgress }) });
+    await w2.svc.tick();
+    check(w2.log, [{ kind: 'record', type: 'purpose-verdict', match: { conversationKey: KEY, verdict: 'drifted' } }]);
+  });
+
+  it('S11 case 140 (routing): with commitments unknown, a partly slot sends no Chief of Staff request; with them read it does', async () => {
+    const refs = ['pr:1', 'msg:1', 'msg:2'];
+    const text = JSON.stringify({ projects: [{ conversationKey: KEY, couldntCheck: null, items: [{ ref: 'pr:1', class: 'serves-purpose', servesDeliverable: null, linkAsksForWork: null }, ...refs.slice(1).map((ref) => ({ ref, class: 'side-quest', servesDeliverable: null, linkAsksForWork: { asks: true, reason: 'asked to route' } }))], predicates: { substantialSideQuest: true, shippedSideQuestOutweighs: false, verifiedNotStarted: false }, verdictWhy: 'w', reviewerNote: '', proposedDeliverables: [], needsCorrection: false }] });
+    const evidence = (w: ReturnType<typeof world>) => w.ev({ shipped: [{ ref: 'pr:1', source: 'merged-pr', excerpt: 'ship S11' }], inProgress: refs.slice(1).map((ref) => ({ ref, source: 'message' as const, excerpt: 'route this', replyLink: { requestId: 'cos-1', requester: 'chief-of-staff' as const } })) });
+    const run = async (id: string, unknown: boolean) => {
+      const w: ReturnType<typeof world> = world(id, { answer: () => ({ kind: 'answer', costCents: 10, text }), evidence: () => evidence(w) });
+      if (unknown) { const base = await w.d.purpose(KEY); w.d.purpose = async () => ({ ...base, commitmentsUnknown: 'commitment tracker unreadable' }); w.svc = new PurposeReviewService(w.d); }
+      await w.svc.tick();
+      return w;
+    };
+    const u = await run('c140r', true);
+    check(u.log, [{ kind: 'record', type: 'purpose-verdict', match: { conversationKey: KEY, verdict: 'partly' } }]);
+    expect(u.store.entries.some((e) => e.data.recordType === 'purpose-outcome' && String((e.data.body as { outcome?: string }).outcome).startsWith('cos-request'))).toBe(false);
+    const k = await run('c140k', false);
+    check(k.log, [{ kind: 'record', type: 'purpose-verdict', match: { conversationKey: KEY, verdict: 'partly' } }]);
+    expect(k.store.entries.some((e) => e.data.recordType === 'purpose-outcome' && String((e.data.body as { outcome?: string }).outcome).startsWith('cos-request'))).toBe(true);
+  });
+
   it('S11 case 133 (pass half): side work the call ties to the project\'s own open commitment is not drift', async () => {
     const refs = ['smsg:1', 'smsg:2'];
     const text = JSON.stringify({ projects: [{ conversationKey: KEY, couldntCheck: null, items: refs.map((ref) => ({ ref, class: 'necessary-support', servesDeliverable: 'cmt:CMT-087', linkAsksForWork: null })), predicates: { substantialSideQuest: false, shippedSideQuestOutweighs: false, verifiedNotStarted: false }, verdictWhy: 'w', reviewerNote: '', proposedDeliverables: [], needsCorrection: false }] });
