@@ -1,0 +1,28 @@
+{
+  "version": 2,
+  "slug": "drift-profiler",
+  "sessionId": "95a4f6a8-23db-43dd-a5af-f5e60e45f32d",
+  "timestamp": "2026-11-30T03:05:48.529Z",
+  "artifactPath": "upgrades/side-effects/drift-profiler.md",
+  "artifactSha256": "b4c4659af9848c6440d46fea83d551a2bad3779151d53e040213788beb9a07ea",
+  "coveredFiles": [
+    "docs/specs/drift-profiler.eli16.md",
+    "src/commands/server.ts",
+    "src/core/SleepWakeDetector.ts",
+    "src/core/devGatedFeatures.ts",
+    "src/core/types.ts",
+    "src/data/feature-ladders.json",
+    "src/monitoring/DriftProfiler.ts",
+    "tests/unit/DriftProfiler.test.ts",
+    "tests/unit/SleepWakeDetector.test.ts",
+    "upgrades/next/drift-profiler.md",
+    "upgrades/side-effects/drift-profiler.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "signal-only diagnostic behind a dev-gated switch; reuses the existing async_hooks attributor; no block/allow surface, no state migration; a revert or the switch fully undoes it",
+  "eli16Path": "docs/specs/drift-profiler.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/drift-profiler.md",
+  "secondPass": "not-required",
+  "reviewerConcurred": null
+}

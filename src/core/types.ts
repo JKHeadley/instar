@@ -7146,6 +7146,31 @@ export interface MonitoringConfig {
     };
   };
   /**
+   * DriftProfiler — on an event-loop drift reported by SleepWakeDetector, watches ONE bounded
+   * window with async_hooks (the boot slow-callback attributor's method: no CPU profiler, no
+   * SIGPROF, no port) and appends the callbacks that held the loop, with their scheduling
+   * stacks (function names, shortened paths, line numbers only), to logs/drift-profiles.jsonl.
+   * Signal-only. DEV-GATED: `enabled` is OMITTED in ConfigDefaults so resolveDevAgentGate decides.
+   */
+  driftProfiler?: {
+    /** Live-on-dev / dark-fleet — OMITTED so resolveDevAgentGate decides. */
+    enabled?: boolean;
+    /** Drift (seconds) at or above which a window opens (default 5). */
+    thresholdSeconds?: number;
+    /** Watch window per drift, ms (default 60000). */
+    windowMs?: number;
+    /** A callback held at least this long is kept, ms (default 1000). */
+    thresholdMs?: number;
+    /** Minimum gap between windows, ms (default 600000). */
+    cooldownMs?: number;
+    /** Slow callbacks kept per window (default 25). */
+    maxReports?: number;
+    /** Summary lines kept in the file (default 200). */
+    maxLines?: number;
+    /** Byte cap per summary line (default 16384). */
+    maxLineBytes?: number;
+  };
+  /**
    * DegradedTmuxGuard (C) — signal-only watcher that raises ONE deduped agent-health
    * Attention item when the shared tmux server is degraded (slow sync calls / event-loop
    * stalls). NEVER kills the shared socket (operator-authorized refresh only). DEV-GATED +

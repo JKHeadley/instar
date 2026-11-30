@@ -168,6 +168,31 @@ export interface StallEvent {
   timestamp: string;
 }
 
+/**
+ * Emitted once for EVERY drift past the threshold, whatever it was classified as, right
+ * after the branch's own handling (its log line and any `stall`/`wake` emit). Signal-only
+ * and additive: it changes no classification and no existing event, and a throwing
+ * listener is swallowed so it can never break the detector. Consumers (the DriftProfiler)
+ * use it to react to drifts the classification branches only log.
+ */
+export type DriftClassification =
+  | 'cpu-block'
+  | 'in-flight-block'
+  | 'starvation-burst'
+  | 'load-starvation'
+  | 'recurring-starvation'
+  | 'wake-cooldown'
+  | 'wake';
+
+export interface DriftEvent {
+  /** Drift duration in seconds (the same rounded value the log line shows). */
+  seconds: number;
+  classification: DriftClassification;
+  cpuBusyRatio: number;
+  loadRatio: number;
+  timestamp: string;
+}
+
 export interface SuppressedWakeEvent {
   reason: WakeSuppressionReason;
   driftSeconds: number;
@@ -297,6 +322,7 @@ export class SleepWakeDetector extends EventEmitter {
           cpuBusyRatio,
           timestamp: new Date(now).toISOString(),
         } as StallEvent);
+        this.emitDrift('cpu-block', sleepDuration, cpuBusyRatio, loadRatio, now);
         return;
       }
 
@@ -335,6 +361,7 @@ export class SleepWakeDetector extends EventEmitter {
             cpuBusyRatio,
             timestamp: new Date(now).toISOString(),
           } as StallEvent);
+          this.emitDrift('in-flight-block', sleepDuration, cpuBusyRatio, loadRatio, now);
           return;
         }
       }
@@ -353,6 +380,7 @@ export class SleepWakeDetector extends EventEmitter {
           `[SleepWakeDetector] Drift ~${sleepDuration}s — consecutive drift #${this.consecutiveDrifts} ` +
             `(>= ${this.driftBurstSuppressFloor}) = starvation burst, suppressing wake`,
         );
+        this.emitDrift('starvation-burst', sleepDuration, cpuBusyRatio, loadRatio, now);
         return;
       }
 
@@ -363,6 +391,7 @@ export class SleepWakeDetector extends EventEmitter {
           `[SleepWakeDetector] Drift ~${sleepDuration}s under load ratio ${loadRatio.toFixed(2)} ` +
             `(> ${this.maxLoadRatio}) — treating as CPU starvation, suppressing wake`,
         );
+        this.emitDrift('load-starvation', sleepDuration, cpuBusyRatio, loadRatio, now);
         return;
       }
 
@@ -388,6 +417,7 @@ export class SleepWakeDetector extends EventEmitter {
             `${loadRatio.toFixed(2)} (> ${this.recentDriftLoadFloor}) — recurring CPU ` +
             `starvation, suppressing wake`,
         );
+        this.emitDrift('recurring-starvation', sleepDuration, cpuBusyRatio, loadRatio, now);
         return;
       }
 
@@ -403,6 +433,7 @@ export class SleepWakeDetector extends EventEmitter {
           `[SleepWakeDetector] Wake within cooldown ` +
             `(${now - this.lastEmittedWakeAtMs}ms < ${this.minWakeIntervalMs}ms) — suppressing duplicate recovery`,
         );
+        this.emitDrift('wake-cooldown', sleepDuration, cpuBusyRatio, loadRatio, now);
         return;
       }
 
@@ -412,8 +443,23 @@ export class SleepWakeDetector extends EventEmitter {
       if (this.wakeHistory.length > 100) this.wakeHistory.shift();
       this.lastEmittedWakeAtMs = now;
       this.emit('wake', event);
+      this.emitDrift('wake', sleepDuration, cpuBusyRatio, loadRatio, now);
     }, this.checkIntervalMs);
     this.interval.unref(); // Don't prevent process exit in CLI contexts
+  }
+
+  /** Emit the additive `drift` signal; a throwing listener never reaches the tick. */
+  private emitDrift(
+    classification: DriftClassification,
+    seconds: number,
+    cpuBusyRatio: number,
+    loadRatio: number,
+    now: number,
+  ): void {
+    if (this.listenerCount('drift') === 0) return;
+    try {
+      this.emit('drift', { seconds, classification, cpuBusyRatio, loadRatio, timestamp: new Date(now).toISOString() } as DriftEvent);
+    } catch { /* @silent-fallback-ok: signal-only event; a consumer fault must never break drift classification */ }
   }
 
   stop(): void {

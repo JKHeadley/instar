@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
-import { SleepWakeDetector } from '../../src/core/SleepWakeDetector.js';
+import { SleepWakeDetector, type DriftEvent } from '../../src/core/SleepWakeDetector.js';
 
 /**
  * SleepWakeDetector tests — timer drift-based sleep/wake detection.
@@ -165,5 +165,70 @@ describe('SleepWakeDetector', () => {
       const recentStats = detector.getStats(afterFirst);
       expect(recentStats.wakeCount).toBe(1);
     });
+  });
+});
+
+describe('SleepWakeDetector — additive drift event', () => {
+  beforeEach(() => vi.useFakeTimers({ now: new Date('2026-01-01T00:00:00Z') }));
+  afterEach(() => { vi.clearAllTimers(); vi.useRealTimers(); });
+
+  function make(load: number) {
+    let cpuMicros = 0;
+    const detector = new SleepWakeDetector({
+      checkIntervalMs: 1000,
+      driftThresholdMs: 5000,
+      minWakeIntervalMs: 0,
+      loadAvgProvider: () => [load, load, load],
+      cpuCountProvider: () => 1,
+      cpuUsageProvider: () => cpuMicros,
+    });
+    const drifts: DriftEvent[] = [];
+    const wakes: unknown[] = [];
+    const stalls: unknown[] = [];
+    detector.on('drift', (e: DriftEvent) => drifts.push(e));
+    detector.on('wake', (e) => wakes.push(e));
+    detector.on('stall', (e) => stalls.push(e));
+    detector.start();
+    const gap = (gapMs: number, cpuMs: number) => {
+      vi.setSystemTime(new Date(Date.now() + gapMs));
+      cpuMicros += cpuMs * 1000;
+      vi.advanceTimersByTime(1000);
+    };
+    return { detector, drifts, wakes, stalls, gap };
+  }
+
+  it('emits drift alongside a wake, and alongside a cpu-block stall', () => {
+    const { detector, drifts, wakes, stalls, gap } = make(0);
+    gap(10_000, 0);
+    expect(wakes).toHaveLength(1);
+    expect(drifts).toHaveLength(1);
+    expect(drifts[0].classification).toBe('wake');
+    expect(drifts[0].seconds).toBeGreaterThanOrEqual(8);
+    vi.advanceTimersByTime(1000); // on-time tick resets the burst counter
+    gap(12_000, 12_000);
+    expect(stalls).toHaveLength(1);
+    expect(drifts).toHaveLength(2);
+    expect(drifts[1].classification).toBe('cpu-block');
+    detector.stop();
+  });
+
+  it('emits drift for a branch that only logs (load starvation), with no wake', () => {
+    const { detector, drifts, wakes, gap } = make(4); // load ratio 4 > maxLoadRatio 1.5
+    gap(10_000, 0);
+    expect(wakes).toHaveLength(0);
+    expect(drifts).toHaveLength(1);
+    expect(drifts[0].classification).toBe('load-starvation');
+    detector.stop();
+  });
+
+  it('a throwing drift listener never breaks the detector or its wake event', () => {
+    const { detector, wakes, gap } = make(0);
+    detector.on('drift', () => { throw new Error('consumer fault'); });
+    expect(() => gap(10_000, 0)).not.toThrow();
+    expect(wakes).toHaveLength(1);
+    vi.advanceTimersByTime(1000);
+    gap(10_000, 0);
+    expect(wakes).toHaveLength(2);
+    detector.stop();
   });
 });

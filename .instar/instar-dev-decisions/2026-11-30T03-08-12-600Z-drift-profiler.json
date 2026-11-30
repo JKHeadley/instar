@@ -1,0 +1,143 @@
+{
+  "ts": "2026-11-30T03:08:12.600Z",
+  "slug": "drift-profiler",
+  "headCommit": "6ea9d63e22bb6aec29aa00c6c4ceaa240b136233",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "new capability: new exported class / subsystem added",
+    "new capability: new config key added"
+  ],
+  "belowFloor": true,
+  "files": 6,
+  "loc": 368,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/server.ts",
+      "src/core/SleepWakeDetector.ts",
+      "src/core/devGatedFeatures.ts",
+      "src/core/types.ts",
+      "src/data/feature-ladders.json",
+      "src/monitoring/DriftProfiler.ts"
+    ],
+    "addedLines": 368,
+    "deletedLines": 0
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "signal-only diagnostic behind a dev-gated switch; reuses the existing async_hooks attributor; no block/allow surface, no state migration; a revert or the switch fully undoes it",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-11-30T03-05-48-529Z-drift-profiler-ea063780.json",
+      "hash": "ee96ba66459d46ec548d38c93d553c023573c737",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/drift-profiler.md",
+      "hash": "4bccb1dc3c29618739cd34ffc2d38ad58534528a",
+      "stagedHash": "4bccb1dc3c29618739cd34ffc2d38ad58534528a"
+    },
+    "spec": null,
+    "template": "a33b7e354c2b936bb350305efddc4de1f6e1d658",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 51
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 522
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 231
+      },
+      "4. Signal vs authority compliance": {
+        "present": true,
+        "chars": 134
+      },
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 106
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 892
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 444
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 290
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 185
+      },
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 37
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 111
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 290
+      }
+    },
+    "secondPassStatus": "not-required",
+    "perFileLines": [
+      {
+        "path": "src/commands/server.ts",
+        "added": 5,
+        "deleted": 0,
+        "baseBlob": "1d2f4f9825d7ec502b24c192dd009c7bd6651f6d",
+        "stagedBlob": "051f6277a2b79ffdddaf74302ede5c8c5a5d2cac"
+      },
+      {
+        "path": "src/core/SleepWakeDetector.ts",
+        "added": 46,
+        "deleted": 0,
+        "baseBlob": "9bf89e3060bd6dc449e2c8650f63a6b0350d1686",
+        "stagedBlob": "1d3506720e005674f82270a9ed0b8736be73ddab"
+      },
+      {
+        "path": "src/core/devGatedFeatures.ts",
+        "added": 6,
+        "deleted": 0,
+        "baseBlob": "96ababdcfaf7ac6e51f964caba70652b1a74c40b",
+        "stagedBlob": "bffc4196be4ddb4032e826e0000997c6eccda18d"
+      },
+      {
+        "path": "src/core/types.ts",
+        "added": 25,
+        "deleted": 0,
+        "baseBlob": "8dce23e267657fe723521aefa8f998434976fb9b",
+        "stagedBlob": "3591e51a0b83aa209165a3a5f40a42b9d35a0dcc"
+      },
+      {
+        "path": "src/data/feature-ladders.json",
+        "added": 1,
+        "deleted": 0,
+        "baseBlob": "fee8a0fa9a079caf05145214b8739b6520366600",
+        "stagedBlob": "24e811dbc5b4892cdd571ccc3f96c3beead4e570"
+      },
+      {
+        "path": "src/monitoring/DriftProfiler.ts",
+        "added": 285,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "4ed653d2a9334475c491e3737028876c13e4f899"
+      }
+    ]
+  }
+}

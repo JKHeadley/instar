@@ -897,6 +897,12 @@ export const DEV_GATED_FEATURES: DevGatedFeature[] = [
     justification: 'Signal-only — it changes ONLY the stall-vs-wake classification of a drift, never blocks/rewrites a message and never takes a destructive action. Both-directions-safe via the 2× per-call-timeout TTL self-heal: a leaked marker is auto-reset so a real multi-minute sleep that began mid-op re-classifies as a wake once the TTL expires, and the observable staleMarker counter surfaces any self-heal. Every read fails closed (a marker-read error is treated as not-in-flight). No egress, no spend, no destructive action.',
   },
   {
+    name: 'driftProfiler',
+    configPath: 'monitoring.driftProfiler.enabled',
+    description: 'Drift profiler: when SleepWakeDetector reports an event-loop drift of 5 s or more, watches ONE 60 s window with async_hooks (the boot slow-callback attributor method: no CPU profiler, no SIGPROF, no port) and appends the callbacks that held the loop over 1 s, with their scheduling stacks, to logs/drift-profiles.jsonl.',
+    justification: 'Signal only: it never restarts, blocks, kills or alerts anything. One window at a time with a 10-minute cooldown, at most 25 callbacks per window, a capped line size and a file trimmed to the last 200 lines; only function names, shortened paths and line numbers are written, never arguments or values. It avoids the V8 CPU profiler because SIGPROF sampling crashed the live server (onnxruntime SME2).',
+  },
+  {
     name: 'tmuxResilienceLatencyGuard',
     configPath: 'monitoring.degradedTmuxGuard.enabled',
     description: 'tmux Event-Loop Resilience (C) — the DegradedTmuxGuard: a signal-only watcher that raises ONE deduped agent-health Attention item when the shared tmux server is degraded (slow sync calls / event-loop stalls). NEVER kills the shared socket.',

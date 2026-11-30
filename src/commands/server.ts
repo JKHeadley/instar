@@ -133,6 +133,7 @@ import { TopicReachabilityVerifier } from '../monitoring/TopicReachabilityVerifi
 import { probeTranscript } from '../monitoring/transcriptProber.js';
 import { SingleInstanceLock, installReleaseHandlers } from '../core/SingleInstanceLock.js';
 import { resolveDevAgentGate, resolveStateSyncStores } from '../core/devAgentGate.js';
+import { wireDriftProfiler } from '../monitoring/DriftProfiler.js';
 import { startBootSlowCallbackAttributor } from '../monitoring/BootSlowCallbackAttributor.js';
 import { resolveWriteAdmissionGate } from '../core/writeAdmissionGate.js';
 import { chiefOfStaffInboundVerdict, chiefOfStaffRefusalLine, chiefOfStaffRefusesInbound, makeChiefOfStaffGate, CHIEF_OF_STAFF_NO_OWNER_NOTICE } from '../core/chiefOfStaffOwner.js';
@@ -21516,6 +21517,10 @@ export async function startServer(options: StartOptions): Promise<void> {
     } catch (e) {
       console.error('  DegradedTmuxGuard wiring failed (non-fatal):', e instanceof Error ? e.message : String(e));
     }
+
+    // DriftProfiler — signal-only main-thread profile after an event-loop drift
+    // (dev-gated: monitoring.driftProfiler.enabled). Attached BEFORE start().
+    wireDriftProfiler(sleepWakeDetector, config);
 
     sleepWakeDetector.start();
 
