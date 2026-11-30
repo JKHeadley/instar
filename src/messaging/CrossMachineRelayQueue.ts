@@ -120,7 +120,7 @@ export class CrossMachineRelayQueue {
           // With no known key no refusal can verify, so there is no retry (today's behavior).
           expectedPeer: { machineId: machine, publicKeyPem: peerKey ?? '' },
           build: () => { this.deps.resignForAttempt(envelope); return { body: machineRelayBody(envelope) }; },
-          init: envelope.message.to.sessionGenerationRequired ? { redirect: 'manual' } : {},
+          init: envelope.message.to.sessionGenerationRequired ? { redirect: 'manual' as const } : {},
           attemptTimeoutMs: RELAY_ATTEMPT_TIMEOUT_MS,
           fetchImpl: (u, i) => this.fetchImpl(u, i),
         });
