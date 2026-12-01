@@ -1,0 +1,29 @@
+{
+  "version": 2,
+  "slug": "health-detail-authed",
+  "sessionId": "9e61051d-090e-4131-9a78-d2501f667661",
+  "timestamp": "2026-12-01T04:14:19.042Z",
+  "artifactPath": "upgrades/side-effects/health-detail-authed.md",
+  "artifactSha256": "aede013ac4a453ed9a7478619cc234d3c96de0217f65dac0c7b67a29c1885cf5",
+  "coveredFiles": [
+    "docs/eli16/health-check-authed-prompt.eli16.md",
+    "docs/specs/health-detail-authed.eli16.md",
+    "src/commands/init.ts",
+    "src/data/awareness/llm-error-classes.md",
+    "src/scaffold/templates/jobs/instar/health-check.md",
+    "src/server/routes.ts",
+    "tests/e2e/health-detail-authed-alive.test.ts",
+    "tests/unit/health-auth-gating.test.ts",
+    "tests/unit/health-llm-reliability-authed.test.ts",
+    "tests/unit/job-scripts/default-jobs-entries.test.ts",
+    "upgrades/next/health-detail-authed.md",
+    "upgrades/side-effects/health-detail-authed.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Prompt-text and awareness-text edits so the health-check job and an awareness example send the bearer token, plus the public health route keeps problem detail behind auth (SEC-130); re-land on current main with a whole-PR trace.",
+  "eli16Path": "docs/specs/health-detail-authed.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/health-detail-authed.md",
+  "secondPass": "not-required",
+  "reviewerConcurred": null
+}

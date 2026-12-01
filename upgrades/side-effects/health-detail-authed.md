@@ -38,3 +38,11 @@ The health-check job's prompt body (its narrator and rollback path) used to read
 
 ## Repair after Local Verify (2026-11-23)
 The full run failed `tests/e2e/health-detail-authed-alive.test.ts`. The test boots the real server with a stand-in session manager that had no `getCachedRunningSessions`, and the health route calls that first, so every `/health` read in the test errored before reaching the checks. The stand-in now has it, the same way the other end-to-end tests that read `/health` set it up (for example `internal-llm-component-reliability-lifecycle`). The route change is unchanged. The end-to-end file is not run by hand on the M5 (standing rule); Local Verify runs it. The branch was also brought up to date with main.
+
+## Re-land on current main (2026-11-30)
+- The hosted decision-audit check failed on head 5b3d545a6, a merge of main made on 29 November. The PR changes `src/scaffold/templates/jobs/instar/health-check.md` (the health-check job prompt that sends the bearer token), but its decision-audit record did not list that path. Current main merged in cleanly, and this commit carries a fresh whole-PR trace, so the record now covers every changed path.
+- No behaviour change.
+- Run on the merged tree through the M5 test wrapper:
+  - typecheck clean;
+  - the hook's direct selection under `vitest.push.config.ts` (`health-auth-gating`, `health-llm-reliability-authed`, `job-scripts/default-jobs-entries`) and the 4 rule tests: 7 files, 303 tests passed;
+  - `tests/e2e/health-detail-authed-alive.test.ts`: 1 test passed.
