@@ -60,7 +60,14 @@ export function readRosterHistorySnapshot(stateDir: string, warn?: (file: string
     const before = identity();
     let text = ''; let unreadableFiles = 0;
     for (const f of rosterHistoryFiles(stateDir)) {
-      try { text += fs.readFileSync(f, 'utf8'); if (text.length > 0 && !text.endsWith('\n')) text += '\n'; } catch (err) { unreadableFiles++; warn?.(f, err); }
+      try {
+        text += fs.readFileSync(f, 'utf8');
+        if (text.length > 0 && !text.endsWith('\n')) text += '\n';
+      } catch (err) {
+        /* @silent-fallback-ok: the snapshot reports unreadable files explicitly to callers */
+        unreadableFiles++;
+        warn?.(f, err);
+      }
     }
     last = { text, unreadableFiles };
     if (identity() === before) return { ...last, unstable: false };

@@ -65,3 +65,5 @@ Revert the commit, or leave the switch off. An existing history file is inert.
 
 ## Same-day retry after an incomplete run (spec amended in this PR)
 The writer allows one retry the same day when the first run was incomplete, so at most two usable (fully written) runs per date, and none after a complete one. A torn write does not count, and the reader ignores it. After a restart, runs are counted from the current file and the newest archive, so a rotation cannot reopen a day. Without it, a passing problem in the first tick of a day would use the day up and slow the three-complete-runs graduation. The reader is unchanged: its winner rule already picks a complete run over an incomplete one for the same date. This came from the fresh no-context reviewer's should-fix on PR 4112. The Chief of Staff asked for that should-fix to land before merge. The spec's "Who writes, and when" paragraph is amended in this same PR, so the spec and the code agree.
+
+The follow-up commit documents the existing unreadable-file count in the snapshot reader. It changes no runtime behavior. All five silent-fallback rule checks passed at the existing limit.
