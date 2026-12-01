@@ -11,3 +11,7 @@ If you run more than one test machine, a slower one can finish its checks instea
 ## Summary of New Capabilities
 
 Per-peer `deadlineScale` (1 to 2) and `busyLoadPerCore` (1 to 8) on Local Verify peer entries; a processor-idle busy reading at the peer seam (`machine-busy-cpu`, `machine-saturated`); the `takesWorkWhenBusy` opt-in no longer reaches a saturated, impaired or offline machine, and such a peer is never a tie-breaker; signed peer records carry `effectiveLimits`, checked on import (`peer-record-scale-mismatch`); one `peer-fit-decision` audit row per opt-in admission or refusal at reserve, replacing #4144's `peer-busy-allowed` event.
+
+## Evidence
+
+Reproduction: the controlled peer-fit case in tests/unit/local-verify-peer-deadline-scale.test.ts gives a machine a fresh processor-idle window of 50% and a load average of 4 per core. The previous load-average rule reports machine-busy for those inputs. The new peer rule reports available capacity, while a fresh window at 15% idle still reports machine-busy-cpu. The same test file checks coordinator restart holds of 66 minutes at scale 1 and 126 minutes at scale 2. We have yet to measure how often disk work raises the load average on the live fleet.
