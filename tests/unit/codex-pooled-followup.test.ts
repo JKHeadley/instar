@@ -4,6 +4,14 @@ import os from 'node:os';
 import path from 'node:path';
 import { codexFollowupFixture } from '../helpers/codexFollowupFixture.js';
 
+// Answer the fixture's two tmux environment reads in-process; every other
+// child_process call is real (see tests/helpers/codexFollowupTerminal.ts).
+vi.mock('node:child_process', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('node:child_process')>();
+  const { withCodexFollowupTerminal } = await import('../helpers/codexFollowupTerminal.js');
+  return withCodexFollowupTerminal(actual);
+});
+
 let fixture: ReturnType<typeof codexFollowupFixture> | undefined;
 afterEach(() => { vi.restoreAllMocks(); fixture?.cleanup(); fixture = undefined; });
 

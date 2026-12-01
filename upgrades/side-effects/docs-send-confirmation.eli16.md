@@ -1,0 +1,5 @@
+When readers send comments from a document in their browser, the button now shows that it is sending and then changes to Sent. The new-comment count goes to zero, while the discussion stays available in the document. If a reply is lost and the reader retries the same comments from the same browser, it reuses the same request so the conversation does not receive a second notification.
+
+The confirmation sits beside the button where the reader is already looking. It names the conversation when the browser knows the name. The count describes new comments that still need to be sent. It leaves the open threads in place, so readers can answer them or resolve them later.
+
+The browser records the request before sending and reuses it if the same attempt needs another try. If the browser cannot read its saved record, it asks the reader to check the original conversation first. A fresh comment is a new send. The Mac and iPhone have their own send controls and follow their own verification and release.

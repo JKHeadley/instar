@@ -1,0 +1,30 @@
+{
+  "version": 2,
+  "slug": "cos-lease-verify-newest-first",
+  "sessionId": "7aa05388-4869-49b6-9ee6-267f220e6d7a",
+  "timestamp": "2026-11-29T20:28:45.993Z",
+  "artifactPath": "upgrades/side-effects/cos-lease-verify-newest-first.md",
+  "artifactSha256": "69c75d765ee275e18eb4862a6cd8ce4e7f1389e7d36353db4f7df96fe809e59a",
+  "coveredFiles": [
+    ".instar/instar-dev-decisions/2026-11-29T19-34-29-094Z-cos-lease-verify-newest-first.json",
+    ".instar/instar-dev-decisions/2026-11-29T19-39-17-476Z-cos-lease-verify-newest-first.json",
+    ".instar/instar-dev-decisions/2026-11-29T20-27-34-789Z-cos-lease-verify-newest-first.json",
+    ".instar/instar-dev-decisions/2026-11-29T20-28-32-806Z-cos-lease-verify-newest-first.json",
+    "docs/specs/cos-lease-verify-newest-first.eli16.md",
+    "src/commands/server.ts",
+    "src/core/ChiefOfStaffStore.ts",
+    "src/core/backupSnapshotJob.ts",
+    "src/server/routes.ts",
+    "tests/unit/ChiefOfStaffStore.test.ts",
+    "tests/unit/manual-backup-off-thread.test.ts",
+    "upgrades/next/cos-lease-verify-newest-first.md",
+    "upgrades/side-effects/cos-lease-verify-newest-first.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Small reversible fixes for two confirmed Studio freeze causes: the Chief of Staff lease check verifies newest renewals first (identical result), and POST /backups copies in the existing backup worker. A revert fully undoes both.",
+  "eli16Path": "docs/specs/cos-lease-verify-newest-first.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/cos-lease-verify-newest-first.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

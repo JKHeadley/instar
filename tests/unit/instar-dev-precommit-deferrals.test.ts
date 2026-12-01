@@ -89,6 +89,12 @@ describe('instar-dev pre-commit — orphan deferrals enforcement', () => {
       { recursive: true },
     );
     fs.copyFileSync(HOOK_SCRIPT, path.join(sandbox, 'scripts', 'instar-dev-precommit.js'));
+    const convergeScripts = path.join('skills', 'spec-converge', 'scripts');
+    fs.mkdirSync(path.join(sandbox, convergeScripts), { recursive: true });
+    fs.copyFileSync(
+      path.join(path.dirname(HOOK_SCRIPT), '..', convergeScripts, 'related-work-preflight.mjs'),
+      path.join(sandbox, convergeScripts, 'related-work-preflight.mjs'),
+    );
     // audit-convergence-enforcement §2: the hook now imports these two sibling
     // scripts — copy them so the sandbox hook resolves its imports.
     fs.copyFileSync(path.join(path.dirname(HOOK_SCRIPT), 'write-audit-convergence.mjs'), path.join(sandbox, 'scripts', 'write-audit-convergence.mjs'));
@@ -119,10 +125,30 @@ describe('instar-dev pre-commit — orphan deferrals enforcement', () => {
     const fm = (opts.omitParentPrinciple || /^\s*parent-principle\s*:/m.test(opts.specFrontmatter))
       ? opts.specFrontmatter
       : `${opts.specFrontmatter}\nparent-principle: "Structure beats Willpower"`;
-    fs.writeFileSync(
-      path.join(sandbox, specRel),
-      `---\n${fm}\n---\n\n${opts.specBody}\n`,
-    );
+    const evidence = {
+      observedAt: '2026-11-24T22:00:00Z',
+      paths: ['src/touched.ts'],
+      keywords: ['fixture'],
+      mergedLookbackHours: 48,
+      sources: Object.fromEntries(
+        ['open-projects', 'open-specs', 'open-prs', 'recently-merged-prs', 'project-registry'].map(source => [
+          source,
+          { coverage: 'checked', evidence: 'Sandbox fixture checked', locator: 'evidence:sandbox', matchCount: 0, matches: [] },
+        ]),
+      ),
+    };
+    const body = ['',
+      opts.specBody,
+      '',
+      '## Related work',
+      '',
+      '```related-work-json',
+      JSON.stringify(evidence),
+      '```',
+      '',
+    ].join('\n');
+    const overlapDigest = crypto.createHash('sha256').update(body).digest('hex');
+    fs.writeFileSync(path.join(sandbox, specRel), `---\n${fm}\nrelated-work-review-sha256: ${overlapDigest}\n---\n${body}`);
     // ELI16 sibling — hook requires it to be staged with the spec.
     fs.writeFileSync(
       path.join(sandbox, eli16Rel),
@@ -163,6 +189,38 @@ describe('instar-dev pre-commit — orphan deferrals enforcement', () => {
     });
     const result = await runHook(process.env, sandbox);
     expect(result.status).toBe(0);
+  });
+
+  // docs/specs/judgment-call-rating.md → Change 1, the Tier 2+ call site (after Step 5).
+  it('a passing Tier 2+ record carries the judgment block, with the spec and the validated trace', async () => {
+    const { specPath, artifactPath, tracePath } = stageFixture({
+      specFrontmatter: 'title: Clean spec\nslug: fixture\napproved: true\nreview-convergence: tactical\neli16-overview: x.md',
+      specBody: 'Everything is in scope and ships in this PR. Done.',
+    });
+    const reportRel = 'docs/specs/reports/fixture-convergence.md';
+    fs.mkdirSync(path.join(sandbox, 'docs', 'specs', 'reports'), { recursive: true });
+    fs.writeFileSync(path.join(sandbox, reportRel), '# Convergence report\n');
+    execFileSync('git', ['add', reportRel], { cwd: sandbox });
+    const result = await runHook(process.env, sandbox);
+    expect(result.status).toBe(0);
+    const dir = path.join(sandbox, '.instar', 'instar-dev-decisions');
+    const [file] = fs.readdirSync(dir).filter((f) => f.endsWith('.json'));
+    const entry = JSON.parse(fs.readFileSync(path.join(dir, file), 'utf8'));
+    expect(entry.verdict).toBe('pass');
+    expect('headCommit' in entry).toBe(true);
+    const j = entry.judgment;
+    expect(j.error).toBeUndefined();
+    expect(j.tierReasoning).toBe('missing');
+    expect(j.trace.path).toBe(tracePath);
+    expect(j.traceDiffers).toBe(false);
+    expect(j.artifact.path).toBe(artifactPath);
+    expect(j.artifact.stagedHash).toBe(execFileSync('git', ['rev-parse', `:${artifactPath}`], { cwd: sandbox, encoding: 'utf8' }).trim());
+    expect(j.spec.path).toBe(specPath);
+    expect(j.spec.staged).toBe(true);
+    expect(j.spec.stagedHash).toBe(execFileSync('git', ['rev-parse', `:${specPath}`], { cwd: sandbox, encoding: 'utf8' }).trim());
+    expect(j.spec.convergenceReport).toEqual({ path: reportRel, stagedHash: execFileSync('git', ['rev-parse', `:${reportRel}`], { cwd: sandbox, encoding: 'utf8' }).trim() });
+    expect(j.secondPassStatus).toBe('unknown');
+    expect(j.perFileLines.map((l: { path: string }) => l.path)).toEqual(['src/touched.ts']);
   });
 
   it('Step 7.6 (Constitutional Traceability): blocks a spec with no parent-principle', async () => {

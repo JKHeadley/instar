@@ -1,0 +1,104 @@
+/**
+ * Feature-is-alive proof for the project roster shadow inventory (docs/specs/project-roster-shadow-inventory.md):
+ * an AgentServer booted on its production path answers GET /projects/roster-inventory with a real join, and
+ * reports the roster as off when no Chief of Staff loop is wired.
+ */
+import { describe, it, expect, afterAll } from 'vitest';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import request from 'supertest';
+import { AgentServer } from '../../src/server/AgentServer.js';
+import { StateManager } from '../../src/core/StateManager.js';
+import { createMockSessionManager } from '../helpers/setup.js';
+import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
+import type { InstarConfig } from '../../src/core/types.js';
+import { ChiefOfStaffLoop, CHIEF_OF_STAFF_LOOP_DEFAULTS, clampLoopConfig, type ChiefOfStaffLoopDeps } from '../../src/core/ChiefOfStaffLoop.js';
+import { chiefOfStaffRecordStoreSchema, buildBindingPut, type UnionEntry } from '../../src/core/ChiefOfStaffStore.js';
+import type { HlcTimestamp } from '../../src/core/HybridLogicalClock.js';
+import { InitiativeTracker } from '../../src/core/InitiativeTracker.js';
+
+const CK = 'telegram:144901';
+const servers: AgentServer[] = [];
+const dirs: string[] = [];
+afterAll(async () => {
+  for (const s of servers) await s.stop();
+  for (const d of dirs) SafeFsExecutor.safeRmSync(d, { recursive: true, force: true, operation: 'tests/e2e/project-roster-inventory-alive.test.ts' });
+});
+
+let folds = 0;
+function loopWithOneProject(version: () => string | null = () => 'v1'): ChiefOfStaffLoop {
+  const entries: UnionEntry[] = []; let clock = 1; let seq = 0;
+  const emit = (recordKey: string, build: (hlc: HlcTimestamp, origin: string) => Record<string, unknown> | null) => {
+    const hlc: HlcTimestamp = { physical: ++clock, logical: 0, node: 'm_e2e' };
+    const data = build(hlc, 'm_e2e'); if (!data) return { outcome: 'dropped' };
+    const v = chiefOfStaffRecordStoreSchema.validate(data, { countDroppedField: () => {}, countJailReject: () => {} } as never);
+    if (!v) return { outcome: 'dropped:schema' };
+    entries.push({ data: { ...v, recordKey, hlc, op: 'put', origin: 'm_e2e' }, origin: 'm_e2e' }); return { outcome: 'emitted', seq: ++seq };
+  };
+  const cfg = clampLoopConfig({ ...CHIEF_OF_STAFF_LOOP_DEFAULTS });
+  const deps: ChiefOfStaffLoopDeps = {
+    now: () => Date.now(), machineId: 'm_e2e', enabled: () => true, holdsLease: () => true, config: () => cfg,
+    journal: { emit, loadUnion: () => entries.slice(), loadUnionCompleteReadOnly: () => { folds++; return entries.slice(); }, creationSourceVersion: version, awaitDurable: async () => {} },
+    verifyRenewal: () => true,
+    gather: async () => ({ conversationKey: CK, items: [{ id: 'run', source: 'run', ageMs: 1000, value: 'x', unknown: false }], netDiffLines: 0, mergedPrsSinceLastCheck: 0, doneItems: { pr: 'fail' }, liveSession: false, conversationTail: [], lastOwnerMessageAt: null, lastAgentMessageAt: null, overdueCommitments: 0 }),
+    judge: async () => ({ verdict: 'moving', citedIds: ['run'], reason: 'The PR is in review.' }),
+    protocol: { claim: async () => ({ outcome: 'started', runId: 'r' }), standDown: () => null, settleOpenIntent: async () => 'lost', operatorLeaseLive: () => true } as unknown as ChiefOfStaffLoopDeps['protocol'],
+    mirrorInitiativeStatus: () => {}, sendNote: async () => {}, sendImmediate: async () => {}, statusUrl: () => null, localHour: () => 3,
+  };
+  emit(`binding:${CK}`, buildBindingPut({ conversationKey: CK, goal: 'Rows that say something.', checkCadenceHours: 24, doneDefinition: [{ id: 'pr', kind: 'deterministic', text: 'PR merged' }, { id: 'feel', kind: 'judgment', text: 'Feels right' }], linked: { repos: ['o/r'], branches: ['b'] }, confirmedBy: 'owner', confirmedAt: new Date().toISOString() } as never));
+  return new ChiefOfStaffLoop(deps);
+}
+
+async function boot(chiefOfStaffLoop: ChiefOfStaffLoop | null) {
+  const dir = fs.mkdtempSync(path.join(process.env.TMPDIR ?? os.tmpdir(), 'roster-inv-e2e-'));
+  dirs.push(dir);
+  const stateDir = path.join(dir, '.instar');
+  for (const d of ['state/sessions', 'state/jobs', 'logs']) fs.mkdirSync(path.join(stateDir, d), { recursive: true });
+  fs.writeFileSync(path.join(stateDir, 'config.json'), '{}');
+  const config = {
+    projectName: 'roster-inv-e2e', projectDir: dir, stateDir, port: 0, authToken: 'e2e-token', developmentAgent: true,
+    sessions: { claudePath: '/usr/bin/echo', maxSessions: 1, defaultMaxDurationMinutes: 30, protectedSessions: [], monitorIntervalMs: 5_000 },
+    scheduler: { enabled: false, jobsFile: '', maxParallelJobs: 1 }, messaging: [], updates: {},
+  } as unknown as InstarConfig;
+  const sessionManager = createMockSessionManager() as any;
+  sessionManager.on = () => undefined;
+  const initiativeTracker = new InitiativeTracker(stateDir);
+  await initiativeTracker.create({ id: 'momentum', kind: 'project', title: 'Project Momentum', description: 'd', phases: [{ id: 'p', name: 'P' }] });
+  await initiativeTracker.update('momentum', { telegramTopicId: CK.slice('telegram:'.length) });
+  const server = new AgentServer({ config, sessionManager, state: new StateManager(stateDir), chiefOfStaffLoop, initiativeTracker } as never);
+  servers.push(server);
+  return server.getApp();
+}
+
+describe('project roster inventory — production wiring', () => {
+  it('is alive: the route is mounted before /projects/:id and answers a real join', async () => {
+    const app = await boot(loopWithOneProject());
+    const r = await request(app).get('/projects/roster-inventory').set('Authorization', 'Bearer e2e-token').set('X-Instar-AgentId', 'roster-inv-e2e');
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    expect(r.body.authority).toBe('none');
+    expect(r.body.coverage.roster.state).toBe('current');
+    expect(r.body.coverage.registry.state).toBe('current');
+    expect(r.body.complete).toBe(true);
+    expect(r.body.rows.some((x: { conversationKey: string; class: string }) => x.conversationKey === CK && x.class === 'both')).toBe(true);
+  });
+
+  it('reports the roster off when no Chief of Staff loop is wired', async () => {
+    const app = await boot(null);
+    const r = await request(app).get('/projects/roster-inventory').set('Authorization', 'Bearer e2e-token').set('X-Instar-AgentId', 'roster-inv-e2e');
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    expect(r.body.coverage.roster).toEqual({ state: 'off', reason: 'chief-of-staff-off' });
+    expect(r.body.complete).toBe(false);
+  });
+
+  it('the roster read is unavailable while a write waits to become durable, or when the stream changes mid-read', () => {
+    expect(loopWithOneProject(() => null).rosterBindingsComplete()).toBeNull();
+    let n = 0;
+    expect(loopWithOneProject(() => `v${n++}`).rosterBindingsComplete()).toBeNull();
+    const steady = loopWithOneProject(() => 'v1');
+    const start = folds;
+    expect(steady.rosterBindingsComplete()).toHaveLength(1);
+    expect(steady.rosterBindingsComplete()).toHaveLength(1);
+    expect(folds - start).toBe(1); // the second read at the same version reuses the fold
+  });
+});

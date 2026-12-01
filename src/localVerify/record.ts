@@ -60,6 +60,8 @@ export interface LocalVerifyRecord {
    * concurred and whose coveredFiles include every flagged path. Absent = none found.
    */
   independentReview?: { trace: string; concurred: true };
+  /** fix-classification §4: the switched-off set, main against the merge tree. Absent counts as unmeasurable. */
+  switchedOff?: { status: 'measured' | 'unmeasurable'; added: string[]; left: string[] };
   /**
    * 'main' for a post-merge verify of `main` itself (piece 3a): pr is 0, headSha == baseSha,
    * and the record never enters the PR index or journal (it feeds main health only).
@@ -321,6 +323,11 @@ export function validateRecord(r: unknown): { ok: true; record: LocalVerifyRecor
     const named = Array.isArray(x.failedFiles) ? x.failedFiles as unknown[] : [];
     if (!Array.isArray(x.rerunCutOff) || x.rerunCutOff.length < 1 || x.rerunCutOff.length > named.length
       || new Set(x.rerunCutOff).size !== x.rerunCutOff.length || !x.rerunCutOff.every((f) => typeof f === 'string' && named.includes(f))) errors.push('rerunCutOff');
+  }
+  if (x.switchedOff !== undefined) {
+    const so = x.switchedOff as Record<string, unknown> | null;
+    const keys = (v: unknown) => Array.isArray(v) && v.every((k) => typeof k === 'string');
+    if (!so || typeof so !== 'object' || (so.status !== 'measured' && so.status !== 'unmeasurable') || !keys(so.added) || !keys(so.left)) errors.push('switchedOff');
   }
   if (x.independentReview !== undefined) {
     const ir = x.independentReview as Record<string, unknown> | null;

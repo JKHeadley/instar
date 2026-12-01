@@ -79,6 +79,7 @@ import type { HelperGitHubReader, HostTreeSource } from './hostTree.js';
 import { headRefusal, judgeInstallInputs, readInstallInputs, treeHasNodeModules } from './acceptance.js';
 import { HelperDryRunStore, dryRunLaneProven, type SandboxImageIdentity } from './dryRunRecord.js';
 import { HelperPackageIndex } from './packageCache.js';
+import { isPeerDraining } from '../peerDrain.js';
 
 export interface HelperServiceDeps {
   /** Live, parsed setting; null = disabled (routes 404). */
@@ -308,6 +309,8 @@ export class HelperService {
 
   enabled(): boolean { return this.d.config() !== null; }
   paused(): boolean { return readHelperPaused(this.d.stateDir); }
+  /** docs/specs/local-verify-peer-drain.md: a slice is running or waiting here (the drain route's `localBusy`). */
+  busyNow(): boolean { return !!this.current || this.queue.length > 0 || !!this.pendingPrep; }
 
   /** Pause stops current work at once (and the sandbox); resume only allows new work. */
   async setPaused(paused: boolean, by: string): Promise<void> {
@@ -473,6 +476,12 @@ export class HelperService {
     if (!this.d.signer) return this.refuse('no-signer', 503);
     if (!this.d.driver) return this.refuse('no-sandbox', 503);
     if (this.paused()) return this.refuse('paused', 409);
+    // docs/specs/local-verify-peer-drain.md D2.3: a drained machine takes no new slice (a preparation
+    // included). The borrowing coordinator treats owner-busy as "not now". Queued slices still finish.
+    if (isPeerDraining(this.d.stateDir, this.now())) {
+      this.audit({ event: 'peer-drain-refused', kind: 'helper-slice', attemptId: req.attemptId });
+      return { status: 200, body: this.answer(req, 'owner-busy') };
+    }
     // E: a slice states its budget, and it is at most its lane's (60 s for integration and end-to-end, 10 s for unit).
     if (!req.prepare && req.budgetMs > sliceBudgetMs(req.lane)) return this.refuse('budget-over-limit');
     // C item 1: the base commit is merged.
@@ -494,6 +503,12 @@ export class HelperService {
     if (known) return this.refuseAccept(known);
     if (this.holdOff.holding(this.now())) await this.sampleDuringHoldOff();
     if (this.holdOff.holding(this.now())) return { status: 200, body: this.answer(req, 'owner-busy') };
+    // The awaits above (GitHub reads, the hold-off sample) can take seconds: a drain written meanwhile still wins.
+    // What follows is synchronous up to the acceptance.
+    if (isPeerDraining(this.d.stateDir, this.now())) {
+      this.audit({ event: 'peer-drain-refused', kind: 'helper-slice', attemptId: req.attemptId, at: 'after-checks' });
+      return { status: 200, body: this.answer(req, 'owner-busy') };
+    }
     if (req.prepare) return this.acceptPrepare(req);
     return this.acceptSlice(req, cfg);
   }

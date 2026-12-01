@@ -22,8 +22,8 @@ import { resolveOwnerNeedsWaitIdentity } from './ChiefOfStaffWaitCards.js';
 import crypto from 'node:crypto';
 import {
   foldBindingState, foldProjectCheckState, deriveLeaseExpiry, foldIntentState, latestPerKey,
-  buildOwnerNeedsCompletion, buildOwnerNeedsWithdrawal, findOwnerNeedsCompletion, findOwnerNeedsWithdrawal, ownerNeedsCompletionRecordKey, type OwnerNeedsCompletionReceipt, type CheckEventInput, buildCheckEvent, buildLastTick, buildLifecycleEvent, buildOwnerPauseEvent, buildOwnerItemCheckEvent, buildCheckRequestedEvent, doneItemCheckRef, hlcKey, compareHlc, ownerPauseEventForAsk, unknownLifecycleEvents, buildRenewal,
-  type BindingState, type OwnerPauseRecord, OWNER_PAUSE_FIELD_MAX, OWNER_PAUSE_QUOTE_MAX, type ProjectCheckState, type CosVerdict, type UnionEntry, type IntentState, foldLastTicks, foldTreeState, type TreeNode, buildTreePut, foldNoteState, buildNoteSent, trailingUnknownChecks, noteRecordKey, buildBindingPut } from './ChiefOfStaffStore.js';
+  buildCheckEvent, buildLastTick, buildLifecycleEvent, buildOwnerPauseEvent, buildOwnerItemCheckEvent, buildCheckRequestedEvent, doneItemCheckRef, hlcKey, compareHlc, ownerPauseEventForAsk, unknownLifecycleEvents, buildRenewal, buildOwnerNeedsCompletion, buildOwnerNeedsWithdrawal, findOwnerNeedsCompletion, findOwnerNeedsWithdrawal, ownerNeedsCompletionRecordKey, type OwnerNeedsCompletionReceipt, type CheckEventInput,
+  type BindingState, type OwnerPauseRecord, OWNER_PAUSE_FIELD_MAX, OWNER_PAUSE_QUOTE_MAX, type ProjectCheckState, type CosVerdict, type UnionEntry, type IntentState, foldLastTicks, foldTreeState, foldTreeRecords, type TreeNode, type TreeRecord, buildTreePut, foldNoteState, buildNoteSent, trailingUnknownChecks, noteRecordKey, buildBindingPut } from './ChiefOfStaffStore.js';
 import type { HlcTimestamp } from './HybridLogicalClock.js';
 import { composePauseAsk, type OwnerPauseSource } from './cosOwnerPauseSource.js';
 import type { ChiefOfStaffActionProtocol, CosProtocolOutcome } from './ChiefOfStaffActionProtocol.js';
@@ -590,6 +590,13 @@ export class ChiefOfStaffLoop {
     try { return foldTreeState(this.unionMemo()); } catch { /* @silent-fallback-ok: an unreadable union draws no tree; the loop health shows lastError on its next tick */ return new Map(); }
   }
 
+  /** The live tree records with the HLC and origin of each winning write (the graph import, work-front-doors §3.1).
+   *  Null when the union is unreadable, so a caller can tell "no tree" from "could not read it". Read fresh, not memoized:
+   *  the importer re-checks a record under the graph lock just before it writes. */
+  treeRecords(): TreeRecord[] | null {
+    try { return foldTreeRecords(this.d.journal.loadUnion()); } catch { /* @silent-fallback-ok: an unreadable union imports nothing; the importer reports tree-unreadable */ return null; }
+  }
+
   /**
    * Bound project goals by conversation key, or null when the journal could not be read. A read that fails
    * CLOSED: "no projects" must never be inferred from an unreadable journal (conversation-groups-phone §3,
@@ -670,6 +677,39 @@ export class ChiefOfStaffLoop {
     const snapshot = this.readOwnerNeedsRecord((union) => new Set(boundProjects(union).map((project) => project.conversationKey)));
     return snapshot.available ? snapshot.record : null;
   }
+
+  /**
+   * The confirmed, non-closed bindings from a complete, non-flushing read, or null when that read is
+   * unavailable or incomplete (project-roster-shadow-inventory spec). Unlike projectsSummary(), which
+   * reads the stream's tail and answers [] on failure, a null here can never be mistaken for an empty roster.
+   */
+  rosterBindingsComplete(): Array<{ conversationKey: string; initiativeId: string | null; bindingHlc: unknown; goal: string; title: string }> | null {
+    // Bracket the fold with the journal's source version: a write waiting to become durable makes the
+    // version null, and a stream that changes during the fold makes the two versions differ. Either way
+    // the answer is unavailable, never a roster missing the newest binding. The fold is cached per version.
+    const versionOf = this.d.journal.creationSourceVersion;
+    // Without a version hook a fold cannot be proven current, so the roster is unavailable rather than unversioned.
+    if (typeof versionOf !== 'function') return null;
+    let before: string | null = null;
+    try { before = versionOf.call(this.d.journal); } catch { before = null; }
+    if (before === null) return null;
+    if (this.rosterCache && this.rosterCache.version === before) return this.rosterCache.rows.slice();
+    const snapshot = this.readOwnerNeedsRecord((union) => boundProjects(union).map((p) => ({
+      conversationKey: p.conversationKey,
+      initiativeId: typeof p.initiativeId === 'string' ? p.initiativeId : null,
+      bindingHlc: p.binding.bindingHlc ?? null,
+      goal: p.goal,
+      title: this.label(p),
+    })));
+    if (!snapshot.available) return null;
+    const rows = snapshot.record ?? [];
+    let after: string | null = null;
+    try { after = versionOf.call(this.d.journal); } catch { after = null; }
+    if (after === null || after !== before) return null;
+    this.rosterCache = { version: before, rows };
+    return rows.slice();
+  }
+  private rosterCache: { version: string; rows: Array<{ conversationKey: string; initiativeId: string | null; bindingHlc: unknown; goal: string; title: string }> } | null = null;
 
   /** §5: one row per bound project (no evidence text; titles are the owner's). */
   projectsSummary(): Array<{ conversationKey: string; goal: string; title: string; lastVerdict: CosVerdict | null; lastCheckAt: string | null; nextCheckAt: string | null; restartsWithoutProgress: number; parked: boolean; breakerTripped: boolean; nextActionAllowedAt: string | null; pausedBy: { who: string; at: string; quote: string; messageRef: string } | null }> {

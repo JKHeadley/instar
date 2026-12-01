@@ -1,0 +1,18 @@
+{
+  "version": 2,
+  "slug": "design-feedback-origin-record",
+  "sessionId": "47434cda-933d-437a-b0cf-921073805830",
+  "timestamp": "2026-11-29T17:20:54.891Z",
+  "artifactPath": "upgrades/side-effects/design-feedback-origin-record.md",
+  "artifactSha256": "a912e9b3159150d9ab755f67016710e18d5504ff66c4668044dff7b5c1e61a7d",
+  "specPath": "docs/specs/design-standard-enforcement.md",
+  "coveredFiles": [
+    "docs/design-feedback/DF-0001-accounts-usage-mac-vs-web.md",
+    "upgrades/side-effects/design-feedback-origin-record.md"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "Whole-PR trace after merging main 8008f2402 (parent 3685 merged) into the PR, applying the two Design Standards wording rulings, and recording a fresh independent Codex reviewer on the exact merged tree; documentation only, no product code.",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}
