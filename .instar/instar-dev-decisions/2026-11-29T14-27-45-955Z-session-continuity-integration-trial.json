@@ -1,0 +1,65 @@
+{
+  "ts": "2026-11-29T14:27:45.955Z",
+  "slug": "session-continuity-integration-trial",
+  "headCommit": "73d5e8efd484bf70f607d17f764847cc554070c4",
+  "suggestedTier": 1,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 1,
+  "loc": 18,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/scheduler/JobScheduler.ts"
+    ],
+    "addedLines": 18,
+    "deletedLines": 0
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Dark per-job trial for one scheduled job behind a disabled setting; ledger attribution gated per job so nothing changes while settings are off; a revert undoes it",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-11-29T14-27-07-987Z-session-continuity-integration-trial-151c8811.json",
+      "hash": "f7adb187d051b76a9c001654dd449b0f4313c2f5",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/session-continuity-integration-trial.md",
+      "hash": "5839acafcfad9b86b3f11d4f56a2cfe06ec1c53b",
+      "stagedHash": "5839acafcfad9b86b3f11d4f56a2cfe06ec1c53b"
+    },
+    "spec": null,
+    "template": "a33b7e354c2b936bb350305efddc4de1f6e1d658",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "Second-pass review": {
+        "present": true,
+        "chars": 340
+      }
+    },
+    "secondPassStatus": "required-not-concurred",
+    "perFileLines": [
+      {
+        "path": "src/scheduler/JobScheduler.ts",
+        "added": 18,
+        "deleted": 0,
+        "baseBlob": "a2383d97d7ded528727865ca3287cb70aa903fe2",
+        "stagedBlob": "2a12e8b7790084c39733d6104cb88a1d69ea5a96"
+      }
+    ]
+  }
+}
