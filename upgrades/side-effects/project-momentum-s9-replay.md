@@ -322,3 +322,9 @@ Reviewer: an independent subagent with no author context. It was the ninth code 
 - **A PR whose head commit is past the commit-list limit, or has no author identity, reads couldn't-check.** That is visible and never treated as progress.
 - **The re-assessment side of the baseline gate is covered by R01**, not by a unit test.
 - **Extra fold work in `dueKeys`** (performance only).
+
+## Merge-verification follow-up, 30 November 2026
+
+The read-only Codex rollout lookup now registers its process-lifetime SQLite handle after a successful open and unregisters it before explicit close. The registry can dispose of the handle during server shutdown. A partial open still falls back to the idle checker and releases any handle it obtained. This change keeps the existing read-only database access, state format, and machine-local lookup. The accompanying architecture guide documents project records, wait checks, wakes, and priorities. The rollback is a code revert, with no data migration.
+
+Independent reviewer concurrence on tree `39ebae5c` confirmed the shutdown lifecycle and the documentation. On Studio Node 22.23.5, SQLite load, type-checking, and all 31 tests across the SQLite registry, rollout lookup, and Momentum wiring files passed. Documentation class coverage passed at 55%.

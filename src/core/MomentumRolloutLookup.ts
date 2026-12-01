@@ -12,16 +12,24 @@ import fs from 'node:fs';
 import path from 'node:path';
 import Database from 'better-sqlite3';
 import type { Database as BetterSqliteDatabase } from 'better-sqlite3';
+import { registerSqliteHandle } from './SqliteRegistry.js';
 
 export class MomentumRolloutLookup {
   private db: BetterSqliteDatabase | null = null;
+  private unregisterSqlite: (() => void) | null = null;
   constructor(private readonly stateDir: string) {}
 
   private open(): BetterSqliteDatabase | null {
     if (this.db) return this.db;
     const p = path.join(this.stateDir, 'state', 'inbound-delivery.sqlite');
     if (!fs.existsSync(p)) return null;
-    try { this.db = new Database(p, { readonly: true, fileMustExist: true }); this.db.pragma('busy_timeout = 500'); } catch { this.db = null; } // @silent-fallback-ok: no store (Stage B off) means no Codex turn ends, the stopgap still covers the project
+    try {
+      this.db = new Database(p, { readonly: true, fileMustExist: true });
+      this.db.pragma('busy_timeout = 500');
+      this.unregisterSqlite = registerSqliteHandle(() => this.close());
+    } catch {
+      this.close(); // @silent-fallback-ok: with no rollout database the existing stopgap still covers the project
+    }
     return this.db;
   }
 
@@ -37,5 +45,11 @@ export class MomentumRolloutLookup {
     }
   }
 
-  close(): void { try { this.db?.close(); } catch { /* @silent-fallback-ok */ } this.db = null; }
+  close(): void {
+    this.unregisterSqlite?.();
+    this.unregisterSqlite = null;
+    const db = this.db;
+    this.db = null;
+    try { db?.close(); } catch { /* @silent-fallback-ok: best-effort teardown */ }
+  }
 }

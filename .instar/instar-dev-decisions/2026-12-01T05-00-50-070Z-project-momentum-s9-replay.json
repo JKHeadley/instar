@@ -1,0 +1,89 @@
+{
+  "ts": "2026-12-01T05:00:50.070Z",
+  "slug": "project-momentum-s9-replay",
+  "headCommit": "3795b1218ba807df4a426560a3fff16e7e10e2f4",
+  "suggestedTier": 1,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 1,
+  "loc": 18,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/core/MomentumRolloutLookup.ts"
+    ],
+    "addedLines": 16,
+    "deletedLines": 2
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "The existing read-only SQLite lookup now registers for shutdown. The change adds no runtime API or state format.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-01T04-59-31-542Z-project-momentum-s9-replay-16539889.json",
+      "hash": "33b3c4c18ab22b5f4f860a2008f2bda092fc75bf",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/project-momentum-s9-replay.md",
+      "hash": "9d28c7d6e8b9aff7975cf8938aca9b3cc37515c1",
+      "stagedHash": "9d28c7d6e8b9aff7975cf8938aca9b3cc37515c1"
+    },
+    "spec": null,
+    "template": "a33b7e354c2b936bb350305efddc4de1f6e1d658",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 515
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 402
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 308
+      },
+      "4. Signal vs authority compliance": {
+        "present": true,
+        "chars": 182
+      },
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": {
+        "present": true,
+        "chars": 649
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 222
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 413
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 258
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 8474
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/core/MomentumRolloutLookup.ts",
+        "added": 16,
+        "deleted": 2,
+        "baseBlob": "8a6379d1b466a90bf7eed6ad43ab67e65c2d2b64",
+        "stagedBlob": "69a41bf988dd0a88eb9589f1fb10e3b236ae8934"
+      }
+    ]
+  }
+}

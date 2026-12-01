@@ -1,0 +1,21 @@
+{
+  "version": 2,
+  "slug": "project-momentum-s9-replay",
+  "sessionId": "e9cdd3e7-8e6a-40e6-884a-0a5498094e12",
+  "timestamp": "2026-12-01T04:59:31.542Z",
+  "artifactPath": "upgrades/side-effects/project-momentum-s9-replay.md",
+  "artifactSha256": "639a5b6e485ae918b6e94ca968434c41409777bee5c75bd2ed2b6463d5b450e0",
+  "coveredFiles": [
+    "site/src/content/docs/architecture/project-momentum.md",
+    "src/core/MomentumRolloutLookup.ts",
+    "tests/unit/SqliteRegistry-wiring.test.ts",
+    "upgrades/side-effects/project-momentum-s9-replay.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "The existing read-only SQLite lookup now registers for shutdown. The change adds no runtime API or state format.",
+  "eli16Path": "site/src/content/docs/architecture/project-momentum.md",
+  "sideEffectsPath": "upgrades/side-effects/project-momentum-s9-replay.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}
