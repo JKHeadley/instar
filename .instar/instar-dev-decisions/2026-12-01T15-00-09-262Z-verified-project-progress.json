@@ -1,0 +1,61 @@
+{
+  "ts": "2026-12-01T15:00:09.262Z",
+  "slug": "verified-project-progress",
+  "headCommit": "0d82500073f247a6fd30cafc32410b8903df318b",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 1,
+  "loc": 77,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/core/ChiefOfStaffLoop.ts"
+    ],
+    "addedLines": 39,
+    "deletedLines": 38
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Restore the unchanged roster block to its position on main. This relocates existing methods without changing behavior or introducing a new decision point.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-01T14-58-50-227Z-verified-project-progress-1f551ce6.json",
+      "hash": "a27414e14ce9c8e411e140bea1f36fbb74aa32d0",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/verified-project-progress.md",
+      "hash": "1c69898e6dd8666dc7c523e1aef9a2be57a711ac",
+      "stagedHash": "1c69898e6dd8666dc7c523e1aef9a2be57a711ac"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing"
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/core/ChiefOfStaffLoop.ts",
+        "added": 39,
+        "deleted": 38,
+        "baseBlob": "a4deeb511ffe13daee11e3382442f0d353d06d86",
+        "stagedBlob": "05d8dad98977ddc8d540b6669dd2fd1d17015e23"
+      }
+    ]
+  }
+}
