@@ -476,6 +476,9 @@ describe('verification and publication', () => {
     expect(pr.labels).toContain('hold');
     expect(pr.body).toMatch(/## ELI16/);
     expect(pr.body).toMatch(/## UX Impact/);
+    // fix-classification §9: the service renders the honest class line, once, outside the notes fence.
+    expect(pr.body).toMatch(/^Change class: correction — corrects: initiative:\S+ — surface: \S/m);
+    expect(pr.body.match(/^Change class:/gm)).toHaveLength(1);
     // Base check ran in the throwaway base clone with only the tests/ change copied in.
     const baseRun = h.runs.find((r) => /-base$/.test(r.cwd));
     expect(baseRun?.command).toMatch(/vitest run --no-cache --config 'vitest\.config\.ts' 'tests\/fix.test.ts' -t 'fixes it'/);

@@ -131,6 +131,7 @@ import { TopicReachabilityVerifier } from '../monitoring/TopicReachabilityVerifi
 import { probeTranscript } from '../monitoring/transcriptProber.js';
 import { SingleInstanceLock, installReleaseHandlers } from '../core/SingleInstanceLock.js';
 import { resolveDevAgentGate, resolveStateSyncStores } from '../core/devAgentGate.js';
+import { resolveFinalStateSyncStores } from '../core/resolveStateSyncStores.js';
 import { startBootSlowCallbackAttributor } from '../monitoring/BootSlowCallbackAttributor.js';
 import { installSyncCallRecorder } from '../monitoring/SyncCallRecorder.js';
 import { resolveWriteAdmissionGate } from '../core/writeAdmissionGate.js';
@@ -208,6 +209,7 @@ import {
   LIFELINE_INGRESS_CALLER_SERVER_SELF,
 } from '../core/LifelineIngressSecret.js';
 import { configureSyncOpMarker, defaultInflightMarkerReader, flushSyncOpMirror } from '../core/InFlightSyncOpMarker.js';
+import { configureBlockingIntervalLog, withBlockingLabel } from '../core/BlockingIntervalLog.js';
 import { StateManager, SYSTEM_TOPIC_STATE_KEYS } from '../core/StateManager.js';
 import { StuckInputSentinel } from '../core/StuckInputSentinel.js';
 import { SessionRecoveryChannel } from '../core/SessionRecoveryChannel.js';
@@ -2316,11 +2318,16 @@ function wireTelegramCallbacks(
   // /interrupt — send Escape key to a tmux session
   telegram.onInterruptSession = async (sessionName: string): Promise<boolean> => {
     try {
-      // confined-write-allowed: operator /interrupt sends Escape only — a non-typing key that cancels (never accepts) a dialog
-      execFileSync(detectTmuxPath()!, ['send-keys', '-t', `=${sessionName}:`, 'Escape'], {
-        encoding: 'utf-8', timeout: 5000,
+      // In turn with the pane's message submits (CMT-2537): an Escape between a paste and its
+      // Enter would wipe the pasted message from the input box. It lands right after the Enter.
+      const sent = sessionManager.runPaneWrite(sessionName, 'operator interrupt', () => {
+        // confined-write-allowed: operator /interrupt sends Escape only — a non-typing key that cancels (never accepts) a dialog
+        execFileSync(detectTmuxPath()!, ['send-keys', '-t', `=${sessionName}:`, 'Escape'], {
+          encoding: 'utf-8', timeout: 5000,
+        });
+        return true;
       });
-      return true;
+      return sent;
     } catch {
       // @silent-fallback-ok — interrupt boolean return
       return false;
@@ -6728,46 +6735,13 @@ export async function startServer(options: StartOptions): Promise<void> {
     // Project Momentum (docs/specs/project-momentum-registry-additions.md §10): off unless `projectMomentum.enabled` is
     // explicitly true; `multiMachine.stateSync.projectMomentum.enabled: false` is the kill switch.
     const _projectMomentumOn = (await import('../server/projectMomentumRuntime.js')).projectMomentumStoreOn(coherenceJournal, config, _stateSyncStoresBase);
-    const _stateSyncStoresResolvedBeforeMomentum: import('../core/ReplicatedRecordEnvelope.js').StateSyncStores | undefined = (() => {
-      let s = _stateSyncStoresBase ?? {};
-      s = { ...s, failureCallout: { enabled: !!coherenceJournal && resolveCorrectionLearningMode(config).failureCalloutsEnabled && (config.multiMachine?.stateSync?.failureCallout as { enabled?: boolean } | undefined)?.enabled !== false } };
-      // On wherever the journal is live: a yes or no belongs to the person, not one machine
-      // (docs/specs/recommended-services.md). Without the journal there is no applier, so it isn't advertised.
-      const _recommendedServicesOn = !!coherenceJournal && _stateSyncStoresBase?.recommendedServices?.enabled !== false;
-      if (_recommendedServicesOn) s = { ...s, recommendedServices: { enabled: true } };
-      // The email outbox rides the same condition: a live row must reach a successor (backup-email-sending).
-      if (_recommendedServicesOn && _stateSyncStoresBase?.emailOutbox?.enabled !== false) s = { ...s, emailOutbox: { enabled: true } };
-      if (_appNativeOn) s = { ...s, appConversations: { enabled: true }, mobileDeviceKeyLedger: { enabled: true }, ...(_appUnreadOn ? { readMarkers: { enabled: true } } : {}), listPins: { enabled: true } };
-      if (resolveDevAgentGate(config.ecosystemIdeas?.enabled, config)) s = { ...s, ecosystemIdeas: { enabled: true } };
-      if (_accountFollowMeEnabled) s = { ...s, subscriptionAccountMeta: { enabled: true } };
-      if (_pinReplicateEnabled) s = { ...s, topicPins: { enabled: true } };
-      if (_staleOwnerReleaseResolved) s = { ...s, topicClaimAnnotations: { enabled: true } };
-      // Chief of Staff (docs/specs/chief-of-staff-topic.md §1.2): its records — check-ins, notes,
-      // bindings, last-tick — must be agent-wide, never machine-local. The store follows the feature
-      // switch; without it every record was refused 'disabled' and a check-in never counted anywhere.
-      if (_chiefOfStaffStoreOn) s = { ...s, chiefOfStaff: { enabled: true } };
-      // Work Board (docs/specs/work-board-asks.md, Multi-machine posture): cards are the agent's, never
-      // one machine's, so the store is forced on with the feature.
-      if (_workBoardOn) s = { ...s, workBoard: { enabled: true } };
-      // Trust journey: authority replication is part of stage 0 and forced on wherever the journal
-      // runs, never behind a flag (trust-journey spec 6a "Backup, config, rollback").
-      const _trustJourneyStoreOn = !!coherenceJournal;
-      if (_trustJourneyStoreOn) s = { ...s, trustJourney: { enabled: true }, trustJourneyOutcomes: { enabled: true } };
-      // Project apps (docs/specs/project-apps.md §5): offers and the owner's answers are the agent's.
-      if (_projectAppsOn) s = { ...s, projectApps: { enabled: true } };
-      // Project apps part 2 (docs/specs/project-apps-sandbox.md §3.2): the custom apps' code and data are
-      // the agent's, so their own kind is forced on with `projectApps.custom.enabled`.
-      if (_projectAppsCustomOn) s = { ...s, projectAppBlobs: { enabled: true } };
-      // Conversations suggestions (docs/specs/conversation-graph-suggestions-replicated-decisions.md): the owner's
-      // decisions are the agent's, so the store is on wherever the journal runs; `enabled: false` is the kill switch.
-      if (_suggestionDecisionsOn) s = { ...s, conversationGraphSuggestions: { enabled: true } };
-      // Owned-repository registry (docs/specs/no-data-loss-on-machine-death.md §1.8): the records follow
-      // `noDataLoss.repos.enabled` (development-agent gate); `ownedRepo.enabled: false` is the kill switch.
-      if (_ownedRepoOn) s = { ...s, ownedRepo: { enabled: true } };
-      if (_telegramTopicNamesOn) s = { ...s, telegramTopicNames: { enabled: true } };
-      return _ownedRepoOn || s.failureCallout?.enabled || _recommendedServicesOn || _appNativeOn || _accountFollowMeEnabled || _pinReplicateEnabled || _workBoardOn || _projectAppsOn || _trustJourneyStoreOn || _suggestionDecisionsOn || _telegramTopicNamesOn || _staleOwnerReleaseResolved || _chiefOfStaffStoreOn || _stateSyncStoresBase ? s : _stateSyncStoresBase;
-    })();
-    // Project Momentum's store joins outside the resolver above, which sits at TypeScript's control-flow analysis limit.
+    const _stateSyncStoresResolvedBeforeMomentum: import('../core/ReplicatedRecordEnvelope.js').StateSyncStores | undefined = resolveFinalStateSyncStores({
+      _stateSyncStoresBase, coherenceJournal, config,
+      _appNativeOn, _appUnreadOn, _accountFollowMeEnabled, _pinReplicateEnabled, _staleOwnerReleaseResolved,
+      _chiefOfStaffStoreOn, _workBoardOn, _projectAppsOn, _projectAppsCustomOn, _suggestionDecisionsOn,
+      _ownedRepoOn, _telegramTopicNamesOn,
+    });
+    // Project Momentum's store joins outside the resolver above, so the shared resolver remains independent of Momentum.
     const _stateSyncStoresResolved = (await import('../server/projectMomentumRuntime.js')).withProjectMomentumStore(_stateSyncStoresResolvedBeforeMomentum, _projectMomentumOn);
 
     // WS2 send-side: the generic journal-backed record emitter (the concrete emitter
@@ -7218,7 +7192,7 @@ export async function startServer(options: StartOptions): Promise<void> {
           if (leaseMedium.medium !== 'local') {
             const gitSyncForDebounce = gitSyncRef;
             registrySyncDebouncer = new RegistrySyncDebouncer({
-              commitAndPush: (msg, paths) => gitSyncForDebounce.commitAndPush(msg, paths),
+              commitAndPush: (msg, paths) => withBlockingLabel('registry-sync', () => gitSyncForDebounce.commitAndPush(msg, paths)),
               registryAbsPath: coordinator.managers.identityManager.registryPath,
               isAuthoritative: () => coordinator.isAwake, // awake-boot-ingress: live-role-check
               debounceMs: seamlessness.registrySyncDebounceMs,
@@ -7257,7 +7231,12 @@ export async function startServer(options: StartOptions): Promise<void> {
       };
       // Unproved, the inviter serves as it always did; only the joiner must wait.
       const acquireHeldBack = (): boolean => config.multiMachine?.leaseSelfHeal?.soloCaptainHold?.pairRole === 'joiner' && noLinkProved();
-      const survivorMayHold = (): boolean => !config.multiMachine?.leaseSelfHeal?.preferredAwakeMachineId
+      // identity-security piece 2d §2: a preferred captain below the minimum build counts as no preference.
+      const effectivePreferred = (): string | null => {
+        const p = config.multiMachine?.leaseSelfHeal?.preferredAwakeMachineId ?? null;
+        return p && ownerRecordWiring.ownerRecordIsBelow(p) ? null : p;
+      };
+      const survivorMayHold = (): boolean => !effectivePreferred()
         && livePeerIds().length > 0
         && !acquireHeldBack();
       _noLastingLinkYet = noLinkProved;
@@ -7297,8 +7276,8 @@ export async function startServer(options: StartOptions): Promise<void> {
             loadRegistry: () => idMgr.loadRegistry(),
             saveRegistry: (r) => idMgr.saveRegistry(r),
             registryAbsPath: idMgr.registryPath,
-            pullRebase: () => gs.pullRebase(),
-            commitAndPush: (msg, paths) => gs.commitAndPush(msg, paths),
+            pullRebase: () => withBlockingLabel('lease.store', () => gs.pullRebase()),
+            commitAndPush: (msg, paths) => withBlockingLabel('lease.store', () => gs.commitAndPush(msg, paths)),
             localCommitIsFinal: () => !!config.multiMachine?.leaseSelfHeal?.soloCaptainHold?.enabled
               && survivorMayHold() && gitLeaseHasNoRemote(config.projectDir) === true,
             hasNoRemote: () => gitLeaseHasNoRemote(config.projectDir),
@@ -7451,6 +7430,9 @@ export async function startServer(options: StartOptions): Promise<void> {
           store: leaseStore,
           tunnel: leaseTransport,
           presumedDeadHolders: leaseLiveness.presumedDeadHolders,
+          // identity-security piece 2d §2: take the lease from a holder below the minimum build, within a budget.
+          belowFenceHolders: () => ownerRecordWiring.belowFenceHoldersForLease(config.stateDir),
+          onBelowFenceTakeover: (holder) => ownerRecordWiring.noteBelowFenceTakeover(config.stateDir, holder),
           // a2a-single-agent-identity §1.1: an unprovisioned machine yields the lease ONLY to
           // a live provisioned sibling (read live; adoption lifting the posture needs no restart).
           isLeaseEligible: () => _identityLeaseEligible(),
@@ -7637,7 +7619,8 @@ export async function startServer(options: StartOptions): Promise<void> {
             selfMachineId: () => selfMachineId,
             // F4's ONE authority — the SAME config field shouldDeferToPreferred
             // reads (multiMachine.leaseSelfHeal.preferredAwakeMachineId).
-            preferredAwakeMachineId: () => config.multiMachine?.leaseSelfHeal?.preferredAwakeMachineId ?? null,
+            // identity-security piece 2d §2: never hand the lease back to a captain below the minimum build.
+            preferredAwakeMachineId: () => { const p = config.multiMachine?.leaseSelfHeal?.preferredAwakeMachineId ?? null; return p && ownerRecordWiring.ownerRecordIsBelow(p) ? null : p; },
             holdsLease: () => coordinator.holdsLease(),
             currentEpoch: () => leaseCoordinator.currentEpoch(),
             preferredHealth: (machineId) => {
@@ -8063,6 +8046,11 @@ export async function startServer(options: StartOptions): Promise<void> {
     configureSyncOpMarker({
       stateDir: config.stateDir,
       callTimeoutMs: config.monitoring?.tmuxResilience?.asyncHotPath?.timeoutMs,
+    });
+    // Freeze diagnosis (lease-git-off-event-loop §2.1): dev-gated, read at boot. Server process only,
+    // so CLI commands never record or print. Signal only — see BlockingIntervalLog.
+    configureBlockingIntervalLog({
+      enabled: resolveDevAgentGate((config.monitoring as { blockingDiagnosis?: boolean } | undefined)?.blockingDiagnosis, config),
     });
     // The late-bound notify sink — set in the §C wiring block once telegram exists. Until
     // then (and on a non-telegram install) it is a no-op, so an early episode is dropped
@@ -16069,6 +16057,9 @@ export async function startServer(options: StartOptions): Promise<void> {
         version: startupVersion,
       });
       feedbackAnomalyDetector = new FeedbackAnomalyDetector();
+      // Every machine retries its own un-forwarded feedback: standbys run no scheduled jobs, so the
+      // feedback-retry job alone left their failed forwards unsent (2026-11-29).
+      feedback.startAutoRetry();
       console.log(pc.green('  Feedback loop enabled (with anomaly detection)'));
     }
     // Set up dispatch system with auto-dispatcher
@@ -32024,6 +32015,8 @@ export async function startServer(options: StartOptions): Promise<void> {
           };
           ownerRecordWiring.startOwnerRecordSync({
             config: config as never, identity: meshIdMgr, selfMachineId: meshSelfId,
+            // Piece 2d: conversation delivery to a below machine only for a session it actively owns at that epoch.
+            activeOwner: (sk) => { const reg = sessionOwnershipRegistry; const r = reg?.read(sk); return r && reg ? { owner: reg.ownerOf(sk), epoch: r.ownershipEpoch, status: r.status } : { owner: null, epoch: 0, status: null }; },
             send: async (machineId, cmd) => { const url = peerUrl(machineId); if (!url) return { ok: false }; const r = await meshClient.send({ machineId, url }, cmd, 0); return { ok: r.ok, result: r.result }; },
             leaseHolder: () => coordinator.getSyncStatus().leaseHolder ?? null,
             splitBrain: () => coordinator.getSyncStatus().splitBrainState !== 'clear',
@@ -32372,6 +32365,7 @@ export async function startServer(options: StartOptions): Promise<void> {
                 if (buttons.length && telegram) { const id = await telegram.sendOfferList(cosTopic, text, buttons); if (id === null) throw new Error('note-with-buttons-failed'); return; }
                 await sendAutomationReply('chief-of-staff', cosTopic, { text, metadata: { provenance: 'automation' } }, cosAuthor());
               };
+              let rosterJournal: import('../core/projectRosterJournal.js').ProjectRosterJournal | null = null;
               // Renewal checks read the peer key on every status call; cache it briefly (2026-11-29 freeze fix).
               const cosRenewalKey = storeMod.cachedKeyLookup((m) => meshIdMgr.getSigningPublicKeyPem(m));
               const loop = new loopMod.ChiefOfStaffLoop({
@@ -32450,6 +32444,22 @@ export async function startServer(options: StartOptions): Promise<void> {
                     return id === null ? null : { chatId: String(tg.getChatId()), messageId: id };
                   },
                 } } : {}),
+                // Project roster daily record (project-roster-shadow-inventory spec): off unless
+                // chiefOfStaff.rosterInventoryJournal, read live. The tick calls it on the holder while not paused.
+                rosterDaily: { due: () => rosterJournal?.due() ?? false, record: () => rosterJournal?.record() },
+                log: (m) => console.log(pc.dim(`  ${m}`)),
+              });
+              const [rosterJournalMod, rosterLocalMod] = await Promise.all([import('../core/projectRosterJournal.js'), import('../core/projectRosterLocal.js')]);
+              rosterJournal = new rosterJournalMod.ProjectRosterJournal({
+                stateDir: config.stateDir,
+                enabled: () => liveConfig.get<boolean | undefined>('chiefOfStaff.rosterInventoryJournal', undefined) === true,
+                machineId: () => meshSelfId ?? null,
+                epoch: () => { try { return cosLease.currentEpoch(); } catch { return null; /* @silent-fallback-ok: an unreadable epoch is recorded as null */ } },
+                read: () => rosterLocalMod.readLocalRosterInventory({
+                  tracker: initiativeTracker as never, loop, selfId: meshSelfId ?? null, holder: meshSelfId ?? null,
+                  epoch: (() => { try { return cosLease.currentEpoch(); } catch { return null; /* @silent-fallback-ok: recorded as null */ } })(), holdsHere: true,
+                  warn: (m, err) => console.warn(`[roster-history] ${m}: ${(err as Error)?.message ?? String(err)}`),
+                }),
                 log: (m) => console.log(pc.dim(`  ${m}`)),
               });
               loop.start();
@@ -33945,6 +33955,10 @@ export async function startServer(options: StartOptions): Promise<void> {
               if (res.ok && res.result && typeof res.result === 'object' && 'accepted' in (res.result as object)) {
                 return res.result as { messageId: string; accepted: 'queued' | 'duplicate' | 'stale-ownership' | 'sender-rejected' | 'not-yet' };
               }
+              // identity-security piece 2d §2c: the fence refuses a forward exactly when the record no longer names that
+              // owner at that epoch, which is what stale-ownership means: the router looks the owner up again, never
+              // marks it suspect.
+              if (res.reason === 'below-minimum-build') return { messageId: env.messageId, accepted: 'stale-ownership' };
               throw new Error(`deliverMessage rejected: ${res.status} ${res.reason ?? ''}`);
             },
             // The placement hop is a deliverMessage at the epoch the CAS just
@@ -36624,13 +36638,13 @@ export async function startServer(options: StartOptions): Promise<void> {
     // pinned installations reopen here; no external account or public listener is required.
     if(!graphStorageConfig?.witness&&graphStorageConfig?.storage?.enabled!==false){
       try{
-        const [{ConversationGraphDefault},{SecretStore}]=await Promise.all([import('../server/ConversationGraphDefault.js'),import('../core/SecretStore.js')]);
+        const [{ConversationGraphDefault,graphPeerUrlAllowlist},{SecretStore}]=await Promise.all([import('../server/ConversationGraphDefault.js'),import('../core/SecretStore.js')]);
         const identity=coordinator?.managers?.identityManager;
         const fleetMissing=Object.entries({identity,identityStore,leaseCoordinator:leaseCoordinatorRef,writeAdmission,coherenceJournal,replicatedPeerStreamReader,replicatedHlcClock,meshResolver}).filter(([,value])=>!value).map(([name])=>name);
         if(fleetMissing.length&&(identity?identity.hasIdentity():false))console.warn(`  Conversations: this machine cannot share a graph yet; missing ${fleetMissing.join(', ')}.`);
         const fleet=identity&&identityStore&&leaseCoordinatorRef&&writeAdmission&&coherenceJournal&&replicatedPeerStreamReader&&replicatedHlcClock&&meshResolver
           ?{stateDir:config.stateDir,identity,identities:identityStore,leaseCoordinator:leaseCoordinatorRef,writeAdmission,instanceLock:singleInstanceLock,endpointResolver:meshResolver,journal:coherenceJournal,registry:replicatedKindRegistry,peerStreams:replicatedPeerStreamReader,clock:replicatedHlcClock,droppedOrigins:droppedOriginRegistry,conflictStore,scopeVerifier,telegramChatId:String((originTelegramConfig?.config as {chatId?:unknown}|undefined)?.chatId??'')}:undefined;
-        conversationGraphDefault=new ConversationGraphDefault({stateDir:config.stateDir,agentId:graphStorageConfig?.agentId??config.projectName,stagingDiskQuotaBytes:graphStorageConfig?.storage?.stagingDiskQuotaBytes,instanceLock:singleInstanceLock,secrets:new SecretStore({stateDir:config.stateDir,forceFileKey:config.secrets?.forceFileKey}),genesisMembers:()=>config.multiMachine?.conversationGraph?.genesisMembers,scopeVerifier,telegramChatId:String((originTelegramConfig?.config as {chatId?:unknown}|undefined)?.chatId??''),fleet,onRuntime:runtime=>{conversationGraphReplicationRuntime=runtime;graphDelegationManager.publish(runtime);}});
+        conversationGraphDefault=new ConversationGraphDefault({peerUrlAllowlist:()=>graphPeerUrlAllowlist(config),stateDir:config.stateDir,agentId:graphStorageConfig?.agentId??config.projectName,stagingDiskQuotaBytes:graphStorageConfig?.storage?.stagingDiskQuotaBytes,instanceLock:singleInstanceLock,secrets:new SecretStore({stateDir:config.stateDir,forceFileKey:config.secrets?.forceFileKey}),genesisMembers:()=>config.multiMachine?.conversationGraph?.genesisMembers,scopeVerifier,telegramChatId:String((originTelegramConfig?.config as {chatId?:unknown}|undefined)?.chatId??''),fleet,onRuntime:runtime=>{conversationGraphReplicationRuntime=runtime;graphDelegationManager.publish(runtime);}});
         stopGraphDelegationSubscription=conversationGraphDefault.subscribeRuntime(runtime=>graphDelegationManager.publish(runtime));
         await conversationGraphDefault.restore();conversationGraphDefault.start();
       }catch(error){
@@ -37272,7 +37286,7 @@ export async function startServer(options: StartOptions): Promise<void> {
           if (mode === 'register') reg.register(slackUserId, displayName, role as never); else reg.approve(slackUserId, role as never);
         },
         holdsLease: () => (leaseCoordinatorRef ? leaseCoordinatorRef.holdsLease() : true),
-        machineId: _meshSelfId ?? cjOwnMachineId ?? 'self',
+        machineId: coordinator?.identity?.machineId ?? _meshSelfId ?? cjOwnMachineId ?? 'self', // SEC-162: the lease's own id first, so a settings card's machine binding never falls back to a shared placeholder when the mesh step failed
         legacyImport: await (async () => {
           const { configuredMcpServers, operationLogServices } = await import('../core/trustJourney/legacyImport.js');
           const ext = (config as { externalOperations?: { enabled?: boolean; services?: Record<string, unknown>; readOnlyServices?: string[] } }).externalOperations;
@@ -39170,6 +39184,10 @@ export async function startServer(options: StartOptions): Promise<void> {
       scheduler?.stop();
       shutdownStep = 'telegram';
       if (telegram) await telegram.stop();
+      // Accepted messages may still be waiting for their Enter (CMT-2537): give them a bounded
+      // moment to submit. 3 s covers one full Codex submit (1.5 s + 0.3 s) plus its tmux calls.
+      shutdownStep = 'pane-writes';
+      try { await sessionManager.drainPaneWrites(3000); } catch (err) { console.error(`[shutdown] pane-write drain failed: ${err instanceof Error ? err.message : String(err)}`); }
       sessionManager.stopMonitoring();
       stuckInputSentinel.stop();
       // Integrated-Being v1 — flush stats sidecar (coalesces pending writes)

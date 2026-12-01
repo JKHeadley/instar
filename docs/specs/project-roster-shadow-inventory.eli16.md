@@ -37,3 +37,7 @@ Once a day, the agent's Chief of Staff can also write a short record of which it
 ## What a reader needs to decide
 
 Nothing now. The work on the merge itself is tracked from the day this spec is accepted, and drafted alongside. Once this view has matched an independent check on Echo for three complete days, the merge into one list gets its own spec and review. That is the step that actually gives Justin one project list.
+
+## How it is built
+
+The view comes first, in its own change: the read-only comparison, and a way for each list to say when it could not be read completely. The daily record is the second change. Once a day it writes down where the two lists disagree, beside the project list it read (if that day's first try could not read both lists, it tries once more), so we can see over days whether a gap is new, lasting or gone. It stays switched off until it has been tried on Echo.

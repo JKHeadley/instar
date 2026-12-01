@@ -932,6 +932,9 @@ export function buildRequestTimeoutOverrides(opts?: {
   return {
     '/telegram/reply': OUTBOUND_MESSAGING_TIMEOUT_MS,
     '/telegram/post-update': OUTBOUND_MESSAGING_TIMEOUT_MS,
+    // Creating a topic can bind it to a project and send its first message; the caller needs
+    // the typed result carrying the topic id, not a bare 408, so it gets the messaging budget.
+    '/telegram/topics': OUTBOUND_MESSAGING_TIMEOUT_MS,
     '/slack/reply': OUTBOUND_MESSAGING_TIMEOUT_MS,
     '/whatsapp/send': OUTBOUND_MESSAGING_TIMEOUT_MS,
     '/imessage/reply': OUTBOUND_MESSAGING_TIMEOUT_MS,
@@ -1020,6 +1023,9 @@ export function requestTimeout(
     let done = false;
     const timer = setTimeout(() => {
       if (!done && !res.headersSent) {
+        // A handler that finishes later can overwrite res.statusCode before its own send fails,
+        // so record the deadline where it cannot be overwritten.
+        res.locals.requestTimedOut = true;
         res.status(408).json({
           error: 'Request timeout',
           timeoutMs,
