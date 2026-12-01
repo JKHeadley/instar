@@ -76,6 +76,9 @@ export type InitiativeStatus =
   | 'halted'
   | 'awaiting-user';
 
+/** Every valid InitiativeStatus, for readers that must tell a known status from a malformed one. */
+export const INITIATIVE_STATUSES: readonly InitiativeStatus[] = ['active', 'completed', 'archived', 'abandoned', 'paused', 'halted', 'awaiting-user'];
+
 export type InitiativeKind = 'task' | 'project';
 
 /** Post-ship rollout stages for a ships-staged feature. The stage is DERIVED
@@ -504,6 +507,9 @@ export class InitiativeTracker {
   /** In-process cache. Authoritative when TaskFlow is not wired; otherwise
    * a read-side projection of TaskFlow's stateJson. */
   private readonly initiatives = new Map<string, Initiative>();
+  private jsonLoadError: string | null = null;
+  private jsonDropped = 0;
+  private taskFlowDropped = 0;
 
   // ── TaskFlow Phase 4 wiring ────────────────────────────────────
   private taskFlowRegistry: TaskFlowRegistry | null = null;
@@ -568,13 +574,21 @@ export class InitiativeTracker {
   // ── Legacy JSON storage (used until TaskFlow is wired) ─────────
 
   private loadFromDisk(): void {
+    this.jsonLoadError = null;
+    this.jsonDropped = 0;
     try {
       if (!fs.existsSync(this.filePath)) return;
       const raw = JSON.parse(fs.readFileSync(this.filePath, 'utf-8'));
+      // A file that parses but is not the registry's shape ({}, null, [] or a non-array list) is a failed
+      // load for exhaustive readers, never a healthy empty registry. list() behaviour is unchanged.
+      if (raw === null || typeof raw !== 'object' || Array.isArray(raw) || !Array.isArray(raw.initiatives)) {
+        this.jsonLoadError = 'initiatives-not-an-array';
+      }
       if (Array.isArray(raw?.initiatives)) {
         let backfilled = 0;
         for (const item of raw.initiatives) {
-          if (item && typeof item.id === 'string') {
+          if (!(item && typeof item.id === 'string')) { this.jsonDropped++; continue; }
+          {
             // Phase 1.1 idempotent backfill: legacy records (missing `kind`)
             // get `kind: 'task'` + `schemaVersion: 1`. Records that already
             // carry `kind` are untouched. Second load is a no-op because
@@ -595,8 +609,27 @@ export class InitiativeTracker {
         }
       }
     } catch (err) {
+      this.jsonLoadError = 'load-failed';
       console.error(`[initiatives] Failed to load: ${err instanceof Error ? err.message : err}`);
     }
+  }
+
+  /**
+   * Whether the last read of the registry was complete (project-roster-shadow-inventory spec).
+   * A JSON parse failure leaves an empty list and a flow without a readable initiative is skipped,
+   * so `list()` alone cannot tell "no projects" from "could not read them". Read-only; a reader
+   * that needs an exhaustive answer treats any loadError or dropped record as an incomplete read.
+   */
+  readStatus(): { store: 'taskflow' | 'json'; loadError: string | null; dropped: number; unknownStatusIds: string[] } {
+    const taskflow = this.isTaskFlowEnabled();
+    const known = new Set<string>(INITIATIVE_STATUSES);
+    const unknownStatusIds = Array.from(this.initiatives.values())
+      .filter((i) => typeof i.status !== 'string' || !known.has(i.status))
+      .map((i) => i.id)
+      .sort();
+    return taskflow
+      ? { store: 'taskflow', loadError: null, dropped: this.taskFlowDropped, unknownStatusIds }
+      : { store: 'json', loadError: this.jsonLoadError, dropped: this.jsonDropped, unknownStatusIds };
   }
 
   private saveToDisk(): void {
@@ -623,14 +656,20 @@ export class InitiativeTracker {
       INITIATIVE_TASKFLOW_CONTROLLER_ID
     );
     this.initiatives.clear();
+    let dropped = 0;
     for (const f of flows) {
       const init = this.initiativeFromFlow(f);
       // Tombstone-removed initiatives are filtered out so callers can't
       // see them via list() / get() after remove().
+      const readable = !!init && typeof init.id === 'string' && init.id.length > 0; // a bad status is the reader's malformed-record, not a failed load
       if (init && !this.isTombstoned(f)) {
-        this.initiatives.set(init.id, init);
+        this.initiatives.set(init.id, init); // unchanged list projection
+      }
+      if (!readable && !this.isTombstoned(f)) {
+        dropped++; // a live flow whose initiative cannot be read: counted, never silently treated as absent
       }
     }
+    this.taskFlowDropped = dropped;
   }
 
   /**
