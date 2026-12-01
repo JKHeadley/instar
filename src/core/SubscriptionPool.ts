@@ -50,7 +50,7 @@ import type { ComponentHealth } from './types.js';
 import type { SubscriptionAccountMetaReplicationEmitter } from './SubscriptionAccountMetaReplicatedStore.js';
 import type { IdentityOracle } from './CredentialLocationLedger.js';
 import { CODEX_CLI_FRAMEWORK, frameworkHasNoUsageSurface } from './frameworkFacts.js';
-import { compareCodexWeeklyReset } from './windowAwareChoice.js';
+import { compareWeeklyReset } from './windowAwareChoice.js';
 import {
   SubscriptionPoolAuthorityReadError,
   SubscriptionPoolAuthorityStore,
@@ -392,9 +392,7 @@ export function pickInternalCallAccount(
   });
   // Apply deadline preference only after eligibility; it cannot revive a full account.
   const ordered = orderByRoom(candidates, nowMs);
-  if (framework === CODEX_CLI_FRAMEWORK) {
-    ordered.sort((a, b) => compareCodexWeeklyReset(a, b, nowMs));
-  }
+  ordered.sort((a, b) => compareWeeklyReset(a, b, nowMs));
   const best = ordered[0];
   return best ? { accountId: best.id, configHome: best.configHome } : null;
 }

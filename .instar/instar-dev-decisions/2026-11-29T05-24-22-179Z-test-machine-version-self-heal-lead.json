@@ -1,0 +1,60 @@
+{
+  "ts": "2026-11-29T05:24:22.179Z",
+  "slug": "test-machine-version-self-heal-lead",
+  "headCommit": "37041fda2be182ae97dd12c2eb03745305fab7cd",
+  "suggestedTier": 2,
+  "declaredTier": 2,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "irreversibility: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator",
+    "migration / fleet-rollout surface: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator (fleet migration machinery)",
+    "new capability: new route (router.<verb>() added",
+    "new capability: new exported class / subsystem added",
+    "new capability: new config key added"
+  ],
+  "belowFloor": false,
+  "files": 27,
+  "loc": 2961,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/server.ts",
+      "src/core/AutoUpdater.ts",
+      "src/core/BackupManager.ts",
+      "src/core/MeshRpc.ts",
+      "src/core/PostUpdateMigrator.ts",
+      "src/core/UpdateChecker.ts",
+      "src/core/machineCoherenceAdvert.ts",
+      "src/core/machineCoherenceManifest.ts",
+      "src/core/poolSignedReads.ts",
+      "src/data/awareness/line-steward.md",
+      "src/data/state-coherence-registry.json",
+      "src/localVerify/LocalVerifyService.ts",
+      "src/localVerify/lineSteward/LineSteward.ts",
+      "src/localVerify/lineSteward/config.ts",
+      "src/localVerify/lineSteward/fenceStore.ts",
+      "src/localVerify/lineSteward/lineEpisodesPull.ts",
+      "src/localVerify/lineSteward/lineState.ts",
+      "src/localVerify/lineSteward/lineStewardRoutes.ts",
+      "src/localVerify/lineSteward/verifierAdvert.ts",
+      "src/localVerify/lineSteward/verifierComponents.ts",
+      "src/localVerify/lineSteward/wiring.ts",
+      "src/localVerify/localVerifyWiring.ts",
+      "src/localVerify/peer.ts",
+      "src/scaffold/templates.ts",
+      "src/server/AgentServer.ts",
+      "src/server/middleware.ts",
+      "src/server/routes.ts"
+    ],
+    "addedLines": 2887,
+    "deletedLines": 74
+  },
+  "causalAutopsy": null,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "gap",
+    "gapItem": "ACT-1322",
+    "component": "LineSteward"
+  },
+  "verdict": "blocked"
+}

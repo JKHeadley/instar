@@ -1,0 +1,33 @@
+{
+  "version": 3,
+  "slug": "pre-push-rule-tests",
+  "sessionId": "c2e3a9d9-18a2-4ed3-a83d-fdb4ded5a83b",
+  "timestamp": "2026-11-29T14:34:58.668Z",
+  "artifactPath": "upgrades/side-effects/pre-push-rule-tests.md",
+  "artifactSha256": "6b6934cee55b52340a6472a98b1adc24b54b89317769c474bda116778dbed8e9",
+  "coveredFiles": [
+    ".husky/pre-push",
+    "docs/specs/pre-push-rule-tests.eli16.md",
+    "scripts/lib/rule-tests.mjs",
+    "scripts/pre-push-rule-tests.mjs",
+    "scripts/rule-test-candidates.mjs",
+    "tests/rule-tests.json",
+    "tests/unit/pre-push-rule-tests.test.ts",
+    "upgrades/next/pre-push-rule-tests.md",
+    "upgrades/side-effects/pre-push-rule-tests.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Developer tooling only: a pre-push hook step, two scripts, a list and unit tests; no src change; a revert or one environment variable undoes it.",
+  "eli16Path": "docs/specs/pre-push-rule-tests.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/pre-push-rule-tests.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "toolchain": {
+    "buildSkill": {
+      "name": "instar-dev",
+      "version": "2a81a1438e62",
+      "verified": true
+    }
+  }
+}

@@ -1,0 +1,26 @@
+{
+  "version": 2,
+  "slug": "delivered-not-dead-lettered",
+  "sessionId": "4244f82a-98d2-467f-b9ae-c554caa155ed",
+  "timestamp": "2026-11-30T21:33:13.096Z",
+  "artifactPath": "upgrades/side-effects/delivered-not-dead-lettered.md",
+  "artifactSha256": "ca69abb4135fb18863e230933d7d15361220e78b77e4d1f94bcd04d879298e65",
+  "coveredFiles": [
+    "docs/specs/delivered-not-dead-lettered.eli16.md",
+    "src/messaging/DeliveryRetryManager.ts",
+    "src/messaging/MessageRouter.ts",
+    "src/messaging/MessageStore.ts",
+    "src/messaging/types.ts",
+    "tests/unit/delivered-not-dead-lettered.test.ts",
+    "tests/unit/messages-cross-machine-relay.test.ts",
+    "upgrades/next/delivered-not-dead-lettered.md",
+    "upgrades/side-effects/delivered-not-dead-lettered.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Filing fix in the message expiry sweep: delivered and relay-acknowledged copies archived instead of dead-lettered; revert restores the old filing",
+  "eli16Path": "docs/specs/delivered-not-dead-lettered.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/delivered-not-dead-lettered.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

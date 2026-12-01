@@ -30,7 +30,7 @@ import type {
   SubscriptionFramework,
 } from './SubscriptionPool.js';
 import { isLocallyExecutable, requiresOwnerRelogin } from './SubscriptionPool.js';
-import { rankAccounts, windowAwareBindingPct, windowNow, isValidState, compareCodexWeeklyReset } from './windowAwareChoice.js';
+import { rankAccounts, windowAwareBindingPct, windowNow, isValidState, compareWeeklyReset, singleFramework } from './windowAwareChoice.js';
 
 /** The binding window for swap decisions: the 7-day window is the scarce one. */
 export interface SelectionOptions {
@@ -157,10 +157,10 @@ export function selectAccount(
       bindingUtilization(a.lastQuota) < soft,
   );
   if (eligible.length === 0) return null;
-  const codexOnly = eligible.every((a) => a.framework === CODEX_CLI_FRAMEWORK);
+  const sameFramework = singleFramework(eligible);
   return eligible
     .map((a) => ({ a, s: scoreAccount(a, nowMs) }))
-    .sort((x, y) => (codexOnly ? compareCodexWeeklyReset(x.a, y.a, nowMs) : 0) || y.s - x.s)[0].a;
+    .sort((x, y) => (sameFramework ? compareWeeklyReset(x.a, y.a, nowMs) : 0) || y.s - x.s)[0].a;
 }
 
 /**

@@ -1,0 +1,20 @@
+{
+  "version": 2,
+  "slug": "cos-lease-verify-newest-first",
+  "sessionId": "7aa05388-4869-49b6-9ee6-267f220e6d7a",
+  "timestamp": "2026-11-29T20:27:54.177Z",
+  "artifactPath": "upgrades/side-effects/cos-lease-verify-newest-first.md",
+  "artifactSha256": "69c75d765ee275e18eb4862a6cd8ce4e7f1389e7d36353db4f7df96fe809e59a",
+  "coveredFiles": [
+    "docs/specs/cos-lease-verify-newest-first.eli16.md",
+    "src/core/backupSnapshotJob.ts",
+    "upgrades/side-effects/cos-lease-verify-newest-first.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Annotation only: marks a catch that rethrows as a rejection so the no-silent-fallbacks ratchet does not count it. No behavior change.",
+  "eli16Path": "docs/specs/cos-lease-verify-newest-first.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/cos-lease-verify-newest-first.md",
+  "secondPass": "not-required",
+  "reviewerConcurred": null
+}

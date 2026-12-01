@@ -58,6 +58,7 @@ import type { DiagnosisPeerClient, DiagnosisPeerRequest } from './failedFileDiag
 import { MainHealth, MAIN_HEALTH_LIMITS, MAIN_VERIFY_LIMITS, releaseCollapsesInto, type CommitInfo, decideMainEnqueue, decideMainErrorRetry, decideMainHeadEnqueue, decideMainRearmAfterGreen, noteHeadSuperseded, oldestUnverifiedAfterGreen, supersededAtFor, type MainHealthSnapshot } from './mainHealth.js';
 import { isMergeEligible } from '../../scripts/local-verify-floor.mjs';
 import { IMPORT_RELATED_RERUN, LOCAL_VERIFY_DEADLINES, LOCAL_VERIFY_LIMITS, computePolicyHash } from './policy.js';
+import { readPeerDrain, type PeerDrainView } from './peerDrain.js';
 import { boundedHead } from '../core/boundedInput.js';
 import { WaitingList, type Waiter } from './waitingList.js';
 import { OPERATOR_QUEUE_LIMITS, OperatorQueueStore, bootReason, holdReminderDue, isValidTime, safeIso, type OperatorRecord, type SavedQueueEntry } from './operatorQueue.js';
@@ -124,6 +125,12 @@ export const MEMORY_CARE = Object.freeze({
 });
 /** A peer skipped for the same reason is audited at most this often. */
 export const PEER_SKIP_AUDIT_MS = 10 * 60_000;
+/**
+ * The only resource-check refusals a peer's `takesWorkWhenBusy` opt-in overrides: a load reading
+ * above the busy line, or no fresh reading. `memory-pressure`, `machine-too-small` and
+ * `not-in-pool` are never overridden.
+ */
+export const PEER_BUSY_OVERRIDABLE: ReadonlySet<string> = new Set(['machine-busy', 'load-unknown']);
 
 /** Repeat-flake escalation (one tracked item per file, re-raised when the flake keeps recurring). */
 export const FLAKY_REPEAT = Object.freeze({ count: 3, windowMs: 7 * 24 * 60 * 60_000, keep: 20 });
@@ -916,6 +923,16 @@ export class LocalVerifyService {
   private readonly seams: LocalVerifyServiceSeams;
   /** Late-bound rule (b) source (the AutoUpdater is wired after the service is built). */
   setUpdatePendingProvider(fn: (() => UpdatePendingState | null) | null): void { this.updateProvider = fn; }
+  /** test-machine-version-self-heal B2: the Line Steward closes admission through the same pause the updater uses. */
+  setStewardPause(fn: (() => boolean) | null): void { this.stewardPause = fn; }
+  /**
+   * B2 drain: no run in flight or starting, no peer run, no foreign suite holder. Read by the steward AFTER its
+   * pause is set, so nothing can be admitted between the two (the pause is not folded in here, unlike slotBusy).
+   */
+  drained(): boolean {
+    return !this.inFlight && !this.starting && this.peerState.current?.state !== 'running' && this.seams.foreignSuiteHolders().length === 0;
+  }
+  private stewardPause: (() => boolean) | null = null;
   private readonly now: () => number;
   private readonly policyHash: string;
   private readonly queue: QueueEntry[] = [];
@@ -1006,6 +1023,8 @@ export class LocalVerifyService {
   private borrowedSeam: BorrowedRunSeam | null = null;
   private peerFitFn: ((machineId: string) => PeerFit) | null = null;
   private readonly peerSkipAudited = new Map<string, number>();
+  /** Peers kept by their `takesWorkWhenBusy` opt-in at the last fit; such a peer is offered pull requests only, never `main`. */
+  private peerBusyAllowedNow = new Set<string>();
   /** Machines out of the line for memory now (machineId → since). */
   private memoryHeld = new Map<string, { since: number; reason: string }>();
   /** Open memory notices (machineId → when the machine was first seen fine again, or null). */
@@ -1144,6 +1163,7 @@ export class LocalVerifyService {
       }, {
         now: this.now, mode: () => this.peerRoleOn() ? mode() : 'off',
         fullVerifyBusy: () => this.isDiagnosisCapacityBusy(), updatePending: () => this.notePause(),
+        draining: () => { const d = this.peerDraining(); if (d) this.noteDrainRefusal('peer-diagnose', null); return d; },
         prView: (pr) => this.seams.prView(pr), baseHead: (ref) => this.seams.baseHead?.(ref) ?? Promise.resolve(null),
         isPrOpen: (pr) => this.seams.isPrOpen(pr), spawnRun: (arg) => this.seams.spawnRun(arg),
         currentLease: () => { const live = this.leaseState(); return { holdsLease: live.holds, holderMachineId: live.holder, leaseEpoch: live.epoch }; },
@@ -2284,6 +2304,7 @@ export class LocalVerifyService {
    */
   private fitPeers(peers: PeerTarget[]): PeerTarget[] {
     const fitFn = this.peerFitFn;
+    this.peerBusyAllowedNow.clear();
     if (!fitFn || peers.length === 0) return peers;
     const now = this.now();
     const kept: Array<{ peer: PeerTarget; score: number; i: number }> = [];
@@ -2293,6 +2314,20 @@ export class LocalVerifyService {
       this.noteMemory(peer.machineId, fit.eligible ? null : (fit.memoryReason ?? null), 'peer');
       if (fit.eligible || (fit.smallPeerHeadroom && this.smallPeerPolicy(peer.machineId))) {
         kept.push({ peer, score: typeof fit.score === 'number' && Number.isFinite(fit.score) ? fit.score : Number.POSITIVE_INFINITY, i });
+        return;
+      }
+      // Operator opt-in on this one peer (`takesWorkWhenBusy: true`): a busy or unmeasured reading
+      // does not keep it out. Short memory, a machine below the floor and a machine outside the
+      // pool still do. It sorts after every peer with measured headroom, each use is audited, and
+      // it is offered pull requests only: a load-induced red on `main` would hold the whole line.
+      if (peer.takesWorkWhenBusy === true && PEER_BUSY_OVERRIDABLE.has(fit.reason)) {
+        kept.push({ peer, score: Number.POSITIVE_INFINITY, i });
+        this.peerBusyAllowedNow.add(peer.machineId);
+        const allowKey = `${peer.machineId}:allowed:${fit.reason}`;
+        if (now - (this.peerSkipAudited.get(allowKey) ?? 0) >= PEER_SKIP_AUDIT_MS) {
+          this.peerSkipAudited.set(allowKey, now);
+          this.audit({ event: 'peer-busy-allowed', machineId: peer.machineId, reason: fit.reason, loadPerCore: fit.score });
+        }
         return;
       }
       const key = `${peer.machineId}:${fit.reason}`;
@@ -2621,8 +2656,13 @@ export class LocalVerifyService {
     if (this.peerState.current?.attemptId === req.attemptId || this.peerState.results.some((r) => r.attemptId === req.attemptId)) {
       return { ok: true, attemptId: req.attemptId };
     }
+    // docs/specs/local-verify-peer-drain.md D2: a drained machine refuses before anything else can
+    // happen, in particular before the diagnosis preempt (a refused offer never kills a running diagnosis).
+    if (this.peerDraining()) { this.noteDrainRefusal('peer-run', req.attemptId); return refuse('peer-busy'); }
     if (this.failedFileDiagnosisPeer?.busy() && !await this.failedFileDiagnosisPeer.preempt('peer-full-verify')) return refuse('peer-busy');
-    const busy = () => !!this.inFlight || !!this.starting || this.peerState.current?.state === 'running' || this.seams.foreignSuiteHolders().length > 0 || !!this.blockedBy;
+    // The drain is part of busy(), so every later re-check (after the PR read, the preempt and the
+    // small-peer headroom wait) refuses a drain written while this offer was awaiting.
+    const busy = () => !!this.inFlight || !!this.starting || this.peerState.current?.state === 'running' || this.seams.foreignSuiteHolders().length > 0 || !!this.blockedBy || this.peerDraining();
     if (busy()) return refuse('peer-busy');
     // Short of memory: back-pressure (the coordinator offers the PR again later or elsewhere).
     // Its own heartbeat already says so; this catches a coordinator reading an older report.
@@ -2653,7 +2693,8 @@ export class LocalVerifyService {
     if (this.peerState.tombstones[req.attemptId] !== undefined) return refuse('attempt-cancelled');
     if (this.peerState.current?.attemptId === req.attemptId) return { ok: true, attemptId: req.attemptId };
     // A diagnostic may have been admitted while the PR read was in flight.
-    // Reclaim it before this full verify records intent or starts its child.
+    // Reclaim it before this full verify records intent or starts its child (never for a drained machine).
+    if (this.peerDraining()) { this.noteDrainRefusal('peer-run', req.attemptId); return refuse('peer-busy'); }
     if (this.failedFileDiagnosisPeer?.busy() && !await this.failedFileDiagnosisPeer.preempt('peer-full-verify')) return refuse('peer-busy');
     if (!this.peerRoleOn() || this.stopped) return refuse('peer-disabled');
     const leaseAfterPreempt = this.leaseState();
@@ -2744,9 +2785,96 @@ export class LocalVerifyService {
     return anc === true;
   }
 
+  // ── Peer drain (docs/specs/local-verify-peer-drain.md) ──
+  /** The current drain episode, kept in memory only (never written back into the drain record). */
+  private drainEpisode: { setAt: string | null; refused: number; heldAttempt: string | null; auditedKinds: Set<string> } | null = null;
+  /** The lapse already audited for this record (one `peer-drain-lapsed` line per record). */
+  private drainLapseAudited: string | null = null;
+
+  /** The drain record as of now, read from disk (no cache: a write is seen by the very next decision). */
+  peerDrainView(): PeerDrainView | null {
+    const read = readPeerDrain(this.cfg.stateDir, this.now());
+    if (!read.view && read.lapsedAt && this.drainLapseAudited !== read.lapsedAt) {
+      this.drainLapseAudited = read.lapsedAt;
+      this.endDrainEpisode('lapsed');
+      this.audit({ event: 'peer-drain-lapsed', lapsedAt: read.lapsedAt });
+    }
+    if (read.view && (!this.drainEpisode || this.drainEpisode.setAt !== read.view.setAt)) {
+      // A drain set again over an existing one (to extend it) closes the old episode with its counters first.
+      if (this.drainEpisode) this.endDrainEpisode('replaced');
+      this.drainEpisode = { setAt: read.view.setAt, refused: 0, heldAttempt: this.peerState.current?.state === 'running' ? this.peerState.current.attemptId : null, auditedKinds: new Set() };
+    }
+    return read.view;
+  }
+
+  peerDraining(): boolean { return this.peerDrainView() !== null; }
+
+  private noteDrainRefusal(kind: 'peer-run' | 'peer-diagnose' | 'helper-slice', attemptId: string | null): void {
+    // Every refusal is counted; only the first of each kind per episode is written to the log (a coordinator
+    // working from a stale status can retry every tick). The total goes out in peer-drain-ended.
+    if (this.drainEpisode) {
+      this.drainEpisode.refused++;
+      if (this.drainEpisode.auditedKinds.has(kind)) return;
+      this.drainEpisode.auditedKinds.add(kind);
+    }
+    this.audit({ event: 'peer-drain-refused', kind, ...(attemptId ? { attemptId } : {}) });
+  }
+
+  /** How the run held when the drain began ended up: finished, cancelled, still running, or none. */
+  private heldRunOutcome(attemptId: string | null): 'none' | 'finished' | 'cancelled' | 'running' {
+    if (!attemptId) return 'none';
+    if (this.peerState.current?.attemptId === attemptId && this.peerState.current.state === 'running') return 'running';
+    if (this.peerState.tombstones[attemptId] !== undefined) return 'cancelled';
+    if (this.peerState.results.some((r) => r.attemptId === attemptId)) return 'finished';
+    return 'none';
+  }
+
+  private endDrainEpisode(how: 'lifted' | 'lapsed' | 'replaced'): void {
+    const ep = this.drainEpisode;
+    if (!ep) return;
+    this.drainEpisode = null;
+    const durationMs = ep.setAt ? Math.max(0, this.now() - Date.parse(ep.setAt)) : null;
+    this.audit({ event: 'peer-drain-ended', how, durationMs, refusedWhileDraining: ep.refused, heldRunOutcome: this.heldRunOutcome(ep.heldAttempt) });
+  }
+
+  /** The state directory the drain record lives under (the route writes it; the service reads it). */
+  stateDirForDrain(): string { return this.cfg.stateDir; }
+  /** The drain route's audit lines go to the same Local Verify log. */
+  auditDrain(event: Record<string, unknown>): void { this.audit(event); }
+
+  /** Called by the drain route after a lift, so the episode's counters are written once. */
+  notePeerDrainLifted(): void { this.endDrainEpisode('lifted'); }
+
+  /**
+   * What the drain route and the owner need: the drain, the run this machine holds, and everything
+   * else that is using the machine. The window is open when `draining` is set, `holdsRun` is null and
+   * `localBusy` is false (docs/specs/local-verify-peer-drain.md D3).
+   */
+  peerDrainStatus(): { draining: PeerDrainView | null; holdsRun: { attemptId: string; pr: number } | null; localBusy: boolean; busyReasons: string[]; isLeaseHolder: boolean; episode: { refusedWhileDraining: number } | null } {
+    const cur = this.peerState.current;
+    const reasons: string[] = [];
+    if (this.inFlight) reasons.push('local-suite-run');
+    if (this.starting) reasons.push('starting-run');
+    if (this.seams.foreignSuiteHolders().length > 0) reasons.push('foreign-suite-holder');
+    if (this.notePause()) reasons.push('restart-pause');
+    if (this.failedFileDiagnosisPeer?.busy()) reasons.push('diagnosis-run');
+    const draining = this.peerDrainView();
+    const lease = this.leaseState();
+    return {
+      draining,
+      holdsRun: cur && cur.state === 'running' ? { attemptId: cur.attemptId, pr: cur.pr } : null,
+      localBusy: reasons.length > 0,
+      busyReasons: reasons,
+      isLeaseHolder: !!this.leaseView && lease.holds,
+      episode: this.drainEpisode ? { refusedWhileDraining: this.drainEpisode.refused } : null,
+    };
+  }
+
   /** Peer side: `GET /local-verify/peer-status`. */
   peerStatus(): PeerStatus & { enabled: boolean } {
     const cur = this.peerState.current;
+    // One read of the drain record per status, so slotBusy and the draining field always agree.
+    const drain = this.peerDrainView();
     const trial = this.smallPeerPolicy(this.cfg.machineId);
     return {
       ...(this.managesSmallPeer(trial) && trial && this.trialPolicyCurrent(trial) ? { smallPeerTrial: trial } : {}),
@@ -2754,7 +2882,8 @@ export class LocalVerifyService {
       inFlight: cur && cur.state === 'running' ? { attemptId: cur.attemptId, pr: cur.pr } : null,
       verifierVersion: this.cfg.verifierVersion,
       policyHash: this.policyHash,
-      slotBusy: !!this.inFlight || !!this.starting || this.seams.foreignSuiteHolders().length > 0 || this.notePause(),
+      slotBusy: !!this.inFlight || !!this.starting || this.seams.foreignSuiteHolders().length > 0 || this.notePause() || drain !== null,
+      ...(drain ? { draining: drain } : {}),
       ...(this.peerSignerKeyHash() ? { signerKeyHash: this.peerSignerKeyHash()! } : {}),
       // Borrowed helpers: this machine's helper events, its helpers and whether it wants the baseline results (absent with no helper).
       ...(this.borrowedCall('peer-status', (s) => s.peerStatusExtras(), {}) as Pick<PeerStatus, 'helperEvents' | 'wantsBaseline' | 'helpers'>),
@@ -3107,11 +3236,14 @@ export class LocalVerifyService {
           h.statusAt = this.now();
           h.status = st;
           if (!st) { this.peerFailure(peer, h, 'status-unreachable'); continue; }
+          // A disabled peer answered: reachable, so it clears the breaker; it takes no work (below).
+          if (st.enabled === false) { noteSuccess(h); continue; }
           this.borrowedCall('peer-status-read', (b) => b.onPeerStatus(peer, { ...(st.helperEvents ? { helperEvents: st.helperEvents } : {}), ...(st.wantsBaseline ? { wantsBaseline: true as const } : {}), ...(st.helpers ? { helpers: st.helpers } : {}) }), undefined);
         }
         const st = h.status;
         const trial = this.smallPeerPolicy(peer.machineId);
         if (trial && JSON.stringify(parseSmallPeerTrialPolicy(st?.smallPeerTrial)) !== JSON.stringify(trial)) continue;
+        if (st?.enabled === false) continue; // fenced: never offered work, never a skew row (the Line Steward names the fence)
         this.notePeerSkew(peer.machineId, h);
         if (!st || st.inFlight || st.slotBusy || st.verifierVersion !== this.cfg.verifierVersion || st.policyHash !== this.policyHash) continue;
         if (!this.peerPinned(peer.machineId, st.signerKeyHash)) continue; // SEC-113 D1: never burn a run whose answer could not be verified
@@ -3126,8 +3258,11 @@ export class LocalVerifyService {
           const hold = this.holdDecision();
           const held = new Set(hold.active ? hold.heldPrs.map((x) => x.pr) : []);
           const sorted = this.orderQueue([...this.queue], this.now());
-          let chosen = sorted.find((e) => (!(restartPause || trial) || e.kind !== 'main') && this.dispatchable(e, held));
-          if (!chosen) return null;
+          // A peer kept only by its busy opt-in is offered pull requests, never `main`.
+          const prOnly = restartPause || !!trial || this.peerBusyAllowedNow.has(peer.machineId);
+          let chosen = sorted.find((e) => (!prOnly || e.kind !== 'main') && this.dispatchable(e, held));
+          // Nothing for a busy-opted-in peer ends its turn only: a later peer may still take `main`.
+          if (!chosen) return this.peerBusyAllowedNow.has(peer.machineId) ? 'skip-peer' : null;
           if (chosen.kind === 'main') {
             // A free peer takes `main` under the same fair share as the local slot (never by
             // priority alone, which would hand it every opening and starve the waiting PRs).
@@ -4196,7 +4331,9 @@ export class LocalVerifyService {
     const plannedRestartPause = restart.pending && (restart.deferredDelivery === true
       || (restart.pendingSinceMs !== null
         && decideUpdatePause({ pending: true, pendingSinceMs: restart.pendingSinceMs, otherBlockers: false }, now, VERIFY_RESTART_HOLD_MS)));
-    const paused = decideUpdatePause(state, now) || plannedRestartPause;
+    let stewardPaused = false;
+    try { stewardPaused = this.stewardPause?.() === true; } catch { stewardPaused = false; } // @silent-fallback-ok — an erroring steward never pauses the line by accident
+    const paused = decideUpdatePause(state, now) || plannedRestartPause || stewardPaused;
     if (this.pausedSince !== null) {
       const dt = Math.max(0, now - this.pausedSince);
       for (const e of this.queue) if (e.kind !== 'main') e.pausedMs = (e.pausedMs ?? 0) + dt;

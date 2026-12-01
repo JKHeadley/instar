@@ -1,0 +1,109 @@
+{
+  "ts": "2026-12-01T08:13:37.179Z",
+  "slug": "async-injection-submit",
+  "headCommit": "5be6a618a5e0c6961fb13dd814b71dc8bad48b4b",
+  "suggestedTier": 1,
+  "declaredTier": null,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 1,
+  "loc": 8,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/core/SessionManager.ts"
+    ],
+    "addedLines": 5,
+    "deletedLines": 3
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "missing",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-01T08-13-04-832Z-async-injection-submit-f38ac3b9.json",
+      "hash": "074522279e4da75fde9207b9b6c66d296c590747",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/async-injection-submit.md",
+      "hash": "e5440d195732014a3ffb57b6677203de89b99750",
+      "stagedHash": "e5440d195732014a3ffb57b6677203de89b99750"
+    },
+    "spec": {
+      "path": "docs/specs/async-injection-submit.md",
+      "hash": "c64bd6f592e4723b8f5c23ae2b5356a41aad8183",
+      "stagedHash": "c64bd6f592e4723b8f5c23ae2b5356a41aad8183",
+      "staged": false,
+      "convergenceReport": {
+        "path": "docs/specs/reports/async-injection-submit-convergence.md",
+        "stagedHash": "c9b87bb6711710b57e4275c6ce0153d4f1919abc"
+      }
+    },
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 1355
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 1229
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 405
+      },
+      "4. Signal vs authority compliance": {
+        "present": true,
+        "chars": 407
+      },
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 408
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 1306
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 571
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 403
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 168
+      },
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 37
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 41
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 1796
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/core/SessionManager.ts",
+        "added": 5,
+        "deleted": 3,
+        "baseBlob": "f306edc62fb25c3a60661b53589e5b31db55aeff",
+        "stagedBlob": "35a7bc933fa54fce1488dd17fa18b93e10c39d88"
+      }
+    ]
+  }
+}

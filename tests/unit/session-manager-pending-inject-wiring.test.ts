@@ -57,6 +57,14 @@ import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 import { InputGuard } from '../../src/core/InputGuard.js';
 import type { SessionManagerConfig } from '../../src/core/types.js';
 
+
+/** Stub for injectMessage that behaves like a successful real one: the message is handed off
+ *  (submitted), so the bootstrap's pending-inject clear runs through onHandedOff (CMT-2537). */
+function handOffAndAccept(_tmux: string, _text: string, opts?: { onHandedOff?: () => void }): boolean {
+  opts?.onHandedOff?.();
+  return true;
+}
+
 describe('SessionManager pending-inject wiring (finding 8d300555)', () => {
   let tmpDir: string;
   let stateDir: string;
@@ -113,7 +121,7 @@ describe('SessionManager pending-inject wiring (finding 8d300555)', () => {
     const controlSync = vi.fn((input: { fence?: () => boolean; effect: (lease: unknown) => void }) => {
       beforeFence();
       if (input.fence?.() === false) return { ok: false, status: 'refused', reason: 'reconciliation-required' } as const;
-      input.effect({});
+      void input.effect({ assertHeld: () => undefined });
       return { ok: true, status: 'completed', leaseEpoch: 11 } as const;
     });
     const registryPath = path.join(tmpDir, `control-registry-${tmux}.json`);
@@ -148,7 +156,7 @@ describe('SessionManager pending-inject wiring (finding 8d300555)', () => {
     vi.spyOn(manager as unknown as { waitForClaudeReadyWithRetry(s: string, t: number): Promise<boolean> }, 'waitForClaudeReadyWithRetry')
       .mockImplementation(() => readyGate);
     const injectSpy = vi.spyOn(manager as unknown as { injectMessage(s: string, m: string): boolean }, 'injectMessage')
-      .mockReturnValue(true);
+      .mockImplementation(handOffAndAccept);
 
     const tmux = await manager.spawnInteractiveSession('[telegram:2271] How is this looking?', 'wiring-test', { telegramTopicId: 2271 });
 
@@ -330,7 +338,7 @@ describe('SessionManager pending-inject wiring (finding 8d300555)', () => {
     vi.spyOn(manager as unknown as { waitForClaudeReadyWithRetry(s: string, t: number): Promise<boolean> }, 'waitForClaudeReadyWithRetry')
       .mockImplementation(() => readyGate);
     const injectSpy = vi.spyOn(manager as unknown as { injectMessage(s: string, m: string): boolean }, 'injectMessage')
-      .mockReturnValue(true);
+      .mockImplementation(handOffAndAccept);
 
     let returned = false;
     const spawning = manager.spawnInteractiveSession('CONTINUATION — prior turn', 'handoff-test', {
@@ -346,7 +354,7 @@ describe('SessionManager pending-inject wiring (finding 8d300555)', () => {
     expect(injectSpy).toHaveBeenCalledWith(
       expect.any(String),
       'CONTINUATION — prior turn',
-      { firstParty: { source: 'session-bootstrap' }, conversationId: '2271' },
+      expect.objectContaining({ firstParty: { source: 'session-bootstrap' }, conversationId: '2271' }),
     );
     expect(returned).toBe(true);
   });
@@ -362,7 +370,7 @@ describe('SessionManager pending-inject wiring (finding 8d300555)', () => {
     vi.spyOn(manager as unknown as { waitForClaudeReadyWithRetry(s: string, t: number): Promise<boolean> }, 'waitForClaudeReadyWithRetry')
       .mockResolvedValue(true);
     const injectSpy = vi.spyOn(manager as unknown as { injectMessage(s: string, m: string): boolean }, 'injectMessage')
-      .mockReturnValue(true);
+      .mockImplementation(handOffAndAccept);
 
     const result = await manager.recoverPendingInjects();
 
@@ -370,9 +378,9 @@ describe('SessionManager pending-inject wiring (finding 8d300555)', () => {
     // F7 (roadmap 0.6): the redelivered initial message is instar's OWN
     // bootstrap — it must carry the in-process first-party provenance so the
     // InputGuard never flags the system's own startup instructions.
-    expect(injectSpy).toHaveBeenCalledWith(tmux, 'orphaned message', {
+    expect(injectSpy).toHaveBeenCalledWith(tmux, 'orphaned message', expect.objectContaining({
       firstParty: { source: 'session-bootstrap' }, conversationId: '2271',
-    });
+    }));
     expect(pendingFiles()).toHaveLength(0);
   });
 
@@ -388,13 +396,13 @@ describe('SessionManager pending-inject wiring (finding 8d300555)', () => {
       .pendingInjects.record({ tmuxSession: tmux, initialMessage: 'Slack orphan', conversationId: 730044 });
     vi.spyOn(manager as unknown as { waitForClaudeReadyWithRetry(s: string, t: number): Promise<boolean> }, 'waitForClaudeReadyWithRetry')
       .mockResolvedValue(true);
-    const injectSpy = vi.spyOn(manager, 'injectMessage').mockReturnValue(true);
+    const injectSpy = vi.spyOn(manager, 'injectMessage').mockImplementation(handOffAndAccept);
 
     await manager.recoverPendingInjects();
 
-    expect(injectSpy).toHaveBeenCalledWith(tmux, 'Slack orphan', {
+    expect(injectSpy).toHaveBeenCalledWith(tmux, 'Slack orphan', expect.objectContaining({
       firstParty: { source: 'session-bootstrap' }, conversationId: '730044',
-    });
+    }));
   });
 
   it('preserves Slack durable conversation authority across resume-failure fresh spawn', async () => {
@@ -438,7 +446,7 @@ describe('SessionManager pending-inject wiring (finding 8d300555)', () => {
     (manager as unknown as { pendingInjects: { record(e: { tmuxSession: string; initialMessage: string }): void } })
       .pendingInjects.record({ tmuxSession: 'gone-with-the-restart', initialMessage: 'lost message' });
     const injectSpy = vi.spyOn(manager as unknown as { injectMessage(s: string, m: string): boolean }, 'injectMessage')
-      .mockReturnValue(true);
+      .mockImplementation(handOffAndAccept);
 
     const result = await manager.recoverPendingInjects();
 

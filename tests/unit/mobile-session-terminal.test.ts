@@ -209,6 +209,20 @@ describe('DEVICE_ALLOWLIST: session output and input', () => {
       ['POST', '/mobile/work/projects/finish'],
       // The owner removes a member's computer from People (member-browser-any-computer follow-up).
       ['POST', '/mobile/team/people/u_0123/computers/d_0123/forget'],
+      // The owner's approver enrollment, grant, and revocation routes (identity-security piece 3a).
+      ['POST', '/mobile/approver/first'],
+      ['POST', '/mobile/approver/first/confirm'],
+      ['POST', '/mobile/approver/first/sign'],
+      ['POST', '/mobile/approver/request'],
+      ['POST', '/mobile/approver/lookup'],
+      ['POST', '/mobile/approver/grant/draft'],
+      ['POST', '/mobile/approver/grant/sign'],
+      ['POST', '/mobile/approver/revoke/draft'],
+      ['POST', '/mobile/approver/revoke/sign'],
+      ['POST', '/mobile/approver/requests/00000000-0000-4000-8000-000000000000/decline'],
+      ['DELETE', '/mobile/approver/request'],
+      ['GET', '/mobile/approver/requests'],
+      ['GET', '/mobile/approvers'],
     ];
     const ownerOnly = DEVICE_ALLOWLIST.filter((r) => r.ownerOnly);
     for (const [method, p] of named) expect(ownerOnly.filter((r) => r.method === method && r.re.test(p)), `${method} ${p}`).toHaveLength(1);

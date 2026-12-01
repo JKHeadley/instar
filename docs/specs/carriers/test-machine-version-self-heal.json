@@ -1,0 +1,12 @@
+{
+  "generatedAt": "2026-11-29T05:07:27.040Z",
+  "slug": "test-machine-version-self-heal",
+  "carriers": {
+    "CMT-2069": {
+      "status": "pending",
+      "owner": "agent",
+      "blockedOn": "none",
+      "excerpt": "Scaling (topic 145097) owns it. Design: .instar/state/handoffs/test-machine-version-self-heal-design-145097.md. Live verification tracked as CMT-2404 (failure-callout investigator)."
+    }
+  }
+}

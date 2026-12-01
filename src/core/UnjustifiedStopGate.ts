@@ -43,6 +43,7 @@ import { scrubSecrets } from '../monitoring/scrubSecrets.js';
 import { resolveDevAgentGate, type DevAgentGateConfig } from './devAgentGate.js';
 import type { StopGateBreakerState, StopGateBreakerStateStore } from './StopGateBreakerState.js';
 import { emptyStopGateBreakerState, normalizeStopGateBreakerState } from './StopGateBreakerState.js';
+import { describeFailureSafely } from './safeErrorDetail.js';
 
 // ── Enumerated rule set (hard-coded, checked on every decision) ──────
 
@@ -782,9 +783,14 @@ export class UnjustifiedStopGate {
       if (msg === 'timeout') {
         return { ok: false, failure: { kind: 'timeout', detail: `>${timeoutMs}ms`, latencyMs } };
       }
+      // The detail becomes the DegradationReporter reason (routes.ts) and leaves the machine. A
+      // failed CLI call's message repeats its command line, which is this gate's evaluator prompt
+      // with the session's conversation excerpts and local paths. Only a fixed description (error
+      // class from llmErrorClass, exit code, signal, timeout flag) is kept; `msg` is read above
+      // for the internal timeout marker only.
       return {
         ok: false,
-        failure: { kind: 'llmUnavailable', detail: msg, latencyMs },
+        failure: { kind: 'llmUnavailable', detail: `provider call failed (${describeFailureSafely(err)})`, latencyMs },
       };
     }
 

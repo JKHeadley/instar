@@ -41,7 +41,7 @@ import {
   type WindowAwareDeps,
 } from './windowAwarePlacement.js';
 import { selectRoutineCodexAccount, type RoutineCodexPlacementConfig, type RoutineCodexPlacementContext, type RoutineCodexPlacement } from './routineCodexPlacement.js';
-import { FRESH_READING_MS, compareCodexWeeklyReset } from './windowAwareChoice.js';
+import { FRESH_READING_MS, compareCodexWeeklyReset, compareWeeklyReset } from './windowAwareChoice.js';
 
 /** The part of `config.subscriptionPool` this module reads (read LIVE). */
 export interface WallRescueConfigView {
@@ -694,7 +694,7 @@ export class UsageWallRescue {
     }
     const oldPick = () => usableAccounts(accounts, framework)
       .filter((a) => a.id !== exclude && !this.isKnownWalled(a.id) && this.isFresh(a, nowMs) && bindingUtilization(a.lastQuota) < soft)
-      .sort((a, b) => bindingUtilization(a.lastQuota) - bindingUtilization(b.lastQuota) || a.id.localeCompare(b.id))[0] ?? null;
+      .sort((a, b) => compareWeeklyReset(a, b, nowMs) || bindingUtilization(a.lastQuota) - bindingUtilization(b.lastQuota) || a.id.localeCompare(b.id))[0] ?? null;
     const wa = this.deps.windowAware;
     // quota-pacing step 2 (§3 "Both pickers"): keep this resolver's own filters (usable, not
     // walled, isFresh, default-login exclusion) and rank the fresh accounts with the shared

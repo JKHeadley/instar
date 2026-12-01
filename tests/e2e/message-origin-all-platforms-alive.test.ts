@@ -127,6 +127,9 @@ describe('message origin — production wiring', () => {
       harness: { value: 'Claude Code', id: 'claude-code', status: 'configured' },
       model: { value: 'claude-opus-5-5', status: 'configured' },
       display: { enabled: true, machine: true, harness: true, model: true },
+      kind: 'session',
+      // The ready-made line, worded like the Telegram footer, for the apps and web chat to show as is.
+      line: "native-e2e · Test Lab's Mac · Claude Code (configured) · claude-opus-5-5 (configured)",
     });
     // The operator row carries no agent origin.
     expect((hist.body.messages as Array<{ role: string; origin?: unknown }>).find((x) => x.role === 'operator')!.origin).toBeUndefined();
