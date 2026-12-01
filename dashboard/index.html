@@ -3614,7 +3614,7 @@
     <div id="projectsPanel" class="tab-panel" style="display:none;flex-direction:column;padding:20px;gap:16px;overflow-y:auto">
       <div style="display:flex;justify-content:space-between;align-items:center">
         <h2 style="margin:0">Projects</h2>
-        <button onclick="loadProjects()" style="padding:6px 12px">Refresh</button>
+        <button onclick="loadProjects({ refreshReview: true })" style="padding:6px 12px">Refresh</button>
       </div>
       <div class="tab-purpose">
         Multi-spec project plans. Each project groups related pieces of work and only advances to its next round once its required checks pass.
@@ -3623,6 +3623,13 @@
         No active projects yet. Ask your agent to start one from a plan document, and it'll appear here.
       </div>
       <div id="projectsList" style="display:flex;flex-direction:column;gap:12px"></div>
+      <section id="projectAnchorReview" hidden aria-labelledby="projectAnchorReviewTitle">
+        <h3 id="projectAnchorReviewTitle" style="margin:0 0 12px">Review project purposes</h3>
+        <p>Choose which source messages to review. This preview does not save changes.</p>
+        <p id="projectAnchorReviewStatus" role="status" style="color:var(--text-dim)"></p>
+        <button id="projectAnchorReviewUnlock" type="button" hidden onclick="unlockProjectAnchorReview()">Enter dashboard PIN</button>
+        <div id="projectAnchorReviewRows" style="display:grid;gap:12px"></div>
+      </section>
     </div>
 
     <!-- Initiatives Tab — multi-phase long-running work -->
@@ -6584,7 +6591,7 @@
       });
       if (!resp.ok) {
         const data = await resp.json().catch(() => ({}));
-        throw new Error(data.error || `HTTP ${resp.status}`);
+        throw Object.assign(new Error(data.error || `HTTP ${resp.status}`), { status: resp.status });
       }
       return resp.json();
     }
@@ -9431,18 +9438,27 @@
     // The operator's switch: a fresh PIN unlock is the person's own consent (spec §2.4).
     // The proof lives only in memory, so after a reload (or once it has expired) we ask
     // for the PIN once. `force` drops a proof the server just refused.
-    async function featureOperatorProof(force) {
+    async function featureOperatorProof(force, promptText = 'Enter your dashboard PIN to switch this feature.', renewDashboardLogin = false) {
       const expired = operatorSessionExpiresAt && Date.parse(operatorSessionExpiresAt) <= Date.now() + 5000;
       if (operatorSessionToken && !expired && !force) return operatorSessionToken;
       operatorSessionToken = ''; operatorSessionExpiresAt = '';
-      const pin = window.prompt('Enter your dashboard PIN to switch this feature.');
+      const pin = window.prompt(promptText);
       if (!pin) return '';
       const r = await fetch('/dashboard/unlock', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ pin: pin.trim() }) });
       const data = await r.json().catch(() => ({}));
       if (r.status === 403 || r.status === 429 || r.status === 400) { showToast(data.error || 'Incorrect PIN', 'error'); return ''; }
       // No PIN endpoint on this install (raw-token login): the switch still works on the
       // agent path, without a proof — the server then applies its ordinary consent rules.
-      if (!r.ok) return null;
+      if (!r.ok) {
+        if (r.status !== 404 || renewDashboardLogin) showToast(data.error || 'Dashboard PIN verification is unavailable.', 'error');
+        return null;
+      }
+      if (renewDashboardLogin && typeof data.token === 'string' && data.token) {
+        token = data.token;
+        sessionExpiresAt = typeof data.sessionExpiresAt === 'string' ? data.sessionExpiresAt : '';
+        try { localStorage.setItem('instar_token', token); } catch (_) { /* Keep the renewed session in memory. */ }
+        scheduleSessionRefresh();
+      }
       operatorSessionToken = data.operatorSessionToken || '';
       operatorSessionExpiresAt = data.operatorSessionExpiresAt || '';
       return operatorSessionToken;
@@ -9725,11 +9741,202 @@
       return typeof s === 'string' ? s : '';
     }
 
-    async function loadProjects() {
+
+    let projectAnchorReviewRequest = null;
+    let projectAnchorReviewGeneration = 0;
+    let projectAnchorReviewNeedsPIN = false;
+    let projectAnchorReviewAttempted = false;
+
+    function projectAnchorReviewSnapshot(row) {
+      if (typeof row.title !== 'string' || typeof row.purpose !== 'string' ||
+        typeof row.source?.conversationKey !== 'string' || typeof row.source?.messageId !== 'string' ||
+        !Number.isFinite(Date.parse(row.source.at))) throw new Error('Invalid project purpose review');
+      return [row.projectId, row.projectVersion, row.conversationKey, row.title, row.purpose,
+        row.source.conversationKey, row.source.messageId, row.source.at, row.included];
+    }
+
+    function projectAnchorReviewHeaders() {
+      return operatorSessionToken ? { 'X-Instar-Operator-Session': operatorSessionToken } : {};
+    }
+
+    function projectAnchorReviewError(error, fallback) {
+      if (error.status !== 401 && error.message !== 'dashboard-operator-session-required') {
+        return error.status === 403 ? 'Access to the project purpose review was refused. ' + error.message : fallback;
+      }
+      projectAnchorReviewNeedsPIN = true;
+      document.getElementById('projectAnchorReviewUnlock').hidden = false;
+      return 'Enter your dashboard PIN to continue reviewing project purposes.';
+    }
+
+    async function unlockProjectAnchorReview() {
+      const button = document.getElementById('projectAnchorReviewUnlock');
+      const status = document.getElementById('projectAnchorReviewStatus');
+      if (!projectAnchorReviewNeedsPIN || button.disabled) return;
+      button.disabled = true;
+      try {
+        const proof = await featureOperatorProof(true, 'Enter your dashboard PIN to review project purposes.', true);
+        if (!proof) return;
+        projectAnchorReviewNeedsPIN = false;
+        button.hidden = true;
+        await loadProjectAnchorReview();
+      } catch (error) {
+        status.textContent = projectAnchorReviewError(error, 'The dashboard could not verify your PIN. Try again.');
+      } finally {
+        button.disabled = false;
+      }
+    }
+
+    function renderProjectAnchorReview(rows, container, onSelectionChange) {
+      const cards = document.createDocumentFragment();
+      const selected = document.createElement('p');
+      selected.className = 'project-anchor-review-count';
+      const included = new Set(rows.filter(row => row.included).map(row => row.projectId));
+      const choicesByProject = new Map(rows.map(row => [row.projectId, row]));
+      function emitSelection() {
+        const visible = rows.map(row => {
+          const { purpose, source } = choicesByProject.get(row.projectId);
+          return { ...row, purpose, source, included: included.has(row.projectId) };
+        });
+        onSelectionChange(visible);
+      }
+      function refreshCount() {
+        selected.textContent = included.size === 1 ? '1 project selected' : included.size + ' projects selected';
+      }
+      for (const row of rows) {
+        projectAnchorReviewSnapshot(row);
+        for (const alternative of row.alternatives ?? []) projectAnchorReviewSnapshot({ ...row, ...alternative });
+        const card = document.createElement('article');
+        card.style.cssText = 'min-width:0;padding:14px;border:1px solid var(--border);border-radius:8px;overflow-wrap:anywhere';
+        const title = document.createElement('h4');
+        title.style.margin = '0 0 8px';
+        title.textContent = row.title;
+        const quote = document.createElement('blockquote');
+        quote.style.cssText = 'margin:0 0 8px;padding-left:12px;border-left:3px solid var(--border);white-space:pre-wrap';
+        const date = document.createElement('time');
+        const sourceDate = document.createElement('p');
+        sourceDate.style.cssText = 'margin:0;color:var(--text-dim)';
+        sourceDate.append('From your message on ', date);
+        const formatDate = at => new Date(at).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
+        const showSource = (proposal) => {
+          quote.textContent = proposal.purpose;
+          date.dateTime = proposal.source.at;
+          date.textContent = formatDate(proposal.source.at);
+        };
+        showSource(row);
+        const include = document.createElement('input');
+        include.type = 'checkbox';
+        include.checked = included.has(row.projectId);
+        include.addEventListener('change', () => {
+          if (include.checked) included.add(row.projectId);
+          else included.delete(row.projectId);
+          refreshCount();
+          emitSelection();
+        });
+        const includeLabel = document.createElement('label');
+        includeLabel.style.cssText = 'display:flex;align-items:center;gap:8px;min-height:44px;cursor:pointer';
+        includeLabel.append(include, ' Include ' + row.title);
+        card.append(title, quote, sourceDate, includeLabel);
+        if (Array.isArray(row.alternatives) && row.alternatives.length) {
+          const choices = [row, ...row.alternatives];
+          const label = document.createElement('label');
+          label.textContent = 'Source message';
+          label.style.cssText = 'display:grid;gap:4px';
+          const picker = document.createElement('select');
+          picker.style.cssText = 'min-height:44px;width:100%;min-width:0;padding:0 8px;font:inherit;color:inherit;background:var(--bg,#fff);border:1px solid var(--border);border-radius:6px;text-overflow:ellipsis';
+          for (const [index, choice] of choices.entries()) {
+            const option = document.createElement('option');
+            option.value = String(index);
+            const excerpt = choice.purpose.trim().replace(/\s+/g, ' ');
+            option.textContent = formatDate(choice.source.at) + ' · ' + (excerpt.length > 56 ? excerpt.slice(0, 55) + '…' : excerpt);
+            picker.append(option);
+          }
+          picker.addEventListener('change', () => {
+            const choice = choices[Number(picker.value)];
+            choicesByProject.set(row.projectId, choice);
+            showSource(choice);
+            emitSelection();
+          });
+          label.append(picker);
+          card.append(label);
+        }
+        cards.append(card);
+      }
+      refreshCount();
+      container.replaceChildren(...(rows.length ? [selected, cards] : []));
+    }
+
+    async function loadProjectAnchorReview() {
+      const status = document.getElementById('projectAnchorReviewStatus');
+      const rows = document.getElementById('projectAnchorReviewRows');
+      if (projectAnchorReviewNeedsPIN) return;
+      if (projectAnchorReviewRequest) return projectAnchorReviewRequest;
+      projectAnchorReviewAttempted = true;
+      status.textContent = 'Loading project purposes…';
+      const generation = ++projectAnchorReviewGeneration;
+      delete rows.dataset.reviewId;
+      rows.replaceChildren();
+      projectAnchorReviewRequest = apiFetch('/projects/alignment-anchor-review', { headers: projectAnchorReviewHeaders() })
+        .then((review) => {
+          if (!Array.isArray(review.rows) || !/^[a-f0-9]{64}$/.test(review.reviewId)) {
+            throw new Error('Invalid project purpose review');
+          }
+          let selectionRevision = 0;
+          renderProjectAnchorReview(review.rows, rows, async visible => {
+            if (projectAnchorReviewNeedsPIN) return;
+            const revision = ++selectionRevision;
+            delete rows.dataset.reviewId;
+            status.textContent = 'Checking your selection…';
+            try {
+              const selection = visible.map(({ projectId, source, included }) => ({ projectId, source, included }));
+              const next = await apiFetch('/projects/alignment-anchor-review', {
+                method: 'POST',
+                headers: { ...projectAnchorReviewHeaders(), 'Content-Type': 'application/json', 'X-Instar-Request': '1' },
+                body: JSON.stringify({ selection }),
+              });
+              if (generation !== projectAnchorReviewGeneration || revision !== selectionRevision) return;
+              if (!/^[a-f0-9]{64}$/.test(next.reviewId) || !Array.isArray(next.rows) ||
+                JSON.stringify(next.rows.map(projectAnchorReviewSnapshot)) !== JSON.stringify(visible.map(projectAnchorReviewSnapshot))) {
+                status.textContent = 'Project details changed. Select Refresh to review them again.';
+                return;
+              }
+              rows.dataset.reviewId = next.reviewId;
+              status.textContent = 'Selection checked.';
+            } catch (error) {
+              if (generation === projectAnchorReviewGeneration && revision === selectionRevision) {
+                status.textContent = projectAnchorReviewError(error, 'Your selection could not be checked. Select Refresh to try again.');
+              }
+            }
+          });
+          if (review.rows.length) rows.dataset.reviewId = review.reviewId;
+          status.textContent = review.unavailableProjectCount > 0
+            ? 'Some configured project sources could not be verified. Only verified proposals are shown.'
+            : review.rows.length ? 'Project purposes loaded.' : 'No project purposes are ready to review.';
+        })
+        .catch(error => {
+          rows.replaceChildren();
+          delete rows.dataset.reviewId;
+          status.textContent = projectAnchorReviewError(error, 'Project purpose review is unavailable. Select Refresh to try again.');
+        })
+        .finally(() => { projectAnchorReviewRequest = null; });
+      return projectAnchorReviewRequest;
+    }
+
+    async function loadProjects({ refreshReview = false } = {}) {
       const list = document.getElementById('projectsList');
       const empty = document.getElementById('projectsEmpty');
       const countBadge = document.getElementById('tabProjectCount');
       if (!list || !empty) return;
+      const review = document.getElementById('projectAnchorReview');
+      const reviewing = new URLSearchParams(window.location.search).get('view') === 'alignment-anchors';
+      review.hidden = !reviewing;
+      list.style.display = reviewing ? 'none' : 'flex';
+      if (reviewing) {
+        empty.style.display = 'none';
+        if (refreshReview || !projectAnchorReviewAttempted) {
+          return loadProjectAnchorReview();
+        }
+        return;
+      }
 
       let projRes = null;
       try {

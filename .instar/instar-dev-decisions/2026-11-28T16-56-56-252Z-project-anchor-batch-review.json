@@ -1,0 +1,112 @@
+{
+  "ts": "2026-11-28T16:56:56.252Z",
+  "slug": "project-anchor-batch-review",
+  "headCommit": "3c1501ac1a064d142bac502802d3c0fcec0c88ba",
+  "suggestedTier": 2,
+  "declaredTier": 2,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "new capability: new route (router.<verb>() added"
+  ],
+  "belowFloor": false,
+  "files": 4,
+  "loc": 496,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "dashboard/index.html",
+      "src/core/ProjectAnchorBatchReview.ts",
+      "src/core/ProjectAnchorProposalProvider.ts",
+      "src/server/routes.ts"
+    ],
+    "addedLines": 490,
+    "deletedLines": 6
+  },
+  "causalAutopsy": null,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "The preview is a one-shot user-driven read or selection refresh. It has no self-triggered loop, write, delivery or background retry."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "New authenticated dashboard preview reads verified project evidence. It is read-only and requires an explicit pilot manifest.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-11-28T16-56-09-012Z-project-anchor-batch-review-9cd9c9c5.json",
+      "hash": "16df63cacbec2c804f2863ee24ebc02057659cc7",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/project-anchor-batch-review.md",
+      "hash": "aae2332255474ba8bb125e8d9032b5d5813b7d0e",
+      "stagedHash": "aae2332255474ba8bb125e8d9032b5d5813b7d0e"
+    },
+    "spec": {
+      "path": "docs/specs/project-anchor-batch-confirmation.md",
+      "hash": "e2f1e18d15f575dc34055700c5eb93a45abf6895",
+      "stagedHash": "e2f1e18d15f575dc34055700c5eb93a45abf6895",
+      "staged": true,
+      "convergenceReport": {
+        "path": "docs/specs/reports/project-anchor-preview-convergence.md",
+        "stagedHash": "bc008e9b19bc3f96c0bb14d49a140f5fb27b34bf"
+      }
+    },
+    "template": "a33b7e354c2b936bb350305efddc4de1f6e1d658",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 526
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 770
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 484
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "dashboard/index.html",
+        "added": 213,
+        "deleted": 6,
+        "baseBlob": "21422a7d8326b2367e72d9d0ea6b1b0c2006e087",
+        "stagedBlob": "60a9f88e90857442047931ad2ecd1a9a03c94fad"
+      },
+      {
+        "path": "src/core/ProjectAnchorBatchReview.ts",
+        "added": 80,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "a4f6cae4ce10ebaff930483020adf7f509f627f2"
+      },
+      {
+        "path": "src/core/ProjectAnchorProposalProvider.ts",
+        "added": 131,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "25b93fe2b35cf84abb058edd7f393675bf5bf240"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 66,
+        "deleted": 0,
+        "baseBlob": "7c3720eb3757413e112f2f8236ac84a9f4b3ba58",
+        "stagedBlob": "b93218880a6d14c58a568ee4407d49bc1bfede22"
+      }
+    ]
+  }
+}
