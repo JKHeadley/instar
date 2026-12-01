@@ -151,3 +151,20 @@ This adds no admission decision, retry, persistent state, or network call.
 The operator-visible difference is that a failed injection gives a
 redacted reason. The same redaction applies on every machine running the
 rebased server. Rollback should retain the main-branch redaction.
+
+### December 1 bootstrap regression
+
+The M5 lifecycle test read the fresh bootstrap while the async submit was
+still in progress. The caller had requested that the spawn await the
+initial injection. Waiting for the current pane writes restores that
+contract for fresh, fallback and reused sessions. A journal custody handoff
+can still finish immediately. A failed submit rejects the awaiting caller
+and leaves the pending record available for the existing recovery path.
+
+The check belongs to the bootstrap caller. It reads the established handoff
+and adds no independent policy, network action, or shared state. Later
+queued writes do not extend the wait. Callers that do not request waiting
+still return without waiting for submit. The unchanged lifecycle test
+checks that the fresh bootstrap row is dispatched before binding its
+rollout at offset zero. Reverting this correction would restore the
+early-return race and would require no stored-data repair.

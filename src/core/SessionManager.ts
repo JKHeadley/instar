@@ -8681,12 +8681,15 @@ rm()  { "${shimRunner}" rm  "$@"; }
       // instar-composed bootstrap content (F7) — mark it first-party so the
       // InputGuard doesn't flag instar's own boot template as an injection.
       if (initialMessage) {
-        this.injectMessage(tmuxSession, initialMessage, {
-          firstParty: { source: 'session-bootstrap' },
-          conversationId: options?.bootstrapConversationIds?.[0] !== undefined
-            ? String(options.bootstrapConversationIds[0])
-            : undefined,
-        });
+        const conversationId = options?.bootstrapConversationIds?.[0];
+        if (options?.awaitInitialInjection) {
+          await this.injectBootstrap(tmuxSession, initialMessage, conversationId, { wait: true });
+        } else {
+          this.injectMessage(tmuxSession, initialMessage, {
+            firstParty: { source: 'session-bootstrap' },
+            conversationId: conversationId === undefined ? undefined : String(conversationId),
+          });
+        }
       }
       return tmuxSession;
     }
@@ -9229,6 +9232,29 @@ rm()  { "${shimRunner}" rm  "$@"; }
     }
   }
 
+  private async injectBootstrap(
+    tmuxSession: string,
+    initialMessage: string,
+    conversationId: number | undefined,
+    options: { wait: boolean; onHandedOff?: () => void },
+  ): Promise<void> {
+    let handedOff = false;
+    const accepted = this.injectMessage(tmuxSession, initialMessage, {
+      firstParty: { source: 'session-bootstrap' },
+      conversationId: conversationId === undefined ? undefined : String(conversationId),
+      onHandedOff: () => {
+        handedOff = true;
+        options.onHandedOff?.();
+      },
+    });
+    if (!accepted) throw new Error(`Initial message injection refused for "${tmuxSession}"`);
+    // Journal-held messages can hand off synchronously. Otherwise wait only for
+    // the writes already in this pane's queue, including this bootstrap's submit.
+    if (!options.wait) return;
+    if (!handedOff) await this.injectionSequencer().waitForCurrentWrites(tmuxSession);
+    if (!handedOff) throw new Error(`Initial message injection did not settle for "${tmuxSession}"`);
+  }
+
   /**
    * Wait for Claude to be ready, inject the initial message, and — when the
    * resume path crashes during startup — fall back to a fresh spawn carrying
@@ -9249,7 +9275,7 @@ rm()  { "${shimRunner}" rm  "$@"; }
     initialMessage: string,
     readyTimeout: number,
     options?: {
-      telegramTopicId?: number; slackChannelId?: string; slackThreadTs?: string; resumeSessionId?: string; bootstrapConversationIds?: number[];
+      telegramTopicId?: number; slackChannelId?: string; slackThreadTs?: string; resumeSessionId?: string; bootstrapConversationIds?: number[]; awaitInitialInjection?: boolean;
       // Carried into the single fresh-spawn retry so it relaunches the same session shape (spec §3.2).
       framework?: IntelligenceFramework; cwd?: string; defaultModel?: string; thinkingMode?: import('./topicProfileValidation.js').ThinkingMode; effort?: import('./topicProfileValidation.js').EffortLevel; configHome?: string; subscriptionAccountId?: string;
       /** An automatic account move must not discard its saved conversation. */
@@ -9266,19 +9292,9 @@ rm()  { "${shimRunner}" rm  "$@"; }
       // through ready-and-inject — cold spawns, moved-topic respawns, and the
       // pending-inject boot recovery — so the InputGuard never flags instar's
       // own boot template as a suspected prompt injection (audit F7).
-      const injected = this.injectMessage(tmuxSession, initialMessage, {
-        firstParty: { source: 'session-bootstrap' },
-        conversationId: options?.bootstrapConversationIds?.[0] !== undefined
-          ? String(options.bootstrapConversationIds[0])
-          : (options?.telegramTopicId !== undefined ? String(options.telegramTopicId) : undefined),
-        onHandedOff: () => this.pendingInjects.clear(tmuxSession),
-      });
-      if (!injected) {
-        console.error(`[SessionManager] Initial message injection refused for "${tmuxSession}"; pending inject retained.`);
-        throw new Error(`Initial message injection refused for "${tmuxSession}"`);
-      }
-      // The durable pending-inject record is cleared by onHandedOff, once Enter has landed:
-      // a restart inside the post-paste wait must still find it (CMT-2537).
+      await this.injectBootstrap(tmuxSession, initialMessage,
+        options?.bootstrapConversationIds?.[0] ?? options?.telegramTopicId,
+        { wait: options?.awaitInitialInjection === true, onHandedOff: () => this.pendingInjects.clear(tmuxSession) });
       console.log(`[SessionManager] Injected initial message into "${tmuxSession}" (${initialMessage.length} chars${stabilizationMs ? ', after stabilization delay' : ''})`);
       return;
     }
@@ -9424,19 +9440,9 @@ rm()  { "${shimRunner}" rm  "$@"; }
       console.error(`[SessionManager] Session not ready in "${tmuxSession}" — message NOT injected. Session may need manual intervention.`);
       console.log(`[SessionManager] Session "${tmuxSession}" still alive — attempting injection anyway`);
       // Same instar-composed bootstrap as the ready path above — first-party (F7).
-      const injected = this.injectMessage(tmuxSession, initialMessage, {
-        firstParty: { source: 'session-bootstrap' },
-        conversationId: options?.bootstrapConversationIds?.[0] !== undefined
-          ? String(options.bootstrapConversationIds[0])
-          : (options?.telegramTopicId !== undefined ? String(options.telegramTopicId) : undefined),
-        onHandedOff: () => this.pendingInjects.clear(tmuxSession),
-      });
-      if (!injected) {
-        console.error(`[SessionManager] Initial message injection refused for "${tmuxSession}" after readiness timeout; pending inject retained.`);
-        throw new Error(`Initial message injection refused for "${tmuxSession}" after readiness timeout`);
-      }
-      // The durable pending-inject record is cleared by onHandedOff, once Enter has landed:
-      // a restart inside the post-paste wait must still find it (CMT-2537).
+      await this.injectBootstrap(tmuxSession, initialMessage,
+        options?.bootstrapConversationIds?.[0] ?? options?.telegramTopicId,
+        { wait: options?.awaitInitialInjection === true, onHandedOff: () => this.pendingInjects.clear(tmuxSession) });
       return;
     }
 

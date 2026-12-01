@@ -163,6 +163,11 @@ export class InjectionSequencer {
     return this.closed;
   }
 
+  /** Snapshot the current tail without waiting for writes queued later. */
+  async waitForCurrentWrites(key: string): Promise<void> {
+    await this.chains.get(key);
+  }
+
   /** Resolves when every step currently queued for `key` has settled. */
   async drain(key: string): Promise<void> {
     while (this.chains.has(key)) await this.chains.get(key);
