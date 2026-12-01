@@ -242,6 +242,12 @@ export function judgePeerAttempt(input: {
 
 /** What the coordinator knows about one peer from `GET /local-verify/peer-status`. */
 export interface PeerStatus {
+  /**
+   * test-machine-version-self-heal "Peer-status while disabled": false when the peer's verifier role is
+   * fenced off (or its service was not built). A disabled peer is reachable: it is skipped for work and
+   * never counts toward the breaker. Absent ⇒ enabled (older peers).
+   */
+  enabled?: boolean;
   smallPeerTrial?: SmallPeerTrialPolicy;
   inFlight: { attemptId: string; pr: number } | null;
   verifierVersion: string;
@@ -259,6 +265,12 @@ export interface PeerStatus {
   helperEvents?: HelperEvent[];
   wantsBaseline?: true;
   helpers?: string[];
+  /**
+   * docs/specs/local-verify-peer-drain.md: present while the machine owner has drained this peer
+   * (it then also reports `slotBusy: true` and refuses new work). Coordinators that do not know the
+   * field ignore it; `slotBusy` alone keeps them from offering work.
+   */
+  draining?: { until: string | null; reason: string; setAt: string | null; setBy: string; untilUnreadable?: true; stale?: true };
 }
 
 const PEER_HELPER_ID = /^[A-Za-z0-9_.:-]{1,64}$/;
@@ -281,6 +293,12 @@ export interface PeerTarget {
   machineId: string;
   /** Base URL of the peer's agent server, e.g. `http://192.168.87.30:4042`. */
   url: string;
+  /**
+   * Operator opt-in for ONE peer: it is still offered a verify when the resource check reads
+   * `machine-busy` or `load-unknown` (a machine that is shared with other work and whose owner
+   * has said verification comes first). Present only when the setting is exactly `true`.
+   */
+  takesWorkWhenBusy?: true;
 }
 
 /** The coordinator's narrow HTTP seam to its peers (Bearer auth lives in the implementation). */
@@ -296,7 +314,7 @@ export interface PeerClient {
 
 export const PEER_LIMITS = Object.freeze({
   /** At most this many peers. */
-  maxPeers: 2,
+  maxPeers: 3,
   /** Remote attempts per queue entry before it is only ever run locally. */
   maxAttemptsPerEntry: 2,
   /** A remote attempt not done within this is abandoned on both sides; this, not a lane deadline, is what ends a stuck peer run. */
@@ -544,7 +562,10 @@ export function parsePeers(v: unknown, selfMachineId: string): PeerTarget[] {
     if (typeof machineId !== 'string' || !machineId || machineId === selfMachineId) continue;
     if (typeof url !== 'string' || !/^https?:\/\/[^\s/]+(:\d+)?\/?$/.test(url)) continue;
     if (out.some((o) => o.machineId === machineId)) continue;
-    out.push({ machineId, url: url.replace(/\/$/, '') });
+    const target: PeerTarget = { machineId, url: url.replace(/\/$/, '') };
+    // Exactly `true` only: a string, a number or a typo never opts a machine in.
+    if ((p as { takesWorkWhenBusy?: unknown }).takesWorkWhenBusy === true) target.takesWorkWhenBusy = true;
+    out.push(target);
     if (out.length >= PEER_LIMITS.maxPeers) break;
   }
   return out;

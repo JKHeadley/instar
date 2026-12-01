@@ -1,0 +1,96 @@
+{
+  "ts": "2026-11-29T00:19:38.521Z",
+  "slug": "project-topic-creation",
+  "headCommit": "ed95801d435c3b7e2f527a99259c0b982934dbde",
+  "suggestedTier": 1,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 1,
+  "loc": 19,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/server/routes.ts"
+    ],
+    "addedLines": 19,
+    "deletedLines": 0
+  },
+  "causalAutopsy": null,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "one-shot caller-driven report: at most one degradation report per POST /telegram/topics request that finished after its 408; not a self-triggered loop"
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Exact-record check before binding and an always-on log line on the opt-in project-topic route, plus tests and doc corrections; a revert fully undoes it",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-11-29T00-17-05-993Z-project-topic-creation-9a6c17d1.json",
+      "hash": "179b5626c375ea833d9a9a0b12c736db8f987d6f",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/project-topic-creation.md",
+      "hash": "a362a2bd5a1bed6fc0b755343cdf8d1c99828344",
+      "stagedHash": "a362a2bd5a1bed6fc0b755343cdf8d1c99828344"
+    },
+    "spec": null,
+    "template": "a33b7e354c2b936bb350305efddc4de1f6e1d658",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 419
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 614
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 173
+      },
+      "4. Signal vs authority compliance": {
+        "present": true,
+        "chars": 240
+      },
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 106
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 333
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 493
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 272
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 171
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 1865
+      }
+    },
+    "secondPassStatus": "required-not-concurred",
+    "perFileLines": [
+      {
+        "path": "src/server/routes.ts",
+        "added": 19,
+        "deleted": 0,
+        "baseBlob": "6e438cbb64df38ef57fb346337d535d73bc4b8a4",
+        "stagedBlob": "ff5c3cb01e6f6ab2b3b6eaa693071d85afadebcc"
+      }
+    ]
+  }
+}

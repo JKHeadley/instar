@@ -249,6 +249,7 @@ del { background: var(--del-bg); color: var(--del-text); }
 }
 .bar .count { color: var(--text-muted); font-size: 0.92rem; }
 .bar .btn { min-width: 0; white-space: normal; text-align: center; }
+.bar .send-destination { min-width: 0; overflow-wrap: anywhere; }
 @media (min-width: 900px) {
   .bar { justify-content: flex-end; padding-right: max(24px, calc((100vw - 1180px) / 2 + 24px)); }
 }

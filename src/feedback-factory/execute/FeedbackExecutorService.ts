@@ -19,6 +19,7 @@ import { storageMachineName } from '../../core/storageMachineName.js';
 import { groupTestFilesByConfig } from '../../localVerify/inventory.js';
 import { createHash, randomUUID } from 'node:crypto';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import type { InitiativeTracker } from '../../core/InitiativeTracker.js';
 import type { Cluster, FeedbackItem } from '../processor/types.js';
@@ -33,7 +34,7 @@ import { FeedbackExecuteStore, OPEN_PR_STATES, type ExecutionRow, type Execution
 import {
   ATTEMPT_RESTART_HOLD_MS, GITHUB_OUTAGE_NOTICE_MS, CANARY_CLEAR_COOLDOWN_MS, CANARY_PROBE_DETAIL_BUDGET, CANARY_RETRY_LADDER_MS, CANARY_VERSION, CONFINED_COMMAND_TIMEOUT_MS, CONFINED_RELATED_TIMEOUT_MS, commandFailureTail, DAY_MS, HOUR_MS, DEPS_RETRY_LADDER_MS, EVIDENCE_FILE, EXECUTE_TICK_MIN_INTERVAL_MS, EXECUTION_LEASE_MS, HOLD_LABEL, PREVIOUS_REVIEW_FILE,
   MERGE_ARMED_DEADLINE_MS, MERGE_RETRY_DELAY_MS, SANDBOX_RUNTIME_VERSION, VERIFY_QUIET_MS, WORKSPACE_DISK_CAP_BYTES,
-  buildClaudeSandboxSettings, buildSandboxRuntimeSettings, clampProbeDetail, confinedCacheEnv, confinedEnv, effectiveLatchUntil, pathSlug, publishFork, safeSlug, type ConfinementPaths, type ExecuteLiveConfig,
+  buildClaudeSandboxSettings, buildSandboxRuntimeSettings, clampProbeDetail, confinedCacheEnv, confinedEnv, effectiveLatchUntil, pathSlug, publishFork, safeSlug, testModelCacheDir, type ConfinementPaths, type ExecuteLiveConfig,
 } from './executePolicy.js';
 import {
   ChangeSetError, applyChangeSet, buildChangeSet, checkSpecDraft, readBaseFile, secretGate, sourcePaths, testEntries, toolingPathsTouched, type ChangeEntry, type ChangeSet,
@@ -232,6 +233,26 @@ function readTextIfPresent(file: string, maxBytes = 8 * 1024 * 1024): string | n
 }
 /** Why a related-tests run counted as "don't know" rather than a pass or a failure. */
 export type RelatedInconclusive = false | 'timed-out' | 'preexisting';
+
+/**
+ * The executor's `Change class:` line (docs/specs/fix-classification.md §1, §9). One line, no
+ * newlines; the surface falls back to the summary when the brief names no component.
+ */
+/**
+ * Untrusted report text rendered into a PR body (fix-classification §9): one line, with HTML comment
+ * markers broken, so it can neither add a line of its own (a second `Change class:` line) nor
+ * comment out the service's line.
+ */
+export function untrustedInline(value: unknown): string {
+  return String(value ?? '').replace(/\s+/g, ' ').replace(/<!--/g, '<! --').replace(/-->/g, '-- >').trim();
+}
+
+export function changeClassLine(kind: 'fix' | 'spec', initiativeId: string, component: unknown, summary: string): string {
+  if (kind === 'spec') return 'Change class: no-behaviour-change — a design draft under docs/specs only';
+  const id = String(initiativeId).replace(/\s+/g, '-');
+  const surface = untrustedInline(component || summary || 'the reported behaviour').replace(/ — /g, ' - ').slice(0, 120) || 'the reported behaviour'; // bounded-input-reviewed: a short human-readable label in the PR's Change class line, not a prompt or a decision input (the judge decides on the corrects: initiative:<id> part, which is never cut)
+  return `Change class: correction — corrects: initiative:${id} — surface: ${surface}`;
+}
 
 export class FeedbackExecutorService {
   private readonly now: () => number;
@@ -714,7 +735,13 @@ export class FeedbackExecutorService {
 
   private confinementPaths(workspace: string, publishClone: string, tmpDir: string, depsDir: string): ConfinementPaths {
     return { workspace, publishClone, tmpDir, depsCache: depsDir, agentHome: this.opts.paths.agentHome, testRunnerHoldersFile: this.opts.paths.testRunnerHoldersFile,
-      ...(this.opts.paths.homeDir ? { homeDir: this.opts.paths.homeDir } : {}) };
+      ...(this.opts.paths.homeDir ? { homeDir: this.opts.paths.homeDir } : {}),
+      testModelCache: this.testModelCache() };
+  }
+
+  /** The pinned test embedding-model cache every confined command may read (never write); see ConfinementPaths.testModelCache. */
+  private testModelCache(): string {
+    return testModelCacheDir(this.opts.paths.homeDir ?? os.homedir());
   }
 
   private depsInUse(): Set<string> {
@@ -1310,7 +1337,7 @@ export class FeedbackExecutorService {
       fs.mkdirSync(runTmp, { recursive: true, mode: 0o700 });
       return this.opts.runner.run({
         command, cwd, settings: buildSandboxRuntimeSettings(this.confinementPaths(cwd, p.publishClone, runTmp, depsDir), reportDir ? { extraWrite: [reportDir] } : {}),
-        env: confinedEnv(process.env, confinedCacheEnv(runTmp)), timeoutMs,
+        env: confinedEnv(process.env, { ...confinedCacheEnv(runTmp), INSTAR_TEST_EMBEDDING_CACHE: this.testModelCache() }), timeoutMs,
       });
     };
     const limit = (r: { timedOut: boolean; outputCapped: boolean }) => (r.timedOut ? 'limit:command-wall-clock' : r.outputCapped ? 'limit:output' : null);
@@ -1434,7 +1461,7 @@ export class FeedbackExecutorService {
   private prText(row: ExecutionRow, kind: 'fix' | 'spec', result: SessionResult, relatedInconclusive: RelatedInconclusive = false): { title: string; body: string; message: string } {
     const triage = this.opts.triageStore.get(row.initiativeId);
     // The triage schema already bounds the summary (400 printable chars); it is PR text, not model input.
-    const summary = String(triage?.summary ?? 'a reported problem').replace(/\s+/g, ' ');
+    const summary = untrustedInline(triage?.summary ?? 'a reported problem');
     const brief = triage?.brief;
     const title = `${kind === 'fix' ? 'fix' : 'docs(spec)'}(feedback): ${summary.slice(0, 60)}`.slice(0, 120);
     const eli16 = kind === 'fix'
@@ -1447,12 +1474,16 @@ export class FeedbackExecutorService {
       '',
       '## UX Impact',
       '',
-      brief ? `- What people saw: ${String(brief.symptom).slice(0, 300)}\n- What should happen: ${String(brief.expected).slice(0, 200)}` : '- See the summary above.',
+      brief ? `- What people saw: ${untrustedInline(brief.symptom).slice(0, 300)}\n- What should happen: ${untrustedInline(brief.expected).slice(0, 200)}` : '- See the summary above.',
+      '',
+      // docs/specs/fix-classification.md §9: rendered here by the service, never by the sandboxed
+      // session, with the honest class. A fix is a correction; a design draft changes no behaviour.
+      changeClassLine(kind, row.initiativeId, brief?.component, summary),
       '',
       '## Details',
       '',
       `- Initiative: \`${row.initiativeId}\` · cluster: \`${row.clusterId}\` · attempt ${row.attempt}`,
-      kind === 'fix' ? `- Failing-then-passing test: \`${result.testFiles.join(', ')}\` — ${result.testName.slice(0, 200)}` : `- Draft: \`docs/specs/feedback-${safeSlug(row.initiativeId)}.md\``,
+      kind === 'fix' ? `- Failing-then-passing test: \`${untrustedInline(result.testFiles.join(', '))}\` — ${untrustedInline(result.testName).slice(0, 200)}` : `- Draft: \`docs/specs/feedback-${safeSlug(row.initiativeId)}.md\``,
       '- Opened by the feedback executor (docs/specs/feedback-triage-and-execution.md §4). It merges only at the head the repository owner approves.',
       '',
       'Session notes (untrusted, written by the sandboxed session):',

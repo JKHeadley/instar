@@ -1,0 +1,24 @@
+{
+  "version": 2,
+  "slug": "cos-record-type-forward-compat",
+  "sessionId": "f1eb1e18-fb18-48fd-9cb6-0780f8d84ec1",
+  "timestamp": "2026-11-29T04:42:33.970Z",
+  "artifactPath": "upgrades/side-effects/cos-record-type-forward-compat.md",
+  "artifactSha256": "2190f3888a7743f59516f12e1a01a1122c281d93887d2f6473745006514e9441",
+  "coveredFiles": [
+    "docs/specs/cos-record-type-forward-compat.eli16.md",
+    "src/core/ChiefOfStaffStore.ts",
+    "tests/integration/chief-of-staff-replication.test.ts",
+    "tests/unit/ChiefOfStaffStore.test.ts",
+    "tests/unit/cos-unknown-record-type.test.ts",
+    "upgrades/next/cos-record-type-forward-compat.md",
+    "upgrades/side-effects/cos-record-type-forward-compat.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One validator branch plus merge guards in the Chief of Staff store; known records validate as before; a revert restores the old behaviour",
+  "eli16Path": "docs/specs/cos-record-type-forward-compat.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/cos-record-type-forward-compat.md",
+  "secondPass": "true",
+  "reviewerConcurred": false
+}

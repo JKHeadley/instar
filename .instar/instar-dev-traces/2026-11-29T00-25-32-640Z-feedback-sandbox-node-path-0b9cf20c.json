@@ -1,0 +1,23 @@
+{
+  "version": 2,
+  "slug": "feedback-sandbox-node-path",
+  "sessionId": "d46b6499-411b-4e0b-8c2c-ea0fa7c75309",
+  "timestamp": "2026-11-29T00:25:32.640Z",
+  "artifactPath": "upgrades/side-effects/feedback-sandbox-node-path.md",
+  "artifactSha256": "a88b6d759ea86e2fcfa6935d89287b90fc1ccfc813513606929948d7acbb3534",
+  "specPath": null,
+  "coveredFiles": [
+    ".instar/instar-dev-decisions/2026-11-28T20-08-15-897Z-feedback-sandbox-node-path.json",
+    ".instar/instar-dev-decisions/2026-11-28T20-09-11-046Z-feedback-sandbox-node-path.json",
+    "docs/eli16/feedback-sandbox-node-path.eli16.md",
+    "src/feedback-factory/execute/executePolicy.ts",
+    "tests/unit/feedback-factory/execute-units.test.ts",
+    "upgrades/next/feedback-sandbox-node-path.md",
+    "upgrades/side-effects/feedback-sandbox-node-path.md"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "Repair-lane reconciliation of the second-pass dissent; main merged; reader CONCUR.",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

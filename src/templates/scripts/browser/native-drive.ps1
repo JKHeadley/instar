@@ -90,6 +90,8 @@ namespace Native {
     [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int cmd);
     [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr h);
     [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
+    [DllImport("user32.dll")] public static extern bool IsWindow(IntPtr h);
+    [DllImport("user32.dll")] public static extern bool IsWindowEnabled(IntPtr h);
     [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
     [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
     [DllImport("user32.dll")] public static extern bool AttachThreadInput(uint a, uint b, bool attach);
@@ -127,6 +129,67 @@ namespace Native {
 
     public delegate bool EnumProc(IntPtr h, IntPtr l);
     [DllImport("user32.dll")] public static extern bool EnumWindows(EnumProc cb, IntPtr l);
+    [DllImport("user32.dll")] public static extern bool EnumChildWindows(IntPtr parent, EnumProc cb, IntPtr l);
+    [DllImport("user32.dll")] public static extern int GetDlgCtrlID(IntPtr h);
+    [DllImport("user32.dll")] public static extern IntPtr GetDlgItem(IntPtr dialog, int id);
+    [DllImport("user32.dll")] static extern bool PostMessage(IntPtr window, uint message, IntPtr wParam, IntPtr lParam);
+    [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern int GetClassName(IntPtr h, System.Text.StringBuilder name, int capacity);
+
+    [StructLayout(LayoutKind.Sequential)]
+    struct GUITHREADINFO {
+      public uint Size, Flags;
+      public IntPtr Active, Focus, Capture, MenuOwner, MoveSize, Caret;
+      public RECT CaretRect;
+    }
+    [DllImport("user32.dll")] static extern bool GetGUIThreadInfo(uint thread, ref GUITHREADINFO info);
+    [DllImport("user32.dll", CharSet=CharSet.Unicode)]
+    static extern IntPtr SendMessageTimeout(IntPtr window, uint message, IntPtr wParam,
+      System.Text.StringBuilder text, uint flags, uint timeout, out IntPtr result);
+
+    public static string ReadFilenameEdit(IntPtr edit, int expectedLength) {
+      var text = new System.Text.StringBuilder(expectedLength + 2);
+      IntPtr copied;
+      if (SendMessageTimeout(edit, 0x000D, (IntPtr)text.Capacity, text, 2, 500, out copied) == IntPtr.Zero)
+        return null;
+      return copied.ToInt64() == expectedLength ? text.ToString() : null;
+    }
+
+    public static IntPtr FocusedControl(IntPtr window) {
+      uint pid;
+      uint thread = GetWindowThreadProcessId(window, out pid);
+      var info = new GUITHREADINFO { Size = (uint)Marshal.SizeOf(typeof(GUITHREADINFO)) };
+      return thread != 0 && GetGUIThreadInfo(thread, ref info) ? info.Focus : IntPtr.Zero;
+    }
+
+    public static IntPtr FilenameEdit(IntPtr dialog) {
+      var fields = new System.Collections.Generic.List<IntPtr>();
+      EnumChildWindows(dialog, (h, ignored) => {
+        if (GetDlgCtrlID(h) != 1148 || !IsWindowVisible(h)) return true;
+        var name = new System.Text.StringBuilder(128);
+        GetClassName(h, name, name.Capacity);
+        if (name.ToString() == "Edit") fields.Add(h);
+        return true;
+      }, IntPtr.Zero);
+      return fields.Count == 1 ? fields[0] : IntPtr.Zero;
+    }
+
+    public static bool SetPickerFilename(IntPtr dialog, IntPtr edit, string path) {
+      if (edit == IntPtr.Zero || FilenameEdit(dialog) != edit) return false;
+      IntPtr result;
+      var text = new System.Text.StringBuilder(path);
+      return SendMessageTimeout(edit, 0x000C, IntPtr.Zero, text, 2, 500, out result) != IntPtr.Zero &&
+             result != IntPtr.Zero; // WM_SETTEXT on the verified native edit
+    }
+
+    public static bool SendPickerButton(IntPtr dialog, int id, IntPtr button) {
+      if ((id != 1 && id != 2) || button == IntPtr.Zero || GetDlgItem(dialog, id) != button ||
+          !IsWindowVisible(button) || !IsWindowEnabled(button))
+        return false;
+      var name = new System.Text.StringBuilder(128);
+      GetClassName(button, name, name.Capacity);
+      return String.Equals(name.ToString(), "Button", StringComparison.OrdinalIgnoreCase) &&
+             PostMessage(dialog, 0x0111, (IntPtr)id, button); // WM_COMMAND, BN_CLICKED
+    }
 
     [StructLayout(LayoutKind.Sequential)] public struct POINT { public int X; public int Y; }
     [StructLayout(LayoutKind.Sequential)] public struct RECT { public int Left; public int Top; public int Right; public int Bottom; }
@@ -356,6 +419,236 @@ function Type-String($t, [string]$s) {
 function Send-Vk($t, [int]$vk) { Assert-Foreground $t; [Native.Win32]::TypeVk([System.UInt16]$vk); Save-OwnInputTick }
 function Send-Ctrl($t, [int]$vk) { Assert-Foreground $t; [Native.Win32]::TypeCtrl([System.UInt16]$vk); Save-OwnInputTick }
 
+function Get-BoundUrl($target, [bool]$chromeToolbarOnly = $false) {
+  $addresses = @()
+  foreach ($element in (Walk-Elements (Get-TargetElement $target))) {
+    try {
+      if ($element.Current.ControlType -eq [System.Windows.Automation.ControlType]::Edit -and
+          $element.Current.Name -match 'Address|search bar') {
+        if ($chromeToolbarOnly) {
+          $ancestor = $TW.GetParent($element)
+          $inToolbar = $false
+          while ($ancestor -and $ancestor.Current.NativeWindowHandle -ne $target.hwnd.ToInt64()) {
+            $type = $ancestor.Current.ControlType
+            if ($type -eq [System.Windows.Automation.ControlType]::Document -or
+                $type -eq [System.Windows.Automation.ControlType]::Window) {
+              $inToolbar = $false
+              break
+            }
+            if ($type -eq [System.Windows.Automation.ControlType]::ToolBar) { $inToolbar = $true }
+            $ancestor = $TW.GetParent($ancestor)
+          }
+          if (-not $inToolbar -or -not $ancestor -or $element.Current.HasKeyboardFocus) { continue }
+        }
+        $pattern = $element.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern)
+        if (-not $chromeToolbarOnly) { return [string]$pattern.Current.Value }
+        $addresses += [string]$pattern.Current.Value
+      }
+    } catch {}
+  }
+  if ($addresses.Count -eq 1) { return $addresses[0] }
+  Fail 'omnibox not found' 2
+}
+
+function Assert-FilePicker($target, [IntPtr]$dialog, [IntPtr]$edit) {
+  if ([Native.Win32]::PidOf($target.hwnd) -ne $target.pid -or
+      [Native.Win32]::GetAncestor($dialog, 3) -ne $target.hwnd -or
+      [Native.Win32]::GetForegroundWindow() -ne $dialog -or
+      [Native.Win32]::FilenameEdit($dialog) -ne $edit) {
+    Fail 'refused: owned file picker or filename control changed (input stopped)' 2
+  }
+}
+
+function Test-LocalPickerFile([string]$path) {
+  if ($path -notmatch '^[A-Za-z]:\\[^:"\x00-\x1F]+$') { return $false }
+  try {
+    $fullPath = [IO.Path]::GetFullPath($path)
+    if ($fullPath -cne $path -or [IO.DriveInfo]::new([IO.Path]::GetPathRoot($path)).DriveType -ne [IO.DriveType]::Fixed) {
+      return $false
+    }
+    $entry = Get-Item -LiteralPath $path -Force
+    if ($entry -isnot [IO.FileInfo]) { return $false }
+    while ($entry) {
+      if ($entry.Attributes -band [IO.FileAttributes]::ReparsePoint) { return $false }
+      $entry = if ($entry -is [IO.FileInfo]) { $entry.Directory } else { $entry.Parent }
+    }
+    return $true
+  } catch {
+    return $false
+  }
+}
+
+function Get-OwnedOpenDialogs($target) {
+  foreach ($element in (Walk-Elements (Get-TargetElement $target))) {
+    $window = $element.Current
+    if ($window.ControlType -ne [System.Windows.Automation.ControlType]::Window -or
+        $window.Name -cne 'Open' -or $window.ClassName -cne '#32770') { continue }
+    $handle = [IntPtr]$window.NativeWindowHandle
+    if ($handle -ne [IntPtr]::Zero -and [Native.Win32]::GetAncestor($handle, 3) -eq $target.hwnd) { $handle }
+  }
+}
+
+function Get-OwningDocumentId($control) {
+  $ancestor = $TW.GetParent($control)
+  while ($ancestor) {
+    if ($ancestor.Current.ControlType -eq [System.Windows.Automation.ControlType]::Document) {
+      return ($ancestor.GetRuntimeId() -join ',')
+    }
+    $ancestor = $TW.GetParent($ancestor)
+  }
+  return ''
+}
+
+function Get-NearestRecordGroup($element, [string]$documentId) {
+  $ancestor = $TW.GetParent($element)
+  while ($ancestor -and ($ancestor.GetRuntimeId() -join ',') -cne $documentId) {
+    if ($ancestor.Current.ControlType -eq [System.Windows.Automation.ControlType]::Group) { return $ancestor }
+    $ancestor = $TW.GetParent($ancestor)
+  }
+  return $null
+}
+
+function Get-PageRecordFileButton($document, [string]$documentId, [string]$expectedRecord, [string]$controlName) {
+  if (-not $expectedRecord -or -not $document -or ($document.GetRuntimeId() -join ',') -cne $documentId) {
+    Fail 'refused: expected page record or document is unavailable' 2
+  }
+  $elements = Walk-Elements $document
+  $markers = @($elements | Where-Object {
+    $_.Current.ControlType -eq [System.Windows.Automation.ControlType]::Text -and
+    $_.Current.Name -ceq $expectedRecord -and -not $_.Current.IsOffscreen -and
+    (Get-OwningDocumentId $_) -ceq $documentId
+  })
+  if ($markers.Count -ne 1) { Fail 'refused: expected page record is missing or ambiguous' 2 }
+  $recordGroup = Get-NearestRecordGroup $markers[0] $documentId
+  if (-not $recordGroup -or $recordGroup.Current.Name -cne $expectedRecord) {
+    Fail 'refused: nearest form container does not identify the expected record' 2
+  }
+  $group = $recordGroup.GetRuntimeId() -join ','
+  if (-not $group) { Fail 'refused: expected page record has no stable form group' 2 }
+  $controls = @($elements | Where-Object {
+    $_.Current.ControlType -eq [System.Windows.Automation.ControlType]::Button -and
+    $_.Current.Name -ceq $controlName -and $_.Current.IsEnabled -and
+    (Get-OwningDocumentId $_) -ceq $documentId -and
+    (($buttonGroup = Get-NearestRecordGroup $_ $documentId) -and
+     ($buttonGroup.GetRuntimeId() -join ',') -ceq $group)
+  })
+  if ($controls.Count -ne 1) { Fail 'refused: expected one enabled file button in the reviewed record group' 2 }
+  return @{ button = $controls[0]; group = $group }
+}
+
+function Get-CommittedPageUrl($document) {
+  if (-not $document) { Fail 'refused: committed page address unavailable' 2 }
+  $value = $document.GetCurrentPropertyValue([System.Windows.Automation.ValuePattern]::ValueProperty, $true)
+  $address = $null
+  if ($value -isnot [string] -or -not [Uri]::TryCreate($value, [UriKind]::Absolute, [ref]$address) -or
+      $address.Scheme -notin @('http', 'https') -or $address.UserInfo) {
+    Fail 'refused: committed page address unavailable' 2
+  }
+  return $address
+}
+
+function Dismiss-OwnedFilePicker($target, [IntPtr]$dialog) {
+  $cancelHandle = [Native.Win32]::GetDlgItem($dialog, 2)
+  if ([Native.Win32]::PidOf($target.hwnd) -ne $target.pid -or
+      [Native.Win32]::GetAncestor($dialog, 3) -ne $target.hwnd -or
+      [Native.Win32]::GetForegroundWindow() -ne $dialog) {
+    Fail 'refused: owned Open dialog changed before cancel' 2
+  }
+  if (-not [Native.Win32]::SendPickerButton($dialog, 2, $cancelHandle)) {
+    Fail 'refused: owned Open dialog Cancel control is unavailable' 2
+  }
+  for ($attempt = 0; $attempt -lt 15; $attempt++) {
+    if (-not [Native.Win32]::IsWindow($dialog)) {
+      Write-Output 'Dismissed the owned Open dialog.'
+      return
+    }
+    Start-Sleep -Milliseconds 100
+  }
+  Fail 'owned Open dialog closure could not be verified' 2
+}
+
+function Select-FilePickerPath($target, [string]$path, [string]$expectedOrigin, [string]$controlName, [string]$expectedRecord, [bool]$cancel = $false) {
+  if (-not $cancel -and -not (Test-LocalPickerFile $path)) {
+    Fail 'refused: file picker requires a canonical file on a fixed local drive without redirects' 2
+  }
+  $page = Get-BoundUrl $target $true
+  $document = Get-DocumentElement $target
+  $committed = Get-CommittedPageUrl $document
+  if ($committed.GetLeftPart([UriPartial]::Authority) -ine $expectedOrigin) {
+    Fail 'refused: file picker expected origin does not match the committed page' 2
+  }
+  $why = Get-FocusBlocker
+  if ($why) { Fail "refused: operator active ($why; input NOT sent)" 2 }
+  $dialogs = @(Get-OwnedOpenDialogs $target)
+  if (-not $cancel) {
+    if ($dialogs.Count) { Fail 'refused: close the existing Open dialog before selecting a file' 2 }
+    if (-not $document -or -not $controlName) { Fail 'refused: page file control is unavailable' 2 }
+    $documentId = $document.GetRuntimeId() -join ','
+    if (-not $documentId) { Fail 'refused: page document has no stable identity' 2 }
+    $record = Get-PageRecordFileButton $document $documentId $expectedRecord $controlName
+    $invoke = $null
+    if (-not $record.button.TryGetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern, [ref]$invoke)) {
+      Fail 'refused: page file button cannot be invoked' 2
+    }
+    if ((Get-BoundUrl $target $true) -cne $page -or
+        (Get-CommittedPageUrl (Get-DocumentElement $target)).AbsoluteUri -cne $committed.AbsoluteUri) {
+      Fail 'refused: browser page changed before opening its file picker' 2
+    }
+    $invoke.Invoke()
+    for ($attempt = 0; $attempt -lt 10; $attempt++) {
+      $dialogs = @(Get-OwnedOpenDialogs $target)
+      if ($dialogs.Count) { break }
+      Start-Sleep -Milliseconds 200
+    }
+  }
+  if ($dialogs.Count -ne 1) { Fail 'refused: expected one owned native Open dialog' 2 }
+  $dialog = $dialogs[0]
+  if ((Get-BoundUrl $target $true) -cne $page -or [Native.Win32]::GetAncestor($dialog, 3) -ne $target.hwnd) {
+    Fail 'refused: browser page or file picker owner changed before focusing' 2
+  }
+  if (-not (Focus-Target @{ hwnd = $dialog; pid = [Native.Win32]::PidOf($dialog) })) {
+    Fail 'refused: could not focus the owned Open dialog' 2
+  }
+  if ($cancel) {
+    Dismiss-OwnedFilePicker $target $dialog
+    return
+  }
+  $edit = [Native.Win32]::FilenameEdit($dialog)
+  if ($edit -eq [IntPtr]::Zero) { Fail 'refused: filename edit is missing or ambiguous' 2 }
+  Assert-FilePicker $target $dialog $edit
+  if (-not [Native.Win32]::SetPickerFilename($dialog, $edit, $path)) {
+    Fail 'refused: native filename control did not accept the requested path' 2
+  }
+  Assert-FilePicker $target $dialog $edit
+  if ((Get-BoundUrl $target $true) -cne $page) { Fail 'refused: browser page changed during file selection' 2 }
+  $currentDocument = Get-DocumentElement $target
+  if ((Get-CommittedPageUrl $currentDocument).AbsoluteUri -cne $committed.AbsoluteUri) {
+    Fail 'refused: committed page address changed during file selection' 2
+  }
+  $currentRecord = Get-PageRecordFileButton $currentDocument $documentId $expectedRecord $controlName
+  if ($currentRecord.group -cne $record.group -or
+      ($currentRecord.button.GetRuntimeId() -join ',') -cne ($record.button.GetRuntimeId() -join ',')) {
+    Fail 'refused: browser record group or file button changed during file selection' 2
+  }
+  if (-not (Test-LocalPickerFile $path)) { Fail 'refused: requested file is no longer a fixed local file' 2 }
+  $openHandle = [Native.Win32]::GetDlgItem($dialog, 1)
+  Assert-FilePicker $target $dialog $edit
+  $selectedPath = [Native.Win32]::ReadFilenameEdit($edit, $path.Length)
+  if ($selectedPath -cne $path) { Fail 'refused: filename readback did not match the requested file' 2 }
+  Assert-FilePicker $target $dialog $edit
+  if (-not [Native.Win32]::SendPickerButton($dialog, 1, $openHandle)) {
+    Fail 'refused: owned Open dialog confirmation control is unavailable' 2
+  }
+  for ($attempt = 0; $attempt -lt 20; $attempt++) {
+    if (-not [Native.Win32]::IsWindow($dialog)) {
+      Write-Output 'Requested file selection and observed the owned Open dialog close. Verify the page accepted the file before continuing.'
+      return
+    }
+    Start-Sleep -Milliseconds 100
+  }
+  Fail 'file picker closure after selection could not be verified; re-read the browser before retrying' 2
+}
+
 # Walk the a11y subtree of an element, yield elements.
 function Walk-Elements($root) {
   $out = New-Object System.Collections.ArrayList
@@ -473,6 +766,25 @@ function Get-PageEdits($t) {
   return @($edits | Sort-Object y, x)
 }
 
+# The Windows session owns foreground focus. Serialize cooperating native drivers
+# across agent homes while an operation can change focus or send input.
+$inputLease = $null
+$hasInputLease = $false
+try {
+if ($Cmd -in @('launch', 'focus', 'nav', 'click', 'invoke', 'clickxy', 'type', 'cancelpicker',
+              'pickfile', 'typeedit', 'typesecret', 'typesecretedit', 'key', 'ctrl', 'clearfield')) {
+  $inputLease = [System.Threading.Mutex]::new($false, 'Local\InstarNormalChromeInput')
+  try {
+    $hasInputLease = $inputLease.WaitOne(0)
+  } catch [System.Threading.AbandonedMutexException] {
+    $hasInputLease = $true
+    Fail 'refused: an interrupted Windows browser input operation released the desktop; inspect the target before retrying' 2
+  }
+  if (-not $hasInputLease) {
+    Fail 'refused: another Windows browser driver is using this desktop' 2
+  }
+}
+
 switch ($Cmd) {
 
   'launch' {
@@ -569,17 +881,7 @@ switch ($Cmd) {
   }
 
   'url' {
-    $t = Get-Target
-    $edit = $null
-    foreach ($el in (Walk-Elements (Get-TargetElement $t))) {
-      try {
-        if ($el.Current.ControlType.ProgrammaticName -eq 'ControlType.Edit' -and
-            $el.Current.Name -match 'Address|search bar') { $edit = $el; break }
-      } catch {}
-    }
-    if (-not $edit) { Fail 'omnibox not found' 2 }
-    $vp = $edit.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern)
-    Write-Output $vp.Current.Value
+    Write-Output (Get-BoundUrl (Get-Target) $true)
     exit 0
   }
 
@@ -681,6 +983,22 @@ switch ($Cmd) {
     exit 0
   }
 
+  'cancelpicker' {
+    Select-FilePickerPath (Get-Target) '' $A1 '' '' $true
+    exit 0
+  }
+
+  'pickfile' {
+    if (-not (Test-LocalPickerFile $A1)) { Fail 'refused: requested file is not a fixed local file' 2 }
+    $binding = $A3 -split '\|', 2
+    if ($binding.Count -ne 2 -or -not $binding[1]) { Fail 'refused: expected page record is required' 2 }
+    try { $fileLock = [IO.File]::Open($A1, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::Read) }
+    catch { Fail 'refused: cannot hold the requested file read-only for selection' 2 }
+    try { Select-FilePickerPath (Get-Target) $A1 $binding[0] $A2 $binding[1] }
+    finally { $fileLock.Dispose() }
+    exit 0
+  }
+
   'typesecret' {
     $secret = [Console]::In.ReadLine()
     if ($null -eq $secret) { Fail 'no stdin' 1 }
@@ -694,7 +1012,7 @@ switch ($Cmd) {
   'editfields' {
     # Index is what `typeedit` / `typesecretedit` target — deterministic, no coordinates.
     $t = Get-Target
-    $edits = Get-PageEdits $t
+    $edits = @(Get-PageEdits $t)
     for ($i = 0; $i -lt $edits.Count; $i++) {
       Write-Output ("[$i] y=$([int]$edits[$i].y) name='" + $edits[$i].name + "'")
     }
@@ -707,7 +1025,7 @@ switch ($Cmd) {
     $val = if ($Cmd -eq 'typeedit') { $A2 } else { [Console]::In.ReadLine() }
     if ($null -eq $val) { Fail 'no value' 1 }
     $t = Get-Target
-    $edits = Get-PageEdits $t
+    $edits = @(Get-PageEdits $t)
     if ($idx -ge $edits.Count) { Fail "only $($edits.Count) fields" 2 }
     Assert-Foreground $t
     try { $edits[$idx].el.SetFocus() } catch { Fail "setfocus failed: $_" 2 }
@@ -773,4 +1091,8 @@ switch ($Cmd) {
   }
 
   default { Fail "unknown cmd: $Cmd" 1 }
+}
+} finally {
+  if ($hasInputLease) { $inputLease.ReleaseMutex() }
+  if ($inputLease) { $inputLease.Dispose() }
 }

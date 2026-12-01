@@ -344,7 +344,7 @@ describe('where first parts apply', () => {
       expect(c.key).not.toContain('first');
     }
     expect(off.r.firstPart).toBeUndefined();
-    expect(Object.keys(off.r.record).filter((k) => k !== 'firstPart').sort()).toEqual(['baseRefName', 'baseSha', 'finishedAt', 'harnessChanging', 'headSha', 'lanes', 'machineId', 'mergeTree', 'nodeVersion', 'outcome', 'policyHash', 'pr', 'protectedPath', 'repo', 'skipsAdded', 'startedAt', 'testsRemoved', 'verifierVersion']);
+    expect(Object.keys(off.r.record).filter((k) => k !== 'firstPart').sort()).toEqual(['baseRefName', 'baseSha', 'finishedAt', 'harnessChanging', 'headSha', 'lanes', 'machineId', 'mergeTree', 'nodeVersion', 'outcome', 'policyHash', 'pr', 'protectedPath', 'repo', 'skipsAdded', 'startedAt', 'switchedOff', 'testsRemoved', 'verifierVersion']); // switchedOff: fix-classification §4, written on every installed run
     expect(off.logs.some((l) => String(l.event).startsWith('first-part'))).toBe(false);
   });
 
