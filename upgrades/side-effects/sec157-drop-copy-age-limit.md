@@ -32,3 +32,7 @@ Revert the commit. Copies already swept are gone. They were unused secrets over 
 
 ## Class-Closure Declaration
 - `unbounded-self-action`: closure n/a. Two bounded one-pass sweeps: at route setup and on a person's submission. No timer, retry or loop.
+
+## Re-land on current main (2026-11-30)
+- Main had moved on for a week, and one file conflicted: `tests/e2e/secret-drop-store-first-lifecycle.test.ts`. Main had added a test (consume while persistence is off cannot come back after a restart) in the same place as this PR's SEC-157 case. Both tests are kept unchanged, and the source files merged without conflict. No behaviour change.
+- Run on the merged tree through the M5 test wrapper: typecheck clean. The hook's direct selection under `vitest.push.config.ts` (`tests/integration/secret-drop-store-first.test.ts`, `tests/unit/sec157-drop-copy-age-limit.test.ts`): 2 files, 23 tests passed. `tests/e2e/secret-drop-store-first-lifecycle.test.ts` under `vitest.e2e.config.ts`: 4 tests passed, both kept cases included.
