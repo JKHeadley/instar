@@ -18,7 +18,7 @@ import { ensureLifelineIngressSecret, LIFELINE_SECRET_HEADER } from '../../src/c
 import { AdaptiveTrust } from '../../src/core/AdaptiveTrust.js';
 import { ExternalOperationGate, AUTONOMY_PROFILES } from '../../src/core/ExternalOperationGate.js';
 import { createTrustJourneyRuntime, type TrustAccountPathRuntime } from '../../src/core/trustJourney/TrustJourneyRuntime.js';
-import { trustGrantProofSubject } from '../../src/data/effect-kinds.js';
+import { POOLED_THREADLINE_SEND_SERVICE, trustGrantProofSubject } from '../../src/data/effect-kinds.js';
 import { acceptanceStatement } from '../../src/core/trustJourney/accountPath.js';
 
 const AUTH = 'tj-governed-token';
@@ -91,7 +91,7 @@ describe('governed effects over HTTP', () => {
       direction: 'same', source: 'user-explicit', consumptionId: 'legacy-proof' });
     await runtime.store.write('consumption', { consumptionId: 'legacy-proof', requestId: 'legacy-request',
       receiptId: 'legacy-receipt', acceptanceId: 'legacy-acceptance', proposalHash: proposalHashOf(legacySubject), principal: 'owner' });
-    vi.stubEnv('INSTAR_THREADLINE_PAIRED_SEND_HOTFIX', '1');
+    vi.stubEnv('INSTAR_THREADLINE_PAIRED_SEND_HOTFIX', undefined);
     const subject = trustGrantProofSubject('threadline', 'modify', 'log');
     expect(runtime.threadlineStandingPolicyRevision?.()).toBeNull();
 
@@ -108,6 +108,24 @@ describe('governed effects over HTTP', () => {
     expect(last?.direction).toBe('same');
     expect(runtime.store.consumption(last!.consumptionId!))
       .toMatchObject({ principal: 'owner', proposalHash: proposalHashOf(subject) });
+    expect(runtime.threadlineStandingPolicyRevision?.()).not.toBeNull();
+    vi.stubEnv('INSTAR_THREADLINE_PAIRED_SEND_HOTFIX', '0');
+    expect(runtime.threadlineStandingPolicyRevision?.()).toBeNull();
+    vi.stubEnv('INSTAR_THREADLINE_PAIRED_SEND_HOTFIX', undefined);
+    expect(runtime.threadlineStandingPolicyRevision?.()).not.toBeNull();
+    expect(runtime.threadlineStandingPolicyRevision?.(true)).toBeNull();
+
+    const pooledChange = { ...change, service: POOLED_THREADLINE_SEND_SERVICE };
+    const pooled = await request(app).post('/trust/requests').set('Authorization', `Bearer ${AUTH}`).send({ change: pooledChange });
+    expect(pooled.status).toBe(202);
+    const pooledCode = runtime.store.request(pooled.body.requestId)!.code;
+    const pooledCard = sent.find((message) => message.text.includes(`approve ${pooledCode}`))!;
+    expect(pooledCard.text).toContain('even after you revoke the pairing or narrow the send policy');
+    expect(runtime.threadlineStandingPolicyRevision?.(true)).toBeNull();
+    expect((await forward(`approve ${pooledCode}`, pooledCard.messageId)).body.trustAccountPath).toBe('approved');
+    expect(runtime.threadlineStandingPolicyRevision?.(true)).not.toBeNull();
+    trust.grantTrust(POOLED_THREADLINE_SEND_SERVICE, 'modify', 'approve-always', 'turn off pooled sends');
+    expect(runtime.threadlineStandingPolicyRevision?.(true)).toBeNull();
     expect(runtime.threadlineStandingPolicyRevision?.()).not.toBeNull();
 
     const ordinary = await evaluate('mcp__threadline__threadline_send', { agentId: 'unknown', message: 'hello' });

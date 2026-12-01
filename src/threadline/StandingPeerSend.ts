@@ -26,6 +26,16 @@ export const STANDING_FP_RE = /^[0-9a-f]{32}$/;
 const IDENTITY_PUB_RE = /^[0-9a-f]{64}$/;
 export const STANDING_ADMISSION_TTL_MS = 30_000;
 /** Memory bound: at most this many live records; new admissions past it are refused. */
+export function classifyStandingSender(
+  configuredPool: boolean,
+  ownMachineId: string | null,
+  activeMachineIds: readonly string[],
+): 'standalone' | 'pool' | 'unknown' {
+  if (ownMachineId === null) return !configuredPool && activeMachineIds.length === 0 ? 'standalone' : 'unknown';
+  if (!activeMachineIds.includes(ownMachineId)) return 'unknown';
+  return configuredPool || activeMachineIds.length > 1 ? 'pool' : 'standalone';
+}
+
 export const STANDING_ADMISSION_MAX = 256;
 
 /** Canonical send policy, checked on the real evaluation route and again at dispatch. */

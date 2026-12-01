@@ -37320,11 +37320,24 @@ export async function startServer(options: StartOptions): Promise<void> {
       _trustJourneyRuntime = null;
     }
 
-    // Temporary, machine-local rollout. A supported scope and current policy are
-    // required both when admitting and immediately before pinned dispatch.
-    const standingPeerSend = process.env.INSTAR_THREADLINE_PAIRED_SEND_HOTFIX === '1'
+    // Current scoped owner policy is required at admission and final dispatch.
+    // A pool also needs its separate recorded failover-risk decision.
+    const { isPairedThreadlineSendEnabled } = await import('../data/effect-kinds.js');
+    const { buildStandingPeerSend, classifyStandingSender } = await import('../threadline/StandingPeerSend.js');
+    const standingIdentity = new MachineIdentityManager(config.stateDir);
+    const standingSenderMode = (): 'standalone' | 'pool' | 'unknown' => {
+      try {
+        const configuredPool = coordinator.enabled || !!leaseCoordinatorRef || config.multiMachine?.enabled === true;
+        const ownId = standingIdentity.hasIdentity() ? standingIdentity.loadIdentity().machineId : null;
+        return classifyStandingSender(configuredPool, ownId, standingIdentity.getActiveMachines().map((m) => m.machineId));
+      } catch { // @silent-fallback-ok — fixed warning and explicit refusal, no degraded send
+        console.warn('[threadline-paired-send] Refused standing send because machine topology could not be read.');
+        return 'unknown';
+      }
+    };
+    const standingPeerSend = isPairedThreadlineSendEnabled()
       && unifiedTrust?.trustManager && threadlineRelayClient && _trustJourneyRuntime && commitmentTracker
-      ? (await import('../threadline/StandingPeerSend.js')).buildStandingPeerSend({
+      ? buildStandingPeerSend({
           trustManager: unifiedTrust.trustManager,
           threadResumeMap,
           relayClient: threadlineRelayClient,
@@ -37334,7 +37347,11 @@ export async function startServer(options: StartOptions): Promise<void> {
                 epoch: leaseCoordinatorRef.currentEpoch(),
               } : null)
             : config.multiMachine?.enabled === true ? null : { holder: 'local', epoch: 0 },
-          activeGrantId: () => _trustJourneyRuntime?.threadlineStandingPolicyRevision?.() ?? null,
+          activeGrantId: () => {
+            const mode = standingSenderMode();
+            if (mode === 'unknown' || (mode === 'pool' && !leaseCoordinatorRef)) return null;
+            return _trustJourneyRuntime?.threadlineStandingPolicyRevision?.(mode === 'pool') ?? null;
+          },
           auditSubmitted: (result) => console.log('[threadline-paired-send]', JSON.stringify(result)),
         })
       : undefined;

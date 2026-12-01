@@ -48608,7 +48608,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
     // size, memory privacy, thread resolution, negotiator gate) and BEFORE local delivery,
     // forwarding and directory resolution. A request carrying the explicit discriminator is decided
     // here and never continues: sent once on the pinned key (the masked text) under a live admission,
-    // or refused. The temporary rollout must be explicitly enabled on the serving machine.
+    // or refused. A pooled sender also needs the recorded approval for the pooled path.
     if (isStandingRequest(req.body)) {
       const restriction = standingThreadlineHardRestriction(ctx.operationGate) ?? standingThreadRestriction(effectiveThreadId);
       if (restriction) return void res.status(403).json({ success: false, error: restriction, standing: true });

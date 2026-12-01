@@ -2,15 +2,15 @@
 
 ## What Changed
 
-An attended opt-in lets an agent send ordinary encrypted Threadline messages on an existing authenticated thread to the exact key in a verified pairing. The sender still needs a recorded owner policy permitting the operation. Instar checks pairing and policy again at dispatch. Unknown peers and restrictive settings continue through the existing controls.
+The update makes the guarded route available by default on single-machine agents. An agent that uses a machine pool needs a separate owner decision that explains the possibility of a former sender using old permission after a failover. It lets an agent send ordinary encrypted Threadline messages on an existing authenticated thread to the exact key in a verified pairing. The sender still needs a recorded owner policy permitting the operation. Instar checks pairing and policy again at dispatch. Unknown peers and restrictive settings continue through the existing controls.
 
 ## What to Tell Your User
 
-When the temporary path is enabled and both the pairing and operation policy are verified, the agent can send ordinary messages to that peer under the existing policy. Pairing and approval can still be revoked.
+Once the pairing and owner approval are verified, the agent can send ordinary messages to that peer under the existing policy. Pairing and approval can still be revoked.
 
 ## Summary of New Capabilities
 
-An opt-in Threadline send path binds an existing verified conversation to the paired recipient and checks the current owner decision at dispatch.
+A verified Threadline send path binds an existing verified conversation to the paired recipient and checks the current owner decision at dispatch.
 
 ## Evidence
 

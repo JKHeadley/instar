@@ -6,7 +6,7 @@
 import { describe, it, expect } from 'vitest';
 import {
   standingPeerEligibility, identityKeyDigest, normalizeStandingRequest, standingSendActionId, isStandingRequest,
-  StandingSendAdmissions, standingGateBranch, standingRelaySendBranch,
+  classifyStandingSender, StandingSendAdmissions, standingGateBranch, standingRelaySendBranch,
   STANDING_ADMISSION_TTL_MS, STANDING_ADMISSION_MAX, type StandingDispatchDeps,
 } from '../../src/threadline/StandingPeerSend.js';
 import type { AgentTrustProfile } from '../../src/threadline/AgentTrustManager.js';
@@ -24,6 +24,19 @@ function profile(over: Partial<AgentTrustProfile> = {}, pub = PUB): AgentTrustPr
     ...over,
   } as unknown as AgentTrustProfile;
 }
+
+describe('standing sender topology', () => {
+  it('treats a configured pool with a self-only registry as pooled', () => {
+    expect(classifyStandingSender(true, 'studio', ['studio'])).toBe('pool');
+    expect(classifyStandingSender(false, 'studio', ['studio', 'laptop'])).toBe('pool');
+  });
+
+  it('refuses contradictory topology and admits genuinely local installs', () => {
+    expect(classifyStandingSender(true, null, [])).toBe('unknown');
+    expect(classifyStandingSender(false, 'studio', ['laptop'])).toBe('unknown');
+    expect(classifyStandingSender(false, null, [])).toBe('standalone');
+  });
+});
 
 describe('eligibility', () => {
   it('existing local SAS and invite pairings of the pinned key are eligible', () => {

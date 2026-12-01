@@ -53,21 +53,23 @@ export const EFFECT_ENTRIES: readonly EffectEntry[] = [
   },
 ];
 
+export function isPairedThreadlineSendEnabled(): boolean {
+  return process.env.INSTAR_THREADLINE_PAIRED_SEND_HOTFIX !== '0';
+}
+
+export const POOLED_THREADLINE_SEND_SERVICE = 'threadline-pooled-standing';
+
 export function pairedThreadlineApprovalScope(service: string, operation: string, level: string): string | undefined {
-  if (service === 'threadline' && operation === 'modify' && (level === 'log' || level === 'autonomous')
-      && process.env.INSTAR_THREADLINE_PAIRED_SEND_HOTFIX === '1') {
-    return 'threadline-verified-existing-thread-v1';
-  }
+  if (operation !== 'modify' || !isPairedThreadlineSendEnabled()) return undefined;
+  if (service === POOLED_THREADLINE_SEND_SERVICE && level === 'log') return 'threadline-pooled-standing-risk-v1';
+  if (service === 'threadline' && (level === 'log' || level === 'autonomous')) return 'threadline-verified-existing-thread-v1';
   return undefined;
 }
 
 export function requiresOwnerProofForSameLevelGrant(service: string, operation: string, level: string): boolean {
   if (level !== 'log' && level !== 'autonomous') return false;
-  // Only a machine with the temporary path enabled needs a same-level
-  // Threadline decision. This does not change ordinary send effect derivation.
-  if (service === 'threadline' && operation === 'modify') {
-    return pairedThreadlineApprovalScope(service, operation, level) !== undefined;
-  }
+  // Same-level proof follows route availability. Ordinary effect derivation is independent.
+  if (pairedThreadlineApprovalScope(service, operation, level)) return true;
   return EFFECT_ENTRIES.some((entry) => entry.service === service && entry.operation === operation && !entry.floor?.length);
 }
 
