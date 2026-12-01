@@ -1,3 +1,4 @@
+import { topicRef } from '../messaging/shared/topicRef.js';
 /**
  * LiveTailSource — the HOLDER-side flush producer (spec §8 G3b). Tracks, per
  * active topic, what conversation content has already been streamed to the
@@ -32,6 +33,11 @@
  *      oversized delta/full-resend sends only the freshest suffix. The standby's
  *      buffer caps per-topic bytes anyway (LiveTailBuffer.maxBytesPerTopic), so
  *      an unbounded send is pure cost with no retention benefit.
+ *
+ *   4. ONE PASS AT A TIME — a cadence tick that finds a pass still running is
+ *      skipped, and a forced pass waits for it, so two passes never send to the
+ *      same peer at once (overlapping passes arrived out of order and were refused
+ *      as replays: Studio to Mama, 2026-11-29).
  *
  * The handoff path passes { force: true }, which bypasses the version gate and
  * the backoff window (a handoff is a deliberate one-shot that must try NOW) —
@@ -124,6 +130,19 @@ export class LiveTailSource {
   private failingSince = new Map<string, number>();
   /** Episode-keyed one-shot latch for the stale-standby signal (value = failingSince it fired for). */
   private staleSignaledFor = new Map<string, number>();
+  /**
+   * The flush pass now running, if any (guard 4, one pass at a time). The cadence timer
+   * fires every liveTailPushRateMs whether or not the last pass finished; on a slow host
+   * or a slow peer a pass outlasts the interval, and overlapping passes sent signed
+   * requests to the same peer at once, which arrived out of order and were refused as
+   * replays (Studio to Mama, 2026-11-29 23:12Z: 259 refusals in 25 s). They also raced
+   * on a topic's own sequence accounting.
+   */
+  private passInFlight: Promise<FlushOutcome[]> | null = null;
+  /** Cadence ticks skipped because a pass was still running (observability). */
+  private skippedTicks = 0;
+  /** Skips in the current slow period; reset when a pass completes, so each period logs. */
+  private skippedThisPeriod = 0;
 
   constructor(deps: LiveTailSourceDeps) {
     this.d = deps;
@@ -147,6 +166,10 @@ export class LiveTailSource {
    * If the content shrank or diverged from what we streamed (e.g. a history
    * rewrite), we resend the whole content as a fresh delta. No new content → no
    * flush, no sequence bump (so duplicate ticks don't inflate the standby's seq).
+   *
+   * A direct call does NOT take guard 4 (one pass at a time): only flushAll and pushTick
+   * do. Every caller in src/ goes through them; a new direct caller would race a
+   * running pass on this topic's sequence and on the peer's request order.
    */
   async flushTopic(topic: string, opts?: FlushOpts): Promise<FlushOutcome> {
     const noFlush: FlushOutcome = { topic, seq: this.currentSeq(topic), flushed: false };
@@ -186,7 +209,7 @@ export class LiveTailSource {
       delta = full.slice(prior.length);
     } else {
       // Divergence (history rewrite/compaction) — resend the full content.
-      this.log(`topic ${topic} content diverged from streamed prefix — resending full tail`);
+      this.log(`${topicRef(topic)} content diverged from streamed prefix — resending full tail`);
       delta = full;
     }
     if (delta.length === 0) {
@@ -197,7 +220,7 @@ export class LiveTailSource {
     // per-topic bytes anyway; an oversized send is cost without retention.
     const maxBytes = this.d.maxFlushBytes ?? DEFAULT_MAX_FLUSH_BYTES;
     if (delta.length > maxBytes) {
-      this.log(`topic ${topic} flush capped: ${delta.length} → ${maxBytes} chars (freshest suffix kept)`);
+      this.log(`${topicRef(topic)} flush capped: ${delta.length} → ${maxBytes} chars (freshest suffix kept)`);
       delta = delta.slice(-maxBytes);
     }
 
@@ -215,7 +238,7 @@ export class LiveTailSource {
       const backoff = Math.min(base * 2 ** (failures - 1), cap);
       this.nextAttemptAt.set(topic, this.now() + backoff);
       this.log(
-        `flush of topic ${topic} seq ${nextSeq} not acknowledged — retry in ${Math.round(backoff / 1000)}s (failure #${failures})`,
+        `flush of ${topicRef(topic)} seq ${nextSeq} not acknowledged — retry in ${Math.round(backoff / 1000)}s (failure #${failures})`,
       );
 
       // Eternal Sentinel condition 4: retrying forever is correct, but a topic
@@ -228,7 +251,7 @@ export class LiveTailSource {
       if (failingForMs >= (this.d.staleSignalAfterMs ?? DEFAULT_STALE_SIGNAL_AFTER_MS)
           && this.staleSignaledFor.get(topic) !== episodeStart) {
         this.staleSignaledFor.set(topic, episodeStart);
-        this.log(`topic ${topic} standby copy STALE — flushes failing for ${Math.round(failingForMs / 60_000)}min (signaling once; retries continue)`);
+        this.log(`${topicRef(topic)} standby copy STALE — flushes failing for ${Math.round(failingForMs / 60_000)}min (signaling once; retries continue)`);
         this.d.reportStaleStandby?.({ topic, failingForMs, consecutiveFailures: failures });
       }
       return { topic, seq: this.currentSeq(topic), flushed: false };
@@ -245,16 +268,49 @@ export class LiveTailSource {
 
   /** Flush every active topic; returns each topic's outcome (used by the handoff). */
   async flushAll(opts?: FlushOpts): Promise<FlushOutcome[]> {
-    const outcomes: FlushOutcome[] = [];
-    for (const topic of this.d.activeTopics()) {
-      outcomes.push(await this.flushTopic(topic, opts));
+    // A forced pass (the handoff) waits for a running pass, then runs its own, so the
+    // two never send to a peer at the same time.
+    while (this.passInFlight) {
+      try { await this.passInFlight; } catch { /* @silent-fallback-ok: the earlier pass reports its own failure; this pass still runs */ }
     }
-    return outcomes;
+    const pass = (async () => {
+      const outcomes: FlushOutcome[] = [];
+      for (const topic of this.d.activeTopics()) {
+        outcomes.push(await this.flushTopic(topic, opts));
+      }
+      return outcomes;
+    })();
+    this.passInFlight = pass;
+    try {
+      return await pass;
+    } finally {
+      if (this.passInFlight === pass) this.passInFlight = null;
+      this.skippedThisPeriod = 0;
+    }
   }
 
-  /** The cadence driver — flush whatever has new content. Returns count actually flushed. */
+  /**
+   * The cadence driver — flush whatever has new content. Returns count actually flushed.
+   * A cadence tick that finds a pass still running is skipped, not stacked (guard 4); the
+   * next tick picks up whatever changed. A FORCED tick (the planned handoff calls
+   * pushTick({ force: true }) through handoffSentinelBootWiring) is never skipped: it
+   * waits for the running pass in flushAll, then sends its own final copy.
+   */
   async pushTick(opts?: FlushOpts): Promise<number> {
+    if (this.passInFlight && !opts?.force) {
+      this.skippedTicks += 1;
+      this.skippedThisPeriod += 1;
+      if (this.skippedThisPeriod === 1 || this.skippedThisPeriod % 60 === 0) {
+        this.log(`push tick skipped: the previous pass is still running (${this.skippedThisPeriod} in this slow period, ${this.skippedTicks} in all)`);
+      }
+      return 0;
+    }
     const outcomes = await this.flushAll(opts);
     return outcomes.filter((o) => o.flushed).length;
+  }
+
+  /** Cadence ticks skipped because a pass was still running. */
+  skippedTickCount(): number {
+    return this.skippedTicks;
   }
 }

@@ -29,7 +29,9 @@
  */
 
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
+import { CODE_MODE_CONSENT_FLAGS } from './jobCodeMode.js';
 
 /**
  * The interactive first-launch flags `claude auth login` (headless) never
@@ -75,6 +77,13 @@ export interface EnsureInteractiveReadyOptions {
    * the account was just selected, so its home is expected to exist).
    */
   requireExistingHome?: boolean;
+  /**
+   * job-code-mode: also pre-answer Claude Code's one-time Code Mode consent
+   * (CODE_MODE_CONSENT_FLAGS). Set only for a launch whose job asked for Code
+   * Mode, so a login's consent is never answered for a session that does not
+   * use it. Like the onboarding flags, these are local acknowledgements only.
+   */
+  codeModeConsent?: boolean;
 }
 
 function errMsg(err: unknown): string {
@@ -132,7 +141,10 @@ export function ensureInteractiveReady(
       existing = parsed as Record<string, unknown>;
     }
 
-    const missing = INTERACTIVE_ONBOARDING_FLAGS.filter((f) => existing[f] !== true);
+    const wanted: readonly string[] = opts?.codeModeConsent
+      ? [...INTERACTIVE_ONBOARDING_FLAGS, ...CODE_MODE_CONSENT_FLAGS]
+      : INTERACTIVE_ONBOARDING_FLAGS;
+    const missing = wanted.filter((f) => existing[f] !== true);
 
     // The per-project folder-trust entry. Kept separate from `missing` because
     // it lives under `projects`, not at the top level, and because its absence
@@ -152,9 +164,14 @@ export function ensureInteractiveReady(
         entry && typeof entry === 'object' && !Array.isArray(entry)
           ? (entry as Record<string, unknown>)
           : {};
-      projectTrustMissing = entryObj.hasTrustDialogAccepted !== true;
+      // The project MCP picker ("New MCP servers found in .mcp.json") is a
+      // second first-run screen on the same entry: a fresh Linux server
+      // (Cirrus, 2026-11-02) stopped there after folder trust was answered.
+      projectTrustMissing = entryObj.hasTrustDialogAccepted !== true
+        || entryObj.enableAllProjectMcpServers !== true;
       if (projectTrustMissing) {
         entryObj.hasTrustDialogAccepted = true;
+        entryObj.enableAllProjectMcpServers = true;
         // Shape the entry the way a real accepted folder carries it, so Claude
         // Code reads a complete record rather than a lone flag.
         if (!Array.isArray(entryObj.allowedTools)) entryObj.allowedTools = [];
@@ -185,4 +202,71 @@ export function ensureInteractiveReady(
     // crash on readiness seeding; the caller logs the reason.
     return { patched: false, reason: `ensureInteractiveReady failed: ${errMsg(err)}` };
   }
+}
+
+/**
+ * Pre-answer Claude Code's bypass-permissions warning ("Bypass Permissions
+ * mode ... No, exit" is the default) by setting
+ * `skipDangerousModePermissionPrompt: true` in `<settingsDir>/settings.json`.
+ * Newer Claude Code asks this from user settings, so the top-level
+ * `bypassPermissionsModeAccepted` flag alone no longer answers it (fresh
+ * Linux server, 2026-11-02). Writes only that key; never rewrites a file it
+ * cannot parse; never throws.
+ */
+export function ensureBypassPromptSkipped(settingsDir: string): EnsureInteractiveReadyResult {
+  try {
+    const dir = (settingsDir ?? '').trim();
+    if (!dir) return { patched: false, reason: 'empty settingsDir' };
+    const filePath = path.join(dir, 'settings.json');
+    let existing: Record<string, unknown> = {};
+    if (fs.existsSync(filePath)) {
+      let parsed: unknown;
+      try {
+        parsed = JSON.parse(fs.readFileSync(filePath, 'utf-8'));
+      } catch (err) {
+        return { patched: false, reason: `unparseable ${filePath} — refusing to rewrite: ${errMsg(err)}` };
+      }
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+        return { patched: false, reason: `${filePath} is not a JSON object — refusing to rewrite` };
+      }
+      existing = parsed as Record<string, unknown>;
+    }
+    if (existing.skipDangerousModePermissionPrompt === true) {
+      return { patched: false, reason: 'already interactive-ready' };
+    }
+    existing.skipDangerousModePermissionPrompt = true;
+    fs.mkdirSync(dir, { recursive: true });
+    const tmpPath = `${filePath}.${process.pid}.interactive-ready.tmp`;
+    fs.writeFileSync(tmpPath, JSON.stringify(existing, null, 2) + '\n');
+    fs.renameSync(tmpPath, filePath);
+    return { patched: true, reason: 'seeded skipDangerousModePermissionPrompt' };
+  } catch (err) {
+    // @silent-fallback-ok: fail-safe by contract, like ensureInteractiveReady.
+    return { patched: false, reason: `ensureBypassPromptSkipped failed: ${errMsg(err)}` };
+  }
+}
+
+/**
+ * Pre-answer every Claude Code first-run screen for one config home: the
+ * welcome/onboarding flow, folder trust and the project MCP picker (in
+ * `.claude.json`), and the bypass-permissions warning (in `settings.json`).
+ *
+ * `configHome` is a CLAUDE_CONFIG_DIR, or null for the default home, where
+ * `.claude.json` sits in $HOME but settings live in `~/.claude/`.
+ */
+export function ensureClaudeFirstRunAnswered(
+  configHome: string | null,
+  projectDir: string,
+  opts?: { codeModeConsent?: boolean },
+): EnsureInteractiveReadyResult {
+  const home = configHome && configHome.trim() ? configHome.trim() : null;
+  const jsonDir = home ?? os.homedir();
+  const settingsDir = home ?? path.join(os.homedir(), '.claude');
+  const json = ensureInteractiveReady(jsonDir, { projectDir, ...(opts?.codeModeConsent ? { codeModeConsent: true } : {}) });
+  const settings = ensureBypassPromptSkipped(settingsDir.startsWith('~')
+    ? path.join(os.homedir(), settingsDir.slice(1))
+    : settingsDir);
+  const patched = json.patched || settings.patched;
+  const reasons = [json, settings].filter((r) => r.reason !== 'already interactive-ready').map((r) => r.reason);
+  return { patched, reason: reasons.length ? reasons.join('; ') : 'already interactive-ready' };
 }

@@ -23,7 +23,7 @@ import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { scrubForStore } from '../core/durableSecretScrub.js';
+import { scrubForStore, scrubJsonValueForStore } from '../core/durableSecretScrub.js';
 import { BoundedJsonlAudit } from '../core/BoundedJsonlAudit.js';
 import { SafeFsExecutor } from '../core/SafeFsExecutor.js';
 
@@ -168,12 +168,19 @@ export interface EvidencePack {
   lastAttemptPass?: number;
 }
 
+/**
+ * Evidence-pack directory name, joined directly onto stateDir (the `.instar`
+ * directory), so packs land at `.instar/jev-supervision-evidence/`. The awareness
+ * card and spec cite that path; jev-audit-wiring.test.ts holds them to this constant.
+ */
+export const JEV_EVIDENCE_DIR_NAME = 'jev-supervision-evidence';
+
 export interface JevAuditDeps {
   /** Live config read — the kill switch needs no restart. */
   getConfig: () => JevAuditConfig | undefined;
   /** Vault key, read at construction; re-read at most every 10 min on miss/401. */
   readKey: () => string | null;
-  /** Directory for evidence packs (state/jev-supervision-evidence). */
+  /** Directory for evidence packs (see JEV_EVIDENCE_DIR_NAME). */
   evidenceDir: string;
   /** Verdict log path (logs/jev-job-completion-audit.jsonl). */
   logPath: string;
@@ -375,7 +382,7 @@ export class JevJobCompletionAudit {
       instrumentAssessment:
         input.instrumentAssessment === undefined
           ? undefined
-          : clamp(scrubForStore(JSON.stringify(input.instrumentAssessment)).text, GOAL_CLAMP_BYTES).text,
+          : clamp(JSON.stringify(scrubJsonValueForStore(input.instrumentAssessment)) ?? '', GOAL_CLAMP_BYTES).text,
       effects,
       deterministic,
       trivialHeuristic,
@@ -734,7 +741,7 @@ export function buildJevJobCompletionAudit(opts: {
       const v = opts.readSecret('typesafe_api_key');
       return typeof v === 'string' && v ? v : null;
     },
-    evidenceDir: path.join(opts.stateDir, 'jev-supervision-evidence'),
+    evidenceDir: path.join(opts.stateDir, JEV_EVIDENCE_DIR_NAME),
     logPath: path.join(opts.stateDir, '..', 'logs', 'jev-job-completion-audit.jsonl'),
     metrics: opts.metrics,
     fetchImpl: opts.fetchImpl,

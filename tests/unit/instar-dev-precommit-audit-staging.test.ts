@@ -178,6 +178,74 @@ describe('instar-dev pre-commit — decision-audit line rides the commit (self-s
     }
   });
 
+  // ── Deleted paths enter the record scope (PR #2821) ──
+  // The PR-boundary check takes every changed path, so a path the gate leaves
+  // out of scope can never pass it.
+
+  function commitBase(files: string[]): void {
+    for (const rel of files) fs.writeFileSync(path.join(sandbox, rel), `// ${rel}\nline two\nline three\n`);
+    execFileSync('git', ['add', ...files], { cwd: sandbox });
+    execFileSync('git', ['commit', '-q', '--no-verify', '-m', 'base'], { cwd: sandbox });
+  }
+  function writeTrace(coveredFiles: string[]): void {
+    fs.writeFileSync(
+      path.join(sandbox, '.instar', 'instar-dev-traces', `${Date.now()}-audit-fixture.json`),
+      JSON.stringify({
+        phase: 'complete', slug: 'audit-fixture', tier: 1, coveredFiles, createdAt: new Date().toISOString(),
+      }, null, 2),
+    );
+  }
+  function onlyEntry(): { scope: { basis: string; files: string[] } } {
+    const entries = listEntryFiles();
+    expect(entries.length).toBe(1);
+    return JSON.parse(fs.readFileSync(path.join(sandbox, '.instar', 'instar-dev-decisions', entries[0]), 'utf8'));
+  }
+
+  it('a deletion-only commit reaches the gate, and the deleted path enters the record scope', async () => {
+    commitBase(['src/gone.ts']);
+    execFileSync('git', ['rm', '-q', 'src/gone.ts'], { cwd: sandbox });
+    writeTrace(['src/gone.ts']);
+
+    const result = await runHook(process.env, sandbox);
+    expect(result.status).not.toBe(0); // incomplete Tier-1 bundle: the gate ran
+    const entry = onlyEntry();
+    expect(entry.scope.files).toEqual(['src/gone.ts']);
+    expect(entry.scope.basis).not.toBe('staged-in-scope-additions-plus-deletions');
+  });
+
+  it('a trace that leaves out a deleted path does not cover the commit', async () => {
+    commitBase(['src/gone.ts', 'src/kept.ts']);
+    execFileSync('git', ['rm', '-q', 'src/gone.ts'], { cwd: sandbox });
+    fs.appendFileSync(path.join(sandbox, 'src/kept.ts'), '// changed\n');
+    execFileSync('git', ['add', 'src/kept.ts'], { cwd: sandbox });
+    writeTrace(['src/kept.ts']);
+
+    const result = await runHook(process.env, sandbox);
+    expect(result.status).not.toBe(0);
+    expect(result.stderr).toContain('No fresh complete trace covers this staged change, deleted and renamed-away paths included');
+    expect(listEntryFiles()).toEqual([]);
+  });
+
+  it('a rename puts both the old and the new path in the record scope', async () => {
+    commitBase(['src/old-name.ts']);
+    execFileSync('git', ['mv', 'src/old-name.ts', 'src/new-name.ts'], { cwd: sandbox });
+    writeTrace(['src/new-name.ts', 'src/old-name.ts']);
+
+    await runHook(process.env, sandbox);
+    expect(onlyEntry().scope.files.sort()).toEqual(['src/new-name.ts', 'src/old-name.ts']);
+  });
+
+  it('a deleted out-of-scope file alone still passes through the gate', async () => {
+    fs.writeFileSync(path.join(sandbox, 'docs', 'note.md'), 'note\n');
+    execFileSync('git', ['add', 'docs/note.md'], { cwd: sandbox });
+    execFileSync('git', ['commit', '-q', '--no-verify', '-m', 'base'], { cwd: sandbox });
+    execFileSync('git', ['rm', '-q', 'docs/note.md'], { cwd: sandbox });
+
+    const result = await runHook(process.env, sandbox);
+    expect(result.status).toBe(0);
+    expect(listEntryFiles()).toEqual([]);
+  });
+
   // ── Verdict finalization (the mislabeled rode-along entry, 2026-06-05) ──
   // Riding-the-retry is deliberate: a blocked evaluation's entry rides the
   // next successful commit. But without a verdict, an entry written under a
@@ -247,11 +315,101 @@ describe('instar-dev pre-commit — decision-audit line rides the commit (self-s
     expect(entry.verdict).toBe('pass');
     expect(entry.slug).toBe('pass-fixture');
     expect(entry.scope).toEqual({
-      basis: 'staged-in-scope-additions-plus-deletions',
+      basis: 'staged-in-scope-paths-including-deleted',
       files: [srcRel],
       addedLines: 1,
       deletedLines: 0,
     });
+  });
+
+  // docs/specs/judgment-call-rating.md → Change 1 and Change 2.
+  function stageTier1Bundle(slug: string, extra: Record<string, unknown> = {}) {
+    const srcRel = 'src/touched.ts';
+    const eli16Rel = `upgrades/${slug}.eli16.md`;
+    const seRel = `upgrades/side-effects/${slug}.md`;
+    fs.writeFileSync(path.join(sandbox, srcRel), '// touched\n// twice\n');
+    fs.writeFileSync(path.join(sandbox, eli16Rel), 'E'.repeat(900));
+    fs.writeFileSync(path.join(sandbox, seRel), `# Side-Effects Review\n\n## 1. Over-block\n\nNone.\n\n${'S'.repeat(250)}\n`);
+    const traceRel = path.join('.instar', 'instar-dev-traces', `${Date.now()}-${slug}.json`);
+    fs.writeFileSync(path.join(sandbox, traceRel), JSON.stringify({
+      phase: 'complete', slug, tier: 1, coveredFiles: [srcRel, eli16Rel, seRel],
+      eli16Path: eli16Rel, sideEffectsPath: seRel, createdAt: new Date().toISOString(), ...extra,
+    }, null, 2));
+    execFileSync('git', ['add', srcRel, eli16Rel, seRel], { cwd: sandbox });
+    return { srcRel, seRel, traceRel };
+  }
+
+  it('a passing Tier-1 record carries headCommit and the judgment block from the same trace', async () => {
+    fs.writeFileSync(path.join(sandbox, 'README.md'), 'base\n');
+    execFileSync('git', ['add', 'README.md'], { cwd: sandbox });
+    execFileSync('git', ['commit', '-q', '-m', 'base', '--no-verify'], { cwd: sandbox });
+    const head = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: sandbox, encoding: 'utf8' }).trim();
+    // The real side-effects template, so the headings come from the hook's own read.
+    const templateRel = 'skills/instar-dev/templates/side-effects-artifact.md';
+    fs.mkdirSync(path.join(sandbox, path.dirname(templateRel)), { recursive: true });
+    fs.copyFileSync(path.join(path.dirname(HOOK_SCRIPT), '..', templateRel), path.join(sandbox, templateRel));
+    const { srcRel, seRel, traceRel } = stageTier1Bundle('judgment-fixture', { tierReasoning: 'narrow fix', secondPass: 'not-required' });
+
+    const result = await runHook(process.env, sandbox);
+    expect(result.status).toBe(0);
+    const [file] = listEntryFiles();
+    const entry = JSON.parse(fs.readFileSync(path.join(sandbox, '.instar', 'instar-dev-decisions', file), 'utf8'));
+    expect(entry.verdict).toBe('pass');
+    expect(entry.headCommit).toBe(head);
+    const j = entry.judgment;
+    expect(j.version).toBe(1);
+    expect(j.error).toBeUndefined();
+    expect(j.tierReasoning).toBe('narrow fix');
+    expect(j.trace.path).toBe(traceRel);
+    expect(j.trace.hash).toBe(execFileSync('git', ['hash-object', traceRel], { cwd: sandbox, encoding: 'utf8' }).trim());
+    expect(j.trace.staged).toBe(false);
+    expect(j.traceDiffers).toBe(false);
+    expect(j.artifact.path).toBe(seRel);
+    expect(j.artifact.stagedHash).toBe(execFileSync('git', ['rev-parse', `:${seRel}`], { cwd: sandbox, encoding: 'utf8' }).trim());
+    expect(j.artifact.hash).toBe(j.artifact.stagedHash);
+    expect(j.spec).toBeNull();
+    expect(j.secondPassStatus).toBe('not-required');
+    expect(j.template).toBe(execFileSync('git', ['hash-object', templateRel], { cwd: sandbox, encoding: 'utf8' }).trim());
+    expect(j.headings['1. Over-block']).toEqual({ present: true, chars: 'None.\n\n'.length + 250 });
+    expect(j.headings['8. Rollback cost']).toBe('missing');
+    expect(j.headings['Second-pass review']).toBeUndefined();
+    expect(j.perFileLines).toEqual([{
+      path: srcRel, added: 2, deleted: 0, baseBlob: null,
+      stagedBlob: execFileSync('git', ['rev-parse', `:${srcRel}`], { cwd: sandbox, encoding: 'utf8' }).trim(),
+    }]);
+  });
+
+  it('a passing commit whose decision record cannot be saved is REFUSED (the one new refusal)', async () => {
+    // A file where the decisions folder should be: the first write fails.
+    fs.mkdirSync(path.join(sandbox, '.instar'), { recursive: true });
+    fs.writeFileSync(path.join(sandbox, '.instar', 'instar-dev-decisions'), 'not a folder');
+    stageTier1Bundle('unsaved-fixture');
+
+    const result = await runHook(process.env, sandbox);
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('its decision record could not be saved');
+  });
+
+  it('a passing commit whose record is written but cannot be STAGED is refused, and the record reads blocked', async () => {
+    stageTier1Bundle('unstaged-fixture');
+    // A held index lock: reads still work, the record's `git add` fails.
+    fs.writeFileSync(path.join(sandbox, '.git', 'index.lock'), '');
+    const result = await runHook(process.env, sandbox);
+    fs.rmSync(path.join(sandbox, '.git', 'index.lock'));
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('its decision record could not be saved');
+    const [file] = listEntryFiles();
+    expect(JSON.parse(fs.readFileSync(path.join(sandbox, '.instar', 'instar-dev-decisions', file), 'utf8')).verdict).toBe('blocked');
+  });
+
+  it('a BLOCKED commit whose record cannot be saved stays blocked with no extra refusal text', async () => {
+    fs.mkdirSync(path.join(sandbox, '.instar'), { recursive: true });
+    fs.writeFileSync(path.join(sandbox, '.instar', 'instar-dev-decisions'), 'not a folder');
+    stageTier1Bundle('unsaved-blocked-fixture', { eli16Path: undefined });
+
+    const result = await runHook(process.env, sandbox);
+    expect(result.status).not.toBe(0);
+    expect(result.stderr).not.toContain('its decision record could not be saved');
   });
 
   it('binds the decision audit to the newest trace that covers the staged change', async () => {

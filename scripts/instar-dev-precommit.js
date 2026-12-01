@@ -1,4 +1,11 @@
 #!/usr/bin/env node
+// Governed by (docs/STANDARDS-REGISTRY.md cites this file as enforcement of):
+//   *Tiered Development*
+//   *Constitutional Traceability — No Unconstitutional Work*
+//   *Capacity Safety — No Unbounded Self-Action*
+//   *Iterative Audit to Convergence*
+//   *Operator-Surface Quality*
+
 /**
  * instar-dev-precommit.js — pre-commit gate enforcing /instar-dev skill usage.
  *
@@ -32,11 +39,15 @@ import { verifyProposalDerivedRunbooks } from '../skills/instar-dev/scripts/veri
 import { classifyTier, decideRequirementSet } from './lib/classify-tier.mjs';
 import { recognizeConvergence } from './lib/convergence-recognition.mjs';
 import { isOperatorSurfaceFile, artifactAddressesOperatorSurfaceQuality, isAuthorizationSurfaceFile, artifactAddressesAgentProposesApproves, operatorSurfaceRequiresRawInput } from './lib/operator-surface.mjs';
+import { isUserFacingSurfaceFile, artifactAnswersDelight, defaultFileExists, defaultFileIdentity, secondPassReviewedScreenshots } from './lib/delight-the-user.mjs';
 import { selfActionDeclarationVerdict } from './lib/self-action-detect.mjs';
 import { isKnownInlineCodeEnumReference } from './lib/markdown-code-identifier.mjs';
 import { validateAuditReport, parseFrontmatter, responseChangedFromBase } from './write-audit-convergence.mjs';
 import { scanForSecrets } from './audit-secret-patterns.mjs';
+import { checkOpenPrOverlap } from './lib/open-pr-overlap.mjs';
 import { traceIsComplete, traceMissingCoverage, artifactSha256, MIN_ARTIFACT_CHARS as SHARED_MIN_ARTIFACT_CHARS } from './lib/instar-dev-trace.mjs';
+import { buildJudgmentBlockSafe, gitIo, headCommitOf } from './lib/judgment-context.mjs';
+import { isInstarDevInScope } from './lib/instar-dev-scope.mjs';
 
 // Report-Backed Converging Audit (docs/specs/CONVERGING-AUDIT-DEFAULT.md, Part B).
 // The precommit reads NO config file and runs pre-compile, so it cannot import
@@ -67,15 +78,53 @@ const DECISIONS_DIR = path.join(ROOT, '.instar', 'instar-dev-decisions');
 // try/catch, and the handler registration is never even reached when
 // blockCommit exits first (top-level statements run in source order).
 let pendingAuditEntry = null;
+// Set by writeDecisionAudit when its first write or stage fails, so a commit
+// that would otherwise PASS is refused rather than landing with no record
+// (docs/specs/judgment-call-rating.md → "Change 2"). Checked before the early
+// return for a missing entry.
+let decisionRecordFailure = null;
 process.on('exit', (code) => {
-  if (!pendingAuditEntry) return;
+  if (!pendingAuditEntry) {
+    if (code === 0 && decisionRecordFailure) {
+      refuseUnsavedRecord(decisionRecordFailure.entryPath, decisionRecordFailure.message);
+    }
+    return;
+  }
+  const { entryPath, entryData } = pendingAuditEntry;
+  entryData.verdict = code === 0 ? 'pass' : 'blocked';
+  let written = false;
   try {
-    const { entryPath, entryData } = pendingAuditEntry;
-    entryData.verdict = code === 0 ? 'pass' : 'blocked';
     fs.writeFileSync(entryPath, JSON.stringify(entryData, null, 2) + '\n');
+    written = true;
     execSync(`git add ${JSON.stringify(path.relative(ROOT, entryPath))}`, { cwd: ROOT });
-  } catch { /* best-effort — 'pending' is still more truthful than no verdict */ }
+  } catch (err) {
+    // A blocked commit is already refused; its record stays best-effort.
+    if (code !== 0) return;
+    if (written) {
+      // Only the stage failed: never leave a 'pass' record for a refused commit
+      // where a later `git add -A` could pick it up.
+      try {
+        entryData.verdict = 'blocked';
+        fs.writeFileSync(entryPath, JSON.stringify(entryData, null, 2) + '\n');
+      } catch { /* best-effort: the commit is refused either way */ }
+    }
+    refuseUnsavedRecord(entryPath, err instanceof Error ? err.message : String(err));
+  }
 });
+
+// The only refusal docs/specs/judgment-call-rating.md adds: a commit that
+// passed every check but whose decision record could not be saved. A Node
+// 'exit' listener's exitCode replaces the code, and .husky/pre-commit passes
+// it to git.
+function refuseUnsavedRecord(entryPath, message) {
+  console.error('');
+  console.error('[instar-dev-precommit] BLOCKED: this commit passed the gate, but its decision record could not be saved.');
+  console.error(`  Record: ${entryPath ? path.relative(ROOT, entryPath) : '.instar/instar-dev-decisions/ (not created)'}`);
+  console.error(`  Error: ${String(message).slice(0, 300)}`);
+  console.error('  Fix the write (disk space, permissions, the git index lock) and commit again; nothing was committed.');
+  console.error('');
+  process.exitCode = 1;
+}
 const WINDOW_MS = 60 * 60 * 1000; // 60 minutes
 // One definition, shared with the local verifier's independent-review check.
 const MIN_ARTIFACT_CHARS = SHARED_MIN_ARTIFACT_CHARS;
@@ -126,10 +175,37 @@ const staged = stagedOutput
   .map((s) => s.trim())
   .filter(Boolean);
 
-if (staged.length === 0) {
+// Paths this commit removes (rename sources included) or changes the type of.
+// They have no staged content worth reading, so they stay out of `staged`,
+// which the content checks below read. They still belong in the decision
+// scope: the PR-boundary check (decision-audit-presence-check.mjs) takes every
+// changed path, and without them a PR deleting an in-scope file could never
+// pass it (PR #2821). --no-renames because a commit-level rename can read as a
+// plain delete across the whole PR once the new file drifts further.
+let scopeOnlyPaths = [];
+try {
+  scopeOnlyPaths = execSync('git diff --cached --name-only --no-renames --diff-filter=DT', {
+    cwd: ROOT,
+    encoding: 'utf8',
+  })
+    .split('\n')
+    .map((s) => s.trim())
+    .filter(Boolean);
+} catch {
+  // Same fail-open as the read above; that read just succeeded.
+}
+
+if (staged.length === 0 && scopeOnlyPaths.length === 0) {
   // No staged files — nothing to check.
   process.exit(0);
 }
+
+// ─── Step 1.2: open-PR overlap signal (Echo Bugs 10000002588) ────────────
+// Every commit, in or out of the gated scope (a plan-only docs commit counts),
+// is compared against other sessions' open PRs so cross-machine overlap is
+// seen without anyone remembering to run `instar dev:claim-check`. SIGNAL
+// ONLY: prints a notice, never blocks; fails open. Off: INSTAR_PR_OVERLAP_CHECK=off.
+checkOpenPrOverlap({ stagedFiles: [...staged, ...scopeOnlyPaths], cwd: ROOT });
 
 // ─── Step 1.5: audit-convergence gate ─────────────────────────────────────
 // (audit-convergence-enforcement §2). Placed BEFORE the in-scope early-exit so
@@ -233,17 +309,11 @@ for (const f of auditReports) {
 
 // ─── Step 2: classify staged files ───────────────────────────────────────
 
-function inScope(file) {
-  // Files that require review: anything that ships behavior.
-  if (file.startsWith('src/')) return true;
-  if (file.startsWith('scripts/')) return true;
-  if (file.startsWith('.husky/')) return true;
-  if (file.startsWith('skills/') && file.endsWith('SKILL.md')) return true;
-  if (file.startsWith('skills/') && (file.endsWith('.sh') || file.endsWith('.mjs') || file.endsWith('.js'))) return true;
-  return false;
-}
+// One definition of the in-scope rule, shared with the judgment-call grader
+// (scripts/lib/instar-dev-scope.mjs).
+const inScope = isInstarDevInScope;
 
-const inScopeFiles = staged.filter(inScope);
+const inScopeFiles = [...new Set([...staged, ...scopeOnlyPaths])].filter(inScope);
 
 if (inScopeFiles.length === 0) {
   // Pure docs / release notes / config — pass through.
@@ -385,12 +455,16 @@ let declaredTier = null;
 let tierReasoning = '';
 let freshestTrace = null;
 let freshestTraceEntry = null;
+// The exact bytes parsed, so the judgment block fingerprints what was judged.
+let freshestTraceBuffer = null;
 for (const entry of traceEntries) {
   try {
-    const candidate = JSON.parse(fs.readFileSync(entry.file, 'utf8'));
+    const buffer = fs.readFileSync(entry.file);
+    const candidate = JSON.parse(buffer.toString('utf8'));
     if (traceIsComplete(candidate) && traceMissingCoverage(candidate, inScopeFiles).length === 0) {
       freshestTrace = candidate;
       freshestTraceEntry = entry;
+      freshestTraceBuffer = buffer;
       break;
     }
   } catch {
@@ -401,7 +475,7 @@ for (const entry of traceEntries) {
 if (!freshestTrace || !freshestTraceEntry) {
   blockCommit(
     inScopeFiles,
-    'No fresh complete trace covers this staged change. Run the /instar-dev skill for the files being committed.',
+    'No fresh complete trace covers this staged change, deleted and renamed-away paths included. Run the /instar-dev skill for the files being committed.',
   );
 }
 try {
@@ -586,7 +660,9 @@ for (const entry of traceEntries) {
     continue;
   }
 
-  const artifactContent = fs.readFileSync(artifactPath, 'utf8');
+  // Bytes kept so the judgment block fingerprints exactly what was checked.
+  const artifactBuffer = fs.readFileSync(artifactPath);
+  const artifactContent = artifactBuffer.toString('utf8');
   if (artifactContent.trim().length < MIN_ARTIFACT_CHARS) {
     attempts.push(
       `${path.basename(entry.file)}: artifact is too short (${artifactContent.trim().length} chars, need ${MIN_ARTIFACT_CHARS})`,
@@ -619,7 +695,7 @@ for (const entry of traceEntries) {
     continue;
   }
 
-  validTrace = { entry, trace };
+  validTrace = { entry, trace, artifactBuffer };
   break;
 }
 
@@ -641,6 +717,8 @@ if (!validTrace) {
 // user. The trace's `specPath` field points at the spec file. We parse its
 // YAML frontmatter and verify both tags are present.
 
+attachJudgment({ path: path.relative(ROOT, validTrace.entry.file), file: validTrace.entry.file }, validTrace.entry.file === freshestTraceEntry.file ? validTrace.artifactBuffer : null);
+
 const spec = validTrace.trace.specPath;
 if (!spec) {
   blockCommit(
@@ -649,20 +727,24 @@ if (!spec) {
       'Trace does not reference a spec (trace.specPath is missing).',
       '',
       'Every in-scope change must be driven by a spec that has passed /spec-converge',
-      'and been approved by the user. Write the trace with --spec <path>.',
+      'and been approved (approved: true + approved-by). Write the trace with --spec <path>.',
     ].join('\n'),
   );
 }
 
 const specPath = path.resolve(ROOT, spec);
-if (!fs.existsSync(specPath)) {
-  blockCommit(
-    inScopeFiles,
-    `Spec file ${spec} (referenced by trace) does not exist.`,
-  );
+const specRelative = path.relative(ROOT, specPath);
+if (!specRelative || specRelative === '..' || specRelative.startsWith(`..${path.sep}`)) {
+  blockCommit(inScopeFiles, 'The trace must reference a spec inside this repository.');
 }
-
-const specContent = fs.readFileSync(specPath, 'utf8');
+let specContent;
+try {
+  specContent = execFileSync('git', ['show', `:${specRelative.split(path.sep).join('/')}`], {
+    cwd: ROOT, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'],
+  }).replace(/\r\n/g, '\n');
+} catch {
+  blockCommit(inScopeFiles, 'The trace spec must be present and resolved in the Git index.');
+}
 const specFmMatch = specContent.match(/^---\n([\s\S]*?)\n---\n/);
 if (!specFmMatch) {
   blockCommit(
@@ -713,10 +795,19 @@ if (!recognition.approved) {
     inScopeFiles,
     [
       `Spec ${spec} has review-convergence but no approved: true tag.`,
-      'The user must review the convergence report and apply the approved tag',
-      'before /instar-dev can ship this change.',
+      'The approver reads the convergence report and applies approved: true with an',
+      'approved-by line naming who approved and why (the agent for its own spec; the',
+      'operator only for a constitution or protected-list amendment, or what their',
+      'recorded instructions reserve) before /instar-dev can ship this change.',
     ].join('\n'),
   );
+}
+
+const { readRelatedWorkDigest, reviewDigest, validateRelatedWork } =
+  await import('../skills/spec-converge/scripts/related-work-preflight.mjs');
+const overlapError = validateRelatedWork(specContent);
+if (overlapError || readRelatedWorkDigest(specFm) !== reviewDigest(specContent)) {
+  blockCommit(inScopeFiles, overlapError || 'The staged spec has changed or lacks a related-work review stamp. Run spec convergence again.');
 }
 
 // ── Report-backing (Part B — dark, env-gated) ──
@@ -1031,6 +1122,7 @@ if (!promotionGateResult.ok) {
 
 assertFrameworkGenerality(inScopeFiles, validTrace.trace);
 assertOperatorSurfaceQuality(staged, validTrace.trace);
+assertDelightTheUser([...staged, ...scopeOnlyPaths], validTrace.trace);
 assertSelfActionDeclared(addedDiffText, inScopeFiles, validTrace.trace);
 enforceDuplicateBuildBackstop(validTrace.trace);
 
@@ -1088,10 +1180,10 @@ function assertFrameworkGenerality(inScopeFiles, trace) {
 // de-emphasize destructive actions, and work at phone width? A "reachable but
 // bad" surface passes Mobile-Complete and still fails the operator (the
 // 2026-06-12 "abysmal" Mandates-grant-form lesson) — this makes the quality
-// question unskippable. Operator-surface files are NOT in the gate's inScope set
-// (they live under dashboard/), so we scan the full STAGED set, not inScopeFiles.
-// Scoped tight so a non-surface commit pays nothing. Companion to
-// assertFrameworkGenerality.
+// question unskippable. Screen files are in the gate's inScope set (since the
+// Delight the User change); we still scan the full STAGED set so a surface path
+// the scope list misses is never skipped here. Scoped tight so a non-surface
+// commit pays nothing. Companion to assertFrameworkGenerality.
 function assertOperatorSurfaceQuality(stagedFiles, trace) {
   const touched = (stagedFiles || []).filter(isOperatorSurfaceFile);
   if (touched.length === 0) return;
@@ -1101,8 +1193,13 @@ function assertOperatorSurfaceQuality(stagedFiles, trace) {
   if (!fs.existsSync(artifactAbs)) return;
   const content = fs.readFileSync(artifactAbs, 'utf8');
   // The artifact must engage the operator-surface-quality question (the §6b
-  // section seeded by skills/instar-dev/templates/side-effects-artifact.md).
-  if (!artifactAddressesOperatorSurfaceQuality(content)) {
+  // section seeded by skills/instar-dev/templates/side-effects-artifact.md),
+  // in the author's own words when it uses the template's §6b heading.
+  let osqTemplate = '';
+  try {
+    osqTemplate = fs.readFileSync(path.join(ROOT, 'skills', 'instar-dev', 'templates', 'side-effects-artifact.md'), 'utf8');
+  } catch { /* no template in this tree: the phrase test alone applies */ }
+  if (!artifactAddressesOperatorSurfaceQuality(content, { templateText: osqTemplate })) {
     blockCommit(
       touched,
       [
@@ -1181,6 +1278,66 @@ function assertOperatorSurfaceQuality(stagedFiles, trace) {
       );
     }
   }
+}
+
+// Delight the User review gate (docs/STANDARDS-REGISTRY.md → "Delight the User",
+// a tree node under "Operator-Surface Quality"; spec
+// docs/specs/delight-the-user-standard.md). Operator-Surface Quality is the
+// floor (reachable, plain, phone width). A screen can clear it and still be
+// unpleasant — the 2026-11-18 Work Board card did. So a change touching any
+// user-facing surface must answer, in the side-effects artifact, whether the
+// screen delights (clear hierarchy, one obvious next action, calm spacing and
+// type, no internal ids or raw formatting, polish matched across Mac, iPhone,
+// Android and dashboard) AND name the before/after screenshots it was reviewed
+// against (files that exist at commit time), or attest "no visible change"
+// with a reason. ATTESTATION, not a taste verdict: whether the screen actually
+// delights is held by the change's independent review and by the person
+// (docs/signal-vs-authority.md). Scans the full STAGED set.
+function assertDelightTheUser(stagedFiles, trace) {
+  const touched = (stagedFiles || []).filter(isUserFacingSurfaceFile);
+  if (touched.length === 0) return;
+  const artifactRel = trace.sideEffectsPath || trace.artifactPath;
+  if (!artifactRel) return; // a missing artifact is already blocked upstream
+  const artifactAbs = path.resolve(ROOT, artifactRel);
+  if (!fs.existsSync(artifactAbs)) return;
+  const content = fs.readFileSync(artifactAbs, 'utf8');
+  let templateText = '';
+  try {
+    templateText = fs.readFileSync(path.join(ROOT, 'skills', 'instar-dev', 'templates', 'side-effects-artifact.md'), 'utf8');
+  } catch { /* no template in this tree: copied guidance simply counts as prose */ }
+  const verdict = artifactAnswersDelight(content, { root: ROOT, fileExists: defaultFileExists, fileIdentity: defaultFileIdentity, templateText });
+  if (verdict.ok && !verdict.screenshots.noVisibleChange) {
+    // "Every screen change is reviewed against before/after screenshots":
+    // a Tier-1 screen commit has no other reviewer, so the second pass is
+    // required here and bound to the pictures by name.
+    const review = secondPassReviewedScreenshots(content, trace, verdict.screenshots.pairs);
+    if (!review.ok) verdict.reasons.push(...review.reasons);
+  }
+  if (verdict.reasons.length === 0) return;
+  blockCommit(
+    touched,
+    [
+      'Delight the User review gate:',
+      `  ${touched.join(', ')} change a screen a person sees, but the side-effects`,
+      '  artifact does not answer the delight question with its screenshots:',
+      ...verdict.reasons.map((r) => `    • ${r}`),
+      '',
+      '  Add the "## 6c. Delight the user" section and answer in writing: does the',
+      '  screen read at a glance (clear visual hierarchy, one obvious next action,',
+      '  calm spacing and type, no internal ids or raw formatting, polish matched',
+      '  across Mac, iPhone, Android and dashboard)? Then name the screenshots:',
+      '    - Before: <path to the screen before this change>   (or "none — new screen: <why>")',
+      '    - After: <path to the screen after this change>',
+      '  (one Before/After pair per screen the change touches; a removed screen keeps',
+      '  its Before and writes "After: none — screen removed: <why>"). A second reader',
+      '  then reviews the pictures: write-trace --second-pass true --reviewer-concurred',
+      '  true, and the artifact\'s "Second-pass review" section names each picture.',
+      '  or, when nothing a person sees changes:',
+      '    - Screenshots: no visible change — <what changed and why nothing moves>',
+      '  (Standard: docs/STANDARDS-REGISTRY.md → "Delight the User". Template:',
+      '  skills/instar-dev/templates/side-effects-artifact.md §6c.)',
+    ].join('\n'),
+  );
 }
 
 // Self-Action Convergence gate (docs/specs/self-action-convergence.md → E3).
@@ -1391,6 +1548,8 @@ function blockCommit(files, reason) {
 // blocked by the gate, the staged line simply rides the retry commit — both
 // lines describe real gate evaluations.
 function writeDecisionAudit({ slug, suggestedTier, declaredTier, riskFloor, riskFloorReasons, belowFloor, files, loc, scopeFiles, addedLines, deletedLines, causalAutopsy = null, classClosure = null }) {
+  let attemptedPath = null;
+  let written = false;
   try {
     fs.mkdirSync(DECISIONS_DIR, { recursive: true });
     const ts = new Date().toISOString();
@@ -1407,6 +1566,9 @@ function writeDecisionAudit({ slug, suggestedTier, declaredTier, riskFloor, risk
     const entryData = {
       ts,
       slug,
+      // HEAD when the gate ran: outside `judgment`, so it is present even when
+      // the block fails (docs/specs/judgment-call-rating.md).
+      headCommit: headCommitOf(gitIo(ROOT)),
       suggestedTier,
       declaredTier,
       // riskFloor (the number) keeps the entry self-contained for later review
@@ -1417,7 +1579,10 @@ function writeDecisionAudit({ slug, suggestedTier, declaredTier, riskFloor, risk
       files,
       loc,
       scope: {
-        basis: 'staged-in-scope-additions-plus-deletions',
+        // Any value but the old 'staged-in-scope-additions-plus-deletions':
+        // decision-audit-presence-check.mjs reads that one as a record written
+        // before deleted paths entered scope.
+        basis: 'staged-in-scope-paths-including-deleted',
         files: scopeFiles,
         addedLines,
         deletedLines,
@@ -1444,13 +1609,67 @@ function writeDecisionAudit({ slug, suggestedTier, declaredTier, riskFloor, risk
       // entries in one day. The verdict makes every entry self-describing.
       verdict: 'pending',
     };
+    attemptedPath = entryPath;
     fs.writeFileSync(entryPath, JSON.stringify(entryData, null, 2) + '\n');
+    written = true;
     execSync(`git add ${JSON.stringify(path.relative(ROOT, entryPath))}`, { cwd: ROOT });
     pendingAuditEntry = { entryPath, entryData };
     return entryPath;
-  } catch {
-    // best-effort — never block on audit I/O
+  } catch (err) {
+    // Never crash the gate here. A blocked commit's record stays best-effort;
+    // a commit that would PASS is refused by the exit handler (Change 2).
+    if (written && attemptedPath) {
+      try {
+        const data = JSON.parse(fs.readFileSync(attemptedPath, 'utf8'));
+        data.verdict = 'blocked';
+        fs.writeFileSync(attemptedPath, JSON.stringify(data, null, 2) + '\n');
+      } catch { /* best-effort */ }
+    }
+    decisionRecordFailure = { entryPath: attemptedPath, message: err instanceof Error ? err.message : String(err) };
     return null;
+  }
+}
+
+/** Per-file added/deleted lines for the record's in-scope files (renames split). */
+function stagedPerFileLines() {
+  try {
+    const out = execFileSync('git', ['diff', '--cached', '--numstat', '--no-renames', '-z', '--', ...inScopeFiles], { cwd: ROOT, encoding: 'utf8', maxBuffer: 32 * 1024 * 1024 });
+    const rows = [];
+    for (const rec of out.split('\0')) {
+      const m = /^(-|\d+)\t(-|\d+)\t(.+)$/.exec(rec.replace(/^\n/, ''));
+      if (!m) continue;
+      rows.push({ path: m[3], added: m[1] === '-' ? null : Number(m[1]), deleted: m[2] === '-' ? null : Number(m[2]) });
+    }
+    return rows;
+  } catch {
+    return inScopeFiles.map((f) => ({ path: f, added: null, deleted: null }));
+  }
+}
+
+/**
+ * Patch the pending record with the judgment block, built from the same
+ * trace the record's other fields came from (freshestTrace). Called once on
+ * the Tier 1 path (in enforceTier1, before its exit) and once on the Tier 2+
+ * path (after Step 5). Never throws: a failure becomes `judgment.error`.
+ */
+function attachJudgment(validated, artifactBuffer = null) {
+  if (!pendingAuditEntry || !freshestTrace || !freshestTraceEntry) return;
+  try {
+    // Read inside the try: a trace that vanished after Step 5 is an error in
+    // the block, never a refusal.
+    if (validated && validated.file) validated = { path: validated.path, buffer: fs.readFileSync(validated.file) };
+    pendingAuditEntry.entryData.judgment = buildJudgmentBlockSafe({
+      trace: freshestTrace,
+      tracePath: path.relative(ROOT, freshestTraceEntry.file),
+      traceBuffer: freshestTraceBuffer,
+      validated,
+      tier: validated ? (declaredTier ?? 2) : 1,
+      lines: stagedPerFileLines(),
+      artifactBuffer,
+      io: gitIo(ROOT),
+    });
+  } catch (err) {
+    pendingAuditEntry.entryData.judgment = { version: 1, error: (err instanceof Error ? err.message : String(err)).slice(0, 500) };
   }
 }
 
@@ -1542,7 +1761,8 @@ function enforceTier1(trace, traceFile) {
       ].join('\n'),
     );
   }
-  const sideEffectsContent = fs.readFileSync(sideEffectsAbs, 'utf8');
+  const sideEffectsBuffer = fs.readFileSync(sideEffectsAbs);
+  const sideEffectsContent = sideEffectsBuffer.toString('utf8');
   if (sideEffectsContent.trim().length < MIN_ARTIFACT_CHARS) {
     blockCommit(
       inScopeFiles,
@@ -1568,6 +1788,7 @@ function enforceTier1(trace, traceFile) {
 
   assertFrameworkGenerality(inScopeFiles, trace);
   assertOperatorSurfaceQuality(staged, trace);
+  assertDelightTheUser([...staged, ...scopeOnlyPaths], trace);
   assertSelfActionDeclared(addedDiffText, inScopeFiles, trace);
   enforceDuplicateBuildBackstop(trace);
 
@@ -1576,6 +1797,7 @@ function enforceTier1(trace, traceFile) {
       `ELI16 ${eli16Rel} (${eli16Content.trim().length} chars) + side-effects ${sideEffectsRel} staged & verified. ` +
       `No converged spec required for Tier 1.`,
   );
+  attachJudgment(null, sideEffectsBuffer);
   removeDupBuildMarkerOnCommitSuccess();
   process.exit(0);
 }

@@ -418,6 +418,8 @@ describe('standards-coverage ratchet script', () => {
       '  standards-coverage:',
       '    name: Standards Enforcement Coverage',
       '    runs-on: ubuntu-latest',
+      // Pinned as of 2026-11-02 (ACT-059): every CI job declares timeout-minutes.
+      '    timeout-minutes: 15',
       // Pinned as of 2026-08-23: path B's token scope is declared, not inherited.
       '    permissions:',
       '      contents: read',
@@ -434,16 +436,25 @@ describe('standards-coverage ratchet script', () => {
       '        id: area-audit-base',
       '        env:',
       "          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before || format('{0}^', github.sha) }}",
+      '          EVENT_NAME: ${{ github.event_name }}',
       '        run: |',
-      '          git cat-file -e "$BASE_SHA^{commit}"',
-      '          if git cat-file -e "$BASE_SHA:docs/standards-registry-area-audits.json"; then',
-      '            git show "$BASE_SHA:docs/standards-registry-area-audits.json" > "$RUNNER_TEMP/standards-area-audits-base.json"',
+      '          BASE="$BASE_SHA"',
+      '          if { [ "$EVENT_NAME" = "pull_request" ] || [ "$EVENT_NAME" = "pull_request_review" ]; } && git rev-parse -q --verify "HEAD^2" >/dev/null; then',
+      '            PARENT=$(git rev-parse "HEAD^1")',
+      '            if git merge-base --is-ancestor "$BASE_SHA" "$PARENT" && git merge-base --is-ancestor "$PARENT" origin/main; then',
+      '              BASE="$PARENT"',
+      '            fi',
+      '          fi',
+      '          echo "base=$BASE" >> "$GITHUB_OUTPUT"',
+      '          git cat-file -e "$BASE^{commit}"',
+      '          if git cat-file -e "$BASE:docs/standards-registry-area-audits.json"; then',
+      '            git show "$BASE:docs/standards-registry-area-audits.json" > "$RUNNER_TEMP/standards-area-audits-base.json"',
       '            echo "required=1" >> "$GITHUB_OUTPUT"',
       '          else',
       '            echo "required=0" >> "$GITHUB_OUTPUT"',
       '          fi',
-      '          git show "$BASE_SHA:docs/STANDARDS-REGISTRY.md" > "$RUNNER_TEMP/standards-registry-base.md"',
-      '          git show "$BASE_SHA:.github/keyrings/telegram-principal-pub.pem" > "$RUNNER_TEMP/standards-direction-approver-base.pem"',
+      '          git show "$BASE:docs/STANDARDS-REGISTRY.md" > "$RUNNER_TEMP/standards-registry-base.md"',
+      '          git show "$BASE:.github/keyrings/telegram-principal-pub.pem" > "$RUNNER_TEMP/standards-direction-approver-base.pem"',
       ...REVIEW_STEP_FIXTURE,
       '      - run: node scripts/standards-coverage.mjs --check',
       '        env:',
@@ -451,7 +462,7 @@ describe('standards-coverage ratchet script', () => {
       '          STANDARDS_AREA_AUDIT_BASE_REQUIRED: ${{ steps.area-audit-base.outputs.required }}',
       '          STANDARDS_DIRECTION_BASE_FILE: ${{ runner.temp }}/standards-registry-base.md',
       '          STANDARDS_DIRECTION_BASE_APPROVER_KEY_FILE: ${{ runner.temp }}/standards-direction-approver-base.pem',
-      "          STANDARDS_DIRECTION_BASE_REVISION: ${{ github.event.pull_request.base.sha || github.event.before || format('{0}^', github.sha) }}",
+      '          STANDARDS_DIRECTION_BASE_REVISION: ${{ steps.area-audit-base.outputs.base }}',
       '          STANDARDS_DIRECTION_REVIEW_FILE: ${{ runner.temp }}/standards-direction-review.json',
     ].join('\n'));
     fs.rmSync(path.join(repo, 'docs', 'standards-registry-area-audits.json'));
@@ -532,6 +543,17 @@ describe('standards-coverage ratchet script', () => {
     const reviewEventUnhandled = runFullCheck();
     expect(reviewEventUnhandled.code).toBe(1);
     expect(reviewEventUnhandled.out).toContain('requires dependency install plus full-history protected-base extraction');
+
+    // The job's timeout is pinned too (ACT-059): without one a hung run holds a PR
+    // for GitHub's 6-hour default.
+    write('.github/workflows/ci.yml', validWorkflow.replace('    timeout-minutes: 15\n', ''));
+    const untimed = runFullCheck();
+    expect(untimed.code).toBe(1);
+    expect(untimed.out).toContain('requires the standards-coverage CI job to invoke');
+    write('.github/workflows/ci.yml', validWorkflow.replace('    timeout-minutes: 15\n', '    timeout-minutes: 360\n'));
+    const sixHours = runFullCheck();
+    expect(sixHours.code).toBe(1);
+    expect(sixHours.out).toContain('requires the standards-coverage CI job to invoke');
 
     // And the token scope is pinned, not inherited: dropping the permissions block
     // returns the job to the repository default, which a tightened org policy can
@@ -1129,13 +1151,22 @@ describe('standards-coverage ratchet script', () => {
     expect(r.out).toContain('Mystery evidence');
   });
 
-  it('keeps parser scope compatible while the protected measurement supersedes existence classification', () => {
+  // Both live-checkout tests read the same protected measurement. Keep the
+  // expensive CLI invocation once per file, with fresh parsed data per test.
+  let liveRegistryJson: string | undefined;
+  function readLiveRegistryReport() {
     const realRoot = path.resolve(__dirname, '../..');
-    const cli = JSON.parse(execFileSync('node', [SCRIPT, '--json'], {
+    liveRegistryJson ??= execFileSync('node', [SCRIPT, '--json'], {
       cwd: realRoot,
       encoding: 'utf8',
       env: { ...process.env, STANDARDS_COVERAGE_ROOT: realRoot },
-    }));
+    });
+    return JSON.parse(liveRegistryJson);
+  }
+
+  it('keeps parser scope compatible while the protected measurement supersedes existence classification', () => {
+    const realRoot = path.resolve(__dirname, '../..');
+    const cli = readLiveRegistryReport();
     const library = computeCoverage({
       registryPath: path.join(realRoot, 'docs', 'STANDARDS-REGISTRY.md'),
       projectDir: realRoot,
@@ -1179,12 +1210,7 @@ describe('standards-coverage ratchet script', () => {
   });
 
   it('the live registry closes all six family audits and includes the singleton Root at 1/1', () => {
-    const realRoot = path.resolve(__dirname, '../..');
-    const report = JSON.parse(execFileSync('node', [SCRIPT, '--json'], {
-      cwd: realRoot,
-      encoding: 'utf8',
-      env: { ...process.env, STANDARDS_COVERAGE_ROOT: realRoot },
-    })) as {
+    const report = readLiveRegistryReport() as {
       total: number;
       enforcedRatio: number;
       measurement: { status: string; errors: string[] };
@@ -1259,7 +1285,16 @@ describe('standards-coverage ratchet script', () => {
     // one enforced Building article (refusal at init + boot detector + /guards
     // row + doctor + migrator). Re-derived from the live registry.
     expect(report.measurement.status, `measurement errors: ${JSON.stringify(report.measurement.errors)}`).toBe('proven');
-    expect(report.total).toBe(93);
+    // 2026-11-04: 93 -> 94. Operator mandate (Justin, 2026-11-03): *One Constitution, Two Books Aligned*.
+    // 2026-11-04: 94 -> 95. Operator mandate (Justin, 2026-11-03): *The Person Decides; the Agent Does the Rest*, the counterpart of 2.0 Rule 120.
+    // 2026-11-05: 95 -> 96. Operator approval [source: telegram 136110/139199 2026-11-05]: *Attributed Statements Trace to Their Source*, the counterpart of 2.0 Rule 121.
+    // 2026-11-05: 96 -> 97. Operator approval [source: telegram 136110/139311 2026-11-05]: *No Feature May Require a Purchased Service*, the counterpart of 2.0 Rule 122.
+    // 2026-11-10: 97 -> 98. Operator approval [source: telegram 141014/141483 2026-11-10]: *An Instar Agent Always Serves a Team*, the counterpart of 2.0 Rule 123.
+    // 2026-11-15: 98 -> 99. Operator approval [source: telegram 141385/143443 2026-11-15, "approve"]: *Security Fixes Keep the Experience Whole*, a child of *The User Experience Is the Product* (security program).
+    // 2026-11-15: 99 -> 100. Operator approval [source: telegram 142440/4516843644856181 2026-11-16]: *Trust Is Earned by Work and Granted Only by the Person*, the counterpart of 2.0 Rule 104 and the purpose's role and suggestions rules.
+    // 2026-11-18: 100 -> 102. Operator approval [source: telegram 145097/145451 2026-11-18, "Yes, to all"]: *A Safeguard Must Leave a Benefit* (Building) and *Documents Stand on Their Own* (Interaction), both judgment-bound root articles.
+    // 2026-11-19: 102 -> 103. Operator approval [source: telegram 134088/145506 2026-11-19, "yes"]: *Delight the User*, a child of *Operator-Surface Quality* (CMT-1998).
+    expect(report.total).toBe(103);
     expect(report.enforcedRatio).toBe(0);
     expect(Object.keys(report.areas).sort()).toEqual([
       'Building', 'Interaction', 'Shipping', 'The Fractal', 'The Root', 'The Substrate',

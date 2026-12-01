@@ -1,4 +1,7 @@
 #!/usr/bin/env node
+// Governed by (docs/STANDARDS-REGISTRY.md cites this file as enforcement of):
+//   *Maturation Path — Test Agent → Development Agent → Fleet*
+
 /**
  * write-convergence-tag.mjs — stamp a spec's frontmatter with the convergence tag.
  *
@@ -45,6 +48,7 @@
  */
 
 import fs from 'node:fs';
+import { readRelatedWorkDigest, reviewDigest, validateRelatedWork } from './related-work-preflight.mjs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { checkEli16Overview } from '../../../scripts/eli16-overview-check.mjs';
@@ -168,7 +172,9 @@ export function findOpenQuestions(specBody) {
  * emergency-allowlist precedent: code can't add to it at runtime).
  *
  * Returns { ok: true } | { ok: false, reason: 'missing-section' } |
- *         { ok: false, reason: 'unclassified', rows: string[] }.
+ *         { ok: false, reason: 'unclassified' | 'missing-invariant-evidence', rows: string[] }.
+ * Invariant rows also declare basis + evidence. This validates declaration shape,
+ * never whether the evidence justifies the limit; reviewers must contest that.
  */
 export const GRANDFATHERED_SLUGS = [
   // Specs mid-review (past round 1) at gate-land time. Extend only by PR.
@@ -187,7 +193,17 @@ export function findDecisionPointGaps(specBody, slug) {
   const nextHeading = restAfter.search(/^##\s+/m);
   const section = nextHeading === -1 ? restAfter : restAfter.slice(0, nextHeading);
   const NONE_RE = /^\s*[*_]*\(?\s*(none|n\/a)\s*\.?\)?[*_]*\s*$/i;
-  const CLASSIFIED_RE = /\binvariant\b|\bjudgment-candidate\b/i;
+  // Read the classification field, never a token in the decision's name or rationale.
+  // Tables: second cell. Bullets: after the decision delimiter, or classification first.
+  const classification = (row) => {
+    const plain = row.replace(/[`*_]/g, '');
+    const field = plain.startsWith('|') ? plain.split('|')[2]?.trim() : null;
+    const match = field != null
+      ? field.match(/^(invariant|judgment-candidate)\b/i)
+      : (plain.match(/^[-+]\s+(invariant|judgment-candidate)(?=\s*[:;(]|$)/i)
+        ?? plain.match(/(?:—\s*|–\s*|\s-\s|:\s+)(invariant|judgment-candidate)\b/i));
+    return match?.[1].toLowerCase();
+  };
   const lines = section
     .split('\n')
     .map((l) => l.trim())
@@ -199,8 +215,17 @@ export function findDecisionPointGaps(specBody, slug) {
     .filter((l) => !/^\|\s*Decision\b/i.test(l));
   if (lines.length === 0) return { ok: false, reason: 'missing-section' };
   if (lines.length === 1 && NONE_RE.test(lines[0])) return { ok: true };
-  const unclassified = lines.filter((l) => !NONE_RE.test(l)).filter((l) => !CLASSIFIED_RE.test(l));
+  const unclassified = lines.filter((l) => !NONE_RE.test(l)).filter((l) => !classification(l));
   if (unclassified.length > 0) return { ok: false, reason: 'unclassified', rows: unclassified };
+  // FIXED_LIMIT_CONTEST: a classification token alone is not an evidence declaration.
+  // Structural only: no regex decides whether an arbitrary numeric cap is justified.
+  const unjustified = lines.filter((l) => classification(l) === 'invariant').filter((l) => {
+    const plain = l.replace(/[`*_]/g, '');
+    const basis = /\bbasis:\s*(irreversible-consequence|enumerable-domain|external-constraint)\s*(?:;|\||$)/i.test(plain);
+    const evidence = /\bevidence:\s*([^;|]+)/i.exec(plain)?.[1].trim();
+    return !basis || !evidence;
+  });
+  if (unjustified.length > 0) return { ok: false, reason: 'missing-invariant-evidence', rows: unjustified };
   return { ok: true };
 }
 
@@ -249,7 +274,13 @@ if (!fs.existsSync(reportPath)) {
   process.exit(1);
 }
 
-const content = fs.readFileSync(specPath, 'utf-8');
+const content = fs.readFileSync(specPath, 'utf-8').replace(/\r\n/g, '\n');
+const relatedWorkError = validateRelatedWork(content);
+const digest = reviewDigest(content);
+if (relatedWorkError || readRelatedWorkDigest(fs.readFileSync(reportPath, 'utf8')) !== digest) {
+  console.error(relatedWorkError || 'The report needs the related-work-review-sha256 of the reviewed spec body.');
+  process.exit(1);
+}
 
 // ─── ELI16 overview check ────────────────────────────────────────────────
 // Convergence cannot be stamped onto a spec without a plain-English overview.
@@ -308,6 +339,13 @@ if (!dpGate.ok) {
         `(floor + arbiter declared, or an argued exemption). A spec with no decision-point\n` +
         `surface satisfies this with a section reading "*(none)*". Then re-run.`,
     );
+  } else if (dpGate.reason === 'missing-invariant-evidence') {
+    console.error(
+      `Spec ${specArg} has invariant row(s) without a declared basis and evidence:\n` +
+        dpGate.rows.map((r) => `  • ${r.slice(0, 160)}`).join('\n') +
+        `\nDeclare basis: irreversible-consequence | enumerable-domain | external-constraint; evidence: <specific consequence, domain or source>.\n` +
+        `A label or "deterministic counts" is not a justification. Reviewers must independently contest the evidence and why this exact boundary is necessary, or reclassify as judgment-candidate.`,
+    );
   } else {
     console.error(
       `Spec ${specArg} has ${dpGate.rows.length} unclassified row(s) in ## Decision points touched:\n` +
@@ -332,7 +370,10 @@ if (!dpGate.ok) {
 // or field-incomplete `## Maturation plan` section. Whether a plan is any GOOD
 // remains spec-converge's lessons-aware reviewer's judgment — this refuses the
 // absence of a declaration, never the adequacy of one.
-const maturationGate = findMaturationPlanGaps(content);
+// In the instar source tree a plan also names its ladder entry (feature-maturation-ladder §11).
+// An installed agent has no src/data here, so its own project's specs are unaffected.
+const requireLadder = fs.existsSync(path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..', '..', 'src', 'data', 'feature-ladders.json'));
+const maturationGate = findMaturationPlanGaps(content, { requireLadder });
 if (!maturationGate.ok) {
   const details = [
     maturationGate.reason,
@@ -342,7 +383,7 @@ if (!maturationGate.ok) {
   console.error(
     `MATURATION_PLAN_REFUSED ${specArg}: ${details}\n\n` +
     `A spec cannot converge without a complete \`## Maturation plan\`. Add the section with ` +
-    `every required field (${REQUIRED_FIELDS.join(', ')}), each declared exactly once, then re-run.\n` +
+    `every required field (${REQUIRED_FIELDS.join(', ')}${requireLadder ? ', ladder' : ''}), each declared exactly once, then re-run.\n` +
     `A feature with no declared path to maturity ships dark forever — which is incoherence on the ` +
     `maturation axis, not caution.`,
   );
@@ -365,6 +406,7 @@ const [, fmBody, rest] = match;
 // Strip any existing managed lines (review-* chain + cross-model-review chain +
 // the single-run-completable chain) so re-runs are idempotent — the field is
 // rewritten, never duplicated.
+const approvalCurrent = readRelatedWorkDigest(fmBody) === digest;
 const preservedLines = fmBody
   .split('\n')
   .filter(
@@ -373,6 +415,8 @@ const preservedLines = fmBody
       !/^\s*review-iterations\s*:/.test(l) &&
       !/^\s*review-completed-at\s*:/.test(l) &&
       !/^\s*review-report\s*:/.test(l) &&
+      !/^related-work-review-sha256[ \t]*:/.test(l) &&
+      (approvalCurrent || !/^approved(?:-by|-date)?[ \t]*:/.test(l)) &&
       !/^\s*cross-model-review\s*:/.test(l) &&
       !/^\s*cross-model-review-reason\s*:/.test(l) &&
       !/^\s*single-run-completable\s*:/.test(l) &&
@@ -400,6 +444,7 @@ const newFmLines = [
   `review-iterations: ${iterations}`,
   `review-completed-at: "${ts}"`,
   `review-report: "${reportRel}"`,
+  `related-work-review-sha256: ${digest}`,
 ];
 
 // Cross-model review posture (Step B). Disclosure-only; additive.

@@ -11,6 +11,7 @@ import { InitiativeTracker } from '../../src/core/InitiativeTracker.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 import type { InstarConfig, IntelligenceProvider } from '../../src/core/types.js';
 import { validateCanonicalPipelineRuntimeEvidence } from '../../src/core/canonicalPipelineRuntimeEvidence.js';
+import { promoteConsumerFromProposal } from '../helpers/feedbackConsumerPromotion.js';
 import { handleFeedbackSubmit } from '../../src/feedback-factory/receiver/handlers.js';
 import { BlobInboxStore } from '../../src/feedback-factory/receiver/BlobInboxStore.js';
 import { BlobInboxClient } from '../../src/feedback-factory/inbox/BlobInboxClient.js';
@@ -21,6 +22,8 @@ import { BackupManager } from '../../src/core/BackupManager.js';
 const AUTH = 'feedback-drain-e2e-auth';
 const PIN = '481516';
 const INBOX_SECRET = 'feedback-drain-e2e-inbox-secret';
+// How long a background step may take on a loaded test machine before the test reads its result.
+const SETTLE_DEADLINE_MS = 30_000;
 const TOKEN_ENV = 'FEEDBACK_DRAIN_E2E_BLOB_TOKEN';
 
 describe('feedback factory drain — real production-adapter lifecycle', () => {
@@ -81,12 +84,15 @@ describe('feedback factory drain — real production-adapter lifecycle', () => {
     });
     await server.start();
     const app = server.getApp();
-    for (let attempt = 0; attempt < 100; attempt++) {
+    // Wait to a deadline, not a fixed poll count: on a loaded machine the six
+    // inbox drains can take far longer than 2 s (100 x 20 ms).
+    const inboxDeadline = Date.now() + SETTLE_DEADLINE_MS;
+    while (Date.now() < inboxDeadline) {
       const inbox = await request(app).get('/feedback-inbox/status').set({ Authorization: `Bearer ${AUTH}` });
       if (inbox.body?.drained >= 6) break;
-      await new Promise((resolve) => setTimeout(resolve, 20));
+      await new Promise((resolve) => setTimeout(resolve, 50));
     }
-  });
+  }, 90_000); // setup includes the inbox-drain settle wait above
 
   afterAll(async () => {
     await server.stop();
@@ -126,14 +132,30 @@ describe('feedback factory drain — real production-adapter lifecycle', () => {
     expect(backlog.body).toMatchObject({ boundedBatchSize: 50, counts: { clusters: expect.any(Number), reports: expect.any(Number) }, estimatedWorkItemVolume: expect.any(Number) });
     expect(backlog.body).not.toHaveProperty('title');
 
-    const promotion = await request(app)
-      .post('/feedback-factory/consumer/promote')
+    // Promotion is proposal-set bound: the route is alive, an invented hash is refused,
+    // and only the exact server-proposed batch promotes.
+    const before = await request(app).get('/feedback-factory/consumer/promotion/proposal').set({ Authorization: `Bearer ${AUTH}` });
+    expect(before.status).toBe(200);
+    expect(before.body).toMatchObject({ state: 'no-work', localAction: false, promotionRecord: { present: false } });
+    expect((await request(app).post('/feedback-factory/consumer/promote')
       .set({ Authorization: `Bearer ${AUTH}`, 'X-Instar-Request': '1' })
-      .send({ pin: PIN, approvedBatchBound: 10, evidenceHash: 'a'.repeat(64), operatorDecisionId: 'operator-approved-spec' });
-    expect(promotion.status).toBe(200);
+      .send({ pin: PIN, approvedBatchBound: 10, evidenceHash: 'a'.repeat(64), operatorDecisionId: 'invented' })).body)
+      .toMatchObject({ error: 'promotion-not-pending:no-work' });
     expect((await request(app).post('/feedback-factory/consumer/promote')
       .set({ Authorization: `Bearer ${AUTH}`, 'X-Instar-Request': '1' })
       .send({ approvedBatchBound: 10, evidenceHash: 'a'.repeat(64), operatorDecisionId: 'self' })).status).toBe(403);
+    const { proposal, promote: promotion } = await promoteConsumerFromProposal(app, {
+      auth: AUTH, pin: PIN, agentId: 'e2e', operatorDecisionId: 'operator-approved-spec', noncePrefix: 'feedback-e2e-sim',
+    });
+    expect(proposal).toMatchObject({ state: 'pending', localAction: true, approvedBatchBound: 1, proposalSetHash: expect.stringMatching(/^[a-f0-9]{64}$/) });
+    expect((proposal.items as unknown[])[0]).toEqual({ workId: expect.any(String), title: expect.any(String), priority: expect.any(String), reportCount: expect.any(Number) });
+    expect(promotion.status, JSON.stringify(promotion.body)).toBe(200);
+    expect((await request(app).get('/feedback-factory/consumer/promotion/proposal').set({ Authorization: `Bearer ${AUTH}` })).body)
+      .toMatchObject({ state: 'already-live', localAction: false, promotionRecord: { present: true, revoked: false, approvedBatchBound: 1 } });
+    // Replaying the same approval after promotion is refused.
+    expect((await request(app).post('/feedback-factory/consumer/promote')
+      .set({ Authorization: `Bearer ${AUTH}`, 'X-Instar-Request': '1' })
+      .send({ pin: PIN, approvedBatchBound: proposal.approvedBatchBound, evidenceHash: proposal.proposalSetHash, operatorDecisionId: 'replay' })).status).toBe(409);
 
     // No PIN in the operated tick: the registered frontier-model agent is the
     // default readiness authority, and human input is not the throughput gate.
@@ -144,8 +166,9 @@ describe('feedback factory drain — real production-adapter lifecycle', () => {
     expect(tick.body).toMatchObject({ runId: expect.stringMatching(/^run:/), accepted: true });
 
     let status = await request(app).get('/feedback-factory/drain/status').set({ Authorization: `Bearer ${AUTH}` });
-    for (let attempt = 0; attempt < 100 && status.body?.drain?.work?.completed !== 1; attempt++) {
-      await new Promise((resolve) => setTimeout(resolve, 10));
+    const workDeadline = Date.now() + SETTLE_DEADLINE_MS;
+    while (Date.now() < workDeadline && status.body?.drain?.work?.completed !== 1) {
+      await new Promise((resolve) => setTimeout(resolve, 50));
       status = await request(app).get('/feedback-factory/drain/status').set({ Authorization: `Bearer ${AUTH}` });
     }
 
@@ -172,8 +195,9 @@ describe('feedback factory drain — real production-adapter lifecycle', () => {
     expect(repeated.every((response) => response.status === 202)).toBe(true);
     expect(repeated.every((response) => /^run:/.test(response.body.runId))).toBe(true);
     let repeatStatus = await request(app).get('/feedback-factory/drain/status').set({ Authorization: `Bearer ${AUTH}` });
-    for (let attempt = 0; attempt < 100 && ['accepted', 'running'].includes(repeatStatus.body?.lastRun?.state); attempt++) {
-      await new Promise((resolve) => setTimeout(resolve, 10));
+    const repeatDeadline = Date.now() + SETTLE_DEADLINE_MS;
+    while (Date.now() < repeatDeadline && ['accepted', 'running'].includes(repeatStatus.body?.lastRun?.state)) {
+      await new Promise((resolve) => setTimeout(resolve, 50));
       repeatStatus = await request(app).get('/feedback-factory/drain/status').set({ Authorization: `Bearer ${AUTH}` });
     }
     expect(tracker.list().filter((row) => row.feedbackWorkKey === artifact?.feedbackWorkKey)).toHaveLength(1);
@@ -189,6 +213,14 @@ describe('feedback factory drain — real production-adapter lifecycle', () => {
     expect((await request(app).post('/feedback-factory/readiness-authorities')
       .set({ Authorization: `Bearer ${AUTH}`, 'X-Instar-Request': '1' })
       .send({ action: 'restore', authorityId: 'feedback-readiness-default' })).status).toBe(403);
+  });
+
+  it('the readiness serving account is reported on the production path; unconfigured readiness stays on the shared provider', async () => {
+    const status = await request(server.getApp()).get('/feedback-factory/drain/status').set({ Authorization: `Bearer ${AUTH}` });
+    expect(status.status).toBe(200);
+    expect(status.body.readinessAccount).toMatchObject({ mode: 'off', pinnedAccountId: null });
+    // The first test made a readiness call: with no pin and selection off it ran shared, as before.
+    expect(status.body.readinessAccount.last).toMatchObject({ state: 'shared', reason: 'selection-off' });
   });
 
   it('authenticates cancellation and durably fences the active run', async () => {

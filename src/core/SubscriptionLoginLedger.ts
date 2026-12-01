@@ -24,6 +24,13 @@ export const SUBSCRIPTION_LOGIN_CAUSE_CLASSES = [
   // credential was unreadable AND two separate sessions showed it within an hour, or (CMT-1008)
   // the credential reads and one session showed it past the monitor's dwell.
   'cli-login-expired-observed',
+  // The stored credential is gone (no readable credential at all), and the engine's own login check
+  // said signed out on two polls in a row while its credential store was open (never-silent §3.6).
+  'cli-auth-status-signed-out',
+  // A Codex account's live reads were refused twice, 5-60 minutes apart, with what Jev judged to be
+  // OpenAI's per-device limit (spec codex-device-limit-tripwire). Deliberately NOT actionable: a
+  // sign-in cannot free a device slot, so repair admission refuses it.
+  'codex-device-limit',
   'unrecognized-reason',
 ] as const;
 
@@ -166,6 +173,12 @@ export class SubscriptionLoginLedger {
       this.db.pragma('synchronous = NORMAL');
       this.db.pragma('busy_timeout = 5000');
       this.db.exec(SCHEMA);
+      // Additive column for `cause-superseded` events (spec codex-device-limit-tripwire §5): the
+      // prior cause. Guarded so an existing ledger gains it once; older code ignores it.
+      const eventColumns = this.db.prepare('PRAGMA table_info(events)').all() as Array<{ name: string }>;
+      if (!eventColumns.some((column) => column.name === 'fromCauseClass')) {
+        this.db.exec('ALTER TABLE events ADD COLUMN fromCauseClass TEXT');
+      }
       for (const suffix of ['', '-wal', '-shm']) {
         const file = `${this.dbPath}${suffix}`;
         if (fs.existsSync(file)) fs.chmodSync(file, 0o600);
@@ -221,6 +234,38 @@ export class SubscriptionLoginLedger {
       return { changed: true, episodeId: open.id };
     })();
     this.noteWrite(input.at);
+    return result;
+  }
+
+  /**
+   * Re-label the cause of the OPEN episode for (account, this machine) in place (spec
+   * codex-device-limit-tripwire §5). One transaction: the episode keeps its id and openedAt, and a
+   * `cause-superseded` event `{ from, to, at }` is appended. This is not a re-login: no
+   * `relogin-resolved` event is written and no episode is opened or closed, so login-history counts
+   * (which count episodes) are unchanged.
+   */
+  supersedeCause(
+    accountId: string,
+    causeClass: SubscriptionLoginCauseClass,
+    at: string = new Date().toISOString(),
+  ): 'superseded' | 'unchanged' | 'no-open-episode' {
+    this.assertWritable();
+    const cell = normalizeCellId(accountId);
+    if (!SUBSCRIPTION_LOGIN_CAUSE_CLASSES.includes(causeClass)) throw new Error('invalid-cause-class');
+    const result = this.db.transaction((): 'superseded' | 'unchanged' | 'no-open-episode' => {
+      const open = this.db.prepare(
+        'SELECT id,causeClass,corroboration FROM episodes WHERE accountId=? AND machineId=? AND closedAt IS NULL',
+      ).get(cell, this.machineId) as { id: number; causeClass: string; corroboration: string } | undefined;
+      if (!open) return 'no-open-episode';
+      if (open.causeClass === causeClass) return 'unchanged';
+      this.db.prepare('UPDATE episodes SET causeClass=? WHERE id=?').run(causeClass, open.id);
+      this.db.prepare(`
+        INSERT INTO events(ts,kind,accountId,machineId,machineIdSource,episodeId,causeClass,fromCauseClass,corroboration)
+        VALUES(?,'cause-superseded',?,?, 'stable',?,?,?,?)
+      `).run(at, cell, this.machineId, open.id, causeClass, open.causeClass, open.corroboration);
+      return 'superseded';
+    })();
+    if (result === 'superseded') this.noteWrite(at);
     return result;
   }
 
@@ -305,6 +350,12 @@ export class SubscriptionLoginLedger {
     supported: boolean;
     disabled: boolean;
     at: string;
+    /**
+     * The pool still marks this account `needs-reauth` (spec relogin-reopen-cancelled-incident).
+     * An admitted cell in that state whose latest incident was closed only by this bookkeeping
+     * (`cancelled`) has that incident reopened, so the repair it was waiting on can start again.
+     */
+    needsReauth?: boolean;
   }>, limit = 64): Set<string> {
     this.assertWritable();
     const boundedLimit = Math.max(0, Math.min(64, Math.floor(limit)));
@@ -338,11 +389,43 @@ export class SubscriptionLoginLedger {
         const cell = eligible.get(accountId)!;
         this.db.prepare(`INSERT OR IGNORE INTO admitted_cells(accountId,machineId,admittedAt) VALUES(?,?,?)`)
           .run(accountId, this.machineId, cell.at);
+        if (cell.needsReauth) this.reopenCancelledIncident(accountId, cell.at);
       }
       return admitted;
     })();
     this.noteWrite(cells[0]?.at ?? new Date().toISOString());
     return admitted;
+  }
+
+  /**
+   * Reopen the cell's latest incident when it was closed only by admission bookkeeping
+   * (`cancelled`) and the account is still signed out. The incident keeps its original cause,
+   * corroboration and provenance: the evidence that opened it was real, and nothing since has
+   * shown the account recovered. A `resolved` incident is never reopened (a recovery was observed),
+   * and an open one is left alone. Runs inside `reconcileAdmission`'s transaction.
+   */
+  private reopenCancelledIncident(accountId: string, at: string): void {
+    const open = this.db.prepare(
+      'SELECT id FROM episodes WHERE accountId=? AND machineId=? AND closedAt IS NULL',
+    ).get(accountId, this.machineId) as { id: number } | undefined;
+    if (open) return;
+    const last = this.db.prepare(
+      'SELECT id,outcome,closedAt,causeClass,corroboration FROM episodes WHERE accountId=? AND machineId=? ORDER BY id DESC LIMIT 1',
+    ).get(accountId, this.machineId) as { id: number; outcome: string | null; closedAt: string | null; causeClass: string; corroboration: string } | undefined;
+    // `cancelled` has exactly one writer: the eviction branch of reconcileAdmission above.
+    if (!last || last.outcome !== 'cancelled' || !last.closedAt) return;
+    // No recovery seen since the cancellation. The pool still marks the account needs-reauth (the
+    // caller checked), and every path that sees a recovery (a clean poll, a successful repair, a
+    // manual sign-in) sets it active again; on top of that, no clean or mixed read is in coverage.
+    const clean = Number((this.db.prepare(`SELECT COUNT(*) n FROM coverage WHERE accountId=? AND machineId=?
+      AND lastObservedAt>=? AND authResult IN ('clean','mixed')`).get(accountId, this.machineId, last.closedAt) as { n: number }).n);
+    if (clean > 0) return;
+    this.db.prepare(`UPDATE episodes SET closedAt=NULL, outcome=NULL WHERE id=?`).run(last.id);
+    // The event keeps the closure it undid, so the history stays complete.
+    this.db.prepare(`
+      INSERT INTO events(ts,kind,accountId,machineId,machineIdSource,episodeId,causeClass,corroboration,repairState)
+      VALUES(?,'relogin-reopened',?,?, 'stable',?,?,?,?)
+    `).run(at, accountId, this.machineId, last.id, last.causeClass, last.corroboration, `reopened-from-cancelled-at:${last.closedAt}`);
   }
 
   private recordStatusInTransaction(

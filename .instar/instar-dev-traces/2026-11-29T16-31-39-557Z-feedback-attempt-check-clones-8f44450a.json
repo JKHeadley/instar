@@ -1,0 +1,22 @@
+{
+  "version": 2,
+  "slug": "feedback-attempt-check-clones",
+  "sessionId": "e45492ce-e22d-4f78-85a4-a864a45e9da6",
+  "timestamp": "2026-11-29T16:31:39.557Z",
+  "artifactPath": "upgrades/side-effects/feedback-attempt-check-clones.md",
+  "artifactSha256": "eaf5e74ab6f19bafd4f14d5d360cf34f07e386979748451e405ab8b87810cbc3",
+  "coveredFiles": [
+    "docs/eli16/feedback-attempt-check-clones.eli16.md",
+    "src/core/SafeGitExecutor.ts",
+    "tests/unit/feedback-factory/execute-attempt-git.test.ts",
+    "upgrades/next/feedback-attempt-check-clones.md",
+    "upgrades/side-effects/feedback-attempt-check-clones.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One-line widening of an existing directory allowance in SafeGitExecutor plus tests; a revert fully undoes it, no state.",
+  "eli16Path": "docs/eli16/feedback-attempt-check-clones.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/feedback-attempt-check-clones.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

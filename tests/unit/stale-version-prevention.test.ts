@@ -29,14 +29,10 @@ describe('META: Stale version reporting prevention', () => {
       'utf-8',
     );
 
-    // The health endpoint block should use ProcessIntegrity, not ctx.config.version
-    // Find the health endpoint section
-    const healthStart = routesSrc.indexOf("router.get('/health'");
-    const healthEnd = routesSrc.indexOf("router.get('/'", healthStart + 1);
-    const healthBlock = routesSrc.slice(healthStart, healthEnd > 0 ? healthEnd : healthStart + 5000);
-
-    // Should reference ProcessIntegrity
-    expect(healthBlock).toContain('ProcessIntegrity');
+    // Read the full route registration so added diagnostics cannot hide the version logic.
+    const healthRoute = routesSrc.match(/^  router\.get\('\/health', [\s\S]*?^  \}\);$/m);
+    expect(healthRoute?.[0]).toContain('const integrity = ProcessIntegrity.getInstance();');
+    expect(healthRoute?.[0]).toContain('base.version = integrity.runningVersion;');
   });
 
   it('routes.ts imports ProcessIntegrity', () => {
@@ -55,6 +51,21 @@ describe('META: Stale version reporting prevention', () => {
       'utf-8',
     );
     expect(serverSrc).toContain('ProcessIntegrity.initialize');
+  });
+
+  it('server.ts initializes ProcessIntegrity BEFORE it starts the AutoUpdater', () => {
+    // AutoUpdater.start() drops a restart deferral this process already satisfies, and it
+    // can only tell from the version frozen at boot. Started first, that check is silently
+    // skipped and a server restarted by another path restarts a second time.
+    const serverSrc = fs.readFileSync(
+      path.join(SRC_DIR, 'commands/server.ts'),
+      'utf-8',
+    );
+    const initAt = serverSrc.indexOf('ProcessIntegrity.initialize(');
+    const startAt = serverSrc.indexOf('autoUpdater.start()');
+    expect(initAt).toBeGreaterThan(-1);
+    expect(startAt).toBeGreaterThan(-1);
+    expect(initAt).toBeLessThan(startAt);
   });
 
   it('server.ts imports ProcessIntegrity', () => {

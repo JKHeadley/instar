@@ -76,6 +76,34 @@ export const COHERENCE_STATE_SYNC_STORES = [
   'classReview',
 ] as const;
 
+/**
+ * The frameworks whose per-machine default model is coherence-critical. A topic
+ * with no pin runs on whatever machine the pool places it, and that machine's
+ * `sessions.frameworkDefaultModels[framework]` decides the model; unset, the CLI
+ * login's own default runs instead. 2026-11-09 (topic 141133): the Studio and Mac
+ * Mini defaulted Claude Code to Opus 5.5, Mama PC and the Laptop had nothing set,
+ * and a topic placed on Mama PC silently ran Fable 5.1. Code constant, so the
+ * manifest stays fleet-uniform.
+ */
+export const COHERENCE_DEFAULT_MODEL_FRAMEWORKS = ['claude-code', 'codex-cli'] as const;
+
+/** The advertised value when a machine has no default model for a framework. */
+export const DEFAULT_MODEL_UNSET = 'account-default';
+
+function defaultModelEntries(): CoherenceCriticalFlag[] {
+  return COHERENCE_DEFAULT_MODEL_FRAMEWORKS.map((framework) => ({
+    key: `defaultModel.${framework}`,
+    configPath: `sessions.frameworkDefaultModels.${framework}`,
+    resolution: 'raw' as const,
+    // The real consumer (TopicProfileResolver via ctx.config) reads the boot
+    // config object, which PATCH /config mutates in place.
+    readSource: 'boot' as const,
+    // Read both as the impact ("…aren't running as the same me: <this>") and as
+    // the feature in the fix line ("I'll switch <this> to <model> on <machine>").
+    guarantee: `the default ${framework} model for topics with no model pin`,
+  }));
+}
+
 function stateSyncEntries(): CoherenceCriticalFlag[] {
   return COHERENCE_STATE_SYNC_STORES.map((store) => ({
     key: `stateSync.${store}.enabled`,
@@ -147,6 +175,7 @@ export const COHERENCE_CRITICAL_FLAGS: CoherenceCriticalFlag[] = [
     guarantee: 'pool-cache fan-out honesty (a mixed pool re-fans per surface)',
   },
   ...stateSyncEntries(),
+  ...defaultModelEntries(),
   {
     key: 'pollFollowsLease.enabled',
     configPath: 'multiMachine.pollFollowsLease.enabled',
@@ -296,9 +325,14 @@ export interface CoherenceManifestExclusion {
 }
 
 export const COHERENCE_MANIFEST_EXCLUSIONS: CoherenceManifestExclusion[] = [
+  { configPath: 'multiMachine.messageSessionGeneration.enabled', reason: 'sender-only protocol rollout; the signed generation endpoint and receiver binding checks are always available, each enabled sender requires fresh peer support, and unenabled senders retain the explicitly disclosed legacy path' },
+  { configPath: 'multiMachine.placement.agentSessions.enabled', reason: 'per-machine decider for its own opt-in spawns; a peer without it simply receives an ordinary /sessions/spawn (older peers ignore X-Instar-Placed and start locally, the safe direction), no cross-machine data guarantee' },
+  { configPath: 'multiMachine.serverDownRecovery.enabled', reason: 'machine-specific owner enrollment and host grants graduate separately; the source-verified recovery summary explicitly reports dark or missing targets as degraded, never a whole-pool guarantee' },
+  { configPath: 'multiMachine.sessionPool.appConversations.enabled', reason: 'its own coherence authority: the appConversationsPool capability flag, enforced continuously from the flagged side (a whole-pool write gate, and moved conversations brought home)' },
   { configPath: 'multiMachine.coherenceJournal.enabled', reason: 'content-free local lifecycle journal; a mixed pool degrades to no-journal on one side, not a data guarantee the guard owns' },
   { configPath: 'multiMachine.meshTransport.recoveryProbeEnabled', reason: 'per-machine transport self-heal probe; its own U4.3 episode alarm owns its skew' },
   { configPath: 'multiMachine.secretSync.enabled', reason: 'receive-only by default + per-machine sealed keys; a non-receiver simply re-enters a secret, no silent data-loss' },
+  { configPath: 'multiMachine.deferRoleRestartOnSelfLapse', reason: 'per-process restart timing after this machine\'s own fence trips; the fenced lease is the coherence authority, not this flag' },
   { configPath: 'multiMachine.seamlessness.ws3OneVoice', reason: 'per-machine speaker-election posture; the single-negotiator lease is the coherence authority, not this flag' },
   { configPath: 'multiMachine.writeAdmission.enabled', reason: 'per-machine write-admission gate (ships typed-refusal); a mixed pool degrades to the legacy standby-read-only boolean, not silent loss' },
   { configPath: 'multiMachine.seamlessness.ws41DurableAck', reason: 'durable remote-ack: a non-participant degrades to today\'s in-memory ack, surfaced by its own route' },
@@ -313,6 +347,8 @@ export const COHERENCE_MANIFEST_EXCLUSIONS: CoherenceManifestExclusion[] = [
   { configPath: 'multiMachine.sessionPool.ownershipCheckedSpawn.enabled', reason: 'per-machine spawn ownership check; no silent cross-machine guarantee' },
   { configPath: 'multiMachine.sessionPool.failoverRunner.enabled', reason: 'per-machine failover-drill runner; produces this agent\'s own honest failover-E2E green into its local rollout gate, no cross-machine coherence guarantee it owns (dark, dry-run-first)' },
   { configPath: 'multiMachine.leaseSelfHeal.staleHolderTakeover.enabled', reason: 'lease self-heal reconciler; the lease/split-brain machinery owns its coherence' },
+  { configPath: 'multiMachine.takeoverReadyPool.bootClaimSafety.enabled', reason: 'per-machine boot-claim hold; it only withholds this machine\'s own claim for a bounded time, the lease/split-brain machinery owns coherence, and a mixed pool degrades to today\'s acquisition on the unflagged side' },
+  { configPath: 'multiMachine.takeoverReadyPool.plannedRestartLeaseContinuity.enabled', reason: 'per-machine pending-restart renewal and boot hold; the extension is an ordinary renewal peers already fold, the lease/split-brain machinery owns coherence, and a mixed pool degrades to today\'s renewal on the unflagged side' },
   { configPath: 'multiMachine.leaseSelfHeal.silentStandbyRelinquish.enabled', reason: 'lease self-heal reconciler; lease-layer owned' },
   { configPath: 'multiMachine.leaseSelfHeal.soloCaptainHold.enabled', reason: 'lease self-heal reconciler; lease-layer owned' },
   { configPath: 'multiMachine.leaseSelfHeal.preferredCaptainHandback.enabled', reason: 'lease self-heal reconciler; lease-layer owned + operator latch' },
@@ -332,8 +368,10 @@ export const MC_VALUE_MAX = 32;
 export const MC_FLAGS_BYTES_MAX = 2048;
 /** the §3.2 alarm marker sub-budget. */
 export const MC_MARKER_BYTES_MAX = 1536;
-/** whole coherenceAdvert block. */
-export const MC_BLOCK_BYTES_MAX = 3584;
+/** the lead's signed `verifier` sub-block (test-machine-version-self-heal, "Advert extension"). */
+export const MC_VERIFIER_BYTES_MAX = 1536;
+/** whole coherenceAdvert block: fixed fields + flags, the alarm marker, and the verifier block. */
+export const MC_BLOCK_BYTES_MAX = 3584 + MC_VERIFIER_BYTES_MAX;
 /** alarm marker rowIdentityHashes clamp (>= any ratchet-passing manifest's row count). */
 export const MC_MARKER_ROWS_MAX = 72;
 /** per-row identity hash length (truncated, hex). */
@@ -457,6 +495,13 @@ export function resolveFlagValue(entry: CoherenceCriticalFlag, view: CoherenceCo
     }
     default:
       break;
+  }
+
+  // Default-model rows: a scalar model id, or DEFAULT_MODEL_UNSET when the
+  // machine falls back to the CLI login's own default.
+  if (entry.key.startsWith('defaultModel.')) {
+    const model = getByPath(cfg, entry.configPath);
+    return typeof model === 'string' && model.trim().length > 0 ? clampValue(model.trim()) : DEFAULT_MODEL_UNSET;
   }
 
   // Boolean-fold path (raw / dev-gate / dev-gate+dryRun with an optional dryRun fold).

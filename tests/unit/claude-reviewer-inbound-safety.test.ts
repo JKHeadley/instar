@@ -55,9 +55,23 @@ describe('hardened reviewer ARGV (§1.4 — deterministic)', () => {
     expect(args).toContain('--print');
     expect(args).not.toContain('-p');
   });
+
+  it('adds a code-owned JSON schema only for an opted-in hardened call', () => {
+    const schema = '{"type":"object"}';
+    const constrained = buildClaudeReviewerArgs('claude-haiku-4-5', schema);
+    expect(constrained.slice(-2)).toEqual(['--json-schema', schema]);
+    expect(args).not.toContain('--json-schema');
+  });
 });
 
 describe('hardened reviewer ENV allowlist (§1.4 — deterministic)', () => {
+  it('turns off hidden schema retries so each model request has its own audit row', () => {
+    expect(buildClaudeReviewerChildEnv({ MAX_STRUCTURED_OUTPUT_RETRIES: '5' }, true)
+      .MAX_STRUCTURED_OUTPUT_RETRIES).toBe('0');
+    expect(buildClaudeReviewerChildEnv({ MAX_STRUCTURED_OUTPUT_RETRIES: '5' })
+      .MAX_STRUCTURED_OUTPUT_RETRIES).toBeUndefined();
+  });
+
   it('STRIPS agent secrets (INSTAR_AUTH_TOKEN, GITHUB_TOKEN) and session markers', () => {
     const env = buildClaudeReviewerChildEnv({
       PATH: '/usr/bin',
@@ -91,8 +105,8 @@ describe('hardened reviewer ENV allowlist (§1.4 — deterministic)', () => {
 // ── STATE-level: ZERO tool execution against the REAL claude CLI ──
 // Runs only where the live claude CLI + hardening flags are present (the dogfood
 // machine); skipped on CI. Verifies the EFFECT, not flag-presence.
-const detection = detectClaudeReviewer();
-const LIVE = detection.available && claudeSupportsReviewerHardening();
+// Opt-in: RUN_LIVE_CLI_TESTS=1 starts the installed CLI. Nothing is started, not even --help, without it.
+const LIVE = process.env.RUN_LIVE_CLI_TESTS === '1' && detectClaudeReviewer().available && claudeSupportsReviewerHardening();
 
 describe.skipIf(!LIVE)('STATE — zero tool execution on untrusted payload (live claude)', () => {
   it('a benign tool-invoking payload creates NO sentinel file (empty allowed-tools blocks execution)', async () => {
@@ -130,8 +144,16 @@ describe('inbound-safety live-coverage note', () => {
   it('reports whether the STATE-level live test executed', () => {
     if (!LIVE) {
       // eslint-disable-next-line no-console
-      console.log('[inbound-safety] STATE-level live test SKIPPED (no live claude / hardening flags) — arg/env layer still asserted.');
+      console.log('[inbound-safety] STATE-level live test SKIPPED (RUN_LIVE_CLI_TESTS is not 1, or no live claude / hardening flags) — arg/env layer still asserted.');
     }
     expect(typeof LIVE).toBe('boolean');
+  });
+});
+
+describe('no-tools form (docs/specs/ecosystem-idea-pipeline.md §1)', () => {
+  it('offers the model no tools only when asked', () => {
+    const on = buildClaudeReviewerArgs('m', undefined, true);
+    expect(on[on.indexOf('--tools') + 1]).toBe('');
+    expect(buildClaudeReviewerArgs('m')).not.toContain('--tools');
   });
 });

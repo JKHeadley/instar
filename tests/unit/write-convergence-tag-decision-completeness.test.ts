@@ -8,6 +8,7 @@
  * true` + the evidence counts — earned, not minted.
  */
 
+import { writeReviewedRelatedWork } from '../fixtures/related-work.js';
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
@@ -77,13 +78,14 @@ function writeFixture(openQuestionsSection: string): { spec: string; report: str
       '- **fleet:** after operator review',
       '- **graduation criterion:** stated',
       '- **dark-window:** 14d',
+      '- **ladder:** monitoring.example',
       '',
       '## Non-goals',
       'nothing',
     ].join('\n'),
   );
   const report = path.join(tmpDir, 'report.md');
-  fs.writeFileSync(report, '# report');
+  writeReviewedRelatedWork(spec, report);
   return { spec, report };
 }
 
@@ -185,7 +187,7 @@ describe('gate heading recognition is SYMMETRIC across both sections', () => {
    * future variance fix cannot land on one and miss the other.
    */
   it('recognises a numbered Decision points touched heading', () => {
-    const body = '## 6. Decision points touched\n- routing choice — invariant (deterministic)\n';
+    const body = '## 6. Decision points touched\n- routing choice — judgment-candidate (floor: declared; arbiter: owner)\n';
     expect(findDecisionPointGaps(body, 'x')).toEqual({ ok: true });
   });
 

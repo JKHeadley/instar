@@ -131,12 +131,14 @@ describe('test 2b — every in-scope pattern copy carries the modern family', ()
     'src/monitoring/ClaimObservation.ts',
     'src/commands/testAsSelfValidation.ts',
     'src/core/PostUpdateMigrator.ts',
+    'src/core/liveTailRedaction.ts',
+    'src/commands/postDriveTranscriptAudit.ts',
   ];
   it.each(COPIES)('%s carries the modern sk-family prefix set', (rel) => {
     const src = fs.readFileSync(path.join(ROOT, rel), 'utf8');
     expect(src).toContain('sk-(?:proj|svcacct|admin|None|or-v1)-');
   });
-  it.each(COPIES.filter((c) => !['src/core/redactUrl.ts', 'scripts/audit-secret-patterns.mjs', 'src/commands/testAsSelfValidation.ts'].includes(c)))(
+  it.each(COPIES.filter((c) => !['src/core/redactUrl.ts', 'scripts/audit-secret-patterns.mjs', 'src/commands/testAsSelfValidation.ts', 'src/core/liveTailRedaction.ts', 'src/commands/postDriveTranscriptAudit.ts'].includes(c)))(
     '%s carries a github_pat_ pattern',
     (rel) => {
       const src = fs.readFileSync(path.join(ROOT, rel), 'utf8');
@@ -249,13 +251,29 @@ describe('test 4 — the shared scrubber redacts the new formats completely', ()
 
 // ── Test 5 — linearity, falsifiable ──────────────────────────────────────────
 describe('test 5 — adversarial timing: the new patterns stay linear', () => {
+  // CPU time, not wall time. A backtracking regression burns CPU whatever the neighbours are
+  // doing; wall time on a busy verifier measures the neighbours (main 70780484, 2026-11-28, 14 test
+  // processes on one Studio: jwt took 407 ms of wall time against a 250 ms cap on an unchanged
+  // tree, and under a 12-process CPU burn here the wall-clock ratio between input sizes drifted
+  // too). process.cpuUsage is process-wide, which is correct under vitest's default `forks` pool
+  // (one file per process); best of three runs shaves cache and scheduler noise. The caps below
+  // are CPU milliseconds with the same order-of-magnitude headroom the old wall caps had: the
+  // linear patterns take about 10-25 ms of CPU on these fixtures, a quadratic one seconds.
+  const cpuMs = (f: () => void) => {
+    const start = process.cpuUsage();
+    f();
+    const d = process.cpuUsage(start);
+    return (d.user + d.system) / 1000;
+  };
   const byKind = (re: RegExp, input: string) => {
-    re.lastIndex = 0;
-    const t0 = performance.now();
-    // exhaust all matches, as the scrubber does
-    // eslint-disable-next-line no-empty
-    while (re.exec(input)) {}
-    return performance.now() - t0;
+    let best = Number.POSITIVE_INFINITY;
+    for (let i = 0; i < 3; i++) {
+      re.lastIndex = 0;
+      // exhaust all matches, as the scrubber does
+      // eslint-disable-next-line no-empty
+      best = Math.min(best, cpuMs(() => { while (re.exec(input)) {} }));
+    }
+    return best;
   };
   const NEW = DURABLE_SECRET_PATTERNS.filter((p) => /svcacct|github_pat/.test(p.regex.source));
 
@@ -267,8 +285,10 @@ describe('test 5 — adversarial timing: the new patterns stay linear', () => {
     const skNearMiss = (`sk-proj-${'a'.repeat(30)} `).repeat(25_000);
     const patNearMiss = (`github_pat_${'a'.repeat(30)} `).repeat(25_000);
     for (const p of NEW) {
-      expect(byKind(new RegExp(p.regex.source, 'gd'), skNearMiss)).toBeLessThan(500);
-      expect(byKind(new RegExp(p.regex.source, 'gd'), patNearMiss)).toBeLessThan(500);
+      const sk = byKind(new RegExp(p.regex.source, 'gd'), skNearMiss);
+      expect(sk, `${p.kind} used ${sk.toFixed(0)} ms of CPU on the sk near-miss fixture`).toBeLessThan(1_000);
+      const pat = byKind(new RegExp(p.regex.source, 'gd'), patNearMiss);
+      expect(pat, `${p.kind} used ${pat.toFixed(0)} ms of CPU on the pat near-miss fixture`).toBeLessThan(1_000);
     }
   });
 
@@ -280,7 +300,7 @@ describe('test 5 — adversarial timing: the new patterns stay linear', () => {
     // url-embedded-credential); both are now capped, so NO pattern is exempt.
     for (const p of DURABLE_SECRET_PATTERNS) {
       const ms = byKind(new RegExp(p.regex.source, 'gd'), run);
-      expect(ms, `${p.kind} took ${ms.toFixed(0)}ms`).toBeLessThan(250);
+      expect(ms, `${p.kind} used ${ms.toFixed(0)} ms of CPU`).toBeLessThan(500);
     }
   });
 

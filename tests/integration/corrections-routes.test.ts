@@ -74,6 +74,37 @@ describe('/corrections routes (integration)', () => {
     SafeFsExecutor.safeRmSync(tmpDir, { recursive: true, force: true, operation: 'tests/integration/corrections-routes.test.ts:afterEach' });
   });
 
+  it('keeps failure cases open until complete diagnosis and repeat-prevention receipts, with CAS', async () => {
+    ledger = new CorrectionLedger({ dbPath: ':memory:', machineId: 'failure-http' });
+    const app = appWith(ctxFor(stateDir, ledger));
+    const context = { turns: [{ text: 'Please create the group yourself', fromUser: false, at: 0 }, { text: 'You gave me your task', fromUser: true, at: 1 }], instructions: ['Operator approves, agent does setup'], decisions: ['Brief restriction was agent-authored'], sourceRefs: ['telegram:135786:139231'], missing: [] };
+    const created = await request(app).post('/corrections').set(auth()).set('X-Instar-Request', '1')
+      .send({ learning: 'Keep setup agent-owned', kind: 'infra-gap', severity: 'failure-callout', failureContext: context });
+    expect(created.status).toBe(201);
+    const endpoint = `/corrections/${created.body.id}/failure-case`;
+    expect((await request(app).patch(endpoint).set(auth()).send({ version: 1, context })).status).toBe(403);
+    expect((await request(app).patch(endpoint).set(auth()).set('X-Instar-Request', '1').send({ version: 1, verification: { replayPassed: true } })).status).toBe(400);
+    const investigation = { classification: 'enforcement-gap', standardRefs: ['The Person Decides'], rootCause: 'Warning was overridden with an agent restriction', classFix: 'Trace restriction provenance at the handoff boundary', fixRefs: ['guard-change'] };
+    const diagnosed = await request(app).patch(endpoint).set(auth()).set('X-Instar-Request', '1').send({ version: created.body.version, investigation });
+    expect(diagnosed.status).toBe(200);
+    expect(diagnosed.body.failureCase.state).toBe('investigated');
+    const stale = await request(app).patch(endpoint).set(auth()).set('X-Instar-Request', '1').send({ version: created.body.version, context });
+    expect(stale.status).toBe(409);
+    expect(stale.body.current.learning).toBeUndefined();
+    expect(stale.body.current.sessionId).toBeUndefined();
+    const verified = await request(app).patch(endpoint).set(auth()).set('X-Instar-Request', '1').send({ version: diagnosed.body.version,
+      verification: { scenario: 'same approved group', baselineRef: '139229', replayRef: 'real-replay-output', allowedCaseRef: 'missing-approval-output', replayPassed: true, allowedCasePassed: true } });
+    expect(verified.status).toBe(200);
+    expect(verified.body.failureCase.state).toBe('verified');
+    const list = await request(app).get('/corrections?severity=failure-callout').set(auth());
+    expect(list.body.records[0]).toMatchObject({ severity: 'failure-callout', failureState: 'verified' });
+    expect(JSON.stringify(list.body)).not.toContain('You gave me your task');
+    const repeat = await request(app).post('/corrections').set(auth()).set('X-Instar-Request', '1')
+      .send({ learning: 'Keep setup agent-owned', kind: 'infra-gap' });
+    expect(repeat.body.failureCase.state).toBe('reopened');
+    expect(repeat.body.failureCase.verification).toBeUndefined();
+  });
+
   it('401 without a bearer token', async () => {
     ledger = new CorrectionLedger({ dbPath: ':memory:', machineId: 't' });
     const res = await request(appWith(ctxFor(stateDir, ledger))).get('/corrections');
@@ -139,6 +170,8 @@ describe('/corrections routes (integration)', () => {
     const app = appWith(ctxFor(stateDir, ledger));
     const res = await request(app).post('/corrections').set(auth()).set('X-Instar-Request', '1').send({ learning: 'x', kind: 'admin-override' });
     expect(res.status).toBe(400);
+    const severity = await request(app).post('/corrections').set(auth()).set('X-Instar-Request', '1').send({ learning: 'x', kind: 'infra-gap', severity: 'urgent-admin' });
+    expect(severity.status).toBe(400);
   });
 
   it('records an exact-key class-review shell before returning a correction and exposes scrubbed lifecycle state', async () => {
@@ -217,6 +250,39 @@ describe('/corrections routes (integration)', () => {
     await vi.waitFor(() => expect(verifier.readAudit()).toEqual([expect.objectContaining({ flagged: true })]));
   });
 
+  it('a PIN-gated decision on a proposal writes its grade to the evidence log; a refused PIN writes none', async () => {
+    const { FeatureEvidenceLog, setFeatureEvidenceLog } = await import('../../src/monitoring/FeatureEvidenceLog.js');
+    const evidence = new FeatureEvidenceLog({ projectDir: stateDir, machine: 't', instarVersion: 'test' });
+    setFeatureEvidenceLog(evidence);
+    try {
+      ledger = new CorrectionLedger({ dbPath: ':memory:', machineId: 't' });
+      const store = new ClassReviewStore({ dbPath: ':memory:', machineId: 't' });
+      const rec = ledger.record({ kind: 'infra-gap', learning: 'y', scrubbedSummary: 'y', deterministicWeight: 3 })!;
+      store.ensureShell({ dedupeKey: rec.dedupeKey, correctionId: rec.id, origin: 'operator-attributed' });
+      store.fill(rec.dedupeKey, { standardReview: { verdict: 'needs-upgrade', standardRef: 'S', isPolicyRelaxation: false },
+        processReview: { verdict: 'process-gap', proposedDelta: 'p' }, rationale: 'r', confidence: 'high' });
+      const ctx = ctxFor(stateDir, ledger);
+      (ctx.config as any).dashboardPin = '123456'; ctx.classReviewStore = store;
+      const app = appWith(ctx);
+      const rows = () => fs.existsSync(evidence.filePath)
+        ? fs.readFileSync(evidence.filePath, 'utf-8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l)).filter((r) => r.kind === 'outcome')
+        : [];
+      expect((await request(app).patch(`/class-reviews/${rec.dedupeKey}/outcome`).set(auth())
+        .send({ arm: 'standard', outcome: 'ratified', pin: '000000' })).status).toBe(403);
+      expect(rows()).toHaveLength(0);
+      expect((await request(app).patch(`/class-reviews/${rec.dedupeKey}/outcome`).set(auth())
+        .send({ arm: 'standard', outcome: 'ratified', pin: '123456' })).status).toBe(200);
+      expect((await request(app).patch(`/class-reviews/${rec.dedupeKey}/outcome`).set(auth())
+        .send({ arm: 'process', outcome: 'rejected', pin: '123456' })).status).toBe(200);
+      expect(rows().map((r) => [r.featureId, r.outcome, r.gradedBy])).toEqual([
+        ['monitoring.correctionClassReview', 'right', 'operator-outcome'],
+        ['monitoring.correctionClassReview', 'wrong', 'operator-outcome'],
+      ]);
+    } finally {
+      setFeatureEvidenceLog(null);
+    }
+  });
+
   it('pool completion audit proxies allowed peers and strips content and unknown fields', async () => {
     ledger = new CorrectionLedger({ dbPath: ':memory:', machineId: 't' });
     const ctx = ctxFor(stateDir, ledger);
@@ -275,6 +341,11 @@ describe('/corrections routes (integration)', () => {
     (ctx.config.monitoring as any).completionClaimVerification = { enabled: true, dryRun: false };
     ctx.liveConfig = { get: (key: string, fallback: unknown) => key === 'actionClaim.enabled' ? true : fallback } as any;
     ctx.commitmentTracker = { record, getActive: () => [] } as any;
+    // Suppression needs the verifier out of observe-only: seven clean days in the failure ledger's rollup.
+    const days: Record<string, unknown> = {};
+    for (let back = 1; back <= 7; back++) days[new Date(Date.now() - back * 86_400_000).toISOString().slice(0, 10)] = { turns: 100, failed: 0, byReason: {} };
+    fs.mkdirSync(path.join(stateDir, 'logs'), { recursive: true });
+    fs.writeFileSync(path.join(stateDir, 'logs', 'completion-claim-daily.json'), JSON.stringify(days));
     const verifier = new CompletionClaimVerifier({ enabled: true, dryRun: false, stateDir,
       intelligence: { evaluate: async () => JSON.stringify({ clauses: [
         { clauseId: 0, label: 'completed-or-in-progress-assertion', completionScope: 'this-turn', actionKind: 'pushed', target: 'X', corroborated: false, rationale: 'no push' },
