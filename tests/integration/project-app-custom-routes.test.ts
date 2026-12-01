@@ -5,7 +5,7 @@
  * ProjectAppCustomSource (in-memory journals, real key file and disk store) and the real sandbox:
  *   - create refusals (Bearer only, unbound project, unconverged spec, too many apps);
  *   - a source write opens exactly ONE version card (and one notice);
- *   - a console (PIN) Approve on that card → 403 "Approve this on your phone"; withdraw-approval is taken;
+ *   - a console (PIN) Approve on that card → 403 "In the Instar iPhone app, go to Work, then Waiting on you. Open this card, tap Approve, and confirm with Face ID or passcode"; withdraw-approval is taken;
  *   - the agent cannot edit the server-owned card;
  *   - a PIN-proof approve record never serves; an owner phone-presence approve serves the html;
  *   - the narrow key then reads and writes the app's data;
@@ -145,7 +145,7 @@ describe('PUT /project-apps/:appId/source → the version card → the owner\'s 
     const card = h.svc.view(cardId)!.card;
     const consoleTap = await agent(request(app).post(`/work-board/cards/${cardId}/tap`)).send({ action: 'approve', materialHash: card.materialHash, titleHash: sha256Hex(card.title), pin: PIN });
     expect(consoleTap.status).toBe(403);
-    expect(consoleTap.body).toMatchObject({ error: 'phone-only-card', message: 'Approve this on your phone' });
+    expect(consoleTap.body).toMatchObject({ error: 'phone-only-card', message: 'In the Instar iPhone app, go to Work, then Waiting on you. Open this card, tap Approve, and confirm with Face ID or passcode' });
     // The agent cannot edit the server-owned card.
     const edit = await agent(request(app).post(`/work-board/cards/${cardId}/records`)).send({ kind: 'edited', fields: { title: 'Run it anyway' } });
     expect(edit.status).toBe(403);

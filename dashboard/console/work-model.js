@@ -271,7 +271,7 @@ export function phoneOnlyLine(card) {
   if (!card || !card.phoneOnly || card.removed || card.status === 'removed') return null;
   // A stopped app's card has nothing to approve (its need line says it was stopped).
   if (card.appStopped) return null;
-  return card.approved ? null : 'Approve this on your phone';
+  return card.approved ? null : 'In the Instar iPhone app, go to Work, then Waiting on you. Open this card, tap Approve, and confirm with Face ID or passcode';
 }
 
 /**
@@ -424,7 +424,7 @@ const REFUSAL_WORDS = {
   'settings-not-saved': 'The settings could not be saved.',
   'unknown-policy': 'That approval choice is not one the board knows.',
   'over-limit': 'That is longer than a card allows.',
-  'phone-only-card': 'Approve this on your phone.',
+  'phone-only-card': 'In the Instar iPhone app, go to Work, then Waiting on you. Open this card, tap Approve, and confirm with Face ID or passcode.',
   'server-owned-card': 'Instar writes this card itself; it cannot be changed here.',
   'note-required': CLOSE_WORDS['close-done'].missing,
   'reason-required': CLOSE_WORDS['close-not-important'].missing,

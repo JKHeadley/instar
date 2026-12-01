@@ -1,0 +1,21 @@
+{
+  "version": 2,
+  "slug": "project-app-approval-guidance",
+  "sessionId": "9d8b2bc0-9a1a-4df5-ba98-2422da8d003f",
+  "timestamp": "2026-12-01T00:25:59.867Z",
+  "artifactPath": "upgrades/side-effects/project-app-approval-guidance.md",
+  "artifactSha256": "bc109dd88609ed6fab9c765841b3bc68f84bcd5c52f0240bee274ef1f460e6f2",
+  "coveredFiles": [
+    "dashboard/console/work-model.js",
+    "src/server/workBoardRoutes.ts",
+    "tests/integration/project-app-custom-routes.test.ts",
+    "tests/unit/console-work-model.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Copy only. Existing iPhone approval path made explicit with no authorization change.",
+  "eli16Path": "docs/eli16/project-app-approval-guidance.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/project-app-approval-guidance.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}
