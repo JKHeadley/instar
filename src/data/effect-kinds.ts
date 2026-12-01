@@ -53,9 +53,22 @@ export const EFFECT_ENTRIES: readonly EffectEntry[] = [
   },
 ];
 
+export function pairedThreadlineApprovalScope(service: string, operation: string, level: string): string | undefined {
+  if (service === 'threadline' && operation === 'modify' && (level === 'log' || level === 'autonomous')
+      && process.env.INSTAR_THREADLINE_PAIRED_SEND_HOTFIX === '1') {
+    return 'threadline-verified-existing-thread-v1';
+  }
+  return undefined;
+}
+
 export function requiresOwnerProofForSameLevelGrant(service: string, operation: string, level: string): boolean {
-  return (level === 'log' || level === 'autonomous')
-    && EFFECT_ENTRIES.some((entry) => entry.service === service && entry.operation === operation && !entry.floor?.length);
+  if (level !== 'log' && level !== 'autonomous') return false;
+  // Only a machine with the temporary path enabled needs a same-level
+  // Threadline decision. This does not change ordinary send effect derivation.
+  if (service === 'threadline' && operation === 'modify') {
+    return pairedThreadlineApprovalScope(service, operation, level) !== undefined;
+  }
+  return EFFECT_ENTRIES.some((entry) => entry.service === service && entry.operation === operation && !entry.floor?.length);
 }
 
 export function standingGrantRepositories(service: string, operation: string): string[] {
@@ -67,11 +80,13 @@ export function standingGrantRepositories(service: string, operation: string): s
 
 export function trustGrantProofSubject(service: string, operation: string, level: string) {
   const repositories = standingGrantRepositories(service, operation);
+  const approvalScope = pairedThreadlineApprovalScope(service, operation, level);
   return {
     kind: 'trust-grant',
     service,
     operation,
     level,
+    ...(approvalScope ? { approvalScope } : {}),
     ...(repositories.length && requiresOwnerProofForSameLevelGrant(service, operation, level) ? { repositories } : {}),
   };
 }

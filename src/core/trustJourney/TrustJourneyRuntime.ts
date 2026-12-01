@@ -22,7 +22,7 @@ import { checkTrustProfileAgainstLog, TrustChangeLogWriter, type Narrowed } from
 import { decideAdmission, type AdmissionDecision } from './admission.js';
 import { TrustOutcomeLog } from './TrustOutcomeLog.js';
 import { planLegacyImport, writeLegacyKindsFile } from './legacyImport.js';
-import { deriveEffect, requiresOwnerProofForSameLevelGrant, standingGrantRepositories, trustGrantProofSubject, type DerivedEffect } from '../../data/effect-kinds.js';
+import { deriveEffect, pairedThreadlineApprovalScope, requiresOwnerProofForSameLevelGrant, standingGrantRepositories, trustGrantProofSubject, type DerivedEffect } from '../../data/effect-kinds.js';
 import type { AdapterKind, Receipt } from './accountPath.js';
 
 /** The journal-backed sink: every record goes through the replicated emitter and is awaited durable. */
@@ -87,6 +87,8 @@ export interface TrustAccountPathRuntime {
   admit(toolName: string, toolInput: unknown): Promise<{ decision: AdmissionDecision; effect: DerivedEffect | null; ask?: ProposeResult }>;
   /** The one-time legacy import plus the hook's fallback file. */
   importLegacyAndWriteFallback(): Promise<{ imported: number; fileWritten: boolean; skipped?: string }>;
+  /** Identity is checked separately at dispatch; this is the current operation policy revision. */
+  threadlineStandingPolicyRevision?(): string | null;
 }
 
 /** An agent-supplied name, shown quoted so it can never read as the card's own words. */
@@ -103,9 +105,13 @@ export function summarizeChange(change: TrustChange, raises: string[] = []): str
     case 'trust-grant': {
       const words: Record<string, string> = { blocked: 'never do it', 'approve-always': 'ask you first every time', 'approve-first': 'ask you first', log: 'do it and keep it in your record', autonomous: 'just do it' };
       const repositories = standingGrantRepositories(change.service, change.operation);
+      const pairedThreadline = pairedThreadlineApprovalScope(change.service, change.operation, change.level);
       return [
         ...widen,
         `Change: ${change.operation} actions on ${q(change.service)}: ${words[change.level] ?? change.level}`,
+        ...(pairedThreadline ? [
+          "This lets this agent send ordinary messages without asking each time in existing threads with verified peers, including peers you pair later.",
+        ] : []),
         ...(repositories.length ? [`Standing GitHub pull request permission is limited to ${repositories.join(', ')}.`] : []),
       ];
     }
@@ -441,6 +447,19 @@ export function createTrustJourneyRuntime(d: TrustJourneyRuntimeDeps): TrustAcco
         readToolNames: [],
       });
       return { imported, fileWritten };
+    },
+    threadlineStandingPolicyRevision() {
+      const kind = 'threadline.modify';
+      if (!d.holdsLease() || !d.adaptiveTrust || store.hasUnreadableHistory(kind)) return null;
+      const entry = d.adaptiveTrust.getTrustLevel('threadline', 'modify');
+      if (entry.level !== 'log' && entry.level !== 'autonomous') return null;
+      const last = store.lastChange(kind);
+      if (!last || last.to !== entry.level || !last.consumptionId) return null;
+      const proof = store.consumption(last.consumptionId);
+      if (!pairedThreadlineApprovalScope('threadline', 'modify', last.to)) return null;
+      const expected = proposalHashOf(trustGrantProofSubject('threadline', 'modify', last.to));
+      if (proof?.principal !== 'owner' || proof.proposalHash !== expected) return null;
+      return JSON.stringify([entry.level, entry.changedAt, last.changeId]);
     },
     async checkAtLoad() {
       if (!d.adaptiveTrust && !d.autonomyManager) return [];

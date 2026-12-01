@@ -4,8 +4,8 @@
  * reaches the owner's private chat; the owner's `approve <code>` to that card admits the identical
  * call exactly once; a second call or a changed payload asks again.
  */
-import { proposalHashOf } from '../../src/core/TrustRaiseGuard.js';
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { issueOperatorProofForTesting, proposalHashOf } from '../../src/core/TrustRaiseGuard.js';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import express from 'express';
 import request from 'supertest';
 import fs from 'node:fs';
@@ -18,6 +18,7 @@ import { ensureLifelineIngressSecret, LIFELINE_SECRET_HEADER } from '../../src/c
 import { AdaptiveTrust } from '../../src/core/AdaptiveTrust.js';
 import { ExternalOperationGate, AUTONOMY_PROFILES } from '../../src/core/ExternalOperationGate.js';
 import { createTrustJourneyRuntime, type TrustAccountPathRuntime } from '../../src/core/trustJourney/TrustJourneyRuntime.js';
+import { trustGrantProofSubject } from '../../src/data/effect-kinds.js';
 import { acceptanceStatement } from '../../src/core/trustJourney/accountPath.js';
 
 const AUTH = 'tj-governed-token';
@@ -25,6 +26,7 @@ const VERSION = '1.3.500';
 const OWNER = 555001;
 let tmp: string; let stateDir: string; let app: express.Express; let runtime: TrustAccountPathRuntime;
 let holdsLease: boolean;
+let trust: AdaptiveTrust;
 let sent: Array<{ text: string; replyTo?: number; messageId: number }>; let nextId = 700; let updateId = 1;
 
 beforeEach(async () => {
@@ -35,7 +37,7 @@ beforeEach(async () => {
   sent = [];
   holdsLease = true;
   ProcessIntegrity.reset(); ProcessIntegrity.initialize(VERSION, null);
-  const trust = new AdaptiveTrust({ stateDir });
+  trust = new AdaptiveTrust({ stateDir });
   const gate = new ExternalOperationGate({ stateDir, autonomyDefaults: AUTONOMY_PROFILES.collaborative, services: {}, readOnlyServices: [] });
   let imported = false;
   runtime = createTrustJourneyRuntime({
@@ -54,7 +56,7 @@ beforeEach(async () => {
   } as unknown as RouteContext;
   app = express(); app.use(express.json()); app.use('/', createRoutes(ctx));
 });
-afterEach(() => { ProcessIntegrity.reset(); SafeFsExecutor.safeRmSync(tmp, { recursive: true, force: true, operation: 'tests/integration/trust-governed-effects-routes.test.ts' }); });
+afterEach(() => { vi.unstubAllEnvs(); ProcessIntegrity.reset(); SafeFsExecutor.safeRmSync(tmp, { recursive: true, force: true, operation: 'tests/integration/trust-governed-effects-routes.test.ts' }); });
 
 const evaluate = (tool_name: string, tool_input: Record<string, unknown>) => request(app).post('/operations/evaluate').set('Authorization', `Bearer ${AUTH}`)
   .send({ service: tool_name.split('__')[1], mutability: 'write', reversibility: 'irreversible', description: 'x', itemCount: 1, tool_name, tool_input });
@@ -78,6 +80,38 @@ describe('governed effects over HTTP', () => {
       expect(response.status).toBe(200);
       expect(response.body).toMatchObject({ action: 'ask', trust: { verdict: 'ask', why: suffix === 'github_merge_pull_request' ? 'always-ask-item' : 'no-grant' } });
     }
+  });
+
+  it('captures a same-level Threadline owner decision, while ordinary unknown audience still asks', async () => {
+    vi.stubEnv('INSTAR_THREADLINE_PAIRED_SEND_HOTFIX', '0');
+    const change = { kind: 'trust-grant', service: 'threadline', operation: 'modify', level: 'log' };
+    const legacySubject = trustGrantProofSubject('threadline', 'modify', 'log');
+    trust.grantTrust('threadline', 'modify', 'log', 'fixture legacy decision', issueOperatorProofForTesting(legacySubject));
+    await runtime.store.write('change', { key: 'threadline.modify', changeId: 'legacy', from: 'log', to: 'log',
+      direction: 'same', source: 'user-explicit', consumptionId: 'legacy-proof' });
+    await runtime.store.write('consumption', { consumptionId: 'legacy-proof', requestId: 'legacy-request',
+      receiptId: 'legacy-receipt', acceptanceId: 'legacy-acceptance', proposalHash: proposalHashOf(legacySubject), principal: 'owner' });
+    vi.stubEnv('INSTAR_THREADLINE_PAIRED_SEND_HOTFIX', '1');
+    const subject = trustGrantProofSubject('threadline', 'modify', 'log');
+    expect(runtime.threadlineStandingPolicyRevision?.()).toBeNull();
+
+    const pending = await request(app).post('/trust/requests').set('Authorization', `Bearer ${AUTH}`).send({ change });
+    expect(pending.status).toBe(202);
+    expect(pending.body.status).toBe('awaiting-acceptance');
+    const stmt = acceptanceStatement({ adapter: 'telegram', accountId: String(OWNER), installationId: 'tj' });
+    expect((await forward(stmt)).body.trustAccountPath).toBe('acceptance-recorded');
+    const code = runtime.store.request(pending.body.requestId)!.code;
+    const card = sent.find((message) => message.text.includes(`approve ${code}`))!;
+    expect(card.text).toContain('including peers you pair later');
+    expect((await forward(`approve ${code}`, card.messageId)).body.trustAccountPath).toBe('approved');
+    const last = runtime.store.lastChange('threadline.modify');
+    expect(last?.direction).toBe('same');
+    expect(runtime.store.consumption(last!.consumptionId!))
+      .toMatchObject({ principal: 'owner', proposalHash: proposalHashOf(subject) });
+    expect(runtime.threadlineStandingPolicyRevision?.()).not.toBeNull();
+
+    const ordinary = await evaluate('mcp__threadline__threadline_send', { agentId: 'unknown', message: 'hello' });
+    expect(ordinary.body.trust).toEqual({ verdict: 'ask', why: 'unknown-scope' });
   });
 
   it('requests owner proof at the default log level and applies it to GitHub PR creation only', async () => {

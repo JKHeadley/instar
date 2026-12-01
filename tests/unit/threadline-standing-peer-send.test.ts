@@ -1,0 +1,208 @@
+/**
+ * Standing owner-approved Threadline sends to verified peers: eligibility, shared normalization,
+ * per-peer grants, single-use admissions, the never-fall-through route disposition, and the two
+ * unwired seams. Fixtures only; no live send, nothing enabled.
+ */
+import { describe, it, expect } from 'vitest';
+import {
+  standingPeerEligibility, identityKeyDigest, normalizeStandingRequest, standingSendActionId, isStandingRequest,
+  StandingSendAdmissions, standingGateBranch, standingRelaySendBranch,
+  STANDING_ADMISSION_TTL_MS, STANDING_ADMISSION_MAX, type StandingDispatchDeps,
+} from '../../src/threadline/StandingPeerSend.js';
+import type { AgentTrustProfile } from '../../src/threadline/AgentTrustManager.js';
+import { computeFingerprint } from '../../src/threadline/client/MessageEncryptor.js';
+
+const PUB = 'ab'.repeat(32);
+const FP = computeFingerprint(Buffer.from(PUB, 'hex')); // the production rule
+const PUB2 = 'cd'.repeat(32);
+const FP2 = computeFingerprint(Buffer.from(PUB2, 'hex'));
+
+function profile(over: Partial<AgentTrustProfile> = {}, pub = PUB): AgentTrustProfile {
+  return {
+    agent: 'peer', level: 'trusted', source: 'mutual-verified', pairingState: 'mutual-verified', pairingMethod: 'sas',
+    peerIdentityPub: pub, pairingId: 'p1', verifiedAt: '2026-11-30T00:00:00Z',
+    ...over,
+  } as unknown as AgentTrustProfile;
+}
+
+describe('eligibility', () => {
+  it('existing local SAS and invite pairings of the pinned key are eligible', () => {
+    expect(standingPeerEligibility(FP, profile())).toEqual({ ok: true, fp: FP, pinnedPub: PUB, keyDigest: identityKeyDigest(PUB), pairingId: 'p1' });
+    expect(standingPeerEligibility(FP, profile({ pairingMethod: 'invite' })).ok).toBe(true);
+  });
+  it.each([
+    ['a name', 'peer', profile(), 'address-not-full-fingerprint'],
+    ['a short fingerprint', FP.slice(0, 31), profile(), 'address-not-full-fingerprint'],
+    ['an unknown peer', FP, undefined, 'unknown-peer'],
+    ['a pending pairing', FP, profile({ pairingState: 'pending-verification' } as never), 'not-mutual-verified'],
+    ['an inherited pairing', FP, profile({ pairingState: 'identity-verified' } as never), 'not-mutual-verified'],
+    ['an inherited machine', FP, profile({ inheritedFromMachine: 'm_other' } as never), 'inherited'],
+    ['a paused invite', FP, profile({ invitePausedReason: 'used twice' } as never), 'paused'],
+    ['an automatic trust source', FP, profile({ source: 'auto' } as never), 'source-not-mutual-verified'],
+    ['missing verification timestamp', FP, profile({ verifiedAt: undefined }), 'missing-verification-record'],
+    ['missing pairing id', FP, profile({ pairingId: undefined }), 'missing-verification-record'],
+    ['a key that does not match the address', FP2, profile(), 'key-does-not-match-address'],
+  ])('refuses %s', (_l, address, p, reason) => {
+    expect(standingPeerEligibility(address as string, p as AgentTrustProfile | undefined)).toEqual({ ok: false, reason });
+  });
+});
+
+describe('shared normalization (both seams)', () => {
+  it('accepts the message, a thread, and defaults only; tolerates the helpers session name', () => {
+    expect(normalizeStandingRequest({ targetAgent: FP, message: 'hi', threadId: 't1', newThread: false, waitForReply: false, timeoutSeconds: 120, originSessionName: 's' }, 'targetAgent'))
+      .toEqual({ ok: true, value: { address: FP, message: 'hi', threadId: 't1' } });
+  });
+  it.each([
+    [{ threadId: undefined }, 'explicit-thread-required'], [{ newThread: true }, 'unsupported-value:newThread'], [{ waitForReply: true }, 'unsupported-value:waitForReply'],
+    [{ timeoutSeconds: 30 }, 'unsupported-value:timeoutSeconds'], [{ inReplyTo: 'm1' }, 'unsupported-field:inReplyTo'],
+    [{ originTopicId: 5 }, 'unsupported-field:originTopicId'], [{ purpose: 'x' }, 'unsupported-field:purpose'],
+    [{ resend: true }, 'unsupported-field:resend'], [{ messageId: 'm' }, 'unsupported-field:messageId'],
+    [{ forwardedFromMachine: 'm' }, 'unsupported-field:forwardedFromMachine'], [{ resolvedFp: FP }, 'unsupported-field:resolvedFp'],
+    [{ credentialShare: true }, 'unsupported-field:credentialShare'], [{ somethingNew: 1 }, 'unsupported-field:somethingNew'],
+  ])('refuses %o', (extra, reason) => {
+    expect(normalizeStandingRequest({ targetAgent: FP, message: 'hi', threadId: 't1', ...extra }, 'targetAgent')).toEqual({ ok: false, reason });
+    expect(normalizeStandingRequest({ agentId: FP, message: 'hi', threadId: 't1', ...extra }, 'agentId')).toEqual({ ok: false, reason });
+  });
+  it('the action id binds destination key, message and thread', () => {
+    const base = { fp: FP, keyDigest: identityKeyDigest(PUB), message: 'hi', threadId: 't1' };
+    for (const change of [{ message: 'hi!' }, { threadId: 't2' }, { threadId: null }, { keyDigest: identityKeyDigest(PUB2) }]) {
+      expect(standingSendActionId({ ...base, ...change })).not.toBe(standingSendActionId(base));
+    }
+  });
+});
+
+describe('admissions', () => {
+  const b = { actionId: 'a1', fp: FP, keyDigest: 'k', grantId: 'g1', pairingId: 'p1', holder: 'm_studio', leaseEpoch: 7 };
+  it('are single use and expire', () => {
+    let t = 1_000;
+    const adm = new StandingSendAdmissions(() => t);
+    expect(adm.admit(b)).toBe(true);
+    expect(adm.consume(b)).toEqual({ ok: true });
+    expect(adm.consume(b)).toEqual({ ok: false, reason: 'no-admission' });
+    adm.admit(b);
+    t += STANDING_ADMISSION_TTL_MS;
+    expect(adm.consume(b)).toEqual({ ok: false, reason: 'no-admission' });
+  });
+  it('stay bounded', () => {
+    const adm = new StandingSendAdmissions();
+    for (let i = 0; i < STANDING_ADMISSION_MAX + 10; i++) adm.admit({ ...b, actionId: `x${i}` });
+    expect(adm.size()).toBe(STANDING_ADMISSION_MAX);
+  });
+  it('the discriminator is explicit', () => {
+    expect(isStandingRequest({ dispatch: 'standing' })).toBe(true);
+    expect(isStandingRequest({ dispatch: 'Standing' })).toBe(false);
+    expect(isStandingRequest({})).toBe(false);
+  });
+});
+
+describe('the two seams with a fake per-peer grant', () => {
+  type D = StandingDispatchDeps & { sends: unknown[]; hardGate: (i: Record<string, unknown>) => string | null };
+  function deps(over: Partial<D> = {}): D {
+    const sends: unknown[] = [];
+    const d: D = {
+      sends,
+      admissions: new StandingSendAdmissions(),
+      profileOf: (fp) => (fp === FP ? profile() : fp === FP2 ? profile({}, PUB2) : undefined),
+      // The owner granted standing sends to FP only; FP2 is paired but NOT granted.
+      activeGrantId: (peer) => (peer.fp === FP && peer.keyDigest === identityKeyDigest(PUB) ? 'g1' : null),
+      lease: () => ({ holder: 'm_studio', epoch: 7 }),
+      sendPinned: (fp, pub, message, threadId) => { sends.push({ fp, pub, message, threadId }); return { messageId: 'm1', threadId: threadId ?? 'new' }; },
+      threadPeer: (id) => (id === 't1' ? FP : id === 't-other' ? FP2 : null),
+      hardGate: () => null,
+    };
+    return Object.assign(d, over);
+  }
+  const tool = 'mcp__threadline__threadline_send';
+  const input = { agentId: FP, message: 'hello', threadId: 't1', dispatch: 'standing' };
+  const body = { targetAgent: FP, message: 'hello', threadId: 't1', waitForReply: false, timeoutSeconds: 120, originSessionName: 'echo-x', dispatch: 'standing' };
+
+  it('an admitted send reaches only the pinned key, once; a replay through the route branch is refused, never falls through', () => {
+    const d = deps();
+    expect(standingGateBranch(tool, input, d)).toMatchObject({ handled: true, action: 'proceed' });
+    expect(standingRelaySendBranch(body, d)).toEqual({ handled: true, result: { outcome: 'submitted', messageId: 'm1', threadId: 't1' } });
+    expect(d.sends).toEqual([{ fp: FP, pub: PUB, message: 'hello', threadId: 't1' }]);
+    expect(standingRelaySendBranch(body, d)).toEqual({ handled: true, result: { outcome: 'refused', reason: 'no-admission' } });
+    expect(d.sends).toHaveLength(1);
+  });
+
+  it('a paired but ungranted peer is never admitted, and its ordinary traffic stays on the existing path', () => {
+    const d = deps();
+    expect(standingGateBranch(tool, { agentId: FP2, message: 'hello', threadId: 't-other', dispatch: 'standing' }, d)).toEqual({ handled: true, action: 'refuse', reason: 'no-grant-for-this-peer' });
+    expect(standingRelaySendBranch({ targetAgent: FP2, message: 'hello', threadId: 't-other', dispatch: 'standing' }, d)).toEqual({ handled: true, result: { outcome: 'refused', reason: 'no-grant-for-this-peer' } });
+    // Without the discriminator it is ordinary traffic: not handled here.
+    expect(standingGateBranch(tool, { agentId: FP2, message: 'hello' }, d)).toEqual({ handled: false });
+    expect(standingRelaySendBranch({ targetAgent: FP2, message: 'hello' }, d)).toEqual({ handled: false });
+    expect(d.sends).toHaveLength(0);
+  });
+
+  it('a request without the discriminator is ordinary traffic, left to the existing path', () => {
+    const d = deps();
+    const { dispatch: _d, ...ordinary } = body;
+    expect(standingRelaySendBranch(ordinary, d)).toEqual({ handled: false });
+    expect(standingRelaySendBranch({ targetAgent: 'peer-name', message: 'hi' }, d)).toEqual({ handled: false });
+  });
+
+  it('a standing request with no admission (restart, or never admitted) is refused, never falls through', () => {
+    const d = deps();
+    expect(standingRelaySendBranch(body, d)).toEqual({ handled: true, result: { outcome: 'refused', reason: 'no-admission' } });
+    expect(standingRelaySendBranch({ ...body, message: 'changed' }, d)).toEqual({ handled: true, result: { outcome: 'refused', reason: 'no-admission' } });
+    expect(d.sends).toHaveLength(0);
+  });
+
+  it('a named thread must belong to the intended peer, at both seams', () => {
+    const d = deps();
+    expect(standingGateBranch(tool, { ...input, threadId: 't-other' }, d)).toEqual({ handled: true, action: 'refuse', reason: 'thread-of-another-peer' });
+    expect(standingGateBranch(tool, { ...input, threadId: 't-unknown' }, d)).toEqual({ handled: true, action: 'refuse', reason: 'unknown-thread' });
+    standingGateBranch(tool, input, d);
+    d.threadPeer = () => FP2; // the thread moved to another peer after admission
+    expect(standingRelaySendBranch(body, d)).toEqual({ handled: true, result: { outcome: 'refused', reason: 'thread-of-another-peer' } });
+    expect(d.sends).toHaveLength(0);
+  });
+
+  it.each([
+    ['the record expired', (d: D, setT: (n: number) => void) => setT(STANDING_ADMISSION_TTL_MS), 'no-admission'],
+    ['the pairing changed with the same key', (d: D) => {
+      d.profileOf = () => profile({ pairingId: 'p2' });
+    }, 'destination-changed'],
+    ['the peer lost message permission', (d: D) => { d.profileOf = () => profile({ blockedOperations: ['message'] }); }, 'peer-message-restricted'],
+    ['the key changed', (d: D) => { d.profileOf = () => profile({ peerIdentityPub: PUB2 }); }, 'key-does-not-match-address'],
+    ['the peer was revoked', (d: D) => { d.profileOf = () => profile({ pairingState: 'revoked' } as never); }, 'not-mutual-verified'],
+    ['the grant was withdrawn', (d: D) => { d.activeGrantId = () => null; }, 'no-grant-for-this-peer'],
+    ['the grant changed', (d: D) => { d.activeGrantId = () => 'g2'; }, 'grant-changed'],
+    ['the lease moved', (d: D) => { d.lease = () => ({ holder: 'm_studio', epoch: 8 }); }, 'lease-changed'],
+    ['the lease was lost', (d: D) => { d.lease = () => null; }, 'lease-not-held'],
+  ])('after admission, %s: refused at the route branch, no fall-through, zero sends', (_l, mutate, reason) => {
+    let t = 1_000;
+    const d = deps({ admissions: new StandingSendAdmissions(() => t) } as never);
+    standingGateBranch(tool, input, d);
+    (mutate as (d: D, s: (n: number) => void) => void)(d, (n) => { t += n; });
+    expect(standingRelaySendBranch(body, d)).toEqual({ handled: true, result: { outcome: 'refused', reason } });
+    expect(d.sends).toHaveLength(0);
+  });
+
+  it.each([
+    [{ waitForReply: true }, 'unsupported-value:waitForReply'], [{ newThread: true }, 'unsupported-value:newThread'],
+    [{ inReplyTo: 'm9' }, 'unsupported-field:inReplyTo'], [{ resend: true }, 'unsupported-field:resend'],
+  ])('a standing request altered with %o is refused at the route, not sent and not passed on', (extra, reason) => {
+    const d = deps();
+    standingGateBranch(tool, input, d);
+    expect(standingRelaySendBranch({ ...body, ...extra }, d)).toEqual({ handled: true, result: { outcome: 'refused', reason } });
+    expect(d.sends).toHaveLength(0);
+  });
+
+  it('non-default fields are refused at the gate too (shared normalization)', () => {
+    expect(standingGateBranch(tool, { ...input, waitForReply: true }, deps())).toEqual({ handled: true, action: 'refuse', reason: 'unsupported-value:waitForReply' });
+    expect(standingGateBranch(tool, { ...input, inReplyTo: 'm1' }, deps())).toEqual({ handled: true, action: 'refuse', reason: 'unsupported-field:inReplyTo' });
+  });
+
+  it('existing hard gates (credential-share) run first; their verdict is an explicit refusal', () => {
+    const d = deps({ hardGate: (i) => (/api[_-]?key/i.test(String(i.message)) ? 'credential-share' : null) });
+    expect(standingGateBranch(tool, { ...input, message: 'here is my api_key' }, d)).toEqual({ handled: true, action: 'refuse', reason: 'hard-gate:credential-share' });
+    expect(d.admissions.size()).toBe(0);
+  });
+
+  it('the gate seam ignores other tools and ordinary sends', () => {
+    expect(standingGateBranch('mcp__threadline__threadline_delete', input, deps())).toEqual({ handled: false });
+    expect(standingGateBranch(tool, { agentId: FP, message: 'x' }, deps())).toEqual({ handled: false });
+  });
+});
