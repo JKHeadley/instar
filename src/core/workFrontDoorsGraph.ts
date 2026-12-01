@@ -28,11 +28,11 @@ export interface BoardCardsReader {
  * proposed list. Done, archived and removed cards drop off; a card with no project, or a project key with no
  * graph ref, is left out.
  */
-export function cardPlacementsFromBoard(board: BoardCardsReader, telegramChatId: string): Array<{ card: ConversationRef; project: ConversationRef }> {
+export function cardPlacementsFromBoard(board: BoardCardsReader, telegramChatId: string, mayPresent: (conversationKey: string) => boolean = () => true): Array<{ card: ConversationRef; project: ConversationRef }> {
   const out: Array<{ card: ConversationRef; project: ConversationRef }> = [];
   for (const id of board.cardIds()) {
     const v = board.view(id);
-    if (!v || !v.card.created || !v.card.projectKey) continue;
+    if (!v || !v.card.created || !v.card.projectKey || !mayPresent(v.card.conversationKey)) continue;
     if (v.status === 'done' || v.status === 'archived' || v.status === 'removed') continue;
     const project = cosConversationRef(v.card.projectKey, telegramChatId);
     if (!project) continue;
@@ -63,4 +63,53 @@ export function projectSuggestionSources(loop: ProjectsReader, telegramChatId: s
     out.push({ key: nodeKey(ref), ref, title: p.title, children });
   }
   return out;
+}
+
+/**
+ * The Chief of Staff projects as the phone tree's Project labels (work-front-doors stage 2, "Mobile hierarchy
+ * routes"): each project's conversation, title, and the conversation key the Work page uses ("telegram:<topic>",
+ * "app:<key>"). A project whose conversation has no such key is left out.
+ */
+export function treeProjects(sources: Array<{ ref: ConversationRef; title: string }>): Array<{ ref: ConversationRef; title: string; conversationKey: string }> {
+  const out: Array<{ ref: ConversationRef; title: string; conversationKey: string }> = [];
+  for (const s of sources) {
+    const r = s?.ref;
+    const key = r?.platform === 'telegram' && Number.isSafeInteger(r.topicId) && r.topicId > 0 ? `telegram:${r.topicId}`
+      : r?.platform === 'app' && typeof r.conversationKey === 'string' && r.conversationKey ? `app:${r.conversationKey}` : null;
+    if (key && typeof s.title === 'string') out.push({ ref: r, title: s.title, conversationKey: key });
+  }
+  return out;
+}
+
+/** The slice of a projects-registry row this needs (an InitiativeTracker project satisfies it). */
+export interface RegistryProjectRow { title?: unknown; status?: unknown; kind?: unknown; telegramTopicId?: unknown }
+
+/**
+ * The projects registry as phone-tree projects: each active project bound to a Telegram topic, keyed
+ * "telegram:<topic>". Read-only; it creates no Chief of Staff tracking. A topic bound to more than one active
+ * project is left out (no guess), as is the excluded topic (the Chief of Staff conversation, the tree's root).
+ */
+export function registryTreeProjects(rows: readonly RegistryProjectRow[], telegramChatId: string, excludeTopicId: number | null = null): Array<{ ref: ConversationRef; title: string; conversationKey: string; source: 'registry' }> {
+  if (!telegramChatId) return [];
+  const byTopic = new Map<number, string[]>();
+  for (const row of rows) {
+    if (!row || (row.kind ?? 'project') !== 'project' || row.status !== 'active' || typeof row.title !== 'string' || !row.title.trim()) continue;
+    const raw = typeof row.telegramTopicId === 'number' ? String(row.telegramTopicId) : row.telegramTopicId;
+    if (typeof raw !== 'string' || !/^\d{1,15}$/.test(raw)) continue;
+    const topicId = Number(raw);
+    if (!Number.isSafeInteger(topicId) || topicId <= 1 || topicId === excludeTopicId) continue;
+    byTopic.set(topicId, [...(byTopic.get(topicId) ?? []), row.title]);
+  }
+  const out: Array<{ ref: ConversationRef; title: string; conversationKey: string; source: 'registry' }> = [];
+  for (const [topicId, titles] of byTopic) {
+    if (titles.length !== 1) continue;
+    out.push({ ref: { kind: 'conversation', platform: 'telegram', chatId: telegramChatId, topicId }, title: titles[0], conversationKey: `telegram:${topicId}`, source: 'registry' });
+  }
+  return out;
+}
+
+/** Chief of Staff projects first; a registry project adds only a conversation no tracked project holds. */
+export function mergeTreeProjects<T extends { conversationKey: string }>(tracked: readonly T[], registry: readonly T[]): T[] {
+  const seen = new Set(tracked.map((p) => p.conversationKey));
+  return [...tracked, ...registry.filter((p) => !seen.has(p.conversationKey) && (seen.add(p.conversationKey), true))];
 }

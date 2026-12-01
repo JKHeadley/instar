@@ -23,15 +23,18 @@ import os from 'node:os';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { installBuiltinSkills, installBrowserScripts, BROWSER_SCRIPT_NAMES, MACOS_BROWSER_SCRIPT_NAMES, BROWSER_CARE_SCRIPT_NAMES } from '../../src/commands/init.js';
-import { NORMAL_CHROME_BROWSER_SKILL_CONTENT, NORMAL_CHROME_BROWSER_SKILL_WINDOWS_APPENDIX, NORMAL_CHROME_BROWSER_WINDOWS_SECTION } from '../../src/data/builtinSkillContent.js';
+import { NORMAL_CHROME_BROWSER_SKILL_CONTENT, NORMAL_CHROME_BROWSER_SKILL_WINDOWS_APPENDIX, NORMAL_CHROME_BROWSER_WINDOWS_SECTION, NORMAL_CHROME_BROWSER_WINDOWS_BLANK_PAGE_HEADING, NORMAL_CHROME_BROWSER_WINDOWS_BLANK_PAGE_NOTE } from '../../src/data/builtinSkillContent.js';
 import { NORMAL_CHROME_BROWSER_SKILL_MARKER, NORMAL_CHROME_BROWSER_SKILL_V1_SHA256 } from '../../src/core/PostUpdateMigrator.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 
 const TEMPLATE_DIR = path.resolve(process.cwd(), 'src/templates/scripts/browser');
 /** The scripts pin the system python (macOS Command Line Tools; present on Linux CI images). */
 const HAS_PY = fs.existsSync('/usr/bin/python3');
-/** PP's reviewed v5, the file the Mama PC live test ran on 2026-10-21 (VERDICT: PASS). */
-const NATIVE_DRIVE_V5_SHA256 = '9bacd88a373fe524c31173906f6a667084031fd3e0b232de9b1db14bc0c99e0e';
+/**
+ * PP's reviewed v5 (Mama PC live test 2026-10-21, VERDICT: PASS) plus the occlusion fix and ERR page-not-rendering
+ * (spec normal-chrome-windows-occlusion; these bytes ran live on the Mama PC on 2026-11-19).
+ */
+const NATIVE_DRIVE_SHA256 = '5599050c0fc996bc3de6303d85a85aa5c7c41373207da7244959752e777afbdb';
 
 let tmp: string;
 beforeEach(() => { tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'instar-normal-chrome-')); });
@@ -109,6 +112,16 @@ describe('installBuiltinSkills — normal-chrome-browser', () => {
     expect(NORMAL_CHROME_BROWSER_SKILL_CONTENT).not.toContain('bridge-failed');
   });
 
+  it('every ERR token the Windows driver itself can emit is in the skill text, with its blank-page note', () => {
+    const driver = fs.readFileSync(path.join(TEMPLATE_DIR, 'native-drive.ps1'), 'utf-8');
+    const tokens = [...new Set([...driver.matchAll(/ERR ([a-z-]+)/g)].map(m => m[1]))];
+    expect(tokens).toContain('page-not-rendering');
+    for (const t of tokens) expect(NORMAL_CHROME_BROWSER_SKILL_CONTENT, t).toContain(`ERR ${t}`);
+    expect(NORMAL_CHROME_BROWSER_WINDOWS_SECTION).toContain(NORMAL_CHROME_BROWSER_WINDOWS_BLANK_PAGE_NOTE);
+    expect(NORMAL_CHROME_BROWSER_WINDOWS_BLANK_PAGE_NOTE.startsWith(NORMAL_CHROME_BROWSER_WINDOWS_BLANK_PAGE_HEADING)).toBe(true);
+    expect(NORMAL_CHROME_BROWSER_WINDOWS_BLANK_PAGE_NOTE).toContain('--disable-features=CalculateNativeWinOcclusion');
+  });
+
   it('the Windows appendix carries the marker, the Windows section and the Linux statement', () => {
     expect(NORMAL_CHROME_BROWSER_SKILL_WINDOWS_APPENDIX.startsWith('## Drivers by operating system')).toBe(true);
     expect(NORMAL_CHROME_BROWSER_SKILL_WINDOWS_APPENDIX).toContain(NORMAL_CHROME_BROWSER_WINDOWS_SECTION.trim());
@@ -146,10 +159,10 @@ describe('installBrowserScripts', () => {
     }
   });
 
-  it('ships native-drive.ps1 byte-identical to the live-tested v5 (no BOM, LF)', () => {
+  it('ships native-drive.ps1 byte-identical to the live-tested driver (no BOM, LF)', () => {
     installBrowserScripts(tmp);
     const bytes = fs.readFileSync(target('native-drive.ps1'));
-    expect(createHash('sha256').update(bytes).digest('hex')).toBe(NATIVE_DRIVE_V5_SHA256);
+    expect(createHash('sha256').update(bytes).digest('hex')).toBe(NATIVE_DRIVE_SHA256);
     expect(bytes.slice(0, 3).toString('hex')).not.toBe('efbbbf');
     expect(bytes.includes('\r\n')).toBe(false);
   });
@@ -191,6 +204,40 @@ describe('native-drive.ps1 — static checks on the live-tested bytes', () => {
     expect(launch).toContain('refused: ND_CHROME_FLAGS may only contain allowlisted flags');
   });
 
+  it('launch always adds the occlusion fix, and ND_CHROME_FLAGS cannot remove or override it', () => {
+    const launch = src.slice(src.indexOf("'launch' {"), src.indexOf("'attach' {"));
+    expect(src).toContain("$OcclusionFix = '--disable-features=CalculateNativeWinOcclusion'");
+    const args = launch.slice(launch.indexOf('$chromeArgs = @('), launch.indexOf(')', launch.indexOf('$chromeArgs = @(')));
+    expect(args).toContain('$OcclusionFix');
+    // The allowlist (same regex syntax in .NET and JS) refuses every --disable-features / --enable-features spelling.
+    const ok = new RegExp('^--(disable-extensions|start-maximized|new-window|window-size=\\d+,\\d+|window-position=-?\\d+,-?\\d+|lang=[A-Za-z-]+)$');
+    for (const f of ['--disable-features=Foo', '--enable-features=CalculateNativeWinOcclusion', '--disable-features=', '-disable-features=X', '/disable-features=X']) expect(ok.test(f), f).toBe(false);
+    expect(ok.test('--disable-extensions')).toBe(true);
+  });
+
+  it('attach warns when the bound Chrome lacks the fix; page reads name a blank site instead of returning Chrome UI', () => {
+    const attach = src.slice(src.indexOf("'attach' {"), src.indexOf("'target' {"));
+    expect(attach.indexOf('Save-Target $A1')).toBeLessThan(attach.indexOf('Test-OcclusionFix $bpid'));
+    expect(attach).toContain('[Console]::Error.WriteLine($OcclusionMissingWarning)');
+    expect(attach).not.toMatch(/Test-OcclusionFix[^\n]*Fail/);
+    const text = src.slice(src.indexOf("'text' {"), src.indexOf("'find' {"));
+    expect(text).toContain('if (-not (Get-PageDocument $t)) {');
+    expect(text).toContain("only Chrome''s own UI was read");
+    expect(src).toContain("$root = if ($scope -eq 'browser') { Get-TargetElement $t } else { Get-PageDocument $t }");
+    expect(src).toContain('$doc = Get-PageDocument $t');
+    const fn = src.slice(src.indexOf('function Get-PageDocument('), src.indexOf('# Search scope:'));
+    // Blank or new tab: the old answer; a site: one recheck after a second, then the named failure.
+    expect(fn.indexOf('if (-not $title) { return $null }')).toBeLessThan(fn.indexOf('Start-Sleep -Milliseconds 1000'));
+    expect(fn.indexOf('Start-Sleep -Milliseconds 1000')).toBeLessThan(fn.indexOf('Fail "ERR page-not-rendering'));
+    expect((fn.match(/Fail "ERR page-not-rendering: /g) || []).length).toBe(2);
+    expect((fn.match(/" 2\n/g) || []).length).toBe(2);
+    // The page title is page-supplied: control characters dropped, length cut, labelled in the message.
+    const title = src.slice(src.indexOf('function Get-PageTitle('), src.indexOf('function Get-PageDocument('));
+    expect(title).toContain("-replace '[\\x00-\\x1f\\x7f]', ''");
+    expect(title).toContain('if ($n.Length -gt 80)');
+    expect(fn).toContain('window title (page-supplied)');
+  });
+
   it('every PowerShell input wrapper checks the foreground before its Win32 input call (ordering within each body; SendInput itself is in the C# block)', () => {
     const body = (name: string) => {
       const start = src.indexOf(`function ${name}(`);
@@ -229,10 +276,10 @@ describe('native-drive.ps1 — static checks on the live-tested bytes', () => {
   });
 
   it('is pinned to the reviewed hash in the skill text and the manifest', () => {
-    expect(createHash('sha256').update(fs.readFileSync(path.join(TEMPLATE_DIR, 'native-drive.ps1'))).digest('hex')).toBe(NATIVE_DRIVE_V5_SHA256);
+    expect(createHash('sha256').update(fs.readFileSync(path.join(TEMPLATE_DIR, 'native-drive.ps1'))).digest('hex')).toBe(NATIVE_DRIVE_SHA256);
     const manifest = JSON.parse(fs.readFileSync(path.resolve(process.cwd(), 'scripts/blocking-decision-surfaces-baseline.json'), 'utf-8'));
     const entry = manifest.nonBlocking.find((e: { path: string }) => e.path === 'src/templates/scripts/browser/native-drive.ps1');
-    expect(entry?.sha256).toBe(NATIVE_DRIVE_V5_SHA256);
+    expect(entry?.sha256).toBe(NATIVE_DRIVE_SHA256);
   });
 });
 
@@ -591,7 +638,9 @@ case "$A" in
     RC_W=$(printf '%s' "$A" | grep -o "Test-Path -LiteralPath '[^']*rc.txt'" | head -1 | sed "s/Test-Path -LiteralPath '//; s/'$//")
     WD_U="$STUB_LAD/native-drive/$(printf '%s' "$RC_W" | tr '\\\\' '/' | sed 's#.*/native-drive/##; s#/rc.txt$##')"
     printf '%s' "$A" > "$STUB_DIR/registration.txt"
-    cp "$WD_U/runner.ps1" "$STUB_DIR/runner.copy"; cp "$WD_U/run.vbs" "$STUB_DIR/vbs.copy"; cp "$WD_U/stdin.txt" "$STUB_DIR/stdin.copy"
+    cp "$WD_U/runner.ps1" "$STUB_DIR/runner.copy"; cp "$WD_U/run.vbs" "$STUB_DIR/vbs.copy"
+    if test -e "$WD_U/stdin.txt"; then touch "$STUB_DIR/bridge-input-file-exists"; fi
+    if test -n "$IN"; then printf '%s' "$IN" | shasum -a 256 | cut -d' ' -f1 > "$STUB_DIR/controller-input.hash"; fi
     case "$(cat "$WD_U/runner.ps1")" in *'"canfocus"'*) RC="\${STUB_CANFOCUS_RC:-0}";; *) RC="\${STUB_RC:-0}";; esac
     printf '4242\\r\\n' > "$WD_U/pid.txt"; printf 'bridged driver output\\r\\n' > "$WD_U/out.txt"; printf 'bridged driver stderr\\r\\n' > "$WD_U/err.txt"; printf '%s\\r\\n' "$RC" > "$WD_U/rc.txt"
     exit 0;;
@@ -633,6 +682,22 @@ esac`;
   -w) printf '%s' "$2" | sed 's#^/#C:\\\\#; s#/#\\\\#g';;
   -u) printf '%s' "$2" | sed 's#^C:\\\\Users\\\\op\\\\AppData\\\\Local#${lad}#; s#\\\\#/#g';;
 esac`);
+    });
+
+    it('requires the expected host and origin before sending input to a native file picker', () => {
+      const file = 'C:\\Users\\op\\fixture.txt';
+      for (const command of [['pickfile', file, 'Browse', 'Case 42'], ['cancelpicker']]) {
+        const missing = nd(command);
+        expect(missing.status).toBe(64);
+        expect(missing.stderr).toContain('file picker commands require ND_EXPECT_HOST');
+        const wrongPort = nd(command, { ND_EXPECT_HOST: 'example.com', ND_EXPECT_ORIGIN: 'https://example.com:8443' });
+        expect(wrongPort.status).toBe(64);
+        const wrong = nd(command, { STUB_SESSION: '1', ND_EXPECT_HOST: 'example.com', ND_EXPECT_ORIGIN: 'https://example.com', STUB_URL: 'example.com.attacker.test' });
+        expect(wrong.status).toBe(2);
+        expect(wrong.stderr).toContain('ERR expected-host-mismatch');
+        const allowed = nd(command, { STUB_SESSION: '1', ND_EXPECT_HOST: 'example.com', ND_EXPECT_ORIGIN: 'https://example.com', STUB_URL: 'example.com/path' });
+        expect(allowed.status).toBe(0);
+      }
     });
 
     it('refuses to run without wslpath (ERR wsl-only, exit 2): Git Bash is untested', () => {
@@ -808,7 +873,7 @@ esac`);
       expect(ok.stdout).toContain('native-drive.ps1 invoke Sign in');
     });
 
-    it('in Windows session 0 runs the driver through the interactive-session bridge: hidden runner, stdin file for a secret, output and exit code relayed, work folder deleted', () => {
+    it('in Windows session 0 passes secret input through a private pipe without creating a bridge input file', () => {
       const r = nd(['typesecretedit', '1'], { STUB_SESSION: '0', STUB_RC: '0' }, 'p@ss"w0rd\n');
       expect(r.status).toBe(0);
       expect(r.stdout.trim()).toBe('bridged driver output');
@@ -821,7 +886,10 @@ esac`);
       const runner = fs.readFileSync(path.join(stubDir, 'runner.copy'), 'utf-8');
       expect(runner).toContain("$env:ND_STATE_FILE = 'C:\\Users\\op\\AppData\\Local\\native-drive\\instar-");
       expect(runner).toContain(`'"typesecretedit"','"1"'`);
-      expect(runner).toContain('-WindowStyle Hidden -PassThru -RedirectStandardInput');
+      expect(registration).toContain('NamedPipeServerStream');
+      expect(registration).toContain('SetAccessRuleProtection($true, $false)');
+      expect(runner).toContain('NamedPipeClientStream');
+      expect(runner).toContain('$start.RedirectStandardInput = $true');
       expect(runner).toContain('-RedirectStandardOutput');
       expect(runner).toContain('-RedirectStandardError');
       expect(runner.indexOf("pid.txt")).toBeLessThan(runner.indexOf('$p.WaitForExit()')); // pid recorded before the wait
@@ -830,16 +898,23 @@ esac`);
       expect(runner).not.toContain('-Wait'); // Start-Process -Wait waits on descendants (Chrome) and never returned for launch
       expect(runner).not.toContain('p@ss');
       expect(fs.readFileSync(path.join(stubDir, 'vbs.copy'), 'utf-8')).toContain(', 0, True');
-      expect(fs.readFileSync(path.join(stubDir, 'stdin.copy'), 'utf-8')).toBe('p@ss"w0rd\r\n');
-      // The per-run work folder (and the secret file in it) is gone.
+      expect(fs.existsSync(path.join(stubDir, 'bridge-input-file-exists'))).toBe(false);
+      expect(fs.readFileSync(path.join(stubDir, 'controller-input.hash'), 'utf-8').trim())
+        .toBe(createHash('sha256').update('p@ss"w0rd').digest('hex'));
+      // The per-run work folder is gone.
       expect(fs.readdirSync(path.join(lad, 'native-drive', `instar-${agentTag()}`, 'bridge'))).toEqual([]);
       expect(logRows().pop()).toMatchObject({ via: 'bridge', cmd: 'typesecretedit', exit: 0 });
     });
 
-    it('keeps a secret that has no trailing newline (printf %s) when carrying it through the bridge', () => {
+    it('keeps a secret that has no trailing newline when the Linux UUID source is unavailable', () => {
+      stub('cat', `if [ "$1" = /proc/sys/kernel/random/uuid ]; then exit 1; fi
+exec /bin/cat "$@"`);
+      stub('uuidgen', 'echo 0C650C54-A4F1-4598-A03E-F596A1F2772A');
       const r = nd(['typesecret'], { STUB_SESSION: '0' }, 'no-newline-secret');
-      expect(r.status).toBe(0);
-      expect(fs.readFileSync(path.join(stubDir, 'stdin.copy'), 'utf-8')).toBe('no-newline-secret\r\n');
+      expect(r.status, r.stderr).toBe(0);
+      expect(fs.existsSync(path.join(stubDir, 'bridge-input-file-exists'))).toBe(false);
+      expect(fs.readFileSync(path.join(stubDir, 'controller-input.hash'), 'utf-8').trim())
+        .toBe(createHash('sha256').update('no-newline-secret').digest('hex'));
     });
 
     it('a bridged run that never reports is an UNKNOWN outcome (ERR bridge-timeout), the task is stopped, and the folder is removed', () => {
@@ -1203,9 +1278,21 @@ esac`);
         }
       }
       nd(['typesecret'], { STUB_SESSION: '0' }, 'x');
-      expect(fs.readFileSync(path.join(stubDir, 'stdin.copy'), 'utf-8')).toBe('x\r\n');
+      expect(fs.existsSync(path.join(stubDir, 'bridge-input-file-exists'))).toBe(false);
+      expect(fs.readFileSync(path.join(stubDir, 'controller-input.hash'), 'utf-8').trim())
+        .toBe(createHash('sha256').update('x').digest('hex'));
       const direct = nd(['typesecret'], { STUB_SESSION: '1' }, 'p@ss');
       expect(direct.stdout).toContain('STDIN=[p@ss]'); // the direct route feeds the one line it read
+    });
+
+    it('refuses an embedded NUL without stripping it or buffering a NUL-heavy input', () => {
+      for (const input of ['fixture\0input\n', 'fixture' + '\0'.repeat(16384)]) {
+        const result = nd(['typesecretedit', '1'], { STUB_SESSION: '0' }, input);
+        expect(result.status).toBe(64);
+        expect(result.stderr).toContain('secret input contains a NUL byte');
+        expect(result.stderr).not.toContain('fixture');
+        expect(fs.existsSync(path.join(stubDir, 'registration.txt'))).toBe(false);
+      }
     });
 
     it('command names are canonicalized and allowlisted: LAUNCH gets the launch checks, an unknown command is refused', () => {
@@ -1334,14 +1421,15 @@ esac`);
       const ok = nd(['target'], { STUB_SESSION: '1', STUB_SURVIVOR: 'gone' });
       expect(ok.status).toBe(0);
       expect(fs.existsSync(survivor)).toBe(false);
+      // The timed wait was checked above; these status probes use the immediate path.
       // a start-less record is decided by the probe (a process newer than the record is gone; the stub says alive)
       fs.writeFileSync(survivor, `4242 - ${Math.floor(Date.now() / 1000) - 1000}\n`);
-      expect(nd(['target'], { STUB_SESSION: '1', STUB_SURVIVOR: 'alive', ND_LOCK_WAIT: '1' }).status).toBe(2);
+      expect(nd(['target'], { STUB_SESSION: '1', STUB_SURVIVOR: 'alive', ND_LOCK_WAIT: '0' }).status).toBe(2);
       expect(nd(['target'], { STUB_SESSION: '1', STUB_SURVIVOR: 'gone' }).status).toBe(0);
       expect(fs.existsSync(survivor)).toBe(false);
       // a record WITH a start time does not expire: identity is checked
       fs.writeFileSync(survivor, `4242 133000000000000000 ${Math.floor(Date.now() / 1000) - 1000}\n`);
-      expect(nd(['target'], { STUB_SESSION: '1', STUB_SURVIVOR: 'alive', ND_LOCK_WAIT: '1' }).status).toBe(2);
+      expect(nd(['target'], { STUB_SESSION: '1', STUB_SURVIVOR: 'alive', ND_LOCK_WAIT: '0' }).status).toBe(2);
       SafeFsExecutor.safeRmSync(survivor, { force: true, operation: 'tests/unit/normal-chrome-browser-skill.test.ts' });
     });
 
@@ -1377,7 +1465,7 @@ esac`);
       fs.writeFileSync(path.join(left, 'pid.txt'), '5151\r\n');
       fs.writeFileSync(path.join(left, 'pidstart.txt'), '133000000000000001\r\n');
       fs.writeFileSync(path.join(left, 'verdict.txt'), 'driver-still-running\r\n');
-      const r = nd(['target'], { STUB_SESSION: '1', STUB_SURVIVOR: 'alive', ND_LOCK_WAIT: '1' });
+      const r = nd(['target'], { STUB_SESSION: '1', STUB_SURVIVOR: 'alive', ND_LOCK_WAIT: '0' });
       expect(r.status).toBe(2);
       expect(r.stderr).toContain('outlived its timeout');
       expect(fs.readFileSync(survivor, 'utf-8')).toMatch(/^5151 133000000000000001 \d+\n$/);
@@ -1393,7 +1481,7 @@ esac`);
       expect(nd(['target'], { STUB_SESSION: '1', STUB_SURVIVOR: 'alive' }).status).toBe(0);
       expect(fs.existsSync(survivor)).toBe(false);
       SafeFsExecutor.safeRmSync(path.join(left, 'rc.txt'), { force: true, operation: 'tests/unit/normal-chrome-browser-skill.test.ts' });
-      expect(nd(['target'], { STUB_SESSION: '1', STUB_SURVIVOR: 'alive', ND_LOCK_WAIT: '1' }).status).toBe(2);
+      expect(nd(['target'], { STUB_SESSION: '1', STUB_SURVIVOR: 'alive', ND_LOCK_WAIT: '0' }).status).toBe(2);
       expect(fs.existsSync(survivor)).toBe(true);
       // the registration writes the verdict file
       nd(['target'], { STUB_SESSION: '0', STUB_SURVIVOR: 'gone' });
@@ -1455,7 +1543,7 @@ esac`);
       child.kill('SIGTERM');
       await new Promise<void>(resolve => child.on('exit', () => resolve()));
       expect(fs.existsSync(path.join(root, folders[0]))).toBe(true); // the folder stays as the marker
-      expect(fs.readFileSync(path.join(root, folders[0], 'stdin.txt'), 'utf-8')).toBe('');
+      expect(fs.existsSync(path.join(root, folders[0], 'stdin.txt'))).toBe(false);
       expect(fs.readFileSync(path.join(home, '.instar', 'state', 'native-drive', 'survivor'), 'utf-8')).toMatch(/^4242 - \d+\n$/);
       expect(fs.readFileSync(path.join(home, '.instar', 'state', 'native-drive', 'unknown-outcome'), 'utf-8')).toContain('click interrupted'); // an interrupted input latches
       expect(fs.existsSync(path.join(home, '.instar', 'state', 'native-drive', 'lock.d'))).toBe(false); // the lock is released

@@ -198,6 +198,8 @@ const AGGREGATE_WINDOW_MS = 10 * 60 * 1000;
 const LOG_BUFFER_MAX = 1000;
 const RECENT_REFUSALS_MAX = 50;
 const STARVED_WINDOW_THRESHOLD_MS = 1000;
+/** lease-lapse-deferred-role-restart — 120 gauge windows of 5 s = 10 minutes of event-loop history. */
+const EVENT_LOOP_RING_ENTRIES = 120;
 
 /** The ownership store surface WriteAdmission consumes (§3.2): the one-time
  *  boot-warm scan + the interface-level onCommit hook (round-2 S4). */
@@ -218,6 +220,7 @@ export class WriteAdmission {
   private histogram: IntervalHistogram | null = null;
   private gaugeTimer: NodeJS.Timeout | null = null;
   private starvedWindows: number[] = [];
+  private gaugeRing: Array<{ atMs: number; maxMs: number; p99Ms: number }> = [];
   private lastGauge: { p50: number; p99: number; max: number } = { p50: 0, p99: 0, max: 0 };
 
   constructor(deps: WriteAdmissionDeps, ownershipStore?: AdmissionOwnershipStore | null) {
@@ -583,9 +586,37 @@ export class WriteAdmission {
     if (this.lastGauge.max >= STARVED_WINDOW_THRESHOLD_MS) {
       this.starvedWindows.push(this.d.now?.() ?? Date.now());
     }
+    // lease-lapse-deferred-role-restart §2.3 — bounded per-window history, filled before the reset,
+    // so a lapse record written minutes later can still read the window that held a stall.
+    this.gaugeRing.push({ atMs: this.d.now?.() ?? Date.now(), maxMs: this.lastGauge.max, p99Ms: this.lastGauge.p99 });
+    if (this.gaugeRing.length > EVENT_LOOP_RING_ENTRIES) this.gaugeRing.shift();
     const dayAgo = (this.d.now?.() ?? Date.now()) - 24 * 60 * 60 * 1000;
     this.starvedWindows = this.starvedWindows.filter((t) => t >= dayAgo);
     h.reset();
+  }
+
+  /**
+   * lease-lapse-deferred-role-restart §2.3 — event-loop delay over [sinceMs, now] from the window ring.
+   * `maxWindowP99Ms` is the largest per-window p99 (a true interval p99 cannot be derived from window
+   * summaries). `lastWindowEndAt` and `unsampledFromMs` say which part of the interval no completed
+   * window covers yet, so a missing window is never read as a calm loop.
+   */
+  eventLoopWindowSince(sinceMs: number): { status: 'ok' | 'not-covered'; maxMs: number | null; maxWindowP99Ms: number | null; ringStartAt: number | null; lastWindowEndAt: number | null; unsampledFromMs: number | null } {
+    const ring = this.gaugeRing;
+    const ringStartAt = ring.length ? ring[0].atMs - 5000 : null;
+    const lastWindowEndAt = ring.length ? ring[ring.length - 1].atMs : null;
+    const now = this.d.now?.() ?? Date.now();
+    const unsampledFromMs = lastWindowEndAt !== null && now - lastWindowEndAt > 5000 ? lastWindowEndAt : (lastWindowEndAt === null ? sinceMs : null);
+    if (ringStartAt === null || ringStartAt > sinceMs) {
+      return { status: 'not-covered', maxMs: null, maxWindowP99Ms: null, ringStartAt, lastWindowEndAt, unsampledFromMs };
+    }
+    let maxMs = 0; let maxP99 = 0;
+    for (const w of ring) {
+      if (w.atMs < sinceMs) continue;
+      if (w.maxMs > maxMs) maxMs = w.maxMs;
+      if (w.p99Ms > maxP99) maxP99 = w.p99Ms;
+    }
+    return { status: 'ok', maxMs, maxWindowP99Ms: maxP99, ringStartAt, lastWindowEndAt, unsampledFromMs };
   }
 
   eventLoopStats(): { p50: number; p99: number; max: number; starvedWindows24h: number } {

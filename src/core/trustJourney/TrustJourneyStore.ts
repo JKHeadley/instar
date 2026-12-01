@@ -28,7 +28,11 @@ export const TRUST_READER_VERSION = 1;
 export const TRUST_RECORD_TYPES = ['request', 'request-status', 'receipt', 'acceptance-sent', 'acceptance', 'acceptance-withdrawn', 'consumption', 'change', 'legacy-grant', 'action-approval', 'dispatch',
   // Approving from the Instar app (docs/specs/app-trust-approval.md): a device's acceptance, its
   // withdrawal, an accepted device's approval of a new device, and the outcome of an applied raise.
-  'device-acceptance', 'device-acceptance-withdrawn', 'device-approval', 'apply-outcome'] as const;
+  'device-acceptance', 'device-acceptance-withdrawn', 'device-approval', 'apply-outcome',
+  // Delivery metadata only: an older reader's schema rejects this unknown record type and its
+  // fold has no matching case. The original request and approval checks remain valid; no grant,
+  // acceptance or consumption meaning changes, so this does not raise minReader.
+  'request-carrier'] as const;
 export type TrustRecordType = typeof TRUST_RECORD_TYPES[number];
 
 /** A change the person can approve, as structured data the server renders and hashes. */
@@ -103,6 +107,15 @@ export interface DeviceApprovalRecord {
   disclosureHash: string;
   expiresAt: string;
   at: string;
+}
+
+/** A device delivery marker, bound to an existing immutable request rather than replacing it. */
+interface RequestCarrierRecord {
+  requestId: string;
+  principal: string;
+  proposalHash: string;
+  expiresAt: string;
+  adapter: 'device';
 }
 
 /** What happened after a consumption: written once the apply returns. A consumption without one is `unknown`. */
@@ -246,6 +259,10 @@ export class TrustJourneyStore {
   /** Each own request's epoch, kept apart from the record so a re-written card never carries it. */
   private requestEpochs = new Map<string, number | null>();
   private peerRequestCodes = new Set<string>();
+  // Keep raw base/card records above for chat receipt verification. Markers may arrive first,
+  // but are never requests themselves. Keep each marker so a mismatched one cannot shadow a
+  // matching one merely because replication presented it later.
+  private requestCarriers = new Map<string, RequestCarrierRecord[]>();
   private receiptsByKey = new Map<string, Receipt>();
   private consumedReceiptKeys = new Set<string>();
   /** Used state from consumption records, independent of load order (a consumption may fold first). */
@@ -373,14 +390,33 @@ export class TrustJourneyStore {
     const epoch = this.foldAll ? null : keyEpoch(recordKey);
     switch (r.recordType) {
       case 'request': {
-        // The card record (with its message id) wins over the first write, in any load order; the
-        // earlier epoch of the two governs (a request outside the run stays outside).
+        // SEC-141: a request's change and proposal hash are fixed by the first record seen for it. A
+        // later record may add the card's message and chat ids, and only when it names the same hash;
+        // it can never replace what the request would change, and a mismatched record changes nothing
+        // (not even the request's epoch).
         const id = r.requestId as string;
         const prev = this.requests.get(id);
+        if (prev && r.proposalHash !== prev.proposalHash) break;
+        // The card record (with its message id) wins over the first write, in any load order; the
+        // earlier epoch of the two governs (a request outside the run stays outside).
         const pe = this.requestEpochs.get(id);
         this.requestEpochs.set(id, prev ? (pe === null || pe === undefined || epoch === null ? null : Math.min(pe, epoch)) : epoch);
         if (prev && prev.cardMessageId && !r.cardMessageId) break;
+        if (prev) {
+          this.requests.set(id, { ...prev, cardMessageId: (r.cardMessageId as string) ?? prev.cardMessageId, cardChatId: (r.cardChatId as string) ?? prev.cardChatId });
+          break;
+        }
         this.requests.set(id, { ...(r as unknown as RequestRecord), change: r.change as TrustChange, summary: (r.summary as string[]) ?? [] });
+        break;
+      }
+      case 'request-carrier': {
+        // Own records only (peers return above): delivery metadata for a device-delivered request.
+        if (r.adapter !== 'device' || !str(r.requestId) || !str(r.principal)
+          || !str(r.proposalHash) || !str(r.expiresAt, 40)) break;
+        const carriers = this.requestCarriers.get(r.requestId) ?? [];
+        carriers.push({ requestId: r.requestId, principal: r.principal,
+          proposalHash: r.proposalHash, expiresAt: r.expiresAt, adapter: 'device' });
+        this.requestCarriers.set(r.requestId, carriers);
         break;
       }
       case 'receipt': this.receiptsByKey.set(r.uniqueKey as string, r as unknown as Receipt); break;
@@ -461,15 +497,21 @@ export class TrustJourneyStore {
     const status = this.consumedRequestIds.has(r.requestId) ? 'consumed' : (this.closedRequests.get(r.requestId) ?? r.status);
     return status === r.status ? r : { ...r, status };
   }
+  /** Delivery metadata cannot replace request contents or supersede confirmed chat evidence. */
+  private withCarrier<T extends RequestRecord>(r: T): T {
+    const matches = !r.cardMessageId && this.requestCarriers.get(r.requestId)?.some((c) =>
+      c.principal === r.principal && c.proposalHash === r.proposalHash && c.expiresAt === r.expiresAt);
+    return matches && r.adapter !== 'device' ? { ...r, adapter: 'device' } : r;
+  }
   private requestInRun(id: string) { return this.inRun(this.requestEpochs.get(id) ?? null); }
   private runRequests() { return [...this.requests.values()].filter((r) => this.requestInRun(r.requestId)); }
-  request(id: string) { const r = this.requests.get(id); return r && this.requestInRun(id) ? this.withStatus(r) : null; }
+  request(id: string) { const r = this.requests.get(id); return r && this.requestInRun(id) ? this.withStatus(this.withCarrier(r)) : null; }
   /** An own request from any run: only to tell the owner it was made earlier (decision 6). */
-  requestAnyRun(id: string) { const r = this.requests.get(id); return r ? this.withStatus(r) : null; }
+  requestAnyRun(id: string) { const r = this.requests.get(id); return r ? this.withStatus(this.withCarrier(r)) : null; }
   /** True when a record from another machine closed or used this request (decision 7, the honest denial line). */
   requestNarrowedByPeer(id: string) { return this.peerNarrowedRequests.has(id) && !this.consumptionByRequest.has(id); }
-  openRequests() { return this.runRequests().map((r) => this.withStatus(r)).filter((r) => r.status === 'open'); }
-  allRequests() { return this.runRequests().map((r) => this.withStatus(r)); }
+  openRequests() { return this.allRequests().filter((r) => r.status === 'open'); }
+  allRequests() { return this.runRequests().map((r) => this.withStatus(this.withCarrier(r))); }
   requestByCode(code: string) { return this.openRequests().find((r) => r.code === code) ?? null; }
   requestByCard(adapter: AdapterKind, cardMessageId: string) { const r = this.runRequests().find((x) => x.adapter === adapter && x.cardMessageId === cardMessageId); return r ? this.withStatus(r) : null; }
   /** An own request from any run with this card (for the "made earlier" line). */

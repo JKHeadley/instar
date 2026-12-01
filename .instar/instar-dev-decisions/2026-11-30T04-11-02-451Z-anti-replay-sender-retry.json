@@ -1,0 +1,171 @@
+{
+  "ts": "2026-11-30T04:11:02.451Z",
+  "slug": "anti-replay-sender-retry",
+  "headCommit": "c44f91b96ae7378f4ab64620ce5da6ae0fb2f89b",
+  "suggestedTier": 2,
+  "declaredTier": 2,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "safety-invariant proximity: src/server/DesktopMeshStreamRelay.ts matches relay / delivery path"
+  ],
+  "belowFloor": false,
+  "files": 8,
+  "loc": 72,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/machine.ts",
+      "src/commands/server.ts",
+      "src/messaging/MessageRouter.ts",
+      "src/server/AgentServer.ts",
+      "src/server/DesktopMeshBroker.ts",
+      "src/server/DesktopMeshStreamRelay.ts",
+      "src/server/desktopPeerRopeFetch.ts",
+      "src/server/machineAuth.ts"
+    ],
+    "addedLines": 50,
+    "deletedLines": 22
+  },
+  "causalAutopsy": null,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "one retry inside a single caller-driven send, never a loop: at most once per call, within the call's own time budget, only on a receiver signature bound to that attempt; no timer, notice, spawn or restart added"
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "authentication and cross-machine request signing: receiver signs sequence refusals, all 20 senders retry once through one helper; review-2 fixes",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-11-30T04-08-12-332Z-anti-replay-sender-retry-651e9835.json",
+      "hash": "639902dae1e5376f90f4d04adb5d9dd46a9cd594",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/anti-replay-sender-retry.md",
+      "hash": "0d562d8db17504365ee383d1cb38c10a0747bbd0",
+      "stagedHash": "0d562d8db17504365ee383d1cb38c10a0747bbd0"
+    },
+    "spec": {
+      "path": "docs/specs/anti-replay-sender-retry.md",
+      "hash": "046d7ea70fbb1e9058e3217b3115ad0def0f9dbf",
+      "stagedHash": "046d7ea70fbb1e9058e3217b3115ad0def0f9dbf",
+      "staged": true,
+      "convergenceReport": {
+        "path": "docs/specs/reports/anti-replay-sender-retry-convergence.md",
+        "stagedHash": "494588c4192d6a53ec86b45ae844820904cc0477"
+      }
+    },
+    "template": "a33b7e354c2b936bb350305efddc4de1f6e1d658",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 220
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 761
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 281
+      },
+      "4. Signal vs authority compliance": {
+        "present": true,
+        "chars": 304
+      },
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 144
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 1574
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 432
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 434
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 223
+      },
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 37
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 153
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 2764
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/commands/machine.ts",
+        "added": 2,
+        "deleted": 2,
+        "baseBlob": "8cd613c85041c78c5fdda54815538b11b7dabc60",
+        "stagedBlob": "1304d691ab488b2345a320db741b325640cf10c1"
+      },
+      {
+        "path": "src/commands/server.ts",
+        "added": 5,
+        "deleted": 5,
+        "baseBlob": "2ada9f6592cd1a72b61c58bcc61cb201d45b1421",
+        "stagedBlob": "b54cc31cfb68d78b8544ebf8209da1192cebe49a"
+      },
+      {
+        "path": "src/messaging/MessageRouter.ts",
+        "added": 2,
+        "deleted": 2,
+        "baseBlob": "62fb9903d56b6cc164c5d66971bbe1b89ad78d31",
+        "stagedBlob": "cf9d583d68df8b8c2522bf481af44d52b322daaf"
+      },
+      {
+        "path": "src/server/AgentServer.ts",
+        "added": 5,
+        "deleted": 5,
+        "baseBlob": "a88bfede5a377b7420a1d4dc8681185edbb2cd09",
+        "stagedBlob": "3fa5472cf49a899b8626117f18b9a82e7f1cf2a4"
+      },
+      {
+        "path": "src/server/DesktopMeshBroker.ts",
+        "added": 3,
+        "deleted": 2,
+        "baseBlob": "5ce9ca51bb0913d1c00ea06952c6b7d518b8745e",
+        "stagedBlob": "3d2d1f12fb203ebc5f1f037d80751a40100b330e"
+      },
+      {
+        "path": "src/server/DesktopMeshStreamRelay.ts",
+        "added": 2,
+        "deleted": 2,
+        "baseBlob": "d3e06d8435350cf4af729abca686123cb18865e0",
+        "stagedBlob": "0b596b6d05f450fc8bda54a3f577d939624761db"
+      },
+      {
+        "path": "src/server/desktopPeerRopeFetch.ts",
+        "added": 6,
+        "deleted": 2,
+        "baseBlob": "7b941cc1767acc2e18e928d9db9f2640fa93fb52",
+        "stagedBlob": "7094de02d9cb3b0bc286a0d2081979d68f72b3e0"
+      },
+      {
+        "path": "src/server/machineAuth.ts",
+        "added": 25,
+        "deleted": 2,
+        "baseBlob": "36811581ddc29bf85ad564a6e8e97b3a81b1e533",
+        "stagedBlob": "27a15df6cb2e143c899b8baf9bf26b7e5762d89b"
+      }
+    ]
+  }
+}

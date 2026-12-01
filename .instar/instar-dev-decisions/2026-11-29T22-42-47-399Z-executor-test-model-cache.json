@@ -1,0 +1,73 @@
+{
+  "ts": "2026-11-29T22:42:47.399Z",
+  "slug": "executor-test-model-cache",
+  "headCommit": "cd85b203492bfd529a1acb3896e6778e88c6d727",
+  "suggestedTier": 1,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 2,
+  "loc": 35,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/feedback-factory/execute/FeedbackExecutorService.ts",
+      "src/feedback-factory/execute/executePolicy.ts"
+    ],
+    "addedLines": 30,
+    "deletedLines": 5
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Adds one read-only path (the pinned test-model cache) to the fixer's check sandbox; a revert undoes it, no state.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-11-29T22-42-15-775Z-executor-test-model-cache-4e7af4d2.json",
+      "hash": "92f4f0fbe90d61e4ad8b4cb18f7b587b5f34b079",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/executor-test-model-cache.md",
+      "hash": "1800853b7ae0fb2f5dfbb8e89161bb4c3f9bd9e3",
+      "stagedHash": "1800853b7ae0fb2f5dfbb8e89161bb4c3f9bd9e3"
+    },
+    "spec": null,
+    "template": "a33b7e354c2b936bb350305efddc4de1f6e1d658",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "Second-pass review": {
+        "present": true,
+        "chars": 837
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/feedback-factory/execute/FeedbackExecutorService.ts",
+        "added": 10,
+        "deleted": 3,
+        "baseBlob": "f446eac76b246f5cad36637f70e3260184ba4caf",
+        "stagedBlob": "0e18b1304ca5a8fa439fdd0c824878c9a391442d"
+      },
+      {
+        "path": "src/feedback-factory/execute/executePolicy.ts",
+        "added": 20,
+        "deleted": 2,
+        "baseBlob": "006ce1aaba1e75853ea90df2d377ff288704af98",
+        "stagedBlob": "037101e7e4298d9e2e7d7b12ccb0449749fa9d4e"
+      }
+    ]
+  }
+}

@@ -16,7 +16,7 @@
  */
 import crypto from 'node:crypto';
 import {
-  reduceGraph, GraphProjection, nodeKey, validateNodeRef, moveEligibility,
+  reduceGraph, GraphProjection, nodeKey, validateNodeRef, moveEligibility, encodeRouteRef,
   type GraphEvent, type ConversationSource, type ConversationRef, type EffortRef, type NodeRef, type ProjectionItem, type PartialReason,
 } from './conversationGraph.js';
 
@@ -37,6 +37,12 @@ export interface GraphReadSource {
   /** The flat conversation inventory: exact list id and machine. */
   conversations(): ConversationSource[];
   unavailableConversations?(): ConversationRef[];
+  /** Exact project assignment for each visible conversation, including affirmative nulls. */
+  /**
+   * `registryProjects`: the conversation keys of this response's projects-registry projects (from the same project
+   * list the tree places), so membership and project rows come from one read of the registry.
+   */
+  treeProjectMembership?(refs: readonly ConversationRef[], registryProjects?: ReadonlySet<string>): ReadonlyMap<string, TreeProjectMembership> | null;
   /** Effort titles (EffortHeaderStore); null when absent or forgotten. */
   effortTitle(effort: EffortRef): string | null;
   headerMetadata?(effort: EffortRef): {version:number;forgotten:boolean}|null;
@@ -57,6 +63,56 @@ export interface GraphReadSource {
 
 /** At most this many proposed card conversations on one effort's page. */
 export const MAX_PROPOSED_CARDS = 50;
+
+/** The phone's tree read (work-front-doors stage 2; hierarchy v3 §7.1, §7.4). */
+export const TREE_MAX_DEPTH = 4;
+export const TREE_CHILD_LIMIT = 20;
+export const TREE_NODE_BUDGET = 400;
+
+/**
+ * A tracked project the tree may label an effort with: its conversation, the project's title and the
+ * conversation key the Work page and `GET /mobile/work/projects` use for it.
+ */
+export type TreeProjectMembership = string | null | { projectConversationKey: string; parentNodeKey: string };
+
+export interface TreeProject {
+  ref: ConversationRef; title: string; conversationKey: string;
+  /**
+   * 'registry': the project comes from the projects registry (an active project bound to this Telegram topic), not
+   * from Chief of Staff tracking. Such a project is optional: when its conversation is not in the viewer's tree, or
+   * the owner has put it in a group, it is left out rather than making the whole placement incomplete.
+   */
+  source?: 'registry';
+}
+
+/** One node of the phone tree: the projection item, flattened for a phone, with its children nested. */
+export interface TreeNode {
+  ref: NodeRef;
+  /** The route form of `ref` (base64url canonical JSON), ready for `/mobile/conversation-graph/nodes/:ref`. */
+  routeRef: string;
+  title: string;
+  kind: ProjectionItem['kind'];
+  role: ProjectionItem['role'];
+  placedBy?: ProjectionItem['placedBy'];
+  state?: 'unavailable';
+  source?: ProjectionItem['source'];
+  sourceFreshness: string | null;
+  visibleChildCount: number;
+  /** Efforts only, and only when the viewer may see that conversation. */
+  frontDoor?: ConversationRef;
+  /** Efforts only, when the projects could be read and this effort holds a tracked project's conversation. */
+  project?: { title: string; conversationKey: string };
+  /** Visible conversations below this project node, excluding its own conversation. */
+  descendantConversationCount?: number;
+  projectConversationKey?: string;
+  children?: TreeNode[];
+  /** False when the children shown are not all of them (depth, per-node or response limit): open the node for the rest. */
+  childrenComplete?: boolean;
+  /** Card conversations proposed here from the card record (work-front-doors §3.2), as on the node read. */
+  proposed?: TreeNode[];
+  /** Present (false) only when the response limit cut this effort's proposals: open the node for all of them. */
+  proposedComplete?: false;
+}
 
 export interface GraphViewer {
   principalKey: string;
@@ -188,27 +244,7 @@ export class ConversationGraphReadModel {
       ? { eligible: false, reason: 'chief-of-staff-is-root' }
       : moveEligibility(this.source.certifiedEvents(), {verify:event=>this.source.verify(event)}, valid, null, this.source.now().toISOString());
     const header = valid.kind === 'effort' ? this.source.headerMetadata?.(valid) : null;
-    // A card's conversation, unplaced, whose project's conversation sits directly in this effort: proposed here.
-    // Visibility is the projection's (the viewer filter already ran); an owner placement anywhere wins.
-    const proposed: ProjectionItem[] = [];
-    if (valid.kind === 'effort' && this.source.cardPlacements) {
-      const here = nodeKey(valid);
-      const seen = new Set<string>();
-      for (const cp of this.source.cardPlacements()) {
-        if (proposed.length >= MAX_PROPOSED_CARDS) break;
-        const cardKey = nodeKey(cp.card);
-        if (seen.has(cardKey) || graph.parentOf.get(cardKey)) continue;
-        // Both ends of the link are checked (spec §4.4): a project conversation the viewer may not see is never
-        // revealed through a card that points at it.
-        if (!projection.has(cp.project)) continue;
-        const projectParent = graph.parentOf.get(nodeKey(cp.project));
-        if (!projectParent || nodeKey(projectParent) !== here) continue;
-        const item = projection.item(cp.card);
-        if (!item) continue;
-        seen.add(cardKey);
-        proposed.push(item);
-      }
-    }
+    const proposed = valid.kind === 'effort' ? this.proposedFor(valid, graph, projection) : [];
     return {
       status: 200,
       body: {
@@ -230,6 +266,231 @@ export class ConversationGraphReadModel {
         }} : {}),
       },
     };
+  }
+
+  /**
+   * The phone's tree (work-front-doors stage 2, "Mobile hierarchy routes"; hierarchy v3 §7.4): the viewer's root
+   * efforts, paged like the Overview but without its five-row cut, each with its visible children nested down to
+   * TREE_MAX_DEPTH, at most TREE_CHILD_LIMIT children a node and TREE_NODE_BUDGET nodes a response. Everything comes
+   * from the same viewer-filtered projection as roots() and node(), built once: a hidden node is never counted,
+   * nested, proposed or used to label a project. A node whose children are cut says so (`childrenComplete: false`);
+   * the phone opens it with node(), which pages the rest.
+   *
+   * `projects` labels an effort as a project: its front door first, then any conversation directly in it, being a
+   * tracked project's conversation (the console's rule). null means the projects could not be read; the response
+   * then says `projects: 'unknown'` and labels nothing, rather than calling a project a plain group.
+   */
+  tree(viewer: GraphViewer, q: { cursor?: string | null; projects?: TreeProject[] | null }): ReadResult {
+    return this.scoped(() => this.treeUnscoped(viewer, q));
+  }
+
+  private treeUnscoped(viewer: GraphViewer, q: { cursor?: string | null; projects?: TreeProject[] | null }): ReadResult {
+    const ready = this.source.readiness();
+    if (!ready.ready) return this.unavailable(ready.reason);
+    const { projection, graph, revision, partialReasons } = this.project(viewer);
+    const page = this.page(viewer, 'tree', q.cursor ?? null, () => projection.list('overview', null));
+    if ('status' in page) return page;
+    const tracked = new Map<string, { title: string; conversationKey: string; registry: boolean }>();
+    for (const p of q.projects ?? []) {
+      const ref = p && validateNodeRef(p.ref);
+      if (ref && ref.kind === 'conversation' && typeof p.title === 'string' && typeof p.conversationKey === 'string') {
+        tracked.set(nodeKey(ref), { title: p.title, conversationKey: p.conversationKey, registry: p.source === 'registry' });
+      }
+    }
+    let budget = TREE_NODE_BUDGET;
+    // The card record is read once per tree, not once per effort.
+    const placements = this.source.cardPlacements ? this.source.cardPlacements() : null;
+    const flat = (item: ProjectionItem): TreeNode => {
+      budget -= 1;
+      const out: TreeNode = { ref: item.ref, routeRef: encodeRouteRef(item.ref), title: item.title, kind: item.kind, role: item.role,
+        sourceFreshness: item.sourceFreshness, visibleChildCount: item.visibleChildCount };
+      if (item.placedBy) out.placedBy = item.placedBy;
+      if (item.state) out.state = item.state;
+      if (item.source) out.source = item.source;
+      if (item.metadata?.frontDoor) out.frontDoor = item.metadata.frontDoor;
+      return out;
+    };
+    const build = (item: ProjectionItem, depth: number): TreeNode => {
+      const out = flat(item);
+      if (item.kind !== 'effort' || item.ref.kind !== 'effort') return out;
+      const effortRef = item.ref;
+      const childRefs = projection.childrenOf(effortRef);
+      if (q.projects) {
+        const candidates = [item.metadata?.frontDoor, ...childRefs.filter((r) => r.kind === 'conversation')];
+        // A Chief of Staff tracked project labels the group first; a registry project only when no tracked one does.
+        const hits = candidates.map((r) => (r && projection.has(r) ? tracked.get(nodeKey(r)) : undefined));
+        const hit = hits.find((h) => h && !h.registry) ?? hits.find((h) => h);
+        if (hit) out.project = { title: hit.title, conversationKey: hit.conversationKey };
+      }
+      const children: TreeNode[] = [];
+      let complete = true;
+      if (depth >= TREE_MAX_DEPTH) complete = childRefs.length === 0;
+      else {
+        for (const r of childRefs) {
+          if (children.length >= TREE_CHILD_LIMIT || budget <= 0) { complete = false; break; }
+          const child = projection.item(r);
+          if (child) children.push(build(child, depth + 1));
+        }
+      }
+      out.children = children;
+      out.childrenComplete = complete;
+      const proposed: TreeNode[] = [];
+      for (const p of this.proposedFor(effortRef, graph, projection, placements)) {
+        if (budget <= 0) { out.proposedComplete = false; break; }
+        proposed.push(flat(p));
+      }
+      if (proposed.length) out.proposed = proposed;
+      return out;
+    };
+    const items: TreeNode[] = [];
+    for (const r of page.refs) {
+      const item = projection.item(r);
+      if (item) items.push(build(item, 1));
+    }
+    // The Chief of Staff conversation heads the tree, as it heads the Overview (first page only).
+    const rootRef = (q.cursor ?? '') === '' ? this.rootRef() : null;
+    const rootItem = rootRef ? projection.item(rootRef) : null;
+    const groups = items.filter((item) => item.kind === 'effort');
+    const projects: TreeNode[] = [];
+    const ungrouped: TreeNode[] = [];
+    const refs = projection.list('all', null).filter((ref) => ref.kind === 'conversation');
+    const registryKeys = new Set((q.projects ?? []).filter((p) => p?.source === 'registry' && typeof p.conversationKey === 'string')
+      .map((p) => p.conversationKey));
+    const membership = this.source.treeProjectMembership?.(refs, registryKeys);
+    let placementComplete = false;
+    if (membership && q.projects && !q.cursor && !page.nextCursor && partialReasons.length === 0) {
+      const projectRows = new Map<string, TreeNode>();
+      const wholeBranch = (row: TreeNode): boolean => row.childrenComplete !== false && row.proposedComplete !== false
+        && (row.children?.every(wholeBranch) ?? true);
+      placementComplete = groups.every(wholeBranch) && refs.length <= TREE_NODE_BUDGET
+        && graph.conflicts.length === 0 && refs.every((ref) => membership.has(nodeKey(ref)));
+      // Registry projects the tree cannot show as a project row (not in this viewer's tree, ancestry withheld, in an
+      // owner group, where the owner's placement wins, or inside another project, which places it as its child)
+      // place nothing of their own.
+      const skippedRegistry = new Set<string>();
+      for (const project of q.projects) {
+        const item = projection.item(project.ref);
+        const own = membership.get(nodeKey(project.ref));
+        const ownProject = typeof own === 'object' && own !== null ? own.projectConversationKey : own;
+        if (project.source === 'registry' && !projectRows.has(project.conversationKey)
+          && (!item || !membership.has(nodeKey(project.ref)) || graph.parentOf.get(nodeKey(project.ref))
+            || (ownProject && ownProject !== project.conversationKey))) {
+          skippedRegistry.add(project.conversationKey);
+          continue;
+        }
+        if (!item || budget <= 0 || projectRows.has(project.conversationKey)) { placementComplete = false; continue; }
+        const row = flat(item);
+        row.project = { title: project.title, conversationKey: project.conversationKey };
+        row.projectConversationKey = project.conversationKey;
+        row.children = [];
+        row.childrenComplete = true;
+        projects.push(row);
+        projectRows.set(project.conversationKey, row);
+      }
+      // A registry binding is weaker than any placement the certified graph records (an owner group or a delegation):
+      // a registry assignment yields when the chat, or a chat between it and its project, has a graph parent, so every
+      // chat the graph places is handled exactly as it was before the registry was read.
+      const graphPlacedOnPath = (start: string): boolean => {
+        const seen = new Set<string>([start]);
+        let at = membership.get(start);
+        while (typeof at === 'object' && at !== null && !seen.has(at.parentNodeKey)) {
+          if (graph.parentOf.get(at.parentNodeKey)) return true;
+          seen.add(at.parentNodeKey);
+          at = membership.get(at.parentNodeKey);
+        }
+        return false;
+      };
+      const childrenByParent = new Map<string, TreeNode[]>();
+      for (const ref of refs) {
+        if (rootRef && nodeKey(ref) === nodeKey(rootRef)) continue;
+        const item = projection.item(ref);
+        const assignment = membership.get(nodeKey(ref));
+        const assigned = typeof assignment === 'object' && assignment !== null ? assignment.projectConversationKey : assignment;
+        const grouped = graph.parentOf.get(nodeKey(ref));
+        const key = assigned && (skippedRegistry.has(assigned)
+          || (registryKeys.has(assigned) && (grouped || graphPlacedOnPath(nodeKey(ref))))) ? null : assigned;
+        if (!item || item.state === 'unavailable' || key === undefined || (key && grouped)) {
+          placementComplete = false;
+          continue;
+        }
+        if (key) {
+          const project = projectRows.get(key);
+          if (!project || !project.children) { placementComplete = false; continue; }
+          if (nodeKey(project.ref) !== nodeKey(ref)) {
+            if (budget <= 0) { placementComplete = false; continue; }
+            const parent = typeof assignment === 'object' && assignment !== null ? assignment.parentNodeKey : nodeKey(project.ref);
+            const children = childrenByParent.get(parent) ?? [];
+            children.push({ ...flat(item), projectConversationKey: key });
+            childrenByParent.set(parent, children);
+          }
+        } else if (!grouped) {
+          if (budget <= 0) { placementComplete = false; continue; }
+          ungrouped.push(flat(item));
+        }
+      }
+      const attach = (row: TreeNode, depth: number, ancestors: Set<string>) => {
+        const key = nodeKey(row.ref);
+        const children = childrenByParent.get(key);
+        if (!children) return;
+        childrenByParent.delete(key);
+        row.visibleChildCount = children.length;
+        row.children = [];
+        row.childrenComplete = depth < TREE_MAX_DEPTH && children.length <= TREE_CHILD_LIMIT;
+        if (!row.childrenComplete) placementComplete = false;
+        if (depth >= TREE_MAX_DEPTH) return;
+        const path = new Set([...ancestors, key]);
+        for (const child of children.slice(0, TREE_CHILD_LIMIT)) {
+          if (path.has(nodeKey(child.ref)) || child.projectConversationKey !== row.projectConversationKey) {
+            placementComplete = false;
+            row.childrenComplete = false;
+            continue;
+          }
+          row.children.push(child);
+          attach(child, depth + 1, path);
+        }
+      };
+      for (const project of projects) attach(project, 1, new Set());
+      if (childrenByParent.size) placementComplete = false;
+      if (placementComplete) {
+        const count = (row: TreeNode): number => (row.kind === 'conversation' ? 1 : 0)
+          + (row.children?.reduce((total, child) => total + count(child), 0) ?? 0);
+        for (const project of projects) {
+          project.descendantConversationCount = count(project) - 1;
+        }
+      }
+
+    }
+    return { status: 200, body: { ...this.envelope(revision, partialReasons), ...(rootItem ? { root: flat(rootItem) } : {}),
+      items, nextCursor: page.nextCursor, projects: q.projects ? 'known' : 'unknown',
+      sections: { projects, groups, ungrouped: placementComplete ? ungrouped : [] }, placementComplete,
+      limits: { depth: TREE_MAX_DEPTH, childrenPerNode: TREE_CHILD_LIMIT, nodes: TREE_NODE_BUDGET } } };
+  }
+
+  /**
+   * A card's conversation, unplaced, whose project's conversation sits directly in this effort: proposed here.
+   * Visibility is the projection's (the viewer filter already ran); an owner placement anywhere wins.
+   */
+  private proposedFor(effortRef: EffortRef, graph: ReturnType<typeof reduceGraph>, projection: GraphProjection,
+    placements: Array<{ card: ConversationRef; project: ConversationRef }> | null = this.source.cardPlacements ? this.source.cardPlacements() : null): ProjectionItem[] {
+    const proposed: ProjectionItem[] = [];
+    if (!placements) return proposed;
+    const here = nodeKey(effortRef);
+    const seen = new Set<string>();
+    for (const cp of placements) {
+      if (proposed.length >= MAX_PROPOSED_CARDS) break;
+      const cardKey = nodeKey(cp.card);
+      if (seen.has(cardKey) || graph.parentOf.get(cardKey)) continue;
+      // Both ends of the link are checked (spec §4.4): a project conversation the viewer may not see is never
+      // revealed through a card that points at it.
+      if (!projection.has(cp.project)) continue;
+      const projectParent = graph.parentOf.get(nodeKey(cp.project));
+      if (!projectParent || nodeKey(projectParent) !== here) continue;
+      const item = projection.item(cp.card);
+      if (!item) continue;
+      seen.add(cardKey);
+      proposed.push(item);
+    }
+    return proposed;
   }
 
   /** Authorized candidate destinations, not a promise that a future move will

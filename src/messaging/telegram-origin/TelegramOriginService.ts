@@ -5,7 +5,7 @@ import type { OutboundEnvelope } from '../NotificationSelectivityGate.js';
 // Governed by: Telegram Message Origin Is Mandatory; Its Display Is Optional
 // (docs/STANDARDS-REGISTRY.md). Recording and presentation are independent.
 import { sealOriginAdmission, validOriginAdmission } from './OriginAdmissionSeal.js';
-import { OriginCapacityUnavailable } from './OriginEgressCapacity.js';
+import { OriginCapacityUnavailable, ORIGIN_LEASE_REFUSAL_REASONS, originLocalRefusalReason } from './OriginEgressCapacity.js';
 import { consumeOriginLocalRefusal } from './OriginBotEgress.js';
 import { recordTelegramEditRejection } from '../TelegramEditRejection.js';
 import type { OriginCapacityAuthority } from './OriginEgressCapacity.js';
@@ -19,7 +19,7 @@ import { redact } from '../secret-patterns.js';
 import type { OriginLegacyAttribution, OriginLegacySnapshot } from './OriginLegacy.js';
 import type { OriginAutomationAuthor } from './OriginAutomationAuthor.js';
 import { bindBotCompanion } from './OriginBotCompanion.js';
-import { nextOriginKnownFailure, nextOriginLocalRefusal } from './OriginRetry.js';
+import { nextOriginKnownFailure, nextOriginLeaseLapse, nextOriginLocalRefusal } from './OriginRetry.js';
 import { OriginTransportCancelledBeforeNetwork, OriginTransportUnsent, fetchFailureCode } from './OriginTransportCancellation.js';
 import { correlateBotReceipt, correlatePartialBotReceipt, replayBotReceipt } from './OriginBotReceipt.js';
 import type { OriginBotReceipt } from './OriginBotReceipt.js';
@@ -89,7 +89,10 @@ export interface OriginServiceOptions {
   reviewLegacyRecovery?: (text: string) => Promise<boolean>;
   spoolEvidence: (record: StoredOriginInput) => Promise<unknown>;
   peerEvidence?: (record: StoredOriginInput) => Promise<unknown>;
-  onHold: (input: { operationId: string; reason: string; producerKind: string; operationKind: string; destination: { accountId: string; chatId: string | null; topicId: string | null } }) => void;
+  onHold: (input: { operationId: string; reason: string; producerKind: string; operationKind: string; destination: { accountId: string; chatId: string | null; topicId: string | null }; deadlineAt?: number }) => void;
+  /** lease-freshness-lapse-retry — an operation completed after its accepted outcome was recorded (first sends and
+   * recovery replays both end here, after the in-memory hold is cleared). Observability only; never a gate. */
+  onDelivered?: (input: { operationId: string; deliveredAt: number }) => void;
   diagnoseUnknown?: (originId: string, reason: string) => Promise<string | void>;
   diagnosticMode?: 'local' | 'delegate';
   limits?: Partial<OriginLimits>;
@@ -269,6 +272,12 @@ export class TelegramOriginService {
     return producer;
   }
   hasProducerContext(): boolean { return this.#scope.getStore() !== undefined; }
+  /** Pre-format adapter source fills only a missing policy input. An admitted
+   * route's original text, reactions and reviewed state always take precedence. */
+  runWithSendPolicyFallback<T>(text: string, fn: () => T): T {
+    if (this.#scope.getStore()?.policy) return fn();
+    return this.runWithSendPolicyInput(text, undefined, fn);
+  }
   runWithSendPolicyInput<T>(text: string, metadata: unknown, fn: () => T): T {
     const scope = this.#scope.getStore();
     if (!scope) throw new TelegramOriginHoldError('producer-context-required');
@@ -398,6 +407,7 @@ export class TelegramOriginService {
     const held = this.#held.get(operationId);
     if (held?.operation) this.#heldBytes -= held.operation.admission.payloadBytes;
     this.#held.delete(operationId);
+    this.#leaseHeldIds.delete(operationId);
   }
   currentOperationIds(): string[] { return [...(this.#scope.getStore()?.operations ?? [])]; }
   /** What this machine can truthfully say about who wrote a queued legacy row.
@@ -441,6 +451,7 @@ export class TelegramOriginService {
       : formatForTelegram(safeText, snapshot.format === 'plain' ? 'plain' : 'markdown');
     const operation = this.#scope.run({ producer, operations: [] }, () => this.prepareBot({
       method: 'sendMessage', accountId, operationId: `legacy:${snapshot.deliveryId}`,
+      policyInput: originSendPolicyInput(safeText),
       params: { chat_id: chatId, message_thread_id: snapshot.topicId, text: formatted.text,
         ...(formatted.parseMode ? { parse_mode: formatted.parseMode } : {}) },
     }));
@@ -593,7 +604,11 @@ export class TelegramOriginService {
       this.#heldBytes += operation.admission.payloadBytes;
       this.#held.set(id, { reason, since: this.#now(), operation: structuredClone(operation) });
     } else this.#held.get(id)!.reason = reason;
-    this.options.onHold({ operationId: id, reason, producerKind: operation.record.producerKind, operationKind: operation.record.operationKind, destination: operation.record.destination });
+    // A boundary refusal for the lease is the same fact `lease-not-held` records one gate earlier: both enter the
+    // sticky set so the §2(b) hand-back bound does not depend on which gate noticed first.
+    if ((reason === 'lease-not-held' || ORIGIN_LEASE_REFUSAL_REASONS.includes(reason)) && this.#leaseHeldIds.size < 10_000) this.#leaseHeldIds.add(id);
+    this.options.onHold({ operationId: id, reason, producerKind: operation.record.producerKind, operationKind: operation.record.operationKind, destination: operation.record.destination,
+      deadlineAt: operation.admission.deadlineAt });
     throw new TelegramOriginHoldError(reason, id);
   }
   /** §4.2 — a refused destination is one of two facts: a foreign chat
@@ -613,6 +628,20 @@ export class TelegramOriginService {
    * During a total storage outage these bytes are memory-only; expose that
    * limitation rather than pretending a successful durable queue admission.
    */
+  /** held-and-startup-parked-send-release §2 — the in-memory hold reason for an operation, if any. */
+  heldReason(operationId: string): string | null { return this.#held.get(operationId)?.reason ?? null; }
+  /** Sticky: true once this process held the operation for `lease-not-held`, even if a later hold
+   * replaced the reason (a failed admit re-holds it as `execution-admission-unavailable`). */
+  wasLeaseHeldInMemory(operationId: string): boolean {
+    if (this.#leaseHeldIds.has(operationId)) return true;
+    const reason = this.heldReason(operationId);
+    return reason === 'lease-not-held' || (reason !== null && ORIGIN_LEASE_REFUSAL_REASONS.includes(reason));
+  }
+  /** lease-freshness-lapse-retry — the operations still held in memory for one of `reasons`. */
+  heldOperationIdsByReason(reasons: readonly string[]): string[] {
+    return [...this.#held].filter(([, held]) => reasons.includes(held.reason)).map(([id]) => id);
+  }
+  readonly #leaseHeldIds = new Set<string>();
   heldOperations(limit = 10): OriginPreparedBotOperation[] {
     this.pruneExpiredHolds();
     const result: OriginPreparedBotOperation[] = [];
@@ -872,6 +901,9 @@ export class TelegramOriginService {
         if (prepared && !prepared.valid()) {
           prepared.cancel();
           await this.options.store.releaseUndispatchedClaim?.(claim.child);
+          // The commonest capacity hold measured on 2026-09-21 (incident_wedge_sentinel_1ms_tick_telegram_holds);
+          // it writes no outcome row, so this line is its only record.
+          console.warn(`[telegram-origin] credential-capacity-unavailable: start permit expired before send for ${operation.record.operationId}`);
           return this.#hold(operation, 'credential-capacity-unavailable');
         }
         if (!await this.options.store.markDispatched(claim.child)) return this.#hold(operation, 'stale-dispatch-fence');
@@ -882,14 +914,27 @@ export class TelegramOriginService {
         catch (error) {
           const localRefusal = consumeOriginLocalRefusal(error, request);
           if (localRefusal || error instanceof OriginTransportCancelledBeforeNetwork || error instanceof OriginTransportUnsent) {
-            const reason = localRefusal ? 'credential-capacity-unavailable'
+            // lease-freshness-lapse-retry — the reason names what the refusing evaluation observed, never an
+            // inferred cause: the lease reasons only when the capacity's cause was `lease-not-held`.
+            const reason = localRefusal ? originLocalRefusalReason(error)
               : error instanceof OriginTransportUnsent ? 'telegram-connect-failed' : 'telegram-request-cancelled-before-network';
+            const leaseRefusal = localRefusal && ORIGIN_LEASE_REFUSAL_REASONS.includes(reason);
             if (error instanceof OriginTransportUnsent) {
               console.warn(`[telegram-origin] connect failed before request for ${operation.record.operationId}: ${error.code}`);
             }
+            if (leaseRefusal) {
+              // One line per lease refusal: the operation id, the coordinator's verdict and two durations. No token, no chat, no text.
+              const freshness = error instanceof OriginCapacityUnavailable ? error.refusal?.leaseFreshness ?? null : null;
+              const measured = freshness
+                ? `lease verdict ${freshness.verdict}, ${freshness.msSinceConfirmedRenewal === null ? "no confirmed lease renewal in this process" : `${freshness.msSinceConfirmedRenewal} ms since the last confirmed lease renewal`} (lease lifetime ${freshness.ttlMs} ms)`
+                : 'lease verdict unknown, renewal gap unknown';
+              console.warn(`[telegram-origin] ${reason}: held ${operation.record.operationId} at the network boundary; ${measured} — retried within seconds once the lease is held again`);
+            }
             // Only a request-bound proof from the egress closure returns budget.
             // A crash without that proof remains uncertain on recovery.
-            const nextAttemptAt = localRefusal
+            const nextAttemptAt = leaseRefusal
+              ? nextOriginLeaseLapse(this.#now(), operation.admission.deadlineAt)
+              : localRefusal
               ? nextOriginLocalRefusal(this.#now(), operation.admission.deadlineAt)
               : nextOriginKnownFailure({ attempt: claim.child.attemptNumber,
               maxAttempts: operation.admission.maxAttempts, deadlineAt: operation.admission.deadlineAt, now: this.#now() });
@@ -924,6 +969,9 @@ export class TelegramOriginService {
           const saved = await this.options.store.recordOutcome({ ...claim.child, outcome: 'known-failed', reason: `telegram-${response.status}`,
             ...(nextAttemptAt === undefined ? {} : { nextAttemptAt }) });
           const error = new TelegramOriginHoldError(`telegram-${response.status}`, operation.record.operationId, 'known-failed');
+          // Telegram's own description is the only record of WHY a send was refused; without it a run of
+          // telegram-400 refusals in one topic (2026-11-27, topic 2) could not be diagnosed from any log.
+          console.warn(`[telegram-origin] Telegram refused ${operation.record.operationId} (${request.method}, status ${response.status}): ${describeTelegramRefusal(parsed?.description)}; request ${describeRequestShape(request.body)}`);
           if (saved.recorded) recordTelegramEditRejection(error, response.status, parsed, {
             method: request.method, accountId: request.accountId, params: JSON.parse(request.body),
           });
@@ -946,6 +994,10 @@ export class TelegramOriginService {
     const held = this.#held.get(operation.record.operationId);
     if (held?.operation) this.#heldBytes -= held.operation.admission.payloadBytes;
     this.#held.delete(operation.record.operationId);
+    // lease-freshness-lapse-retry — delivery bound to the recorded receipt: every accepted outcome above returned
+    // `recorded: true` (an unrecorded one threw). Observability only; a listener failure never changes the result.
+    try { this.options.onDelivered?.({ operationId: operation.record.operationId, deliveredAt: this.#now() }); }
+    catch (listenerError) { console.warn('[telegram-origin] delivery listener failed', listenerError instanceof Error ? listenerError.name : 'unknown-error'); }
     const headers = new Headers(last.headers); headers.set('X-Instar-Origin-Id', operation.record.originId);
     return new Response(last.body, { status: last.status, statusText: last.statusText, headers });
   }
@@ -1023,4 +1075,58 @@ function describeTransportFailure(error: unknown): string {
   const cause = error instanceof Error && error.cause instanceof Error ? error.cause.message : null;
   return [message, code ? `code=${code}` : null, cause && cause !== message ? `cause=${cause}` : null]
     .filter(Boolean).join(' ').replace(/bot\d+:[A-Za-z0-9_-]+/g, 'bot<redacted>').slice(0, 300);
+}
+
+/**
+ * Telegram's refusal description for the log: Telegram's own API wording (for example
+ * "Bad Request: message thread not found"), bounded to 160 characters, single line, with
+ * anything shaped like a bot token redacted. Not a string from our request.
+ */
+export function describeTelegramRefusal(description: unknown): string {
+  if (typeof description !== 'string' || !description.trim()) return 'no description';
+  return description.replace(/bot\d+:[A-Za-z0-9_-]+/g, 'bot<redacted>').replace(/\d{6,}:[A-Za-z0-9_-]{20,}/g, '<redacted>')
+    .replace(/[\r\n\t]+/g, ' ').trim().slice(0, 160);
+}
+
+const SHAPE_TEXT_KEYS = new Set(['text', 'caption']);
+const SHAPE_ENTITY_KEYS = new Set(['entities', 'caption_entities']);
+// String values printed as written: ids, modes and switches only. Every other string shows its length.
+const SHAPE_STRING_VALUE_KEYS = new Set(['chat_id', 'from_chat_id', 'message_thread_id', 'direct_messages_topic_id', 'message_id',
+  'message_ids', 'inline_message_id', 'parse_mode', 'business_connection_id', 'message_effect_id']);
+// Objects whose number and true/false fields are ids and switches, never text: shown one level deep.
+const SHAPE_SCALAR_OBJECT_KEYS = new Set(['reply_parameters', 'link_preview_options']);
+/**
+ * The refused request's shape for the log: every parameter name (cleaned), with text, caption and
+ * any string outside a small key allowlist (ids, modes) replaced by its length, entities as
+ * type@offset+length, numbers and booleans as their value, reply and link-preview settings one
+ * level deep, and any other object or array named only by its type. Never message text.
+ */
+export function describeRequestShape(body: unknown): string {
+  let params: Record<string, unknown>;
+  try { params = typeof body === 'string' ? JSON.parse(body) as Record<string, unknown> : {}; }
+  catch { return 'unparseable'; } // @silent-fallback-ok: the log names an unparseable body instead of failing the refusal path
+  if (!params || typeof params !== 'object' || Array.isArray(params)) return 'unparseable';
+  const parts = Object.keys(params).sort().map((rawKey) => {
+    const value = params[rawKey];
+    const key = rawKey.replace(/[^a-z_]/g, '').slice(0, 32) || '<key>';
+    if (SHAPE_TEXT_KEYS.has(key)) return `${key}=<${typeof value === 'string' ? value.length : typeof value}>`;
+    if (SHAPE_ENTITY_KEYS.has(key) && Array.isArray(value)) {
+      return `${key}=[${value.slice(0, 20).map((e) => {
+        if (!e || typeof e !== 'object') return '<invalid>';
+        const entity = e as { type?: unknown; offset?: unknown; length?: unknown };
+        return `${String(entity.type).replace(/[^a-z_]/g, '').slice(0, 24)}@${Number(entity.offset)}+${Number(entity.length)}`;
+      }).join(',')}${value.length > 20 ? ',...' : ''}]`;
+    }
+    if (SHAPE_SCALAR_OBJECT_KEYS.has(key) && value && typeof value === 'object' && !Array.isArray(value)) {
+      const inner = Object.entries(value as Record<string, unknown>).sort(([a], [b]) => a.localeCompare(b))
+        .map(([k, v]) => `${k.replace(/[^a-z_]/g, '').slice(0, 32)}=${typeof v === 'number' || typeof v === 'boolean' ? v : `<${typeof v}>`}`);
+      return `${key}={${inner.join(',')}}`;
+    }
+    if (typeof value === 'number' || typeof value === 'boolean') return `${key}=${value}`;
+    if (typeof value === 'string') {
+      return SHAPE_STRING_VALUE_KEYS.has(rawKey) && /^[A-Za-z0-9_@:.-]{1,40}$/.test(value) ? `${key}=${value}` : `${key}=<string:${value.length}>`;
+    }
+    return `${key}=<${Array.isArray(value) ? 'array' : typeof value}>`;
+  });
+  return parts.join(' ').slice(0, 600);
 }
