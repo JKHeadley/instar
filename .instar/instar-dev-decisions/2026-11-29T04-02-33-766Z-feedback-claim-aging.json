@@ -1,0 +1,73 @@
+{
+  "ts": "2026-11-29T04:02:33.766Z",
+  "slug": "feedback-claim-aging",
+  "headCommit": "ba179e18e06247041bc7316ef7a3ec865862bc81",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 2,
+  "loc": 48,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/feedback-factory/drain/FeedbackDrainService.ts",
+      "src/feedback-factory/drain/FeedbackDrainStore.ts"
+    ],
+    "addedLines": 40,
+    "deletedLines": 8
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Claim order gains a one-in-four aged claim for work queued over 24h (CMT-2388); scheduling order only, approved batch and preview contract preserved; a revert fully undoes it.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-11-29T03-46-22-662Z-feedback-claim-aging-4741485c.json",
+      "hash": "fb1c60d22788c0504b348e0212bc57fbb998db59",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/feedback-claim-aging.md",
+      "hash": "fa28abb314d34e11e570d0c07ba96178d2d66eb7",
+      "stagedHash": "fa28abb314d34e11e570d0c07ba96178d2d66eb7"
+    },
+    "spec": null,
+    "template": "a33b7e354c2b936bb350305efddc4de1f6e1d658",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "Second-pass review": {
+        "present": true,
+        "chars": 194
+      }
+    },
+    "secondPassStatus": "not-required",
+    "perFileLines": [
+      {
+        "path": "src/feedback-factory/drain/FeedbackDrainService.ts",
+        "added": 2,
+        "deleted": 2,
+        "baseBlob": "083c670d76cf925c6d1efdf810f6e8a3292763a6",
+        "stagedBlob": "b5c23fcf497d754eb880c95fd4d34ce017dd027c"
+      },
+      {
+        "path": "src/feedback-factory/drain/FeedbackDrainStore.ts",
+        "added": 38,
+        "deleted": 6,
+        "baseBlob": "aa801079ec3378d61b846d195582bb82cf88ac5f",
+        "stagedBlob": "e2e46556cab51a63b622a5d8647388b30404319c"
+      }
+    ]
+  }
+}
