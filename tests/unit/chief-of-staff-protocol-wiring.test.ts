@@ -55,7 +55,17 @@ describe('Chief of Staff protocol wiring — 2. SOLE CLAIMER (only the check-in 
       const p = path.join(dir, d.name);
       return d.isDirectory() ? walk(p) : p.endsWith('.ts') ? [p] : [];
     });
-    const offenders = walk(path.join(ROOT, 'src')).filter((f) => !f.endsWith('ChiefOfStaffActionProtocol.ts') && /_cosProtocol\??\.claim\(|protocol\.claim\(\{ conversationKey/.test(fs.readFileSync(f, 'utf-8')));
+    // S6 delegates to this protocol through one server-to-Momentum wake seam.
+    const serverPath = path.join(ROOT, 'src/commands/server.ts');
+    const wakeSeam = /\bcosClaim: \(i\) => \(_cosProtocol \? _cosProtocol\.claim\(i\)/g;
+    const server = fs.readFileSync(serverPath, 'utf-8');
+    expect([...server.matchAll(wakeSeam)]).toHaveLength(1);
+    const claim = /_cosProtocol\??\.claim\(|protocol\.claim\(\{ conversationKey/;
+    const offenders = walk(path.join(ROOT, 'src')).filter((file) => {
+      if (file.endsWith('ChiefOfStaffActionProtocol.ts')) return false;
+      const source = file === serverPath ? server.replace(wakeSeam, '') : fs.readFileSync(file, 'utf-8');
+      return claim.test(source);
+    });
     expect(offenders.map((f) => path.basename(f))).toEqual(['ChiefOfStaffLoop.ts']);
   });
 });

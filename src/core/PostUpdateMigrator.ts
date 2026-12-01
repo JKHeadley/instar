@@ -222,6 +222,7 @@ import {
 import { readRegistryHighWater, setRegistryHighWater } from './registryHighWater.js';
 import { ITERATIVE_CONVERGING_AUDIT_SKILL_CONTENT } from '../data/builtinSkillContent.js';
 import { SUBSCRIPTION_SIGNIN_SKILL_CONTENT } from '../data/builtinSkillContent.js';
+import { NORMAL_CHROME_BROWSER_WINDOWS_PICKER_MARKER, NORMAL_CHROME_BROWSER_WINDOWS_PICKER_NOTE } from '../data/builtinSkillContent.js';
 import { NORMAL_CHROME_BROWSER_LINUX_SECTION, NORMAL_CHROME_BROWSER_SKILL_CONTENT, NORMAL_CHROME_BROWSER_SKILL_WINDOWS_APPENDIX, NORMAL_CHROME_BROWSER_WINDOWS_BLANK_PAGE_HEADING, NORMAL_CHROME_BROWSER_WINDOWS_BLANK_PAGE_NOTE, NORMAL_CHROME_BROWSER_PAGE_NOT_RENDERING_ROW, NORMAL_CHROME_BROWSER_PAGE_NOT_RENDERING_ROW_ANCHOR, NORMAL_CHROME_BROWSER_LAUNCH_ROW_ANCHOR, NORMAL_CHROME_BROWSER_LAUNCH_ROW_FLAG_SENTENCE } from '../data/builtinSkillContent.js';
 import { ensureAgentOwnedMemoryAllHomes } from './AgentOwnedMemory.js';
 import { migrateStageBReleaseConfig, verifyBundledStageBReleaseEvidence } from './StageBActivationGate.js';
@@ -3430,6 +3431,7 @@ export class PostUpdateMigrator {
     this.migrateNormalChromeBrowserSkill(result);
     this.migrateAccountActionSafetySkill(result);
     this.migrateNormalChromeWindowsBlankPageNote(result);
+    this.migrateNormalChromeWindowsPickerNote(result);
     this.migrateAgentOwnedMemory(result);
     this.migrateTestAsSelfSkill(result);
     this.migrateInstarDevBuildLocationRegrounding(result);
@@ -3492,6 +3494,7 @@ export class PostUpdateMigrator {
     this.migrateStallGateInstallProvenance(result);
     this.migrateFeatureMaturationGate(result);
     this.migrateSpecExperienceReview(result);
+    this.migrateSpecExperienceReview(result, true);
     this.migrateRetireStaleReleaseReadinessEvalFailureAttention(result);
     // LAST: every step above that patches CLAUDE.md has run, so the legacy
     // file is complete before it is split (docs/specs/claude-md-reference-layout.md).
@@ -3501,13 +3504,15 @@ export class PostUpdateMigrator {
   }
 
   /** Deliver the promised experience-fit lens without replacing surrounding skill prose. */
-  private migrateSpecExperienceReview(result: MigrationResult): void {
-    const marker = '<!-- INSTAR:SPEC_EXPERIENCE_REVIEW -->';
+  private migrateSpecExperienceReview(result: MigrationResult, relatedWork = false): void {
+    const marker = relatedWork ? '<!-- INSTAR:SPEC_RELATED_WORK -->' : '<!-- INSTAR:SPEC_EXPERIENCE_REVIEW -->';
+    const endMarker = marker.replace('INSTAR:', '/INSTAR:');
     let block: string;
     try {
       const bundled = fs.readFileSync(path.join(__dirname, '..', '..', 'skills', 'spec-converge', 'SKILL.md'), 'utf8');
-      const blocks = bundled.match(/<!-- INSTAR:SPEC_EXPERIENCE_REVIEW -->[\s\S]*?<!-- \/INSTAR:SPEC_EXPERIENCE_REVIEW -->/g);
-      if (blocks?.length !== 1 || !blocks[0].includes('templates/reviewer-lessons-aware.md') || !blocks[0].includes('needless repeat asks')) {
+      const blocks = bundled.match(new RegExp(`${marker}[\\s\\S]*?${endMarker}`, 'g'));
+      const requiredText = relatedWork ? 'related-work-review-sha256' : 'needless repeat asks';
+      if (blocks?.length !== 1 || !blocks[0].includes(requiredText)) {
         result.errors.push('spec-converge experience review: bundled lens is missing or incomplete');
         return;
       }
@@ -3564,7 +3569,7 @@ export class PostUpdateMigrator {
     }
     for (const skillRoot of ['.instar', '.claude', '.agents']) {
       const file = path.join(this.config.projectDir, skillRoot, 'skills', 'spec-converge', 'SKILL.md');
-      const label = `spec-converge experience review (${skillRoot})`;
+      const label = `spec-converge ${relatedWork ? 'related work' : 'experience review'} (${skillRoot})`;
       try {
         if (!fs.existsSync(file)) continue; // the fresh-install path ships the bundled lens
         if (fs.lstatSync(file).isSymbolicLink() || !fs.realpathSync(file).startsWith(`${root}${path.sep}`)) {
@@ -3578,10 +3583,17 @@ export class PostUpdateMigrator {
           if (skillRoot === '.instar') return;
           continue;
         }
+        const experienceStart = current.split('<!-- INSTAR:SPEC_EXPERIENCE_REVIEW -->').length - 1;
+        const experienceEnd = current.split('<!-- /INSTAR:SPEC_EXPERIENCE_REVIEW -->').length - 1;
+        if (relatedWork && (experienceStart !== experienceEnd || experienceStart > 1)) {
+          result.skipped.push(`${label}: existing experience lens is incomplete — left untouched`);
+          if (skillRoot === '.instar') return;
+          continue;
+        }
         const markers = current.split(marker).length - 1;
         let next = current;
         if (!(markers === 1 && current.includes(block))) {
-          if (markers > 0 || current.includes('<!-- /INSTAR:SPEC_EXPERIENCE_REVIEW -->')) {
+          if (markers > 0 || current.includes(endMarker)) {
             result.skipped.push(`${label}: existing lens differs or is incomplete — left untouched`);
             if (skillRoot === '.instar') return;
             continue;
@@ -3681,6 +3693,21 @@ export class PostUpdateMigrator {
         // Shipped content: an empty prior list would read a changed gate as customized forever.
         alwaysOverwrite: true,
       },
+      ...templateRoots.filter((skillRoot) => skillRoot !== '.claude').flatMap((skillRoot) =>
+        ['scripts/eli16-overview-check.mjs', 'scripts/feature-maturation-plan-gate.mjs', 'src/core/FeatureMaturationPlanGate.mjs'].map((relative) => ({
+          label: `spec-converge writer dependency ${relative} (${skillRoot})`,
+          bundled: path.join(bundledRoot, relative),
+          target: path.join(root, skillRoot, relative),
+          prior: new Set<string>(),
+          alwaysOverwrite: true,
+        }))),
+      ...[...new Set(['.claude', ...templateRoots])].map((skillRoot) => ({
+        label: `spec-converge related-work preflight (${skillRoot})`,
+        bundled: path.join(bundledRoot, 'skills', 'spec-converge', 'scripts', 'related-work-preflight.mjs'),
+        target: path.join(root, skillRoot, 'skills', 'spec-converge', 'scripts', 'related-work-preflight.mjs'),
+        prior: new Set<string>(),
+        alwaysOverwrite: true,
+      })),
       {
         // Round-11 (integration): this entry kept a prior-hash gate while every
         // sibling moved to alwaysOverwrite, so on a live agent home the
@@ -3697,6 +3724,13 @@ export class PostUpdateMigrator {
         prior: priorWriterHashes,
         alwaysOverwrite: true,
       },
+      ...templateRoots.filter((skillRoot) => skillRoot !== '.claude').map((skillRoot) => ({
+        label: `spec-converge tag writer (${skillRoot})`,
+        bundled: path.join(bundledRoot, 'skills', 'spec-converge', 'scripts', 'write-convergence-tag.mjs'),
+        target: path.join(root, skillRoot, 'skills', 'spec-converge', 'scripts', 'write-convergence-tag.mjs'),
+        prior: new Set<string>(),
+        alwaysOverwrite: true,
+      })),
       {
         // Round-11 (integration): BOTH phase-5 scripts statically import
         // `../../../scripts/eli16-overview-check.mjs`, which from the installed
@@ -3835,6 +3869,13 @@ export class PostUpdateMigrator {
         if (skip) { result.skipped.push(`${file.label}: ${skip}`); continue; }
         const target = path.resolve(file.target);
         if (target !== root && !target.startsWith(`${root}${path.sep}`)) throw new Error('target escapes project root');
+        let parent = path.dirname(target);
+        while (!fs.existsSync(parent) && parent !== root) parent = path.dirname(parent);
+        const resolvedRoot = fs.realpathSync(root);
+        const resolvedParent = fs.realpathSync(parent);
+        if (resolvedParent !== resolvedRoot && !resolvedParent.startsWith(`${resolvedRoot}${path.sep}`)) {
+          throw new Error('target parent escapes project root');
+        }
         const bundled = fs.readFileSync(file.bundled);
         const bundledHash = digest(bundled);
         if (!fs.existsSync(target)) {
@@ -7552,6 +7593,27 @@ export class PostUpdateMigrator {
       result.upgraded.push('skills/normal-chrome-browser/SKILL.md (Windows blank-page note: ERR page-not-rendering and the occlusion fix)');
     } catch (err) {
       result.errors.push(`skills/normal-chrome-browser/SKILL.md blank-page note: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  }
+
+  private migrateNormalChromeWindowsPickerNote(result: MigrationResult): void {
+    const file = path.join(this.config.projectDir, '.claude', 'skills', 'normal-chrome-browser', 'SKILL.md');
+    try {
+      if (!fs.existsSync(file)) return;
+      const current = fs.readFileSync(file, 'utf8');
+      if (!current.includes('name: normal-chrome-browser') || current.includes(NORMAL_CHROME_BROWSER_WINDOWS_PICKER_MARKER)) return;
+      const crlf = current.includes('\r\n');
+      const newline = crlf ? '\r\n' : '\n';
+      const note = crlf ? NORMAL_CHROME_BROWSER_WINDOWS_PICKER_NOTE.replace(/\n/g, newline) : NORMAL_CHROME_BROWSER_WINDOWS_PICKER_NOTE;
+      const anchor = `${newline}${newline}**The interactive-desktop bridge (why a WSL agent can reach the desktop at all).**`;
+      const at = current.indexOf(anchor);
+      const next = at >= 0 && at === current.lastIndexOf(anchor)
+        ? current.replace(anchor, () => newline + newline + note + anchor)
+        : current + newline + newline + note + newline;
+      fs.writeFileSync(file, next);
+      result.upgraded.push('skills/normal-chrome-browser/SKILL.md (Windows file picker and secret input)');
+    } catch (err) {
+      result.errors.push(`skills/normal-chrome-browser/SKILL.md picker note: ${err instanceof Error ? err.message : String(err)}`);
     }
   }
 
@@ -21035,7 +21097,7 @@ An agent created in a temporary folder (\`/tmp\`, \`/private/tmp\`, \`/var/folde
    * Get the content of a named hook template.
    * Used by init.ts to share canonical hook content without duplication.
    */
-  getHookContent(name: 'signin-profile-guard' | 'telegram-origin-guard' | 'session-start' | 'clear-seed' | 'post-compact' | 'pre-compact-steer' | 'mcp-health-autorefresh' | 'compaction-recovery' | 'external-operation-gate' | 'deferral-detector' | 'analysis-paralysis-guard' | 'self-stop-guard' | 'standdown-guard' | 'fold-marker-guard' | 'slopcheck-guard' | 'post-action-reflection' | 'external-communication-guard' | 'scope-coherence-collector' | 'scope-coherence-checkpoint' | 'claim-intercept' | 'claim-intercept-response' | 'telegram-topic-context' | 'response-review' | 'stop-gate-router' | 'attribution-gate' | 'auto-approve-permissions' | 'skill-usage-telemetry' | 'build-stop-hook' | 'model-tier-skill-entry' | 'model-tier-reconciler' | 'completion-claim-observe'): string {
+  getHookContent(name: 'signin-profile-guard' | 'telegram-origin-guard' | 'session-start' | 'clear-seed' | 'post-compact' | 'pre-compact-steer' | 'mcp-health-autorefresh' | 'compaction-recovery' | 'external-operation-gate' | 'deferral-detector' | 'analysis-paralysis-guard' | 'self-stop-guard' | 'standdown-guard' | 'fold-marker-guard' | 'slopcheck-guard' | 'post-action-reflection' | 'external-communication-guard' | 'scope-coherence-collector' | 'scope-coherence-checkpoint' | 'pr-hand-lease-guard' | 'doorway-scan-guard' | 'claim-intercept' | 'claim-intercept-response' | 'telegram-topic-context' | 'response-review' | 'stop-gate-router' | 'attribution-gate' | 'auto-approve-permissions' | 'skill-usage-telemetry' | 'build-stop-hook' | 'model-tier-skill-entry' | 'model-tier-reconciler' | 'completion-claim-observe'): string {
     switch (name) {
       case 'signin-profile-guard': return signinProfileGuardHook();
       case 'telegram-origin-guard': return originToolGuardHook();
@@ -21056,6 +21118,8 @@ An agent created in a temporary folder (\`/tmp\`, \`/private/tmp\`, \`/var/folde
       case 'external-communication-guard': return this.getExternalCommunicationGuardHook();
       case 'scope-coherence-collector': return this.getScopeCoherenceCollectorHook();
       case 'scope-coherence-checkpoint': return this.getScopeCoherenceCheckpointHook();
+      case 'pr-hand-lease-guard': return this.getPrHandLeaseGuardHook();
+      case 'doorway-scan-guard': return this.getDoorwayScanGuardHook();
       case 'claim-intercept': return this.getClaimInterceptHook();
       case 'claim-intercept-response': return this.getClaimInterceptResponseHook();
       case 'telegram-topic-context': return this.getTelegramTopicContextHook();

@@ -735,6 +735,26 @@ export function foldTreeState(entries: UnionEntry[]): Map<string, TreeNode> {
   return out;
 }
 
+/** One live `tree` record with the identity of the write that set it (its HLC and origin machine). */
+export interface TreeRecord extends TreeNode { hlc: HlcTimestamp; origin: string }
+
+/**
+ * The live tree records with their winning write's identity (work-front-doors §3.1: the graph import names
+ * the exact record it imported). Same merge rule as foldTreeState; a tombstone removes the record.
+ */
+export function foldTreeRecords(entries: UnionEntry[]): TreeRecord[] {
+  const out: TreeRecord[] = [];
+  for (const [, w] of latestPerKey(entries)) {
+    if (w.data.recordType !== 'tree' || w.data.op === 'delete') continue;
+    const ck = w.data.conversationKey; if (typeof ck !== 'string') continue;
+    const parent = typeof w.data.parentConversationKey === 'string' ? w.data.parentConversationKey : null;
+    const role = w.data.role;
+    out.push({ conversationKey: ck, parentConversationKey: parent, ...(role === 'chief-of-staff' || role === 'project' || role === 'sub-topic' ? { role } : {}),
+      hlc: { physical: w.hlc.physical, logical: w.hlc.logical, node: w.hlc.node }, origin: w.origin });
+  }
+  return out;
+}
+
 export interface BindingState {
   conversationKey: string;
   /** The winning binding record (null when none confirmed). */
@@ -1044,7 +1064,9 @@ export interface LeaseState {
   renewedAt: string | null;
   expiresAt: string | null;
   live: boolean;
-  /** Renewals ignored because their signature did not verify or their time was implausible. */
+  /** Renewals ignored because their time was implausible, or because their signature did not
+   *  verify. Only renewals newer than the accepted one are signature-checked (older ones cannot
+   *  change the answer), so an invalid renewal older than the accepted one is not counted. */
   ignored: number;
 }
 
@@ -1061,22 +1083,57 @@ export function deriveLeaseExpiry(
   now: Date,
   clockToleranceMs = 2 * 60 * 60 * 1000,
 ): LeaseState {
-  let best: string | null = null;
+  // The answer is the NEWEST signature-valid renewal, so check candidates newest first and
+  // stop at the first that verifies. Verifying every renewal ever recorded was O(history) in
+  // synchronous key reads and Ed25519 checks on every status call (GET /capabilities runs it
+  // at each session start), and it held the Studio's event loop for about a second
+  // (2026-11-29 freeze capture). The result is identical: an older renewal can never
+  // outrank a newer valid one.
   let ignored = 0;
   const nowMs = now.getTime();
+  const candidates: Array<{ t: number; at: string; d: Record<string, unknown> }> = [];
   for (const e of entries) {
     const d = e.data;
     if (d.recordType !== 'renewal' || !isIso(d.renewedAt)) continue;
     const t = Date.parse(d.renewedAt as string);
     if (t - nowMs > clockToleranceMs) { ignored++; continue; }
+    candidates.push({ t, at: d.renewedAt as string, d });
+  }
+  candidates.sort((a, b) => b.t - a.t);
+  let best: string | null = null;
+  for (const c of candidates) {
     let ok = false;
-    try { ok = verifySignature(d) === true; } catch { ok = false; }
-    if (!ok) { ignored++; continue; }
-    if (best === null || t > Date.parse(best)) best = d.renewedAt as string;
+    try { ok = verifySignature(c.d) === true; } catch { ok = false; }
+    if (ok) { best = c.at; break; }
+    ignored++;
   }
   if (best === null) return { renewedAt: null, expiresAt: null, live: false, ignored };
   const expiresAt = new Date(Date.parse(best) + operatorLeaseHours * 3_600_000).toISOString();
   return { renewedAt: best, expiresAt, live: Date.parse(expiresAt) > nowMs, ignored };
+}
+
+/**
+ * A short-lived cache for the renewal verifier's peer-key lookup. The production lookup
+ * (`getSigningPublicKeyPem`) reads a key file synchronously on every call; the lease is
+ * derived on every Chief of Staff status read. Keys change only on an identity rotation,
+ * so a cache of a few seconds removes the repeated reads without holding a rotated key
+ * for long: after `ttlMs` the next lookup reads the file again. A missing key (null) is
+ * cached for the same time, so a machine with no registered key costs one read per window.
+ */
+export function cachedKeyLookup(
+  lookup: (machineId: string) => string | null | undefined,
+  ttlMs = 30_000,
+  nowMs: () => number = () => Date.now(),
+): (machineId: string) => string | null {
+  const cache = new Map<string, { pem: string | null; at: number }>();
+  return (machineId: string) => {
+    const hit = cache.get(machineId);
+    const t = nowMs();
+    if (hit && t - hit.at < ttlMs) return hit.pem;
+    const pem = lookup(machineId) ?? null;
+    cache.set(machineId, { pem, at: t });
+    return pem;
+  };
 }
 
 /** Per-machine last-tick markers (the §2.9 liveness input; classification happens on the

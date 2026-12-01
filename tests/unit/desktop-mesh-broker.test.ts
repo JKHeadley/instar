@@ -113,7 +113,7 @@ describe('DesktopMeshBroker', () => {
     await broker.begin('front-pin', { machineId: TARGET, browserPublicKey: 'browser-key',
       browserEcdhPublicKey: 'ecdh-key', browserNonce: '0123456789abcdef' });
     await broker.control('front-pin', requestId, 'ticket', { connectionNonce: 'nonce', signature: 'proof' });
-    expect(broker.consumeTicket(ticket)).toEqual({ requestId, url: 'https://echo-mini.dawn-tunnel.dev' });
+    expect(broker.consumeTicket(ticket)).toEqual({ requestId, machineId: 'm_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb', url: 'https://echo-mini.dawn-tunnel.dev' });
     expect(broker.consumeTicket(ticket)).toBeNull();
     now += 20_000;
     broker.close();

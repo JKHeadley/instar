@@ -73,8 +73,12 @@ export interface LocalVerifyConfigBlock {
    * requests (docs/specs/local-verify-likely-failing-first.md). Read live at each run start.
    */
   likelyFailingFirst?: 'off' | 'on' | 'alternate';
-  /** Coordinator: peers it may hand verifies to (`[{ machineId, url }]`, at most 3). Default none. */
-  peers?: Array<{ machineId: string; url: string }>;
+  /**
+   * Coordinator: peers it may hand verifies to (`[{ machineId, url }]`, at most 3). Default none.
+   * An entry may add `takesWorkWhenBusy: true`: that one machine is still offered pull requests
+   * when it reads busy or has no fresh load reading.
+   */
+  peers?: Array<{ machineId: string; url: string; takesWorkWhenBusy?: true }>;
   /**
    * Operator controls on the queue: hold a change, and move a change to the front, without a
    * restart (default false; docs/specs/local-verify-queue-controls.md). Read live.

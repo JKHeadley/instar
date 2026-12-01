@@ -4741,6 +4741,13 @@ fi
   // file (settings-template.json registers both for fresh agents).
   fs.writeFileSync(path.join(hooksDir, 'model-tier-skill-entry.sh'), migrator.getHookContent('model-tier-skill-entry'), { mode: 0o755 });
   fs.writeFileSync(path.join(hooksDir, 'model-tier-reconciler.js'), migrator.getHookContent('model-tier-reconciler'), { mode: 0o755 });
+
+  // Hooks that settings.json references for a new agent. Until now only the upgrade path wrote
+  // these four, so a fresh init logged MODULE_NOT_FOUND on every tool call and every stop.
+  // Shares the PostUpdateMigrator content so init and upgrade produce the same files.
+  for (const name of ['pr-hand-lease-guard', 'doorway-scan-guard', 'scope-coherence-collector', 'scope-coherence-checkpoint'] as const) {
+    fs.writeFileSync(path.join(hooksDir, `${name}.js`), migrator.getHookContent(name), { mode: 0o755 });
+  }
 }
 
 export function getHookEventReporterScript(): string {

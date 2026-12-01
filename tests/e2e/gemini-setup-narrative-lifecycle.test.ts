@@ -21,7 +21,8 @@ const geminiPath = detectGeminiPath();
 const haveGemini = !!geminiPath;
 
 describe('Gemini setup wizard narrative one-shot (E2E)', () => {
-  it.skipIf(!haveGemini && !liveGeminiSmokeEnabled)(
+  // Opt-in: RUN_LIVE_CLI_TESTS=1 starts the installed CLI.
+  it.skipIf(!(process.env.RUN_LIVE_CLI_TESTS === '1') || (!haveGemini && !liveGeminiSmokeEnabled))(
     'a real gemini-cli one-shot can produce bounded setup narrative',
     () => withGeminiSmokeWorkspace(async () => {
       expect(geminiPath).not.toBeNull();

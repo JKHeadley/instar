@@ -1,0 +1,112 @@
+{
+  "ts": "2026-11-30T04:20:55.097Z",
+  "slug": "load-report-ledger-peek",
+  "headCommit": "edc9e6c46e6d558905674ed39050cb166b7a0523",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 2,
+  "loc": 112,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/server.ts",
+      "src/core/hostTestRunnerSemaphore.ts"
+    ],
+    "addedLines": 87,
+    "deletedLines": 25
+  },
+  "causalAutopsy": null,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no self-triggered action added or changed: a read gets cheaper; the 15 s timer and its use of the answer are unchanged"
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "small reversible fix: a cheaper read for the 15 s load report and a bounded backwards ledger tail read; same answers",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-11-30T04-18-32-298Z-load-report-ledger-peek-13620ed8.json",
+      "hash": "ece2915b3052770a9d5f1a66547280d505ab55ea",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/load-report-ledger-peek.md",
+      "hash": "0a2fd574fbd06cbd13f20edc8d3871cfcb6151ce",
+      "stagedHash": "0a2fd574fbd06cbd13f20edc8d3871cfcb6151ce"
+    },
+    "spec": null,
+    "template": "a33b7e354c2b936bb350305efddc4de1f6e1d658",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 51
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 131
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 133
+      },
+      "4. Signal vs authority compliance": {
+        "present": true,
+        "chars": 110
+      },
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 17
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 611
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 74
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 106
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 71
+      },
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 37
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 106
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 112
+      }
+    },
+    "secondPassStatus": "not-required",
+    "perFileLines": [
+      {
+        "path": "src/commands/server.ts",
+        "added": 3,
+        "deleted": 1,
+        "baseBlob": "236b0a9ca739889ddcf9d6c773c49d027eb241f3",
+        "stagedBlob": "68bf5e08fea9a1ef5373c8404a445539464f0bef"
+      },
+      {
+        "path": "src/core/hostTestRunnerSemaphore.ts",
+        "added": 84,
+        "deleted": 24,
+        "baseBlob": "8a483c6c503a27e00e2b29b7ea43b11809093b37",
+        "stagedBlob": "b2271e9592967a84a44bc50a23fc526caeeee787"
+      }
+    ]
+  }
+}

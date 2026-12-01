@@ -22,11 +22,24 @@
  * The connect check runs only when an admissible rope remains after the current
  * one, so a single-rope peer behaves exactly as before. The whole call, including
  * the checks, stays inside the caller's time budget.
+ *
+ * Signing. By default the caller signs ONCE, before the loop, and the same headers
+ * ride every rope: if a "never reached a server" judgment is wrong, the receiver's
+ * nonce check refuses the second copy, so a call can never run twice. A caller may
+ * instead pass `initAtSend`: the init is then built lazily, once, immediately
+ * before the FIRST fetch (after any connect check, which never sends the request),
+ * and that same init is reused on every later rope. This keeps the run-at-most-once
+ * property and removes the delay between signing and sending: the receiver keeps a
+ * per-machine sequence watermark, so a request signed and then held for a connect
+ * check (up to `connectCheckCapMs`) is overtaken by later-signed requests and
+ * refused as a replay (2026-11-29: the Studio's availability probe to the Mama PC
+ * failed every time this way while its Tailscale rope was marked dead).
  */
 import { connect } from 'node:net';
 import { desktopPeerUrlAllowed } from './DesktopPeerUrlGate.js';
 import type { PeerEndpointKind } from './peerUrlGuard.js';
 import { poolPeerFetch, type RopeResultRecorder } from './poolPeerFetch.js';
+import { signedMachineFetch } from './machineAuth.js';
 
 export interface DesktopRope { url: string; kind: PeerEndpointKind }
 
@@ -100,10 +113,17 @@ export interface DesktopRopeFetchOptions {
   machineId: string;
   ropes: DesktopRope[];
   path: string;
-  /** Request init without `signal`; the helper supplies the time budget. */
-  init: Omit<RequestInit, 'signal'>;
+  /** Request init without `signal`; the helper supplies the time budget. Required
+   *  unless `initAtSend` is given. */
+  init?: Omit<RequestInit, 'signal'>;
+  /** Build the (signed) init lazily, once, right before the first fetch, and reuse it on
+   *  every later rope (see the header). When set, `init` is ignored and may be omitted. */
+  initAtSend?: () => Omit<RequestInit, 'signal'>;
   /** Total time for the whole call, every rope and check included. */
   budgetMs: number;
+  /** An absolute deadline (same clock as `now`) that overrides `now() + budgetMs`, so a
+   *  re-signed retry of the whole walk gets only what remains of the original budget. */
+  deadlineAt?: number;
   /** Longest a connect check may take before the next rope is tried. */
   connectCheckCapMs: number;
   /** Caller cancellation (e.g. a desktop Stop). */
@@ -126,8 +146,10 @@ export class DesktopPeerUnreachableError extends Error {
  * reached, and rethrows an ambiguous failure from the rope that was in use.
  */
 export async function fetchDesktopPeerOverRopes(o: DesktopRopeFetchOptions): Promise<{ response: Response; rope: DesktopRope }> {
+  const initFor = o.initAtSend ?? (o.init ? () => o.init as Omit<RequestInit, 'signal'> : null);
+  if (!initFor) throw new TypeError('fetchDesktopPeerOverRopes needs init or initAtSend');
   const now = o.now ?? Date.now;
-  const deadline = now() + o.budgetMs;
+  const deadline = o.deadlineAt ?? now() + o.budgetMs;
   const allowed = o.allowed ?? desktopPeerUrlAllowed;
   const check = o.connectCheck ?? tcpConnectCheck;
   const admissible: DesktopRope[] = [];
@@ -135,6 +157,7 @@ export async function fetchDesktopPeerOverRopes(o: DesktopRopeFetchOptions): Pro
     if (now() >= deadline) break;
     if (await allowed(rope)) admissible.push(rope);
   }
+  let sentInit: Omit<RequestInit, 'signal'> | undefined;
   for (let index = 0; index < admissible.length; index++) {
     const rope = admissible[index];
     const remaining = deadline - now();
@@ -154,7 +177,7 @@ export async function fetchDesktopPeerOverRopes(o: DesktopRopeFetchOptions): Pro
     try {
       const response = await poolPeerFetch(o.record,
         { machineId: o.machineId, url: rope.url.replace(/\/+$/, ''), kind: rope.kind }, o.path,
-        { ...o.init, signal: o.signal ? AbortSignal.any([o.signal, timeout]) : timeout }, o.fetchImpl);
+        { ...(sentInit ??= initFor()), signal: o.signal ? AbortSignal.any([o.signal, timeout]) : timeout }, o.fetchImpl);
       return { response, rope };
     } catch (error) {
       if (hasNext && !o.signal?.aborted && isConnectClassFailure(error)) continue;
@@ -162,6 +185,73 @@ export async function fetchDesktopPeerOverRopes(o: DesktopRopeFetchOptions): Pro
     }
   }
   throw new DesktopPeerUnreachableError();
+}
+
+/**
+ * A machine-signed desktop call over every rope, retried once on a verified signed sequence
+ * refusal (anti-replay-sender-retry §2.5 rows 10-12). The whole rope walk is the helper's fetch,
+ * so one signature still covers every rope, and only a signed refusal re-signs. The deadline is
+ * computed once, so the retry gets only the remaining budget. Without the peer's key a refusal
+ * is not retried and the caller sees the refusal as before.
+ */
+export async function signedDesktopPeerFetch(o: Omit<DesktopRopeFetchOptions, 'init' | 'initAtSend' | 'deadlineAt'> & {
+  selfMachineId: string;
+  signingKeyPem: string;
+  peerPublicKeyPem: string | null | undefined;
+  body: unknown;
+}): Promise<{ response: Response; rope: DesktopRope }> {
+  const now = o.now ?? Date.now;
+  const deadlineAt = now() + o.budgetMs;
+  // Sign at send (the #4155 rule, kept under the retry helper): run the admission and connect
+  // checks FIRST, then hand the helper only the ropes that passed, with checks off. The helper
+  // signs immediately before the walk sends, so no connect check sits between a signature and
+  // its send for a later-signed request to overtake. Same selection as the walk's own: a rope
+  // that has a next rope is skipped only when its connect check fails; the last is always tried.
+  const allowed = o.allowed ?? desktopPeerUrlAllowed;
+  const check = o.connectCheck ?? tcpConnectCheck;
+  const admissible: DesktopRope[] = [];
+  for (const candidate of o.ropes) {
+    if (now() >= deadlineAt) break;
+    if (await allowed(candidate)) admissible.push(candidate);
+  }
+  const reachable: DesktopRope[] = [];
+  for (let index = 0; index < admissible.length; index++) {
+    const candidate = admissible[index];
+    const remaining = deadlineAt - now();
+    if (remaining <= 0) break;
+    if (index < admissible.length - 1) {
+      const started = now();
+      if (!(await check(candidate.url, Math.min(o.connectCheckCapMs, remaining)))) {
+        if (candidate.kind !== 'last-known-url') o.record?.(o.machineId, candidate.kind, false, now() - started, candidate.url);
+        continue;
+      }
+    }
+    reachable.push(candidate);
+  }
+  // The helper's signed init is the only init: a stray initAtSend (blocked by the type, guarded
+  // here too) would otherwise be preferred by the walk and replace the signature silently.
+  const { initAtSend: _ignored, ...rest } = o as typeof o & { initAtSend?: unknown };
+  void _ignored;
+  const prechecked = { ...rest, ropes: reachable, allowed: async () => true, connectCheck: async () => true };
+  let rope: DesktopRope | undefined;
+  const { response } = await signedMachineFetch({
+    url: o.path,
+    selfMachineId: o.selfMachineId, signingKeyPem: o.signingKeyPem,
+    expectedPeer: { machineId: o.machineId, publicKeyPem: o.peerPublicKeyPem ?? '' },
+    build: () => ({ body: o.body }),
+    init: { redirect: 'manual', ...(o.signal ? { signal: o.signal } : {}) },
+    // A spent budget keeps the target's refusal as the answer, as before, instead of a walk that cannot run.
+    // It needs room for at least one connect check, or the walk would turn a clear
+    // refusal into "unreachable" before trying.
+    mayRetry: () => deadlineAt - now() > o.connectCheckCapMs,
+    fetchImpl: async (_url, init) => {
+      const { signal, ...rest } = init;
+      const r = await fetchDesktopPeerOverRopes({ ...prechecked, init: rest, deadlineAt, ...(signal ? { signal } : {}) });
+      rope = r.rope;
+      return r.response;
+    },
+  });
+  return { response, rope: rope! };
 }
 
 /** A fixed word for why a front could not check a peer's desktop, for the server log.

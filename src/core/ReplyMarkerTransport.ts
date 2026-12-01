@@ -21,13 +21,16 @@
  * injected for testability.
  */
 
-import { signRequest } from '../server/machineAuth.js';
+import { signedMachineFetch } from '../server/machineAuth.js';
 import { PeerFailureLogGate } from './PeerFailureLogGate.js';
 
 export interface ReplyMarkerPeer {
   machineId: string;
   /** Base URL of the peer (its lastKnownUrl / tunnel URL). */
   url: string;
+  /** The peer's signing public key (PEM), from the machine registry. It verifies a
+   *  signed sequence refusal; without it a refusal is not retried. */
+  publicKeyPem?: string;
 }
 
 export interface ReplyMarker {
@@ -43,8 +46,8 @@ export interface ReplyMarkerTransportDeps {
   signingKeyPem: string;
   /** Resolve the standby peer(s) to propagate markers to (excludes self). */
   peers: () => ReplyMarkerPeer[];
-  /** Monotonic per-request sequence for machine-auth replay protection. */
-  nextSequence: () => number;
+  /** @deprecated ignored: each attempt's sequence comes from signedMachineFetch. */
+  nextSequence?: () => number;
   fetchImpl?: typeof fetch;
   /**
    * Per-request abort timeout (P19 brake — a hung socket must not hold the
@@ -104,13 +107,14 @@ export class ReplyMarkerTransport {
       peers.map(async (peer) => {
         try {
           const body = { marker };
-          const headers = signRequest(this.d.selfMachineId, this.d.signingKeyPem, body, this.d.nextSequence());
-          const res = await fetchImpl(`${peer.url.replace(/\/$/, '')}/api/message-marker`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json', ...headers },
-            body: JSON.stringify(body),
-            // P19 brake: a hung socket aborts instead of holding the reply-commit path.
-            signal: AbortSignal.timeout(this.requestTimeoutMs),
+          const { response: res } = await signedMachineFetch({
+            url: `${peer.url.replace(/\/$/, '')}/api/message-marker`,
+            selfMachineId: this.d.selfMachineId, signingKeyPem: this.d.signingKeyPem,
+            expectedPeer: { machineId: peer.machineId, publicKeyPem: peer.publicKeyPem ?? '' },
+            build: () => ({ body }),
+            fetchImpl,
+            // P19 brake: a hung socket aborts instead of holding the reply-commit path (per attempt).
+            attemptTimeoutMs: this.requestTimeoutMs,
           });
           if (res && (res as Response).ok) {
             anyOk = true;
