@@ -4,15 +4,16 @@ slug: trust-records-holder-authored
 eli16-overview: trust-records-holder-authored.eli16.md
 status: approved
 approved: true
-approved-by: "echo-chief-of-staff (Mac Studio), message 942dabd9 in the M5 store, 2026-11-18 03:24 PST: 'If that round concurs, tag review-convergence + approved per the gate and commit.' Operator items a-c (decision 11) go to Justin in the 07:30 status before merge."
+approved-by: "echo (security session), 2026-11-30, after reading the related-work review (convergence report, Related-work review section; no design change); the design approval stands from echo-chief-of-staff (Mac Studio), message 942dabd9 in the M5 store, 2026-11-18 03:24 PST: 'If that round concurs, tag review-convergence + approved per the gate and commit.' Operator items a-c (decision 11) go to Justin in the 07:30 status before merge. Not a constitution or protected-list change (2.0 Rule 82)."
 author: echo
 created: 2026-11-18
 parent-principle: "Signal vs. Authority"
 supersedes: trust-journey-record-provenance (convergence failed at round 6; not built)
-review-convergence: "2026-11-18T11:41:15.141Z"
+review-convergence: "2026-12-01T03:55:46.595Z"
 review-iterations: 8
-review-completed-at: "2026-11-18T11:41:15.141Z"
+review-completed-at: "2026-12-01T03:55:46.595Z"
 review-report: "docs/specs/reports/trust-records-holder-authored-convergence.md"
+related-work-review-sha256: cc22d67b094445898622c40ba33ccb058bed0115a7516a8022ad112cef8fd97e
 cross-model-review: "codex-cli:gpt-6-astra"
 ---
 
@@ -28,6 +29,141 @@ cross-model-review: "codex-cli:gpt-6-astra"
 > special hand-over path. The convergence report records the cut. A scoped round 8 on the cut text
 > (same five reviewers) found no peer-grant path and two reopened holes, both fixed and concurred:
 > foreign epochs (decision 3) and withdrawals that name every machine's acceptance ids.
+
+## Related work
+
+```related-work-json
+{
+  "observedAt": "2026-12-01T03:53:24Z",
+  "paths": [
+    "src/core/trustJourney/TrustJourneyStore.ts",
+    "src/core/trustJourney/TrustJourneyRuntime.ts",
+    "src/core/JournalSyncApplier.ts",
+    "src/core/ReplicatedPeerStreamReader.ts",
+    "src/core/journalSyncResponseSignature.ts",
+    "src/core/MeshRpc.ts"
+  ],
+  "keywords": [
+    "trust grant",
+    "holder-authored",
+    "journal-sync",
+    "peer grants",
+    "lease epoch"
+  ],
+  "mergedLookbackHours": 96,
+  "sources": {
+    "open-projects": {
+      "coverage": "checked",
+      "evidence": "Read the agent's live initiatives (2) on 2026-11-30 and searched each record for trust, SEC-088, holder and grant. No match; SEC-088 is tracked in the security session's queue.",
+      "locator": "evidence:sec088-p2-reland-2026-11-30/initiatives",
+      "matchCount": 0,
+      "matches": []
+    },
+    "open-specs": {
+      "coverage": "partial",
+      "evidence": "instar dev:claim-check keyword search over docs/specs returned 7 spec files; five matched only on 'lease epoch' in mesh self-heal and Local Verify lease work, a different layer. An independent reviewer's grep for TrustJourneyStore and trustJourney added the base trust-journey spec and the app trust approval spec. Read each, plus the app-first approvals spec that main's request-carrier records come from.",
+      "limit": "Keyword search has limited semantic recall; untracked drafts on other machines are not covered.",
+      "locator": "repo:docs/specs",
+      "matchCount": 5,
+      "matches": [
+        {
+          "ref": "docs/specs/trust-records-holder-authored.md",
+          "decision": "extend",
+          "reason": "This is the spec this PR implements (SEC-088 part 2)."
+        },
+        {
+          "ref": "docs/specs/app-first-owner-approvals.md",
+          "decision": "reuse",
+          "reason": "Its request-carrier records (merged in #3660) are kept as own-writer records and read through this PR's run-scoped request reads."
+        },
+        {
+          "ref": "docs/specs/owner-approved-sensitive-action.md",
+          "decision": "set-aside",
+          "reason": "A device-signed approval primitive for local handlers; it does not decide which machine's trust records count."
+        },
+        {
+          "ref": "docs/specs/trust-journey.md",
+          "decision": "extend",
+          "reason": "The base trust journey spec; this PR changes whose records its store counts (writer-keyed, own run only) and builds on SEC-088 part 1, #3403, merged 2026-11-18."
+        },
+        {
+          "ref": "docs/specs/app-trust-approval.md",
+          "decision": "reuse",
+          "reason": "App approvals of trust raises write own records through the same store; this PR keeps that path and only narrows what a peer's records can grant."
+        }
+      ]
+    },
+    "open-prs": {
+      "coverage": "checked",
+      "evidence": "instar dev:claim-check over the six paths and a title search for trust listed 14 open PRs; an independent reviewer's file scan found six more touching AccountPathService, JournalSyncApplier or server.ts journal-sync wiring. Read each diff on these paths.",
+      "locator": "https://github.com/JKHeadley/instar/pulls",
+      "matchCount": 7,
+      "matches": [
+        {
+          "ref": "#3879",
+          "decision": "set-aside",
+          "reason": "Phone-only first approver enrollment adds firstDeviceAcceptanceKey(), which tests records.has() with the plain record key; once this PR keys records by writer and key that test never matches, so #3879 must adapt when it rebases; its owner has been told."
+        },
+        {
+          "ref": "#4188",
+          "decision": "set-aside",
+          "reason": "Wraps JournalSyncApplier.persistMeta in a timing helper; it does not change which sender or writer the applier accepts."
+        },
+        {
+          "ref": "#4179",
+          "decision": "set-aside",
+          "reason": "Adds the project-momentum-record kind to the applier's kind table and a mesh command field; no trust-record path."
+        },
+        {
+          "ref": "#4068",
+          "decision": "set-aside",
+          "reason": "Adds a raw per-origin read to ReplicatedPeerStreamReader for action evidence; the trust store keeps its own loadAllRecordsWithWriter read."
+        },
+        {
+          "ref": "#4078",
+          "decision": "set-aside",
+          "reason": "With #4087, #4091, #4095, #4099, #4113, #4120, #4132 and #4146 (project-momentum slices) and #3823, #3832 and #3835 (reactions, placement, forwarding) it registers new replicated kinds in JournalSyncApplier or MeshRpc; none folds trust-grant-record."
+        },
+        {
+          "ref": "#3869",
+          "decision": "set-aside",
+          "reason": "Default Needs You owner admission adds hasPendingApprovalForOwnerDevice in AccountPathService, which reads store.request(); with this PR that read is scoped to the current run, so a request from an earlier run is not pending, which is this PR's intent (asked again). #3884 is stacked on it and touches no trust-journey file."
+        },
+        {
+          "ref": "#3830",
+          "decision": "set-aside",
+          "reason": "Adds a blockedByPendingDecision flag to journal-sync serve batches for chief-of-staff records; the response signature covers kind, incarnation and entries only, so it is unaffected; expect a textual merge in server.ts journal-sync wiring. #3829 is its stacked sibling on CoherenceJournal."
+        }
+      ]
+    },
+    "recently-merged-prs": {
+      "coverage": "checked",
+      "evidence": "git log of origin/main over the six paths for 96 hours, and merged PRs since 2026-11-27 searched for trust and journal-sync.",
+      "locator": "https://github.com/JKHeadley/instar/pulls?q=is%3Amerged",
+      "matchCount": 2,
+      "matches": [
+        {
+          "ref": "#3979",
+          "decision": "set-aside",
+          "reason": "Owner approval for GitHub connector pull requests changes TrustJourneyRuntime admission; it does not change whose records the store counts, and it merged cleanly with this PR."
+        },
+        {
+          "ref": "#4102",
+          "decision": "set-aside",
+          "reason": "Adds a Local Verify line-steward command to MeshRpc; no journal-sync or trust path."
+        }
+      ]
+    },
+    "project-registry": {
+      "coverage": "checked",
+      "evidence": "The projects registry returned no projects on this agent; initiatives searched as above.",
+      "locator": "evidence:sec088-p2-reland-2026-11-30/project-registry",
+      "matchCount": 0,
+      "matches": []
+    }
+  }
+}
+```
 
 ## Why this exists
 

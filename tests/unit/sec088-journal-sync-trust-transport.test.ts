@@ -29,6 +29,8 @@ import {
   canonicalJson,
   mintRequesterNonce,
   screenJournalSyncStream,
+  signServedBatchIfAsked,
+  verifyAndScreenServedStream,
   signJournalSyncResponse,
   verifyJournalSyncResponse,
 } from '../../src/core/journalSyncResponseSignature.js';
@@ -124,6 +126,29 @@ describe('journal-sync response signature (decision 5)', () => {
     expect(verifyJournalSyncResponse(PEER, nonce, 0, stream, '', verifySig)).toBe('invalid');
     expect(verifyJournalSyncResponse(PEER, nonce, 0, stream, 42, verifySig)).toBe('invalid');
     expect(verifyJournalSyncResponse(PEER, nonce, 0, stream, good, () => { throw new Error('no key'); })).toBe('invalid');
+  });
+
+  it('serve side: signs only for a usable nonce, and answers unsigned when signing fails', () => {
+    const nonce = mintRequesterNonce();
+    const sign = (c: string) => edSign(c, peerKey.priv);
+    const sig = signServedBatchIfAsked(nonce, PEER, 0, stream, sign);
+    expect(typeof sig).toBe('string');
+    expect(verifyJournalSyncResponse(PEER, nonce, 0, stream, sig, verifySig)).toBe('valid');
+    expect(signServedBatchIfAsked(undefined, PEER, 0, stream, sign)).toBeNull(); // an older client sent no nonce
+    expect(signServedBatchIfAsked('', PEER, 0, stream, sign)).toBeNull();
+    expect(signServedBatchIfAsked('x'.repeat(257), PEER, 0, stream, sign)).toBeNull();
+    expect(signServedBatchIfAsked(42, PEER, 0, stream, sign)).toBeNull();
+    expect(signServedBatchIfAsked(nonce, PEER, 0, stream, () => { throw new Error('no signing key'); })).toBeNull();
+  });
+
+  it('ask side: verify then screen refuses only an invalid trust-grant stream', () => {
+    const nonce = mintRequesterNonce();
+    const good = signServedBatchIfAsked(nonce, PEER, 0, stream, (c) => edSign(c, peerKey.priv));
+    expect(verifyAndScreenServedStream(PEER, nonce, 0, stream, good, verifySig)).toEqual({ stream, refusedEntries: 0 });
+    expect(verifyAndScreenServedStream(PEER, nonce, 0, stream, undefined, verifySig)).toEqual({ stream, refusedEntries: 0 });
+    expect(verifyAndScreenServedStream(OTHER, nonce, 0, stream, good, verifySig)).toEqual({ stream: null, refusedEntries: 1 });
+    const other = { kind: 'learning-record', incarnation: 'inc-1', entries: [] as unknown[] };
+    expect(verifyAndScreenServedStream(PEER, nonce, 0, other, 'bogus', verifySig)).toEqual({ stream: other, refusedEntries: 0 });
   });
 
   it('the canonical digest is independent of entry key order', () => {

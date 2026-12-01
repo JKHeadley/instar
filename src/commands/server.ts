@@ -468,6 +468,7 @@ import { shouldOwnTelegramPoll } from '../lifeline/telegramPollOwnership.js';
 import { TopicRef, topicRef, setTopicNameResolver } from '../messaging/shared/topicRef.js';
 import { isConfigureOnlyMandate } from '../coordination/AccountFollowMeMandateDelivery.js';
 import { CLAUDE_CODE_FRAMEWORK, CODEX_CLI_FRAMEWORK } from '../core/frameworkFacts.js';
+import { signServedBatchIfAsked, mintRequesterNonce, verifyAndScreenServedStream } from '../core/journalSyncResponseSignature.js';
 
 /** Helper-death alert: the tail of the helper's last message (see the helper-failed wiring). */
 export const HELPER_DEATH_SNIPPET_CHARS = 160 + BOUNDED_INPUT_MIN_CHARS;
@@ -5156,6 +5157,30 @@ function setupServerLog(stateDir: string): void {
   };
 }
 
+/**
+ * SEC-088 part 2: the trust store's own machine id. With the journal sink, own records are those
+ * stamped with the journal's machine id (origin and the boot loader's writer), so the store's own id
+ * is that same id. Kept out of startServer, which sits at TypeScript's TS2563 control-flow limit.
+ */
+function trustStoreMachineId(hasJournalSink: boolean, journalMachineId: string | null | undefined, meshSelfId: string | null | undefined): string {
+  return hasJournalSink ? (journalMachineId ?? meshSelfId ?? 'self') : (meshSelfId ?? journalMachineId ?? 'self');
+}
+
+/**
+ * SEC-088 part 2: a same-epoch tie the coordinator detects marks those epochs foreign, so a tie
+ * resolved between two lease reads still ends this machine's run. Kept out of startServer (TS2563).
+ */
+function markSplitBrainEpochsForeign(
+  run: { markForeign(epochs: number[], reason: string): void } | null | undefined,
+  coordinator: { on?: (event: string, fn: (e: { peerEpoch?: number; ourEpoch?: number }) => void) => unknown } | null | undefined,
+): void {
+  try {
+    if (run) coordinator?.on?.('splitBrainDetected', (e: { peerEpoch?: number; ourEpoch?: number }) => {
+      run.markForeign([e.ourEpoch, e.peerEpoch].filter((x): x is number => typeof x === 'number'), 'same-epoch tie detected');
+    });
+  } catch { /* @silent-fallback-ok — the periodic lease read still marks a contest it sees */ }
+}
+
 export async function startServer(options: StartOptions): Promise<void> {
   const config = loadConfig(options.dir);
   // Sync-call recorder: names every synchronous child process (execFileSync/spawnSync/execSync)
@@ -6059,19 +6084,23 @@ export async function startServer(options: StartOptions): Promise<void> {
           // replication SEND/drive — that gate is config.multiMachine
           // .coherenceJournal.replication.enabled === true, checked at the puller
           // wiring below.
-          try {
-            const applierMod = await import('../core/JournalSyncApplier.js');
-            journalSyncApplier = new applierMod.JournalSyncApplier({
-              stateDir: config.stateDir,
-              guardWrite: (p) => state.guardJournalWrite(p),
-              logger: (m) => console.log(pc.dim(`  [journal-sync] ${m}`)),
-              // SEC-088 part 2: a replica whose sender claims this machine's own id is refused.
-              ...(cjOwnMachineId ? { selfMachineId: cjOwnMachineId } : {}),
-            });
-          } catch (e) { /* @silent-fallback-ok: journal observability must never endanger the observed operation (COHERENCE-JOURNAL-SPEC §3.1) */
-            journalSyncApplier = undefined;
-            console.log(pc.dim(`  [journal-sync] applier not constructed: ${e instanceof Error ? e.message : String(e)}`));
-          }
+          // A named local function, called at once, so this block has its own control-flow graph
+          // (startServer sits at TypeScript's TS2563 limit). Same order, same effects.
+          journalSyncApplier = await (async function buildJournalSyncApplier() {
+            try {
+              const applierMod = await import('../core/JournalSyncApplier.js');
+              return new applierMod.JournalSyncApplier({
+                stateDir: config.stateDir,
+                guardWrite: (p) => state.guardJournalWrite(p),
+                logger: (m) => console.log(pc.dim(`  [journal-sync] ${m}`)),
+                // SEC-088 part 2: a replica whose sender claims this machine's own id is refused.
+                selfMachineId: cjMachineId,
+              });
+            } catch (e) { /* @silent-fallback-ok: journal observability must never endanger the observed operation (COHERENCE-JOURNAL-SPEC §3.1) */
+              console.log(pc.dim(`  [journal-sync] applier not constructed: ${e instanceof Error ? e.message : String(e)}`));
+              return undefined;
+            }
+          })();
           // Working-set serve side (WORKING-SET-HANDOFF-SPEC §3.2/§3.7) —
           // gated on the EXPLICIT replication enable, same gate as the
           // replication SEND/drive below. Serves OWN jailed working files
@@ -31474,7 +31503,7 @@ export async function startServer(options: StartOptions): Promise<void> {
             // (first-hop only), durably apply an inbound `batch`. The RBAC gate
             // already proved a registered peer; the applier's first-hop sender
             // binding fences forged entries (entry.machine must === env.sender).
-            'journal-sync': async (cmd, _sender, env) => {
+            'journal-sync': (cmd, _sender, env) => {
               const c = cmd as import('../core/MeshRpc.js').MeshCommand & { type: 'journal-sync' };
               if (!journalSyncApplier) return { ok: false, reason: 'journal disabled' };
               if (c.request) {
@@ -31492,21 +31521,9 @@ export async function startServer(options: StartOptions): Promise<void> {
                 // SEC-088 decision 5: sign the served batch with this machine's registry-pinned key
                 // over the requester's nonce. Only when the requester sent one (an older client
                 // ignores `sig`); a signing failure answers unsigned, exactly as an older build.
-                const requesterNonce = typeof c.request.requesterNonce === 'string' && c.request.requesterNonce.length > 0 && c.request.requesterNonce.length <= 256
-                  ? c.request.requesterNonce
-                  : null;
-                if (requesterNonce) {
-                  try {
-                    const sigMod = await import('../core/journalSyncResponseSignature.js');
-                    const signingPem = meshIdMgr.loadSigningKey();
-                    const sig = sigMod.signJournalSyncResponse(
-                      { responder: servingId, requesterNonce, kind: served.kind, incarnation: served.incarnation, fromSeq: c.request.fromSeq, entries: served.entries },
-                      (canonical) => idMod.sign(canonical, signingPem),
-                    );
-                    return { batch: [served], sig };
-                  } catch { /* @silent-fallback-ok: an unsigned journal-sync answer is exactly an older build's answer (accepted as today, decision 5); the requester's trust records can still only narrow */ }
-                }
-                return { batch: [served] };
+                const sig = signServedBatchIfAsked(c.request.requesterNonce, servingId, c.request.fromSeq, served,
+                  (canonical) => idMod.sign(canonical, meshIdMgr.loadSigningKey()));
+                return sig ? { batch: [served], sig } : { batch: [served] };
               }
               if (c.batch) {
                 // SEC-088 decision 2: a replica never speaks for this machine.
@@ -34822,8 +34839,7 @@ export async function startServer(options: StartOptions): Promise<void> {
                     if (!isFailureReplicationKindAllowed(failureReplicationTransport, kind)) return null;
                     try {
                       // SEC-088 decision 5: a fresh nonce per request; the server signs its answer over it.
-                      const sigMod = await import('../core/journalSyncResponseSignature.js');
-                      const requesterNonce = sigMod.mintRequesterNonce();
+                      const requesterNonce = mintRequesterNonce();
                       const res = await meshClient.send(
                         { machineId, url },
                         { type: 'journal-sync', request: { machineId, kind, fromSeq, requesterNonce } },
@@ -34837,14 +34853,13 @@ export async function startServer(options: StartOptions): Promise<void> {
                           // Verified against the registered key of the machine we ASKED (never a key
                           // or id named in the body). Unsigned (an older build) is accepted as today;
                           // an INVALID signature refuses this response's trust-grant-record entries only.
-                          const verdict = sigMod.verifyJournalSyncResponse(
+                          const screened = verifyAndScreenServedStream(
                             machineId, requesterNonce, fromSeq, stream, (res.result as { sig?: unknown }).sig,
                             (id, canonical, sig) => {
                               const pem = meshIdMgr.getSigningPublicKeyPem(id);
                               return pem ? idMod.verify(canonical, sig, pem) : false;
                             },
                           );
-                          const screened = sigMod.screenJournalSyncStream(stream, verdict);
                           if (screened.stream === null) {
                             journalSyncApplier?.recordBadSignature(machineId, String(stream.kind), screened.refusedEntries);
                           }
@@ -37290,7 +37305,7 @@ export async function startServer(options: StartOptions): Promise<void> {
         holdsLease: () => (leaseCoordinatorRef ? leaseCoordinatorRef.holdsLease() : true),
         // SEC-088 part 2: with the journal sink, own records are those stamped with the journal's
         // machine id (origin and the boot loader's writer), so the store's own id is that same id.
-        machineId: tjSink ? (cjOwnMachineId ?? _meshSelfId ?? 'self') : (_meshSelfId ?? cjOwnMachineId ?? 'self'),
+        machineId: trustStoreMachineId(!!tjSink, cjOwnMachineId, _meshSelfId),
         // SEC-088 part 2 (decision 3): the run of the lease. Multi-machine is decided by the machine
         // registry; the lease view is one read of the coordinator (holds, epoch, contest).
         multiMachine: () => { try { return !!coordinator?.enabled && coordinator.managers.identityManager.getActiveMachines().length > 1; } catch { return true; /* @silent-fallback-ok — an unreadable registry counts as multi-machine, so a grant needs a known run (fail closed) */ } },
@@ -37353,12 +37368,7 @@ export async function startServer(options: StartOptions): Promise<void> {
       if (telegram) { const tjr = _trustJourneyRuntime; telegram.onTrustAccountPathReceipt = (r) => tjr.ingest(r); }
       // SEC-088 part 2: a same-epoch tie the coordinator detects marks those epochs foreign, so a tie
       // resolved between two lease reads still ends this machine's run.
-      try {
-        const tjrRun = _trustJourneyRuntime.run;
-        if (tjrRun) coordinator?.on?.('splitBrainDetected', (e: { peerEpoch?: number; ourEpoch?: number }) => {
-          tjrRun.markForeign([e.ourEpoch, e.peerEpoch].filter((x): x is number => typeof x === 'number'), 'same-epoch tie detected');
-        });
-      } catch { /* @silent-fallback-ok — the periodic lease read still marks a contest it sees */ }
+      markSplitBrainEpochsForeign(_trustJourneyRuntime.run, coordinator);
       if (slackAdapter) { const tjr = _trustJourneyRuntime; slackAdapter.onTrustAccountPathReceipt = (r) => tjr.ingest(r); }
       const narrowed = await _trustJourneyRuntime.checkAtLoad();
       const legacy = await _trustJourneyRuntime.importLegacyAndWriteFallback();

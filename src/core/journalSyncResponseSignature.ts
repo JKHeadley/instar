@@ -131,3 +131,39 @@ export function screenJournalSyncStream<S extends { kind?: unknown; entries?: un
   const n = Array.isArray(stream.entries) ? stream.entries.length : 0;
   return { stream: null, refusedEntries: n };
 }
+
+/**
+ * Serve side, as one call (kept out of startServer, which is at TypeScript's control-flow size limit):
+ * the signature for a served batch when the requester sent a usable nonce, else null. A signing
+ * failure (no key, a malformed key) answers unsigned, exactly as an older build does (decision 5).
+ */
+export function signServedBatchIfAsked(
+  rawNonce: unknown,
+  responder: string,
+  fromSeq: number,
+  served: { kind: string; incarnation: string; entries: readonly unknown[] },
+  sign: (canonical: string) => string,
+): string | null {
+  const requesterNonce = typeof rawNonce === 'string' && rawNonce.length > 0 && rawNonce.length <= 256 ? rawNonce : null;
+  if (!requesterNonce) return null;
+  try {
+    return signJournalSyncResponse({ responder, requesterNonce, kind: served.kind, incarnation: served.incarnation, fromSeq, entries: served.entries }, sign);
+  } catch { /* @silent-fallback-ok: an unsigned journal-sync answer is exactly an older build's answer (accepted as today, decision 5); the requester's trust records can still only narrow */
+    return null;
+  }
+}
+
+/**
+ * Ask side, as one call: verify a served stream against the registered key of the machine that
+ * was ASKED, then screen it (an invalid signature refuses only its trust-grant-record entries).
+ */
+export function verifyAndScreenServedStream<S extends { kind?: unknown; incarnation?: unknown; entries?: unknown }>(
+  askedMachineId: string,
+  requesterNonce: string,
+  fromSeq: number,
+  stream: S,
+  sig: unknown,
+  verifySig: (machineId: string, canonical: string, sig: string) => boolean,
+): { stream: S | null; refusedEntries: number } {
+  return screenJournalSyncStream(stream, verifyJournalSyncResponse(askedMachineId, requesterNonce, fromSeq, stream, sig, verifySig));
+}

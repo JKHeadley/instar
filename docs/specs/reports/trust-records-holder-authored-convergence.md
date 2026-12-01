@@ -56,3 +56,15 @@ See the round 6 log; precision items from rounds 1-5 are in each round's log.
 ## Recommendation
 
 Converged. The build of the cut form is on this branch (second-pass review concurred). Bring the three approver items (decision 11: a re-ask after a hand-over and once at upgrade; b the 21-day fleet window or "ignore" fleet-wide from merge; c per-machine, per-run trust levels) to the operator with the approval request, together with the measured runs-ended rate (decision 12: the epoch moved about 100 times in an hour on the evening of 2026-11-17).
+
+## Related-work review (2026-11-30, re-land on current main)
+
+The related-work rule arrived after this spec converged, so the re-land adds the `## Related work` section. It was built from `instar dev:claim-check` over the six paths this PR changes, five keywords, the initiatives and projects registries, and merged PRs over 96 hours. An independent reviewer (a separate Sonnet session, read-only) then checked the list and found nothing decided wrongly, but these were missing:
+- the base `trust-journey.md` spec (extend) and `app-trust-approval.md` (reuse);
+- #3869 (owner admission; reads `store.request()`, which this PR scopes to the current run, matching its intent), with #3884 stacked on it;
+- #3830 (journal-sync serve flag; the signature covers kind, incarnation and entries, so unaffected), with #3829;
+- #3823, #3832 and #3835 (replicated kinds only).
+
+All were added with decisions and reasons. #3879 (first approver enrollment) is set aside with a concrete rebase note: it tests `records.has()` with a plain key, which this PR's writer-keyed records never match. Its owning session was told on 2026-11-30 (message cf57be3f, delivered). No design change came from the review.
+
+related-work-review-sha256: cc22d67b094445898622c40ba33ccb058bed0115a7516a8022ad112cef8fd97e

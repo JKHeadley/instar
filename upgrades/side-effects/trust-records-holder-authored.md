@@ -106,3 +106,23 @@ Fixes: tracker only under `ignore`; recheck only when multi-machine; `fold` keep
 
 - Unit (run here, 5 files max per run): final run after round 8, 10 files, 154/154 (70 + 84); `tests/unit/sec088-trust-holder-authored.test.ts` (now with the runtime-wiring cases); `tests/unit/sec088-journal-sync-trust-transport.test.ts` 18/18; `trust-journey-store`, `-account-path-service`, `-proof-check`, `-corrupt-state`, `-device-approval`, `-review-c`, `-governed-effects`, `mobile-trust-approval-routes` all pass; transport neighbours (`JournalSyncApplier`, `ReplicatedPeerStreamReader`, `MeshRpc`, `PeerPresencePuller-journal`) 103/103 with the new file.
 - Integration and e2e (`tests/integration/trust-account-path-routes.test.ts`, `tests/e2e/trust-account-path-alive.test.ts`): written and type-checked; run by Local Verify (not run by hand on this machine, per the Chief of Staff's rule).
+
+## Re-land on current main (2026-11-30)
+- Main had moved on, and four places conflicted. Three were in `src/core/trustJourney/TrustJourneyStore.ts`, where main had added SEC-141 (a request's change and proposal hash are fixed by the first record seen) and `request-carrier` records (device delivery metadata). The fourth was in `tests/integration/trust-account-path-routes.test.ts`, where each side had added its own describe block.
+  - Fields: this branch's `requestEpochs` and `peerRequestCodes` are kept, with main's `requestCarriers`.
+  - The `request` fold now applies SEC-141 first. A later record whose proposal hash does not match the first changes nothing, including the request's epoch; this is a deliberate tightening, so a mismatched record cannot pull a request into the current run. Then comes this branch's earlier-epoch rule, then the card-message rule, then main's metadata-only update. Main's `request-carrier` case is kept, for own records only, since peers return before this switch under SEC-088.
+  - Main's own-switch `request-status` case is not kept. This branch already folds `request-status` for every writer in `narrow()`, which also tracks peer narrowing, so it would have run twice.
+  - Reads: main's `withCarrier` is applied inside this branch's run-scoped reads (`request`, `requestAnyRun`, `allRequests`, `openRequests`).
+  - Test: both describe blocks are kept.
+- TS2563. With this branch merged, `tsc` refused `src/commands/server.ts`: "The containing function or module body is too large for control flow analysis". Main alone passes, so this branch's additions to `startServer` pushed it over. The fix uses main's own remedy (PRs #2874 and #2900): move work out of the function's own flow graph.
+  - `trustStoreMachineId()` and `markSplitBrainEpochsForeign()` are now module-level functions in server.ts, with the same expressions and the same try/catch.
+  - The journal-sync applier is built in a named local function called at once.
+  - The conditional `selfMachineId` spread became `selfMachineId: cjMachineId`. It was always set, because `cjOwnMachineId` is assigned `cjMachineId` just above.
+  - The journal-sync serve and ask paths call two new helpers in `src/core/journalSyncResponseSignature.ts`, `signServedBatchIfAsked()` and `verifyAndScreenServedStream()`, with the same nonce bounds, the same unsigned answer on a signing failure, and the same verify-then-screen. Their unit cases are added to `tests/unit/sec088-journal-sync-trust-transport.test.ts`.
+  - The serve handler is synchronous again, as on main, since nothing in it awaits now.
+  - No behaviour change.
+- Run on the merged tree through the M5 test wrapper:
+  - `tsc` clean.
+  - 11 trust unit files under `vitest.push.config.ts`: 187 tests passed.
+  - 3 trust integration files under `vitest.push.config.ts`: 25 tests passed.
+  - The 2 trust e2e files under `vitest.e2e.config.ts`: 6 tests passed.
