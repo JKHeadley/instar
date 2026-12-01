@@ -188,9 +188,9 @@ export class CredentialSweepRunner {
         seen.add(t.path);
         const row = getState.get(t.path) as { state: string } | undefined;
         let prev: FileState | null = null;
-        if (row) { try { prev = JSON.parse(row.state) as FileState; } catch { prev = null; } }
+        if (row) { try { prev = JSON.parse(row.state) as FileState; } catch { /* @silent-fallback-ok — unreadable saved state means the file is rescanned from the start, which only costs a read */ prev = null; } }
         let st: fs.Stats | null = null;
-        try { st = fs.lstatSync(t.path); } catch { st = null; }
+        try { st = fs.lstatSync(t.path); } catch { /* @silent-fallback-ok — sweepFile then reports the file as unreadable, so it shows as unmeasured on GET /credential-scrub */ st = null; }
         if (st) totalBytes += st.size;
         const unchanged = !!st && fileUnchanged(prev, st.size, st.mtimeMs)
           && prev!.revision === revision && (mode !== 'on' || prev!.mode === 'on');
