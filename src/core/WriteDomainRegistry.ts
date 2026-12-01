@@ -1439,6 +1439,8 @@ export function buildWriteDomainRegistry(opts: { machineId: string | null }): Wr
   // mutate the commitment store, the same shared agent state as the routes above.
   reg.add({ kind: 'route', method: 'POST', pathPrefix: '/commitments/review/apply', domain: 'cluster-shared' });
   reg.add({ kind: 'route', method: 'POST', pathPrefix: '/commitments/:id/reopen', domain: 'cluster-shared' });
+  // Reschedule persists an intent and mutates the shared commitment on its owner machine.
+  reg.add({ kind: 'route', method: 'POST', pathPrefix: '/commitments/:id/reschedule', domain: 'cluster-shared' });
   reg.add({ kind: 'route', method: 'POST', pathPrefix: '/feedback-factory/process', domain: 'cluster-shared' });
   reg.add({ kind: 'route', method: 'POST', pathPrefix: '/feedback-factory/drain/tick', domain: 'cluster-shared' });
   reg.add({ kind: 'route', method: 'POST', pathPrefix: '/feedback-factory/drain/runs/', domain: 'cluster-shared' });

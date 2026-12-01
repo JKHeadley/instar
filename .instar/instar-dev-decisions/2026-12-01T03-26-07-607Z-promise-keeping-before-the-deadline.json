@@ -1,0 +1,143 @@
+{
+  "ts": "2026-12-01T03:26:07.607Z",
+  "slug": "promise-keeping-before-the-deadline",
+  "headCommit": "287593eb3372b4d2d9c0ba8e1a0f6f98707f8efb",
+  "suggestedTier": 2,
+  "declaredTier": 2,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 5,
+  "loc": 69,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/core/WriteDomainRegistry.ts",
+      "src/monitoring/CheckInReminderReconciler.ts",
+      "src/monitoring/promiseKeepingCore.ts",
+      "src/monitoring/promiseKeepingPass.ts",
+      "src/server/routes.ts"
+    ],
+    "addedLines": 48,
+    "deletedLines": 21
+  },
+  "causalAutopsy": {
+    "origin": "new-code",
+    "relatedPrs": [
+      3833
+    ],
+    "notes": "The earlier unit run did not cover the repository fallback and write-domain ratchets. The new route lacked a registry entry and the existing fallback paths needed documented reasons."
+  },
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Tier 2 matches the PR floor: commitment mutation and fallback orchestration.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-01T03-07-45-673Z-promise-keeping-before-the-deadline-1bf5b703.json",
+      "hash": "9a0814a3bc318ce603cbbfd4faa2e3bb07669af3",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/promise-keeping-before-the-deadline.md",
+      "hash": "8a8d177b32dae6764cdded4a16a457f776d8ad76",
+      "stagedHash": "8a8d177b32dae6764cdded4a16a457f776d8ad76"
+    },
+    "spec": {
+      "path": "docs/specs/promise-keeping-before-the-deadline.md",
+      "hash": "f3142a54476e5bc3db18be8087a60015854890a7",
+      "stagedHash": "f3142a54476e5bc3db18be8087a60015854890a7",
+      "staged": true,
+      "convergenceReport": {
+        "path": "docs/specs/reports/promise-keeping-before-the-deadline-convergence.md",
+        "stagedHash": "16be4e3692786e1455e9712db0e7bdcdc7bbed0a"
+      }
+    },
+    "template": "a33b7e354c2b936bb350305efddc4de1f6e1d658",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 966
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 628
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 529
+      },
+      "4. Signal vs authority compliance": {
+        "present": true,
+        "chars": 556
+      },
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 484
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 860
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 737
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 597
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 357
+      },
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 71
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 7570
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/core/WriteDomainRegistry.ts",
+        "added": 2,
+        "deleted": 0,
+        "baseBlob": "45918c02098d6398a24ead77fcce6b71293f4842",
+        "stagedBlob": "c9b5e3e4c41845303387c867893270cb1300b5a3"
+      },
+      {
+        "path": "src/monitoring/CheckInReminderReconciler.ts",
+        "added": 2,
+        "deleted": 0,
+        "baseBlob": "13c20488a4e190cb2fec940d553baece19ae3bfc",
+        "stagedBlob": "17f1b68ceed6c3c9cf9445267904ae515977e7d9"
+      },
+      {
+        "path": "src/monitoring/promiseKeepingCore.ts",
+        "added": 6,
+        "deleted": 0,
+        "baseBlob": "8afc705733db11f559603414ac5e3c7db730d505",
+        "stagedBlob": "98b8aea823d788222bd06ed9562b6d3eb99b4240"
+      },
+      {
+        "path": "src/monitoring/promiseKeepingPass.ts",
+        "added": 10,
+        "deleted": 4,
+        "baseBlob": "9c2e6f0f26a15a0e93d3e6e921717a195e2945ea",
+        "stagedBlob": "ddb8260da49c9365c83e762be8b26e764f486b72"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 28,
+        "deleted": 17,
+        "baseBlob": "b051e7a79e8d1d6eeb0aaceb498f3e7b71509fa8",
+        "stagedBlob": "728b89aec182144a2e0f11b508f206da6413dd76"
+      }
+    ]
+  }
+}
