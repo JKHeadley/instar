@@ -1,0 +1,22 @@
+{
+  "version": 2,
+  "slug": "desktop-broker-replay-message",
+  "sessionId": "a9718e72-57d7-41ab-943f-d65789b7c035",
+  "timestamp": "2026-12-01T04:28:47.285Z",
+  "artifactPath": "upgrades/side-effects/desktop-broker-replay-message.md",
+  "artifactSha256": "03cfc65575406cd7bd65d6eeaf95a063ff8c956b7eb52ca3975192882b13abb5",
+  "coveredFiles": [
+    "docs/specs/desktop-broker-replay-message.eli16.md",
+    "src/server/DesktopMeshBroker.ts",
+    "tests/unit/desktop-mesh-broker.test.ts",
+    "upgrades/next/desktop-broker-replay-message.md",
+    "upgrades/side-effects/desktop-broker-replay-message.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Error text only: a final 403 whose body is the receiver's own anti-replay answer gets a fixed replay sentence instead of the generic refused text; bounded body sniff; no signing, gate, state or migration change; a revert fully undoes it.",
+  "eli16Path": "docs/specs/desktop-broker-replay-message.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/desktop-broker-replay-message.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

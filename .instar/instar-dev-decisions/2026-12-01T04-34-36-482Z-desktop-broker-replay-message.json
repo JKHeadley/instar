@@ -1,0 +1,89 @@
+{
+  "ts": "2026-12-01T04:34:36.482Z",
+  "slug": "desktop-broker-replay-message",
+  "headCommit": "bfbdd49c975e25294b05812c2da9cb5f09be590f",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 1,
+  "loc": 65,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/server/DesktopMeshBroker.ts"
+    ],
+    "addedLines": 63,
+    "deletedLines": 2
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Error text only: a final 403 whose body is the receiver's own anti-replay answer gets a fixed replay sentence instead of the generic refused text; bounded body sniff; no signing, gate, state or migration change; a revert fully undoes it.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-01T04-28-47-285Z-desktop-broker-replay-message-51dcd053.json",
+      "hash": "d08a52cc51b9b36321a590bdbc1dad5b6744d441",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/desktop-broker-replay-message.md",
+      "hash": "836c32d2b82cc7f44baab702ea512491d01d0538",
+      "stagedHash": "836c32d2b82cc7f44baab702ea512491d01d0538"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 5
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 65
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 110
+      },
+      "4. Signal vs authority compliance": {
+        "present": true,
+        "chars": 55
+      },
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": {
+        "present": true,
+        "chars": 829
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 244
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 37
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 33
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 1092
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/server/DesktopMeshBroker.ts",
+        "added": 63,
+        "deleted": 2,
+        "baseBlob": "3d2d1f12fb203ebc5f1f037d80751a40100b330e",
+        "stagedBlob": "cb4ead920661e4362a081037647d3d5ccc8cf6a1"
+      }
+    ]
+  }
+}

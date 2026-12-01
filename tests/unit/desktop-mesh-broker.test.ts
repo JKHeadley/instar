@@ -218,3 +218,75 @@ describe('DesktopMeshBroker', () => {
     expect(results).toEqual([true, false]);
   });
 });
+
+describe('DesktopMeshBroker — a named replay refusal', () => {
+  const input = { machineId: TARGET, browserPublicKey: 'browser-key',
+    browserEcdhPublicKey: 'ecdh-key', browserNonce: '0123456789abcdef' };
+  const TUNNEL = { url: 'https://echo-mini.dawn-tunnel.dev', kind: 'cloudflare' as const };
+
+  const make = (keyPem: string, body: () => BodyInit | null) => new DesktopMeshBroker({ selfMachineId: SELF, signingKeyPem: keyPem,
+    peers: () => [{ machineId: TARGET, ...TUNNEL }], verifyFrontSession: () => true, startupQuarantineMs: 0,
+    fetch: (async () => new Response(body(), { status: 403, headers: { 'Content-Type': 'application/json' } })) as unknown as typeof fetch,
+  });
+  const GENERIC = 'Remote desktop request was refused by the target.';
+
+  it('the receiver\'s anti-replay answer is named as a replay', async () => {
+    const { DESKTOP_REPLAY_REFUSED } = await import('../../src/server/DesktopMeshBroker.js');
+    const keys = generateSigningKeyPair();
+    const broker = make(keys.privateKey, () => JSON.stringify({ error: 'Anti-replay check failed: Sequence 5 <= last seen 7 from m_x' }));
+    await expect(broker.begin('front-pin', input)).rejects.toThrow(DESKTOP_REPLAY_REFUSED);
+    broker.close();
+  });
+
+  it.each([
+    ['another 403 reason', () => JSON.stringify({ error: 'Machine not authorized' })],
+    ['the phrase in a non-JSON body', () => '<html>Anti-replay check failed</html>'],
+    ['the phrase outside the error field', () => JSON.stringify({ error: 'Machine not authorized', note: 'Anti-replay check failed' })],
+    ['an oversized body', () => JSON.stringify({ error: 'Anti-replay check failed: ' + 'x'.repeat(200_000) })],
+    ['a body that errors', () => new ReadableStream({ start(c) { c.error(new Error('boom')); } })],
+    ['the answer padded past the cap with trailing text', () => JSON.stringify({ error: 'Anti-replay check failed: Sequence 1 <= last seen 2' }) + ' '.repeat(1_100) + 'junk'],
+    ['a look-alike without the receiver\'s delimiter', () => JSON.stringify({ error: 'Anti-replay check failed to initialize' })],
+    ['valid answer JSON filling exactly 1 KiB, then another chunk', () => {
+      const head = JSON.stringify({ error: 'Anti-replay check failed: Sequence 1 <= last seen 2' });
+      const full = head.slice(0, -1) + ' '.repeat(1_024 - head.length) + '}';
+      const bytes = new TextEncoder().encode(full);
+      return new ReadableStream({ start(c) { c.enqueue(bytes); c.enqueue(new TextEncoder().encode('x')); c.close(); } });
+    }],
+    ['the answer prefix followed by invalid UTF-8', () => {
+      const enc = new TextEncoder();
+      const parts = [enc.encode('{"error":"Anti-replay check failed: '), new Uint8Array([0xff, 0xfe]), enc.encode('"}')];
+      return new ReadableStream({ start(c) { for (const p of parts) c.enqueue(p); c.close(); } });
+    }],
+    ['more than 64 empty chunks before a valid answer', () => {
+      const answer = new TextEncoder().encode(JSON.stringify({ error: 'Anti-replay check failed: Sequence 1 <= last seen 2' }));
+      return new ReadableStream({ start(c) { for (let i = 0; i < 70; i++) c.enqueue(new Uint8Array(0)); c.enqueue(answer); c.close(); } });
+    }],
+    ['the bare prefix with no reason', () => JSON.stringify({ error: 'Anti-replay check failed: ' })],
+    ['the prefix with a whitespace-only reason', () => JSON.stringify({ error: 'Anti-replay check failed:   ' })],
+  ])('keeps the generic text for %s', async (_name, body) => {
+    const keys = generateSigningKeyPair();
+    const broker = make(keys.privateKey, body as () => BodyInit);
+    await expect(broker.begin('front-pin', input)).rejects.toThrow(GENERIC);
+    broker.close();
+  });
+
+  it('a stalled 403 body falls back to the generic text within the sniff limit', async () => {
+    const keys = generateSigningKeyPair();
+    const broker = make(keys.privateKey, () => new ReadableStream({ start() { /* never enqueues */ } }));
+    const started = Date.now();
+    await expect(broker.begin('front-pin', input)).rejects.toThrow(GENERIC);
+    expect(Date.now() - started).toBeLessThan(1_500);
+    broker.close();
+  });
+
+  it('a cancel that never settles does not hold the refusal', async () => {
+    const keys = generateSigningKeyPair();
+    const cancel = vi.fn(() => new Promise<void>(() => { /* never settles */ }));
+    const broker = make(keys.privateKey, () => new ReadableStream({ start() { /* never enqueues */ }, cancel }));
+    const started = Date.now();
+    await expect(broker.begin('front-pin', input)).rejects.toThrow(GENERIC);
+    expect(Date.now() - started).toBeLessThan(1_500);
+    expect(cancel).toHaveBeenCalledTimes(1);
+    broker.close();
+  });
+});
