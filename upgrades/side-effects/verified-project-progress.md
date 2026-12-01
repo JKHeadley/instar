@@ -9,3 +9,9 @@ The refresh shares exact repeated lookups and rotates which projects are observe
 Independent review concurred after the sampler was limited to the complete non-flushing journal, explicit conflicting pull request references were rejected, and both the outer reading window and its network subcalls were bounded. The review also verified that old checklist results cannot establish a current stall and that sampling order rotates.
 
 The HTTP and lifecycle checks verify the status fields on the normal read path. The HTTP fixture uses a real journal and controlled external results. It does not establish that the preview is deployed to Echo.
+
+## Rebase verification follow-up
+
+The rebase moved the existing roster read block next to the new progress sample. That changed which lines the fallback scanner inspected together and raised the count from 493 to 494. The block now sits in its original position from main. Its methods, initialization and unavailable-roster behavior are identical. There are no new state fields, reads, writes, or rollout effects. Reverting the move restores the scanner failure without changing runtime behavior.
+
+An independent reviewer concurred on staged tree `20f63fb0` after comparing the block byte-for-byte. Type-checking and 74 tests passed across the fallback ratchet, Chief of Staff loop and progress unit tests, and Chief of Staff check-in integration tests.
