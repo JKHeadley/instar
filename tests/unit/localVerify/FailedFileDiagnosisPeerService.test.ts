@@ -18,7 +18,7 @@ afterEach(() => { for (const root of roots.splice(0)) SafeFsExecutor.safeRmSync(
 function harness(onOpen?: () => void) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'lv-diag-peer-'));
   roots.push(root);
-  let mode: 'off' | 'auto' = 'auto', fullBusy = false, alive = true, liveLease = ctx;
+  let mode: 'off' | 'auto' = 'auto', fullBusy = false, alive = true, liveLease = ctx, draining = false;
   let resolveExit!: (value: { status: number; signal: null }) => void;
   let resultPath = '';
   const killed: string[] = [];
@@ -27,7 +27,7 @@ function harness(onOpen?: () => void) {
     policyHash: req.policyHash, nodePath: '/usr/bin/node', childEntry: '/installed/runFailedFileDiagnosisMain.js',
     protectedList: ['.github/'], baseEnv: {} };
   const deps = {
-    now: () => 1000, mode: () => mode, fullVerifyBusy: () => fullBusy, updatePending: () => false,
+    now: () => 1000, mode: () => mode, fullVerifyBusy: () => fullBusy, updatePending: () => false, draining: () => draining,
     prView: async () => ({ headRefOid: req.headSha, baseRefName: req.baseRefName }),
     baseHead: async () => req.baseSha, isPrOpen: async () => { onOpen?.(); return true; },
     currentLease: () => liveLease,
@@ -50,7 +50,7 @@ function harness(onOpen?: () => void) {
       if (peer.busy()) throw new Error('diagnosis peer did not settle after child exit');
     },
     setMode: (v: typeof mode) => { mode = v; }, setFullBusy: (v: boolean) => { fullBusy = v; },
-    setLease: (v: typeof ctx) => { liveLease = v; } };
+    setLease: (v: typeof ctx) => { liveLease = v; }, setDraining: (v: boolean) => { draining = v; } };
 }
 
 const ctx = { holdsLease: false, holderMachineId: 'studio', leaseEpoch: 7 };
@@ -91,6 +91,28 @@ describe('peer failed-file diagnosis lifecycle', () => {
     expect(await h.peer.accept(req, { ...ctx, leaseEpoch: 8 })).toEqual({ accepted: false, reason: 'lease-mismatch' });
     expect(await h.peer.accept({ ...req, verifierVersion: 'v2' }, ctx)).toEqual({ accepted: false, reason: 'verifier-or-policy-mismatch' });
     expect(h.peer.busy()).toBe(false);
+  });
+
+  it('a drained machine refuses a new diagnosis as busy, before and after its awaited reads (docs/specs/local-verify-peer-drain.md)', async () => {
+    const h = harness();
+    h.setDraining(true);
+    expect(await h.peer.accept(req, ctx)).toEqual({ accepted: false, reason: 'busy' });
+    expect(h.peer.busy()).toBe(false);
+    let drain!: () => void;
+    const h2 = harness(() => drain());
+    drain = () => h2.setDraining(true);
+    expect(await h2.peer.accept(req, ctx)).toEqual({ accepted: false, reason: 'busy' });
+    expect(h2.peer.busy()).toBe(false);
+  });
+
+  it('a diagnosis already running when the drain is set keeps running (the drain is not a full-verify preemption)', async () => {
+    const h = harness();
+    expect(await h.peer.accept(req, ctx)).toEqual({ accepted: true });
+    h.setDraining(true);
+    await h.peer.tick(); // tick() preempts only for a full verify; a drain is not one
+    expect(h.peer.busy()).toBe(true);
+    expect(h.killed).toEqual([]);
+    await h.exit();
   });
 
   it('rechecks the lease after asynchronous PR validation before spawning', async () => {

@@ -1,0 +1,28 @@
+{
+  "version": 2,
+  "slug": "load-report-ledger-peek",
+  "sessionId": "95a4f6a8-23db-43dd-a5af-f5e60e45f32d",
+  "timestamp": "2026-11-30T04:18:32.298Z",
+  "artifactPath": "upgrades/side-effects/load-report-ledger-peek.md",
+  "artifactSha256": "2521998e7be73012a0111039df457fc5de567f9721cf585e1e88e797827ad11c",
+  "coveredFiles": [
+    "docs/specs/load-report-ledger-peek.eli16.md",
+    "src/commands/server.ts",
+    "src/core/hostTestRunnerSemaphore.ts",
+    "tests/unit/host-test-runner-ledger-tail.test.ts",
+    "upgrades/next/load-report-ledger-peek.md",
+    "upgrades/side-effects/load-report-ledger-peek.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "small reversible fix: a cheaper read for the 15 s load report and a bounded backwards ledger tail read; same answers",
+  "eli16Path": "docs/specs/load-report-ledger-peek.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/load-report-ledger-peek.md",
+  "secondPass": "not-required",
+  "reviewerConcurred": null,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no self-triggered action added or changed: a read gets cheaper; the 15 s timer and its use of the answer are unchanged"
+  }
+}

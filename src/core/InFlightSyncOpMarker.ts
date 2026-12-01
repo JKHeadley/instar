@@ -22,6 +22,7 @@
  * defined ONCE here and consumed by the reader below — a writer/reader schema divergence
  * is a silent always-`!inFlight` dead read (the #1 failure mode). Spec §B + D2.
  */
+import { blockingStart, blockingEnd } from './BlockingIntervalLog.js';
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -160,11 +161,22 @@ export function flushSyncOpMirror(): void {
 }
 
 /** The SOLE funnel: wrap every synchronous subprocess/blocking call. depth is a COUNTER (overlap-safe). */
-export function withSyncOp<T>(fn: () => T): T {
+export function withSyncOp<T>(fn: () => T, label?: string): T {
   enter();
+  // Freeze diagnosis (lease-git-off-event-loop §2.1): record the completed call, OUTERMOST depth only
+  // so a nested funnel is never counted twice. A `tmux.*` label is a tmux call; an unlabeled funnel
+  // (ps, security, npm ci, …) records as kind `other`, so it is never misnamed tmux. A no-op when the
+  // dev-gated log is off. Signal only — the marker's own behaviour is unchanged.
+  const blockingToken = state.depth === 1
+    ? blockingStart(label?.startsWith('tmux.') ? 'tmux' : 'other', label ?? 'withSyncOp')
+    : null;
+  let outcome: 'ok' | 'error' = 'error';
   try {
-    return fn();
+    const r = fn();
+    outcome = 'ok';
+    return r;
   } finally {
+    blockingEnd(blockingToken, outcome);
     leave();
   }
 }

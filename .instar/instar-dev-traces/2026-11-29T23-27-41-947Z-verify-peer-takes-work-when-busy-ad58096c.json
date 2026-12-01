@@ -1,0 +1,25 @@
+{
+  "version": 2,
+  "slug": "verify-peer-takes-work-when-busy",
+  "sessionId": "unknown",
+  "timestamp": "2026-11-29T23:27:41.947Z",
+  "artifactPath": "upgrades/side-effects/verify-peer-takes-work-when-busy.md",
+  "artifactSha256": "56d26195072ad87a745aa886146e6260aaff9ada9275ddd9b414953bd257f178",
+  "coveredFiles": [
+    "docs/specs/verify-peer-takes-work-when-busy.eli16.md",
+    "src/data/awareness/verify-peer-takes-work-when-busy.md",
+    "src/localVerify/LocalVerifyService.ts",
+    "src/localVerify/localVerifyWiring.ts",
+    "src/localVerify/peer.ts",
+    "tests/unit/localVerify/peerVerifier.test.ts",
+    "upgrades/next/verify-peer-takes-work-when-busy.md",
+    "upgrades/side-effects/verify-peer-takes-work-when-busy.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One optional per-peer field, off unless set to true; it only keeps a peer the resource check would drop for a busy or missing load reading, never for memory, size or pool membership, and never for main. Removing the field restores today's behaviour.",
+  "eli16Path": "docs/specs/verify-peer-takes-work-when-busy.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/verify-peer-takes-work-when-busy.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}
