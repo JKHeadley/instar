@@ -1,0 +1,124 @@
+{
+  "ts": "2026-11-29T21:28:45.938Z",
+  "slug": "peer-offer-load-stale-ok",
+  "headCommit": "4e5df33dedfb929e3af108c9c3503e4094943ddf",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 4,
+  "loc": 68,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/core/agentSessionPlacement.ts",
+      "src/core/heavyWorkPlacement.ts",
+      "src/core/machineResourceProfile.ts",
+      "src/localVerify/localVerifyWiring.ts"
+    ],
+    "addedLines": 55,
+    "deletedLines": 13
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Small and reversible: one bounded admission widening (a reading at most two minutes old that itself admitted) and one longer request bound; no new authority, config, route or migration; a revert fully undoes it",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-11-29T21-27-46-840Z-peer-offer-load-stale-ok-e265ee12.json",
+      "hash": "e16f0f4d98536154dfada0dbc733aab0cd4f1251",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/peer-offer-load-stale-ok.md",
+      "hash": "51c515c7fbab6f6dc5e02acd448e2bc1925f094a",
+      "stagedHash": "51c515c7fbab6f6dc5e02acd448e2bc1925f094a"
+    },
+    "spec": null,
+    "template": "a33b7e354c2b936bb350305efddc4de1f6e1d658",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 469
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 956
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 370
+      },
+      "4. Signal vs authority compliance": {
+        "present": true,
+        "chars": 191
+      },
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 99
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 727
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 152
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 169
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 109
+      },
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 144
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 242
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 2023
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/core/agentSessionPlacement.ts",
+        "added": 3,
+        "deleted": 1,
+        "baseBlob": "cdcd0f9d14871c118a83b336a726b24917338e7d",
+        "stagedBlob": "246e1bc18e55e6e0ebd2d1a892f28a6979873e82"
+      },
+      {
+        "path": "src/core/heavyWorkPlacement.ts",
+        "added": 2,
+        "deleted": 2,
+        "baseBlob": "c7d6ddbad8a58812489f5d19b1a2f97278a52099",
+        "stagedBlob": "95bce1c47fc9e487b790bcdc2d6799371de9a820"
+      },
+      {
+        "path": "src/core/machineResourceProfile.ts",
+        "added": 38,
+        "deleted": 4,
+        "baseBlob": "377f64486d135b2501b12cfd4c76d5f3bfda29d2",
+        "stagedBlob": "fdd9667c17a5eebb75d565cad51dccc0b58e4abe"
+      },
+      {
+        "path": "src/localVerify/localVerifyWiring.ts",
+        "added": 12,
+        "deleted": 6,
+        "baseBlob": "e0844a09b306c06d3e5d3239530ce865b1fa0005",
+        "stagedBlob": "d9c487395c992592616289164f97aaf4b2eae4d1"
+      }
+    ]
+  }
+}

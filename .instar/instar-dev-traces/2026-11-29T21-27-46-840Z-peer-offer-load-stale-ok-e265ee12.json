@@ -1,0 +1,27 @@
+{
+  "version": 2,
+  "slug": "peer-offer-load-stale-ok",
+  "sessionId": "acb901a4-70c5-41f4-8667-eff5c2d35ead",
+  "timestamp": "2026-11-29T21:27:46.840Z",
+  "artifactPath": "upgrades/side-effects/peer-offer-load-stale-ok.md",
+  "artifactSha256": "f2de41c5ffd04ef2db24399d1e0625fde34a7a5603bcf9c12251379f00e0812e",
+  "coveredFiles": [
+    ".instar/instar-dev-decisions/2026-11-29T21-21-16-623Z-peer-offer-load-stale-ok.json",
+    "docs/specs/peer-offer-load-stale-ok.eli16.md",
+    "src/core/agentSessionPlacement.ts",
+    "src/core/heavyWorkPlacement.ts",
+    "src/core/machineResourceProfile.ts",
+    "src/localVerify/localVerifyWiring.ts",
+    "tests/unit/local-verify-peer-client-timeouts.test.ts",
+    "tests/unit/machine-resource-profile.test.ts",
+    "upgrades/next/peer-offer-load-stale-ok.md",
+    "upgrades/side-effects/peer-offer-load-stale-ok.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Small and reversible: one bounded admission widening (a reading at most two minutes old that itself admitted) and one longer request bound; no new authority, config, route or migration; a revert fully undoes it",
+  "eli16Path": "docs/specs/peer-offer-load-stale-ok.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/peer-offer-load-stale-ok.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}
