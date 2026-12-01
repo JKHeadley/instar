@@ -125,6 +125,12 @@ export const MEMORY_CARE = Object.freeze({
 });
 /** A peer skipped for the same reason is audited at most this often. */
 export const PEER_SKIP_AUDIT_MS = 10 * 60_000;
+/**
+ * The only resource-check refusals a peer's `takesWorkWhenBusy` opt-in overrides: a load reading
+ * above the busy line, or no fresh reading. `memory-pressure`, `machine-too-small` and
+ * `not-in-pool` are never overridden.
+ */
+export const PEER_BUSY_OVERRIDABLE: ReadonlySet<string> = new Set(['machine-busy', 'load-unknown']);
 
 /** Repeat-flake escalation (one tracked item per file, re-raised when the flake keeps recurring). */
 export const FLAKY_REPEAT = Object.freeze({ count: 3, windowMs: 7 * 24 * 60 * 60_000, keep: 20 });
@@ -1017,6 +1023,8 @@ export class LocalVerifyService {
   private borrowedSeam: BorrowedRunSeam | null = null;
   private peerFitFn: ((machineId: string) => PeerFit) | null = null;
   private readonly peerSkipAudited = new Map<string, number>();
+  /** Peers kept by their `takesWorkWhenBusy` opt-in at the last fit; such a peer is offered pull requests only, never `main`. */
+  private peerBusyAllowedNow = new Set<string>();
   /** Machines out of the line for memory now (machineId → since). */
   private memoryHeld = new Map<string, { since: number; reason: string }>();
   /** Open memory notices (machineId → when the machine was first seen fine again, or null). */
@@ -2296,6 +2304,7 @@ export class LocalVerifyService {
    */
   private fitPeers(peers: PeerTarget[]): PeerTarget[] {
     const fitFn = this.peerFitFn;
+    this.peerBusyAllowedNow.clear();
     if (!fitFn || peers.length === 0) return peers;
     const now = this.now();
     const kept: Array<{ peer: PeerTarget; score: number; i: number }> = [];
@@ -2305,6 +2314,20 @@ export class LocalVerifyService {
       this.noteMemory(peer.machineId, fit.eligible ? null : (fit.memoryReason ?? null), 'peer');
       if (fit.eligible || (fit.smallPeerHeadroom && this.smallPeerPolicy(peer.machineId))) {
         kept.push({ peer, score: typeof fit.score === 'number' && Number.isFinite(fit.score) ? fit.score : Number.POSITIVE_INFINITY, i });
+        return;
+      }
+      // Operator opt-in on this one peer (`takesWorkWhenBusy: true`): a busy or unmeasured reading
+      // does not keep it out. Short memory, a machine below the floor and a machine outside the
+      // pool still do. It sorts after every peer with measured headroom, each use is audited, and
+      // it is offered pull requests only: a load-induced red on `main` would hold the whole line.
+      if (peer.takesWorkWhenBusy === true && PEER_BUSY_OVERRIDABLE.has(fit.reason)) {
+        kept.push({ peer, score: Number.POSITIVE_INFINITY, i });
+        this.peerBusyAllowedNow.add(peer.machineId);
+        const allowKey = `${peer.machineId}:allowed:${fit.reason}`;
+        if (now - (this.peerSkipAudited.get(allowKey) ?? 0) >= PEER_SKIP_AUDIT_MS) {
+          this.peerSkipAudited.set(allowKey, now);
+          this.audit({ event: 'peer-busy-allowed', machineId: peer.machineId, reason: fit.reason, loadPerCore: fit.score });
+        }
         return;
       }
       const key = `${peer.machineId}:${fit.reason}`;
@@ -3235,8 +3258,11 @@ export class LocalVerifyService {
           const hold = this.holdDecision();
           const held = new Set(hold.active ? hold.heldPrs.map((x) => x.pr) : []);
           const sorted = this.orderQueue([...this.queue], this.now());
-          let chosen = sorted.find((e) => (!(restartPause || trial) || e.kind !== 'main') && this.dispatchable(e, held));
-          if (!chosen) return null;
+          // A peer kept only by its busy opt-in is offered pull requests, never `main`.
+          const prOnly = restartPause || !!trial || this.peerBusyAllowedNow.has(peer.machineId);
+          let chosen = sorted.find((e) => (!prOnly || e.kind !== 'main') && this.dispatchable(e, held));
+          // Nothing for a busy-opted-in peer ends its turn only: a later peer may still take `main`.
+          if (!chosen) return this.peerBusyAllowedNow.has(peer.machineId) ? 'skip-peer' : null;
           if (chosen.kind === 'main') {
             // A free peer takes `main` under the same fair share as the local slot (never by
             // priority alone, which would hand it every opening and starve the waiting PRs).

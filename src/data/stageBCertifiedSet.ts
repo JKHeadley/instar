@@ -232,6 +232,10 @@ export const STAGE_B_CERTIFIED_SET = {
       "reason": "The tool-free argv for Codex calls holding outside text (SEC-175), reached through the excluded CodexCliIntelligenceProvider since 2026-11-22. Launch flags only; no inbound-delivery or lifecycle logic, outside the Stage-B canaried path."
     },
     {
+      "file": "src/core/BlockingIntervalLog.ts",
+      "reason": "Signal-only freeze diagnosis (lease-git-off-event-loop) reached through InFlightSyncOpMarker and SafeGitExecutor; records timings and log lines only, no delivery or lifecycle logic, dev-gated, certified by tests/unit/blocking-interval-log.test.ts — binding it would re-freeze releases on unrelated churn"
+    },
+    {
       "file": "src/core/InFlightSyncOpMarker.ts",
       "reason": "cross-cutting utility shared far beyond Codex delivery, certified by its own suite; binding it would re-freeze releases on unrelated churn"
     },
@@ -282,6 +286,10 @@ export const STAGE_B_CERTIFIED_SET = {
     {
       "file": "src/core/ProjectRoundLock.ts",
       "reason": "cross-cutting utility shared far beyond Codex delivery, certified by its own suite; binding it would re-freeze releases on unrelated churn"
+    },
+    {
+      "file": "src/core/safeErrorDetail.ts",
+      "reason": "pure helper that turns a failed command into fixed, prompt-free values (error class, exit code, signal, tmux failure kind); reached through the Codex provider's error path, never part of Codex delivery observation, composer, ledger or recovery; certified by its own suite"
     },
     {
       "file": "src/core/SafeFsExecutor.ts",

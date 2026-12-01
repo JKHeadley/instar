@@ -18,6 +18,10 @@ import { mayBeLocalArrival } from '../core/requestArrival.js';
 import { INSTAR_MACHINE_HEADER } from '../core/BootClaimHold.js';
 import { projectTitlesByTopic, topicDisplayName } from './conversationFallbackTitle.js';
 import { orgDecisionJournal } from '../core/OrgActionCheck.js';
+import { isApproverRevokeNonce, takeApproverRevokeTap } from './mobileApproverRevoke.js';
+import { setOwnerRecordApproverHooks } from '../core/ownerRecordWiring.js';
+import { approverClaimLive, declineApproverClaimTap, isApproverClaimNonce, unvouchedOwnerDevices } from './mobileApproverClaim.js';
+import { approverPresenceKey, ensureApproverMigration, setKeptDevicesNotice, mayApprove, mergeRetiredKeys, readApproverState, retiredKeyHashes, tightenApproverCutoff, verifyApproverPresence } from './mobileApprover.js';
 import { bootReadiness } from './BootReadiness.js';
 import { ownerTreeProjectMembership } from '../core/ownerTreeProjectMembership.js';
 import { cardPlacementsFromBoard, projectSuggestionSources } from '../core/workFrontDoorsGraph.js';
@@ -59,6 +63,7 @@ import { createHash, createHmac, timingSafeEqual, createPrivateKey, createPublic
 import { ApprovalLedger } from '../core/ApprovalLedger.js';
 import { resolveMeshBindHost } from '../core/MeshUrlAdvertiser.js';
 import { resolveDevAgentGate } from '../core/devAgentGate.js';
+import { ConversationGraphCosTreeImporter } from './ConversationGraphCosTreeImporter.js';
 import { resolveCorrectionLearningMode } from '../core/correctionLearningMode.js';
 import { JobCostReport } from '../scheduler/JobCostReport.js';
 import { mountJobCostRoutes } from './jobCostRoutes.js';
@@ -353,7 +358,7 @@ import { WindowsDesktopHost, resolveWindowsDesktopVideo } from '../core/WindowsD
 import { windowsDesktopLocalSend } from '../core/WindowsDesktopLocalTransport.js';
 import { discoverWindowsDesktopCompanion } from '../core/WindowsDesktopCompanionDiscovery.js';
 import { readWindowsDesktopBootstrapStatus } from '../core/WindowsDesktopBootstrapStatus.js';
-import { desktopPeerRopes, fetchDesktopPeerOverRopes, desktopOwnCheckReason, DESKTOP_CHECK_FAILURE_RE } from './desktopPeerRopeFetch.js';
+import { desktopPeerRopes, signedDesktopPeerFetch, desktopOwnCheckReason, DESKTOP_CHECK_FAILURE_RE } from './desktopPeerRopeFetch.js';
 import { desktopRouteAccess } from './desktopRouteContext.js';
 import { parsePeerDesktopSetup, readBoundedText } from './desktopSetupRoutes.js';
 import type { DesktopHost } from '../core/DesktopHost.js';
@@ -419,7 +424,7 @@ import { OwnerApprovedActionStore } from './OwnerApprovedActionStore.js';
 import { PendingApprovalRegistry } from './PendingApprovalRegistry.js';
 import { DesktopAssertionReplayStore } from '../core/DesktopAssertionReplayStore.js';
 import { verifyDesktopOperatorAssertion, type DesktopOperatorAssertion } from '../core/DesktopOperatorAssertion.js';
-import { signRequest } from './machineAuth.js';
+import { signedMachineFetch, configureMachineAuthRetryRecorder, peerKeyOrEmpty } from './machineAuth.js';
 import { verifiedEntityName } from '../messaging/shared/channelIdentity.js';
 import { DesktopMeshBroker } from './DesktopMeshBroker.js';
 import { PendingRelayStore as SpendAlertRelayStore } from '../messaging/pending-relay-store.js';
@@ -790,6 +795,32 @@ export class AgentServer {
   }
 
   /**
+   * One signed POST to a pool peer through poolPeerFetch, retried once on a verified signed
+   * sequence refusal (anti-replay-sender-retry §2.5 rows 8 and 9). The peer key comes from the
+   * identity manager's registry; without it a refusal is not retried and the caller's existing
+   * failure path runs.
+   */
+  private async signedPoolPeerCall(
+    options: { recordRopeResult?: import('./poolPeerFetch.js').RopeResultRecorder; coordinator?: { managers?: { identityManager?: { loadSigningKey(): string; getSigningPublicKeyPem?(machineId: string): string | null } } } | null },
+    self: string,
+    peer: { machineId: string; url: string; kind: PeerEndpointKind },
+    route: string,
+    body: unknown,
+    attemptTimeoutMs = 15_000,
+  ): Promise<globalThis.Response> {
+    const idm = options.coordinator!.managers!.identityManager!;
+    const { response } = await signedMachineFetch({
+      url: `${peer.url.replace(/\/$/, '')}${route}`,
+      selfMachineId: self, signingKeyPem: idm.loadSigningKey(),
+      expectedPeer: { machineId: peer.machineId, publicKeyPem: peerKeyOrEmpty(() => idm.getSigningPublicKeyPem?.(peer.machineId)) },
+      build: () => ({ body }),
+      attemptTimeoutMs,
+      fetchImpl: (_url, init) => poolPeerFetch(options.recordRopeResult, peer, route, init),
+    });
+    return response;
+  }
+
+  /**
    * Instar Documents sync (instar-document-viewer §5.1): pull pages of rows and blobs from every peer
    * every PULL_INTERVAL_MS. Independent of team access, so owner-only documents replicate too.
    */
@@ -797,13 +828,8 @@ export class AgentServer {
     if (this.documentPuller) return;
     const self = options.coordinator?.identity?.machineId;
     if (!self || !options.resolvePeerUrls) return;
-    const call = async (peer: { machineId: string; url: string; kind: PeerEndpointKind }, route: string, body: unknown): Promise<globalThis.Response> => {
-      const key = options.coordinator!.managers!.identityManager!.loadSigningKey();
-      return poolPeerFetch(options.recordRopeResult, peer, route, {
-        method: 'POST', headers: { 'Content-Type': 'application/json', ...signRequest(self, key, body) },
-        body: JSON.stringify(body), signal: AbortSignal.timeout(15_000),
-      });
-    };
+    const call = (peer: { machineId: string; url: string; kind: PeerEndpointKind }, route: string, body: unknown): Promise<globalThis.Response> =>
+      this.signedPoolPeerCall(options, self, peer, route, body);
     this.documentPuller = new DocumentPuller(
       () => (isDocumentsEnabled(options.config) ? this.openDocuments(options.config.stateDir)?.store ?? null : null),
       () => (options.resolvePeerUrls?.() ?? []).map((peer) => ({
@@ -823,7 +849,7 @@ export class AgentServer {
   /** The regular exchange of access rows. Silent with no peers, so a one-machine agent sees nothing. */
   private startTeamPuller(options: {
     config: InstarConfig;
-    coordinator?: { enabled?: boolean; leaseObservedAt?(machineId: string): number | null; setLeaseHold?(hold: () => boolean): void; identity?: { machineId: string } | null; managers?: { identityManager?: { loadSigningKey(): string } } } | null;
+    coordinator?: { enabled?: boolean; leaseObservedAt?(machineId: string): number | null; setLeaseHold?(hold: () => boolean): void; identity?: { machineId: string } | null; managers?: { identityManager?: { loadSigningKey(): string; getSigningPublicKeyPem?(machineId: string): string | null } } } | null;
     resolvePeerUrls?: () => Array<{ machineId: string; url: string; kind: PeerEndpointKind }>;
     recordRopeResult?: import('./poolPeerFetch.js').RopeResultRecorder;
     sleepWakeDetector?: import('../core/SleepWakeDetector.js').SleepWakeDetector;
@@ -835,13 +861,8 @@ export class AgentServer {
     if (!svc || svc.teamPuller || !self || !options.resolvePeerUrls) return;
     fs.mkdirSync(path.join(options.config.stateDir, TEAM_ACCESS_DIR), { recursive: true, mode: 0o700 });
     this.teamConversationChange = (ref, change) => options.sessionManager.applyConversationChange!(ref, change);
-    const call = async (peer: { machineId: string; url: string; kind: PeerEndpointKind }, route: string, body: unknown): Promise<globalThis.Response> => {
-      const key = options.coordinator!.managers!.identityManager!.loadSigningKey();
-      return poolPeerFetch(options.recordRopeResult, peer, route, {
-        method: 'POST', headers: { 'Content-Type': 'application/json', ...signRequest(self, key, body) },
-        body: JSON.stringify(body), signal: AbortSignal.timeout(15_000),
-      });
-    };
+    const call = (peer: { machineId: string; url: string; kind: PeerEndpointKind }, route: string, body: unknown): Promise<globalThis.Response> =>
+      this.signedPoolPeerCall(options, self, peer, route, body);
     this.teamSwitchPeers = () => (options.resolvePeerUrls?.() ?? []).map((peer) => ({
       machineId: peer.machineId,
       turnOn: async (setting: TeamSwitchSetting, requestedBy?: string | null): Promise<LocalApply> => {
@@ -1006,6 +1027,8 @@ export class AgentServer {
   private siblingHoldingsStop: (() => void) | null = null;
   /** The pool registry, for the document-decisions peer gate (document-decisions §6). */
   private docPoolRegistry: import('../core/MachinePoolRegistry.js').MachinePoolRegistry | null = null;
+  /** work-front-doors §3.1: brings Chief of Staff tree placements into the conversation graph (import tier). Null without a Chief of Staff or a graph. */
+  readonly conversationGraphCosTreeImport: import('./ConversationGraphCosTreeImporter.js').ConversationGraphCosTreeImporter | null = null;
   private deliverA2aToMachine?: (input: {
     machineId: string;
     targetAgent: string;
@@ -2778,6 +2801,38 @@ export class AgentServer {
       });
       svc.sameNetwork = listener;
     }
+    // identity-security piece 3a §5 and §3: keep the devices that approve today (mobile-approver-mark §3.6, once),
+    // and tell the owner-record sync about unvouched devices and a live first-approver claim.
+    {
+      const mp = this.mobilePairing;
+      try {
+        setKeptDevicesNotice((svc, kept) => {
+          const names = kept.map((id) => { const d = svc.devices.get(id); return `${d?.label ?? d?.deviceName ?? 'A device'} (${d?.fingerprint ?? id})`; }).join(', ');
+          const text = `These devices could approve changes before this update and still can: ${names}. If you don't recognise one, remove it from your devices.`;
+          void options.telegram?.createAttentionItem({ id: 'approver:kept-devices', title: 'Devices that can approve changes', summary: text, description: text, priority: 'NORMAL', category: 'security', sourceContext: 'mobile-approver' } as Parameters<NonNullable<typeof options.telegram>['createAttentionItem']>[0]).catch(() => {
+            // @silent-fallback-ok — the list is also on the devices page; the migration itself is done
+          });
+        });
+        ensureApproverMigration(mp);
+      } catch (err) {
+        DegradationReporter.getInstance().report({ feature: 'MobileApprover.migration', primary: 'keep the devices that approved before this update', fallback: 'no kept devices on this computer until the next start', reason: err instanceof Error ? err.message : String(err), impact: 'A device that approved before may be refused until the next restart.' });
+      }
+      setOwnerRecordApproverHooks({
+        approverFacts: () => ({ unvouched: unvouchedOwnerDevices(mp).length, migratedAt: readApproverState(mp.deps.stateDir).migration?.at ?? null, retired: retiredKeyHashes(mp.deps.stateDir) }),
+        peerRetired: (hashes) => { try { mergeRetiredKeys(mp.deps.stateDir, hashes); } catch (err) { DegradationReporter.getInstance().report({ feature: 'MobileApprover.retired', primary: 'stop accepting approval keys another computer retired', fallback: 'this computer keeps its own retired list', reason: err instanceof Error ? err.message : String(err), impact: 'A device removed on another computer may still approve here.' }); } },
+        claimLive: () => approverClaimLive(),
+        peerMigrations: (earliest, allAnswered) => {
+          const { dropped } = tightenApproverCutoff(mp, earliest, allAnswered);
+          if (dropped.length === 0) return;
+          // mobile-approver-mark §3.6: a mark removed by an earlier cutoff is announced (it only ever shrinks, so this is bounded).
+          const names = dropped.map((id) => { const d = mp.devices.get(id); return `${d?.label ?? d?.deviceName ?? 'A device'} (${d?.fingerprint ?? id})`; }).join(', ');
+          const text = `These devices can no longer approve changes, because they were set up after another of your computers updated: ${names}. Set them up again with a device that can approve.`;
+          void options.telegram?.createAttentionItem({ id: `approver:kept-dropped:${dropped.sort().join(',').slice(0, 80)}`, title: 'Devices that can no longer approve', summary: text, description: text, priority: 'NORMAL', category: 'security', sourceContext: 'mobile-approver' } as Parameters<NonNullable<typeof options.telegram>['createAttentionItem']>[0]).catch(() => {
+            // @silent-fallback-ok — the devices page shows who can approve; the removal itself is done
+          });
+        },
+      });
+    }
     // The published organization pack, read by joined agents' update checks (org-pack-and-join §B).
     mountPublicOrgPackRoutes(this.app, options.config.stateDir);
     // Console sign-in from an owner phone: the public, single-use ticket redeem (mobile-console-device-signin §3.3).
@@ -2832,7 +2887,7 @@ export class AgentServer {
         // Android (docs/specs/mobile-android-app.md §2.3): the Firebase service-account key, read before each send.
         fcmKey: () => pushKeys.get('fcm_service_account_json'),
         // An approval notice reaches an Android phone only when it can approve: active owner phone with a presence key.
-        canApprove: (deviceId) => { const d = mp.devices.get(deviceId); return !!d?.presenceKey && activeOwnerPhone(mp, deviceId); },
+        canApprove: (deviceId) => mayApprove(mp, deviceId), // identity-security piece 3a: the one approver reader
         fanOut: (t) => fanOutPushTrigger(mp.pushPoolCtx, t),
         reportDegradation: (what, err) => DegradationReporter.getInstance().report({
           feature: what, primary: 'send a push notification to a paired phone', fallback: "no push for this event; the item is still in the app and the agent's other channels",
@@ -2846,10 +2901,24 @@ export class AgentServer {
         // The tap's wording follows the device's kind (dashboard-conversations-browser-device §4.7),
         // read before the nonce is consumed.
         chat.mobileDeclineHandler = (nonce) => {
+          // identity-security piece 3a §3: "This wasn't me" on a first-approver code ends that claim.
+          if (isApproverClaimNonce(nonce)) return { result: 'declined' as const, text: declineApproverClaimTap(nonce).text };
+          // identity-security piece 3a §6: Decline on "remove an approving device" keeps it.
+          if (isApproverRevokeNonce(nonce)) { const t = takeApproverRevokeTap(mp, nonce, false, () => false); return { result: 'declined' as const, text: t.text }; }
           const client = mp.nonceClient(nonce);
           return { result: mp.declineByNonce(nonce), client };
         };
         chat.mobileApproveHandler = (nonce) => {
+          // identity-security piece 3a §6: Approve on "remove an approving device" removes it (ledger row first).
+          if (isApproverRevokeNonce(nonce)) {
+            const t = takeApproverRevokeTap(mp, nonce, true, (id) => {
+              const at = new Date().toISOString();
+              const d = mp.devices.get(id);
+              if (d && d.status !== 'revoked') { try { mp.keyLedger?.recordRevocation(d, at); } catch (err) { DegradationReporter.getInstance().report({ feature: 'MobilePairing.keyLedger', primary: 'record the revocation for every machine', fallback: 'boot reconciliation backfills it', reason: err instanceof Error ? err.message : String(err), impact: 'Other computers learn of the removal at their next start.' }); } }
+              return mp.devices.revoke(id, at);
+            });
+            return { outcome: 'other' as const, text: t.text };
+          }
           const client = mp.nonceClient(nonce);
           const outcome = mp.approveByNonce(nonce);
           return outcome === 'approved' ? { outcome, text: '', client }
@@ -2868,6 +2937,12 @@ export class AgentServer {
     // their own machineAuth scheme (Ed25519 signatures, not bearer tokens).
     if (options.coordinator?.enabled) {
       const coord = options.coordinator;
+      // anti-replay-sender-retry §2.7: per-machine retry and signed-refusal records.
+      const retryLogPath = path.join(options.config.projectDir, 'logs', 'machine-auth-retries.jsonl');
+      configureMachineAuthRetryRecorder((row) => {
+        try { fs.mkdirSync(path.dirname(retryLogPath), { recursive: true }); fs.appendFileSync(retryLogPath, JSON.stringify(row) + '\n'); }
+        catch { /* @silent-fallback-ok: the retry record is evidence only; a failed append never changes a send or a refusal */ }
+      });
       const machineRouteContext: MachineRouteContext = {
         identityManager: coord.managers.identityManager,
         heartbeatManager: coord.managers.heartbeatManager,
@@ -4644,6 +4719,7 @@ export class AgentServer {
         this.desktopMeshBroker = new DesktopMeshBroker({
           selfMachineId: this.meshSelfId,
           signingKeyPem: options.localSigningKeyPem || options.coordinator.managers.identityManager.loadSigningKey(),
+          peerSigningKey: machineId => peerKeyOrEmpty(() => options.coordinator?.managers.identityManager.getSigningPublicKeyPem(machineId)) || null,
           peers: options.resolvePeerUrls,
           recordRopeResult: options.recordRopeResult,
           verifyFrontSession: token => this.verifyDesktopOperatorSession(token),
@@ -7215,12 +7291,10 @@ export class AgentServer {
         // Every rope in order: a dead first rope (e.g. a WSL-internal LAN
         // address) no longer hides a live Tailscale rope. Signed once — a rope
         // is only skipped when the request provably never reached a server.
-        const { response } = await fetchDesktopPeerOverRopes({
+        const { response } = await signedDesktopPeerFetch({
           machineId, ropes: desktopPeerRopes(peer), path: '/api/desktop/setup',
-          init: {
-            method: 'POST', headers: { 'Content-Type': 'application/json', ...signRequest(this.meshSelfId, key, body) },
-            body: JSON.stringify(body), redirect: 'manual',
-          },
+          selfMachineId: this.meshSelfId, signingKeyPem: key,
+          peerPublicKeyPem: peerKeyOrEmpty(() => options.coordinator?.managers.identityManager.getSigningPublicKeyPem(machineId)), body,
           budgetMs: 8_000, connectCheckCapMs: 2_000, record: options.recordRopeResult,
         });
         const raw = await readBoundedText(response, 8_192);
@@ -7249,12 +7323,10 @@ export class AgentServer {
         }
         const key = options.localSigningKeyPem || options.coordinator.managers.identityManager.loadSigningKey();
         const body = {};
-        const { response } = await fetchDesktopPeerOverRopes({
+        const { response } = await signedDesktopPeerFetch({
           machineId, ropes: desktopPeerRopes(peer), path: '/api/desktop/availability',
-          init: {
-            method: 'POST', headers: { 'Content-Type': 'application/json', ...signRequest(this.meshSelfId, key, body) },
-            body: JSON.stringify(body), redirect: 'manual',
-          },
+          selfMachineId: this.meshSelfId, signingKeyPem: key,
+          peerPublicKeyPem: peerKeyOrEmpty(() => options.coordinator?.managers.identityManager.getSigningPublicKeyPem(machineId)), body,
           budgetMs: 3_000, connectCheckCapMs: 1_000, record: options.recordRopeResult,
         });
         // The status rides along so the front's log can say why (desktopPeerCheckReason).
@@ -7583,6 +7655,7 @@ export class AgentServer {
               try { options.operatorStopRecorder?.(alias); } catch { /* @silent-fallback-ok — the stop record is observability */ }
             },
             mediaMaxStoreBytes: () => options.config.mobilePairing?.native?.media?.maxStoreBytes,
+            attachmentBrowseEnabled: () => options.config.mobilePairing?.native?.attachmentBrowse?.enabled === true,
             // §4.5.1: voice notes the phone did not transcribe use Telegram's transcriber (same provider).
             // The dispatch waits 60 s; the provider call itself may run longer (a late transcript).
             transcribeVoice: (filePath, mediaType, timeoutMs) => transcribeAudioFileDetailed(filePath, { explicit: configuredVoiceProvider(options.config), channel: 'app', mediaType, timeoutMs: timeoutMs ?? VOICE_TRANSCRIBE_PROVIDER_TIMEOUT_MS }),
@@ -8847,7 +8920,7 @@ export class AgentServer {
             sleep: (ms) => new Promise(resolve => setTimeout(resolve, ms)),
             prepRunId: () => { try { return new GraphOwnerRecreatePrepJournalStore(options.config.stateDir).read()?.runId ?? null; } catch { return null; } }, // @silent-fallback-ok: an unreadable journal gives the run its own id
             membersReady: async (memberIds, runId) => {
-              const self = coord.identity!.machineId, key = coord.managers.identityManager.loadSigningKey();
+              const self = coord.identity!.machineId;
               const peers = options.resolvePeerUrls?.() ?? [];
               for (const id of memberIds) {
                 if (id === self) continue;
@@ -8855,7 +8928,7 @@ export class AgentServer {
                 let ready = false;
                 for (const peer of candidates) {
                   try {
-                    const r = await poolPeerFetch(options.recordRopeResult, peer, '/api/graph-owner-recreate/prep-status', { method: 'POST', headers: { 'Content-Type': 'application/json', ...signRequest(self, key, {}) }, body: '{}', signal: AbortSignal.timeout(10_000) });
+                    const r = await this.signedPoolPeerCall(options, self, peer, '/api/graph-owner-recreate/prep-status', {}, 10_000);
                     if (r.ok && memberReadyForGenesis(await r.json(), runId)) { ready = true; break; }
                   } catch { /* @silent-fallback-ok: an unreachable route counts as not ready; genesis is refused below */ }
                 }
@@ -8872,6 +8945,31 @@ export class AgentServer {
     // 503 `conversation-graph-off` instead of Express's HTML "Cannot GET".
     // Mounted at the end of route setup, just before the error handler, so it
     // only ever answers a graph request nothing else handled.
+    // work-front-doors §3.1 / §7 stage 2: import the Chief of Staff tree into the graph (import tier, never displacing a
+    // placement). Dev-gated switch, and it waits until every graph member advertises a build that verifies import receipts.
+    // The Chief of Staff tree writes continue unchanged (stopping them is tracked as CMT-2074).
+    if(options.chiefOfStaffLoop&&(options.conversationGraphReplicationRuntime||options.conversationGraphDefault)){
+      const loop=options.chiefOfStaffLoop as unknown as {treeRecords?:()=>import('../core/ConversationGraphCosTreeImport.js').CosTreeRecordInput[]|null};
+      (this as {conversationGraphCosTreeImport:unknown}).conversationGraphCosTreeImport=new ConversationGraphCosTreeImporter({
+        runtime:()=>options.conversationGraphReplicationRuntime??options.conversationGraphDefault?.runtime??null,
+        identity:()=>options.conversationGraphDefault?.identity??options.coordinator?.managers?.identityManager??null,
+        tree:()=>typeof loop.treeRecords==='function'?loop.treeRecords():null,
+        enabled:()=>{
+          const live=typeof options.liveConfig?.get==='function'?options.liveConfig.get<boolean|undefined>('multiMachine.conversationGraph.cosTreeImport',undefined):undefined;
+          return resolveDevAgentGate(live??options.config.multiMachine?.conversationGraph?.cosTreeImport,options.config);
+        },
+        // The latest heartbeat that carried flags; no registry or no row = unknown, which keeps the import shut.
+        advertises:(machineId)=>{
+          const reg=this.docPoolRegistry;if(!reg)return null;
+          try{const cap=reg.getCapacities().find(c=>c.machineId===machineId);return cap?.seamlessnessFlags?cap.seamlessnessFlags.conversationGraphImportAuthority===true:null;}
+          catch{return null;} // @silent-fallback-ok — an unreadable machine list keeps the import shut (unknown)
+        },
+        telegramChatId:graphTelegramChatId,
+        rootConversation:()=>{const t=graphChiefOfStaffTopicId();const chat=graphTelegramChatId();return t!==null&&chat?{kind:'conversation',platform:'telegram',chatId:chat,topicId:t}:null;},
+        projectOf:ref=>{if(ref.platform!=='telegram'||ref.chatId!==graphTelegramChatId())return undefined;return options.coherenceGate?.currentTopicBindings?.()[String(ref.topicId)]?.projectName??null;},
+      });
+      this.conversationGraphCosTreeImport!.start();
+    }
     const graphOff=!graphSurfaceMounted;
     // No graph surface here: a phone project confirm answers a lasting refusal, never "try again" forever.
     if(graphOff)this.groupProjectConfirm.off=true;
@@ -10902,6 +11000,7 @@ export class AgentServer {
   }
 
   async stop(): Promise<void> {
+    this.conversationGraphCosTreeImport?.stop();
     await this.historyAcquisitionWorker?.close();
     await this.stopGraphSourceInventory();
     this.siblingHoldingsStop?.();
@@ -11633,7 +11732,8 @@ export class AgentServer {
     const mayWrite = !(client === 'browser' && approvedVia === 'dashboard-pin') && scope !== 'documents-read' && !guest;
     // SEC-088 interim: only this machine's own, matching, active owner-phone enrollment yields the
     // Face ID key a decision row is re-checked with; replicated activation never does.
-    const localPresenceKey = local && localKey && deviceKeyHashOf(localKey) === keyHash && local.presenceKey && activeOwnerPhone(svc, deviceId) ? local.presenceKey : undefined;
+    const approverKey = local && localKey && deviceKeyHashOf(localKey) === keyHash ? approverPresenceKey(svc, deviceId) : null; // piece 3a
+    const localPresenceKey = approverKey ?? undefined;
     return { status: 'ok', publicKey, role, personKey, client, mayWrite, approvedVia, ...(localPresenceKey ? { localPresenceKey } : {}) };
   }
 
@@ -11732,7 +11832,8 @@ export class AgentServer {
     if (!svc) return null;
     return documentDecisionRootOf({
       device: (id) => svc.devices.get(id),
-      activeOwnerPhone: (id) => activeOwnerPhone(svc, id),
+      // piece 3a: only an approving device decides on a document.
+      activeOwnerPhone: (id) => activeOwnerPhone(svc, id) && mayApprove(svc, id),
       agentHasTelegramOwner: () => this.documentAgentHasTelegramOwner(),
     }, deviceId);
   }
@@ -11992,9 +12093,8 @@ export class AgentServer {
       stableOrigin: () => this.mobilePairing?.pairingOrigin()?.origin ?? configuredStableOrigin((options.config as { tunnel?: { type?: string; hostname?: string } }).tunnel) ?? null,
       ownerPresence: (req: import('express').Request, deviceId: string) => {
         const svc = this.mobilePairing;
-        if (!svc || !activeOwnerPhone(svc, deviceId)) return null;
-        const key = svc.devices.get(deviceId)?.presenceKey;
-        return key ? { presenceKey: key, host: signedHost(req, svc, deviceId) } : null;
+        if (!svc || !approverPresenceKey(svc, deviceId)) return null; // piece 3a
+        return { host: signedHost(req, svc, deviceId), verify: (message: string, sig: unknown) => verifyApproverPresence(svc, deviceId, message, sig) };
       },
       assetsDir: path.join(this.resolveDashboardDir(), 'docs'),
       personName: (personKey: string) => this.mobilePairing?.teamLog()?.state().people.get(personKey)?.name ?? null,

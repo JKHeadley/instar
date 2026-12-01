@@ -2652,6 +2652,10 @@ export interface MachineCapacity {
   seamlessnessFlags?: {
     /** document-decisions §6: this build reads the decision row kinds (advertised whatever the documents switch says). */
     documentsDecisionRows?: boolean;
+    /** work-front-doors §3.1: this build verifies Chief of Staff tree import receipts (`cos-tree-import`) in the
+     *  conversation graph. A build capability, advertised whatever the import switch says; the importer runs only
+     *  when every other graph member advertises it (older builds refuse such receipts). */
+    conversationGraphImportAuthority?: boolean;
     /** member-browser-any-computer §5: this build reads the computer-* team-log rows (advertised whatever the switches say). Sticky on peers while unreachable. */
     teamLogComputerRows?: boolean;
     /** member-browser-any-computer §3.6: this machine's own document address (its named tunnel origin), display only. */
@@ -2947,6 +2951,10 @@ export interface MultiMachineConfig {
      * enablement alone does not expose even an opt-in read API. */
     readEnabled?: boolean;
     correctionsEnabled?: boolean;
+    /** work-front-doors §3.1: import Chief of Staff tree placements into the graph (import tier). Absent = live on a
+     *  development agent, off on the fleet; even when on it waits until every graph member runs a build that
+     *  verifies import receipts. */
+    cosTreeImport?: boolean;
     /** Machine ids to sign when the graph is first created. Absent means every paired machine. Has no effect afterwards. */
     genesisMembers?: string[];
     storage?: { enabled: boolean; /** Resource budget only; per-record/proof wire caps remain fixed. Default 32 MiB. */ stagingDiskQuotaBytes?: number };
@@ -3931,6 +3939,8 @@ export interface InstarConfig {
     enabled?: boolean;
     /** Enables the read-only project binding batch preview. Defaults off. */
     bindingBatchPreview?: boolean;
+    /** Project roster daily record (docs/specs/project-roster-shadow-inventory.md). Signal only; read live. Defaults off. */
+    rosterInventoryJournal?: boolean;
     displayName?: string;
     tickMinutes?: number;
     defaultCadenceHours?: number;
@@ -4272,7 +4282,7 @@ export interface InstarConfig {
    * Maintenance jobs config (docs/specs/DOORWAY-MODEL-KNOWLEDGE-REGISTRY-SPEC.md §D6).
    * `doorwayScan` tunes the recurring doorway-scan job. NOTE `enabled` is DELIBERATELY
    * omitted from the seeded defaults and default-absent: whether the scan RUNS is governed
-   * by the job-manifest `enabled` flag (seeded false); `maintenance.doorwayScan.enabled` is a
+   * by the job-manifest `enabled` flag (seeded true); `maintenance.doorwayScan.enabled` is a
    * master kill-switch with DENY-WINS semantics (the scan runs iff the job manifest is enabled
    * AND `config.enabled !== false`). A seeded `false` would make `false !== false` false and
    * permanently block the scan even after the job is enabled — the round-2/round-5 bug — so the
@@ -4344,6 +4354,8 @@ export interface InstarConfig {
        * `maxStoreBytes` (default 20 GiB, read live) is the agent-wide admission cap.
        */
       media?: { enabled?: boolean; maxStoreBytes?: number };
+      /** Owner-only local App attachment browse. Requires an explicit opt-in and native media. */
+      attachmentBrowse?: { enabled?: boolean };
       /**
        * Unread counts, read reports and the app badge (docs/specs/mobile-unread-messages.md).
        * `enabled` omitted ⇒ true wherever native conversations are on; `false` turns unread off alone. Read live.

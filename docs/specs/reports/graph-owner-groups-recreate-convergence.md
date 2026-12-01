@@ -11,7 +11,7 @@ The Standards-Conformance Gate ran on the Studio by markdown, twice per round, i
 
 ## ELI10 Overview
 
-The old sync group for conversations can't be repaired, so a fresh one is being started with all five machines. A fresh group finds every conversation again by itself. What it can't find is Justin's own work: 21 conversation groups he set up by hand between 16 and 19 November. This tool reads those 21 decisions from the MacBook and re-creates them in the fresh group, so he never has to rebuild them.
+The old sync group for conversations can't be repaired, so a fresh one is being started with all five machines. A fresh group finds every conversation again by itself. What it can't find is the owner's own work: 21 conversation groups he set up by hand between 16 and 19 November. This tool reads those 21 decisions from the MacBook and re-creates them in the fresh group, so he never has to rebuild them.
 
 The hard part is the approval. The Chief of Staff's rule was "his phone, never the dashboard PIN", because the agent knows the PIN. Review showed that today's code lets a PIN session start a fresh group just by visiting Conversations. It also treats a PIN-approved device as an owner device, and the phone admission the tool would carry was a copyable label. The converged design adds the following:
 
