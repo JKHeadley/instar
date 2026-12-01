@@ -169,6 +169,13 @@ describe('Topic Profile E2E lifecycle', () => {
     const file = path.join(stateDir, 'config.json');
     const saved = JSON.parse(fs.readFileSync(file, 'utf8'));
     saved.sessions.frameworkDefaultModels['codex-cli'] = defaultModel;
+    // loadConfig refuses to load when the configured framework's CLI is not
+    // installed, and CI runners have no Claude CLI. Point the binary path at
+    // a file that exists so the test exercises model resolution, not the host.
+    saved.sessions.frameworkBinaryPaths = {
+      ...(saved.sessions.frameworkBinaryPaths ?? {}),
+      'claude-code': process.execPath,
+    };
     fs.writeFileSync(file, JSON.stringify(saved));
     config.sessions = loadConfig(tmpDir).sessions;
   }
