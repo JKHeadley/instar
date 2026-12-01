@@ -1,4 +1,5 @@
 import { pendingUpdateRestartTarget, readRestartRequestFile } from '../core/restartRequestFile.js';
+import { isStandingRequest, standingRelaySendBranch, standingGateBranch, standingThreadlineHardRestriction, normalizeStandingRequest, STANDING_FP_RE, STANDING_SEND_TOOL_NAMES } from '../threadline/StandingPeerSend.js';
 import { previewOwnerBindingBatch } from '../core/ChiefOfStaffBindingBatch.js';
 import { buildProjectCoverage } from '../core/ChiefOfStaffProjectProgress.js';
 import { isProjectAnchorSourceMessage, isValidProjectAnchor, type ProjectAnchorSourceMessage } from '../core/ProjectAnchorRegistry.js';
@@ -1321,6 +1322,8 @@ export function parseTrustChange(raw: unknown): import('../core/trustJourney/Tru
 }
 
 export interface RouteContext {
+  /** Standing owner-approved Threadline sends (StandingPeerSend). Absent = every standing request is refused. */
+  standingPeerSend?: import('../threadline/StandingPeerSend.js').StandingPeerSendContext | null;
   requestStartSnapshot?: () => {
     timeOriginMs: number;
     entries: Array<{ id: number; route: string; startedMs: number; pool: boolean }>;
@@ -39071,6 +39074,21 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
     res.json(classification);
   });
 
+  // The hotfix is agent-wide. Keep thread-level authority on the ordinary route
+  // when it needs trusted session provenance, which standing requests do not carry.
+  const standingThreadRestriction = (threadId: string): string | null => {
+    const rawConfig = (ctx.config as { threadline?: { singleNegotiator?: unknown } }).threadline?.singleNegotiator;
+    const negotiator = resolveSingleNegotiatorConfig(rawConfig, {
+      developmentAgent: ctx.config.developmentAgent,
+    });
+    if (negotiator.enabled && !negotiator.dryRun) return 'negotiator-requires-session-proof';
+    if (ctx.threadResumeMap?.get(threadId)?.sessionName) return 'warm-thread-requires-session-proof';
+    if (ctx.commitmentTracker?.getActive().some((c) => c.revivalMode === 'status-only-until-revalidated')) {
+      return 'revived-session-requires-session-proof';
+    }
+    return null;
+  };
+
   // POST /operations/evaluate — full gate evaluation
   router.post('/operations/evaluate', async (req, res) => {
     if (!ctx.operationGate) {
@@ -39088,7 +39106,9 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
       // checkpoint). Resolution is session→topic→commitment; the cost is a
       // single negative lookup for normal sessions (which carry no revivalMode
       // commitment), and reads fast-path out in the hook before reaching here.
-      if (sessionName && mutability !== 'read' && ctx.telegram && ctx.commitmentTracker) {
+      const standingRequested = typeof req.body.tool_name === 'string'
+        && STANDING_SEND_TOOL_NAMES.has(req.body.tool_name) && isStandingRequest(req.body.tool_input);
+      if (sessionName && (mutability !== 'read' || standingRequested) && ctx.telegram && ctx.commitmentTracker) {
         const topicId = ctx.telegram.getTopicForSession?.(String(sessionName));
         if (topicId != null) {
           const tId = typeof topicId === 'number' ? topicId : Number(topicId);
@@ -39125,6 +39145,22 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
         && ((ctx.config as { trustJourney?: { legacyImportedAt?: string } }).trustJourney?.legacyImportedAt
           || fs.existsSync(path.join(ctx.config.stateDir, 'state', 'trust-legacy-kinds.json')))) {
         return res.json({ action: 'block', reason: 'Trust settings are unavailable on this machine right now, so this action is refused. It can run once the agent server has restarted cleanly.', llmEvaluated: false, evaluatedAt: new Date().toISOString() });
+      }
+      // Standing owner-approved Threadline sends: a threadline_send carrying the explicit discriminator
+      // is decided here, always explicitly (proceed under the scoped per-peer grant, or block). Without
+      // the discriminator the call continues to today's admission unchanged.
+      if (standingRequested) {
+        const restriction = standingThreadlineHardRestriction(ctx.operationGate);
+        if (restriction) return res.json({ action: 'block', reason: restriction });
+        const normalized = normalizeStandingRequest(req.body.tool_input, 'agentId');
+        if (!normalized.ok) return res.json({ action: 'block', reason: normalized.reason });
+        const threadRestriction = standingThreadRestriction(normalized.value.threadId);
+        if (threadRestriction) return res.json({ action: 'block', reason: threadRestriction });
+        const standing = ctx.standingPeerSend;
+        const g = standing ? standingGateBranch(req.body.tool_name, req.body.tool_input, standing.deps) : null;
+        if (g?.handled && g.action === 'proceed') return res.json({ action: 'proceed', reason: 'current Threadline send policy for this verified peer' });
+        const why = !standing ? 'standing sends are not available on this machine' : g?.handled && g.action === 'refuse' ? g.reason : 'not a standing request';
+        return res.json({ action: 'block', reason: `Standing send refused: ${why}` });
       }
       if (ctx.trustAccountPath && typeof req.body.tool_name === 'string') {
         const { decision: adm, ask } = await ctx.trustAccountPath.admit(req.body.tool_name, req.body.tool_input ?? {});
@@ -48055,15 +48091,30 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
       waitForReply,
       timeoutSeconds,
       originTopicId,
-      originSessionName,
+      originSessionName: providedOriginSessionName,
       purpose,
       priority,
     } = req.body;
+    const originSessionName = isStandingRequest(req.body) ? undefined : providedOriginSessionName;
 
     if (!targetAgent || !rawMessage) {
       res.status(400).json({ success: false, error: 'Missing required fields: targetAgent, message' });
       return;
     }
+
+    // Standing sends: a side-effect-free structural pre-check, BEFORE the ordinary steps below (some
+    // of which claim replies or resolve names), so an unsupported standing request is refused with no
+    // claim, resolution or transport call. The full decision runs after the ordinary checks.
+    if (isStandingRequest(req.body)) {
+      const pre = normalizeStandingRequest(req.body as Record<string, unknown>, 'targetAgent');
+      const preReason = !ctx.standingPeerSend ? 'standing sends are not available on this machine'
+        : !pre.ok ? pre.reason : !STANDING_FP_RE.test(pre.value.address) ? 'address-not-full-fingerprint' : standingThreadRestriction(pre.value.threadId);
+      if (preReason) {
+        res.status(403).json({ success: false, error: `Standing send refused: ${preReason}`, standing: true });
+        return;
+      }
+    }
+
     // ── SEC-164 §3.5: outgoing agent-to-agent text is masked before it is logged, encrypted or sent ──
     // Every later step (local route, relay, thread log, outbox, mirrors) uses the masked `message`.
     // The ONE exception (Chief of Staff c835d801): a send the credential-share gate itself allowed
@@ -48479,6 +48530,11 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
       });
 
       if (negVerdict.decision === 'hold') {
+        // A standing request is never answered with a transport call: no holding notice, refused.
+        if (isStandingRequest(req.body)) {
+          res.status(403).json({ success: false, error: 'Standing send refused: held by the conversation negotiator', standing: true });
+          return;
+        }
         // ENFORCE: withhold this non-owner's content. Best-effort emit the holding
         // notice to the peer (additive; NEVER creates an awaiting-ack record —
         // FD-11). The owning session is the only voice.
@@ -48546,6 +48602,37 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
         };
       }
     } catch { /* advisory only — never affects the send */ }
+
+    // ── Standing owner-approved sends (StandingPeerSend) ─────────────
+    // Placed AFTER every ordinary check above (SEC-164 masking, fork and warm-reply rules, priority,
+    // size, memory privacy, thread resolution, negotiator gate) and BEFORE local delivery,
+    // forwarding and directory resolution. A request carrying the explicit discriminator is decided
+    // here and never continues: sent once on the pinned key (the masked text) under a live admission,
+    // or refused. A pooled sender also needs the recorded approval for the pooled path.
+    if (isStandingRequest(req.body)) {
+      const restriction = standingThreadlineHardRestriction(ctx.operationGate) ?? standingThreadRestriction(effectiveThreadId);
+      if (restriction) return void res.status(403).json({ success: false, error: restriction, standing: true });
+      const standing = ctx.standingPeerSend;
+      // SEC-164 masking is unconditional inside standingRelaySendBranch (only masked text is sent).
+      const decided = !standing ? null
+        : standingRelaySendBranch(req.body as Record<string, unknown>, standing.deps,
+            { routeThreadId: effectiveThreadId });
+      if (decided?.handled && decided.result.outcome === 'submitted') {
+        res.json({ success: true, accepted: false, delivered: false, deliveryOutcome: 'submitted-locally', deliveryPath: 'standing-pinned',
+          messageId: decided.result.messageId, threadId: decided.result.threadId });
+        return;
+      }
+      const reason = !standing ? 'standing sends are not available on this machine'
+        : decided?.handled && decided.result.outcome === 'refused' ? decided.result.reason : 'not a standing request';
+      // A pinned-send failure is a defined failure: a typed code and a FIXED public message (502),
+      // distinct from a refusal; never retried another way.
+      if (reason === 'pinned-send-failed') {
+        res.status(502).json({ success: false, code: 'pinned-send-failed', error: 'Standing send failed: the pinned send could not be completed.', standing: true });
+        return;
+      }
+      res.status(403).json({ success: false, error: `Standing send refused: ${reason}`, standing: true });
+      return;
+    }
 
     // ── Try local delivery first (same-machine agents) ──────────────
     // Read known-agents.json for local agent info. If the target is local,
