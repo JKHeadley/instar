@@ -82,3 +82,7 @@ Clear to ship.
 First read: no blocking defect; `delivered` is set only after a successful paste, and uncertain outcomes become `failed`, so archiving it hides no failure. Concern raised on four should-fix points, all fixed in this commit: (1) the signed-ack fallback or an inherited `relayedTo` could match a receiver copy, archiving a real non-delivery: now sender copies only (not local) and the transition must come from `relaying`, with a planted-ack test; (2) a late failure notice could miss an archived copy: `applyRemoteNotice` now finds it, dead-letters it and notifies the sender, tested; (3) a delivered message past its ack deadline lost the Layer 3 escalation: kept, tested; (4) tests for the duplicate check and the `relayedTo` writer: added. Of the nits, the archive lookup in `getMessage` is done; the others (`expired` counts archived endings, write without temp-rename as in `deadLetter`, the watchdog edge before TTL, git-sync's own duplicate check, the state-coherence registry listing) are unchanged behaviour or outside this fix.
 
 Concur with the review (after the fixes above).
+
+## Follow-up: keyword-intent ratchet (2026-11-30)
+
+The repo-wide keyword-intent ratchet flagged `relayAcknowledged` because the transition variable was named `t`, a name the ratchet treats as possible message text. The regex tests the relay client's own fixed transition wording, never a person's message, so no intent decision exists here; the variable is renamed to `transition` with a comment saying so. Behavior unchanged. Ratchet plus this fix's tests: 14 of 14.

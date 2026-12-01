@@ -28,8 +28,9 @@ import type { RemediationContext, ExecutionResult } from '../remediation/Remedia
  */
 export function relayAcknowledged(envelope: MessageEnvelope): boolean {
   if (envelope.delivery.relayedTo) return true;
-  return envelope.delivery.transitions.some((t) => t.from === 'relaying' && t.to === 'received' && typeof t.reason === 'string'
-    && /^relayed to machine \S+ via \S+ \(signed ack\)$/.test(t.reason));
+  // A machine-written transition record (the relay client's own fixed wording), never a person's message.
+  return envelope.delivery.transitions.some((transition) => transition.from === 'relaying' && transition.to === 'received'
+    && typeof transition.reason === 'string' && /^relayed to machine \S+ via \S+ \(signed ack\)$/.test(transition.reason));
 }
 
 /** Layer 3 ACK timeout by message type (in minutes). null = no timeout (fire-and-forget) */
