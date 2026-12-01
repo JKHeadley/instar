@@ -45,6 +45,7 @@ import { independentReviewProblem, isTracePath } from '../../scripts/lib/instar-
 import { FLAKY_RETRIED_MAX, isValidSha, validateRecord, type FlakyRetry, type LocalVerifyRecord, type PreflightEvidence } from './record.js';
 import { effectivePreflightMode, PREFLIGHT_LIMITS } from './preflight.js';
 import { PreflightCleanupError, runFocusedPreflight } from './runFocusedPreflight.js';
+import { measureSwitchedOff, parseUniverseOutput, universeScript, type EvalResult, type SwitchedOff } from './switchedOffSet.js';
 import { IMPORT_RELATED_RERUN, LOCAL_VERIFY_DEADLINES, LOCAL_VERIFY_IDENTITY, LOCAL_VERIFY_LIMITS, type LocalVerifyDeadlines } from './policy.js';
 export type { FlakyOnMainFile, FlakyOnMainTest, ImportRelatedRefusal } from './laneReport.js';
 import { DURATIONS_MAX_BYTES, mergeDurations, planShards, type FileDurations } from './shardPlan.js';
@@ -480,6 +481,9 @@ export async function runVerify(input: VerifyRunInput, seams: OrchestratorSeams)
   let mergeCommit = '';
   let worktreeCreated = false;
   let flags: Flags = { harnessChanging: false, protectedPath: false, skipsAdded: false, testsRemoved: false };
+  // fix-classification §4: the switched-off set, measured after the lanes once the install succeeded.
+  let installed = false;
+  let switchedOff: SwitchedOff | null = null;
   let enteredPreflight = false;
   let preflight: PreflightEvidence | undefined;
   let preflightStartedAt: number | null = null;
@@ -609,6 +613,7 @@ export async function runVerify(input: VerifyRunInput, seams: OrchestratorSeams)
     // parses `npm pack --json` (found on the first full real runs).
     const ci = await exec('npm', ['ci', '--no-audit', '--no-fund'], 'npm-ci', budget(d.npmCiMs), { ...runEnv, HUSKY: '0' });
     if (ci.status !== 0) throw new RunError('npm-ci', `exit ${ci.status ?? ci.signal}`);
+    installed = true;
 
     // ── 3. Build, then the lint command list, then the lanes ──
     const pkgText = seams.fs.readFile(path.join(p.runDir, 'package.json'));
@@ -1313,6 +1318,7 @@ export async function runVerify(input: VerifyRunInput, seams: OrchestratorSeams)
       failureReason = evaluationReasons[0];
     }
     flags = await classify();
+    if (installed && worktreeCreated) switchedOff = await measureSwitchedOffForRun();
   } catch (e) {
     if (preflight && preflightStartedAt !== null && !preflightEnded) {
       preflight.elapsedMs = Math.min(PREFLIGHT_LIMITS.totalMs, Math.max(0, seams.now() - preflightStartedAt));
@@ -1367,6 +1373,7 @@ export async function runVerify(input: VerifyRunInput, seams: OrchestratorSeams)
     record.firstPart = evidence;
   });
   if (errorStep) record.errorStep = errorStep;
+  if (switchedOff) record.switchedOff = { status: switchedOff.status, added: switchedOff.added, left: switchedOff.left };
   if (input.kind === 'main') record.kind = 'main';
   // A borrowed helper took part (it was sent files): which helper, the assignment, and per lane a count and a digest of the files sent.
   if (borrowedResult && input.kind !== 'main') {
@@ -1635,6 +1642,79 @@ export async function runVerify(input: VerifyRunInput, seams: OrchestratorSeams)
     overlaps.push(o);
     seams.log({ event: 'overlap', ...o });
     throw new Requeue('foreign-suite-at-start');
+  }
+
+  /**
+   * fix-classification §4: maturationUniverse() on current main (its own extracted tree and its own
+   * install, never the PR's) and on the run worktree. Never throws and never changes the outcome:
+   * it calls seams.exec directly with fixed deadlines (not budget(), which can throw).
+   */
+  async function measureSwitchedOffForRun(): Promise<SwitchedOff> {
+    const EVAL_MS = 60_000;
+    // Every step is capped by what the run has left (second pass, finding 5): the step may make a
+    // set unmeasurable, never stretch the run past totalActiveMs.
+    const MIN_STEP_MS = 5_000;
+    const left = (fixed: number): number | null => { const r = Math.min(fixed, remaining()); return r >= MIN_STEP_MS ? r : null; };
+    let mainReady: { dir: string; env: NodeJS.ProcessEnv } | null = null;
+    const evaluate = async (treeDir: string, env: NodeJS.ProcessEnv): Promise<EvalResult> => {
+      const evalMs = left(EVAL_MS);
+      if (evalMs === null) return { ok: false, reason: 'out of run time', retryable: false };
+      const viteNode = path.join(treeDir, 'node_modules', 'vite-node', 'vite-node.mjs');
+      if (!seams.fs.exists(viteNode)) return { ok: false, reason: 'vite-node is not installed in the tree', retryable: false };
+      const scriptDir = seams.fs.mkdtemp('lv-universe-');
+      tempDirs.push(scriptDir);
+      const script = path.join(scriptDir, 'universe.mts');
+      seams.fs.writeFile(script, universeScript(treeDir));
+      const r = await seams.exec(process.execPath, [viteNode, script], { cwd: treeDir, env, deadlineMs: evalMs, onPid: (pid) => ourPids.add(pid) });
+      if (r.deadlineKilled) return { ok: false, reason: 'timeout', retryable: true };
+      if (r.status !== 0) return { ok: false, reason: `exit ${r.status ?? r.signal}: ${String(r.stderr).slice(-200)}`, retryable: true };
+      const keys = parseUniverseOutput(r.stdout);
+      return keys ? { ok: true, keys } : { ok: false, reason: 'unparseable output', retryable: true };
+    };
+    const cacheFile = path.join(p.verifyRoot, 'switched-off-main-cache.json');
+    try {
+      return await measureSwitchedOff({
+        evaluateHead: () => evaluate(p.runDir, runEnv),
+        evaluateMain: async () => {
+          // A re-measure reuses main's extracted and installed tree; only the evaluation reruns.
+          if (mainReady) return evaluate(mainReady.dir, mainReady.env);
+          const mainDir = seams.fs.mkdtemp('lv-main-');
+          tempDirs.push(mainDir);
+          const tarDir = seams.fs.mkdtemp('lv-main-tar-');
+          tempDirs.push(tarDir);
+          const tar = path.join(tarDir, 'main.tar');
+          const archiveMs = left(d.gitStepMs);
+          if (archiveMs === null) return { ok: false, reason: 'out of run time', retryable: false };
+          const archive = await seams.git(['archive', '--format=tar', '-o', tar, input.baseSha], { cwd: p.verifyRoot, operation: 'switched-off-archive', timeoutMs: archiveMs, gitDir: p.bare });
+          if (archive.status !== 0) return { ok: false, reason: 'git archive of main failed', retryable: false };
+          // Main's install never sees the PR's tools: the run's node_modules/.bin is not on PATH.
+          const mainBin = path.join(mainDir, 'node_modules', '.bin');
+          const mainEnv: NodeJS.ProcessEnv = { ...runEnv, HUSKY: '0', PATH: [mainBin, input.baseEnv.PATH ?? ''].filter(Boolean).join(path.delimiter) };
+          const untarMs = left(2 * 60_000);
+          if (untarMs === null) return { ok: false, reason: 'out of run time', retryable: false };
+          const untar = await seams.exec('tar', ['-xf', tar, '-C', mainDir], { cwd: mainDir, env: mainEnv, deadlineMs: untarMs, onPid: (pid) => ourPids.add(pid) });
+          if (untar.status !== 0) return { ok: false, reason: 'extracting main failed', retryable: false };
+          const installMs = left(d.npmCiMs);
+          if (installMs === null) return { ok: false, reason: 'out of run time', retryable: false };
+          const install = await seams.exec('npm', ['ci', '--no-audit', '--no-fund'], { cwd: mainDir, env: mainEnv, deadlineMs: installMs, onPid: (pid) => ourPids.add(pid) });
+          if (install.status !== 0) return { ok: false, reason: install.deadlineKilled ? 'main install timed out' : 'main install failed', retryable: false };
+          mainReady = { dir: mainDir, env: mainEnv };
+          return evaluate(mainDir, mainEnv);
+        },
+        cache: {
+          get: () => {
+            try {
+              const c = JSON.parse(seams.fs.readFile(cacheFile) ?? 'null') as { baseSha?: string; verifierVersion?: string; keys?: unknown } | null;
+              return c && c.baseSha === input.baseSha && c.verifierVersion === input.verifierVersion && Array.isArray(c.keys) ? (c.keys as string[]) : null;
+            } catch { /* @silent-fallback-ok: an unreadable cache is a cache miss */ return null; }
+          },
+          set: (keys) => seams.fs.writeFile(cacheFile, JSON.stringify({ baseSha: input.baseSha, verifierVersion: input.verifierVersion, keys })),
+        },
+        log: (event) => seams.log(event),
+      });
+    } catch (e) { /* @silent-fallback-ok: the step must never change the run's outcome; unmeasurable is the safe direction */
+      return { status: 'unmeasurable', added: [], left: [], reason: e instanceof Error ? e.message.slice(0, 200) : String(e) };
+    }
   }
 
   async function classify(): Promise<Flags> {

@@ -10,12 +10,17 @@ What does this PR do? Why is it needed?
 
 <!-- Gate for user-facing paths: name who sees the change, describe the user-visible first contact, and quote an exact string from the diff. -->
 
-## Type of Change
+## Change class
 
-- [ ] Bug fix (non-breaking change that fixes an issue)
-- [ ] New feature (non-breaking change that adds functionality)
-- [ ] Breaking change (fix or feature that would cause existing functionality to change)
-- [ ] Documentation update
+Keep exactly one of these lines (docs/specs/fix-classification.md). It is required when the PR
+changes anything that ships; safe-merge checks it at merge time.
+
+Change class: correction — corrects: <fb-…, topic:<id>#<msg>, CMT-…, WC-…, an issue or run URL, or observed: …> — surface: <what the user sees being fixed>
+Change class: capability — ladder: <dark: <key> | entry: <id> | not applicable: <reason>>
+Change class: no-behaviour-change — <reason>
+
+A reviewer who doubts the class asks for the `class-challenged` label; the PR then ships as a
+capability behind a measured `dark:` key.
 
 ## Checklist
 

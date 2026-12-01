@@ -66,7 +66,7 @@ export const OPEN_PRS_QUERY = `query($owner: String!, $name: String!, $endCursor
     pullRequests(first: ${OPEN_PR_PAGE_SIZE}, after: $endCursor, states: OPEN, baseRefName: "main", orderBy: {field: CREATED_AT, direction: DESC}) {
       pageInfo { hasNextPage endCursor }
       nodes {
-        number headRefOid baseRefName headRefName isCrossRepository
+        number headRefOid baseRefName headRefName isCrossRepository updatedAt
         author { __typename login }
         commits(last: 1) { nodes { commit { statusCheckRollup { contexts(first: 100) {
           pageInfo { hasNextPage }
@@ -82,7 +82,7 @@ export const OPEN_PRS_QUERY = `query($owner: String!, $name: String!, $endCursor
 }`;
 
 interface GqlOpenPrNode {
-  number: number; headRefOid: string; baseRefName: string; headRefName: string; isCrossRepository?: boolean;
+  number: number; headRefOid: string; baseRefName: string; headRefName: string; isCrossRepository?: boolean; updatedAt?: string;
   author?: { __typename?: string; login?: string } | null;
   commits?: { nodes?: Array<{ commit?: { statusCheckRollup?: { contexts?: { pageInfo?: { hasNextPage?: boolean }; nodes?: GhRollupEntry[] } | null } | null } } | null> };
 }
@@ -122,6 +122,7 @@ export function buildReconcilerGitHubSeams(repo: string, gh: GhRunner): Pick<Sta
             // `gh pr list` reports a bot author as `app/<login>`; keep that shape.
             author: n.author?.login ? (n.author.__typename === 'Bot' ? `app/${n.author.login}` : n.author.login) : null,
             isCrossRepository: n.isCrossRepository === true,
+            ...(typeof n.updatedAt === 'string' ? { updatedAt: n.updatedAt } : {}),
             rollup: toRollup(raw),
             rollupTruncated: ctx?.pageInfo?.hasNextPage === true || raw.length >= RECONCILER_LIMITS.rollupTruncationAt,
           });

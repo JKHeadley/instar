@@ -234,6 +234,26 @@ function readTextIfPresent(file: string, maxBytes = 8 * 1024 * 1024): string | n
 /** Why a related-tests run counted as "don't know" rather than a pass or a failure. */
 export type RelatedInconclusive = false | 'timed-out' | 'preexisting';
 
+/**
+ * The executor's `Change class:` line (docs/specs/fix-classification.md §1, §9). One line, no
+ * newlines; the surface falls back to the summary when the brief names no component.
+ */
+/**
+ * Untrusted report text rendered into a PR body (fix-classification §9): one line, with HTML comment
+ * markers broken, so it can neither add a line of its own (a second `Change class:` line) nor
+ * comment out the service's line.
+ */
+export function untrustedInline(value: unknown): string {
+  return String(value ?? '').replace(/\s+/g, ' ').replace(/<!--/g, '<! --').replace(/-->/g, '-- >').trim();
+}
+
+export function changeClassLine(kind: 'fix' | 'spec', initiativeId: string, component: unknown, summary: string): string {
+  if (kind === 'spec') return 'Change class: no-behaviour-change — a design draft under docs/specs only';
+  const id = String(initiativeId).replace(/\s+/g, '-');
+  const surface = untrustedInline(component || summary || 'the reported behaviour').replace(/ — /g, ' - ').slice(0, 120) || 'the reported behaviour'; // bounded-input-reviewed: a short human-readable label in the PR's Change class line, not a prompt or a decision input (the judge decides on the corrects: initiative:<id> part, which is never cut)
+  return `Change class: correction — corrects: initiative:${id} — surface: ${surface}`;
+}
+
 export class FeedbackExecutorService {
   private readonly now: () => number;
   private readonly sleep: (ms: number) => Promise<void>;
@@ -1441,7 +1461,7 @@ export class FeedbackExecutorService {
   private prText(row: ExecutionRow, kind: 'fix' | 'spec', result: SessionResult, relatedInconclusive: RelatedInconclusive = false): { title: string; body: string; message: string } {
     const triage = this.opts.triageStore.get(row.initiativeId);
     // The triage schema already bounds the summary (400 printable chars); it is PR text, not model input.
-    const summary = String(triage?.summary ?? 'a reported problem').replace(/\s+/g, ' ');
+    const summary = untrustedInline(triage?.summary ?? 'a reported problem');
     const brief = triage?.brief;
     const title = `${kind === 'fix' ? 'fix' : 'docs(spec)'}(feedback): ${summary.slice(0, 60)}`.slice(0, 120);
     const eli16 = kind === 'fix'
@@ -1454,12 +1474,16 @@ export class FeedbackExecutorService {
       '',
       '## UX Impact',
       '',
-      brief ? `- What people saw: ${String(brief.symptom).slice(0, 300)}\n- What should happen: ${String(brief.expected).slice(0, 200)}` : '- See the summary above.',
+      brief ? `- What people saw: ${untrustedInline(brief.symptom).slice(0, 300)}\n- What should happen: ${untrustedInline(brief.expected).slice(0, 200)}` : '- See the summary above.',
+      '',
+      // docs/specs/fix-classification.md §9: rendered here by the service, never by the sandboxed
+      // session, with the honest class. A fix is a correction; a design draft changes no behaviour.
+      changeClassLine(kind, row.initiativeId, brief?.component, summary),
       '',
       '## Details',
       '',
       `- Initiative: \`${row.initiativeId}\` · cluster: \`${row.clusterId}\` · attempt ${row.attempt}`,
-      kind === 'fix' ? `- Failing-then-passing test: \`${result.testFiles.join(', ')}\` — ${result.testName.slice(0, 200)}` : `- Draft: \`docs/specs/feedback-${safeSlug(row.initiativeId)}.md\``,
+      kind === 'fix' ? `- Failing-then-passing test: \`${untrustedInline(result.testFiles.join(', '))}\` — ${untrustedInline(result.testName).slice(0, 200)}` : `- Draft: \`docs/specs/feedback-${safeSlug(row.initiativeId)}.md\``,
       '- Opened by the feedback executor (docs/specs/feedback-triage-and-execution.md §4). It merges only at the head the repository owner approves.',
       '',
       'Session notes (untrusted, written by the sandboxed session):',

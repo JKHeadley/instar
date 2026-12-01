@@ -32,6 +32,11 @@ case "$*" in
   "pr view"*) if [ -f "${dir}/merged" ]; then echo '${mergedView}'; else echo '${view}'; fi ;;
   "pr checks"*) echo '${checks}' ;;
   "api --paginate --slurp repos/"*"/files"*) echo '[[]]' ;;
+  # The change-class check's file-list read (docs/specs/fix-classification.md): an empty diff
+  # touches no shipped surface, so the class line is not required and these floor cases run.
+  "api repos/"*"/pulls/"*"/files?per_page=100&page="*) echo '[]' ;;
+  "api repos/"*"/pulls/2302") echo '{"head":{"sha":"${HEAD}"},"base":{"ref":"main"},"body":"","user":{"login":"EchoOfDawn"},"labels":[]}' ;;
+  "api repos/"*"/commits/main") echo '{"sha":"${'b'.repeat(40)}"}' ;;
   "api repos/"*"/check-runs"*) echo '${runs}' ;;
   "api repos/"*"/actions/runs"*) echo '${wf}' ;;
   "api repos/"*"/rules/branches/main"*) echo '${rules}' ;;
@@ -121,6 +126,9 @@ describe('safe-merge --auto — zero GitHub Actions checks is not green', () => 
     expect(r.calls).toContain('pr merge 2302');
     expect(r.calls).toContain(`--match-head-commit ${HEAD}`);
     expect(r.calls).not.toContain('--auto');
+    // fix-classification §6: the merge commit carries safe-merge's own decision record.
+    expect(r.calls).toContain('--body');
+    expect(r.calls).toContain('Change-Class-Measurement: not-required');
   });
 
   it('an Actions check alone is insufficient even if no check is pending', () => {

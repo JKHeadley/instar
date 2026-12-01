@@ -1,3 +1,4 @@
+import { installedSafeMergePath } from './installedSafeMerge.js';
 import { SQL_COMMAND_CONTEXT_CHECK } from './sqlCommandContext.js';
 // Governed by (docs/STANDARDS-REGISTRY.md cites this file as enforcement of):
 //   *Avoid TCC-Protected Directories — No Agent State Under ~/Documents on macOS*
@@ -3479,6 +3480,7 @@ export class PostUpdateMigrator {
     this.migrateMultiMachinePostureReviewDimension(result);
     this.migrateConformanceGateAutoInvoke(result);
     this.migrateFractalEightyTwentyTriage(result);
+    this.migrateChangeClassProducers(result);
     this.migrateApprovalWhereRequired(result);
     this.migrateJudgmentWithinFloorsReviewQuestions(result);
     this.migrateJudgmentProvenanceGitignore(result);
@@ -4404,6 +4406,43 @@ export class PostUpdateMigrator {
   // version only when the installed copy lacks the capability MARKER and still looks
   // stock (fingerprint guard); a customized file is left untouched and reported.
   // Idempotent: the marker check short-circuits on every later run.
+  // docs/specs/fix-classification.md §9 (Migration Parity, "updating existing skill content"):
+  // the instar-dev SKILL's PR step and the side-effects template now carry the `Change class:`
+  // line. installBuiltinSkills() never overwrites an installed file, so this is the only path to
+  // existing agents. Each file keys on its OWN marker, so a copy carrying an older change's
+  // marker still receives this one. Stock copies (fingerprint guard) are re-copied from the
+  // bundle; customized copies are left untouched and reported. Idempotent.
+  private migrateChangeClassProducers(result: MigrationResult): void {
+    const files: Array<{ rel: string[]; marker: string; fingerprint: string; label: string }> = [
+      { rel: ['skills', 'instar-dev', 'SKILL.md'], marker: '## Change class (every PR that ships something)', fingerprint: '# /instar-dev', label: 'instar-dev SKILL (Change class line)' },
+      { rel: ['skills', 'instar-dev', 'templates', 'side-effects-artifact.md'], marker: '**Change class:**', fingerprint: '## 6. External surfaces', label: 'instar-dev side-effects template (Change class field)' },
+      { rel: ['skills', 'spec-converge', 'SKILL.md'], marker: 'docs/specs/fix-classification.md §10', fingerprint: '# /spec-converge', label: 'spec-converge SKILL (change-class reviewer question)' },
+    ];
+    for (const f of files) {
+      try {
+        const installed = path.join(this.config.projectDir, '.claude', ...f.rel);
+        if (!fs.existsSync(installed)) continue; // fresh installs get the bundled copy
+        const current = fs.readFileSync(installed, 'utf8');
+        if (current.includes(f.marker)) continue; // already updated
+        if (!current.includes(f.fingerprint)) {
+          result.skipped.push(`${f.label}: customized — left untouched`);
+          continue;
+        }
+        const bundled = path.join(__dirname, '..', '..', ...f.rel);
+        if (!fs.existsSync(bundled)) continue;
+        const next = fs.readFileSync(bundled, 'utf8');
+        if (!next.includes(f.marker)) {
+          result.errors.push(`${f.label}: bundled file lacks its marker`);
+          continue;
+        }
+        fs.writeFileSync(installed, next);
+        result.upgraded.push(f.label);
+      } catch (err) {
+        result.errors.push(`${f.label}: ${err instanceof Error ? err.message : String(err)}`);
+      }
+    }
+  }
+
   private migrateMultiMachinePostureReviewDimension(result: MigrationResult): void {
     const MARKER = 'Multi-machine posture';
     const files: Array<{ rel: string[]; fingerprint: string; label: string }> = [
@@ -18656,6 +18695,13 @@ An agent created in a temporary folder (\`/tmp\`, \`/private/tmp\`, \`/var/folde
     } catch (err) {
       result.errors.push(`convergence-check.sh: ${err instanceof Error ? err.message : String(err)}`);
     }
+    // fix-classification §2: the shim the instar-dev merge step and the merge-deferral text point at.
+    try {
+      fs.writeFileSync(path.join(instarScriptsDir, 'safe-merge.sh'), this.getSafeMergeShim(), { mode: 0o755 });
+      result.upgraded.push('scripts/safe-merge.sh (runs the installed safe-merge)');
+    } catch (err) {
+      result.errors.push(`safe-merge.sh: ${err instanceof Error ? err.message : String(err)}`);
+    }
 
     // Secret Drop hardened retrieve helper — always overwrite. Security-
     // critical: the raw curl pattern against /secrets/retrieve leaks the
@@ -21121,6 +21167,25 @@ An agent created in a temporary folder (\`/tmp\`, \`/private/tmp\`, \`/var/folde
   /** Public accessor for convergence-check script content (used by init.ts) */
   getConvergenceCheckPublic(): string {
     return this.getConvergenceCheck();
+  }
+
+  /**
+   * fix-classification §2: `.instar/scripts/safe-merge.sh` runs the INSTALLED safe-merge, never a
+   * working-tree copy (a PR could change its own judge there). Regenerated on every update, so it
+   * follows the installed package.
+   */
+  getSafeMergeShim(safeMergePath: string = installedSafeMergePath()): string {
+    const q = `'${safeMergePath.replace(/'/g, `'\\''`)}'`;
+    return [
+      '#!/bin/bash',
+      '# Generated by instar (docs/specs/fix-classification.md §2): run the INSTALLED safe-merge,',
+      '# never a working-tree copy a PR could change. Rewritten on every update; do not edit.',
+      `SAFE_MERGE=${q}`,
+      'NODE="$(cd "$(dirname "$0")" && pwd)/../bin/node"; [ -x "$NODE" ] || NODE=node',
+      '[ -f "$SAFE_MERGE" ] || { echo "safe-merge.sh: the installed safe-merge is missing at $SAFE_MERGE; update instar" >&2; exit 2; }',
+      'exec "$NODE" "$SAFE_MERGE" "$@"',
+      '',
+    ].join('\n');
   }
 
   /**
@@ -23976,7 +24041,7 @@ process.stdin.on('end', () => {
       checklist.push(
         'MERGE-DEFERRAL DETECTED — you are handing the merge decision back to the operator. For a PR YOU authored, that is never the operator\\'s call.',
         '',
-        '  1. If this is your PR and CI is green, MERGE IT YOURSELF NOW — green CI = mergeable. Use "node scripts/safe-merge.mjs <PR#> --squash --admin" in the instar repo, or "gh pr merge <PR#> --squash" (add --admin if branch protection blocks an otherwise-green PR).',
+        '  1. If this is your PR and CI is green, MERGE IT YOURSELF NOW — green CI = mergeable. Use ".instar/scripts/safe-merge.sh <PR#> --squash --admin" for an instar PR (it runs the installed safe-merge, never a working-tree copy, so the change-class and other merge checks apply), or "gh pr merge <PR#> --squash" for another repository (add --admin if branch protection blocks an otherwise-green PR).',
         '  2. "want me to merge?" / "should I merge?" / "ready to merge?" / "the merge call is yours" for your own green PR is redundant ceremony that stalls delivery. The operator directed (2026-06-09) that merging a self-authored PR must NEVER be a blocker handed back to them.',
         '  3. Having TRACKED the PR (a commitment/issue) does NOT make handing its merge to the operator legitimate — that just launders the deferral.',
         '  4. The ONLY things that stop the merge: CI genuinely RED on this change (fix it + re-run), or it is SOMEONE ELSE\\'s PR (then asking is fine). An unrelated flake is re-run, not escalated.',
