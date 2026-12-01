@@ -1,0 +1,18 @@
+{
+  "version": 2,
+  "slug": "trust-records-holder-authored",
+  "sessionId": "9e61051d-090e-4131-9a78-d2501f667661",
+  "timestamp": "2026-12-01T04:02:16.954Z",
+  "artifactPath": "upgrades/side-effects/trust-records-holder-authored.md",
+  "artifactSha256": "79e85c3ed4db6f4bcfbafff75fb63894350f8fdd3f38690500f11c51e596d860",
+  "specPath": "docs/specs/trust-records-holder-authored.md",
+  "coveredFiles": [
+    "src/data/feature-ladders.json",
+    "upgrades/side-effects/trust-records-holder-authored.md"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "security fix to multi-machine trust authority (SEC-088 part 2); rollout-board entry for its switch.",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

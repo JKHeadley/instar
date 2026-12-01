@@ -1,0 +1,23 @@
+{
+  "version": 2,
+  "slug": "trust-records-holder-authored",
+  "sessionId": "9e61051d-090e-4131-9a78-d2501f667661",
+  "timestamp": "2026-12-01T03:56:43.693Z",
+  "artifactPath": "upgrades/side-effects/trust-records-holder-authored.md",
+  "artifactSha256": "cf28614726d8bbb2a19925d0278884ea42e6292992611f2b69bd41f3493e54c1",
+  "specPath": "docs/specs/trust-records-holder-authored.md",
+  "coveredFiles": [
+    "docs/specs/reports/trust-records-holder-authored-convergence.md",
+    "docs/specs/trust-records-holder-authored.eli16.md",
+    "docs/specs/trust-records-holder-authored.md",
+    "src/commands/server.ts",
+    "src/core/journalSyncResponseSignature.ts",
+    "tests/unit/sec088-journal-sync-trust-transport.test.ts",
+    "upgrades/side-effects/trust-records-holder-authored.md"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "security fix to multi-machine trust authority (SEC-088 part 2); irreversible-consequence grants. Re-land on current main: merge resolution with SEC-141 and request carriers, TS2563 relief in startServer, related-work section.",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

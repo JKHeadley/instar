@@ -1,0 +1,113 @@
+{
+  "ts": "2026-12-01T03:57:35.507Z",
+  "slug": "trust-records-holder-authored",
+  "headCommit": "805576b777552bd923e095b28d67af43720df98f",
+  "suggestedTier": 2,
+  "declaredTier": 2,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 2,
+  "loc": 126,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/server.ts",
+      "src/core/journalSyncResponseSignature.ts"
+    ],
+    "addedLines": 86,
+    "deletedLines": 40
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "security fix to multi-machine trust authority (SEC-088 part 2); irreversible-consequence grants. Re-land on current main: merge resolution with SEC-141 and request carriers, TS2563 relief in startServer, related-work section.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-01T03-56-43-693Z-trust-records-holder-authored-e5da948c.json",
+      "hash": "3fc1e043944337a37046b3ad9384153459b2d742",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/trust-records-holder-authored.md",
+      "hash": "92ab6f6ee0bb568fab588140f6f0b96b94401989",
+      "stagedHash": "92ab6f6ee0bb568fab588140f6f0b96b94401989"
+    },
+    "spec": {
+      "path": "docs/specs/trust-records-holder-authored.md",
+      "hash": "e05033045dcc6c3f261efd2a8266fc9fc6d45163",
+      "stagedHash": "e05033045dcc6c3f261efd2a8266fc9fc6d45163",
+      "staged": true,
+      "convergenceReport": {
+        "path": "docs/specs/reports/trust-records-holder-authored-convergence.md",
+        "stagedHash": "0f6b10f364e284f6da8f136bbc3ca9b75cb74539"
+      }
+    },
+    "template": "a33b7e354c2b936bb350305efddc4de1f6e1d658",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 1183
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 1069
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 330
+      },
+      "4. Signal vs authority compliance": {
+        "present": true,
+        "chars": 314
+      },
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 183
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 783
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 477
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 427
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 306
+      },
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 65
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 1791
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/commands/server.ts",
+        "added": 50,
+        "deleted": 40,
+        "baseBlob": "8a46907bc9e55d81c96154b1a39c64ccb76e2183",
+        "stagedBlob": "b2b5ac936f54db5d47b94c469b1849c175621ceb"
+      },
+      {
+        "path": "src/core/journalSyncResponseSignature.ts",
+        "added": 36,
+        "deleted": 0,
+        "baseBlob": "6b394dca4111f67d4d0def94c3e34adbdd23353e",
+        "stagedBlob": "e02c3007a01f1a4652155e6f69de4165b711114f"
+      }
+    ]
+  }
+}
