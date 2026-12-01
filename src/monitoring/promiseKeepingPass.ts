@@ -266,7 +266,10 @@ export class PromiseKeepingPass {
         const iso = new Date(now).toISOString();
         for (const c of picked) {
           await this.deps.tracker.mutate(c.id, (cur) => ({ ...cur, timeAskedCount: (cur.timeAskedCount ?? 0) + 1, timeAskedAt: iso }))
-            .catch((err) => rep.errors.push({ id: c.id, error: `no-time-stamp: ${err}` }));
+            .catch((err) => {
+              /* @silent-fallback-ok — the failed timestamp write is recorded in this pass's error report. */
+              rep.errors.push({ id: c.id, error: `no-time-stamp: ${err}` });
+            });
         }
         rep.timeAsked += picked.length;
       }
@@ -316,10 +319,13 @@ export class PromiseKeepingPass {
   }
 
   private countHeld(cur: Commitment, gen: string, reason: HeldReason, now: number): Partial<Commitment> {
+    const firstHeldAt = Date.parse(cur.firstHeldAt ?? '');
+    const pickedAt = Date.parse(cur.pickedUpAt ?? '');
     const same = cur.attemptsFor === gen;
-    const counts = { ...(same ? cur.heldCounts ?? {} : {}) };
+    const samePickup = same && (cur.pickupFor !== gen || !Number.isFinite(pickedAt) || firstHeldAt >= pickedAt);
+    const counts = { ...(samePickup ? cur.heldCounts ?? {} : {}) };
     counts[reason] = (counts[reason] ?? 0) + 1;
-    return { attemptsFor: gen, heldCounts: counts, ...(same ? {} : { failedAttempts: 0 }), firstHeldAt: (same && cur.firstHeldAt) || new Date(now).toISOString() };
+    return { attemptsFor: gen, heldCounts: counts, ...(same ? {} : { failedAttempts: 0 }), firstHeldAt: (samePickup && cur.firstHeldAt) || new Date(now).toISOString() };
   }
 
   /* @self-action-controller: promise-keeping-pickup */
@@ -403,7 +409,7 @@ export class PromiseKeepingPass {
         if (stage === 'midpoint') return { ...cur, ...clear, midpointCheckFor: gen };
         if (stage === 'due-soon') return { ...cur, ...clear, dueSoonNudgeFor: gen };
         const same = cur.pickupFor === gen;
-        return { ...cur, ...clear, ...backoff, pickupFor: gen, pickedUpAt: iso, pickups: (same ? (cur.pickups ?? 0) : 0) + 1 };
+        return { ...cur, ...clear, ...backoff, pickupFor: gen, pickedUpAt: iso, pickups: (same ? (cur.pickups ?? 0) : 0) + 1, firstHeldAt: undefined, heldCounts: {} };
       }
       if (o.kind === 'held') return { ...cur, ...clear, ...backoff, ...(stage === 'overdue' ? this.countHeld(cur, gen, o.reason, now) : {}) };
       return { ...cur, ...clear, ...backoff, ...(stage === 'overdue' ? this.countFailed(cur, gen, now) : {}) };

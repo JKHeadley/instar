@@ -40938,26 +40938,36 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
    * send its stored body under the intent's own key (the origin service replays rather than
    * re-sends a repeated key), and move the time only on a confirmed delivery.
    */
-  const resolveRescheduleIntent = async (c: import('../monitoring/CommitmentTracker.js').Commitment): Promise<'moved' | 'not-delivered' | 'unknown'> => {
+  const resolveRescheduleIntent = async (
+    c: import('../monitoring/CommitmentTracker.js').Commitment,
+    recovering = false,
+  ): Promise<'moved' | 'not-delivered' | 'unknown' | 'expired-unconfirmed'> => {
     const intent = c.rescheduleIntent;
     if (!intent || typeof c.topicId !== 'number' || !ctx.commitmentTracker) return 'unknown';
-    let outcome: 'delivered' | 'not-delivered' | 'unknown';
+    let outcome: 'delivered' | 'not-delivered' | 'unknown' = 'unknown';
     let messageId: number | undefined;
-    try {
-      const r = await sendPromiseNotice(c.topicId, intent.body, { kind: 'reschedule', commitmentId: c.id, intentId: intent.id });
-      if (isQuietReceipt(r as never)) outcome = 'not-delivered';
-      else {
-        outcome = 'delivered';
-        const mid = (r as { messageId?: unknown; message_id?: unknown } | null)?.messageId ?? (r as { message_id?: unknown } | null)?.message_id;
-        if (typeof mid === 'number') messageId = mid;
+    // Only the origin service can recover the same operation without an
+    // ambiguous legacy transport retry sending a second message.
+    if (!recovering || ctx.telegramOrigin) {
+      try {
+        const receipt = await sendPromiseNotice(c.topicId, intent.body, { kind: 'reschedule', commitmentId: c.id, intentId: intent.id });
+        if (isQuietReceipt(receipt)) outcome = 'not-delivered';
+        else {
+          const result = receipt as { messageId?: unknown; message_id?: unknown } | null;
+          const id = result?.messageId ?? result?.message_id;
+          if (typeof id === 'number' && Number.isSafeInteger(id) && id > 0) {
+            messageId = id;
+            outcome = 'delivered';
+          }
+        }
+      } catch (err) {
+        const name = err instanceof Error ? err.name : '';
+        outcome = name === 'QuietRecordedError' || /held-not-delivered|quiet/i.test(String(err)) ? 'not-delivered' : 'unknown';
       }
-    } catch (err) {
-      const name = err instanceof Error ? err.name : '';
-      outcome = name === 'QuietRecordedError' || /held-not-delivered|quiet/i.test(String(err)) ? 'not-delivered' : 'unknown';
     }
     const now = Date.now();
-    const age = now - Date.parse(intent.at);
-    if (outcome === 'unknown' && age >= RESCHEDULE_INTENT_MAX_MS) outcome = 'delivered'; // §3.4: unknown past the bound is treated as told
+    const expiresAt = Date.parse(intent.at) + RESCHEDULE_INTENT_MAX_MS;
+    const expiredUnconfirmed = outcome === 'unknown' && (!Number.isFinite(expiresAt) || now >= expiresAt);
     if (outcome === 'delivered') {
       await ctx.commitmentTracker.mutate(c.id, (cur) => {
         if (cur.rescheduleIntent?.id !== intent.id) return cur;
@@ -40976,9 +40986,9 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
       });
       return 'moved';
     }
-    if (outcome === 'not-delivered') {
+    if (outcome === 'not-delivered' || expiredUnconfirmed) {
       await ctx.commitmentTracker.mutate(c.id, (cur) => (cur.rescheduleIntent?.id === intent.id ? { ...cur, rescheduleIntent: undefined } : cur));
-      return 'not-delivered';
+      return expiredUnconfirmed ? 'expired-unconfirmed' : 'not-delivered';
     }
     return 'unknown';
   };
@@ -41036,7 +41046,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
           },
         } : {}),
         send: sendPromiseNotice,
-        resolveRescheduleIntent: (c: import('../monitoring/CommitmentTracker.js').Commitment) => resolveRescheduleIntent(c),
+        resolveRescheduleIntent: (c: import('../monitoring/CommitmentTracker.js').Commitment) => resolveRescheduleIntent(c, true),
       },
       {
         enabled: true,
@@ -42166,6 +42176,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
     if (withIntent.rescheduleIntent?.id !== intent.id) { res.status(409).json({ error: 'A reschedule for this promise is already in flight' }); return; }
     const result = await resolveRescheduleIntent(withIntent);
     if (result === 'moved') { res.json({ rescheduled: true, softDeadlineAt: newTime }); return; }
+    if (result === 'expired-unconfirmed') { res.status(409).json({ error: 'Delivery could not be confirmed. The original time still stands.' }); return; }
     if (result === 'not-delivered') { res.status(409).json({ error: 'The message was not delivered (held as a quiet notification or refused), so the time was not moved. Try again shortly.' }); return; }
     res.status(202).json({ rescheduled: 'pending', detail: 'Delivery is not confirmed yet; the time moves once it is (checked again within 30 minutes).' });
   });

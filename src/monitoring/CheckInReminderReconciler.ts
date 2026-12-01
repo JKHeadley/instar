@@ -318,6 +318,7 @@ export class CheckInReminderReconciler {
       try {
         await this.deps.tracker.mutate(commitment.id, (c) => ({ ...c, checkInReminderAttempts: (c.checkInReminderAttempts ?? 0) + 1 }));
       } catch (err) {
+        /* @silent-fallback-ok — the pass reports this failed attempt stamp and does not start a pickup without it. */
         report.errors.push({ id: commitment.id, error: String(err) });
         return false;
       }
@@ -338,6 +339,7 @@ export class CheckInReminderReconciler {
           onSettled: () => { /* a launched start is confirmed on the next pass, when its session is live and notified */ },
         });
       } catch (err) {
+        /* @silent-fallback-ok — the failed outcome enters the bounded pickup retry and last-resort path. */
         outcome = { kind: 'failed', error: String(err) };
       }
       if (outcome.kind === 'pending' && attempts < 3) {

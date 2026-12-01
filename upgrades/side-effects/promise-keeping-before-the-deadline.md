@@ -19,7 +19,7 @@ Sessions are started through the direct spawn path (`spawnSessionForTopic` with 
 
 The commitment write paths gain three record rules, live only where the check-in gate is live (`src/monitoring/promiseKeepingGate.ts`):
 
-- a given time moves only through the new `POST /commitments/:id/reschedule`, which sends the message and moves the time once delivery is confirmed (an outcome still unknown after 30 minutes is treated as delivered, since the transport says not to resend);
+- a given time moves only through the new `POST /commitments/:id/reschedule`, which sends the message and moves the time once delivery is confirmed (an outcome still unknown after 30 minutes clears the intent and leaves the original time in force);
 - past its time, deliver needs `deliveryMessageId`;
 - forwarded PATCH and deliver get the same rules at the owner (`src/core/CommitmentMutation.ts`): the owner runs the same message-history check the local deliver route runs.
 
@@ -173,3 +173,11 @@ Checked and sound: the gate is live only with `enabled !== false && dryRun === f
 - **`closure`** — `guard`
 - **`guardEvidence`** — enforcement `ratchet`, citation `tests/unit/self-action-convergence.test.ts` (controller `promise-keeping-pickup` in `src/testing/selfActionRegistry.ts`, modeled with the real `overdueStep` and `nextBackoffAt`).
 - **howCaught** — Control-loop edge: the 5-minute check-in pass starts or notifies a session for an overdue promise. Steady-state bound: under the worst case (every start fails, the record never moves), at most 3 failed starts, one last-resort message per promised time (stamped `lateNoticeFor`), then backoff ×2/×4/×8 of the re-check interval, then one start a day, which the ratchet pins as an eternal sentinel with a 12-hour rate floor. Settling brake: the attempt and backoff stamps on the commitment row, which survive restarts, plus the per-pass and third-of-maxSessions start limits and the 7-day hand-off to the promise review.
+
+### Rule gate follow-up
+
+The reschedule endpoint is classified as a cluster-shared commitment write alongside the other commitment mutations. Its existing owner routing and authorization still decide where and whether the mutation applies. The fallback annotations document existing error reporting and retry behavior. The two rule-test files passed all 11 tests, and the overdue-promise HTTP integration file passed all 10 tests.
+
+### Correctness follow-up
+
+An unconfirmed send cannot move a deadline. Recovery resumes the old pickup ladder after the intent expires and skips replay on legacy transports. A dated promise whose second pickup keeps getting held now reaches the last resort after a full interval of unsuccessful second attempts.

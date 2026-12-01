@@ -1,0 +1,30 @@
+{
+  "version": 2,
+  "slug": "promise-keeping-before-the-deadline",
+  "sessionId": "9d8b2bc0-9a1a-4df5-ba98-2422da8d003f",
+  "timestamp": "2026-12-01T03:07:45.673Z",
+  "artifactPath": "upgrades/side-effects/promise-keeping-before-the-deadline.md",
+  "artifactSha256": "2a07f5f8d00762969161ee110ca9b7ac3932d6c5296d2166c0945f080a408f34",
+  "specPath": "docs/specs/promise-keeping-before-the-deadline.md",
+  "coveredFiles": [
+    "src/core/WriteDomainRegistry.ts",
+    "src/monitoring/CheckInReminderReconciler.ts",
+    "src/monitoring/promiseKeepingCore.ts",
+    "src/monitoring/promiseKeepingPass.ts",
+    "src/server/routes.ts",
+    "tests/integration/overdue-promise-follow-through-routes.test.ts",
+    "tests/unit/promise-keeping-pass.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "Tier 2 matches the PR floor: commitment mutation and fallback orchestration.",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "causalAutopsy": {
+    "origin": "new-code",
+    "relatedPrs": [
+      3833
+    ],
+    "notes": "The earlier unit run did not cover the repository fallback and write-domain ratchets. The new route lacked a registry entry and the existing fallback paths needed documented reasons."
+  }
+}

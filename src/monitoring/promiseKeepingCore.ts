@@ -233,6 +233,12 @@ export function overdueStep(input: OverdueInput): OverdueVerdict {
   const pickedAt = ms(c.pickedUpAt);
   if (Number.isFinite(pickedAt) && nowMs - pickedAt < interval) return { act: 'none', reason: 'waiting-recheck' };
   if (pickups >= LATE_MAX_PICKUPS) return { act: 'last-resort', time: lt.iso, noTime: lt.noTime, variant: 'not-moving' };
+  // A second pickup can be held indefinitely without incrementing failures.
+  // Give it a full interval from its first unsuccessful attempt.
+  const secondAttemptAt = c.attemptsFor === lt.iso ? ms(c.firstHeldAt) : NaN;
+  if (!lt.noTime && Number.isFinite(pickedAt) && secondAttemptAt >= pickedAt + interval && nowMs - secondAttemptAt >= interval) {
+    return { act: 'last-resort', time: lt.iso, noTime: false, variant: variantForNotTaken(c.heldCounts, failed) };
+  }
   if (failed >= LATE_MAX_FAILED) return { act: 'last-resort', time: lt.iso, noTime: lt.noTime, variant: 'could-not-restart' };
   if (Number.isFinite(next) && next > nowMs) return { act: 'none', reason: 'backoff' };
   return { act: 'pickup', time: lt.iso, noTime: lt.noTime, pickupNumber: pickups + 1 };

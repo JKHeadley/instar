@@ -204,6 +204,37 @@ describe('last resort (§3.5)', () => {
     expect(send).toHaveBeenCalledTimes(1);
   });
 
+  it('one pickup followed by capacity holds reaches the last resort once', async () => {
+    const pickUp = vi.fn<() => Promise<PickupOutcome>>()
+      .mockResolvedValue({ kind: 'held', reason: 'capacity' })
+      .mockResolvedValueOnce({ kind: 'notified' });
+    const { tr, send, run } = make([row('CMT-1')], { pickUp });
+    await run();
+    await run(NOW + 2 * H);
+    await run(NOW + 3 * H);
+    expect(send).not.toHaveBeenCalled();
+    const report = await run(NOW + 4 * H);
+    expect(report.lastResortByVariant.busy).toBe(1);
+    expect(tr.rows.get('CMT-1')?.pickups).toBe(1);
+    expect(tr.rows.get('CMT-1')?.lateNoticeFor).toBe(iso(T));
+    await run(NOW + 5 * H);
+    expect(send).toHaveBeenCalledTimes(1);
+  });
+
+  it('capacity holds after pickup preserve earlier failures for the same deadline', async () => {
+    const pickUp = vi.fn<() => Promise<PickupOutcome>>()
+      .mockResolvedValueOnce({ kind: 'notified' })
+      .mockResolvedValueOnce({ kind: 'held', reason: 'capacity' })
+      .mockResolvedValueOnce({ kind: 'failed', error: 'could not start' });
+    const { tr, run } = make([row('CMT-1', { attemptsFor: iso(T), failedAttempts: 2 })], { pickUp });
+    await run();
+    await run(NOW + 2 * H);
+    expect(tr.rows.get('CMT-1')?.failedAttempts).toBe(2);
+    await run(NOW + 2 * H + 60_000);
+    const report = await run(NOW + 2 * H + 120_000);
+    expect(report.lastResortByVariant['could-not-restart']).toBe(1);
+  });
+
   it('a held (quiet) send is a failure: nothing stamped as told', async () => {
     const send = vi.fn(async () => { throw new Error('held-not-delivered'); });
     const { tr, run } = make([row('CMT-1', { pickupFor: iso(T), pickups: 2, pickedUpAt: iso(NOW - 3 * H) })], { pickUp: vi.fn(async () => ({ kind: 'notified' as const })), send });

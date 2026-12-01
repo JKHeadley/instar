@@ -31,6 +31,7 @@ describe('promise keeping — routes', () => {
   let spawns: Array<{ topicId: number; bootstrap: string; triggeredBy: string }>;
   let spawnImpl: (topicId: number) => Promise<string>;
   let capacityOk: boolean;
+  let unconfirmedRescheduleSends: number | undefined;
   let onTopicMessage: ReturnType<typeof vi.fn>;
 
   beforeEach(async () => {
@@ -41,10 +42,15 @@ describe('promise keeping — routes', () => {
     tracker = new CommitmentTracker({ stateDir: dir, liveConfig });
     sends = []; injected = []; spawns = []; history = [];
     capacityOk = true;
+    unconfirmedRescheduleSends = undefined;
     spawnImpl = async (topicId) => `echo-topic-${topicId}`;
     onTopicMessage = vi.fn();
     const telegram = {
       sendToTopic: vi.fn(async (topicId: number, text: string) => {
+        if (unconfirmedRescheduleSends !== undefined && text.includes('New time:')) {
+          unconfirmedRescheduleSends++;
+          throw new Error('transport timed out after handoff');
+        }
         sends.push({ topicId, text });
         const messageId = 1000 + sends.length;
         history.push({ messageId, topicId, text, fromUser: false, timestamp: new Date().toISOString(), sessionName: null });
@@ -177,6 +183,29 @@ describe('promise keeping — routes', () => {
     expect(row.softDeadlineAt).toBe(later);
     expect(row.timeMovesAfterMiss).toBe(1);
     expect(row.rescheduleIntent).toBeUndefined();
+  });
+
+  it('clears an expired unconfirmed reschedule and resumes pickup at the original time', async () => {
+    const c = await promise(7, 'the scaling plan', 10);
+    unconfirmedRescheduleSends = 0;
+    const later = new Date(Date.now() + 3600_000).toISOString();
+    const reschedule = await api(`/commitments/${c.id}/reschedule`, {
+      method: 'POST',
+      body: JSON.stringify({ newTime: later, message: 'The load test is rerunning now.' }),
+    });
+    expect(reschedule.status).toBe(202);
+    expect(tracker.get(c.id)?.softDeadlineAt).toBe(c.softDeadlineAt);
+    await tracker.mutate(c.id, (row) => {
+      expect(row.rescheduleIntent).toBeDefined();
+      return { ...row, rescheduleIntent: { ...row.rescheduleIntent!, at: new Date(Date.now() - 31 * 60_000).toISOString() } };
+    });
+    expect((await pass()).status).toBe(200);
+    const row = tracker.get(c.id);
+    expect(row?.softDeadlineAt).toBe(c.softDeadlineAt);
+    expect(row?.rescheduleIntent).toBeUndefined();
+    expect(row?.toldMessageId).toBeUndefined();
+    expect(row?.pickupFor).toBe(c.softDeadlineAt);
+    expect(unconfirmedRescheduleSends).toBe(1);
   });
 
   it('reschedule refuses a credential in the message (422) and leaves the time', async () => {

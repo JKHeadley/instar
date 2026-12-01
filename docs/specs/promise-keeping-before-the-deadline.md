@@ -11,12 +11,13 @@ supersedes-in-part: "overdue-promise-follow-through.md §2 (a missed promised ti
 origin: "Justin, topic 144400, 2026-11-18 12:11 PT, on the late message 'These were due and aren't marked done': the agent's job is to pick things up and do the work, not tell the user what failed or was forgotten; notify as little as possible; on a critical miss say it was missed and exactly what is being done to move forward. 12:14 PT: all of this should be a last-resort mechanism; more important is robust mechanisms so an agent does not miss promises or deadlines and actually meets them."
 eli16-overview: "promise-keeping-before-the-deadline.eli16.md"
 approved: true
-approved-by: "Justin, Telegram topic 144400, 2026-11-18 13:38 PT: \"Approved\" (in reply to the design summary and plain-English overview sent 12:59 PT)."
-review-convergence: "2026-11-18T20:44:10.275Z"
-review-iterations: 6
-review-completed-at: "2026-11-18T20:44:10.275Z"
+approved-by: "Justin approved the original design on 2026-11-18 in Telegram topic 144400; the Chief of Staff approved the scoped 3833 correction and scope disposition on 2026-11-30 in handoffs 9481f47e and 9e580c22."
+review-convergence: "2026-12-01T03:22:29.518Z"
+review-iterations: 9
+review-completed-at: "2026-12-01T03:22:29.518Z"
 review-report: "docs/specs/reports/promise-keeping-before-the-deadline-convergence.md"
-cross-model-review: "codex-cli:gpt-6-astra"
+related-work-review-sha256: d511468441e3224d67976dfc4d66afa361d07407c414f55e922e2afc9f2cb206
+cross-model-review: "codex-cli:gpt-6.2-astra"
 single-run-completable: true
 frontloaded-decisions: 7
 cheap-to-change-tags: 0
@@ -70,7 +71,7 @@ Everything runs in `CheckInReminderReconciler` (one pass every 5 minutes; it is 
 
 **Generations.** Every attempt carries the promised time it was made for (`gen = softDeadlineAt` at dispatch, or `pickupRequested` time). A spawn result, a confirmation or a reconciliation is applied only when the row's current time still matches `gen`; a reschedule or delivery that happened while a spawn was in flight makes the late result a no-op on the row (a session it started is then an ordinary promise-work session subject to the release rule).
 
-**Reservations last until settlement.** A pending attempt keeps its slot until its spawn settles. The 5-minute timeout only marks the attempt `failed` for the ladder; the slot stays reserved until the spawn resolves or the session registry shows it never registered after the spawn call returned, so delayed spawns across many conversations cannot exceed the working limit. A spawn that registers after its timeout is accepted as `started` if its generation still matches.
+**Reservation hold window.** A pending attempt reserves a slot. The five-minute timeout marks the attempt failed for the ladder and starts a 30-minute reservation hold. A later spawn can still register after that hold. The timeout therefore does not prove that a spawn cannot bind.
 
 **A live but stuck session.** Before the second pickup, the pass checks the live session's state, not just its output: it did not take the work only if it has produced no output since the first notice AND is idle at its prompt with no running child process (a session in a long tool run or still reasoning is busy, not stuck). If it did not take the work and it is a promise-work session the person never wrote in, it is released and a fresh one is started; if it is a session the person has written in, it is left alone and the attempt counts as `failed`, so the ladder moves on.
 
@@ -110,11 +111,11 @@ A session moves a time it gave the person with one operation, `POST /commitments
 
 - The intent stores the full outbound body and the intent id is passed as the send's `logicalSendId`; the operation id is the origin service's own hash of producer, topic and that id, and its outcome is read through the existing operation-outcome lookup. If no operation exists for the intent (crash before submission), the stored body is submitted again with the same `logicalSendId`.
 - While an intent is open the row's stage evaluation is suspended, so no pickup or last resort fires on the old time.
-- An intent is resolved within 30 minutes (`RESCHEDULE_INTENT_MAX_MS`): an `unknown` outcome past that is treated as told (Telegram may hold it, and the transport says not to resend), so the move is applied; `partially-delivered` is treated as not delivered; `not-delivered` because the reply check handed it back returns the check's suggestion to the session to revise and resend. The message and the server's "New time" line are one body, kept under one Telegram message.
+- An intent is resolved within 30 minutes (`RESCHEDULE_INTENT_MAX_MS`): an `unknown` outcome past that clears the intent without moving the deadline or recording delivery. Pickup resumes at the original time. Without a durable origin operation, the reconciler never retries an ambiguous send; `partially-delivered` is treated as not delivered; `not-delivered` because the reply check handed it back returns the check's suggestion to the session to revise and resend. The message and the server's "New time" line are one body, kept under one Telegram message.
 - On an agent without the origin service, the route sends through the same delivered-or-failed path the last resort uses and gets its answer synchronously; an intent left by a crash there is cleared after 30 minutes and the old time stands.
 - The `promise-notice` category's backstop (6 per conversation per 10 minutes) also bounds told moves in practice: past it a send is filed quietly, which the route treats as not delivered. The route lives in `src/server/routes.ts`, the one file the `promise-notice` stamper is allowed in.
 
-The send path is fixed: the route runs `message` through the same outbound check as the agent's ordinary reply route (at minimum `refuseIfCredential`, returning the same 422); sends under the `promise-notice` envelope, so selectivity delivers it rather than filing it quietly; and treats a `QuietReceipt` or `QuietRecordedError` as not delivered, returning a plain error and leaving the time unchanged. When the promise is owned by another machine, the route refuses with a plain error naming that machine, so the session reschedules from there; the send must happen where the row is written (on Echo the lease holder owns 502 of 503 open promises, so this is rare). Forwarded PATCH and deliver mutations get the same record rules at the owner (`applyOwnerMutation`), so no other path bypasses them. `PATCH softDeadlineAt` on a row that has ever had a time (`firstPromisedAt` set) is refused with a plain error pointing at the reschedule operation, whether it sets a new value or clears it; only a row's first-ever time is set by PATCH, which is what the no-time lane asks sessions to do. Clearing then re-setting therefore cannot move a time silently. The refusal lives in the owner's PATCH handler, which forwarded PATCHes also reach, so an older forwarding machine cannot bypass it.
+The send path is fixed: the route runs `message` through the same outbound check as the agent's ordinary reply route (at minimum `refuseIfCredential`, returning the same 422); sends under the `promise-notice` envelope, so selectivity delivers it rather than filing it quietly; and treats a `QuietReceipt` or `QuietRecordedError` as not delivered, returning a plain error and leaving the time unchanged. When the promise is owned by another machine, the route refuses with a plain error naming that machine, so the session reschedules from there; the send must happen where the row is written (on Echo the lease holder owns 502 of 503 open promises, so this is rare). Forwarded PATCH and deliver mutations get the same record rules at the owner (`applyOwnerMutation`), so no other path bypasses them. `PATCH softDeadlineAt` on a row with either `firstPromisedAt` or `softDeadlineAt` set (the latter covers legacy rows) is refused with a plain error pointing at the reschedule operation, whether it sets a new value or clears it; only a row's first-ever time is set by PATCH, which is what the no-time lane asks sessions to do. Clearing then re-setting therefore cannot move a time silently. The refusal lives in the owner's PATCH handler, which forwarded PATCHes also reach, so an older forwarding machine cannot bypass it.
 
 - `firstPromisedAt` keeps the original promised time, set once.
 - Moves before the time need no count: each one was told to the person, who can react to it.
@@ -134,6 +135,7 @@ The state for one promised time is: `overdue → picked-up → (rechecked) → l
 3. **Last resort.** One fixed-template message to the promise's own topic, sent when:
    - `pickups` reached 2 and the record has not moved by the next re-check interval (`not-moving` variant: "I picked this up twice and it still isn't done"); or
    - 3 attempts `failed` before the end of the re-check interval in effect (`could-not-restart` variant: "Restarting the work failed"); or
+   - one pickup succeeded, the record still has not moved, and a second pickup attempt for a dated promise has gone one re-check interval without being taken. Use the hold or failure reason as below; or
    - no attempt has been taken (`notified` or `started`) by `T` + one re-check interval, whatever the mix of `held` reasons and failures. The variant comes from the most frequent reason: `capacity` → `busy` ("My machine has been too busy to restart the work"); `not-holder` → `not-here` ("Restarting the work needs my main machine, and it could not be started from here"; the closing line for this variant is "I'll keep trying and send the result here when it's done"); `promise-limit` or `resume-queue-owns` → `queued` ("The work is queued behind other restarts and has not started yet"); `failed` → `could-not-restart`.
 
    Several promises in one conversation that reach the last resort on the same pass go in one message (up to 5 listed, then "+N more"), and the parent spec's caps still bound it per machine: 1 per conversation per hour, 3 conversations per pass, 12 per rolling hour; rows over the cap wait for a later pass. Across machines the bound is 12 × the number of speaking machines per hour; on Echo the lease holder owns 502 of 503 open promises, so in practice it is one machine's 12.
@@ -168,7 +170,7 @@ Capture stays as today (`dateMissing` on `POST /commitments`); the promise revie
 
 ### 3.8 Promised updates
 
-The promised-update reminder follows §3.5: the session is picked up first with a promised-update bootstrap (rewritten without "the user was just told"). The person gets a message only through the §3.5 last resort, with its next-step wording, not the old "I haven't sent it" line.
+The promised-update reminder uses the due `checkInAt` in the check-in reconciler, which keeps its own attempt and sent stamps. It tries a promised-update pickup first and asks the session to send the update and deliver the commitment. After three attempts without a confirmed pickup, it uses the §3.5 last-resort wording. Ordinary requested check-ins keep their own reminder path.
 
 ### 3.9 Feedback loops
 
@@ -180,7 +182,7 @@ The promised-update reminder follows §3.5: the session is picked up first with 
 
 ### 3.11 Reading topic history
 
-Three checks read the topic's history: the review's quote check, the delivered-after-pickup check and "the person has not written since". Each reads by time window, not the default last-20 rows: the quote check reads back to the promise's `createdAt`; the other two read back to the pickup or session start. A window the cache cannot cover counts as not found, which refuses the quote and counts the row as not moved: the conservative side in each case.
+Three checks read the topic's history: the review's quote check, the delivered-after-pickup check and "the person has not written since". The quote check uses the promise’s `createdAt`, and the person-written check uses the session start. Both delivery paths search a bounded history of up to 500 rows for the cited message and validate it against the promise’s creation or latest moved-time anchor. A cited result beyond the lookup limit is unverified.
 
 ## 4. What does not change
 
@@ -255,3 +257,153 @@ Three checks read the topic's history: the review's quote check, the delivered-a
 ## 7. Rollout and rollback
 
 Ships inside the check-in reminder gate: live on development agents (Echo has `dryRun: false`), dark on the fleet. Live proof on Echo: a real promise whose session is stopped is restarted at its midpoint check with no message to the person; a promise whose time passes is picked up with no message to the person. The reschedule route exists everywhere, but the PATCH refusal for given times and the deliver-needs-message rule apply only where the check-in reminder gate is live (enabled and not dry-run), so dark fleet agents keep today's PATCH and deliver behavior. Rollback is `commitments.checkInReminder.dryRun: true`, read live, which also lifts those two rules; a revert restores the previous behavior, and old code ignores the new fields. No new config keys, so no config migration.
+
+## Related work
+
+```related-work-json
+{
+  "observedAt": "2026-12-01T03:13:03Z",
+  "paths": [
+    "src/core/WriteDomainRegistry.ts",
+    "src/monitoring/CheckInReminderReconciler.ts",
+    "src/monitoring/promiseKeepingPass.ts"
+  ],
+  "keywords": [
+    "promise follow-through",
+    "promise keeping",
+    "commitment reschedule"
+  ],
+  "semanticScope": "Existing promise pickup and rescheduling behavior, with write-domain classification and fallback documentation for the current implementation.",
+  "mergedLookbackHours": 168,
+  "sources": {
+    "open-projects": {
+      "coverage": "partial",
+      "locator": "evidence:147616-pr3833-related-work",
+      "evidence": "The native projects endpoint returned 28 records; no open title or description matched promise or commitment.",
+      "limit": "Local project listing and text match.",
+      "matches": [],
+      "matchCount": 0
+    },
+    "open-specs": {
+      "coverage": "partial",
+      "locator": "repo:docs/specs",
+      "evidence": "Searched the checked-out spec tree and followed the existing reconciler and ownership references.",
+      "limit": "Local checkout and literal terms.",
+      "matches": [
+        {
+          "ref": "repo:docs/specs/overdue-promise-follow-through.md",
+          "decision": "extend",
+          "reason": "Keep the commitment records and delivery evidence while picking up overdue work before notifying the person."
+        },
+        {
+          "ref": "repo:docs/specs/check-in-reminder-server-tick.md",
+          "decision": "reuse",
+          "reason": "Reuse its reconciler and gate for the existing promise pass."
+        },
+        {
+          "ref": "repo:docs/specs/COMMITMENTS-COHERENCE-SPEC.md",
+          "decision": "reuse",
+          "reason": "Reuse owner routing for cluster-shared commitment mutations."
+        },
+        {
+          "ref": "repo:docs/specs/reap-notify-per-topic-and-midwork-resume-queue.md",
+          "decision": "reuse",
+          "reason": "Promise pickup already yields when ResumeQueue owns the topic. This change leaves admission and reservation ownership as implemented."
+        }
+      ],
+      "matchCount": 4
+    },
+    "open-prs": {
+      "coverage": "partial",
+      "locator": "https://github.com/JKHeadley/instar/pull/3833",
+      "evidence": "GitHub title search found the current PR. The installed shadow CLI claim-check matched nine Momentum PRs on the shared WriteDomainRegistry path.",
+      "limit": "Keyword discovery and claim-check\u2019s bounded PR/file search. Scoped to the three paths and literal terms.",
+      "matches": [
+        {
+          "ref": "https://github.com/JKHeadley/instar/pull/3833",
+          "decision": "reuse",
+          "reason": "Stage the repair on the existing PR branch and keep the tests and route in place."
+        },
+        {
+          "ref": "https://github.com/JKHeadley/instar/pull/4179",
+          "decision": "set-aside",
+          "reason": "Registry path overlap in the Momentum stack. This repair owns only the commitment reschedule entry."
+        },
+        {
+          "ref": "https://github.com/JKHeadley/instar/pull/4132",
+          "decision": "set-aside",
+          "reason": "Registry path overlap in the Momentum stack. This repair owns only the commitment reschedule entry."
+        },
+        {
+          "ref": "https://github.com/JKHeadley/instar/pull/4120",
+          "decision": "set-aside",
+          "reason": "Registry path overlap in the Momentum stack. This repair owns only the commitment reschedule entry."
+        },
+        {
+          "ref": "https://github.com/JKHeadley/instar/pull/4113",
+          "decision": "set-aside",
+          "reason": "Registry path overlap in the Momentum stack. This repair owns only the commitment reschedule entry."
+        },
+        {
+          "ref": "https://github.com/JKHeadley/instar/pull/4099",
+          "decision": "set-aside",
+          "reason": "Registry path overlap in the Momentum stack. This repair owns only the commitment reschedule entry."
+        },
+        {
+          "ref": "https://github.com/JKHeadley/instar/pull/4095",
+          "decision": "set-aside",
+          "reason": "Registry path overlap in the Momentum stack. This repair owns only the commitment reschedule entry."
+        },
+        {
+          "ref": "https://github.com/JKHeadley/instar/pull/4091",
+          "decision": "set-aside",
+          "reason": "Registry path overlap in the Momentum stack. This repair owns only the commitment reschedule entry."
+        },
+        {
+          "ref": "https://github.com/JKHeadley/instar/pull/4087",
+          "decision": "set-aside",
+          "reason": "Registry path overlap in the Momentum stack. This repair owns only the commitment reschedule entry."
+        },
+        {
+          "ref": "https://github.com/JKHeadley/instar/pull/4079",
+          "decision": "set-aside",
+          "reason": "Registry path overlap in the Momentum stack. This repair owns only the commitment reschedule entry."
+        }
+      ],
+      "matchCount": 10
+    },
+    "recently-merged-prs": {
+      "coverage": "partial",
+      "locator": "https://github.com/JKHeadley/instar/pull/3787",
+      "evidence": "GitHub title searches covered promise and related-work changes in the preceding seven days, supplemented by local history on the three paths. The shadow CLI path query reported no recently merged path claim.",
+      "limit": "Title searches and bounded local history.",
+      "matches": [
+        {
+          "ref": "https://github.com/JKHeadley/instar/pull/3787",
+          "decision": "reuse",
+          "reason": "Use the newly required related-work evidence and reviewed-spec digest."
+        },
+        {
+          "ref": "https://github.com/JKHeadley/instar/pull/3331",
+          "decision": "extend",
+          "reason": "Earlier baseline outside the lookback, retained as the source of the overdue-promise records."
+        },
+        {
+          "ref": "https://github.com/JKHeadley/instar/pull/3433",
+          "decision": "reuse",
+          "reason": "Earlier delivery fix outside the lookback, retained as the distinction between held delivery and actually telling the person."
+        }
+      ],
+      "matchCount": 3
+    },
+    "project-registry": {
+      "coverage": "partial",
+      "locator": "evidence:147616-pr3833-related-work",
+      "evidence": "Echo\u2019s agent-home registry file returned one project row and no promise or commitment name or description match.",
+      "limit": "Machine-local inventory; native project entries checked separately.",
+      "matches": [],
+      "matchCount": 0
+    }
+  }
+}
+```
