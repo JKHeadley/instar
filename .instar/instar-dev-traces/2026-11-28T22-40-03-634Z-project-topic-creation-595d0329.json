@@ -1,0 +1,24 @@
+{
+  "version": 2,
+  "slug": "project-topic-creation",
+  "sessionId": "7b52ea5f-28c8-4ac5-8573-a7871281c3ca",
+  "timestamp": "2026-11-28T22:40:03.634Z",
+  "artifactPath": "upgrades/side-effects/project-topic-creation.md",
+  "artifactSha256": "f3db99259c792627841fd58712779d8b70d00b5f524b2a90c019b78dfaceafc0",
+  "coveredFiles": [
+    "docs/specs/project-topic-creation.eli16.md",
+    "docs/specs/project-topic-creation.md",
+    "src/data/awareness/project-topic-creation.md",
+    "src/server/routes.ts",
+    "tests/integration/project-topic-creation.test.ts",
+    "upgrades/next/project-topic-creation.md",
+    "upgrades/side-effects/project-topic-creation.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Opt-in fields on one route; ordinary callers unchanged; a revert fully undoes it and bindings are ordinary registry values",
+  "eli16Path": "docs/specs/project-topic-creation.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/project-topic-creation.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

@@ -10,6 +10,7 @@
  *  - `conversation` (a message for a topic the machine already owns) is still sent to it, so failover never
  *    doubles replies; new placement and moves are `work` and are not.
  *
+ * Governed by: Cross-Machine Coherence — One Agent, Robust Under Degraded Conditions
  * Spec: docs/specs/identity-security-piece2d-fence-lease-routing.md
  */
 import type { MeshCommand } from './MeshRpc.js';
@@ -54,6 +55,7 @@ export const MESH_VERB_FENCE_CLASS: Readonly<Record<MeshCommand['type'], { cls: 
   'session-status': { cls: 'read', why: 'reports session state' },
   'session-live-probe': { cls: 'read', why: 'asks whether a session is alive' },
   'pool-view-fetch': { cls: 'read', why: 'reads the pool view' },
+  'line-episodes-pull': { cls: 'read', why: 'reads bounded line steward state from a peer' },
   'pool-stream-ticket': { cls: 'read', why: 'opens a view-only stream; remote input is blocked separately' },
   'org-state-pull': { cls: 'read', why: 'reads organisation state' },
   'agent-identity-observe': { cls: 'read', why: 'reads the public identity' },

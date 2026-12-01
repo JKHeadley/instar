@@ -28,6 +28,10 @@ const fs = require('fs');
 const a = process.argv.slice(2);
 fs.appendFileSync(${JSON.stringify(log)}, JSON.stringify(a) + '\\n');
 if (a[0] === 'pr' && a[1] === 'view') { process.stdout.write(process.env.FAKE_PR_VIEW); process.exit(0); }
+// The change-class check's reads (docs/specs/fix-classification.md): a PR with a head and an empty
+// diff, so no class line is required and the base and floor checks run as before.
+if (a[0] === 'api' && (a[1] || '').split('/').at(-2) === 'pulls') { process.stdout.write(JSON.stringify({ head: { sha: 'a'.repeat(40) }, base: { ref: 'main' }, body: '', labels: [] })); process.exit(0); }
+if (a[0] === 'api' && (a[1] || '').endsWith('/commits/main')) { process.stdout.write(JSON.stringify({ sha: 'b'.repeat(40) })); process.exit(0); }
 process.stdout.write('[]');
 `;
     fs.writeFileSync(path.join(dir, 'gh'), fake, { mode: 0o755 });

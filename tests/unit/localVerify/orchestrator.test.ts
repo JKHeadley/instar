@@ -90,6 +90,8 @@ interface FakeOpts {
   gitDurations?: Partial<Record<string, number>>;
   mergeTreeStatus?: number;
   npmCiStatus?: number;
+  /** fix-classification §4: answer the switched-off evaluation (head = run worktree, main = main's tree); 'throw' evaluates with a failing exit. */
+  universe?: { head: string[] | 'fail'; main: string[] | 'fail' };
   lintStatus?: number;
   laneStatuses?: Partial<Record<'unit' | 'integration' | 'e2e', string[]>>;
   porcelain?: string;
@@ -198,6 +200,13 @@ function fake(o: FakeOpts = {}) {
     async exec(command, args, opts) {
       execCalls.push({ command, args, env: opts.env, deadlineMs: opts.deadlineMs });
       opts.onPid?.(++pid);
+      if (o.universe && command === process.execPath && String(args[0]).endsWith('vite-node.mjs')) {
+        const side = opts.cwd === P.runDir ? o.universe.head : o.universe.main;
+        return side === 'fail'
+          ? { status: 1, signal: null, stdout: '', stderr: 'loader failed', deadlineKilled: false, pid }
+          : { status: 0, signal: null, stdout: `noise\n${JSON.stringify(side)}\n`, stderr: '', deadlineKilled: false, pid };
+      }
+      if (o.universe && command === 'tar') return { status: 0, signal: null, stdout: '', stderr: '', deadlineKilled: false, pid };
       if (args.includes('vitest.push.config.ts')) {
         const out = args.find((a) => a.startsWith('--json=') || a.startsWith('--outputFile.json='))!.split('=')[1];
         const selected = 'tests/unit/a.test.ts';
@@ -300,7 +309,7 @@ function fake(o: FakeOpts = {}) {
       return r(statuses.includes('failed') ? 1 : 0);
     },
     fs: {
-      exists: (p) => files.has(p) || dirs.has(p),
+      exists: (p) => files.has(p) || dirs.has(p) || (!!o.universe && p.endsWith('/node_modules/vite-node/vite-node.mjs')),
       mkdirp: (p) => { dirs.add(p); },
       writeFile: (p, d) => { files.set(p, d); },
       readFile: (p) => files.get(p) ?? (p.includes('/runs/') && p.endsWith('/package.json') ? PKG : null),
@@ -2235,5 +2244,45 @@ describe('runVerify with a borrowed helper: the mass rule is the whole verify\'s
     expect(r.borrowed!.lanes.unit!.finalLocalPass).toBe(true);
     expect(f.logs.some((e) => e.event === 'borrowed-final-local-pass' && e.after === 'all-lanes')).toBe(true);
     expect(r.record.lanes.find((l) => l.name === 'unit')!.files).toBe(3);
+  });
+});
+
+
+describe('runVerify: the switched-off set step (fix-classification §4)', () => {
+  it('records the set measured on main\'s own tree against the merge tree', async () => {
+    const f = fake({ universe: { head: ['a', 'new'], main: ['a', 'gone'] } });
+    const r = await runVerify(input(), f.seams);
+    expect(r.kind).toBe('record');
+    if (r.kind !== 'record') return;
+    expect(r.record.outcome).toBe('success');
+    expect(r.record.switchedOff).toEqual({ status: 'measured', added: ['new'], left: ['gone'] });
+    // Main got its own archive, extraction and install, outside the run worktree, without the run's tools on PATH.
+    expect(f.gitCalls.some((c) => c.args[0] === 'archive')).toBe(true);
+    const mainInstall = f.execCalls.filter((c) => c.command === 'npm');
+    expect(mainInstall).toHaveLength(2);
+    expect(String(mainInstall[1].env.PATH)).not.toContain(`${P.runDir}/node_modules/.bin`);
+  });
+  it('a failing evaluation is unmeasurable, re-measured once, and never changes the outcome', async () => {
+    const f = fake({ universe: { head: 'fail', main: ['a'] } });
+    const r = await runVerify(input(), f.seams);
+    expect(r.kind).toBe('record');
+    if (r.kind !== 'record') return;
+    expect(r.record.outcome).toBe('success');
+    expect(r.record.switchedOff).toEqual({ status: 'unmeasurable', added: [], left: [] });
+    expect(f.execCalls.filter((c) => c.command === process.execPath)).toHaveLength(2);
+  });
+});
+
+describe('runVerify: the switched-off step respects the run (second pass, finding 5)', () => {
+  it('a failing main evaluation is re-measured once without a second extract or install', async () => {
+    const f = fake({ universe: { head: ['a'], main: 'fail' } });
+    const r = await runVerify(input(), f.seams);
+    expect(r.kind).toBe('record');
+    if (r.kind !== 'record') return;
+    expect(r.record.switchedOff?.status).toBe('unmeasurable');
+    expect(r.record.outcome).toBe('success');
+    expect(f.gitCalls.filter((c) => c.args[0] === 'archive')).toHaveLength(1);
+    expect(f.execCalls.filter((c) => c.command === 'npm')).toHaveLength(2); // the run's install and main's, once
+    expect(f.execCalls.filter((c) => c.command === process.execPath)).toHaveLength(3); // head once, main twice
   });
 });

@@ -319,6 +319,10 @@ export class DefaultMergeRunner implements MergeRunner {
     this.clearInFlight();
     const result: MergeRunResult = { outcome, confirmedMerged, deadlineKilled: out.deadlineKilled, ...(priorRecord ? { priorRecord } : {}) };
     if (outcome === 'armed') result.armedHead = attempt.headRefOid;
+    if (outcome === 'deferred:rate-limited') {
+      const retryAt = parseResultRetryAt(out.stdout);
+      if (retryAt !== null) result.retryAt = retryAt;
+    }
     return result;
   }
 
@@ -485,6 +489,20 @@ export function withoutMergeFloorOverride(env: NodeJS.ProcessEnv): NodeJS.Proces
   const out: NodeJS.ProcessEnv = { ...env };
   delete out.INSTAR_MERGE_FLOOR;
   return out;
+}
+
+/** fix-classification §2: GitHub's reset time (`resetAt`, ISO) from the result line, in ms, or null. */
+export function parseResultRetryAt(stdout: string): number | null {
+  const lines = stdout.split('\n');
+  for (let i = lines.length - 1; i >= 0; i--) {
+    const m = lines[i].match(/safe-merge-result:\s*(\{.*\})/);
+    if (!m) continue;
+    try {
+      const t = Date.parse(String(JSON.parse(m[1]).resetAt ?? ''));
+      return Number.isFinite(t) ? t : null;
+    } catch { /* @silent-fallback-ok: no reset time means the merger's fixed wait applies */ return null; }
+  }
+  return null;
 }
 
 /** Parse safe-merge's classified `safe-merge-result: {...}` line from stdout. */

@@ -152,7 +152,9 @@ export class WebSocketManager {
     this.selfMachineId = options.selfMachineId;
     this.resolveSessionPlatform = options.resolveSessionPlatform;
     if (options.desktopMeshBroker && options.selfMachineId && options.desktopMeshSigningKeyPem) {
-      this.desktopMeshRelay = new DesktopMeshStreamRelay(options.selfMachineId, options.desktopMeshSigningKeyPem);
+      const broker = options.desktopMeshBroker;
+      this.desktopMeshRelay = new DesktopMeshStreamRelay(options.selfMachineId, options.desktopMeshSigningKeyPem,
+        machineId => broker.peerSigningKey(machineId));
     }
     if (options.instarDir) {
       this.registryPath = path.join(options.instarDir, 'topic-session-registry.json');
@@ -183,7 +185,7 @@ export class WebSocketManager {
           }
           const remote = options.desktopMeshBroker.consumeTicket(ticket);
           if (remote && this.desktopMeshRelay) {
-            this.desktopMeshRelay.handleUpgrade(request, socket, head, remote.requestId, ticket, remote.url);
+            this.desktopMeshRelay.handleUpgrade(request, socket, head, remote.requestId, ticket, remote.url, remote.machineId);
             return;
           }
         }

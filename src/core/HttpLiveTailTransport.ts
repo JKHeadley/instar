@@ -12,7 +12,7 @@
  *      scheme (encryptForSync: ephemeral X25519 key agreement + AES-256-GCM,
  *      forward-secret per flush — a fresh ephemeral key per call).
  *   3. POSTs it to the peer's /api/live-tail over the existing AUTHENTICATED
- *      machine channel (signRequest + machineAuthMiddleware on the receiver),
+ *      machine channel (signedMachineFetch + machineAuthMiddleware on the receiver),
  *      giving mutual authentication: the receiver verifies the sender's machine
  *      identity, and only the intended receiver (holding the X25519 private key)
  *      can decrypt.
@@ -28,7 +28,7 @@
  * redact→encrypt→post logic is unit-testable without a network or real keys.
  */
 
-import { signRequest } from '../server/machineAuth.js';
+import { signedMachineFetch } from '../server/machineAuth.js';
 import { PeerFailureLogGate } from './PeerFailureLogGate.js';
 import { redactForLiveTail } from './liveTailRedaction.js';
 import type { EncryptedSecretPayload } from './SecretStore.js';
@@ -39,6 +39,9 @@ export interface LiveTailPeer {
   url: string;
   /** Peer's X25519 encryption public key (base64) — from the mesh registry. */
   encryptionPublicKey: string;
+  /** The peer's signing public key (PEM), from the machine registry. It verifies a
+   *  signed sequence refusal; without it a refusal is not retried. */
+  publicKeyPem?: string;
 }
 
 /** What actually travels on the wire — the content is encrypted, never plaintext. */
@@ -55,8 +58,8 @@ export interface HttpLiveTailTransportDeps {
   signingKeyPem: string;
   /** Resolve the next-in-line standby peer(s) to push the live tail to (excludes self). */
   peers: () => LiveTailPeer[];
-  /** Monotonic per-request sequence for machine-auth replay protection. */
-  nextSequence: () => number;
+  /** @deprecated ignored: each attempt's sequence comes from signedMachineFetch. */
+  nextSequence?: () => number;
   /**
    * Encrypt already-redacted content for a recipient's X25519 public key (base64).
    * Wired to SecretStore.encryptForSync in production; injected for tests.
@@ -149,13 +152,15 @@ export class HttpLiveTailTransport {
           const body: { flush: LiveTailFlushWire } = {
             flush: { topic: flush.topic, seq: flush.seq, enc, redactionVersion: redacted.version },
           };
-          const headers = signRequest(this.d.selfMachineId, this.d.signingKeyPem, body, this.d.nextSequence());
-          const res = await fetchImpl(`${peer.url.replace(/\/$/, '')}/api/live-tail`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json', ...headers },
-            body: JSON.stringify(body),
-            // P19 brake: a hung socket aborts instead of holding the flush open.
-            signal: AbortSignal.timeout(this.requestTimeoutMs),
+          // A retry reuses this same encrypted payload (spec §2.5 row 7).
+          const { response: res } = await signedMachineFetch({
+            url: `${peer.url.replace(/\/$/, '')}/api/live-tail`,
+            selfMachineId: this.d.selfMachineId, signingKeyPem: this.d.signingKeyPem,
+            expectedPeer: { machineId: peer.machineId, publicKeyPem: peer.publicKeyPem ?? '' },
+            build: () => ({ body }),
+            fetchImpl,
+            // P19 brake: a hung socket aborts instead of holding the flush open (per attempt).
+            attemptTimeoutMs: this.requestTimeoutMs,
           });
           if (res && (res as Response).ok) {
             anyOk = true;

@@ -5,6 +5,14 @@ import { InitiativeTracker } from '../../src/core/InitiativeTracker.js';
 import type { InstarConfig } from '../../src/core/types.js';
 import { codexFollowupFixture } from '../helpers/codexFollowupFixture.js';
 
+// Answer the fixture's two tmux environment reads in-process; every other
+// child_process call is real (see tests/helpers/codexFollowupTerminal.ts).
+vi.mock('node:child_process', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('node:child_process')>();
+  const { withCodexFollowupTerminal } = await import('../helpers/codexFollowupTerminal.js');
+  return withCodexFollowupTerminal(actual);
+});
+
 it('production server exposes persistent owner follow-up custody and drains it once after completion', async () => {
   const f = codexFollowupFixture();
   let server: AgentServer | undefined;

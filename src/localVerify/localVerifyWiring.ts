@@ -17,6 +17,8 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 import { installedSafeMergePath } from '../core/installedSafeMerge.js';
+import { execFile } from 'node:child_process';
+import { ChangeClassProjector, checkOutcomeFromResult, type CheckOutcome } from './changeClassProjector.js';
 import { createAuthenticatedGitHubCliRuntimeResolver } from '../core/githubRuntime.js';
 import { PROTECTED_PATH_PREFIXES } from '../monitoring/greenPrAutomergeWiring.js';
 import { DegradationReporter } from '../monitoring/DegradationReporter.js';
@@ -43,8 +45,14 @@ export interface LocalVerifyConfigBlock {
   operatorGhLogin?: string;
   /** Post `instar/local-verify` statuses for real (default false: dry-run, the posts are only audited). */
   postStatuses?: boolean;
-  /** This machine may run verifies a coordinator hands it (spec local-verify-capacity.md Part D). Default off. */
-  peer?: { enabled?: boolean };
+  /**
+   * This machine may run verifies a coordinator hands it (spec local-verify-capacity.md Part D). Default off.
+   * `fenceSetHash` (test-machine-version-self-heal A2) is sha256 over the sorted ids of the active fence
+   * records in `state/local-verify/peer-fences.json`; written only with `enabled` by the fence route.
+   */
+  peer?: { enabled?: boolean; fenceSetHash?: string };
+  /** Line Steward knobs (docs/specs/test-machine-version-self-heal.md); `enabled` omitted follows the dev-agent gate. */
+  selfHeal?: import('./lineSteward/config.js').SelfHealConfigBlock;
   /** Explicitly calibrated verification-only policy for one small peer. Omit to disable. */
   smallPeerTrial?: import('./smallPeerMemory.js').SmallPeerTrialPolicy;
   /** Coordinator: hand `main` verifies to peers while main is healthy (default false; docs/specs/local-verify-main-on-peer.md). Read live. */
@@ -57,6 +65,8 @@ export interface LocalVerifyConfigBlock {
   importRelatedRerun?: boolean;
   /** Retry only named assertions on this verifier. Absent means off. */
   namedFlakeRetry?: boolean;
+  /** Coordinator admission depth, read live. Accepts integers from 10 through 30. */
+  queueCap?: number;
   /**
    * `off` (default), `on` or `alternate`: on this machine, each lane of a pull request's verify
    * runs a small first part before the rest (the change's own test files, the files it failed on
@@ -65,8 +75,12 @@ export interface LocalVerifyConfigBlock {
    * requests (docs/specs/local-verify-likely-failing-first.md). Read live at each run start.
    */
   likelyFailingFirst?: 'off' | 'on' | 'alternate';
-  /** Coordinator: peers it may hand verifies to (`[{ machineId, url }]`, at most 2). Default none. */
-  peers?: Array<{ machineId: string; url: string }>;
+  /**
+   * Coordinator: peers it may hand verifies to (`[{ machineId, url }]`, at most 3). Default none.
+   * An entry may add `takesWorkWhenBusy: true`: that one machine is still offered pull requests
+   * when it reads busy or has no fresh load reading.
+   */
+  peers?: Array<{ machineId: string; url: string; takesWorkWhenBusy?: true }>;
   /**
    * Operator controls on the queue: hold a change, and move a change to the front, without a
    * restart (default false; docs/specs/local-verify-queue-controls.md). Read live.
@@ -494,11 +508,37 @@ export interface StatusReconcilerWiringOpts {
   /** Test overrides. */
   gh?: GhRunner;
   floorExports?: SafeMergeFloorExports;
+  /** fix-classification §2: the change-class check; null switches the projection's verdict off (tests). */
+  changeClassCheck?: ((pr: number) => Promise<CheckOutcome>) | null;
 }
 
 export type StatusReconcilerWiringResult =
   | { reconciler: StatusReconciler; floorGate: FloorGate; reason: null }
   | { reconciler: null; floorGate: null; reason: 'no-source-checkout' | 'no-gh-login' | 'no-safe-merge-floor' };
+
+/** fix-classification §2: run the installed `safe-merge --check-only <pr>` and read its result line. */
+export function installedChangeClassCheck(repo: string, stateDir: string, safeMergePath: string = installedSafeMergePath(), resolveEnv?: () => NodeJS.ProcessEnv | null): (pr: number) => Promise<CheckOutcome> {
+  const runtime = resolveEnv ? null : createAuthenticatedGitHubCliRuntimeResolver({ stateDir });
+  return async (pr: number) => {
+    let env: NodeJS.ProcessEnv | null = null;
+    try { env = resolveEnv ? resolveEnv() : runtime!().env; } catch { env = null; } // @silent-fallback-ok — no GitHub identity: no verdict, so nothing is mirrored
+    if (!env) return { verdict: { state: 'unknown', reason: 'no GitHub identity' }, requests: 0, rateLimited: false };
+    const clean: NodeJS.ProcessEnv = { ...env };
+    delete clean.INSTAR_MERGE_FLOOR; // a human's manual override never reaches the server's own reads
+    const out = await new Promise<string>((resolve) => {
+      execFile(process.execPath, [safeMergePath, '--check-only', String(pr), '--repo', repo], { env: clean, timeout: 120_000, maxBuffer: 8 * 1024 * 1024 },
+        (_err, stdout) => resolve(String(stdout ?? ''))); // a refusal exits 1; its result line is what counts
+    });
+    let result: Record<string, unknown> | null = null;
+    for (const line of out.split('\n').reverse()) {
+      const m = line.match(/safe-merge-result:\s*(\{.*\})/);
+      if (!m) continue;
+      try { result = JSON.parse(m[1]) as Record<string, unknown>; } catch { result = null; } // @silent-fallback-ok — unparseable is "no verdict"
+      break;
+    }
+    return checkOutcomeFromResult(result);
+  };
+}
 
 export async function buildStatusReconciler(opts: StatusReconcilerWiringOpts): Promise<StatusReconcilerWiringResult> {
   if (!fs.existsSync(path.join(opts.repoPath, '.git')) || !fs.existsSync(path.join(opts.repoPath, 'scripts', 'safe-merge.mjs'))) {
@@ -533,11 +573,16 @@ export async function buildStatusReconciler(opts: StatusReconcilerWiringOpts): P
     signal: opts.signal,
     audit,
   };
+  // fix-classification §2: the installed safe-merge judges, as `--check-only` in a child process,
+  // so the projection never imports the judge and the event loop never waits on GitHub.
+  // Under test runners the default is off (as the reaper's is): a test that wants the verdict passes a check.
+  const changeClassCheck = opts.changeClassCheck === undefined ? (process.env.VITEST ? null : installedChangeClassCheck(opts.repo, opts.stateDir)) : opts.changeClassCheck;
+  const projector = changeClassCheck ? new ChangeClassProjector({ check: changeClassCheck, now: () => Date.now(), log: audit }) : null;
   const reconciler = new StatusReconciler({
     repo: opts.repo, agentLogin: login, operatorGhLogin: opts.operatorGhLogin, ...(opts.liveOperatorGhLogin ? { liveOperatorGhLogin: opts.liveOperatorGhLogin } : {}), machineId: opts.machineId,
     postStatuses: opts.postStatuses, localVerifyEnabled: opts.localVerifyEnabled,
     actionsFloor: floor.actionsFloor, evaluate: floor.evaluate,
-  }, seams, floorGate, opts.service);
+  }, seams, floorGate, opts.service, projector);
   return { reconciler, floorGate, reason: null };
 }
 
@@ -568,8 +613,12 @@ export function makePeerClient(authToken: string, agentId: string, fetchImpl: ty
     async status(peer) {
       const r = await call(`${peer.url}/local-verify/peer-status`, { method: 'GET' });
       if (!r || r.status !== 200 || !r.body || typeof r.body !== 'object') return null;
-      const b = r.body as PeerStatus & { enabled?: boolean };
-      if (b.enabled === false) return null;
+      const b = r.body as PeerStatus & { enabled?: boolean; serviceBuilt?: boolean };
+      // A disabled (fenced) peer, or one whose service was not built, ANSWERED: it is skipped for work,
+      // never a transport failure (test-machine-version-self-heal "Peer-status while disabled").
+      if (b.enabled === false || b.serviceBuilt === false) {
+        return { enabled: false, inFlight: null, verifierVersion: typeof b.verifierVersion === 'string' ? b.verifierVersion : 'disabled', policyHash: typeof b.policyHash === 'string' ? b.policyHash : '', slotBusy: true };
+      }
       if (typeof b.verifierVersion !== 'string' || typeof b.policyHash !== 'string' || typeof b.slotBusy !== 'boolean') return null;
       const hint = (b as { signerKeyHash?: unknown }).signerKeyHash;
       const trial = parseSmallPeerTrialPolicy(b.smallPeerTrial);
@@ -666,7 +715,7 @@ export function wireLocalVerifyPeers(
  */
 export function wireLocalVerifySwitches(
   svc: Pick<LocalVerifyService, 'setMainRedHoldEnabled' | 'setFailFastEnabled' | 'setLaneShards' | 'setPreflightMode' | 'setImportRelatedRerunEnabled' | 'setQueueControlsEnabled' | 'setPeerWorksThroughRestart'>
-    & Partial<Pick<LocalVerifyService, 'setLikelyFailingFirst' | 'setLikelyFailingFirstOff' | 'setNamedFlakeRetryEnabled'>>,
+    & Partial<Pick<LocalVerifyService, 'setLikelyFailingFirst' | 'setLikelyFailingFirstOff' | 'setNamedFlakeRetryEnabled' | 'setQueueCap'>>,
   liveConfig: { get<T>(key: string, fallback: T): T; set?(key: string, value: unknown): void },
 ): void {
   svc.setMainRedHoldEnabled(() => liveConfig.get<boolean>('monitoring.localVerify.mainRedHold', true) !== false);
@@ -676,6 +725,7 @@ export function wireLocalVerifySwitches(
   svc.setPreflightMode(() => liveConfig.get<unknown>('monitoring.localVerify.preflightMode', 'off'));
   // Off unless set: an import-related failed file is refused its re-run, as before (docs/specs/local-verify-import-related-rerun.md).
   svc.setImportRelatedRerunEnabled(() => liveConfig.get<boolean>('monitoring.localVerify.importRelatedRerun', false) === true);
+  svc.setQueueCap?.(() => liveConfig.get<unknown>('monitoring.localVerify.queueCap', undefined));
   svc.setNamedFlakeRetryEnabled?.(() => liveConfig.get<boolean>('monitoring.localVerify.namedFlakeRetry', false) === true);
   // Off unless set: no hold or front route answers and stored choices are not applied (docs/specs/local-verify-queue-controls.md).
   svc.setQueueControlsEnabled(() => liveConfig.get<boolean>('monitoring.localVerify.queueControls', false) === true);

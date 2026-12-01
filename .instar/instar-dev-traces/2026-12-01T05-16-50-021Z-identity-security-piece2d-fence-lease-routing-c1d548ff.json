@@ -1,0 +1,18 @@
+{
+  "version": 2,
+  "slug": "identity-security-piece2d-fence-lease-routing",
+  "sessionId": "dd8b0b76-ad63-4a77-8c6d-f3d3cfddcc38",
+  "timestamp": "2026-12-01T05:16:50.021Z",
+  "artifactPath": "upgrades/side-effects/identity-security-piece2d-fence-lease-routing.md",
+  "artifactSha256": "fdc988e82f58de8d7f9e302f658061e572c3eccdeb1361afa7c3964d2aef9441",
+  "coveredFiles": [
+    "src/core/meshVerbFenceClass.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Register an existing signed read in the exhaustive fence table.",
+  "eli16Path": "docs/specs/identity-security-piece2d-fence-lease-routing.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/identity-security-piece2d-fence-lease-routing.md",
+  "secondPass": "not-required",
+  "reviewerConcurred": true
+}

@@ -18,7 +18,7 @@ rollout-evidence-type: endpoint
 rollout-evidence-ref: /feedback-factory/drain/status
 rollout-metrics-json: '{"cadenceHours":6,"evidenceMaxAgeHours":12,"metrics":[{"id":"completed-drain-runs","source":"feature-summary","sourceRef":"feedback-factory.completed-runs","direction":"at-least","threshold":1,"minSamples":1}]}'
 approved-at: "2026-07-20T16:53:14.000Z"
-approval-note: "Operator approved with frontier-model Instar agent as default readiness authority and human approval as escalation-only."
+approval-note: 'Justin: “for the feedback spec: approved with a caveat” ... “"person" here, or in any spec, must equate to "instar agent leveraging a frontier intelligence model"” [source: telegram 29723/33857 2026-07-20]. Reading that caveat as a frontier-model Instar agent being the default readiness authority, with human approval as escalation only, is the spec''s application of it [my inference].'
 parent-principle: "Canonical Pipeline Operational Completeness — Accepted Intake Must Drain"
 single-run-completable: true
 frontloaded-decisions: 5
@@ -66,7 +66,7 @@ The build must close the class before fixing the instance: register the standard
 
 ### Implementation sequence inside the single landing
 
-The operator requested one end-to-end merged PR, so the work is not split into partially operating releases. It is built and reviewed in three gated commits: A) agent-governed readiness, minimal SQLite outbox, Initiative handoff, and real lifecycle E2E; B) narrow manifest coverage guard plus operated cadence/metrics; C) source-generation reconciliation, backup/failover, security, and performance hardening. Each commit has its own tests, but merge is allowed only when all three are green; no intermediate commit is deployed as a claimed operating drain.
+The work ships as one end-to-end merged PR, not split into partially operating releases. An earlier version of this line credited that to an operator request; no logged message for it was found on 2026-11-28, so it stands as the spec's own choice [source unknown]. It is built and reviewed in three gated commits: A) agent-governed readiness, minimal SQLite outbox, Initiative handoff, and real lifecycle E2E; B) narrow manifest coverage guard plus operated cadence/metrics; C) source-generation reconciliation, backup/failover, security, and performance hardening. Each commit has its own tests, but merge is allowed only when all three are green; no intermediate commit is deployed as a claimed operating drain.
 
 | Step | Authoritative write | Result |
 |---|---|---|
@@ -318,10 +318,10 @@ BackupManager writes one versioned backup manifest at least hourly and after eve
 10. Unit, integration, e2e, docs coverage, and class closure suites pass; this landing registers no feedback-drain self-action controller because automated recovery is explicitly deferred. <!-- tracked: slack-topic--1734007126 -->
 11. Two real OS processes and a two-machine split-brain fixture still create one work/link pair; stale owner epochs cannot mutate.
 12. Crash injection after every DB and downstream-artifact boundary recovers without duplicate Initiative/Action.
-13. A realistic 150k-row source load with concurrent ingest respects per-stage/tick budgets and exposes cursor lag without starving oldest work.
+13. A realistic 150k-row source load with concurrent ingest respects per-stage/tick budgets and exposes cursor lag without starving lower-ranked work: claims take the highest-ranked eligible work first (priority, then report count) and the oldest within a rank (2026-11-27, #4014). Lower-ranked work has no hard age bound; it waits only while higher-ranked work is due. Aging is a tracked follow-up (CMT-2388, due 2026-12-05).
 14. Security fixtures cover token leakage, constant-time stale-token refusal, control/newline injection, CSRF/mutation-intent failure, and proxy replay.
 15. `test:canonical-pipeline-runtime` constructed smoke/E2E negative fixtures fail for a dead/unconstructed consumer, disabled cadence, ineffective idempotency, missing progress metric, and fake wiring. These runtime failures are not assigned to the structural lint.
-16. On the CI reference envelope (4 vCPU, 8 GiB RAM), the 150k-row fixture uses under 512 MiB RSS, processes at least 500 projected inputs per tick, completes a tick within 90 seconds, and claims the oldest eligible work within 10 ticks; regressions fail the performance lane.
+16. On the CI reference envelope (4 vCPU, 8 GiB RAM), the 150k-row fixture uses under 512 MiB RSS, processes at least 500 projected inputs per tick, completes a tick within 90 seconds, and claims the highest-ranked eligible work first and the oldest within a rank, with lower-ranked work still draining in the same tick when the per-tick claim bound allows; regressions fail the performance lane.
 17. Crash points before/after source append, projection transaction, sidecar advance, and compaction-manifest publish replay without loss or duplicate projection; concurrent append+compaction follows the checksummed generation handoff.
 18. A collecting cluster with no new reports becomes due, is selected by the independent due index within its bounded fairness window, and makes overdue/lag metrics observable.
 19. The normal readiness lifecycle completes with no PIN or human mutation: a registered frontier-model agent approves a bounded proposal set and the exact set advances once.

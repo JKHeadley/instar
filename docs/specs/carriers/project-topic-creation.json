@@ -1,0 +1,12 @@
+{
+  "generatedAt": "2026-11-28T23:15:29.212Z",
+  "slug": "project-topic-creation",
+  "carriers": {
+    "CMT-2393": {
+      "status": "pending",
+      "owner": "agent",
+      "blockedOn": "none",
+      "excerpt": "Fix it in the registry write layer (InitiativeTracker/TaskFlow): carry the lease epoch into each project-registry write and refuse a stale epoch, covering PATCH /initiatives/:id and the new project-topic route. Draft the spec and PR from Jobs, Projects and One Source of Truth."
+    }
+  }
+}

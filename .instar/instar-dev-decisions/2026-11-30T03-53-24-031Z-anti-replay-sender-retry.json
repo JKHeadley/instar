@@ -1,0 +1,244 @@
+{
+  "ts": "2026-11-30T03:53:24.031Z",
+  "slug": "anti-replay-sender-retry",
+  "headCommit": "6ea9d63e22bb6aec29aa00c6c4ceaa240b136233",
+  "suggestedTier": 2,
+  "declaredTier": 2,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "safety-invariant proximity: src/messaging/CrossMachineRelayQueue.ts matches relay / delivery path",
+    "safety-invariant proximity: src/server/DesktopMeshStreamRelay.ts matches relay / delivery path"
+  ],
+  "belowFloor": false,
+  "files": 17,
+  "loc": 914,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/machine.ts",
+      "src/commands/server.ts",
+      "src/core/HandoffWireTransport.ts",
+      "src/core/HttpLeaseTransport.ts",
+      "src/core/HttpLiveTailTransport.ts",
+      "src/core/IdentityPropagationTransport.ts",
+      "src/core/NonceStore.ts",
+      "src/core/ReplyMarkerTransport.ts",
+      "src/messaging/CrossMachineRelayQueue.ts",
+      "src/messaging/MessageRouter.ts",
+      "src/messaging/peerMessageTarget.ts",
+      "src/server/AgentServer.ts",
+      "src/server/DesktopMeshBroker.ts",
+      "src/server/DesktopMeshStreamRelay.ts",
+      "src/server/WebSocketManager.ts",
+      "src/server/desktopPeerRopeFetch.ts",
+      "src/server/machineAuth.ts"
+    ],
+    "addedLines": 701,
+    "deletedLines": 213
+  },
+  "causalAutopsy": null,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "one retry inside a single caller-driven send, never a loop: at most once per call, only on a receiver signature bound to that attempt; no timer, notice, spawn or restart added"
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "authentication and cross-machine request signing: receiver signs sequence refusals, all 20 senders retry once through one helper",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-11-30T03-51-27-146Z-anti-replay-sender-retry-72188b2c.json",
+      "hash": "7610af5648ff64efe5b68425b5f4b0a5ff9fe5d2",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/anti-replay-sender-retry.md",
+      "hash": "92fd01cabc42be0812bc656760c5066e6a36dd98",
+      "stagedHash": "92fd01cabc42be0812bc656760c5066e6a36dd98"
+    },
+    "spec": {
+      "path": "docs/specs/anti-replay-sender-retry.md",
+      "hash": "3a9eb2bb35d34e54e77e4c13b14ef3b6f61790e5",
+      "stagedHash": "3a9eb2bb35d34e54e77e4c13b14ef3b6f61790e5",
+      "staged": true,
+      "convergenceReport": {
+        "path": "docs/specs/reports/anti-replay-sender-retry-convergence.md",
+        "stagedHash": "494588c4192d6a53ec86b45ae844820904cc0477"
+      }
+    },
+    "template": "a33b7e354c2b936bb350305efddc4de1f6e1d658",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 220
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 761
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 281
+      },
+      "4. Signal vs authority compliance": {
+        "present": true,
+        "chars": 304
+      },
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 144
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 1165
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 432
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 434
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 223
+      },
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 37
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 153
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 1106
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/commands/machine.ts",
+        "added": 20,
+        "deleted": 14,
+        "baseBlob": "81a775a409cacc3688077fca461290ca8aef8e65",
+        "stagedBlob": "8cd613c85041c78c5fdda54815538b11b7dabc60"
+      },
+      {
+        "path": "src/commands/server.ts",
+        "added": 18,
+        "deleted": 23,
+        "baseBlob": "1d2f4f9825d7ec502b24c192dd009c7bd6651f6d",
+        "stagedBlob": "2ada9f6592cd1a72b61c58bcc61cb201d45b1421"
+      },
+      {
+        "path": "src/core/HandoffWireTransport.ts",
+        "added": 14,
+        "deleted": 8,
+        "baseBlob": "545172de9c569540d61b0ae63076899e389c36c5",
+        "stagedBlob": "f1a48fe4fdc0436922f673dd9c7d5135255c7e43"
+      },
+      {
+        "path": "src/core/HttpLeaseTransport.ts",
+        "added": 22,
+        "deleted": 31,
+        "baseBlob": "5b26f99c9b7b767fd638aff68a69390bd684e6b9",
+        "stagedBlob": "56a4247e65e96133b267cdb476ca3549a6f2f501"
+      },
+      {
+        "path": "src/core/HttpLiveTailTransport.ts",
+        "added": 16,
+        "deleted": 11,
+        "baseBlob": "2a35eae1228722844efb3bc1a1f31a8649c80555",
+        "stagedBlob": "559396bd20fed6de83ba1bffe693eb5bdf41ece1"
+      },
+      {
+        "path": "src/core/IdentityPropagationTransport.ts",
+        "added": 13,
+        "deleted": 7,
+        "baseBlob": "8e52181f220bc7874865c92682ee30b13f7fc18c",
+        "stagedBlob": "de76217aa1adde238f37bb4fa24d412610f7eb47"
+      },
+      {
+        "path": "src/core/NonceStore.ts",
+        "added": 73,
+        "deleted": 5,
+        "baseBlob": "cc794fa0110c7dea5cf007a438b565c8d7706787",
+        "stagedBlob": "110ab94252c4df453a3d1744a555ea38f1593f82"
+      },
+      {
+        "path": "src/core/ReplyMarkerTransport.ts",
+        "added": 14,
+        "deleted": 10,
+        "baseBlob": "4d4d046a1d5d1f026870bb58a3f8152713b2010c",
+        "stagedBlob": "22469ac2e3b86511de1e9f0a9b25b36a0d82f939"
+      },
+      {
+        "path": "src/messaging/CrossMachineRelayQueue.ts",
+        "added": 19,
+        "deleted": 13,
+        "baseBlob": "4c21f97704e65c57f5d372b7823e7bd07539220f",
+        "stagedBlob": "54dc84649b7f59c27d3fceeedf67f1bcf8001402"
+      },
+      {
+        "path": "src/messaging/MessageRouter.ts",
+        "added": 13,
+        "deleted": 21,
+        "baseBlob": "e4df84907512ecf24b826659e8f41d3511089357",
+        "stagedBlob": "62fb9903d56b6cc164c5d66971bbe1b89ad78d31"
+      },
+      {
+        "path": "src/messaging/peerMessageTarget.ts",
+        "added": 10,
+        "deleted": 5,
+        "baseBlob": "79c8dd7518ffbcb09d09228f23a4758e3c62cfa9",
+        "stagedBlob": "3328df2a96c27f40e4c88721b01e5c83ebe54b00"
+      },
+      {
+        "path": "src/server/AgentServer.ts",
+        "added": 45,
+        "deleted": 31,
+        "baseBlob": "af19cd071545e30a8f2cf7b6222a0e3bd99ce526",
+        "stagedBlob": "a88bfede5a377b7420a1d4dc8681185edbb2cd09"
+      },
+      {
+        "path": "src/server/DesktopMeshBroker.ts",
+        "added": 17,
+        "deleted": 11,
+        "baseBlob": "460270ee7741a1072a897ec63c36e24064eb95f9",
+        "stagedBlob": "5ce9ca51bb0913d1c00ea06952c6b7d518b8745e"
+      },
+      {
+        "path": "src/server/DesktopMeshStreamRelay.ts",
+        "added": 77,
+        "deleted": 18,
+        "baseBlob": "49df60375724a33ab6a576416f8c20c90ef06845",
+        "stagedBlob": "d3e06d8435350cf4af729abca686123cb18865e0"
+      },
+      {
+        "path": "src/server/WebSocketManager.ts",
+        "added": 4,
+        "deleted": 2,
+        "baseBlob": "0f03e76a9999aa243a2539e611969a4c5bf9950e",
+        "stagedBlob": "8d8b2d068b3229fc83dcfdea010c5b2e6a6f28b0"
+      },
+      {
+        "path": "src/server/desktopPeerRopeFetch.ts",
+        "added": 68,
+        "deleted": 1,
+        "baseBlob": "0bbc3796554e5c19061c6ea18ea3ab5e3564b979",
+        "stagedBlob": "7b941cc1767acc2e18e928d9db9f2640fa93fb52"
+      },
+      {
+        "path": "src/server/machineAuth.ts",
+        "added": 258,
+        "deleted": 2,
+        "baseBlob": "1efbc130b5787c515a3d551afebb5e9ec9c670f5",
+        "stagedBlob": "36811581ddc29bf85ad564a6e8e97b3a81b1e533"
+      }
+    ]
+  }
+}
