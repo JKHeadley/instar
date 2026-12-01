@@ -29,3 +29,7 @@ The old way graded Jev against the big model's "escalate" label, and a hand read
 ## What you need to decide
 
 Nothing. This is a reversible shadow measurement on development agents only.
+
+## Note, 30 Nov 2026
+
+The feature-ladder entry for this check had a tracking plan of 424 characters, over the registry's 400-character limit, so the pre-push rule test refused it. The plan was shortened to 399 characters with the same meaning: the same promotion bar, the same independent judge, the same evidence log. Nothing about how the check behaves changed.

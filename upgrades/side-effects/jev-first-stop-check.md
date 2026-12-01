@@ -116,3 +116,10 @@ Rounds 1–3 raised real hot-path and privacy findings (a synchronous vault read
 ## Class-Closure Declaration (display-only mirror)
 
 No agent-authored-artifact defect — not applicable. Not a self-triggered controller: the observer fires once per incoming stop request and never restarts, retries or re-drives anything.
+
+## Follow-on fix, 30 Nov 2026: tracking plan length
+
+The feature-ladder entry intelligence.jevFirstStopCheck carried a tracking.plan of 424 characters; the registry caps text fields at 400 (src/monitoring/MaturationLadder.ts:119), so the pre-push rule test feature-ladders-coverage refused the branch. The plan is now 399 characters with the same content: the same promotion bar, the same independent judge, the same evidence log, CMT-2538 and the spec path.
+
+- Over-block, under-block, authority, interactions, external surfaces, multi-machine posture: no change; this is registry data read by the maturation ladder only, and the check stays shadow-only.
+- Rollback: revert this commit; the plan text returns and the rule test refuses again.
