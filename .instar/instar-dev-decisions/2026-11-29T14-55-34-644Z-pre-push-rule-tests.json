@@ -1,0 +1,120 @@
+{
+  "ts": "2026-11-29T14:55:34.644Z",
+  "slug": "pre-push-rule-tests",
+  "headCommit": "aefeffd7708e7f85aa07d00d52dcd7d02ecece05",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 4,
+  "loc": 206,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      ".husky/pre-push",
+      "scripts/lib/rule-tests.mjs",
+      "scripts/pre-push-rule-tests.mjs",
+      "scripts/rule-test-candidates.mjs"
+    ],
+    "addedLines": 206,
+    "deletedLines": 0
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Developer tooling only: a pre-push hook step, two scripts, a list and unit tests; no src change; a revert or one environment variable undoes it.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-11-29T14-34-58-668Z-pre-push-rule-tests-b09d8b53.json",
+      "hash": "c2fcd0590c4da554ff9f4f0b6db9b9235855c82f",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/pre-push-rule-tests.md",
+      "hash": "f02739148e04885f54899be34a168a2dd98d84c0",
+      "stagedHash": "f02739148e04885f54899be34a168a2dd98d84c0"
+    },
+    "spec": null,
+    "template": "a33b7e354c2b936bb350305efddc4de1f6e1d658",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 859
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 520
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 373
+      },
+      "4. Signal vs authority compliance": {
+        "present": true,
+        "chars": 455
+      },
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 377
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 859
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 410
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 434
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 177
+      },
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 47
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 51
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": ".husky/pre-push",
+        "added": 8,
+        "deleted": 0,
+        "baseBlob": "83aa30e80a114bca476a7f84f799a73768224f3e",
+        "stagedBlob": "2ab7bca327d408395a9e63e2a3b572974f3322c1"
+      },
+      {
+        "path": "scripts/lib/rule-tests.mjs",
+        "added": 68,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "194b6736b167ef0403a75f8036a6478a5828f0fe"
+      },
+      {
+        "path": "scripts/pre-push-rule-tests.mjs",
+        "added": 77,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "383532ca84d23d1e148463a0588051d6908e18c3"
+      },
+      {
+        "path": "scripts/rule-test-candidates.mjs",
+        "added": 53,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "83376a723cfc0fd21876f649e3ed9dd0b28f4007"
+      }
+    ]
+  }
+}

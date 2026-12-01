@@ -1,7 +1,9 @@
+import { SQL_COMMAND_CONTEXT_CHECK } from './sqlCommandContext.js';
 // Governed by (docs/STANDARDS-REGISTRY.md cites this file as enforcement of):
 //   *Avoid TCC-Protected Directories — No Agent State Under ~/Documents on macOS*
 //   *Maturation Path — Test Agent → Development Agent → Fleet*
 
+import { migrateConversationSearchGuidance } from '../scaffold/conversationSearchGuidance.js';
 import { APPROVAL_WHERE_REQUIRED_SKILL_TEXT, applySkillSentenceChanges } from './approvalWhereRequiredSkillText.js';
 import { OrgPolicyGateHooks } from './OrgPolicyGateHooks.js';
 import { beginRecoveryAutostartUpdate } from '../recovery/RecoveryAutostartUpdate.js';
@@ -220,6 +222,7 @@ import {
 import { readRegistryHighWater, setRegistryHighWater } from './registryHighWater.js';
 import { ITERATIVE_CONVERGING_AUDIT_SKILL_CONTENT } from '../data/builtinSkillContent.js';
 import { SUBSCRIPTION_SIGNIN_SKILL_CONTENT } from '../data/builtinSkillContent.js';
+import { NORMAL_CHROME_BROWSER_WINDOWS_PICKER_MARKER, NORMAL_CHROME_BROWSER_WINDOWS_PICKER_NOTE } from '../data/builtinSkillContent.js';
 import { NORMAL_CHROME_BROWSER_LINUX_SECTION, NORMAL_CHROME_BROWSER_SKILL_CONTENT, NORMAL_CHROME_BROWSER_SKILL_WINDOWS_APPENDIX, NORMAL_CHROME_BROWSER_WINDOWS_BLANK_PAGE_HEADING, NORMAL_CHROME_BROWSER_WINDOWS_BLANK_PAGE_NOTE, NORMAL_CHROME_BROWSER_PAGE_NOT_RENDERING_ROW, NORMAL_CHROME_BROWSER_PAGE_NOT_RENDERING_ROW_ANCHOR, NORMAL_CHROME_BROWSER_LAUNCH_ROW_ANCHOR, NORMAL_CHROME_BROWSER_LAUNCH_ROW_FLAG_SENTENCE } from '../data/builtinSkillContent.js';
 import { ensureAgentOwnedMemoryAllHomes } from './AgentOwnedMemory.js';
 import { migrateStageBReleaseConfig, verifyBundledStageBReleaseEvidence } from './StageBActivationGate.js';
@@ -300,6 +303,10 @@ export function raiseLaunchdProcessCeilings(plistXml: string, floor: number): st
     return `${lead}${floor}${tail}`;
   });
 }
+
+// The compact hook collects identity and recovery context before printing.
+// Its local HTTP reads can spend up to 36 seconds in sequence.
+export const COMPACT_SESSION_START_TIMEOUT_SECONDS = 45;
 
 /**
  * The PostCompact hook's settings entry (context-budget-layered-summaries §9.1).
@@ -737,12 +744,12 @@ export const LOCAL_VERIFY_MAIN_RED_HOLD_CLAUDEMD_LINE = '- Local Verify main-red
 /** docs/specs/local-verify-peer-works-through-restart.md Visibility: the phrase `migrateClaudeMd` rewrites in existing agents. */
 export const LOCAL_VERIFY_PEERS_OLD_EPOCH_PHRASE = '(same attempt id, PR, head, base, verifier version, policy and lease epoch).';
 export const LOCAL_VERIFY_PEERS_NEW_EPOCH_PHRASE = '(same attempt id, PR, head, base, verifier version, policy and lease epoch, or, when `monitoring.localVerify.peerWorksThroughRestart.enabled` is on, a later epoch of this machine\'s unbroken holding; that setting is also the off switch).';
-export const LOCAL_VERIFY_PEERS_CLAUDEMD_LINE = '- Local Verify peer verifiers: a second machine can run single PR verifies the serving-lease holder hands it, and the holder imports the record only if it answers exactly that hand-off (same attempt id, PR, head, base, verifier version, policy and lease epoch, or, when `monitoring.localVerify.peerWorksThroughRestart.enabled` is on, a later epoch of this machine\'s unbroken holding; that setting is also the off switch). Turn a machine into a peer with `monitoring.localVerify.enabled: true` + `monitoring.localVerify.peer.enabled: true` (a peer needs no source checkout and never merges); list it on the holder in `monitoring.localVerify.peers` (`[{"machineId": "…", "url": "http://…:4042"}]`, at most 2). Before activation, confirm GET /local-verify/peer-status accepts the coordinator API token; paired machines can use different local tokens, so a 401 or 403 means this peer cannot be enabled. `GET /local-verify` → `peers` (configured peers, breaker state, reserved entries); on the peer `GET /local-verify/peer-status`. A peer that fails 3 times in a row is skipped for 30 min (one `local-verify:peer-breaker:<machineId>` item). When the user asks "why did that PR\'s verify run on the other machine?" or "is the second verifier working?" → read `peers` and the audit (`peer-dispatch`, `peer-imported`, `peer-record-rejected`).';
+export const LOCAL_VERIFY_PEERS_CLAUDEMD_LINE = '- Local Verify peer verifiers: up to three remote machines can each run one PR verification at a time, and the holder imports the record only if it answers exactly that hand-off (same attempt id, PR, head, base, verifier version, policy and lease epoch, or, when `monitoring.localVerify.peerWorksThroughRestart.enabled` is on, a later epoch of this machine\'s unbroken holding; that setting is also the off switch). Turn a machine into a peer with `monitoring.localVerify.enabled: true` + `monitoring.localVerify.peer.enabled: true` (a peer needs no source checkout and never merges); list it on the holder in `monitoring.localVerify.peers` (`[{"machineId": "…", "url": "http://…:4042"}]`, at most 3). Before activation, confirm GET /local-verify/peer-status accepts the coordinator API token; paired machines can use different local tokens, so a 401 or 403 means this peer cannot be enabled. `GET /local-verify` → `peers` (configured peers, breaker state, reserved entries); on the peer `GET /local-verify/peer-status`. A peer that fails 3 times in a row is skipped for 30 min (one `local-verify:peer-breaker:<machineId>` item). When the user asks "why did that PR\'s verify run on the other machine?" or "is the peer verifier working?" → read `peers` and the audit (`peer-dispatch`, `peer-imported`, `peer-record-rejected`).';
 /**
  * Local Verify merge-throughput overflow — the awareness line appended to an existing CLAUDE.md's
  * Local Verify section (`migrateClaudeMd`, content-sniffed on its own phrase).
  */
-export const LOCAL_VERIFY_THROUGHPUT_OVERFLOW_CLAUDEMD_LINE = '- Local Verify throughput overflow: a PR labelled `merge-throughput` is admitted even when the queue is full (10), up to 5 extra entries, so its priority applies at once; an ordinary PR still answers `queue-full`. When a labelled PR answers `queue-full`, the overflow is full too: wait for an entry to finish and request it again.';
+export const LOCAL_VERIFY_THROUGHPUT_OVERFLOW_CLAUDEMD_LINE = '- Local Verify throughput overflow: a PR labelled `merge-throughput` is admitted even when the queue reaches its configured cap (default 10), up to 5 extra entries, so its priority applies at once; an ordinary PR still answers `queue-full`. When a labelled PR answers `queue-full`, the overflow is full too: wait for an entry to finish and request it again.';
 
 /**
  * Local Verify fail-fast — the awareness line appended to an existing CLAUDE.md's Local Verify
@@ -755,7 +762,7 @@ export const LOCAL_VERIFY_WAITING_LIST_CLAUDEMD_LINE = '- Local Verify waiting l
  * Local Verify balanced shards — the awareness line appended to an existing CLAUDE.md's Local
  * Verify section (`migrateClaudeMd`, content-sniffed on the config key).
  */
-export const LOCAL_VERIFY_LANE_SHARDS_CLAUDEMD_LINE = '- Local Verify balanced shards: the integration lane runs as 2 processes and the e2e lane as 3, each given files planned from the per-file times of earlier runs on this machine (`<verifyRoot>/file-durations.json`, ignored above 2 MB) so the processes finish together; with too little history the lanes use vitest `--shard`. The history decides only which process runs a file, never whether it runs. Live setting `monitoring.localVerify.laneShards` (e.g. `{"integration": 1, "e2e": 2}` restores the old split; 1..4 each; read at each start). When the user asks "why is each verify faster / why are there more test processes?" → this; if runs get slower or flaky under load, lower the counts.';
+export const LOCAL_VERIFY_LANE_SHARDS_CLAUDEMD_LINE = '- Local Verify balanced shards: the integration lane runs as 2 processes and the e2e lane as 3, each given files planned from the per-file times of earlier runs on this machine (`<verifyRoot>/file-durations.json`, ignored above 2 MB) so the processes finish together; with too little history the lanes use vitest `--shard`. The history decides only which process runs a file, never whether it runs. Live setting `monitoring.localVerify.laneShards` (e.g. `{"integration": 1, "e2e": 2}` restores the old split; integration 1..5 and e2e 1..4; read at each start). When the user asks "why is each verify faster / why are there more test processes?" → this; if runs get slower or flaky under load, lower the counts.';
 export const LOCAL_VERIFY_PREFLIGHT_CLAUDEMD_LINE = '- Local Verify focused PR preflight: optional `monitoring.localVerify.preflightMode: off|observe|enforce` (default off) runs bounded changed tests after build/lint and before the full suite; `main` never uses it. Observe records a diagnostic and always continues. Enforce can stop an automatically rediscoverable PR on a repeated assertion failure, then schedules a full-suite replay without preflight; only the complete full-suite record can authorize a green merge. A skipped preflight is not a passed check. `GET /local-verify` → `preflight` shows mode and replay obligations. When a PR is red with `preflight-red` or appears to be waiting on a replay, read this status and its exact-head record before describing the result.';
 export const LOCAL_VERIFY_FAILED_FILE_DIAGNOSIS_CLAUDEMD_LINE = '- Local Verify failed-file diagnosis: optional `monitoring.localVerify.failedFileDiagnosis: off|observe|auto` (default off) asks one idle peer to run one to three failed test files on the exact PR merge and base. It is advisory: `GET /local-verify/record?pr=&head=&base=` includes a separate `diagnosis` projection, and `GET /local-verify/diagnosis?pr=&head=&base=` reads it directly. `pr-reproducible`, `machine-or-flake`, `base-or-shared`, and `inconclusive` describe file-level evidence only; no diagnosis changes the red record, merge gate, or main health. When a PR failure has named files and the user asks whether it reproduces elsewhere, read that projection before explaining. A full verify preempts any peer diagnosis.';
 
@@ -2806,6 +2813,28 @@ export function migrateConfigIdleKillVetoBackoffDefault(config: Record<string, u
 }
 
 /**
+ * Line Steward defaults (docs/specs/test-machine-version-self-heal.md, Maturation plan "fleet"):
+ * `monitoring.localVerify.selfHeal` is written once, without `enabled` (the dev-agent gate decides),
+ * and only when the agent has a `monitoring.localVerify` block at all. Never touches `peer`.
+ * Returns true iff the block was written.
+ */
+export function migrateConfigLineStewardDefaults(config: Record<string, unknown>): boolean {
+  const monitoring = config.monitoring as Record<string, unknown> | undefined;
+  if (!monitoring || typeof monitoring !== 'object' || Array.isArray(monitoring)) return false;
+  const lv = monitoring.localVerify as Record<string, unknown> | undefined;
+  if (!lv || typeof lv !== 'object' || Array.isArray(lv)) return false;
+  if (Object.prototype.hasOwnProperty.call(lv, 'selfHeal')) return false;
+  lv.selfHeal = {
+    // enabled OMITTED — resolveDevAgentGate decides (live-on-dev / dark-on-fleet).
+    closeHysteresisMs: 300_000, attemptSpacingMs: 600_000, retryBackoffMs: [3_600_000, 14_400_000, 86_400_000],
+    reminderBackoffMs: [7_200_000, 21_600_000, 86_400_000], maxDailyReminders: 3, flappingEpisodes: 3, flappingWindowMs: 86_400_000,
+    tickMs: 60_000, advertFreshnessBeats: 3, restartHoldMaxMs: 7_200_000, untilHorizonDays: 30, attemptsKept: 20, ringKeep: 50,
+    ringCeiling: 300, ackExpiryMs: 86_400_000, noteMaxChars: 200, attemptBodyMaxBytes: 8192, maxActiveFences: 16, outOfLineAlarmMs: 1_800_000,
+  };
+  return true;
+}
+
+/**
  * Skill-learning sentinel config defaults (docs/specs/skill-learning-sentinel.md
  * §3, frontloaded decision 20). Adds the whole `monitoring.skillLearning` block
  * ONLY when absent — never a partial rewrite of an operator's block. The values
@@ -3402,6 +3431,7 @@ export class PostUpdateMigrator {
     this.migrateNormalChromeBrowserSkill(result);
     this.migrateAccountActionSafetySkill(result);
     this.migrateNormalChromeWindowsBlankPageNote(result);
+    this.migrateNormalChromeWindowsPickerNote(result);
     this.migrateAgentOwnedMemory(result);
     this.migrateTestAsSelfSkill(result);
     this.migrateInstarDevBuildLocationRegrounding(result);
@@ -3464,6 +3494,7 @@ export class PostUpdateMigrator {
     this.migrateStallGateInstallProvenance(result);
     this.migrateFeatureMaturationGate(result);
     this.migrateSpecExperienceReview(result);
+    this.migrateSpecExperienceReview(result, true);
     this.migrateRetireStaleReleaseReadinessEvalFailureAttention(result);
     // LAST: every step above that patches CLAUDE.md has run, so the legacy
     // file is complete before it is split (docs/specs/claude-md-reference-layout.md).
@@ -3473,13 +3504,15 @@ export class PostUpdateMigrator {
   }
 
   /** Deliver the promised experience-fit lens without replacing surrounding skill prose. */
-  private migrateSpecExperienceReview(result: MigrationResult): void {
-    const marker = '<!-- INSTAR:SPEC_EXPERIENCE_REVIEW -->';
+  private migrateSpecExperienceReview(result: MigrationResult, relatedWork = false): void {
+    const marker = relatedWork ? '<!-- INSTAR:SPEC_RELATED_WORK -->' : '<!-- INSTAR:SPEC_EXPERIENCE_REVIEW -->';
+    const endMarker = marker.replace('INSTAR:', '/INSTAR:');
     let block: string;
     try {
       const bundled = fs.readFileSync(path.join(__dirname, '..', '..', 'skills', 'spec-converge', 'SKILL.md'), 'utf8');
-      const blocks = bundled.match(/<!-- INSTAR:SPEC_EXPERIENCE_REVIEW -->[\s\S]*?<!-- \/INSTAR:SPEC_EXPERIENCE_REVIEW -->/g);
-      if (blocks?.length !== 1 || !blocks[0].includes('templates/reviewer-lessons-aware.md') || !blocks[0].includes('needless repeat asks')) {
+      const blocks = bundled.match(new RegExp(`${marker}[\\s\\S]*?${endMarker}`, 'g'));
+      const requiredText = relatedWork ? 'related-work-review-sha256' : 'needless repeat asks';
+      if (blocks?.length !== 1 || !blocks[0].includes(requiredText)) {
         result.errors.push('spec-converge experience review: bundled lens is missing or incomplete');
         return;
       }
@@ -3536,7 +3569,7 @@ export class PostUpdateMigrator {
     }
     for (const skillRoot of ['.instar', '.claude', '.agents']) {
       const file = path.join(this.config.projectDir, skillRoot, 'skills', 'spec-converge', 'SKILL.md');
-      const label = `spec-converge experience review (${skillRoot})`;
+      const label = `spec-converge ${relatedWork ? 'related work' : 'experience review'} (${skillRoot})`;
       try {
         if (!fs.existsSync(file)) continue; // the fresh-install path ships the bundled lens
         if (fs.lstatSync(file).isSymbolicLink() || !fs.realpathSync(file).startsWith(`${root}${path.sep}`)) {
@@ -3550,10 +3583,17 @@ export class PostUpdateMigrator {
           if (skillRoot === '.instar') return;
           continue;
         }
+        const experienceStart = current.split('<!-- INSTAR:SPEC_EXPERIENCE_REVIEW -->').length - 1;
+        const experienceEnd = current.split('<!-- /INSTAR:SPEC_EXPERIENCE_REVIEW -->').length - 1;
+        if (relatedWork && (experienceStart !== experienceEnd || experienceStart > 1)) {
+          result.skipped.push(`${label}: existing experience lens is incomplete — left untouched`);
+          if (skillRoot === '.instar') return;
+          continue;
+        }
         const markers = current.split(marker).length - 1;
         let next = current;
         if (!(markers === 1 && current.includes(block))) {
-          if (markers > 0 || current.includes('<!-- /INSTAR:SPEC_EXPERIENCE_REVIEW -->')) {
+          if (markers > 0 || current.includes(endMarker)) {
             result.skipped.push(`${label}: existing lens differs or is incomplete — left untouched`);
             if (skillRoot === '.instar') return;
             continue;
@@ -3653,6 +3693,21 @@ export class PostUpdateMigrator {
         // Shipped content: an empty prior list would read a changed gate as customized forever.
         alwaysOverwrite: true,
       },
+      ...templateRoots.filter((skillRoot) => skillRoot !== '.claude').flatMap((skillRoot) =>
+        ['scripts/eli16-overview-check.mjs', 'scripts/feature-maturation-plan-gate.mjs', 'src/core/FeatureMaturationPlanGate.mjs'].map((relative) => ({
+          label: `spec-converge writer dependency ${relative} (${skillRoot})`,
+          bundled: path.join(bundledRoot, relative),
+          target: path.join(root, skillRoot, relative),
+          prior: new Set<string>(),
+          alwaysOverwrite: true,
+        }))),
+      ...[...new Set(['.claude', ...templateRoots])].map((skillRoot) => ({
+        label: `spec-converge related-work preflight (${skillRoot})`,
+        bundled: path.join(bundledRoot, 'skills', 'spec-converge', 'scripts', 'related-work-preflight.mjs'),
+        target: path.join(root, skillRoot, 'skills', 'spec-converge', 'scripts', 'related-work-preflight.mjs'),
+        prior: new Set<string>(),
+        alwaysOverwrite: true,
+      })),
       {
         // Round-11 (integration): this entry kept a prior-hash gate while every
         // sibling moved to alwaysOverwrite, so on a live agent home the
@@ -3669,6 +3724,13 @@ export class PostUpdateMigrator {
         prior: priorWriterHashes,
         alwaysOverwrite: true,
       },
+      ...templateRoots.filter((skillRoot) => skillRoot !== '.claude').map((skillRoot) => ({
+        label: `spec-converge tag writer (${skillRoot})`,
+        bundled: path.join(bundledRoot, 'skills', 'spec-converge', 'scripts', 'write-convergence-tag.mjs'),
+        target: path.join(root, skillRoot, 'skills', 'spec-converge', 'scripts', 'write-convergence-tag.mjs'),
+        prior: new Set<string>(),
+        alwaysOverwrite: true,
+      })),
       {
         // Round-11 (integration): BOTH phase-5 scripts statically import
         // `../../../scripts/eli16-overview-check.mjs`, which from the installed
@@ -3695,7 +3757,7 @@ export class PostUpdateMigrator {
         prior: new Set<string>(),
         alwaysOverwrite: true,
       },
-      {
+      ...templateRoots.map((skillRoot) => ({
         // grok-build reviewer-door plumbing (grok-build spec §8/§11): the
         // wrapper must plumb enabledFrameworks into detection on EXISTING
         // agents too — installBuiltinSkills never overwrites, so this sync
@@ -3704,12 +3766,12 @@ export class PostUpdateMigrator {
         // shipped-content entries: a prior-hash gate over a shipped script
         // classifies ordinary drift as customization and stops refreshing
         // forever (the constitution-mirror lesson).
-        label: 'spec-converge cross-model-review enabledFrameworks plumbing',
+        label: `spec-converge cross-model-review enabledFrameworks plumbing${skillRoot === '.claude' ? '' : ` (${skillRoot})`}`,
         bundled: path.join(bundledRoot, 'skills', 'spec-converge', 'scripts', 'cross-model-review.mjs'),
-        target: path.join(root, '.claude', 'skills', 'spec-converge', 'scripts', 'cross-model-review.mjs'),
+        target: path.join(root, skillRoot, 'skills', 'spec-converge', 'scripts', 'cross-model-review.mjs'),
         prior: new Set<string>(),
         alwaysOverwrite: true,
-      },
+      })),
       // spec-converge REVIEWER TEMPLATES (round-10, integration+lessons).
       // `installBuiltinSkills` writes a skill's files only when the skill is
       // MISSING, so an existing agent's templates freeze at whatever version
@@ -3807,6 +3869,13 @@ export class PostUpdateMigrator {
         if (skip) { result.skipped.push(`${file.label}: ${skip}`); continue; }
         const target = path.resolve(file.target);
         if (target !== root && !target.startsWith(`${root}${path.sep}`)) throw new Error('target escapes project root');
+        let parent = path.dirname(target);
+        while (!fs.existsSync(parent) && parent !== root) parent = path.dirname(parent);
+        const resolvedRoot = fs.realpathSync(root);
+        const resolvedParent = fs.realpathSync(parent);
+        if (resolvedParent !== resolvedRoot && !resolvedParent.startsWith(`${resolvedRoot}${path.sep}`)) {
+          throw new Error('target parent escapes project root');
+        }
         const bundled = fs.readFileSync(file.bundled);
         const bundledHash = digest(bundled);
         if (!fs.existsSync(target)) {
@@ -7527,6 +7596,27 @@ export class PostUpdateMigrator {
     }
   }
 
+  private migrateNormalChromeWindowsPickerNote(result: MigrationResult): void {
+    const file = path.join(this.config.projectDir, '.claude', 'skills', 'normal-chrome-browser', 'SKILL.md');
+    try {
+      if (!fs.existsSync(file)) return;
+      const current = fs.readFileSync(file, 'utf8');
+      if (!current.includes('name: normal-chrome-browser') || current.includes(NORMAL_CHROME_BROWSER_WINDOWS_PICKER_MARKER)) return;
+      const crlf = current.includes('\r\n');
+      const newline = crlf ? '\r\n' : '\n';
+      const note = crlf ? NORMAL_CHROME_BROWSER_WINDOWS_PICKER_NOTE.replace(/\n/g, newline) : NORMAL_CHROME_BROWSER_WINDOWS_PICKER_NOTE;
+      const anchor = `${newline}${newline}**The interactive-desktop bridge (why a WSL agent can reach the desktop at all).**`;
+      const at = current.indexOf(anchor);
+      const next = at >= 0 && at === current.lastIndexOf(anchor)
+        ? current.replace(anchor, () => newline + newline + note + anchor)
+        : current + newline + newline + note + newline;
+      fs.writeFileSync(file, next);
+      result.upgraded.push('skills/normal-chrome-browser/SKILL.md (Windows file picker and secret input)');
+    } catch (err) {
+      result.errors.push(`skills/normal-chrome-browser/SKILL.md picker note: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  }
+
   private migrateNormalChromeBrowserSkill(result: MigrationResult): void {
     const skillFile = path.join(this.config.projectDir, '.claude', 'skills', 'normal-chrome-browser', 'SKILL.md');
     try {
@@ -8084,7 +8174,7 @@ if [[ "$ACTIVE" != "true" ]]; then`;
     // for anchor-compatible recent revisions so stock-derived customizations survive.
     // Older canonical stock bytes use the exact historical SHA-256 allowlist;
     // every unknown layout is refused rather than overwritten.
-    const upgradeVaultAuthResolve = (): void => {
+    const upgradeStockStopHook = (marker: string, label: string, stockHashes: readonly string[]): void => {
       // Marker bumped `PREPARATION_CARRIER` → `VAULT_AUTH_RESOLVE`: every server
       // call in the bundled hook now resolves the bearer token vault-aware
       // (config string first, else the encrypted vault via secret-get.mjs). On a
@@ -8092,17 +8182,15 @@ if [[ "$ACTIVE" != "true" ]]; then`;
       // placeholder and every hook call 403'd. Exact-stock replacement only;
       // customized hook bytes remain untouched.
       const relPath = '.claude/skills/autonomous/hooks/autonomous-stop-hook.sh';
-      const label = 'skills/autonomous/hooks/autonomous-stop-hook.sh (vault-aware bearer-token resolution)';
       try {
         const deployed = path.join(this.config.projectDir, ...relPath.split('/'));
         if (!fs.existsSync(deployed)) return;
         const current = fs.readFileSync(deployed, 'utf8');
-        if (current.includes('VAULT_AUTH_RESOLVE')) return; // already current — idempotent
+        if (current.includes(marker)) return; // already current — idempotent
         const currentSha256 = crypto.createHash('sha256').update(current).digest('hex');
-        const stock = currentSha256 === AUTONOMOUS_STOP_HOOK_PREPARATION_CARRIER_SHA256
-          || (AUTONOMOUS_STOP_HOOK_STOCK_SHA256 as readonly string[]).includes(currentSha256);
+        const stock = stockHashes.includes(currentSha256);
         if (!stock) {
-          result.skipped.push(`${relPath}: customized or unknown layout — left untouched (no exact stock hash for vault-auth upgrade)`);
+          result.skipped.push(`${relPath}: customized or unknown layout — left untouched (no exact stock hash for ${marker} upgrade)`);
           return;
         }
         const bundled = path.join(__dirname, '..', '..', ...relPath.split('/'));
@@ -8111,8 +8199,8 @@ if [[ "$ACTIVE" != "true" ]]; then`;
           return;
         }
         const next = fs.readFileSync(bundled, 'utf8');
-        if (!next.includes('VAULT_AUTH_RESOLVE')) {
-          result.errors.push(`${relPath} migration: bundled hook lacks VAULT_AUTH_RESOLVE`);
+        if (!next.includes(marker)) {
+          result.errors.push(`${relPath} migration: bundled hook lacks ${marker}`);
           return;
         }
         const tempPath = `${deployed}.vault-auth.${process.pid}.${randomUUID()}.tmp`;
@@ -8138,9 +8226,18 @@ if [[ "$ACTIVE" != "true" ]]; then`;
     // autonomous record no longer masks the bounded continuation authority.
     // Exact-stock replacement only; customized hook bytes remain untouched.
     upgradePreparationCarrier();
-    // Marker bumped `PREPARATION_CARRIER` → `VAULT_AUTH_RESOLVE` (hook): see
-    // upgradeVaultAuthResolve above — vault-aware bearer-token resolution.
-    upgradeVaultAuthResolve();
+    // Marker bumped `PREPARATION_CARRIER` → `VAULT_AUTH_RESOLVE` (hook): vault-aware
+    // bearer-token resolution upgrades proven stock copies.
+    upgradeStockStopHook(
+      'VAULT_AUTH_RESOLVE',
+      'skills/autonomous/hooks/autonomous-stop-hook.sh (vault-aware bearer-token resolution)',
+      [AUTONOMOUS_STOP_HOOK_PREPARATION_CARRIER_SHA256, ...AUTONOMOUS_STOP_HOOK_STOCK_SHA256],
+    );
+    upgradeStockStopHook(
+      'AUTONOMOUS_EXPLICIT_DEADLINE',
+      'skills/autonomous/hooks/autonomous-stop-hook.sh (explicit run deadline)',
+      ['a7193fff6de4134653b7eb7658814f5e7cea222ea610a4cccd3b7a9318d9e486'],
+    );
     // setup-autonomous.sh marker bumped through `W32_PREPARING_LIVENESS`: the bundled
     // setup now ALSO auto-delegates to native /goal for CODEX agents (the prior native /goal
     // wiring was gated on `claude --version >= 2.1.139`, which is empty for a codex agent, so
@@ -9747,7 +9844,9 @@ if [[ "$ACTIVE" != "true" ]]; then`;
 
 const serverUrl = process.env.INSTAR_SERVER_URL || 'http://localhost:4042';
 const authToken = process.env.INSTAR_AUTH_TOKEN || '';
-const instarSid = process.env.INSTAR_SESSION_ID || '';
+// Validated once: an id that fails the pattern is sent in neither the query nor the body (the hook exits).
+const rawSid = process.env.INSTAR_SESSION_ID || '';
+const instarSid = /^[A-Za-z0-9._:-]{1,128}$/.test(rawSid) ? rawSid : '';
 
 if (!authToken || !instarSid) {
   process.exit(0);
@@ -9759,8 +9858,32 @@ process.stdin.on('end', async () => {
   try {
     const { request } = await import('node:http');
     const input = JSON.parse(data);
+    // Bound the forwarded identifying fields here too: an older server stores a payload as received.
+    const str = (v, max) => (typeof v === 'string' && v.length > 0 && v.length <= max ? v : undefined);
+    const id = (v) => (typeof v === 'string' && /^[A-Za-z0-9._:-]{1,128}$/.test(v) ? v : undefined);
+    const absPath = (v) => (typeof v === 'string' && v.startsWith('/') && v.length <= 1024 ? v : undefined);
     const payload = JSON.stringify({
-      event: input.hook_event || (input.tool_name ? 'PostToolUse' : 'Unknown'),
+      // Claude Code names the event in hook_event_name (hook_event is the old
+      // spelling, kept as a fallback). Without it every Stop, SubagentStart,
+      // SubagentStop, TaskCompleted, SessionEnd and PreCompact event arrived as
+      // \"Unknown\" and no consumer of those events ever ran (2026-11-21).
+      event: input.hook_event_name || input.hook_event || (input.tool_name ? 'PostToolUse' : 'Unknown'),
+      // The instar session this hook ran in, so consumers keyed on it (the
+      // practice-fold runner, the subagent tracker) can find the session.
+      instar_session_id: id(instarSid),
+      // The tmux session name, which Compaction Trigger 1 checks against the session id.
+      instar_session: str(process.env.INSTAR_SESSION_NAME, 128),
+      // Short identifying fields the native reporter also forwards (docs/specs/native-hook-events.md
+      // D1); the server bounds them the same way. Message text (last_assistant_message,
+      // task_subject) is deliberately NOT sent from here: an older server stores payloads as
+      // received, so raw text could reach storage during a version mismatch.
+      agent_id: id(input.agent_id),
+      agent_type: str(input.agent_type, 128),
+      agent_transcript_path: absPath(input.agent_transcript_path),
+      task_id: id(input.task_id),
+      reason: str(input.reason, 64),
+      trigger: str(input.trigger, 64),
+
       session_id: input.session_id || '',
       tool_name: input.tool_name || '',
       // green-pr-automerge Layer 2: forward the session cwd so the server can
@@ -10179,8 +10302,9 @@ setTimeout(() => process.exit(0), 2000);
     // The marked feature-notes block is held out while the chain runs (a one-line stand-in keeps
     // its place), so entry text never takes part in the `content.includes(marker)` guards below.
     const heldFeatureNotes = holdRegistryBlock(input);
-    let content = heldFeatureNotes.text;
-    let patched = false;
+    let content = migrateConversationSearchGuidance(heldFeatureNotes.text);
+    let patched = content !== heldFeatureNotes.text;
+    if (patched) result.upgraded.push('CLAUDE.md: replaced legacy memory search pointers with conversation search');
     // Gravity well "Someone Else's Work" (topic 10000002523): a deferral dressed
     // as a scope fact. Inserted after the "Ask Permission" trap when that
     // paragraph is present, else appended to the end of the file.
@@ -11758,28 +11882,22 @@ setTimeout(() => process.exit(0), 2000);
       }
     }
 
-    // Keyword search over conversations (docs/specs/conversation-search.md): the bullet after the pinned messages line.
-    if (content.includes(APP_CONVERSATIONS_PINS_LINE) && !content.includes('/mobile/conversations/search')) {
+    // Mobile app search guidance has its own bullet. The Registry First link does not replace it.
+    const keywordSearchLine = APP_CONVERSATIONS_SEARCH_LINE_KEYWORD_ONLY.replace('PORT', String(port));
+    const fullSearchLine = APP_CONVERSATIONS_SEARCH_LINE.replace('PORT', String(port));
+    if (content.includes(keywordSearchLine)) {
+      content = content.replace(keywordSearchLine, fullSearchLine);
+      patched = true;
+      result.upgraded.push('CLAUDE.md: the conversation search line now mentions meaning search');
+    } else if (content.includes(APP_CONVERSATIONS_PINS_LINE) && !/^- Search conversations by keyword[^\n]*\/mobile\/conversations\/search/m.test(content)) {
       const lines = content.split('\n');
-      const listPinsAt = lines.findIndex((l) => l === APP_CONVERSATIONS_LIST_PINS_LINE);
-      const at = listPinsAt >= 0 ? listPinsAt : lines.findIndex((l) => l === APP_CONVERSATIONS_PINS_LINE);
+      const listPinsAt = lines.indexOf(APP_CONVERSATIONS_LIST_PINS_LINE);
+      const at = listPinsAt >= 0 ? listPinsAt : lines.indexOf(APP_CONVERSATIONS_PINS_LINE);
       if (at >= 0) {
-        lines.splice(at + 1, 0, APP_CONVERSATIONS_SEARCH_LINE.replace('PORT', String(port)));
+        lines.splice(at + 1, 0, fullSearchLine);
         content = lines.join('\n');
         patched = true;
         result.upgraded.push('CLAUDE.md: added the conversation search line');
-      }
-    }
-
-    // Meaning search (conversation-search §4): the keyword-only search line becomes the keyword-and-meaning line.
-    if (content.includes('/mobile/conversations/search') && !content.includes('mode=meaning')) {
-      const lines = content.split('\n');
-      const at = lines.findIndex((l) => l === APP_CONVERSATIONS_SEARCH_LINE_KEYWORD_ONLY.replace('PORT', String(port)));
-      if (at >= 0) {
-        lines[at] = APP_CONVERSATIONS_SEARCH_LINE.replace('PORT', String(port));
-        content = lines.join('\n');
-        patched = true;
-        result.upgraded.push('CLAUDE.md: the conversation search line now mentions meaning search');
       }
     }
 
@@ -14025,6 +14143,19 @@ The server runs the full test suite on the exact code a pull request would merge
       patched = true;
       result.upgraded.push('CLAUDE.md: added Local Verify peer-verifier awareness');
     }
+    const updatedPeerCapacity = content.replace(
+      /^(- (?:\*\*Peer verifiers \(a second machine\)\.\*\*|Local Verify peer verifiers:)[^\n]*?monitoring\.localVerify\.peers` \([^\n)]*?at most )2(\)[^\n]*)$/gm,
+      (_line, before: string, after: string) => (before + '3' + after)
+        .replace('Peer verifiers (a second machine)', 'Peer verifiers')
+        .replace(/a second machine can run single PR verifies the serving-lease holder hands it/i,
+          (old: string) => `${old.startsWith('A') ? 'Up' : 'up'} to three remote machines can each run one PR verification at a time`)
+        .replace('is the second verifier working?', 'is the peer verifier working?'),
+    );
+    if (updatedPeerCapacity !== content) {
+      content = updatedPeerCapacity;
+      patched = true;
+      result.upgraded.push('CLAUDE.md: documented the three-peer Local Verify limit');
+    }
     // local-verify-peer-works-through-restart (Visibility): the peer line in existing agents still says a
     // record needs "the same … lease epoch". Rewrite that one phrase; content-sniffed on the setting key.
     if (content.includes(LOCAL_VERIFY_PEERS_OLD_EPOCH_PHRASE) && !content.includes('monitoring.localVerify.peerWorksThroughRestart.enabled')) {
@@ -14032,11 +14163,31 @@ The server runs the full test suite on the exact code a pull request would merge
       patched = true;
       result.upgraded.push('CLAUDE.md: Local Verify peer line names the works-through-restart setting');
     }
+    if (content.includes('/local-verify') && !content.includes('monitoring.localVerify.smallPeerTrial')) {
+      content += '\n- Local Verify can give one normal pull request to a calibrated small Mac with one or two unit workers and one worker for each remaining suite. The coordinator and peer must share the measured monitoring.localVerify.smallPeerTrial policy. The peer stops when available memory reaches the floor or telemetry expires. Read its signed attempt receipt for elapsed time, peak memory and the reason it stopped.\n';
+      patched = true;
+      result.upgraded.push('CLAUDE.md: added small Mac verification trial awareness');
+    }
+    if (content.includes('calibrated small Mac with two unit workers and one worker for each remaining suite')) {
+      content = content.replace('calibrated small Mac with two unit workers', 'calibrated small Mac with one or two unit workers');
+      patched = true;
+      result.upgraded.push('CLAUDE.md: small Mac verification awareness names both worker settings');
+    }
+
     // local-verify merge-throughput overflow: a labelled PR is admitted past a full queue.
     if (content.includes('/local-verify') && !content.includes('Local Verify throughput overflow')) {
       content += '\n' + LOCAL_VERIFY_THROUGHPUT_OVERFLOW_CLAUDEMD_LINE + '\n';
       patched = true;
       result.upgraded.push('CLAUDE.md: added Local Verify merge-throughput overflow awareness');
+    }
+    const updatedOverflowCapacity = content.replace(
+      /^(- Local Verify throughput overflow:[^\n]*?)when the queue is full \(10\), up to 5 extra entries/gm,
+      '$1when the queue reaches its configured cap (default 10), up to 5 extra entries',
+    );
+    if (updatedOverflowCapacity !== content) {
+      content = updatedOverflowCapacity;
+      patched = true;
+      result.upgraded.push('CLAUDE.md: clarified the default Local Verify admission limit');
     }
     // local-verify fail-fast: a PR verify stops its other lanes once one lane has a real failure.
     if (content.includes('/local-verify') && !content.includes('monitoring.localVerify.failFast')) {
@@ -14055,6 +14206,13 @@ The server runs the full test suite on the exact code a pull request would merge
       content += '\n' + LOCAL_VERIFY_LANE_SHARDS_CLAUDEMD_LINE + '\n';
       patched = true;
       result.upgraded.push('CLAUDE.md: added Local Verify balanced-shards awareness');
+    }
+    const oldLaneShardsAwareness = /^(.*monitoring\.localVerify\.laneShards.*)1\.\.4 each(; read at each start.*)$/gm;
+    const updatedLaneShardsAwareness = content.replace(oldLaneShardsAwareness, '$1integration 1..5 and e2e 1..4$2');
+    if (updatedLaneShardsAwareness !== content) {
+      content = updatedLaneShardsAwareness;
+      patched = true;
+      result.upgraded.push('CLAUDE.md: updated Local Verify integration shard limit');
     }
     if (content.includes('/local-verify') && !content.includes('monitoring.localVerify.preflightMode')) {
       content += '\n' + LOCAL_VERIFY_PREFLIGHT_CLAUDEMD_LINE + '\n';
@@ -18764,13 +18922,24 @@ An agent created in a temporary folder (\`/tmp\`, \`/private/tmp\`, \`/var/folde
       hooks.SessionStart = [
         { matcher: 'startup', hooks: [sessionStartHook] },
         { matcher: 'resume', hooks: [sessionStartHook] },
-        { matcher: 'compact', hooks: [sessionStartHook] },
+        { matcher: 'compact', hooks: [{ ...sessionStartHook, timeout: COMPACT_SESSION_START_TIMEOUT_SECONDS }] },
       ];
       patched = true;
       result.upgraded.push('.claude/settings.json: added SessionStart hooks (startup/resume/compact)');
     } else {
       // Migrate existing session-start paths from flat to instar/ subdirectory
       this.migrateSettingsHookPaths(hooks.SessionStart as unknown[], result);
+      const groups = hooks.SessionStart as Array<{ matcher?: string; hooks?: Array<{ command?: string; timeout?: number }> }>;
+      for (const group of groups) {
+        if (group.matcher !== 'compact') continue;
+        for (const hook of group.hooks ?? []) {
+          if (hook.command === sessionStartHook.command && hook.timeout === sessionStartHook.timeout) {
+            hook.timeout = COMPACT_SESSION_START_TIMEOUT_SECONDS;
+            patched = true;
+            result.upgraded.push('.claude/settings.json: extended compaction recovery hook timeout');
+          }
+        }
+      }
     }
     {
       // context-budget-layered-summaries §9.2 rung 1: a `clear` matcher running
@@ -19951,6 +20120,10 @@ An agent created in a temporary folder (\`/tmp\`, \`/private/tmp\`, \`/var/folde
     } else {
       result.skipped.push('config.json: monitoring.idleKillVetoBackoff already present');
     }
+    if (migrateConfigLineStewardDefaults(config)) {
+      patched = true;
+      result.upgraded.push('config.json: Line Steward (monitoring.localVerify.selfHeal) defaults added; enabled follows the dev-agent gate');
+    }
 
     if (patched) {
       try {
@@ -20902,7 +21075,7 @@ An agent created in a temporary folder (\`/tmp\`, \`/private/tmp\`, \`/var/folde
    * Get the content of a named hook template.
    * Used by init.ts to share canonical hook content without duplication.
    */
-  getHookContent(name: 'signin-profile-guard' | 'telegram-origin-guard' | 'session-start' | 'clear-seed' | 'post-compact' | 'pre-compact-steer' | 'mcp-health-autorefresh' | 'compaction-recovery' | 'external-operation-gate' | 'deferral-detector' | 'analysis-paralysis-guard' | 'self-stop-guard' | 'standdown-guard' | 'fold-marker-guard' | 'slopcheck-guard' | 'post-action-reflection' | 'external-communication-guard' | 'scope-coherence-collector' | 'scope-coherence-checkpoint' | 'claim-intercept' | 'claim-intercept-response' | 'telegram-topic-context' | 'response-review' | 'stop-gate-router' | 'attribution-gate' | 'auto-approve-permissions' | 'skill-usage-telemetry' | 'build-stop-hook' | 'model-tier-skill-entry' | 'model-tier-reconciler' | 'completion-claim-observe'): string {
+  getHookContent(name: 'signin-profile-guard' | 'telegram-origin-guard' | 'session-start' | 'clear-seed' | 'post-compact' | 'pre-compact-steer' | 'mcp-health-autorefresh' | 'compaction-recovery' | 'external-operation-gate' | 'deferral-detector' | 'analysis-paralysis-guard' | 'self-stop-guard' | 'standdown-guard' | 'fold-marker-guard' | 'slopcheck-guard' | 'post-action-reflection' | 'external-communication-guard' | 'scope-coherence-collector' | 'scope-coherence-checkpoint' | 'pr-hand-lease-guard' | 'doorway-scan-guard' | 'claim-intercept' | 'claim-intercept-response' | 'telegram-topic-context' | 'response-review' | 'stop-gate-router' | 'attribution-gate' | 'auto-approve-permissions' | 'skill-usage-telemetry' | 'build-stop-hook' | 'model-tier-skill-entry' | 'model-tier-reconciler' | 'completion-claim-observe'): string {
     switch (name) {
       case 'signin-profile-guard': return signinProfileGuardHook();
       case 'telegram-origin-guard': return originToolGuardHook();
@@ -20923,6 +21096,8 @@ An agent created in a temporary folder (\`/tmp\`, \`/private/tmp\`, \`/var/folde
       case 'external-communication-guard': return this.getExternalCommunicationGuardHook();
       case 'scope-coherence-collector': return this.getScopeCoherenceCollectorHook();
       case 'scope-coherence-checkpoint': return this.getScopeCoherenceCheckpointHook();
+      case 'pr-hand-lease-guard': return this.getPrHandLeaseGuardHook();
+      case 'doorway-scan-guard': return this.getDoorwayScanGuardHook();
       case 'claim-intercept': return this.getClaimInterceptHook();
       case 'claim-intercept-response': return this.getClaimInterceptResponseHook();
       case 'telegram-topic-context': return this.getTelegramTopicContextHook();
@@ -22136,6 +22311,7 @@ for pattern in "rm -rf \\." "git push --force" "git push -f" "git reset --hard" 
   fi
 done
 
+${SQL_COMMAND_CONTEXT_CHECK}
 # SQL must look like a statement, not prose that merely names a keyword. Match
 # at input/statement start or immediately after a SQL-bearing quote/separator,
 # and require the following table/database identifier. Ambiguous statement
@@ -22149,6 +22325,10 @@ for sql_spec in \\
   pattern="\${sql_spec%%|*}"
   sql_pattern="\${sql_spec#*|}"
   if echo "\$INPUT" | grep -qE "\$sql_pattern"; then
+    if [ -z "\$SQL_LITERAL_DATA" ]; then
+      if sql_command_is_literal_data; then SQL_LITERAL_DATA=1; else SQL_LITERAL_DATA=0; fi
+    fi
+    if [ "\$SQL_LITERAL_DATA" = "1" ]; then continue; fi
     if [ "\$SAFETY_LEVEL" -eq 1 ]; then
       echo "BLOCKED: Potentially destructive command detected: \$pattern" >&2
       echo "Authorization required: Ask the user whether to proceed with this operation." >&2
@@ -22685,8 +22865,6 @@ if [ "\$PC_OK" = "1" ] && [ "\$PC_MODE" = "suppressed" ]; then
   exit 3
 fi
 
-if [ "\$PC_OK" != "1" ]; then
-# Older server: the two calls the hook always made.
 # Codex next-prompt seed (context-budget-layered-summaries §9.6): Codex has no
 # post-compaction seed hook, so on the first prompt after a detected compaction
 # the server returns the topic's verified standing packet, in its disclosure
@@ -22740,6 +22918,8 @@ if [ -n "\$CB_SEED_SHOWN" ]; then
   exit 0
 fi
 
+if [ "\$PC_OK" != "1" ]; then
+# Older server: the two calls the hook always made.
 # Fetch recent messages for this topic
 if [ -n "\$AUTH_TOKEN" ]; then
   RECENT_MSGS=\$(curl -s \\
@@ -23218,11 +23398,11 @@ fi
 CONFIG_FILE="\$INSTAR_DIR/config.json"
 if [ -f "\$CONFIG_FILE" ]; then
   PORT=\$(python3 -c "import json; print(json.load(open('\$CONFIG_FILE')).get('port', 4040))" 2>/dev/null || echo "4040")
-  HEALTH=\$(curl -s -o /dev/null -w "%{http_code}" "http://localhost:\${PORT}/health" 2>/dev/null)
+  HEALTH=\$(curl -s --max-time 2 -o /dev/null -w "%{http_code}" "http://localhost:\${PORT}/health" 2>/dev/null)
   if [ "\$HEALTH" = "200" ]; then
     echo ""
     echo "Instar server: RUNNING on port \${PORT}"
-    CAPS=\$(curl -s "http://localhost:\${PORT}/capabilities" 2>/dev/null)
+    CAPS=\$(curl -s --max-time 2 "http://localhost:\${PORT}/capabilities" 2>/dev/null)
     if echo "\$CAPS" | grep -q '"featureGuide"' 2>/dev/null; then
       echo ""
       echo "--- YOUR CAPABILITIES ---"
@@ -23269,10 +23449,10 @@ if [ -f "$INSTAR_DIR/config.json" ]; then
     if [ -z "\$AUTH_TOKEN" ]; then
       AUTH_TOKEN=\$(python3 -c "import json; v=json.load(open('$INSTAR_DIR/config.json')).get('authToken',''); print(v if isinstance(v, str) else '')" 2>/dev/null)
     fi
-    HEALTH=\$(curl -s -o /dev/null -w "%{http_code}" "http://localhost:\${PORT}/health" 2>/dev/null)
+    HEALTH=\$(curl -s --max-time 2 -o /dev/null -w "%{http_code}" "http://localhost:\${PORT}/health" 2>/dev/null)
     if [ "\$HEALTH" = "200" ]; then
       WM_QUERY=\$(python3 -c "import urllib.parse; print(urllib.parse.quote('compaction-recovery context-restoration'))" 2>/dev/null)
-      WORKING_MEM=\$(curl -s -H "Authorization: Bearer \${AUTH_TOKEN}" \
+      WORKING_MEM=\$(curl -s --max-time 2 -H "Authorization: Bearer \${AUTH_TOKEN}" \
         "http://localhost:\${PORT}/context/working-memory?prompt=\${WM_QUERY}&limit=6" 2>/dev/null)
       if [ -n "\$WORKING_MEM" ]; then
         WM_CONTEXT=\$(echo "\$WORKING_MEM" | python3 -c "
@@ -25320,17 +25500,27 @@ process.stdin.on('end', async () => {
     // only explicitly unambiguous reads bypass the API; an unknown verb must
     // reach the gate for the authoritative decision.
     const actionTokens = action.split('_').filter(Boolean);
-    const hasMutatingTail = actionTokens.slice(1).some(token =>
-      /^(delete|remove|trash|purge|destroy|drop|clear|send|create|post|write|add|insert|new|compose|publish|update|modify|edit|replace|patch|rename|move|change|set|toggle|enable|disable|revoke|archive|flush|wipe|expunge)$/.test(token)
+    // The actual verb may follow connector namespaces, in either __ or _ form.
+    // Whole-token matches are engine-neutral; compound mutations and execution stay governed.
+    // Only the observed GitHub alias has a flattened namespace; unknown direct verbs stay governed.
+    const hasMutatingPart = actionTokens.some(token =>
+      /^(delete|remove|trash|purge|destroy|drop|clear|send|create|post|write|add|insert|new|compose|publish|update|modify|edit|replace|patch|rename|move|change|set|toggle|enable|disable|revoke|archive|flush|wipe|expunge|push|comment|merge|execute|run|call|invoke|eval|evaluate)$/.test(token)
     );
+    const toolSegments = parts.slice(2);
+    const toolTokens = toolSegments[toolSegments.length - 1].split('_').filter(Boolean);
+    const readVerb = /^(get|list|search|fetch|check|read|view|describe|show|count|query|find|status)$/;
+    const verb = toolTokens[toolSegments.length === 1 && toolTokens[0] === 'github' ? 1 : 0] || '';
+    const isGithubPr = service === 'codex_apps' && /^(github_(create|update|merge)_pull_request)$/.test(action);
+    const mutationName = isGithubPr ? verb : '';
+    const deletePrefix = /^(delete|remove|trash|purge|destroy|drop|clear)/;
+    const writePrefix = /^(send|create|post|write|add|insert|new|compose|publish)/;
+    const modifyPrefix = /^(update|modify|edit|patch|rename|move|change|set|toggle|enable|disable)/;
     let mutability = 'modify';
-    if (/^(delete|remove|trash|purge|destroy|drop|clear)/.test(action)) {
+    if (deletePrefix.test(action) || deletePrefix.test(mutationName)) {
       mutability = 'delete';
-    } else if (/^(send|create|post|write|add|insert|new|compose|publish)/.test(action)) {
+    } else if (writePrefix.test(action) || writePrefix.test(mutationName)) {
       mutability = 'write';
-    } else if (/^(update|modify|edit|patch|rename|move|change|set|toggle|enable|disable)/.test(action)) {
-      mutability = 'modify';
-    } else if (!hasMutatingTail && /^(get|list|search|fetch|check|read|view|describe|show|count|query|find|status)(?:_|$)/.test(action)) {
+    } else if (!modifyPrefix.test(action) && !hasMutatingPart && readVerb.test(verb)) {
       mutability = 'read';
     }
 
@@ -25361,9 +25551,13 @@ process.stdin.on('end', async () => {
     // Typing into or filling a browser form can be signing in, which never inherits a legacy grant
     // (decision 15): when the server cannot judge it, it does not pass.
     const maySignIn = service === 'playwright' && (action === 'browser_type' || action === 'browser_fill_form');
+    // PR creation needs live policy reconciliation and PR merge has an approval floor.
+    const requiresLivePrAdmission = isGithubPr;
     const passesWhenUnreachable = () => !journeyImported
-      || (!maySignIn && mutability === 'read' && (serviceAllLegacy || readNames.includes(toolName)))
-      || (!maySignIn && legacyKinds.includes(service + '.' + mutability));
+      || (!maySignIn && !requiresLivePrAdmission && (
+        (mutability === 'read' && (serviceAllLegacy || readNames.includes(toolName)))
+        || legacyKinds.includes(service + '.' + mutability)
+      ));
 
     // Read operations fast-path (today's behaviour, and services whose kinds are all legacy).
     if (mutability === 'read' && (!journeyImported || serviceAllLegacy || readNames.includes(toolName))) {
@@ -25372,9 +25566,11 @@ process.stdin.on('end', async () => {
 
     // Classify reversibility
     let reversibility = 'reversible';
-    if (/^(send|publish|post|destroy|purge|drop)/.test(action)) {
+    const irreversiblePrefix = /^(send|publish|post|destroy|purge|drop)/;
+    const partialPrefix = /^(delete|remove|trash)/;
+    if ((isGithubPr && action === 'github_merge_pull_request') || irreversiblePrefix.test(action) || irreversiblePrefix.test(mutationName)) {
       reversibility = 'irreversible';
-    } else if (/^(delete|remove|trash)/.test(action)) {
+    } else if (partialPrefix.test(action) || partialPrefix.test(mutationName)) {
       reversibility = 'partially-reversible';
     }
 

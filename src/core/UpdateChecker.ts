@@ -12,6 +12,8 @@
  */
 
 import { execFile, spawn } from 'node:child_process';
+import { versionAtLeast } from './poolSignedReads.js';
+import { belowFence, lastVerifiedFenceAt } from './identityBuildFence.js';
 import os from 'node:os';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -176,12 +178,40 @@ export class UpdateChecker {
     return this.applySelectedUpdate(await this.check());
   }
 
+  /**
+   * Install EXACTLY one registry release, `instar@<version>` (spec
+   * docs/specs/test-machine-version-self-heal.md B3): never "latest", never a local tarball.
+   * Every normal step stays: the identity build fence (`belowFence`, the real install floor),
+   * `validateCandidate`, the rollback point, migrations and the restart handshake. A downgrade
+   * passes only the fence check here; whether the target is the lead's advertised running
+   * version is the caller's rule (the route and the steward enforce it). `updateAvailable` is
+   * forced true so a version equal to the one on disk still re-installs and restarts (the
+   * running process may be older than the disk).
+   */
+  async installExactVersion(version: string): Promise<UpdateResult> {
+    if (!/^\d+\.\d+\.\d+$/.test(version)) throw new Error('installExactVersion: expected a release version like 1.3.2133');
+    return this.applySelectedUpdate({
+      currentVersion: this.getInstalledVersion(), latestVersion: version,
+      updateAvailable: true, checkedAt: new Date().toISOString(),
+    });
+  }
+
   private async applySelectedUpdate(info: UpdateInfo, localTarball?: string): Promise<UpdateResult> {
     // An explicit installer can run from a build checkout for a different
     // agent. Its module version is not the version being replaced.
     const previousVersion = localTarball
       ? this.getShadowInstalledVersion() ?? this.getInstalledVersion()
       : this.getInstalledVersion();
+    // identity-security piece 2c §4: after enrolment, never install a version below the minimum build.
+    const fencedInstall = belowFence(info.latestVersion, lastVerifiedFenceAt(this.stateDir));
+    // Only a true downgrade is refused (against the agent's own installed version, which for a local tarball is the
+    // shadow install, not this installer module): a machine already below the fence may still move forward.
+    if (fencedInstall.refused && !versionAtLeast(info.latestVersion, previousVersion)) {
+      const current = previousVersion;
+      return {
+        success: false, previousVersion: current, newVersion: current, message: `Install refused: v${info.latestVersion} is older than this agent's minimum build (${fencedInstall.needed}), which its owner set when enrolling. The owner can lower it first.`, restartNeeded: false, healthCheck: 'skipped',
+      } as UpdateResult;
+    }
 
     // Check what the registry has. Note: even if getInstalledVersion() returns
     // the latest (e.g., after a previous install updated files in place),
@@ -516,6 +546,18 @@ export class UpdateChecker {
     }
 
     const currentVersion = this.getInstalledVersion();
+    // identity-security piece 2c §4: after enrolment, never roll back below the minimum build. The caller gets
+    // one plain refusal; lowering the fence first (an owner decision) is the way back.
+    const fence = lastVerifiedFenceAt(this.stateDir);
+    const fenced = belowFence(rollbackInfo.previousVersion, fence);
+    if (fenced.refused) {
+      return {
+        success: false,
+        previousVersion: currentVersion,
+        restoredVersion: currentVersion,
+        message: `Rollback refused: v${rollbackInfo.previousVersion} is older than this agent's minimum build (${fenced.needed}), which its owner set when enrolling. The owner can lower it first.`,
+      };
+    }
     const lifecycleFloor = path.join(this.stateDir, 'state', 'codex-lifecycle-downgrade-floor.json');
     if (fs.existsSync(lifecycleFloor)) {
       return {

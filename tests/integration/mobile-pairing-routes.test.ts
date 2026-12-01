@@ -8,6 +8,7 @@ import request from 'supertest';
 import { authMiddleware } from '../../src/server/middleware.js';
 import { MobilePairingService, mountPublicMobilePairingRoutes, createMobilePairingRouter, deviceAuthenticator, type MobilePairingDeps } from '../../src/server/mobilePairingRoutes.js';
 import { canonicalString } from '../../src/core/MobileDeviceKeys.js';
+import { exactStopPhrases } from '../../src/core/MessageSentinel.js';
 import { makeDevice } from '../helpers/mobileDevice.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 import type { InstarConfig } from '../../src/core/types.js';
@@ -145,12 +146,17 @@ describe('mobile pairing routes', () => {
     const ctx = setup();
     const { dev, deviceId } = await pairDevice(ctx);
     expect((await signed(ctx.app, dev, deviceId, 'GET', '/sessions')).status).toBe(401); // pending: not allowed yet
-    expect((await signed(ctx.app, dev, deviceId, 'GET', '/mobile/device')).body.status).toBe('pending');
+    const pendingStatus = (await signed(ctx.app, dev, deviceId, 'GET', '/mobile/device')).body;
+    expect(pendingStatus.status).toBe('pending');
+    expect(pendingStatus.stopPhrases).toBeUndefined(); // only an approved phone gets the stop list
     expect((await request(ctx.app).post('/mobile/device/confirm').set('Authorization', 'Bearer tok-1').send({ code: codeFrom(ctx.dms[0]) })).status).toBe(403);
     const ok = await signed(ctx.app, dev, deviceId, 'POST', '/mobile/device/confirm', { code: codeFrom(ctx.dms[0]) });
     expect(ok.status).toBe(200);
     expect(ok.body.status).toBe('active');
     expect((await signed(ctx.app, dev, deviceId, 'POST', '/mobile/device/confirm', { code: '000000' })).body.status).toBe('active'); // retry is a no-op
+    // The approved phone reads the server's canonical exact stop set, the same one stop admission uses.
+    expect((await signed(ctx.app, dev, deviceId, 'GET', '/mobile/device')).body.stopPhrases).toEqual([...exactStopPhrases()]);
+    expect(exactStopPhrases()).toContain('stop');
     expect((await signed(ctx.app, dev, deviceId, 'GET', '/sessions')).status).toBe(200);
     expect((await signed(ctx.app, dev, deviceId, 'GET', '/topic/list')).status).toBe(200); // conversation recency for the app
     expect((await signed(ctx.app, dev, deviceId, 'GET', '/mobile/pairing-codes')).status).toBe(403); // not on the allowlist

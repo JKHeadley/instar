@@ -1,0 +1,61 @@
+{
+  "ts": "2026-11-30T23:31:43.362Z",
+  "slug": "studio-test-runner-false-storm",
+  "headCommit": "e8268d6b78c62b18dea8201a69ea3d0418f5935b",
+  "suggestedTier": 1,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 1,
+  "loc": 6,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/core/hostTestRunnerSemaphore.ts"
+    ],
+    "addedLines": 6,
+    "deletedLines": 0
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Corrects a narrow misclassification within the existing fallback. A revert fully restores the previous behavior.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-11-30T23-29-42-052Z-studio-test-runner-false-storm-d8fa49e1.json",
+      "hash": "b2740b29edd3df1d22bcd99dba113d9b6a8335a3",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/studio-test-runner-false-storm.md",
+      "hash": "993228d350d189a13196d1122440ca759de339cb",
+      "stagedHash": "993228d350d189a13196d1122440ca759de339cb"
+    },
+    "spec": null,
+    "template": "a33b7e354c2b936bb350305efddc4de1f6e1d658",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing"
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/core/hostTestRunnerSemaphore.ts",
+        "added": 6,
+        "deleted": 0,
+        "baseBlob": "ae700e40c86159d27202af7783fc73655d995b23",
+        "stagedBlob": "fbb77cce4794a4124e5b88ff42d536f9ff3c1c04"
+      }
+    ]
+  }
+}

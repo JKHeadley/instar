@@ -1,0 +1,21 @@
+{
+  "version": 2,
+  "slug": "sync-call-recorder",
+  "sessionId": "95a4f6a8-23db-43dd-a5af-f5e60e45f32d",
+  "timestamp": "2026-11-30T03:37:58.925Z",
+  "artifactPath": "upgrades/side-effects/sync-call-recorder.md",
+  "artifactSha256": "094599175d60277d50c5e1122134ee3204aa588a7ad856905fe36bcdce20371a",
+  "coveredFiles": [
+    "docs/specs/sync-call-recorder.eli16.md",
+    "src/monitoring/SyncCallRecorder.ts",
+    "tests/unit/SyncCallRecorder.test.ts",
+    "upgrades/side-effects/sync-call-recorder.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "review round 2 on a signal-only diagnostic: fixed program-name list, no command-line parsing, cross-copy wrap marker",
+  "eli16Path": "docs/specs/sync-call-recorder.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/sync-call-recorder.md",
+  "secondPass": "not-required",
+  "reviewerConcurred": null
+}
