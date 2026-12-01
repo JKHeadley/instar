@@ -14,6 +14,8 @@ import {
 import { CredentialSweepRunner } from '../../src/core/credentialSweepRunner.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 import { CREDENTIAL_REMOVED_MARKER } from '../../src/messaging/outbound-credential-guard.js';
+// Static import: loading routes takes more than the push config's 10 s per-test limit when cold, so load it while collecting.
+import { PATCHABLE_CONFIG_KEYS } from '../../src/server/routes.js';
 
 const gh = 'ghp_' + 'x'.repeat(36);
 const pem = '-----BEGIN PRIVATE KEY-----\n' + 'A'.repeat(64) + '\n' + 'B'.repeat(64) + '\n-----END PRIVATE KEY-----';
@@ -365,8 +367,7 @@ describe('SEC-164 1d: wiring', () => {
     expect(src).toContain('this.credentialSweeper?.stop();');
     expect(read('src/server/routes.ts')).toContain("router.get('/credential-scrub', (_req, res) => {");
   });
-  it('the settings API cannot change security.credentialScrub (security is not a patchable block)', async () => {
-    const { PATCHABLE_CONFIG_KEYS } = await import('../../src/server/routes.js');
+  it('the settings API cannot change security.credentialScrub (security is not a patchable block)', () => {
     expect(PATCHABLE_CONFIG_KEYS.has('security')).toBe(false);
   });
 });
