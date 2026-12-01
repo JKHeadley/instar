@@ -1,3 +1,4 @@
+// Governed by: Know Your Principal — An Unverified Identity Is a Guess
 import type { Request } from 'express';
 import { deviceKeyHashOf } from '../core/AppRecordSignatures.js';
 import { deviceKeyOf, isBrowserDevice } from '../core/MobileDeviceKeys.js';
