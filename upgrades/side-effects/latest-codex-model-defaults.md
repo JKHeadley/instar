@@ -1,11 +1,11 @@
 # Side-effects review for latest Codex model defaults
 
-The launch and topic-profile paths resolve a family selector against the reviewed package manifest. The authenticated config API validates model selectors, merges sibling entries, and publishes the new runtime value after saving it to disk.
+The launch and topic-profile paths resolve a family selector against the reviewed package manifest. The server loads operator-configured pins at startup. SEC-151 continues to reserve this setting for operator config file edits.
 
 ## Decision points
 
 - Model selection preserves caller and topic model precedence. The selector orders recognized release IDs numerically and gives the result to the existing compatibility and quota policies.
-- Authenticated config writes refuse invalid or unavailable selectors. Published launch defaults and stale-pin warnings have no running-session authority.
+- The generic bearer config API refuses writes to this setting under SEC-151. Published launch defaults and stale-pin warnings have no running-session authority.
 
 ## Over-block and under-block
 
@@ -17,11 +17,11 @@ The packaged reviewed list is the selection authority. The probe output and stal
 
 ## Interactions
 
-The topic profile and interactive and headless launch paths resolve the current configuration. The existing CLI compatibility check and account quota policy still apply. A saved config update takes effect on the next launch. The new code neither starts scheduled probes nor changes the lifecycle of an existing session.
+The topic profile and interactive and headless launch paths resolve the current configuration. The existing CLI compatibility check and account quota policy still apply. The server loads saved config on startup and applies it to new launches. The new code neither starts scheduled probes nor changes the lifecycle of an existing session.
 
 ## External and operator surfaces
 
-The profile API and dashboard can report the resolved default. A new launch can select a newer reviewed model. The release default is shared by equivalent releases and topic pins follow the existing transfer path. The configuration write remains scoped to its receiving machine.
+The profile API and dashboard can report the resolved default. A new launch can select a newer reviewed model. The release default is shared by equivalent releases and topic pins follow the existing transfer path. The operator config override applies to the machine where it is saved.
 
 ## Rollback and verification
 

@@ -32,14 +32,6 @@ function resolveSelector(selector: string): string | undefined {
   return family ? newestCodexFamilyModel(family) : undefined;
 }
 
-export function validFrameworkModelDefaults(value: unknown): boolean {
-  return !!value && typeof value === 'object' && !Array.isArray(value)
-    && Object.entries(value).every(([framework, model]) =>
-      typeof model === 'string' && model.trim().length > 0
-      && (framework !== CODEX_CLI_FRAMEWORK || !model.startsWith('latest:') || !!resolveSelector(model)),
-    );
-}
-
 function codexModels(): readonly string[] {
   if (reviewedCodexModels) return reviewedCodexModels;
   try {

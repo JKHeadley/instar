@@ -2,7 +2,7 @@
 
 ## What Changed
 
-New Codex sessions can follow the latest reviewed model in the Sol or Astra family. Sol is the built-in choice. A saved exact model keeps its priority, and the server logs a warning when a newer reviewed model in that family is available. Changes to the saved default apply to new launches on the receiving computer as soon as the configuration is saved. Existing CLI compatibility and account quota checks still apply.
+New Codex sessions can follow the latest reviewed model in the Sol or Astra family. Sol is the built-in choice. A saved exact model keeps its priority, and the server logs a warning when a newer reviewed model in that family is available. The server loads the operator’s saved defaults at startup for future launches on that computer. Existing CLI compatibility and account quota checks still apply.
 
 ## What to Tell Your User
 
@@ -14,8 +14,8 @@ New Codex conversations follow the newest reviewed Sol model by default. Choose 
 | --- | --- |
 | Follow a reviewed Codex model family | Use `latest:sol` or `latest:astra` under `sessions.frameworkDefaultModels`. |
 | Keep a specific default model | Enter its exact model ID. The server logs stale-pin warnings. |
-| Apply a default without restarting the server | Save the model default through the authenticated config API for that computer. |
+| Configure a machine-specific default | Save the default in that computer’s operator config file and restart the server. |
 
 ## Evidence
 
-Focused model selection, machine coherence, awareness, route integration and lifecycle checks passed. The authenticated lifecycle checks cover live config updates, sibling pins, overlapping writes and failed persistence. Full exact-head verification remains with the release verifier.
+Focused model selection, machine coherence, awareness, route integration and lifecycle checks passed. The authenticated lifecycle checks cover operator-configured defaults, sibling pins and rejected bearer writes. Full exact-head verification remains with the release verifier.

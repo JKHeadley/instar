@@ -6,4 +6,4 @@ This change lets the default name a model family. On each new launch, Instar loo
 
 A separate change would add a daily check that records what the installed tools can reach. The check would run as a script without starting an AI conversation and keeps its observations on the machine. Those observations cannot change the reviewed list. Existing disabled jobs would keep that setting.
 
-The configuration command applies to the computer that receives it. Conversations already in progress keep their current model. Updating one safely would require Instar to know whether the conversation inherited the moving default, which model the running process is actually using, and whether restarting it would interrupt work or message delivery.
+An operator sets the default in that computer’s local config file. On startup, the server loads it for future launches. Conversations already in progress keep their current model. Updating one safely would require Instar to know whether the conversation inherited the moving default, which model the running process is actually using, and whether restarting it would interrupt work or message delivery.

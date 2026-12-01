@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { newestCodexFamilyModel, resolveFrameworkModelDefault, validFrameworkModelDefaults } from '../../src/core/frameworkModelDefaults.js';
+import { newestCodexFamilyModel, resolveFrameworkModelDefault } from '../../src/core/frameworkModelDefaults.js';
 
 describe('framework model defaults', () => {
   it('resolves a family from the packaged registry', () => {
@@ -19,10 +19,7 @@ describe('framework model defaults', () => {
     expect(resolveFrameworkModelDefault('claude-code', undefined)).toBeUndefined();
   });
 
-  it('rejects malformed edits and uses the built-in balanced model for an invalid saved selector', () => {
-    expect(validFrameworkModelDefaults({ 'codex-cli': 'latest:sol', 'pi-cli': 'openai/gpt-5.5' })).toBe(true);
-    expect(validFrameworkModelDefaults({ 'codex-cli': 'latest:luna' })).toBe(false);
-    expect(validFrameworkModelDefaults({ 'codex-cli': 42 })).toBe(false);
+  it('uses the built-in balanced model for an invalid saved selector', () => {
     expect(resolveFrameworkModelDefault('codex-cli', 'latest:unsupported')).toBe('gpt-6.2-sol');
     expect(resolveFrameworkModelDefault('pi-cli', 'latest:vendor-model')).toBe('latest:vendor-model');
   });
@@ -38,12 +35,10 @@ describe('framework model defaults', () => {
     });
 
     try {
-      const { resolveFrameworkModelDefault: resolve, validFrameworkModelDefaults: validate } = await import('../../src/core/frameworkModelDefaults.js');
+      const { resolveFrameworkModelDefault: resolve } = await import('../../src/core/frameworkModelDefaults.js');
       expect(resolve('codex-cli', 'latest:sol')).toBe('gpt-6.2-sol');
       expect(resolve('codex-cli', 'latest:astra')).toBe('gpt-6.2-sol');
       expect(resolve('codex-cli', 'gpt-6.1-sol')).toBe('gpt-6.1-sol');
-      expect(validate({ 'pi-cli': 'openai/gpt-5.5' })).toBe(true);
-      expect(validate({ 'codex-cli': 'latest:astra' })).toBe(false);
     } finally {
       vi.doUnmock('node:fs');
       vi.resetModules();
