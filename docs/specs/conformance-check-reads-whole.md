@@ -4,13 +4,14 @@ slug: "conformance-check-reads-whole"
 author: "echo"
 parent-principle: "Never Silently Cut the Data a Decision Depends On"
 eli16-overview: "conformance-check-reads-whole.eli16.md"
-approved: true
-approved-by: "echo (agent self-approval under Approval Only Where Required: touches neither docs/STANDARDS-REGISTRY.md nor .github/CODEOWNERS; converged at the Tier 1 cap, 2026-11-27, report docs/specs/reports/conformance-check-reads-whole-convergence.md; owner of the fix: Chief of Staff message ecfdbfb4)"
-review-convergence: "2026-11-28T00:35:38.220Z"
+review-convergence: "2026-12-01T19:05:54.647Z"
 review-iterations: 3
-review-completed-at: "2026-11-28T00:35:38.220Z"
+review-completed-at: "2026-12-01T19:05:54.647Z"
 review-report: "docs/specs/reports/conformance-check-reads-whole-convergence.md"
+related-work-review-sha256: e8499097517de2cf85e501bec7451493bda65943a19de4f733e0671a25a498da
 cross-model-review: "codex-cli:gpt-6.2-astra"
+approved: true
+approved-by: "echo (agent self-approval of the independently reviewed related-work amendment on December 1, 2026. The original report retains the prior Tier 1 convergence cap and advisory findings.)"
 ---
 
 # The constitution check reads a spec whole, or says it did not check
@@ -121,3 +122,125 @@ The new ledger state (`degradeReason`, `runsOfThisText`, `earlierTexts`, `priorV
 ## Open questions
 
 *(none)*
+
+## Related work
+
+```related-work-json
+{
+  "observedAt": "2026-12-01T18:56:59Z",
+  "paths": [
+    "src/core/reviewers/standards-conformance.ts",
+    "src/server/specReviewRoutes.ts",
+    "src/core/PostUpdateMigrator.ts"
+  ],
+  "keywords": [
+    "spec",
+    "constitution",
+    "conformance",
+    "related work"
+  ],
+  "semanticScope": "Existing spec conformance reviewer, related-work review gates and installed migration paths.",
+  "mergedLookbackHours": 168,
+  "sources": {
+    "open-projects": {
+      "coverage": "partial",
+      "evidence": "Queried native projects endpoint, which returned 28 records, and checked the active Constitutional Alignment project charter.",
+      "locator": "evidence:pr4030-native-project-survey",
+      "matchCount": 2,
+      "matches": [
+        {
+          "ref": "Design Standards",
+          "decision": "reuse",
+          "reason": "Use the existing spec review process and lessons-aware lens."
+        },
+        {
+          "ref": "Constitutional Alignment",
+          "decision": "extend",
+          "reason": "The decision-document milestone can consume the existing conformance check with its explicit not-checked state."
+        }
+      ],
+      "limit": "Title screening on the native list and the current project charter; it cannot prove that every project handoff was indexed."
+    },
+    "open-specs": {
+      "coverage": "partial",
+      "evidence": "Searched tracked spec filenames and inspected the five matching designs, including shipped predecessors already on main.",
+      "locator": "repo:docs/specs/conformance-gate-timeout.md",
+      "matchCount": 5,
+      "matches": [
+        {
+          "ref": "docs/specs/conformance-gate-timeout.md",
+          "decision": "extend",
+          "reason": "Keep its route budget and report a check that did not complete."
+        },
+        {
+          "ref": "docs/specs/spec-related-work-preflight.md",
+          "decision": "reuse",
+          "reason": "Keep its independent related-work preflight and installed migration."
+        },
+        {
+          "ref": "docs/specs/spec-approval-constitution-check.md (#3194)",
+          "decision": "extend",
+          "reason": "Keep the existing approval ledger and delivery gate. Extend its records with an explicit not-checked outcome."
+        },
+        {
+          "ref": "docs/specs/standards-conformance-gate.md (#373)",
+          "decision": "reuse",
+          "reason": "Keep the existing advisory reviewer and its rule registry. Change how much input reaches it and how incomplete judgment is reported."
+        },
+        {
+          "ref": "docs/specs/spec-fixed-limit-review.eli16.md (#2892)",
+          "decision": "reuse",
+          "reason": "Keep its Judgment Within Floors instruction and reviewer lenses. A request that cannot fit the existing transport or model context reports that it could not be checked."
+        }
+      ],
+      "limit": "Tracked and open spec title screening for conformance, related work and constitutional reviews. Full text across unrelated specs was not searched."
+    },
+    "open-prs": {
+      "coverage": "partial",
+      "evidence": "GitHub open pull request title searches for constitution and conformance found #4030, #4148 and #3362.",
+      "locator": "https://github.com/JKHeadley/instar/pull/4030",
+      "matchCount": 2,
+      "matches": [
+        {
+          "ref": "JKHeadley/instar#4148",
+          "decision": "reuse",
+          "reason": "Its design-composition practice governs the related-work section; it does not change reviewed spec transport."
+        },
+        {
+          "ref": "JKHeadley/instar#3362",
+          "decision": "set-aside",
+          "reason": "Its model selection design does not replace the conformance route or its result contract."
+        }
+      ],
+      "limit": "Title search only. #4030 is this change and is excluded from the related match count."
+    },
+    "recently-merged-prs": {
+      "coverage": "partial",
+      "evidence": "GitHub merged pull request title search for spec over the last seven days surfaced #3787 and the meeting-transcript spec among six results.",
+      "locator": "https://github.com/JKHeadley/instar/pull/3787",
+      "matchCount": 2,
+      "matches": [
+        {
+          "ref": "JKHeadley/instar#3787",
+          "decision": "reuse",
+          "reason": "Preserve the spec-related-work skill block and its migration alongside this PR’s separate not-checked amendment."
+        },
+        {
+          "ref": "JKHeadley/instar#3347",
+          "decision": "set-aside",
+          "reason": "Its meeting-transcript design exposed the long-spec failure; it does not implement the shared review fix."
+        }
+      ],
+      "limit": "Title filter for spec; incidental implementation PRs with unrelated titles may be absent."
+    },
+    "project-registry": {
+      "coverage": "partial",
+      "evidence": "Checked the local project registry and current project charter. The registry held one agent-level echo entry.",
+      "locator": "evidence:pr4030-project-registry-and-charter",
+      "matchCount": 0,
+      "matches": [],
+      "limit": "The local project registry inventories agent roots and cannot by itself enumerate all active projects."
+    }
+  }
+}
+```

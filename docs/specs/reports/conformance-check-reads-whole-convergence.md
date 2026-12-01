@@ -85,3 +85,11 @@ Round dispositions are in the working notes kept with this report (`r1-findings.
 ## Convergence verdict
 
 Converged at the round cap (3 of 3). The six internal lenses converge with no design finding; the cross-model pass's round-3 points were corrected in the text after the round and are listed above. No safety, security or data-loss finding remains. The check ran, whole and not degraded, every round. The spec is the agent's to approve: it changes neither the constitution nor a protected path.
+
+## December 1 related-work review
+
+related-work-review-sha256: e8499097517de2cf85e501bec7451493bda65943a19de4f733e0671a25a498da
+
+An independent Codex reviewer identified three missing predecessors. The survey now names the approval ledger and gate (#3194), the advisory reviewer (#373), and the fixed-limit review policy (#2892). The reviewer concurred on the digest above after those additions and noted that the private project survey was outside their visibility. The added survey records its coverage limits.
+
+The live Standards-Conformance Gate ran on the updated text and returned nine advisory flags. They concern the existing ledger budget and retention, review and fit time reserves, draft identity, offline peer visibility, per-run attribution, Gemini transport and follow-through, and the original convergence cap. The related-work amendment changes none of those design decisions. This review records the related-work evidence against the exact amended body and preserves the original report's account of convergence at the cap.
