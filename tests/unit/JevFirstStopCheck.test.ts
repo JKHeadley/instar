@@ -137,6 +137,21 @@ describe('stop-check point', () => {
     expect(s).not.toContain('AAAAAAAA');
   });
 
+  it('a turn clipped at the route limit keeps its [clipped] marker and drops the token fragment', () => {
+    // The route cuts each turn to 2,000 chars; here exactly "sk-li" survives the cut.
+    const text = ('x '.repeat(994) + 'Bearer sk-live-SECRETTOKENVALUE1234567890').slice(0, 2_000);
+    expect(text.endsWith('Bearer sk-li')).toBe(true);
+    const s = stopCheckState({ stopReason: 'done', recentTurns: [{ source: 'agent', text }] });
+    const turn = s.split('\n').find((l) => l.startsWith('[agent] '))!;
+    expect(turn.endsWith('[clipped]')).toBe(true);
+    expect(turn.length - '[agent] '.length).toBeLessThanOrEqual(2_000);
+    expect(s).not.toContain('sk-li');
+    // A turn under the limit is not marked.
+    const short = stopCheckState({ stopReason: 'done', recentTurns: [{ source: 'agent', text: 'all done here' }] });
+    expect(short).toContain('[agent] all done here');
+    expect(short).not.toContain('[clipped]');
+  });
+
   it('maps the incumbent to allow=yes and keeps its three-way label', () => {
     expect(stopCheckFallbackAnswer(ALLOW)).toMatchObject({ answer: true, detail: { incumbent: 'allow', rule: 'U_LEGIT_COMPLETION' } });
     expect(stopCheckFallbackAnswer(ESCALATE)).toMatchObject({ answer: false, detail: { incumbent: 'escalate' } });

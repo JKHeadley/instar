@@ -123,3 +123,12 @@ The feature-ladder entry intelligence.jevFirstStopCheck carried a tracking.plan 
 
 - Over-block, under-block, authority, interactions, external surfaces, multi-machine posture: no change; this is registry data read by the maturation ladder only, and the check stays shadow-only.
 - Rollback: revert this commit; the plan text returns and the rule test refuses again.
+
+## Follow-on fix, 30 Nov 2026: the [clipped] marker survives the final cut
+
+A turn the route clipped at 2,000 characters gets its trailing partial token replaced by [clipped] before scrubbing (so a token fragment too short for any credential pattern never reaches Jev). Replacing a short fragment (for example sk-li) with the 9-character marker pushed the turn over 2,000 characters, and the final cut then removed the marker itself. The fragment was already gone, so nothing leaked, but the integration test tests/integration/jev-first-stop-check-route.test.ts (first run at push, 30 Nov 16:17) failed on the missing marker. scrubThenCut now shortens the scrubbed text before the marker instead of cutting the marker; cutting after the scrub cannot expose a secret. New unit case in tests/unit/JevFirstStopCheck.test.ts.
+
+- Over-block: none; only the clipped turn's text before the marker loses up to 9 characters.
+- Under-block: none added; the scrub still runs on the whole field first.
+- Authority, interactions, external surfaces, multi-machine posture: unchanged; shadow only.
+- Rollback: revert this commit.

@@ -39,13 +39,25 @@ const STOP_CHECK_MODEL = 'jev-1.13.0';
  * complete-pattern matchers would miss. A field too large to scrub safely is
  * withheld by the scrubber itself.
  */
+const CLIPPED_MARK = '[clipped]';
+
 function scrubThenCut(text: unknown, maxChars: number, clippedAt?: number): string {
   let raw = typeof text === 'string' ? text : String(text ?? '');
   // A field the route already clipped may end in the first characters of a
   // token, too short for any credential pattern to match: drop that trailing run.
-  if (clippedAt !== undefined && raw.length >= clippedAt) raw = raw.replace(/\S+$/, '[clipped]');
+  const clipped = clippedAt !== undefined && raw.length >= clippedAt;
+  if (clipped) raw = raw.replace(/\S+$/, CLIPPED_MARK);
   const scrubbed = scrubForStore(withholdUnterminatedKeyBlock(raw));
-  return scrubbed.error ? '[withheld: unscrubbable]' : scrubbed.text.slice(0, maxChars);
+  if (scrubbed.error) return '[withheld: unscrubbable]';
+  const out = scrubbed.text;
+  if (out.length <= maxChars) return out;
+  // The marker can push a field at the limit over it; shorten the text before
+  // the marker instead of cutting the marker off. Cutting after the scrub
+  // cannot expose a secret, only shorten already-scrubbed text.
+  if (clipped && out.endsWith(CLIPPED_MARK)) {
+    return out.slice(0, maxChars - CLIPPED_MARK.length) + CLIPPED_MARK;
+  }
+  return out.slice(0, maxChars);
 }
 
 /**

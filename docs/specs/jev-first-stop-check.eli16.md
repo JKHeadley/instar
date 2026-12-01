@@ -33,3 +33,5 @@ Nothing. This is a reversible shadow measurement on development agents only.
 ## Note, 30 Nov 2026
 
 The feature-ladder entry for this check had a tracking plan of 424 characters, over the registry's 400-character limit, so the pre-push rule test refused it. The plan was shortened to 399 characters with the same meaning: the same promotion bar, the same independent judge, the same evidence log. Nothing about how the check behaves changed.
+
+A second fix the same day: the route cuts each message it passes on at 2,000 characters, and the check replaces any half-cut word at the end with the word "[clipped]" so no piece of a password or key can slip through. The final length cut was trimming that marker back off. The cut now shortens the text before the marker instead, and a test covers exactly that case.
