@@ -168,3 +168,12 @@ still return without waiting for submit. The unchanged lifecycle test
 checks that the fresh bootstrap row is dispatched before binding its
 rollout at offset zero. Reverting this correction would restore the
 early-return race and would require no stored-data repair.
+
+### December 1 source-level test guards
+
+The shared verifier found two assertions tied to the old source layout.
+The paste test now checks the same timing in milliseconds. The bootstrap
+test checks provenance on both direct injection sites and counts the three
+callers of the shared bootstrap helper. These changes affect test coverage
+only. They alter no runtime decision, external surface, machine state or
+data layout. Reverting them restores the stale assertions.
