@@ -114,7 +114,8 @@ describe('suggestion decisions — alive on the production init path', () => {
     const src = fs.readFileSync(path.join(ROOT, 'src/commands/server.ts'), 'utf-8');
     expect(src).toContain('replicatedKindRegistry.register(SUGGESTION_DECISIONS_KIND_REGISTRATION)');
     expect(src).toContain('const _suggestionDecisionsOn = !!coherenceJournal && _stateSyncStoresBase?.conversationGraphSuggestions?.enabled !== false;');
-    expect(src).toContain('if (_suggestionDecisionsOn) s = { ...s, conversationGraphSuggestions: { enabled: true } };');
+    expect(fs.readFileSync(path.join(ROOT, 'src/core/resolveStateSyncStores.ts'), 'utf-8')).toContain('if (_suggestionDecisionsOn) s = { ...s, conversationGraphSuggestions: { enabled: true } };');
+    expect(src.slice(src.indexOf('= resolveFinalStateSyncStores({'), src.indexOf('});', src.indexOf('= resolveFinalStateSyncStores({')))).toContain('_suggestionDecisionsOn');
     expect(src).toContain("if (kind === 'conversation-graph-suggestion-record') _suggestionDecisions?.store.ingestReplicatedAll(");
     expect(src).toContain('_suggestionDecisions = sd.wireSuggestionDecisionStoreSafe({');
     expect(src).toContain('conversationGraphSuggestionDecisions: _suggestionDecisions?.store ?? undefined');
