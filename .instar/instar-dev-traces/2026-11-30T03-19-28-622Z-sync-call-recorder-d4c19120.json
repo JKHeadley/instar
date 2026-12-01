@@ -1,0 +1,25 @@
+{
+  "version": 2,
+  "slug": "sync-call-recorder",
+  "sessionId": "95a4f6a8-23db-43dd-a5af-f5e60e45f32d",
+  "timestamp": "2026-11-30T03:19:28.622Z",
+  "artifactPath": "upgrades/side-effects/sync-call-recorder.md",
+  "artifactSha256": "07f40c5a77a82360dfe7efe3002d4cf4af547e726a3e7a46216449749d6cddac",
+  "coveredFiles": [
+    "docs/specs/sync-call-recorder.eli16.md",
+    "src/cli.ts",
+    "src/commands/server.ts",
+    "src/data/awareness/sync-call-recorder.md",
+    "src/monitoring/SyncCallRecorder.ts",
+    "tests/unit/SyncCallRecorder.test.ts",
+    "upgrades/next/sync-call-recorder.md",
+    "upgrades/side-effects/sync-call-recorder.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "signal-only diagnostic: wraps three sync spawn functions with two clock reads, records slow calls only; no block/allow surface, no state migration; a revert or the switch fully undoes it",
+  "eli16Path": "docs/specs/sync-call-recorder.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/sync-call-recorder.md",
+  "secondPass": "not-required",
+  "reviewerConcurred": null
+}

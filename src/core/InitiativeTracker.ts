@@ -1236,7 +1236,14 @@ export class InitiativeTracker {
     if (this.isTaskFlowEnabled()) {
       result = await this.persistThroughTaskFlow(next);
     } else {
-      this.saveToDisk();
+      try {
+        this.saveToDisk();
+      } catch (err) {
+        // A write that never reached disk must not stay visible in memory, or a later
+        // read (and a version-checked retry) would treat an undurable value as saved.
+        this.initiatives.set(id, existing);
+        throw err;
+      }
       result = next;
     }
     this.digestCacheInvalidator();

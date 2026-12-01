@@ -2,7 +2,7 @@
  * identity-security piece 3a §3, §5, §6, §7 through the real device routes: a lone agent's first approver by the
  * private-chat code, the record it writes, who may approve afterwards, kept devices, and removing an approver.
  */
-import { describe, it, expect, afterEach } from 'vitest';
+import { describe, it, expect, afterEach, vi } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -19,6 +19,7 @@ import { resetApproverRevokeForTests, takeApproverRevokeTap } from '../../src/se
 import { resetApproverGrantForTests } from '../../src/server/mobileApproverGrant.js';
 import { MachineIdentityManager } from '../../src/core/MachineIdentity.js';
 import { wireOwnerRecordStore, resetOwnerRecordWiringForTests, ownerRecordRouteDeps } from '../../src/core/ownerRecordWiring.js';
+import * as ownerRecordWiring from '../../src/core/ownerRecordWiring.js';
 import { OWNER_RECORD_LOCAL_KEY_FILE } from '../../src/core/ownerRecordLocalKey.js';
 import { makeDevice } from '../helpers/mobileDevice.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
@@ -79,6 +80,56 @@ async function becomeFirst(c: ReturnType<typeof setup>, p: Phone) {
 }
 
 describe('the first approver on a lone agent (§3)', () => {
+
+  it('requires recorded private-chat pairing before sending a first-approver code', async () => {
+    const c = setup();
+    const phone = c.pair();
+    const registry = path.join(c.dir, 'state', 'mobile-devices.json');
+    const saved = JSON.parse(fs.readFileSync(registry, 'utf8'));
+    delete saved.devices[0].approvedVia;
+    fs.writeFileSync(registry, JSON.stringify(saved));
+
+    const reply = await claim(c.app, phone);
+    expect(reply.body).toMatchObject({ eligible: false, reason: 'not-private-chat-paired' });
+    expect(c.dms).toEqual([]);
+  });
+
+  it.each(['decline', 'lease loss'] as const)('honors %s while the final eligibility check is outstanding', async (change) => {
+    const c = setup();
+    const phone = c.pair();
+    expect((await claim(c.app, phone)).body).toMatchObject({ eligible: true });
+    const dm = c.dms.at(-1)!;
+    const confirmation = await post(c.app, phone, '/mobile/approver/first/confirm', { code: codeIn(dm.text) });
+    expect(confirmation.status).toBe(200);
+    const environment = ownerRecordWiring.approverClaimEnv()!;
+    const nonce = dm.decline.split(':').at(-1)!;
+    let holdsLease = true;
+    const spy = vi.spyOn(ownerRecordWiring, 'approverClaimEnv').mockReturnValue({
+      ...environment,
+      leaseHere: () => holdsLease,
+      check: async (timeoutMs) => {
+        if (change === 'decline') expect(declineApproverClaimTap(nonce).text).toMatch(/^Stopped\./);
+        else holdsLease = false;
+        return environment.check!(timeoutMs);
+      },
+    });
+    try {
+      const result = await post(c.app, phone, '/mobile/approver/first/sign', {
+        entry: confirmation.body.entry,
+        sig: phone.presence.sign(confirmation.body.sign),
+      });
+      if (change === 'decline') {
+        expect(result.status).toBe(409);
+        expect(result.body.error).toBe('no-claim');
+      } else {
+        expect(result.body).toMatchObject({ eligible: false, reason: 'not-lease-holder' });
+      }
+      expect(mayApprove(c.svc, phone.id)).toBe(false);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
   it('a device with a presence key but no mark cannot approve; the code makes it the record\'s first owner key', async () => {
     const c = setup();
     const p = c.pair();

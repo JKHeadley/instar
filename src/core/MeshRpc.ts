@@ -341,6 +341,13 @@ export type MeshCommand =
       // 'transcript', for a session recorded on THIS machine, never a path) or for this
       // machine's own session list (mode 'list'). Every transcript answer names the
       // conversations the session served, so the machine answering a person applies the audience.
+      // test-machine-version-self-heal A3: read/observe class; a lead taking over reads the
+      // previous lead's skew rows and out-of-line episodes; the pool views read every machine's.
+      // No bearer fallback exists for this kind.
+      type: 'line-episodes-pull';
+      pick?: 'both' | 'skew' | 'episodes';
+    }
+  | {
       type: 'session-transcript-pull';
       mode: 'transcript' | 'list';
       session?: string;
@@ -719,6 +726,7 @@ export function checkCommandRBAC(command: MeshCommand, sender: MachineId, deps: 
     case 'app-media-pull':
     case 'topic-profile-pull':
     case 'session-transcript-pull':
+    case 'line-episodes-pull':
     case 'topic-history-pull':
     case 'topic-row-pull':
     case 'session-live-probe':

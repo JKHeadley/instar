@@ -178,6 +178,24 @@ export class UpdateChecker {
     return this.applySelectedUpdate(await this.check());
   }
 
+  /**
+   * Install EXACTLY one registry release, `instar@<version>` (spec
+   * docs/specs/test-machine-version-self-heal.md B3): never "latest", never a local tarball.
+   * Every normal step stays: the identity build fence (`belowFence`, the real install floor),
+   * `validateCandidate`, the rollback point, migrations and the restart handshake. A downgrade
+   * passes only the fence check here; whether the target is the lead's advertised running
+   * version is the caller's rule (the route and the steward enforce it). `updateAvailable` is
+   * forced true so a version equal to the one on disk still re-installs and restarts (the
+   * running process may be older than the disk).
+   */
+  async installExactVersion(version: string): Promise<UpdateResult> {
+    if (!/^\d+\.\d+\.\d+$/.test(version)) throw new Error('installExactVersion: expected a release version like 1.3.2133');
+    return this.applySelectedUpdate({
+      currentVersion: this.getInstalledVersion(), latestVersion: version,
+      updateAvailable: true, checkedAt: new Date().toISOString(),
+    });
+  }
+
   private async applySelectedUpdate(info: UpdateInfo, localTarball?: string): Promise<UpdateResult> {
     // An explicit installer can run from a build checkout for a different
     // agent. Its module version is not the version being replaced.

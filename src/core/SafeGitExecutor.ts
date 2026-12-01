@@ -440,6 +440,7 @@ const PRE_VERB_FLAGS_NO_VALUE: ReadonlySet<string> = new Set([
   '--no-pager',
   '-P',
   '--no-replace-objects',
+  '--no-lazy-fetch', // turns off promisor remote-helper execution on local object reads
   '--literal-pathspecs',
   '--glob-pathspecs',
   '--noglob-pathspecs',
@@ -1375,6 +1376,53 @@ export interface LocalVerifyCloneScope {
   workTree?: string;
 }
 
+// ── Repository births (docs/specs/no-data-loss-on-machine-death.md §1.3, path 1) ──
+//
+// After a successful `init` or `clone` through this funnel, the owned-repository
+// registry is told where the new repository is, so it is registered at birth rather
+// than waiting for a scan. A signal only: the observer never affects the git command
+// (it runs after success, and a throwing observer is swallowed). Skipped: the bare
+// local-verify clones and the feedback-attempt clones (both are throwaway copies of a
+// repository already on this disk) and any clone of a local path.
+
+export type RepoBirthObserver = (repoPath: string, via: string) => void;
+let repoBirthObserver: RepoBirthObserver | null = null;
+
+/** Install (or clear, with null) the one repository-birth observer. */
+export function setRepoBirthObserver(fn: RepoBirthObserver | null): void {
+  repoBirthObserver = fn;
+}
+
+const CLONE_INIT_VALUE_FLAGS = new Set(['-b', '--branch', '-o', '--origin', '-c', '--config', '--depth', '--reference', '--reference-if-able', '--separate-git-dir', '--template', '--filter', '-u', '--upload-pack', '--jobs', '-j', '--shallow-since', '--shallow-exclude', '--bundle-uri', '--object-format', '--ref-format', '--initial-branch', '--shared']);
+
+/** Where `git init` / `git clone` put the new repository, or null when it cannot be told. Pure. */
+export function repoBirthPath(verb: string, verbArgs: readonly string[], cwd: string | undefined): string | null {
+  if (verb !== 'init' && verb !== 'clone') return null;
+  if (verbArgs.includes('--bare') || verbArgs.includes('--mirror')) return null;
+  const positional: string[] = [];
+  for (let i = 0; i < verbArgs.length; i++) {
+    const a = verbArgs[i];
+    if (a === '--') { positional.push(...verbArgs.slice(i + 1)); break; }
+    if (a.startsWith('-')) { if (CLONE_INIT_VALUE_FLAGS.has(a)) i++; continue; }
+    positional.push(a);
+  }
+  const base = cwd ?? process.cwd();
+  if (verb === 'init') return path.resolve(base, positional[0] ?? '.');
+  const source = positional[0];
+  if (!source) return null;
+  if (source.startsWith('/') || source.startsWith('.') || source.startsWith('file://')) return null; // a copy of something on this disk
+  const dir = positional[1] ?? path.basename(source.replace(/\/+$/, '')).replace(/\.git$/, '');
+  return dir ? path.resolve(base, dir) : null;
+}
+
+function noteRepoBirth(verb: string, verbArgs: readonly string[], opts: SafeGitOptions): void {
+  if (!repoBirthObserver || opts.localVerifyCloneOk) return;
+  try {
+    const p = repoBirthPath(verb, verbArgs, opts.cwd);
+    if (p && !isFeedbackAttemptClonePath(p)) repoBirthObserver(p, `${verb}:${opts.operation}`.slice(0, 80));
+  } catch { /* @silent-fallback-ok — the observer is a signal; the git command already succeeded */ }
+}
+
 // ── Errors ─────────────────────────────────────────────────────────
 
 export class SafeGitExecutorError extends Error {
@@ -1456,6 +1504,7 @@ export class SafeGitExecutor {
       throw err;
     }
     audit('git', opts.operation, verb, targets[0], 'allowed');
+    noteRepoBirth(verb, verbArgs, opts);
     return stdout || '';
   }
 
@@ -1496,7 +1545,9 @@ export class SafeGitExecutor {
       ...(opts.detached === true ? { detached: true } : {}),
     };
     audit('git', opts.operation, verb, targets[0], 'allowed');
-    return nodeSpawn('git', args as string[], spawnOpts);
+    const child = nodeSpawn('git', args as string[], spawnOpts);
+    if (verb === 'init' || verb === 'clone') child.once('close', (code) => { if (code === 0) noteRepoBirth(verb, verbArgs, opts); });
+    return child;
   }
 
   /**
@@ -1708,6 +1759,8 @@ function refuseReadSurfaceOverrides(
   for (const [key, value] of Object.entries(opts.env ?? {})) {
     if (value === process.env[key]) continue; // inherited, not the caller's
     if (READ_SURFACE_ENV_ADMITTED.has(key)) continue;
+    // An empty allowlist disables every transport, including implicit partial-clone fetches.
+    if (key === 'GIT_ALLOW_PROTOCOL' && value === '') continue;
     audit('git', opts.operation, verb, targets[0], 'denied', 'read-surface-env-not-admitted');
     throw new SafeGitExecutorError(
       `SafeGitExecutor: env ${key} is not admitted on a read surface. A read may only add or change the variables in READ_SURFACE_ENV_ADMITTED.`,
@@ -1742,12 +1795,29 @@ function isSourceTreeCheckBypassed(
   return false;
 }
 
-const FEEDBACK_ATTEMPT_CLONE_DIR = /^feedback-[a-z0-9-]+-a\d+(-publish|-base)?$/;
+// Every clone the executor makes with createClone: the workspace, the publish clone, and the base,
+// head, gate and reference check clones (attemptPaths in FeedbackExecutorService). Missing -head, the
+// head check's base-ref pin was refused as the source tree and every verified attempt stalled in
+// `verifying` (2026-11-29, attempt feedback-66f8c06c:a6, tick result `degraded`).
+const FEEDBACK_ATTEMPT_CLONE_DIR = /^feedback-[a-z0-9-]+-a\d+(-publish|-base|-head|-gate|-reference)?$/;
 const FEEDBACK_ATTEMPT_CLONE_VERBS: ReadonlySet<string> = new Set([
   'checkout', 'add', 'commit', 'push', 'status', 'diff', 'rev-parse', 'ls-files', 'log', 'show', 'cat-file',
 ]);
 
-/** True when `target` is an executor attempt clone (or inside one): `<…>/.worktrees/feedback-<slug>-a<n>[-publish|-base]/…`. */
+/**
+ * `update-ref <ref> <sha>` in an attempt clone, only to pin `main` (local or origin's) at the attempt's
+ * full 40-hex base SHA. An attempt clone is cloned from the agent home, so its `origin/main` is the
+ * home's LOCAL `main`, which can be months behind (2026-11-28: 2,755 commits); every lint that diffs
+ * against `origin/main` then saw that whole span as new and the base lint gate failed. No flags, no
+ * old-value, no delete, no other ref.
+ */
+export function isAttemptBaseRefPin(verbArgs: readonly string[]): boolean {
+  return verbArgs.length === 2
+    && (verbArgs[0] === 'refs/remotes/origin/main' || verbArgs[0] === 'refs/heads/main')
+    && /^[0-9a-f]{40}$/.test(verbArgs[1]);
+}
+
+/** True when `target` is an executor attempt clone (or inside one): `<…>/.worktrees/feedback-<slug>-a<n>[-publish|-base|-head|-gate|-reference]/…`. */
 export function isFeedbackAttemptClonePath(target: string): boolean {
   const parts = path.resolve(target).split(path.sep);
   for (let i = parts.length - 1; i > 0; i--) {
@@ -1760,6 +1830,7 @@ function isFeedbackAttemptCloneInvocation(verb: string, verbArgs: readonly strin
   if (targets.length === 0 || !targets.every((t) => isFeedbackAttemptClonePath(t))) return false;
   if (verb === 'config') return isWorktreeIdentityConfigWrite(verbArgs);
   if (verb === 'checkout') return verbArgs.includes('--detach') && !verbArgs.some((a) => a === '--' || a.startsWith('-b') || a === '-B' || a === '--orphan');
+  if (verb === 'update-ref') return isAttemptBaseRefPin(verbArgs);
   return FEEDBACK_ATTEMPT_CLONE_VERBS.has(verb);
 }
 

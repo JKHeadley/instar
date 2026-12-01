@@ -31,3 +31,6 @@ It stays on by default. The agent-wide switch is the same one that already exist
 ## What you would need to decide
 
 Nothing beyond the request itself. Two things to know: WhatsApp and iMessage are not covered by this change (they are tracked as their own item, ACT-023), and the constitution's rule still names only Telegram; the spec proposes the wording that would make it every platform, which is Justin's to approve.
+
+**The same line in the app (28 November).** Telegram shows a small line under each agent message, such as "echo · Mama PC · Codex · gpt-6.2-sol", or "automation" for an automated message. The app already received the machine, engine and model for each message but showed nothing, and it could not tell an automated message apart. Now each agent message also carries that line, ready made and worded exactly like Telegram's, plus whether it came from a session or from automation. The app and the web chat only have to show it. Each machine builds the line itself from its own settings, so another machine cannot put its own words under a message.
+ One exception: when the machine you are reading through fetches a Slack conversation from the machine that holds it, it passes that machine's rows on as they are, line included, so the app can still tell which rows changed.

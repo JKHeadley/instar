@@ -161,3 +161,9 @@ Focused verification uses one sequentialrunner under normaladmission, stops onfi
 Final focused results:163unitchecks in8files,8realHTTPchecks in2files,5productionownerrecord lifecycle and6takeoverwiringchecks (11cases in2E2Efiles),182total, thenTypeScript noEmit all exited0. The retained wiring expectation follows effectivePreferred while preserving eligiblepreferences and acquisitionguards. One sequentialrunner used normaladmission, no override/retry/duplicatefullallocation.
 
 Independent reviewer /root/review_3450_main_readiness concurred after inspecting actualstagedsource andartifact: distinctbelowFence/presumedDeadeligibility,stickybuildstate,effectivepreference,meshverbrestrictions,pre-acquisitionrestart/stallguards andonly-successfultakeoveraccounting survive. No conflicts,unintendeddeletionsagainstmain orwhitespaceerrors remain. These focusedresults do not provide fullsuccessor clearance; all order/dependency/native/authority holds remain withtheir owners.
+
+## November 30 compatibility with line-steward reads
+
+Main added the signed `line-episodes-pull` request after this branch defined its exhaustive fence table. Add its missing `read` entry. The registered-peer request returns a bounded snapshot. The handler does not write peer state, and any adoption decisions remain with the receiving lead. The existing fence allows read traffic in both directions, including while a machine is below the minimum version. Other classifications and the signed peer admission remain governed by the existing policy. Reverting the entry only makes the table incomplete while main exposes the verb.
+
+The M5 verifier failed at compile time before running any tests. The exact merge tree reproduced TS2741 on the Studio. The compiler and 14 focused fence tests passed after the missing entry was added. Full local verification remains pending.

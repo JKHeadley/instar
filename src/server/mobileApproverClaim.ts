@@ -67,25 +67,34 @@ export function unvouchedOwnerDevices(svc: MobilePairingService, except?: string
 type Refusal = { reason: string; detail: string; machines?: string[]; devices?: string[] };
 
 /** §3: every condition, fresh. Null when the claim may go ahead. */
-async function conditions(svc: MobilePairingService, deviceId: string): Promise<Refusal | null> {
-  const env = approverClaimEnv();
-  if (!env) return { reason: 'owner-record-off', detail: 'The owner record is turned off on this agent.' };
+function localConditions(svc: MobilePairingService, deviceId: string, env: NonNullable<ReturnType<typeof approverClaimEnv>>): Refusal | null {
   if (!AGENT_ID_PATTERN.test(env.agentId)) return { reason: 'agent-name-unsafe', detail: 'This agent\'s name has characters that can\'t be signed safely. Rename the project to letters, digits, dots, dashes or underscores (64 at most).' };
   const st = env.store.state();
   if (st?.everEnrolled) return { reason: 'approver-exists', detail: 'This agent already has a device that approves. Ask it to let this device in.' };
   if (readApproverState(env.stateDir).migration?.pending) return { reason: 'migration-pending', detail: 'The update is still finishing on this computer. Try again in a minute.' };
   const d = svc.devices.get(deviceId);
-  if (!d || (d.approvedVia ?? 'telegram-dm') !== 'telegram-dm') return { reason: 'not-private-chat-paired', detail: 'Only a device you let in through your private chat can become the first device that approves.' };
+  if (!d || d.approvedVia !== 'telegram-dm') return { reason: 'not-private-chat-paired', detail: 'Only a device you let in through your private chat can become the first device that approves.' };
   if (svc.approvalPath() !== 'telegram') return { reason: 'no-private-chat', detail: 'This agent has no private chat with you to send the code to.' };
   if (!env.leaseHere() || env.splitBrain()) return { reason: 'not-lease-holder', detail: 'Pair this device with the computer that is answering your chat right now, then try again.' };
   const others = unvouchedOwnerDevices(svc, deviceId);
   if (others.length > 0) return { reason: 'other-devices', detail: 'Remove the other devices that can\'t approve first, then add them back afterwards.', devices: others };
+  return null;
+}
+
+async function conditions(svc: MobilePairingService, deviceId: string): Promise<Refusal | null> {
+  const env = approverClaimEnv();
+  if (!env) return { reason: 'owner-record-off', detail: 'The owner record is turned off on this agent.' };
+  const before = localConditions(svc, deviceId, env);
+  if (before) return before;
   if (!env.check) return { reason: 'machine-unreachable', detail: 'Another computer of this agent could not be asked.', machines: env.peers() };
   const peers = await env.check(PEER_DEADLINE_MS);
   const bad = [...new Set([...peers.silent, ...peers.olderBuild])];
   if (bad.length > 0) return { reason: 'machine-unreachable', detail: 'Every computer of this agent must answer and run the latest version. Bring the named computer back, update it, or remove it from the agent.', machines: bad };
   if (peers.enrolled.length > 0) return { reason: 'approver-exists', detail: 'Another computer already has a device that approves.', machines: peers.enrolled };
   if (peers.unvouched.length > 0) return { reason: 'other-devices', detail: 'Another computer has devices that can\'t approve. Remove them first, then add them back afterwards.', machines: peers.unvouched };
+  // Local eligibility can change while the peer check is outstanding.
+  const after = localConditions(svc, deviceId, env);
+  if (after) return after;
   // The record must be whole: not forked, with every registered machine's key on it (§2). A lone agent's record is
   // created at confirm, so there is nothing to check yet.
   if (env.store.hasRecord()) {
@@ -163,7 +172,10 @@ export function mountApproverClaimRoutes(router: Router, svc: MobilePairingServi
       return;
     }
     const why = await conditions(svc, deviceId);
+    // A decline, expiry, or replacement can end this claim during the peer check.
+    if (live !== claim || !approverClaimLive()) { res.status(409).json({ error: 'no-claim', detail: 'Start again from the app.' }); return; }
     if (why) { codes.drop(deviceId); live = null; refuse(res, why); return; }
+    if (!gate(req, res)) return;
     const env = approverClaimEnv()!;
     // A lone agent gets its record-only key and the genesis now, only after a correct code (§2).
     try {
@@ -206,7 +218,10 @@ export function mountApproverClaimRoutes(router: Router, svc: MobilePairingServi
     if (typeof sig !== 'string' || !verifyEntrySignature({ ...draft.entry, sig } as OwnerRecordEntry, env.agentId, claim.presenceKey, 'p256')) { res.status(409).json({ error: 'presence-invalid', detail: 'That approval signature did not match this device\'s approval key. Nothing was changed.' }); return; } // 409, not 401: 401 means the device's own request signature was refused
     // E2E-PAIRING: EXEMPT — a status-code change on an existing route, pinned by the 3a unit test; the end-to-end flow needs an owner chat and is driven on a throwaway with the stand-in owner chat (identity card wc_491e135547ea8388).
     const why = await conditions(svc, deviceId);
+    // A decline, expiry, or replacement can end this claim during the peer check.
+    if (live !== claim || claim.draft !== draft || !approverClaimLive()) { res.status(409).json({ error: 'no-claim', detail: 'Start again from the app.' }); return; }
     if (why) { live = null; refuse(res, why); return; }
+    if (!gate(req, res)) return;
     // The record must not have moved since the entry was built: it lands on the single head it names.
     const head = env.store.state()?.head ?? [];
     if (head.length !== 1 || head[0] !== draft.entry.parents[0]) { live = null; res.status(409).json({ error: 'record-moved', detail: 'The ownership record changed meanwhile. Start again from the app.' }); return; }

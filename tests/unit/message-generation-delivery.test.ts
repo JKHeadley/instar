@@ -1,4 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
+import { generateKeyPairSync as genTestKeyPair } from 'node:crypto';
+const TEST_SIGNING_KEY = genTestKeyPair('ed25519').privateKey.export({ type: 'pkcs8', format: 'pem' }).toString();
 import fs from 'node:fs';
 import http from 'node:http';
 import { CrossMachineRelayQueue } from '../../src/messaging/CrossMachineRelayQueue.js';
@@ -83,7 +85,7 @@ describe('generation is checked at the injection boundary', () => {
     const source = http.createServer((_req, res) => { res.writeHead(307, { Location: `http://127.0.0.1:${targetPort}/unregistered` }); res.end('{}'); });
     await new Promise<void>((done) => source.listen(0, '127.0.0.1', done));
     const sourcePort = (source.address() as any).port;
-    const queue = new CrossMachineRelayQueue({ localMachine: 'self', addressesFor: () => [`http://127.0.0.1:${sourcePort}`], resignForAttempt: () => {}, signRequestHeaders: () => ({}), peerPublicKey: () => null, onOutcome: async () => {} });
+    const queue = new CrossMachineRelayQueue({ localMachine: 'self', addressesFor: () => [`http://127.0.0.1:${sourcePort}`], resignForAttempt: () => {}, signingKeyPem: TEST_SIGNING_KEY, peerPublicKey: () => null, onOutcome: async () => {} });
     try {
       expect((await queue.onePass(envelope())).kind).toBe('unreachable');
       expect(leaked).toBe(0);
@@ -238,7 +240,7 @@ describe('generation is checked at the injection boundary', () => {
       enabled = true;
       expect(view().sessionGenerationBinding).toBe(true);
       const guarded = await r.send({ agent: 'echo', session: 'sender', machine: 'self' }, to, 'info', 'low', 'guarded', 'body');
-      expect(guarded.phase).toBe('failed');
+      expect(guarded).toMatchObject({ phase: 'failed', delivered: false, failureReason: expect.stringContaining('no receiving session generation was proved') });
       expect((await store.get(guarded.messageId))?.message.to.sessionGenerationRequired).toBe(true);
       expect((await store.get(guarded.messageId))?.message.to.sessionId).toBeUndefined();
       expect((await store.get(guarded.messageId))?.delivery.failureReason).toContain('no receiving session generation was proved');

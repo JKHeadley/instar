@@ -1,0 +1,67 @@
+{
+  "ts": "2026-11-29T16:36:05.537Z",
+  "slug": "feedback-attempt-check-clones",
+  "headCommit": "bfe8098f5ac1c3e74ec510e3886ef8e424c25332",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "safety-invariant proximity: src/core/SafeGitExecutor.ts matches SafeGitExecutor (destructive-git funnel)"
+  ],
+  "belowFloor": true,
+  "files": 1,
+  "loc": 8,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/core/SafeGitExecutor.ts"
+    ],
+    "addedLines": 6,
+    "deletedLines": 2
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "One-line widening of an existing directory allowance in SafeGitExecutor plus tests; a revert fully undoes it, no state.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-11-29T16-31-39-557Z-feedback-attempt-check-clones-8f44450a.json",
+      "hash": "128e35957db69e88c02757eeca07fc2019dcb6c8",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/feedback-attempt-check-clones.md",
+      "hash": "59f75a08c2427f946f5789cae4703801a5e11d5c",
+      "stagedHash": "59f75a08c2427f946f5789cae4703801a5e11d5c"
+    },
+    "spec": null,
+    "template": "a33b7e354c2b936bb350305efddc4de1f6e1d658",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "Second-pass review": {
+        "present": true,
+        "chars": 554
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/core/SafeGitExecutor.ts",
+        "added": 6,
+        "deleted": 2,
+        "baseBlob": "de6a95b483d2b509b0febfbdc73a1c0f2fd7c5e2",
+        "stagedBlob": "19231a5ff3675927e402bd8ed03dba56303cb2fd"
+      }
+    ]
+  }
+}
