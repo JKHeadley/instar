@@ -13,8 +13,10 @@ describe('LlmCircuitBreaker — trip/recover observers', () => {
     b.onRateLimited('429 rate limited', 60_000);
     b.onRateLimited('529 overloaded');
     expect(trips).toHaveLength(2);
-    expect(trips[0]).toMatchObject({ reason: '429 rate limited', retryAfterMs: 60_000, tripCount: 1 });
-    expect(trips[1]).toMatchObject({ reason: '529 overloaded', tripCount: 2 });
+    // The reason handed to observers is a fixed label (the rate-limit class + the trip-cause
+    // narration), never the provider's message: a CLI error can repeat the whole prompt.
+    expect(trips[0]).toMatchObject({ reason: 'rate-limit: provider rate-limited', retryAfterMs: 60_000, tripCount: 1 });
+    expect(trips[1]).toMatchObject({ reason: 'rate-limit: provider unavailable', tripCount: 2 });
   });
 
   it('emits recover only on an open→closed transition', () => {

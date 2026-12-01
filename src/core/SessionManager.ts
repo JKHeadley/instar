@@ -46,6 +46,7 @@ import { paneShowsClaudeWorking } from './claudeActivityIndicators.js';
 // (a leaf module, so no load-order cycle — see baselineProcessPatterns.ts).
 import { BASELINE_PROCESS_PATTERNS, CLAUDE_TOOL_SHELL_PATTERN, isMcpLauncherShell, isToolShellCommand } from './baselineProcessPatterns.js';
 import { chunkLiteralForTmux, buildLiteralSendArgs } from './tmuxLiteralSend.js';
+import { classifyTmuxFailure, describeTmuxFailure, formatExitValues, safeErrorDetail } from './safeErrorDetail.js';
 import { isReadyPromptTail, classifyPaneReadiness, type PaneReadiness } from './claudeReadinessProbe.js';
 import { RerouteRefusedError } from './rerouteRefusedError.js';
 import { SessionCapacityRefusedError } from './sessionCapacityRefusedError.js';
@@ -10440,7 +10441,10 @@ rm()  { "${shimRunner}" rm  "$@"; }
       this.verifyInjection(tmuxSession, text);
       return true;
     } catch (err) {
-        const errMsg = err instanceof Error ? err.message : String(err);
+        // Never the error's text: a failed `tmux send-keys -l -- <message>` repeats its whole
+        // command line (the user's message) in `message`/`cmd`, and the degradation report below
+        // leaves the machine. Only a fixed tmux failure kind and the exit values are kept.
+        const errMsg = `${describeTmuxFailure(classifyTmuxFailure(err))}${formatExitValues(safeErrorDetail(err))}`;
         console.error(`[SessionManager] Failed to inject message into ${tmuxSession}: ${errMsg}`);
         // Once dispatch-started is durable, any thrown tmux error may have
         // happened after a partial paste or submit. Preserve uncertainty and
