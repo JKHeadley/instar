@@ -188,3 +188,13 @@ Nothing edited from 15:20 on has been run.
 - `tests/e2e/confined-reroute-lifecycle.test.ts` timed out once. Of this change's files its import graph holds only `machineLoadReport.ts`, whose lines here are additive and are not run by that test. The cause is not established: the run kept no line from the startup driver, so a slow start and a start the driver ended cannot be told apart. The test waited 20 s for a start the product allows 120 s. It now waits the product's budget plus 15 s; the first case stops early once two reads in a row find the session gone; a failure prints the driver's lines; and the unknown-dialog case now also requires the rule that ended it. The file is added to this change's tests. No product code changed. Not run by hand; the line runs it.
 
 **Reviewer:** independent reviewer subagent, fresh, on the whole change from a5438a7c3; the verdict naming the exact tree is on the pull request, because writing it here would change the tree.
+
+### 2026-11-30, 17:17 Pacific — Release-note Evidence
+
+Commit b4259485d1 adds the controlled before-and-after peer-fit example and restart-hold assertions to the release note. The examples match tests/unit/local-verify-peer-deadline-scale.test.ts. How often disk work raises the load average on the live fleet remains unmeasured.
+
+- **Over-block and under-block.** No change to accepted inputs or verifier decisions. The example establishes the decision for the stated fixture inputs. It leaves fleet frequency unmeasured.
+- **Layer and authority.** The release note reports existing test evidence. It adds no detector, policy or authority under docs/signal-vs-authority.md.
+- **Interactions.** Release-note assembly can include the Evidence section. The edit changes no runtime behavior, test, setting or release-gate rule.
+- **External surfaces and machines.** Readers of the same published release receive the same text. The change adds no machine-local state, replication, notices or service traffic.
+- **Rollback.** Correct the release text at its source. Runtime state and configuration need no repair.
