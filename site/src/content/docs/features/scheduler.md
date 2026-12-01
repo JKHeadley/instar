@@ -30,6 +30,8 @@ Define tasks as JSON with cron schedules. Instar spawns Claude Code sessions to 
 | `skill` | Executes a slash command |
 | `agentmd` | Resolves to `.instar/jobs/<origin>/<slug>.md` whose markdown body is the job spec. Lets job definitions live as full markdown files with YAML frontmatter instead of inline JSON. The fourteen built-in default jobs ship as `agentmd` files. |
 
+The optional `guardian-activity-report-script` job is an example of deterministic monitoring. Enable it when you need local counts of runs, failures, and skips without scheduling another model session.
+
 ## Priority Levels
 
 Jobs have `low`, `medium`, or `high` priority. Higher priority jobs are executed first when multiple jobs are due simultaneously.

@@ -28,7 +28,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import request from 'supertest';
+import { loadConfig } from '../../src/core/Config.js';
 import { AgentServer } from '../../src/server/AgentServer.js';
+import { effectiveFrameworkModelDefaults } from '../../src/core/frameworkModelDefaults.js';
+import { buildCoherenceFlags } from '../../src/core/machineCoherenceManifest.js';
 import { StateManager } from '../../src/core/StateManager.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 import { TopicProfileStore } from '../../src/core/TopicProfileStore.js';
@@ -49,15 +52,20 @@ describe('Topic Profile E2E lifecycle', () => {
   let server: AgentServer;
   let app: ReturnType<AgentServer['getApp']>;
   let respawns: string[];
+  let config: InstarConfig;
 
   beforeAll(() => {
     tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'topic-profile-e2e-'));
     stateDir = path.join(tmpDir, '.instar');
     fs.mkdirSync(path.join(stateDir, 'state', 'sessions'), { recursive: true });
     fs.mkdirSync(path.join(stateDir, 'state', 'jobs'), { recursive: true });
-    fs.writeFileSync(path.join(stateDir, 'config.json'), JSON.stringify({ port: 0, projectName: 'topic-profile-e2e' }));
+    fs.writeFileSync(path.join(stateDir, 'config.json'), JSON.stringify({
+      port: 0,
+      projectName: 'topic-profile-e2e',
+      sessions: { frameworkDefaultModels: { 'pi-cli': 'openai/gpt-5.5' } },
+    }));
 
-    const config: InstarConfig = {
+    config = {
       projectName: 'topic-profile-e2e',
       agentName: 'E2E Agent',
       projectDir: tmpDir,
@@ -77,10 +85,11 @@ describe('Topic Profile E2E lifecycle', () => {
       defaultFramework: () => 'claude-code',
       configTopicFrameworks: () => ({}),
       configProfileDefaults: () => ({}),
-      frameworkDefaultModels: () => ({}),
+      frameworkDefaultModels: () => effectiveFrameworkModelDefaults(config.sessions?.frameworkDefaultModels),
       tierEscalationConfig: () => undefined,
       localModelBinding: () => null,
-      frameworkBinaryPath: () => null,
+      frameworkBinaryPath: (framework) => framework === 'codex-cli' ? process.execPath : null,
+      codexModelSupported: () => true,
     });
     const confirmSlots = new ProfileConfirmSlots({ ttlMs: () => 300_000 });
     respawns = [];
@@ -152,6 +161,53 @@ describe('Topic Profile E2E lifecycle', () => {
     expect(read.status).toBe(200);
     expect(read.body.pin.framework).toBe('codex-cli');
     expect(read.body.resolved.framework).toBe('codex-cli');
+    expect(read.body.resolved.model).toBe('gpt-6.2-sol');
+    expect(config.sessions?.frameworkDefaultModels).toBeUndefined();
+  });
+
+  function loadOperatorDefault(defaultModel: string) {
+    const file = path.join(stateDir, 'config.json');
+    const saved = JSON.parse(fs.readFileSync(file, 'utf8'));
+    saved.sessions.frameworkDefaultModels['codex-cli'] = defaultModel;
+    fs.writeFileSync(file, JSON.stringify(saved));
+    config.sessions = loadConfig(tmpDir).sessions;
+  }
+
+  it('resolves an exact Codex pin loaded from the operator config file', async () => {
+    loadOperatorDefault('gpt-6.1-sol');
+    const profile = await request(app).get(`/topic-profile/${TOPIC}`).set(auth());
+    expect(profile.status).toBe(200);
+    expect(profile.body.resolved.model).toBe('gpt-6.1-sol');
+    expect(buildCoherenceFlags({ boot: config })['defaultModel.codex-cli']).toBe('gpt-6-1-sol');
+    expect(config.sessions?.frameworkDefaultModels).toEqual({
+      'codex-cli': 'gpt-6.1-sol',
+      'pi-cli': 'openai/gpt-5.5',
+    });
+  });
+
+  it('resolves a Codex family selected in the operator config file', async () => {
+    loadOperatorDefault('latest:astra');
+    const profile = await request(app).get(`/topic-profile/${TOPIC}`).set(auth());
+    expect(profile.status).toBe(200);
+    expect(profile.body.resolved.model).toBe('gpt-6.2-astra');
+    expect(buildCoherenceFlags({ boot: config })['defaultModel.codex-cli']).toBe('latest-astra');
+  });
+
+  it('refuses a bearer model-default write and preserves the saved and loaded pins', async () => {
+    loadOperatorDefault('latest:astra');
+    const file = path.join(stateDir, 'config.json');
+    const saved = fs.readFileSync(file, 'utf8');
+
+    const patch = await request(app).patch('/config')
+      .set(auth())
+      .set('X-Instar-Request', '1')
+      .send({ sessions: { frameworkDefaultModels: { 'codex-cli': 'latest:sol' } } });
+    expect(patch.status).toBe(400);
+    expect(patch.body.fenced).toContain('sessions.frameworkDefaultModels');
+    expect(fs.readFileSync(file, 'utf8')).toBe(saved);
+
+    const profile = await request(app).get(`/topic-profile/${TOPIC}`).set(auth());
+    expect(profile.body.resolved.model).toBe('gpt-6.2-astra');
   });
 
   it('durably persisted the pin to state/topic-profiles.json and regenerated the legacy mirror', () => {

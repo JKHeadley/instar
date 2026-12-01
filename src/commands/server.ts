@@ -470,6 +470,7 @@ import { shouldOwnTelegramPoll } from '../lifeline/telegramPollOwnership.js';
 import { TopicRef, topicRef, setTopicNameResolver } from '../messaging/shared/topicRef.js';
 import { isConfigureOnlyMandate } from '../coordination/AccountFollowMeMandateDelivery.js';
 import { CLAUDE_CODE_FRAMEWORK, CODEX_CLI_FRAMEWORK } from '../core/frameworkFacts.js';
+import { effectiveFrameworkModelDefaults } from '../core/frameworkModelDefaults.js';
 
 /** Helper-death alert: the tail of the helper's last message (see the helper-failed wiring). */
 export const HELPER_DEATH_SNIPPET_CHARS = 160 + BOUNDED_INPUT_MIN_CHARS;
@@ -8087,7 +8088,9 @@ export async function startServer(options: StartOptions): Promise<void> {
     writeStageCActivationLease(config.stateDir, stageCRecoveryEnabled);
     let stageBOwnerEpochForConversation = (_conversationId: string): number => 0;
     console.log(pc.dim(`  Codex session lifecycle Stage B: ${stageBActivation.reason}`));
+    const modelDefaults = () => effectiveFrameworkModelDefaults(config.sessions?.frameworkDefaultModels);
     const sessionManager = new SessionManager(sessionManagerConfig, state, {
+      frameworkDefaultModels: modelDefaults,
       bindTerminateAuthority: (authority) => { boundTerminateAuthority = authority; },
       tmuxAsyncEnabled: _tmuxAsyncEnabled,
       degradedTmuxGuard,
@@ -8621,7 +8624,7 @@ export async function startServer(options: StartOptions): Promise<void> {
           configTopicFrameworks: () => _topicFrameworks,
           configProfileDefaults: () => topicProfilesCfg?.defaults ?? {},
           configGroupDefaults: () => topicProfilesCfg?.groupDefaults ?? {},
-          frameworkDefaultModels: () => config.sessions?.frameworkDefaultModels ?? {},
+          frameworkDefaultModels: modelDefaults,
           tierEscalationConfig: () =>
             normalizeTierEscalationConfig(
               (config as { models?: { tierEscalation?: unknown } }).models?.tierEscalation,
@@ -32303,6 +32306,9 @@ export async function startServer(options: StartOptions): Promise<void> {
               try { gh = ghMod.createAuthenticatedGhExec({ stateDir: config.stateDir }) as unknown as import('../core/ChiefOfStaffEvidence.js').GhExec; } catch { /* @silent-fallback-ok: no GitHub runtime ⇒ PR/diff evidence reads as unknown, never as absence */ gh = null; }
               const ownerId = () => telegram?.getOwnerUserId() ?? null;
               const cosDefaultBranch = async (repo: string): Promise<string | null> => { if (!gh) return null; const k = `default-branch:${repo}`; if (!prCache.has(k)) prCache.set(k, gh(['api', `repos/${repo}`, '--jq', '.default_branch']).then((r) => (r.code === 0 ? r.stdout.trim() || null : null)).catch(() => /* @silent-fallback-ok: unknown default branch ⇒ the compare falls back to main and a failure there reads as unknown */ null)); return (await prCache.get(k)) as string | null; };
+              const { buildProjectProgressReader, readProjectEvidencePage, readProgressWithin } = await import('../core/ChiefOfStaffProjectProgress.js');
+              // The normal check and hourly reader use the same evidence vocabulary.
+              const evaluateDoneItem = evMod.buildDoneItemEvaluator({ gh, defaultBranch: cosDefaultBranch, fetchPage: readProjectEvidencePage });
               const gather = evMod.buildGather({
                 now: () => Date.now(), gh, prCache,
                 runState: (t) => { const rec = cosRunStore.getRecord(String(t)); const st = cosRunStore.blockingStateForTopic(String(t)); return rec ? { state: st, remainingSeconds: Math.max(0, Math.floor((Date.parse(rec.endAt) - Date.now()) / 1000)) } : { state: 'none' }; },
@@ -32310,17 +32316,7 @@ export async function startServer(options: StartOptions): Promise<void> {
                 liveSession: (t) => { const name = telegram?.getSessionForTopic(t) ?? null; return name ? sessionManager.isSessionAlive(name) : false; },
                 overdueCommitments: (t) => { try { return commitmentTracker.getActiveByTopicId(t).filter((c) => String((c as { status?: string }).status ?? '') === 'at-risk').length; } catch { /* @silent-fallback-ok: unreadable commitments are an unknown evidence item */ return null; } },
                 topicHistory: (t, limit) => { const rows = telegram?.getTopicHistory(t, limit) ?? null; if (!rows) return null; const o = ownerId(); return rows.slice().reverse().map((r: { timestamp: string; fromUser: boolean; telegramUserId?: number; text?: string }) => ({ at: r.timestamp, fromUser: r.fromUser, fromOwner: r.fromUser && !!o && r.telegramUserId === o, text: String(r.text ?? '').slice(0, 2000) })); },
-                // §1.3 deterministic evaluators: `page <url> contains "<text>"` (linked domain) and `PR owner/repo#N merged` (linked repo).
-                evaluateDoneItem: evMod.buildDoneItemEvaluator({
-                  gh,
-                  defaultBranch: (repo) => cosDefaultBranch(repo),
-                  fetchPage: async (url) => {
-                    const ctl = new AbortController(); const timer = setTimeout(() => ctl.abort(), 10_000);
-                    try { const r = await fetch(url, { signal: ctl.signal }); return (await r.text()).slice(0, 256 * 1024); }
-                    catch { /* @silent-fallback-ok: an unreadable page is an `unknown` done item (P20), never a fail */ return null; }
-                    finally { clearTimeout(timer); }
-                  },
-                }),
+                evaluateDoneItem,
                 probeTimeoutMs: 10_000, tailBoundBytes: loopMod.JUDGE_BUNDLE_BYTES,
                 defaultBranch: cosDefaultBranch,
               });
@@ -32342,13 +32338,33 @@ export async function startServer(options: StartOptions): Promise<void> {
                 if (buttons.length && telegram) { const id = await telegram.sendOfferList(cosTopic, text, buttons); if (id === null) throw new Error('note-with-buttons-failed'); return; }
                 await sendAutomationReply('chief-of-staff', cosTopic, { text, metadata: { provenance: 'automation' } }, cosAuthor());
               };
+              let rosterJournal: import('../core/projectRosterJournal.js').ProjectRosterJournal | null = null;
               // Renewal checks read the peer key on every status call; cache it briefly (2026-11-29 freeze fix).
               const cosRenewalKey = storeMod.cachedKeyLookup((m) => meshIdMgr.getSigningPublicKeyPem(m));
+              let progressCursor = 0;
               const loop = new loopMod.ChiefOfStaffLoop({
                 now: () => Date.now(), machineId: meshSelfId, enabled: cosEnabled, holdsLease: () => cosLease.holdsLease(), config: cosCfg,
                 journal: { emit: (recordKey, build) => { const r = cosEmitter.emit(storeMod.CHIEF_OF_STAFF_STORE_KEY, recordKey, build); return { outcome: r.outcome, ...(r.seq !== undefined ? { seq: r.seq } : {}) }; }, loadUnion: () => protocol['d'].journal.loadUnion(), loadUnionComplete: cosLoadUnionComplete, loadUnionCompleteReadOnly: () => cosLoadUnionComplete(false), creationSourceVersion: () => creationPlacementSourceVersion(config.stateDir, cosJournal.streamStatuses().filter(s => s.kind === storeMod.CHIEF_OF_STAFF_RECORD_KIND)), awaitDurable: (seq) => protocol['d'].journal.awaitDurable(seq) },
                 verifyRenewal: (r) => { const m = String(r.machine ?? ''); const pem = cosRenewalKey(m); const canonical = `cos-renewal:${r.renewedAt}:${r.renewedVia}:${r.principal}:${m}`; return pem ? idMod.verify(canonical, String(r.machineSignature ?? ''), pem) : false; },
                 gather, judge, protocol,
+                readProjectProgress: async (projects) => {
+                  const entries = initiativeTracker.list();
+                  const projectProgress = buildProjectProgressReader({
+                    gh, verify: (pr, head, base) => localVerifyService?.getRecord(pr, head, base) ?? null,
+                    verifyAvailable: () => !!localVerifyService && !localVerifyService.isPeerOnly(),
+                    evaluateDoneItem: (item, project, deadline) => evMod.buildDoneItemEvaluator({
+                      gh: gh ? (args) => readProgressWithin(deadline, () => gh!(args), { code: 1, stdout: '', stderr: '' }) : null,
+                      defaultBranch: (repo) => readProgressWithin(deadline, () => cosDefaultBranch(repo), null),
+                      fetchPage: (url) => readProjectEvidencePage(url, deadline),
+                    })(item, project),
+                  });
+                  const results = new Map<string, Awaited<ReturnType<typeof projectProgress>>>();
+                  const offset = progressCursor % Math.max(1, projects.length);
+                  progressCursor++;
+                  const ordered = [...projects.slice(offset), ...projects.slice(0, offset)];
+                  for (const project of ordered) results.set(project.conversationKey, await projectProgress(project, entries));
+                  return results;
+                },
                 mirrorInitiativeStatus: (id, status) => { try { (initiativeTracker as unknown as { update?: (id: string, patch: Record<string, unknown>) => unknown }).update?.(id, { status }); } catch { /* @silent-fallback-ok: the binding is the authority; the mirror retries next tick (§1.2) */ } },
                 sendNote: sendToCos, sendImmediate: sendToCos,
                 // §3 links open on a phone: the public tunnel origin into the console's Chief of Staff page, never localhost.
@@ -32419,6 +32435,22 @@ export async function startServer(options: StartOptions): Promise<void> {
                     return id === null ? null : { chatId: String(tg.getChatId()), messageId: id };
                   },
                 } } : {}),
+                // Project roster daily record (project-roster-shadow-inventory spec): off unless
+                // chiefOfStaff.rosterInventoryJournal, read live. The tick calls it on the holder while not paused.
+                rosterDaily: { due: () => rosterJournal?.due() ?? false, record: () => rosterJournal?.record() },
+                log: (m) => console.log(pc.dim(`  ${m}`)),
+              });
+              const [rosterJournalMod, rosterLocalMod] = await Promise.all([import('../core/projectRosterJournal.js'), import('../core/projectRosterLocal.js')]);
+              rosterJournal = new rosterJournalMod.ProjectRosterJournal({
+                stateDir: config.stateDir,
+                enabled: () => liveConfig.get<boolean | undefined>('chiefOfStaff.rosterInventoryJournal', undefined) === true,
+                machineId: () => meshSelfId ?? null,
+                epoch: () => { try { return cosLease.currentEpoch(); } catch { return null; /* @silent-fallback-ok: an unreadable epoch is recorded as null */ } },
+                read: () => rosterLocalMod.readLocalRosterInventory({
+                  tracker: initiativeTracker as never, loop, selfId: meshSelfId ?? null, holder: meshSelfId ?? null,
+                  epoch: (() => { try { return cosLease.currentEpoch(); } catch { return null; /* @silent-fallback-ok: recorded as null */ } })(), holdsHere: true,
+                  warn: (m, err) => console.warn(`[roster-history] ${m}: ${(err as Error)?.message ?? String(err)}`),
+                }),
                 log: (m) => console.log(pc.dim(`  ${m}`)),
               });
               loop.start();
@@ -36597,13 +36629,13 @@ export async function startServer(options: StartOptions): Promise<void> {
     // pinned installations reopen here; no external account or public listener is required.
     if(!graphStorageConfig?.witness&&graphStorageConfig?.storage?.enabled!==false){
       try{
-        const [{ConversationGraphDefault},{SecretStore}]=await Promise.all([import('../server/ConversationGraphDefault.js'),import('../core/SecretStore.js')]);
+        const [{ConversationGraphDefault,graphPeerUrlAllowlist},{SecretStore}]=await Promise.all([import('../server/ConversationGraphDefault.js'),import('../core/SecretStore.js')]);
         const identity=coordinator?.managers?.identityManager;
         const fleetMissing=Object.entries({identity,identityStore,leaseCoordinator:leaseCoordinatorRef,writeAdmission,coherenceJournal,replicatedPeerStreamReader,replicatedHlcClock,meshResolver}).filter(([,value])=>!value).map(([name])=>name);
         if(fleetMissing.length&&(identity?identity.hasIdentity():false))console.warn(`  Conversations: this machine cannot share a graph yet; missing ${fleetMissing.join(', ')}.`);
         const fleet=identity&&identityStore&&leaseCoordinatorRef&&writeAdmission&&coherenceJournal&&replicatedPeerStreamReader&&replicatedHlcClock&&meshResolver
           ?{stateDir:config.stateDir,identity,identities:identityStore,leaseCoordinator:leaseCoordinatorRef,writeAdmission,instanceLock:singleInstanceLock,endpointResolver:meshResolver,journal:coherenceJournal,registry:replicatedKindRegistry,peerStreams:replicatedPeerStreamReader,clock:replicatedHlcClock,droppedOrigins:droppedOriginRegistry,conflictStore,scopeVerifier,telegramChatId:String((originTelegramConfig?.config as {chatId?:unknown}|undefined)?.chatId??'')}:undefined;
-        conversationGraphDefault=new ConversationGraphDefault({stateDir:config.stateDir,agentId:graphStorageConfig?.agentId??config.projectName,stagingDiskQuotaBytes:graphStorageConfig?.storage?.stagingDiskQuotaBytes,instanceLock:singleInstanceLock,secrets:new SecretStore({stateDir:config.stateDir,forceFileKey:config.secrets?.forceFileKey}),genesisMembers:()=>config.multiMachine?.conversationGraph?.genesisMembers,scopeVerifier,telegramChatId:String((originTelegramConfig?.config as {chatId?:unknown}|undefined)?.chatId??''),fleet,onRuntime:runtime=>{conversationGraphReplicationRuntime=runtime;graphDelegationManager.publish(runtime);}});
+        conversationGraphDefault=new ConversationGraphDefault({peerUrlAllowlist:()=>graphPeerUrlAllowlist(config),stateDir:config.stateDir,agentId:graphStorageConfig?.agentId??config.projectName,stagingDiskQuotaBytes:graphStorageConfig?.storage?.stagingDiskQuotaBytes,instanceLock:singleInstanceLock,secrets:new SecretStore({stateDir:config.stateDir,forceFileKey:config.secrets?.forceFileKey}),genesisMembers:()=>config.multiMachine?.conversationGraph?.genesisMembers,scopeVerifier,telegramChatId:String((originTelegramConfig?.config as {chatId?:unknown}|undefined)?.chatId??''),fleet,onRuntime:runtime=>{conversationGraphReplicationRuntime=runtime;graphDelegationManager.publish(runtime);}});
         stopGraphDelegationSubscription=conversationGraphDefault.subscribeRuntime(runtime=>graphDelegationManager.publish(runtime));
         await conversationGraphDefault.restore();conversationGraphDefault.start();
       }catch(error){

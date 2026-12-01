@@ -23,6 +23,7 @@ path until its script is enabled.
 | `evolution-proposal-evaluate` | `0 */6 * * *` (every 6h) | Sonnet | Evaluate evolution proposals against current goals |
 | `evolution-proposal-implement` | `0 1,7,13,19 * * *` (4× daily) | Opus | Implement evolution proposals that passed evaluation |
 | `overseer-guardian` | `0 */6 * * *` (every 6h) | Sonnet | Guardian oversight — safety, alignment, value drift |
+| `guardian-activity-report-script` | `0 */6 * * *` (every 6h) | None | Disabled by default. When enabled, it saves a local count of monitoring job runs, failures, and skips. The guardian review still interprets the findings. |
 | `insight-harvest` | `0 */8 * * *` (every 8h) | Opus | Synthesize learnings into evolution proposals |
 | `overseer-infrastructure` | `0 6 * * *` (daily 6am) | Haiku | Infrastructure oversight — quotas, health, scheduled work |
 | `overseer-development` | `0 8 * * *` (daily 8am) | Haiku | Development oversight — open work, blockers, follow-through |

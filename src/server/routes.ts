@@ -1,5 +1,7 @@
 import { pendingUpdateRestartTarget, readRestartRequestFile } from '../core/restartRequestFile.js';
 import { previewOwnerBindingBatch } from '../core/ChiefOfStaffBindingBatch.js';
+import { buildProjectCoverage } from '../core/ChiefOfStaffProjectProgress.js';
+import { isProjectAnchorSourceMessage, isValidProjectAnchor, type ProjectAnchorSourceMessage } from '../core/ProjectAnchorRegistry.js';
 import { ManualQuotaBalance } from '../core/ManualQuotaBalance.js';
 import { promotionMismatchReason, unavailableConsumerPromotionProposal } from '../feedback-factory/drain/consumerPromotionProposal.js';
 import { normalizeCreationParentRef, type AppCreationContext } from '../core/AppCreationContext.js';
@@ -913,6 +915,7 @@ import { telegramTopicRef, topicRef } from '../messaging/shared/topicRef.js';
 import { peerFingerprintOfPlace } from '../users/peerPlaceAdmission.js';
 import { CODEX_CLI_FRAMEWORK } from '../core/frameworkFacts.js';
 import { SUBSCRIPTION_FRAMEWORKS } from '../core/subscriptionEnums.js';
+import { effectiveFrameworkModelDefaults } from '../core/frameworkModelDefaults.js';
 import { resolveFrameworkBinaryPath } from '../core/frameworkSessionLaunch.js';
 import { codexCliVersionCached, refreshCodexCliVersion } from '../core/codexCapabilities.js';
 import { operatorOnlyPathsInPatch } from '../config/bearerConfigWrite.js';
@@ -10293,10 +10296,15 @@ export function createRoutes(ctx: RouteContext): Router {
       return;
     }
     const cosTopic = ctx.state.get<number>('chief-of-staff-topic');
+    const conversationKey = typeof cosTopic === 'number' && cosTopic > 1 ? `telegram:${cosTopic}` : null;
+    const completeProjects = ctx.chiefOfStaffLoop.projectsSummaryComplete?.() ?? null;
+    const projects = completeProjects ?? ctx.chiefOfStaffLoop.projectsSummary();
     res.json({
-      ...ctx.chiefOfStaffLoop.status(), protocol: ctx.chiefOfStaffProtocol?.status() ?? null, projects: ctx.chiefOfStaffLoop.projectsSummary(),
-      // §1.4 surfaces: the CoS conversation's key (null until the topic exists) and the owner's display name.
-      conversationKey: typeof cosTopic === 'number' && cosTopic > 1 ? `telegram:${cosTopic}` : null,
+      ...ctx.chiefOfStaffLoop.status(), protocol: ctx.chiefOfStaffProtocol?.status() ?? null, projects,
+      projectCoverage: ctx.initiativeTracker && completeProjects
+        ? buildProjectCoverage(completeProjects, ctx.initiativeTracker.list({ kind: 'project' }), conversationKey)
+        : null,
+      conversationKey,
       displayName: String(ctx.liveConfig?.get<string | undefined>('chiefOfStaff.displayName', undefined) || 'Chief of Staff'),
     });
   });
@@ -14087,7 +14095,7 @@ export function createRoutes(ctx: RouteContext): Router {
     }
     const options = buildTopicProfileOptions({
       ...dashboardChoiceDeps(tp),
-      frameworkDefaultModels: () => ctx.config.sessions?.frameworkDefaultModels ?? {},
+      frameworkDefaultModels: () => effectiveFrameworkModelDefaults(ctx.config.sessions?.frameworkDefaultModels),
       regime: () => tp.surface.currentRegime(),
       newTopicDefault: () => tp.newTopicDefault?.read() ?? null,
     });
@@ -26824,6 +26832,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
     if (!bearerMatches(req, ctx.config.authToken)) { res.status(403).json({ error: 'master-bearer-only' }); return; }
     // Import first, then read the lease, so no await sits between the lease view and the answer it labels.
     const { buildRosterInventory, checkForwardedInventory, normalizeInventory } = await import('../core/projectRosterInventory.js');
+    const { readLocalRosterInventory } = await import('../core/projectRosterLocal.js');
     const selfId = ctx.meshSelfId ?? null;
     const sync = ctx.coordinator?.enabled ? ctx.coordinator.getSyncStatus() : null;
     const holder = sync?.leaseHolder ?? null;
@@ -26834,54 +26843,10 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
       generatedAt: new Date().toISOString(),
       coverage: { holder: { code, machineId: holder, epoch }, registryMachine: null, registry: { state: 'failed', reason: code }, roster: { state: 'failed', reason: code } },
     });
-    const answerLocally = (holderCode?: string, registryRefused?: string) => {
-      const tracker = registryRefused ? undefined : ctx.initiativeTracker;
-      const snapshot = () => {
-        const list = tracker!.list({ kind: 'project' });
-        return { list, key: JSON.stringify(list.map((p) => [p.id, p.status, p.version ?? null, p.telegramTopicId ?? null]).sort()) };
-      };
-      let registryState: 'current' | 'off' | 'failed' | 'changed' = 'off';
-      let registryReason: string | null = 'registry-not-configured';
-      let projects: Array<{ id: string; status: string; version?: number; telegramTopicId?: unknown; title?: unknown }> = [];
-      let rosterState: 'current' | 'off' | 'failed' = 'off';
-      let bindings: Array<{ conversationKey: string; initiativeId: string | null; bindingHlc: unknown; goal: string; title?: string }> = [];
-      let store: string | null = null;
-      const readRoster = () => {
-        const loop = ctx.chiefOfStaffLoop as { rosterBindingsComplete?: () => typeof bindings | null } | null | undefined;
-        if (!loop || typeof loop.rosterBindingsComplete !== 'function') { rosterState = 'off'; bindings = []; return; }
-        const b = loop.rosterBindingsComplete();
-        if (b === null) { rosterState = 'failed'; bindings = []; } else { rosterState = 'current'; bindings = b; }
-      };
-      if (tracker) {
-        for (let attempt = 0; attempt < 2; attempt++) {
-          let before: ReturnType<typeof snapshot> | null = null; let after: ReturnType<typeof snapshot> | null = null;
-          let healthy = true;
-          try { before = snapshot(); const st = tracker.readStatus(); store = st.store; healthy = !st.loadError && st.dropped === 0; } catch (err) { before = null; console.warn(`[roster-inventory] registry read failed: ${operatorError(err, res.app?.locals?.stateDir)}`); }
-          readRoster();
-          try { after = snapshot(); const st = tracker.readStatus(); store = st.store; healthy = healthy && !st.loadError && st.dropped === 0; } catch (err) { after = null; console.warn(`[roster-inventory] registry read failed: ${operatorError(err, res.app?.locals?.stateDir)}`); }
-          if (!before || !after || !healthy) {
-            // @silent-fallback-ok: a registry read that throws or reports a partial load is failed in coverage, never an empty list.
-            registryState = 'failed'; registryReason = 'registry-load-failed'; projects = []; break;
-          }
-          if (before.key === after.key) { registryState = 'current'; registryReason = null; projects = after.list; break; }
-          registryState = 'changed'; registryReason = 'registry-changed-during-read'; projects = [];
-        }
-      } else {
-        readRoster();
-        if (registryRefused) { registryState = 'failed'; registryReason = registryRefused; }
-      }
-      const result = buildRosterInventory({ registry: { state: registryState, projects }, roster: { state: rosterState, bindings } });
-      return {
-        ...result,
-        generatedAt: new Date().toISOString(),
-        coverage: {
-          holder: { code: holderCode ?? (holdsHere ? 'self' : holder ? 'not-holder' : 'none'), machineId: holdsHere ? selfId : holder, epoch },
-          registryMachine: registryRefused ? null : selfId,
-          registry: { state: registryState, store, reason: registryReason },
-          roster: { state: rosterState, reason: rosterState === 'off' ? 'chief-of-staff-off' : rosterState === 'failed' ? 'roster-failed' : null },
-        },
-      };
-    };
+    const answerLocally = (holderCode?: string, registryRefused?: string) => readLocalRosterInventory({
+      tracker: ctx.initiativeTracker, loop: ctx.chiefOfStaffLoop as never, selfId, holder, epoch, holdsHere, holderCode, registryRefused,
+      warn: (m, err) => console.warn(`[roster-inventory] ${m}: ${operatorError(err, res.app?.locals?.stateDir)}`),
+    }).answer;
     if (req.query.scope === 'local' && !holdsHere) {
       // A forwarded request that reached a machine which does not hold the lease (a handoff in progress) is
       // never forwarded again. Rows that need the registry are unknown-source; roster rows are kept, and the
@@ -26941,6 +26906,67 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
     }
   });
 
+  // Project roster daily record, read side (docs/specs/project-roster-shadow-inventory.md, "Daily record"). Master
+  // bearer only, like the inventory. scope=local reads this machine's file and archives; scope=pool (the default)
+  // also asks every pool machine with scope=local and names any that did not answer, never treating it as empty.
+  const rosterHistoryPoolLimiter = rateLimiter(60_000, 12);
+  router.get('/projects/roster-inventory/history', async (req, res) => {
+    if (typeof ctx.config.authToken !== 'string' || ctx.config.authToken.length === 0) { res.status(403).json({ error: 'master-token-not-configured' }); return; }
+    if (!bearerMatches(req, ctx.config.authToken)) { res.status(403).json({ error: 'master-bearer-only' }); return; }
+    const [{ readHistory }, { rosterHistoryFiles }] = await Promise.all([import('../core/projectRosterHistory.js'), import('../core/projectRosterJournal.js')]);
+    const selfId = ctx.meshSelfId ?? null;
+    const readLocal = () => {
+      let text = ''; let unreadable = 0;
+      for (const f of rosterHistoryFiles(ctx.config.stateDir)) {
+        try { text += fs.readFileSync(f, 'utf8'); if (!text.endsWith('\n')) text += '\n'; } catch (err) { unreadable++; console.warn(`[roster-history] could not read ${path.basename(f)}: ${operatorError(err, res.app?.locals?.stateDir)}`); }
+      }
+      return { machineId: selfId, unreadableFiles: unreadable, ...readHistory(text) };
+    };
+    const local = readLocal();
+    if (req.query.scope === 'local') { res.json({ authority: 'none', scope: 'local', ...local }); return; }
+    let limited = true;
+    await new Promise<void>((resolve) => { rosterHistoryPoolLimiter(req, res, () => { limited = false; resolve(); }); if (res.headersSent) resolve(); });
+    if (limited) return;
+    let peers: ReturnType<NonNullable<typeof ctx.resolvePeerUrls>> = [];
+    let resolveFailed = false;
+    try { peers = ctx.resolvePeerUrls?.() ?? []; } catch (err) { resolveFailed = true; console.warn(`[roster-history] peer resolve failed: ${operatorError(err, res.app?.locals?.stateDir)}`); }
+    const answered: Array<Record<string, unknown>> = [];
+    const unavailable: Array<{ machineId: string; reason: string }> = [];
+    // A known machine the resolver gave no usable address for is named, never silently left out.
+    try {
+      const reachable = new Set(peers.map((p) => p.machineId));
+      for (const c of ctx.machinePoolRegistry?.getCapacities?.() ?? []) {
+        const id = (c as { machineId?: unknown }).machineId;
+        if (typeof id === 'string' && id !== selfId && !reachable.has(id)) unavailable.push({ machineId: id, reason: 'no-address' });
+      }
+    } catch (err) { resolveFailed = true; console.warn(`[roster-history] machine list failed: ${operatorError(err, res.app?.locals?.stateDir)}`); }
+    await Promise.all(peers.filter((p) => p.machineId !== selfId).map(async (p) => {
+      try {
+        const r = await poolPeerFetch(ctx.recordRopeResult ?? undefined, p, '/projects/roster-inventory/history?scope=local', {
+          headers: { Authorization: `Bearer ${ctx.config.authToken}` }, signal: AbortSignal.timeout(3000),
+        });
+        if (r.status !== 200) throw new Error(`HTTP ${r.status}`);
+        const body = (await r.json()) as Record<string, unknown>;
+        if (body?.authority !== 'none' || body?.scope !== 'local' || !Array.isArray(body?.machines)) throw new Error('malformed-history-response');
+        const { authority: _a, scope: _s, ...rest } = body;
+        answered.push({ ...rest, machineId: p.machineId });
+      } catch (err) {
+        const reason = err instanceof Error && /timeout|abort/i.test(err.name + err.message) ? 'timeout' : err instanceof Error && err.message === 'malformed-history-response' ? 'malformed' : 'unavailable';
+        unavailable.push({ machineId: p.machineId, reason });
+      }
+    }));
+    // Each machine writes only runs about its own registry, so one registry machine must come from one source; two
+    // sources for the same registry machine would never compete under the winner rule, so that is reported, not merged.
+    const sources = new Map<string, number>();
+    for (const m of [local, ...answered]) for (const h of ((m as { machines?: Array<{ registryMachine?: unknown }> }).machines ?? [])) {
+      const k = String(h.registryMachine ?? ''); sources.set(k, (sources.get(k) ?? 0) + 1);
+    }
+    const duplicateRegistryMachines = [...sources].filter(([, n]) => n > 1).map(([k]) => k || null);
+    const peerUnreadable = answered.some((m) => typeof m.unreadableFiles === 'number' && m.unreadableFiles > 0);
+    const complete = !resolveFailed && unavailable.length === 0 && local.unreadableFiles === 0 && !peerUnreadable && duplicateRegistryMachines.length === 0;
+    res.json({ authority: 'none', scope: 'pool', complete, machines: [local, ...answered], coverage: { unavailable, resolveFailed, duplicateRegistryMachines } });
+  });
+
   router.get('/projects', (_req, res) => {
     if (!ctx.initiativeTracker) {
       res.status(503).json({ error: 'Initiative tracker not configured' });
@@ -26948,6 +26974,68 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
     }
     const items = ctx.initiativeTracker.list({ kind: 'project' });
     res.json({ items, count: items.length });
+  });
+
+  router.put('/projects/:id/alignment-anchor', async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    if (ctx.verifyDashboardOperatorSession?.(req.get('X-Instar-Operator-Session')) !== true) {
+      res.status(403).json({ error: 'dashboard-operator-session-required' });
+      return;
+    }
+    if (refuseUnsupportedFields(res, req.body, ['expectedVersion', 'conversationKey', 'sourceMessage'])) return;
+    const { expectedVersion, conversationKey, sourceMessage } = req.body ?? {};
+    const tracker = ctx.initiativeTracker;
+    if (!tracker || ctx.state.readOnly || (ctx.coordinator?.enabled && !ctx.coordinator.holdsLease())) {
+      res.status(503).json({ error: 'project-registry-writer-unavailable' });
+      return;
+    }
+    if (!Number.isSafeInteger(expectedVersion) || expectedVersion < 1 || typeof conversationKey !== 'string' ||
+      !/^telegram:[1-9]\d*$/.test(conversationKey) || !isProjectAnchorSourceMessage(sourceMessage)) {
+      res.status(400).json({ error: 'invalid-project-anchor' });
+      return;
+    }
+    const matches = tracker.list({ kind: 'project' }).filter((project) =>
+      project.telegramTopicId === conversationKey.slice('telegram:'.length));
+    if (matches.length !== 1 || matches[0]!.id !== req.params.id) {
+      res.status(409).json({ error: 'project-membership-is-missing-or-ambiguous' });
+      return;
+    }
+    const verifiedOwner = ctx.telegram?.getVerifiedOwner();
+    const readOwnerText = (source: ProjectAnchorSourceMessage): string | undefined => {
+      if (verifiedOwner === undefined) return undefined;
+      const topic = Number(source.conversationKey.slice('telegram:'.length));
+      const id = Number(source.messageId);
+      if (!Number.isSafeInteger(topic) || !Number.isSafeInteger(id)) return undefined;
+      const row = ctx.telegram?.findTopicMessage(topic, id, Date.parse(source.at)).entry;
+      if (row?.fromUser === true && row.forwarded === false && row.telegramUserId === verifiedOwner &&
+        Date.parse(row.timestamp) === Date.parse(source.at)) return row.text;
+    };
+    const project = matches[0]!;
+    if (project.version !== expectedVersion) {
+      res.status(409).json({ error: 'project-anchor-stale-or-not-stored' });
+      return;
+    }
+    if (project.approvedProjectAnchor) {
+      res.status(409).json({ error: 'project-anchor-already-exists' });
+      return;
+    }
+    const anchor = {
+      revision: (project.approvedProjectAnchorRevision ?? 0) + 1,
+      purpose: readOwnerText(sourceMessage),
+      sourceMessages: [sourceMessage],
+      done: [],
+      outOfScope: [],
+    };
+    if (!isValidProjectAnchor(anchor)) {
+      res.status(409).json({ error: 'project-anchor-owner-source-unverified' });
+      return;
+    }
+    try {
+      const saved = await tracker.approveProjectAnchor(req.params.id, expectedVersion, conversationKey, anchor);
+      res.json({ projectId: saved.id, revision: anchor.revision, projectVersion: saved.version });
+    } catch {
+      res.status(409).json({ error: 'project-anchor-stale-or-not-stored' });
+    }
   });
 
   router.get('/projects/:id', async (req, res) => {
