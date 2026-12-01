@@ -198,3 +198,13 @@ Commit b4259485d1 adds the controlled before-and-after peer-fit example and rest
 - **Interactions.** Release-note assembly can include the Evidence section. The edit changes no runtime behavior, test, setting or release-gate rule.
 - **External surfaces and machines.** Readers of the same published release receive the same text. The change adds no machine-local state, replication, notices or service traffic.
 - **Rollback.** Correct the release text at its source. Runtime state and configuration need no repair.
+
+### 2026-12-01 — Independent review binding
+
+The November 30 Evidence addendum changed this artifact's bytes, invalidating
+the hash in the earlier full-coverage review trace. The narrower trace also
+missed four verifier files. This review binds the current artifact to all six
+flagged verifier paths at the reviewed code head. It changes the review
+evidence only. No code, tests, runtime behavior, policy, or fleet state changes.
+The shared verifier still checks the current merge tree and review evidence
+before merge. Rollback is a documentation change and requires no state repair.
