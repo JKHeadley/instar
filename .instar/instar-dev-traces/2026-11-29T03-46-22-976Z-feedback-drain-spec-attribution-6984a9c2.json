@@ -1,0 +1,20 @@
+{
+  "version": 2,
+  "slug": "feedback-drain-spec-attribution",
+  "sessionId": "e45492ce-e22d-4f78-85a4-a864a45e9da6",
+  "timestamp": "2026-11-29T03:46:22.976Z",
+  "artifactPath": "upgrades/side-effects/feedback-drain-spec-attribution.md",
+  "artifactSha256": "775959c93cc2b706d7c9196d449f2a38b8e3c2c361beb38ab1c283c384670fb9",
+  "coveredFiles": [
+    "docs/eli16/feedback-drain-spec-attribution.eli16.md",
+    "docs/specs/feedback-factory-operating-drain.md",
+    "upgrades/side-effects/feedback-drain-spec-attribution.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Docs only: the drain spec's operator approval now quotes his 2026-07-20 message with a resolvable marker, and an unsourced 'operator requested' line is relabelled source unknown (CMT-2351).",
+  "eli16Path": "docs/eli16/feedback-drain-spec-attribution.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/feedback-drain-spec-attribution.md",
+  "secondPass": "not-required",
+  "reviewerConcurred": null
+}

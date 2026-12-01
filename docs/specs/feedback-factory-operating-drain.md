@@ -18,7 +18,7 @@ rollout-evidence-type: endpoint
 rollout-evidence-ref: /feedback-factory/drain/status
 rollout-metrics-json: '{"cadenceHours":6,"evidenceMaxAgeHours":12,"metrics":[{"id":"completed-drain-runs","source":"feature-summary","sourceRef":"feedback-factory.completed-runs","direction":"at-least","threshold":1,"minSamples":1}]}'
 approved-at: "2026-07-20T16:53:14.000Z"
-approval-note: "Operator approved with frontier-model Instar agent as default readiness authority and human approval as escalation-only."
+approval-note: 'Justin: “for the feedback spec: approved with a caveat” ... “"person" here, or in any spec, must equate to "instar agent leveraging a frontier intelligence model"” [source: telegram 29723/33857 2026-07-20]. Reading that caveat as a frontier-model Instar agent being the default readiness authority, with human approval as escalation only, is the spec''s application of it [my inference].'
 parent-principle: "Canonical Pipeline Operational Completeness — Accepted Intake Must Drain"
 single-run-completable: true
 frontloaded-decisions: 5
@@ -66,7 +66,7 @@ The build must close the class before fixing the instance: register the standard
 
 ### Implementation sequence inside the single landing
 
-The operator requested one end-to-end merged PR, so the work is not split into partially operating releases. It is built and reviewed in three gated commits: A) agent-governed readiness, minimal SQLite outbox, Initiative handoff, and real lifecycle E2E; B) narrow manifest coverage guard plus operated cadence/metrics; C) source-generation reconciliation, backup/failover, security, and performance hardening. Each commit has its own tests, but merge is allowed only when all three are green; no intermediate commit is deployed as a claimed operating drain.
+The work ships as one end-to-end merged PR, not split into partially operating releases. An earlier version of this line credited that to an operator request; no logged message for it was found on 2026-11-28, so it stands as the spec's own choice [source unknown]. It is built and reviewed in three gated commits: A) agent-governed readiness, minimal SQLite outbox, Initiative handoff, and real lifecycle E2E; B) narrow manifest coverage guard plus operated cadence/metrics; C) source-generation reconciliation, backup/failover, security, and performance hardening. Each commit has its own tests, but merge is allowed only when all three are green; no intermediate commit is deployed as a claimed operating drain.
 
 | Step | Authoritative write | Result |
 |---|---|---|
