@@ -34,3 +34,7 @@ The priority piece shows each project's priority, the one the owner set, next to
 The rehearsal piece replays 51 situations from this spec before Momentum runs on any real project. Four of them are the real stalls from 27 and 28 Nov. Each situation's expected outcome is written down before it runs. The rehearsal runs the real Momentum code and the real Chief of Staff pacing. Only the AI model's answers and the outside reads are scripted.
 
 It found real gaps, and they are fixed. A project could look busy but hide a stall. Someone else's push could count as the project's progress. A paused project could still be nudged by the backup checker. A ruling made without readable evidence could stand forever. Now each of the four real stalls is nudged at the minute it happened, never before. A paused project stays quiet, and a step whose evidence can't be read shows "couldn't check" instead of looking covered.
+
+## Server wiring follow-up
+
+Momentum still receives a turn-end event from the same source, and the same shared store holds its records. The server now connects both through its standard wiring so the checks that inventory listeners and stores can see them. Momentum is still off by default.

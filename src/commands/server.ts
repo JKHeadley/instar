@@ -6295,7 +6295,9 @@ export async function startServer(options: StartOptions): Promise<void> {
     // docs/specs/project-momentum-registry-additions.md §1 — the `project-momentum-record` kind: milestone
     // trees, wait records, judgments and per-project momentum state. Registered always; emission is gated
     // by `projectMomentum.enabled` through the stateSync store resolution below.
-    replicatedKindRegistry.register((await import('../core/ProjectMomentumRecords.js')).PROJECT_MOMENTUM_KIND_REGISTRATION);
+    // E2E-PAIRING: EXEMPT — existing registration and Stop subscription use the standard wiring helpers. No route changes.
+    const { PROJECT_MOMENTUM_KIND_REGISTRATION } = await import('../core/ProjectMomentumRecords.js');
+    replicatedKindRegistry.register(PROJECT_MOMENTUM_KIND_REGISTRATION);
 
     // WS2.3 (ws23-relationships-userregistry-security) — register the SECOND concrete
     // replicated kind, `relationship-record`, onto the registry: the FIRST PII kind.
@@ -17650,7 +17652,7 @@ export async function startServer(options: StartOptions): Promise<void> {
     // reporter never delivered a real PreCompact. Resolved synchronously at
     // receive time against the current incarnation; anything else reports
     // nothing (Triggers 2 and 3 still cover it).
-    const { wireCompactionTrigger1, wirePreCompactionFlush, createHelperAlertDelivery } = await import('../monitoring/hookEventConsumers.js');
+    const { wireCompactionTrigger1, wirePreCompactionFlush, wireMomentumStop, createHelperAlertDelivery } = await import('../monitoring/hookEventConsumers.js');
     wireCompactionTrigger1(hookEventReceiver, {
       report: (name, trigger) => compactionSentinel.report(name, trigger),
       getSessionById: (id) => sessionManager.getSessionById(id),
@@ -37339,7 +37341,7 @@ export async function startServer(options: StartOptions): Promise<void> {
         localVerify: () => localVerifyService, subscriptionPool, commitmentTracker, topicMemory, intelligence: sharedIntelligence,
         emitter: replicatedRecordEmitter, selfMachineId: _meshSelfId ?? 'local',
         ownerOf: (k) => sessionOwnershipRegistry?.ownerOf(k) ?? null, runningSessions: () => sessionManager.listRunningSessions(),
-        subscribeStop: (cb) => { hookEventReceiver.on('Stop', cb as never); }, cosClaim: (i) => (_cosProtocol ? _cosProtocol.claim(i) as never : Promise.resolve({ outcome: 'disabled', reason: 'chief-of-staff-unavailable' })),
+        subscribeStop: (cb) => wireMomentumStop(hookEventReceiver, cb), cosClaim: (i) => (_cosProtocol ? _cosProtocol.claim(i) as never : Promise.resolve({ outcome: 'disabled', reason: 'chief-of-staff-unavailable' })),
         checkpointSource: () => _transcriptCheckpointSource,
         workBoard: () => _workBoardRuntime,
       },

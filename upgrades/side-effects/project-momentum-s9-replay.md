@@ -328,3 +328,9 @@ Reviewer: an independent subagent with no author context. It was the ninth code 
 The read-only Codex rollout lookup now registers its process-lifetime SQLite handle after a successful open and unregisters it before explicit close. The registry can dispose of the handle during server shutdown. A partial open still falls back to the idle checker and releases any handle it obtained. This change keeps the existing read-only database access, state format, and machine-local lookup. The accompanying architecture guide documents project records, wait checks, wakes, and priorities. The rollback is a code revert, with no data migration.
 
 Independent reviewer concurrence on tree `39ebae5c` confirmed the shutdown lifecycle and the documentation. On Studio Node 22.23.5, SQLite load, type-checking, and all 31 tests across the SQLite registry, rollout lookup, and Momentum wiring files passed. Documentation class coverage passed at 55%.
+
+## Hook and store wiring verification
+
+Momentum's existing turn-end listener now uses the standard hook consumer wiring. The D2 inventory and test include the opt-in listener. The existing replicated kind uses the same named registration pattern as the other stores so the reconciler inventory can account for it. The event gate, session-incarnation checks, data format, and replicated-store policy remain unchanged. There is no data migration. Both changes can be reverted together.
+
+An independent reviewer concurred on `c7c04d54`. On Studio Node 22, type-checking and 57 tests across the hook consumer, reconciler, Momentum wiring, capture runtime, and fallback files passed.

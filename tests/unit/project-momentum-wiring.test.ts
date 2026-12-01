@@ -26,7 +26,8 @@ describe('Project Momentum wiring — SOURCE', () => {
 
   it('server.ts registers the kind, gates the store on the feature switch and hands the union reader to the server', () => {
     const src = read('src/commands/server.ts');
-    expect(src).toContain("replicatedKindRegistry.register((await import('../core/ProjectMomentumRecords.js')).PROJECT_MOMENTUM_KIND_REGISTRATION);");
+    expect(src).toContain("const { PROJECT_MOMENTUM_KIND_REGISTRATION } = await import('../core/ProjectMomentumRecords.js');");
+    expect(src).toContain('replicatedKindRegistry.register(PROJECT_MOMENTUM_KIND_REGISTRATION);');
     expect(src).toContain("withProjectMomentumStore(_stateSyncStoresResolvedBeforeMomentum, _projectMomentumOn)");
     expect(read('src/server/projectMomentumRuntime.ts')).toContain('if (!on) return resolved;');
     expect(src).toContain('projectMomentumUnion: _pm.union');
@@ -191,7 +192,7 @@ describe('Project Momentum wiring — S5 typed checks', () => {
     expect(rt).toContain('new MomentumRolloutLookup(d.config.stateDir)');
     expect(rt).toContain('applyWakeRequest: cap.applyWakeRequest');
     const s = read('src/commands/server.ts');
-    expect(s).toContain("subscribeStop: (cb) => { hookEventReceiver.on('Stop', cb as never); }");
+    expect(s).toContain('subscribeStop: (cb) => wireMomentumStop(hookEventReceiver, cb)');
     expect(s).toContain('onReady: (pm) => { _projectMomentumFreshAt = pm.freshAt; _projectMomentumApplyWake = pm.applyWakeRequest; }');
     expect(s).toContain('projectMomentumApplyWake: _projectMomentumApplyWake');
     // The Chief of Staff inject executor runs the shared receiving-side gate (dedupe + mid-turn drop), the real one.
