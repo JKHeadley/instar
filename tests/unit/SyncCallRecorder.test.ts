@@ -149,18 +149,21 @@ describe('SyncCallRecorder on the real module and the real file', () => {
     expect({ e: cpModule.execFileSync, s: cpModule.spawnSync, x: cpModule.execSync }).toEqual(before);
   });
 
-  it('creates logs/ when missing, appends real lines, and trims to maxLines', async () => {
+  it('creates logs/ when missing, appends real lines, and keeps one full previous file', async () => {
     dir = fs.mkdtempSync(path.join(os.tmpdir(), 'scr-'));
     const { cp } = fakeCp();
-    const rec = new SyncCallRecorder({ projectDir: dir, thresholdMs: 0, maxLines: 3, trimEvery: 1, maxRecordsPerMinute: 100, clock: clockSteps(Array(20).fill(5)) }).install(cp);
+    const rec = new SyncCallRecorder({ projectDir: dir, thresholdMs: 0, maxBytes: 400, maxRecordsPerMinute: 100, clock: clockSteps(Array(20).fill(5)) }).install(cp);
     const progs = ['git', 'tmux', 'ps', 'df', 'du', 'lsof'];
     for (const p of progs) (cp.execFileSync as (...a: unknown[]) => unknown)(p);
     const file = path.join(dir, SYNC_CALLS_FILE);
-    for (let i = 0; i < 50 && !(fs.existsSync(file) && fs.readFileSync(file, 'utf-8').includes('lsof')); i++) await new Promise((r) => setTimeout(r, 20));
+    const text = () => { try { return fs.readFileSync(file, 'utf-8'); } catch { return ''; /* between two files during a rotation */ } };
+    for (let i = 0; i < 50 && !text().includes('lsof'); i++) await new Promise((r) => setTimeout(r, 20));
     await new Promise((r) => setTimeout(r, 100));
-    const lines = fs.readFileSync(file, 'utf-8').trim().split('\n');
-    expect(lines.length).toBeLessThanOrEqual(3);
-    expect(lines.map((l) => JSON.parse(l).cmd)).toEqual(['df', 'du', 'lsof']);
+    const read = (f: string) => fs.readFileSync(f, 'utf-8').trim().split('\n').map((l) => (JSON.parse(l) as SyncCallRecord).cmd);
+    const kept = [...read(`${file}.1`), ...read(file)];
+    expect(kept).toEqual(progs.slice(-kept.length)); // in order, newest last, nothing lost between the two files
+    expect(fs.statSync(file).size).toBeLessThanOrEqual(400);
+    expect(fs.statSync(`${file}.1`).size).toBeLessThanOrEqual(400);
     rec.uninstall();
   });
 });

@@ -15,6 +15,7 @@
  * downstream consumers must re-ground against the code before acting on one.
  */
 import fs from 'node:fs';
+import { timedSync } from '../monitoring/timedSync.js';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { SafeGitExecutor } from './SafeGitExecutor.js';
@@ -381,12 +382,12 @@ export class CartographerTree {
     while (stack.length > 0) {
       const { abs, rel, depth } = stack.pop()!;
       let real: string;
-      try { real = fs.realpathSync(abs); } catch { continue; }
+      try { real = timedSync('CartographerTree.realpathSync', () => fs.realpathSync(abs)); } catch { continue; }
       if (visitedReal.has(real)) continue;
       visitedReal.add(real);
       if (depth > this.maxDepth) continue;
       let entries: fs.Dirent[];
-      try { entries = fs.readdirSync(abs, { withFileTypes: true }); } catch { continue; }
+      try { entries = timedSync('CartographerTree.readdirSync', () => fs.readdirSync(abs, { withFileTypes: true })); } catch { continue; }
       const kids: string[] = [];
       for (const e of entries.sort((a, b) => a.name.localeCompare(b.name))) {
         if (e.isDirectory()) {

@@ -13,6 +13,7 @@
  * All I/O is injected. Never throws out of tick().
  */
 import crypto from 'node:crypto';
+import { timedSync } from '../timedSync.js';
 import type { NeverSilentStore, Incident, Obligation, ConversationPlatform, SilenceClass } from './NeverSilentStore.js';
 import type { ConversationSilenceJudge, SilenceVerdict } from './ConversationSilenceJudge.js';
 import { decideNeverSilentAction, renderNotice, ASK_BUTTON_TEXT, engineName, STALE_LOGIN_HOLD_MS, STALE_LOGIN_WAIT_REASON, type NeverSilentAction } from './NeverSilentPolicy.js';
@@ -164,7 +165,7 @@ export class NeverSilentWatcher {
   }
 
   private async handleConversation(platform: ConversationPlatform, key: string, cfg: NeverSilentConfig): Promise<void> {
-    const session = this.safe(() => this.d.resolveSession(platform, key), null);
+    const session = this.safe(() => timedSync('NeverSilentWatcher.resolveSession', () => this.d.resolveSession(platform, key)), null);
     const open = this.d.store.openFor(platform, key);
     if (!open.length) return;
     const incident = this.d.store.ensureIncident(platform, key, {
