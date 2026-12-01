@@ -126,3 +126,8 @@ Fixes: tracker only under `ignore`; recheck only when multi-machine; `fold` keep
   - 11 trust unit files under `vitest.push.config.ts`: 187 tests passed.
   - 3 trust integration files under `vitest.push.config.ts`: 25 tests passed.
   - The 2 trust e2e files under `vitest.e2e.config.ts`: 6 tests passed.
+- Rollout board. The rule test `feature-ladders-coverage` (added to main after this PR was written) refused the spec's `ladder: trustJourney.peerGrants`, because no such entry existed. The entry is now in `src/data/feature-ladders.json`, from the spec's maturation plan:
+  - live on the development agent with `"ignore"`, and `"fold"` on the fleet;
+  - a 21-day soak, with a weekly review row (`fired`) of `GET /trust/summary` (peerGrantsIgnored, runs ended, re-asks) and an `error` row for any refused legitimate grant (harm, at most 0);
+  - a fleet decision 21 days after merge, with any extension needing the operator (decision 11b).
+  - All 11 test files that read the board pass with it, plus the 4 rule tests: 505 tests.
