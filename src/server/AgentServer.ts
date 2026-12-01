@@ -52,6 +52,7 @@ import { createHash, createHmac, timingSafeEqual, createPrivateKey, createPublic
 import { ApprovalLedger } from '../core/ApprovalLedger.js';
 import { resolveMeshBindHost } from '../core/MeshUrlAdvertiser.js';
 import { resolveDevAgentGate } from '../core/devAgentGate.js';
+import { ConversationGraphCosTreeImporter } from './ConversationGraphCosTreeImporter.js';
 import { resolveCorrectionLearningMode } from '../core/correctionLearningMode.js';
 import { JobCostReport } from '../scheduler/JobCostReport.js';
 import { mountJobCostRoutes } from './jobCostRoutes.js';
@@ -346,7 +347,7 @@ import { WindowsDesktopHost, resolveWindowsDesktopVideo } from '../core/WindowsD
 import { windowsDesktopLocalSend } from '../core/WindowsDesktopLocalTransport.js';
 import { discoverWindowsDesktopCompanion } from '../core/WindowsDesktopCompanionDiscovery.js';
 import { readWindowsDesktopBootstrapStatus } from '../core/WindowsDesktopBootstrapStatus.js';
-import { desktopPeerRopes, fetchDesktopPeerOverRopes, desktopOwnCheckReason, DESKTOP_CHECK_FAILURE_RE } from './desktopPeerRopeFetch.js';
+import { desktopPeerRopes, signedDesktopPeerFetch, desktopOwnCheckReason, DESKTOP_CHECK_FAILURE_RE } from './desktopPeerRopeFetch.js';
 import { desktopRouteAccess } from './desktopRouteContext.js';
 import { parsePeerDesktopSetup, readBoundedText } from './desktopSetupRoutes.js';
 import type { DesktopHost } from '../core/DesktopHost.js';
@@ -412,7 +413,7 @@ import { OwnerApprovedActionStore } from './OwnerApprovedActionStore.js';
 import { PendingApprovalRegistry } from './PendingApprovalRegistry.js';
 import { DesktopAssertionReplayStore } from '../core/DesktopAssertionReplayStore.js';
 import { verifyDesktopOperatorAssertion, type DesktopOperatorAssertion } from '../core/DesktopOperatorAssertion.js';
-import { signRequest } from './machineAuth.js';
+import { signedMachineFetch, configureMachineAuthRetryRecorder, peerKeyOrEmpty } from './machineAuth.js';
 import { verifiedEntityName } from '../messaging/shared/channelIdentity.js';
 import { DesktopMeshBroker } from './DesktopMeshBroker.js';
 import { PendingRelayStore as SpendAlertRelayStore } from '../messaging/pending-relay-store.js';
@@ -758,6 +759,31 @@ export class AgentServer {
   }
 
   /**
+   * One signed POST to a pool peer through poolPeerFetch, retried once on a verified signed
+   * sequence refusal (anti-replay-sender-retry §2.5 rows 8 and 9). The peer key comes from the
+   * identity manager's registry; without it a refusal is not retried and the caller's existing
+   * failure path runs.
+   */
+  private async signedPoolPeerCall(
+    options: { recordRopeResult?: import('./poolPeerFetch.js').RopeResultRecorder; coordinator?: { managers?: { identityManager?: { loadSigningKey(): string; getSigningPublicKeyPem?(machineId: string): string | null } } } | null },
+    self: string,
+    peer: { machineId: string; url: string; kind: PeerEndpointKind },
+    route: string,
+    body: unknown,
+  ): Promise<globalThis.Response> {
+    const idm = options.coordinator!.managers!.identityManager!;
+    const { response } = await signedMachineFetch({
+      url: `${peer.url.replace(/\/$/, '')}${route}`,
+      selfMachineId: self, signingKeyPem: idm.loadSigningKey(),
+      expectedPeer: { machineId: peer.machineId, publicKeyPem: peerKeyOrEmpty(() => idm.getSigningPublicKeyPem?.(peer.machineId)) },
+      build: () => ({ body }),
+      attemptTimeoutMs: 15_000,
+      fetchImpl: (_url, init) => poolPeerFetch(options.recordRopeResult, peer, route, init),
+    });
+    return response;
+  }
+
+  /**
    * Instar Documents sync (instar-document-viewer §5.1): pull pages of rows and blobs from every peer
    * every PULL_INTERVAL_MS. Independent of team access, so owner-only documents replicate too.
    */
@@ -765,13 +791,8 @@ export class AgentServer {
     if (this.documentPuller) return;
     const self = options.coordinator?.identity?.machineId;
     if (!self || !options.resolvePeerUrls) return;
-    const call = async (peer: { machineId: string; url: string; kind: PeerEndpointKind }, route: string, body: unknown): Promise<globalThis.Response> => {
-      const key = options.coordinator!.managers!.identityManager!.loadSigningKey();
-      return poolPeerFetch(options.recordRopeResult, peer, route, {
-        method: 'POST', headers: { 'Content-Type': 'application/json', ...signRequest(self, key, body) },
-        body: JSON.stringify(body), signal: AbortSignal.timeout(15_000),
-      });
-    };
+    const call = (peer: { machineId: string; url: string; kind: PeerEndpointKind }, route: string, body: unknown): Promise<globalThis.Response> =>
+      this.signedPoolPeerCall(options, self, peer, route, body);
     this.documentPuller = new DocumentPuller(
       () => (isDocumentsEnabled(options.config) ? this.openDocuments(options.config.stateDir)?.store ?? null : null),
       () => (options.resolvePeerUrls?.() ?? []).map((peer) => ({
@@ -791,7 +812,7 @@ export class AgentServer {
   /** The regular exchange of access rows. Silent with no peers, so a one-machine agent sees nothing. */
   private startTeamPuller(options: {
     config: InstarConfig;
-    coordinator?: { enabled?: boolean; leaseObservedAt?(machineId: string): number | null; setLeaseHold?(hold: () => boolean): void; identity?: { machineId: string } | null; managers?: { identityManager?: { loadSigningKey(): string } } } | null;
+    coordinator?: { enabled?: boolean; leaseObservedAt?(machineId: string): number | null; setLeaseHold?(hold: () => boolean): void; identity?: { machineId: string } | null; managers?: { identityManager?: { loadSigningKey(): string; getSigningPublicKeyPem?(machineId: string): string | null } } } | null;
     resolvePeerUrls?: () => Array<{ machineId: string; url: string; kind: PeerEndpointKind }>;
     recordRopeResult?: import('./poolPeerFetch.js').RopeResultRecorder;
     sleepWakeDetector?: import('../core/SleepWakeDetector.js').SleepWakeDetector;
@@ -803,13 +824,8 @@ export class AgentServer {
     if (!svc || svc.teamPuller || !self || !options.resolvePeerUrls) return;
     fs.mkdirSync(path.join(options.config.stateDir, TEAM_ACCESS_DIR), { recursive: true, mode: 0o700 });
     this.teamConversationChange = (ref, change) => options.sessionManager.applyConversationChange!(ref, change);
-    const call = async (peer: { machineId: string; url: string; kind: PeerEndpointKind }, route: string, body: unknown): Promise<globalThis.Response> => {
-      const key = options.coordinator!.managers!.identityManager!.loadSigningKey();
-      return poolPeerFetch(options.recordRopeResult, peer, route, {
-        method: 'POST', headers: { 'Content-Type': 'application/json', ...signRequest(self, key, body) },
-        body: JSON.stringify(body), signal: AbortSignal.timeout(15_000),
-      });
-    };
+    const call = (peer: { machineId: string; url: string; kind: PeerEndpointKind }, route: string, body: unknown): Promise<globalThis.Response> =>
+      this.signedPoolPeerCall(options, self, peer, route, body);
     this.teamSwitchPeers = () => (options.resolvePeerUrls?.() ?? []).map((peer) => ({
       machineId: peer.machineId,
       turnOn: async (setting: TeamSwitchSetting, requestedBy?: string | null): Promise<LocalApply> => {
@@ -974,6 +990,8 @@ export class AgentServer {
   private siblingHoldingsStop: (() => void) | null = null;
   /** The pool registry, for the document-decisions peer gate (document-decisions §6). */
   private docPoolRegistry: import('../core/MachinePoolRegistry.js').MachinePoolRegistry | null = null;
+  /** work-front-doors §3.1: brings Chief of Staff tree placements into the conversation graph (import tier). Null without a Chief of Staff or a graph. */
+  readonly conversationGraphCosTreeImport: import('./ConversationGraphCosTreeImporter.js').ConversationGraphCosTreeImporter | null = null;
   private deliverA2aToMachine?: (input: {
     machineId: string;
     targetAgent: string;
@@ -2835,6 +2853,12 @@ export class AgentServer {
     // their own machineAuth scheme (Ed25519 signatures, not bearer tokens).
     if (options.coordinator?.enabled) {
       const coord = options.coordinator;
+      // anti-replay-sender-retry §2.7: per-machine retry and signed-refusal records.
+      const retryLogPath = path.join(options.config.projectDir, 'logs', 'machine-auth-retries.jsonl');
+      configureMachineAuthRetryRecorder((row) => {
+        try { fs.mkdirSync(path.dirname(retryLogPath), { recursive: true }); fs.appendFileSync(retryLogPath, JSON.stringify(row) + '\n'); }
+        catch { /* @silent-fallback-ok: the retry record is evidence only; a failed append never changes a send or a refusal */ }
+      });
       const machineRouteContext: MachineRouteContext = {
         identityManager: coord.managers.identityManager,
         heartbeatManager: coord.managers.heartbeatManager,
@@ -4601,6 +4625,7 @@ export class AgentServer {
         this.desktopMeshBroker = new DesktopMeshBroker({
           selfMachineId: this.meshSelfId,
           signingKeyPem: options.localSigningKeyPem || options.coordinator.managers.identityManager.loadSigningKey(),
+          peerSigningKey: machineId => peerKeyOrEmpty(() => options.coordinator?.managers.identityManager.getSigningPublicKeyPem(machineId)) || null,
           peers: options.resolvePeerUrls,
           recordRopeResult: options.recordRopeResult,
           verifyFrontSession: token => this.verifyDesktopOperatorSession(token),
@@ -7172,12 +7197,10 @@ export class AgentServer {
         // Every rope in order: a dead first rope (e.g. a WSL-internal LAN
         // address) no longer hides a live Tailscale rope. Signed once — a rope
         // is only skipped when the request provably never reached a server.
-        const { response } = await fetchDesktopPeerOverRopes({
+        const { response } = await signedDesktopPeerFetch({
           machineId, ropes: desktopPeerRopes(peer), path: '/api/desktop/setup',
-          init: {
-            method: 'POST', headers: { 'Content-Type': 'application/json', ...signRequest(this.meshSelfId, key, body) },
-            body: JSON.stringify(body), redirect: 'manual',
-          },
+          selfMachineId: this.meshSelfId, signingKeyPem: key,
+          peerPublicKeyPem: peerKeyOrEmpty(() => options.coordinator?.managers.identityManager.getSigningPublicKeyPem(machineId)), body,
           budgetMs: 8_000, connectCheckCapMs: 2_000, record: options.recordRopeResult,
         });
         const raw = await readBoundedText(response, 8_192);
@@ -7206,16 +7229,10 @@ export class AgentServer {
         }
         const key = options.localSigningKeyPem || options.coordinator.managers.identityManager.loadSigningKey();
         const body = {};
-        const selfId = this.meshSelfId;
-        // Signed at the first send, after any connect check, so a dead rope's check cannot
-        // leave an old sequence number to be overtaken (desktopPeerRopeFetch header).
-        const availabilityInit = (): Omit<RequestInit, 'signal'> => ({
-          method: 'POST', headers: { 'Content-Type': 'application/json', ...signRequest(selfId, key, body) },
-          body: JSON.stringify(body), redirect: 'manual',
-        });
-        const { response } = await fetchDesktopPeerOverRopes({
+        const { response } = await signedDesktopPeerFetch({
           machineId, ropes: desktopPeerRopes(peer), path: '/api/desktop/availability',
-          initAtSend: availabilityInit,
+          selfMachineId: this.meshSelfId, signingKeyPem: key,
+          peerPublicKeyPem: peerKeyOrEmpty(() => options.coordinator?.managers.identityManager.getSigningPublicKeyPem(machineId)), body,
           budgetMs: 3_000, connectCheckCapMs: 1_000, record: options.recordRopeResult,
         });
         // The status rides along so the front's log can say why (desktopPeerCheckReason).
@@ -8792,6 +8809,31 @@ export class AgentServer {
     // 503 `conversation-graph-off` instead of Express's HTML "Cannot GET".
     // Mounted at the end of route setup, just before the error handler, so it
     // only ever answers a graph request nothing else handled.
+    // work-front-doors §3.1 / §7 stage 2: import the Chief of Staff tree into the graph (import tier, never displacing a
+    // placement). Dev-gated switch, and it waits until every graph member advertises a build that verifies import receipts.
+    // The Chief of Staff tree writes continue unchanged (stopping them is tracked as CMT-2074).
+    if(options.chiefOfStaffLoop&&(options.conversationGraphReplicationRuntime||options.conversationGraphDefault)){
+      const loop=options.chiefOfStaffLoop as unknown as {treeRecords?:()=>import('../core/ConversationGraphCosTreeImport.js').CosTreeRecordInput[]|null};
+      (this as {conversationGraphCosTreeImport:unknown}).conversationGraphCosTreeImport=new ConversationGraphCosTreeImporter({
+        runtime:()=>options.conversationGraphReplicationRuntime??options.conversationGraphDefault?.runtime??null,
+        identity:()=>options.conversationGraphDefault?.identity??options.coordinator?.managers?.identityManager??null,
+        tree:()=>typeof loop.treeRecords==='function'?loop.treeRecords():null,
+        enabled:()=>{
+          const live=typeof options.liveConfig?.get==='function'?options.liveConfig.get<boolean|undefined>('multiMachine.conversationGraph.cosTreeImport',undefined):undefined;
+          return resolveDevAgentGate(live??options.config.multiMachine?.conversationGraph?.cosTreeImport,options.config);
+        },
+        // The latest heartbeat that carried flags; no registry or no row = unknown, which keeps the import shut.
+        advertises:(machineId)=>{
+          const reg=this.docPoolRegistry;if(!reg)return null;
+          try{const cap=reg.getCapacities().find(c=>c.machineId===machineId);return cap?.seamlessnessFlags?cap.seamlessnessFlags.conversationGraphImportAuthority===true:null;}
+          catch{return null;} // @silent-fallback-ok — an unreadable machine list keeps the import shut (unknown)
+        },
+        telegramChatId:graphTelegramChatId,
+        rootConversation:()=>{const t=graphChiefOfStaffTopicId();const chat=graphTelegramChatId();return t!==null&&chat?{kind:'conversation',platform:'telegram',chatId:chat,topicId:t}:null;},
+        projectOf:ref=>{if(ref.platform!=='telegram'||ref.chatId!==graphTelegramChatId())return undefined;return options.coherenceGate?.currentTopicBindings?.()[String(ref.topicId)]?.projectName??null;},
+      });
+      this.conversationGraphCosTreeImport!.start();
+    }
     const graphOff=!graphSurfaceMounted;
     // No graph surface here: a phone project confirm answers a lasting refusal, never "try again" forever.
     if(graphOff)this.groupProjectConfirm.off=true;
@@ -10822,6 +10864,7 @@ export class AgentServer {
   }
 
   async stop(): Promise<void> {
+    this.conversationGraphCosTreeImport?.stop();
     await this.historyAcquisitionWorker?.close();
     await this.stopGraphSourceInventory();
     this.siblingHoldingsStop?.();

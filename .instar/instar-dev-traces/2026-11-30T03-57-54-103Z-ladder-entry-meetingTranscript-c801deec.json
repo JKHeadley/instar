@@ -1,0 +1,18 @@
+{
+  "version": 2,
+  "slug": "ladder-entry-meetingTranscript",
+  "sessionId": "90a22207-29cc-4d57-b48e-c58da3c7929c",
+  "timestamp": "2026-11-30T03:57:54.103Z",
+  "artifactPath": "upgrades/side-effects/ladder-entry-meetingTranscript.md",
+  "artifactSha256": "726140da692bff48dc12aac4845afff64cbb64f12cc7e7bd67a6b702438631cd",
+  "coveredFiles": [
+    "src/data/feature-ladders.json"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Spec-only PR plus one dark ladder entry; this commit records the fresh independent review.",
+  "eli16Path": "docs/specs/ladder-entry-meetingTranscript.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/ladder-entry-meetingTranscript.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

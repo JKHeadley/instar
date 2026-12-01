@@ -80,3 +80,7 @@ Revert the commit; the article and the audit record return to their prior state.
 
 Design Standards asked for three wording changes (fleet scope; the app probe as the first covered outcome, mesh refusal and others separate; "existed as an agent-home script", not "ran"). Applied to both articles and reviewed by an independent reader from a different model family.
 **Reviewer:** Codex CLI (`codex exec --sandbox read-only`), no author context. Rounds 1 to 3 NOT CONCUR on wording (missing scope, implied activity, an overstated prober description); all fixed. Round 4 CONCUR. Details in `docs/specs/reports/runtime-proof-no-live-canary-building-review-2026-11-28.md`.
+
+## Re-audit (2026-11-30)
+
+The 2026-11-29 canary corrections left the Building family audit stale (Standards Enforcement Coverage red). An independent reviewer found four wording problems: a weakened alert-once duty, an unconditional lead-role claim, the canary listed inside the protecting structure, and undated "today" wording. All four are fixed, and the same reviewer accepted on round 2. Report: docs/specs/reports/runtime-proof-no-live-canary-building-review-2026-11-30.md. The family audit and ledger are re-recorded with the floor unchanged. Coverage and registry tests pass (38 + 41). The direction guard still needs the operator's approving review on the exact head.

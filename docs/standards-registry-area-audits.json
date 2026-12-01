@@ -2,10 +2,10 @@
   "schemaVersion": 2,
   "areas": {
     "Building": {
-      "lastAuditedAt": "2026-11-28T23:05:00.000Z",
-      "auditRef": "docs/audits/runtime-proof-no-live-canary-building-2026-11-28.json",
-      "auditSha256": "f4d9db1ba222992ba563a625ef1f21b233ffce05a45cf48514997325a719bb9c",
-      "areaSha256": "8aaf2003adf8ce455a6d0c21826c8abd72ae1bcc568c2747d5ef4e0b0d9f8a0e",
+      "lastAuditedAt": "2026-12-01T01:10:00.000Z",
+      "auditRef": "docs/audits/runtime-proof-no-live-canary-building-2026-11-30.json",
+      "auditSha256": "05ff43f377d8edd7291eca2de09233b82c7128766c0c39f88a58402ed6331480",
+      "areaSha256": "aef12e8db655883047612b36aa0cd809b1ac68fbd0622f82f9b29c9fe6504743",
       "refResolutionFloor": {
         "enforced": 34,
         "total": 40

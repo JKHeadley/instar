@@ -16,17 +16,20 @@
  *     - onYield(cb): the /api/handoff/yield route invokes the registered handler,
  *       which triggers the incoming's lease-CAS acquisition.
  *
- * All POSTs ride the authenticated machine channel (signRequest +
+ * All POSTs ride the authenticated machine channel (signedMachineFetch +
  * machineAuthMiddleware on the receiver). Injected fetch/clock for testability.
  * A handoff is strictly 1:1 with the single peer, resolved by the caller.
  */
 
-import { signRequest } from '../server/machineAuth.js';
+import { signedMachineFetch } from '../server/machineAuth.js';
 import type { HandoffAck } from './HandoffSentinel.js';
 
 export interface HandoffWirePeer {
   machineId: string;
   url: string;
+  /** The peer's signing public key (PEM), from the machine registry. It verifies a
+   *  signed sequence refusal; without it a refusal is not retried. */
+  publicKeyPem?: string;
 }
 
 export interface HandoffWireTransportDeps {
@@ -34,7 +37,8 @@ export interface HandoffWireTransportDeps {
   signingKeyPem: string;
   /** Resolve the single counterpart machine for a handoff (excludes self). */
   peer: () => HandoffWirePeer | null;
-  nextSequence: () => number;
+  /** @deprecated ignored: each attempt's sequence comes from signedMachineFetch. */
+  nextSequence?: () => number;
   fetchImpl?: typeof fetch;
   now?: () => number;
   logger?: (msg: string) => void;
@@ -62,11 +66,13 @@ export class HandoffWireTransport {
       return false;
     }
     try {
-      const headers = signRequest(this.d.selfMachineId, this.d.signingKeyPem, body, this.d.nextSequence());
-      const res = await this.fetchImpl()(`${peer.url.replace(/\/$/, '')}${path}`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', ...headers },
-        body: JSON.stringify(body),
+      // No timeout, as before (spec §2.5 row 3): a deadline would create an unknown outcome.
+      const { response: res } = await signedMachineFetch({
+        url: `${peer.url.replace(/\/$/, '')}${path}`,
+        selfMachineId: this.d.selfMachineId, signingKeyPem: this.d.signingKeyPem,
+        expectedPeer: { machineId: peer.machineId, publicKeyPem: peer.publicKeyPem ?? '' },
+        build: () => ({ body }),
+        fetchImpl: this.fetchImpl(),
       });
       return !!(res && (res as Response).ok);
     } catch (err) {
