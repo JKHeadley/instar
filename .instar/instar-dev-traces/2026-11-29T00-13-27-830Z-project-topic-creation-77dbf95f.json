@@ -1,0 +1,24 @@
+{
+  "version": 2,
+  "slug": "project-topic-creation",
+  "sessionId": "7b52ea5f-28c8-4ac5-8573-a7871281c3ca",
+  "timestamp": "2026-11-29T00:13:27.830Z",
+  "artifactPath": "upgrades/side-effects/project-topic-creation.md",
+  "artifactSha256": "205e79bb1855a4a73ec46bf7033a3b25a6a7e005f055196b18c7d47b24502d58",
+  "coveredFiles": [
+    ".instar/instar-dev-traces/2026-11-29T00-07-40-491Z-project-topic-creation-6f908deb.json",
+    "docs/specs/project-topic-creation.eli16.md",
+    "docs/specs/project-topic-creation.md",
+    "src/server/routes.ts",
+    "tests/integration/project-topic-creation.test.ts",
+    "upgrades/next/project-topic-creation.md",
+    "upgrades/side-effects/project-topic-creation.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Exact-record check before binding on the opt-in project-topic route, plus tests and doc corrections; a revert fully undoes it",
+  "eli16Path": "docs/specs/project-topic-creation.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/project-topic-creation.md",
+  "secondPass": "true",
+  "reviewerConcurred": false
+}

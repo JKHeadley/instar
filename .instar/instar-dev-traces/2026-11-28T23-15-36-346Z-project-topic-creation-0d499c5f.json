@@ -1,0 +1,27 @@
+{
+  "version": 2,
+  "slug": "project-topic-creation",
+  "sessionId": "7b52ea5f-28c8-4ac5-8573-a7871281c3ca",
+  "timestamp": "2026-11-28T23:15:36.346Z",
+  "artifactPath": "upgrades/side-effects/project-topic-creation.md",
+  "artifactSha256": "eb476de02c2414d787aafd40abb9721e5680fc3e377afe817670849585220bc5",
+  "coveredFiles": [
+    ".instar/instar-dev-traces/2026-11-28T23-04-03-816Z-project-topic-creation-269db0c8.json",
+    "docs/specs/carriers/project-topic-creation.json",
+    "docs/specs/project-topic-creation.eli16.md",
+    "docs/specs/project-topic-creation.md",
+    "src/core/InitiativeTracker.ts",
+    "src/server/routes.ts",
+    "tests/integration/project-topic-creation.test.ts",
+    "tests/unit/InitiativeTracker.test.ts",
+    "upgrades/next/project-topic-creation.md",
+    "upgrades/side-effects/project-topic-creation.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Opt-in fields on one route plus a failed-save rollback in the project registry; ordinary callers unchanged; a revert fully undoes it",
+  "eli16Path": "docs/specs/project-topic-creation.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/project-topic-creation.md",
+  "secondPass": "true",
+  "reviewerConcurred": false
+}
