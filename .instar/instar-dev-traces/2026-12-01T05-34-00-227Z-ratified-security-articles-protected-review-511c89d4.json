@@ -4,9 +4,10 @@
   "sessionId": "dd8b0b76-ad63-4a77-8c6d-f3d3cfddcc38",
   "timestamp": "2026-12-01T05:34:00.227Z",
   "artifactPath": "upgrades/side-effects/ratified-security-articles-protected-review.md",
-  "artifactSha256": "c2651a41964ae43d3b74bc441b6deaff0b7eab295655a797546075d05313f5c1",
+  "artifactSha256": "7a934942e99f5d385aaa018bbffed9fcec1e113c7bcbb26d1540d623acc86547",
   "coveredFiles": [
-    "docs/STANDARDS-REGISTRY.md"
+    "docs/STANDARDS-REGISTRY.md",
+    "docs/audits/ratified-security-articles-family-audit-2026-11-30.json"
   ],
   "phase": "complete",
   "tier": 1,
