@@ -3,7 +3,7 @@
  * "the low-latency authoritative copy of the lease travels over the tunnel").
  *
  * Implements LeaseTransport over the existing authenticated machine-to-machine
- * HTTP channel (signRequest + machineAuthMiddleware, the same path /api/heartbeat
+ * HTTP channel (signedMachineFetch + machineAuthMiddleware, the same path /api/heartbeat
  * uses). The git copy remains the durable audit/CAS substrate; this transport
  * ACCELERATES acquisition + carries renewals, and a holder that cannot reach
  * peers for > leaseTtlMs self-suspends (the renewal-requires-medium rule).
@@ -17,7 +17,7 @@
  * logic is unit-testable without a network.
  */
 
-import { signRequest, verifyLeaseAck, verifyLeaseAckIdentity, newReqNonce, type LeaseAck } from '../server/machineAuth.js';
+import { signedMachineFetch, verifyLeaseAck, verifyLeaseAckIdentity, newReqNonce, type LeaseAck } from '../server/machineAuth.js';
 import { PeerFailureLogGate } from './PeerFailureLogGate.js';
 
 import { classifyLeaseWireError, type LeaseWireErrorClass } from './leaseWireErrorClass.js';
@@ -79,8 +79,8 @@ export interface HttpLeaseTransportDeps {
   signingKeyPem: string;
   /** Resolve the current set of reachable peers (excludes self). */
   peers: () => LeasePeer[];
-  /** Monotonic per-request sequence (reuse the machine's nonce/sequence source). */
-  nextSequence: () => number;
+  /** @deprecated ignored: each attempt's sequence comes from signedMachineFetch. */
+  nextSequence?: () => number;
   /** Injected fetch (defaults to global fetch). */
   fetchImpl?: typeof fetch;
   /** How recent a successful broadcast counts as "reachable". Default = leaseTtlMs. */
@@ -327,7 +327,7 @@ export class HttpLeaseTransport implements LeaseTransport {
   ): Promise<DialOutcome & { verified?: boolean; cause?: ProbeSilenceCause }> {
     const fetchImpl = this.d.fetchImpl ?? fetch;
     // mesh-endpoint-http-propagation — carry our own validated self-endpoints inside
-    // the SIGNED body (covered by signRequest's body hash). Omit the field entirely
+    // the SIGNED body (covered by the request signature's body hash). Omit the field entirely
     // when we have none, so an un-upgraded peer sees byte-for-byte today's body.
     const selfEndpoints = this.d.getSelfEndpoints?.();
     const withSelf =
@@ -354,15 +354,19 @@ export class HttpLeaseTransport implements LeaseTransport {
     const attempt = async (ep: ResolvedEndpoint, signal: AbortSignal) => {
       const reqNonce = newReqNonce();
       const body = { ...bodyBase, reqNonce };
-      const headers = signRequest(this.d.selfMachineId, this.d.signingKeyPem, body, this.d.nextSequence());
       const started = this.now();
       attempts += 1;
       try {
-        const res = await fetchImpl(`${ep.url.replace(/\/$/, '')}${path}`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json', ...headers },
-          body: JSON.stringify(body),
-          signal: mergeSignals(signal, AbortSignal.timeout(this.requestTimeoutMs)),
+        // Spec §2.6: the hedge signal is init.signal, so once a rope wins the hedge
+        // aborts it and the helper skips any retry; each attempt gets its own timeout.
+        const { response: res } = await signedMachineFetch({
+          url: `${ep.url.replace(/\/$/, '')}${path}`,
+          selfMachineId: this.d.selfMachineId, signingKeyPem: this.d.signingKeyPem,
+          expectedPeer: { machineId: peer.machineId, publicKeyPem: peer.publicKeyPem ?? '' },
+          build: () => ({ body }),
+          init: { signal },
+          attemptTimeoutMs: this.requestTimeoutMs,
+          fetchImpl,
         });
         anyResponse = true;
         const httpOk = !!res && (res as Response).ok;
@@ -485,12 +489,13 @@ export class HttpLeaseTransport implements LeaseTransport {
       const canVerify = path === '/api/lease/pull' && !!peer.publicKeyPem;
       const reqNonce = canVerify ? newReqNonce() : null;
       const body = reqNonce ? { ...bodyBase, reqNonce } : bodyBase;
-      const headers = signRequest(this.d.selfMachineId, this.d.signingKeyPem, body, this.d.nextSequence());
-      const res = await fetchImpl(`${peer.url.replace(/\/$/, '')}${path}`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', ...headers },
-        body: JSON.stringify(body),
-        signal: AbortSignal.timeout(this.requestTimeoutMs),
+      const { response: res } = await signedMachineFetch({
+        url: `${peer.url.replace(/\/$/, '')}${path}`,
+        selfMachineId: this.d.selfMachineId, signingKeyPem: this.d.signingKeyPem,
+        expectedPeer: { machineId: peer.machineId, publicKeyPem: peer.publicKeyPem ?? '' },
+        build: () => ({ body }),
+        attemptTimeoutMs: this.requestTimeoutMs,
+        fetchImpl,
       });
       const httpOk = !!res && (res as Response).ok;
       if (!httpOk) {
@@ -786,18 +791,4 @@ export function isAbortShapedError(err: unknown): boolean {
   const name = (err as { name?: unknown }).name;
   const code = (err as { code?: unknown }).code;
   return name === 'AbortError' || code === 'ABORT_ERR' || code === 20;
-}
-
-/** Combine two AbortSignals — aborts when either does (Node 20.3+ AbortSignal.any, with fallback). */
-function mergeSignals(a: AbortSignal, b: AbortSignal): AbortSignal {
-  const anyFn = (AbortSignal as unknown as { any?: (s: AbortSignal[]) => AbortSignal }).any;
-  if (typeof anyFn === 'function') return anyFn([a, b]);
-  const c = new AbortController();
-  const onAbort = () => c.abort();
-  if (a.aborted || b.aborted) c.abort();
-  else {
-    a.addEventListener('abort', onAbort, { once: true });
-    b.addEventListener('abort', onAbort, { once: true });
-  }
-  return c.signal;
 }

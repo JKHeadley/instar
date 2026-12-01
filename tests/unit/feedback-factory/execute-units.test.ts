@@ -12,7 +12,7 @@ import http from 'node:http';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { SafeFsExecutor } from '../../../src/core/SafeFsExecutor.js';
 import {
-  EVIDENCE_FILE, RESULT_FILE, attemptBranch, buildClaudeSandboxSettings, buildSandboxRuntimeSettings, confinedEnv, confinedNodeBinDir, credentialReadDenies, isToolingPath, nodeInstallReadAllows,
+  EVIDENCE_FILE, RESULT_FILE, attemptBranch, buildClaudeSandboxSettings, buildSandboxRuntimeSettings, confinedEnv, confinedNodeBinDir, credentialReadDenies, isToolingPath, nodeInstallReadAllows, testModelCacheDir,
   pathSlug, resolveExecuteConfig, systemTempDenies, systemTempRoots, testRunnerSemaphoreFiles, CANARY_PROBE_DETAIL_BUDGET, CLAUDE_CONFINED_PERMISSION_ARGS, clampProbeDetail, confinedCacheEnv, effectiveLatchUntil, CANARY_VERSION,
 } from '../../../src/feedback-factory/execute/executePolicy.js';
 import { ChangeSetError, applyChangeSet, buildChangeSet, claudeDirBreach, checkSpecDraft, credentialShaped, secretGate, readBaseFile, addsCredentialShape, sourcePaths, testEntries, toolingPathsTouched } from '../../../src/feedback-factory/execute/changeSet.js';
@@ -78,6 +78,18 @@ describe('policy', () => {
     expect(ss.filesystem.allowWrite).not.toContain(shortTmp);
     expect(ss.filesystem.allowWrite).not.toContain('/tmp');
     expect(buildSandboxRuntimeSettings(p, { network: ['registry.npmjs.org'] }).network.allowedDomains).toEqual(['registry.npmjs.org']);
+    // The pinned test embedding-model cache (under the read-denied home) is re-allowed for reads only.
+    const cache = '/u/.cache/instar/test-embeddings-v1';
+    const withCache = buildSandboxRuntimeSettings({ ...p, testModelCache: cache });
+    expect(withCache.filesystem.allowRead).toEqual([p.workspace, p.depsCache, p.tmpDir, cache]);
+    expect(withCache.filesystem.denyWrite).toContain(cache);
+    expect(withCache.filesystem.allowWrite).not.toContain(cache);
+    expect(withCache.filesystem.denyRead).toEqual(expect.arrayContaining(['/u', '/u/.ssh', '/u/.claude', '/u/.config']));
+    expect(testModelCacheDir('/u')).toBe(cache);
+    // A parent override is never honoured: it would become a read grant inside the denied home.
+    const saved = process.env.INSTAR_TEST_EMBEDDING_CACHE;
+    process.env.INSTAR_TEST_EMBEDDING_CACHE = '/u';
+    try { expect(testModelCacheDir('/u')).toBe(cache); } finally { if (saved === undefined) delete process.env.INSTAR_TEST_EMBEDDING_CACHE; else process.env.INSTAR_TEST_EMBEDDING_CACHE = saved; }
     expect(credentialReadDenies('/u')).toContain('/u/Library/Keychains');
     expect(systemTempDenies('/tmp/x/ws')).not.toContain('/tmp');
     // The attempt's OWN temp directory lives under the system temp on purpose (short unix socket

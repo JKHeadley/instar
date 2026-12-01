@@ -6,7 +6,7 @@
  * SKIP-VS-FAIL BOUNDARY (pinned by the spec — a canary that reddens on
  * weather gets skip-listed, which is the suppression path that re-opens the
  * rot):
- *  - NAMED-SKIP: codex binary absent, or the failure is environmental (auth
+ *  - NAMED-SKIP: RUN_LIVE_CLI_TESTS is not 1, codex binary absent, or the failure is environmental (auth
  *    error, rate-limit signature, network error, non-zero exit).
  *  - FAIL on the discriminating cases: SUCCESSFUL exit + ZERO recorded usage
  *    — whether the stream was non-empty (parse rot) or empty (emission rot).
@@ -28,7 +28,8 @@ const ENVIRONMENTAL_SIGNATURES = [
 ];
 
 describe('live codex canary — per-call usage is recorded', () => {
-  it('one real codex exec --json call records usage', async (ctx) => {
+  // Opt-in: RUN_LIVE_CLI_TESTS=1 starts the installed CLI.
+  it.skipIf(!(process.env.RUN_LIVE_CLI_TESTS === '1'))('one real codex exec --json call records usage', async (ctx) => {
     const codexPath = detectCodexPath();
     if (!codexPath) {
       ctx.skip(); // named-skip: no codex binary on this machine

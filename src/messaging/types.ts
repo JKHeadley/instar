@@ -167,6 +167,11 @@ export interface DeliveryState {
   /** §C: a sender notice is waiting in its 60s group / has been sent. */
   noticePending?: boolean;
   noticeSentAt?: string;
+  /**
+   * The sender's copy: the receiving machine acknowledged this message with a signed relay ack.
+   * Delivery from there is the receiver's; at expiry this copy is archived as relayed, not dead-lettered.
+   */
+  relayedTo?: { machine: string; via: string; at: string };
 }
 
 /** Per-recipient broadcast tracking */
@@ -562,6 +567,14 @@ export interface IMessageStore {
 
   /** Move a message to the dead-letter queue */
   deadLetter(messageId: string, reason: string): Promise<void>;
+  /** Move a message whose life ended normally (delivered, or relayed with a signed ack) to the archive. */
+  archiveEnded?(messageId: string, reason: string): Promise<void>;
+  /** Whether a message id was archived by archiveEnded. */
+  isArchived?(messageId: string): Promise<boolean>;
+  /** Read an archived message, or null. */
+  getArchived?(messageId: string): Promise<MessageEnvelope | null>;
+  /** Move an archived copy to dead-letter as failed (a late failure notice). */
+  deadLetterArchived?(messageId: string, reason: string): Promise<boolean>;
 
   /** Query dead-lettered messages with optional filters */
   queryDeadLetters(filter?: MessageFilter): Promise<MessageEnvelope[]>;
