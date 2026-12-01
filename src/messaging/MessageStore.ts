@@ -458,6 +458,35 @@ export class MessageStore implements IMessageStore {
     return filePath !== null && fs.existsSync(filePath);
   }
 
+  /** Read an archived message (archiveEnded), or null. */
+  async getArchived(messageId: string): Promise<MessageEnvelope | null> {
+    if (!isSafeFileId(messageId)) return null; // SEC-127
+    const file = path.join(this.basePath, 'archive', `${messageId}.json`);
+    try { return JSON.parse(fs.readFileSync(file, 'utf-8')) as MessageEnvelope; } catch { return null; } // @silent-fallback-ok — absent or unreadable reads as not archived
+  }
+
+  /**
+   * A failure notice arrived for a copy already archived as relayed: the receiving machine says it
+   * was not delivered after all. Move it from the archive to dead-letter as failed.
+   */
+  async deadLetterArchived(messageId: string, reason: string): Promise<boolean> {
+    const envelope = await this.getArchived(messageId);
+    if (!envelope) return false;
+    const at = new Date().toISOString();
+    envelope.delivery.transitions.push({ from: envelope.delivery.phase, to: 'failed', at, reason }, { from: 'failed', to: 'dead-lettered', at, reason });
+    envelope.delivery.phase = 'dead-lettered';
+    envelope.delivery.failureReason = reason;
+    fs.writeFileSync(path.join(this.basePath, 'dead-letter', `${messageId}.json`), JSON.stringify(envelope, null, 2));
+    SafeFsExecutor.safeUnlinkSync(path.join(this.basePath, 'archive', `${messageId}.json`), { operation: 'src/messaging/MessageStore.ts:deadLetterArchived' });
+    return true;
+  }
+
+  /** A message id that already ended normally and was archived (archiveEnded). */
+  async isArchived(messageId: string): Promise<boolean> {
+    if (!isSafeFileId(messageId)) return false; // SEC-127: ids are only ever plain file names
+    return fs.existsSync(path.join(this.basePath, 'archive', `${messageId}.json`));
+  }
+
   /** messages-reach-renamed-sessions §D.2: a message id that already reached dead-letter. */
   async isDeadLettered(messageId: string): Promise<boolean> {
     if (!isSafeFileId(messageId)) return false; // SEC-127: ids are only ever plain file names
@@ -538,6 +567,23 @@ export class MessageStore implements IMessageStore {
     return threads;
   }
 
+  /**
+   * A message whose life ended normally (delivered here, or relayed with a signed ack) leaves the
+   * live store for `archive/`, keeping its phase. Dead-letter stays for messages that did not
+   * reach their recipient. Pruned after 30 days, like dead-letter.
+   */
+  async archiveEnded(messageId: string, reason: string): Promise<void> {
+    const srcPath = this.messageFilePath(messageId);
+    if (!srcPath || !fs.existsSync(srcPath)) return;
+    const envelope = JSON.parse(fs.readFileSync(srcPath, 'utf-8')) as MessageEnvelope;
+    envelope.delivery.transitions.push({ from: envelope.delivery.phase, to: envelope.delivery.phase, at: new Date().toISOString(), reason });
+    const dir = path.join(this.basePath, 'archive');
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, `${messageId}.json`), JSON.stringify(envelope, null, 2));
+    SafeFsExecutor.safeUnlinkSync(srcPath, { operation: 'src/messaging/MessageStore.ts:archiveEnded' });
+    this.retryInboxCache.delete(`${messageId}.json`);
+  }
+
   async archiveThread(threadId: string): Promise<void> {
     const srcPath = this.threadFilePath(threadId, false);
     const destPath = this.threadFilePath(threadId, true);
@@ -611,6 +657,21 @@ export class MessageStore implements IMessageStore {
           }
         } catch {
           // @silent-fallback-ok — best-effort cleanup of expired dead-letter files
+        }
+      }
+    }
+
+    // Archived ended messages: the same 30-day retention.
+    const archiveDir = path.join(this.basePath, 'archive');
+    if (fs.existsSync(archiveDir)) {
+      const cutoff = Date.now() - 30 * 24 * 60 * 60_000;
+      for (const file of fs.readdirSync(archiveDir)) {
+        if (!file.endsWith('.json')) continue;
+        const filePath = path.join(archiveDir, file);
+        try {
+          if (fs.statSync(filePath).mtimeMs < cutoff) { SafeFsExecutor.safeUnlinkSync(filePath, { operation: 'src/messaging/MessageStore.ts:archive-retention' }); deleted++; }
+        } catch {
+          // @silent-fallback-ok — best-effort cleanup of expired archive files
         }
       }
     }
