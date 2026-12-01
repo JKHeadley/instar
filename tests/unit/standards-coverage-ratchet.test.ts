@@ -1213,7 +1213,7 @@ describe('standards-coverage ratchet script', () => {
     const report = readLiveRegistryReport() as {
       total: number;
       enforcedRatio: number;
-      measurement: { status: string; errors: string[] };
+      measurement: { status: string; errors: string[]; articles: Array<{ name: string }> };
       areaAudit: { status: string; currentCount: number; totalAreas: number; errors: string[] };
       areaModelAudit: { status: string; currentAreaSetSha256: string; auditCurrent: boolean };
       areas: Record<string, {
@@ -1294,7 +1294,14 @@ describe('standards-coverage ratchet script', () => {
     // 2026-11-15: 99 -> 100. Operator approval [source: telegram 142440/4516843644856181 2026-11-16]: *Trust Is Earned by Work and Granted Only by the Person*, the counterpart of 2.0 Rule 104 and the purpose's role and suggestions rules.
     // 2026-11-18: 100 -> 102. Operator approval [source: telegram 145097/145451 2026-11-18, "Yes, to all"]: *A Safeguard Must Leave a Benefit* (Building) and *Documents Stand on Their Own* (Interaction), both judgment-bound root articles.
     // 2026-11-19: 102 -> 103. Operator approval [source: telegram 134088/145506 2026-11-19, "yes"]: *Delight the User*, a child of *Operator-Surface Quality* (CMT-1998).
-    expect(report.total).toBe(103);
+    const ratifiedAdditions = [
+      'The Owner Approves Security Trade-offs', // Telegram 141385/152309, 13:31 PT: “Ratify both”
+      'Security Must Leave a Way Forward', // Telegram 141385/152309, 13:31 PT: “Ratify both”
+      'The Owner Approves Metered API Spend', // Telegram 141385/152329, 13:48 PT: “Ratify”
+    ];
+    const presentTitles = new Set(report.measurement.articles.map(({ name }) => name));
+    const presentRatifiedAdditions = ratifiedAdditions.filter(title => presentTitles.has(title));
+    expect(report.total).toBe(103 + presentRatifiedAdditions.length);
     expect(report.enforcedRatio).toBe(0);
     expect(Object.keys(report.areas).sort()).toEqual([
       'Building', 'Interaction', 'Shipping', 'The Fractal', 'The Root', 'The Substrate',
