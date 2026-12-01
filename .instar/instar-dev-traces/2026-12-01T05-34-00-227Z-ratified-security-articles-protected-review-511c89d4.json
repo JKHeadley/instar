@@ -1,0 +1,18 @@
+{
+  "version": 2,
+  "slug": "ratified-security-articles-protected-review",
+  "sessionId": "dd8b0b76-ad63-4a77-8c6d-f3d3cfddcc38",
+  "timestamp": "2026-12-01T05:34:00.227Z",
+  "artifactPath": "upgrades/side-effects/ratified-security-articles-protected-review.md",
+  "artifactSha256": "c2651a41964ae43d3b74bc441b6deaff0b7eab295655a797546075d05313f5c1",
+  "coveredFiles": [
+    "docs/STANDARDS-REGISTRY.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Record independent evidence for an already reviewed documentation-only registry change.",
+  "eli16Path": "upgrades/side-effects/ratified-security-articles-protected-review.md",
+  "sideEffectsPath": "upgrades/side-effects/ratified-security-articles-protected-review.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}
