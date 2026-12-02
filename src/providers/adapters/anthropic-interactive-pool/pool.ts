@@ -20,6 +20,7 @@ import { EventEmitter } from 'node:events';
 import { UnexpectedError } from '../../errors.js';
 import type { InteractivePoolConfig } from './config.js';
 import { ANTHROPIC_INTERACTIVE_POOL_ID } from './errors.js';
+import { classifyTmuxFailure, describeTmuxFailure, formatExitValues, safeErrorDetail } from '../../../core/safeErrorDetail.js';
 
 const execFileAsync = promisify(execFile);
 
@@ -345,10 +346,14 @@ export class InteractivePool extends EventEmitter {
       }
     } catch (err) {
       this.sessions.delete(id);
+      // `tmux new-session` carries `-e CLAUDE_CODE_OAUTH_TOKEN=...` / `ANTHROPIC_API_KEY=...` and the
+      // REPL argv; execFileSync's message and `cmd` repeat all of it. Keep only a fixed tmux
+      // failure kind and the exit values; the raw error is not kept as `cause`.
+      const detail = safeErrorDetail(err);
       throw new UnexpectedError(
-        `Failed to spawn pool session: ${(err as Error).message}`,
+        `Failed to spawn pool session: ${describeTmuxFailure(classifyTmuxFailure(err))}${formatExitValues(detail)}`,
         ANTHROPIC_INTERACTIVE_POOL_ID,
-        err,
+        { exitCode: detail.exitCode, signal: detail.signal, errno: detail.errno, timedOut: detail.timedOut },
       );
     }
 

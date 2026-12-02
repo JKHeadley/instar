@@ -3,7 +3,7 @@
 // and every state's own page leads with it, so neither can miss one. Pure: it reads nothing itself and touches no DOM. Rows are built with
 // each page's own model, so Home and the page cannot disagree.
 
-import { buildShipping, stoppedLead, operatorTodos, sourceState, agentOwnedStop } from './development-model.js';
+import { buildShipping, stoppedLead, operatorTodos, sourceState, agentOwnedStop, fixesWithoutLink } from './development-model.js';
 import { buildAccountsPage } from './accounts-model.js';
 import { pairingModel, waitingCards } from './agents-model.js';
 import { buildTrustRequests } from './allowed-model.js';
@@ -34,7 +34,15 @@ export function documentDecisionNeedRows(res) {
 export function trustRequestNeedRows(trust, now) {
   if (sourceState(trust) === 'off') return [];
   const requests = buildTrustRequests(trust, now);
-  return requests.ok ? requests.rows.map((r) => row(r.key, r.main, r.sub, '#/settings/allowed?s=approvals', [r.requestId])) : UNREADABLE;
+  return requests.ok ? requests.rows.map((r) => {
+    let reason = r.sub;
+    if (r.deliveryState === 'setup') {
+      reason = r.chatDeliveryUnconfirmed
+        ? 'Set up approvals in the Instar app because chat delivery is unconfirmed.'
+        : 'Set up approvals in the Instar app to review this request.';
+    }
+    return row(r.key, r.main, reason, `#/settings/allowed?s=approvals&request=${encodeURIComponent(r.requestId)}`, [r.requestId]);
+  }) : UNREADABLE;
 }
 
 /** A 200 that does not have the expected shape: it told us nothing, so never read it as "nothing waiting". */
@@ -82,14 +90,14 @@ export function chiefOfStaffNeedRows(cos, now) {
   const projectHref = (p) => (typeof p.conversationKey === 'string' && /^(app|telegram|slack):[A-Za-z0-9-]+$/.test(p.conversationKey) ? `#/work/chats?c=${encodeURIComponent(p.conversationKey)}` : href);
   // The server's short name (initiative title / conversation name / goal lead) when it sends one; else the same rule here.
   const title = (p) => (typeof p.title === 'string' && p.title.trim() ? cutAtWord(p.title, 60)
-    : typeof p.goal === 'string' && p.goal.trim() ? shortProjectTitle(p.goal, 60) : String(p.conversationKey || 'a project'));
+    : typeof p.goal === 'string' && p.goal.trim() ? shortProjectTitle(p.goal, 60) : 'A project');
   for (const p of d.projects) {
     if (!p || typeof p !== 'object') continue;
     // The owner paused it (spec cos-owner-pause-record §3.3): they already decided, so it asks nothing of them.
     if (p.pausedBy) continue;
     if (p.breakerTripped) out.push(row(`cos:breaker:${p.conversationKey}`, `${title(p)} hit its weekly restart limit`, 'Unpark it or close it.', projectHref(p)));
     else if (p.parked) out.push(row(`cos:parked:${p.conversationKey}`, `${title(p)} is parked after ${p.restartsWithoutProgress || 0} restarts without progress`, 'Unpark it or close it.', projectHref(p)));
-    else if (p.lastVerdict === 'waiting-on-user') out.push(row(`cos:waiting:${p.conversationKey}`, `${title(p)} is waiting on you`, '', projectHref(p)));
+    else if (p.lastVerdict === 'waiting-on-user') out.push(row(`cos:waiting:${p.conversationKey}`, `${title(p)} is waiting on you`, 'The project is waiting for your reply in its conversation.', projectHref(p)));
   }
   if (d.projects.length) {
     if (!d.lease.live) out.push(row('cos:paused', 'Your Chief of Staff is paused until you check in', 'Say anything in its conversation.', href));
@@ -127,14 +135,20 @@ export const NEED_SOURCES = [
   // Four reads, on a slower beat, and only where the merge watcher says this is a maintainer's agent.
   { id: 'feedback', page: 'work/development', everyTicks: 4, when: (known) => sourceState(known.merging && known.merging.results && known.merging.results.watcher) === 'ok',
     reads: { readiness: '/feedback-factory/readiness-authorities/proposal', triageProposal: '/feedback-factory/triage/authority/proposal', execute: '/feedback-factory/execute/status', queue: '/feedback-factory/triage/queue' },
-    rows: (r) => operatorTodos(r).map((t, i) => row(`feedback:${t.action || t.kind}:${i}`, t.sentence, t.detail, '#/work/development?s=feedback')) },
+    rows: (r) => operatorTodos(r).map((t, i) => row(`feedback:${t.action || t.kind}:${i}`, t.sentence, t.detail, '#/work/development?s=feedback')),
+    // An open fix whose GitHub link is not known yet cannot be listed, so this source could not check everything.
+    incomplete: (r) => sourceState(r.queue) === 'ok' && fixesWithoutLink(r.queue.data).length > 0 },
   { id: 'accounts', page: 'capacity/accounts', reads: { pool: '/subscription-pool?scope=pool', relogin: '/subscription-relogin?scope=pool' },
     rows: ({ pool, relogin }, now) => {
       const episodes = relogin.ok && Array.isArray(relogin.data && relogin.data.episodes) ? relogin.data.episodes : [];
       const blockers = relogin.ok && Array.isArray(relogin.data && relogin.data.blockers) ? relogin.data.blockers : [];
       const page = buildAccountsPage(pool, now, { episodes, blockers });
       if (!page.ok) return pool.data && pool.data.enabled === false ? [] : UNREADABLE;
-      return page.needs.map((n) => row(`account:${n.key}`, n.title, n.sub, '#/capacity/accounts?s=needs', [String(n.label || '').split(' · ').pop()].filter(Boolean)));
+      // A pool repair episode describes operations, not an authenticated request to this owner.
+      return page.needs.map((n) => ({
+        ...row(`account:${n.key}`, n.title, n.sub, '#/capacity/accounts?s=needs', [String(n.label || '').split(' · ').pop()].filter(Boolean)),
+        ownerAction: false,
+      }));
     } },
   { id: 'agents', page: 'people/agents', reads: { pairing: '/threadline/pairing', invites: '/threadline/pairing/invites' },
     rows: ({ pairing, invites }, now) => waitingCards(pairingModel(pairing, invites, undefined, now), now)
@@ -311,6 +325,8 @@ export function surfacedNeeds(known, now = Date.now(), graceMs = 120000, { raw =
     k.rows = rows;
     k.rowsAt = now;
     add(s.id, rows);
+    // Rows that were read, but the source says part of it could not be checked: keep the rows, name the source.
+    if (typeof s.incomplete === 'function' && s.incomplete(k.results)) out.failed.push(s.id);
   }
   if (!raw) out.rows = linkCoveredRows(out.rows);
   return out;

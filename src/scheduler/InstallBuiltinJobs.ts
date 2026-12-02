@@ -39,6 +39,8 @@ import { buildPerSlugManifest, coerceDurationMinutes, coerceBool } from './build
 import { validateManifest } from './AgentMdJobLoader.js';
 import type { JobPriority, ModelTier } from '../core/types.js';
 import { THINKING_MODES } from '../core/topicProfileValidation.js';
+import { ADVISOR_MODELS } from '../core/advisorModel.js';
+import { CODE_MODE_SETTINGS } from '../core/jobCodeMode.js';
 
 export interface InstallBuiltinJobsOptions {
   /** Agent state directory root (typically `<projectDir>/.instar`). */
@@ -222,6 +224,8 @@ export function installBuiltinJobs(opts: InstallBuiltinJobsOptions): InstallRepo
     // Operator-set thinking mode on an installed built-in (the awareness bullet tells
     // agents to set it in this manifest) survives reinstall, like `enabled` does.
     let existingThinkingMode: string | undefined;
+    let existingAdvisorModel: string | undefined;
+    let existingCodeMode: string | undefined;
     if (fs.existsSync(manifestPath)) {
       try {
         const existing = JSON.parse(fs.readFileSync(manifestPath, 'utf-8'));
@@ -234,6 +238,16 @@ export function installBuiltinJobs(opts: InstallBuiltinJobsOptions): InstallRepo
         if (typeof existing.thinkingMode === 'string'
           && (THINKING_MODES as readonly string[]).includes(existing.thinkingMode)) {
           existingThinkingMode = existing.thinkingMode;
+        }
+        // job-advisor-model: an advisor the operator set on a built-in job survives the reinstall.
+        if (typeof existing.advisorModel === 'string'
+          && (ADVISOR_MODELS as readonly string[]).includes(existing.advisorModel)) {
+          existingAdvisorModel = existing.advisorModel;
+        }
+        // job-code-mode: an operator's Code Mode choice on a built-in job survives the reinstall.
+        if (typeof existing.codeMode === 'string'
+          && (CODE_MODE_SETTINGS as readonly string[]).includes(existing.codeMode)) {
+          existingCodeMode = existing.codeMode;
         }
       } catch {
         // malformed; we'll overwrite with a fresh one
@@ -328,6 +342,16 @@ export function installBuiltinJobs(opts: InstallBuiltinJobsOptions): InstallRepo
         ? existingThinkingMode as import('./AgentMdJobLoader.js').PerSlugManifest['thinkingMode']
         : frontmatter.thinkingMode != null
         ? frontmatter.thinkingMode as import('./AgentMdJobLoader.js').PerSlugManifest['thinkingMode']
+        : undefined,
+      advisorModel: existingAdvisorModel !== undefined
+        ? existingAdvisorModel as import('./AgentMdJobLoader.js').PerSlugManifest['advisorModel']
+        : frontmatter.advisorModel != null
+        ? frontmatter.advisorModel as import('./AgentMdJobLoader.js').PerSlugManifest['advisorModel']
+        : undefined,
+      codeMode: existingCodeMode !== undefined
+        ? existingCodeMode as import('./AgentMdJobLoader.js').PerSlugManifest['codeMode']
+        : frontmatter.codeMode != null
+        ? frontmatter.codeMode as import('./AgentMdJobLoader.js').PerSlugManifest['codeMode']
         : undefined,
       tags: Array.isArray(frontmatter.tags) ? (frontmatter.tags as string[]) : undefined,
       unrestrictedTools: coerceBool(frontmatter.unrestrictedTools),

@@ -90,6 +90,8 @@ interface FakeOpts {
   gitDurations?: Partial<Record<string, number>>;
   mergeTreeStatus?: number;
   npmCiStatus?: number;
+  /** fix-classification §4: answer the switched-off evaluation (head = run worktree, main = main's tree); 'throw' evaluates with a failing exit. */
+  universe?: { head: string[] | 'fail'; main: string[] | 'fail' };
   lintStatus?: number;
   laneStatuses?: Partial<Record<'unit' | 'integration' | 'e2e', string[]>>;
   porcelain?: string;
@@ -198,6 +200,13 @@ function fake(o: FakeOpts = {}) {
     async exec(command, args, opts) {
       execCalls.push({ command, args, env: opts.env, deadlineMs: opts.deadlineMs });
       opts.onPid?.(++pid);
+      if (o.universe && command === process.execPath && String(args[0]).endsWith('vite-node.mjs')) {
+        const side = opts.cwd === P.runDir ? o.universe.head : o.universe.main;
+        return side === 'fail'
+          ? { status: 1, signal: null, stdout: '', stderr: 'loader failed', deadlineKilled: false, pid }
+          : { status: 0, signal: null, stdout: `noise\n${JSON.stringify(side)}\n`, stderr: '', deadlineKilled: false, pid };
+      }
+      if (o.universe && command === 'tar') return { status: 0, signal: null, stdout: '', stderr: '', deadlineKilled: false, pid };
       if (args.includes('vitest.push.config.ts')) {
         const out = args.find((a) => a.startsWith('--json=') || a.startsWith('--outputFile.json='))!.split('=')[1];
         const selected = 'tests/unit/a.test.ts';
@@ -300,7 +309,7 @@ function fake(o: FakeOpts = {}) {
       return r(statuses.includes('failed') ? 1 : 0);
     },
     fs: {
-      exists: (p) => files.has(p) || dirs.has(p),
+      exists: (p) => files.has(p) || dirs.has(p) || (!!o.universe && p.endsWith('/node_modules/vite-node/vite-node.mjs')),
       mkdirp: (p) => { dirs.add(p); },
       writeFile: (p, d) => { files.set(p, d); },
       readFile: (p) => files.get(p) ?? (p.includes('/runs/') && p.endsWith('/package.json') ? PKG : null),
@@ -1046,6 +1055,110 @@ describe('runVerify — retention of failed worktrees', () => {
     expect(kept).not.toContain(verifyPaths(HOME, heads[0]).runDir);
     expect(f.gitCalls.some((c) => c.args.join(' ') === `worktree remove ${verifyPaths(HOME, heads[0]).runDir}`)).toBe(true);
   });
+});
+
+describe('runVerify — task-update RPC timeout in the complete unit lane', () => {
+  const timeout = '[vitest-worker]: Timeout calling "onTaskUpdate"';
+  const retryFile = 'unit-task-update-retry.json';
+  const artifact = path.join(P.runDir, '.local-verify-failures.json');
+
+  const completedReport = (file: string, statuses: string[]): string => {
+    const failed = statuses.filter(status => status === 'failed').length;
+    return JSON.stringify({
+      ...JSON.parse(vitestReport(file, statuses)),
+      success: failed === 0, numFailedTests: failed, numFailedTestSuites: failed ? 1 : 0, numPendingTestSuites: 0,
+      numPassedTests: statuses.filter(status => status === 'passed').length, numPendingTests: 0, numTodoTests: 0,
+      numTotalTests: statuses.length,
+    });
+  };
+
+  const scenario = (options: {
+    repeat?: boolean; initialMessages?: string[]; initialErrorCount?: number;
+    initialStatuses?: string[]; initialFile?: string; incompleteSummary?: boolean;
+    retryStatuses?: string[]; omitRetryErrors?: boolean;
+  } = {}) => {
+    const f = fake();
+    const exec = f.seams.exec;
+    f.seams.exec = async (command, args, env) => {
+      const result = await exec(command, args, env);
+      const reportPath = args.find(a => a.startsWith('--outputFile='))?.slice('--outputFile='.length);
+      if (!reportPath) return result;
+      const errorPath = env.env.LOCAL_VERIFY_UNHANDLED_ERRORS_FILE!;
+      if (reportPath.endsWith('/unit.json')) {
+        const messages = options.initialMessages ?? Array(5).fill(timeout);
+        const report = completedReport(options.initialFile ?? TEST_FILES[0], options.initialStatuses ?? ['passed']);
+        f.files.set(reportPath, options.incompleteSummary ? JSON.stringify({ ...JSON.parse(report), numTotalTests: 2 }) : report);
+        f.files.set(errorPath, JSON.stringify({ v: 1, unhandledErrors: options.initialErrorCount ?? messages.length, messages }));
+        return { ...result, status: 1 };
+      }
+      if (reportPath.endsWith('/' + retryFile)) {
+        f.files.set(reportPath, completedReport(TEST_FILES[0], options.retryStatuses ?? ['passed']));
+        if (options.omitRetryErrors) f.files.delete(errorPath);
+        if (options.repeat) {
+          f.files.set(errorPath, JSON.stringify({ v: 1, unhandledErrors: 1, messages: [timeout] }));
+          return { ...result, status: 1 };
+        }
+      }
+      return result;
+    };
+    return f;
+  };
+
+  it('retries once within the original unit deadline and records a clean comparable retry', async () => {
+    const f = scenario();
+    const r = await runVerify(input(), f.seams);
+    expect(r.kind === 'record' && r.record.outcome).toBe('success');
+    const init = f.execCalls.find(call => call.args.some(a => a.endsWith('/unit.json')))!;
+    const retries = f.execCalls.filter(call => call.args.some(a => a.endsWith('/' + retryFile)));
+    expect(retries).toHaveLength(1);
+    expect(retries[0].deadlineMs).toBeLessThan(init.deadlineMs);
+    expect(f.logs).toContainEqual(expect.objectContaining({ event: 'unit-task-update-retry', timeouts: 5 }));
+    expect(f.logs).toContainEqual(expect.objectContaining({ event: 'unit-task-update-retry-result', accepted: true }));
+  });
+
+  it('keeps both process receipts when the retry has the same fault', async () => {
+    const f = scenario({ repeat: true });
+    const r = await runVerify(input(), f.seams);
+    expect(r.kind === 'record' && r.record.outcome).toBe('failure');
+    expect(JSON.parse(f.files.get(artifact)!)).toMatchObject({
+      failures: [],
+      processFailures: [
+        { step: 'unit', unhandled: { count: 5, messages: Array(5).fill(timeout) } },
+        { step: 'unit-task-update-retry', unhandled: { count: 1, messages: [timeout] } },
+      ],
+    });
+  });
+
+  it('does not replace failed assertions from a full retry with an isolation pass', async () => {
+    const f = scenario({ retryStatuses: ['failed'] });
+    const r = await runVerify(input(), f.seams);
+    expect(r.kind === 'record' && r.record.outcome).toBe('failure');
+    expect(r.kind === 'record' && r.record.lanes.find(lane => lane.name === 'unit')?.failed).toBe(1);
+    expect(f.logs.some(row => row.event === 'isolation-rerun' && row.lane === 'unit')).toBe(false);
+  });
+
+  it.each([
+    { initialMessages: [timeout, 'unexpected worker exit'] },
+    { initialMessages: Array(5).fill(timeout), initialErrorCount: 6 },
+    { initialStatuses: ['failed'] },
+    { initialStatuses: ['pending'] },
+    { incompleteSummary: true },
+    { initialFile: 'tests/unit/other.test.ts' },
+  ])('does not retry incomplete or mixed evidence (%j)', async options => {
+    const f = scenario(options);
+    const r = await runVerify(input(), f.seams);
+    expect(r.kind === 'record' && r.record.outcome).toBe('failure');
+    expect(f.logs.some(row => row.event === 'unit-task-update-retry')).toBe(false);
+  });
+
+  it.each([{ omitRetryErrors: true }, { retryStatuses: ['passed', 'passed'] }])(
+    'does not accept a retry with missing or changed evidence (%j)', async options => {
+      const f = scenario(options);
+      const r = await runVerify(input(), f.seams);
+      expect(r.kind === 'record' && r.record.outcome).toBe('failure');
+      expect(f.logs).toContainEqual(expect.objectContaining({ event: 'unit-task-update-retry-result', accepted: false }));
+    },
+  );
 });
 
 describe('runVerify — repository pinning and the init-skip check', () => {
@@ -2131,5 +2244,45 @@ describe('runVerify with a borrowed helper: the mass rule is the whole verify\'s
     expect(r.borrowed!.lanes.unit!.finalLocalPass).toBe(true);
     expect(f.logs.some((e) => e.event === 'borrowed-final-local-pass' && e.after === 'all-lanes')).toBe(true);
     expect(r.record.lanes.find((l) => l.name === 'unit')!.files).toBe(3);
+  });
+});
+
+
+describe('runVerify: the switched-off set step (fix-classification §4)', () => {
+  it('records the set measured on main\'s own tree against the merge tree', async () => {
+    const f = fake({ universe: { head: ['a', 'new'], main: ['a', 'gone'] } });
+    const r = await runVerify(input(), f.seams);
+    expect(r.kind).toBe('record');
+    if (r.kind !== 'record') return;
+    expect(r.record.outcome).toBe('success');
+    expect(r.record.switchedOff).toEqual({ status: 'measured', added: ['new'], left: ['gone'] });
+    // Main got its own archive, extraction and install, outside the run worktree, without the run's tools on PATH.
+    expect(f.gitCalls.some((c) => c.args[0] === 'archive')).toBe(true);
+    const mainInstall = f.execCalls.filter((c) => c.command === 'npm');
+    expect(mainInstall).toHaveLength(2);
+    expect(String(mainInstall[1].env.PATH)).not.toContain(`${P.runDir}/node_modules/.bin`);
+  });
+  it('a failing evaluation is unmeasurable, re-measured once, and never changes the outcome', async () => {
+    const f = fake({ universe: { head: 'fail', main: ['a'] } });
+    const r = await runVerify(input(), f.seams);
+    expect(r.kind).toBe('record');
+    if (r.kind !== 'record') return;
+    expect(r.record.outcome).toBe('success');
+    expect(r.record.switchedOff).toEqual({ status: 'unmeasurable', added: [], left: [] });
+    expect(f.execCalls.filter((c) => c.command === process.execPath)).toHaveLength(2);
+  });
+});
+
+describe('runVerify: the switched-off step respects the run (second pass, finding 5)', () => {
+  it('a failing main evaluation is re-measured once without a second extract or install', async () => {
+    const f = fake({ universe: { head: ['a'], main: 'fail' } });
+    const r = await runVerify(input(), f.seams);
+    expect(r.kind).toBe('record');
+    if (r.kind !== 'record') return;
+    expect(r.record.switchedOff?.status).toBe('unmeasurable');
+    expect(r.record.outcome).toBe('success');
+    expect(f.gitCalls.filter((c) => c.args[0] === 'archive')).toHaveLength(1);
+    expect(f.execCalls.filter((c) => c.command === 'npm')).toHaveLength(2); // the run's install and main's, once
+    expect(f.execCalls.filter((c) => c.command === process.execPath)).toHaveLength(3); // head once, main twice
   });
 });

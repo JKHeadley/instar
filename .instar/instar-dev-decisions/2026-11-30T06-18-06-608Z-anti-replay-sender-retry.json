@@ -1,0 +1,115 @@
+{
+  "ts": "2026-11-30T06:18:06.608Z",
+  "slug": "anti-replay-sender-retry",
+  "headCommit": "6d7e5855b3022e9544fdb06eb75bb650e6829bbd",
+  "suggestedTier": 2,
+  "declaredTier": 2,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "safety-invariant proximity: src/messaging/CrossMachineRelayQueue.ts matches relay / delivery path"
+  ],
+  "belowFloor": false,
+  "files": 1,
+  "loc": 2,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/messaging/CrossMachineRelayQueue.ts"
+    ],
+    "addedLines": 1,
+    "deletedLines": 1
+  },
+  "causalAutopsy": null,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "one retry inside a single caller-driven send, never a loop: at most once per call, within the call's own time budget, only on a receiver signature bound to that attempt; prune keeps its existing 5-minute timer; no timer, notice, spawn or restart added"
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "authentication and cross-machine request signing: receiver signs sequence refusals, all 20 senders retry once through one helper; review fixes; crash-safe nonce journal",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-11-30T06-16-44-749Z-anti-replay-sender-retry-60da0bf5.json",
+      "hash": "a53812d8b74d0e81f1cfd5927d2c3df930092c59",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/anti-replay-sender-retry.md",
+      "hash": "da3804a4340c4f2790b5a18f9150093595ae579c",
+      "stagedHash": "da3804a4340c4f2790b5a18f9150093595ae579c"
+    },
+    "spec": {
+      "path": "docs/specs/anti-replay-sender-retry.md",
+      "hash": "f5ed3d93826199f2bdddec1d0deb34b105dbb322",
+      "stagedHash": "f5ed3d93826199f2bdddec1d0deb34b105dbb322",
+      "staged": false,
+      "convergenceReport": {
+        "path": "docs/specs/reports/anti-replay-sender-retry-convergence.md",
+        "stagedHash": "494588c4192d6a53ec86b45ae844820904cc0477"
+      }
+    },
+    "template": "a33b7e354c2b936bb350305efddc4de1f6e1d658",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 220
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 761
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 281
+      },
+      "4. Signal vs authority compliance": {
+        "present": true,
+        "chars": 304
+      },
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 144
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 1574
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 432
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 434
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 223
+      },
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 37
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 153
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 5632
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/messaging/CrossMachineRelayQueue.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "54dc84649b7f59c27d3fceeedf67f1bcf8001402",
+        "stagedBlob": "75bedb266cc6e6dd7f61228032bacd300cb6cc5a"
+      }
+    ]
+  }
+}

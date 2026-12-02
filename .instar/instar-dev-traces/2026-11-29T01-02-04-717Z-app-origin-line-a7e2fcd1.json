@@ -1,0 +1,28 @@
+{
+  "version": 2,
+  "slug": "app-origin-line",
+  "sessionId": "7714969b-6bd0-46f4-943c-199a71acc74a",
+  "timestamp": "2026-11-29T01:02:04.717Z",
+  "artifactPath": "upgrades/side-effects/app-origin-line.md",
+  "artifactSha256": "78056e127bcb4bdcaee4b88e76bd6adb5b2a55919e3af04297f50cd426310cd4",
+  "specPath": "docs/specs/message-origin-all-platforms.md",
+  "coveredFiles": [
+    ".instar/instar-dev-decisions/2026-11-29T00-58-22-778Z-app-origin-line.json",
+    "docs/specs/message-origin-all-platforms.eli16.md",
+    "docs/specs/message-origin-all-platforms.md",
+    "src/messaging/messageOrigin.ts",
+    "src/server/mobileConversationRoutes.ts",
+    "src/server/mobileSlackRoutes.ts",
+    "src/server/routes.ts",
+    "tests/e2e/message-origin-all-platforms-alive.test.ts",
+    "tests/integration/message-origin-all-platforms.test.ts",
+    "tests/unit/messageOrigin.test.ts",
+    "upgrades/next/app-origin-line.md",
+    "upgrades/side-effects/app-origin-line.md"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "Two additive display fields on the existing phone origin row and a re-check of peer origin rows on the Telegram row continuation; Codex concurred on round 10",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

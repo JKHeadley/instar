@@ -53,6 +53,33 @@ describe('needs read: the console models run on the server', () => {
 });
 
 describe('needs read: the owner', () => {
+  it('diverts both approval-mode Mini repairs without an owner-bound request', async () => {
+    const ids = ['sagemind-dawn', 'sagemind-adriana'];
+    const machineId = 'm_mini';
+    const reads = {
+      '/subscription-pool?scope=pool': { status: 200, body: {
+        enabled: true,
+        accounts: ids.map((id, index) => ({
+          id, nickname: ['Dawn test account', 'Adriana test account'][index], framework: 'claude-code', status: 'needs-reauth', loginCheck: 'ok',
+          machineId, machineNickname: 'Mac Mini',
+        })),
+      } },
+      '/subscription-relogin?scope=pool': { status: 200, body: {
+        episodes: ids.map(accountId => ({ id: `repair-${accountId}`, accountId, machineId, state: 'suggested', mode: 'approval' })),
+      } },
+    };
+    expect((await composer(reads).owner()).items.filter(item => item.source === 'accounts')).toHaveLength(2);
+    const checked: string[] = [];
+    const strict = createNeedsComposer({
+      read: reader(reads), consoleDir: CONSOLE, agentName: () => 'Echo', machineId: () => 'm_self',
+      ownerCardCandidate: item => { checked.push(item.id); return null; },
+    });
+    const projected = await strict.owner();
+    expect(projected.items.filter(item => item.source === 'accounts')).toEqual([]);
+    expect(projected.divertedCount).toBe(2);
+    for (const id of ids) expect(checked).not.toContain(`need:account:${id}::${machineId}`);
+  });
+
   it('counts only admitted owner cards and emits one in-place action without navigation', async () => {
     const work = board([
       { id: 'wc_0123456789abcdef', title: 'One real approval' },
@@ -221,7 +248,7 @@ describe('needs read: the owner', () => {
     const a = await composer({ '/trust/requests': { status: 200, body: { requests: [pending, { ...pending, requestId: 'old', expiresAt: iso(-1) }, { ...pending, requestId: 'closed', status: 'consumed' }], approvalDelivery: { state: 'accepted', message: 'Review this in Changes to approve in Instar.' } } } }).owner();
     expect(a.items.filter(i => i.source === 'trust-requests')).toHaveLength(1);
     expect(a.items.find(i => i.source === 'trust-requests')).toMatchObject({ id: 'need:trust:tr-board-policy',
-      title: 'Review how the agent starts work cards', action: { kind: 'href', href: '#/settings/allowed?s=approvals' } });
+      title: 'Review how the agent starts work cards', action: { kind: 'href', href: '#/settings/allowed?s=approvals&request=tr-board-policy' } });
     expect(a.items.find(i => i.source === 'trust-requests')!.why).toContain('unconfirmed');
     expect(a.sources.find(i => i.id === 'trust-requests')).toMatchObject({ posture: 'replicated', state: 'ok' });
   });
@@ -376,6 +403,45 @@ describe('needs read: the owner', () => {
     const a = await composer({}, seen).owner();
     expect(seen.some((p) => p.startsWith('/feedback-factory'))).toBe(false);
     expect(a.sources.some((s) => s.id === 'feedback')).toBe(false);
+  });
+
+  describe('fixes waiting on GitHub (feedback source)', () => {
+    const watcherBody = { lastTickAt: NOW - 60000, lastSuccessfulListAt: NOW - 60000, breaker: { open: false }, invariantOk: true, gate: { rollback: [] }, snapshot: { at: NOW - 60000, entries: [] }, episodes: [], armed: [], armedCount: 0, stuckRed: [] };
+    const withQueue = (items: unknown[]) => composer({ '/green-pr-automerge': { status: 200, body: watcherBody }, '/feedback-factory/triage/queue': { status: 200, body: { items } } }).owner();
+    const LINK = 'https://github.com/owner/repo/pull/100';
+    const fixRows = (a: { items: Array<{ source: string; title: string }> }) => a.items.filter((i) => i.source === 'feedback');
+
+    it('an open fix with its link is one item, and the source is complete', async () => {
+      const a = await withQueue([{ rank: 1, initiativeId: 'i1', executionState: 'pr-open', prLink: LINK, reviewFailed: false }]);
+      expect(fixRows(a).map((i) => i.title)).toEqual(['A fix is waiting for your approval on GitHub.']);
+      expect(a.couldNotCheck).not.toContain(NEED_SOURCE_LABELS.feedback);
+    });
+
+    it('an open fix whose link is not known yet is "could not check", never no row and complete', async () => {
+      const a = await withQueue([{ rank: 1, initiativeId: 'i1', executionState: 'pr-open', prLink: null, reviewFailed: false }]);
+      expect(fixRows(a)).toEqual([]);
+      expect(a.couldNotCheck).toContain(NEED_SOURCE_LABELS.feedback);
+      expect(a.complete).toBe(false);
+      expect(a.sources.find((s) => s.id === 'feedback')?.state).toBe('failed');
+    });
+
+    it('a linked fix is still listed beside an unlinked one, and the source is still named as could not check', async () => {
+      const a = await withQueue([
+        { rank: 1, initiativeId: 'i1', executionState: 'pr-open', prLink: LINK, reviewFailed: false },
+        { rank: 2, initiativeId: 'i2', executionState: 'spec-pr-open', prLink: null, reviewFailed: false },
+      ]);
+      expect(fixRows(a)).toHaveLength(1);
+      expect(a.couldNotCheck).toContain(NEED_SOURCE_LABELS.feedback);
+    });
+
+    it('a fix that failed its review is not listed as waiting for approval, with or without its link', async () => {
+      const a = await withQueue([
+        { rank: 1, initiativeId: 'i1', executionState: 'pr-open', prLink: LINK, reviewFailed: true },
+        { rank: 2, initiativeId: 'i2', executionState: 'pr-open', prLink: null, reviewFailed: true },
+      ]);
+      expect(fixRows(a)).toEqual([]);
+      expect(a.couldNotCheck).not.toContain(NEED_SOURCE_LABELS.feedback);
+    });
   });
 
   it('scrubs a credential out of a row before any screen sees it', async () => {

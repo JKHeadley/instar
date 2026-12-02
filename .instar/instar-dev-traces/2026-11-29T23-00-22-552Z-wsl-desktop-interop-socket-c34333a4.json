@@ -1,0 +1,26 @@
+{
+  "version": 2,
+  "slug": "wsl-desktop-interop-socket",
+  "sessionId": "475e8944-4765-43c8-817c-e9885dff1420",
+  "timestamp": "2026-11-29T23:00:22.552Z",
+  "artifactPath": "upgrades/side-effects/wsl-desktop-interop-socket.md",
+  "artifactSha256": "05ff5f551e3dc5e0bab99028447217979441564ed5ab4972c8e1dc104f106c09",
+  "coveredFiles": [
+    "docs/specs/wsl-desktop-interop-socket.eli16.md",
+    "scripts/install-windows-desktop-companion.mjs",
+    "src/commands/server.ts",
+    "src/core/WindowsDesktopBootstrapStatus.ts",
+    "src/core/WslInteropSocket.ts",
+    "tests/unit/windows-desktop-bootstrap-status.test.ts",
+    "tests/unit/wsl-interop-socket.test.ts",
+    "upgrades/next/wsl-desktop-interop-socket.md",
+    "upgrades/side-effects/wsl-desktop-interop-socket.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Narrow bug fix: repairs a missing WSL_INTEROP env var before the opt-in Windows desktop companion install and adds two fixed diagnostic codes; no gate, state or migration; a revert fully undoes it.",
+  "eli16Path": "docs/specs/wsl-desktop-interop-socket.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/wsl-desktop-interop-socket.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

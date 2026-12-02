@@ -9,9 +9,10 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
-import { ACTIONS_FLOOR_CONTEXTS } from '../../scripts/safe-merge.mjs';
+import { ACTIONS_FLOOR_CONTEXTS, resolveAgentHome, parseAgentServerConfig } from '../../scripts/safe-merge.mjs';
 
-const SCRIPT = path.resolve(__dirname, '../../scripts/safe-merge.mjs');
+const SCRIPTS = path.resolve(__dirname, '../../scripts');
+let script: string;
 const HEAD = '0353e0c5932140fbe63133af7fd09bffe798a5da';
 
 let dir: string;
@@ -31,6 +32,11 @@ case "$*" in
   "pr view"*) if [ -f "${dir}/merged" ]; then echo '${mergedView}'; else echo '${view}'; fi ;;
   "pr checks"*) echo '${checks}' ;;
   "api --paginate --slurp repos/"*"/files"*) echo '[[]]' ;;
+  # The change-class check's file-list read (docs/specs/fix-classification.md): an empty diff
+  # touches no shipped surface, so the class line is not required and these floor cases run.
+  "api repos/"*"/pulls/"*"/files?per_page=100&page="*) echo '[]' ;;
+  "api repos/"*"/pulls/2302") echo '{"head":{"sha":"${HEAD}"},"base":{"ref":"main"},"body":"","user":{"login":"EchoOfDawn"},"labels":[]}' ;;
+  "api repos/"*"/commits/main") echo '{"sha":"${'b'.repeat(40)}"}' ;;
   "api repos/"*"/check-runs"*) echo '${runs}' ;;
   "api repos/"*"/actions/runs"*) echo '${wf}' ;;
   "api repos/"*"/rules/branches/main"*) echo '${rules}' ;;
@@ -43,9 +49,10 @@ esac
 }
 
 function run() {
-  const r = spawnSync(process.execPath, [SCRIPT, '2302', '--auto', '--squash', '--repo', 'JKHeadley/instar'], {
+  const r = spawnSync(process.execPath, [script, '2302', '--auto', '--squash', '--repo', 'JKHeadley/instar'], {
     encoding: 'utf-8',
-    env: { ...process.env, PATH: `${dir}:${process.env.PATH}` },
+    // Exercise the Actions contract even when the hosting agent uses the local floor.
+    env: { ...process.env, INSTAR_MERGE_FLOOR: 'actions', PATH: `${dir}:${process.env.PATH}` },
   });
   const line = (r.stdout.split('\n').find((l) => l.startsWith('safe-merge-result: ')) ?? '').replace('safe-merge-result: ', '');
   return { status: r.status, result: line ? JSON.parse(line) : null, stderr: r.stderr, calls: fs.existsSync(log) ? fs.readFileSync(log, 'utf-8') : '' };
@@ -55,6 +62,18 @@ describe('safe-merge --auto — zero GitHub Actions checks is not green', () => 
   beforeEach(() => {
     dir = fs.mkdtempSync(path.join(os.tmpdir(), 'safe-merge-nochecks-'));
     log = path.join(dir, 'calls.log');
+    // Exercise the Actions contract in an actual private installed-script home.
+    // A checkout script resolves its git common-dir to the real agent home,
+    // which may use local admission instead of Actions.
+    const installedScripts = path.join(dir, '.instar/shadow-install/node_modules/instar/scripts');
+    fs.mkdirSync(installedScripts, { recursive: true });
+    fs.cpSync(SCRIPTS, installedScripts, { recursive: true });
+    const config = { monitoring: { greenPrAutoMerge: { floor: 'actions' } } };
+    fs.writeFileSync(path.join(dir, '.instar/config.json'), JSON.stringify(config));
+    expect(resolveAgentHome(installedScripts)).toBe(dir);
+    const selected = parseAgentServerConfig(fs.readFileSync(path.join(dir, '.instar/config.json'), 'utf8'));
+    expect(selected).toMatchObject({ floor: 'actions', port: null, tokenSource: null });
+    script = path.join(installedScripts, 'safe-merge.mjs');
   });
   afterEach(() => SafeFsExecutor.safeRmSync(dir, { recursive: true, force: true, operation: 'tests/integration/safe-merge-no-checks-ran.test.ts:afterEach' }));
 
@@ -107,6 +126,9 @@ describe('safe-merge --auto — zero GitHub Actions checks is not green', () => 
     expect(r.calls).toContain('pr merge 2302');
     expect(r.calls).toContain(`--match-head-commit ${HEAD}`);
     expect(r.calls).not.toContain('--auto');
+    // fix-classification §6: the merge commit carries safe-merge's own decision record.
+    expect(r.calls).toContain('--body');
+    expect(r.calls).toContain('Change-Class-Measurement: not-required');
   });
 
   it('an Actions check alone is insufficient even if no check is pending', () => {

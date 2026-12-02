@@ -35,6 +35,7 @@
 
 import { execFile } from 'node:child_process';
 import { buildLiteralSendArgs } from '../../../../core/tmuxLiteralSend.js';
+import { classifyTmuxFailure, describeTmuxFailure, formatExitValues, safeErrorDetail } from '../../../../core/safeErrorDetail.js';
 import { promisify } from 'node:util';
 import type { InteractivePool, PoolSession } from '../pool.js';
 import type { InteractivePoolConfig } from '../config.js';
@@ -147,7 +148,9 @@ export async function runEmptyPromptCanary(
   } catch (err) {
     return {
       status: 'fail',
-      message: `canary failed at send-keys: ${(err as Error).message}`,
+      // The canary message becomes a DegradationReporter reason (pool.ts). tmux's own message repeats
+      // the command line and stderr, so only a fixed failure kind and exit values are kept.
+      message: `canary failed at send-keys: ${describeTmuxFailure(classifyTmuxFailure(err))}${formatExitValues(safeErrorDetail(err))}`,
       details: { responseContainedExpected: false, existingSignatureMatched: false },
     };
   }
