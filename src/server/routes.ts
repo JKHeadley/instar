@@ -88,6 +88,17 @@ import { registerWorkBoardRoutes, performOwnerTap, type WorkBoardRouteDeps } fro
 import { answerPhoneCardCreate, phoneCardPrecheck } from './phoneWorkCards.js';
 import { telegramTopicKnown } from '../messaging/telegramTopicKnown.js';
 import { mountProjectsRoutes } from './workProjectsRoutes.js';
+import { mountProjectMomentumRoutes } from './projectMomentumRoutes.js';
+import { mountProjectMomentumWriteRoutes } from './projectMomentumWriteRoutes.js';
+import { foldProjectMomentum } from '../core/ProjectMomentumFold.js';
+import { judgmentsFor } from '../core/MomentumJudgmentFold.js';
+import { MomentumOutageRecorder } from '../core/MomentumOutageRecorder.js';
+import { planSelfJudgment } from '../core/MomentumSelfJudge.js';
+import { checkResultsFor, latestOutageRecord } from '../core/MomentumJudgeService.js';
+import { writeEnvAllowlist } from './projectMomentumChecksRuntime.js';
+import { mountProjectMomentumStopgapRoutes } from './projectMomentumStopgapRoutes.js';
+import { readPurposeReview } from '../core/MomentumPurposeReview.js';
+import { projectMomentumEnabled } from '../core/ProjectMomentumRecords.js';
 import { projectTapPort } from './workProjectActions.js';
 import { isOwnerAppDevice, mountImportedHistoryRoutes } from './importedHistoryRoutes.js';
 import { mountProjectAppsRoutes } from './projectAppsRoutes.js';
@@ -2220,6 +2231,11 @@ export interface RouteContext {
   /** Disk Steward (docs/specs/disk-steward.md); null when turned off. Read lazily. */
   diskSteward?: (() => DiskStewardRouteDeps | null) | null;
   ownedRepos?: (() => OwnedRepoRouteDeps | null) | null;
+  projectMomentumUnion?: (() => import('../core/ProjectMomentumUnion.js').MomentumUnionRead) | null;
+  projectMomentumWaitCheck?: import('../core/MomentumWaitCheckService.js').MomentumWaitCheckService | null;
+  projectMomentumJudge?: import('../core/MomentumJudgeService.js').MomentumJudgeService | null;
+  projectMomentumChecks?: import('../core/MomentumCheckService.js').MomentumCheckService | null;
+  projectMomentumApplyWake?: ((key: string, plan: import('../core/MomentumStopgapBridge.js').WakeRequestPlan) => { outcome: string }) | null;
   ownerRecord?: (() => OwnerRecordRouteDeps | null) | null;
   /** Work Board (docs/specs/work-board-asks.md): the runtime, null while off. Read lazily. */
   workBoard?: (() => import('../core/WorkBoardRuntime.js').WorkBoardRuntime | null) | null;
@@ -3566,6 +3582,111 @@ export function createRoutes(ctx: RouteContext): Router {
     ...(ctx.chiefOfStaffLoop ? { checkNow: (key: string, by: 'owner-tap' | 'chief-of-staff') => ctx.chiefOfStaffLoop!.checkNow(key, by) } : {}),
   });
   ctx.projectAppsRuntime?.()?.setWorkInvalidator(_projectsRoute.invalidate);
+  // Project Momentum stopgap routes (§5.3, §7), mounted BEFORE the `:key` routes so `momentum` is never a project key.
+  mountProjectMomentumStopgapRoutes(router, {
+    enabled: () => projectMomentumEnabled(ctx.config),
+    ready: () => !!ctx.projectMomentumApplyWake,
+    bearerOk: (req) => !!ctx.config.authToken && bearerMatches(req, ctx.config.authToken),
+    readUnion: () => (ctx.projectMomentumUnion ? ctx.projectMomentumUnion() : { complete: false, entries: [], reason: 'read-failed' }),
+    intervalMs: 180_000,
+    turnState: async (key) => {
+      const m = /^telegram:(\d+)$/.exec(key);
+      if (!m) return 'unknown';
+      // Only a session on THIS machine can be probed here; one elsewhere (or none) is unknown, never "idle".
+      const s = ctx.sessionManager.listRunningSessions().find((x) => x.telegramTopicId === Number(m[1]));
+      if (!s) return 'unknown';
+      const w = await ctx.sessionManager.checkSessionWorkState(s.tmuxSession);
+      return w === 'idle' ? 'idle' : w === 'working' ? 'running' : 'unknown';
+    },
+    isOwnerPaused: (key) => { if (!ctx.chiefOfStaffLoop) throw new Error('chief-of-staff-unavailable'); return ctx.chiefOfStaffLoop.isOwnerPaused(key); },
+    apply: (key, plan) => (ctx.projectMomentumApplyWake ? ctx.projectMomentumApplyWake(key, plan) : { outcome: 'disabled' }),
+    priorities: ctx.chiefOfStaffLoop ? () => {
+      const reg = ctx.chiefOfStaffLoop!.priorityRegister();
+      return { ...reg, projects: ctx.chiefOfStaffLoop!.projectsSummary().map((p) => ({ conversationKey: p.conversationKey, title: p.title })) };
+    } : undefined,
+    purposeReview: () => readPurposeReview((ctx.liveConfig?.get<string | undefined>('projectMomentum.purposeReview.dir', undefined)) ?? (ctx.config as { projectMomentum?: { purposeReview?: { dir?: string } } }).projectMomentum?.purposeReview?.dir ?? null, Date.now()),
+  });
+  // Project Momentum (docs/specs/project-momentum-registry-additions.md §7): the read-only momentum view, off by default.
+  mountProjectMomentumRoutes(router, {
+    enabled: () => projectMomentumEnabled(ctx.config),
+    syncOn: () => (ctx.config as { multiMachine?: { stateSync?: { projectMomentum?: { enabled?: boolean } } } }).multiMachine?.stateSync?.projectMomentum?.enabled !== false,
+    readUnion: () => (ctx.projectMomentumUnion ? ctx.projectMomentumUnion() : { complete: false, entries: [], reason: 'read-failed' }),
+    waitCheckStatus: () => ctx.projectMomentumWaitCheck?.getStatus() ?? null,
+    // An agent with no auth token configured has no bearer: never hand every caller the neutral view.
+    bearerOk: (req) => !!ctx.config.authToken && bearerMatches(req, ctx.config.authToken),
+  });
+  // Project Momentum write routes (spec §7 Write): the session's own server-minted bind token, bound to its project.
+  mountProjectMomentumWriteRoutes(router, {
+    enabled: () => projectMomentumEnabled(ctx.config),
+    lookups: {
+      verifyBindToken: (token) => (ctx.conversationBindAuth ? ctx.conversationBindAuth.verify(token) : null),
+      runningSession: (tmux) => { const s = ctx.sessionManager.listRunningSessions().find((x) => x.tmuxSession === tmux); return s ? { startedAt: s.startedAt } : null; },
+      conversationKeyForId: (id) => {
+        if (id > 0) return `telegram:${id}`;
+        try {
+          const d = ctx.conversationRegistry?.resolve(id);
+          // The descriptor's `key` is the prefixed `app:<uuid>` form the Chief of Staff binds (its `conversationKey` is the bare uuid).
+          return d && d.platform === 'app' ? d.key : null;
+        } catch { return null; } // @silent-fallback-ok — an unresolved id is not this session's conversation, and the write is refused
+      },
+      bindingFor: (key) => {
+        if (!ctx.chiefOfStaffLoop) throw new Error('chief-of-staff-unavailable');
+        return ctx.chiefOfStaffLoop.bindingSummary(key);
+      },
+    },
+    projectEdges: (key) => {
+      const read = ctx.projectMomentumUnion ? ctx.projectMomentumUnion() : null;
+      if (!read || !read.complete) return null;
+      const view = foldProjectMomentum(key, read.entries);
+      return new Map(view.nodes.map((n) => [n.nodeId, [...n.dependsOn]]));
+    },
+    // Self-judged verdicts (§5.3). The outage is read from the persisted, replicated state on the same complete read,
+    // never from one machine's memory, so every machine sees the same outage and a former lease holder can't act on a stale one.
+    requestCheck: ctx.projectMomentumChecks && ctx.projectMomentumUnion ? (k, nodeId) => {
+      // Only a node in this project's own tree; an unreadable tree refuses (the request is the session's to retry).
+      const read = ctx.projectMomentumUnion!();
+      if (!read.complete || !foldProjectMomentum(k, read.entries).nodes.some((n) => n.nodeId === nodeId)) return false;
+      ctx.projectMomentumChecks!.request(k, nodeId);
+      return true;
+    } : undefined,
+    setEnvAllowlist: ctx.projectMomentumChecks ? (k, names) => writeEnvAllowlist(ctx.config.stateDir, k, names) : undefined,
+    selfJudgment: ctx.projectMomentumUnion ? (conversationKey, sjReq) => {
+      const read = ctx.projectMomentumUnion!();
+      if (!read.complete) throw new Error('momentum-union-incomplete');
+      const now = Date.now();
+      // An open outage counts only while the judge is still probing it: a persisted state older than three probe
+      // intervals means no lease holder is watching, so nothing may be self-judged on it.
+      const outageRec = latestOutageRecord(read.entries);
+      const snap = outageRec && now - outageRec.at <= 15 * 60_000 ? outageRec.snapshot : null;
+      const outage = new MomentumOutageRecorder(undefined, snap ?? undefined);
+      const view = foldProjectMomentum(conversationKey, read.entries, now);
+      const revOf = (id: string) => view.waits.find((w) => w.waitId === id)?.revision ?? null;
+      return planSelfJudgment({
+        // Waits the fold derives (a dependency, a root with nothing runnable) are never self-judged: only the judge looks at them (§3).
+        view: { waits: view.waits.filter((w) => !w.synthetic).map((w) => ({ waitId: w.waitId, revision: w.revision, holds: w.holds })), nodes: view.nodes.map((n) => ({ nodeId: n.nodeId, parentId: n.parentId, checkAccepted: n.checkAccepted, checkAcceptedAt: n.checkAcceptedAt, acceptanceHash: n.acceptanceHash, doneItemId: n.doneItemId })) },
+        req: sjReq,
+        outage,
+        now,
+        waitCheckIntervalMs: 180_000,
+        previous: (waitId) => {
+          const rev = revOf(waitId);
+          const hist = rev ? judgmentsFor(read.entries, conversationKey, waitId, rev, now) : [];
+          const lastJudge = [...hist].reverse().find((j) => !j.selfJudged && !j.couldNotCheck) ?? null;
+          // A renewal is any earlier self-judged keep for this revision under the same outage, expired or not.
+          const selfKeepExists = hist.some((j) => j.selfJudged && j.outageId === (snap?.outageId ?? -1) && Object.values(j.dispositions).some((d) => d === 'blocks'));
+          return { recheckAt: lastJudge?.recheckAt ?? null, selfKeepExists };
+        },
+        checkResults: (nodeId) => checkResultsFor(read.entries, conversationKey, nodeId),
+        // Done items that only the owner can confirm are never self-judged; a done-item mapping isn't read yet, so any mapped item counts as owner-confirmed (the safe side).
+        ownerConfirmsItem: (doneItemId) => !!doneItemId,
+      });
+    } : undefined,
+    emit: (store, recordKey, build) => {
+      if (!ctx.replicatedRecordEmitter) return { outcome: 'disabled' };
+      const r = ctx.replicatedRecordEmitter.emit(store, recordKey, build) as { outcome: string; seq?: number };
+      return { outcome: r.outcome, ...(r.seq !== undefined ? { seq: r.seq } : {}) };
+    },
+  });
   mountProjectAppsRoutes(router, {
     runtime: () => ctx.projectAppsRuntime?.() ?? null,
     enabled: () => projectAppsEnabled(ctx.config),

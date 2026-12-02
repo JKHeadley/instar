@@ -260,6 +260,7 @@ const STATE_SYNC_FEATURE_BY_KIND: Readonly<Record<string, string>> = {
   'conversation-graph-suggestion-record': 'multiMachine.stateSync.conversationGraphSuggestions',
   'telegram-topic-name-record': 'multiMachine.stateSync.telegramTopicNames',
   'context-layer-record': 'multiMachine.stateSync.contextLayers',
+  'project-momentum-record': 'multiMachine.stateSync.projectMomentum',
   'session-transcript-checkpoint': 'multiMachine.stateSync.sessionTranscripts',
   'antigravity-settings-record': 'multiMachine.stateSync.antigravitySettings',
 };
