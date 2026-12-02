@@ -28,6 +28,8 @@ export interface FailedFileDiagnosisPeerDeps {
   mode(): DiagnosisMode;
   fullVerifyBusy(): boolean;
   updatePending(): boolean;
+  /** docs/specs/local-verify-peer-drain.md: the machine owner drained this peer; accept nothing new (optional: absent = never drained). */
+  draining?(): boolean;
   prView(pr: number): Promise<{ headRefOid: string; baseRefName: string } | null>;
   baseHead(ref: string): Promise<string | null>;
   isPrOpen(pr: number): Promise<boolean | null>;
@@ -161,6 +163,7 @@ export class FailedFileDiagnosisPeerService {
       return { accepted: true };
     if (this.state.tombstones.some((r) => r.attemptId === req.attemptId)) return { accepted: false, reason: 'attempt-tombstoned' };
     if (this.deps.mode() !== 'auto') return { accepted: false, reason: 'disabled' };
+    if (this.deps.draining?.()) return { accepted: false, reason: 'busy' };
     if (this.busy() || this.deps.fullVerifyBusy() || this.deps.updatePending()) return { accepted: false, reason: 'busy' };
     const [view, base, open] = await Promise.all([
       this.deps.prView(req.pr).catch(() => null), this.deps.baseHead(req.baseRefName).catch(() => null),
@@ -171,7 +174,7 @@ export class FailedFileDiagnosisPeerService {
     const liveLease = this.deps.currentLease();
     if (liveLease.holdsLease || liveLease.holderMachineId !== req.coordinatorMachineId || liveLease.leaseEpoch !== req.leaseEpoch)
       return { accepted: false, reason: 'lease-mismatch' };
-    if (this.busy() || this.deps.fullVerifyBusy() || this.deps.updatePending() || this.deps.mode() !== 'auto')
+    if (this.busy() || this.deps.fullVerifyBusy() || this.deps.updatePending() || this.deps.mode() !== 'auto' || this.deps.draining?.())
       return { accepted: false, reason: 'busy' };
     fs.mkdirSync(this.runsDir, { recursive: true });
     const inputPath = path.join(this.runsDir, `${req.attemptId}.input.json`);

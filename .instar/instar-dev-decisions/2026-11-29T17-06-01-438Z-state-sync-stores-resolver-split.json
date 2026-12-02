@@ -1,0 +1,90 @@
+{
+  "ts": "2026-11-29T17:06:01.438Z",
+  "slug": "state-sync-stores-resolver-split",
+  "headCommit": "bfe8098f5ac1c3e74ec510e3886ef8e424c25332",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "new capability: new config key added"
+  ],
+  "belowFloor": true,
+  "files": 2,
+  "loc": 132,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/server.ts",
+      "src/core/resolveStateSyncStores.ts"
+    ],
+    "addedLines": 93,
+    "deletedLines": 39
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Pure refactor: moves one IIFE body into a named function with identical inputs and output, plus a pinning test; a revert fully undoes it.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-11-29T17-02-01-397Z-state-sync-stores-resolver-split-0c9aaa44.json",
+      "hash": "429f944803921cddfad6f8812ada838de4aa9042",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/state-sync-stores-resolver-split.md",
+      "hash": "9da1de4a3ec6315eed39d414645cf82349120254",
+      "stagedHash": "9da1de4a3ec6315eed39d414645cf82349120254"
+    },
+    "spec": null,
+    "template": "a33b7e354c2b936bb350305efddc4de1f6e1d658",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 58
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 58
+      },
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": {
+        "present": true,
+        "chars": 219
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 5
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 88
+      },
+      "8. Rollback cost": "missing",
+      "Second-pass review": {
+        "present": true,
+        "chars": 733
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/commands/server.ts",
+        "added": 7,
+        "deleted": 39,
+        "baseBlob": "885a47ed0a2016b154985ae8d4b2309a7a5a2a15",
+        "stagedBlob": "91ad740b62e9fdf1f4b8187ed5856dd2e6758dc1"
+      },
+      {
+        "path": "src/core/resolveStateSyncStores.ts",
+        "added": 86,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "928d2e8e3862151bae14c2d4d5589e67928d2ad5"
+      }
+    ]
+  }
+}

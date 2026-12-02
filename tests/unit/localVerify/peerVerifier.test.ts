@@ -6,13 +6,14 @@
  * dirs; the child process, gh, the peer HTTP client, the lease and the clock are fakes.
  */
 
+import { peerAttemptHoldUntil, scaledPeerLimits } from '../../../src/localVerify/peerDeadlineScale.js';
 import fs from 'node:fs';
+import * as smallPeerMemory from '../../../src/localVerify/smallPeerMemory.js';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { SafeFsExecutor } from '../../../src/core/SafeFsExecutor.js';
 import { LocalVerifyService, type LocalVerifyServiceSeams, type PrView } from '../../../src/localVerify/LocalVerifyService.js';
-import { PEER_RESTART_HOLD_MS } from '../../../src/core/PlannedRestartVerifyGuard.js';
 import { computePolicyHash } from '../../../src/localVerify/policy.js';
 import type { LocalVerifyRecord } from '../../../src/localVerify/record.js';
 import type { VerifyRunResult } from '../../../src/localVerify/orchestrator.js';
@@ -148,6 +149,19 @@ describe('parsePeerRunRequest — import-related re-run fields', () => {
     expect(parse({ allowed: true, notCleanOnGreenMain: [], surprise: 1 })).toBeTruthy();
     expect(parse({ allowed: true, notCleanOnGreenMain: [], flakyOnMain: [] })).toBeTruthy(); // not read without the switch field (as today: unknown keys pass)
   });
+  it('deadlineScale (CMT-2085): finite [1, 2] or absent; refused otherwise and for main kinds', () => {
+    for (const ok of [1, 1.5, 2]) expect(parsePeerRunRequest({ ...runReq(), deadlineScale: ok })).toBeTruthy();
+    expect(parsePeerRunRequest(runReq())).toBeTruthy();
+    for (const bad of [0.5, 2.5, 3, Number.NaN, Number.POSITIVE_INFINITY, '2', null]) {
+      expect(parsePeerRunRequest({ ...runReq(), deadlineScale: bad })).toBeNull();
+    }
+    for (const kind of ['main', 'main-arbitration'] as const) {
+      const req = { ...runReq({ pr: 0, baseSha: sha('a'), kind }) };
+      expect(parsePeerRunRequest({ ...req, deadlineScale: 1 })).toBeTruthy();
+      expect(parsePeerRunRequest({ ...req, deadlineScale: 2 })).toBeNull();
+    }
+  });
+
   it('isolation stays refused on both main kinds', () => {
     for (const kind of ['main', 'main-arbitration'] as const) {
       const req = { ...runReq({ pr: 0, baseSha: sha('a'), kind }) };
@@ -198,9 +212,26 @@ describe('peer breaker and peer list', () => {
   it('parsePeers keeps at most the limit, drops self, bad urls and duplicates', () => {
     const peers = parsePeers([
       { machineId: 'self', url: 'http://a:1' }, { machineId: 'p1', url: 'http://192.168.0.2:4042/' }, { machineId: 'p1', url: 'http://x:1' },
-      { machineId: 'p2', url: 'ftp://nope' }, { machineId: 'p3', url: 'https://p3.example' }, { machineId: 'p4', url: 'http://p4:1' },
+      { machineId: 'p2', url: 'ftp://nope' }, { machineId: 'p3', url: 'https://p3.example' },
+      { machineId: 'p4', url: 'http://p4:1' }, { machineId: 'p5', url: 'https://p5.example' },
     ], 'self');
-    expect(peers).toEqual([{ machineId: 'p1', url: 'http://192.168.0.2:4042' }, { machineId: 'p3', url: 'https://p3.example' }]);
+    expect(peers).toEqual([
+      { machineId: 'p1', url: 'http://192.168.0.2:4042' },
+      { machineId: 'p3', url: 'https://p3.example' },
+      { machineId: 'p4', url: 'http://p4:1' },
+    ]);
+  });
+  it('parsePeers carries takesWorkWhenBusy only when it is exactly true', () => {
+    const peers = parsePeers([
+      { machineId: 'p1', url: 'http://p1:1', takesWorkWhenBusy: true },
+      { machineId: 'p2', url: 'http://p2:1', takesWorkWhenBusy: 'true' },
+      { machineId: 'p3', url: 'http://p3:1', takesWorkWhenBusy: 1 },
+    ], 'self');
+    expect(peers).toEqual([
+      { machineId: 'p1', url: 'http://p1:1', takesWorkWhenBusy: true },
+      { machineId: 'p2', url: 'http://p2:1' },
+      { machineId: 'p3', url: 'http://p3:1' },
+    ]);
   });
 });
 
@@ -335,7 +366,7 @@ function seedLocalAnchor(stateDir: string, epoch = 7): void {
     notLocallyVerifiedAt: null, locallyVerified: ['f'.repeat(40)], peerMainGreens: [], quarantine: {}, arbitration: null, durations: Array.from({ length: 10 }, () => 10 * 60_000) }));
 }
 
-function coordinator(opts: { epoch?: number; holds?: boolean; mainOnPeers?: boolean; noAnchor?: boolean; watermark?: Record<string, unknown> } = {}) {
+function coordinator(opts: { epoch?: number; holds?: boolean; mainOnPeers?: boolean; noAnchor?: boolean; watermark?: Record<string, unknown>; peerIds?: string[]; peerExtra?: Record<string, unknown> } = {}) {
   const h = harness({ watermark: opts.watermark });
   if (!opts.noAnchor) seedLocalAnchor(h.stateDir, opts.epoch ?? 7);
   const peer = fakePeer();
@@ -343,7 +374,7 @@ function coordinator(opts: { epoch?: number; holds?: boolean; mainOnPeers?: bool
   let holds = opts.holds ?? true;
   let mainOnPeers = opts.mainOnPeers ?? false;
   h.svc.setPeerWiring({
-    peers: () => [{ machineId: 'peer1', url: 'http://peer1:4042' }],
+    peers: () => (opts.peerIds ?? ['peer1']).map((machineId) => ({ machineId, url: `http://${machineId}:4042`, ...(opts.peerExtra ?? {}) })),
     client: peer.client,
     lease: { holdsLease: () => holds, leaseEpoch: () => epoch, holderMachineId: () => 'coord' },
     mainOnPeers: () => mainOnPeers,
@@ -356,6 +387,24 @@ function coordinator(opts: { epoch?: number; holds?: boolean; mainOnPeers?: bool
 // ── coordinator ────────────────────────────────────────────────────────
 
 describe('coordinator — dispatch', () => {
+  it('reserves distinct runs on three peers and leaves a fourth configured peer unused', async () => {
+    const c = coordinator({ peerIds: ['peer1', 'peer2', 'peer3', 'peer4'] });
+    c.views[4] = view({ headRefOid: sha('f') });
+    c.setForeignHolders([9001]);
+    await c.svc.request(1);
+    await c.svc.request(2);
+    await c.svc.request(3);
+    expect(await c.svc.request(4)).toMatchObject({ ok: true });
+    await c.runTimers();
+    expect(c.spawned).toHaveLength(0);
+    expect(c.peer.runs().map((r) => r.pr)).toEqual([1, 2, 3]);
+    expect(c.svc.snapshot().peers.reserved).toEqual([
+      expect.objectContaining({ pr: 1, peer: 'peer1', state: 'accepted' }),
+      expect.objectContaining({ pr: 2, peer: 'peer2', state: 'accepted' }),
+      expect.objectContaining({ pr: 3, peer: 'peer3', state: 'accepted' }),
+    ]);
+  });
+
   it('hands the next entry to an idle peer after local work starts, with the intent persisted before the send', async () => {
     const c = coordinator();
     await c.svc.request(1);
@@ -450,6 +499,22 @@ describe('coordinator — dispatch', () => {
     await c.svc.request(2);
     await c.runTimers();
     expect(c.peer.runs()).toHaveLength(0);
+  });
+
+  it('a disabled (fenced) peer takes no work, opens no skew row and never counts toward the breaker', async () => {
+    const c = coordinator();
+    const inner = c.svc as unknown as { peerHealth: Map<string, { statusAt: number; consecutiveFailures: number; openUntil: number | null }>; dispatchOnce(): Promise<void> };
+    c.peer.setStatus({ enabled: false, inFlight: null, verifierVersion: '2.0.0', policyHash: POLICY, slotBusy: true });
+    await c.svc.request(1);
+    await c.svc.request(2);
+    await c.runTimers();
+    for (let i = 0; i < PEER_LIMITS.breakerFailures + 1; i++) { inner.peerHealth.forEach((h) => { h.statusAt = 0; }); await inner.dispatchOnce(); }
+    expect(c.peer.runs()).toHaveLength(0);
+    const h = inner.peerHealth.get('peer1')!;
+    expect(h.consecutiveFailures).toBe(0);
+    expect(h.openUntil).toBeNull();
+    const rows = fs.readFileSync(path.join(c.stateDir, 'logs', 'local-verify.jsonl'), 'utf-8').split('\n').filter(Boolean).map((l) => JSON.parse(l) as Record<string, unknown>);
+    expect(rows.filter((e) => e.event === 'peer-skipped-skew' || e.event === 'peer-breaker-open')).toHaveLength(0);
   });
 
   it('a skipped peer leaves one audit row per version change, and one when the skew ends', async () => {
@@ -924,7 +989,8 @@ describe('coordinator — heartbeat for a planned restart', () => {
     it('names an accepted attempt as a restart hold, bounded by the attempt and the ceiling', async () => {
       const { c, req } = await dispatched();
       const sentAt = c.seams.now!();
-      expect(peerHolds(c, 4 * 3_600_000)).toEqual([expect.objectContaining({ name: `local-verify:peer-pr-${req.pr}`, until: sentAt + PEER_RESTART_HOLD_MS })]);
+      // CMT-2085 D1: each attempt holds to its own run bound + 5 min import grace + one poll (66 min unscaled).
+      expect(peerHolds(c, 4 * 3_600_000)).toEqual([expect.objectContaining({ name: `local-verify:peer-pr-${req.pr}`, until: peerAttemptHoldUntil(sentAt) })]);
       expect(peerHolds(c, 60_000)[0].until).toBe(sentAt + 60_000);
     });
 
@@ -1056,14 +1122,14 @@ describe('coordinator — heartbeat for a planned restart', () => {
     const d = await dispatched();
     d.requestRestart();
     await d.c.svc.tick();
-    d.c.advance(PEER_RESTART_HOLD_MS + 1);
+    d.c.advance(peerAttemptHoldUntil(0) + 1); // CMT-2085 D1: the per-attempt hold end (66 min unscaled)
     await d.c.svc.tick();
     expect(d.audits().filter((e) => e.event === 'restart-peer-hold-ended').map((e) => e.reason)).toEqual(['bound-reached']);
 
     const f = await dispatched(); // the guard released at the bound and the request was consumed before this tick
     f.requestRestart();
     await f.c.svc.tick();
-    f.c.advance(PEER_RESTART_HOLD_MS + 1);
+    f.c.advance(peerAttemptHoldUntil(0) + 1); // CMT-2085 D1: the per-attempt hold end
     SafeFsExecutor.safeRmSync(path.join(f.c.stateDir, 'state', 'restart-requested.json'), { force: true, operation: 'peerVerifier.test' });
     await f.c.svc.tick();
     expect(f.audits().filter((e) => e.event === 'restart-peer-hold-ended').map((e) => e.reason)).toEqual(['bound-reached']);
@@ -1182,6 +1248,46 @@ describe('peer — accepting and running', () => {
     return h;
   }
   const notHolder = { holdsLease: false, holderMachineId: 'coord' };
+
+  it('reserves diagnosis capacity during trial sampling and checks it again before launch', async () => {
+    const policy = smallPeerMemory.parseSmallPeerTrialPolicy({
+      version: 1, machineId: 'm_' + 'a'.repeat(32), collector: smallPeerMemory.SMALL_PEER_COLLECTOR,
+      floorBytes: 5500000000, startFloorBytes: 7500000000, reserveBytes: 4294967296,
+      recoveryMs: 3000, unitWorkers: 1, integration: 1, e2e: 1,
+    })!;
+    const h = harness({ peerOnly: true, machineId: policy.machineId });
+    h.svc.setPeerWiring({
+      peerRoleEnabled: () => true, smallPeerTrial: () => policy,
+      lease: { holdsLease: () => false, leaseEpoch: () => 7, holderMachineId: () => 'coord' },
+    });
+    const peer = h.svc as unknown as {
+      trialPolicyCurrent: () => boolean;
+      failedFileDiagnosisPeer: { busy: () => boolean };
+    };
+    // This admission interleaving is independent of the host's OS or telemetry.
+    const policyCurrent = vi.spyOn(peer, 'trialPolicyCurrent').mockReturnValue(true);
+    let diagnosisBusy = false;
+    peer.failedFileDiagnosisPeer = { busy: () => diagnosisBusy };
+    let finishSampling!: (ready: boolean) => void;
+    const sample = vi.spyOn(smallPeerMemory, 'smallPeerStartHasHeadroom').mockImplementation(
+      () => new Promise<boolean>((resolve) => { finishSampling = resolve; }),
+    );
+    try {
+      const result = h.svc.peerRun(runReq({ smallPeerTrial: policy }), notHolder);
+      await h.flush();
+      expect(sample).toHaveBeenCalledOnce();
+      expect(h.svc.isDiagnosisCapacityBusy()).toBe(true);
+      // Simulate work that was already being admitted when the reservation was taken.
+      diagnosisBusy = true;
+      finishSampling(true);
+      expect(await result).toEqual({ ok: false, reason: 'peer-busy' });
+      expect(h.svc.isDiagnosisCapacityBusy()).toBe(false);
+      expect(h.spawned).toHaveLength(0);
+    } finally {
+      sample.mockRestore();
+      policyCurrent.mockRestore();
+    }
+  });
 
   it('refuses each condition with its reason', async () => {
     const h = peerSide();
@@ -1441,13 +1547,16 @@ describe('code review round 2 fixes', () => {
 // ── resource-aware placement §4: peers respect size and load ───────────
 
 describe('coordinator — peer fit (resource-aware placement)', () => {
-  function twoPeers(peerFit?: (id: string) => { eligible: boolean; reason: string; score: number | null }) {
+  function twoPeers(peerFit?: (id: string) => { eligible: boolean; reason: string; score: number | null; reading?: { cpuIdlePctWindow: number | null; loadPerCore: number | null; chargePts: number; loadThreshold: number; verdict?: string; signals?: string[] } }, optIn: { mini?: true; m5pro?: true } = {}) {
     const h = harness();
     const peer = fakePeer();
     const sentTo: string[] = [];
     const client: PeerClient = { ...peer.client, run: async (p, req) => { sentTo.push(p.machineId); return peer.client.run(p, req); } };
     h.svc.setPeerWiring({
-      peers: () => [{ machineId: 'mini', url: 'http://mini:4042' }, { machineId: 'm5pro', url: 'http://m5pro:4042' }],
+      peers: () => [
+        { machineId: 'mini', url: 'http://mini:4042', ...(optIn.mini ? { takesWorkWhenBusy: true as const } : {}) },
+        { machineId: 'm5pro', url: 'http://m5pro:4042', ...(optIn.m5pro ? { takesWorkWhenBusy: true as const } : {}) },
+      ],
       client,
       lease: { holdsLease: () => true, leaseEpoch: () => 7, holderMachineId: () => 'coord' },
       ...(peerFit ? { peerFit } : {}),
@@ -1498,6 +1607,91 @@ describe('coordinator — peer fit (resource-aware placement)', () => {
     await c.runTimers();
     expect(c.sentTo[0]).toBe('mini');
   });
+
+  // ── the per-peer opt-in: `takesWorkWhenBusy: true` ───────────────────
+  const auditText = (c: { stateDir: string }) => fs.readFileSync(path.join(c.stateDir, 'logs', 'local-verify.jsonl'), 'utf-8');
+
+  it('an opted-in peer is still offered work when it reads busy, and the override is audited', async () => {
+    const c = twoPeers(() => ({ eligible: false, reason: 'machine-busy', score: 4.1 }), { mini: true });
+    c.setForeignHolders([9001]);
+    await c.svc.request(1);
+    await c.runTimers();
+    expect(c.sentTo).toEqual(['mini']);
+    expect(auditText(c)).toContain('"event":"peer-fit-decision","machineId":"mini","decision":"admitted-busy-optin"');
+    expect(auditText(c)).toContain('"reason":"machine-busy"');
+    expect(auditText(c)).toContain('"loadPerCore":4.1');
+    // The peer WITHOUT the opt-in is still skipped, and that skip is still audited.
+    expect(auditText(c)).toMatch(/"event":"peer-skipped-resource","machineId":"m5pro"/);
+  });
+
+  it('an opted-in peer with no fresh load reading is still offered work', async () => {
+    const c = twoPeers(() => ({ eligible: false, reason: 'load-unknown', score: null }), { mini: true });
+    c.setForeignHolders([9001]);
+    await c.svc.request(1);
+    await c.runTimers();
+    expect(c.sentTo).toEqual(['mini']);
+    expect(auditText(c)).toContain('"event":"peer-fit-decision","machineId":"mini","decision":"admitted-busy-optin"');
+  });
+
+  // CMT-2085 D2b: the processor-idle busy reason is overridable like machine-busy; a saturated or impaired
+  // machine (its own reason since CMT-2085) is not: a recorded change from when both read machine-busy.
+  it('an opted-in peer reading machine-busy-cpu is still offered work, with the reading in the audit row', async () => {
+    const c = twoPeers(() => ({ eligible: false, reason: 'machine-busy-cpu', score: 0.4, reading: { cpuIdlePctWindow: 12, loadPerCore: 0.4, chargePts: 0, loadThreshold: 1 } }), { mini: true });
+    c.setForeignHolders([9001]);
+    await c.svc.request(1);
+    await c.runTimers();
+    expect(c.sentTo).toEqual(['mini']);
+    expect(auditText(c)).toContain('"decision":"admitted-busy-optin","reason":"machine-busy-cpu","cpuIdlePctWindow":12');
+  });
+
+  it('a peer whose reading turns ineligible between the pick and the reservation is not reserved (skipped-at-reserve)', async () => {
+    let calls = 0;
+    const c = twoPeers((id) => (id === 'mini' ? (++calls <= 1 ? { eligible: true, reason: 'fits', score: 0.2 } : { eligible: false, reason: 'machine-saturated', score: null }) : { eligible: false, reason: 'memory-pressure', score: null }));
+    c.setForeignHolders([9001]);
+    await c.svc.request(1);
+    await c.runTimers();
+    expect(c.sentTo).toEqual([]);
+    expect(auditText(c)).toContain('"decision":"skipped-at-reserve","reason":"machine-saturated"');
+  });
+
+  it.each(['memory-pressure', 'machine-too-small', 'not-in-pool', 'machine-saturated'])('the opt-in never overrides %s', async (reason) => {
+    const c = twoPeers(() => ({ eligible: false, reason, score: null }), { mini: true, m5pro: true });
+    c.setForeignHolders([9001]);
+    await c.svc.request(1);
+    await c.runTimers();
+    expect(c.sentTo).toEqual([]);
+    expect(auditText(c)).not.toContain('admitted-busy-optin');
+    expect(auditText(c)).toContain('"event":"peer-skipped-resource"');
+  });
+
+  it('a saturated refusal logs the verdict and the signals behind it (CMT-2085, Pipeline follow-up)', async () => {
+    const c = twoPeers(() => ({ eligible: false, reason: 'machine-saturated', score: 20, reading: { cpuIdlePctWindow: 57, loadPerCore: 20, chargePts: 0, loadThreshold: 1, verdict: 'saturated', signals: ['load-high', 'loop-lag-high'] } }), { mini: true });
+    c.setForeignHolders([9001]);
+    await c.svc.request(1);
+    await c.runTimers();
+    expect(c.sentTo).toEqual([]);
+    const row = auditText(c).split('\n').filter(Boolean).map((l) => JSON.parse(l) as Record<string, unknown>).find((r) => r.event === 'peer-skipped-resource' && r.machineId === 'mini');
+    expect(row).toMatchObject({ reason: 'machine-saturated', decision: 'skipped', cpuIdlePctWindow: 57, verdict: 'saturated', signals: ['load-high', 'loop-lag-high'] });
+  });
+
+  it('a peer with measured headroom is tried before an opted-in busy one, whatever the configured order or raw score', async () => {
+    // `mini` is first in the configured list AND reports the lower raw score (a saturated verdict
+    // can read busy at a low load figure). It must still sort behind the peer with real headroom.
+    const c = twoPeers((id) => (id === 'mini' ? { eligible: false, reason: 'machine-busy', score: 0.2 } : { eligible: true, reason: 'fits', score: 0.9 }), { mini: true });
+    c.setForeignHolders([9001]);
+    await c.svc.request(1);
+    await c.runTimers();
+    expect(c.sentTo[0]).toBe('m5pro');
+  });
+
+  it('without the opt-in a busy peer is skipped exactly as before', async () => {
+    const c = twoPeers(() => ({ eligible: false, reason: 'machine-busy', score: 4.1 }));
+    c.setForeignHolders([9001]);
+    await c.svc.request(1);
+    await c.runTimers();
+    expect(c.sentTo).toEqual([]);
+    expect(auditText(c)).not.toContain('admitted-busy-optin');
+  });
 });
 
 // ── a `main` verify on a peer ──────────────────────────────────────────
@@ -1523,6 +1717,94 @@ describe('a main verify on whichever host is free', () => {
     await c.runTimers();
     return { c, req: c.peer.runs()[0] };
   }
+
+  it('a peer kept only by its busy opt-in is never sent main, and still takes a pull request', async () => {
+    const c = coordinator({ mainOnPeers: true });
+    c.svc.setPeerWiring({
+      peers: () => [{ machineId: 'peer1', url: 'http://peer1:4042', takesWorkWhenBusy: true }],
+      peerFit: () => ({ eligible: false, reason: 'machine-busy', score: 3 }),
+    });
+    c.setForeignHolders([9001]);
+    c.svc.noteMainHead(HEAD);
+    await c.runTimers();
+    expect(c.peer.runs()).toHaveLength(0);
+    await c.svc.request(1);
+    await c.runTimers();
+    expect(c.peer.runs()).toHaveLength(1);
+    expect(c.peer.runs()[0]).toMatchObject({ pr: 1 });
+    // Control: the same peer with room (no opt-in needed) is sent main.
+    const room = coordinator({ mainOnPeers: true });
+    room.svc.setPeerWiring({ peers: () => [{ machineId: 'peer1', url: 'http://peer1:4042', takesWorkWhenBusy: true }], peerFit: () => ({ eligible: true, reason: 'fits', score: 0.2 }) });
+    room.setForeignHolders([9001]);
+    room.svc.noteMainHead(HEAD);
+    await room.runTimers();
+    expect(room.peer.runs().filter((r) => r.kind === 'main')).toHaveLength(1);
+  });
+
+  it('an opted-in peer that reads machine-offline is offered nothing, not even a status call', async () => {
+    const c = coordinator();
+    c.svc.setPeerWiring({ peers: () => [{ machineId: 'peer1', url: 'http://peer1:4042', takesWorkWhenBusy: true }], peerFit: () => ({ eligible: false, reason: 'machine-offline', score: null }) });
+    c.setForeignHolders([9001]);
+    await c.svc.request(1);
+    await c.runTimers();
+    expect(c.peer.runs()).toHaveLength(0);
+    expect(c.peer.calls.filter((x) => x.kind === 'status')).toEqual([]);
+    // Control: the same peer, unmeasured but heard from, is sent the pull request.
+    const u = coordinator();
+    u.svc.setPeerWiring({ peers: () => [{ machineId: 'peer1', url: 'http://peer1:4042', takesWorkWhenBusy: true }], peerFit: () => ({ eligible: false, reason: 'load-unknown', score: null }) });
+    u.setForeignHolders([9001]);
+    await u.svc.request(1);
+    await u.runTimers();
+    expect(u.peer.runs()).toHaveLength(1);
+  });
+
+  it.each([[true, 0], [false, 1]] as const)('a peer whose fit cannot be read, opt-in %s: main sent %i time(s)', async (optIn, sent) => {
+    const c = coordinator({ mainOnPeers: true });
+    c.svc.setPeerWiring({ peers: () => [{ machineId: 'peer1', url: 'http://peer1:4042', ...(optIn ? { takesWorkWhenBusy: true as const } : {}) }], peerFit: () => { throw new Error('unreadable'); } });
+    c.setForeignHolders([9001]);
+    c.svc.noteMainHead(HEAD);
+    await c.runTimers();
+    expect(c.peer.runs().filter((r) => r.kind === 'main')).toHaveLength(sent);
+  });
+
+  it('an opted-in peer whose fit cannot be read is still offered the pull request waiting behind main', async () => {
+    const c = coordinator({ mainOnPeers: true });
+    c.svc.setPeerWiring({ peers: () => [{ machineId: 'peer1', url: 'http://peer1:4042', takesWorkWhenBusy: true }], peerFit: () => { throw new Error('unreadable'); } });
+    c.setForeignHolders([9001]);
+    c.svc.noteMainHead(HEAD);
+    await c.svc.request(1);
+    await c.runTimers();
+    expect(c.peer.runs().map((r) => [r.kind, r.pr])).toEqual([[undefined, 1]]);
+  });
+
+  it('an opted-in peer whose fit becomes unreadable at the reservation is not sent main', async () => {
+    const c = coordinator({ mainOnPeers: true });
+    let calls = 0;
+    c.svc.setPeerWiring({ peers: () => [{ machineId: 'peer1', url: 'http://peer1:4042', takesWorkWhenBusy: true }], peerFit: () => { if (++calls > 1) throw new Error('unreadable'); return { eligible: true, reason: 'fits', score: 0.2 }; } });
+    c.setForeignHolders([9001]);
+    c.svc.noteMainHead(HEAD);
+    await c.runTimers();
+    expect(calls).toBeGreaterThanOrEqual(2);
+    expect(c.peer.runs().filter((r) => r.kind === 'main')).toHaveLength(0);
+  });
+
+  // CMT-2085 D2b reserve-time case: fits at the first fit, busy at the re-check, main chosen -> not sent.
+  it('an opted-in peer that fits at the pick but reads busy at the reservation is not sent main', async () => {
+    const c = coordinator({ mainOnPeers: true });
+    let calls = 0;
+    c.svc.setPeerWiring({
+      peers: () => [{ machineId: 'peer1', url: 'http://peer1:4042', takesWorkWhenBusy: true }],
+      peerFit: () => (++calls === 1 ? { eligible: true, reason: 'fits', score: 0.2 } : { eligible: false, reason: 'machine-busy', score: 3 }),
+    });
+    c.setForeignHolders([9001]);
+    c.svc.noteMainHead(HEAD);
+    await c.runTimers();
+    expect(c.peer.runs().filter((r) => r.kind === 'main')).toHaveLength(0);
+    // It was the re-check that stopped it, not the first fit.
+    expect(calls).toBeGreaterThanOrEqual(2);
+    const rows = fs.readFileSync(path.join(c.stateDir, 'logs', 'local-verify.jsonl'), 'utf-8').split('\n').filter(Boolean).map((l) => JSON.parse(l) as { event: string; decision?: string });
+    expect(rows.some((r) => r.event === 'peer-fit-decision' && r.decision === 'skipped-at-reserve')).toBe(true);
+  });
 
   describe('bounded peer authority (SEC-113 D2)', () => {
     const trustFile = (dir: string) => path.join(dir, 'state', 'local-verify', 'peer-trust.json');
@@ -1615,6 +1897,106 @@ describe('a main verify on whichever host is free', () => {
       await c.flush();
       expect(Object.keys(trustOf(c.stateDir).quarantine).sort()).toEqual(['peer1', 'peer2']);
       expect(c.signals).toContain('local-verify:peer-main-disagreement:peer2');
+    });
+
+    // CMT-2085 D2b: an arbiter always runs at scale 1, so a scaled peer is never one.
+    it('a peer with deadlineScale 2 is never chosen as arbiter: no arbitration is sent and the owner is told', async () => {
+      const { c } = await peerGreen();
+      c.peer.signAs('self');
+      c.svc.setPeerWiring({ peers: () => [{ machineId: 'peer1', url: 'http://peer1:4042' }, { machineId: 'peer2', url: 'http://peer2:4042', deadlineScale: 2 }] });
+      c.advance(2.5 * H + 60_000);
+      await c.svc.tick();
+      c.setForeignHolders([]);
+      await c.svc.tick();
+      await c.runTimers();
+      await mainRun(c, 0, 'failure');
+      await c.flush();
+      await c.svc.tick();
+      await c.runTimers();
+      await mainRun(c, 1, 'failure');
+      await c.flush();
+      expect(c.peer.runs().filter((r) => r.kind === 'main-arbitration')).toHaveLength(0);
+      expect(c.signals).toContain('local-verify:peer-main-disagreement:peer1');
+    });
+
+    // Throughput's condition on amendment 1: a peer admitted only by its busy opt-in never arbitrates.
+    it.each([
+      ['machine-busy', true, 0], ['machine-busy-cpu', true, 0], ['load-unknown', true, 0],
+      // Worse than busy must not read as better: the opt-in never waives these.
+      ['machine-saturated', true, 0], ['memory-pressure', true, 0], ['not-in-pool', true, 0], ['machine-too-small', true, 0], ['machine-offline', true, 0],
+      ['fits', true, 1], // opted in but measured with room: still an arbiter
+      ['machine-busy', false, 1], // no opt-in: arbiter choice is unchanged
+    ] as const)('arbiter whose fit reads %s, opt-in %s: %i arbitration(s) sent', async (reason, optIn, sent) => {
+      const { c } = await peerGreen();
+      c.peer.signAs('self');
+      c.svc.setPeerWiring({
+        peers: () => [{ machineId: 'peer1', url: 'http://peer1:4042' }, { machineId: 'peer2', url: 'http://peer2:4042', ...(optIn ? { takesWorkWhenBusy: true } : {}) }],
+        peerFit: (id) => (id === 'peer2' && reason !== 'fits' ? { eligible: false, reason, score: 4 } : { eligible: true, reason: 'fits', score: 0.2 }),
+      });
+      c.advance(2.5 * H + 60_000);
+      await c.svc.tick();
+      c.setForeignHolders([]);
+      await c.svc.tick();
+      await c.runTimers();
+      await mainRun(c, 0, 'failure');
+      await c.flush();
+      await c.svc.tick();
+      await c.runTimers();
+      await mainRun(c, 1, 'failure');
+      await c.flush();
+      expect(c.peer.runs().filter((r) => r.kind === 'main-arbitration')).toHaveLength(sent);
+    });
+
+    it.each([[true, 0], [false, 1]] as const)('an arbiter that fits when chosen; busy when sent: %s -> %i arbitration(s) sent', async (turnsBusy, sent) => {
+      const { c } = await peerGreen();
+      c.peer.signAs('self');
+      let reads = 0;
+      c.svc.setPeerWiring({
+        peers: () => [{ machineId: 'peer1', url: 'http://peer1:4042' }, { machineId: 'peer2', url: 'http://peer2:4042', takesWorkWhenBusy: true }],
+        // Counts only peer2's reads made once the arbitration has begun; the first is the candidate filter.
+        peerFit: (id) => {
+          const q = trustOf(c.stateDir).quarantine['peer1'] as { arbitrated?: boolean } | undefined;
+          if (id === 'peer2' && q?.arbitrated && ++reads > 1 && turnsBusy) return { eligible: false, reason: 'machine-busy', score: 4 };
+          return { eligible: true, reason: 'fits', score: 0.2 };
+        },
+      });
+      c.advance(2.5 * H + 60_000);
+      await c.svc.tick();
+      c.setForeignHolders([]);
+      await c.svc.tick();
+      await c.runTimers();
+      await mainRun(c, 0, 'failure');
+      await c.flush();
+      await c.svc.tick();
+      await c.runTimers();
+      await mainRun(c, 1, 'failure');
+      await c.flush();
+      expect(reads).toBeGreaterThanOrEqual(2);
+      expect(c.peer.runs().filter((r) => r.kind === 'main-arbitration')).toHaveLength(sent);
+    });
+
+    it('an arbitration past its bound is cancelled on the arbiter (CMT-2085 D2b)', async () => {
+      const { c } = await peerGreen();
+      c.peer.signAs('self');
+      c.svc.setPeerWiring({ peers: () => [{ machineId: 'peer1', url: 'http://peer1:4042' }, { machineId: 'peer2', url: 'http://peer2:4042' }] });
+      c.advance(2.5 * H + 60_000);
+      await c.svc.tick();
+      c.setForeignHolders([]);
+      await c.svc.tick();
+      await c.runTimers();
+      await mainRun(c, 0, 'failure');
+      await c.flush();
+      await c.svc.tick();
+      await c.runTimers();
+      await mainRun(c, 1, 'failure');
+      await c.flush();
+      const arb = c.peer.runs().find((r) => r.kind === 'main-arbitration');
+      expect(arb).toBeTruthy();
+      c.peer.setResult(() => ({ state: 'running' }));
+      c.advance(PEER_LIMITS.maxRunMs + 60_000);
+      await c.svc.tick();
+      await c.flush();
+      expect(c.peer.calls.filter((x) => x.kind === 'cancel').map((x) => x.arg)).toContain(arb!.attemptId);
     });
 
     it('a third machine\'s green on the same head lifts the quarantine without telling the owner, and never touches main health', async () => {
@@ -2287,5 +2669,80 @@ describe('borrowed helpers through the peer exchange', () => {
         expect(audit.find((e) => e.event === 'peer-record-rejected')).toMatchObject({ reason: 'borrowed-helper-unknown' });
       }
     });
+  });
+});
+
+
+// ── CMT-2085 D1: a peer held to scaled limits ────────────────────────────
+
+describe('coordinator — a peer with deadlineScale (CMT-2085 D1)', () => {
+  const recFor = (req: PeerRunRequest, over: Partial<LocalVerifyRecord> = {}) => record({
+    pr: req.pr, headSha: req.headSha, baseSha: req.baseSha, machineId: 'peer1', startedAt: new Date(Date.parse('2026-10-21T12:00:00.000Z') + 60_000).toISOString(),
+    attempt: { id: req.attemptId, coordinatorMachineId: 'coord', leaseEpoch: 7 }, ...over,
+  });
+  async function scaledDispatch(scale: number | string = 2) {
+    const c = coordinator({ peerExtra: { deadlineScale: scale } });
+    await c.svc.request(1);
+    await c.svc.request(2);
+    await c.runTimers();
+    return { c, req: c.peer.runs()[0] };
+  }
+  const audits = (dir: string) => fs.readFileSync(path.join(dir, 'logs', 'local-verify.jsonl'), 'utf-8').split('\n').filter(Boolean).map((l) => JSON.parse(l) as Record<string, unknown>);
+  const marker2 = (c: Awaited<ReturnType<typeof scaledDispatch>>['c']) => (c.queueFile().entries.find((e: { pr: number }) => e.pr === 2) as { remote?: { deadlineScale?: number; doneObservedAt?: number } } | undefined)?.remote;
+
+  it('the request and the durable marker carry the scale; an unscaled peer sends neither', async () => {
+    const { c, req } = await scaledDispatch(2);
+    expect(req).toMatchObject({ pr: 2, deadlineScale: 2 });
+    expect(marker2(c)?.deadlineScale).toBe(2);
+    const plain = coordinator();
+    await plain.svc.request(1); await plain.svc.request(2); await plain.runTimers();
+    expect(plain.peer.runs()[0]).not.toHaveProperty('deadlineScale');
+  });
+
+  it('an out-of-range scale keeps the peer unscaled and is audited once', async () => {
+    const { c, req } = await scaledDispatch(3);
+    expect(req).not.toHaveProperty('deadlineScale');
+    await c.svc.tick(); await c.runTimers();
+    expect(audits(c.stateDir).filter((e) => e.event === 'peer-config-ignored' && e.field === 'deadlineScale')).toHaveLength(1);
+  });
+
+  it('a scaled attempt still running past 60 min is kept, and ended at its 120-minute bound', async () => {
+    const { c, req } = await scaledDispatch(2);
+    c.peer.setResult(() => ({ state: 'running' }));
+    c.advance(90 * 60_000);
+    await c.svc.tick();
+    expect(marker2(c)?.deadlineScale).toBe(2);
+    c.advance(31 * 60_000);
+    await c.svc.tick();
+    expect(marker2(c)).toBeUndefined();
+    expect(audits(c.stateDir).some((e) => e.attemptId === req.attemptId && String(e.reason ?? '').includes('run-bound'))).toBe(true);
+  });
+
+  it('a signed record with the matching limits imports; one without them is a scale mismatch that opens no breaker', async () => {
+    const ok = await scaledDispatch(2);
+    ok.c.peer.setResult(() => ({ state: 'done', record: recFor(ok.req, { effectiveLimits: { scale: 2, deadlines: scaledPeerLimits(2).deadlines } }) }));
+    await ok.c.svc.tick();
+    expect(ok.c.svc.getRecord(2, sha('c'), 'main')).toMatchObject({ outcome: 'success', machineId: 'peer1' });
+
+    const bad = await scaledDispatch(2);
+    bad.c.peer.setResult(() => ({ state: 'done', record: recFor(bad.req) }));
+    await bad.c.svc.tick();
+    expect(bad.c.svc.getRecord(2, sha('c'), 'main')).toBeNull();
+    expect(audits(bad.c.stateDir).filter((e) => e.event === 'peer-record-scale-mismatch').map((e) => e.reason)).toEqual(['limits-missing']);
+    expect(bad.c.signals.filter((s) => s.startsWith('local-verify:peer-breaker'))).toEqual([]);
+  });
+
+  it('a scaled peer is never offered main, even with main on peers', async () => {
+    const c = coordinator({ mainOnPeers: true, peerExtra: { deadlineScale: 2 } });
+    c.setForeignHolders([9001]);
+    c.svc.noteMainHead(sha('d'));
+    await c.runTimers();
+    expect(c.peer.runs().filter((r) => r.kind === 'main')).toHaveLength(0);
+    // Control: the same setup with an unscaled peer does send main, so the zero above is the scale's doing.
+    const plain = coordinator({ mainOnPeers: true });
+    plain.setForeignHolders([9001]);
+    plain.svc.noteMainHead(sha('d'));
+    await plain.runTimers();
+    expect(plain.peer.runs().filter((r) => r.kind === 'main')).toHaveLength(1);
   });
 });

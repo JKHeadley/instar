@@ -191,6 +191,8 @@ export const OTHER_PEOPLES_WORDS = [
   '[/OTHER PEOPLE\'S WORDS]',
 ].join('\n');
 
+const SCRIPT_ONLY_REPORT_SLUGS = new Set(['testing-throughput-report-script', 'guardian-activity-report-script']);
+
 export class JobScheduler {
   private config: JobSchedulerConfig;
   private sessionManager: SessionManager;
@@ -1030,7 +1032,15 @@ export class JobScheduler {
     // job's body runs as an agentmd session exactly as before the change,
     // through the normal quota / capacity / claim path below.
     const isScriptRunner = this.isScriptRunnerJob(job);
+    if (job.origin === 'instar' && SCRIPT_ONLY_REPORT_SLUGS.has(slug) && !isScriptRunner) {
+      this.skipLedger.recordSkip(slug, 'disabled');
+      return 'skipped';
+    }
     if (isScriptRunner && !this.scriptRunnersActiveFor(job.slug)) {
+      if (SCRIPT_ONLY_REPORT_SLUGS.has(slug)) {
+        this.skipLedger.recordSkip(slug, 'disabled');
+        return 'skipped';
+      }
       // This job was introduced with script runners, so it has no historical
       // session behavior to restore when the rollout is dark.
       if (job.slug === 'script-job-supervisor') {
@@ -1292,6 +1302,10 @@ export class JobScheduler {
     // The gate above can wait for seconds. A safety hold recorded during that
     // wait must take effect on this fire, before the script claim or launch.
     if (runsAsScript && !this.scriptRunnersActiveFor(slug)) {
+      if (SCRIPT_ONLY_REPORT_SLUGS.has(slug)) {
+        this.skipLedger.recordSkip(slug, 'disabled');
+        return 'skipped';
+      }
       if (slug === 'script-job-supervisor') {
         this.skipLedger.recordSkip(slug, 'disabled');
         this.state.appendEvent({
@@ -2186,6 +2200,13 @@ export class JobScheduler {
     return h.readUInt32BE(0) % (JobScheduler.MAX_SCRIPT_START_OFFSET_MS + 1);
   }
 
+  private disableProjectMcpForJob(job: JobDefinition): true | undefined {
+    if (job.mcpAccess === 'none') return true;
+    if (job.mcpAccess === 'project' || job.origin !== 'user' || job.slug !== 'coding-tools-current') return undefined;
+    const jobs = this.readAgentConfig()?.jobs as { codingToolsCurrentWithoutProjectMcp?: unknown } | undefined;
+    return jobs?.codingToolsCurrentWithoutProjectMcp === true ? true : undefined;
+  }
+
   private readAgentConfig(): Record<string, unknown> | null {
     if (this.configReader) {
       try {
@@ -2911,6 +2932,9 @@ export class JobScheduler {
       trigger: string;
     },
   ): { sessionName: string } | { refused: string } {
+    if (job.origin === 'instar' && SCRIPT_ONLY_REPORT_SLUGS.has(job.slug)) {
+      return { refused: 'script-only-job' };
+    }
     const projected = this.projectAsAgentmd(job);
     if (opts.origin !== 'triage') {
       // Rollback: today's job session, with the template's own frontmatter
@@ -3144,12 +3168,16 @@ export class JobScheduler {
       // only; the flag builder no-ops for codex). Bash/curl-only jobs skip the
       // MCP boot cost + the auth-required-remote-MCP headless hang hazard
       // (docs/specs/LOOP-SESSION-NO-MCP-SPEC.md). Absent/'project' → unchanged.
-      disableProjectMcp: job.mcpAccess === 'none' ? true : undefined,
+      disableProjectMcp: this.disableProjectMcpForJob(job),
       ...(toolDecision.confinedTools ? { confinedTools: toolDecision.confinedTools } : {}),
       ...(toolDecision.requireConfinement ? { requireToolConfinement: true } : {}),
       // Per-job thinking mode (job-launch-intent-record §3): the launching builder translates
       // or drops it, and the session's `launch` record says which.
       ...(job.thinkingMode !== undefined ? { thinkingMode: job.thinkingMode } : {}),
+      // Per-job advisor model (job-advisor-model): Claude Code only; the launch record says which.
+      ...(job.advisorModel !== undefined ? { advisorModel: job.advisorModel } : {}),
+      // Per-job Code Mode (job-code-mode): asks for the interactive job lane; the record says which.
+      ...(job.codeMode !== undefined ? { codeMode: job.codeMode } : {}),
     });
     spawnPromise.then((session) => {
       gateSpawnAccepted = true;

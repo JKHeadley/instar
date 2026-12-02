@@ -1,0 +1,20 @@
+{
+  "version": 2,
+  "slug": "docs-send-confirmation",
+  "sessionId": "f84816a2-2f4b-4710-a14b-20f51e9af624",
+  "timestamp": "2026-11-28T22:57:55.498Z",
+  "artifactPath": "upgrades/side-effects/docs-send-confirmation.md",
+  "artifactSha256": "ef82d094df1b28d672d44c2eee1e65116a526448cef5f3be6d6528fef692f245",
+  "specPath": "docs/specs/instar-document-viewer.md",
+  "coveredFiles": [
+    "dashboard/docs/doc-page-model.js",
+    "dashboard/docs/doc-page.css",
+    "dashboard/docs/doc-page.js",
+    "tests/unit/documents-page-model.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "Browser confirmation and retry state on the existing signed send contract.",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}
