@@ -1,0 +1,19 @@
+{
+  "version": 2,
+  "slug": "executor-test-model-cache",
+  "sessionId": "e45492ce-e22d-4f78-85a4-a864a45e9da6",
+  "timestamp": "2026-11-29T22:44:07.761Z",
+  "artifactPath": "upgrades/side-effects/executor-test-model-cache.md",
+  "artifactSha256": "e85d1a5bd91d0628aeae9c051f65d79e105f7df721dbab0f32968231ec41dada",
+  "coveredFiles": [
+    "upgrades/next/executor-test-model-cache.md",
+    "upgrades/side-effects/executor-test-model-cache.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Docs only: release-note Evidence section the pre-push gate requires, plus a matching line in the side-effects review.",
+  "eli16Path": "docs/eli16/executor-test-model-cache.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/executor-test-model-cache.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

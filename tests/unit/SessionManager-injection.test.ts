@@ -24,7 +24,8 @@ describe('SessionManager — rawInject effect safety', () => {
     expect(method).toContain('trackedPhysicalEffects!.dispatchSync');
     expect(dispatcher).toContain("'prepared', 'dispatch-armed'");
     expect(dispatcher).toContain("'dispatch-armed', 'dispatch-started'");
-    expect(method).toContain('effect: () => this.performTmuxInjectionEffect');
+    // The lease is handed to the effect so every delayed Enter re-asserts it (CMT-2537).
+    expect(method).toContain('effect: (lease) => this.performTmuxInjectionEffect');
   });
 
   it('does not blindly retry after an ambiguous physical mutation', () => {

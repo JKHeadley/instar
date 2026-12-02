@@ -1,0 +1,30 @@
+{
+  "version": 2,
+  "slug": "recovery-installation-test-split",
+  "sessionId": "d46b6499-411b-4e0b-8c2c-ea0fa7c75309",
+  "timestamp": "2026-11-28T20:20:17.797Z",
+  "artifactPath": "upgrades/side-effects/recovery-installation-test-split.md",
+  "artifactSha256": "a2d4eac29be608376d51d4b40e51e9a009639791be4a9e2025ba453ef1bd5054",
+  "coveredFiles": [
+    ".instar/instar-dev-decisions/2026-11-28T13-22-48-986Z-readiness-pinned-read-budget.json",
+    "docs/specs/recovery-installation-test-split.eli16.md",
+    "src/feedback-factory/drain/FeedbackDrainService.ts",
+    "src/feedback-factory/drain/readinessAccountAdmission.ts",
+    "src/feedback-factory/triage/FeedbackTriageAccountSelector.ts",
+    "tests/integration/recovery-installation-lifecycle.test.ts",
+    "tests/integration/recovery-installation-update-lifecycle.test.ts",
+    "tests/unit/feedback-factory/readiness-account-admission.test.ts",
+    "upgrades/next/readiness-pinned-read-budget.md",
+    "upgrades/next/recovery-installation-test-split.md",
+    "upgrades/side-effects/readiness-pinned-read-budget.eli16.md",
+    "upgrades/side-effects/readiness-pinned-read-budget.md",
+    "upgrades/side-effects/recovery-installation-test-split.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Test-only split; main merged; review binding after the final merge.",
+  "eli16Path": "docs/specs/recovery-installation-test-split.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/recovery-installation-test-split.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

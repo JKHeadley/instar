@@ -37,3 +37,5 @@ Around that:
 ## What you need to decide
 
 Nothing new. Justin approved the spec with option C on 2026-11-15; the board's approval rule (option C itself) ships separately with the trust-journey spec. This stage changes what you see, not what anything is allowed to do.
+
+**Projects from the projects registry (28 November).** The grouped chat list first learned which chats are projects only from the Chief of Staff's tracking, so chats linked to projects in the agent's separate projects registry showed under "Not in a group yet". It now reads the registry too, without changing it. A Chief of Staff project, or a place someone chose by hand (a group, or a hand-off from one chat to another), still wins over a registry link.

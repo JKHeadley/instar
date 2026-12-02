@@ -1,0 +1,144 @@
+{
+  "ts": "2026-12-01T20:37:24.632Z",
+  "slug": "threadline-paired-send-hotfix",
+  "headCommit": "3caa0972de68f019e0a10b57599efe4a2021e9b6",
+  "suggestedTier": 2,
+  "declaredTier": 2,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "new capability: new exported class / subsystem added"
+  ],
+  "belowFloor": false,
+  "files": 10,
+  "loc": 498,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/server.ts",
+      "src/core/trustJourney/TrustJourneyRuntime.ts",
+      "src/data/awareness/threadline-paired-send-hotfix.md",
+      "src/data/effect-kinds.ts",
+      "src/server/AgentServer.ts",
+      "src/server/routes.ts",
+      "src/threadline/StandingPeerSend.ts",
+      "src/threadline/ThreadlineMCPServer.ts",
+      "src/threadline/client/ThreadlineClient.ts",
+      "src/threadline/mcp-http-client.ts"
+    ],
+    "addedLines": 492,
+    "deletedLines": 6
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "The change adds an opt-in outbound authority route and a bounded one-use admission store. Existing dispatch and governance remain the boundary.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-01T20-31-27-825Z-threadline-paired-send-hotfix-2bce47a4.json",
+      "hash": "5a7c5abbd7727fc5d24f966f96e99a189cdc0d49",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/threadline-paired-send-hotfix.md",
+      "hash": "80dc38bf86ccfe342706e2d450352fef4c33955f",
+      "stagedHash": "80dc38bf86ccfe342706e2d450352fef4c33955f"
+    },
+    "spec": {
+      "path": "docs/specs/threadline-paired-send-hotfix.md",
+      "hash": "3c7e8179c4643fd1cab745d1d9821c0d3b1f53df",
+      "stagedHash": "3c7e8179c4643fd1cab745d1d9821c0d3b1f53df",
+      "staged": true,
+      "convergenceReport": {
+        "path": "docs/specs/reports/threadline-paired-send-hotfix-convergence.md",
+        "stagedHash": "aa000a9ad223f20e0bd93f3f83ae8b2136e6d1a3"
+      }
+    },
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing"
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/commands/server.ts",
+        "added": 19,
+        "deleted": 1,
+        "baseBlob": "cd985e7fbfa8a5ee46c6f52bb2b67d8f09b2940d",
+        "stagedBlob": "f50029111e23b88da9e0b2e383bcec101702fc1d"
+      },
+      {
+        "path": "src/core/trustJourney/TrustJourneyRuntime.ts",
+        "added": 20,
+        "deleted": 1,
+        "baseBlob": "062fba4b00c26680b06aa74402130626ac7ebab1",
+        "stagedBlob": "2b220e25fb8f2b21fadad034fe1372bf2c9ecd17"
+      },
+      {
+        "path": "src/data/awareness/threadline-paired-send-hotfix.md",
+        "added": 4,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "117aa7d98051bce73ba876344032ecedb2ef6d08"
+      },
+      {
+        "path": "src/data/effect-kinds.ts",
+        "added": 17,
+        "deleted": 2,
+        "baseBlob": "3dd7f60a29aad6e22ea320912628853d207e42ad",
+        "stagedBlob": "2cdd7e6b9adf2bcb94d987b86dcfe7606e2b361d"
+      },
+      {
+        "path": "src/server/AgentServer.ts",
+        "added": 2,
+        "deleted": 0,
+        "baseBlob": "504ffd59fe182c6db8d008b12a842c3f2075df71",
+        "stagedBlob": "89a3b5a3e7c24c28cfd747eeb575a613dce5097f"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 89,
+        "deleted": 2,
+        "baseBlob": "b5cd2ce69c5d7d627d64ea5c50cdb8c731847fa7",
+        "stagedBlob": "7cbca520c838179b41e257cf3d88c5e37dcf33ea"
+      },
+      {
+        "path": "src/threadline/StandingPeerSend.ts",
+        "added": 317,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "3054bd3ab074b8e448e3287c4de8590a5ba22802"
+      },
+      {
+        "path": "src/threadline/ThreadlineMCPServer.ts",
+        "added": 7,
+        "deleted": 0,
+        "baseBlob": "ef6619ada5acb880339504395750b90bd1532a6b",
+        "stagedBlob": "135e531acd45787f14437580bd01e8ced59ba67e"
+      },
+      {
+        "path": "src/threadline/client/ThreadlineClient.ts",
+        "added": 16,
+        "deleted": 0,
+        "baseBlob": "71f3e1671a131f0960a6991cfbccf53c09a83431",
+        "stagedBlob": "634ec89b555f64164d2354ad1148106d231e1edf"
+      },
+      {
+        "path": "src/threadline/mcp-http-client.ts",
+        "added": 1,
+        "deleted": 0,
+        "baseBlob": "64285ee0c1db35f12feef913d9a43ae6304bf61c",
+        "stagedBlob": "89db9611438ec333615acfbd5ef2507a2c1132a3"
+      }
+    ]
+  }
+}

@@ -3,7 +3,7 @@
  * no bearer token, HTTPS assumption, clock-offset estimate or new key is needed.
  */
 import crypto from 'node:crypto';
-import { signRequest, verifyRelayAnswer, type RelayAnswer } from '../server/machineAuth.js';
+import { signedMachineFetch, verifyRelayAnswer, type RelayAnswer } from '../server/machineAuth.js';
 import { MESSAGE_GENERATION_PATH } from './types.js';
 import type { PoolPeerTarget } from '../server/poolPeerFetch.js';
 
@@ -45,11 +45,16 @@ export async function readPeerMessageGeneration(input: {
     // address must not consume the whole read budget before alternatives run.
     const signal = AbortSignal.any([totalSignal, AbortSignal.timeout(Math.max(1, Math.ceil(remaining / (urls.length - index))))]);
     const body = { target: input.target };
-    const headers = signRequest(input.selfMachine, input.signingKeyPem, body);
     try {
-      const response = await (input.fetchImpl ?? fetch)(url.replace(/\/$/, '') + MESSAGE_GENERATION_PATH, {
-        method: 'POST', headers: { 'Content-Type': 'application/json', ...headers }, body: JSON.stringify(body),
-        redirect: 'manual', signal,
+      // anti-replay-sender-retry: a signed sequence refusal is retried once on this rope;
+      // `headers` are the ones sent on the attempt that produced `response`.
+      const { response, headers } = await signedMachineFetch({
+        url: url.replace(/\/$/, '') + MESSAGE_GENERATION_PATH,
+        selfMachineId: input.selfMachine, signingKeyPem: input.signingKeyPem,
+        expectedPeer: { machineId: peer.machineId, publicKeyPem: input.peerPublicKeyPem },
+        build: () => ({ body }),
+        init: { redirect: 'manual', signal },
+        ...(input.fetchImpl ? { fetchImpl: input.fetchImpl as unknown as (u: string, i: RequestInit) => Promise<Response> } : {}),
       });
       // Unsigned statuses and redirects do not identify the peer. Try the next
       // registered rope with a fresh nonce; never follow a redirect.

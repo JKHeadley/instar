@@ -18,7 +18,7 @@ import type { IntelligenceProvider, IntelligenceOptions } from './types.js';
 import { resolveCliFlag } from './models.js';
 import { assertClaudeAllowed } from './claudeForbiddenGuard.js';
 import { guardChildStdin } from './pipeErrorGuard.js';
-import { applyClaudeChildAuth, applyClaudeReviewerLogin, classifyClaudeAuthFailure, isUsageLimitOutput, reportClaudeCallOutcome, reportClaudeUsageLimited } from './claudeChildAuth.js';
+import { applyClaudeChildAuth, applyClaudeReviewerLogin, classifyClaudeAuthFailure, isMaxTurnsOutput, isUsageLimitOutput, reportClaudeCallOutcome, reportClaudeUsageLimited } from './claudeChildAuth.js';
 
 const DEFAULT_MODEL = 'fast';
 const DEFAULT_TIMEOUT_MS = 30_000;
@@ -161,6 +161,9 @@ export class ClaudeCliIntelligenceProvider implements IntelligenceProvider {
             return e;
           })());
 
+      // Which login this call used, for InternalCallLoginHealth: the config home the child reads, or
+      // null for the default login. A path only, never a credential.
+      const callContext = { configHome: childEnv.CLAUDE_CONFIG_DIR || null, source: 'internal-call' as const };
       const child = execFile(this.claudePath, args, {
         // Honor a caller-supplied per-call budget (IntelligenceOptions.timeoutMs);
         // fall back to the 30s default so every caller that omits it is unchanged.
@@ -181,13 +184,16 @@ export class ClaudeCliIntelligenceProvider implements IntelligenceProvider {
           // stderr, so the stdout text→json switch does not affect it.)
           // The auth verdict is only in stdout. It is logged as a category, never as CLI text.
           const authFailure = classifyClaudeAuthFailure(stdout);
-          if (authFailure) reportClaudeCallOutcome(authFailure);
+          if (authFailure) reportClaudeCallOutcome(authFailure, callContext);
           if (isUsageLimitOutput(stdout)) reportClaudeUsageLimited();
-          reject(new Error(`Claude CLI error: ${error.message}${stderr ? ` — ${stderr.slice(0, 600)}` : ''}${authFailure ? ` — auth: ${authFailure}` : ''}`));
+          // A real turn limit is only in stdout too (`subtype: error_max_turns`): carry that one fixed
+          // token, so the error class can tell it from the `--max-turns` flag the message echoes.
+          const turnLimit = !authFailure && isMaxTurnsOutput(stdout);
+          reject(new Error(`Claude CLI error: ${describeExecFailure(error)}${stderr ? ` — ${stderr.slice(0, 600)}` : ''}${authFailure ? ` — auth: ${authFailure}` : ''}${turnLimit ? ' — subtype: error_max_turns' : ''}`));
           return;
         }
 
-        reportClaudeCallOutcome('ok');
+        reportClaudeCallOutcome('ok', callContext);
         resolve(parseJsonResult(stdout, options?.onUsage, Boolean(hardened?.jsonSchema), options?.onServedModel));
       });
 
@@ -201,6 +207,24 @@ export class ClaudeCliIntelligenceProvider implements IntelligenceProvider {
       child.stdin?.end();
     });
   }
+}
+
+/**
+ * execFile's failure message is "Command failed: <the whole command line>\n<stderr>". The command
+ * line carries the prompt (often many lines) and every flag, including `--max-turns 1` and
+ * `--output-format json`, so the error class read a turn limit or a parse error into every failure
+ * (CMT-110). Keep only what the exit says: its code and signal. A signal matters: a timeout kills
+ * the child with SIGTERM, which the error class reads as a timeout. Other messages (a spawn error,
+ * a full buffer) carry no command line and pass through.
+ */
+export function describeExecFailure(error: { message?: unknown; code?: unknown; signal?: unknown; killed?: unknown }): string {
+  const message = typeof error.message === 'string' ? error.message : '';
+  if (!message.startsWith('Command failed:')) return message;
+  const parts: string[] = [];
+  if (typeof error.code === 'number' || typeof error.code === 'string') parts.push(`exit code ${error.code}`);
+  if (typeof error.signal === 'string' && error.signal) parts.push(`signal ${error.signal}`);
+  if (error.killed === true) parts.push('killed');
+  return `Command failed${parts.length ? ` (${parts.join(', ')})` : ''}`;
 }
 
 /**

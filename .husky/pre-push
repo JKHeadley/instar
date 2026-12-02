@@ -62,6 +62,14 @@ else
   TEST_RETRY_MODE="handled-by-smoke-runner"
 fi
 
+# Rule tests: repository-wide checks (baseline counts, coverage registries) that import nothing a
+# change touches, so the import-based smoke tier never selects them. They take about a second and
+# were the most common cause of a failed full verify run. The full push suite already includes
+# them, so this runs only beside the smoke tier. Opt out: INSTAR_PRE_PUSH_RULES_SKIP=1 git push
+if [ "$TEST_RETRY_MODE" = "handled-by-smoke-runner" ]; then
+  node scripts/pre-push-rule-tests.mjs || exit 1
+fi
+
 # Try up to 2 times — flaky tests may fail intermittently.
 # The smoke runner owns its own retry so it can rerun only failed test files.
 MAX_ATTEMPTS=2

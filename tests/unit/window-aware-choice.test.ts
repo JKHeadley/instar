@@ -11,6 +11,8 @@ import {
   assessAccount,
   FIVE_HOUR_WINDOW_MS,
   WEEKLY_WINDOW_MS,
+  compareWeeklyReset,
+  compareCodexWeeklyReset,
 } from '../../src/core/windowAwareChoice.js';
 import { selectAccount, poolHeadroom, bindingUtilization } from '../../src/core/QuotaAwareScheduler.js';
 import type { AccountQuotaSnapshot, SubscriptionAccount } from '../../src/core/SubscriptionPool.js';
@@ -102,8 +104,8 @@ describe('the shared score and tiers', () => {
 
   it('the A/B example picks B (the 5-hour reset never sets urgency)', () => {
     expect(selectAccount([A, B], { nowMs: NOW, windowAware: true })?.id).toBe('b');
-    // today's rule picks A
-    expect(selectAccount([A, B], { nowMs: NOW })?.id).toBe('a');
+    // the plain rule now also ranks the sooner weekly reset first (Claude reset-first placement)
+    expect(selectAccount([A, B], { nowMs: NOW })?.id).toBe('b');
   });
 
   it('weekly 80 room in 1h with Fable 20 room in 6 days scores 20 for a Fable session', () => {
@@ -239,5 +241,45 @@ describe('window-aware poolHeadroom and the never-loop invariant', () => {
         expect(selectAccount(pool, { nowMs: NOW, windowAware: true, model }) !== null).toBe(placeable);
       }
     }
+  });
+});
+
+// Claude reset-first placement (operator, topic 144201, 2026-11-29): accounts sorted by weekly reset
+// should run out in that order, so the soonest-resetting usable account is filled first.
+describe('weekly reset first for Claude accounts', () => {
+  const soon = acct('soon', { sevenDay: win(74, 54), windowsListed: ['sevenDay'] });
+  const mid = acct('mid', { sevenDay: win(60, 66), windowsListed: ['sevenDay'] });
+  const late = acct('late', { sevenDay: win(21, 159), windowsListed: ['sevenDay'] });
+
+  it('the soonest weekly reset wins over more room on a later reset, on both selection paths', () => {
+    expect(selectAccount([late, mid, soon], { nowMs: NOW, windowAware: true, framework: 'claude-code' })?.id).toBe('soon');
+    expect(selectAccount([late, mid, soon], { nowMs: NOW, framework: 'claude-code' })?.id).toBe('soon');
+    expect(rankAccounts([late, mid, soon], { nowMs: NOW }).ranked.map((x) => x.account.id)).toEqual(['soon', 'mid', 'late']);
+  });
+
+  it('eligibility still decides first: an account over the soft threshold or at its 5-hour limit is skipped', () => {
+    const hot = acct('hot', { sevenDay: win(92, 20), windowsListed: ['sevenDay'] });
+    const walled = acct('walled', { fiveHour: win(100, 2), sevenDay: win(30, 30), windowsListed: ['fiveHour', 'sevenDay'] });
+    expect(selectAccount([hot, walled, late], { nowMs: NOW, windowAware: true, softThresholdPct: 90 })?.id).toBe('late');
+    expect(selectAccount([hot, late], { nowMs: NOW, softThresholdPct: 90 })?.id).toBe('late');
+  });
+
+  it('an account with no known weekly reset ranks after one with a known reset', () => {
+    const unknownReset = acct('unknown', { sevenDay: { utilizationPct: 5, resetsAt: '' }, windowsListed: ['sevenDay'] });
+    expect(selectAccount([unknownReset, late], { nowMs: NOW, framework: 'claude-code' })?.id).toBe('late');
+  });
+
+  it('a Fable launch keeps ranking by score, because its Fable window is the limit it will hit', () => {
+    const x = acct('x', { sevenDay: win(20, 1), fable: win(85, 144), windowsListed: ['sevenDay', 'fable'] });
+    const y = acct('y', { sevenDay: win(20, 3), fable: win(0, 144), windowsListed: ['sevenDay', 'fable'] });
+    expect(selectAccount([x, y], { nowMs: NOW, windowAware: true, model: 'claude-fable-5-2' })?.id).toBe('y');
+    expect(selectAccount([x, y], { nowMs: NOW, windowAware: true, model: 'claude-opus-5-5' })?.id).toBe('x');
+  });
+
+  it('Codex and Claude accounts are never ordered against each other', () => {
+    const codexSoon = acct('codex-soon', { source: 'codex-app-server', sevenDay: win(10, 1), windowsListed: ['sevenDay'] } as Partial<AccountQuotaSnapshot>, 'codex-cli');
+    expect(compareWeeklyReset(codexSoon, late, NOW)).toBe(0);
+    expect(compareWeeklyReset(soon, late, NOW)).toBe(-1);
+    expect(compareCodexWeeklyReset(soon, late, NOW)).toBe(0);
   });
 });

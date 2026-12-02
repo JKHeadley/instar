@@ -1,0 +1,100 @@
+{
+  "ts": "2026-12-01T00:26:57.541Z",
+  "slug": "delivered-not-dead-lettered",
+  "headCommit": "38016ba99b95b80b19bc986b548d4eca7e382e6c",
+  "suggestedTier": 1,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 1,
+  "loc": 5,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/messaging/DeliveryRetryManager.ts"
+    ],
+    "addedLines": 3,
+    "deletedLines": 2
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Variable rename for the keyword-intent ratchet; no behavior change",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-01T00-25-49-030Z-delivered-not-dead-lettered-38f5bfba.json",
+      "hash": "c88b57082fe4c613dd9fc495241d33715d6039ee",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/delivered-not-dead-lettered.md",
+      "hash": "1cc9a54b9cf5521053b5b3d2e6c7fe7657c3d4dc",
+      "stagedHash": "1cc9a54b9cf5521053b5b3d2e6c7fe7657c3d4dc"
+    },
+    "spec": null,
+    "template": "a33b7e354c2b936bb350305efddc4de1f6e1d658",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 83
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 262
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 104
+      },
+      "4. Signal vs authority compliance": {
+        "present": true,
+        "chars": 81
+      },
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 36
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 351
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 118
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 174
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 131
+      },
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 37
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 68
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 1239
+      }
+    },
+    "secondPassStatus": "not-required",
+    "perFileLines": [
+      {
+        "path": "src/messaging/DeliveryRetryManager.ts",
+        "added": 3,
+        "deleted": 2,
+        "baseBlob": "9393c471dbe08abed42a467ac3680afd56a0ea22",
+        "stagedBlob": "6f6fdca8721b28ce28a87899f440196bc3de1cd1"
+      }
+    ]
+  }
+}
