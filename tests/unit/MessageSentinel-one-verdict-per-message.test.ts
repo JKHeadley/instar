@@ -111,16 +111,16 @@ describe('MessageSentinel — one verdict per inbound message', () => {
     expect(c.disposition).toBe('route-through');
   });
 
-  it('the exact-match floor still stops at once on every delivery and never consults the model', async () => {
+  it('reuses the model verdict for a redelivered standalone stop', async () => {
     const { provider, calls } = scriptedIntel(['normal']);
     const s = new MessageSentinel({ intelligence: provider });
 
     const first = await s.decideInboundDisposition('stop', 9, 'telegram:9:5');
     const again = await s.decideInboundDisposition('stop', 9, 'telegram:9:5');
 
-    expect(first.disposition).toBe('kill');
-    expect(again.disposition).toBe('kill');
-    expect(calls).toHaveLength(0);
+    expect(first.disposition).toBe('route-through');
+    expect(again.disposition).toBe('route-through');
+    expect(calls).toHaveLength(1);
   });
 
   it('a redelivered deterministic pause counts once toward the pause circuit-breaker', async () => {

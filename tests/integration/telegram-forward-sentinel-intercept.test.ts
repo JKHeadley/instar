@@ -29,6 +29,8 @@ import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 import { MessageSentinel } from '../../src/core/MessageSentinel.js';
 import type { IntelligenceProvider } from '../../src/core/types.js';
 
+import { ensureLifelineIngressSecret, LIFELINE_SECRET_HEADER } from '../../src/core/LifelineIngressSecret.js';
+
 const AUTH_TOKEN = 'test-auth-token-deadbeef';
 const TOPIC = 11838;
 const SESSION = 'test-session-abc';
@@ -40,6 +42,7 @@ interface Spies {
   paused: string[];
   routed: string[];
   sent: string[];
+  logged: string[];
 }
 
 function buildContext(
@@ -81,7 +84,8 @@ function buildContext(
     scheduler: null,
     telegram: {
       onTopicMessage: (m: { content: string }) => { spies.routed.push(m.content); },
-      logInboundMessage: () => {},
+      logInboundMessage: ({ text }: { text: string }) => { spies.logged.push(text); },
+      getOwnerUserId: () => 1,
       getSessionForTopic: (_t: number) => (opts.withSession ? SESSION : null),
       onSentinelKillSession: (name: string) => { spies.killed.push(name); return opts.killOutcome ?? true; },
       onSentinelPauseSession: (name: string) => { spies.paused.push(name); },
@@ -108,17 +112,19 @@ function buildContext(
 
 function makeApp(ctx: RouteContext): express.Express {
   const app = express();
+  app.locals.ingressSecret = ensureLifelineIngressSecret(ctx.config.stateDir);
   app.use(express.json());
   app.use('/', createRoutes(ctx));
   return app;
 }
 
-function forward(app: express.Express, text: string): Promise<request.Response> {
-  return request(app)
+function forward(app: express.Express, text: string, sender = { id: 1, forwarded: false, verified: true }): Promise<request.Response> {
+  const pending = request(app)
     .post('/internal/telegram-forward')
     .set('Authorization', `Bearer ${AUTH_TOKEN}`)
-    .set('Content-Type', 'application/json')
-    .send({ topicId: TOPIC, text, fromUserId: 1, fromUsername: 't', fromFirstName: 'T', messageId: 99 });
+    .set('Content-Type', 'application/json');
+  if (sender.verified) pending.set(LIFELINE_SECRET_HEADER, app.locals.ingressSecret);
+  return pending.send({ topicId: TOPIC, text, forwarded: sender.forwarded, fromUserId: sender.id, fromUsername: 't', fromFirstName: 'T', messageId: 99 });
 }
 
 describe('/internal/telegram-forward — sentinel emergency-stop/pause intercept', () => {
@@ -132,7 +138,7 @@ describe('/internal/telegram-forward — sentinel emergency-stop/pause intercept
     fs.mkdirSync(stateDir, { recursive: true });
     ProcessIntegrity.reset();
     ProcessIntegrity.initialize('1.2.36', null);
-    spies = { killed: [], paused: [], routed: [], sent: [] };
+    spies = { killed: [], paused: [], routed: [], sent: [], logged: [] };
   });
 
   afterEach(() => {
@@ -147,17 +153,19 @@ describe('/internal/telegram-forward — sentinel emergency-stop/pause intercept
       stateFile,
       `---\nactive: true\npaused: false\nreport_topic: "${TOPIC}"\nstarted_at: "2026-08-23T00:00:00Z"\n---\n\nlive notes\n`,
     );
-    const ctx = buildContext(stateDir, async () => ({ disposition: 'kill', category: 'emergency-stop', reason: 'exact match: stop' }), spies);
+    const ctx = buildContext(stateDir, async () => ({ disposition: 'kill', category: 'emergency-stop', reason: 'model judged an immediate stop' }), spies);
     const res = await forward(makeApp(ctx), 'stop everything');
     expect(res.status).toBe(200);
     expect(res.body).toMatchObject({ ok: true, sentinel: 'emergency-stop', killed: true });
     expect(spies.killed).toContain(SESSION); // session was killed
+    expect(spies.logged).toEqual(['stop everything']);
     expect(spies.routed).toHaveLength(0);    // message was NOT delivered to the session
     expect(fs.existsSync(stateFile)).toBe(true); // record survives emergency stop
     expect(fs.readFileSync(stateFile, 'utf8')).toMatch(/^active: false$/m);
     // The thing a person reads: a kill that landed is reported as terminated.
     expect(spies.sent).toHaveLength(1);
     expect(spies.sent[0]).toMatch(/^Session terminated\./);
+    expect(spies.sent[0]).toContain('Your message:\nstop everything');
   });
 
   it('keeps the emergency-stop acknowledgment under enforced quiet routing', async () => {
@@ -194,7 +202,7 @@ describe('/internal/telegram-forward — sentinel emergency-stop/pause intercept
     );
     const ctx = buildContext(
       stateDir,
-      async () => ({ disposition: 'kill', category: 'emergency-stop', reason: 'exact match: stop' }),
+      async () => ({ disposition: 'kill', category: 'emergency-stop', reason: 'model judged an immediate stop' }),
       spies,
       { withSession: true, killOutcome: false }, // the kill does not land
     );
@@ -242,6 +250,28 @@ describe('/internal/telegram-forward — sentinel emergency-stop/pause intercept
     expect(spies.sent).not.toContain('Session paused.\n\nSend a message to resume.');
   });
 
+  it('routes an unjudged stop normally and asks for confirmation without killing', async () => {
+    const ctx = buildContext(stateDir, async () => ({ disposition: 'route-through', category: 'normal', degraded: true }), spies);
+    const response = await forward(makeApp(ctx), 'stop');
+    expect(response.body).toMatchObject({ ok: true, forwarded: true });
+    expect(spies.logged).toEqual(['stop']);
+    expect(spies.routed).toEqual(['stop']);
+    expect(spies.killed).toEqual([]);
+    expect(spies.sent).toEqual(['I could not check whether you meant an emergency stop. Did you want me to stop the current work?']);
+  });
+
+  it.each([
+    { id: 1, forwarded: true, verified: true },
+    { id: 2, forwarded: false, verified: true },
+    { id: 1, forwarded: false, verified: false },
+  ])('cannot stop from an authenticated non-owner, a forward, or an unverified ingress', async sender => {
+    const judge = vi.fn(async () => ({ disposition: 'kill' as const, category: 'emergency-stop' as const }));
+    const response = await forward(makeApp(buildContext(stateDir, judge, spies)), 'stop', sender);
+    expect(response.body.sentinel).toBeUndefined();
+    expect(judge).not.toHaveBeenCalled();
+    expect(spies.killed).toEqual([]);
+  });
+
   it('normal message routes to the session (no false-positive interception)', async () => {
     const ctx = buildContext(stateDir, async () => ({ disposition: 'route-through', category: 'normal' }), spies);
     const res = await forward(makeApp(ctx), 'how should we stop the war in the spec?');
@@ -274,7 +304,7 @@ describe('/internal/telegram-forward — sentinel emergency-stop/pause intercept
     expect(spies.killed).toHaveLength(0); // nothing to kill, so nothing was attempted
     // Third state of the user-facing text: no session to stop (not "terminated",
     // not "still running").
-    expect(spies.sent).toEqual(['No active session to stop.']);
+    expect(spies.sent).toEqual(['No active session to stop.\n\nYour message:\nstop']);
   });
 
   // 2026-11-18, topic 144201: the lifeline re-sent one correction after its 10s

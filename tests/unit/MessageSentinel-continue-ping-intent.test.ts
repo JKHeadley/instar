@@ -129,12 +129,8 @@ describe('MessageSentinel.classify — continuePingIntent field on results', () 
     expect(result.continuePingIntent).toBeNull();
   });
 
-  it('still attaches continuePingIntent when fast-path emergency-stop fires', async () => {
-    // Exotic case — a slash-stop message that also happens to contain a
-    // continue token shouldn't blow up. Slash-stop wins for category;
-    // intent classifier independently runs and returns null because no
-    // continue-shape matches the slash command alone.
-    const sentinel = new MessageSentinel();
+  it('still attaches continuePingIntent when a model judges a command to be an emergency stop', async () => {
+    const sentinel = new MessageSentinel({ judgeEmergencyStop: async () => true });
     const result = await sentinel.classify('/stop');
     expect(result.category).toBe('emergency-stop');
     expect(result.continuePingIntent).toBeNull();

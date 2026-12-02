@@ -106,7 +106,7 @@ describe('TelegramAdapter conversational emergency-stop — the user is told the
     sent = [];
     // Tokenless adapter: no polling — but processUpdate runs. Capture what the
     // person in the topic would have been sent.
-    adapter = new TelegramAdapter({ token: '' } as never, tmpDir);
+    adapter = new TelegramAdapter({ token: '', ownerUserId: 4242 } as never, tmpDir);
     adapter.sendToTopic = async (_topic: number, text: string) => { sent.push(text); };
   });
 
@@ -120,6 +120,7 @@ describe('TelegramAdapter conversational emergency-stop — the user is told the
     await stop(topic, true);
     expect(sent).toHaveLength(1);
     expect(sent[0]).toMatch(/^Session terminated\./);
+    expect(sent[0]).toContain('Your message:\nstop everything');
     expect(fs.readFileSync(file, 'utf8')).toMatch(/^active: false$/m); // record preserved
   });
 

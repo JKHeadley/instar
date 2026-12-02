@@ -12,33 +12,29 @@ describe('MessageSentinel', () => {
   });
 
   describe('fast-path — slash commands', () => {
-    it('/stop → emergency-stop', async () => {
+    it('/stop requires a model verdict', async () => {
       const result = await sentinel.classify('/stop');
-      expect(result.category).toBe('emergency-stop');
-      expect(result.action.type).toBe('kill-session');
-      expect(result.method).toBe('fast-path');
-      expect(result.confidence).toBe(1.0);
+      expect(result).toMatchObject({ category: 'normal', action: { type: 'pass-through' }, degraded: true });
     });
 
-    it('/kill → emergency-stop', async () => {
+    it('/kill requires a model verdict', async () => {
       const result = await sentinel.classify('/kill');
-      expect(result.category).toBe('emergency-stop');
-      expect(result.action.type).toBe('kill-session');
+      expect(result).toMatchObject({ category: 'normal', action: { type: 'pass-through' }, degraded: true });
     });
 
-    it('/abort → emergency-stop', async () => {
+    it('/abort requires a model verdict', async () => {
       const result = await sentinel.classify('/abort');
-      expect(result.category).toBe('emergency-stop');
+      expect(result).toMatchObject({ category: 'normal', action: { type: 'pass-through' }, degraded: true });
     });
 
-    it('/cancel → emergency-stop', async () => {
+    it('/cancel requires a model verdict', async () => {
       const result = await sentinel.classify('/cancel');
-      expect(result.category).toBe('emergency-stop');
+      expect(result).toMatchObject({ category: 'normal', action: { type: 'pass-through' }, degraded: true });
     });
 
-    it('/terminate → emergency-stop', async () => {
+    it('/terminate requires a model verdict', async () => {
       const result = await sentinel.classify('/terminate');
-      expect(result.category).toBe('emergency-stop');
+      expect(result).toMatchObject({ category: 'normal', action: { type: 'pass-through' }, degraded: true });
     });
 
     it('/pause → pause', async () => {
@@ -60,35 +56,34 @@ describe('MessageSentinel', () => {
   });
 
   describe('fast-path — exact matches', () => {
-    it('"stop" → emergency-stop', async () => {
+    it('"stop" requires a model verdict', async () => {
       const result = await sentinel.classify('stop');
-      expect(result.category).toBe('emergency-stop');
-      expect(result.confidence).toBe(0.95);
+      expect(result).toMatchObject({ category: 'normal', action: { type: 'pass-through' }, degraded: true });
     });
 
-    it('"stop!" → emergency-stop', async () => {
+    it('"stop!" requires a model verdict', async () => {
       const result = await sentinel.classify('stop!');
-      expect(result.category).toBe('emergency-stop');
+      expect(result).toMatchObject({ category: 'normal', action: { type: 'pass-through' }, degraded: true });
     });
 
-    it('"abort" → emergency-stop', async () => {
+    it('"abort" requires a model verdict', async () => {
       const result = await sentinel.classify('abort');
-      expect(result.category).toBe('emergency-stop');
+      expect(result).toMatchObject({ category: 'normal', action: { type: 'pass-through' }, degraded: true });
     });
 
-    it('"cancel everything" → emergency-stop', async () => {
+    it('"cancel everything" requires a model verdict', async () => {
       const result = await sentinel.classify('cancel everything');
-      expect(result.category).toBe('emergency-stop');
+      expect(result).toMatchObject({ category: 'normal', action: { type: 'pass-through' }, degraded: true });
     });
 
-    it('"stop now" → emergency-stop', async () => {
+    it('"stop now" requires a model verdict', async () => {
       const result = await sentinel.classify('stop now');
-      expect(result.category).toBe('emergency-stop');
+      expect(result).toMatchObject({ category: 'normal', action: { type: 'pass-through' }, degraded: true });
     });
 
-    it('"stop immediately" → emergency-stop', async () => {
+    it('"stop immediately" requires a model verdict', async () => {
       const result = await sentinel.classify('stop immediately');
-      expect(result.category).toBe('emergency-stop');
+      expect(result).toMatchObject({ category: 'normal', action: { type: 'pass-through' }, degraded: true });
     });
 
     it('"wait" → pause', async () => {
@@ -109,43 +104,39 @@ describe('MessageSentinel', () => {
   });
 
   describe('fast-path — enumerated exact matches (the withdrawn regex layer)', () => {
-    it('"don\'t do that" → emergency-stop, now as an ENUMERATED exact match', async () => {
+    it('"don\'t do that" requires a model verdict', async () => {
       const result = await sentinel.classify("don't do that");
-      expect(result.category).toBe('emergency-stop');
-      // 0.95 = exact-set confidence. It was 0.85 (a prefix pattern) until
-      // 2026-08-07, when ruling A withdrew the prefix layer and enumerated this
-      // phrasing instead. Same verdict, different — and bounded — authority.
-      expect(result.confidence).toBe(0.95);
+      expect(result).toMatchObject({ category: 'normal', action: { type: 'pass-through' }, degraded: true });
     });
 
-    it('"dont do that" → emergency-stop', async () => {
+    it('"dont do that" requires a model verdict', async () => {
       const result = await sentinel.classify('dont do that');
-      expect(result.category).toBe('emergency-stop');
+      expect(result).toMatchObject({ category: 'normal', action: { type: 'pass-through' }, degraded: true });
     });
 
-    it('"don\'t do anything" → emergency-stop', async () => {
+    it('"don\'t do anything" requires a model verdict', async () => {
       const result = await sentinel.classify("don't do anything");
-      expect(result.category).toBe('emergency-stop');
+      expect(result).toMatchObject({ category: 'normal', action: { type: 'pass-through' }, degraded: true });
     });
 
-    it('"No! Stop" → emergency-stop', async () => {
+    it('"No! Stop" requires a model verdict', async () => {
       const result = await sentinel.classify('No! Stop');
-      expect(result.category).toBe('emergency-stop');
+      expect(result).toMatchObject({ category: 'normal', action: { type: 'pass-through' }, degraded: true });
     });
 
-    it('"please stop" → emergency-stop', async () => {
+    it('"please stop" requires a model verdict', async () => {
       const result = await sentinel.classify('please stop');
-      expect(result.category).toBe('emergency-stop');
+      expect(result).toMatchObject({ category: 'normal', action: { type: 'pass-through' }, degraded: true });
     });
 
-    it('"Stop it" → emergency-stop', async () => {
+    it('"Stop it" requires a model verdict', async () => {
       const result = await sentinel.classify('Stop it');
-      expect(result.category).toBe('emergency-stop');
+      expect(result).toMatchObject({ category: 'normal', action: { type: 'pass-through' }, degraded: true });
     });
 
-    it('"Stop this" → emergency-stop', async () => {
+    it('"Stop this" requires a model verdict', async () => {
       const result = await sentinel.classify('Stop this');
-      expect(result.category).toBe('emergency-stop');
+      expect(result).toMatchObject({ category: 'normal', action: { type: 'pass-through' }, degraded: true });
     });
 
     it('"wait a second" is NOT consumed by structure — it routes to the mind', async () => {
@@ -188,19 +179,19 @@ describe('MessageSentinel', () => {
   });
 
   describe('fast-path — all caps detection', () => {
-    it('"STOP NOW" → emergency-stop', async () => {
+    it('"STOP NOW" requires a model verdict', async () => {
       const result = await sentinel.classify('STOP NOW');
-      expect(result.category).toBe('emergency-stop');
+      expect(result).toMatchObject({ category: 'normal', action: { type: 'pass-through' }, degraded: true });
     });
 
-    it('"NO STOP DON\'T" → emergency-stop', async () => {
+    it('"NO STOP DON\'T" requires a model verdict', async () => {
       const result = await sentinel.classify("NO STOP DON'T");
-      expect(result.category).toBe('emergency-stop');
+      expect(result).toMatchObject({ category: 'normal', action: { type: 'pass-through' }, degraded: true });
     });
 
-    it('"CANCEL EVERYTHING" → emergency-stop', async () => {
+    it('"CANCEL EVERYTHING" requires a model verdict', async () => {
       const result = await sentinel.classify('CANCEL EVERYTHING');
-      expect(result.category).toBe('emergency-stop');
+      expect(result).toMatchObject({ category: 'normal', action: { type: 'pass-through' }, degraded: true });
     });
 
     it('all caps without stop words → no fast-path match', async () => {
@@ -238,22 +229,19 @@ describe('MessageSentinel', () => {
       expect(result.category).toBe('normal');
     });
 
-    it('"please stop" (short) still triggers emergency-stop', async () => {
+    it('"please stop" requires a model verdict', async () => {
       const result = await sentinel.classify('please stop');
-      // 2 words — within MAX_FAST_PATH_WORDS, regex pattern fires
-      expect(result.category).toBe('emergency-stop');
+      expect(result).toMatchObject({ category: 'normal', action: { type: 'pass-through' }, degraded: true });
     });
 
-    it('"stop it now" (short) still triggers emergency-stop', async () => {
+    it('"stop it now" requires a model verdict', async () => {
       const result = await sentinel.classify('stop it now');
-      // 3 words — within limit
-      expect(result.category).toBe('emergency-stop');
+      expect(result).toMatchObject({ category: 'normal', action: { type: 'pass-through' }, degraded: true });
     });
 
-    it('"don\'t do that" (short) still triggers emergency-stop', async () => {
+    it('"don\'t do that" requires a model verdict', async () => {
       const result = await sentinel.classify("don't do that");
-      // 3 words — within limit
-      expect(result.category).toBe('emergency-stop');
+      expect(result).toMatchObject({ category: 'normal', action: { type: 'pass-through' }, degraded: true });
     });
   });
 
@@ -353,7 +341,7 @@ describe('MessageSentinel', () => {
       expect(result.action.type).toBe('pass-through');
     });
 
-    it('extracts category from verbose LLM response (short)', async () => {
+    it('routes through on a short explanatory model response', async () => {
       sentinel = new MessageSentinel({
         intelligence: {
           evaluate: async () => 'The classification is: normal',
@@ -362,10 +350,10 @@ describe('MessageSentinel', () => {
 
       const result = await sentinel.classify('please proceed');
       expect(result.category).toBe('normal');
-      expect(result.reason).toContain('extracted');
+      expect(result.degraded).toBe(true);
     });
 
-    it('extracts emergency-stop from verbose LLM response', async () => {
+    it('rejects emergency-stop mentioned only in a verbose model response', async () => {
       sentinel = new MessageSentinel({
         intelligence: {
           evaluate: async () => 'This is an emergency-stop signal',
@@ -373,7 +361,7 @@ describe('MessageSentinel', () => {
       });
 
       const result = await sentinel.classify('STOP RIGHT NOW');
-      expect(result.category).toBe('emergency-stop');
+      expect(result).toMatchObject({ category: 'normal', degraded: true });
     });
 
     it('rejects long conversational responses (>100 chars)', async () => {
@@ -389,7 +377,7 @@ describe('MessageSentinel', () => {
       expect(result.confidence).toBeLessThan(0.5);
     });
 
-    it('prioritizes higher-severity category when multiple appear', async () => {
+    it('routes through when multiple verdicts appear in prose', async () => {
       sentinel = new MessageSentinel({
         intelligence: {
           evaluate: async () => 'not normal, this is a pause',
@@ -467,7 +455,7 @@ describe('MessageSentinel', () => {
       expect(promptReceived).not.toContain('pause: User wants the agent to pause and wait (examples: "hold on let me think"');
     });
 
-    it('fast-path takes precedence over LLM', async () => {
+    it('consults the LLM for standalone stop', async () => {
       let llmCalled = false;
       sentinel = new MessageSentinel({
         intelligence: {
@@ -479,9 +467,9 @@ describe('MessageSentinel', () => {
       });
 
       const result = await sentinel.classify('stop');
-      expect(result.category).toBe('emergency-stop');
-      expect(result.method).toBe('fast-path');
-      expect(llmCalled).toBe(false);
+      expect(result.category).toBe('normal');
+      expect(result.method).toBe('llm');
+      expect(llmCalled).toBe(true);
     });
 
     it('fastPathOnly skips LLM', async () => {
@@ -504,13 +492,13 @@ describe('MessageSentinel', () => {
   });
 
   describe('custom patterns', () => {
-    it('recognizes custom stop patterns', async () => {
+    it('routes custom stop patterns through without a model verdict', async () => {
       sentinel = new MessageSentinel({
         customStopPatterns: ['emergency', 'red alert'],
       });
 
       const result = await sentinel.classify('emergency');
-      expect(result.category).toBe('emergency-stop');
+      expect(result).toMatchObject({ category: 'normal', degraded: true });
     });
 
     it('recognizes custom pause patterns', async () => {
@@ -525,6 +513,7 @@ describe('MessageSentinel', () => {
 
   describe('stats', () => {
     it('tracks classification stats', async () => {
+      sentinel = new MessageSentinel({ judgeEmergencyStop: async message => message === 'stop' });
       await sentinel.classify('stop');
       await sentinel.classify('wait');
       await sentinel.classify('hello');

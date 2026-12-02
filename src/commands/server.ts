@@ -21926,8 +21926,17 @@ export async function startServer(options: StartOptions): Promise<void> {
       services: (extOpsConfig?.services ?? {}) as Record<string, import('../core/ExternalOperationGate.js').ServicePermissions>,
       readOnlyServices: extOpsConfig?.readOnlyServices ?? [],
     }) : undefined;
-    const sentinel = extOpsEnabled && extOpsConfig?.sentinel?.enabled !== false
-      ? new MessageSentinel({ intelligence: sharedIntelligence })
+    const sentinelEnabled = extOpsEnabled && extOpsConfig?.sentinel?.enabled !== false;
+    const judgeEmergencyStop = sentinelEnabled
+      ? (await import('../core/emergencyStopJudge.js')).buildEmergencyStopJudge({
+          stateDir: config.stateDir,
+          forceFileKey: config.secrets?.forceFileKey,
+          luna: sharedIntelligence,
+          provenance: () => _judgmentProvenance,
+        })
+      : undefined;
+    const sentinel = sentinelEnabled
+      ? new MessageSentinel({ intelligence: sharedIntelligence, judgeEmergencyStop })
       : undefined;
     const adaptiveTrust = extOpsEnabled ? new AdaptiveTrust({
       stateDir: config.stateDir,
@@ -22060,7 +22069,9 @@ export async function startServer(options: StartOptions): Promise<void> {
         if (decision.disposition === 'pause') {
           return { category: 'pause', action: { type: 'pause-session' }, reason: decision.reason };
         }
-        return null; // route-through → normal routing (deliver, don't consume)
+        return decision.degraded && !decision.reused
+          ? { category: 'normal', action: { type: 'pass-through' }, confirmStop: true }
+          : null;
       };
       // Durable Inbound Message Queue §3.6: emergency stop reaches custody.
       telegram.onSentinelStopCustody = (topicId: number) => {

@@ -39,7 +39,7 @@ import { NotificationBatcher, NotificationTier } from './NotificationBatcher.js'
 import type { ContentValidationConfig } from './TopicContentValidator.js';
 import { validateTopicContent, getTopicPurpose, classifyContent } from './TopicContentValidator.js';
 import { SHARED_INFRA_FLAGS } from './shared/FeatureFlags.js';
-import { emergencyStopUserMessage } from './shared/emergencyStopUserMessage.js';
+import { EMERGENCY_STOP_CONFIRMATION, emergencyStopUserMessage } from './shared/emergencyStopUserMessage.js';
 import { MessageLogger, type LogEntry as SharedLogEntry } from './shared/MessageLogger.js';
 import type { MessageProvenance } from './shared/MessageProvenance.js';
 import { SessionChannelRegistry } from './shared/SessionChannelRegistry.js';
@@ -1067,6 +1067,7 @@ export class TelegramAdapter implements MessagingAdapter {
     category: 'emergency-stop' | 'pause' | 'redirect' | 'normal';
     action: { type: string; message?: string };
     reason?: string;
+    confirmStop?: boolean;
   } | null>) | null = null;
 
   // Session kill/pause callbacks — used by sentinel to take immediate action
@@ -7065,19 +7066,27 @@ export class TelegramAdapter implements MessagingAdapter {
     // Sentinel intercept — fires BEFORE routing to detect emergency stop/pause.
     // This runs in the server process, separate from the session, so it can
     // kill/pause the session even when the session is mid-tool-call.
-    if (this.onSentinelIntercept) {
+    const stopSender = msg as unknown as Record<string, unknown>;
+    const verifiedStopOwner = msg.from.id === this.getOwnerUserId()
+      && !msg.from.is_bot && !isForwarded && !stopSender.sender_chat && !stopSender.via_bot;
+    if (this.onSentinelIntercept && verifiedStopOwner) {
       try {
         const classification = await this.onSentinelIntercept(text, numericTopicId, `telegram:${numericTopicId}:${msg.message_id}`);
+        if (classification?.confirmStop) {
+          void withNotificationEnvelope(stampResponse(), async () =>
+            this.sendToTopic(numericTopicId, EMERGENCY_STOP_CONFIRMATION),
+          ).catch(() => { /* confirmation failure does not change inbound message custody */ });
+        }
         if (classification && (classification.category === 'emergency-stop' || classification.category === 'pause')) {
           const sessionName = this.topicToSession.get(numericTopicId);
-          if (classification.category === 'emergency-stop' && sessionName) {
+          if (classification.category === 'emergency-stop') {
             console.log(`[sentinel] Emergency stop for session "${sessionName}" in topic ${numericTopicId}`);
             // W26 lane 1 — the conversational stop path must not swallow a
             // failed kill either. Default false: no kill has happened yet, and
             // an unset outcome must never read as success (a missing kill
             // handler means nothing was killed).
             let killed = false;
-            if (this.onSentinelKillSession) {
+            if (sessionName && this.onSentinelKillSession) {
               killed = this.onSentinelKillSession(sessionName) === true;
             }
             if (!killed) {
@@ -7108,7 +7117,7 @@ export class TelegramAdapter implements MessagingAdapter {
             }
             // The text a PERSON reads is keyed on the kill OUTCOME — it used to
             // say "Session terminated." for a kill that failed (W26 lane 1).
-            await withNotificationEnvelope(stampResponse(), async () => this.sendToTopic(numericTopicId, emergencyStopUserMessage(sessionName, killed))).catch(() => {});
+            await withNotificationEnvelope(stampResponse(), async () => this.sendToTopic(numericTopicId, emergencyStopUserMessage(sessionName, killed, text))).catch(() => {});
           } else if (classification.category === 'pause' && sessionName) {
             console.log(`[sentinel] Pause for session "${sessionName}" in topic ${numericTopicId}`);
             if (this.onSentinelPauseSession) {
@@ -7124,7 +7133,7 @@ export class TelegramAdapter implements MessagingAdapter {
           } else if (!sessionName) {
             // No active session — just acknowledge the stop/pause signal
             await withNotificationEnvelope(stampResponse(), async () => this.sendToTopic(numericTopicId,
-              `No active session to ${classification.category === 'emergency-stop' ? 'stop' : 'pause'}.`
+              `No active session to ${'pause'}.`
             )).catch(() => {});
           }
           return; // Don't route to session — sentinel handled it

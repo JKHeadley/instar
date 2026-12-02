@@ -170,7 +170,7 @@ import { verify as verifyEd25519 } from '../threadline/ThreadlineCrypto.js';
 import { IdentityManager as ThreadlineIdentityManager } from '../threadline/client/IdentityManager.js';
 import { resolveAgentRelayStatus } from '../threadline/agentRelayStatus.js';
 import { telegramFetch } from '../messaging/telegram-egress.js';
-import { emergencyStopUserMessage } from '../messaging/shared/emergencyStopUserMessage.js';
+import { EMERGENCY_STOP_CONFIRMATION, emergencyStopUserMessage } from '../messaging/shared/emergencyStopUserMessage.js';
 import { verifiedChannelIdentity, isVerifiedChannelName, verifiedEntityName } from '../messaging/shared/channelIdentity.js';
 import type { Request as ExpressRequest, Response as ExpressResponse } from 'express';
 import { execFileSync } from 'node:child_process';
@@ -33257,6 +33257,31 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
       return;
     }
 
+    // Log the message so it appears in JSONL + TopicMemory even when
+    // the normal polling handler didn't receive it (Lifeline forwarding).
+    // Only log if we have a real Telegram messageId — re-deliveries from
+    // injectionDropped don't have one and the original was already logged.
+    if (ctx.telegram && messageId) {
+      ctx.telegram.logInboundMessage({
+        messageId,
+        topicId,
+        // §3c: history carries `[photo]` / `[file: <name>]` and the caption, never a path.
+        text: fwdMedia.media.length > 0 ? historyTextFor(fwdMedia.personText, fwdMedia.media) : text,
+        timestamp: req.body.timestamp || new Date().toISOString(),
+        senderName: fromFirstName,
+        senderUsername: fromUsername,
+        telegramUserId: fromUserId,
+        ...(trust?.sender?.role === 'team' ? { teamPhone: true, ...(trust.sender.person ? { personKey: trust.sender.person.userId } : {}) } : {}),
+        // BIAS-TO-ACTION-SPEC D10: persist the lifeline's forward marker so the
+        // standing-authorization resolver can prove non-forwarded provenance.
+        // An app message is recorded with forwarded UNKNOWN, so no durable-evidence
+        // reader (standing authorization, verified-operator approvals) counts it.
+        forwarded: trust ? undefined : req.body.forwarded === true,
+        ...(trust ? { via: 'mobile-device' as const, deviceId: trust.deviceId, eventId: trust.eventId } : {}),
+        ...(trust?.sender ? { senderRole: trust.sender.role, ...(trust.sender.person ? { senderPerson: trust.sender.person } : {}) } : {}),
+      });
+    }
+
     // ── Sentinel intercept (P0 safety: emergency-stop on the LIFELINE path) ──
     // The sentinel emergency-stop/pause intercept also lives in
     // TelegramAdapter.processUpdate(), but lifeline-owned-polling agents (e.g.
@@ -33267,7 +33292,15 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
     // Spec: docs/specs/emergency-stop-forward-path-wiring.md
     // FAIL-OPEN: any sentinel error falls through to normal routing — the safety
     // check must never block message delivery. Mirrors processUpdate's behavior.
-    if (ctx.sentinel) {
+    const telegramOwnerId = ctx.telegram?.getOwnerUserId?.();
+    const verifiedTelegramStopOwner = !trust && ingressDecision.verified
+      && req.headers[LIFELINE_INGRESS_CALLER_HEADER] !== LIFELINE_INGRESS_CALLER_SERVER_SELF
+      && telegramOwnerId !== undefined && Number(fromUserId) === telegramOwnerId
+      && req.body.forwarded !== true && senderIsBot !== true && req.body.viaBot !== true
+      && senderChatId == null && senderBotId == null;
+    const verifiedStopOwner = verifiedTelegramStopOwner || trust?.sender?.role === 'owner';
+    const mayStopOwnConversation = verifiedStopOwner || trust?.sender?.role === 'team';
+    if (ctx.sentinel && mayStopOwnConversation) {
       try {
         // Operator-channel-sacred: the single disposition helper decides — a 'pause'
         // consumes ONLY on a deterministic match; a bare-LLM/capacity-shed 'pause'
@@ -33280,6 +33313,11 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
         // answers killed the session (2026-11-18, topic 144201).
         const decision = await ctx.sentinel.decideInboundDisposition(text, Number(topicId),
           messageId ? `telegram:${Number(topicId)}:${messageId}` : undefined);
+        if (decision.degraded && !decision.reused) {
+          void withNotificationEnvelope(stampForwardResponse(), async () =>
+            ctx.telegram?.sendToTopic(Number(topicId), EMERGENCY_STOP_CONFIRMATION),
+          ).catch(() => { /* confirmation failure does not change inbound message custody */ });
+        }
         if (decision.disposition === 'kill' || decision.disposition === 'pause') {
           // Resolve the topic's session. Prefer the on-disk registry (the
           // persistent source of truth that both polling modes maintain) since
@@ -33333,7 +33371,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
             // auto-resurrected out from under the user's explicit stop.
             try {
               // A team phone's stop is for its own conversation: it never pauses the agent's queue.
-              if (trust?.sender?.role !== 'team') ctx.resumeQueue?.pause('message-sentinel emergency stop');
+              if (verifiedStopOwner) ctx.resumeQueue?.pause('message-sentinel emergency stop');
               ctx.resumeQueue?.cancelByTopic(Number(topicId));
               ctx.operatorStopRecorder?.(Number(topicId));
             } catch { /* the stop must succeed regardless */ }
@@ -33343,7 +33381,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
             // The text a PERSON reads is keyed on the kill OUTCOME, never on
             // whether a session name resolved — it used to say "Session
             // terminated." for a kill that failed (W26 lane 1 addendum).
-            withNotificationEnvelope(stampForwardResponse(), async () => ctx.telegram?.sendToTopic(Number(topicId), emergencyStopUserMessage(sessionName, killOutcome)))
+            withNotificationEnvelope(stampForwardResponse(), async () => ctx.telegram?.sendToTopic(Number(topicId), emergencyStopUserMessage(sessionName, killOutcome, text)))
               .catch(() => { /* best-effort */ });
             // `killed` is the OUTCOME of the kill, never merely "a session name
             // resolved" — the latter reported success for a kill that never ran.
@@ -33365,31 +33403,6 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
         // FAIL-OPEN — never block message delivery on a sentinel hiccup.
         console.error(`[telegram-forward] sentinel intercept error (fail-open, routing normally): ${err}`);
       }
-    }
-
-    // Log the message so it appears in JSONL + TopicMemory even when
-    // the normal polling handler didn't receive it (Lifeline forwarding).
-    // Only log if we have a real Telegram messageId — re-deliveries from
-    // injectionDropped don't have one and the original was already logged.
-    if (ctx.telegram && messageId) {
-      ctx.telegram.logInboundMessage({
-        messageId,
-        topicId,
-        // §3c: history carries `[photo]` / `[file: <name>]` and the caption, never a path.
-        text: fwdMedia.media.length > 0 ? historyTextFor(fwdMedia.personText, fwdMedia.media) : text,
-        timestamp: req.body.timestamp || new Date().toISOString(),
-        senderName: fromFirstName,
-        senderUsername: fromUsername,
-        telegramUserId: fromUserId,
-        ...(trust?.sender?.role === 'team' ? { teamPhone: true, ...(trust.sender.person ? { personKey: trust.sender.person.userId } : {}) } : {}),
-        // BIAS-TO-ACTION-SPEC D10: persist the lifeline's forward marker so the
-        // standing-authorization resolver can prove non-forwarded provenance.
-        // An app message is recorded with forwarded UNKNOWN, so no durable-evidence
-        // reader (standing authorization, verified-operator approvals) counts it.
-        forwarded: trust ? undefined : req.body.forwarded === true,
-        ...(trust ? { via: 'mobile-device' as const, deviceId: trust.deviceId, eventId: trust.eventId } : {}),
-        ...(trust?.sender ? { senderRole: trust.sender.role, ...(trust.sender.person ? { senderPerson: trust.sender.person } : {}) } : {}),
-      });
     }
 
     // ── Scope-accretion ratification observer (R45 — lifeline-forward ingress) ──

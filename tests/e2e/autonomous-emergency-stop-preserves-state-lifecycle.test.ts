@@ -15,6 +15,8 @@ import { ProcessIntegrity } from '../../src/core/ProcessIntegrity.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 import type { InstarConfig } from '../../src/core/types.js';
 
+import { ensureLifelineIngressSecret, LIFELINE_SECRET_HEADER } from '../../src/core/LifelineIngressSecret.js';
+
 const AUTH_TOKEN = 'test-auth-token-deadbeef';
 const TOPIC = 29723;
 const SESSION = 'echo-lifecycle-worker';
@@ -22,6 +24,7 @@ const SESSION = 'echo-lifecycle-worker';
 describe('E2E: autonomous emergency-stop preserves state record', () => {
   let projectDir: string;
   let stateDir: string;
+  let ingressSecret: string;
   let server: Server;
   let baseUrl: string;
   let killed: string[];
@@ -46,6 +49,7 @@ describe('E2E: autonomous emergency-stop preserves state record', () => {
     killOutcome = true;
     sent = [];
 
+    ingressSecret = ensureLifelineIngressSecret(stateDir);
     const config = {
       projectName: 'emergency-stop-e2e',
       projectDir,
@@ -74,7 +78,8 @@ describe('E2E: autonomous emergency-stop preserves state record', () => {
       } as never,
       telegram: {
         logInboundMessage: () => {},
-        getSessionForTopic: () => SESSION,
+        getOwnerUserId: () => 1,
+      getSessionForTopic: () => SESSION,
         onSentinelKillSession: (name: string) => { killed.push(name); return killOutcome; },
         sendToTopic: async (_topic: number, text: string) => { sent.push(text);  return { messageId: 1, topicId: Number(_topic) }; },
         onTopicMessage: () => { throw new Error('emergency stop routed to session'); },
@@ -119,6 +124,7 @@ describe('E2E: autonomous emergency-stop preserves state record', () => {
       headers: {
         Authorization: `Bearer ${AUTH_TOKEN}`,
         'Content-Type': 'application/json',
+        [LIFELINE_SECRET_HEADER]: ingressSecret,
       },
       body: JSON.stringify({
         topicId: TOPIC,
@@ -153,6 +159,7 @@ describe('E2E: autonomous emergency-stop preserves state record', () => {
       headers: {
         Authorization: `Bearer ${AUTH_TOKEN}`,
         'Content-Type': 'application/json',
+        [LIFELINE_SECRET_HEADER]: ingressSecret,
       },
       body: JSON.stringify({
         topicId: TOPIC,
