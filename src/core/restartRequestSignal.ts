@@ -74,7 +74,7 @@ function startSubscriber(announce: RestartAnnounce): Promise<RestartAnnounceOutc
   if (!fn) return null;
   let signed: Promise<RestartAnnounceOutcome> | null;
   try { signed = fn(announce); }
-  catch (err) { report(err); return null; }
+  catch (err) { /* @silent-fallback-ok: report sends the exception to the configured error sink. */ report(err); return null; }
   if (!signed) return null;
   const actual = Promise.resolve(signed).catch((err) => {
     report(err); return 'unconfirmed' as RestartAnnounceOutcome;

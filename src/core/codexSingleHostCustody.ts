@@ -331,7 +331,7 @@ export function readCodexSingleHostCustodySnapshot(input: CodexSingleHostAuthori
     heldInstance(input, root);
     currentConfig(root,input.config);
     return { machineId: state.seal.machineId, generation: state.seal.generation };
-  } catch { return null; }
+  } catch { /* @silent-fallback-ok: fixed warning and explicit refusal. */ console.warn('[memory-privacy] Could not verify the single-host custody seal'); return null; }
 }
 /** A failed sealed read is NEVER permission to fall back to remote startup. */
 export function readCodexSingleHostBootDisposition(input:CodexSingleHostAuthorityInput):'untouched'|'sealed'|'refused'{

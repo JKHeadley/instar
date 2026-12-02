@@ -2406,7 +2406,7 @@ rm()  { "${shimRunner}" rm  "$@"; }
       const snapshot = this.memoryPrivacyWiring?.codexCustodySnapshot?.();
       return !!snapshot && /^[a-f0-9]{64}$/.test(snapshot.generation)
         && session.memoryCustodyGeneration === snapshot.generation;
-    } catch { return false; }
+    } catch { /* @silent-fallback-ok: fixed warning and explicit refusal. */ console.warn('[memory-privacy] Could not revalidate scoped session custody'); return false; }
   }
 
   memoryPrivacyRecovery(): MemoryPrivacyRecovery | null {
@@ -10809,7 +10809,8 @@ rm()  { "${shimRunner}" rm  "$@"; }
           audienceKey: match.memoryAudience, sessionId: match.id, runtimeId: native.runtimeId, ownerEpoch });
         onHandedOff?.(); // FULL-sync canonical intake custody, not native acceptance or delivery
         return true;
-      } catch {
+      } catch { /* @silent-fallback-ok: log the failure; the existing queue retains custody. */
+        console.warn('[memory-privacy] Could not hand off input to the scoped Codex runtime');
         return false; // caller/pending bootstrap retains custody
       }
     }

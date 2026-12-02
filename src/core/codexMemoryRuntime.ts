@@ -453,7 +453,7 @@ export async function probeCodexMemoryRuntime(binaryPath: string, sourceHome?: s
       : (process.env.PATH ?? '').split(path.delimiter).filter(Boolean).map((dir) => path.resolve(dir, binaryPath));
     for (const candidate of candidates) {
       try { fs.accessSync(candidate, fs.constants.X_OK); if (fs.statSync(candidate).isFile()) { executable = fs.realpathSync(candidate); break; } }
-      catch { /* An unresolved executable is not readiness evidence. */ }
+      catch { /* @silent-fallback-ok: executable lookup skips unusable candidates and refuses if none qualify. */ }
     }
     if (!executable) return false;
     const options = { binaryPath: executable, homeDir, scopeDir, memoryDir };
@@ -464,7 +464,7 @@ export async function probeCodexMemoryRuntime(binaryPath: string, sourceHome?: s
     rpc = new StdioRpc(options);
     await new CodexMemoryRuntimeController(rpc, options).initialize();
     return true;
-  } catch { return false; }
+  } catch { /* @silent-fallback-ok: fixed warning and explicit refusal. */ console.warn('[memory-privacy] Codex runtime proof failed'); return false; }
   finally {
     await rpc?.close();
     if (root) { try { await SafeFsExecutor.safeRm(root, { operation: 'codexMemoryRuntimeProbe.cleanup', recursive: true, force: true }); } catch { /* Owned synthetic cleanup is separately observable through SafeFsExecutor. */ } }

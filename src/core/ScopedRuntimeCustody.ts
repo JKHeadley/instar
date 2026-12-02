@@ -172,7 +172,7 @@ export class ScopedRuntimeCustody {
               return !options.signal?.aborted && !!persisted
                 && this.deps.store.ownsScopedRecoveryClaim(row.seq,claim,this.now())
                 && this.authority(persisted)?.epoch===authority.epoch;
-            } catch { return false; }
+            } catch { /* @silent-fallback-ok: fixed warning and explicit refusal. */ console.warn('[memory-privacy] Could not revalidate the scoped inbound recovery claim'); return false; }
           };
           if(!stillCurrent()) continue;
           // A pre-effect intent proves potential execution, never safe replay.

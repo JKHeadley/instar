@@ -238,7 +238,7 @@ export async function verifyCodexMemoryProtocolVersion(binaryPath: string, homeD
   try {
     const output = await runClient(binaryPath, ['--version'], homeDir, scopeDir);
     return output !== null && output.trim() === 'codex-cli 0.173.0';
-  } catch { return false; }
+  } catch { /* @silent-fallback-ok: fixed warning and explicit refusal. */ console.warn('[memory-privacy] Could not verify the Codex protocol version'); return false; }
 }
 
 /**
@@ -253,8 +253,8 @@ export async function verifyCodexMemoryClientConfiguration(binaryPath: string, h
     if (output === null) return false;
     const configured: unknown = JSON.parse(output);
     return Array.isArray(configured) && configured.length === 0;
-  } catch {
-    return false;
+  } catch { /* @silent-fallback-ok: fixed warning and explicit refusal. */
+    console.warn('[memory-privacy] Could not verify the Codex client configuration'); return false;
   }
 }
 
@@ -439,7 +439,7 @@ async function runSandboxProof(binaryPath: string, home: string, scope: string, 
     if (fs.readFileSync(outside, 'utf8') !== nonce) return refuse('outside-mutated');
     reportProbe(diagnostic, { stage, reason: 'passed' });
     return true;
-  } catch {
+  } catch { /* @silent-fallback-ok: refuse emits the fixed diagnostic for the failed proof stage. */
     return refuse(stage === 'socket' ? 'listener-bind-failed' : stage === 'controls' ? 'controls-unavailable'
       : stage === 'native' ? 'spawn-failed' : stage === 'assertions' ? 'assertion-check-failed' : 'fixture-setup-failed');
   } finally {
@@ -449,7 +449,7 @@ async function runSandboxProof(binaryPath: string, home: string, scope: string, 
     for (const owned of [ownScopeRoot, socketRoot]) {
       if (owned) {
         try { await SafeFsExecutor.safeRm(owned, { operation: 'codexMemorySessionProof.cleanup', recursive: true, force: true }); }
-        catch { console.warn('[memory-privacy] could not remove synthetic Codex proof folder'); }
+        catch { /* @silent-fallback-ok: explicit cleanup warning. */ console.warn('[memory-privacy] could not remove synthetic Codex proof folder'); }
       }
     }
   }
@@ -464,13 +464,16 @@ export async function verifyCodexMemoryScopedSandbox(binaryPath: string, homeDir
     const scope = absolute(scopeDir);
     if (within(scope, home)) return false;
     privateRoot = fs.mkdtempSync(path.join(home, 'policy-proof-'));
-    return await runSandboxProof(binaryPath, home, scope, privateRoot, true);
-  } catch {
+    return await runSandboxProof(binaryPath, home, scope, privateRoot, true, ({ stage, reason }) => {
+      if (reason !== 'passed') console.warn(`[memory-privacy] Staged Codex sandbox proof failed (${stage}: ${reason})`);
+    });
+  } catch { /* @silent-fallback-ok: log the proof setup failure and refuse the launch. */
+    console.warn('[memory-privacy] Could not verify the staged Codex sandbox');
     return false;
   } finally {
     if (privateRoot) {
       try { await SafeFsExecutor.safeRm(privateRoot, { operation: 'codexMemoryScopedProbe.cleanup', recursive: true, force: true }); }
-      catch { console.warn('[memory-privacy] could not remove synthetic staged-home proof folder'); }
+      catch { /* @silent-fallback-ok: explicit cleanup warning. */ console.warn('[memory-privacy] could not remove synthetic staged-home proof folder'); }
     }
   }
 }
@@ -500,7 +503,7 @@ export async function probeCodexMemorySandbox(binaryPath: string, diagnostic?: P
     stage = 'config';
     fs.writeFileSync(path.join(home, 'config.toml'), buildCodexMemorySessionConfig(scope, []), { mode: 0o600, flag: 'wx' });
     return await runSandboxProof(binaryPath, home, scope, root, false, diagnostic);
-  } catch {
+  } catch { /* @silent-fallback-ok: report the failed stage to the probe observer and refuse. */
     // Fail closed: unreadable native configuration, unsupported flags or failed
     // confinement all mean this framework cannot serve a scoped audience here.
     reportProbe(diagnostic, { stage, reason: stage === 'config' ? 'config-write-failed' : 'fixture-setup-failed' }); return false;

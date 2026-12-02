@@ -21199,7 +21199,7 @@ export async function startServer(options: StartOptions): Promise<void> {
         }
 
         console.log(pc.green('  Presence Proxy enabled (🔭 [Standby])'));
-      } catch (err) {
+      } catch (err) { /* @silent-fallback-ok: initialization failure is logged without starting the proxy. */
         console.error(`[PresenceProxy] Failed to initialize:`, err);
       }
     }

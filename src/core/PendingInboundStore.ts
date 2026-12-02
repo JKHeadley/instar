@@ -296,7 +296,7 @@ export class PendingInboundStore {
         names = fs.readdirSync(directory);
       } catch (error) {
         if ((error as NodeJS.ErrnoException).code === 'ENOENT') return { stateDir, scopedInputs: 0, handoffIntents: 0 };
-        return null;
+        throw error;
       }
       const databaseName = /^pending-inbound(?:-shadow)?\.[A-Za-z0-9_-]+\.sqlite$/;
       const databases = names.filter(name => databaseName.test(name));
@@ -334,7 +334,7 @@ export class PendingInboundStore {
       }
       return Number.isSafeInteger(scopedInputs) && Number.isSafeInteger(handoffIntents)
         ? { stateDir, scopedInputs, handoffIntents } : null;
-    } catch { return null; }
+    } catch { /* @silent-fallback-ok: fixed warning and explicit refusal. */ console.warn('[memory-privacy] Could not verify durable inbound custody history'); return null; }
   }
   // ES #private — the encapsulation contract (spec §1 round-8): no raw-handle
   // export. A unit test pins that `'db' in store === false` and no method

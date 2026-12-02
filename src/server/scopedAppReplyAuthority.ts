@@ -1,3 +1,4 @@
+// E2E-PAIRING: EXEMPT — this follow-up adds fixed diagnostics to existing refusals without changing route or authorization behavior.
 /** Governed by: Know Your Principal — An Unverified Identity Is a Guess.
  * The serving writer rereads authority immediately before publishing a reply. */
 import path from 'node:path';
@@ -42,7 +43,9 @@ export function captureScopedAppReplyAuthority(deps: {
     return typeof state.runtimeId === 'string' ? state.runtimeId : null;
   };
   let initialRuntime: string | null = null;
-  try { initialRuntime = first ? runtime(first) : null; } catch { /* missing runtime refuses below */ }
+  try { initialRuntime = first ? runtime(first) : null; } catch { /* @silent-fallback-ok: log and bind no reply authority. */
+    console.warn('[memory-privacy] Could not read the initial scoped app reply authority');
+  }
   return (key, boundSession) => {
     try {
       if (!placeKey || placeKey !== `app:${key}` || !initialFingerprint || !initialRuntime) return false;
@@ -67,6 +70,6 @@ export function captureScopedAppReplyAuthority(deps: {
         if (!pairing.teamStanding(person) || !pairing.teamMayDeliver(person, key)) return false;
       }
       return true;
-    } catch { return false; }
+    } catch { /* @silent-fallback-ok: fixed warning and explicit refusal. */ console.warn('[memory-privacy] Could not revalidate scoped app reply authority'); return false; }
   };
 }

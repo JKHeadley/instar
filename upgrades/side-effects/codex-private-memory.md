@@ -127,3 +127,7 @@ The latest model-free Linux attempt was refused with `native/native-exit-nonzero
 ## Final artifact second pass
 
 Concur with the review. The artifact distinguishes reviewed design and synthetic evidence from blocked native proof, records sealed-mode maintenance costs, requires seal-aware rollback, and retains all unfinished release checks under ACT-1767. This is a source-evidence artifact verdict, not an independent native execution, full-suite result, design-approval stamp or release authorization.
+
+## Push rule check follow-up
+
+The private-member capability row is tracked by the migration parity test. Unexpected runtime, custody, and receiving-authority exceptions now leave a fixed diagnostic before returning the existing refusal. The diagnostics carry no message content, file paths, identity, or credential data. Sandbox failures log a fixed proof stage and reason. The inbound custody inspection still treats a missing queue directory as empty and refuses to infer custody from any other read failure. No fallback limit was changed. The first push stopped at the rule tests, so no publication or native serving evidence came from that attempt.
