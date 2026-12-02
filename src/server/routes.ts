@@ -44914,7 +44914,9 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
   });
 
   // D37: a peer set a wall on (framework, email). If this machine holds that account it pulls
-  // the peers' state at once (best effort; the 10-minute pull is the floor). Writes nothing.
+  // the peers' state at once (best effort; the 10-minute pull is the floor). The pull it starts
+  // can persist (peer readings, and the reserve merge through agyReserveStore.mergePeer), so the
+  // route is classified machine-local in the write-domain registry.
   router.post('/subscription-pool/antigravity/quota/wall-notice', enforceSubscriptionPoolWriteCapability('POST /subscription-pool/antigravity/quota/wall-notice'), async (req, res) => {
     const { activeAntigravityPeerReadings } = await import('../providers/adapters/antigravity-cli/peerReadings.js');
     const { AGY_POOL_FRAMEWORK } = await import('../providers/adapters/antigravity-cli/quotaFailover.js');

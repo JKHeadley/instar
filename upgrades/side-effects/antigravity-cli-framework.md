@@ -383,6 +383,29 @@ account and machine; the internal-key ask is keyed agent-wide.
 
 ---
 
+### 7b. Write domains for the new routes (standby-write-reconciliation §3.5)
+
+The six new mutating routes are declared under the write-domain registry. Admission there is still
+dry-run (`WRITE_SURFACE_INVENTORY_COMPLETE = false`), so nothing is refused today.
+- `POST /subscription-pool/antigravity/quota/read`: machine-local. Any machine, a standby included,
+  may be the elected reader; peers converge on the 10-minute peer pull, and the newest reading per
+  account wins. Its state file is excluded from git sync.
+- `POST /subscription-pool/antigravity/reserve`: machine-local. This is the agent-wide reserve on
+  the replicated `antigravity-settings-record` store: the newest generation wins, and on a tie the
+  stricter reserve is kept.
+- `POST /subscription-pool/antigravity/credit-verification/hold` and `.../release`: machine-local,
+  per-machine path. A hold lives in this machine's own account home, expires within 30 minutes, and
+  must be accepted by every holder, standbys included.
+- `POST /subscription-pool/antigravity/quota/wall-notice`: machine-local, with the same peer-merge
+  story as the reading route. It starts the peer pull that the timer runs, and that pull persists:
+  peer readings, and the reserve merge through `agyReserveStore.mergePeer` (Identity's correction).
+- `POST /internal-gemini/verify-tier`: cluster-shared, because it writes the one agent-wide tier
+  record. That matches the lease-holder-only daily read.
+An agy session's own reservation on a standby is an in-process quota-gate call, not one of these
+routes, so placement on a standby is unaffected.
+
+---
+
 ## 8. Rollback cost
 
 - **Turning it off:** removing `antigravity-cli` from `enabledFrameworks` stops the reader and
