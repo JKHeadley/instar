@@ -350,7 +350,7 @@ The gate's verdict (not the drift verdict) is what authorizes the start.
 cacheKey = sha256(promptTemplateVersion + modelId + specBodySha + sortedReferencedFileHashes)
 ```
 
-`promptTemplateVersion` is bumped on every system-prompt change (committed in the same PR). `modelId` is the resolved model name from the intelligence-provider abstraction. Cache TTL = 24h. **mtime fast-path:** before computing the cache key, the checker compares (specPath mtime, referencedFile mtimes) to the last cached values; if all unchanged, the cache key is reused without re-hashing. Hashing only happens when an mtime moved.
+`promptTemplateVersion` is bumped on every system-prompt change (committed in the same PR). `modelId` is the resolved model name from the intelligence-provider abstraction. Cache TTL = 24h. **Mtime fast path.** The checker may reuse the last content key when the file timestamps match and it can confirm the supplied paths and bytes match the inputs that produced that key. Otherwise it hashes the current inputs. Filesystems can give different writes the same timestamp.
 
 **Failure modes:** timeout = 30 seconds, fail-closed (round halts with `manual-review-required`). One retry on timeout. Repeated failure (3 in a row across resumes within the same round) → round status `failed`.
 

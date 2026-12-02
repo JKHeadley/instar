@@ -1,0 +1,143 @@
+import { describe, it, expect } from 'vitest';
+import { MomentumCheckService, nodeOrigins, lastResultAt, type CheckServiceDeps } from '../../src/core/MomentumCheckService.js';
+import { MomentumCommandRunner } from '../../src/core/MomentumCommandRunner.js';
+import { acceptanceHash, validateNodeRevision } from '../../src/core/ProjectMomentumRecords.js';
+import type { MomentumUnionEntry } from '../../src/core/ProjectMomentumFold.js';
+
+const KEY = 'telegram:150870';
+const NOW = Date.parse('2026-11-29T02:00:00Z');
+let t = 0;
+const rec = (recordType: string, body: Record<string, unknown>, writerRole = 'project-session', origin = 'm-self'): MomentumUnionEntry => ({ origin, data: { recordType, writerRole, conversationKey: KEY, body, recordKey: `${recordType}:${++t}`, hlc: { physical: 1_700_000_000_000 + t, logical: 0, node: origin }, op: 'put' } });
+const nodeBody = (check: Record<string, unknown>) => ({ conversationKey: KEY, nodeId: 'n1', parentId: 'root', title: 't', result: 'r', check, target: '2026-11-30T00:00:00Z', forecast: 'f', status: 'active', confidence: 'medium', dependsOn: [] });
+const accepted = (body: Record<string, unknown>) => rec('done-judgment', { kind: 'accept-check', nodeId: 'n1', acceptanceHash: acceptanceHash(validateNodeRevision(body)), verdict: 'accepted' }, 'judge');
+
+function runner(onRun: () => void = () => {}, now: () => number = () => NOW) {
+  return new MomentumCommandRunner({
+    selfMachineId: 'm-self', ownsConversation: () => true,
+    boundSession: () => ({ cwd: '/work/p', framework: 'claude-code', envAllowlist: [] }),
+    workspaceAllowed: () => true, resolveInTree: (c, r) => `${c}/${r}`, toolBin: (c, tool) => `${c}/node_modules/.bin/${tool}`,
+    withTestSlot: async (_l, _n, run) => run(), execute: async () => { onRun(); return { exitCode: 0, timedOut: false, output: '', report: '{"numTotalTests":1}' }; },
+    hashFile: () => 'h', scrub: (s) => s, writeResult: () => ({ outcome: 'emitted' }), processEnv: {}, now,
+  });
+}
+
+function svc(entries: MomentumUnionEntry[], over: Partial<CheckServiceDeps> = {}) {
+  const written: Array<Record<string, unknown>> = [];
+  const s = new MomentumCheckService({
+    enabled: () => true, holdsLease: () => true, readUnion: () => ({ complete: true, entries }), runner: runner(),
+    readPr: async () => ({ ok: true, state: 'merged', fingerprint: 'MERGED:abc', terminal: true }),
+    readCiRun: async () => ({ ok: true, state: 'in_progress', fingerprint: 'in_progress' }),
+    writeServerResult: (_k, b) => { written.push(b); return { outcome: 'emitted' }; }, now: () => NOW, ...over,
+  });
+  return { s, written };
+}
+
+describe('MomentumCheckService', () => {
+  it('runs a command check only after the judge accepted it, on the origin machine', async () => {
+    const body = nodeBody({ type: 'command', spec: JSON.stringify(['npx', 'vitest', 'run', 'tests/unit/a.test.ts']), artifact: 'src/a.ts' });
+    let runs = 0;
+    expect((await svc([rec('milestone-node', body)], { runner: runner(() => runs++) }).s.tick())!.ran).toBe(0);
+    expect(runs).toBe(0);
+    await svc([rec('milestone-node', body), accepted(body)], { runner: runner(() => runs++) }).s.tick();
+    expect(runs).toBe(1);
+    // A node another machine wrote is that machine's to run.
+    let other = 0;
+    await svc([rec('milestone-node', body, 'project-session', 'm-other'), accepted(body)], { runner: runner(() => other++) }).s.tick();
+    expect(other).toBe(0);
+  });
+
+  it('a settled result stops reruns until the session asks', async () => {
+    const body = nodeBody({ type: 'command', spec: JSON.stringify(['npx', 'vitest', 'run', 'tests/unit/a.test.ts']), artifact: 'src/a.ts' });
+    const hash = acceptanceHash(validateNodeRevision(body));
+    let runs = 0;
+    const entries = [rec('milestone-node', body), accepted(body), rec('check-result', { nodeId: 'n1', acceptanceHash: hash, passed: true, outcome: 'passed' }, 'origin-runner')];
+    const { s } = svc(entries, { runner: runner(() => runs++), now: () => NOW + 3_600_000 });
+    await s.tick();
+    expect(runs).toBe(0);
+    s.request(KEY, 'n1');
+    await s.tick();
+    expect(runs).toBe(1);
+  });
+
+  it('the lease holder reads PR merges; a running CI run is not a result yet', async () => {
+    const pr = nodeBody({ type: 'pr-merged', spec: '4081' });
+    const prRun = svc([rec('milestone-node', pr), accepted(pr)]);
+    await prRun.s.tick();
+    expect(prRun.written[0]).toMatchObject({ passed: true, outcome: 'passed', artifactHash: 'MERGED:abc' });
+    const ci = nodeBody({ type: 'ci-green', spec: '123' });
+    const ciRun = svc([rec('milestone-node', ci), accepted(ci)]);
+    await ciRun.s.tick();
+    expect(ciRun.written).toEqual([]);
+    const notHolder = svc([rec('milestone-node', pr), accepted(pr)], { holdsLease: () => false });
+    await notHolder.s.tick();
+    expect(notHolder.written).toEqual([]);
+  });
+
+  it('a check with no reader is couldn’t-check; owner-confirms is never run here', async () => {
+    const doc = nodeBody({ type: 'doc-published', spec: 'doc-1' });
+    const d = svc([rec('milestone-node', doc), accepted(doc)]);
+    await d.s.tick();
+    expect(d.written[0]).toMatchObject({ outcome: 'couldnt-check', reason: 'no-reader:doc-published' });
+    const oc = nodeBody({ type: 'owner-confirms', spec: 'x' });
+    const o = svc([rec('milestone-node', oc), accepted(oc)]);
+    await o.s.tick();
+    expect(o.written).toEqual([]);
+  });
+
+  it('does nothing when off or when the union is incomplete', async () => {
+    expect(await svc([], { enabled: () => false }).s.tick()).toBeNull();
+    expect(await svc([], { readUnion: () => ({ complete: false, entries: [], reason: 'x' }) }).s.tick()).toBeNull();
+  });
+});
+
+describe('helpers', () => {
+  it('finds the origin of the newest node revision', () => {
+    const body = nodeBody({ type: 'pr-merged', spec: '1' });
+    expect(nodeOrigins([rec('milestone-node', body, 'project-session', 'm-a'), rec('milestone-node', body, 'project-session', 'm-b')], KEY).get('n1')).toBe('m-b');
+  });
+  it('a couldn’t-check result is not settled', () => {
+    const r = lastResultAt([rec('check-result', { nodeId: 'n1', acceptanceHash: 'h', passed: false, outcome: 'couldnt-check' }, 'origin-runner')], KEY, 'n1', 'h');
+    expect(r.settledAt).toBeNull();
+    expect(r.anyAt).not.toBeNull();
+  });
+});
+
+describe('review fixes', () => {
+  const cmd = () => nodeBody({ type: 'command', spec: JSON.stringify(['npx', 'vitest', 'run', 'tests/unit/a.test.ts']), artifact: 'src/a.ts' });
+  it('a request made inside the 30-minute floor is kept, not lost', async () => {
+    const body = cmd();
+    const hash = acceptanceHash(validateNodeRevision(body));
+    let runs = 0;
+    const result = rec('check-result', { nodeId: 'n1', acceptanceHash: hash, passed: true, outcome: 'passed' }, 'origin-runner');
+    const entries = [rec('milestone-node', body), accepted(body), result];
+    const at = Number((result.data.hlc as { physical: number }).physical);
+    let now = at + 5 * 60_000;
+    const { s } = svc(entries, { runner: runner(() => runs++, () => now), now: () => now });
+    s.request(KEY, 'n1');
+    await s.tick(); // inside the floor (the result was just written): not due, request kept
+    expect(runs).toBe(0);
+    now = at + 3_600_000;
+    const later = svc(entries, { runner: runner(() => runs++, () => now), now: () => now });
+    later.s.request(KEY, 'n1');
+    await later.s.tick();
+    expect(runs).toBe(1);
+  });
+  it('couldn’t-check backs off instead of looping', async () => {
+    const body = cmd();
+    const hash = acceptanceHash(validateNodeRevision(body));
+    let runs = 0;
+    const cnc = rec('check-result', { nodeId: 'n1', acceptanceHash: hash, outcome: 'couldnt-check', reason: 'no-bound-session' }, 'origin-runner');
+    const { s } = svc([rec('milestone-node', body), accepted(body), cnc], { runner: runner(() => runs++), now: () => Number((cnc.data.hlc as { physical: number }).physical) + 10 * 60_000 });
+    await s.tick();
+    expect(runs).toBe(0);
+  });
+  it('a check with no reader is recorded once per revision', async () => {
+    const doc = nodeBody({ type: 'doc-published', spec: 'doc-1' });
+    const hash = acceptanceHash(validateNodeRevision(doc));
+    const prior = rec('check-result', { nodeId: 'n1', acceptanceHash: hash, outcome: 'couldnt-check', reason: 'no-reader:doc-published' }, 'server');
+    const d = svc([rec('milestone-node', doc), accepted(doc), prior], { now: () => NOW + 48 * 3_600_000 });
+    await d.s.tick();
+    expect(d.written).toEqual([]);
+  });
+});
+

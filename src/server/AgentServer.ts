@@ -1478,6 +1478,7 @@ export class AgentServer {
     sentinel?: import('../core/MessageSentinel.js').MessageSentinel;
     adaptiveTrust?: import('../core/AdaptiveTrust.js').AdaptiveTrust;
     trustAccountPath?: import('../core/trustJourney/TrustJourneyRuntime.js').TrustAccountPathRuntime;
+    standingPeerSend?: import('../threadline/StandingPeerSend.js').StandingPeerSendContext;
     memoryMonitor?: import('../monitoring/MemoryPressureMonitor.js').MemoryPressureMonitor;
     orphanReaper?: import('../monitoring/OrphanProcessReaper.js').OrphanProcessReaper;
     coherenceMonitor?: import('../monitoring/CoherenceMonitor.js').CoherenceMonitor;
@@ -1997,6 +1998,15 @@ export class AgentServer {
     diskSteward?: () => import('./diskStewardRoutes.js').DiskStewardRouteDeps | null;
     /** Owned-repository registry (docs/specs/no-data-loss-on-machine-death.md §1.7): GET /repos. */
     ownedRepos?: () => import('./ownedRepoRoutes.js').OwnedRepoRouteDeps | null;
+    /** Project Momentum complete union read (docs/specs/project-momentum-registry-additions.md §1); absent ⇒ the read route answers incomplete. */
+    projectMomentumUnion?: () => import('../core/ProjectMomentumUnion.js').MomentumUnionRead;
+    /** Project Momentum wait-check service (spec §4.2); absent while the feature is off. */
+    projectMomentumWaitCheck?: import('../core/MomentumWaitCheckService.js').MomentumWaitCheckService;
+    /** Project Momentum judge (spec §5); absent while the feature is off. */
+    projectMomentumJudge?: import('../core/MomentumJudgeService.js').MomentumJudgeService;
+    /** Project Momentum typed checks (spec §5.2); absent while the feature is off. */
+    projectMomentumChecks?: import('../core/MomentumCheckService.js').MomentumCheckService;
+    projectMomentumApplyWake?: (key: string, plan: import('../core/MomentumStopgapBridge.js').WakeRequestPlan) => { outcome: string };
     /** identity-security piece 2b: the owner record on this machine (GET /owner-record). */
     ownerRecord?: () => import('./ownerRecordRoutes.js').OwnerRecordRouteDeps | null;
     /** Work Board (docs/specs/work-board-asks.md): the runtime (null while off) and the seams it reads late. */
@@ -6956,6 +6966,7 @@ export class AgentServer {
       sentinel: options.sentinel ?? null,
       adaptiveTrust: options.adaptiveTrust ?? null,
       trustAccountPath: options.trustAccountPath ?? null,
+      standingPeerSend: options.standingPeerSend ?? null,
       memoryMonitor: options.memoryMonitor ?? null,
       orphanReaper: options.orphanReaper ?? null,
       coherenceMonitor: options.coherenceMonitor ?? null,
@@ -7330,6 +7341,11 @@ export class AgentServer {
       agentWorktreeReaper: options.agentWorktreeReaper ?? null,
       diskSteward: options.diskSteward ?? null,
       ownedRepos: options.ownedRepos ?? null,
+      projectMomentumUnion: options.projectMomentumUnion ?? null,
+      projectMomentumWaitCheck: options.projectMomentumWaitCheck ?? null,
+      projectMomentumJudge: options.projectMomentumJudge ?? null,
+      projectMomentumChecks: options.projectMomentumChecks ?? null,
+      projectMomentumApplyWake: options.projectMomentumApplyWake ?? null,
       ownerRecord: options.ownerRecord ?? null,
       workBoard: options.workBoard ?? null,
       workBoardLate: options.workBoardLate ?? null,
@@ -7611,6 +7627,7 @@ export class AgentServer {
               try { options.operatorStopRecorder?.(alias); } catch { /* @silent-fallback-ok — the stop record is observability */ }
             },
             mediaMaxStoreBytes: () => options.config.mobilePairing?.native?.media?.maxStoreBytes,
+            attachmentBrowseEnabled: () => options.config.mobilePairing?.native?.attachmentBrowse?.enabled === true,
             // §4.5.1: voice notes the phone did not transcribe use Telegram's transcriber (same provider).
             // The dispatch waits 60 s; the provider call itself may run longer (a late transcript).
             transcribeVoice: (filePath, mediaType, timeoutMs) => transcribeAudioFileDetailed(filePath, { explicit: configuredVoiceProvider(options.config), channel: 'app', mediaType, timeoutMs: timeoutMs ?? VOICE_TRANSCRIBE_PROVIDER_TIMEOUT_MS }),

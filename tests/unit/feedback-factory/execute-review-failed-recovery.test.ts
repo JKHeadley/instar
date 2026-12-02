@@ -56,6 +56,50 @@ describe('config', () => {
   });
 });
 
+describe('the queue says a failed review is not waiting for approval', () => {
+  it('a PR whose current head failed review reads reviewFailed: true, in the executor and in the triage queue', async () => {
+    h = await createExecHarness();
+    const { initiativeId } = await failedPr();
+    expect(h.exec.executionStateFor(initiativeId)).toMatchObject({ state: 'pr-open', prLink: 'https://github.com/owner/repo/pull/100', reviewFailed: true });
+    expect(h.service.queue().find((i) => i.initiativeId === initiativeId)).toMatchObject({ executionState: 'pr-open', reviewFailed: true });
+  });
+
+  it('an unparseable review (re-asked, not yet close-eligible) still reads reviewFailed: true', async () => {
+    h = await createExecHarness();
+    const { initiativeId, row } = await failedPr(UNPARSEABLE);
+    expect(row).toMatchObject({ reviewVerdict: 'fail' });
+    expect(h.exec.executionStateFor(initiativeId).reviewFailed).toBe(true);
+  });
+
+  // The `review-failed:*` reason outlives the verdict (a later pass, retry or code-owned wait never
+  // clears it), so a new head that really waits for the owner must not read as failed.
+  it('a failed head, then a new head whose reviewers were away (retry), reads reviewFailed: false', async () => {
+    h = await createExecHarness();
+    const { initiativeId, row } = await failedPr();
+    // The writes the executor makes: the new head (reconcilePr), then a reviewer-away retry verdict.
+    h.execStore.patch(1, row.attemptId, { headSha: NEW_HEAD });
+    h.execStore.patch(1, row.attemptId, { reviewSha: null, reviewVerdict: 'retry', reviewReason: 'claude-code-unavailable', reviewedAt: h.now.value });
+    expect(h.execStore.latestFor(initiativeId)!.reason).toMatch(/^review-failed:/);
+    expect(h.exec.executionStateFor(initiativeId)).toMatchObject({ state: 'pr-open', reviewFailed: false });
+  });
+
+  it('a failed head, then a new code-owned head waiting for its owner, reads reviewFailed: false', async () => {
+    h = await createExecHarness();
+    const { initiativeId, row } = await failedPr();
+    h.execStore.patch(1, row.attemptId, { headSha: NEW_HEAD });
+    h.execStore.patch(1, row.attemptId, { reviewSha: null, reviewVerdict: null, reviewReason: 'codeowners-owned', reviewedAt: h.now.value });
+    expect(h.execStore.latestFor(initiativeId)!.reason).toMatch(/^review-failed:/);
+    expect(h.exec.executionStateFor(initiativeId)).toMatchObject({ state: 'pr-open', reviewFailed: false });
+  });
+
+  it('a failed verdict on an older head reads reviewFailed: false once the head moved', async () => {
+    h = await createExecHarness();
+    const { initiativeId, row } = await failedPr();
+    h.execStore.patch(1, row.attemptId, { headSha: NEW_HEAD });
+    expect(h.exec.executionStateFor(initiativeId).reviewFailed).toBe(false);
+  });
+});
+
 describe('grace, then close', () => {
   it('a failed head inside the grace is not closed; the comment names the close time and the rework', async () => {
     h = await createExecHarness();

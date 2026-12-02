@@ -3,13 +3,13 @@
  * off by default, one run per UTC date plus one retry after an incomplete run, a marker that survives a restart, previousRunDate and
  * previousWriteFailed, rotation, and a comparator verdict only when both sources were current.
  */
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { ProjectRosterJournal, rosterHistoryPath, rosterHistoryFiles } from '../../src/core/projectRosterJournal.js';
-import { readHistory, parseHistory } from '../../src/core/projectRosterHistory.js';
+import { ProjectRosterJournal, rosterHistoryPath, rosterHistoryFiles, readRosterHistorySnapshot } from '../../src/core/projectRosterJournal.js';
+import { readHistory, parseHistory, HISTORY_FORMAT_VERSION } from '../../src/core/projectRosterHistory.js';
 import { readLocalRosterInventory } from '../../src/core/projectRosterLocal.js';
 import { compareRosterInventory } from '../../src/core/projectRosterCompare.js';
 import { buildRosterInventory, type RegistryProject, type RosterBinding } from '../../src/core/projectRosterInventory.js';
@@ -201,6 +201,50 @@ describe('ProjectRosterJournal', () => {
   });
 });
 
+describe('readRosterHistorySnapshot', () => {
+  it('a quiet read returns every file once, and is stable', () => {
+    const { make, setNow, stateDir } = setup({ rotateBytes: 200 });
+    for (let d = 1; d <= 3; d++) { setNow(`2026-12-0${d}T08:00:00Z`); make().record(); }
+    const snap = readRosterHistorySnapshot(stateDir);
+    expect(snap).toMatchObject({ unstable: false, unreadableFiles: 0 });
+    expect(readHistory(snap.text).winners.length).toBe(3);
+  });
+
+  it('a rotation during the read is retried, so no run is lost or counted twice', () => {
+    const { make, setNow, stateDir } = setup({ rotateBytes: 200 });
+    for (let d = 1; d <= 2; d++) { setNow(`2026-12-0${d}T08:00:00Z`); make().record(); }
+    const real = fs.readFileSync;
+    let rotated = false;
+    const spy = vi.spyOn(fs, 'readFileSync').mockImplementation(((file: fs.PathOrFileDescriptor, ...rest: unknown[]) => {
+      const out = (real as (...a: unknown[]) => unknown)(file, ...rest);
+      // The first archive read is followed by the writer rotating, before the current file is read.
+      if (!rotated && String(file).endsWith('.1')) { rotated = true; setNow('2026-12-03T08:00:00Z'); make().record(); }
+      return out;
+    }) as typeof fs.readFileSync);
+    try {
+      const snap = readRosterHistorySnapshot(stateDir);
+      expect(rotated).toBe(true);
+      expect(snap.unstable).toBe(false);
+      const h = readHistory(snap.text);
+      expect(h.winners.map((w) => w.date).sort()).toEqual(['2026-12-01', '2026-12-02', '2026-12-03']);
+    } finally { spy.mockRestore(); }
+  });
+
+  it('a file that keeps changing through both attempts is reported unstable', () => {
+    const { make, setNow, stateDir } = setup({ rotateBytes: 200 });
+    setNow('2026-12-01T08:00:00Z'); make().record();
+    const real = fs.readFileSync;
+    let day = 2; let busy = false;
+    const spy = vi.spyOn(fs, 'readFileSync').mockImplementation(((file: fs.PathOrFileDescriptor, ...rest: unknown[]) => {
+      const out = (real as (...a: unknown[]) => unknown)(file, ...rest);
+      // The writer's own reads go through the same function; only the snapshot's reads trigger a write.
+      if (!busy && day < 9) { busy = true; try { setNow(`2026-12-0${day++}T08:00:00Z`); make().record(); } finally { busy = false; } }
+      return out;
+    }) as typeof fs.readFileSync);
+    try { expect(readRosterHistorySnapshot(stateDir).unstable).toBe(true); } finally { spy.mockRestore(); }
+  });
+});
+
 describe('compareRosterInventory (independent join)', () => {
   const rowsFor = (p: RegistryProject[], b: RosterBinding[]) => buildRosterInventory({ registry: { state: 'current', projects: p }, roster: { state: 'current', bindings: b } }).rows;
 
@@ -259,5 +303,20 @@ describe('scripts/project-roster-compare.mjs', () => {
     const second = { ...l2, chunkIndex: 1, chunkCount: 2, rows: [] }; const first = { ...l2, chunkCount: 2 };
     fs.writeFileSync(f2, `${JSON.stringify(first)}\n${JSON.stringify({ ...second, date: '2020-01-01' })}\n`);
     expect(JSON.parse(spawnSync(process.execPath, [script, '--state-dir', two.stateDir, '--json'], { encoding: 'utf8' }).stdout)).toMatchObject({ unusableRuns: 1 });
+  });
+
+  it('applies the server reader\'s line-shape check: a line of another format version is unreadable, not a run', () => {
+    const { make, stateDir } = setup();
+    make().record();
+    const f = rosterHistoryPath(stateDir);
+    const line = JSON.parse(fs.readFileSync(f, 'utf8').trim());
+    fs.writeFileSync(f, `${JSON.stringify({ ...line, v: 2 })}\n${JSON.stringify({ ...line, runId: 'r-bad-date', date: 'yesterday' })}\n`);
+    const out = spawnSync(process.execPath, [script, '--state-dir', stateDir, '--json'], { encoding: 'utf8' });
+    expect(out.status).toBe(2);
+    expect(JSON.parse(out.stdout)).toMatchObject({ winningRuns: 0, malformedLines: 2 });
+    expect(parseHistory(fs.readFileSync(f, 'utf8')).malformed).toBe(2); // the server reader agrees
+    // The script writes the format version out (it runs without a build); a version bump must update it too.
+    expect(HISTORY_FORMAT_VERSION).toBe(1);
+    expect(fs.readFileSync(script, 'utf8')).toContain(`l.v === ${HISTORY_FORMAT_VERSION}`);
   });
 });

@@ -1718,6 +1718,8 @@ export interface FeedbackConfig {
   version?: string;
   /** Shared secret for HMAC-SHA256 request signing. Generated during init. */
   sharedSecret?: string;
+  /** A throwaway agent (temp folder, recorded expiry, .instar/test-deploys/) keeps feedback off unless this is true. */
+  allowOnThrowawayAgent?: boolean;
 }
 
 export interface UpdateInfo {
@@ -4354,6 +4356,8 @@ export interface InstarConfig {
        * `maxStoreBytes` (default 20 GiB, read live) is the agent-wide admission cap.
        */
       media?: { enabled?: boolean; maxStoreBytes?: number };
+      /** Owner-only local App attachment browse. Requires an explicit opt-in and native media. */
+      attachmentBrowse?: { enabled?: boolean };
       /**
        * Unread counts, read reports and the app badge (docs/specs/mobile-unread-messages.md).
        * `enabled` omitted ⇒ true wherever native conversations are on; `false` turns unread off alone. Read live.
