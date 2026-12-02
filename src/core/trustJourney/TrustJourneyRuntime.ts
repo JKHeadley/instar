@@ -23,7 +23,7 @@ import { checkTrustProfileAgainstLog, TrustChangeLogWriter, type Narrowed } from
 import { decideAdmission, type AdmissionDecision } from './admission.js';
 import { TrustOutcomeLog } from './TrustOutcomeLog.js';
 import { planLegacyImport, writeLegacyKindsFile } from './legacyImport.js';
-import { deriveEffect, requiresOwnerProofForSameLevelGrant, standingGrantRepositories, trustGrantProofSubject, type DerivedEffect } from '../../data/effect-kinds.js';
+import { deriveEffect, pairedThreadlineApprovalScope, POOLED_THREADLINE_SEND_SERVICE, requiresOwnerProofForSameLevelGrant, standingGrantRepositories, trustGrantProofSubject, type DerivedEffect } from '../../data/effect-kinds.js';
 import type { AdapterKind, Receipt } from './accountPath.js';
 
 /** The journal-backed sink: every record goes through the replicated emitter and is awaited durable. */
@@ -88,6 +88,8 @@ export interface TrustAccountPathRuntime {
   admit(toolName: string, toolInput: unknown): Promise<{ decision: AdmissionDecision; effect: DerivedEffect | null; ask?: ProposeResult }>;
   /** The one-time legacy import plus the hook's fallback file. */
   importLegacyAndWriteFallback(): Promise<{ imported: number; fileWritten: boolean; skipped?: string }>;
+  /** Identity is checked separately at dispatch; this is the current operation policy revision. */
+  threadlineStandingPolicyRevision?(pooled?: boolean): string | null;
 }
 
 /** An agent-supplied name, shown quoted so it can never read as the card's own words. */
@@ -104,9 +106,17 @@ export function summarizeChange(change: TrustChange, raises: string[] = []): str
     case 'trust-grant': {
       const words: Record<string, string> = { blocked: 'never do it', 'approve-always': 'ask you first every time', 'approve-first': 'ask you first', log: 'do it and keep it in your record', autonomous: 'just do it' };
       const repositories = standingGrantRepositories(change.service, change.operation);
+      const pairedThreadline = pairedThreadlineApprovalScope(change.service, change.operation, change.level);
+      const pooledThreadline = pairedThreadline && change.service === POOLED_THREADLINE_SEND_SERVICE;
       return [
         ...widen,
         `Change: ${change.operation} actions on ${q(change.service)}: ${words[change.level] ?? change.level}`,
+        ...(pooledThreadline ? [
+          'This permits ordinary sends on a machine pool when the separate Threadline send policy also allows them. During failover or a sync delay, a machine may still send using old permission even after you revoke the pairing or narrow the send policy. It can keep doing so until it sees the change or stops serving.',
+        ] : []),
+        ...(pairedThreadline && !pooledThreadline ? [
+          "This lets this agent send ordinary messages without asking each time in existing threads with verified peers, including peers you pair later.",
+        ] : []),
         ...(repositories.length ? [`Standing GitHub pull request permission is limited to ${repositories.join(', ')}.`] : []),
       ];
     }
@@ -449,6 +459,24 @@ export function createTrustJourneyRuntime(d: TrustJourneyRuntimeDeps): TrustAcco
         readToolNames: [],
       });
       return { imported, fileWritten };
+    },
+    threadlineStandingPolicyRevision(pooled = false) {
+      if (!d.holdsLease() || !d.adaptiveTrust) return null;
+      const services = pooled ? ['threadline', POOLED_THREADLINE_SEND_SERVICE] : ['threadline'];
+      const revisions: string[] = [];
+      for (const service of services) {
+        const kind = `${service}.modify`;
+        if (store.hasUnreadableHistory(kind)) return null;
+        const entry = d.adaptiveTrust.getTrustLevel(service, 'modify');
+        if (!pairedThreadlineApprovalScope(service, 'modify', entry.level)) return null;
+        const last = store.lastChange(kind);
+        if (!last || last.to !== entry.level || !last.consumptionId) return null;
+        const proof = store.consumption(last.consumptionId);
+        const expected = proposalHashOf(trustGrantProofSubject(service, 'modify', last.to));
+        if (proof?.principal !== 'owner' || proof.proposalHash !== expected) return null;
+        revisions.push(JSON.stringify([entry.level, entry.changedAt, last.changeId]));
+      }
+      return JSON.stringify(revisions);
     },
     async checkAtLoad() {
       if (!d.adaptiveTrust && !d.autonomyManager) return [];
