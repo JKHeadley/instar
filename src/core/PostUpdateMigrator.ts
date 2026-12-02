@@ -1,3 +1,4 @@
+import { addAgentSpeedDeadlines } from '../scaffold/agentSpeedDeadlines.js';
 import { installedSafeMergePath } from './installedSafeMerge.js';
 import { SQL_COMMAND_CONTEXT_CHECK } from './sqlCommandContext.js';
 // Governed by (docs/STANDARDS-REGISTRY.md cites this file as enforcement of):
@@ -3400,6 +3401,7 @@ export class PostUpdateMigrator {
     this.migrateHooks(result);
     this.migrateClaudeMd(result);
     this.migrateAgentMdReportDelivery(result);
+    this.migrateFrameworkShadowDeadlines(result);
     this.migrateFrameworkShadowCapabilities(result);
     this.migrateScripts(result);
     this.migrateSecretExternalizationSurvivability(result);
@@ -10344,6 +10346,12 @@ setTimeout(() => process.exit(0), 2000);
     let content = migrateConversationSearchGuidance(heldFeatureNotes.text);
     let patched = content !== heldFeatureNotes.text;
     if (patched) result.upgraded.push('CLAUDE.md: replaced legacy memory search pointers with conversation search');
+    const withDeadlines = addAgentSpeedDeadlines(content);
+    if (withDeadlines !== content) {
+      content = withDeadlines;
+      patched = true;
+      result.upgraded.push('CLAUDE.md: added Agent-speed deadlines guidance');
+    }
     // Gravity well "Someone Else's Work" (topic 10000002523): a deferral dressed
     // as a scope fact. Inserted after the "Ask Permission" trap when that
     // paragraph is present, else appended to the end of the file.
@@ -17865,6 +17873,23 @@ An agent created in a temporary folder (\`/tmp\`, \`/private/tmp\`, \`/var/folde
     }
 
     return { content, patched };
+  }
+
+  private migrateFrameworkShadowDeadlines(result: MigrationResult): void {
+    for (const name of ['AGENTS.md', 'GEMINI.md']) {
+      const file = path.join(this.config.projectDir, name);
+      if (!fs.existsSync(file)) continue;
+      try {
+        const current = fs.readFileSync(file, 'utf-8');
+        const next = addAgentSpeedDeadlines(current);
+        if (next !== current) {
+          fs.writeFileSync(file, next);
+          result.upgraded.push(`${name}: added Agent-speed deadlines guidance`);
+        }
+      } catch (err) {
+        result.errors.push(`${name} deadline guidance: ${err instanceof Error ? err.message : String(err)}`);
+      }
+    }
   }
 
   /**

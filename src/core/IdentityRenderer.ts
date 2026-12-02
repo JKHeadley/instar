@@ -23,6 +23,7 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
+import { addAgentSpeedDeadlines } from '../scaffold/agentSpeedDeadlines.js';
 
 // ---------------------------------------------------------------------------
 // Framework conventions
@@ -203,7 +204,8 @@ export function renderIdentity(options: RenderIdentityOptions): RenderIdentityRe
     const communicationAppendix = frameworks.includes('codex-cli')
       ? '\n\n' + buildCodexCommunicationAppendix()
       : '';
-    fs.writeFileSync(target, banner + content + relayAppendix + communicationAppendix + continuationAppendix, 'utf-8');
+    const shadow = banner + content + relayAppendix + communicationAppendix + continuationAppendix;
+    fs.writeFileSync(target, addAgentSpeedDeadlines(shadow), 'utf-8');
     shadowsWritten.push(target);
   }
 
