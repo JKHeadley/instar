@@ -349,6 +349,47 @@ export interface InitPostureInput {
 export interface InitPosture {
   autostart?: { autoInstall: false; reason: string };
   throwawayAgent?: ThrowawayRecord;
+  /** A disposable agent starts with its public tunnel off (init otherwise writes enabled:true). */
+  tunnelOff?: true;
+}
+
+/**
+ * True when the project is an independently recognized test home: inside an agent home's
+ * `.instar/test-deploys/`, or the documented test-as-self skill recipe location
+ * (`<home>/.instar/agents/test-as-self-<timestamp>`). The name alone is not enough: a real agent
+ * that happens to share the basename elsewhere is not recognized.
+ */
+function initUnderTestDeploys(projectDir: string): boolean {
+  const marker = `${path.sep}.instar${path.sep}test-deploys${path.sep}`;
+  const candidates = [path.resolve(projectDir), canonicalPath(projectDir)];
+  return candidates.some((p) => {
+    if ((p + path.sep).includes(marker)) return true;
+    const parent = path.dirname(p);
+    return /^test-as-self-\d/.test(path.basename(p))
+      && path.basename(parent) === 'agents'
+      && path.basename(path.dirname(parent)) === '.instar';
+  });
+}
+
+/**
+ * Force `tunnel.enabled:false` in an agent's config and verify it by reading the file back.
+ * The test-as-self harness calls this for ANY target (custom `--target` included) before it
+ * starts the server, so the throwaway never opens a public tunnel. Throws when it cannot.
+ */
+export function ensureTunnelOff(projectDir: string): void {
+  patchConfig(projectDir, (cfg) => {
+    const t = (cfg.tunnel && typeof cfg.tunnel === 'object') ? cfg.tunnel as Record<string, unknown> : {};
+    cfg.tunnel = { ...t, enabled: false };
+    return true;
+  });
+  const cfgPath = path.join(projectDir, '.instar', 'config.json');
+  let enabled: unknown;
+  try {
+    enabled = (JSON.parse(fs.readFileSync(cfgPath, 'utf-8')) as { tunnel?: { enabled?: unknown } }).tunnel?.enabled;
+  } catch (err) {
+    throw new Error(`could not verify tunnel is off in ${cfgPath}: ${err instanceof Error ? err.message : String(err)}`);
+  }
+  if (enabled !== false) throw new Error(`tunnel is not off in ${cfgPath} (enabled=${String(enabled)})`);
 }
 
 /** Pure: what `instar init` records for a NEWLY created config. */
@@ -383,14 +424,25 @@ export function decideInitPosture(input: InitPostureInput): InitPosture {
       reasons: c.reasons.includes('project-under-temp') ? c.reasons : ['expires-in'],
     };
   }
+  // A disposable agent must not open a public tunnel by default: an explicit --expires-in, a temp
+  // folder, a test-deploys folder, or the test-as-self recipe home. --keep only controls lifetime, so
+  // it does not opt a recognized test home into public exposure; on an ordinary project --keep keeps
+  // today's default.
+  if (input.expiresIn || c.reasons.includes('project-under-temp') || initUnderTestDeploys(input.projectDir)) {
+    out.tunnelOff = true;
+  }
   return out;
 }
 
 export function applyInitPosture(projectDir: string, posture: InitPosture): boolean {
-  if (!posture.autostart && !posture.throwawayAgent) return false;
+  if (!posture.autostart && !posture.throwawayAgent && !posture.tunnelOff) return false;
   return patchConfig(projectDir, (cfg) => {
     if (posture.autostart) cfg.autostart = posture.autostart;
     if (posture.throwawayAgent) cfg.throwawayAgent = posture.throwawayAgent;
+    if (posture.tunnelOff) {
+      const t = (cfg.tunnel && typeof cfg.tunnel === 'object') ? cfg.tunnel as Record<string, unknown> : {};
+      cfg.tunnel = { ...t, enabled: false };
+    }
     return true;
   });
 }
