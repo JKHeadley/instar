@@ -1,0 +1,109 @@
+{
+  "ts": "2026-11-29T12:33:00.953Z",
+  "slug": "test-machine-version-self-heal-peer",
+  "headCommit": "704b5863f93b7b78889d675a89b55136a4150ceb",
+  "suggestedTier": 1,
+  "declaredTier": 2,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 1,
+  "loc": 2,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/data/feature-ladders.json"
+    ],
+    "addedLines": 1,
+    "deletedLines": 1
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Independent second-pass review record for the whole PR (#4102) after the verify-line fix commits: a fresh reviewer concurred on 5330ccf0d and 704b5863f; one minor folded (ladder healed metric counts only re-admitted closes)",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-11-29T12-32-08-628Z-test-machine-version-self-heal-peer-52876b16.json",
+      "hash": "d84141807e145cac0de469619b2621aa002eb1f6",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/test-machine-version-self-heal-peer.md",
+      "hash": "2f64c569c2e41553585acf63245c8830b4c200f2",
+      "stagedHash": "2f64c569c2e41553585acf63245c8830b4c200f2"
+    },
+    "spec": {
+      "path": "docs/specs/test-machine-version-self-heal.md",
+      "hash": "fb745b3861b0075c758b1a716c6145d305984618",
+      "stagedHash": "fb745b3861b0075c758b1a716c6145d305984618",
+      "staged": false,
+      "convergenceReport": {
+        "path": "docs/specs/reports/test-machine-version-self-heal-convergence.md",
+        "stagedHash": "7f442d79b075537f9a27f8b774c7489e3404ff0e"
+      }
+    },
+    "template": "a33b7e354c2b936bb350305efddc4de1f6e1d658",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 1368
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 1517
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 650
+      },
+      "4. Signal vs authority compliance": {
+        "present": true,
+        "chars": 898
+      },
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 386
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 1795
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 1196
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 538
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 373
+      },
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 53
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 52
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 2805
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/data/feature-ladders.json",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "88e842b94b3c89e9671f56c13fd5f5f4f4a24ea5",
+        "stagedBlob": "b60eaa68d56d0af33be3d0b3ae338ad63dbff8d0"
+      }
+    ]
+  }
+}

@@ -1,0 +1,18 @@
+{
+  "version": 2,
+  "slug": "design-feedback-origin-record",
+  "sessionId": "c4be7117-3c2f-405f-9a6d-10e9511c43a5",
+  "timestamp": "2026-11-30T00:42:03.552Z",
+  "artifactPath": "upgrades/side-effects/design-feedback-origin-record.md",
+  "artifactSha256": "f401b2139589c3471f890d4933d6c1737f83eda2520459f69f1aaae5560f19d4",
+  "specPath": "docs/specs/design-standard-enforcement.md",
+  "coveredFiles": [
+    "docs/design-feedback/DF-0001-accounts-usage-mac-vs-web.md",
+    "upgrades/side-effects/design-feedback-origin-record.md"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "Whole-PR trace after merging main e4c5960af (parent 3686 merged) into PR 3687, with two release-consumed upgrades/next notes removed and a fresh independent Codex reviewer recorded on the exact merged tree; documentation only, no product code.",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

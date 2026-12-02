@@ -1,0 +1,76 @@
+{
+  "ts": "2026-11-29T18:14:06.222Z",
+  "slug": "init-installs-referenced-hooks",
+  "headCommit": "454e8e8ab12842ca8e0c52f7ee872b0491ac17a7",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "irreversibility: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator",
+    "migration / fleet-rollout surface: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator (fleet migration machinery)"
+  ],
+  "belowFloor": true,
+  "files": 2,
+  "loc": 11,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/init.ts",
+      "src/core/PostUpdateMigrator.ts"
+    ],
+    "addedLines": 10,
+    "deletedLines": 1
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Small completeness fix: init now writes four hook files its own settings already reference, using the same generator content the update path writes. No new decision authority and no behaviour change for existing agents; a revert restores the old behaviour.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-11-29T18-11-28-265Z-init-installs-referenced-hooks-c3c52a6e.json",
+      "hash": "e1c129dc9f7053721ec38dbf69e95624ca1c0f9d",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/init-installs-referenced-hooks.md",
+      "hash": "dfe4e54a24cdd75cd91b1ab644750a38a82f9068",
+      "stagedHash": "dfe4e54a24cdd75cd91b1ab644750a38a82f9068"
+    },
+    "spec": null,
+    "template": "a33b7e354c2b936bb350305efddc4de1f6e1d658",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "Second-pass review": {
+        "present": true,
+        "chars": 398
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/commands/init.ts",
+        "added": 7,
+        "deleted": 0,
+        "baseBlob": "3d6ec2a23629a024eb7acf467a3006cb8107131a",
+        "stagedBlob": "1701dce49ffd8d5f0cba0dce0e47af8a44b85eea"
+      },
+      {
+        "path": "src/core/PostUpdateMigrator.ts",
+        "added": 3,
+        "deleted": 1,
+        "baseBlob": "76a303e1eed0561d8b9265bc21886d724917f99b",
+        "stagedBlob": "531a779cb5773ee57951840401268509540a8f50"
+      }
+    ]
+  }
+}

@@ -1,0 +1,23 @@
+{
+  "version": 2,
+  "slug": "project-topic-creation",
+  "sessionId": "7b52ea5f-28c8-4ac5-8573-a7871281c3ca",
+  "timestamp": "2026-11-28T23:53:26.582Z",
+  "artifactPath": "upgrades/side-effects/project-topic-creation.md",
+  "artifactSha256": "1fc3e7298d07d9feee2af2f5490b8073940430d80316fae01e723472a9f5a5cd",
+  "coveredFiles": [
+    "docs/specs/project-topic-creation.eli16.md",
+    "src/server/middleware.ts",
+    "src/server/routes.ts",
+    "tests/integration/project-topic-creation.test.ts",
+    "upgrades/next/project-topic-creation.md",
+    "upgrades/side-effects/project-topic-creation.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Deadline flag in the request-timeout middleware read only by the project-topic route, plus tests; a revert fully undoes it",
+  "eli16Path": "docs/specs/project-topic-creation.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/project-topic-creation.md",
+  "secondPass": "true",
+  "reviewerConcurred": false
+}

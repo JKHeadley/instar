@@ -1,0 +1,180 @@
+{
+  "ts": "2026-11-30T07:25:45.121Z",
+  "slug": "prompt-text-leaks",
+  "headCommit": "44601991cfec5ab92e6d686a5c1b50772296f861",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 11,
+  "loc": 285,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/core/AnthropicSubscriptionRouter.ts",
+      "src/core/CodexCliIntelligenceProvider.ts",
+      "src/core/IntelligenceRouter.ts",
+      "src/core/LlmCircuitBreaker.ts",
+      "src/core/SessionManager.ts",
+      "src/core/UnjustifiedStopGate.ts",
+      "src/core/safeErrorDetail.ts",
+      "src/data/stageBCertifiedSet.ts",
+      "src/providers/adapters/anthropic-interactive-pool/canary/emptyPromptCanary.ts",
+      "src/providers/adapters/anthropic-interactive-pool/pool.ts",
+      "src/providers/adapters/anthropic-interactive-pool/promptRunner.ts"
+    ],
+    "addedLines": 270,
+    "deletedLines": 15
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Narrow privacy fix: failure text on five report paths is replaced by fixed classes. One revert undoes it; no data migration, no new authority.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-11-30T07-23-21-735Z-prompt-text-leaks-07831e7b.json",
+      "hash": "c0a21c9e4431f5169e45f586a1e5db2f60d48817",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/prompt-text-leaks.md",
+      "hash": "66bfd81ac38fc7e34ac2906672ca2e8effd33266",
+      "stagedHash": "66bfd81ac38fc7e34ac2906672ca2e8effd33266"
+    },
+    "spec": null,
+    "template": "a33b7e354c2b936bb350305efddc4de1f6e1d658",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 124
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 798
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 876
+      },
+      "4. Signal vs authority compliance": {
+        "present": true,
+        "chars": 303
+      },
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 156
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 1069
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 391
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 184
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 132
+      },
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 41
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 98
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 1864
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/core/AnthropicSubscriptionRouter.ts",
+        "added": 9,
+        "deleted": 2,
+        "baseBlob": "57afbe1172fb240dd771b3f8046dd9f965473499",
+        "stagedBlob": "661bae0282b5bf57d935d2bce830b29ddb0127ba"
+      },
+      {
+        "path": "src/core/CodexCliIntelligenceProvider.ts",
+        "added": 5,
+        "deleted": 1,
+        "baseBlob": "b49db1f822242609f68e6501e92b0728d72a9983",
+        "stagedBlob": "337a90829a716df551c6636f32672bd11db65798"
+      },
+      {
+        "path": "src/core/IntelligenceRouter.ts",
+        "added": 8,
+        "deleted": 3,
+        "baseBlob": "6d40712900dd7a5de448cf9708e7827264ba9ef5",
+        "stagedBlob": "36b4b054e54fe8a71a72fdf191a6ba94d38278cf"
+      },
+      {
+        "path": "src/core/LlmCircuitBreaker.ts",
+        "added": 14,
+        "deleted": 2,
+        "baseBlob": "27b6d84b72007b61686cb22a3211010c1992d743",
+        "stagedBlob": "0043a23b7e8a19f7b868eac18936ab14e6192b67"
+      },
+      {
+        "path": "src/core/SessionManager.ts",
+        "added": 5,
+        "deleted": 1,
+        "baseBlob": "4ebe8aba89a5f3c008fc25637c99638a4b20eb78",
+        "stagedBlob": "50cb3da46723b009ec005424c8dd5e41e2644e26"
+      },
+      {
+        "path": "src/core/UnjustifiedStopGate.ts",
+        "added": 7,
+        "deleted": 1,
+        "baseBlob": "0c2615e25579976051608c3fc7fd4a657e3b52c3",
+        "stagedBlob": "59d497877b1059d03906bf0bdf77bbc6e8653132"
+      },
+      {
+        "path": "src/core/safeErrorDetail.ts",
+        "added": 194,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "159b63e3f647c9c2c020a685b36f001cdaceead7"
+      },
+      {
+        "path": "src/data/stageBCertifiedSet.ts",
+        "added": 4,
+        "deleted": 0,
+        "baseBlob": "f5ef8ed90a77868eceb93b19708d230b5c634f14",
+        "stagedBlob": "280e84c3ea1bef4e165b274a8195b8bf533c1f47"
+      },
+      {
+        "path": "src/providers/adapters/anthropic-interactive-pool/canary/emptyPromptCanary.ts",
+        "added": 4,
+        "deleted": 1,
+        "baseBlob": "132645cf52ff76da93a28d5576064b939b8fbe2b",
+        "stagedBlob": "7ecf2ce17138d9dcc97f8cd4641dc3b9c4b4768f"
+      },
+      {
+        "path": "src/providers/adapters/anthropic-interactive-pool/pool.ts",
+        "added": 7,
+        "deleted": 2,
+        "baseBlob": "2629535c4dd965e0c12e39ceab2085d7e0161005",
+        "stagedBlob": "ea8ff94cd14133b0c11be647c1524ba10ee400f6"
+      },
+      {
+        "path": "src/providers/adapters/anthropic-interactive-pool/promptRunner.ts",
+        "added": 13,
+        "deleted": 2,
+        "baseBlob": "53e6282c5659ff5afbc9a05a70ace5bb64f9b2a5",
+        "stagedBlob": "86d594d77b105b45835bff99f2a56f6d376bebb1"
+      }
+    ]
+  }
+}

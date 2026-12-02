@@ -1,0 +1,23 @@
+{
+  "version": 2,
+  "slug": "graph-bootstrap-report-once",
+  "sessionId": "66be2d17-3b94-4ce5-83a5-bf1ae3e5ed9a",
+  "timestamp": "2026-11-29T06:44:36.885Z",
+  "artifactPath": "upgrades/side-effects/graph-bootstrap-report-once.md",
+  "artifactSha256": "daf6602708deaf6eb82acef2f820265b75eba66daf87404918b046b610ea3286",
+  "coveredFiles": [
+    "docs/specs/graph-bootstrap-report-once.eli16.md",
+    "src/commands/server.ts",
+    "src/server/ConversationGraphDefault.ts",
+    "tests/unit/conversation-graph-default-report-throttle.test.ts",
+    "upgrades/next/graph-bootstrap-report-once.md",
+    "upgrades/side-effects/graph-bootstrap-report-once.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Warning frequency and text only: throttles one repeating internal degradation and names its cause; no sync decision changes.",
+  "eli16Path": "docs/specs/graph-bootstrap-report-once.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/graph-bootstrap-report-once.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

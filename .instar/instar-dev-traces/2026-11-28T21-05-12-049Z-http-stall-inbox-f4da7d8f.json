@@ -1,0 +1,31 @@
+{
+  "version": 2,
+  "slug": "http-stall-inbox",
+  "sessionId": "4e9c6ad3-af44-403b-b53d-0957d7e3aa57",
+  "timestamp": "2026-11-28T21:05:12.049Z",
+  "artifactPath": "upgrades/side-effects/http-stall-inbox.md",
+  "artifactSha256": "6352018a0904eb98102a8cfe704c6c1e16d25ad3c6b36fa5f194cce176190e7a",
+  "coveredFiles": [
+    ".instar/instar-dev-decisions/2026-11-28T17-18-46-384Z-http-stall-inbox.json",
+    ".instar/instar-dev-decisions/2026-11-28T17-19-49-335Z-http-stall-inbox.json",
+    ".instar/instar-dev-traces/2026-11-28T17-18-07-420Z-http-stall-inbox-ff597c1c.json",
+    ".instar/instar-dev-traces/2026-11-28T17-19-01-641Z-http-stall-inbox-63337564.json",
+    ".instar/instar-dev-traces/2026-11-28T17-21-20-657Z-http-stall-inbox-498a8b68.json",
+    "src/data/awareness/http-stall-diagnostics.md",
+    "src/messaging/MessageStore.ts",
+    "src/server/AgentServer.ts",
+    "src/server/routes.ts",
+    "tests/e2e/messaging-multi-agent.test.ts",
+    "tests/unit/message-store.test.ts",
+    "upgrades/eli16/http-stall-inbox.md",
+    "upgrades/next/http-stall-inbox.md",
+    "upgrades/side-effects/http-stall-inbox.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "This correction makes already-existing read skips visible without changing the inbox data or adding blocking authority.",
+  "eli16Path": "upgrades/eli16/http-stall-inbox.md",
+  "sideEffectsPath": "upgrades/side-effects/http-stall-inbox.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

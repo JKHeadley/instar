@@ -8,6 +8,7 @@ import request from 'supertest';
 import { authMiddleware } from '../../src/server/middleware.js';
 import { MobilePairingService, mountPublicMobilePairingRoutes, createMobilePairingRouter, deviceAuthenticator, type MobilePairingDeps } from '../../src/server/mobilePairingRoutes.js';
 import { canonicalString } from '../../src/core/MobileDeviceKeys.js';
+import { exactStopPhrases } from '../../src/core/MessageSentinel.js';
 import { makeDevice } from '../helpers/mobileDevice.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 import type { InstarConfig } from '../../src/core/types.js';
@@ -89,6 +90,31 @@ describe('mobile pairing routes', () => {
     expect((await redeem(app, 'z'.repeat(22))).status).toBe(403);
   });
 
+  it('projects paired phones, native computers and linked document computers together', async () => {
+    const ctx = setup();
+    const phone = await pairDevice(ctx);
+    const mac = ctx.svc.devices.createPending({
+      deviceName: 'MacBook', label: null, publicKey: makeDevice().publicKey, host: HOST, deviceKind: 'computer',
+    });
+    if (!mac.ok) throw new Error(mac.reason);
+    const linked = ctx.svc.devices.createLinkedBrowser({
+      browserPublicKey: makeDevice().publicKey, host: HOST, scope: 'documents', userId: 'owner',
+      linkedByDeviceId: phone.deviceId, linkedByKeyHash: 'a'.repeat(64),
+      linkExpiresAt: new Date(Date.now() + 86_400_000).toISOString(), approvedAt: new Date().toISOString(),
+    });
+    expect(linked.ok).toBe(true);
+    if (!linked.ok) throw new Error(linked.reason);
+    const res = await request(ctx.app).get('/mobile/devices').set('Authorization', 'Bearer tok-1');
+    expect(res.status).toBe(200);
+    expect(res.body.devices).toEqual(expect.arrayContaining([
+      expect.objectContaining({ id: phone.deviceId, deviceKind: 'phone' }),
+      expect.objectContaining({ id: mac.device.id, deviceKind: 'computer' }),
+      expect.objectContaining({ id: linked.device.id, deviceKind: 'computer', linkedForDocuments: true }),
+    ]));
+    const documentComputer = res.body.devices.find((row: { id: string }) => row.id === linked.device.id);
+    expect(documentComputer).not.toHaveProperty('browserPublicKey');
+  });
+
   it('mints a v1 link; redeem registers a pending device, returns no token, and DMs the owner a code', async () => {
     const ctx = setup();
     const m = await mint(ctx.app);
@@ -145,12 +171,17 @@ describe('mobile pairing routes', () => {
     const ctx = setup();
     const { dev, deviceId } = await pairDevice(ctx);
     expect((await signed(ctx.app, dev, deviceId, 'GET', '/sessions')).status).toBe(401); // pending: not allowed yet
-    expect((await signed(ctx.app, dev, deviceId, 'GET', '/mobile/device')).body.status).toBe('pending');
+    const pendingStatus = (await signed(ctx.app, dev, deviceId, 'GET', '/mobile/device')).body;
+    expect(pendingStatus.status).toBe('pending');
+    expect(pendingStatus.stopPhrases).toBeUndefined(); // only an approved phone gets the stop list
     expect((await request(ctx.app).post('/mobile/device/confirm').set('Authorization', 'Bearer tok-1').send({ code: codeFrom(ctx.dms[0]) })).status).toBe(403);
     const ok = await signed(ctx.app, dev, deviceId, 'POST', '/mobile/device/confirm', { code: codeFrom(ctx.dms[0]) });
     expect(ok.status).toBe(200);
     expect(ok.body.status).toBe('active');
     expect((await signed(ctx.app, dev, deviceId, 'POST', '/mobile/device/confirm', { code: '000000' })).body.status).toBe('active'); // retry is a no-op
+    // The approved phone reads the server's canonical exact stop set, the same one stop admission uses.
+    expect((await signed(ctx.app, dev, deviceId, 'GET', '/mobile/device')).body.stopPhrases).toEqual([...exactStopPhrases()]);
+    expect(exactStopPhrases()).toContain('stop');
     expect((await signed(ctx.app, dev, deviceId, 'GET', '/sessions')).status).toBe(200);
     expect((await signed(ctx.app, dev, deviceId, 'GET', '/topic/list')).status).toBe(200); // conversation recency for the app
     expect((await signed(ctx.app, dev, deviceId, 'GET', '/mobile/pairing-codes')).status).toBe(403); // not on the allowlist

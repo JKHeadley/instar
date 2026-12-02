@@ -188,6 +188,8 @@ export interface SendMessageParams {
   purpose?: string;
   /** Open a NEW thread with this peer instead of continuing the existing one. */
   newThread?: boolean;
+  /** StandingPeerSend: ask for the standing owner-approved path (decided server-side; never falls back). */
+  dispatch?: 'standing';
 }
 
 export interface SendMessageResult {
@@ -699,6 +701,10 @@ export class ThreadlineMCPServer {
           'commitment record for context when the reply lands; NEVER sent ' +
           'over the wire to the remote agent.'
         ),
+        dispatch: z.literal('standing').optional().describe(
+          'Optional: send under the owner\'s standing approval for this verified peer (full fingerprint, ' +
+          'message, and an explicit existing thread assigned to this peer). The server refuses the request if approval is absent.'
+        ),
         groundingAck: z.boolean().default(false).describe(
           'Ground Before You Assert: set true ONLY after you have verified the ' +
           'claims in this message (endpoints resolve, tokens authenticate, ' +
@@ -755,6 +761,7 @@ export class ThreadlineMCPServer {
             originTopicId: args.originTopicId,
             purpose: args.purpose,
             ...(args.newThread ? { newThread: true } : {}),
+            ...(args.dispatch === 'standing' ? { dispatch: 'standing' as const } : {}),
           });
 
           if (!result.success) {

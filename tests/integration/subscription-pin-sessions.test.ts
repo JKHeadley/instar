@@ -184,7 +184,8 @@ describe('subscription-pool session pinning (integration)', () => {
 
   // ── quota pacing step 2 (docs/specs/quota-pacing-account-choice.md) ──────────────────────
   // A: 40% into a week resetting in 6 days, 10% into 5 hours resetting in 30 min.
-  // B: 20% into a week resetting in 2 hours. The old score picks A; the window-aware score picks B.
+  // B: 20% into a week resetting in 2 hours. The window-aware score picks B; since Claude reset-first
+  // placement, the plain rules also pick B because its weekly window resets first.
   describe('window-aware account choice through a real spawn', () => {
     const NOW = Date.now();
     const iso = (ms: number) => new Date(ms).toISOString();
@@ -195,7 +196,7 @@ describe('subscription-pool session pinning (integration)', () => {
       pool.update('acct-b', { lastQuota: { sevenDay: { utilizationPct: 20, resetsAt: iso(NOW + 2 * 3_600_000) }, measuredAt: iso(NOW - 60_000), windowsListed: ['sevenDay'] } });
     };
 
-    it('pinned path: on picks B and records a row with the session name and model; off picks A', async () => {
+    it('pinned path: on picks B and records a row with the session name and model; off also picks B (weekly reset first)', async () => {
       seedAB();
       const rows: PlacementShadowInput[] = [];
       const ctxs: Array<SpawnPlacementContext | undefined> = [];
@@ -214,15 +215,16 @@ describe('subscription-pool session pinning (integration)', () => {
       expect(s1.subscriptionAccountId).toBe('acct-b');
       expect(ctxs[0]).toMatchObject({ model: 'claude-opus-5-5', modelSource: 'explicit' });
       expect(rows).toHaveLength(1);
-      expect(rows[0]).toMatchObject({ caller: 'spawn-pinned', newPick: 'acct-b', oldPick: 'acct-a', executed: 'acct-b' });
+      // B's weekly window resets first, so the plain rule now agrees with the window-aware one.
+      expect(rows[0]).toMatchObject({ caller: 'spawn-pinned', newPick: 'acct-b', oldPick: 'acct-b', executed: 'acct-b' });
       expect(rows[0].sessionName).toBe(s1.tmuxSession);
       on = false;
       const s2 = await manager.spawnSession({ name: 'wa-off', prompt: 'p' });
-      expect(s2.subscriptionAccountId).toBe('acct-a');
+      expect(s2.subscriptionAccountId).toBe('acct-b');
       expect(rows).toHaveLength(1);
     });
 
-    it('default path (UsageWallRescue.spawnAccount): on picks B, off keeps least-used', async () => {
+    it('default path (UsageWallRescue.spawnAccount): on picks B, off picks the soonest weekly reset (B) over the least used', async () => {
       seedAB();
       pool.update('acct-a', { lastQuota: { sevenDay: { utilizationPct: 5, resetsAt: iso(NOW + 150 * 3_600_000) }, measuredAt: iso(NOW - 60_000), windowsListed: ['sevenDay'] } });
       let on = true;
@@ -238,7 +240,7 @@ describe('subscription-pool session pinning (integration)', () => {
       manager.setSpawnAccountResolver((ctx) => rescue.spawnAccount(ctx));
       expect((await manager.spawnSession({ name: 'wr-on', prompt: 'p' })).subscriptionAccountId).toBe('acct-b');
       on = false;
-      expect((await manager.spawnSession({ name: 'wr-off', prompt: 'p' })).subscriptionAccountId).toBe('acct-a');
+      expect((await manager.spawnSession({ name: 'wr-off', prompt: 'p' })).subscriptionAccountId).toBe('acct-b');
     });
 
     it('interactive lane passes the model context too', async () => {

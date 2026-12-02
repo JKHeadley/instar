@@ -8,6 +8,7 @@ import { createHash, createHmac, randomBytes } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { readWindowsDesktopUnicastAddresses, validateWindowsDesktopBridgeAddress } from '../dist/core/WindowsDesktopBridgeAddress.js';
 import { classifyWindowsDesktopPrepareFailure } from '../dist/core/WindowsDesktopBootstrapStatus.js';
+import { ensureWslInteropSocket } from '../dist/core/WslInteropSocket.js';
 
 let installPhase = 'preflight';
 process.on('uncaughtException', error => {
@@ -21,12 +22,21 @@ if (!process.argv.includes('--enable')) throw new Error('Pass --enable after ope
 if (process.platform !== 'linux' || !/microsoft|wsl/i.test(os.release())) {
   throw new Error('Windows companion installer requires WSL');
 }
+// A systemd user service has no WSL_INTEROP, so every Windows call would exit 1.
+// Point it at the live interop socket before the first cmd.exe call.
+const interop = ensureWslInteropSocket();
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const source = path.join(root, 'dist/native/windows/InstarDesktopCompanion.cs');
 if (!fs.existsSync(source)) throw new Error('Packaged Windows companion source is missing');
-const appData = execFileSync('cmd.exe', ['/c', 'echo', '%LOCALAPPDATA%'], {
-  encoding: 'utf8', timeout: 3_000, maxBuffer: 4_096,
-}).replace(/\r/g, '').trim();
+let appData;
+try {
+  appData = execFileSync('cmd.exe', ['/c', 'echo', '%LOCALAPPDATA%'], {
+    encoding: 'utf8', timeout: 3_000, maxBuffer: 4_096,
+  }).replace(/\r/g, '').trim();
+} catch (error) {
+  if (interop.state === 'unavailable') throw new Error('WSL interop unavailable');
+  throw error;
+}
 if (!/^[A-Za-z]:\\/.test(appData) || appData.includes('%')) throw new Error('Windows user directory unavailable');
 const linuxAppData = execFileSync('wslpath', ['-u', appData], {
   encoding: 'utf8', timeout: 3_000, maxBuffer: 4_096,
