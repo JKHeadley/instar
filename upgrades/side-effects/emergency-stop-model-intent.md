@@ -38,6 +38,8 @@ The exact official commands are the existing deterministic exception. Outside th
 
 Both Telegram entrances use the same key. Only the first local reservation can call the stop handler. Exact commands also use an exclusive on-disk claim so a SQLite open failure does not disable the command. A receipt retry can read the record after a restart. If transport accepts a receipt immediately before a crash, Telegram may show a second copy of that receipt on redelivery.
 
+A stop-history connection may remain open while Telegram accepts a receipt. The SQLite registry closes it on process exit. Normal request cleanup unregisters the connection. The registry uses weak references for retired registrations so per-message opens do not accumulate retained IDs. A shutdown callback that unregisters or closes another connection still leaves it closed once.
+
 ## 6. External surfaces
 
 Telegram shows the original text and the stop outcome together. A forwarded message, bot or unverified Telegram sender has no stop authority. A signed team sender can stop only their own authorized conversation.

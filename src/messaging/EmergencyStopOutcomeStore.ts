@@ -2,6 +2,7 @@ import Database from 'better-sqlite3';
 import path from 'node:path';
 import fs from 'node:fs';
 import { createHash, randomUUID } from 'node:crypto';
+import { registerSqliteHandle } from '../core/SqliteRegistry.js';
 import { emergencyStopUserMessage } from './shared/emergencyStopUserMessage.js';
 
 export function telegramStopKey(chatId: number, topicId: number, messageId: number): string {
@@ -144,22 +145,30 @@ export class EmergencyStopClaim {
 export class EmergencyStopOutcomeStore {
   private readonly db: Database.Database;
   private readonly dbPath: string;
+  private readonly unregister: () => void;
   private static readonly sending = new Set<string>();
 
   constructor(stateDir: string) {
     this.dbPath = path.join(stateDir, 'emergency-stop-outcomes.sqlite');
     this.db = new Database(this.dbPath);
-    this.db.pragma('journal_mode = WAL');
-    this.db.pragma('synchronous = FULL');
-    this.db.exec(`CREATE TABLE IF NOT EXISTS emergency_stop (
-      key TEXT PRIMARY KEY, topicId INTEGER NOT NULL, messageId TEXT NOT NULL,
-      original TEXT NOT NULL, sessionId TEXT, sessionName TEXT, judge TEXT NOT NULL,
-      startedAt INTEGER NOT NULL, finishedAt INTEGER, outcome TEXT, acknowledgedAt INTEGER
-    )`);
+    try {
+      this.db.pragma('journal_mode = WAL');
+      this.db.pragma('synchronous = FULL');
+      this.db.exec(`CREATE TABLE IF NOT EXISTS emergency_stop (
+        key TEXT PRIMARY KEY, topicId INTEGER NOT NULL, messageId TEXT NOT NULL,
+        original TEXT NOT NULL, sessionId TEXT, sessionName TEXT, judge TEXT NOT NULL,
+        startedAt INTEGER NOT NULL, finishedAt INTEGER, outcome TEXT, acknowledgedAt INTEGER
+      )`);
+    } catch (error) {
+      this.db.close();
+      throw error;
+    }
+    this.unregister = registerSqliteHandle(() => this.close());
   }
 
   close(): void {
-    this.db.close();
+    this.unregister();
+    if (this.db.open) this.db.close();
   }
 
   recover(record: EmergencyStopRecord, wasKilled: (sessionId: string) => boolean): EmergencyStopRecord {

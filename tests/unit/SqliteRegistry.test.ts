@@ -72,8 +72,25 @@ describe('SqliteRegistry', () => {
     expect(count).toBe(1);
   });
 
+  it('skips snapshot entries explicitly closed or drained during another close', () => {
+    let secondCloses = 0;
+    let thirdCloses = 0;
+    registerSqliteHandle(() => {
+      unregisterSecond();
+      secondCloses++; // Simulates the second store's explicit close.
+      closeAllSqlite(); // Drains the third store before the outer loop reaches it.
+    });
+    const unregisterSecond = registerSqliteHandle(() => { secondCloses++; });
+    registerSqliteHandle(() => { thirdCloses++; });
+
+    expect(closeAllSqlite()).toBe(1);
+    expect(closeAllSqlite()).toBe(0);
+    expect(secondCloses).toBe(1);
+    expect(thirdCloses).toBe(1);
+  });
+
   it('__resetSqliteRegistryForTests clears BOTH the handle list AND the closed set', () => {
-    // Close a handle so its id lands in the closed set.
+    // Close a handle so its registration lands in the closed set.
     registerSqliteHandle(() => {});
     closeAllSqlite();
 
