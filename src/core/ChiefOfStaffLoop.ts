@@ -21,10 +21,11 @@ import { CreationPlacementSnapshot, type CreationPlacementView } from './Creatio
 import { ownerNeedsAskKey, type OwnerNeedsAskIdentity, type OwnerNeedsWithdrawal } from './OwnerNeedsWithdrawal.js';
 import { resolveOwnerNeedsWaitIdentity } from './ChiefOfStaffWaitCards.js';
 import crypto from 'node:crypto';
+import { readPriorities, type PriorityRecord } from './MomentumPriorityRegister.js';
 import {
   foldBindingState, foldProjectCheckState, deriveLeaseExpiry, foldIntentState, latestPerKey,
-  buildCheckEvent, buildLastTick, buildLifecycleEvent, buildOwnerPauseEvent, buildOwnerItemCheckEvent, buildCheckRequestedEvent, doneItemCheckRef, hlcKey, compareHlc, ownerPauseEventForAsk, unknownLifecycleEvents, buildRenewal, buildOwnerNeedsCompletion, buildOwnerNeedsWithdrawal, findOwnerNeedsCompletion, findOwnerNeedsWithdrawal, ownerNeedsCompletionRecordKey, type OwnerNeedsCompletionReceipt, type CheckEventInput,
-  type BindingState, type OwnerPauseRecord, OWNER_PAUSE_FIELD_MAX, OWNER_PAUSE_QUOTE_MAX, type ProjectCheckState, type CosVerdict, type UnionEntry, type IntentState, foldLastTicks, foldTreeState, foldTreeRecords, type TreeNode, type TreeRecord, buildTreePut, foldNoteState, buildNoteSent, trailingUnknownChecks, noteRecordKey, buildBindingPut } from './ChiefOfStaffStore.js';
+  buildOwnerNeedsCompletion, buildOwnerNeedsWithdrawal, findOwnerNeedsCompletion, findOwnerNeedsWithdrawal, ownerNeedsCompletionRecordKey, type OwnerNeedsCompletionReceipt, type CheckEventInput, buildCheckEvent, buildLastTick, buildLifecycleEvent, buildOwnerPauseEvent, buildOwnerItemCheckEvent, buildCheckRequestedEvent, doneItemCheckRef, hlcKey, compareHlc, ownerPauseEventForAsk, unknownLifecycleEvents, buildRenewal,
+  type BindingState, COS_RECORD_TYPES, type OwnerPauseRecord, OWNER_PAUSE_FIELD_MAX, OWNER_PAUSE_QUOTE_MAX, type ProjectCheckState, type CosVerdict, type UnionEntry, type IntentState, foldLastTicks, foldTreeState, foldTreeRecords, type TreeNode, type TreeRecord, buildTreePut, foldNoteState, buildNoteSent, trailingUnknownChecks, noteRecordKey, buildBindingPut } from './ChiefOfStaffStore.js';
 import type { HlcTimestamp } from './HybridLogicalClock.js';
 import { composePauseAsk, type OwnerPauseSource } from './cosOwnerPauseSource.js';
 import type { ChiefOfStaffActionProtocol, CosProtocolOutcome } from './ChiefOfStaffActionProtocol.js';
@@ -330,6 +331,12 @@ type OwnerNeedsRecordBuilder = Parameters<ChiefOfStaffLoopDeps['journal']['emit'
 
 export interface ChiefOfStaffLoopDeps {
   now: () => number;
+  /**
+   * Project Momentum (spec §5.3 "Fresh fold"): when this project is enrolled, the time (ms) of its newest
+   * `momentum-freshness` record, or null. A fresh Momentum assessment counts as a fresh fold for the action
+   * gate, so Momentum's wakes aren't refused as lagging. Nothing else in the fold reads it. Absent: unchanged.
+   */
+  momentumFreshAt?: (conversationKey: string) => number | null;
   machineId: string;
   enabled: () => boolean;
   holdsLease: () => boolean;
@@ -579,13 +586,29 @@ export class ChiefOfStaffLoop {
     const st = foldProjectCheckState(union, conversationKey, { checkCadenceHours: Math.max(cfg.minCadenceHours, p?.checkCadenceHours || cfg.defaultCadenceHours), maxRestartsWithoutProgress: cfg.maxRestartsWithoutProgress, breakerRestartsPerWeek: cfg.breakerRestartsPerWeek }, new Date(this.d.now()), p?.binding);
     // The owner's pause fences execution too (spec cos-owner-pause-record §3.3), read from the same fresh union.
     const paused = !!foldBindingState(union).get(conversationKey)?.pausedBy;
-    return { nextActionAllowedAt: st.nextActionAllowedAt, newestCheckAgeMs: st.lastCheckAt ? this.d.now() - Date.parse(st.lastCheckAt) : null, paused };
+    const checkAge = st.lastCheckAt ? this.d.now() - Date.parse(st.lastCheckAt) : null;
+    let momentumAge: number | null = null;
+    try { const at = this.d.momentumFreshAt?.(conversationKey) ?? null; momentumAge = at !== null && Number.isFinite(at) ? Math.max(0, this.d.now() - at) : null; } catch { momentumAge = null; } // @silent-fallback-ok: an unreadable freshness leaves the Chief of Staff's own check age, the existing behaviour
+    // The newer of the two counts; with no check-event at all the gate keeps its existing null (passes).
+    const newestCheckAgeMs = checkAge === null ? checkAge : momentumAge === null ? checkAge : Math.min(checkAge, momentumAge);
+    return { nextActionAllowedAt: st.nextActionAllowedAt, newestCheckAgeMs, paused };
   }
 
   /** True when the owner has paused this conversation's project (reconciler / backstop stand-down, spec §3.3).
    *  THROWS when the union is unreadable, so a caller that stands down on a throwing read does exactly that. */
   isOwnerPaused(conversationKey: string): boolean {
     return !!foldBindingState(this.unionMemo()).get(conversationKey)?.pausedBy;
+  }
+
+  /** A conversation's binding for Project Momentum's write routes (docs/specs/project-momentum-registry-additions.md §7):
+   *  null when it is not a confirmed project. THROWS when the union can't be read completely, so a write is refused rather than allowed. */
+  bindingSummary(conversationKey: string): { closed: boolean } | null {
+    // A COMPLETE read: the tail read can drop an older binding, which would refuse a real project.
+    const union = this.d.journal.loadUnionComplete?.() ?? null;
+    if (!union) throw new Error('chief-of-staff union could not be read completely');
+    const bs = foldBindingState(union).get(conversationKey);
+    if (!bs || !bs.confirmed) return null;
+    return { closed: bs.closed };
   }
 
   /** Read-path memo (2 s): the app list and the console poll these; the union fold must not run per request. Carrier for the durable fix: CMT-1415 (store compaction). */
@@ -766,6 +789,16 @@ export class ChiefOfStaffLoop {
   bindingPreviewKeys(): ReadonlySet<string> | null {
     const snapshot = this.readOwnerNeedsRecord((union) => new Set(boundProjects(union).map((project) => project.conversationKey)));
     return snapshot.available ? snapshot.record : null;
+  }
+
+  /**
+   * Project Momentum's priority register (spec §2): the owner-confirmed priorities PR 3678 stores in this journal,
+   * read only. `available` is false while this build's store doesn't carry that record type (PR 3678 not merged).
+   * THROWS when the union is unreadable, so the register can say "couldn't read" rather than "not set".
+   */
+  priorityRegister(): { available: boolean; priorities: Map<string, PriorityRecord> } {
+    const available = (COS_RECORD_TYPES as ReadonlyArray<string>).includes('project-priority');
+    return { available, priorities: available ? readPriorities(this.unionMemo() as never) : new Map() };
   }
 
   /**
