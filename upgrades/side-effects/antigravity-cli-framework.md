@@ -416,6 +416,18 @@ no one's text.
 
 ---
 
+### 7d. Two e2e failures on the merged tree
+
+- `tests/e2e/context-layer-h3-alive.test.ts` pins the exact `new TopicSummarizer(...)` wiring in
+  `server.ts`. This change adds the learning-owner argument (the summary prompt's authorship), so
+  the pinned text is updated to the exact new wiring. The test stays strict.
+- `tests/e2e/dev-preflight-cli.test.ts` failed because the new `/internal-gemini` route prefix was
+  not classified. It now has a `CAPABILITY_INDEX` entry (`internalGemini`), so agents can discover the
+  free-tier check. The entry reports which door serves internal calls, and the routes answer 503
+  when the Gemini route is not set up.
+
+---
+
 ## 8. Rollback cost
 
 - **Turning it off:** removing `antigravity-cli` from `enabledFrameworks` stops the reader and

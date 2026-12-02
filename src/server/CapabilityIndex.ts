@@ -184,6 +184,19 @@ export const CAPABILITY_INDEX: readonly CapabilityEntry[] = [
       ],
     }),
   },
+  // E2E-PAIRING: EXEMPT — capability classification metadata only; the internal Gemini routes
+  // are covered by the antigravity-ai-pro-lane unit, integration and e2e tests.
+  {
+    key: 'internalGemini',
+    prefixes: ['/internal-gemini'],
+    description: 'The light internal model route for quick decisions when the agent holds no Codex or Gemini CLI login for internal calls (antigravity-ai-pro-lane): a free-tier Gemini API key. GET /internal-gemini/tier reads the last free-tier check of that key (a still-paid key is never used); POST /internal-gemini/verify-tier re-checks it on demand; GET /internal-gemini/day-count is today\'s call count (Pacific), read pool-wide by peers. All three answer 503 internal-gemini-off when the route is not set up.',
+    build: () => ({
+      // Which door serves internal calls right now (null until resolved); the routes themselves
+      // answer 503 internal-gemini-off when the Gemini route is not set up.
+      internalCallsServedBy: getInternalIntelligenceState()?.servedBy ?? null,
+      endpoints: ['GET /internal-gemini/tier', 'POST /internal-gemini/verify-tier', 'GET /internal-gemini/day-count'],
+    }),
+  },
   {
     key: 'subscriptionRelogin',
     prefixes: ['/subscription-relogin'],
