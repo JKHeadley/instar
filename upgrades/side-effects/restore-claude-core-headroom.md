@@ -17,3 +17,5 @@ New installs and existing-agent refreshes already render the same template throu
 Run the existing headroom, layout, migration, and init lifecycle checks. Check the generated core with the exact agent-speed deadlines change as well. A normal source revert restores the prior template at the next render.
 
 M5 Node 24.14.1: type-check and 48 focused layout, migration, and init tests passed. Canonical rendering left 3,163 characters free. Combining the repair with #4199 at 4ff24d97 left 2,347 characters free, and all 10 composed unit tests passed. The present main base passed the focused headroom test on this host before the repair.
+
+The review correction makes the core browser-profile row direct the agent to the existing setup instructions before profile creation. The headroom and reference-layout unit suites passed again (40 tests).

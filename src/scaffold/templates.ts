@@ -1454,7 +1454,7 @@ ${SEMANTIC_LEARNINGS_REGISTRY_ROW}
 | What is this topic pinned to (model/thinking/framework)? | \`GET /topic-profile/TOPIC_ID\` — no entry = the topic runs on defaults |
 | Is a test machine out of the verify line? / why is it not taking verify work? | \`GET /local-verify/out-of-line?scope=pool\` (reasons, since when, the repair); never take a machine out with a bare config write (→ Lookup details) |
 | Which browser profile holds account X? / what browser access do I have? | Read \`GET /playwright-profiles\`. Never guess (→ Lookup details) |
-| How do I create a dedicated Google browser profile without host-machine access? | Use \`POST /playwright-profiles\`, then read the setup steps (→ Lookup details) |
+| How do I create a dedicated Google browser profile without host-machine access? | Before \`POST /playwright-profiles\`, read the setup steps (→ Lookup details) |
 | Why/when did this topic's pin change? | \`logs/topic-profile-changes.jsonl\` (per-change audit) |
 | Project architecture? | This file (CLAUDE.md), then project docs |
 
