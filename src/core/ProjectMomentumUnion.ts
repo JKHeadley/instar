@@ -29,22 +29,22 @@ export interface MomentumUnionRead {
   reason?: 'own-journal-incomplete' | 'peer-stream-incomplete' | 'read-failed' | 'sync-off';
 }
 
-export function createMomentumUnionReader(deps: { journal: MomentumJournalReader; peers: MomentumPeerStreams; selfMachineId: string }): () => MomentumUnionRead {
+export function createMomentumUnionReader(deps: { journal: MomentumJournalReader; peers: MomentumPeerStreams | null; selfMachineId: string }): () => MomentumUnionRead {
   return () => {
     try {
-      try { deps.journal.flush(); } catch { /* @silent-fallback-ok: an unflushed queue only makes the read older; completeness is still reported */ }
+      deps.journal.flush();
       const own = deps.journal.readKindComplete(PROJECT_MOMENTUM_RECORD_KIND);
       const entries: MomentumUnionEntry[] = own.entries.map((e) => {
         const d = e.data as Record<string, unknown>;
         return { data: d, origin: String(d.origin ?? deps.selfMachineId) };
       });
-      for (const byOrigin of deps.peers.loadAllOriginRecords(PROJECT_MOMENTUM_STORE_KEY).values()) {
+      for (const byOrigin of deps.peers?.loadAllOriginRecords(PROJECT_MOMENTUM_STORE_KEY).values() ?? []) {
         for (const r of byOrigin) {
           entries.push({ data: { ...r.data, recordKey: r.envelope.recordKey, hlc: r.envelope.hlc, op: r.envelope.op, origin: r.origin }, origin: r.origin });
         }
       }
       // Certify completeness after the load, so a stream that changed mid-read is not vouched for by an earlier check.
-      const peersWhole = deps.peers.peerStreamsReadComplete(PROJECT_MOMENTUM_STORE_KEY);
+      const peersWhole = deps.peers?.peerStreamsReadComplete(PROJECT_MOMENTUM_STORE_KEY) ?? true;
       if (!own.complete) return { complete: false, entries, reason: 'own-journal-incomplete' };
       if (!peersWhole) return { complete: false, entries, reason: 'peer-stream-incomplete' };
       return { complete: true, entries };
