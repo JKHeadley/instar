@@ -69,3 +69,7 @@ The two focused unit files passed all 24 tests on macOS. The cartographer worker
 ## Class-Closure Declaration (display-only mirror)
 
 The change addresses stale reuse within the project drift cache. Directory flush tests exercise distinct and colliding timestamp cases separately.
+
+## Linux verification follow-up
+
+The full Linux baseline also exposed a timing dependency in the peer lifecycle test. Its first poll could see a running child. The real coordinator waits a minute before polling again, while the fixture stopped waiting after a few seconds. The revised fixture waits for the peer's signed result and advances only its test coordinator's clock to the next permitted poll. Production scheduling and signing are unchanged. An independent reviewer identified the clock scope and the missing assertion on wait expiry. The revised case passed on macOS and Ubuntu. The release note describes the user-visible cache correction.
