@@ -118,6 +118,7 @@ describe('TopicFrameworksStore', () => {
 
   it('SUPPORTED_FRAMEWORKS exposes all supported values', () => {
     expect([...SUPPORTED_FRAMEWORKS].sort()).toEqual([
+      'antigravity-cli',
       'claude-code',
       'codex-cli',
       'gemini-cli',

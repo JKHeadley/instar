@@ -11,7 +11,7 @@ import { unreachableSentence, poolMachine } from './unreachable-model.js';
 export const READING_STALE_MS = 60 * 60 * 1000;
 const READING_FUTURE_SKEW_MS = 5 * 60 * 1000;
 const NEEDS_SIGN_IN = new Set(['needs-reauth', 'signed-out', 'expired', 'broken']);
-const FRAMEWORK_WORDS = { 'claude-code': 'Claude', 'codex-cli': 'Codex', 'gemini-cli': 'Gemini', 'grok-build': 'Grok', 'pi-cli': 'Pi' };
+const FRAMEWORK_WORDS = { 'claude-code': 'Claude', 'codex-cli': 'Codex', 'gemini-cli': 'Gemini', 'grok-build': 'Grok', 'pi-cli': 'Pi', 'antigravity-cli': 'Antigravity' };
 
 export function frameworkName(f) { return FRAMEWORK_WORDS[f] || f || 'Other'; }
 
@@ -133,15 +133,64 @@ export function usageWindows(q, now = Date.now()) {
   return out;
 }
 
+/** Plain names for the model groups a plan meters separately (Antigravity). */
+export const QUOTA_GROUP_NAMES = { gemini: 'Gemini models', 'claude-gpt': 'Claude and GPT models' };
+/** Short names for the row labels ("Gemini · 5-hour"), so a label fits on one line. */
+export const QUOTA_GROUP_SHORT_NAMES = { gemini: 'Gemini', 'claude-gpt': 'Claude & GPT' };
+const GROUP_WINDOWS = [['fiveHour', '5-hour', 'five-hour'], ['sevenDay', 'weekly', 'weekly']];
+
+/**
+ * The per-model-group windows on a reading (Antigravity meters "Gemini models" and
+ * "Claude and GPT models" separately). A window the page could not be read for stays
+ * "unknown" — never shown as 0% or 100% — and a group with no windows at all is shown
+ * with both windows unknown, so a missing reading is visible rather than silent.
+ */
+export function quotaGroups(q, now = Date.now()) {
+  if (!q || !q.groups || typeof q.groups !== 'object' || Array.isArray(q.groups)) return [];
+  const out = [];
+  for (const key of Object.keys(QUOTA_GROUP_NAMES)) {
+    const g = q.groups[key];
+    if (!g || typeof g !== 'object') continue;
+    const windows = GROUP_WINDOWS.map(([field, label, wkey]) => {
+      const w = g[field];
+      const pct = w && w.unknown !== true ? Number(w.utilizationPct) : NaN;
+      if (!Number.isFinite(pct)) {
+        return { key: wkey, label, name: label.charAt(0).toUpperCase() + label.slice(1), unknown: true, pct: null, pctText: 'unknown', reset: null, tone: null, rolledOver: false };
+      }
+      const resetsAt = w.resetsAt || null;
+      const t = Date.parse(resetsAt);
+      return { ...windowRow({ key: wkey, label, pct, resetsAt, rolledOver: Number.isFinite(t) && t <= now }, now), unknown: false };
+    });
+    out.push({ key, name: QUOTA_GROUP_NAMES[key], short: QUOTA_GROUP_SHORT_NAMES[key], windows });
+  }
+  return out;
+}
+
+/** One plain sentence per group: "Gemini models: 5-hour 3% used, resets …; weekly unknown". */
+export function quotaGroupsText(groups) {
+  return groups.map((g) => `${g.name}: ${g.windows.map((w) => w.unknown ? `${w.label} unknown`
+    : w.rolledOver ? `${w.label} ${w.reset}` : `${w.label} ${w.pctText} used${w.reset ? `, ${w.reset}` : ''}`).join('; ')}`);
+}
+
 /** Future weekly reset only; short-window and specialist limits do not reorder the account list. */
 export function nextWeeklyReset(q, now = Date.now()) {
   const times = usageWindows(q, now).filter((w) => w.key === 'weekly').map((w) => Date.parse(w.resetsAt)).filter((t) => Number.isFinite(t) && t > now);
   return times.length ? Math.min(...times) : null;
 }
 
-/** The tightest usage window on a reading: { pct, label, resetsAt, second }. */
-export function tightest(q, now = Date.now()) {
+/**
+ * The tightest usage window on a reading: { pct, label, resetsAt, second }. With `groups`
+ * (from quotaGroups), each known group window counts too, labelled "Claude & GPT 5-hour";
+ * an unknown or rolled-over window never counts.
+ */
+export function tightest(q, now = Date.now(), groups = []) {
   const wins = usageWindows(q, now).filter((w) => !w.rolledOver).map(({ pct, label, resetsAt }) => ({ pct, label, resetsAt }));
+  for (const g of groups || []) {
+    for (const w of g.windows || []) {
+      if (w.unknown || w.rolledOver || !Number.isFinite(w.pct)) continue;
+      wins.push({ pct: w.pct, label: `${g.short || g.name} ${w.label}`, resetsAt: w.resetsAt || null });
+    }
+  }
   if (!wins.length) return null;
   wins.sort((a, b) => b.pct - a.pct);
   return { ...wins[0], second: wins[1] || null };
@@ -203,6 +252,8 @@ function windowsOf(q, now = Date.now()) {
   return usageWindows(q, now).filter((w) => !w.rolledOver).map(({ pct, resetsAt }) => ({ pct, resetsAt }));
 }
 
+const roomTight = (a) => (a.accountTight !== undefined ? a.accountTight : a.tight);
+
 /** Usage notices describe exhausted capacity. Sign-in gaps have their own machine status section. */
 export function accountNotices(accounts, { partial = false, now = Date.now() } = {}) {
   const scope = partial ? ' (on the machines that answered)' : '';
@@ -211,8 +262,10 @@ export function accountNotices(accounts, { partial = false, now = Date.now() } =
   const outKinds = [];
   for (const kind of kinds) {
     const list = usable.filter((a) => frameworkName(a.framework) === kind);
-    if (list.some((a) => !a.tight)) continue; // one we can't read may have room
-    if (list.every((a) => a.tight.pct >= NEAR_OUT_PCT)) outKinds.push({ kind, list });
+    // Room is judged on the account-wide windows: one full model group (Antigravity's
+    // Claude & GPT) does not make the account out of room while another group has some.
+    if (list.some((a) => !roomTight(a))) continue; // one we can't read may have room
+    if (list.every((a) => roomTight(a).pct >= NEAR_OUT_PCT)) outKinds.push({ kind, list });
   }
   const returnsAt = (a) => {
     let latest = 0;
@@ -224,7 +277,7 @@ export function accountNotices(accounts, { partial = false, now = Date.now() } =
     return latest || null;
   };
   const room = (list, kind) => {
-    const usedUp = list.every((a) => a.tight.pct >= 100);
+    const usedUp = list.every((a) => roomTight(a).pct >= 100);
     const state = usedUp ? 'used up' : 'nearly out';
     const noun = kind ? `${kind} account` : 'account';
     const title = list.length === 1 ? `The only ${noun} is ${state}${scope}.` : `All ${list.length} ${noun}s are ${state}${scope}.`;
@@ -272,7 +325,83 @@ function repairStatus(cell) {
   return 'Sign-in needs checking by the agent';
 }
 
-export function buildAccountsPage(res, now = Date.now(), { episodes = [], blockers = [], inUse = null, names: extraNames = {}, poolMachines = null } = {}) {
+const AGY_HOME_WORDS = {
+  verified: 'signed in and checked', unverified: 'signed in, not yet checked', 'not-signed-in': 'not signed in',
+  'no-home': 'not set up', 'signing-in': 'signing in', drift: 'signed in to a different account', unknown: 'unknown',
+};
+/** A home state that is not fine, as the start of one short row sentence ("Work home not signed in yet"). */
+const AGY_HOME_TROUBLE = {
+  'not-signed-in': ['not signed in yet', 'the agent is signing it in', 'the agent is signing them in'],
+  'no-home': ['not set up yet', 'the agent is setting it up', 'the agent is setting them up'],
+  'signing-in': ['signing in', null, null],
+  drift: ['signed in to a different account', 'the agent is fixing it', 'the agent is fixing them'],
+};
+const AGY_REFUSAL_RECENT_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * One short plain line for the account row, only when something is not fine: a home that is
+ * not signed in, not set up, signing in or drifting, or else work turned away in the last 24 h.
+ * Null when all is fine, so a healthy row stays calm.
+ */
+function agyAttentionLine(homes, r, words, at, now) {
+  const trouble = [['Work home', homes.work], ['Review home', homes.review]]
+    .map(([name, h]) => [name, h && AGY_HOME_TROUBLE[h.state] ? h.state : null]).filter(([, st]) => st);
+  if (trouble.length === 2 && trouble[0][1] === trouble[1][1]) {
+    const [what, , both] = AGY_HOME_TROUBLE[trouble[0][1]];
+    return `Both homes ${what}${both ? `; ${both}` : ''}.`;
+  }
+  if (trouble.length) {
+    const [name, st] = trouble[0];
+    const [what, one] = AGY_HOME_TROUBLE[st];
+    return `${name} ${what}${one ? `; ${one}` : ''}.`;
+  }
+  if (words && Number.isFinite(at) && at <= now + 60_000 && now - at <= AGY_REFUSAL_RECENT_MS) {
+    return `Last turned away ${ago(at, now)}: ${words.replace(/ \([^)]*\)$/, '')}.`;
+  }
+  return null;
+}
+const AGY_REFUSAL_WORDS = {
+  'quota-reserve': 'kept the reserve for your own use', walled: 'out of quota until its reset',
+  'reservation-cap': 'too many open bookings (the agent is repairing this)',
+  excluded: 'this account is set aside for now',
+  'antigravity-not-signed-in': 'not signed in yet (the agent signs it in)',
+  'antigravity-work-home-not-signed-in': 'its work home was not signed in yet (the agent signs it in)',
+  'antigravity-identity-unverified': 'its sign-in had not been checked yet',
+  'antigravity-identity-mismatch': 'it was signed in as a different Google account (the agent is fixing this)',
+  'antigravity-config-drift': 'its settings had changed and were being put back',
+  'antigravity-home-integrity': 'its home folder failed a safety check',
+  'antigravity-version-drift': 'Antigravity was being updated',
+  'antigravity-credit-overflow': 'it would have spent paid AI credits',
+  'antigravity-credit-override-unverified': 'the setting that protects paid AI credits was not confirmed yet',
+  'antigravity-credit-verification-hold': 'the paid AI credit protection was being checked',
+  'antigravity-gates-not-ready': 'its safety checks were not ready yet',
+  'antigravity-not-owner-work': "the work wasn't the owner's own",
+  'antigravity-machine': "this machine isn't set up for Antigravity",
+};
+
+/**
+ * Antigravity details for one account row, from GET /subscription-pool/antigravity/quota:
+ * each home's state and the last admission refusal, in plain words. Null without data.
+ */
+export function agyAccountDetails(entry, now = Date.now()) {
+  if (!entry || typeof entry !== 'object') return null;
+  const homes = entry.homes || {};
+  const word = (h) => AGY_HOME_WORDS[(h && h.state) || 'unknown'] || 'unknown';
+  const homesText = `Review home: ${word(homes.review)}. Work home: ${word(homes.work)}.`;
+  const r = entry.lastRefusal;
+  const at = r && Date.parse(r.at);
+  const lane = r && (r.lane === 'reviewer' ? 'a review' : r.lane === 'session' ? 'a conversation' : 'a job');
+  const why = r && typeof r.reason === 'string' ? `${AGY_REFUSAL_WORDS[r.reason] || 'a safety check stopped it'}${Number.isFinite(at) ? `, ${ago(at, now)}` : ''}` : null;
+  const refusalText = why ? `Last turned away (${lane}): ${why}.` : null;
+  // For the details panel, under the label "Last turned away": "A job: kept the reserve …, 5m ago".
+  const refusalDetail = why ? `${lane.charAt(0).toUpperCase()}${lane.slice(1)}: ${why}` : null;
+  const words = r && typeof r.reason === 'string' ? (AGY_REFUSAL_WORDS[r.reason] || 'a safety check stopped it') : null;
+  const attention = agyAttentionLine(homes, r, words, at, now);
+  return { homes, homesText, lastRefusal: r || null, refusalText, refusalDetail, attention };
+}
+
+export function buildAccountsPage(res, now = Date.now(), { episodes = [], blockers = [], inUse = null, names: extraNames = {}, poolMachines = null, agyQuota = null } = {}) {
+  const agyById = new Map(Array.isArray(agyQuota && agyQuota.accounts) ? agyQuota.accounts.map((a) => [a.accountId, a]) : []);
   if (!res.ok) return { ok: false, reason: `Couldn't read accounts: ${res.reason}.` };
   if (res.data && res.data.enabled === false) return { ok: false, reason: 'The account pool is not set up on this agent.' };
   const rows = Array.isArray(res.data && res.data.accounts) ? res.data.accounts : null;
@@ -287,7 +416,7 @@ export function buildAccountsPage(res, now = Date.now(), { episodes = [], blocke
   for (const r of rows) {
     if (!r || !r.id) continue;
     const email = verifiedDisplayName(r.email, r.id);
-    const g = byId.get(r.id) || { id: r.id, name: verifiedDisplayName(r.nickname, r.id) || email || 'Account name unavailable', email, framework: r.framework, cells: [], readings: new Map(), lastCheckedAt: 0 };
+    const g = byId.get(r.id) || { id: r.id, name: verifiedDisplayName(r.nickname, r.id) || email || 'Account name unavailable', email, framework: r.framework, cells: [], readings: new Map(), groupsReading: null, lastCheckedAt: 0 };
     if (g.name === 'Account name unavailable') g.name = verifiedDisplayName(r.nickname, r.id) || email || g.name;
     if (!g.email && email) g.email = email;
     const ep = epFor(r.id, r.machineId);
@@ -300,6 +429,11 @@ export function buildAccountsPage(res, now = Date.now(), { episodes = [], blocke
         const prior = g.readings.get(window.key);
         if (!prior || at > prior.at) g.readings.set(window.key, { window, at });
       }
+      // Per-model-group readings are kept whole (newest wins): mixing groups across
+      // machines' readings could pair a window with another reading's unknown.
+      // The machine whose row carries the reading is the one that measured it (each machine
+      // writes only its own page reads), so the page can say where the numbers came from.
+      if (r.lastQuota.groups && (!g.groupsReading || at > g.groupsReading.at)) g.groupsReading = { q: r.lastQuota, at, machineId: r.machineId || null, machineNickname: r.machineNickname || null };
     }
     byId.set(r.id, g);
   }
@@ -324,27 +458,41 @@ export function buildAccountsPage(res, now = Date.now(), { episodes = [], blocke
       g.cells.push({ machineId, machine, ...(working ? { state: 'working', label: 'signing in' } : { state: 'missing', label: 'not on this machine' }), missing: true, episode: ep, row: {} });
     }
   }
-  const accounts = [...byId.values()].map(({ readings, ...g }) => {
+  const accounts = [...byId.values()].map(({ readings, groupsReading, ...g }) => {
     // Every machine measures the same account. Keep the newest usable reading
     // for each window, since a newer partial read may omit a window entirely.
     const values = [...readings.values()];
     const reading = values.length ? Object.fromEntries(values.map(({ window }) => [
       ACCOUNT_WINDOW_FIELDS[window.key], { utilizationPct: window.pct, resetsAt: window.resetsAt },
     ])) : null;
-    const readingAt = values.length ? Math.min(...values.map(({ at }) => at)) : 0;
-    const t = tightest(reading, now);
+    const readingAt = values.length ? Math.min(...values.map(({ at }) => at)) : (groupsReading ? groupsReading.at : 0);
     const windows = usageWindows(reading, now).map((w) => windowRow(w, now));
+    const groups = groupsReading ? quotaGroups(groupsReading.q, now) : [];
+    // The row's big number is the tightest known window, the model groups included.
+    const t = tightest(reading, now, groups);
+    const accountTight = tightest(reading, now);
+    const groupsText = quotaGroupsText(groups);
+    const groupsMeasuredOn = groupsReading && groupsReading.machineId
+      ? verifiedDisplayName(groupsReading.machineNickname, groupsReading.machineId)
+      : null;
     const stale = readingAt && now - readingAt > READING_STALE_MS;
     return {
-      ...g, reading, readingAt, tight: t, stale, windows, weeklyResetAt: nextWeeklyReset(reading, now),
+      ...g, reading, readingAt, tight: t, accountTight, stale, windows, weeklyResetAt: nextWeeklyReset(reading, now),
       inUse: Boolean(inUse && inUse.activeAccountId === g.id),
       readingAge: readingAt ? ago(readingAt, now) : null,
       lastCheckAge: g.lastCheckedAt ? ago(g.lastCheckedAt, now) : null,
-      line: !t ? (g.framework === 'grok-build' ? "Usage isn't readable for this kind of account." : 'No reading yet.')
+      groups,
+      groupsAge: groupsReading ? ago(groupsReading.at, now) : null,
+      // Which machine read the usage page, in plain words ("Read on Mac Studio, 5 min ago").
+      groupsMeasuredOn,
+      groupsSource: groupsReading ? `Read on ${groupsMeasuredOn || 'another machine'}, ${ago(groupsReading.at, now)}` : null,
+      // Antigravity: each home's state and the last admission refusal (plain words).
+      agy: g.framework === 'antigravity-cli' ? agyAccountDetails(agyById.get(g.id), now) : null,
+      line: !t ? (groups.length ? groupsText[0] : g.framework === 'grok-build' ? "Usage isn't readable for this kind of account." : 'No reading yet.')
         : `${Math.round(t.pct)}% of ${t.label}${resetWords(t.resetsAt, now) ? ' · ' + resetWords(t.resetsAt, now) : ''}`,
       second: t && t.second ? `${t.second.label} ${Math.round(t.second.pct)}%` : null,
       // One plain sentence per window, for the details sheet: "5-hour: 100% used, resets 5:59 PM (in 3m)".
-      windowsText: windows.map((w) => `${w.label}: ${w.rolledOver ? w.reset : `${w.pctText} used${w.reset ? `, ${w.reset}` : ''}`}`),
+      windowsText: groups.length ? groupsText : windows.map((w) => `${w.label}: ${w.rolledOver ? w.reset : `${w.pctText} used${w.reset ? `, ${w.reset}` : ''}`}`),
       // warning-path: row
       tone: t ? usageTone(t.pct) : null,
     };
@@ -414,7 +562,7 @@ export function buildAccountsPage(res, now = Date.now(), { episodes = [], blocke
   });
   const repairs = signInMachines.filter(machine => machine.rows.length);
   const signedInMachines = signInMachines.filter(machine => !machine.rows.length).map(machine => machine.machine);
-  const usageAccounts = accounts.filter(account => account.windows.length > 0);
+  const usageAccounts = accounts.filter(account => account.windows.length > 0 || account.groups.some((g) => g.windows.some((w) => !w.unknown)));
   const busiest = [...usageAccounts].filter(account => account.tight).sort(compareUsage)[0];
   const notices = accountNotices(accounts, { partial: failed.length > 0, now });
   const headline = 'Account usage';

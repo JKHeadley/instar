@@ -470,7 +470,8 @@ import { mergeDefaults } from '../core/mergeDefaults.js';
 import { shouldOwnTelegramPoll } from '../lifeline/telegramPollOwnership.js';
 import { TopicRef, topicRef, setTopicNameResolver } from '../messaging/shared/topicRef.js';
 import { isConfigureOnlyMandate } from '../coordination/AccountFollowMeMandateDelivery.js';
-import { CLAUDE_CODE_FRAMEWORK, CODEX_CLI_FRAMEWORK } from '../core/frameworkFacts.js';
+import { CLAUDE_CODE_FRAMEWORK, CODEX_CLI_FRAMEWORK, ANTIGRAVITY_CLI_FRAMEWORK } from '../core/frameworkFacts.js';
+import * as agyWiring from './antigravityWiring.js';
 import { effectiveFrameworkModelDefaults } from '../core/frameworkModelDefaults.js';
 
 /** Helper-death alert: the tail of the helper's last message (see the helper-failed wiring). */
@@ -1635,6 +1636,16 @@ let _hasDurableLeaseAuthority: (() => boolean) | null = null;
 // (deferral-ceiling / episode-cap notices); assigned where the telegram adapter
 // exists. Items are episode-keyed and deduped by the attention store.
 let _meshAttentionRaise: ((item: { id: string; title: string; body: string; priority: string; sourceContext: string }) => void) | null = null;
+// Close a producer-raised attention item once its cause is gone (only if still open; silent).
+let _meshAttentionResolve: ((id: string, resolution: string) => void) | null = null;
+/** Late reads of server-level handles for the Antigravity boot phases (antigravityWiring.ts). */
+const agyServerLate = {
+  meshSelfId: () => _meshSelfId, listPoolMachines: () => _listPoolMachines, resolvePeerUrls: () => _resolvePeerUrls,
+  reachablePeople: () => _reachablePeople, appConversationService: () => _appConversationService, slackAdapter: () => _slackAdapter,
+  meshAttentionRaise: () => _meshAttentionRaise, meshAttentionResolve: () => _meshAttentionResolve,
+  workBoardRuntime: () => _workBoardRuntime, workBoardLate: _workBoardLate,
+};
+export type AgyServerLate = typeof agyServerLate;
 /** Late-bound handle on the duplicate-session stand-down registry. The delivery
  *  funnel is constructed BEFORE the registry (which needs the session manager),
  *  so the funnel closes over this getter rather than the value. */
@@ -2043,6 +2054,8 @@ export async function spawnSessionForTopic(
     _contextExhaustionFreshRequired?.(topicId) === true;
   if (contextWallForcesFresh) {
     _topicResumeMap?.remove(topicId);
+    // antigravity-cli keeps its topic conversation in its own store: drop it too.
+    sessionManager.forgetAgyTopicConversation({ telegramTopicId: topicId });
     console.log(
       `[spawnSessionForTopic] Context-exhaustion latch active for topic ${topicId} — forcing fresh spawn`,
     );
@@ -3864,7 +3877,8 @@ export function wireTelegramRouting(
           });
           sessionTextFor().then((sessionText) => respawnSessionForTopic(sessionManager, telegram, targetSession, topicId, sessionText, topicMemory, resolvedUser ?? undefined, undefined, { quietAfterRespawn: true, ...liveFirstMessageLabel() }))
             .then(() => confirmLocalSessionPoolClaim())
-            .catch(err => {
+            .catch(async (err) => {
+              if (await agyWiring.agyHeldInCapacityWait(err, `[telegram→session] topic ${topicId}`)) return;
               console.error(`[telegram→session] Respawn failed:`, err);
               // G1 "Agent Is Always Reachable" corollary (2): no silent resource
               // rejection. On a restart failure, hand the user WHY + a pointer to the
@@ -3966,7 +3980,9 @@ export function wireTelegramRouting(
           });
         });
         console.log(`[telegram→session] Auto-spawned "${newSessionName}" for topic ${topicId}`);
-      }).catch((err) => {
+      }).catch(async (err) => {
+        // D92: held in an Antigravity capacity wait = no custody copy and no cold-start reply.
+        if (await agyWiring.agyHeldInCapacityWait(err, `[telegram→session] topic ${topicId}`)) return;
         console.error(`[telegram→session] Auto-spawn failed:`, err);
         // trustworthy-machine-load C1/C2 (enforce mode): an admission refusal is
         // DEFERRAL, not failure — take durable custody of the message when the
@@ -5167,6 +5183,9 @@ function setupServerLog(stateDir: string): void {
 
 export async function startServer(options: StartOptions): Promise<void> {
   const config = loadConfig(options.dir);
+  // A13: put back the default engine an Antigravity downgrade repointed (antigravityWiring.ts).
+  await agyWiring.restoreAgyDefaultAtBoot(config);
+  await agyWiring.armAgySpawnGatesAtBoot(config); // B3: refuse Antigravity spawns until the gates are configured
   // Sync-call recorder: names every synchronous child process (execFileSync/spawnSync/execSync)
   // that holds the event loop >= 250 ms — command basename, duration, caller — in
   // logs/sync-calls.jsonl. Installed first so every later subsystem's calls are covered. Signal only.
@@ -5868,6 +5887,9 @@ export async function startServer(options: StartOptions): Promise<void> {
         console.warn(`  Providers registry: grok-build registration failed (non-fatal): ${err instanceof Error ? err.message : err}`);
       }
 
+      // antigravity-cli adapter + its review-lane canary (session/job framework only; antigravityWiring.ts).
+      await agyWiring.registerAgyAdaptersAtBoot(config);
+
       // Read-only probe — `getRoutingPolicy` isn't on the public surface,
       // so we test by attempting a no-op resolve and seeing whether the
       // chain fires. Cheaper proxy: a private convention — set a marker
@@ -6289,7 +6311,11 @@ export async function startServer(options: StartOptions): Promise<void> {
     // docs/specs/no-data-loss-on-machine-death.md §1.2 — the `owned-repo` kind: each machine's repositories and
     // whether their work exists anywhere else, so a survivor can name a dead machine's single-copy work.
     const { OWNED_REPO_KIND_REGISTRATION } = await import('../core/OwnedRepoReplicatedStore.js');
+    // antigravity-ai-pro-lane D114 — the agent-wide Antigravity reserve + reviewer models. Inert
+    // registration; the store is on with the antigravity-cli framework (resolveFinalStateSyncStores).
+    const { AGY_SETTINGS_KIND_REGISTRATION } = await import('../providers/adapters/antigravity-cli/settingsReplicatedStore.js');
     replicatedKindRegistry.register(OWNED_REPO_KIND_REGISTRATION);
+    replicatedKindRegistry.register(AGY_SETTINGS_KIND_REGISTRATION);
 
     // WS2.3 (ws23-relationships-userregistry-security) — register the SECOND concrete
     // replicated kind, `relationship-record`, onto the registry: the FIRST PII kind.
@@ -6731,6 +6757,8 @@ export async function startServer(options: StartOptions): Promise<void> {
       _appNativeOn, _appUnreadOn, _accountFollowMeEnabled, _pinReplicateEnabled, _staleOwnerReleaseResolved,
       _chiefOfStaffStoreOn, _workBoardOn, _projectAppsOn, _projectAppsCustomOn, _suggestionDecisionsOn,
       _ownedRepoOn, _telegramTopicNamesOn,
+      // D114: the agent-wide Antigravity settings replicate wherever antigravity-cli is enabled.
+      _antigravitySettingsOn: (config.enabledFrameworks ?? []).includes(ANTIGRAVITY_CLI_FRAMEWORK as never),
     });
 
     // WS2 send-side: the generic journal-backed record emitter (the concrete emitter
@@ -8478,6 +8506,8 @@ export async function startServer(options: StartOptions): Promise<void> {
     const staleApiProvider =
       (config as unknown as { intelligenceProvider?: string }).intelligenceProvider === 'anthropic-api';
     let intelligenceSource = 'none';
+    // The fallback door serving internal calls when the configured framework cannot.
+    let internalServedBy: string | undefined;
     let resolvedFramework: import('../core/intelligenceProviderFactory.js').IntelligenceFramework = 'claude-code';
     // codex exec-json kill-switch resolver — assigned where the factory is
     // imported, shared by the main provider AND the IntelligenceRouter's
@@ -8554,6 +8584,8 @@ export async function startServer(options: StartOptions): Promise<void> {
       _topicFrameworks = (config as { topicFrameworks?: Record<string, IntelligenceFramework> }).topicFrameworks ?? {};
       // Initialize the runtime-mutable persistent store (overrides win over
       // config defaults; both layers feed resolveTopicFramework).
+      // D42/D55: put back Antigravity topic pins a downgrade set aside, before the topic stores read them.
+      await agyWiring.restoreAgyPinsAtBoot(config);
       try {
         const { TopicFrameworksStore } = await import('../core/TopicFrameworksStore.js');
         _topicFrameworksStore = new TopicFrameworksStore({
@@ -8875,22 +8907,35 @@ export async function startServer(options: StartOptions): Promise<void> {
         // So: try the other ENABLED frameworks that can genuinely build a
         // provider before reaching for claude-code, and only reach for
         // claude-code when it is not forbidden.
-        const enabledForFallback = (config.enabledFrameworks ?? []).filter(
-          (f): f is IntelligenceFramework =>
-            f !== framework && f !== 'grok-build' && SUPPORTED_FRAMEWORKS.includes(f as IntelligenceFramework),
-        );
-        for (const candidate of enabledForFallback) {
-          if (candidate === 'claude-code' && isClaudeForbidden()) continue;
+        // An engine that never serves internal calls (antigravity-cli, grok-build) widens the list
+        // to every other signed-in door on this machine, with the internal Gemini door first (antigravityWiring.ts).
+        const fallbackPlan = await agyWiring.internalFallbackPlan({
+          framework, enabledFrameworks: config.enabledFrameworks ?? [], supported: SUPPORTED_FRAMEWORKS, claudeForbidden: isClaudeForbidden(),
+        }, { config, L: agyServerLate });
+        for (const { framework: candidate, widened } of fallbackPlan.candidates) {
+          if (widened) {
+            const gi = await fallbackPlan.tryGeminiInternal();
+            if (gi) { sharedIntelligence = gi.provider; intelligenceSource = gi.source; internalServedBy = gi.servedBy; break; }
+          }
+          if (widened && fallbackPlan.widenedLoginMissing(candidate)) continue;
+          const piModelPin = await fallbackPlan.piModelPin(candidate, widened); // A8 (D20): null = pi is not used
+          if (piModelPin === null) continue;
           const alt = buildIntelligenceProvider({
             framework: candidate,
             ...(candidate === 'claude-code' ? { binaryPath: fallbackClaudeBinary } : {}),
             ...(subscriptionPathOption ? { subscriptionPath: subscriptionPathOption } : {}),
+            ...(piModelPin ? { piModel: piModelPin } : {}),
           });
           if (alt) {
             sharedIntelligence = alt;
             intelligenceSource = `${candidate} (fallback)`;
+            internalServedBy = candidate;
             break;
           }
+        }
+        if (!sharedIntelligence) {
+          const gi = await fallbackPlan.tryGeminiInternal();
+          if (gi) { sharedIntelligence = gi.provider; intelligenceSource = gi.source; internalServedBy = gi.servedBy; }
         }
         if (!sharedIntelligence && !isClaudeForbidden()) {
           sharedIntelligence =
@@ -8904,7 +8949,9 @@ export async function startServer(options: StartOptions): Promise<void> {
         if (!sharedIntelligence) {
           // Name the REAL reason. The old empty catch sent the operator to
           // install software that is already present.
-          intelligenceSource = framework === 'grok-build'
+          intelligenceSource = framework === ANTIGRAVITY_CLI_FRAMEWORK
+            ? agyWiring.AGY_NO_INTERNAL_DOOR_SOURCE
+            : framework === 'grok-build'
             ? 'none — grok-build is excluded from internal LLM calls by design, and no other '
               + 'enabled framework could provide one. Add a second framework to enabledFrameworks '
               + 'to restore LLM-gated features (tone gate, sentinels, extractors).'
@@ -9006,7 +9053,12 @@ export async function startServer(options: StartOptions): Promise<void> {
         const operatorSetComponentFrameworks =
           config.sessions?.componentFrameworks !== undefined;
 
-        const computedDefault = resolveInternalFrameworkDefault(activeFrameworkSet);
+        // The internal Gemini door as shared provider stays FIRST for every category (Echo
+        // 2026-12-01); the other active frameworks are only the failure swap behind it.
+        const computedDefault: import('../core/IntelligenceRouter.js').ComponentFrameworksConfig =
+          internalServedBy === 'gemini-api-internal'
+            ? { failureSwap: activeFrameworkSet.filter((f) => f !== defaultFw), fallback: 'default' }
+            : resolveInternalFrameworkDefault(activeFrameworkSet);
 
         // Resilient Degradation Ladder rung gates, resolved ONCE here (dev-gated: `enabled` OMITTED in
         // config ⇒ resolveDevAgentGate ⇒ live-on-dev / dark-on-fleet). The ladder object is present
@@ -9207,6 +9259,10 @@ export async function startServer(options: StartOptions): Promise<void> {
     }
 
     _sharedIntelligence = sharedIntelligence ?? null;
+    // Which door serves internal calls, recorded for /capabilities; Jev key existence only (antigravityWiring.ts).
+    const internalJevKeyPresent = await agyWiring.recordInternalProviderState({
+      config, framework: resolvedFramework, available: Boolean(sharedIntelligence), source: intelligenceSource, servedBy: internalServedBy,
+    });
     if (sharedIntelligence) {
       console.log(pc.gray(`  Intelligence: ${intelligenceSource}`));
     } else {
@@ -9219,13 +9275,10 @@ export async function startServer(options: StartOptions): Promise<void> {
       // local degradations.json log. We don't broadcast a "which defenses are down"
       // checklist to Telegram/feedback channels.
       const { DegradationReporter } = await import('../monitoring/DegradationReporter.js');
-      DegradationReporter.getInstance().report({
-        feature: 'SharedIntelligenceProvider',
-        primary: 'Shared LLM provider (Claude CLI subscription path)',
-        fallback: 'Heuristic-only operation for LLM-gated features',
-        reason: 'Claude CLI not available on this machine (see local startup logs for detail).',
-        impact: 'LLM-gated features degraded; defense-in-depth reduced. See local logs for the affected feature list.',
-      });
+      const { buildInternalProviderGapNotice } = await import('../core/internalProviderGap.js');
+      // One record (feature-keyed). For antigravity-cli it is internal-only, with the agent's ONE
+      // next step; the owner hears at most one sentence, only if the agent cannot finish (Justin 21:05).
+      DegradationReporter.getInstance().report(buildInternalProviderGapNotice(resolvedFramework, { jevKeyPresent: internalJevKeyPresent }));
     }
 
     // Wire intelligence into git sync for LLM conflict resolution (Tier 1 → 2)
@@ -11446,6 +11499,9 @@ export async function startServer(options: StartOptions): Promise<void> {
                   if (!d?.detailed) return { outcome: 'refused' as const, reason: 'app conversations cannot deliver here yet' };
                   const out = await d.detailed({ ...input, ownerName: appOwnerName(config), originVerdict: 'none', origin: 'system', systemSource: 'work-board' });
                   // Maturation evidence (workBoard.asks): one `fired` per card handed to the agent.
+                  // A system brief is never held (its own controller retries it); a 'held' here is
+                  // reported as refused so the Work Board retries rather than counting it delivered.
+                  if (out.outcome === 'held') return { outcome: 'refused' as const, reason: out.reason };
                   if (out.outcome !== 'refused') featureEvidence.record('workBoard.asks', { kind: 'fired', reason: `pickup-${out.outcome}` });
                   return out;
                 },
@@ -12463,6 +12519,8 @@ export async function startServer(options: StartOptions): Promise<void> {
             restoreResume();
             return 'refused';
           } catch (err) {
+            // D92: held in an Antigravity capacity wait (replayed when the wall lifts): custody, no second hold.
+            if (await agyWiring.agyHeldInCapacityWait(err, '[slack→session]')) { restoreResume(); return 'queued'; }
             console.error(`[slack] Session spawn failed: ${err instanceof Error ? err.message : err}`);
             _slackRetryableRefusals.set(message, 'the session failed to start');
             restoreResume();
@@ -15187,7 +15245,8 @@ export async function startServer(options: StartOptions): Promise<void> {
         console.log(pc.dim('  Topic auto-summarization handed to H3 (context layers on; the rolling summarizer is off)'));
       } else if (summaryIntelligence) {
       const { TopicSummaryTable: LegacySummaryTable } = await import('../memory/TopicSummaryTable.js');
-      const summarizer = new TopicSummarizer(summaryIntelligence, topicMemory, undefined, new LegacySummaryTable(topicMemory, () => _contextLayers !== null));
+      // A10 (D30/D75): the verified owner's id, so owner-and-agent summaries are marked as such.
+      const summarizer = new TopicSummarizer(summaryIntelligence, topicMemory, undefined, new LegacySummaryTable(topicMemory, () => _contextLayers !== null), () => telegram?.getLearningOwner?.());
 
       sessionManager.on('sessionComplete', (session) => {
         // Find the topic linked to this session
@@ -17915,10 +17974,12 @@ export async function startServer(options: StartOptions): Promise<void> {
     // Internal Codex calls run on the Codex account with the most room, not only the ambient
     // login (fb-feb1652a-948). intelligence.codexAccountSelection.enabled=false ⇒ ambient.
     setInternalCodexAccountSource(config.intelligence?.codexAccountSelection?.enabled === false
-      ? null : () => pickInternalCallAccount(subscriptionPool.list(), 'codex-cli'));
+      ? null : () => pickInternalCallAccount(subscriptionPool.list(), CODEX_CLI_FRAMEWORK));
     if (subscriptionPool.getAvailability().state === 'ready' && subscriptionPool.size() > 0) {
       console.log(pc.green(`  Subscription pool: ${subscriptionPool.size()} account(s) registered`));
     }
+    // antigravity-cli placement, notices and SessionManager seams (antigravityWiring.ts).
+    await agyWiring.wireAgySessionPlacement({ config, sessionManager, subscriptionPool, telegram, state, liveConfig, L: agyServerLate });
 
     // WS5.2 §6.1a — wire cross-machine registry follow-me (METADATA ONLY). When the generic
     // record emitter exists AND accountFollowMe resolves enabled (the entry was injected into
@@ -18734,6 +18795,12 @@ export async function startServer(options: StartOptions): Promise<void> {
       console.log(pc.green('  Subscription quota poller started'));
     }
 
+    // Antigravity quota gate + reader, spawn gates, credit verification, key boot, rollback hooks (antigravityWiring.ts).
+    await agyWiring.wireAgyQuotaGate({
+      config, sessionManager, subscriptionPool, telegram, replicatedRecordEmitter, replicatedPeerStreamReader,
+      droppedOriginRegistry, leaseCoordinatorRef, updateChecker, autoUpdater, L: agyServerLate,
+    });
+
     // InUseAccountResolver — answers "which pool account is the agent running on
     // right now" for the dashboard "in use" badge (read-only; cached probe of
     // `claude auth status`). One shared instance so the TTL cache is honored.
@@ -18919,6 +18986,8 @@ export async function startServer(options: StartOptions): Promise<void> {
         return want.length > 0 && (account.email ?? '').trim().toLowerCase() === want;
       },
     };
+    // D111 (+ P25): the engine-offer card during a full Antigravity wall (antigravityWiring.ts).
+    await agyWiring.wireAgyEngineOffer({ config, subscriptionPool, sessionManager, enrollmentWizard, L: agyServerLate });
     const recoveredLogins = await enrollmentWizard.recoverAfterRestart(alreadySignedIn);
     if (recoveredLogins.length > 0) {
       console.log(pc.green(`  Restored ${recoveredLogins.length} pending login flow(s) after restart`));
@@ -20024,7 +20093,13 @@ export async function startServer(options: StartOptions): Promise<void> {
             ? (topicId) => sessionRecovery!.hasContextWedgedSeen(topicId)
             : undefined,
           // Keep main's usage-wall wording and suppression behavior.
-          describeQuotaWall: (sessionName) => _usageWallRescue?.describeWall(sessionName) ?? null,
+          // D113: an Antigravity conversation's wall was already told by its own capacity-wait
+          // notice (deterministic, D94): false = "already told", never a second wall notice.
+          describeQuotaWall: (sessionName) => {
+            const s = sessionManager.listRunningSessions().find((x) => x.tmuxSession === sessionName);
+            if (s?.framework === ANTIGRAVITY_CLI_FRAMEWORK) return false;
+            return _usageWallRescue?.describeWall(sessionName) ?? null;
+          },
           // Only a conversation on Claude: one on Codex or another framework is still working.
           usageLimitNotice: (name) => {
             const session = sessionManager.listRunningSessions().find((s) => s.tmuxSession === name);
@@ -21057,6 +21132,8 @@ export async function startServer(options: StartOptions): Promise<void> {
       };
       const nsTelegram = telegram;
       const neverSilent = buildNeverSilent({
+        // D113: the mover offers only engines the agent enabled, never antigravity-cli.
+        enabledFrameworks: () => config.enabledFrameworks ?? null,
         stateDir: config.stateDir,
         logsDir: path.join(config.stateDir, '..', 'logs'),
         config: nsCfg,
@@ -21147,6 +21224,7 @@ export async function startServer(options: StartOptions): Promise<void> {
         },
       });
       setNeverSilentInstance({ store: neverSilent.store, enabled: () => nsCfg().enabled });
+      agyWiring.setAgyLateRefs({ neverSilentStore: neverSilent.store });
       // lease-freshness-lapse-retry — count this machine's replies held at the send boundary for the lease. The
       // origin runtime boots before never-silent exists, so the recorder is assigned late (as readDetectorHealth is).
       // The conversation key follows the delivery notice: the topic for the main chat, the offset topic for the
@@ -21204,6 +21282,9 @@ export async function startServer(options: StartOptions): Promise<void> {
     } catch (err) {
       console.warn(`[never-silent] not started: ${err instanceof Error ? err.message : String(err)}`);
     }
+
+    // D106: a delivered agent reply answers the Antigravity-held messages (antigravityWiring.ts).
+    agyWiring.wireAgyAnsweredHook({ sessionManager, telegram, L: agyServerLate });
 
     // Start CaffeinateManager (prevents macOS system sleep)
     const { CaffeinateManager } = await import('../core/CaffeinateManager.js');
@@ -21926,6 +22007,7 @@ export async function startServer(options: StartOptions): Promise<void> {
       services: (extOpsConfig?.services ?? {}) as Record<string, import('../core/ExternalOperationGate.js').ServicePermissions>,
       readOnlyServices: extOpsConfig?.readOnlyServices ?? [],
     }) : undefined;
+    agyWiring.setAgyLateRefs({ extOperationGate: operationGate ?? null });
     const sentinel = extOpsEnabled && extOpsConfig?.sentinel?.enabled !== false
       ? new MessageSentinel({ intelligence: sharedIntelligence })
       : undefined;
@@ -24271,7 +24353,9 @@ export async function startServer(options: StartOptions): Promise<void> {
     // Anthropic API if key is set). No opt-in. Catches CLI commands, file paths,
     // config syntax, and other technical leakage in agent-to-user messages.
     let messagingToneGate: import('../core/MessagingToneGate.js').MessagingToneGate | undefined;
-    if (sharedIntelligence) {
+    // Round-9 D95/A19: ALWAYS built. With no shared provider, a recorded stand-in runs the deterministic floor.
+    try {
+      const toneGateProvider = sharedIntelligence ?? await agyWiring.toneGateStandInProvider(config);
       const { MessagingToneGate, resolveToneGateOperatorConfig } = await import('../core/MessagingToneGate.js');
       // Pass a live config getter so the operator knobs (kill-switch, fail-mode,
       // candidate-body capture — spec §Design 6) are honored without a restart.
@@ -24284,13 +24368,18 @@ export async function startServer(options: StartOptions): Promise<void> {
       // Layering the LIVE block on top is what makes the documented rollback
       // ("set advisoryMigration:false, no restart") actually true; without it
       // the spec would promise a lever that does not move until a bounce.
-      messagingToneGate = new MessagingToneGate(sharedIntelligence, () => {
+      messagingToneGate = new MessagingToneGate(toneGateProvider, () => {
         const live = liveConfig.get<Record<string, unknown>>('toneGate', undefined as never);
-        return resolveToneGateOperatorConfig(
+        const resolved = resolveToneGateOperatorConfig(
           live && typeof live === 'object' ? { ...config, toneGate: live } : config,
         );
+        // D107/A19: with no provider the floor runs with reason no-provider and leak rules are nudges
+        // with a recorded override; B15 self-stop and the credential guard are unchanged.
+        return sharedIntelligence ? resolved : { ...resolved, advisoryMigration: true, noProvider: true };
       });
-      console.log(pc.green('  Messaging tone gate: active (Haiku via shared IntelligenceProvider)'));
+      console.log(sharedIntelligence
+        ? pc.green('  Messaging tone gate: active (Haiku via shared IntelligenceProvider)')
+        : pc.yellow('  Messaging tone gate: deterministic floor only (no IntelligenceProvider available)'));
       // Jev signal-layer shadow (dark by default; spec
       // docs/specs/jev-signal-layer-shadow.md). Always constructed so the live
       // config can switch it on without a restart; it is inert unless enabled,
@@ -24324,8 +24413,9 @@ export async function startServer(options: StartOptions): Promise<void> {
       } catch (err) {
         console.log(pc.yellow(`  Jev signal shadow: not constructed (${(err as Error)?.message ?? 'unknown'})`));
       }
-    } else {
-      console.log(pc.yellow('  Messaging tone gate: inactive (no IntelligenceProvider available)'));
+    } catch (err) {
+      // @silent-fallback-ok (logged): a tone-gate construction failure never aborts boot; replies go ungated, as before D95.
+      console.warn(pc.yellow(`  Messaging tone gate: not constructed (${err instanceof Error ? err.message : String(err)})`));
     }
 
     // Jev "going in circles" shadow (docs/specs/jev-circles-shadow.md) — log-only,
@@ -25996,9 +26086,12 @@ export async function startServer(options: StartOptions): Promise<void> {
       // off RateLimitSentinel ships DARK behind a config flag (default off);
       // the manual route + selection logic are always available.
       const { QuotaAwareScheduler } = await import('../core/QuotaAwareScheduler.js');
+      const { agySwapTargetAdmitted: agySwapTargetAdmittedFn } = await import('../providers/adapters/antigravity-cli/transport/agySessionPlacement.js');
       _quotaAwareScheduler = new QuotaAwareScheduler({
         listAccounts: () => subscriptionPool.list(),
         softThresholdPct: config.subscriptionPool?.swapSoftThresholdPct,
+        // Round 2: an Antigravity swap lands only on an account the gates would admit.
+        agyTargetAdmitted: (acct, nowMs) => agySwapTargetAdmittedFn(acct, nowMs),
         // quota-pacing step 2: window-aware selection inputs (read live; off = today's rule).
         windowAware: {
           enabled: windowAwareEnabled,
@@ -26055,7 +26148,11 @@ export async function startServer(options: StartOptions): Promise<void> {
           });
           // Object form: surfaces the structured refusal code so the
           // anti-thrash observation layer can classify failures (§3.1/§3.6).
-          return r.ok ? { ok: true } : { ok: false, code: r.code };
+          if (!r.ok) return { ok: false, code: r.code };
+          // Round 2: the account the respawn actually landed on (a gated Antigravity re-place may differ).
+          const newName = 'newSessionName' in r ? r.newSessionName : undefined;
+          const usedId = newName ? state.listSessions({ status: 'running' }).find((s) => s.tmuxSession === newName)?.subscriptionAccountId : undefined;
+          return usedId ? { ok: true, accountId: usedId } : { ok: true };
         },
         onNoAlternate: telegramRef ? (sessionName, exhaustedAccountId) => {
           void telegramRef.createAttentionItem({
@@ -27995,7 +28092,7 @@ export async function startServer(options: StartOptions): Promise<void> {
             updater: {
               requestStewardRestart: (version, opts) => autoUpdater.requestStewardRestart(version, opts),
               setRestartCommittedListener: (fn) => autoUpdater.setRestartCommittedListener(fn),
-              rollback: async () => { const r = await updateChecker.rollback(); return { ok: r.success, detail: r.message }; },
+              rollback: async () => { const r = await updateChecker.rollback({ reason: 'crash' }); return { ok: r.success, detail: r.message }; },
             },
             selfMemoryHold: () => { const p = _machineLoadSampler?.memoryPressure() ?? null; return !!p && p !== 'normal'; },
             peerUrl: (machineId) => (_resolvePeerUrls?.() ?? []).find((p) => p.machineId === machineId)?.url ?? null,
@@ -29683,6 +29780,7 @@ export async function startServer(options: StartOptions): Promise<void> {
         } else {
           ownershipStore = new ownMod.InMemorySessionOwnershipStore();
         }
+        agyWiring.setAgyLateRefs({ conversationOwnerOf: (k) => sessionOwnershipRegistry?.ownerOf(k) ?? null });
         sessionOwnershipRegistry = new ownMod.SessionOwnershipRegistry({
           store: ownershipStore,
           seenNonce: (k) => seenOwnNonces.has(k),
@@ -36315,6 +36413,12 @@ export async function startServer(options: StartOptions): Promise<void> {
         lane: 'agent-health',
         healthKey: item.id,
       });
+    };
+    _meshAttentionResolve = (id, resolution) => {
+      if (!telegram) return;
+      const open = telegram.getAttentionItems().some((row) => row.status !== 'DONE' && row.status !== 'WONT_DO' && (row.id === id || (row.aliases ?? []).includes(id)));
+      if (!open) return;
+      void telegram.updateAttentionStatus(id, 'DONE', { silent: true, resolution, closedBy: 'cause-cleared' });
     };
     const _strandedEnabled = resolveDevAgentGate(config.monitoring?.strandedTopicSentinel?.enabled, config);
     if (_strandedEnabled && machinePoolRegistry && sessionOwnershipRegistry) {

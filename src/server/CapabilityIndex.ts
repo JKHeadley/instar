@@ -29,6 +29,7 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { SafeGitExecutor } from '../core/SafeGitExecutor.js';
 import { resolveDevAgentGate } from '../core/devAgentGate.js';
+import { getInternalIntelligenceState } from '../core/internalProviderGap.js';
 import { browserCapability } from '../core/linuxBrowserProvision.js';
 import { activeAutonomousJobs, DEFAULT_MAX_CONCURRENT_AUTONOMOUS } from '../core/AutonomousSessions.js';
 import type { SecretDrop } from './SecretDrop.js';
@@ -63,6 +64,12 @@ export const CAPABILITY_INDEX: readonly CapabilityEntry[] = [
     prefixes: ['/channels'],
     description: 'Which peer-to-peer channels exist and which are usable right now, with the evidence for each verdict.',
     build: () => ({ configured: true, endpoints: ['GET /channels'] }),
+  },
+  {
+    key: 'internalIntelligence',
+    prefixes: [],
+    description: 'What powers the agent\'s own quick background checks (tone gate, sentinels, classifiers, summaries), separate from the engine that runs conversations. `available: false` means those checks run on simple rules. An Antigravity-only agent can never use Antigravity here (Google terms), so `nextStep` is the ONE plan: `use-silently` means use the held routes and say nothing; `ask-once` names one route to set up yourself (check /playwright-profiles first: with the owner\'s Google profile the ask is the one-tap Approve sentence), and only a step that truly needs the owner gets `nextStep.ownerSentence` with its one `tap`. Use Jev (typesafe_api_key) whenever held. `gap.routes` is the full list, for you only, never for the owner.',
+    build: () => getInternalIntelligenceState() ?? { available: null, source: 'not resolved yet' },
   },
   {
     key: 'memoryPrivacy',
@@ -162,6 +169,8 @@ export const CAPABILITY_INDEX: readonly CapabilityEntry[] = [
         'DELETE /subscription-pool/:id',
         'POST /subscription-pool/poll',
         'GET /subscription-pool/:id/quota',
+        'GET /subscription-pool/antigravity/quota',
+        'POST /subscription-pool/antigravity/quota/read',
         'POST /subscription-pool/swap',
         'GET /subscription-pool/proactive-swap',
         'POST /subscription-pool/proactive-swap/check',

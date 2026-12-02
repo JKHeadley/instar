@@ -44,7 +44,10 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 import { WIZARD_CODEX_MODEL } from './setup-wizard/model-constants.js';
 export { WIZARD_CODEX_MODEL };
 
-import { detectClaudePath, detectCodexPath, detectGeminiPath, detectGhPath, checkFrameworkPrerequisite } from '../core/Config.js';
+import { detectClaudePath, detectCodexPath, detectGeminiPath, detectGhPath, checkFrameworkPrerequisite, detectAgyPath } from '../core/Config.js';
+import { AGY_ONLY_SETUP_LINE, antigravityOnlyFromCensus } from '../providers/adapters/antigravity-cli/internalProviderRoutes.js';
+import { takeEngineCensus } from './setup-wizard/engineCensus.js';
+import { ANTIGRAVITY_CLI_FRAMEWORK, type AntigravityCliFramework } from '../core/frameworkFacts.js';
 import { ensurePrerequisites } from '../core/Prerequisites.js';
 import { allocatePort } from '../core/AgentRegistry.js';
 import type { SecretBackend } from '../core/SecretManager.js';
@@ -139,7 +142,7 @@ async function promptForFramework(
   }
 }
 
-export async function runSetup(opts?: { framework?: 'claude-code' | 'codex-cli' | 'gemini-cli' | 'pi-cli' | 'grok-build' }): Promise<void> {
+export async function runSetup(opts?: { framework?: 'claude-code' | 'codex-cli' | 'gemini-cli' | 'pi-cli' | 'grok-build' | AntigravityCliFramework }): Promise<void> {
   // Check and install prerequisites (tmux + the chosen framework's CLI)
   console.log();
   const prereqs = await ensurePrerequisites();
@@ -150,6 +153,15 @@ export async function runSetup(opts?: { framework?: 'claude-code' | 'codex-cli' 
   const claudePath = detectClaudePath();
   const codexPath = detectCodexPath();
   const geminiPath = detectGeminiPath();
+  const agyDetectedPath = detectAgyPath();
+  // An Antigravity-only machine sets up on Antigravity (agy setup-wizard driver)
+  // when the driver can run. Round-6 D18: "only" is judged from engines that are
+  // installed AND signed in (claude, codex, gemini, pi, grok) — the same shared
+  // rule the internal-provider planner uses — so a signed-out leftover engine
+  // does not hide that Antigravity is the only one that can run.
+  const agyOnlyMachine = Boolean(agyDetectedPath) && antigravityOnlyFromCensus(await takeEngineCensus());
+  const { agyWizardDriverAvailable } = await import('./setup-wizard/agy-driver.js');
+  const agyDriverAvailable = agyWizardDriverAvailable(agyDetectedPath, findInstarRoot());
 
   // Resolve framework. Precedence:
   //   1. Explicit --framework flag from the subcommand parser.
@@ -158,7 +170,8 @@ export async function runSetup(opts?: { framework?: 'claude-code' | 'codex-cli' 
   //      which runtime to use. (gemini-cli is selectable via the explicit
   //      --framework flag; the interactive prompt covers claude/codex for now.)
   //   3. Default 'claude-code' otherwise (non-interactive / piped / CI).
-  const framework: 'claude-code' | 'codex-cli' | 'gemini-cli' | 'pi-cli' | 'grok-build' = opts?.framework
+  const framework: 'claude-code' | 'codex-cli' | 'gemini-cli' | 'pi-cli' | 'grok-build' | AntigravityCliFramework = opts?.framework
+    ?? (agyOnlyMachine && agyDriverAvailable ? ANTIGRAVITY_CLI_FRAMEWORK : undefined)
     ?? (process.stdin.isTTY
       ? await promptForFramework(claudePath, codexPath)
       : 'claude-code');
@@ -167,12 +180,27 @@ export async function runSetup(opts?: { framework?: 'claude-code' | 'codex-cli' 
     claudePathDetected: claudePath,
     codexPathDetected: codexPath,
     geminiPathDetected: geminiPath,
+    agyPathDetected: agyDetectedPath,
   });
+  // Antigravity-only machines (antigravity-ai-pro-lane spec §5.4): `agy` can
+  // be an agent's engine, but Google's terms (clause 6) forbid it serving
+  // Instar's internal decisions, so a machine with ONLY `agy` needs one more
+  // engine. One plain sentence above the usual install line, never a menu of
+  // routes (operator 2026-12-01 21:05).
+  const agyPath = agyDetectedPath;
   if (!prereq.satisfied) {
     console.log();
+    // Only when Antigravity is the sole engine AND its setup driver cannot run
+    // (Echo 2026-12-01) — never on every "Claude CLI not found" failure.
+    if (agyOnlyMachine && !agyDriverAvailable) {
+      console.log(pc.yellow(`  ${AGY_ONLY_SETUP_LINE}`));
+    }
     console.log(pc.red(`  ${prereq.error}`));
     console.log();
     process.exit(1);
+  }
+  if (agyPath && framework !== ANTIGRAVITY_CLI_FRAMEWORK) {
+    console.log(pc.dim('  Antigravity is installed too; your agent can use it as a second engine after setup.'));
   }
 
   // The binary the wizard will spawn for both the secret-setup micro-session
@@ -182,7 +210,9 @@ export async function runSetup(opts?: { framework?: 'claude-code' | 'codex-cli' 
     ? codexPath!
     : framework === 'gemini-cli'
       ? geminiPath!
-      : claudePath!;
+      : framework === ANTIGRAVITY_CLI_FRAMEWORK
+        ? agyDetectedPath!
+        : claudePath!;
 
   if (!prereqs.allMet) {
     console.log(pc.red('  Some prerequisites are still missing. Please install them and try again.'));
@@ -194,7 +224,7 @@ export async function runSetup(opts?: { framework?: 'claude-code' | 'codex-cli' 
   // Hybrid drivers (codex-cli, gemini-cli) own the wizard in code and must not
   // depend on the Claude-authored setup skill.
   const skillPath = path.join(findInstarRoot(), '.claude', 'skills', 'setup-wizard', 'SKILL.md');
-  if (framework === 'claude-code' && !fs.existsSync(skillPath)) {
+  if ((framework === 'claude-code' || framework === ANTIGRAVITY_CLI_FRAMEWORK) && !fs.existsSync(skillPath)) {
     console.log();
     console.log(pc.red('  Setup wizard skill not found.'));
     console.log(pc.dim(`  Expected: ${skillPath}`));
@@ -210,7 +240,9 @@ export async function runSetup(opts?: { framework?: 'claude-code' | 'codex-cli' 
     ? 'Codex CLI'
     : framework === 'gemini-cli'
       ? 'Gemini CLI'
-      : 'Claude Code';
+      : framework === ANTIGRAVITY_CLI_FRAMEWORK
+        ? 'Antigravity'
+        : 'Claude Code';
   const sandboxFlag = framework === 'codex-cli'
     ? '--dangerously-bypass-approvals-and-sandbox'
     : framework === 'gemini-cli'
@@ -348,11 +380,33 @@ ${agentSummary}
     console.log(pc.dim('  (Browser automation may not be available — the wizard can still guide you manually)'));
   }
 
+  // ── Antigravity pre-wizard (round-8 D78) ───────────────────────────
+  // Before any agy session: signature check + quarantine removal, the Google
+  // browser profile with ONE sign-in by the person, slot 1 signed in (both
+  // homes) under a provisional agent id, and the install console bound as a
+  // consent principal. Every agy session below runs in slot 1's tools home,
+  // never in the person's own home.
+  let agySlotHome: string | null = null;
+  let agyGoogleAccount: string | null = null;
+  let agyProvisionalId: string | null = null;
+  if (framework === ANTIGRAVITY_CLI_FRAMEWORK) {
+    const pre = await runAgyPreWizardStep(binaryPath, projectDir, instarRoot);
+    if (!pre.ok) {
+      console.log();
+      console.log(pc.red(`  ${pre.message}`));
+      console.log();
+      process.exit(1);
+    }
+    agySlotHome = pre.toolsHome;
+    agyGoogleAccount = pre.googleAccount;
+    agyProvisionalId = pre.provisionalAgentId;
+  }
+
   // ── Phase Gate: Secret Management ──────────────────────────────────
   // Structure > Willpower: secret management MUST be configured before the
   // main wizard. Uses a framework-native micro-session for a conversational
   // experience. Gate: main wizard won't start without backend.json.
-  const secretContext = await ensureSecretBackend(binaryPath, framework, instarRoot);
+  const secretContext = await ensureSecretBackend(binaryPath, framework, instarRoot, agySlotHome);
 
   // If Bitwarden session was saved by the secret-setup micro-session, pass it
   // as an env var so the main wizard can use it for credential restoration.
@@ -384,6 +438,26 @@ ${agentSummary}
       projectDir,
       instarRoot,
     });
+    return;
+  }
+
+  if (framework === ANTIGRAVITY_CLI_FRAMEWORK) {
+    // The SAME setup-wizard skill as the Claude path, in one interactive agy
+    // session (setup-wizard/agy-driver.ts).
+    const { runAgyWizard } = await import('./setup-wizard/agy-driver.js');
+    await runAgyWizard({
+      agyPath: binaryPath,
+      instarRoot,
+      wizardContext: `The project to set up is at: ${projectDir}.${gitContext}${detectionContext}${secretContext}`,
+      agyOnly: agyOnlyMachine,
+      home: agySlotHome!,
+    });
+    // Round-9 D85: the install-time consent is captured HERE, by this process, on
+    // the terminal after the wizard has exited — never by the wizard session.
+    if (agyOnlyMachine) await captureAgyInstallConsent(projectDir, agyGoogleAccount);
+    // Round-9 D87: the wizard has named the agent; move the provisional slot and
+    // browser profile to it before the server's first boot (same-volume rename).
+    if (agyProvisionalId) await handOverAgySlotAfterWizard(projectDir, agyProvisionalId, undefined, { agyPath: binaryPath, googleAccount: agyGoogleAccount });
     return;
   }
 
@@ -441,10 +515,180 @@ ${agentSummary}
  *   Claude explains options, guides through Bitwarden install/login/unlock,
  *   configures the backend, and exits. Then we continue.
  */
+/**
+ * D78: run the Antigravity pre-wizard with the production ports. Exported for
+ * the ordering test (the ports are injectable there).
+ */
+export async function runAgyPreWizardStep(
+  agyPath: string,
+  projectDir: string,
+  instarRoot: string,
+  portsOverride?: import('./setup-wizard/agyPreWizard.js').AgyPreWizardPorts,
+): Promise<import('./setup-wizard/agyPreWizard.js').AgyPreWizardResult> {
+  const { runAgyPreWizard, makeAgyPreWizardPorts } = await import('./setup-wizard/agyPreWizard.js');
+  const stateDir = path.join(projectDir, '.instar');
+  const ports = portsOverride ?? makeAgyPreWizardPorts({
+    instarRoot,
+    agyPath,
+    stateDir,
+    waitForEnter: async (prompt) => {
+      const readline = await import('node:readline');
+      const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
+      await new Promise<void>((resolve) => rl.question(`${prompt} `, () => { rl.close(); resolve(); }));
+    },
+  });
+  return runAgyPreWizard({ agyPath, stateDir }, ports);
+}
+
+/**
+ * D87: after the wizard names the agent (config.json projectName, else the
+ * folder name — the same rule Config uses), hand the provisional slot over.
+ * Exported for the test (ports injectable).
+ */
+export async function handOverAgySlotAfterWizard(
+  projectDir: string,
+  provisionalAgentId: string,
+  portsOverride?: Partial<import('./setup-wizard/agySlotHandover.js').SlotHandoverPorts>,
+  opts: { agyPath?: string; googleAccount?: string | null } = {},
+): Promise<import('./setup-wizard/agySlotHandover.js').SlotHandoverResult> {
+  const { handOverProvisionalSlot } = await import('./setup-wizard/agySlotHandover.js');
+  const { agyHomeIntegrityDrift } = await import('../providers/adapters/antigravity-cli/admission.js');
+  const stateDir = path.join(projectDir, '.instar');
+  const realAgentId = agentIdForProject(projectDir);
+  const poolFile = path.join(stateDir, 'subscription-pool.json');
+  const r = await handOverProvisionalSlot({ provisionalAgentId, realAgentId, stateDir, googleAccount: opts.googleAccount ?? null }, {
+    // P24: re-run the identity probe on the moved homes.
+    ...(opts.agyPath ? {
+      verifyIdentity: async (home: string, expected: string | null) => {
+        const { verifyAgyHomeIdentity } = await import('../providers/adapters/antigravity-cli/policy.js');
+        return (await verifyAgyHomeIdentity(opts.agyPath!, home, expected)).verdict;
+      },
+    } : {}),
+    updatePoolRow: ({ from, to }) => {
+      if (!fs.existsSync(poolFile)) return; // no row yet: the first boot creates it at the new path
+      const text = fs.readFileSync(poolFile, 'utf8');
+      if (!text.includes(from)) return;
+      const tmp = `${poolFile}.${process.pid}.tmp`;
+      fs.writeFileSync(tmp, text.split(JSON.stringify(from).slice(1, -1)).join(JSON.stringify(to).slice(1, -1)), { mode: 0o600 });
+      fs.renameSync(tmp, poolFile);
+    },
+    recheckManifest: (home) => !fs.existsSync(home) || agyHomeIntegrityDrift(home) === null,
+    // A18 (D87): every hand-over rename goes through SafeFsExecutor's slot-hand-over scope (audited;
+    // both ends inside ~/.instar/accounts or this agent's playwright-profiles; same volume; never copies).
+    rename: (from: string, to: string) => {
+      const accountsRoot = portsOverride?.accountsRoot ?? path.join(os.homedir(), '.instar', 'accounts');
+      SafeFsExecutor.safeRenameSlotHandoverSync(from, to, {
+        operation: 'agy-slot-handover',
+        allowedRoots: [accountsRoot, path.join(stateDir, 'state', 'playwright-profiles')],
+      });
+    },
+    // P19: close setup's Google browser window before its profile folder moves.
+    closeProfile: async (profileDir) => {
+      const closer = path.join(stateDir, 'scripts', 'browser', 'chrome-close.sh');
+      if (!fs.existsSync(closer)) return;
+      const { execFile } = await import('node:child_process');
+      await new Promise<void>((resolve) => { execFile(closer, [profileDir], { timeout: 30_000 }, () => resolve()); });
+    },
+    log: (l) => console.log(l),
+    ...portsOverride,
+  });
+  if (!r.ok && r.reason !== 'same-id') {
+    console.log();
+    console.log(pc.yellow(`  ${r.message}`));
+    console.log(pc.dim('  Your agent will ask to sign Antigravity in again when it starts.'));
+  }
+  return r;
+}
+
+/** The agent id setup's later steps use: config.json projectName, else the folder name (Config's rule). */
+export function agentIdForProject(projectDir: string): string {
+  try {
+    const cfg = JSON.parse(fs.readFileSync(path.join(projectDir, '.instar', 'config.json'), 'utf8')) as { projectName?: unknown };
+    if (typeof cfg.projectName === 'string' && cfg.projectName) return cfg.projectName;
+  } catch { /* @silent-fallback-ok — Config's own fallback is the folder name */ }
+  return path.basename(path.resolve(projectDir));
+}
+
+/**
+ * P19: discard anything typed ahead (during the wizard) before the yes/no, so a
+ * queued keystroke cannot answer it. Reads and drops what is buffered for a
+ * short moment, then leaves the terminal as it was.
+ */
+export async function flushTerminalTypeahead(stdin: NodeJS.ReadStream = process.stdin, settleMs = 150): Promise<number> {
+  if (!stdin.isTTY) return 0;
+  let dropped = 0;
+  const wasRaw = stdin.isRaw === true;
+  const drop = (chunk: Buffer | string) => { dropped += chunk.length; };
+  try {
+    stdin.setRawMode?.(true);
+    stdin.on('data', drop);
+    stdin.resume();
+    await new Promise<void>((r) => { const t = setTimeout(r, settleMs); t.unref?.(); });
+    let c: unknown;
+    while ((c = stdin.read()) !== null) dropped += (c as Buffer).length;
+  } finally {
+    stdin.off('data', drop);
+    stdin.pause();
+    stdin.setRawMode?.(wasRaw);
+  }
+  return dropped;
+}
+
+/**
+ * D85 + P19 + D112: one terminal yes/no with the exact ask wording, after a
+ * typeahead flush. The token stays in this process's memory; a yes writes the
+ * consent receipt into the vault record beside the key and nothing else (the
+ * key itself is created at the server's first boot). Exported for the test
+ * (the `ask` and `writeConsent` ports are injectable).
+ */
+export async function captureAgyInstallConsent(
+  projectDir: string,
+  googleAccount: string | null,
+  ask?: (question: string) => Promise<'yes' | 'no'>,
+  writeConsentOverride?: (r: import('../providers/gemini-internal/internalKeyRecords.js').GeminiInternalConsentReceipt) => void,
+): Promise<'yes' | 'no'> {
+  const { captureInstallConsent } = await import('../providers/adapters/antigravity-cli/internalKeyAsk.js');
+  const { AGY_ONLY_DECLINE_REPLY } = await import('../providers/adapters/antigravity-cli/internalProviderRoutes.js');
+  const stateDir = path.join(projectDir, '.instar');
+  const terminalAsk = async (question: string): Promise<'yes' | 'no'> => {
+    const readline = await import('node:readline');
+    for (;;) {
+      const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
+      const a = await new Promise<string>((resolve) => rl.question(`\n  ${question}\n\n  Type yes or no: `, (x) => { rl.close(); resolve(x); }));
+      const t = a.trim().toLowerCase();
+      if (t === 'yes' || t === 'y') return 'yes';
+      if (t === 'no' || t === 'n') return 'no';
+    }
+  };
+  const writeConsent = writeConsentOverride ?? (await (async () => {
+    const { SecretStore } = await import('../core/SecretStore.js');
+    const { GeminiInternalKeyRecords, GEMINI_INTERNAL_RECORD_SECRET_NAME } = await import('../providers/gemini-internal/internalKeyRecords.js');
+    let forceFileKey: boolean | undefined;
+    try { forceFileKey = (JSON.parse(fs.readFileSync(path.join(stateDir, 'config.json'), 'utf8')) as { secrets?: { forceFileKey?: boolean } }).secrets?.forceFileKey; } catch { forceFileKey = undefined; } // @silent-fallback-ok — default vault
+    const vault = () => new SecretStore({ stateDir, forceFileKey });
+    const records = new GeminiInternalKeyRecords({
+      read: () => { const v = vault().get(GEMINI_INTERNAL_RECORD_SECRET_NAME); return typeof v === 'string' ? v : null; },
+      write: (json) => { vault().set(GEMINI_INTERNAL_RECORD_SECRET_NAME, json); },
+    });
+    return (r: import('../providers/gemini-internal/internalKeyRecords.js').GeminiInternalConsentReceipt) => { records.writeConsent(r); };
+  })());
+  const out = await captureInstallConsent({
+    stateDir, googleAccount, agentId: agentIdForProject(projectDir),
+    ask: ask ?? terminalAsk,
+    beforeAsk: ask ? undefined : async () => { await flushTerminalTypeahead(); },
+    writeConsent,
+  });
+  console.log(out.answer === 'yes'
+    ? pc.green('  Thanks. Your agent will set up the free Gemini key when it first starts.')
+    : pc.dim(`  ${AGY_ONLY_DECLINE_REPLY}`));
+  return out.answer;
+}
+
 async function ensureSecretBackend(
   binaryPath: string,
-  framework: 'claude-code' | 'codex-cli' | 'gemini-cli' | 'pi-cli' | 'grok-build',
+  framework: 'claude-code' | 'codex-cli' | 'gemini-cli' | 'pi-cli' | 'grok-build' | AntigravityCliFramework,
   instarRoot: string,
+  agySlotHome: string | null = null,
 ): Promise<string> {
   const backendFile = path.join(os.homedir(), '.instar', 'secrets', 'backend.json');
 
@@ -502,15 +746,22 @@ async function ensureSecretBackend(
           `Read ${secretSkillPath} and follow its instructions to configure a secret backend for this user.`,
         ]
       : ['--dangerously-skip-permissions', '/secret-setup'];
-  const child = spawn(binaryPath, secretArgs, {
-    cwd: instarRoot,
-    stdio: 'inherit',
-  });
+  if (framework === ANTIGRAVITY_CLI_FRAMEWORK) {
+    // Interactive agy session reading the same skill file (agy-driver.ts).
+    const { buildAgySecretSetupLaunch, runAgyInteractive } = await import('./setup-wizard/agy-driver.js');
+    if (!agySlotHome) throw new Error('the Antigravity setup session needs its signed-in account home (pre-wizard step)');
+    await runAgyInteractive(buildAgySecretSetupLaunch(binaryPath, instarRoot, agySlotHome));
+  } else {
+    const child = spawn(binaryPath, secretArgs, {
+      cwd: instarRoot,
+      stdio: 'inherit',
+    });
 
-  await new Promise<void>((resolve) => {
-    child.on('close', () => resolve());
-    child.on('error', () => resolve());
-  });
+    await new Promise<void>((resolve) => {
+      child.on('close', () => resolve());
+      child.on('error', () => resolve());
+    });
+  }
 
   // Verify the micro-session did its job — backend.json must exist now
   if (fs.existsSync(backendFile)) {
