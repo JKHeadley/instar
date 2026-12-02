@@ -4,6 +4,8 @@
  * receiver's relayFromMachine and answers with a real signed ack/nack.
  */
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import { generateKeyPairSync as genTestKeyPair } from 'node:crypto';
+const TEST_SIGNING_KEY = genTestKeyPair('ed25519').privateKey.export({ type: 'pkcs8', format: 'pem' }).toString();
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
@@ -13,7 +15,9 @@ import { MessageStore } from '../../src/messaging/MessageStore.js';
 import { MessageDelivery } from '../../src/messaging/MessageDelivery.js';
 import { MessageFormatter } from '../../src/messaging/MessageFormatter.js';
 import { CrossMachineRelayQueue } from '../../src/messaging/CrossMachineRelayQueue.js';
-import { signRelayAnswer, verifyRelayAnswer } from '../../src/server/machineAuth.js';
+import { signRelayAnswer, verifyRelayAnswer, sequenceRefusalMessage, MACHINE_AUTH_SEQUENCE_REFUSAL_HEADER, MACHINE_AUTH_LAST_SEEN_HEADER, __resetPeerFloors } from '../../src/server/machineAuth.js';
+import { sign as signWithKey } from '../../src/core/MachineIdentity.js';
+import nodeCrypto from 'node:crypto';
 import { resolveSessionTarget } from '../../src/messaging/sessionAddressResolver.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 import type { MessageEnvelope } from '../../src/messaging/types.js';
@@ -99,6 +103,27 @@ describe('cross-machine relay (PR-B)', () => {
 
   const until = async (f: () => Promise<boolean>) => { for (let i = 0; i < 100; i++) { if (await f()) return; await new Promise((r) => setTimeout(r, 10)); } };
 
+  it('relayToMachine retries a signed sequence refusal once, and an unsigned 403 still fails (anti-replay §2.5 row 20)', async () => {
+    __resetPeerFloors();
+    const env = { message: { id: 'm-direct', to: { agent: 'echo', session: 'echo-worker', machine: B } }, transport: { relayChain: [] }, delivery: {} } as any as MessageEnvelope;
+    const calls: string[] = [];
+    const refusal = (init: RequestInit) => {
+      const h = init.headers as Record<string, string>;
+      const lastSeen = Number(h['X-Sequence']) + 1_000;
+      const msg = sequenceRefusalMessage({ receiverMachineId: B, senderMachineId: A, refusedNonce: h['X-Nonce'],
+        bodyHash: nodeCrypto.createHash('sha256').update(String(init.body)).digest('hex'), refusedSequence: Number(h['X-Sequence']), lastSeen });
+      return new Response('{}', { status: 403, headers: { [MACHINE_AUTH_SEQUENCE_REFUSAL_HEADER]: `${B}.${signWithKey(msg, K[B].privatePem)}`, [MACHINE_AUTH_LAST_SEEN_HEADER]: String(lastSeen) } });
+    };
+    vi.stubGlobal('fetch', async (_u: string, init: RequestInit) => { calls.push((init.headers as Record<string, string>)['X-Nonce']); return calls.length === 1 ? refusal(init) : new Response('{}', { status: 200 }); });
+    expect(await (routerA as any).relayToMachine(env, 'http://b.test')).toBe(true);
+    expect(calls).toHaveLength(2); expect(calls[1]).not.toBe(calls[0]);
+    calls.length = 0;
+    vi.stubGlobal('fetch', async (_u: string, init: RequestInit) => { calls.push((init.headers as Record<string, string>)['X-Nonce']); return new Response('{}', { status: 403 }); });
+    expect(await (routerA as any).relayToMachine(env, 'http://b.test')).toBe(false);
+    expect(calls).toHaveLength(1);
+    vi.unstubAllGlobals();
+  });
+
   it('a session message to another machine is acked (signed), stored there, and typed into the session', async () => {
     const res = await routerA.send({ agent: 'echo', session: 'echo-lead', machine: A }, { agent: 'echo', session: 'echo-worker', machine: B }, 'handoff', 'medium', 'S', 'Body');
     expect(res.phase).toBe('relaying');
@@ -109,6 +134,29 @@ describe('cross-machine relay (PR-B)', () => {
     const onB = await storeB.get(res.messageId);
     expect(onB!.delivery.phase).toBe('delivered');
     expect(onB!.delivery.deliveryPending).toBe(false);
+  });
+
+  it('a signed relay ack marks the sender copy relayedTo; an archived id is still a duplicate on the receiver', async () => {
+    const res = await routerA.send({ agent: 'echo', session: 'echo-lead', machine: A }, { agent: 'echo', session: 'echo-worker', machine: B }, 'handoff', 'medium', 'S', 'Body');
+    await until(async () => (await storeA.get(res.messageId))?.delivery.phase === 'received');
+    expect((await storeA.get(res.messageId))!.delivery.relayedTo?.machine).toBe(B);
+    await until(async () => (await storeB.get(res.messageId))?.delivery.phase === 'delivered');
+    const env = (await storeB.get(res.messageId))!;
+    await storeB.archiveEnded(res.messageId, 'TTL reached after delivery');
+    expect(await storeB.get(res.messageId)).toBeNull();
+    expect(await routerB.relayFromMachine(structuredClone(env), A)).toEqual({ outcome: 'duplicate' });
+    expect((await routerB.getMessage(res.messageId))!.delivery.phase).toBe('delivered');
+  });
+
+  it('a failure notice for a sender copy already archived as relayed moves it to dead-letter and tells the sender', async () => {
+    const res = await routerA.send({ agent: 'echo', session: 'echo-lead', machine: A }, { agent: 'echo', session: 'echo-worker', machine: B }, 'handoff', 'medium', 'S', 'Body');
+    await until(async () => (await storeA.get(res.messageId))?.delivery.phase === 'received');
+    await storeA.archiveEnded(res.messageId, 'TTL reached after a signed relay ack');
+    const notice = { message: { id: 'n1', type: 'delivery-notice', body: JSON.stringify({ aboutMessageId: res.messageId, reason: 'session gone' }) } } as any;
+    await (routerA as any).applyRemoteNotice(notice, B);
+    expect(await storeA.isArchived(res.messageId)).toBe(false);
+    expect(fs.existsSync(path.join(dirA, 'dead-letter', `${res.messageId}.json`))).toBe(true);
+    expect(failuresA.length).toBe(1);
   });
 
   it('a stopped role on the receiver fails there and the origin envelope becomes failed via a signed notice', async () => {
@@ -164,13 +212,59 @@ describe('CrossMachineRelayQueue one pass', () => {
       localMachine: 'm_s',
       addressesFor: () => answers.map((_, n) => `http://addr${n}`),
       resignForAttempt: () => {},
-      signRequestHeaders: () => ({ 'X-Nonce': `nonce${i}` }),
+      signingKeyPem: TEST_SIGNING_KEY,
       peerPublicKey: () => kp.publicPem,
       onOutcome: async () => {},
-      fetchImpl: (async () => { const a = answers[i](`nonce${i}`); i++; if (a instanceof Error) throw a; return a; }) as any,
+      fetchImpl: (async (_u: string, init: RequestInit) => { const nonce = (init.headers as Record<string, string>)['X-Nonce']; const a = answers[i](nonce); i++; if (a instanceof Error) throw a; return a; }) as any,
     });
   };
   const signed = (nonce: string, code?: string) => { const a = { machineId: 'm_t', messageId: 'mid', reqNonce: nonce, ...(code ? { code } : {}) }; return { a, sig: signRelayAnswer(a, kp.privatePem) }; };
+
+  it('a signed sequence refusal is retried on the SAME address, and the ack must bind the retry nonce (anti-replay §2.5 row 19)', async () => {
+    __resetPeerFloors();
+    const nonces: string[] = [];
+    let i = 0;
+    const q = new CrossMachineRelayQueue({
+      localMachine: 'm_s', addressesFor: () => ['http://addr0', 'http://addr1'], resignForAttempt: () => {},
+      signingKeyPem: TEST_SIGNING_KEY, peerPublicKey: () => kp.publicPem, onOutcome: async () => {},
+      fetchImpl: (async (_u: string, init: RequestInit) => {
+        const h = init.headers as Record<string, string>; nonces.push(h['X-Nonce']);
+        if (i++ === 0) {
+          const lastSeen = Number(h['X-Sequence']) + 1_000;
+          const msg = sequenceRefusalMessage({ receiverMachineId: 'm_t', senderMachineId: 'm_s', refusedNonce: h['X-Nonce'],
+            bodyHash: nodeCrypto.createHash('sha256').update(String(init.body)).digest('hex'), refusedSequence: Number(h['X-Sequence']), lastSeen });
+          return new Response('{}', { status: 403, headers: { [MACHINE_AUTH_SEQUENCE_REFUSAL_HEADER]: `m_t.${signWithKey(msg, kp.privatePem)}`, [MACHINE_AUTH_LAST_SEEN_HEADER]: String(lastSeen) } });
+        }
+        const { a, sig } = signed(h['X-Nonce']);
+        return new Response(JSON.stringify({ ack: a, sig }), { status: 200 });
+      }) as any,
+    });
+    expect(await q.onePass(env())).toMatchObject({ kind: 'received', via: 'http://addr0' });
+    expect(nonces).toHaveLength(2);
+    expect(nonces[1]).not.toBe(nonces[0]);
+  });
+
+  it('an ack bound to the REFUSED first nonce does not verify after a retry', async () => {
+    __resetPeerFloors();
+    let first = ''; let i = 0;
+    const q = new CrossMachineRelayQueue({
+      localMachine: 'm_s', addressesFor: () => ['http://addr0'], resignForAttempt: () => {},
+      signingKeyPem: TEST_SIGNING_KEY, peerPublicKey: () => kp.publicPem, onOutcome: async () => {},
+      fetchImpl: (async (_u: string, init: RequestInit) => {
+        const h = init.headers as Record<string, string>;
+        if (i++ === 0) {
+          first = h['X-Nonce'];
+          const lastSeen = Number(h['X-Sequence']) + 1_000;
+          const msg = sequenceRefusalMessage({ receiverMachineId: 'm_t', senderMachineId: 'm_s', refusedNonce: h['X-Nonce'],
+            bodyHash: nodeCrypto.createHash('sha256').update(String(init.body)).digest('hex'), refusedSequence: Number(h['X-Sequence']), lastSeen });
+          return new Response('{}', { status: 403, headers: { [MACHINE_AUTH_SEQUENCE_REFUSAL_HEADER]: `m_t.${signWithKey(msg, kp.privatePem)}`, [MACHINE_AUTH_LAST_SEEN_HEADER]: String(lastSeen) } });
+        }
+        const { a, sig } = signed(first);
+        return new Response(JSON.stringify({ ack: a, sig }), { status: 200 });
+      }) as any,
+    });
+    expect((await q.onePass(env())).kind).not.toBe('received');
+  });
 
   it('unsigned 404, 502 and 530 move on; a verified ack ends the pass', async () => {
     const q = make([
@@ -202,7 +296,7 @@ describe('CrossMachineRelayQueue one pass', () => {
   });
 
   it('no address fails at once', async () => {
-    const q = new CrossMachineRelayQueue({ localMachine: 'm_s', addressesFor: () => [], resignForAttempt: () => {}, signRequestHeaders: () => ({}), peerPublicKey: () => null, onOutcome: async () => {} });
+    const q = new CrossMachineRelayQueue({ localMachine: 'm_s', addressesFor: () => [], resignForAttempt: () => {}, signingKeyPem: TEST_SIGNING_KEY, peerPublicKey: () => null, onOutcome: async () => {} });
     expect(await q.onePass(env())).toMatchObject({ kind: 'unreachable', reason: 'no usable address for m_t' });
   });
 
@@ -218,11 +312,11 @@ describe('CrossMachineRelayQueue one pass', () => {
 describe('PR-B second-pass fixes', () => {
   it('an envelope re-queued from disk is re-signed with relayChain = [local]', async () => {
     const q = new CrossMachineRelayQueue({
-      localMachine: 'm_s', addressesFor: () => [], resignForAttempt: () => {}, signRequestHeaders: () => ({}), peerPublicKey: () => null, onOutcome: async () => {},
+      localMachine: 'm_s', addressesFor: () => [], resignForAttempt: () => {}, signingKeyPem: TEST_SIGNING_KEY, peerPublicKey: () => null, onOutcome: async () => {},
     });
     expect(q).toBeTruthy();
     const src = fs.readFileSync(path.join(__dirname, '../../src/messaging/MessageRouter.ts'), 'utf8');
-    const resign = src.slice(src.indexOf('resignForAttempt: (env) => {'), src.indexOf('signRequestHeaders:'));
+    const resign = src.slice(src.indexOf('resignForAttempt: (env) => {'), src.indexOf('signingKeyPem: cm.signingKeyPem'));
     expect(resign).toMatch(/env\.transport\.relayChain = \[config\.localMachine\];/);
   });
 

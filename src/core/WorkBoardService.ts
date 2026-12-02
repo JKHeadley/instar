@@ -19,7 +19,7 @@ import type { HlcTimestamp } from './HybridLogicalClock.js';
 import {
   buildRecord, toFoldRecords, partitionRecords, foldCard, deriveStatus, laneFor, derivePickupCauses, foldPickups,
   materialHashOf, cardConversationKey, sameValue, sha256Hex, isCardId, isRecordId, mintRecordKey, isRestrictingTap, foldOrder, compareHlc, workCardRecordStoreSchema,
-  normalizeRequestText,
+  normalizeRequestText, isAgentInternalCard,
   MATERIAL_FIELDS, WORK_BOARD_STORE_KEY, CLOSE_AS, SCHEMA_MAX, GATE_ONLY_FIELDS, MAX_REFS, NOTE_EVENT_PREFIX,
   type UnionEntry, type FoldRecord, type CardFold, type CardStatus, type Lane, type PickupState, type TapAction,
   type WorkRecordType, type SystemRecordType, type By, type ApprovalPolicy, type DoneWhenItem, type CardLink, type Carrier, type Principal, type CardRef, type HoldLiftReason,
@@ -348,10 +348,10 @@ export class WorkBoardService {
     return !recs.some((r) => r.d.recordType === 'dispatched' && r.d.recovery === true && (r.d.outcome === 'injected' || r.d.outcome === 'spawned') && compareHlc(r.hlc, mark) > 0);
   }
 
-  lane(v: CardView, viewer: { isOwner: boolean; personKey: string | null }): Lane {
+  lane(v: CardView, viewer: { isOwner: boolean; personKey: string | null }, ownerStartDecision?: 'current' | 'absent'): Lane {
     // A stopped project app's serve card has nothing left to do in this build: it is settled, not waiting.
     if (!v.card.redacted && v.card.archives.length === 0 && this.isStoppedAppCard(v.card.cardId)) return 'done';
-    return laneFor(v.status, viewer.isOwner, v.card, viewer.personKey, v.capacityWaitSurfaced);
+    return laneFor(v.status, viewer.isOwner, v.card, viewer.personKey, v.capacityWaitSurfaced, ownerStartDecision);
   }
 
   /**
@@ -410,10 +410,10 @@ export class WorkBoardService {
     }
   }
 
-  /** The conversation keys of archived or removed cards (the conversation lists leave these out, §2). */
+  /** Default human discovery excludes internal work, archived cards and removed cards; history is retained. */
   hiddenConversationKeys(): Set<string> {
     const out = new Set<string>();
-    for (const [, v] of this.views) if (v.card.archives.length || v.card.redacted) out.add(v.card.conversationKey);
+    for (const [, v] of this.views) if (v.card.archives.length || v.card.redacted || isAgentInternalCard(v.card)) out.add(v.card.conversationKey);
     return out;
   }
 

@@ -11,6 +11,7 @@ import crypto from 'node:crypto';
 import { newApprovalCode, acceptanceStatement, isAcceptanceReply, parseApproveCommand, receiptApproves, renderRequestCard, DISCLOSURE,
   deviceApprovalDisclosure, SET_UP_APPROVALS_TEXT, UNKNOWN_OUTCOME_TEXT,
   type AdapterKind, type Receipt, type RequestRecord } from './accountPath.js';
+import { trustGrantProofSubject } from '../../data/effect-kinds.js';
 import { issueOperatorProofFromConsumedReceipt, proposalHashOf, type OperatorProof } from '../TrustRaiseGuard.js';
 import type { DeviceAcceptanceRecord, TrustChange, TrustJourneyStore } from './TrustJourneyStore.js';
 
@@ -108,7 +109,7 @@ export interface AccountPathDeps {
 /** The exact value a proof names for a change: the same shape the trust owners hash. */
 export function proofSubject(change: TrustChange): unknown {
   switch (change.kind) {
-    case 'trust-grant': return { kind: 'trust-grant', service: change.service, operation: change.operation, level: change.level };
+    case 'trust-grant': return trustGrantProofSubject(change.service, change.operation, change.level);
     case 'autonomy-profile': return { kind: 'autonomy-profile', from: change.from, to: change.to };
     case 'trust-recovery': return { kind: 'trust-recovery', incidentId: change.incidentId };
     default: return change;
@@ -122,7 +123,10 @@ export type ProposeResult =
   | { status: 'awaiting-acceptance' | 'sent'; requestId: string; code: string; expiresAt: string; deduped?: boolean; via?: 'chat' | 'device'; message?: string }
   | { status: 'undelivered'; message: string }
   | { status: 'not-recorded'; message: string }
-  | { status: 'too-large' | 'too-many-open' | 'too-many-undelivered' | 'withdrawn-recently'; message: string };
+  | { status: 'too-large' | 'too-many-open' | 'too-many-undelivered' | 'withdrawn-recently'; message: string }
+  /** SEC-162: a settings change asked on a machine that does not hold the lease. An approval is
+   *  consumed and applied on the holder, so it would change the holder's settings, not this machine's. */
+  | { status: 'other-machine'; message: string };
 
 /** The card's change lines may not exceed this (the card must fit whole in one message). */
 export const MAX_CARD_SUMMARY = 3000;
@@ -806,6 +810,34 @@ export class AccountPathService {
     } finally {
       this.inFlight.delete(req.requestId);
     }
+  }
+
+  /** Recognize a pending approval for a paired owner even while approval consent is unavailable. */
+  hasPendingOwnerDeviceApproval(deviceId: string, requestId: string, proposalHash: string): boolean {
+    const request = this.d.store.request(requestId);
+    const device = this.devices?.get(deviceId);
+    if (!device?.active || !device.keyFingerprint || !request || request.principal !== 'owner' ||
+      request.status !== 'open' || request.adapter !== 'device' || request.proposalHash !== proposalHash ||
+      !(new Date(request.expiresAt).getTime() > this.now().getTime()) ||
+      this.d.store.requestConsumedOrPending(requestId) || this.inFlight.has(requestId)) return false;
+    return this.verified(request).ok;
+  }
+
+  /** Read an exact, currently eligible disclosure for an already authenticated device. */
+  openDeviceApprovalDisclosure(deviceId: string, requestId: string):
+    { requestId: string; proposalHash: string; summary: string[] } | null {
+    if (!this.holds() || this.devices?.enabled?.() === false) return null;
+    const request = this.d.store.request(requestId);
+    const device = this.devices?.get(deviceId) ?? null;
+    const acceptance = this.d.store.deviceAcceptance(deviceId);
+    if (!request || request.status !== 'open' || request.adapter !== 'device' ||
+      new Date(request.expiresAt).getTime() <= this.now().getTime() ||
+      this.d.store.requestConsumedOrPending(requestId) || this.inFlight.has(requestId) ||
+      !acceptance || acceptance.principal !== request.principal || this.acceptanceMismatch(acceptance, device)) return null;
+
+    const verified = this.verified(request);
+    const summary = verified.ok ? appApprovalSummaryLines(verified.summary) : null;
+    return summary ? { requestId, proposalHash: request.proposalHash, summary } : null;
   }
 
   /**

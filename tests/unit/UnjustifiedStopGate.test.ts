@@ -285,7 +285,10 @@ describe('UnjustifiedStopGate — timing + fail-open', () => {
     expect(out.ok).toBe(false);
     if (!out.ok) {
       expect(out.failure.kind).toBe('llmUnavailable');
-      expect(out.failure.detail).toContain('network unreachable');
+      // The detail is reported off the machine, so it names a fixed error class, never the
+      // provider's message text (which can echo the evaluator prompt).
+      expect(out.failure.detail).toBe('provider call failed (class other)');
+      expect(out.failure.detail).not.toContain('network unreachable');
     }
   });
 });

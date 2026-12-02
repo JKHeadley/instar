@@ -147,6 +147,26 @@ describe('T4 cliVersionReader', () => {
     expect(settled, 'probe() is unbounded when execFile hangs').toBe('unknown');
   });
 
+  it('the real-server fixture opt-in extends both the child timeout and backstop', async () => {
+    const create = await load();
+    vi.useFakeTimers();
+    vi.stubEnv('INSTAR_TEST_JOB_LAUNCH_VERSION_PROBE_SCALE', '5');
+    try {
+      const execFile = vi.fn((_bin: string, _args: string[], _opts: ExecOpts) => new Promise<{ stdout: string }>(() => {}));
+      const reader = create(deps({ execFile }) as never);
+      let settled: string | undefined;
+      const probe = reader.probe('/bin/engine').then((version) => { settled = version; });
+      expect(execFile.mock.calls[0]?.[2].timeout).toBe(10_000);
+      await vi.advanceTimersByTimeAsync(12_499);
+      expect(settled).toBeUndefined();
+      await vi.advanceTimersByTimeAsync(1);
+      await probe;
+      expect(settled).toBe('unknown');
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
   it('a failure is NOT cached: the SAME reader probes again and succeeds', async () => {
     const execFile = vi.fn<(b: string, a: string[], o: ExecOpts) => Promise<{ stdout: string }>>()
       .mockRejectedValueOnce(Object.assign(new Error('boom'), { code: 1 }))

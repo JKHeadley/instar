@@ -1,0 +1,4 @@
+---
+title: "Temporary verified Threadline sends"
+---
+Single-machine agents get this route with the update. Pools stay on ordinary approvals until the owner approves the separate pooled risk decision. In a pool, request `threadline-pooled-standing.modify` at `log` through Trust Journey only when the owner wants to consider that risk. Use the peer's full verified fingerprint, an existing thread assigned to that peer, and `dispatch: "standing"` for ordinary text. The route checks the address, the current pairing and the recorded send policy again before submitting. It needs a fresh admission after a restart. Use the ordinary approval path for an unknown peer or a reply that requires an inbound message ID. An operator can set `INSTAR_THREADLINE_PAIRED_SEND_HOTFIX=0` and restart the serving process to turn it off.

@@ -1,0 +1,20 @@
+{
+  "version": 2,
+  "slug": "project-topic-creation",
+  "sessionId": "c52a2b7a-4f50-4cbb-b308-2d61f4658be8",
+  "timestamp": "2026-11-30T01:48:09.280Z",
+  "artifactPath": "upgrades/side-effects/project-topic-creation.md",
+  "artifactSha256": "9e3124e54b1671ec36ea435fa5a4c9e624a15347cf14d9d1a3b924aefe1012f2",
+  "coveredFiles": [
+    "docs/specs/project-topic-creation.eli16.md",
+    "src/server/routes.ts",
+    "upgrades/side-effects/project-topic-creation.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Wording-only fix: two recovery messages on the opt-in project-topic route render the topic id through topicRef so the topic-ref ratchet passes; a revert fully undoes it",
+  "eli16Path": "docs/specs/project-topic-creation.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/project-topic-creation.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

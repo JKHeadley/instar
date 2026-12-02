@@ -4,6 +4,7 @@ import { vi } from 'vitest';
 import { SessionManager } from '../../src/core/SessionManager.js';
 import type { InboundDeliveryStore } from '../../src/core/InboundDeliveryStore.js';
 import { createTempProject } from './setup.js';
+import { isCodexFollowupTerminalInstalled, registerCodexFollowupTerminal } from './codexFollowupTerminal.js';
 
 /** Real state, SQLite journal and account transcript; only the terminal boundary is a fixture. */
 export function codexFollowupFixture() {
@@ -16,6 +17,14 @@ export function codexFollowupFixture() {
   fs.writeFileSync(envFile, `CODEX_HOME=${accountHome}\n`);
   const tmux = path.join(project.dir, 'fixture-tmux');
   fs.writeFileSync(tmux, '#!/bin/sh\nif [ "$1" = show-environment ] && [ "$2" = -t ] && [ "$3" = =pooled-session ]; then\ncase "$4" in\nCODEX_HOME) value=$(cat "$(dirname "$0")/runtime-env"); case "$value" in\n!missing) echo "unknown variable: CODEX_HOME" >&2; exit 1 ;;\n!error) echo "server unavailable" >&2; exit 2 ;;\n*) printf "%s\\n" "$value" ;;\nesac ;;\nINSTAR_FRAMEWORK) echo INSTAR_FRAMEWORK=codex-cli ;;\n*) exit 2 ;;\nesac\nelse\nexit 2\nfi\n', { mode: 0o755 });
+  // The two synchronous environment reads are answered in-process (see
+  // codexFollowupTerminal.ts); a consumer without the module mock would run the
+  // timing-sensitive subprocess path, so it is refused here instead.
+  if (!isCodexFollowupTerminalInstalled()) {
+    project.cleanup();
+    throw new Error("codexFollowupFixture requires vi.mock('node:child_process', ...) with withCodexFollowupTerminal in the test file");
+  }
+  const unregisterTerminal = registerCodexFollowupTerminal(tmux, 'pooled-session', envFile);
   const session = {
     id: 'pooled-session-id', name: 'pooled session', tmuxSession: 'pooled-session', status: 'running' as const,
     startedAt: new Date().toISOString(), framework: 'codex-cli' as const, claudeSessionId: 'native-rollout',
@@ -43,6 +52,6 @@ export function codexFollowupFixture() {
     return { manager, seam, paste, store: seam.inboundDeliveries };
   }
   return { project, accountHome, rollout, envFile, session, boot,
-    cleanup() { for (const m of managers) { m.stopMonitoring(); (m as unknown as { inboundDeliveries: InboundDeliveryStore }).inboundDeliveries.close(); } project.cleanup(); },
+    cleanup() { unregisterTerminal(); for (const m of managers) { m.stopMonitoring(); (m as unknown as { inboundDeliveries: InboundDeliveryStore }).inboundDeliveries.close(); } project.cleanup(); },
   };
 }

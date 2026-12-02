@@ -28,7 +28,8 @@ describe('custom project apps wiring', () => {
   it('server.ts registers the kind, forces its store on with custom apps, builds the real source and the sandbox, and invalidates and settles on commits', () => {
     const src = read('src/commands/server.ts');
     expect(src).toContain('replicatedKindRegistry.register(PROJECT_APP_BLOB_KIND_REGISTRATION)');
-    expect(src).toContain('if (_projectAppsCustomOn) s = { ...s, projectAppBlobs: { enabled: true } };');
+    expect(read('src/core/resolveStateSyncStores.ts')).toContain('if (_projectAppsCustomOn) s = { ...s, projectAppBlobs: { enabled: true } };');
+    expect(src.slice(src.indexOf('= resolveFinalStateSyncStores({'), src.indexOf('});', src.indexOf('= resolveFinalStateSyncStores({')))).toContain('_projectAppsCustomOn');
     expect(src).toContain('_projectAppCustom = new ProjectAppCustomSource({');
     expect(src).toContain('_projectAppSandbox = new ProjectAppSandbox({ source: paCustom, hmacSecret: () => paCustom.hmacSecret() });');
     expect(src).toContain('workBoardUnion: () => _workBoardRuntime?.svc.entries() ?? []');

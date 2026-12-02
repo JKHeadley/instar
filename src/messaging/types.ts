@@ -167,6 +167,11 @@ export interface DeliveryState {
   /** §C: a sender notice is waiting in its 60s group / has been sent. */
   noticePending?: boolean;
   noticeSentAt?: string;
+  /**
+   * The sender's copy: the receiving machine acknowledged this message with a signed relay ack.
+   * Delivery from there is the receiver's; at expiry this copy is archived as relayed, not dead-lettered.
+   */
+  relayedTo?: { machine: string; via: string; at: string };
 }
 
 /** Per-recipient broadcast tracking */
@@ -447,6 +452,16 @@ export interface SendResult {
   threadId?: string;
   /** Current delivery phase */
   phase: DeliveryPhase;
+  /**
+   * Cross-machine outcome honesty (messages-send-cross-machine-honest): true
+   * once the target machine accepted the envelope (phase received or later),
+   * false otherwise. Absent on same-machine sends.
+   */
+  delivered?: boolean;
+  /** Why delivery failed (phase 'failed'), in the router's own words. */
+  failureReason?: string;
+  /** One plain-language sentence a session can relay as-is when delivery failed. */
+  notice?: string;
 }
 
 /** Filter options for inbox/outbox queries */
@@ -505,6 +520,17 @@ export interface MessagingConfig {
 
 // ── Store Interface ────────────────────────────────────────────────
 
+/** The latest recorded delivery in transition order. */
+export function getLastDeliveredAt(delivery: Pick<DeliveryState, 'transitions'>): string | undefined {
+  return delivery.transitions?.filter(transition => transition.to === 'delivered').at(-1)?.at;
+}
+
+/** Metadata used to find retry candidates before reloading the authoritative envelope. */
+export interface RetryInboxEntry {
+  message: Pick<AgentMessage, 'id' | 'createdAt' | 'ttlMinutes' | 'type'>;
+  delivery: Pick<DeliveryState, 'phase' | 'expiresAt'> & { lastDeliveredAt: string | undefined };
+}
+
 /** Interface for the message persistence layer */
 export interface IMessageStore {
   /** Initialize the store (create dirs, rebuild indexes) */
@@ -533,11 +559,22 @@ export interface IMessageStore {
   /** Query inbox messages with filters */
   queryInbox(agentName: string, filter?: MessageFilter): Promise<MessageEnvelope[]>;
 
+  /** Read retry metadata without reopening unchanged envelopes when supported. */
+  queryRetryInbox?(agentName: string): Promise<RetryInboxEntry[]>;
+
   /** Query outbox messages with filters */
   queryOutbox(agentName: string, filter?: MessageFilter): Promise<MessageEnvelope[]>;
 
   /** Move a message to the dead-letter queue */
   deadLetter(messageId: string, reason: string): Promise<void>;
+  /** Move a message whose life ended normally (delivered, or relayed with a signed ack) to the archive. */
+  archiveEnded?(messageId: string, reason: string): Promise<void>;
+  /** Whether a message id was archived by archiveEnded. */
+  isArchived?(messageId: string): Promise<boolean>;
+  /** Read an archived message, or null. */
+  getArchived?(messageId: string): Promise<MessageEnvelope | null>;
+  /** Move an archived copy to dead-letter as failed (a late failure notice). */
+  deadLetterArchived?(messageId: string, reason: string): Promise<boolean>;
 
   /** Query dead-lettered messages with optional filters */
   queryDeadLetters(filter?: MessageFilter): Promise<MessageEnvelope[]>;

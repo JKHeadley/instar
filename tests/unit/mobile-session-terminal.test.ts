@@ -54,11 +54,14 @@ describe('DEVICE_ALLOWLIST: session output and input', () => {
     const named: Array<[string, string]> = [
       ['GET', '/sessions/a/output'],
       ['POST', '/sessions/a/input'],
+      ['GET', '/mobile/chat/app/22222222-2222-4222-8222-222222222222/attachments'],
+      ['GET', '/mobile/chat/app/22222222-2222-4222-8222-222222222222/attachments/' + 'a'.repeat(64) + '/content'],
       // Conversations' exact additive owner-only route families. Functional
       // signature/ledger and owner refusal are covered by graph HTTP tests.
       ['GET', '/mobile/conversation-graph/roots'],
       ['GET', '/mobile/conversation-graph/nodes/e30'],
       ['GET', '/mobile/conversation-graph/nodes/e30/destinations'],
+      ['GET', '/mobile/conversation-graph/tree'],
       ['GET', '/mobile/conversation-graph/pending'],
       ['GET', '/mobile/conversation-graph/changes/request-1234'],
       ['GET', '/mobile/conversation-graph/erasures/erasev1_12345678'],
@@ -115,6 +118,7 @@ describe('DEVICE_ALLOWLIST: session output and input', () => {
       ['GET', '/mobile/sessions/new-options'],
       ['GET', '/mobile/sessions/history'],
       // The owner's signed app device can preview and import personal history and confirm facts.
+      ['GET', '/mobile/imported-history/capabilities'],
       ['GET', '/mobile/imported-history/conversations'],
       ['GET', '/mobile/imported-history/projects'],
       ['GET', '/mobile/imported-history/conversations/imported:claude:chat-123'],
@@ -207,6 +211,20 @@ describe('DEVICE_ALLOWLIST: session output and input', () => {
       ['POST', '/mobile/work/projects/finish'],
       // The owner removes a member's computer from People (member-browser-any-computer follow-up).
       ['POST', '/mobile/team/people/u_0123/computers/d_0123/forget'],
+      // The owner's approver enrollment, grant, and revocation routes (identity-security piece 3a).
+      ['POST', '/mobile/approver/first'],
+      ['POST', '/mobile/approver/first/confirm'],
+      ['POST', '/mobile/approver/first/sign'],
+      ['POST', '/mobile/approver/request'],
+      ['POST', '/mobile/approver/lookup'],
+      ['POST', '/mobile/approver/grant/draft'],
+      ['POST', '/mobile/approver/grant/sign'],
+      ['POST', '/mobile/approver/revoke/draft'],
+      ['POST', '/mobile/approver/revoke/sign'],
+      ['POST', '/mobile/approver/requests/00000000-0000-4000-8000-000000000000/decline'],
+      ['DELETE', '/mobile/approver/request'],
+      ['GET', '/mobile/approver/requests'],
+      ['GET', '/mobile/approvers'],
     ];
     const ownerOnly = DEVICE_ALLOWLIST.filter((r) => r.ownerOnly);
     for (const [method, p] of named) expect(ownerOnly.filter((r) => r.method === method && r.re.test(p)), `${method} ${p}`).toHaveLength(1);
