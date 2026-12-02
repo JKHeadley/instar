@@ -39,6 +39,11 @@ export function authorshipOfRows(rows: ReadonlyArray<AuthoredRow>, ownerUserId: 
   return 'agent'; // no people's rows at all: only the agent's own text
 }
 
+/** The same read with the owner id from a callback; an unreadable owner or row means an unknown author. */
+export function authorshipOfRowsWithOwner(rows: ReadonlyArray<AuthoredRow>, ownerUserId: () => number | undefined): TextAuthorship | undefined {
+  try { return authorshipOfRows(rows, ownerUserId()); } catch { return undefined; /* @silent-fallback-ok — unknown author, the stricter reading */ }
+}
+
 /**
  * Round-9 P15: for an AGENT REPLY, any third-party or tool-fetched content in
  * that turn sends the reply to the deterministic floor. A turn counts as clean

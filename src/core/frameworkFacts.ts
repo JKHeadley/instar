@@ -43,6 +43,7 @@ export const FRAMEWORK_ALIASES: Readonly<Record<string, IntelligenceFramework>> 
   'grok': 'grok-build',
   'grok-build': 'grok-build',
   'agy': 'antigravity-cli',
+  'antigravity': 'antigravity-cli',
   'antigravity-cli': 'antigravity-cli',
 };
 

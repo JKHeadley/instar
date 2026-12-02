@@ -428,6 +428,37 @@ no one's text.
 
 ---
 
+### 7e. The first full unit read of the merged tree (12 files)
+
+The full unit lane on the merge with main found 12 failing files. All were fixed in code, and the
+coverage tests were made complete for antigravity-cli:
+- **Server error response:** `POST /internal-gemini/verify-tier` returns its error through
+  `operatorError`, per the storage-error ratchet.
+- **Topic labels:** the two `[telegram→session]` capacity-wait labels use `topicRef`, per the
+  topic-ref ratchet.
+- **Child-process input:** the agy sign-in tmux exec and the pre-wizard code buffer guard their
+  child's stdin with `guardChildStdin`.
+- **Slack resume:** the Slack spawn catch puts the resume entry back once, before it branches, with
+  the same behaviour; the slack-refused-hold wiring pin is unchanged.
+- **Unknown-author catch:** it moves from `TopicSummarizer` into `authorshipOfRowsWithOwner` in
+  `textAuthorship.ts`. This way the summarizer's LLM callsite stays an honest reviewed-advisory entry
+  in no-silent-llm-fallback.
+- **Internal Codex account pin:** the internal-codex-account-room wiring pin now names the
+  `CODEX_CLI_FRAMEWORK` constant, because the framework-name ratchet holds at 1109.
+- **Short alias:** `antigravity` resolves to `antigravity-cli` in `FRAMEWORK_ALIASES`, alongside `agy`. framework-list-drift's
+  one-short-form-per-framework count names `agy` as the single listed extra short form, and the test compares the exact short-form map, so a missing pair or any unlisted copy fails.
+- **Process needle:** agy's process grep needle is `[a]ntigravity`, a single token. The `agy`
+  wrapper execs `antigravity` at once, and a bare `[a]gy` would match unrelated command lines.
+- **Spinner glyphs:** agy's live-activity pattern recognizes the shared braille spinner, so a test
+  runner waiting in an agy pane reads as busy.
+- **Coverage test lists:** the lists that enumerate every supported framework include
+  `antigravity-cli`. The arg-rendering matrix gains an agy stub binary, and it pins the EXACT
+  shell-wrapper shape: interactive `set -- '<bin>' …; exec /usr/bin/env -i "$@"`; headless, the agy
+  job wrapper script running `"$@" < "$0"`, with the prompt file at argv[3] and the binary at argv[4]
+  (Identity's correction: the binary must be the exec target, not just an argument).
+
+---
+
 ## 8. Rollback cost
 
 - **Turning it off:** removing `antigravity-cli` from `enabledFrameworks` stops the reader and

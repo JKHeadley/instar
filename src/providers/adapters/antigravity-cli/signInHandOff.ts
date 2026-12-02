@@ -22,6 +22,7 @@
 
 import { execFile as _execFile } from 'node:child_process';
 import { agyEnvAllowlist, agyIsolatedExecLine, filterAgyEnv } from './transport/agyEnvIsolation.js';
+import { guardChildStdin } from '../../../core/pipeErrorGuard.js';
 
 export const AGY_SIGNIN_HELPER_PREFIX = 'agy-signin-';
 export const AGY_SIGNIN_HELPER_MAX_MINUTES = 20;
@@ -263,6 +264,7 @@ export type AgyTmuxExec = (args: readonly string[], stdin?: string) => Promise<s
 function defaultTmuxExec(tmuxPath: string): AgyTmuxExec {
   return (args, stdin) => new Promise((resolve, reject) => {
     const child = _execFile(tmuxPath, [...args], { timeout: 15_000, maxBuffer: 4 * 1024 * 1024 }, (err, stdout) => (err ? reject(err) : resolve(String(stdout))));
+    guardChildStdin(child.stdin, 'agy sign-in tmux');
     if (stdin !== undefined) child.stdin?.end(stdin);
     else child.stdin?.end();
   });

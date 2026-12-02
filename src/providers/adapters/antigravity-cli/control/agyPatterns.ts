@@ -48,12 +48,22 @@ export const AGY_SPINNER_GLYPHS = ['⣾', '⣽', '⣻', '⢿', '⡿', '⣟', '�
 const SPINNER_CLASS = '[⣾⣽⣻⢿⡿⣟⣯⣷]';
 
 /**
+ * The 10-frame braille spinner every other framework's liveActivity accepts.
+ * agy itself never paints it, but tools run INSIDE an agy pane do — notably the
+ * test runner's wait line (tests/setup/test-runner-semaphore.globalSetup.ts
+ * WAIT_SPINNER, ship gate §2.10). Without it, a pane waiting for a test slot
+ * would read as positively idle and could be reaped mid-run.
+ */
+const SHARED_SPINNER_CLASS = '[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏]';
+
+/**
  * LIVE-generation markers only — present while a turn runs, gone the moment
- * it ends: the spinner, the transient status words, and a tool row still in
+ * it ends: the spinner (agy's own, plus the shared 10-frame set a tool in the
+ * pane may print), the transient status words, and a tool row still in
  * its `○ Running (` state (it becomes `● Ran (` when done).
  */
 export const AGY_LIVE_ACTIVITY_RE = new RegExp(
-  `${SPINNER_CLASS}|\\b(?:Generating|Thinking|Running command|Running tool)\\.\\.\\.|^\\s*○ Running \\(`,
+  `${SPINNER_CLASS}|${SHARED_SPINNER_CLASS}|\\b(?:Generating|Thinking|Running command|Running tool)\\.\\.\\.|^\\s*○ Running \\(`,
   'm',
 );
 
@@ -119,7 +129,12 @@ export const AGY_PROMPT_SIGNATURES_LINE =
 /** Process-signal content for frameworkProcessSignals (the wrapper execs the cask binary). */
 export const AGY_PROCESS_SIGNAL = {
   displayName: 'Antigravity',
-  psGrepNeedle: '[a]ntigravity|[a]gy',
+  // ONE bracket-escaped token (frameworkProcessSignals contract: `[x]rest`).
+  // The live session process is the cask's `antigravity` binary (the `agy`
+  // wrapper execs it at once), so `[a]ntigravity` finds every running session;
+  // a bare `[a]gy` would also hit any command line containing "agy" as a
+  // substring. binaryPattern below still accepts both names.
+  psGrepNeedle: '[a]ntigravity',
   binaryPattern: /(^|\/)(antigravity|agy)(\s|$)/,
   /** Not interactive sessions: the desktop IDE, and agy's own server/daemon subcommands. */
   exclusionSubstrings: [

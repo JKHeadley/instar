@@ -14,7 +14,7 @@
  * Haiku tier for cost efficiency — summaries don't need deep reasoning.
  */
 
-import { authorshipOfRows, type TextAuthorship } from '../core/textAuthorship.js';
+import { authorshipOfRowsWithOwner, type TextAuthorship } from '../core/textAuthorship.js';
 import { topicRef } from '../messaging/shared/topicRef.js';
 import type { IntelligenceProvider } from '../core/types.js';
 import type { TopicMemory, TopicMessage } from './TopicMemory.js';
@@ -221,10 +221,9 @@ export class TopicSummarizer {
     const messagesToProcess = newMessages.slice(-this.config.maxMessagesPerPrompt);
     const meta = this.topicMemory.getTopicMeta(topicId);
 
-    let authorship: TextAuthorship | undefined;
-    if (this.ownerUserId) {
-      try { authorship = authorshipOfRows(messagesToProcess, this.ownerUserId()); } catch { authorship = undefined; /* @silent-fallback-ok — unknown author */ }
-    }
+    const authorship: TextAuthorship | undefined = this.ownerUserId
+      ? authorshipOfRowsWithOwner(messagesToProcess, this.ownerUserId)
+      : undefined;
     const prompt = buildSummaryPrompt(
       messagesToProcess,
       existingSummary?.summary ?? null,

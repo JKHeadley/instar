@@ -41,6 +41,7 @@ import { checkAgyBinarySignature } from '../../providers/adapters/antigravity-cl
 import { resolveAgyHome, resolveAgySlotFolder, agyHomeIsSignedIn, type AgyHomePurpose } from '../../providers/adapters/antigravity-cli/config.js';
 import { ensureAgySlotFolder } from '../../providers/adapters/antigravity-cli/slotFolder.js';
 import { runAgyCliSignIn, type AgyCliSignInPorts, type AgyCodeOutcome } from '../../providers/adapters/antigravity-cli/signInHandOff.js';
+import { guardChildStdin } from '../../core/pipeErrorGuard.js';
 
 export type AgyPreWizardStep = 'signature' | 'quarantine' | 'google-profile' | 'slot-signin';
 
@@ -191,6 +192,7 @@ export function makeAgyPreWizardPorts(deps: {
             const child = spawn('tmux', ['load-buffer', '-b', `${name}-code`, '-'], { stdio: ['pipe', 'ignore', 'ignore'] });
             child.on('error', reject);
             child.on('close', (code) => (code === 0 ? resolve() : reject(new Error('the code could not be passed to the sign-in pane'))));
+            guardChildStdin(child.stdin, 'agy sign-in code buffer');
             child.stdin.end(text);
           });
           await tmux(['paste-buffer', '-d', '-b', `${name}-code`, '-t', `=${name}:`]);

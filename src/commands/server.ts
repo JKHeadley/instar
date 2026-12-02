@@ -3882,7 +3882,7 @@ export function wireTelegramRouting(
           sessionTextFor().then((sessionText) => respawnSessionForTopic(sessionManager, telegram, targetSession, topicId, sessionText, topicMemory, resolvedUser ?? undefined, undefined, { quietAfterRespawn: true, ...liveFirstMessageLabel() }))
             .then(() => confirmLocalSessionPoolClaim())
             .catch(async (err) => {
-              if (await agyWiring.agyHeldInCapacityWait(err, `[telegram→session] topic ${topicId}`)) return;
+              if (await agyWiring.agyHeldInCapacityWait(err, `[telegram→session] ${topicRef(topicId)}`)) return;
               console.error(`[telegram→session] Respawn failed:`, err);
               // G1 "Agent Is Always Reachable" corollary (2): no silent resource
               // rejection. On a restart failure, hand the user WHY + a pointer to the
@@ -3986,7 +3986,7 @@ export function wireTelegramRouting(
         console.log(`[telegram→session] Auto-spawned "${newSessionName}" for topic ${topicId}`);
       }).catch(async (err) => {
         // D92: held in an Antigravity capacity wait = no custody copy and no cold-start reply.
-        if (await agyWiring.agyHeldInCapacityWait(err, `[telegram→session] topic ${topicId}`)) return;
+        if (await agyWiring.agyHeldInCapacityWait(err, `[telegram→session] ${topicRef(topicId)}`)) return;
         console.error(`[telegram→session] Auto-spawn failed:`, err);
         // trustworthy-machine-load C1/C2 (enforce mode): an admission refusal is
         // DEFERRAL, not failure — take durable custody of the message when the
@@ -12535,11 +12535,12 @@ export async function startServer(options: StartOptions): Promise<void> {
             restoreResume();
             return 'refused';
           } catch (err) {
+            // Either way the conversation's resume entry goes back, so a later start resumes it.
+            restoreResume();
             // D92: held in an Antigravity capacity wait (replayed when the wall lifts): custody, no second hold.
-            if (await agyWiring.agyHeldInCapacityWait(err, '[slack→session]')) { restoreResume(); return 'queued'; }
+            if (await agyWiring.agyHeldInCapacityWait(err, '[slack→session]')) return 'queued';
             console.error(`[slack] Session spawn failed: ${err instanceof Error ? err.message : err}`);
             _slackRetryableRefusals.set(message, 'the session failed to start');
-            restoreResume();
             return 'refused';
           } finally {
             const left = (_slackSpawningChannels.get(channelId) ?? 1) - 1;

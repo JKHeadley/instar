@@ -45002,7 +45002,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
   router.post('/internal-gemini/verify-tier', async (_req, res) => {
     if (!internalGeminiTierSource) { res.status(503).json({ code: 'internal-gemini-off' }); return; }
     try { res.json({ result: await internalGeminiTierSource.verify('repair') }); }
-    catch (err) { res.status(500).json({ code: 'internal-gemini-tier-check-failed', detail: err instanceof Error ? err.message : String(err) }); }
+    catch (err) { res.status(500).json({ code: 'internal-gemini-tier-check-failed', detail: operatorError(err, res.app?.locals?.stateDir) }); }
   });
 
   router.get('/internal-gemini/day-count', (_req, res) => {
