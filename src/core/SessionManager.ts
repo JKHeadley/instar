@@ -1,4 +1,5 @@
 import type { RoutineCodexPlacementContext } from './routineCodexPlacement.js';
+import { describeFailureSafely } from './safeErrorDetail.js';
 import { accountFrameworkMismatch, type AccountFrameworkLookup } from './accountFrameworkMatch.js';
 import { neutralizeTerminalControls, sanitizeTypedText } from './terminalControlBytes.js';
 import { resolveFrameworkModelDefault } from './frameworkModelDefaults.js';
@@ -10511,7 +10512,7 @@ rm()  { "${shimRunner}" rm  "$@"; }
       feature: 'SessionManager.paneWrite',
       primary: `Deliver ${label} to the session after its in-flight message submits`,
       fallback: 'The write was dropped after the caller had been told it was accepted',
-      reason: `Deferred ${label} failed: ${errMsg}`,
+      reason: `Deferred ${label} failed: ${describeFailureSafely(err)}`,
       impact: `A ${label} accepted for ${tmuxSession} did not reach it`,
     });
   }

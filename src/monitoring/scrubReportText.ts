@@ -217,24 +217,24 @@ function toText(input: unknown): string {
 export function scrubReportText(input: unknown, options: ScrubReportTextOptions = {}): ScrubReportTextResult {
   const original = toText(input);
   const maxChars = Math.max(40, options.maxChars ?? REPORT_REASON_MAX_CHARS);
-  const text = original.length > PRE_SLICE_CHARS ? original.slice(0, PRE_SLICE_CHARS) : original;
+  const boundedReport = original.length > PRE_SLICE_CHARS ? original.slice(0, PRE_SLICE_CHARS) : original;
 
   // ── 1 + 2. Cut at the first command marker or stack frame; keep fixed phrases.
-  const marker = COMMAND_MARKER.exec(text);
-  const frame = STACK_FRAME.exec(text);
-  let head = text;
+  const marker = COMMAND_MARKER.exec(boundedReport);
+  const frame = STACK_FRAME.exec(boundedReport);
+  let head = boundedReport;
   let suffix = '';
   let command = false;
   let stack = false;
   if (marker && (!frame || marker.index < frame.index)) {
     command = true;
-    head = text.slice(0, marker.index);
-    const kept = keptPhrases(text.slice(marker.index + marker[0].length));
+    head = boundedReport.slice(0, marker.index);
+    const kept = keptPhrases(boundedReport.slice(marker.index + marker[0].length));
     suffix = fitSuffix(`${marker[1]}: `, COMMAND_TEXT_REMOVED, kept, maxChars);
   } else if (frame) {
     stack = true;
-    head = text.slice(0, frame.index).replace(/[ \t\r\n]{1,64}$/, '');
-    const kept = keptPhrases(text.slice(frame.index));
+    head = boundedReport.slice(0, frame.index).replace(/[ \t\r\n]{1,64}$/, '');
+    const kept = keptPhrases(boundedReport.slice(frame.index));
     suffix = fitSuffix(head ? ' ' : '', STACK_TEXT_REMOVED, kept, maxChars);
   }
 

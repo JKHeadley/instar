@@ -16,6 +16,7 @@
  * waiting in place before lane 2/3, returns `requeue` — never an attempt.
  */
 
+import { describeFailureSafely } from '../core/safeErrorDetail.js';
 import crypto from 'node:crypto';
 import path from 'node:path';
 import { FailureEvidence, FAILURE_EVIDENCE_FILE } from './failureEvidence.js';
@@ -1717,7 +1718,7 @@ export async function runVerify(input: VerifyRunInput, seams: OrchestratorSeams)
         log: (event) => seams.log(event),
       });
     } catch (e) { /* @silent-fallback-ok: the step must never change the run's outcome; unmeasurable is the safe direction */
-      return { status: 'unmeasurable', added: [], left: [], reason: e instanceof Error ? e.message.slice(0, 200) : String(e) };
+      return { status: 'unmeasurable', added: [], left: [], reason: describeFailureSafely(e) };
     }
   }
 

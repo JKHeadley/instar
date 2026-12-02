@@ -1,4 +1,5 @@
 import { performance } from 'node:perf_hooks';
+import { describeFailureSafely } from '../core/safeErrorDetail.js';
 import { RingBuffer } from '../messaging/slack/RingBuffer.js';
 import { pendingUpdateRestartTarget, readRestartRequestFile, replaceRestartRequestFile, withRestartRequestFileAsync } from '../core/restartRequestFile.js';
 import { workBoardEnabled } from '../core/WorkCardStore.js';
@@ -2791,11 +2792,11 @@ export class AgentServer {
         });
         ensureApproverMigration(mp);
       } catch (err) {
-        DegradationReporter.getInstance().report({ feature: 'MobileApprover.migration', primary: 'keep the devices that approved before this update', fallback: 'no kept devices on this computer until the next start', reason: err instanceof Error ? err.message : String(err), impact: 'A device that approved before may be refused until the next restart.' });
+        DegradationReporter.getInstance().report({ feature: 'MobileApprover.migration', primary: 'keep the devices that approved before this update', fallback: 'no kept devices on this computer until the next start', reason: describeFailureSafely(err), impact: 'A device that approved before may be refused until the next restart.' });
       }
       setOwnerRecordApproverHooks({
         approverFacts: () => ({ unvouched: unvouchedOwnerDevices(mp).length, migratedAt: readApproverState(mp.deps.stateDir).migration?.at ?? null, retired: retiredKeyHashes(mp.deps.stateDir) }),
-        peerRetired: (hashes) => { try { mergeRetiredKeys(mp.deps.stateDir, hashes); } catch (err) { DegradationReporter.getInstance().report({ feature: 'MobileApprover.retired', primary: 'stop accepting approval keys another computer retired', fallback: 'this computer keeps its own retired list', reason: err instanceof Error ? err.message : String(err), impact: 'A device removed on another computer may still approve here.' }); } },
+        peerRetired: (hashes) => { try { mergeRetiredKeys(mp.deps.stateDir, hashes); } catch (err) { DegradationReporter.getInstance().report({ feature: 'MobileApprover.retired', primary: 'stop accepting approval keys another computer retired', fallback: 'this computer keeps its own retired list', reason: describeFailureSafely(err), impact: 'A device removed on another computer may still approve here.' }); } },
         claimLive: () => approverClaimLive(),
         peerMigrations: (earliest, allAnswered) => {
           const { dropped } = tightenApproverCutoff(mp, earliest, allAnswered);
@@ -2890,7 +2891,7 @@ export class AgentServer {
             const t = takeApproverRevokeTap(mp, nonce, true, (id) => {
               const at = new Date().toISOString();
               const d = mp.devices.get(id);
-              if (d && d.status !== 'revoked') { try { mp.keyLedger?.recordRevocation(d, at); } catch (err) { DegradationReporter.getInstance().report({ feature: 'MobilePairing.keyLedger', primary: 'record the revocation for every machine', fallback: 'boot reconciliation backfills it', reason: err instanceof Error ? err.message : String(err), impact: 'Other computers learn of the removal at their next start.' }); } }
+              if (d && d.status !== 'revoked') { try { mp.keyLedger?.recordRevocation(d, at); } catch (err) { DegradationReporter.getInstance().report({ feature: 'MobilePairing.keyLedger', primary: 'record the revocation for every machine', fallback: 'boot reconciliation backfills it', reason: describeFailureSafely(err), impact: 'Other computers learn of the removal at their next start.' }); } }
               return mp.devices.revoke(id, at);
             });
             return { outcome: 'other' as const, text: t.text };

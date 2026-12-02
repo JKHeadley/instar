@@ -9,3 +9,5 @@ Fixing 400 places one by one would take a long time and the next new one would l
 What already existed: the reporter, a shared password-and-key cleaner, and a separate cleaner used only on one internal path. What is new: the single cleaning step, a count per feature of how many reports needed cleaning (shown on the health page, so a leaking spot is easy to find), and a test that refuses any new place that builds a reason from a raw error message.
 
 What it does not do: it does not change reports already sent or stored, and an error that repeats a prompt without saying "Command failed:" is only limited by the 300-character cap. Undoing it is a one-line revert.
+
+As newer work was combined with the privacy filter, the scanner found more places where raw error details could still enter a reason field. The verification repair changes those fields to report short facts like a failure class or exit code. It keeps the original limit on allowed raw-error sites. The six focused test files passed, including the two checks that previously blocked the change.

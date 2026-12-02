@@ -78,3 +78,11 @@ tests/unit/report-choke-point.test.ts (includes "linear time on hostile input");
 
 - defectClass: `durable-output-secrets` (raw sensitive content written into a durable output); closure: guard. `tests/unit/report-reason-raw-error-ratchet.test.ts` refuses any new raw-error `reason:` site, and the runtime floor `scrubReportText` cleans every report at the one funnel.
 - defectClass: `unbounded-self-action`; closure: n/a. The change only scrubs report text in existing sinks. It adds no self-triggered action and does not change restart, delivery, or retry decisions.
+
+## December 2 verification repair
+
+The combination with main at `71a3820434` exposed 19 raw-error matches beyond the original list. The repair uses the existing structured failure description at affected callers. Two timeout reasons already returned fixed labels and now compute that result explicitly. The SleepWake reason and its adjacent context are formatted separately with the same behavior. The original 388-entry baseline and threshold stay in force. The scanner currently finds 386 sites, all covered by that baseline.
+
+The intent check also misread a report string as conversational input. Naming the bounded report value according to its role resolves that finding without changing the detector or the sanitizer's behavior. The diagnostic rewrite preserves the existing reason prefix used by wake reconciliation and leaves retry and decision outcomes intact. Raw diagnostic output in separate sink fields remains outside this repair.
+
+A fresh independent static review concurred on source tree `fe28672e`. The M5 then passed both ratchets and all 79 focused tests across six files. There is no new action authority, schema, or cross-machine state. A revert restores the prior diagnostic wording. Regular shared verification is still required.

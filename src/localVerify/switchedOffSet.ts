@@ -10,6 +10,8 @@
  * real seams (git archive from the bare clone, npm ci, vite-node with a 60-second deadline).
  */
 
+import { describeFailureSafely } from '../core/safeErrorDetail.js';
+
 export interface SwitchedOff {
   status: 'measured' | 'unmeasurable';
   added: string[];
@@ -33,10 +35,10 @@ export interface SwitchedOffDeps {
 /** One evaluation, re-measured once on a timeout or loader failure (§4). */
 async function withOneRetry(fn: () => Promise<EvalResult>, side: string, log?: SwitchedOffDeps['log']): Promise<EvalResult> {
   let r: EvalResult;
-  try { r = await fn(); } catch (e) { r = { ok: false, reason: `threw: ${e instanceof Error ? e.message : String(e)}`.slice(0, 200), retryable: true }; }
+  try { r = await fn(); } catch (e) { r = { ok: false, reason: `threw: ${describeFailureSafely(e)}`.slice(0, 200), retryable: true }; }
   if (r.ok || !r.retryable) return r;
   log?.({ event: 'switched-off-remeasure', side, reason: r.reason });
-  try { return await fn(); } catch (e) { return { ok: false, reason: `threw: ${e instanceof Error ? e.message : String(e)}`.slice(0, 200), retryable: false }; }
+  try { return await fn(); } catch (e) { return { ok: false, reason: `threw: ${describeFailureSafely(e)}`.slice(0, 200), retryable: false }; }
 }
 
 /** The keys a maturationUniverse() evaluation printed: one JSON array of strings on the last line. */

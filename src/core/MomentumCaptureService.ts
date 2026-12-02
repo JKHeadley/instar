@@ -21,6 +21,7 @@
  *    looks for a turn end since the wake: none means the wake is lost and the next attempt may go out, still
  *    under the same brakes. A refusal is recorded with its reason and retried no sooner than 30 minutes.
  */
+import { describeFailureSafely } from './safeErrorDetail.js';
 import type { LinkedProgressScope } from './ChiefOfStaffStore.js';
 import { foldProjectMomentum, type MomentumUnionEntry } from './ProjectMomentumFold.js';
 import type { MomentumUnionRead } from './ProjectMomentumUnion.js';
@@ -223,7 +224,7 @@ export class MomentumCaptureService {
       // was lost to a restart, an incomplete union or a failed write).
       if (f.verdict !== 'idle') return false;
       try { return foldProjectMomentum(k, read.entries, now).nodes.some((n) => (n.runnable && !n.heldByWait) || n.heldUnjudged); } catch (err) {
-        momentumDegradationReporter.report({ feature: 'ProjectMomentum.capture.dueKeys', primary: 'Fold the project to decide whether an idle project is due for re-assessment', fallback: 'Treat the project as not due this pass', reason: `project fold failed: ${err instanceof Error ? err.message : String(err)}`, impact: 'An idle project with runnable work is not re-assessed until its next turn end or a pass where the fold succeeds.' }, k);
+        momentumDegradationReporter.report({ feature: 'ProjectMomentum.capture.dueKeys', primary: 'Fold the project to decide whether an idle project is due for re-assessment', fallback: 'Treat the project as not due this pass', reason: `project fold failed: ${describeFailureSafely(err)}`, impact: 'An idle project with runnable work is not re-assessed until its next turn end or a pass where the fold succeeds.' }, k);
         return false;
       }
     }).sort();
@@ -258,7 +259,7 @@ export class MomentumCaptureService {
     const attemptAtStart = readAttempt();
     let rawCur: Map<string, string | null>;
     try { rawCur = await this.d.readFingerprints(rawIds); } catch (err) {
-      momentumDegradationReporter.report({ feature: 'ProjectMomentum.capture.fingerprints', primary: 'Read current fingerprints of the linked sources', fallback: 'Assess with no current fingerprints (every source reads as could-not-check)', reason: `fingerprint read failed: ${err instanceof Error ? err.message : String(err)}`, impact: 'This assessment cannot see progress on any linked source, so nodes read as unknown rather than progressed or stalled.' });
+      momentumDegradationReporter.report({ feature: 'ProjectMomentum.capture.fingerprints', primary: 'Read current fingerprints of the linked sources', fallback: 'Assess with no current fingerprints (every source reads as could-not-check)', reason: `fingerprint read failed: ${describeFailureSafely(err)}`, impact: 'This assessment cannot see progress on any linked source, so nodes read as unknown rather than progressed or stalled.' });
       rawCur = new Map();
     }
     const attemptAtEnd = readAttempt();
@@ -275,7 +276,7 @@ export class MomentumCaptureService {
     const ids = [...new Set([...linked.values()].flat())];
     let own: ReadonlySet<string> | null;
     try { own = this.d.ownLogins ? this.d.ownLogins() : new Set<string>(); } catch (err) {
-      momentumDegradationReporter.report({ feature: 'ProjectMomentum.capture.ownLogins', primary: 'Read the own logins of the agent to attribute source changes', fallback: 'Treat own logins as unknown', reason: `own-login read failed: ${err instanceof Error ? err.message : String(err)}`, impact: 'Source changes in this assessment are attributed as unknown, so they count as neither own progress nor outside activity.' });
+      momentumDegradationReporter.report({ feature: 'ProjectMomentum.capture.ownLogins', primary: 'Read the own logins of the agent to attribute source changes', fallback: 'Treat own logins as unknown', reason: `own-login read failed: ${describeFailureSafely(err)}`, impact: 'Source changes in this assessment are attributed as unknown, so they count as neither own progress nor outside activity.' });
       own = null;
     }
     // s12 §7: the sources whose change counted as this turn's progress, with their new fingerprints (open nodes only).
@@ -384,7 +385,7 @@ export class MomentumCaptureService {
     // An unreadable pause writes no stop-record either (§4.2, the same side the wake path takes).
     let paused = false;
     try { paused = this.d.isOwnerPaused?.(key) === true; } catch (err) {
-      momentumDegradationReporter.report({ feature: 'ProjectMomentum.capture.ownerPause', primary: 'Read whether the owner paused this project', fallback: 'Treat the project as paused (write no stop-record)', reason: `owner-pause read failed: ${err instanceof Error ? err.message : String(err)}`, impact: 'No stall episode is opened for this project this pass, so a real stall waits for a later assessment.' });
+      momentumDegradationReporter.report({ feature: 'ProjectMomentum.capture.ownerPause', primary: 'Read whether the owner paused this project', fallback: 'Treat the project as paused (write no stop-record)', reason: `owner-pause read failed: ${describeFailureSafely(err)}`, impact: 'No stall episode is opened for this project this pass, so a real stall waits for a later assessment.' });
       paused = true;
     }
     if (paused && next.closedAtMs === null) return 'ok';
@@ -622,7 +623,7 @@ export class MomentumWakeService {
           // The claim threw (a lost reply): the wake may have gone out. It stays minted, is never resent, and its
           // check-back settles it like a sent wake (a turn end after it means it landed).
           const at = this.now();
-          if (this.record(key, { ...w, state: 'minted', reason: `claim-unconfirmed:${(err as Error)?.message ?? 'x'}`.slice(0, 120), sentAt: at, checkBackAt: at + this.d.intervalMs } as WakeIntent & Record<string, unknown>)) this.evidence(key, w as WakeIntent & Record<string, unknown>, 'wake-unconfirmed');
+          if (this.record(key, { ...w, state: 'minted', reason: `claim-unconfirmed:${describeFailureSafely(err)}`.slice(0, 120), sentAt: at, checkBackAt: at + this.d.intervalMs } as WakeIntent & Record<string, unknown>)) this.evidence(key, w as WakeIntent & Record<string, unknown>, 'wake-unconfirmed');
           continue;
         }
         const v = claimVerdict(out);
