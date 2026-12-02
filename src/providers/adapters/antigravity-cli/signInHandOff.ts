@@ -158,11 +158,47 @@ export type AgyCodeOutcome =
   | { kind: 'physical-step'; action: string; url?: string }
   | { kind: 'failed'; detail: string };
 
+/**
+ * agy's first-run LOGIN-METHOD MENU (seen live on agy 1.5.21, 2026-12-02): in a home that
+ * is not signed in, agy shows "Select login method:" with "1. Google OAuth" and
+ * "2. Use a Google Cloud project", and prints no sign-in link until a method is chosen.
+ * Deterministic (P15 tier0): fixed patterns only. 'google-oauth-selected' only when there is
+ * exactly ONE menu block (one header, directly followed by its numbered option rows), the block
+ * is EXACTLY the observed two rows in order ("> 1. Google OAuth" highlighted, then an
+ * unhighlighted "2. Use a Google Cloud project"), and no highlighted numbered row appears
+ * outside the block. Anything else is 'other-selected' (fail closed: the
+ * Cloud-project route is never chosen); no menu header = null.
+ */
+export function classifyAgyLoginMenu(paneText: string): 'google-oauth-selected' | 'other-selected' | null {
+  const lines = String(paneText ?? '').split(/\r?\n/).map((l) => l.replace(/[│]/g, '').trim());
+  const headers = lines.reduce<number[]>((acc, l, i) => (/^Select login method:?$/i.test(l) ? [...acc, i] : acc), []);
+  if (headers.length === 0) return null;
+  // Exactly ONE menu block: a single header followed directly by its numbered option rows.
+  if (headers.length > 1) return 'other-selected';
+  const OPTION = /^(?:[>❯›]\s*)?\d+\.\s+\S/;
+  const HIGHLIGHT = /^[>❯›]\s*\d+\./;
+  const block: string[] = [];
+  let end = headers[0]! + 1;
+  for (; end < lines.length && OPTION.test(lines[end]!); end++) block.push(lines[end]!);
+  if (block.length === 0) return 'other-selected';
+  // A highlighted numbered row OUTSIDE the block makes the screen ambiguous.
+  if (lines.some((l, i) => (i <= headers[0]! || i >= end) && HIGHLIGHT.test(l))) return 'other-selected';
+  // The EXACT observed menu (agy 1.5.21): two rows in this order, Google OAuth the sole highlight.
+  // A partly drawn block, an extra or unknown option, or a changed label fails closed.
+  if (block.length !== 2) return 'other-selected';
+  const [first, second] = block as [string, string];
+  if (!/^[>❯›]\s*1\.\s*Google OAuth$/i.test(first)) return 'other-selected';
+  if (!/^2\.\s*Use a Google Cloud project$/i.test(second)) return 'other-selected';
+  return 'google-oauth-selected';
+}
+
 export interface AgyCliSignInPorts {
   startPane: (name: string, argv: readonly string[], env: NodeJS.ProcessEnv, cwd: string) => Promise<void>;
   capture: (name: string) => Promise<string>;
   /** Types text into the pane. The text may be the one-time code: the port must not log it. */
   typeSecret: (name: string, text: string) => Promise<void>;
+  /** Sends one Enter to the pane (answers agy's login-method menu; never carries text). */
+  pressEnter: (name: string) => Promise<void>;
   /** `tmux clear-history` then kill (P7). Always called once the pane started. */
   clearAndKill: (name: string) => Promise<void>;
   /** Open the URL in the account's own browser profile and return the one-time code. */
@@ -183,7 +219,7 @@ export interface AgyCliSignInPorts {
 
 export type AgyCliSignInOutcome =
   | { ok: true }
-  | { ok: false; step: 'start' | 'no-url' | 'code' | 'physical-step' | 'no-login' | 'identity'; detail: string };
+  | { ok: false; step: 'start' | 'no-url' | 'login-menu' | 'code' | 'physical-step' | 'no-login' | 'identity'; detail: string };
 
 export const AGY_CLI_SIGNIN_TIMEOUT_MS = 5 * 60_000;
 
@@ -219,10 +255,29 @@ export async function runAgyCliSignIn(input: {
   let signedIn = false;
   try {
     let url: string | null = null;
+    let menuAnswered = false;
+    let otherSelectedFrames = 0;
     while (!url && now() < deadline) {
       await sleep(1_000);
-      url = findAgySignInUrl(await ports.capture(name));
+      const screen = await ports.capture(name);
+      url = findAgySignInUrl(screen);
       if (!url && ports.isSignedIn(input.home)) { signedIn = true; break; }
+      // agy 1.5.21+: answer the login-method menu ONCE, decided from this same fresh capture, only
+      // when Google OAuth is the highlighted item. After the one Enter the menu is never classified
+      // again (a transition frame must not fail a good choice); the deadline bounds the wait.
+      if (!url && !menuAnswered) {
+        const menu = classifyAgyLoginMenu(screen);
+        if (menu === 'google-oauth-selected') {
+          menuAnswered = true;
+          log(`[antigravity-signin] ${input.accountId}: answered agy's login-method menu with Google OAuth`);
+          await ports.pressEnter(name);
+        } else if (menu === 'other-selected') {
+          // Two frames in a row (1 s apart): a partly drawn first frame is not a verdict.
+          if (++otherSelectedFrames >= 2) return fail('login-menu', 'agy showed a login-method menu with a choice other than Google OAuth highlighted');
+        } else {
+          otherSelectedFrames = 0;
+        }
+      }
     }
     if (!signedIn) {
       if (!url) return fail('no-url', 'agy did not show a sign-in link');
@@ -281,7 +336,7 @@ function defaultTmuxExec(tmuxPath: string): AgyTmuxExec {
  *  - clearAndKill: `clear-history` then `kill-session` (P7).
  * Targets use the `=name:` form (exact match; the trailing colon addresses the pane).
  */
-export function agyTmuxSignInPanePorts(opts: { tmuxPath?: string; exec?: AgyTmuxExec } = {}): Pick<AgyCliSignInPorts, 'startPane' | 'capture' | 'typeSecret' | 'clearAndKill'> {
+export function agyTmuxSignInPanePorts(opts: { tmuxPath?: string; exec?: AgyTmuxExec } = {}): Pick<AgyCliSignInPorts, 'startPane' | 'capture' | 'typeSecret' | 'pressEnter' | 'clearAndKill'> {
   const tmux = opts.exec ?? defaultTmuxExec(opts.tmuxPath ?? 'tmux');
   const allow = agyEnvAllowlist('review');
   const pane = (name: string) => `=${name}:`;
@@ -300,6 +355,7 @@ export function agyTmuxSignInPanePorts(opts: { tmuxPath?: string; exec?: AgyTmux
       await tmux(['paste-buffer', '-d', '-b', buffer, '-t', pane(name)]);
       await tmux(['send-keys', '-t', pane(name), 'Enter']);
     },
+    pressEnter: async (name) => { await tmux(['send-keys', '-t', pane(name), 'Enter']); },
     clearAndKill: async (name) => {
       try { await tmux(['clear-history', '-t', pane(name)]); } finally { await tmux(['kill-session', '-t', `=${name}`]); }
     },

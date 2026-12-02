@@ -475,6 +475,32 @@ The M5 shared verify of ebec71d7 passed the whole unit lane and failed two integ
   known flake. It was seen on main on 2026-11-29 and on PRs 4103 and 4145. The branch only adds
   antigravity-cli to the origin harness-name lists. A focused rerun on this head confirms it.
 
+### 7g. agy 1.5.21's login-method menu (found live)
+
+The first live sign-in attempt, run on a disposable slot (2026-12-02, cleared by Identity and Studio Turns), ended at
+`no-url`. No OAuth happened. One cleared, no-browser diagnostic showed why. In a fresh, signed-out home,
+agy 1.5.21 first shows a login-METHOD menu ("Select login method: > 1. Google OAuth / 2. Use a
+Google Cloud project") and prints no sign-in link until a method is chosen. `runAgyCliSignIn` waited
+only for a link.
+
+- `classifyAgyLoginMenu` (deterministic, P15 tier0) recognises the menu. It returns
+  'google-oauth-selected' only when all of these hold:
+  - there is exactly ONE menu block: one header, directly followed by its numbered option rows;
+  - the block is EXACTLY the two observed rows in order: "> 1. Google OAuth" (the sole highlight),
+    then an unhighlighted "2. Use a Google Cloud project" (Identity 1eec04e3);
+  - no highlighted numbered row appears outside the block.
+  Anything else is 'other-selected': both options highlighted, a highlight outside the block, two
+  blocks, no options, a one-row partial frame, or an extra or changed option. The Cloud-project route is never chosen (Identity 741c4a91).
+- `runAgyCliSignIn` answers the menu with ONE Enter through a new `pressEnter` port. The port sends no text,
+  just a bare `send-keys Enter`; the tmux pane ports and the pre-wizard ports implement it. A highlight
+  other than Google OAuth fails closed with the new step `login-menu`, but only after TWO frames in a
+  row show it, so a partly drawn first frame is not a verdict. After the one Enter the menu is never
+  classified again: a transition frame cannot fail a good choice, no second Enter is ever sent, and the
+  run ends at `no-url` at the deadline.
+- Tests: the captured screen shape, both classifications, the single Enter coming before the code, the
+  no-second-Enter bound, the fail-closed path, and the pane-port argv.
+- Secrets and terms: unchanged. The token is still never read; the menu answer carries no secret.
+
 ## 8. Rollback cost
 
 - **Turning it off:** removing `antigravity-cli` from `enabledFrameworks` stops the reader and

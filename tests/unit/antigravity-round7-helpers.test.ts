@@ -29,6 +29,7 @@ import {
 } from '../../src/providers/adapters/antigravity-cli/followMe.js';
 import {
   agyTmuxSignInPanePorts,
+  classifyAgyLoginMenu,
   findAgySignInUrl,
   redactAgySignInText,
   runAgyCliSignIn,
@@ -182,6 +183,7 @@ describe('§3.3 CLI sign-in (D52 recorded identity, P7 pane cleared + killed, co
       startPane: async (name, argv, env) => { events.push(`start:${name}:${argv.join(' ')}:${env.HOME}`); },
       capture: async () => `Sign in with Google:\n${URL.slice(0, 40)}\n${URL.slice(40)}\nPaste the code:`,
       typeSecret: async (_n, text) => { events.push(`type:${text === CODE ? 'CODE' : text}`); signedIn = true; },
+      pressEnter: async (name) => { events.push(`enter:${name}`); },
       clearAndKill: async (name) => { events.push(`clear-kill:${name}`); },
       obtainCode: async () => ({ kind: 'code', code: CODE }),
       verifyIdentity: async () => 'match',
@@ -236,6 +238,129 @@ describe('§3.3 CLI sign-in (D52 recorded identity, P7 pane cleared + killed, co
     expect(p.events).toContain('clear-kill:agy-signin-a1');
   });
 
+  // Captured live from agy 1.5.21 in a fresh, signed-out home (2026-12-02, no OAuth; redacted shape).
+  const LOGIN_MENU = [
+    '     ▄▀▀▄',
+    ' Welcome to the Antigravity CLI. You are currently not signed in.',
+    ' Select login method:',
+    ' > 1. Google OAuth',
+    '   2. Use a Google Cloud project',
+    '   ↑/↓ Navigate · enter Select',
+  ].join('\n');
+
+  it('classifies agy\'s login-method menu: Google OAuth highlighted, anything else fails closed, no menu = null', () => {
+    expect(classifyAgyLoginMenu(LOGIN_MENU)).toBe('google-oauth-selected');
+    expect(classifyAgyLoginMenu(LOGIN_MENU.replace(' > 1. Google OAuth', '   1. Google OAuth').replace('   2. Use', ' > 2. Use'))).toBe('other-selected');
+    expect(classifyAgyLoginMenu(LOGIN_MENU.replace(' > 1. Google OAuth', '   1. Google OAuth'))).toBe('other-selected');
+    expect(classifyAgyLoginMenu(LOGIN_MENU.replace('Google OAuth', 'Google OAuth (beta)'))).toBe('other-selected');
+    // Identity 741c4a91: ambiguous screens never authorise the Enter.
+    expect(classifyAgyLoginMenu(LOGIN_MENU.replace('   2. Use', ' > 2. Use'))).toBe('other-selected'); // both highlighted
+    expect(classifyAgyLoginMenu(`${LOGIN_MENU.replace(' > 1. Google OAuth', '   1. Google OAuth')}\n > 1. Google OAuth`)).toBe('other-selected'); // OAuth highlight outside the block
+    expect(classifyAgyLoginMenu(`${LOGIN_MENU}\n > 1. Google OAuth`)).toBe('other-selected'); // extra highlight outside the block
+    expect(classifyAgyLoginMenu(` > 1. Google OAuth\n${LOGIN_MENU}`)).toBe('other-selected'); // highlight ABOVE the header
+    // Identity 1eec04e3: only the full observed two-row block counts.
+    expect(classifyAgyLoginMenu(' Select login method:\n > 1. Google OAuth')).toBe('other-selected'); // one-row partial frame
+    expect(classifyAgyLoginMenu(LOGIN_MENU.replace('   2. Use a Google Cloud project', '   2. Use a Google Cloud project\n   3. Use an API key'))).toBe('other-selected'); // unexpected third row
+    expect(classifyAgyLoginMenu(LOGIN_MENU.replace('   2. Use a Google Cloud project', '   2. Something else'))).toBe('other-selected'); // changed second row
+    expect(classifyAgyLoginMenu(`${LOGIN_MENU}\n${LOGIN_MENU}`)).toBe('other-selected'); // two menu blocks
+    expect(classifyAgyLoginMenu(' Select login method:\n something else')).toBe('other-selected'); // header with no option rows
+    expect(classifyAgyLoginMenu('loading…')).toBeNull();
+    expect(classifyAgyLoginMenu(`Sign in with Google:\n${URL}`)).toBeNull();
+  });
+
+  it('answers the login-method menu with ONE Enter, then signs in through the link it shows', async () => {
+    let entered = false;
+    const p = ports({ capture: async () => (entered ? `Sign in with Google:\n${URL}\nPaste the code:` : LOGIN_MENU) });
+    const base = p.pressEnter;
+    p.pressEnter = async (n) => { entered = true; await base(n); };
+    expect(await runAgyCliSignIn(input(p))).toEqual({ ok: true });
+    expect(p.events.filter((e) => e.startsWith('enter:'))).toEqual(['enter:agy-signin-a1']);
+    expect(p.events.indexOf('enter:agy-signin-a1')).toBeLessThan(p.events.indexOf('type:CODE'));
+  });
+
+  it('a menu still showing after the one Enter is never answered again (bounded by the deadline → no-url)', async () => {
+    const p = ports({ capture: async () => LOGIN_MENU });
+    expect(await runAgyCliSignIn({ ...input(p), timeoutMs: 5_000 })).toMatchObject({ ok: false, step: 'no-url' });
+    expect(p.events.filter((e) => e.startsWith('enter:'))).toHaveLength(1);
+    expect(p.events).toContain('clear-kill:agy-signin-a1');
+  });
+
+  it('a menu with another choice highlighted fails closed (login-menu): no Enter, no code, pane killed', async () => {
+    const p = ports({ capture: async () => LOGIN_MENU.replace(' > 1. Google OAuth', '   1. Google OAuth').replace('   2. Use', ' > 2. Use') });
+    expect(await runAgyCliSignIn(input(p))).toMatchObject({ ok: false, step: 'login-menu' });
+    expect(p.events.some((e) => e.startsWith('enter:') || e.startsWith('type:'))).toBe(false);
+    expect(p.events).toContain('clear-kill:agy-signin-a1');
+  });
+
+  it('an unknown login menu (unrecognised item highlighted, or no highlight) fails closed: no Enter, no code', async () => {
+    for (const screen of [
+      LOGIN_MENU.replace(' > 1. Google OAuth', ' > 1. Sign in with an API key'),
+      LOGIN_MENU.replace(' > 1. Google OAuth', '   1. Google OAuth'),
+    ]) {
+      const p = ports({ capture: async () => screen });
+      expect(await runAgyCliSignIn(input(p))).toMatchObject({ ok: false, step: 'login-menu' });
+      expect(p.events.some((e) => e.startsWith('enter:') || e.startsWith('type:'))).toBe(false);
+      expect(p.events).toContain('clear-kill:agy-signin-a1');
+    }
+  });
+
+  it('after the one Enter, a no-highlight transition frame does not fail a good choice', async () => {
+    let entered = false; let frame = 0;
+    const p = ports({ capture: async () => {
+      if (!entered) return LOGIN_MENU;
+      frame += 1;
+      return frame === 1 ? LOGIN_MENU.replace(' > 1. Google OAuth', '   1. Google OAuth') : `Sign in with Google:\n${URL}\nPaste the code:`;
+    } });
+    const base = p.pressEnter;
+    p.pressEnter = async (n) => { entered = true; await base(n); };
+    expect(await runAgyCliSignIn(input(p))).toEqual({ ok: true });
+    expect(p.events.filter((e) => e.startsWith('enter:'))).toHaveLength(1);
+  });
+
+  it('a single partly drawn frame (header, no highlight yet) is not a verdict; the next full frame is answered', async () => {
+    let frame = 0; let entered = false;
+    const p = ports({ capture: async () => {
+      if (entered) return `Sign in with Google:\n${URL}\nPaste the code:`;
+      frame += 1;
+      return frame === 1 ? ' Welcome to the Antigravity CLI. You are currently not signed in.\n Select login method:' : LOGIN_MENU;
+    } });
+    const base = p.pressEnter;
+    p.pressEnter = async (n) => { entered = true; await base(n); };
+    expect(await runAgyCliSignIn(input(p))).toEqual({ ok: true });
+    expect(p.events.filter((e) => e.startsWith('enter:'))).toEqual(['enter:agy-signin-a1']);
+  });
+
+  it('a frame with BOTH options highlighted never gets an Enter (login-menu after two frames)', async () => {
+    const p = ports({ capture: async () => LOGIN_MENU.replace('   2. Use', ' > 2. Use') });
+    expect(await runAgyCliSignIn(input(p))).toMatchObject({ ok: false, step: 'login-menu' });
+    expect(p.events.some((e) => e.startsWith('enter:') || e.startsWith('type:'))).toBe(false);
+  });
+
+  it('a Google OAuth highlight outside a VALID menu block never gets an Enter (only the outside-block rule can reject it)', async () => {
+    const p = ports({ capture: async () => `${LOGIN_MENU}\n > 1. Google OAuth` });
+    expect(await runAgyCliSignIn(input(p))).toMatchObject({ ok: false, step: 'login-menu' });
+    expect(p.events.some((e) => e.startsWith('enter:') || e.startsWith('type:'))).toBe(false);
+  });
+
+  it('a one-row partial frame (only "> 1. Google OAuth" drawn) gets no Enter; the next full frame does', async () => {
+    let frame = 0; let entered = false;
+    const p = ports({ capture: async () => {
+      if (entered) return `Sign in with Google:\n${URL}\nPaste the code:`;
+      frame += 1;
+      return frame === 1 ? ' Select login method:\n > 1. Google OAuth' : LOGIN_MENU;
+    } });
+    const base = p.pressEnter;
+    p.pressEnter = async (n) => { expect(frame).toBe(2); entered = true; await base(n); };
+    expect(await runAgyCliSignIn(input(p))).toEqual({ ok: true });
+    expect(p.events.filter((e) => e.startsWith('enter:'))).toHaveLength(1);
+  });
+
+  it('a menu with an unexpected third option never gets an Enter', async () => {
+    const p = ports({ capture: async () => LOGIN_MENU.replace('   2. Use a Google Cloud project', '   2. Use a Google Cloud project\n   3. Use an API key') });
+    expect(await runAgyCliSignIn(input(p))).toMatchObject({ ok: false, step: 'login-menu' });
+    expect(p.events.some((e) => e.startsWith('enter:') || e.startsWith('type:'))).toBe(false);
+  });
+
   it('the pane env is the D25 allowlist (a stray key never reaches agy)', async () => {
     let seen: NodeJS.ProcessEnv = {};
     const p = ports({ startPane: async (_n, _a, env) => { seen = env; } });
@@ -249,6 +374,7 @@ describe('§3.3 CLI sign-in (D52 recorded identity, P7 pane cleared + killed, co
     const ports = agyTmuxSignInPanePorts({ exec: async (args, stdin) => { calls.push({ args, stdin }); return ''; } });
     await ports.startPane('agy-signin-a1', ['/agy', '--settings', '{"useG1Credits":false}'], { PATH: '/bin', HOME: '/h', INSTAR_AUTH_TOKEN: 'tok-secret', RANDOM_KEY: 'AIza' }, '/cwd');
     await ports.typeSecret('agy-signin-a1', CODE);
+    await ports.pressEnter('agy-signin-a1');
     await ports.clearAndKill('agy-signin-a1');
     const argvText = calls.map((c) => c.args.join(' ')).join('\n');
     expect(argvText).not.toContain(CODE);
@@ -259,7 +385,8 @@ describe('§3.3 CLI sign-in (D52 recorded identity, P7 pane cleared + killed, co
     expect(start.slice(0, 4)).toEqual(['new-session', '-d', '-s', 'agy-signin-a1']);
     expect(start).toContain('HOME=/h');
     expect(start[start.length - 1]).toContain('exec /usr/bin/env -i');
-    expect(calls.map((c) => c.args[0])).toEqual(['new-session', 'load-buffer', 'paste-buffer', 'send-keys', 'clear-history', 'kill-session']);
+    expect(calls.map((c) => c.args[0])).toEqual(['new-session', 'load-buffer', 'paste-buffer', 'send-keys', 'send-keys', 'clear-history', 'kill-session']);
+    expect(calls[4]).toEqual({ args: ['send-keys', '-t', '=agy-signin-a1:', 'Enter'], stdin: undefined });
     expect(calls[1]).toEqual({ args: ['load-buffer', '-b', 'agy-signin-agy-signin-a1', '-'], stdin: CODE });
     expect(calls[2]!.args).toContain('-d');
     expect(calls.find((c) => c.args[0] === 'send-keys')!.args).toEqual(['send-keys', '-t', '=agy-signin-a1:', 'Enter']);

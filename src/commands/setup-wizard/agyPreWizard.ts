@@ -198,6 +198,7 @@ export function makeAgyPreWizardPorts(deps: {
           await tmux(['paste-buffer', '-d', '-b', `${name}-code`, '-t', `=${name}:`]);
           await tmux(['send-keys', '-t', `=${name}:`, 'Enter']);
         },
+        pressEnter: async (name) => { await tmux(['send-keys', '-t', `=${name}:`, 'Enter']); },
         clearAndKill: async (name) => { await tmux(['clear-history', '-t', `=${name}:`]); await tmux(['kill-session', '-t', `=${name}`]); },
         obtainCode: async ({ url }): Promise<AgyCodeOutcome> => {
           await openInProfile(profileDir, url);
