@@ -8,7 +8,7 @@
  */
 import { describe, it, expect } from 'vitest';
 import type { HlcTimestamp } from '../../src/core/HybridLogicalClock.js';
-import { chiefOfStaffRecordStoreSchema, foldIntentState, type UnionEntry } from '../../src/core/ChiefOfStaffStore.js';
+import { chiefOfStaffRecordStoreSchema, buildBindingPut, foldIntentState, type UnionEntry } from '../../src/core/ChiefOfStaffStore.js';
 import {
   ChiefOfStaffActionProtocol, decideStandDown, arbitrateClaims, canonicalCommand,
   type CosProtocolDeps, type CosActionCommand, type StandDownInputs,
@@ -25,6 +25,7 @@ class FakeJournal {
   durable = 0;
   failDurability = false;
   holdDurability = false;
+  onAwaitExecuting?: () => Promise<void>;
   clock = 1000;
   emitFor(origin: string) {
     return (recordKey: string, build: (hlc: HlcTimestamp, origin: string) => Record<string, unknown> | null) => {
@@ -42,9 +43,10 @@ class FakeJournal {
   seam(origin: string, opts: { partial?: (e: UnionEntry[]) => UnionEntry[] } = {}) {
     return {
       emit: this.emitFor(origin),
-      awaitDurable: async (seq: number) => { if (this.failDurability) throw new Error('fsync failed'); if (seq > this.durable) throw new Error('timeout'); },
+      awaitDurable: async (seq: number) => { if (this.failDurability) throw new Error('fsync failed'); if (seq > this.durable) throw new Error('timeout'); if (this.entries[seq - 1]?.data.transition === 'executing') await this.onAwaitExecuting?.(); },
       flush: () => { if (!this.holdDurability) this.durable = this.seq; },
       loadUnion: () => (opts.partial ? opts.partial(this.entries) : this.entries).slice(),
+      loadMomentumEvidence: () => this.entries.filter((entry) => entry.origin === origin),
     };
   }
 }
@@ -60,7 +62,7 @@ interface World {
   moving: Set<string>;
   stopped: Set<string>;
   operatorLeaseLive: boolean;
-  gate: Record<string, { nextActionAllowedAt: string | null; newestCheckAgeMs: number | null }>;
+  gate: Record<string, { nextActionAllowedAt: string | null; newestCheckAgeMs: number | null; paused?: boolean }>;
   started: Array<{ machine: string; key: string; kind: 'run' | 'inject' }>;
   routed: Array<{ to: string; cmd: unknown }>;
   stopped_runs: string[];
@@ -118,6 +120,36 @@ const states = (w: World) => [...foldIntentState(w.journal.entries).values()].ma
 
 describe('decideStandDown + arbitrateClaims (pure)', () => {
   const base: StandDownInputs = { runState: 'none', reconcilerCondition: 'healthy', resumeQueueHolds: false, moveInProgress: false, operatorStopped: false, otherOpenIntents: [] };
+  it('does not route an owner-local effect guard to a peer', async () => {
+    const w = world();
+    w.owner[CK] = 'm_b';
+    const A = machine(w, 'm_a');
+    expect(await A.claim({ conversationKey: CK, action: 'restart-inject', payload: {}, beforeEffect: () => true }))
+      .toMatchObject({ outcome: 'rejected', reason: 'not-local-owner' });
+  });
+
+  it.each(['pause', 'lease', 'unreadable pause authority'] as const)('refuses a guarded wake when %s changes during the executing durability wait', async (change) => {
+    const w = world();
+    w.journal.emitFor('m_a')(`binding:${CK}`, buildBindingPut({
+      conversationKey: CK, goal: 'Keep the work moving', doneDefinition: [{ id: 'pr', kind: 'deterministic', text: 'PR merged' }], checkCadenceHours: 24,
+      confirmedBy: 'owner', confirmedAt: new Date(T0).toISOString(), linked: {},
+    }));
+    const A = machine(w, 'm_a');
+    let signalAwait!: () => void;
+    let releaseAwait!: () => void;
+    const atAwait = new Promise<void>((resolve) => { signalAwait = resolve; });
+    w.journal.onAwaitExecuting = () => new Promise<void>((resolve) => { releaseAwait = resolve; signalAwait(); });
+    const result = A.claim({ conversationKey: CK, action: 'restart-inject', payload: {}, beforeEffect: () => true });
+    await atAwait;
+    if (change === 'pause') w.gate[CK].paused = true;
+    else if (change === 'lease') w.holder = 'm_b';
+    else w.gate[CK] = { nextActionAllowedAt: null, newestCheckAgeMs: Infinity, paused: false };
+    releaseAwait();
+    expect(await result).toMatchObject({ outcome: 'rejected', reason: 'momentum-observation-changed' });
+    expect(w.started).toEqual([]);
+    expect(states(w)).toContain('restart-inject:aborted');
+  });
+
   it('null when nothing owns the slot; history records do not block', () => {
     expect(decideStandDown(base)).toBeNull();
     expect(decideStandDown({ ...base, runState: 'history' })).toBeNull();

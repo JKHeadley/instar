@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { MomentumCaptureService, MomentumWakeService, sourceProgressed, authorToken, linkedSources, openEpisode, latestFreshness, wakeBrief, claimVerdict, boundSourceId, MAX_WAKE_ATTEMPTS, type CaptureRecord, type CaptureDeps, type WakeDeps } from '../../src/core/MomentumCaptureService.js';
+import { MomentumCaptureService, MomentumWakeService, sourceProgressed, authorToken, linkedSources, openEpisode, latestFreshness, wakeBrief, claimVerdict, boundSourceId, MAX_WAKE_ATTEMPTS, linkedChangeKey, unlinkedActivity, type CaptureRecord, type CaptureDeps, type WakeDeps } from '../../src/core/MomentumCaptureService.js';
 import { MomentumTurnEndQueue } from '../../src/core/MomentumTurnEndQueue.js';
 import type { MomentumUnionEntry } from '../../src/core/ProjectMomentumFold.js';
 
@@ -62,7 +62,10 @@ describe('MomentumCaptureService', () => {
     const { svc, q } = capture(s, { readFingerprints: async (ids) => new Map(ids.map((id) => [id, fp])) });
     q.append(turnEnd(T0));
     await svc.drain();
-    expect(s.written[0].body).toMatchObject({ verdict: 'couldnt-check', fingerprints: { 'pr:4081': 'OPEN:a:me' } });
+    expect(s.written[0].body).toMatchObject({
+      verdict: 'couldnt-check', fingerprints: { 'pr:4081': 'OPEN:a:me' },
+      turnFingerprints: { 'pr:4081': 'OPEN:a:me' }, baseFingerprints: {},
+    });
     q.append(turnEnd(T0 + MIN));
     await svc.drain();
     expect(s.written.at(-2)!.body.verdict ?? s.written.at(-1)!.body.verdict).toBeDefined();
@@ -73,7 +76,7 @@ describe('MomentumCaptureService', () => {
     expect(openEpisode(s.entries, KEY)).toBeNull();
   });
 
-  it('a failed source read is unknown, never a stall, and keeps the last baseline', async () => {
+  it('a failed source read is unknown, never a stall, and clears that baseline', async () => {
     const s = store([node({ check: { type: 'pr-merged', spec: '4081' } })]);
     let fp: string | null = 'OPEN:a:me';
     const { svc, q } = capture(s, { readFingerprints: async (ids) => new Map(ids.map((id) => [id, fp])) });
@@ -83,7 +86,9 @@ describe('MomentumCaptureService', () => {
     q.append(turnEnd(T0 + MIN));
     await svc.drain();
     expect(openEpisode(s.entries, KEY)).toBeNull();
-    expect(latestFreshness(s.entries, KEY)).toMatchObject({ verdict: 'couldnt-check', fingerprints: { 'pr:4081': 'OPEN:a:me' } });
+    const snapshot = latestFreshness(s.entries, KEY)!;
+    expect(snapshot.verdict).toBe('couldnt-check');
+    expect([snapshot.fingerprints, snapshot.turnFingerprints, snapshot.baseFingerprints]).toEqual([{}, {}, {}]);
   });
 
   it('a node covered by a wait is not a stall; unreadable progress sources are couldn’t-check', async () => {
@@ -135,7 +140,7 @@ describe('MomentumCaptureService', () => {
     expect(empty.written).toEqual([]);
   });
 
-  it('a retried event compares against the first attempt’s baseline: progress stays progress', async () => {
+  it('a retried event needs a new observation before it closes the episode', async () => {
     const s = store([node({ check: { type: 'pr-merged', spec: '4081' } })]);
     let fp = 'OPEN:a:me';
     const reads = async (ids: string[]) => new Map(ids.map((id) => [id, fp] as [string, string]));
@@ -150,6 +155,10 @@ describe('MomentumCaptureService', () => {
     expect(await flaky.svc.drain()).toBe(0);
     dropStop = false;
     expect(await flaky.svc.drain()).toBe(1);
+    expect(openEpisode(s.entries, KEY)).not.toBeNull();
+    fp = 'OPEN:c:me';
+    flaky.q.append(turnEnd(T0 + 3 * MIN));
+    expect(await flaky.svc.drain()).toBe(1);
     expect(openEpisode(s.entries, KEY)).toBeNull();
   });
 
@@ -159,6 +168,63 @@ describe('MomentumCaptureService', () => {
     const { svc } = capture(s);
     await svc.handle(ev as never); await svc.handle(ev as never);
     expect(s.written.filter((w) => w.type === 'stop-record')).toHaveLength(1);
+  });
+
+  it('a new attempt and a failed read cannot inherit a prior fingerprint', async () => {
+    const s = store([node({ check: { type: 'pr-merged', spec: '4081' } })]);
+    let scope = { key: 'attempt-a', attemptKey: 'a' };
+    let fp: string | null = 'OPEN:a:me';
+    const credited: Array<string | null> = [];
+    const { svc } = capture(s, {
+      linkedProgressAttempt: () => scope,
+      readFingerprints: async (ids) => new Map(ids.map((id) => [id, fp])),
+      recordLinkedProgress: (_key, change) => { credited.push(change.attemptKey); return { outcome: 'emitted' }; },
+    });
+    const turn = (i: number) => svc.handle({ ...turnEnd(T0 + i * MIN), id: `turn-${i}` });
+    await turn(1);
+    scope = { key: 'attempt-b', attemptKey: 'b' };
+    fp = null;
+    await turn(2);
+    const failed = latestFreshness(s.entries, KEY)!;
+    expect(failed.fingerprintScope).toBe('attempt-b');
+    expect([failed.fingerprints, failed.turnFingerprints, failed.baseFingerprints]).toEqual([{}, {}, {}]);
+    fp = 'OPEN:b:me';
+    await turn(3);
+    expect(credited).toEqual([]);
+    fp = 'OPEN:c:me';
+    await turn(4);
+    expect(credited).toEqual(['b']);
+  });
+
+  it('an unknown peer scope cannot carry a baseline or render a stall', async () => {
+    const s = store([node({ check: { type: 'pr-merged', spec: '4081' } })]);
+    let scope: { key: string; attemptKey: string } | null = { key: 'a', attemptKey: 'a' };
+    const { svc } = capture(s, { linkedProgressAttempt: () => scope });
+    await svc.handle({ ...turnEnd(T0), id: 'baseline' });
+    scope = null;
+    await svc.handle({ ...turnEnd(T0 + MIN), id: 'unknown' });
+    const snapshot = latestFreshness(s.entries, KEY)!;
+    expect(snapshot.verdict).toBe('couldnt-check');
+    expect([snapshot.fingerprints, snapshot.turnFingerprints, snapshot.baseFingerprints]).toEqual([{}, {}, {}]);
+    expect(openEpisode(s.entries, KEY)).toBeNull();
+  });
+
+  it('a retried journal write never credits a different fingerprint', async () => {
+    const s = store([node({ check: { type: 'pr-merged', spec: '4081' } })]);
+    let fp = 'OPEN:a:me';
+    const proposed: string[] = [];
+    const { svc } = capture(s, {
+      linkedProgressAttempt: () => ({ key: 'attempt-a', attemptKey: 'a' }),
+      readFingerprints: async (ids) => new Map(ids.map((id) => [id, fp])),
+      recordLinkedProgress: (_key, change) => { proposed.push(change.changeKey); return { outcome: 'failed' }; },
+    });
+    await svc.handle({ ...turnEnd(T0), id: 'baseline' });
+    const event = { ...turnEnd(T0 + MIN), id: 'retry' };
+    fp = 'OPEN:b:me';
+    expect(await svc.handle(event)).toBe(false);
+    fp = 'OPEN:c:me';
+    expect(await svc.handle(event)).toBe(true);
+    expect(proposed).toHaveLength(1);
   });
 
   it('couldn’t-check never closes an open episode', async () => {
@@ -280,7 +346,7 @@ describe('MomentumCaptureService', () => {
 
   it('a project that left Momentum stops coming due', async () => {
     const s = store([]);
-    s.write({ type: 'momentum-freshness', conversationKey: KEY, keyParts: ['freshness'], body: { at: T0 - MIN, lastTurnEndAt: T0 - MIN, verdict: 'stalled', stalledNodes: [], nextAssessmentAt: T0 - 1 } });
+    s.write({ type: 'momentum-freshness', conversationKey: KEY, keyParts: ['freshness'], body: { at: T0 - MIN, lastTurnEndAt: T0 - MIN, verdict: 'stalled', fingerprintScope: 'wake-test', stalledNodes: [], nextAssessmentAt: T0 - 1 } });
     const { svc } = capture(s);
     expect(svc.dueKeys()).toEqual([KEY]);
     await svc.reassess(KEY);
@@ -300,6 +366,7 @@ describe('MomentumWakeService', () => {
     const claims: string[] = [];
     let now = T0 + MIN;
     const svc = new MomentumWakeService({
+      linkedProgressAttempt: () => ({ key: 'unbound', attemptKey: null }),
       enabled: () => true, holdsLease: () => true, readUnion: () => ({ complete: true, entries: s.entries }), write: s.write,
       claim: async (i) => { claims.push(i.payload.text); return { outcome: 'started' }; },
       isOwnerPaused: () => false, isParked: () => false, intervalMs: 3 * MIN, now: () => now,
@@ -574,5 +641,109 @@ describe('ladder evidence rows (feature-ladders projectMomentum)', () => {
       for (let i = 0; i < 3; i++) { await r2.capture.reassess(K); await r2.wake.tick(); r2.advance(M); }
       expect(rows().filter((r) => r.reason === 'wake-refused').length - before).toBeLessThanOrEqual(new Set(r2.log.filter((l) => l.type === 'wake-intent' && l.body.state === 'refused').map((l) => l.body.id)).size);
     } finally { setFeatureEvidenceLog(null); }
+  });
+});
+
+
+describe('S12 §7: linked changes into the Chief of Staff journal', () => {
+  it('the change key is stable across machines and turn retries, and differs for another change', () => {
+    const a = linkedChangeKey(KEY, new Map([['pr:1', 'OPEN:b:h'], ['ci-run:9', 'done']]));
+    expect(linkedChangeKey(KEY, new Map([['ci-run:9', 'done'], ['pr:1', 'OPEN:b:h']]))).toBe(a);
+    expect(linkedChangeKey(KEY, new Map([['pr:1', 'OPEN:c:h']]))).not.toBe(a);
+    expect(linkedChangeKey('telegram:1', new Map([['pr:1', 'OPEN:b:h'], ['ci-run:9', 'done']]))).not.toBe(a);
+    expect(a).toMatch(/^[0-9a-f]{64}$/);
+  });
+  it('a progress turn end writes one linked change at observation time; a stalled turn writes none', async () => {
+    const s = store([node({ check: { type: 'pr-merged', spec: '4081' } })]);
+    let fp = 'OPEN:a:me';
+    const changes: Array<{ changeKey: string; firstObservedAt: string }> = [];
+    const { svc, q } = capture(s, { readFingerprints: async (ids) => new Map(ids.map((id) => [id, fp])), recordLinkedProgress: (_k, c) => { changes.push(c); return { outcome: 'emitted' }; } });
+    q.append(turnEnd(T0)); q.append(turnEnd(T0 + MIN));
+    await svc.drain();
+    expect(changes).toEqual([]);
+    fp = 'OPEN:b:me';
+    q.append(turnEnd(T0 + 2 * MIN));
+    await svc.drain();
+    expect(changes).toEqual([{ changeKey: linkedChangeKey(KEY, new Map([['pr:4081', 'OPEN:b:me']])), firstObservedAt: new Date(T0).toISOString(), attemptKey: null }]);
+  });
+  it('a fingerprint change that is not judged progress (someone else\'s push) writes nothing', async () => {
+    const s = store([node({ check: { type: 'pr-merged', spec: '4081' } })]);
+    let fp = 'OPEN:a:me';
+    let n = 0;
+    const { svc, q } = capture(s, { readFingerprints: async (ids) => new Map(ids.map((id) => [id, fp])), recordLinkedProgress: () => { n++; return { outcome: 'emitted' }; } });
+    q.append(turnEnd(T0)); await svc.drain();
+    fp = 'OPEN:b:someone-else';
+    q.append(turnEnd(T0 + MIN)); await svc.drain();
+    expect(n).toBe(0);
+  });
+  it('a refused write retries the turn end; disabled or no project does not', async () => {
+    for (const [outcome, consumed] of [['dropped:rate-limited', 0], ['disabled', 1], ['no-project', 1]] as const) {
+      const s = store([node({ check: { type: 'pr-merged', spec: '4081' } })]);
+      let fp = 'OPEN:a:me';
+      const { svc, q } = capture(s, { readFingerprints: async (ids) => new Map(ids.map((id) => [id, fp])), recordLinkedProgress: () => ({ outcome }) });
+      q.append(turnEnd(T0)); await svc.drain();
+      fp = 'OPEN:b:me';
+      q.append(turnEnd(T0 + MIN));
+      expect(await svc.drain()).toBe(consumed);
+    }
+  });
+});
+
+describe('S12 §6: unlinked activity for the drift label', () => {
+  it('counts the Chief of Staff\'s progress evidence newer than the previous turn end that no node names', () => {
+    const named = new Set(['pr:4081', 'done:a']);
+    const rows = [{ at: 5, ids: ['prs:o/r'], truncated: false }, { at: 15, ids: ['pr:4081'], truncated: false }, { at: 20, ids: ['done:a', 'prs:o/r'], truncated: false }];
+    expect(unlinkedActivity(rows, 10, named)).toEqual({ at: [20], couldNotCheck: false });
+    expect(unlinkedActivity(rows, 20, named)).toEqual({ at: [], couldNotCheck: false });
+  });
+  it('a truncated id set or an unreadable journal is couldn\'t-check', () => {
+    expect(unlinkedActivity([{ at: 15, ids: [], truncated: true }], 10, new Set())).toEqual({ at: [], couldNotCheck: true });
+    expect(unlinkedActivity(null, 10, new Set())).toEqual({ at: [], couldNotCheck: true });
+  });
+  it('off-tree activity while the node stalls reads drifting; the node\'s own artifact alone reads stalled (the Chief of Staff\'s real id formats)', async () => {
+    for (const [ids, verdict] of [[['prs:JKHeadley/instar'], 'drifting'], [['diff:JKHeadley/instar:feat/x'], 'drifting'], [['pr:4081'], 'stalled'], [['pr:4081', 'pr:5000'], 'drifting']] as const) {
+      const s = store([node({ check: { type: 'pr-merged', spec: '4081' } })]);
+      const { svc, q } = capture(s, { readFingerprints: async (i) => new Map(i.map((id) => [id, 'OPEN:a:me'])), cosActivity: () => [{ at: T0 + 30_000, ids: [...ids], truncated: false }] });
+      q.append(turnEnd(T0)); q.append(turnEnd(T0 + MIN));
+      await svc.drain();
+      expect(s.written.filter((w) => w.type === 'momentum-freshness').at(-1)!.body.verdict).toBe(verdict);
+    }
+  });
+  it('a truncated set keeps the stall and labels the drift couldn\'t-check', async () => {
+    const s = store([node({ check: { type: 'pr-merged', spec: '4081' } })]);
+    const { svc, q } = capture(s, { readFingerprints: async (i) => new Map(i.map((id) => [id, 'OPEN:a:me'])), cosActivity: () => [{ at: T0 + 30_000, ids: [], truncated: true }] });
+    q.append(turnEnd(T0)); q.append(turnEnd(T0 + MIN));
+    await svc.drain();
+    expect(s.written.filter((w) => w.type === 'momentum-freshness').at(-1)!.body).toMatchObject({ verdict: 'stalled', driftLabel: 'couldnt-check' });
+  });
+});
+
+describe('S12 §7: a wake held by the backoff follows the recomputed next-action time', () => {
+  const held = async (nextAfterRefusal: number) => {
+    const s = store([node()]);
+    const { svc, q } = capture(s);
+    q.append(turnEnd(T0)); q.append(turnEnd(T0 + MIN)); await svc.drain();
+    let next = T0 + 24 * 60 * MIN; let now = T0 + MIN; let n = 0;
+    // A fresh freshness record each tick, so only the hold decides.
+    const w = new MomentumWakeService({ linkedProgressAttempt: () => ({ key: 'unbound', attemptKey: null }), enabled: () => true, holdsLease: () => true, readUnion: () => ({ complete: true, entries: s.entries }), write: s.write, claim: async () => (++n === 1 ? { outcome: 'rejected', reason: 'next-action-not-allowed' } : { outcome: 'started' }), isOwnerPaused: () => false, isParked: () => false, nextActionAllowedAt: () => next, reassess: async () => { s.write({ type: 'momentum-freshness', conversationKey: KEY, keyParts: ['freshness'], body: { ...latestFreshness(s.entries, KEY)!, at: now } }); return true; }, intervalMs: 3 * MIN, now: () => now });
+    expect(await w.tick()).toMatchObject({ refused: 1 });
+    next = nextAfterRefusal;
+    const at = async (t: number) => { now = t; const a = await w.tick(); const b = await w.tick(); return (a?.sent ?? 0) + (b?.sent ?? 0); }; // a stale assessment is refreshed on the first tick
+    return { at };
+  };
+  it('the floor pulls a held intent forward: it goes out at the recomputed time', async () => {
+    const h = await held(T0 + 61 * MIN);
+    expect(await h.at(T0 + 60 * MIN)).toBe(0);
+    expect(await h.at(T0 + 61 * MIN)).toBe(1);
+  });
+  it('the 30-minute floor still holds when the recomputed time is sooner than it', async () => {
+    const h = await held(T0 + 5 * MIN);
+    expect(await h.at(T0 + 20 * MIN)).toBe(0);
+    expect(await h.at(T0 + 31 * MIN)).toBe(1);
+  });
+  it('no floor (the next action stays a day out): held for the full backoff', async () => {
+    const h = await held(T0 + 24 * 60 * MIN);
+    expect(await h.at(T0 + 61 * MIN)).toBe(0);
+    expect(await h.at(T0 + 24 * 60 * MIN)).toBe(1);
   });
 });

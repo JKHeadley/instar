@@ -1,0 +1,12 @@
+{
+  "generatedAt": "2026-12-02T12:08:59.106Z",
+  "slug": "project-momentum-s12-states",
+  "carriers": {
+    "CMT-2609": {
+      "status": "pending",
+      "owner": "agent",
+      "blockedOn": "none",
+      "excerpt": "Project Momentum owns the cross-machine judgment design. Start when #4120 lands; draft due December 3, 2026 at noon Pacific. Require a causal fence or verified owner snapshot spanning evidence observation through the restart effect. Cover stale replicas and ownership transfers. ACT-1790 tracks the same work and due date."
+    }
+  }
+}
