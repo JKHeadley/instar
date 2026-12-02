@@ -459,6 +459,22 @@ coverage tests were made complete for antigravity-cli:
 
 ---
 
+### 7f. The first shared verify's integration read (setup skill guard)
+
+The M5 shared verify of ebec71d7 passed the whole unit lane and failed two integration files.
+
+- `tests/integration/setup-gemini-dispatch.test.ts` pinned the old one-framework predicate
+  `framework === 'claude-code' && !fs.existsSync(skillPath)`. The predicate deliberately covers
+  Antigravity too: setup-wizard/agy-driver.ts runs the SAME setup-wizard skill. The test now pins
+  the exact two-framework condition and refuses any gemini-cli or codex-cli comparison (literal
+  or `*_CLI_FRAMEWORK` constant) on the skill-existence line. The existing Gemini negatives are kept.
+  Reviewer and Identity concurred.
+- The `src/commands/setup.ts` comment above the check now names both skill-backed paths. This is a
+  comment-only change; no behaviour changes.
+- `tests/integration/telegram-origin-worker-recovery.test.ts` ('expected 409 to be 200') is the
+  known flake. It was seen on main on 2026-11-29 and on PRs 4103 and 4145. The branch only adds
+  antigravity-cli to the origin harness-name lists. A focused rerun on this head confirms it.
+
 ## 8. Rollback cost
 
 - **Turning it off:** removing `antigravity-cli` from `enabledFrameworks` stops the reader and

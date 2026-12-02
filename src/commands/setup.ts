@@ -220,7 +220,8 @@ export async function runSetup(opts?: { framework?: 'claude-code' | 'codex-cli' 
     process.exit(1);
   }
 
-  // Check that the setup-wizard skill exists for the Claude skill-backed path.
+  // Check that the setup-wizard skill exists for the skill-backed paths (Claude Code,
+  // and Antigravity via setup-wizard/agy-driver.ts, which runs the same skill).
   // Hybrid drivers (codex-cli, gemini-cli) own the wizard in code and must not
   // depend on the Claude-authored setup skill.
   const skillPath = path.join(findInstarRoot(), '.claude', 'skills', 'setup-wizard', 'SKILL.md');
