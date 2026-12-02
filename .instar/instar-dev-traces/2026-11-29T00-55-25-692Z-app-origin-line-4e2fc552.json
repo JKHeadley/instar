@@ -1,0 +1,27 @@
+{
+  "version": 2,
+  "slug": "app-origin-line",
+  "sessionId": "7714969b-6bd0-46f4-943c-199a71acc74a",
+  "timestamp": "2026-11-29T00:55:25.692Z",
+  "artifactPath": "upgrades/side-effects/app-origin-line.md",
+  "artifactSha256": "1c7391eba45307bf387e08835bc233e8c7e3b830f83ab41dacd34a9f09c5f3ce",
+  "specPath": "docs/specs/message-origin-all-platforms.md",
+  "coveredFiles": [
+    "docs/specs/message-origin-all-platforms.eli16.md",
+    "docs/specs/message-origin-all-platforms.md",
+    "src/messaging/messageOrigin.ts",
+    "src/server/mobileConversationRoutes.ts",
+    "src/server/mobileSlackRoutes.ts",
+    "src/server/routes.ts",
+    "tests/e2e/message-origin-all-platforms-alive.test.ts",
+    "tests/integration/message-origin-all-platforms.test.ts",
+    "tests/unit/messageOrigin.test.ts",
+    "upgrades/next/app-origin-line.md",
+    "upgrades/side-effects/app-origin-line.md"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "Two additive display fields on the existing phone origin row, and re-checks of peer origin rows on read paths that passed them through; reviewed by Codex over seven rounds",
+  "secondPass": "true",
+  "reviewerConcurred": false
+}

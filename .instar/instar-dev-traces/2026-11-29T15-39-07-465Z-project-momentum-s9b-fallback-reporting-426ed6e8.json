@@ -1,0 +1,28 @@
+{
+  "version": 2,
+  "slug": "project-momentum-s9b-fallback-reporting",
+  "sessionId": "8ba38e53-972b-4fe0-afcf-e8782388ec78",
+  "timestamp": "2026-11-29T15:39:07.465Z",
+  "artifactPath": "upgrades/side-effects/project-momentum-s9b-fallback-reporting.md",
+  "artifactSha256": "c7ed86817a2eee1b62ce47d325d342d8a22544d52a832a3684c3d87d17205a39",
+  "specPath": "docs/specs/project-momentum-registry-additions.md",
+  "coveredFiles": [
+    "src/core/MomentumCaptureService.ts",
+    "src/core/MomentumCodexTurnEnds.ts",
+    "src/core/MomentumCommandRunner.ts",
+    "src/core/MomentumJudgeService.ts",
+    "src/core/MomentumJudgment.ts",
+    "src/core/MomentumPrioritySuggestionService.ts",
+    "src/core/MomentumSpendLedger.ts",
+    "src/core/MomentumTurnEndQueue.ts",
+    "src/core/ProjectMomentumRecords.ts",
+    "src/core/momentumDegradationReporter.ts",
+    "src/server/projectMomentumCaptureRuntime.ts",
+    "src/server/projectMomentumChecksRuntime.ts",
+    "tests/unit/momentumDegradationReporter.test.ts",
+    "upgrades/side-effects/project-momentum-s9b-fallback-reporting.md"
+  ],
+  "phase": "complete",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

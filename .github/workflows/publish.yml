@@ -89,7 +89,23 @@ jobs:
           cache: npm
           registry-url: 'https://registry.npmjs.org'
 
-      - run: npm ci
+      - name: Install release dependencies (up to three attempts)
+        shell: bash
+        run: |
+          for attempt in 1 2 3; do
+            if npm ci; then
+              exit 0
+            else
+              status=$?
+            fi
+            if [ "$attempt" -eq 3 ]; then
+              echo "::error::Release dependency installation failed after three attempts."
+              exit "$status"
+            fi
+            delay=$((attempt * 15))
+            echo "::warning::Release dependency installation failed (attempt $attempt/3); retrying in ${delay}s."
+            sleep "$delay"
+          done
       - run: npm run build
       - uses: actions/download-artifact@v4
         with:
@@ -256,6 +272,13 @@ jobs:
             rm -f upgrades/next/*.md
             echo "Removed consumed release-note fragments from upgrades/next/"
           fi
+          # An empty directory lets Git infer a rename into upgrades/.
+          # Fail before publishing if cleanup removed the tracked marker.
+          git ls-files --error-unmatch upgrades/next/.gitkeep >/dev/null
+          if [ ! -f upgrades/next/.gitkeep ]; then
+            echo "::error::Release cleanup must keep upgrades/next/.gitkeep"
+            exit 1
+          fi
 
       - name: Check upgrade guide
         if: steps.guide-check.outputs.skip != 'true' && steps.tier-gate.outputs.skip != 'true'
@@ -264,9 +287,10 @@ jobs:
 
       - name: Publish to npm
         if: steps.guide-check.outputs.skip != 'true' && steps.tier-gate.outputs.skip != 'true'
-        run: npm publish --provenance --access public
+        run: bash scripts/publish-npm-release.sh
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+          INSTAR_NPM_PUBLISH_HOLD_HINT: ${{ vars.INSTAR_NPM_PUBLISH_HOLD_HINT }}
 
       - name: Mark the version as consumed (published/ tag)
         if: steps.guide-check.outputs.skip != 'true' && steps.tier-gate.outputs.skip != 'true'

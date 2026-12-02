@@ -18,6 +18,19 @@ export function notificationsGlanceSpec(feed, activate = {}) {
       { key: 'preferences', label: 'Push choices', value: 'Review', onActivate: activate.preferences },
     ] };
 }
+/** Bound the first read without losing a notice's full, already-humanized text. */
+function noticeBody(text) {
+  const chars = Array.from(text);
+  if (chars.length <= 320) return el('p', { text });
+  return el('div', { class: 'notice-body' },
+    el('p', { class: 'notice-preview', text: chars.slice(0, 220).join('').trimEnd() + '…' }),
+    el('details', { class: 'notice-disclosure', ontoggle: (event) => {
+      const node = event.currentTarget;
+      node.toggleAttribute('data-interaction-open', node.open);
+    } },
+      el('summary', { text: 'Read full notice' }),
+      el('p', { class: 'notice-full', text })));
+}
 /** All server/peer text is rendered as text, including stored HTML and quoted notices. */
 let notificationClick = 0;
 let notificationView = { unread: true, cursors: undefined };
@@ -37,7 +50,13 @@ export async function renderNotifications(main, ctx, view) {
     const topicNames = topicNameMap(topics);
     const machineNames = Object.fromEntries((Array.isArray(pool?.machines) ? pool.machines : [])
       .filter((m) => m && typeof m.machineId === 'string' && typeof m.nickname === 'string').map((m) => [m.machineId, m.nickname]));
-    const refresh = () => renderNotifications(main, ctx, { unread: notificationView.unread, cursors: undefined });
+    // A completed save belongs to this rendered view. Navigation or a newer filter
+    // detaches its root; the server write still completes, but must not replace that page.
+    const refresh = () => {
+      if (root.isConnected && root.parentNode === main) {
+        return renderNotifications(main, ctx, { unread: notificationView.unread, cursors: undefined });
+      }
+    };
     const filter = el('input', { type: 'checkbox', 'aria-label': 'Only unread notices' }); filter.checked = notificationView.unread;
     filter.addEventListener('change', () => renderNotifications(main, ctx, { unread: filter.checked, cursors: undefined }));
     root.append(el('label', { style: 'display:flex;align-items:center;gap:12px;min-height:48px' }, filter, 'Only unread notices'));
@@ -46,16 +65,18 @@ export async function renderNotifications(main, ctx, view) {
     root.append(glance, notices);
     if (feed.unavailable?.length) notices.append(note('Some machines did not answer. Their notices are unknown until they return.'));
     if (!feed.items.length) notices.append(note(notificationView.unread ? 'No unread notices from the machines that answered.' : 'No notices on this page.'));
+    const noticeCards = el('div', { class: 'detail-card-grid' });
+    notices.append(noticeCards);
     for (const item of feed.items) {
       const row = el('article', { class: 'need-card' },
         el('strong', { text: status.categories.find(c => c.id === item.category)?.description || 'Automated notice' }),
-        // Names, not ids: conversation and machine ids read as their names (or plain words); the full text stays on hover.
-        el('p', { text: plainReferenceText(item.text, { topicNames, machineNames }), title: item.text }), el('small', { text: `${item.count} occurrence${item.count === 1 ? '' : 's'} · ${new Date(item.updatedAt).toLocaleString()}` }));
+        // Names, not ids: humanize once, then retain the same safe text in the disclosure.
+        noticeBody(plainReferenceText(item.text, { topicNames, machineNames })), el('small', { text: `${item.count} occurrence${item.count === 1 ? '' : 's'} · ${new Date(item.updatedAt).toLocaleString()}` }));
       row.append(el('button', { class: 'btn-secondary', style: 'min-height:44px', type: 'button', text: 'Mark read', onclick: async () => {
         try { await request(`/notifications/quiet/${encodeURIComponent(item.id)}?machineId=${encodeURIComponent(item.machineId)}`, { method: 'PATCH', body: '{}' }); await refresh(); }
         catch (error) { feedback.textContent = error.message; }
       } }));
-      notices.append(row);
+      noticeCards.append(row);
     }
     if (feed.hasMore) notices.append(el('button', { class: 'btn-secondary', style: 'min-height:44px', type: 'button', text: 'Older notices', onclick: () => renderNotifications(main, ctx, { unread: notificationView.unread, cursors: feed.nextCursors }) }));
     if (notificationView.cursors) notices.append(el('button', { class: 'btn-secondary', style: 'min-height:44px', type: 'button', text: 'Newest notices', onclick: refresh }));

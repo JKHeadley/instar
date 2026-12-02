@@ -25,6 +25,7 @@ import {
   LOCAL_VERIFY_STATUS_CONTEXT, projectHead, projectLocal,
   type CheckRunView, type ContextPin, type EvaluateRequiredContexts, type FloorMode, type ProjectedState, type Projection, type ProjectionInput,
 } from './statusProjection.js';
+import type { ChangeClassProjector } from './changeClassProjector.js';
 
 const MIN = 60_000;
 export const RECONCILER_LIMITS = Object.freeze({
@@ -110,6 +111,8 @@ export interface OpenPr {
   headRefName: string;
   author: string | null;
   isCrossRepository: boolean;
+  /** fix-classification §2: GitHub's updatedAt (body, labels and pushes move it); absent on a legacy listing. */
+  updatedAt?: string;
   rollup: RollupEntry[];
   /** True when the rollup may be cut off (then a missing context is never "absent"). */
   rollupTruncated: boolean;
@@ -228,7 +231,15 @@ export class StatusReconciler {
     private readonly seams: StatusReconcilerSeams,
     private readonly floorGate: FloorGate,
     private readonly service: LocalVerifyService | null,
+    /** fix-classification §2: the change-class verdicts for the projection; absent ⇒ none are mirrored. */
+    private readonly changeClass: ChangeClassProjector | null = null,
   ) {}
+
+  /** fix-classification §2: what a change-class verdict was computed against. */
+  private changeClassKey(pr: OpenPr, head: string): string {
+    const record = this.service?.getRecord(pr.number, head, pr.baseRefName) ?? null;
+    return `${head}|${pr.updatedAt ?? ''}|${record?.finishedAt ?? ''}|${this.service?.mainHealth()?.currentMainHead ?? ''}`;
+  }
 
   // ---- lifecycle ----
 
@@ -445,6 +456,23 @@ export class StatusReconciler {
         if (this.selfPosted.get(head) === 'success') this.droppedPending.add(head);
       }
     }
+    // fix-classification §2: refresh the change-class verdicts for PRs the local floor would pass,
+    // within the read budget, before projecting. Never fails the pass.
+    if (this.changeClass && enabled) {
+      const mh = this.service?.mainHealth();
+      const candidates: Array<{ pr: number; key: string }> = [];
+      for (const [head, group] of byHead) {
+        for (const pr of group) {
+          const { eligible, floor, hold } = this.floorOf(pr, enabled);
+          if (floor !== 'local' || !eligible || hold) continue;
+          const record = this.service?.getRecord(pr.number, head, pr.baseRefName) ?? null;
+          const base = projectLocal({ pr: { number: pr.number, headSha: head, baseRefName: pr.baseRefName, eligible, floor, hold }, repo: this.cfg.repo, record, verifying: false, mainHealth: { state: mh?.state ?? 'main-suspect', mainHeadSha: mh?.currentMainHead ?? null } });
+          if (base.state === 'success') candidates.push({ pr: pr.number, key: this.changeClassKey(pr, head) });
+        }
+      }
+      await this.changeClass.pass(candidates).catch((e) => this.seams.audit({ event: 'change-class-projection-error', detail: e instanceof Error ? e.message : String(e) }));
+    }
+
     let submitted = 0;
     const toSubmit: Array<{ head: string; trigger: string; withdraw: boolean }> = [];
     for (const head of [...this.droppedPending]) {
@@ -609,6 +637,7 @@ export class StatusReconciler {
           floor: this.cfg.actionsFloor, protectionContexts, rulesetContexts,
           checkRuns: this.mirrorRuns.get(head)?.runs ?? null, evaluate: this.cfg.evaluate,
         },
+        changeClass: this.changeClass ? this.changeClass.verdictFor(pr.number, this.changeClassKey(pr, head)) : null,
       };
     });
   }

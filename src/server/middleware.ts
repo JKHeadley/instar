@@ -2,6 +2,7 @@
  * Express middleware — JSON parsing, CORS, auth, error handling.
  */
 
+import { APP_CONVERSATION_KEY_PATTERN } from '../core/appConversationText.js';
 import { isStorageFailure, storageMachineName, operatorError } from '../core/storageMachineName.js';
 import { memoryReplyChannel, memorySessionAllows } from './memorySessionGuard.js';
 import { featureEvidence } from '../monitoring/FeatureEvidenceLog.js';
@@ -377,6 +378,28 @@ export function authMiddleware(
       const verdict = deviceAuth(req, res);
       if (verdict === 'ok') { next(); return; }
       if (verdict === 'refused') return;
+    }
+
+    // Local Verify's loopback proxy to a borrowed helper (docs/specs/local-verify-borrowed-slices-count.md,
+    // "Build decisions: the attempt token"): the verify child holds no Bearer credential, so on this ONE
+    // exact method + path the running verify's attempt token stands in for it. Loopback socket only, and
+    // nothing that came through the tunnel or any forwarder, both checked here before the route (which
+    // checks them again and then the token). Everything else under /local-verify stays behind the bearer gate.
+    if (req.method === 'POST' && req.path === '/local-verify/borrowed-proxy') {
+      const localArrival = mayBeLocalArrival(req);
+      const remote = req.socket.remoteAddress;
+      const loopback = remote === '127.0.0.1' || remote === '::1' || remote === '::ffff:127.0.0.1';
+      if (!localArrival || !loopback || req.headers['cf-connecting-ip'] !== undefined || req.headers['x-forwarded-for'] !== undefined) {
+        res.status(403).json({ ok: false, reason: 'loopback-only' });
+        return;
+      }
+      const attempt = req.headers['x-instar-attempt-token'];
+      if (typeof attempt !== 'string' || !/^[0-9a-f]{32}$/.test(attempt)) {
+        res.status(401).json({ ok: false, reason: 'attempt-token-required' });
+        return;
+      }
+      next();
+      return;
     }
 
     // Whether this connection may unlock: a yes/no the console asks before it
@@ -873,6 +896,7 @@ export function resolveFollowMeBudgets(remoteScrapeTimeoutMs?: number): FollowMe
 
 /** Past HOLDER_MEDIA_DEADLINE_MS (300 s), so the stream's own limit always ends first. */
 export const MOBILE_MEDIA_TIMEOUT_MS = 330_000;
+const EXACT_APP_ATTACHMENT_CONTENT = new RegExp(`^/mobile/chat/app/${APP_CONVERSATION_KEY_PATTERN}/attachments/[0-9a-f]{64}/content/?$`, 'i');
 
 /**
  * POST /updates/apply awaits the whole install: up to three npm install (120 s) +
@@ -910,6 +934,9 @@ export function buildRequestTimeoutOverrides(opts?: {
   return {
     '/telegram/reply': OUTBOUND_MESSAGING_TIMEOUT_MS,
     '/telegram/post-update': OUTBOUND_MESSAGING_TIMEOUT_MS,
+    // Creating a topic can bind it to a project and send its first message; the caller needs
+    // the typed result carrying the topic id, not a bare 408, so it gets the messaging budget.
+    '/telegram/topics': OUTBOUND_MESSAGING_TIMEOUT_MS,
     '/slack/reply': OUTBOUND_MESSAGING_TIMEOUT_MS,
     '/whatsapp/send': OUTBOUND_MESSAGING_TIMEOUT_MS,
     '/imessage/reply': OUTBOUND_MESSAGING_TIMEOUT_MS,
@@ -921,6 +948,7 @@ export function buildRequestTimeoutOverrides(opts?: {
     '/mobile/media/purge': opts?.defaultTimeoutMs ?? 30_000,
     '/spec/conformance-check': SPEC_REVIEW_TIMEOUT_MS,
     '/updates/apply': UPDATE_APPLY_TIMEOUT_MS,
+    '/updates/apply-exact': UPDATE_APPLY_TIMEOUT_MS,
     '/topic/import': TOPIC_IMPORT_TIMEOUT_MS,
     '/corrections/analyze': CORRECTIONS_ANALYZE_TIMEOUT_MS,
     '/cutover-readiness/parity-pass': parityBudgetMs,
@@ -978,7 +1006,11 @@ export function resolveRequestTimeout(
   reqPath: string,
   defaultMs: number,
   perPathOverrides: Record<string, number>,
+  method = 'GET',
 ): number {
+  if (method === 'GET' && EXACT_APP_ATTACHMENT_CONTENT.test(reqPath)) {
+    return Math.max(MOBILE_MEDIA_TIMEOUT_MS, defaultMs);
+  }
   const sortedOverrides = Object.entries(perPathOverrides)
     .sort((a, b) => b[0].length - a[0].length);
   for (const [prefix, ms] of sortedOverrides) {
@@ -992,11 +1024,14 @@ export function requestTimeout(
   perPathOverrides: Record<string, number> = {},
 ) {
   return (req: Request, res: Response, next: NextFunction): void => {
-    const timeoutMs = resolveRequestTimeout(req.path, defaultMs, perPathOverrides);
+    const timeoutMs = resolveRequestTimeout(req.path, defaultMs, perPathOverrides, req.method);
 
     let done = false;
     const timer = setTimeout(() => {
       if (!done && !res.headersSent) {
+        // A handler that finishes later can overwrite res.statusCode before its own send fails,
+        // so record the deadline where it cannot be overwritten.
+        res.locals.requestTimedOut = true;
         res.status(408).json({
           error: 'Request timeout',
           timeoutMs,
