@@ -15,13 +15,33 @@ import { verifyImportedPortableJob } from '../../src/core/JobPortableIntegrity.j
 // the same script, arguments, stdin bytes and output cap, so the full-size round trip and every
 // refusal the helper makes are still the real thing. A helper that hangs still fails the case.
 const HELPER_TIMEOUT_MS = 60_000;
+// The full-size case below makes about 16 helper calls in a row, and it still failed 8 times
+// (22-28 Nov, local-verify journal, all on commits carrying the 60 s override above) with this
+// ETIMEDOUT inside the full suite while passing alone. A per-call limit cannot bound a case made
+// of many calls, and the call is synchronous, so the runner's timer cannot interrupt it either.
+// That case therefore sets one finite deadline on a monotonic clock. Each helper call inside it gets
+// only the time left, and once the deadline has passed no new helper is started: the call reports
+// ETIMEDOUT at once, as a real timeout would, and the product turns that into its usual refusal.
+// On a real timeout spawnSync kills the child and waits for it to exit, so the case ends shortly
+// after the deadline, inside its own timeout, which sits just above it.
+let caseDeadline = 0;
+const FULL_SIZE_CASE_BUDGET_MS = 300_000;
 vi.mock('node:child_process', async importOriginal => {
   const actual = await importOriginal<typeof import('node:child_process')>();
   const spawnSync = ((command: string, args?: readonly string[], options?: { timeout?: number }) => {
     const isPortableHelper = command === 'python3' && Array.isArray(args)
       && typeof args[0] === 'string' && args[0].endsWith('job-portable-fs.py');
+    let timeout = HELPER_TIMEOUT_MS;
+    if (isPortableHelper && caseDeadline > 0) {
+      const left = Math.floor(caseDeadline - performance.now());
+      if (left <= 0) {
+        const error = Object.assign(new Error('spawnSync python3 ETIMEDOUT'), { code: 'ETIMEDOUT' });
+        return { pid: 0, output: [], stdout: Buffer.alloc(0), stderr: Buffer.alloc(0), status: null, signal: null, error };
+      }
+      timeout = left;
+    }
     return (actual.spawnSync as (...a: unknown[]) => unknown)(command, args,
-      isPortableHelper && options?.timeout ? { ...options, timeout: HELPER_TIMEOUT_MS } : options);
+      isPortableHelper && options?.timeout ? { ...options, timeout } : options);
   }) as typeof actual.spawnSync;
   return { ...actual, spawnSync, default: { ...actual, spawnSync } };
 });
@@ -163,41 +183,44 @@ describe('portable import admission', () => {
     expect(fs.existsSync(path.join(destination, 'projects', 'data-scout', 'input.txt'))).toBe(true);
   });
   it('updates a full-size owned file and restores it if journal commit fails', async () => {
-    const source = fixture();
-    const destination = fs.mkdtempSync(path.join(os.tmpdir(), 'portable-destination-'));
-    roots.push(destination);
-    const destinationState = path.join(destination, '.instar');
-    const sourceFile = path.join(source.root, 'projects', 'data-scout', 'input.txt');
-    const destinationFile = path.join(destination, 'projects', 'data-scout', 'input.txt');
-    const firstBytes = Buffer.alloc(256 * 1024, 65);
-    fs.writeFileSync(sourceFile, firstBytes);
-    const first = collectPortableJob(source.root, source.stateDir, 'data-scout');
-    const { JobPortableSync } = await import('../../src/core/JobPortableSync.js');
-    const sync = new JobPortableSync({ stateDir: destinationState, projectDir: destination,
-      identityManager: null as never, authToken: '' });
-    const sourceId = `m_${'2'.repeat(32)}`;
-    const inbox = sync as unknown as { writeInbox: (id: string, bundle: typeof first) => void;
-      writeImportJournal: (jobs: unknown) => void };
-    inbox.writeInbox(sourceId, first);
-    sync.approveImport(sourceId, 'data-scout', first.root);
-    expect(fs.readFileSync(destinationFile)).toEqual(firstBytes);
+    caseDeadline = performance.now() + FULL_SIZE_CASE_BUDGET_MS;
+    try {
+      const source = fixture();
+      const destination = fs.mkdtempSync(path.join(os.tmpdir(), 'portable-destination-'));
+      roots.push(destination);
+      const destinationState = path.join(destination, '.instar');
+      const sourceFile = path.join(source.root, 'projects', 'data-scout', 'input.txt');
+      const destinationFile = path.join(destination, 'projects', 'data-scout', 'input.txt');
+      const firstBytes = Buffer.alloc(256 * 1024, 65);
+      fs.writeFileSync(sourceFile, firstBytes);
+      const first = collectPortableJob(source.root, source.stateDir, 'data-scout');
+      const { JobPortableSync } = await import('../../src/core/JobPortableSync.js');
+      const sync = new JobPortableSync({ stateDir: destinationState, projectDir: destination,
+        identityManager: null as never, authToken: '' });
+      const sourceId = `m_${'2'.repeat(32)}`;
+      const inbox = sync as unknown as { writeInbox: (id: string, bundle: typeof first) => void;
+        writeImportJournal: (jobs: unknown) => void };
+      inbox.writeInbox(sourceId, first);
+      sync.approveImport(sourceId, 'data-scout', first.root);
+      expect(fs.readFileSync(destinationFile)).toEqual(firstBytes);
 
-    const nextBytes = Buffer.alloc(256 * 1024, 66);
-    fs.writeFileSync(sourceFile, nextBytes);
-    const next = collectPortableJob(source.root, source.stateDir, 'data-scout');
-    inbox.writeInbox(sourceId, next);
-    const originalWrite = inbox.writeImportJournal.bind(inbox);
-    let writes = 0;
-    const fail = vi.spyOn(inbox, 'writeImportJournal').mockImplementation(jobs => {
-      if (++writes === 2) throw new Error('journal-failure');
-      originalWrite(jobs);
-    });
-    expect(() => sync.approveImport(sourceId, 'data-scout', next.root)).toThrow('journal-failure');
-    expect(fs.readFileSync(destinationFile)).toEqual(firstBytes);
-    fail.mockRestore();
-    sync.approveImport(sourceId, 'data-scout', next.root);
-    expect(fs.readFileSync(destinationFile)).toEqual(nextBytes);
-  });
+      const nextBytes = Buffer.alloc(256 * 1024, 66);
+      fs.writeFileSync(sourceFile, nextBytes);
+      const next = collectPortableJob(source.root, source.stateDir, 'data-scout');
+      inbox.writeInbox(sourceId, next);
+      const originalWrite = inbox.writeImportJournal.bind(inbox);
+      let writes = 0;
+      const fail = vi.spyOn(inbox, 'writeImportJournal').mockImplementation(jobs => {
+        if (++writes === 2) throw new Error('journal-failure');
+        originalWrite(jobs);
+      });
+      expect(() => sync.approveImport(sourceId, 'data-scout', next.root)).toThrow('journal-failure');
+      expect(fs.readFileSync(destinationFile)).toEqual(firstBytes);
+      fail.mockRestore();
+      sync.approveImport(sourceId, 'data-scout', next.root);
+      expect(fs.readFileSync(destinationFile)).toEqual(nextBytes);
+    } finally { caseDeadline = 0; }
+  }, FULL_SIZE_CASE_BUDGET_MS + 30_000);
   it('withholds an imported manifest when its journal says apply was interrupted', async () => {
     const source = fixture();
     const destination = fs.mkdtempSync(path.join(os.tmpdir(), 'portable-destination-'));

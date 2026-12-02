@@ -1,0 +1,112 @@
+{
+  "ts": "2026-11-28T23:47:20.830Z",
+  "slug": "project-topic-creation",
+  "headCommit": "7ff597ea3b6007259a503c8fb8471609049ffe5d",
+  "suggestedTier": 1,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 3,
+  "loc": 26,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/data/awareness/project-topic-creation.md",
+      "src/server/middleware.ts",
+      "src/server/routes.ts"
+    ],
+    "addedLines": 22,
+    "deletedLines": 4
+  },
+  "causalAutopsy": null,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "one-shot caller-driven report: at most one degradation report per POST /telegram/topics request that finished after its 408; not a self-triggered loop"
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Opt-in fields on one route, accurate delivery reporting, a longer request budget for the route, and a failed-save rollback in the project registry; a revert fully undoes it",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-11-28T23-32-41-912Z-project-topic-creation-63f91211.json",
+      "hash": "97661ecb53c25b0fddf67e8bc612e70b65a8d057",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/project-topic-creation.md",
+      "hash": "81f16eaf5647e81ebe7d46df5a1e616283d762ec",
+      "stagedHash": "81f16eaf5647e81ebe7d46df5a1e616283d762ec"
+    },
+    "spec": null,
+    "template": "a33b7e354c2b936bb350305efddc4de1f6e1d658",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 419
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 614
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 173
+      },
+      "4. Signal vs authority compliance": {
+        "present": true,
+        "chars": 240
+      },
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 106
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 333
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 493
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 272
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 171
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 1865
+      }
+    },
+    "secondPassStatus": "required-not-concurred",
+    "perFileLines": [
+      {
+        "path": "src/data/awareness/project-topic-creation.md",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "fd30c48b7c83e68ead8dc728be394bec42de51c1",
+        "stagedBlob": "cb436deb8242af197478cb14ef2a4e2c18b2202f"
+      },
+      {
+        "path": "src/server/middleware.ts",
+        "added": 3,
+        "deleted": 0,
+        "baseBlob": "0b2a999c625753177c22d62337f5b7df0c8e6e55",
+        "stagedBlob": "956c3586dfe68c344ae89842e0f04d3799de7304"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 18,
+        "deleted": 3,
+        "baseBlob": "aeed115daf26240a6bc913f425a5b0f243e0379f",
+        "stagedBlob": "16791efab657ce94895c6bb043e1cc59fdba4c2c"
+      }
+    ]
+  }
+}

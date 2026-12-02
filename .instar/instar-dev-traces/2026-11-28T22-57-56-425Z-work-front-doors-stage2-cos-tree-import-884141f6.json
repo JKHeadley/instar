@@ -1,0 +1,33 @@
+{
+  "version": 2,
+  "slug": "work-front-doors-stage2-cos-tree-import",
+  "sessionId": "d46b6499-411b-4e0b-8c2c-ea0fa7c75309",
+  "timestamp": "2026-11-28T22:57:56.425Z",
+  "artifactPath": "upgrades/side-effects/work-front-doors-stage2-cos-tree-import.md",
+  "artifactSha256": "ce5f440fc767995df9dd0931a70914f0a5eca433e857ed5b4a7e962fc1b1a469",
+  "specPath": null,
+  "coveredFiles": [
+    ".instar/instar-dev-decisions/2026-11-20T21-38-46-211Z-work-front-doors-stage2-cos-tree-import.json",
+    "src/commands/server.ts",
+    "src/core/ChiefOfStaffLoop.ts",
+    "src/core/ChiefOfStaffStore.ts",
+    "src/core/ConversationGraphCosTreeImport.ts",
+    "src/core/ConversationGraphReplicationProof.ts",
+    "src/core/conversationGraph.ts",
+    "src/core/types.ts",
+    "src/data/awareness/chief-of-staff-tree-in-conversations.md",
+    "src/server/AgentServer.ts",
+    "src/server/ConversationGraphCosTreeImporter.ts",
+    "src/server/ConversationGraphOwnerChanges.ts",
+    "tests/e2e/conversation-graph-cos-tree-import-alive.test.ts",
+    "tests/integration/conversation-graph-cos-tree-import.test.ts",
+    "tests/unit/conversation-graph-cos-tree-import.test.ts",
+    "upgrades/next/work-front-doors-stage2-cos-tree-import.md",
+    "upgrades/side-effects/work-front-doors-stage2-cos-tree-import.md"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "Repair-lane reconciliation of the second-pass dissent; main merged; reader CONCUR.",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

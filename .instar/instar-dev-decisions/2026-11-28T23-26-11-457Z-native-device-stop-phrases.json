@@ -1,0 +1,92 @@
+{
+  "ts": "2026-11-28T23:26:11.457Z",
+  "slug": "native-device-stop-phrases",
+  "headCommit": "4057aaf059bd07b02c6dae7045668c420b51039b",
+  "suggestedTier": 1,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 1,
+  "loc": 5,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/server/mobilePairingRoutes.ts"
+    ],
+    "addedLines": 4,
+    "deletedLines": 1
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "One read-only response field on the phone's own status route plus its test; no decision, state or migration.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-11-28T23-17-33-719Z-native-device-stop-phrases-779dc07b.json",
+      "hash": "4f53686550321ce70fb9fa9b168e6218d1b53aef",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/native-device-stop-phrases.md",
+      "hash": "572315ea1eaee3d1d048ead1d71f7d8d706b2dd2",
+      "stagedHash": "572315ea1eaee3d1d048ead1d71f7d8d706b2dd2"
+    },
+    "spec": null,
+    "template": "a33b7e354c2b936bb350305efddc4de1f6e1d658",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 192
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 181
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 162
+      },
+      "4. Signal vs authority compliance": {
+        "present": true,
+        "chars": 89
+      },
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 34
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 410
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 133
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 212
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 115
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 286
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/server/mobilePairingRoutes.ts",
+        "added": 4,
+        "deleted": 1,
+        "baseBlob": "239fca7d05d41b0b309765f807edec229e7c8189",
+        "stagedBlob": "2d6aba678a544d5904f05ac68d22539983b79422"
+      }
+    ]
+  }
+}

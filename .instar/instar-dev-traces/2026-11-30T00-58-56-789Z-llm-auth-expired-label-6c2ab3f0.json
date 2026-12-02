@@ -1,0 +1,32 @@
+{
+  "version": 2,
+  "slug": "llm-auth-expired-label",
+  "sessionId": "90a22207-29cc-4d57-b48e-c58da3c7929c",
+  "timestamp": "2026-11-30T00:58:56.789Z",
+  "artifactPath": "upgrades/side-effects/llm-auth-expired-label.md",
+  "artifactSha256": "10ab5feca87cb5ad28831528242609448cd4a5508edd0b70e3e59a037f832134",
+  "coveredFiles": [
+    "src/commands/server.ts",
+    "src/core/ClaudeCliIntelligenceProvider.ts",
+    "src/core/ClaudeKeyHealth.ts",
+    "src/core/claudeChildAuth.ts",
+    "src/core/claudeKeyProbe.ts",
+    "src/core/freshLoginProbe.ts",
+    "src/core/llmErrorClass.ts",
+    "src/monitoring/InternalCallLoginHealth.ts",
+    "tests/unit/ClaudeKeyHealth.test.ts",
+    "tests/unit/InternalCallLoginHealth.test.ts",
+    "tests/unit/claudeChildAuth.test.ts",
+    "tests/unit/llmErrorClass.test.ts",
+    "upgrades/next/llm-auth-expired-label.md",
+    "upgrades/side-effects/llm-auth-expired-label.eli16.md",
+    "upgrades/side-effects/llm-auth-expired-label.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "A label fix and a notify-only monitor: no block, retry, swap or login change, and a revert fully undoes it.",
+  "eli16Path": "upgrades/side-effects/llm-auth-expired-label.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/llm-auth-expired-label.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

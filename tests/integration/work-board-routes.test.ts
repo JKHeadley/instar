@@ -28,6 +28,7 @@ import type { HlcTimestamp } from '../../src/core/HybridLogicalClock.js';
 import { canonicalString } from '../../src/core/MobileDeviceKeys.js';
 import { makeDevice } from '../helpers/mobileDevice.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
+import { markApproverForTest } from '../../src/server/mobileApprover.js';
 
 const HOST = 'echo.example.dev';
 const PIN = '424242';
@@ -105,7 +106,7 @@ function setup(opts: { testCaller?: (req: express.Request) => ResolvedCaller | n
     const created = pairing.devices.createPending({ deviceName: 'iPhone', label: null, publicKey: dev.publicKey, host: HOST, ...(person ?? {}) });
     if (!created.ok) throw new Error('setup');
     pairing.devices.applyConfirm(created.device.id, { ok: true });
-    pairing.devices.setPresenceKey(created.device.id, presence.publicKey);
+    markApproverForTest(pairing, created.device.id, presence.publicKey);
     return { dev, presence, id: created.device.id };
   };
   return { app, svc, pair, lines, removed, sessions, shared, dir };
@@ -182,7 +183,7 @@ describe('phone taps (Face ID over the exact action line)', () => {
   });
 
   it('the owner\'s phone reads the board and may tap; another person\'s phone is never offered a tap or the pickup counts', async () => {
-    const c = setup(); const owner = c.pair(); const helper = c.pair({ userId: 'adriana', role: 'msp' }); const card = agentCard(c.svc);
+    const c = setup(); const owner = c.pair(); const helper = c.pair({ userId: 'adriana', role: 'msp' }); const card = agentCard(c.svc, { outward: true });
     const o = await send(c.app, owner, 'GET', '/mobile/work-board');
     expect(o.status, JSON.stringify(o.body)).toBe(200);
     expect(o.body.lanes[0].cards.map((x: { id: string }) => x.id)).toEqual([card.id]);

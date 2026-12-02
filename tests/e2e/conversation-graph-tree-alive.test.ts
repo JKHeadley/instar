@@ -39,7 +39,8 @@ describe('phone tree on the production AgentServer',()=>{
    multiMachine:{enabled:false,conversationGraph:{readEnabled:true,correctionsEnabled:true}},
   } as unknown as InstarConfig;
   fs.writeFileSync(path.join(stateDir,'config.json'),JSON.stringify(config));
-  const server=new AgentServer({config,sessionManager:createMockSessionManager(),state:new StateManager(stateDir),initiativeTracker:new InitiativeTracker(stateDir),
+  const tracker=new InitiativeTracker(stateDir);const registryReads=vi.spyOn(tracker,'list');
+  const server=new AgentServer({config,sessionManager:createMockSessionManager(),state:new StateManager(stateDir),initiativeTracker:tracker,
    coordinator:{enabled:false,managers:{identityManager:identity}} as never,coherenceGate:scope,conversationGraphDefault:manager,
    tunnel:{lifecycleState:{lastState:'active',activeProvider:'cloudflare-named'},url:`https://${HOST}`,on:()=>undefined} as never});
   try{
@@ -67,7 +68,10 @@ describe('phone tree on the production AgentServer',()=>{
    await change('tree-alive-child-name',{kind:'set-effort-title',effort:child,baseVersion:0,title:'Synthetic nested group'});
    await change('tree-alive-move',{kind:'set-primary-placement',subject:child,parent,replacesPlacementEventIds:[]});
 
+   registryReads.mockClear();
    const tree=await get('/mobile/conversation-graph/tree');
+   // The production tree read takes project placement from the projects registry too (one read a response).
+   expect(registryReads.mock.calls.filter(([f])=>f?.kind==='project')).toHaveLength(1);
    expect(tree.status,JSON.stringify(tree.body)).toBe(200);
    expect(tree.body.items).toHaveLength(1);
    const [top]=tree.body.items;
@@ -76,6 +80,14 @@ describe('phone tree on the production AgentServer',()=>{
    expect(top.children[0]).toMatchObject({ref:child,title:'Synthetic nested group',placedBy:'owner',children:[],childrenComplete:true});
    expect(tree.body.projects).toBe('known');
    expect(typeof tree.body.revision).toBe('string');expect(tree.body.nextCursor).toBeNull();
+   const webTree=await request(app).get('/conversation-graph/tree').set('Authorization','Bearer tree-alive-token')
+    .set('X-Instar-AgentId','echo').set('X-Instar-Operator-Session',unlocked.body.operatorSessionToken);
+   expect(webTree.status,JSON.stringify(webTree.body)).toBe(200);
+   expect(webTree.body.items).toEqual(tree.body.items);
+   expect(webTree.body.projects).toBe(tree.body.projects);
+   expect(tree.body.placementComplete).toBe(false);
+   expect(tree.body.sections.ungrouped).toEqual([]);
+   expect(webTree.body.placementComplete).toBe(false);
    // The nested node opens with the existing node read, by the routeRef the tree gave.
    const opened=await get(`/mobile/conversation-graph/nodes/${top.children[0].routeRef}`);
    expect(opened.status).toBe(200);expect(opened.body.path.map((p:{title:string})=>p.title)).toEqual(['Synthetic parent group']);

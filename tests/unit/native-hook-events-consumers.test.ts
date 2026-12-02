@@ -21,6 +21,7 @@ import {
   wireCompactionTrigger1,
   wirePreCompactionFlush,
   wireShadowFoldStop,
+  wireMomentumStop,
   createHelperAlertDelivery,
   resolvePreCompactTarget,
 } from '../../src/monitoring/hookEventConsumers.js';
@@ -178,7 +179,7 @@ const D2_DISPATCH_CASES = ['PostToolUse', 'SubagentStart', 'SubagentStop', 'Sess
 const D2_RECEIVER_LISTENERS: Record<string, string[]> = {
   // event → consumer rows
   PreCompact: ['Compaction sentinel Trigger 1', 'PreCompactionFlush (off by default)'],
-  Stop: ['Shadow fold runner (dev-gated)'],
+  Stop: ['Shadow fold runner (dev-gated)', 'Project Momentum turn-end capture (off by default)'],
 };
 
 describe('D2 consumer enumeration (ratchet)', () => {
@@ -195,6 +196,7 @@ describe('D2 consumer enumeration (ratchet)', () => {
     expect(src).toContain('wireCompactionTrigger1(hookEventReceiver,');
     expect(src).toContain('wirePreCompactionFlush(hookEventReceiver,');
     expect(src).toContain('wireShadowFoldStop(hookEventReceiver,');
+    expect(src).toContain('wireMomentumStop(hookEventReceiver,');
   });
 
   it('after the real wiring runs, the receiver\'s listeners match the D2 fixture', () => {
@@ -202,13 +204,14 @@ describe('D2 consumer enumeration (ratchet)', () => {
     wireCompactionTrigger1(receiver, { report: () => {}, getSessionById: () => undefined, topicSessionNames: () => null });
     wirePreCompactionFlush(receiver, { handle: async () => undefined });
     const unwire = wireShadowFoldStop(receiver, () => undefined);
-    expect(receiver.listenerCount('Stop')).toBe(1);
+    wireMomentumStop(receiver, () => undefined);
+    expect(receiver.listenerCount('Stop')).toBe(2);
     const names = receiver.eventNames().map(String).sort();
     expect(names).toEqual(Object.keys(D2_RECEIVER_LISTENERS).sort());
     for (const [event, rows] of Object.entries(D2_RECEIVER_LISTENERS)) {
       expect(receiver.listenerCount(event)).toBe(rows.length);
     }
     unwire();
-    expect(receiver.listenerCount('Stop')).toBe(0);
+    expect(receiver.listenerCount('Stop')).toBe(1);
   });
 });
