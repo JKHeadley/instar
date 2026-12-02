@@ -45,3 +45,7 @@ npm versions are immutable. Disable dispatch or keep the hold while examining ev
 ## Second-pass review
 
 Identity concurred on runtime and test tree 21fbbe6d61727dde0c2bc8346d68cb4aab312ff7. Nine offline candidate tests passed. A live workflow and registry readback remain required for first use.
+
+**Reviewer:** Identity and Security Levels
+
+Independent second pass cf2e7761 concurred on PR head `b798e0fd499d4760f4d4d2627ed9bf3e3459ecf4` against main `ad8b9814ea3433ecfc1a567710d5374b5d46e156`. It explicitly covered the protected publish workflow, candidate release helper, candidate release test and stable parity test. The reviewer rechecked source and hold enforcement, candidate-only publishing, provenance verification and stable publish parity. The M5 run passed on the reviewed head. The evidence commit requires its own verifier record.

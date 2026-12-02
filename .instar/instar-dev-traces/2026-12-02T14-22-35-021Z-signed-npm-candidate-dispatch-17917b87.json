@@ -1,0 +1,28 @@
+{
+  "version": 2,
+  "slug": "signed-npm-candidate-dispatch",
+  "sessionId": "fe25d1c8-71c3-4f02-9153-a3154ca280b7",
+  "timestamp": "2026-12-02T14:22:35.021Z",
+  "artifactPath": "upgrades/side-effects/signed-npm-candidate-dispatch.md",
+  "artifactSha256": "c901f6572b3847628d59422b8622e69878cd14fe1b3cec78c6eb228997a1dbfc",
+  "specPath": "docs/specs/signed-npm-candidate-dispatch.md",
+  "coveredFiles": [
+    ".github/workflows/publish.yml",
+    ".instar/instar-dev-decisions/2026-12-02T08-19-27-808Z-signed-npm-candidate-dispatch.json",
+    ".instar/instar-dev-traces/2026-12-02T08-13-45-479Z-signed-npm-candidate-dispatch-3c2fd67b.json",
+    "docs/signed-npm-candidates.md",
+    "docs/specs/reports/signed-npm-candidate-dispatch-convergence.md",
+    "docs/specs/signed-npm-candidate-dispatch.eli16.md",
+    "docs/specs/signed-npm-candidate-dispatch.md",
+    "scripts/signed-candidate-release.mjs",
+    "tests/release/signed-candidate-release.test.mjs",
+    "tests/unit/release-local-parity.test.ts",
+    "upgrades/next/signed-npm-candidate-dispatch.md",
+    "upgrades/side-effects/signed-npm-candidate-dispatch.md"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "Independent second-pass evidence for the protected release workflow and harness",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}
