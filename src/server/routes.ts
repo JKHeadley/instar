@@ -1,3 +1,4 @@
+import { FEEDBACK_EXECUTE_PREVIEW_PATH, serveFeedbackExecutePreview } from './feedbackExecutePreview.js';
 import { pendingUpdateRestartTarget, readRestartRequestFile } from '../core/restartRequestFile.js';
 import { isStandingRequest, standingRelaySendBranch, standingGateBranch, standingThreadlineHardRestriction, normalizeStandingRequest, STANDING_FP_RE, STANDING_SEND_TOOL_NAMES } from '../threadline/StandingPeerSend.js';
 import { previewOwnerBindingBatch } from '../core/ChiefOfStaffBindingBatch.js';
@@ -19452,6 +19453,23 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
     res.status(503).json({ error: 'feedback executor unavailable (feedbackFactory triage/execute dark for this agent, or the drain is not live)', reason: 'dark' });
     return true;
   };
+  router.get(FEEDBACK_EXECUTE_PREVIEW_PATH, async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    if (!ctx.config.authToken || !bearerMatches(req, ctx.config.authToken)) {
+      res.status(403).json({ error: 'master-bearer-only' });
+      return;
+    }
+    if (executeUnavailable(res)) return;
+    const executor = ctx.feedbackExecute!.service;
+    const triage = ctx.feedbackTriage!;
+    await serveFeedbackExecutePreview(req, res, {
+      authorityBinding: () => ctx.feedbackDrain?.authorityBinding?.(),
+      isCanonicalOwner: triage.isCanonicalOwner,
+      fetchFromOwner: triage.fetchFromOwner,
+      previewCandidate: (initiativeId) => executor.previewCandidate(initiativeId),
+    });
+  });
+
   router.get('/feedback-factory/execute/status', (_req, res) => {
     if (executeUnavailable(res)) return;
     const executor = ctx.feedbackExecute!;

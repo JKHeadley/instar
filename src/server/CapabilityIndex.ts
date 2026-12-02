@@ -1521,6 +1521,7 @@ export const CAPABILITY_INDEX: readonly CapabilityEntry[] = [
       enabled: !!ctx.feedbackExecute,
       endpoints: [
         'GET /feedback-factory/execute/status — availability + reason (approver-not-independent / auto-merge-disabled / profile-unenforceable / deps-unavailable / dry-run), attempt counts, limits, canary and dependency-cache state',
+        'GET /feedback-factory/execute/preview?initiativeId=<id> — exact eligible position under ordinary ranking, even when starts are capped at zero (read-only)',
         'POST /feedback-factory/execute/tick — owner-only, single-flight, rate-limited; 202 { runId } (409 naming the owner elsewhere; 503 when it refuses to run)',
         'POST /feedback-factory/execute/stop — the operator\'s stop for one item (disarms an armed merge); POST /feedback-factory/execute/release — let a parked item be tried again',
         'POST /feedback-factory/execute/revoke-acceptance — withdraw the approver-dependence acceptance (reduces authority; Bearer)',

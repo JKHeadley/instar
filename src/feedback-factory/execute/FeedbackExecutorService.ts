@@ -654,6 +654,26 @@ export class FeedbackExecutorService {
     return out;
   }
 
+  /** Read the normal candidate ordering without entering live admission or the practice tick. */
+  previewCandidate(initiativeId: string) {
+    if (!this.opts.enabled()) return { error: 'disabled' } as const;
+    const config = this.opts.config();
+    if (!config.sourceRepoPath || !fs.existsSync(path.join(config.sourceRepoPath, '.git'))) {
+      return { error: 'no-source-repo' } as const;
+    }
+    const index = this.candidates().findIndex((candidate) => candidate.initiativeId === initiativeId);
+    return {
+      initiativeId,
+      eligiblePosition: index < 0 ? null : index + 1,
+      first: index === 0,
+      maxStartsPerDay: config.maxStartsPerDay,
+      dryRun: config.dryRun,
+      availability: this.availability
+        ? { reason: this.availability.reason, checkedAt: this.availability.checkedAt }
+        : null,
+    };
+  }
+
   private async startNew(epoch: number, out: ExecuteTickResult): Promise<number> {
     const cfg = this.opts.config();
     const candidates = this.candidates();

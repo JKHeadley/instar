@@ -6,7 +6,9 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { Request, Response } from 'express';
+import { serveFeedbackExecutePreview } from '../../../src/server/feedbackExecutePreview.js';
 import { MAX_REVERIFY_AFTER_RESTART } from '../../../src/feedback-factory/execute/FeedbackExecutorService.js';
 import { BASE_SHA, HEAD_SHA, createExecHarness, defaultRun, finishSessions, isBaseState, type ExecHarness } from '../../fixtures/feedbackExecuteHarness.js';
 import { DrainConflictError } from '../../../src/feedback-factory/drain/FeedbackDrainStore.js';
@@ -32,6 +34,67 @@ async function toPrOpen(id = 'c1') {
   const row = h.execStore.latestFor(initiativeId)!;
   return { initiativeId, row };
 }
+
+describe('exact candidate preview', () => {
+  it('rejects a result if the same machine changes lease epoch during a proxy read', async () => {
+    const req = { query: { initiativeId: 'feedback-target' } } as unknown as Request;
+    const json = vi.fn();
+    const status = vi.fn(() => ({ json }));
+    const res = { status, json } as unknown as Response;
+    let ownerEpoch = 7;
+    await serveFeedbackExecutePreview(req, res, {
+      authorityBinding: () => ({ ownerMachineId: 'owner', ownerEpoch }),
+      isCanonicalOwner: () => false,
+      previewCandidate: () => { throw new Error('the standby must not inspect its own candidates'); },
+      fetchFromOwner: async () => {
+        ownerEpoch++;
+        return { status: 200, body: {
+          ownerMachineId: 'owner', ownerEpoch: 7, initiativeId: 'feedback-target',
+          eligiblePosition: 1, first: true, maxStartsPerDay: 0, dryRun: true, availability: null,
+        } };
+      },
+    });
+    expect(status).toHaveBeenCalledWith(503);
+    expect(json).toHaveBeenCalledWith({ error: 'feedback-preview-unavailable' });
+  });
+
+  it('reports a failed local authority read as unavailable', async () => {
+    const req = { query: { initiativeId: 'feedback-target' } } as unknown as Request;
+    const json = vi.fn();
+    const status = vi.fn(() => ({ json }));
+    await serveFeedbackExecutePreview(req, { status, json } as unknown as Response, {
+      authorityBinding: () => { throw new Error('private lease error'); },
+      isCanonicalOwner: () => true,
+      previewCandidate: vi.fn(),
+      fetchFromOwner: vi.fn(),
+    });
+    expect(status).toHaveBeenCalledWith(503);
+    expect(json).toHaveBeenCalledWith({ error: 'feedback-preview-unavailable' });
+  });
+
+  it('reads the current eligibility at zero starts without writing a practice observation or attempt', async () => {
+    h = await createExecHarness();
+    const first = await h.workItem('preview-first', { reports: 12 });
+    const target = await h.workItem('preview-target', { reports: 2 });
+    const held = await h.workItem('preview-held', { reports: 5 });
+    h.drain.sharedDatabase().prepare("UPDATE triage SET state='hold' WHERE initiative_id=?").run(held);
+    h.cfg.maxStartsPerDay = 0;
+    h.cfg.dryRun = true;
+    h.store.setMeta('exec:would_start', JSON.stringify({ initiativeId: 'previous', candidates: 8 }));
+
+    expect(h.exec.previewCandidate(first)).toMatchObject({ eligiblePosition: 1, first: true });
+    expect(h.exec.previewCandidate(target)).toEqual({
+      initiativeId: target, eligiblePosition: 2, first: false, maxStartsPerDay: 0, dryRun: true, availability: null,
+    });
+    for (const id of [held, 'feedback-unknown']) {
+      expect(h.exec.previewCandidate(id)).toMatchObject({ initiativeId: id, eligiblePosition: null, first: false });
+    }
+    expect(h.execStore.all()).toEqual([]);
+    expect(h.execStore.startsToday()).toBe(0);
+    expect(h.sessions.spawned).toEqual([]);
+    expect(h.store.metaJson('exec:would_start')).toEqual({ initiativeId: 'previous', candidates: 8 });
+  });
+});
 
 describe('availability and refusal', () => {
   it('refuses to run when the agent itself could act as the approver; a PIN-bound acceptance lets it run', async () => {

@@ -197,6 +197,7 @@ describe('feedback executor — production lifecycle (live on a development agen
   let edge: ReturnType<typeof executorEdge>;
   let fixtureSlots: HostSpawnSemaphore;
   let restoreSlotStatus: () => void;
+  let executeConfig: { sourceRepoPath: string; dryRun: boolean; publishRepo: string; maxStartsPerDay: number };
 
   beforeAll(async () => {
     ({ root, stateDir } = prepare('feedback-execute-e2e-'));
@@ -228,12 +229,13 @@ describe('feedback executor — production lifecycle (live on a development agen
         return JSON.stringify({ decisions: [...new Set(ids)].map((clusterId) => ({ clusterId, outcome: 'ready', confidence: 0.97, reasonCodes: ['coherent-recurrence'], evidenceIds: [`cluster:${clusterId}`] })) });
       },
     };
+    executeConfig = { sourceRepoPath: edge.source, dryRun: false, publishRepo: 'echo-bot/repo', maxStartsPerDay: 0 };
     const config = baseConfig(root, stateDir, {
       developmentAgent: true,
       feedbackFactory: {
         receiverPersistence: { enabled: true, blobTokenEnv: TOKEN_ENV, blobApiBase: blob.baseUrl, pollIntervalMs: 60_000 },
         processing: {}, drain: {}, consumer: { dryRun: false }, triage: {},
-        execute: { sourceRepoPath: edge.source, dryRun: false, publishRepo: 'echo-bot/repo' },
+        execute: executeConfig,
       },
     });
     server = new AgentServer({
@@ -288,6 +290,31 @@ describe('feedback executor — production lifecycle (live on a development agen
       await new Promise((r) => setTimeout(r, 10));
     }
     expect((await request(app).get('/feedback-factory/triage/queue').set(H)).body.items[0]).toMatchObject({ initiativeId: initiative.id, executionState: 'queued' });
+
+    const triageStore = server['feedbackTriage']!.store;
+    const practice = { initiativeId: 'feedback-previous', candidates: 4 };
+    triageStore.setMeta('exec:would_start', JSON.stringify(practice));
+    const github = vi.spyOn(edge.deps.github, 'repoInfo');
+    const beforePreview = (await request(app).get('/feedback-factory/execute/status').set(H)).body;
+    try {
+      for (let read = 0; read < 2; read++) {
+        const preview = await request(app).get('/feedback-factory/execute/preview')
+          .query({ initiativeId: initiative.id }).set(H);
+        expect(preview.status).toBe(200);
+        expect(preview.body).toMatchObject({
+          initiativeId: initiative.id, eligiblePosition: 1, first: true, maxStartsPerDay: 0, dryRun: false,
+        });
+      }
+      const afterPreview = (await request(app).get('/feedback-factory/execute/status').set(H)).body;
+      expect(afterPreview.attempts).toEqual(beforePreview.attempts);
+      expect(afterPreview.startsToday).toBe(0);
+      expect(afterPreview.wouldStart).toEqual(practice);
+      expect(edge.state.spawned).toEqual([]);
+      expect(github).not.toHaveBeenCalled();
+    } finally {
+      github.mockRestore();
+      executeConfig.maxStartsPerDay = 6;
+    }
 
     // Executor: claim → workspaces → canary (both paths) → confined build session.
     expect(fixtureSlots.acquire('occupied')).toBe(true);

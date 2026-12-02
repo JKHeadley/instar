@@ -8,17 +8,18 @@
  * plan/commit actions (Bearer renders, only the PIN commits), the conversational stop/release levers,
  * and the non-owner posture (409 naming the owner).
  */
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import request from 'supertest';
+import { createServer } from 'node:http';
 import { AgentServer } from '../../src/server/AgentServer.js';
 import { StateManager } from '../../src/core/StateManager.js';
 import { InitiativeTracker } from '../../src/core/InitiativeTracker.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 import type { InstarConfig } from '../../src/core/types.js';
-import type { FeedbackExecutorServiceOptions } from '../../src/feedback-factory/execute/FeedbackExecutorService.js';
+import { FeedbackExecutorService, type FeedbackExecutorServiceOptions } from '../../src/feedback-factory/execute/FeedbackExecutorService.js';
 
 const AUTH = 'feedback-execute-routes-auth';
 const PIN = '271828';
@@ -48,7 +49,7 @@ function deps(fakes: Fakes): Partial<FeedbackExecutorServiceOptions> {
   };
 }
 
-async function makeServer(opts: { root: string; execute?: Record<string, unknown>; sourceRepo?: boolean; meshSelfId?: string; operatedHostMachineId?: string; fakes: Fakes }) {
+async function makeServer(opts: { root: string; execute?: Record<string, unknown>; sourceRepo?: boolean; meshSelfId?: string; operatedHostMachineId?: string; resolvePeerUrls?: ConstructorParameters<typeof AgentServer>[0]['resolvePeerUrls']; fakes: Fakes }) {
   const stateDir = path.join(opts.root, '.instar');
   fs.mkdirSync(path.join(stateDir, 'state', 'feedback-factory', 'store'), { recursive: true });
   fs.mkdirSync(path.join(stateDir, 'state', 'sessions'), { recursive: true });
@@ -60,6 +61,7 @@ async function makeServer(opts: { root: string; execute?: Record<string, unknown
     projectName: 'studio', projectDir: opts.root, stateDir, port: 0, authToken: AUTH, dashboardPin: PIN, developmentAgent: true, requestTimeoutMs: 30_000, version: '0.0.0',
     sessions: { claudePath: '/usr/bin/echo', maxSessions: 3, defaultMaxDurationMinutes: 30, protectedSessions: [], monitorIntervalMs: 5000 },
     scheduler: { enabled: false, jobsFile: '', maxParallelJobs: 1 }, messaging: [], monitoring: {}, updates: {},
+    security: { dashboardScopedToken: { enabled: true } },
     feedbackFactory: {
       ...(opts.operatedHostMachineId ? { operatedHostMachineId: opts.operatedHostMachineId } : {}),
       processing: {}, drain: {}, consumer: { dryRun: true }, triage: {},
@@ -70,6 +72,7 @@ async function makeServer(opts: { root: string; execute?: Record<string, unknown
     config, state: new StateManager(stateDir), initiativeTracker: new InitiativeTracker(stateDir), intelligence: { evaluate: async () => '{}' },
     sessionManager: { listRunningSessions: () => [], getSession: () => null, getRunningSessionPanePids: () => [], on: () => undefined } as never,
     ...(opts.meshSelfId ? { meshSelfId: opts.meshSelfId } : {}),
+    resolvePeerUrls: opts.resolvePeerUrls,
     feedbackTriageDeps: { secondOpinion: () => null, quotaUsedPercent: async () => 10, listMergedPrs: async () => [] },
     feedbackExecuteDeps: deps(opts.fakes) as never,
   });
@@ -89,6 +92,38 @@ describe('feedback execute routes — owner', () => {
   afterAll(async () => {
     await server.stop();
     SafeFsExecutor.safeRmSync(root, { recursive: true, force: true, operation: 'feedback-execute-routes.test.ts' });
+  });
+
+  it('requires the agent credential, validates exact IDs and distinguishes errors from ineligibility', async () => {
+    const app = server.getApp();
+    const path = '/feedback-factory/execute/preview';
+    expect((await request(app).get(path).query({ initiativeId: 'feedback-target' })).status).toBe(401);
+    const scoped = { Authorization: `Bearer ${server['dashboardSessionStore'].issue().token}` };
+    expect((await request(app).get(path).query({ initiativeId: 'feedback-target' }).set(scoped)).status).toBe(403);
+    expect((await request(app).get(path).query({
+      initiativeId: 'feedback-target', delegatedOwner: 'studio', delegatedEpoch: 1,
+    }).set(scoped)).status).toBe(403);
+    for (const query of ['', '?initiativeId=%2Fbad', '?initiativeId=a&initiativeId=b']) {
+      expect((await request(app).get(path + query).set(H)).status).toBe(400);
+    }
+    expect((await request(app).get(path).query({ initiativeId: 'feedback-target' }).set(H)).body)
+      .toMatchObject({ initiativeId: 'feedback-target', eligiblePosition: null, first: false });
+    const delegated = { initiativeId: 'feedback-target', delegatedOwner: 'studio', delegatedEpoch: 1 };
+    const accepted = await request(app).get(path).query(delegated).set(H);
+    expect(accepted.status).toBe(200);
+    expect(accepted.headers['cache-control']).toBe('no-store');
+    expect(accepted.body).toMatchObject({ initiativeId: 'feedback-target', ownerMachineId: 'studio', ownerEpoch: 1 });
+    expect((await request(app).get(path).query({ ...delegated, delegatedEpoch: 2 }).set(H)).status).toBe(503);
+    const preview = vi.spyOn(FeedbackExecutorService.prototype, 'previewCandidate').mockImplementationOnce(() => {
+      throw new Error('private read diagnostics');
+    });
+    try {
+      const failure = await request(app).get(path).query({ initiativeId: 'feedback-target' }).set(H);
+      expect(failure.status).toBe(503);
+      expect(failure.body).toEqual({ error: 'feedback-preview-unavailable' });
+    } finally {
+      preview.mockRestore();
+    }
   });
 
   it('status is alive (200) with the executor\'s dry-run default', async () => {
@@ -169,6 +204,9 @@ describe('feedback execute routes — dark, disabled, no source checkout, non-ow
     const app = await serverWith({ sourceRepo: false });
     const status = await request(app).get('/feedback-factory/execute/status').set(H);
     expect(status.status).toBe(503);
+    const preview = await request(app).get('/feedback-factory/execute/preview').query({ initiativeId: 'feedback-target' }).set(H);
+    expect(preview.status).toBe(503);
+    expect(preview.body.reason).toBe('no-source-repo');
     const tick = await request(app).post('/feedback-factory/execute/tick').set(HX);
     expect(tick.status).toBe(503);
     expect(tick.body.reason).toBe('no-source-repo');
@@ -177,9 +215,69 @@ describe('feedback execute routes — dark, disabled, no source checkout, non-ow
   it('disabled → 503 disabled (the tick still runs the disarm stop path)', async () => {
     const app = await serverWith({ execute: { enabled: false } });
     expect((await request(app).get('/feedback-factory/execute/status').set(H)).body.reason).toBe('disabled');
+    const preview = await request(app).get('/feedback-factory/execute/preview').query({ initiativeId: 'feedback-target' }).set(H);
+    expect(preview.status).toBe(503);
+    expect(preview.body.reason).toBe('disabled');
     const tick = await request(app).post('/feedback-factory/execute/tick').set(HX);
     expect(tick.status).toBe(503);
     expect(tick.body.reason).toBe('disabled');
+  });
+
+  it('binds a standby preview to one owner, exact ID and epoch without a cached fallback', async () => {
+    let requests = 0;
+    let returnedEpoch = 1;
+    let available = true;
+    const delegate = createServer((req, res) => {
+      const url = new URL(req.url!, 'http://127.0.0.1');
+      if (url.pathname !== '/feedback-factory/execute/preview') {
+        res.writeHead(404).end();
+        return;
+      }
+      requests++;
+      const query = url.searchParams;
+      res.setHeader('Content-Type', 'application/json');
+      if (req.headers.authorization !== `Bearer ${AUTH}` || query.get('delegatedOwner') !== 'owner-machine'
+        || query.get('delegatedEpoch') !== '1' || !available) {
+        res.writeHead(503).end('{}');
+        return;
+      }
+      res.writeHead(200).end(JSON.stringify({
+        initiativeId: query.get('initiativeId'), eligiblePosition: 1, first: true, maxStartsPerDay: 0, dryRun: true,
+        ownerMachineId: 'owner-machine', ownerEpoch: returnedEpoch,
+        availability: { reason: 'private diagnostic text', checkedAt: 1, secret: 'hidden' }, secret: 'hidden',
+      }));
+    });
+    await new Promise<void>((resolve) => delegate.listen(0, '127.0.0.1', resolve));
+    try {
+      const address = delegate.address();
+      if (!address || typeof address === 'string') throw new Error('missing peer address');
+      const app = await serverWith({
+        sourceRepo: false, meshSelfId: 'standby-machine', operatedHostMachineId: 'owner-machine',
+        resolvePeerUrls: () => [{ machineId: 'owner-machine', url: `http://127.0.0.1:${address.port}`, kind: 'lan' }],
+      });
+      const path = '/feedback-factory/execute/preview';
+      const read = (initiativeId: string) => request(app).get(path).query({ initiativeId }).set(H);
+      const first = await read('feedback-one');
+      expect(first.status).toBe(200);
+      expect(first.body).toEqual({
+        initiativeId: 'feedback-one', eligiblePosition: 1, first: true, maxStartsPerDay: 0, dryRun: true,
+        ownerMachineId: 'owner-machine', ownerEpoch: 1, availability: { reason: 'unknown', checkedAt: 1 },
+      });
+      expect((await read('feedback-two')).body.initiativeId).toBe('feedback-two');
+      expect((await request(app).get(path).query({
+        initiativeId: 'feedback-one', delegatedOwner: 'owner-machine', delegatedEpoch: 1,
+      }).set(H)).status).toBe(503);
+      expect(requests).toBe(2);
+
+      returnedEpoch = 2;
+      expect((await read('feedback-one')).status).toBe(503);
+      available = false;
+      expect((await read('feedback-one')).status).toBe(503);
+      expect(requests).toBe(4);
+    } finally {
+      delegate.closeAllConnections();
+      await new Promise<void>((resolve) => delegate.close(() => resolve()));
+    }
   });
 
   it('a non-owner answers 409 naming the owner', async () => {

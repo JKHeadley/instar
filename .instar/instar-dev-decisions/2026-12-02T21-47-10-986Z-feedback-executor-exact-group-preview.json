@@ -1,0 +1,112 @@
+{
+  "ts": "2026-12-02T21:47:10.986Z",
+  "slug": "feedback-executor-exact-group-preview",
+  "headCommit": "71a3820434b61281c45e6e873eb1ff9593894e5a",
+  "suggestedTier": 2,
+  "declaredTier": 2,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "new capability: new route (router.<verb>() added"
+  ],
+  "belowFloor": false,
+  "files": 6,
+  "loc": 142,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/data/awareness/feedback-executor-preview.md",
+      "src/feedback-factory/execute/FeedbackExecutorService.ts",
+      "src/feedback-factory/triage/buildFeedbackTriage.ts",
+      "src/server/CapabilityIndex.ts",
+      "src/server/feedbackExecutePreview.ts",
+      "src/server/routes.ts"
+    ],
+    "addedLines": 139,
+    "deletedLines": 3
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "New authenticated read spanning the canonical-owner boundary and three test layers. The preview reuses existing candidate ranking and grants no ability to start work.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-02T21-46-24-982Z-feedback-executor-exact-group-preview-0c587c7c.json",
+      "hash": "b24f2fe77595bd6d365f25f38e3a5e2cecaadcc1",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/feedback-executor-exact-group-preview.md",
+      "hash": "630a554a6ad65ada3ad2a2eb02aeef4ffef604c8",
+      "stagedHash": "630a554a6ad65ada3ad2a2eb02aeef4ffef604c8"
+    },
+    "spec": {
+      "path": "docs/specs/feedback-executor-exact-group-preview.md",
+      "hash": "02dbb5efd7b0be5e6c1336308b1800c37b919eae",
+      "stagedHash": "02dbb5efd7b0be5e6c1336308b1800c37b919eae",
+      "staged": true,
+      "convergenceReport": {
+        "path": "docs/specs/reports/feedback-executor-exact-group-preview-convergence.md",
+        "stagedHash": "6c25f1a6c53eac36fe0ece61070f4030cb8d1a29"
+      }
+    },
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing"
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/data/awareness/feedback-executor-preview.md",
+        "added": 4,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "0147c59ade25183ebf2e58d11d0793ef3b92793b"
+      },
+      {
+        "path": "src/feedback-factory/execute/FeedbackExecutorService.ts",
+        "added": 20,
+        "deleted": 0,
+        "baseBlob": "f724a2473d5a82c43270cdc7616389003a54f809",
+        "stagedBlob": "f8ffd2e7f393ff08582a3b8982054409ca4b391f"
+      },
+      {
+        "path": "src/feedback-factory/triage/buildFeedbackTriage.ts",
+        "added": 4,
+        "deleted": 3,
+        "baseBlob": "2c43fdd1e21d8aab36f743c4911d44017afb0910",
+        "stagedBlob": "5ed3ba4a8660d4bf2b344933b2169f9dab6752cc"
+      },
+      {
+        "path": "src/server/CapabilityIndex.ts",
+        "added": 1,
+        "deleted": 0,
+        "baseBlob": "ad014397e08e0cae973baadbd37f6b2552a1cb0e",
+        "stagedBlob": "04cc45466481799a6ea87bbf13124f87a98013a5"
+      },
+      {
+        "path": "src/server/feedbackExecutePreview.ts",
+        "added": 92,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "4e417e0d41dd8defebf22c9f135af0bfda2158b3"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 18,
+        "deleted": 0,
+        "baseBlob": "660861dad562bf8be5351e5ad815347b43d8c5bc",
+        "stagedBlob": "53d32eedc124a9cbff23691fd1862323d2df21ec"
+      }
+    ]
+  }
+}

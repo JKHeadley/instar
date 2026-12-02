@@ -1,0 +1,50 @@
+{
+  "version": 3,
+  "slug": "feedback-executor-exact-group-preview",
+  "sessionId": "unknown",
+  "timestamp": "2026-12-02T21:46:24.982Z",
+  "artifactPath": "upgrades/side-effects/feedback-executor-exact-group-preview.md",
+  "artifactSha256": "32679effa61711318afa981119444a6733b771b4f6bf1ba59cfbfd8e0a42acd7",
+  "specPath": "docs/specs/feedback-executor-exact-group-preview.md",
+  "coveredFiles": [
+    "docs/specs/feedback-executor-exact-group-preview.eli16.md",
+    "docs/specs/feedback-executor-exact-group-preview.md",
+    "docs/specs/reports/feedback-executor-exact-group-preview-convergence.md",
+    "src/data/awareness/feedback-executor-preview.md",
+    "src/feedback-factory/execute/FeedbackExecutorService.ts",
+    "src/feedback-factory/triage/buildFeedbackTriage.ts",
+    "src/server/CapabilityIndex.ts",
+    "src/server/feedbackExecutePreview.ts",
+    "src/server/routes.ts",
+    "tests/e2e/feedback-execute-lifecycle.test.ts",
+    "tests/integration/feedback-execute-routes.test.ts",
+    "tests/unit/feedback-factory/execute-service.test.ts",
+    "upgrades/next/feedback-executor-exact-group-preview.md",
+    "upgrades/side-effects/feedback-executor-exact-group-preview.md"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "New authenticated read spanning the canonical-owner boundary and three test layers. The preview reuses existing candidate ranking and grants no ability to start work.",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "toolchain": {
+    "buildSkill": {
+      "name": "instar-dev",
+      "version": "370389ce13f1",
+      "verified": true
+    },
+    "reviewSkills": [
+      {
+        "name": "spec-converge",
+        "outcome": "passed",
+        "verified": false,
+        "iterations": 3
+      },
+      {
+        "name": "independent-implementation",
+        "outcome": "passed",
+        "verified": false
+      }
+    ]
+  }
+}

@@ -38,7 +38,7 @@ export interface FeedbackTriageRouteContext {
   ownerMachineId: () => string | null;
   isCanonicalOwner: () => boolean;
   /** Fetch a GET route from the owner over the authenticated peer transport; null when unreachable or no transport. */
-  fetchFromOwner: (route: string) => Promise<{ status: number; body: unknown } | null>;
+  fetchFromOwner: (route: string, expectedOwner?: string) => Promise<{ status: number; body: unknown } | null>;
   /** Last owner copy per route, for stale fallback when the owner is unreachable. */
   ownerCache: Map<string, { body: unknown; fetchedAt: number }>;
 }
@@ -188,15 +188,16 @@ export function buildFeedbackTriage(input: {
     clock,
   });
 
-  const fetchFromOwner = async (route: string): Promise<{ status: number; body: unknown } | null> => {
+  const fetchFromOwner = async (route: string, expectedOwner?: string): Promise<{ status: number; body: unknown } | null> => {
     const owner = input.ownerMachineId();
-    if (!owner || !input.resolvePeerUrls) return null;
+    if (!owner || (expectedOwner !== undefined && expectedOwner !== owner) || !input.resolvePeerUrls) return null;
     const peer = input.resolvePeerUrls().find((candidate) => candidate.machineId === owner);
     if (!peer) return null;
     try {
       const response = await fetch(`${peer.url}${route}`, {
         headers: { Authorization: `Bearer ${config.authToken ?? ''}`, 'X-Instar-AgentId': config.projectName },
         signal: AbortSignal.timeout(5_000),
+        ...(expectedOwner === undefined ? {} : { redirect: 'error' as const }),
       });
       return { status: response.status, body: await response.json() };
     } catch { return null; }
