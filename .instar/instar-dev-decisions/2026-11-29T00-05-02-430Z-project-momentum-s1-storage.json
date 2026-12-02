@@ -1,0 +1,141 @@
+{
+  "ts": "2026-11-29T00:05:02.430Z",
+  "slug": "project-momentum-s1-storage",
+  "headCommit": "2277cf2feb48b79d6fb5068e101613a0be38769d",
+  "suggestedTier": 2,
+  "declaredTier": 2,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 6,
+  "loc": 91,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/server.ts",
+      "src/core/ProjectMomentumFold.ts",
+      "src/core/ProjectMomentumRecords.ts",
+      "src/core/ProjectMomentumUnion.ts",
+      "src/server/projectMomentumRoutes.ts",
+      "src/server/routes.ts"
+    ],
+    "addedLines": 70,
+    "deletedLines": 21
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Review fixes to the new replicated journal kind and its read route, dark behind projectMomentum.enabled.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-11-28T23-58-34-633Z-project-momentum-s1-storage-478ecd81.json",
+      "hash": "6f6c7d715ceb6158fd2fa10dfa123e1c6d346d46",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/project-momentum-s1-storage.md",
+      "hash": "283bab17eebadf9b867d9c09d2d58ba04172491b",
+      "stagedHash": "283bab17eebadf9b867d9c09d2d58ba04172491b"
+    },
+    "spec": {
+      "path": "docs/specs/project-momentum-registry-additions.md",
+      "hash": "f6aabd6ab25c3cb6ce4c4558b76958ba49521201",
+      "stagedHash": "f6aabd6ab25c3cb6ce4c4558b76958ba49521201",
+      "staged": false,
+      "convergenceReport": {
+        "path": "docs/specs/reports/project-momentum-registry-additions-convergence.md",
+        "stagedHash": "ed4a2ab93a4b220d9b484dc64aa0911a3bdd46da"
+      }
+    },
+    "template": "a33b7e354c2b936bb350305efddc4de1f6e1d658",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 487
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 348
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 257
+      },
+      "4. Signal vs authority compliance": {
+        "present": true,
+        "chars": 320
+      },
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 178
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 456
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 663
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 746
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 261
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 2293
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/commands/server.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "e6e9dfe4441368471db986e82378e8791a06c748",
+        "stagedBlob": "0caf2fbcd7582d82463424583fe3bfa1088e2447"
+      },
+      {
+        "path": "src/core/ProjectMomentumFold.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "5cf96c2c25831097947a200783095e0264966e80",
+        "stagedBlob": "4342a9caa7c1847fd33a106dad89d21398503ba8"
+      },
+      {
+        "path": "src/core/ProjectMomentumRecords.ts",
+        "added": 9,
+        "deleted": 6,
+        "baseBlob": "059599780f322a4cdb15894ca4e035e76d088f9c",
+        "stagedBlob": "0ff70cec65d7645f2f10ae605758511b7d939d3a"
+      },
+      {
+        "path": "src/core/ProjectMomentumUnion.ts",
+        "added": 6,
+        "deleted": 2,
+        "baseBlob": "e2bd5f08be4460b9000543b3e070b2b98a527619",
+        "stagedBlob": "4e6424cc7475d385562ef9315f77934aa2f02afb"
+      },
+      {
+        "path": "src/server/projectMomentumRoutes.ts",
+        "added": 50,
+        "deleted": 10,
+        "baseBlob": "9fd5f2eb117c05f4a76b5388994862a877cfd664",
+        "stagedBlob": "3ec36960412cd374c568424022dcad733538e253"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 3,
+        "deleted": 1,
+        "baseBlob": "ce9d5df3935538bc39811ff49348813d4eac8b89",
+        "stagedBlob": "e958aff138b9b9d118265f4390a374dcb1f96f85"
+      }
+    ]
+  }
+}

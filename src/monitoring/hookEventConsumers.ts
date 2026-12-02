@@ -54,6 +54,29 @@ export function wireCompactionTrigger1(receiver: HookEventReceiver, deps: Compac
   });
 }
 
+/**
+ * The shadow fold runner's trigger: a session's turn end. Returns the unsubscribe.
+ * A throw is contained, so it can never skip the hook's other consumers.
+ */
+export function wireShadowFoldStop(
+  receiver: HookEventReceiver,
+  onStop: (payload: { instar_session_id?: string; session_id?: string; last_assistant_message?: string }) => void,
+): () => void {
+  const listener = (payload: HookEventPayload): void => {
+    try { onStop(payload as never); } catch (e) { console.warn(`[fold-shadow] Stop trigger failed: ${e instanceof Error ? e.name : 'error'}`); } // @silent-fallback-ok — a skipped practice fold, logged
+  };
+  receiver.on('Stop', listener);
+  return () => { receiver.off('Stop', listener); };
+}
+
+/** Capture the end of a turn for Project Momentum (D2). */
+export function wireMomentumStop(
+  receiver: HookEventReceiver,
+  onStop: (payload: Record<string, unknown>) => void,
+): void {
+  receiver.on('Stop', (payload: HookEventPayload) => onStop({ ...payload }));
+}
+
 /** Pre-compaction memory flush (off by default; its own flag). */
 export function wirePreCompactionFlush(
   receiver: HookEventReceiver,

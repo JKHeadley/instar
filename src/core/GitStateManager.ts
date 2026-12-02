@@ -1,4 +1,5 @@
 import { ORIGIN_LOCAL_GITIGNORE } from '../messaging/telegram-origin/OriginLocalPaths.js';
+import { PRIVATE_IMPORT_DIRECTORIES } from './keyMaterialPaths.js';
 /**
  * Git State Manager — optional git tracking of agent state files.
  *
@@ -18,6 +19,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { GitStateConfig, GitLogEntry, GitStatus } from './types.js';
 import { mergeDefaults } from './mergeDefaults.js';
+import { IMPORTED_HISTORY_STATE_PATH } from './importedHistoryPaths.js';
 
 const ALLOWED_REMOTE_SCHEMES = [
   /^https:\/\//,
@@ -51,6 +53,9 @@ remediation/llm-raw-*.jsonl
 export const DEFAULT_GITIGNORE = `# Telegram origin custody -- machine-local
 ${ORIGIN_LOCAL_GITIGNORE.join('\n')}
 
+# Personal history and unreviewed export files belong to this machine
+${PRIVATE_IMPORT_DIRECTORIES.join('\n')}
+
 # Runtime state -- NOT tracked
 state/
 logs/
@@ -60,6 +65,7 @@ logs/
 # Secrets -- NEVER tracked
 config.json
 secrets/
+${IMPORTED_HISTORY_STATE_PATH}
 
 # Derived data -- reconstructable
 memory.db
@@ -140,16 +146,25 @@ export class GitStateManager {
 
     // Write .gitignore before git init
     const gitignorePath = path.join(this.stateDir, '.gitignore');
-    if (!fs.existsSync(gitignorePath)) {
-      fs.writeFileSync(gitignorePath, DEFAULT_GITIGNORE);
-    }
+    const ignoreStat = fs.lstatSync(gitignorePath, { throwIfNoEntry: false });
+    const sharedIgnore = ignoreStat && (!ignoreStat.isFile() || ignoreStat.nlink !== 1);
+    if (!ignoreStat) fs.writeFileSync(gitignorePath, DEFAULT_GITIGNORE, { flag: 'wx' });
+    else if (!sharedIgnore) this.addPrivateIgnoreRules(gitignorePath);
 
-    // git init
     this.git('init', '-b', this.config.branch);
+    // Preserve the owner's symlink or shared file. These rules belong only to the new local repository.
+    if (sharedIgnore) this.addPrivateIgnoreRules(path.join(this.stateDir, '.git', 'info', 'exclude'));
 
     // Initial commit
     this.git('add', '-A');
     this.git('commit', '-m', '[instar] init: initialized git state tracking');
+  }
+
+  private addPrivateIgnoreRules(file: string): void {
+    const existing = fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '';
+    const rules = new Set(existing.split(/\r?\n/));
+    const missing = PRIVATE_IMPORT_DIRECTORIES.filter(rule => !rules.has(rule));
+    if (missing.length) fs.appendFileSync(file, '\n' + missing.join('\n') + '\n');
   }
 
   /**

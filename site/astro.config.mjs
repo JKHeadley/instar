@@ -7,6 +7,10 @@ import vercel from '@astrojs/vercel';
 // https://astro.build/config
 export default defineConfig({
   site: 'https://instar.sh',
+  // The old comparison guide was retired (topic 145295); old links land on the introduction.
+  redirects: {
+    '/guides/vs-openclaw': '/introduction/',
+  },
   vite: {
     plugins: [tailwindcss()]
   },
@@ -89,6 +93,7 @@ export default defineConfig({
             { label: 'Relationships', slug: 'features/relationships' },
             { label: 'Safety Gates', slug: 'features/safety-gates' },
             { label: 'Coherence Gate', slug: 'features/coherence-gate' },
+            { label: 'Design Policy Inspection', slug: 'features/design-policy-inspection' },
             { label: 'Intent Alignment', slug: 'features/intent' },
             { label: 'Multi-Machine', slug: 'features/multi-machine' },
             { label: 'Serendipity Protocol', slug: 'features/serendipity' },
@@ -138,7 +143,6 @@ export default defineConfig({
             { label: 'Agent Communication', slug: 'guides/agent-communication' },
             { label: 'Security Model', slug: 'guides/security' },
             { label: 'Contributor Checks', slug: 'guides/contributor-checks' },
-            { label: 'vs OpenClaw', slug: 'guides/vs-openclaw' },
           ],
         },
       ],

@@ -64,6 +64,7 @@ export const COMPONENT_CATEGORY: Readonly<Record<string, ComponentCategory>> = {
   PromptGate: 'gate',
   AutoApprover: 'gate',
   IntegrationGate: 'gate',
+  OrgPolicyJudge: 'gate', // an organization's never rules checked against a joined agent's action (docs/specs/org-never-actions.md)
   ExternalOperationGate: 'gate',
   WarrantsReplyGate: 'gate',
   UnjustifiedStopGate: 'gate',
@@ -142,6 +143,8 @@ export const COMPONENT_CATEGORY: Readonly<Record<string, ComponentCategory>> = {
   AlignmentReviewer: 'reflector',        // compare active run focus with the durable priority digest
   PreCompactionFlush: 'reflector',       // extract durable facts before compaction
   ContextLayerChunk: 'reflector',        // context-budget chunk / range summaries from an archived transcript span
+  FoldAudit: 'reflector',                // context-budget practice fold: checks a session's handoff note (background; family-pinned)
+  FoldProbe: 'reflector',                // context-budget practice fold: writes and grades the held-out quiz (family-pinned)
   ContextLayerH3: 'reflector',           // context-budget H3 long-term view from a bounded chunk / C2 selection
   TreeSynthesis: 'reflector',            // synthesize knowledge fragments → answer
   LLMConflictResolver: 'reflector',      // resolve divergent multi-machine state
@@ -151,6 +154,9 @@ export const COMPONENT_CATEGORY: Readonly<Record<string, ComponentCategory>> = {
   'correction-class-review': 'reflector', // standards/process class review proposal for each correction
   'completion-claim-verify': 'reflector', // observe-only completion evidence assessment
   'telegram-origin-recovery': 'reflector', // diagnose unknown acceptance; never authorizes retries
+  'momentum-judge': 'sentinel',          // Project Momentum judge: wait real?, check proves result?, node done? (signal records; docs/specs/project-momentum-registry-additions.md §5)
+  'momentum-priority': 'sentinel',       // Project Momentum daily priority suggestions for the owner (signal only; docs/specs/project-momentum-registry-additions.md §2)
+  'momentum-wait-check': 'sentinel',     // Project Momentum: has a referenced exchange changed? (signal only; docs/specs/project-momentum-registry-additions.md §4.2)
   'mentor-stage-b': 'reflector',         // classify mentor signals → forensic findings
   'skillLearning.drafter': 'sentinel',   // skill-learning arbiter + drafter (capable tier; docs/specs/skill-learning-sentinel.md §3.3-3.5)
   'skillLearning.reviewer': 'sentinel',  // skill-learning cross-family v1 reviewer (§3.5 table)

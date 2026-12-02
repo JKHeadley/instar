@@ -1,0 +1,24 @@
+{
+  "version": 2,
+  "slug": "design-coverage-policy-composition",
+  "sessionId": "6836ae64-d5e8-4be4-a021-d9a32de676b2",
+  "timestamp": "2026-11-29T11:06:31.244Z",
+  "artifactPath": "upgrades/side-effects/design-coverage-policy-composition.md",
+  "artifactSha256": "1dc595c725f11122bd178a6078d104eea578ddc7fe0b2e5ba1d7a3f87da8983f",
+  "specPath": "docs/specs/design-standard-enforcement.md",
+  "coveredFiles": [
+    ".instar/instar-dev-decisions/2026-11-23T15-03-53-014Z-design-coverage-policy-composition.json",
+    ".instar/instar-dev-traces/2026-11-23T15-03-31-943Z-design-coverage-policy-composition-de6fc420.json",
+    ".instar/instar-dev-traces/2026-11-28T02-22-32-847Z-design-coverage-policy-composition-2f539f67.json",
+    ".instar/instar-dev-traces/2026-11-28T02-26-13-577Z-design-coverage-policy-composition-7a7b9c9c.json",
+    "src/designGate/coveragePolicyInspection.ts",
+    "tests/unit/design-coverage-policy-inspection.test.ts",
+    "upgrades/next/design-coverage-policy-composition.md",
+    "upgrades/side-effects/design-coverage-policy-composition.md"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "Whole-PR trace after merging main 7fe01c988 into the PR (parent 3683 merged) and recording a fresh independent Codex reviewer on the exact merged tree; no product code changed in this merge.",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

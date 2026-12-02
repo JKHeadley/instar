@@ -188,6 +188,8 @@ export interface SendMessageParams {
   purpose?: string;
   /** Open a NEW thread with this peer instead of continuing the existing one. */
   newThread?: boolean;
+  /** StandingPeerSend: ask for the standing owner-approved path (decided server-side; never falls back). */
+  dispatch?: 'standing';
 }
 
 export interface SendMessageResult {
@@ -699,6 +701,10 @@ export class ThreadlineMCPServer {
           'commitment record for context when the reply lands; NEVER sent ' +
           'over the wire to the remote agent.'
         ),
+        dispatch: z.literal('standing').optional().describe(
+          'Optional: send under the owner\'s standing approval for this verified peer (full fingerprint, ' +
+          'message, and an explicit existing thread assigned to this peer). The server refuses the request if approval is absent.'
+        ),
         groundingAck: z.boolean().default(false).describe(
           'Ground Before You Assert: set true ONLY after you have verified the ' +
           'claims in this message (endpoints resolve, tokens authenticate, ' +
@@ -755,6 +761,7 @@ export class ThreadlineMCPServer {
             originTopicId: args.originTopicId,
             purpose: args.purpose,
             ...(args.newThread ? { newThread: true } : {}),
+            ...(args.dispatch === 'standing' ? { dispatch: 'standing' as const } : {}),
           });
 
           if (!result.success) {
@@ -1177,7 +1184,10 @@ export class ThreadlineMCPServer {
         ),
       },
       async (args) => {
-        // Trust management is admin-only
+        // Trust management is admin-only. A grant here is made by an agent session (stdio or the
+        // local /mcp/threadline transport), never a verified person, so it is recorded as
+        // 'agent-proposal' (identity-security-piece1b §3; umbrella §11: bearer-only approvals stay
+        // at Basic, recorded as agent-proposal, and become cards from Phone up).
         const authError = this.checkAuth('threadline:admin');
         if (authError && !this.requestContext.isLocal) {
           return errorResult(authError);
@@ -1199,7 +1209,7 @@ export class ThreadlineMCPServer {
               success = trustManager.setTrustLevelByFingerprint(
                 args.fingerprint,
                 args.level as AgentTrustLevel,
-                'user-granted',
+                'agent-proposal',
                 args.reason,
                 args.agent,
               );
@@ -1207,7 +1217,7 @@ export class ThreadlineMCPServer {
               success = trustManager.setTrustLevel(
                 args.agent!,
                 args.level as AgentTrustLevel,
-                'user-granted',
+                'agent-proposal',
                 args.reason,
               );
             }
@@ -1220,8 +1230,8 @@ export class ThreadlineMCPServer {
               action: 'grant',
               agent: args.agent ?? args.fingerprint,
               level: args.level,
-              reason: args.reason ?? 'operator decision',
-              source: 'user-granted',
+              reason: args.reason ?? 'agent proposal',
+              source: 'agent-proposal',
             });
           }
 
@@ -1235,7 +1245,7 @@ export class ThreadlineMCPServer {
               success = trustManager.setTrustLevelByFingerprint(
                 args.fingerprint,
                 'untrusted',
-                'user-granted',
+                'agent-proposal',
                 args.reason ?? 'trust revoked',
                 args.agent,
               );
@@ -1243,7 +1253,7 @@ export class ThreadlineMCPServer {
               success = trustManager.setTrustLevel(
                 args.agent!,
                 'untrusted',
-                'user-granted',
+                'agent-proposal',
                 args.reason ?? 'trust revoked',
               );
             }

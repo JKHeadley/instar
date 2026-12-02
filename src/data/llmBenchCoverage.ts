@@ -30,6 +30,9 @@ export type BenchCoverage =
   | { exempt: string };
 
 export const LLM_BENCH_COVERAGE: Readonly<Record<string, BenchCoverage>> = {
+  'momentum-judge': { pending: 'wave-3' },
+  'momentum-wait-check': { pending: 'wave-3' },
+  'momentum-priority': { pending: 'wave-3' },
   'telegram-origin-recovery': { exempt: 'Produces an advisory diagnostic string only, with no parsed verdict, write capability, or influence on dispatch/retry authority. As with DashboardInsightEngine, model quality is not safety-load-bearing; it remains on the shared fast tier without a benchmark-derived routing-nature claim.' },
   // ── Covered by the critical set (Wave 1 — authored 2026-07-02) ──
   MessageSentinel: { task: 'sentinel-classify' },
@@ -41,6 +44,7 @@ export const LLM_BENCH_COVERAGE: Readonly<Record<string, BenchCoverage>> = {
   ExternalHogClassifier: { task: 'zombie-classify' },
   MessagingToneGate: { task: 'tone-gate' },
   AttributionJudge: { pending: 'wave-3' },
+  OrgPolicyJudge: { pending: 'wave-3' }, // org never-rule check (org-never-actions); graded by its fixed test set until a bench battery lands
   WorkBoardSpecApprovalJudge: { pending: 'wave-3' }, // B25 card judge (spec-approval-constitution-check); graded by its route tests until a bench battery lands
   // chief-of-staff-topic.md §2.5: the per-project verdict judge (stalled / moving / claims-done / unknown over a
   // bounded evidence bundle). Graded in production by its decision-quality seam (DP_COS_PROJECT_VERDICT:
@@ -150,6 +154,8 @@ export const LLM_BENCH_COVERAGE: Readonly<Record<string, BenchCoverage>> = {
   ContextLayerChunk: { pending: 'wave-3' },
   // context-budget-layered-summaries §6 row H3 (Phase 1 S9): the long-term view from a bounded chunk/C2 selection; graded by the Phase 2 fold probes until a bench task lands. <!-- tracked: CMT-1536 -->
   ContextLayerH3: { pending: 'wave-3' },
+  FoldAudit: { pending: 'wave-3' },
+  FoldProbe: { pending: 'wave-3' },
   TreeSynthesis: { pending: 'wave-3' },
   LLMConflictResolver: { pending: 'wave-3' },
   openConversationBrief: { pending: 'wave-3' },
@@ -197,6 +203,9 @@ export const LLM_BENCH_COVERAGE: Readonly<Record<string, BenchCoverage>> = {
 export type UntrustedInputFlag = true | { false: string };
 
 export const LLM_UNTRUSTED_INPUT: Readonly<Record<string, UntrustedInputFlag>> = {
+  'momentum-judge': true, // project-written wait/node text and evidence excerpts, all fenced as untrusted
+  'momentum-priority': true, // bound project titles (fenced as data) and server-derived evidence lines
+  'momentum-wait-check': true, // reads messages from the project's own topic (person and agent text)
   'telegram-origin-recovery': true, // delivery identifiers/reasons may originate across a signed mesh boundary
   // The external-hog classifier judges a process's attacker-controllable name + full argv
   // (wrapped as untrusted data in ExternalHogClassifierPrompt) → judges untrusted content.
@@ -232,6 +241,7 @@ export const LLM_UNTRUSTED_INPUT: Readonly<Record<string, UntrustedInputFlag>> =
   // ── Gates judging user/session/operation content → true ──
   HubIntentClassifier: true, // judges an inbound hub message's bind-intent (untrusted user text)
   PromptGate: true,
+  OrgPolicyJudge: true, // reads the action's target and content, which may quote untrusted text
   ExternalOperationGate: true, // the motivating callsite: credited in-content "user already approved"
   WarrantsReplyGate: true,
   UnjustifiedStopGate: true,
@@ -263,6 +273,8 @@ export const LLM_UNTRUSTED_INPUT: Readonly<Record<string, UntrustedInputFlag>> =
   PreCompactionFlush: true,
   ContextLayerChunk: true,
   ContextLayerH3: true,
+  FoldAudit: true, // a session's handoff note, built from its transcript
+  FoldProbe: true, // folded transcript spans and a throwaway session's answers
   TreeSynthesis: true,
   LLMConflictResolver: true, // divergent multi-machine state = untrusted peer data
   openConversationBrief: true,
@@ -373,6 +385,9 @@ export const CLAIM_KINDS: ReadonlyArray<ClaimKind> = [
 export type JudgesClaimsFlag = { claimKind: ClaimKind } | false | { false: string };
 
 export const LLM_JUDGES_CLAIMS: Readonly<Record<string, JudgesClaimsFlag>> = {
+  'momentum-judge': { claimKind: 'completionClaim' }, // judges whether a node is done and whether a project's wait is real
+  'momentum-priority': false, // proposes priority changes for the owner to decide; never credits or refuses a completion/progress/health claim
+  'momentum-wait-check': false, // whether a waited-on exchange has moved, never a completion/authorship/receipt verdict
   'telegram-origin-recovery': false, // advisory explanation, never a completion/authorship/receipt verdict
   'subscription-relogin-supervisor': false, // selects a permitted browser action; does not credit a completion/health claim
   // The dashboard insight engine summarizes a page's own data into awareness-only
@@ -425,6 +440,7 @@ export const LLM_JUDGES_CLAIMS: Readonly<Record<string, JudgesClaimsFlag>> = {
   PromptGate: false, // detects prompt-injection in content
   AutoApprover: false, // mechanical key injection, no LLM prompt of its own
   IntegrationGate: false, // delegates to JobReflector.reflect(), no own callsite
+  OrgPolicyJudge: false, // judges whether an action breaks an organization rule, not an agent's claim of completion or health
   ExternalOperationGate: false, // classifies operation mutability/reversibility, not a completion claim
   WarrantsReplyGate: false, // "should I reply?" — not a completion/health claim
   HubIntentClassifier: false, // classifies a USER's hub bind-intent (open/tie) over a message, not an agent/session claim of completion/health/credit
@@ -463,6 +479,8 @@ export const LLM_JUDGES_CLAIMS: Readonly<Record<string, JudgesClaimsFlag>> = {
   PreCompactionFlush: false, // extracts durable facts before compaction
   ContextLayerChunk: false, // summarizes an archived span of agent work; judges no claim
   ContextLayerH3: false, // rebuilds the long-term view from chunk/range summaries; judges no claim
+  FoldAudit: { claimKind: 'completionClaim' }, // judges a handoff's claim that a stretch of work is finished (practice folds only)
+  FoldProbe: false, // writes a recall quiz and grades answers against reference text; credits no completion or health claim
   TreeSynthesis: false, // synthesizes knowledge fragments → answer
   LLMConflictResolver: false, // resolves divergent multi-machine state
   openConversationBrief: false, // generates an A2A conversation brief
@@ -526,6 +544,9 @@ export type ParserContractFlag =
   | { false: string };
 
 export const LLM_PARSER_CONTRACT: Readonly<Record<string, ParserContractFlag>> = {
+  'momentum-judge': { contractTest: 'tests/unit/MomentumJudgment.test.ts' }, // strict per-node dispositions, accept/reject, done/not-done; anything else is couldn't-check
+  'momentum-priority': { contractTest: 'tests/unit/MomentumPrioritySuggestionService.test.ts' }, // strict JSON suggestions naming known projects and levels; anything else is couldn't-check
+  'momentum-wait-check': { contractTest: 'tests/unit/MomentumSmallModelCheck.test.ts' }, // closed answer still-waiting / resolved / couldnt-check; strict parse, anything else is couldn't-check
   'telegram-origin-recovery': { false: 'The result is an opaque advisory string written to diagnostics; no output parser, closed verdict vocabulary, retry grant, or receipt claim consumes it.' },
   'subscription-relogin-supervisor': {
     contractTest: 'tests/unit/anthropic-relogin-browser-driver.test.ts',
@@ -539,6 +560,7 @@ export const LLM_PARSER_CONTRACT: Readonly<Record<string, ParserContractFlag>> =
   ExternalHogClassifier: { pending: 'contract-wave-2' },
   // ── WAVE-1: the four spec-named highest-stakes parsed callsites (rollout §0) ──
   MessagingToneGate: { pending: 'contract-wave-1' }, // THE motivating defect: prompt taught "B15", parser accepts only "B15_CONTEXT_DEATH_STOP"
+  OrgPolicyJudge: { pending: 'contract-wave-2' }, // parses a closed breach / no-breach verdict with a rule index
   ExternalOperationGate: { pending: 'contract-wave-1' }, // parses a closed mutability/reversibility classification
   CompletionEvaluator: { pending: 'contract-wave-1' }, // the stop-judge surface parses a closed done/blocked/continue verdict
   InputClassifier: { pending: 'contract-wave-1' }, // parses a closed auto-approve vs relay decision
@@ -574,6 +596,8 @@ export const LLM_PARSER_CONTRACT: Readonly<Record<string, ParserContractFlag>> =
   FeedbackTriageSecondOpinion: { contractTest: 'tests/unit/feedback-factory/triage-arbiter.test.ts' },
   GoalPriorityExtractor: { pending: 'contract-wave-2' },
   AttributionJudge: { pending: 'contract-wave-2' }, // closed own|relayed|unclear + faithful verdicts
+  FoldAudit: { contractTest: 'tests/unit/fold-audit.test.ts' }, // closed accept|send-back verdict, strict parse
+  FoldProbe: { contractTest: 'tests/unit/fold-grade.test.ts' }, // closed grade vocabulary, strict parse (its question types: tests/unit/fold-probe.test.ts)
   WorkBoardSpecApprovalJudge: { contractTest: 'tests/unit/spec-approval-constitution-check.test.ts' }, // closed {fire, issue, suggestion} verdict; the test feeds back the exact reply shape the prompt teaches
   AlignmentReviewer: { pending: 'contract-wave-2' },
 
@@ -884,6 +908,9 @@ const exposed = (inputShape: InjectionInputShape): InjectionExposure => ({ expos
 const notExposed = (reason: string): InjectionExposure => ({ exposed: false, inputShape: NOT_EXPOSED, reason });
 
 export const LLM_ROUTING_INJECTION_EXPOSURE: Readonly<Record<string, InjectionExposure>> = {
+  'momentum-judge': exposed(EXPOSED_USER_MODEL), // project-session text and topic excerpts
+  'momentum-priority': exposed(EXPOSED_USER_MODEL), // project titles (session-written) and the model's own answer
+  'momentum-wait-check': exposed(EXPOSED_USER_MODEL), // person and agent messages in the project's own topic
   'telegram-origin-recovery': exposed(EXPOSED_TOOL),
   // ── Sentinels ──
   ExternalHogClassifier: exposed(EXPOSED_TOOL), // attacker-controllable process name + argv
@@ -908,6 +935,7 @@ export const LLM_ROUTING_INJECTION_EXPOSURE: Readonly<Record<string, InjectionEx
 
   // ── Gates ──
   PromptGate: exposed(EXPOSED_USER_TOOL), // injection detection over inbound content
+  OrgPolicyJudge: exposed(EXPOSED_ALL), // action target, content and the person's request
   ExternalOperationGate: exposed(EXPOSED_USER_TOOL), // in-content "user already approved" claims
   WarrantsReplyGate: exposed(EXPOSED_USER),
   UnjustifiedStopGate: exposed(EXPOSED_MODEL), // stop justification over session state
@@ -949,6 +977,8 @@ export const LLM_ROUTING_INJECTION_EXPOSURE: Readonly<Record<string, InjectionEx
   PreCompactionFlush: exposed(EXPOSED_MODEL_TOOL), // durable facts from a transcript
   ContextLayerChunk: exposed(EXPOSED_ALL), // a transcript span: operator turns, agent prose and tool output
   ContextLayerH3: exposed(EXPOSED_ALL), // chunk/range summaries derived from transcript spans (operator turns, agent prose, tool output)
+  FoldAudit: exposed(EXPOSED_ALL), // a handoff note quoting operator turns, agent prose and tool output
+  FoldProbe: exposed(EXPOSED_ALL), // folded transcript spans and a throwaway session's answers
   TreeSynthesis: exposed(EXPOSED_TOOL),
   LLMConflictResolver: exposed(EXPOSED_TOOL), // divergent peer state = untrusted peer data
   openConversationBrief: exposed(EXPOSED_TOOL), // A2A peer content
@@ -1073,32 +1103,34 @@ export type NatureRoutingChains = Readonly<Record<RoutingChain, ReadonlyArray<Ch
  * Echo's real doors (no `openai-api`). Metered positions are present but resolve
  * unavailable until Increment B. An operator MAY override a chain wholesale
  * (subject to the FD4 resolve-time validation — a tracked A2.2 remainder).
+ *
+ * gemini-payg FD-G4: every METERED position (gemini-api, openrouter-api,
+ * groq-api) is REMOVED, so the default chains hold only subscription doors.
+ * Those positions had no effect while no metered door could dispatch; once a
+ * pay-per-use lane is armed they would become real-money defaults. A metered
+ * door is reached only through an explicit per-component opt-in (the door
+ * policy's E3 list), never a default chain. A unit test pins this.
  */
 export const NATURE_ROUTING_DEFAULT_CHAINS: NatureRoutingChains = {
   // Latency-sensitive quick-sort.
   FAST: [
-    { door: 'gemini-api', model: 'flash-lite', keyRef: 'metered_gemini_bench', moneyGated: true },
     { door: 'pi-cli', model: 'gpt-5.5' },
   ],
   // Background quick-sort.
   SORT: [
     { door: 'codex-cli', model: 'gpt-5.4-mini' },
     { door: 'pi-cli', model: 'gpt-5.5' },
-    { door: 'gemini-api', model: 'flash-lite', keyRef: 'metered_gemini_bench', moneyGated: true },
     { door: 'claude-code', model: 'balanced' }, // Sonnet-4.6 reserve
   ],
   // Careful judgment.
   JUDGE: [
     { door: 'pi-cli', model: 'gpt-5.5' },
     { door: 'codex-cli', model: 'gpt-5.5' },
-    { door: 'openrouter-api', model: 'gpt-5.5', keyRef: 'metered_openrouter_bench', moneyGated: true },
-    { door: 'openrouter-api', model: 'opus-4.8', keyRef: 'metered_openrouter_bench', moneyGated: true }, // clean API, NEVER CLI
     { door: 'claude-code', model: 'balanced' }, // Sonnet-4.6 reserve
   ],
   // Open-ended writing (WRITE is the sole Opus-via-CLI-exempt lane — FD4).
   WRITE: [
     { door: 'codex-cli', model: 'gpt-5.4-mini' },
-    { door: 'groq-api', model: 'gpt-oss-120B', keyRef: 'metered_groq_bench', moneyGated: true, injectionSafe: false },
     { door: 'claude-code', model: 'fast' }, // Haiku-4.5
     { door: 'claude-code', model: 'capable' }, // Opus-4.8 quality lane — allowed on WRITE (FD4)
   ],

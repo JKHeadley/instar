@@ -246,6 +246,30 @@ export function bubbles(kind, rows, opts = {}) {
 export function sortBubbles(list) {
   return list.sort((a, b) => String(a.at || '').localeCompare(String(b.at || '')) || a.id.localeCompare(b.id));
 }
+/**
+ * Rebuild a full newest page from its server-issued row hashes and changed rows. The cache
+ * contains the actual rows represented by the hashes sent on THAT request. Never keep hashes
+ * alone: a new tab/leader must be able to receive the complete reconstructed page.
+ * Returns no data on an incomplete answer, so the next read can request a fresh full page.
+ */
+export function rebuildQuickPage(previous, data) {
+  if (!data || !Array.isArray(data.messages)) return { data: null, cache: null };
+  if (data.changeFeed === undefined) return { data, cache: null }; // older agents return a full page
+  const hashes = data.changeFeed && data.changeFeed.rowHashes;
+  if (!Array.isArray(hashes) || hashes.length > 100 || hashes.some((h) => typeof h !== 'string' || !/^[a-f0-9]{64}$/.test(h))) return { data: null, cache: null };
+  const rows = new Map();
+  const full = [];
+  let i = 0;
+  for (const h of hashes) {
+    const row = previous && previous.rows instanceof Map && previous.rows.has(h) ? previous.rows.get(h) : data.messages[i++];
+    if (!row || typeof row !== 'object' || Array.isArray(row)) return { data: null, cache: null };
+    rows.set(h, row);
+    full.push(row);
+  }
+  if (i !== data.messages.length) return { data: null, cache: null };
+  return { data: { ...data, messages: full }, cache: { hashes: [...hashes], rows } };
+}
+
 /** Merges new bubbles over the ones shown (a newer reading of the same id wins). */
 export function mergeBubbles(prev, next) {
   const m = new Map(prev.map((b) => [b.id, b]));
@@ -274,6 +298,52 @@ export function applyEvents(prev, events, opts = {}) {
 }
 
 // ── media (§4.8) ───────────────────────────────────────────────────────────
+const ATTACHMENT_BROWSE_KINDS = new Set(['photo', 'video', 'voice', 'file']);
+const ATTACHMENT_TOKEN = /^[A-Za-z0-9_-]{80}$/;
+const ATTACHMENT_CURSOR = /^[A-Za-z0-9_-]{1,1627}$/;
+
+function hasAttachmentFields(value, keys) {
+  return !!value && typeof value === 'object' && !Array.isArray(value)
+    && Object.keys(value).length === keys.length && keys.every(key => Object.hasOwn(value, key));
+}
+
+function attachmentField(value, max) {
+  return typeof value === 'string' && value.length > 0 && value.length <= max;
+}
+
+/** Accept the signed browse response as one page, including every row and its exact-open token. */
+export function readAttachmentBrowsePage(body, requestedKind) {
+  if (!ATTACHMENT_BROWSE_KINDS.has(requestedKind)
+    || !hasAttachmentFields(body, ['v', 'kind', 'scope', 'coverage', 'rows', 'nextCursor', 'replicaBinding', 'attachmentContext'])
+    || body.v !== 1 || body.kind !== requestedKind || body.scope !== 'local'
+    || (body.coverage !== 'local' && body.coverage !== 'incomplete')
+    || typeof body.attachmentContext !== 'string' || !/^[A-Za-z0-9_-]{43}$/.test(body.attachmentContext)
+    || typeof body.replicaBinding !== 'string' || !ATTACHMENT_TOKEN.test(body.replicaBinding)
+    || (body.nextCursor !== null && (typeof body.nextCursor !== 'string' || !ATTACHMENT_CURSOR.test(body.nextCursor)))
+    || !Array.isArray(body.rows) || body.rows.length > 15) return null;
+
+  const messages = new Set();
+  for (const row of body.rows) {
+    if (!hasAttachmentFields(row, ['eventId', 'messageId', 'at', 'attachments'])
+      || !attachmentField(row.eventId, 128) || !attachmentField(row.messageId, 128)
+      || !attachmentField(row.at, 64) || !Number.isFinite(Date.parse(row.at))
+      || messages.has(row.messageId) || !Array.isArray(row.attachments)
+      || row.attachments.length < 1 || row.attachments.length > 10) return null;
+    messages.add(row.messageId);
+    let lastIndex = -1;
+    for (const item of row.attachments) {
+      if (!hasAttachmentFields(item, ['attachmentId', 'index', 'kind', 'filename', 'size', 'mediaType', 'openToken'])
+        || typeof item.attachmentId !== 'string' || !/^[0-9a-f]{64}$/.test(item.attachmentId)
+        || typeof item.openToken !== 'string' || !ATTACHMENT_TOKEN.test(item.openToken)
+        || item.kind !== requestedKind || !attachmentField(item.filename, 255) || !attachmentField(item.mediaType, 128)
+        || !Number.isInteger(item.index) || item.index <= lastIndex || item.index >= 10
+        || !Number.isSafeInteger(item.size) || item.size < 1 || item.size > 50 * 1024 * 1024) return null;
+      lastIndex = item.index;
+    }
+  }
+  return body;
+}
+
 /** Only these types become a viewable blob:; everything else is a download. */
 export const VIEWABLE_TYPES = new Set(['image/jpeg', 'image/png', 'image/gif', 'image/webp', 'video/mp4', 'video/quicktime', 'audio/mp4', 'audio/mpeg', 'audio/ogg', 'audio/wav']);
 export function blobTypeFor(mediaType) {
@@ -477,7 +547,7 @@ export function createScheduler({ budget = POLL_BUDGET_PER_MIN } = {}) {
   function spend(nowMs) { prune(nowMs); window.push(nowMs); }
   function canSpend(nowMs) { prune(nowMs); return window.length < budget; }
 
-  function start(task, nowMs) { inFlight = task.id; window.push(nowMs); }
+  function start(task, nowMs, { spend: countRead = true } = {}) { inFlight = task.id; if (countRead) window.push(nowMs); }
 
   /** outcome: { status, retryAfterMs? } */
   function finish(task, nowMs, outcome = {}) {
@@ -543,7 +613,7 @@ export function setupRefusal(status, data) {
     'setup-ended': 'This setup ended. Start it again.',
     'browser-setup-waiting': 'Another browser is already waiting for approval. Approve or decline it first.',
     'browser-setups-paused': 'A browser setup was declined in the last hour, so new browser setups are paused for now.',
-    'too-many-browsers': 'This machine already has the most browsers it allows. Remove one in People > Phones first.',
+    'too-many-browsers': 'This machine already has the most browsers it allows. Remove one in People > Devices first.',
     'too-many-setups': 'Too many browsers were set up in the last hour.',
     'replaces-invalid': 'The earlier key of this browser could not be checked.',
     'approval-unavailable': d.detail || 'Set up this browser from the machine serving Telegram.',
@@ -770,6 +840,45 @@ export function groupRows(rows, index, leadKey) {
     if (r.unread > 0) g.unread += r.unread;
   }
   return { lead: lead ? { ...lead, depth: 0 } : null, groups: [...groups.values()].map((g) => ({ ...g, count: g.rows.length })), ungrouped: orderWithTree(ungrouped, null) };
+}
+/**
+ * "Project: Instar topic management" → "Instar topic management" (also "Project – …", "Project - …", "project:").
+ * Only a "Project" followed by a separator is stripped, so "Projector setup" stays whole; a title that would
+ * be left empty stays as it was. Same rule as the iPhone app (EffortSummary.strippingProjectPrefix).
+ */
+export function stripProjectPrefix(title) {
+  const t = String(title == null ? '' : title).trim();
+  const m = /^project\s*[:\-\u2013\u2014]\s*/i.exec(t);
+  if (!m) return t;
+  const rest = t.slice(m[0].length).trim();
+  return rest || t;
+}
+/**
+ * The name a group row shows. A project group shows the tracked project's own title when it has one (and it is
+ * not just the project's key), else the group's own title; either way without a leading "Project:" (the
+ * Projects section and the project mark already say it). A plain group shows its title as it is.
+ */
+export function groupDisplayTitle(group, project) {
+  const own = group && typeof group.title === 'string' ? group.title : '';
+  if (!project) return own;
+  const t = typeof project.title === 'string' ? project.title.trim() : '';
+  if (t && t !== project.key) return stripProjectPrefix(t);
+  return stripProjectPrefix(own) || own;
+}
+/**
+ * groupRows' groups → the two sections the Grouped view shows: "Projects" (groups linked to a tracked project,
+ * each carrying its project and display title) and "Groups" (plain groups). A group with no conversations
+ * (counting its sub-groups) is never shown. Each section keeps the incoming order. Pure.
+ */
+export function groupSections(groups, projectsByGroup) {
+  const projects = [], plain = [];
+  for (const g of Array.isArray(groups) ? groups : []) {
+    if (!g || !(g.count > 0)) continue;
+    const project = (projectsByGroup && projectsByGroup.get(g.key)) || null;
+    const shown = { ...g, project, displayTitle: groupDisplayTitle(g, project) };
+    (project ? projects : plain).push(shown);
+  }
+  return { projects, groups: plain };
 }
 /** "3 conversations" / "1 conversation". */
 export function groupCountWords(n) { return `${n} conversation${n === 1 ? '' : 's'}`; }

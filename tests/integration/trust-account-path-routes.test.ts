@@ -28,6 +28,8 @@ let trust: AdaptiveTrust;
 let sent: Array<{ text: string; replyTo?: number; messageId: number }>;
 let app: express.Express;
 let nextId: number;
+let holder = true;
+let runtime: ReturnType<typeof createTrustJourneyRuntime>;
 
 function boot() {
   const runtime = createTrustJourneyRuntime({
@@ -37,7 +39,7 @@ function boot() {
       getOwnerUserId: () => OWNER,
       sendOwnerDirect: async (text: string, replyTo?: number) => { const messageId = nextId++; sent.push({ text, replyTo, messageId }); return { messageId }; },
     },
-    slack: null, slackOwnerUserId: () => null, holdsLease: () => true,
+    slack: null, slackOwnerUserId: () => null, holdsLease: () => holder,
   });
   const ctx = {
     config: { projectName: 'test-project', projectDir: tmp, stateDir, port: 0, authToken: AUTH, sessions: {} as never, scheduler: {} as never },
@@ -62,9 +64,10 @@ beforeEach(() => {
   trust = new AdaptiveTrust({ stateDir });
   sent = [];
   nextId = 500;
+  holder = true;
   ProcessIntegrity.reset();
   ProcessIntegrity.initialize(VERSION, null);
-  boot();
+  runtime = boot();
 });
 afterEach(() => {
   ProcessIntegrity.reset();
@@ -115,6 +118,21 @@ describe('trust account path over HTTP', () => {
     expect(sent.at(-1)!.replyTo).toBeDefined();
   });
 
+  it('SEC-162: a guard switched off with the token is refused, and the owner approving the card switches it off', async () => {
+    fs.writeFileSync(path.join(stateDir, 'config.json'), JSON.stringify({ inputGuard: { enabled: true } }));
+    const patch = { inputGuard: { enabled: false } };
+    const r = await request(app).post('/trust/requests').set('Authorization', `Bearer ${AUTH}`).send({ change: { kind: 'config-patch', patch } });
+    expect(r.status).toBe(202);
+    const a = await forward(statement);
+    expect(a.body.trustAccountPath).toBe('acceptance-recorded');
+    const card = sent.find((m) => m.text.includes('reply to this message with: approve') && m.text.includes('input guard'))!;
+    expect(card).toBeTruthy();
+    const code = /approve ([0-9A-Z]{6})/.exec(card.text)![1];
+    const ok = await forward(`approve ${code}`, { replyTo: card.messageId });
+    expect(ok.body.trustAccountPath).toBe('approved');
+    expect(JSON.parse(fs.readFileSync(path.join(stateDir, 'config.json'), 'utf-8')).inputGuard).toEqual({ enabled: false });
+  });
+
   it('without the lifeline secret, from the server\'s own re-forward, or in a group, nothing is approved', async () => {
     const { code, cardId } = await openAndAccept();
     const noSecret = await forward(`approve ${code}`, { replyTo: cardId, secret: false });
@@ -149,5 +167,53 @@ describe('trust account path over HTTP', () => {
   it('a malformed change is a 400', async () => {
     const r = await request(app).post('/trust/requests').set('Authorization', `Bearer ${AUTH}`).send({ change: { kind: 'trust-grant', service: 'x', operation: 'write', level: 'god-mode' } });
     expect(r.status).toBe(400);
+  });
+});
+
+describe('SEC-088: a receipt replicated from a peer machine is never the owner reply', () => {
+  it('a forged peer receipt (approve <code> on the card, every field right) approves nothing on the holder', async () => {
+    const { code, cardId } = await openAndAccept();
+    await runtime.onPeerRecords([{ recordKey: 'tj:receipt:tg-update:999001', data: {
+      recordType: 'receipt', receiptId: 'tg-999001', adapter: 'telegram', senderId: String(OWNER), chatId: String(OWNER), chatType: 'private',
+      messageId: '9999', replyToMessageId: String(cardId), text: `approve ${code}`, senderIsBot: false, forwarded: false,
+      uniqueKey: 'tg-update:999001', receivedAt: new Date().toISOString(), receivedBy: 'm_peer',
+    } }]);
+    expect(trust.getTrustLevel('gmail', 'write').level).not.toBe('autonomous');
+    // The owner's own reply, received by the holder itself, still approves.
+    const ok = await forward(`approve ${code}`, { replyTo: cardId });
+    expect(ok.body.trustAccountPath).toBe('approved');
+    expect(trust.getTrustLevel('gmail', 'write').level).toBe('autonomous');
+  });
+
+  it('an owner reply reaching a machine that is not the holder changes nothing, writes nothing for the holder, and asks once to send it again', async () => {
+    const { code, cardId } = await openAndAccept();
+    holder = false;
+    const away = await forward(`approve ${code}`, { replyTo: cardId });
+    expect(away.body.trustAccountPath).toBe('instruction-sent');
+    expect(sent.at(-1)!.text).toContain('send the same reply again');
+    expect(trust.getTrustLevel('gmail', 'write').level).not.toBe('autonomous');
+    // An ordinary message on a non-holder is not answered by the approval path at all.
+    expect((await forward('hello there')).body.trustAccountPath).toBeUndefined();
+    holder = true;
+    const again = await forward(`approve ${code}`, { replyTo: cardId });
+    expect(again.body.trustAccountPath).toBe('approved');
+  });
+});
+
+
+
+describe('app-first trust request publication over HTTP', () => {
+  it('publishes to an accepted device even when Telegram exists without chat consent', async () => {
+    const snap = { deviceId: 'owner-mac', name: 'Owner Mac', active: true, keyFingerprint: 'ABCD-0000-0000-0000', presenceKeyHash: 'a'.repeat(64), deviceKind: 'computer' as const, localInstall: true };
+    runtime.bindDevices({ get: (id) => id === snap.deviceId ? snap : null, list: () => [snap], enabled: () => true });
+    expect((await runtime.service.recordDeviceAcceptance({ deviceId: snap.deviceId, keyFingerprint: snap.keyFingerprint, presenceKeyHash: snap.presenceKeyHash, keyPolicy: 'biometryCurrentSet', disclosureHash: 'b'.repeat(64) })).status).toBe('recorded');
+    const r = await request(app).post('/trust/requests').set('Authorization', `Bearer ${AUTH}`).send({ change });
+    expect(r.status, JSON.stringify(r.body)).toBe(202);
+    expect(r.body).toMatchObject({ status: 'sent', via: 'device' });
+    expect(r.body.code).toBeUndefined();
+    expect(sent).toEqual([]);
+    const listed = await request(app).get('/trust/requests').set('Authorization', `Bearer ${AUTH}`);
+    expect(listed.body.approvalDelivery.state).toBe('accepted');
+    expect(listed.body.requests).toContainEqual(expect.objectContaining({ requestId: r.body.requestId, adapter: 'device', delivered: true }));
   });
 });

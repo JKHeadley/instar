@@ -28,7 +28,10 @@
 
 import type { StoreFieldSchema, StoreValidateContext, ReplicatedOp } from './ReplicatedRecordEnvelope.js';
 import type { HlcTimestamp } from './HybridLogicalClock.js';
+import crypto from 'node:crypto';
 import { compareHlc } from './TopicPinReplicatedStore.js';
+import { decodeOwnerNeedsAskIdentity, decodeOwnerNeedsWithdrawal, ownerNeedsAskKey, type OwnerNeedsAskIdentity, type OwnerNeedsWithdrawal } from './OwnerNeedsWithdrawal.js';
+import { canonicalHash } from './GraphWitnessTypes.js';
 import { resolveDevAgentGate } from './devAgentGate.js';
 
 export { compareHlc };
@@ -51,8 +54,10 @@ export function chiefOfStaffStoreEnabled(config: { developmentAgent?: boolean; c
   return resolveDevAgentGate(config?.chiefOfStaff?.enabled, config);
 }
 
+const WITHDRAWAL_RECORD_PREFIX = 'owner-ask-withdrawal:';
+
 export const COS_RECORD_TYPES = [
-  'tree', 'binding', 'binding-lifecycle', 'check-event', 'intent', 'outcome', 'renewal', 'graduation', 'last-tick', 'note',
+  'tree', 'binding', 'binding-lifecycle', 'check-event', 'intent', 'outcome', 'renewal', 'graduation', 'last-tick', 'note', 'owner-ask-withdrawal',
 ] as const;
 export type CosRecordType = typeof COS_RECORD_TYPES[number];
 
@@ -99,10 +104,23 @@ export function isLegalTransition(from: CosTransition, to: CosTransition): boole
   return LEGAL_TRANSITIONS[from]?.includes(to) ?? false;
 }
 
-export const COS_LIFECYCLE_EVENTS = ['closed', 'reopened', 'unpark', 'owner-pause', 'owner-resume'] as const;
+export const COS_LIFECYCLE_EVENTS = ['closed', 'reopened', 'unpark', 'owner-pause', 'owner-resume', 'owner-item-check', 'check-requested', 'owner-ask-completed'] as const;
 export type CosLifecycleEvent = typeof COS_LIFECYCLE_EVENTS[number];
 /** The owner's pause on a project (docs/specs/cos-owner-pause-record.md). */
 export interface OwnerPauseRecord { who: string; at: string; quote: string; messageRef: string }
+/** The owner's own check on one judgment done item (docs/specs/work-door-project-rows.md §3.3). */
+export interface OwnerItemCheckRecord { who: string; at: string; messageRef: string; itemId: string; checked: boolean; checkRef: string }
+
+/**
+ * What an owner item check is bound to (work-door-project-rows §3.3): the SHA-256 (hex) of the UTF-8 JSON array
+ * `[goal, itemId, itemText]`. Changing the goal or the item voids the check.
+ */
+export function doneItemCheckRef(goal: string, itemId: string, itemText: string): string {
+  // JSON array encoding: unambiguous for any text (a newline inside the goal or the text cannot shift a boundary).
+  return crypto.createHash('sha256').update(JSON.stringify([goal, itemId, itemText]), 'utf8').digest('hex');
+}
+/** A done item id as the binding validator bounds one (1–64 characters). */
+export const DONE_ITEM_ID_MAX = 64;
 /** §3.5: Telegram's own message limit, so a whole owner message always fits. */
 export const OWNER_PAUSE_QUOTE_MAX = 4096;
 /** Server-produced fields (owner name, parsed marker); the merged reader's bound. */
@@ -143,16 +161,29 @@ export function deriveOutcomeKey(intentKey: string, transition: CosTransition): 
 const KNOWN_FIELDS = [
   'recordType', 'conversationKey', 'parentConversationKey', 'role', 'deletedAt',
   'goal', 'doneDefinition', 'checkCadenceHours', 'linked', 'initiativeId', 'confirmedBy', 'confirmedAt',
-  'event', 'bindingHlc', 'by', 'at', 'who', 'quote', 'messageRef', 'askId',
+  'event', 'bindingHlc', 'by', 'at', 'who', 'quote', 'messageRef', 'askId', 'itemId', 'itemChecked', 'checkRef',
   'verdict', 'evidenceHash', 'evidenceIds', 'progressSeen', 'netDiffHighWater', 'machine', 'note',
   'action', 'leaseEpoch', 'sequence', 'claimedAt', 'holderSignature', 'intentKey', 'transition', 'writer', 'runId', 'injectId', 'reason',
   'renewedAt', 'renewedVia', 'principal', 'eventRef', 'machineSignature',
   'date', 'metrics', 'decision',
-  'tickAt',
+  'tickAt', 'withdrawal', 'completionAsk',
 ] as const;
 
 /** A lifecycle event name a later build may add: one or more lower-case words joined by '-'. */
 const UNKNOWN_EVENT_RE = /^[a-z]+(-[a-z]+)*$/;
+/** Every prefix a known record's recordKey begins with: the record types, the conversation-key platforms (tree, intent and
+ *  outcome keys start with a conversation key), and the lifecycle/check/settle/owner-ask key namespaces. An unknown record
+ *  type may not use any of these as its name (CMT-2419). */
+const RESERVED_KEY_PREFIXES: ReadonlySet<string> = new Set([
+  'tree', 'binding', 'binding-lifecycle', 'check-event', 'intent', 'outcome', 'renewal', 'graduation', 'last-tick', 'note', 'owner-ask-withdrawal',
+  'telegram', 'app', 'slack', 'imessage', 'whatsapp', 'lifecycle', 'lc', 'check', 'cos-settle', 'owner-ask-completion',
+]);
+const KEY_NAMESPACE_RE = /^([a-z]+(?:-[a-z]+)*):/;
+/** True when a recordKey sits in a namespace that only an unknown record type may own (CMT-2419). */
+function inUnknownNamespace(recordKey: string): boolean {
+  const m = KEY_NAMESPACE_RE.exec(recordKey);
+  return m !== null && !RESERVED_KEY_PREFIXES.has(m[1]);
+}
 const isIso = (v: unknown): v is string => typeof v === 'string' && ISO_RE.test(v);
 const isMachine = (v: unknown): v is string => typeof v === 'string' && MACHINE_ID_RE.test(v);
 const isShortText = (v: unknown, max: number): v is string => typeof v === 'string' && v.length > 0 && v.length <= max;
@@ -199,10 +230,34 @@ function validateLinked(v: unknown): { repos: string[]; branches: string[]; doma
   return { repos, branches, domains };
 }
 
+/** Validate the nested binding details used by a read-only batch draft. */
+export function validBindingDraftDetails(value: Record<string, unknown>): boolean {
+  const allowed = ['conversationKey', 'goal', 'doneDefinition', 'checkCadenceHours', 'linked', 'initiativeId'];
+  return Object.keys(value).every((key) => allowed.includes(key)) &&
+    (value.initiativeId === undefined || isShortText(value.initiativeId, 128)) &&
+    validateDoneDefinition(value.doneDefinition) !== null &&
+    !Array.isArray(value.linked) && validateLinked(value.linked) !== null;
+}
+
 export const chiefOfStaffRecordStoreSchema: StoreFieldSchema = {
   knownFields: KNOWN_FIELDS as unknown as ReadonlyArray<string>,
   pathSensitiveFields: ['machine', 'by', 'writer', 'principal', 'role', 'renewedVia'],
   validate(raw: Readonly<Record<string, unknown>>, ctx: StoreValidateContext): Record<string, unknown> | null {
+    const withdrawalKey = typeof raw.recordKey === 'string' && raw.recordKey.startsWith(WITHDRAWAL_RECORD_PREFIX);
+    if (withdrawalKey || raw.recordType === 'owner-ask-withdrawal') {
+      if (!withdrawalKey || raw.recordType !== 'owner-ask-withdrawal' || raw.op !== 'put') return null;
+      const withdrawal = decodeOwnerNeedsWithdrawal(raw.withdrawal);
+      if (!withdrawal || raw.recordKey !== WITHDRAWAL_RECORD_PREFIX + withdrawal.key) return null;
+      return { recordType: 'owner-ask-withdrawal', withdrawal };
+    }
+    const completionKey = typeof raw.recordKey === 'string' && raw.recordKey.startsWith('owner-ask-completion:');
+    if (completionKey && (raw.recordType !== 'binding-lifecycle' || raw.event !== 'owner-ask-completed' || raw.op !== 'put')) return null;
+    // A namespace outside RESERVED_KEY_PREFIXES belongs to unknown record types only (CMT-2419). No builder writes a known
+    // record or a delete there, so one is malformed. Rejecting it here (as any malformed record already is) means an unknown
+    // put can never share a key with a known record, in the per-origin peer merge or in any fold reading the union directly.
+    if (raw.op === 'delete' || (typeof raw.recordType === 'string' && (COS_RECORD_TYPES as ReadonlyArray<string>).includes(raw.recordType))) {
+      if (typeof raw.recordKey === 'string' && inUnknownNamespace(raw.recordKey)) return null;
+    }
     if (raw.op === 'delete') {
       // Only `tree` is ever tombstoned (unparent). Everything else is immutable.
       const deletedAt = isIso(raw.deletedAt) ? raw.deletedAt : undefined;
@@ -213,7 +268,24 @@ export const chiefOfStaffRecordStoreSchema: StoreFieldSchema = {
       return { recordType: 'tree', ...(deletedAt !== undefined ? { deletedAt } : {}) };
     }
     const type = raw.recordType;
-    if (typeof type !== 'string' || !(COS_RECORD_TYPES as ReadonlyArray<string>).includes(type)) return null;
+    if (typeof type !== 'string') return null;
+    if (!(COS_RECORD_TYPES as ReadonlyArray<string>).includes(type)) {
+      // Forward-compatible reader (CMT-2419): a record type this build does not know is stored and IGNORED,
+      // never rejected. A rejected entry marks the writer's whole peer stream suspect and stops every later
+      // batch at that entry, so one new record type would freeze all Chief of Staff replication from that
+      // writer on every older machine (and on every machine after a rollback). Only the bounded type name is
+      // kept; every fold selects records by exact recordType, so nothing reads an unknown one.
+      // Its key must be namespaced by its own type, and the type must not be a prefix any known record's key uses,
+      // so an unknown record can never share a recordKey with (and win over) a known one in latestPerKey or in the
+      // per-origin winner the peer reader picks before any fold runs.
+      if (type.length > 64 || !UNKNOWN_EVENT_RE.test(type) || RESERVED_KEY_PREFIXES.has(type)) return null;
+      if (typeof raw.recordKey !== 'string' || !raw.recordKey.startsWith(`${type}:`)) return null;
+      for (const k of Object.keys(raw)) {
+        if (k === 'recordType' || k === 'op' || k === 'recordKey') continue;
+        if ((KNOWN_FIELDS as ReadonlyArray<string>).includes(k)) ctx.countDroppedField();
+      }
+      return { recordType: type };
+    }
     const ck = raw.conversationKey;
     switch (type as CosRecordType) {
       case 'tree': {
@@ -254,11 +326,29 @@ export const chiefOfStaffRecordStoreSchema: StoreFieldSchema = {
           if (raw.event.length > 200 || !UNKNOWN_EVENT_RE.test(raw.event) || !isShortText(raw.by, 200)) return null;
           return { recordType: type, conversationKey: ck, event: raw.event, bindingHlc: raw.bindingHlc, by: raw.by, at: raw.at };
         }
+        if (raw.event === 'owner-ask-completed') {
+          const ask = decodeOwnerNeedsAskIdentity(raw.completionAsk);
+          const epoch = raw.leaseEpoch;
+          if (raw.by !== 'owner-tap' || !ask || ask.project !== ck || ask.bindingVersion !== hlcKey(raw.bindingHlc)) return null;
+          if (typeof epoch !== 'number' || !Number.isSafeInteger(epoch) || epoch < 1) return null;
+          if (raw.op !== 'put' || raw.recordKey !== ownerNeedsCompletionRecordKey(ask)) return null;
+          const check = chiefOfStaffRecordStoreSchema.validate({
+            ...raw, recordKey: undefined, recordType: 'check-event', verdict: 'done-verified', progressSeen: false, note: 'owner-confirmed',
+          }, ctx);
+          if (!check) return null;
+          return { ...check, recordType: type, event: raw.event, bindingHlc: raw.bindingHlc, by: raw.by, completionAsk: ask, leaseEpoch: epoch };
+        }
         if (raw.event === 'owner-pause' || raw.event === 'owner-resume') {
           // Only the owner's own tap pauses or resumes (spec cos-owner-pause-record §3.1): never the Chief of Staff.
           if (raw.by !== 'owner-tap') return null;
           if (!isShortText(raw.who, OWNER_PAUSE_FIELD_MAX) || !isShortText(raw.quote, OWNER_PAUSE_QUOTE_MAX) || !isShortText(raw.messageRef, OWNER_PAUSE_FIELD_MAX) || !isShortText(raw.askId, 64)) return null;
           return { recordType: type, conversationKey: ck, event: raw.event, bindingHlc: raw.bindingHlc, by: raw.by, at: raw.at, who: raw.who, quote: raw.quote, messageRef: raw.messageRef, askId: raw.askId };
+        }
+        if (raw.event === 'owner-item-check') {
+          // Only the owner's own tap checks a judged done item (work-door-project-rows §3.3): never the Chief of Staff.
+          if (raw.by !== 'owner-tap' || typeof raw.itemChecked !== 'boolean' || typeof raw.checkRef !== 'string' || !SHA256_HEX_RE.test(raw.checkRef)) return null;
+          if (!isShortText(raw.itemId, DONE_ITEM_ID_MAX) || !isShortText(raw.who, OWNER_PAUSE_FIELD_MAX) || !isShortText(raw.messageRef, OWNER_PAUSE_FIELD_MAX) || !isShortText(raw.askId, 64)) return null;
+          return { recordType: type, conversationKey: ck, event: raw.event, bindingHlc: raw.bindingHlc, by: raw.by, at: raw.at, who: raw.who, messageRef: raw.messageRef, askId: raw.askId, itemId: raw.itemId, itemChecked: raw.itemChecked, checkRef: raw.checkRef };
         }
         if (raw.by !== 'owner-tap' && raw.by !== 'chief-of-staff') return null;
         return { recordType: type, conversationKey: ck, event: raw.event, bindingHlc: raw.bindingHlc, by: raw.by, at: raw.at };
@@ -365,6 +455,16 @@ function envelope(recordKey: string, hlc: HlcTimestamp, origin: string, observed
   return { ...fields, recordKey, hlc, op, origin, ...(observed !== undefined ? { observed } : {}) };
 }
 
+/** Build a separate record after the source writer has authorized and fenced the withdrawal. */
+export function buildOwnerNeedsWithdrawal(record: OwnerNeedsWithdrawal): Build {
+  const withdrawal = decodeOwnerNeedsWithdrawal(record);
+  return (hlc, origin, observed) => withdrawal
+    ? envelope(WITHDRAWAL_RECORD_PREFIX + withdrawal.key, hlc, origin, observed, 'put', {
+      recordType: 'owner-ask-withdrawal', withdrawal,
+    })
+    : null;
+}
+
 export function buildTreePut(conversationKey: string, parentConversationKey: string | null, role?: 'chief-of-staff' | 'project' | 'sub-topic'): Build {
   return (hlc, origin, observed) => {
     if (!isValidConversationKey(conversationKey)) return null;
@@ -387,7 +487,7 @@ export interface BindingInput {
 export function buildBindingPut(b: BindingInput): Build {
   return (hlc, origin, observed) => {
     if (!isValidConversationKey(b.conversationKey)) return null;
-    return envelope(`binding:${b.conversationKey}`, hlc, origin, observed, 'put', { recordType: 'binding', ...b });
+    return envelope(`binding:${b.conversationKey}`, hlc, origin, observed, 'put', { ...b, recordType: 'binding' });
   };
 }
 
@@ -406,6 +506,22 @@ export function buildOwnerPauseEvent(conversationKey: string, event: 'owner-paus
   };
 }
 
+/** The owner checks or unchecks one judgment done item (work-door-project-rows §3.3), written only from the owner's own tap. */
+export function buildOwnerItemCheckEvent(conversationKey: string, bindingHlc: HlcTimestamp, rec: OwnerItemCheckRecord, askId: string): Build {
+  return (hlc, origin, observed) => {
+    if (!isValidConversationKey(conversationKey)) return null;
+    return envelope(`lifecycle:${conversationKey}:${hlcKey(hlc)}`, hlc, origin, observed, 'put', { recordType: 'binding-lifecycle', conversationKey, event: 'owner-item-check', bindingHlc, by: 'owner-tap', at: rec.at, who: rec.who, messageRef: rec.messageRef, askId, itemId: rec.itemId, itemChecked: rec.checked, checkRef: rec.checkRef });
+  };
+}
+
+/** "Ask for an update" that could not run at once (work-door-project-rows §3.2): the holder's next tick checks it. */
+export function buildCheckRequestedEvent(conversationKey: string, bindingHlc: HlcTimestamp, by: 'owner-tap' | 'chief-of-staff', at: string): Build {
+  return (hlc, origin, observed) => {
+    if (!isValidConversationKey(conversationKey)) return null;
+    return envelope(`lifecycle:${conversationKey}:${hlcKey(hlc)}`, hlc, origin, observed, 'put', { recordType: 'binding-lifecycle', conversationKey, event: 'check-requested', bindingHlc, by, at });
+  };
+}
+
 export interface CheckEventInput {
   conversationKey: string; verdict: CosVerdict; evidenceHash: string; evidenceIds: string[]; progressSeen: boolean; netDiffHighWater?: number; machine: string; at: string; note?: string;
   /** The deterministic done-item results at this check — the DURABLE baseline the next check's progress detection compares against (never an in-memory map). */
@@ -415,8 +531,31 @@ export interface CheckEventInput {
 export function buildCheckEvent(c: CheckEventInput): Build {
   return (hlc, origin, observed) => {
     if (!isValidConversationKey(c.conversationKey)) return null;
-    return envelope(`check:${c.conversationKey}:${hlcKey(hlc)}`, hlc, origin, observed, 'put', { recordType: 'check-event', ...c });
+    return envelope(`check:${c.conversationKey}:${hlcKey(hlc)}`, hlc, origin, observed, 'put', { ...c, recordType: 'check-event' });
   };
+}
+
+export function ownerNeedsCompletionRecordKey(ask: OwnerNeedsAskIdentity): string {
+  return 'owner-ask-completion:' + ownerNeedsAskKey(ask);
+}
+
+/** One durable entry carries both verification and the binding transition. */
+export function buildOwnerNeedsCompletion(
+  ask: OwnerNeedsAskIdentity,
+  bindingHlc: HlcTimestamp,
+  leaseEpoch: number,
+  check: Pick<CheckEventInput, 'evidenceHash' | 'evidenceIds' | 'netDiffHighWater' | 'machine' | 'at' | 'doneItems'>,
+): Build {
+  return (hlc, origin, observed) => envelope(ownerNeedsCompletionRecordKey(ask), hlc, origin, observed, 'put', {
+    ...check,
+    recordType: 'binding-lifecycle',
+    conversationKey: ask.project,
+    event: 'owner-ask-completed',
+    by: 'owner-tap',
+    bindingHlc,
+    completionAsk: ask,
+    leaseEpoch,
+  });
 }
 
 export interface IntentInput { conversationKey: string; action: CosAction; leaseEpoch: number; sequence: number; claimedAt: string; machine: string; holderSignature: string }
@@ -425,7 +564,7 @@ export function buildIntent(i: IntentInput): Build {
   return (hlc, origin, observed) => {
     const key = deriveIntentKey(i.conversationKey, i.leaseEpoch, i.sequence);
     if (!key) return null;
-    return envelope(key, hlc, origin, observed, 'put', { recordType: 'intent', ...i });
+    return envelope(key, hlc, origin, observed, 'put', { ...i, recordType: 'intent' });
   };
 }
 
@@ -434,14 +573,14 @@ export interface OutcomeInput { intentKey: string; transition: Exclude<CosTransi
 export function buildOutcome(o: OutcomeInput): Build {
   return (hlc, origin, observed) => {
     if (!isShortText(o.intentKey, 300) || o.transition === ('claimed' as string)) return null;
-    return envelope(deriveOutcomeKey(o.intentKey, o.transition), hlc, origin, observed, 'put', { recordType: 'outcome', ...o });
+    return envelope(deriveOutcomeKey(o.intentKey, o.transition), hlc, origin, observed, 'put', { ...o, recordType: 'outcome' });
   };
 }
 
 export interface RenewalInput { renewedAt: string; renewedVia: 'telegram' | 'app' | 'console'; principal: string; eventRef?: string; machine: string; machineSignature: string }
 
 export function buildRenewal(r: RenewalInput): Build {
-  return (hlc, origin, observed) => envelope(`renewal:${hlcKey(hlc)}`, hlc, origin, observed, 'put', { recordType: 'renewal', ...r });
+  return (hlc, origin, observed) => envelope(`renewal:${hlcKey(hlc)}`, hlc, origin, observed, 'put', { ...r, recordType: 'renewal' });
 }
 
 export function buildGraduation(date: string, metrics: Record<string, unknown>, decision: 'pass' | 'incomplete' | 'fail'): Build {
@@ -452,7 +591,7 @@ export function buildGraduation(date: string, metrics: Record<string, unknown>, 
 export function noteRecordKey(n: { machine: string; at: string; kind: 'note' | 'immediate'; nonce: string }): string { return `note:${n.kind}:${n.at}:${n.machine}:${n.nonce}`; }
 export function buildNoteSent(n: { machine: string; at: string; kind: 'note' | 'immediate'; itemKeys: string[]; nonce: string }): Build {
   const { nonce, ...rec } = n;
-  return (hlc, origin, observed) => isMachine(n.machine) ? envelope(noteRecordKey({ ...n, nonce }), hlc, origin, observed, 'put', { recordType: 'note', ...rec }) : null;
+  return (hlc, origin, observed) => isMachine(n.machine) ? envelope(noteRecordKey({ ...n, nonce }), hlc, origin, observed, 'put', { ...rec, recordType: 'note' }) : null;
 }
 
 export interface NoteState { lastNoteAt: string | null; immediatesLast24h: number }
@@ -497,10 +636,88 @@ export function latestPerKey(entries: UnionEntry[]): Map<string, { data: Record<
     const hlc = hlcOf(e.data);
     const key = typeof e.data.recordKey === 'string' ? e.data.recordKey : null;
     if (!hlc || key === null) continue;
+    // A record type this build does not know is stored for forward compatibility and never takes part in a merge.
+    if (e.data.op !== 'delete' && !(typeof e.data.recordType === 'string' && (COS_RECORD_TYPES as ReadonlyArray<string>).includes(e.data.recordType))) continue;
+    // A known record sitting in a namespace an unknown type may own is never trusted either: an unknown put at that key
+    // can displace it in the per-origin peer merge, so counting it would let that displacement silently drop data.
+    if (inUnknownNamespace(key)) continue;
     const cur = winner.get(key);
     if (!cur || compareHlc(hlc, cur.hlc) > 0) winner.set(key, { data: e.data, origin: e.origin, hlc });
   }
   return winner;
+}
+
+/** Resolve the exact withdrawal from a complete authenticated journal union. */
+export function findOwnerNeedsWithdrawal(entries: UnionEntry[], ask: OwnerNeedsAskIdentity): OwnerNeedsWithdrawal | null {
+  const key = ownerNeedsAskKey(ask);
+  const recordKey = WITHDRAWAL_RECORD_PREFIX + key;
+  const matching = entries.filter(({ data }) => data.recordKey === recordKey);
+  if (!matching.length) return null;
+  const winner = latestPerKey(matching).get(recordKey)?.data;
+  const withdrawal = decodeOwnerNeedsWithdrawal(winner?.withdrawal);
+  if (winner?.recordType !== 'owner-ask-withdrawal' || winner.op !== 'put' || withdrawal?.key !== key) {
+    throw new Error('invalid owner request withdrawal record');
+  }
+  return withdrawal;
+}
+
+export interface OwnerNeedsCompletionReceipt {
+  recordKey: string;
+  recordedAt: string;
+  evidenceHash: string;
+  leaseEpoch: number;
+}
+
+/** Recover an exact receipt from the authenticated journal. Conflicting records require reconciliation. */
+export function findOwnerNeedsCompletion(entries: UnionEntry[], ask: OwnerNeedsAskIdentity): OwnerNeedsCompletionReceipt | null {
+  const recordKey = ownerNeedsCompletionRecordKey(ask);
+  let receipt: OwnerNeedsCompletionReceipt | null = null;
+  let digest: string | null = null;
+  for (const { data, origin } of entries) {
+    if (data.recordKey !== recordKey) continue;
+    const check = chiefOfStaffRecordStoreSchema.validate(data, {
+      countDroppedField() {}, countJailReject() {},
+    });
+    if (!check || !isHlc(data.hlc) || typeof check.leaseEpoch !== 'number' ||
+      typeof check.at !== 'string' || typeof check.evidenceHash !== 'string') {
+      throw new Error('invalid owner request completion record');
+    }
+
+    const candidate = canonicalHash({ check, origin, hlc: data.hlc });
+    if (digest !== null && digest !== candidate) throw new Error('conflicting owner request completion records');
+    digest = candidate;
+    receipt = { recordKey, recordedAt: check.at, evidenceHash: check.evidenceHash, leaseEpoch: check.leaseEpoch };
+  }
+  return receipt;
+}
+
+/** Used only by the journal's fenced reconciliation callback. */
+export function confirmsOwnerNeedsDecision(
+  intent: UnionEntry, verifiedLocal: readonly UnionEntry[], completePeers: readonly UnionEntry[] | null,
+): boolean {
+  if (!completePeers) return false;
+  const context = { countDroppedField() {}, countJailReject() {} };
+  const fingerprint = ({ data, origin }: UnionEntry) => {
+    const fields = chiefOfStaffRecordStoreSchema.validate(data, context);
+    return fields && isHlc(data.hlc) ? canonicalHash({ fields, origin, hlc: data.hlc }) : null;
+  };
+  const { data } = intent;
+  const withdrawal = decodeOwnerNeedsWithdrawal(data.withdrawal);
+  const ask = withdrawal?.ask ?? decodeOwnerNeedsAskIdentity(data.completionAsk);
+  if (!ask || typeof data.recordKey !== 'string') return false;
+
+  const withdrawalKey = WITHDRAWAL_RECORD_PREFIX + ownerNeedsAskKey(ask);
+  const completionKey = ownerNeedsCompletionRecordKey(ask);
+  const expectedKey = withdrawal ? withdrawalKey : completionKey;
+  if (data.recordKey !== expectedKey) return false;
+  const oppositeKey = withdrawal ? completionKey : withdrawalKey;
+  const expected = fingerprint(intent);
+  if (!expected || !verifiedLocal.some(entry => entry.data.recordKey === expectedKey && fingerprint(entry) === expected)) return false;
+
+  return [...verifiedLocal, ...completePeers].every(entry => {
+    const key = entry.data.recordKey;
+    return key !== oppositeKey && (key !== expectedKey || fingerprint(entry) === expected);
+  });
 }
 
 export interface TreeNode { conversationKey: string; parentConversationKey: string | null; role?: 'chief-of-staff' | 'project' | 'sub-topic' }
@@ -518,6 +735,26 @@ export function foldTreeState(entries: UnionEntry[]): Map<string, TreeNode> {
   return out;
 }
 
+/** One live `tree` record with the identity of the write that set it (its HLC and origin machine). */
+export interface TreeRecord extends TreeNode { hlc: HlcTimestamp; origin: string }
+
+/**
+ * The live tree records with their winning write's identity (work-front-doors §3.1: the graph import names
+ * the exact record it imported). Same merge rule as foldTreeState; a tombstone removes the record.
+ */
+export function foldTreeRecords(entries: UnionEntry[]): TreeRecord[] {
+  const out: TreeRecord[] = [];
+  for (const [, w] of latestPerKey(entries)) {
+    if (w.data.recordType !== 'tree' || w.data.op === 'delete') continue;
+    const ck = w.data.conversationKey; if (typeof ck !== 'string') continue;
+    const parent = typeof w.data.parentConversationKey === 'string' ? w.data.parentConversationKey : null;
+    const role = w.data.role;
+    out.push({ conversationKey: ck, parentConversationKey: parent, ...(role === 'chief-of-staff' || role === 'project' || role === 'sub-topic' ? { role } : {}),
+      hlc: { physical: w.hlc.physical, logical: w.hlc.logical, node: w.hlc.node }, origin: w.origin });
+  }
+  return out;
+}
+
 export interface BindingState {
   conversationKey: string;
   /** The winning binding record (null when none confirmed). */
@@ -530,6 +767,15 @@ export interface BindingState {
   lastUnparkAt: string | null;
   /** The owner's pause (spec cos-owner-pause-record): the newest owner pause/resume tap wins; null when not paused. */
   pausedBy: OwnerPauseRecord | null;
+  /** The owner's checks on judgment done items (work-door-project-rows §3.3): item id → when and who; only checks whose
+   *  goal + item still match, made after the newest owner reopen. */
+  ownerChecks: Record<string, { at: string; who: string }>;
+  /** The newest "Ask for an update" queued for this project (work-door-project-rows §3.2); null when none. */
+  lastCheckRequestAt: string | null;
+  /** That request's record HLC: compared with the last check-event's HLC, never two machines' wall clocks. */
+  lastCheckRequestHlc: HlcTimestamp | null;
+  /** The newest owner pause / resume decision's `at` (a Telegram ask older than it no longer applies). */
+  lastOwnerDecisionAt: string | null;
 }
 
 /**
@@ -544,7 +790,7 @@ export function foldBindingState(entries: UnionEntry[]): Map<string, BindingStat
   for (const [key, w] of latest) {
     if (w.data.recordType !== 'binding' || !key.startsWith('binding:')) continue;
     const ck = w.data.conversationKey as string;
-    out.set(ck, { conversationKey: ck, binding: w.data, bindingHlc: w.hlc, confirmed: w.data.confirmedBy === 'owner', closed: false, lastUnparkAt: null, pausedBy: null });
+    out.set(ck, { conversationKey: ck, binding: w.data, bindingHlc: w.hlc, confirmed: w.data.confirmedBy === 'owner', closed: false, lastUnparkAt: null, pausedBy: null, ownerChecks: {}, lastCheckRequestAt: null, lastCheckRequestHlc: null, lastOwnerDecisionAt: null });
   }
   // Lifecycle events are immutable (unique keys), so read them all, not just the latest per key.
   const byConv = new Map<string, Array<{ data: Record<string, unknown>; hlc: HlcTimestamp }>>();
@@ -568,15 +814,49 @@ export function foldBindingState(entries: UnionEntry[]): Map<string, BindingStat
       if ((d.event !== 'owner-pause' && d.event !== 'owner-resume') || d.by !== 'owner-tap') continue;
       if (typeof d.askId !== 'string' || seenAsks.has(d.askId)) continue;
       seenAsks.add(d.askId);
+      if (isIso(d.at) && (!st.lastOwnerDecisionAt || (d.at as string) > st.lastOwnerDecisionAt)) st.lastOwnerDecisionAt = d.at as string;
       if (d.event === 'owner-resume') { st.pausedBy = null; continue; }
       if (isIso(d.at) && typeof d.who === 'string' && typeof d.quote === 'string' && typeof d.messageRef === 'string') st.pausedBy = { who: d.who, at: d.at, quote: d.quote, messageRef: d.messageRef };
     }
+    // Owner item checks (work-door-project-rows §3.3): per item the newest event by record HLC wins; an event counts
+    // only while the CURRENT goal and item text give its checkRef (changing either voids it); an askId decides once.
+    const goal = String(st.binding?.goal ?? '');
+    const items = Array.isArray(st.binding?.doneDefinition) ? st.binding!.doneDefinition as Array<Record<string, unknown>> : [];
+    const idCount = new Map<string, number>();
+    for (const it of items) if (it && typeof it.id === 'string') idCount.set(it.id, (idCount.get(it.id) ?? 0) + 1);
+    const refs = new Map<string, string>();
+    // An id used twice cannot be checked on its own (the fold could not tell the two items apart).
+    for (const it of items) if (it && typeof it.id === 'string' && it.kind === 'judgment' && idCount.get(it.id) === 1) refs.set(it.id, doneItemCheckRef(goal, it.id, String(it.text ?? '')));
+    // A reopen starts the judgments afresh: only checks newer than the newest owner reopen count.
+    let reopenedHlc: HlcTimestamp | null = null;
+    for (const ev of events) if (ev.data.event === 'reopened' && ev.data.by === 'owner-tap') reopenedHlc = ev.hlc;
+    const seenItemAsks = new Set<string>();
+    const newestItem = new Map<string, Record<string, unknown>>();
     for (const ev of events) {
+      const d = ev.data;
+      if (d.event === 'check-requested' && (d.by === 'owner-tap' || d.by === 'chief-of-staff') && isIso(d.at)) {
+        if (!st.lastCheckRequestHlc || compareHlc(ev.hlc, st.lastCheckRequestHlc) > 0) { st.lastCheckRequestHlc = ev.hlc; st.lastCheckRequestAt = d.at as string; }
+        continue;
+      }
+      if (d.event !== 'owner-item-check' || d.by !== 'owner-tap' || typeof d.itemId !== 'string' || typeof d.itemChecked !== 'boolean') continue;
+      if (reopenedHlc && compareHlc(ev.hlc, reopenedHlc) < 0) continue;
+      if (typeof d.askId !== 'string' || seenItemAsks.has(d.askId)) continue;
+      seenItemAsks.add(d.askId);
+      // Newest per item FIRST (whatever content it was made on), then it counts only if made on the current content:
+      // an uncheck under other wording is never skipped, so a withdrawn check cannot come back after a revert.
+      newestItem.set(d.itemId, d);
+    }
+    for (const [itemId, d] of newestItem) {
+      if (!d.itemChecked || refs.get(itemId) !== d.checkRef || !isIso(d.at)) continue;
+      st.ownerChecks[itemId] = { at: d.at as string, who: typeof d.who === 'string' ? d.who : 'owner' };
+    }
+    for (const ev of events) {
+      const closesBinding = ev.data.event === 'closed' || ev.data.event === 'owner-ask-completed';
       const valid =
-        (ev.data.event === 'closed' && isHlc(ev.data.bindingHlc) && compareHlc(ev.data.bindingHlc as HlcTimestamp, st.bindingHlc) === 0) ||
+        (closesBinding && isHlc(ev.data.bindingHlc) && compareHlc(ev.data.bindingHlc as HlcTimestamp, st.bindingHlc) === 0) ||
         ((ev.data.event === 'reopened' || ev.data.event === 'unpark') && ev.data.by === 'owner-tap');
       if (!valid) continue;
-      if (ev.data.event === 'closed') st.closed = true;
+      if (closesBinding) st.closed = true;
       else if (ev.data.event === 'reopened') st.closed = false;
       else if (ev.data.event === 'unpark' && isIso(ev.data.at) && (!st.lastUnparkAt || (ev.data.at as string) > st.lastUnparkAt)) st.lastUnparkAt = ev.data.at as string;
     }
@@ -701,6 +981,8 @@ export interface ProjectCheckState {
   nextActionAllowedAt: string | null;
   /** Done-item results recorded on the newest check (the durable progress baseline); null when the newest check carried none. */
   lastDoneItems: Record<string, 'pass' | 'fail' | 'unknown'> | null;
+  /** The newest check-event's record HLC (null when none or unreadable). */
+  lastCheckHlc: HlcTimestamp | null;
 }
 
 const ACTION_ATTEMPT_ACTIONS: ReadonlySet<CosAction> = new Set<CosAction>(['restart-inject', 'restart-run', 'redirect']);
@@ -718,8 +1000,11 @@ const WEEK_MS = 7 * 24 * 60 * 60 * 1000;
  */
 export function foldProjectCheckState(entries: UnionEntry[], conversationKey: string, cfg: CheckStateConfig, now: Date, bindingState?: BindingState): ProjectCheckState {
   const checks: Array<Record<string, unknown>> = [];
-  for (const e of entries) {
-    if (e.data.recordType === 'check-event' && e.data.conversationKey === conversationKey && isIso(e.data.at)) checks.push(e.data);
+  for (const { data } of entries) {
+    if (data.conversationKey !== conversationKey || !isIso(data.at)) continue;
+    const requestCompletion = data.recordType === 'binding-lifecycle' && data.event === 'owner-ask-completed' &&
+      bindingState?.bindingHlc && isHlc(data.bindingHlc) && compareHlc(data.bindingHlc, bindingState.bindingHlc) === 0;
+    if (data.recordType === 'check-event' || requestCompletion) checks.push(data);
   }
   checks.sort((a, b) => String(a.at).localeCompare(String(b.at)));
   const intents = foldIntentState(entries);
@@ -770,6 +1055,7 @@ export function foldProjectCheckState(entries: UnionEntry[], conversationKey: st
     nextCheckAt,
     nextActionAllowedAt,
     lastDoneItems: last && last.doneItems && typeof last.doneItems === 'object' ? (last.doneItems as Record<string, 'pass' | 'fail' | 'unknown'>) : null,
+    lastCheckHlc: last ? hlcOf(last) : null,
   };
 }
 
@@ -778,7 +1064,9 @@ export interface LeaseState {
   renewedAt: string | null;
   expiresAt: string | null;
   live: boolean;
-  /** Renewals ignored because their signature did not verify or their time was implausible. */
+  /** Renewals ignored because their time was implausible, or because their signature did not
+   *  verify. Only renewals newer than the accepted one are signature-checked (older ones cannot
+   *  change the answer), so an invalid renewal older than the accepted one is not counted. */
   ignored: number;
 }
 
@@ -795,22 +1083,57 @@ export function deriveLeaseExpiry(
   now: Date,
   clockToleranceMs = 2 * 60 * 60 * 1000,
 ): LeaseState {
-  let best: string | null = null;
+  // The answer is the NEWEST signature-valid renewal, so check candidates newest first and
+  // stop at the first that verifies. Verifying every renewal ever recorded was O(history) in
+  // synchronous key reads and Ed25519 checks on every status call (GET /capabilities runs it
+  // at each session start), and it held the Studio's event loop for about a second
+  // (2026-11-29 freeze capture). The result is identical: an older renewal can never
+  // outrank a newer valid one.
   let ignored = 0;
   const nowMs = now.getTime();
+  const candidates: Array<{ t: number; at: string; d: Record<string, unknown> }> = [];
   for (const e of entries) {
     const d = e.data;
     if (d.recordType !== 'renewal' || !isIso(d.renewedAt)) continue;
     const t = Date.parse(d.renewedAt as string);
     if (t - nowMs > clockToleranceMs) { ignored++; continue; }
+    candidates.push({ t, at: d.renewedAt as string, d });
+  }
+  candidates.sort((a, b) => b.t - a.t);
+  let best: string | null = null;
+  for (const c of candidates) {
     let ok = false;
-    try { ok = verifySignature(d) === true; } catch { ok = false; }
-    if (!ok) { ignored++; continue; }
-    if (best === null || t > Date.parse(best)) best = d.renewedAt as string;
+    try { ok = verifySignature(c.d) === true; } catch { ok = false; }
+    if (ok) { best = c.at; break; }
+    ignored++;
   }
   if (best === null) return { renewedAt: null, expiresAt: null, live: false, ignored };
   const expiresAt = new Date(Date.parse(best) + operatorLeaseHours * 3_600_000).toISOString();
   return { renewedAt: best, expiresAt, live: Date.parse(expiresAt) > nowMs, ignored };
+}
+
+/**
+ * A short-lived cache for the renewal verifier's peer-key lookup. The production lookup
+ * (`getSigningPublicKeyPem`) reads a key file synchronously on every call; the lease is
+ * derived on every Chief of Staff status read. Keys change only on an identity rotation,
+ * so a cache of a few seconds removes the repeated reads without holding a rotated key
+ * for long: after `ttlMs` the next lookup reads the file again. A missing key (null) is
+ * cached for the same time, so a machine with no registered key costs one read per window.
+ */
+export function cachedKeyLookup(
+  lookup: (machineId: string) => string | null | undefined,
+  ttlMs = 30_000,
+  nowMs: () => number = () => Date.now(),
+): (machineId: string) => string | null {
+  const cache = new Map<string, { pem: string | null; at: number }>();
+  return (machineId: string) => {
+    const hit = cache.get(machineId);
+    const t = nowMs();
+    if (hit && t - hit.at < ttlMs) return hit.pem;
+    const pem = lookup(machineId) ?? null;
+    cache.set(machineId, { pem, at: t });
+    return pem;
+  };
 }
 
 /** Per-machine last-tick markers (the §2.9 liveness input; classification happens on the

@@ -54,11 +54,14 @@ describe('DEVICE_ALLOWLIST: session output and input', () => {
     const named: Array<[string, string]> = [
       ['GET', '/sessions/a/output'],
       ['POST', '/sessions/a/input'],
+      ['GET', '/mobile/chat/app/22222222-2222-4222-8222-222222222222/attachments'],
+      ['GET', '/mobile/chat/app/22222222-2222-4222-8222-222222222222/attachments/' + 'a'.repeat(64) + '/content'],
       // Conversations' exact additive owner-only route families. Functional
       // signature/ledger and owner refusal are covered by graph HTTP tests.
       ['GET', '/mobile/conversation-graph/roots'],
       ['GET', '/mobile/conversation-graph/nodes/e30'],
       ['GET', '/mobile/conversation-graph/nodes/e30/destinations'],
+      ['GET', '/mobile/conversation-graph/tree'],
       ['GET', '/mobile/conversation-graph/pending'],
       ['GET', '/mobile/conversation-graph/changes/request-1234'],
       ['GET', '/mobile/conversation-graph/erasures/erasev1_12345678'],
@@ -114,6 +117,15 @@ describe('DEVICE_ALLOWLIST: session output and input', () => {
       ['GET', '/mobile/sessions/controls'],
       ['GET', '/mobile/sessions/new-options'],
       ['GET', '/mobile/sessions/history'],
+      // The owner's signed app device can preview and import personal history and confirm facts.
+      ['GET', '/mobile/imported-history/capabilities'],
+      ['GET', '/mobile/imported-history/conversations'],
+      ['GET', '/mobile/imported-history/projects'],
+      ['GET', '/mobile/imported-history/conversations/imported:claude:chat-123'],
+      ['GET', '/mobile/imported-history/search'],
+      ['POST', '/mobile/imported-history/preview'],
+      ['POST', '/mobile/imported-history/apply'],
+      ['POST', '/mobile/imported-history/facts'],
       ['POST', '/mobile/sessions/door/134088'],
       ['POST', '/mobile/sessions/move/134088'],
       ['POST', '/mobile/sessions/bring-back/app:0f9c1d2e-3b4a-4c5d-8e6f-7a8b9c0d1e2f'],
@@ -125,6 +137,8 @@ describe('DEVICE_ALLOWLIST: session output and input', () => {
       // Organization pack and join (org-pack-and-join): publish, join, leave and accept an update; read status.
       ['POST', '/mobile/org/publish'],
       ['GET', '/mobile/org/status'],
+      ['GET', '/mobile/org/pending-checks'],
+      ['POST', '/mobile/org/allow-once'],
       ['GET', '/mobile/org/current-bundle'],
       ['GET', '/mobile/org/members'],
       ['POST', '/mobile/org/members/remove'],
@@ -178,6 +192,39 @@ describe('DEVICE_ALLOWLIST: session output and input', () => {
       ['POST', '/mobile/docs/00000000-0000-4000-8000-000000000000/decision/delivered'],
       // A tap on a work card with Face ID (work-board-asks §4): only the team owner taps in phase 1.
       ['POST', '/mobile/work-board/cards/wc_0123456789abcdef/tap'],
+      // Conversation groups from the owner's phone: suggestions and group -> project (conversation-groups-phone).
+      // Historical creation placement preview is restricted to the active owner.
+      ['GET', '/mobile/conversations/parent-preview'],
+      ['GET', '/mobile/conversation-graph/suggestions'],
+      ['POST', '/mobile/conversation-graph/suggestions/refresh'],
+      ['POST', '/mobile/conversation-graph/suggestions/sg-0123456789abcdef0123/accept'],
+      ['POST', '/mobile/conversation-graph/suggestions/sg-0123456789abcdef0123/reject'],
+      ['POST', '/mobile/conversation-graph/nodes/abc123/project-draft'],
+      ['POST', '/mobile/work/projects/drafts/gpd-0123456789abcdef0123/confirm'],
+      // Read one work card, and make a card from a message with Face ID (phone-work-cards).
+      ['GET', '/mobile/work-board/cards/wc_0123456789abcdef'],
+      ['POST', '/mobile/work-board/cards'],
+      // The owner's project actions from the phone (work-door-project-rows §3.2–3.5): owner phones only.
+      ['POST', '/mobile/work/projects/check'],
+      ['POST', '/mobile/work/projects/pause'],
+      ['POST', '/mobile/work/projects/done-item'],
+      ['POST', '/mobile/work/projects/finish'],
+      // The owner removes a member's computer from People (member-browser-any-computer follow-up).
+      ['POST', '/mobile/team/people/u_0123/computers/d_0123/forget'],
+      // The owner's approver enrollment, grant, and revocation routes (identity-security piece 3a).
+      ['POST', '/mobile/approver/first'],
+      ['POST', '/mobile/approver/first/confirm'],
+      ['POST', '/mobile/approver/first/sign'],
+      ['POST', '/mobile/approver/request'],
+      ['POST', '/mobile/approver/lookup'],
+      ['POST', '/mobile/approver/grant/draft'],
+      ['POST', '/mobile/approver/grant/sign'],
+      ['POST', '/mobile/approver/revoke/draft'],
+      ['POST', '/mobile/approver/revoke/sign'],
+      ['POST', '/mobile/approver/requests/00000000-0000-4000-8000-000000000000/decline'],
+      ['DELETE', '/mobile/approver/request'],
+      ['GET', '/mobile/approver/requests'],
+      ['GET', '/mobile/approvers'],
     ];
     const ownerOnly = DEVICE_ALLOWLIST.filter((r) => r.ownerOnly);
     for (const [method, p] of named) expect(ownerOnly.filter((r) => r.method === method && r.re.test(p)), `${method} ${p}`).toHaveLength(1);

@@ -12,25 +12,16 @@
  *     no fuzzy matcher ever holds write authority. Out-of-grammar phrasings
  *     ride the propose-then-confirm lane instead.
  *
- *  2. The ARMED-CONFIRM slot manager (`ProfileConfirmSlots`). ALL THREE
- *     confirm surfaces — §10.1 propose-confirm, §8 switch-now, §10.4
- *     re-apply-cooldown — share ONE armed slot per topic (round-7: a bare
- *     "yes" must never be ambiguous about which confirm it fires). The slot
- *     enforces:
- *      - TTL (`switchNowConfirmTtlMs`),
- *      - event-based ordering on PLATFORM MESSAGE IDS (the confirm's id must
- *        be > the latest echo's platform-returned id; ties refused toward
- *        re-echo — never a cross-clock timestamp compare, round-7),
- *      - supersession (a re-proposal invalidates any in-flight confirm; the
- *        confirm must answer the LATEST echo),
- *      - a re-proposal rate bound per topic (churn is a suspicion signal —
- *        past the bound the slot refuses re-proposals for a cooldown and
- *        tears down, round-7),
- *      - forwarded-content rejection (a message carrying platform forward
- *        metadata never matches ANY ingress recognition, round-5).
+ *  2. The legacy ARMED-CONFIRM slot manager retains its existing recovery
+ *     and compatibility protocol. Identified HTTP proposals now use its
+ *     separate `proposals` collection: exact yes plus a delivered native
+ *     reply, independent requests and per-attempt receipts. Agent messages
+ *     never delete those identified questions. The legacy slot keeps TTL,
+ *     ordering, rate and forwarded-content checks for its existing callers.
  */
 
 import type { EffortLevel, ProfilePatchInput } from './topicProfileValidation.js';
+import { ProfileProposalRequests } from './ProfileProposalRequests.js';
 
 // ── trigger grammar ─────────────────────────────────────────────────────────
 
@@ -150,6 +141,11 @@ export interface ArmedConfirm {
   armedAt: number;
   /** Audit provenance: agent-composed (propose lane) vs ingress-derived. */
   origin: 'agent-composed' | 'ingress';
+  /**
+   * identity-security-creation-provenance v5: the conversation the confirmed change applies to,
+   * when it differs from the conversation where the owner confirms (the propose lane's confirmIn).
+   */
+  targetTopicKey?: string;
 }
 
 export type ConfirmMatch =
@@ -179,6 +175,7 @@ const DEFAULT_MAX_PROPOSALS = 5;
 const DEFAULT_PROPOSAL_WINDOW_MS = 600_000;
 
 export class ProfileConfirmSlots {
+  readonly proposals: ProfileProposalRequests;
   private slots = new Map<string, ArmedConfirm>();
   /** Re-proposal timestamps per topic (rate bound, round-7). */
   private proposalTimes = new Map<string, number[]>();
@@ -194,6 +191,8 @@ export class ProfileConfirmSlots {
       ...opts,
     };
     this.now = opts.now ?? (() => Date.now());
+    this.proposals = new ProfileProposalRequests({ now: this.now, ttlMs: opts.ttlMs,
+      maxSends: this.opts.maxProposalsPerWindow, windowMs: this.opts.proposalWindowMs });
   }
 
   private ttl(): number {
@@ -211,6 +210,7 @@ export class ProfileConfirmSlots {
     patch: ProfilePatchInput,
     echoText: string,
     origin: ArmedConfirm['origin'],
+    targetTopicKey?: string,
   ): { ok: true; superseded: boolean } | { ok: false; reason: 'proposal-churn-cooldown' } {
     const key = String(topicKey);
     const now = this.now();
@@ -243,6 +243,7 @@ export class ProfileConfirmSlots {
       echoPlatformMessageId: null,
       armedAt: now,
       origin,
+      ...(targetTopicKey !== undefined && String(targetTopicKey) !== key ? { targetTopicKey: String(targetTopicKey) } : {}),
     });
     this.opts.audit?.({
       type: 'confirm-armed',
@@ -250,6 +251,7 @@ export class ProfileConfirmSlots {
       kind,
       origin,
       superseded,
+      ...(targetTopicKey !== undefined && String(targetTopicKey) !== key ? { crossTopic: true, targetTopic: String(targetTopicKey) } : {}),
     });
     return { ok: true, superseded };
   }
@@ -263,6 +265,30 @@ export class ProfileConfirmSlots {
   /** The armed slot, if any (readout / switch-now no-op reply). */
   peek(topicKey: string): ArmedConfirm | null {
     return this.slots.get(String(topicKey)) ?? null;
+  }
+
+  /**
+   * Forget the recorded echo id before re-sending the echo ("Please confirm this version"), so the
+   * re-send itself is not taken for a later message that disarms a cross-topic slot. The new echo's
+   * id is recorded after it is sent.
+   */
+  clearEchoMessageId(topicKey: string): void {
+    const slot = this.slots.get(String(topicKey));
+    if (slot) slot.echoPlatformMessageId = null;
+  }
+
+  /**
+   * identity-security-creation-provenance v5: a message was sent into this topic. A CROSS-topic
+   * slot armed here is disarmed by any message after its echo: the owner's next "yes" could be
+   * answering that message, not the proposal. The echo itself (id not yet recorded) never disarms.
+   */
+  noteOutbound(topicKey: string, platformMessageId: number): void {
+    const key = String(topicKey);
+    const slot = this.slots.get(key);
+    if (!slot || !slot.targetTopicKey || slot.echoPlatformMessageId === null) return;
+    if (platformMessageId <= slot.echoPlatformMessageId) return;
+    this.slots.delete(key);
+    this.opts.audit?.({ type: 'cross-topic-disarmed', crossTopic: true, topic: key, targetTopic: slot.targetTopicKey, reason: 'later-message' });
   }
 
   disarm(topicKey: string): void {

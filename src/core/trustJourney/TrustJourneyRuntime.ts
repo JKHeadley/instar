@@ -13,7 +13,7 @@ import type { TrustRecovery } from '../TrustRecovery.js';
 import type { OperationMutability, TrustLevel } from '../ExternalOperationGate.js';
 import type { AutonomyProfileLevel } from '../types.js';
 import {
-  boardPolicyRaises, configPatchRaises, isKnownTrustLevel, isTrustLevelRaise, mergedConfigValue, profileRaises,
+  APPROVABLE_CONFIG_PATCH_KEYS, boardPolicyRaises, configPatchRaises, isKnownTrustLevel, isTrustLevelRaise, mergedConfigValue, profileRaises,
   proofCovers, proposalHashOf, slackRoleRaises, type OperatorProof,
 } from '../TrustRaiseGuard.js';
 import { AccountPathService, proofSubject, type DeviceDirectory, type DirectChatPort, type ProposeResult, type ReceiptOutcome } from './AccountPathService.js';
@@ -22,7 +22,7 @@ import { checkTrustProfileAgainstLog, TrustChangeLogWriter, type Narrowed } from
 import { decideAdmission, type AdmissionDecision } from './admission.js';
 import { TrustOutcomeLog } from './TrustOutcomeLog.js';
 import { planLegacyImport, writeLegacyKindsFile } from './legacyImport.js';
-import { deriveEffect, type DerivedEffect } from '../../data/effect-kinds.js';
+import { deriveEffect, pairedThreadlineApprovalScope, POOLED_THREADLINE_SEND_SERVICE, requiresOwnerProofForSameLevelGrant, standingGrantRepositories, trustGrantProofSubject, type DerivedEffect } from '../../data/effect-kinds.js';
 import type { AdapterKind, Receipt } from './accountPath.js';
 
 /** The journal-backed sink: every record goes through the replicated emitter and is awaited durable. */
@@ -79,7 +79,7 @@ export interface TrustAccountPathRuntime {
   bindDevices(devices: DeviceDirectory | null): void;
   propose(change: TrustChange): Promise<ProposeResult>;
   /** A receipt from an adapter's own inbound path on this machine. */
-  ingest(r: Receipt): Promise<ReceiptOutcome | 'recorded-for-holder'>;
+  ingest(r: Receipt): Promise<ReceiptOutcome>;
   /** Peer-committed records (the holder consumes receipts written elsewhere). */
   onPeerRecords(records: Array<{ recordKey: string; data: Record<string, unknown> }>): Promise<void>;
   checkAtLoad(): Promise<Narrowed[]>;
@@ -87,6 +87,8 @@ export interface TrustAccountPathRuntime {
   admit(toolName: string, toolInput: unknown): Promise<{ decision: AdmissionDecision; effect: DerivedEffect | null; ask?: ProposeResult }>;
   /** The one-time legacy import plus the hook's fallback file. */
   importLegacyAndWriteFallback(): Promise<{ imported: number; fileWritten: boolean; skipped?: string }>;
+  /** Identity is checked separately at dispatch; this is the current operation policy revision. */
+  threadlineStandingPolicyRevision?(pooled?: boolean): string | null;
 }
 
 /** An agent-supplied name, shown quoted so it can never read as the card's own words. */
@@ -102,7 +104,20 @@ export function summarizeChange(change: TrustChange, raises: string[] = []): str
   switch (change.kind) {
     case 'trust-grant': {
       const words: Record<string, string> = { blocked: 'never do it', 'approve-always': 'ask you first every time', 'approve-first': 'ask you first', log: 'do it and keep it in your record', autonomous: 'just do it' };
-      return [...widen, `Change: ${change.operation} actions on ${q(change.service)}: ${words[change.level] ?? change.level}`];
+      const repositories = standingGrantRepositories(change.service, change.operation);
+      const pairedThreadline = pairedThreadlineApprovalScope(change.service, change.operation, change.level);
+      const pooledThreadline = pairedThreadline && change.service === POOLED_THREADLINE_SEND_SERVICE;
+      return [
+        ...widen,
+        `Change: ${change.operation} actions on ${q(change.service)}: ${words[change.level] ?? change.level}`,
+        ...(pooledThreadline ? [
+          'This permits ordinary sends on a machine pool when the separate Threadline send policy also allows them. During failover or a sync delay, a machine may still send using old permission even after you revoke the pairing or narrow the send policy. It can keep doing so until it sees the change or stops serving.',
+        ] : []),
+        ...(pairedThreadline && !pooledThreadline ? [
+          "This lets this agent send ordinary messages without asking each time in existing threads with verified peers, including peers you pair later.",
+        ] : []),
+        ...(repositories.length ? [`Standing GitHub pull request permission is limited to ${repositories.join(', ')}.`] : []),
+      ];
     }
     case 'autonomy-profile': return [...widen, `Change: switch the autonomy profile from ${change.from} to ${change.to}`];
     case 'trust-recovery': return [...widen, `Change: restore the trust level that incident ${q(change.incidentId)} lowered`];
@@ -128,6 +143,14 @@ export function escapeForCard(json: string): string {
 /** Telegram allows 4096 characters; the card must fit whole. */
 export const MAX_CARD_SUMMARY_CHARS = 3000;
 
+/**
+ * The revision a config-patch card is bound to: the patched sections of the settings file AND the
+ * machine (SEC-162). A card applied on another machine, after the lease moved, never matches.
+ */
+export function configRevisionFor(machineId: string | null, file: Record<string, unknown>, patch: Record<string, unknown>): string {
+  return proposalHashOf({ machine: machineId, sections: Object.fromEntries(Object.keys(patch).sort().map((k) => [k, file[k] ?? null])) });
+}
+
 export function createTrustJourneyRuntime(d: TrustJourneyRuntimeDeps): TrustAccountPathRuntime {
   const sink = d.sink ?? new LocalFileTrustSink(path.join(d.stateDir, 'state', 'trust-journey.jsonl'));
   const store = new TrustJourneyStore(sink);
@@ -149,17 +172,18 @@ export function createTrustJourneyRuntime(d: TrustJourneyRuntimeDeps): TrustAcco
   };
   const currentProfile = (): AutonomyProfileLevel | undefined => d.autonomyManager?.getProfile();
   /** The expected revision of a config change: a hash of exactly the sections it replaces, as they are now. */
-  const configRevision = (patch: Record<string, unknown>): string => {
-    const file = readFileConfig();
-    return proposalHashOf(Object.fromEntries(Object.keys(patch).sort().map((k) => [k, file[k] ?? null])));
-  };
+  // SEC-162: the revision names this machine too. Settings are per machine, and a card is applied by
+  // whichever machine holds the lease when the owner answers; if the lease moved, the new holder's
+  // revision differs and nothing is written, even when its sections happen to match.
+  const configRevision = (patch: Record<string, unknown>): string => configRevisionFor(d.machineId ?? null, readFileConfig(), patch);
 
   const raisesOf = (c: TrustChange): string[] => {
     switch (c.kind) {
       case 'trust-grant': {
         if (!d.adaptiveTrust || !isKnownTrustLevel(c.level)) return [];
         const cur = d.adaptiveTrust.getTrustLevel(c.service, c.operation).level;
-        return isTrustLevelRaise(cur, c.level as TrustLevel) ? [`${c.service} ${c.operation}: ${cur} → ${c.level}`] : [];
+        return (isTrustLevelRaise(cur, c.level as TrustLevel)
+          || (cur === c.level && requiresOwnerProofForSameLevelGrant(c.service, c.operation, c.level))) ? [`${c.service} ${c.operation}: ${cur} → ${c.level}`] : [];
       }
       case 'autonomy-profile': {
         const cur = currentProfile();
@@ -244,7 +268,7 @@ export function createTrustJourneyRuntime(d: TrustJourneyRuntimeDeps): TrustAcco
         const runtimeBefore: Record<string, unknown> = {};
         const file = readFileConfig();
         for (const [k, v] of Object.entries(c.patch)) {
-          if (k !== 'externalOperations' && k !== 'evolution') return { ok: false, detail: `${k} is not an approvable setting` };
+          if (!APPROVABLE_CONFIG_PATCH_KEYS.has(k)) return { ok: false, detail: `${k} is not an approvable setting` };
           runtimeBefore[k] = d.runtimeConfig[k];
           file[k] = mergedConfigValue(file[k], v);
           d.runtimeConfig[k] = mergedConfigValue(d.runtimeConfig[k], v);
@@ -297,13 +321,22 @@ export function createTrustJourneyRuntime(d: TrustJourneyRuntimeDeps): TrustAcco
     service,
     holdsLease: () => d.holdsLease(),
     bindDevices: (devices) => service.bindDevices(devices),
-    propose: (c) => service.propose(c.kind === 'config-patch' ? { ...c, basedOn: configRevision(c.patch) } : c),
+    propose: async (c) => {
+      // SEC-162: settings are per machine, and an approval is applied on the lease holder (the only
+      // machine that consumes receipts). A settings card asked elsewhere would change the wrong machine.
+      if (c.kind === 'config-patch' && !d.holdsLease()) {
+        return { status: 'other-machine', message: 'This machine does not take approvals, and an approved change would be made on the lead machine instead of this one. Ask for this change on the lead machine.' };
+      }
+      return service.propose(c.kind === 'config-patch' ? { ...c, basedOn: configRevision(c.patch) } : c);
+    },
     async ingest(r) {
       if (!service.claims(r)) return 'not-for-us';
       if (d.holdsLease()) return service.onReceipt(r);
-      // Not the holder: write the receipt; the holder consumes it from the replicated stream.
-      const w = await store.write('receipt', { ...r }, `tj:receipt:${r.uniqueKey}`);
-      return w.ok ? 'recorded-for-holder' : 'not-recorded';
+      // SEC-088: not the holder. A receipt this machine wrote would reach the holder as a record whose
+      // every field is this machine's word, and a compromised paired machine could write the owner's
+      // "approve" that way. So nothing is handed over: the owner is told to send the reply again,
+      // and the holder (which polls the chat itself) sees it first-hand.
+      return service.onReceiptAwayFromHolder(r);
     },
     async onPeerRecords(records) {
       store.applyCommitted(records);
@@ -312,8 +345,10 @@ export function createTrustJourneyRuntime(d: TrustJourneyRuntimeDeps): TrustAcco
         if (data.recordType !== 'receipt') continue;
         const r = data as unknown as Receipt;
         if (store.receiptConsumed(r.uniqueKey)) continue;
-        // The receipt is already in the store (folded above); process it as the holder.
-        await service.onReceiptFromStore(r);
+        // SEC-088: a receipt replicated from a peer is that peer's claim, never the owner's reply.
+        // It approves nothing and accepts nothing; only a receipt this machine's own adapter
+        // received (ingest above, as the holder) does.
+        d.log?.('trust-peer-receipt-ignored', { uniqueKey: r.uniqueKey, adapter: r.adapter, receivedBy: (data as { receivedBy?: unknown }).receivedBy ?? null });
       }
     },
     async admit(toolName, toolInput) {
@@ -325,12 +360,32 @@ export function createTrustJourneyRuntime(d: TrustJourneyRuntimeDeps): TrustAcco
       const self = d.machineId ?? 'self';
       const decision = decideAdmission({
         effect,
-        unchangedLegacy: (kind) => store.legacyUnchanged(kind, self),
+        unchangedLegacy: (kind) => {
+          if (effect?.floor.length) return false;
+          // The PR create action used the legacy modify policy before its operation was corrected.
+          // An explicit write decision takes over, while a prior block still takes precedence.
+          if (effect?.matched && effect.action === 'github_create_pull_request') {
+            const priorKind = `${effect.service}.modify`;
+            return !store.lastChange(kind) && !store.hasUnreadableHistory(kind) && !store.hasUnreadableHistory(priorKind)
+              && d.adaptiveTrust?.getTrustLevel(effect.service, 'write').level !== 'blocked'
+              && d.adaptiveTrust?.getTrustLevel(effect.service, 'modify').level !== 'blocked'
+              && store.legacyUnchanged(priorKind, self);
+          }
+          return store.legacyUnchanged(kind, self);
+        },
         provenLevel: (kind) => {
           const [service, op] = [kind.slice(0, kind.lastIndexOf('.')), kind.slice(kind.lastIndexOf('.') + 1)];
           if (!d.adaptiveTrust || !['write', 'modify', 'delete'].includes(op)) return null;
-          if (!store.lastChange(kind)) return null; // decision 10: no recorded grant means "Ask me first"
-          return d.adaptiveTrust.getTrustLevel(service, op as OperationMutability).level;
+          const last = store.lastChange(kind);
+          if (!last) return null; // decision 10: no recorded grant means "Ask me first"
+          const level = d.adaptiveTrust.getTrustLevel(service, op as OperationMutability).level;
+          if (effect?.matched && requiresOwnerProofForSameLevelGrant(service, op, level)) {
+            if (isTrustLevelRaise(last.to as TrustLevel, level)) return null;
+            const receipt = last.consumptionId ? store.consumption(last.consumptionId) : null;
+            const expected = proposalHashOf(trustGrantProofSubject(service, op, last.to));
+            if (receipt?.principal !== 'owner' || receipt.proposalHash !== expected) return null;
+          }
+          return level;
         },
         unreadableHistory: (kind) => store.hasUnreadableHistory(kind),
         // An input the card cannot show exactly (too large, not an object, or a stand-in the hook sent)
@@ -340,11 +395,14 @@ export function createTrustJourneyRuntime(d: TrustJourneyRuntimeDeps): TrustAcco
           const i = kind.lastIndexOf('.');
           const op = kind.slice(i + 1);
           if (!d.adaptiveTrust || !['read', 'write', 'modify', 'delete'].includes(op)) return null;
-          return d.adaptiveTrust.getTrustLevel(kind.slice(0, i), op as OperationMutability).level;
+          const service = kind.slice(0, i);
+          if (effect?.matched && effect.action === 'github_create_pull_request'
+            && d.adaptiveTrust.getTrustLevel(service, 'modify').level === 'blocked') return 'blocked';
+          return d.adaptiveTrust.getTrustLevel(service, op as OperationMutability).level;
         },
       });
       // Decision 13: only the serving-lease holder admits a governed effect; elsewhere it waits.
-      if (decision.verdict !== 'not-gated' && decision.verdict !== 'legacy' && !d.holdsLease()) {
+      if (decision.verdict !== 'not-gated' && (decision.verdict !== 'legacy' || effect?.standingRepository) && !d.holdsLease()) {
         return { decision: { verdict: 'ask', why: 'holder-unreachable' }, effect };
       }
       if (decision.verdict === 'proceed-once' && effect) {
@@ -393,6 +451,24 @@ export function createTrustJourneyRuntime(d: TrustJourneyRuntimeDeps): TrustAcco
         readToolNames: [],
       });
       return { imported, fileWritten };
+    },
+    threadlineStandingPolicyRevision(pooled = false) {
+      if (!d.holdsLease() || !d.adaptiveTrust) return null;
+      const services = pooled ? ['threadline', POOLED_THREADLINE_SEND_SERVICE] : ['threadline'];
+      const revisions: string[] = [];
+      for (const service of services) {
+        const kind = `${service}.modify`;
+        if (store.hasUnreadableHistory(kind)) return null;
+        const entry = d.adaptiveTrust.getTrustLevel(service, 'modify');
+        if (!pairedThreadlineApprovalScope(service, 'modify', entry.level)) return null;
+        const last = store.lastChange(kind);
+        if (!last || last.to !== entry.level || !last.consumptionId) return null;
+        const proof = store.consumption(last.consumptionId);
+        const expected = proposalHashOf(trustGrantProofSubject(service, 'modify', last.to));
+        if (proof?.principal !== 'owner' || proof.proposalHash !== expected) return null;
+        revisions.push(JSON.stringify([entry.level, entry.changedAt, last.changeId]));
+      }
+      return JSON.stringify(revisions);
     },
     async checkAtLoad() {
       if (!d.adaptiveTrust && !d.autonomyManager) return [];

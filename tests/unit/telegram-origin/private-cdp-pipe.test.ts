@@ -12,7 +12,11 @@ afterEach(async () => {
   vi.unstubAllEnvs();
   for (const dir of directories.splice(0)) SafeFsExecutor.safeRmSync(dir, { recursive: true, force: true, operation: 'test:origin-cdp:cleanup' });
 });
-function createPipe(requestTimeoutMs = 2000): PrivateCdpPipe {
+// The fixture is a fresh node process. On a loaded verifier its start can take seconds, so every
+// test that waits for an answer uses the pipe's largest deadline; only the stall test keeps a short one,
+// because it is meant to expire. (A 2 s deadline flaked on main 9ee45b12, 2026-11-29.)
+const ANSWER_DEADLINE_MS = 30_000;
+function createPipe(requestTimeoutMs = ANSWER_DEADLINE_MS): PrivateCdpPipe {
   const dir = temporaryState(); directories.push(dir);
   const executablePath = path.join(dir, 'browser-fixture');
   writeFileSync(executablePath, `#!${process.execPath}
@@ -30,7 +34,7 @@ fs.createReadStream(null, {fd: 3}).on('data', chunk => {
 `, { mode: 0o700 });
   const pipe = new PrivateCdpPipe({ executablePath, userDataDir: dir, requestTimeoutMs }); pipes.push(pipe); return pipe;
 }
-describe('private CDP process custody', () => {
+describe('private CDP process custody', { timeout: 45_000 }, () => {
   it('uses real private pipes and excludes unrelated server credentials from the child environment', async () => {
     vi.stubEnv('ORIGIN_FAKE_SERVER_SECRET', 'fixture-not-a-secret');
     const pipe = createPipe();

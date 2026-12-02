@@ -19,7 +19,11 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import type { IntelligenceFramework } from './intelligenceProviderFactory.js';
-import type { LaunchFeature, LaunchDrop } from './types.js';
+import type { LaunchFeature, LaunchDrop, LaunchAdvisorModel, LaunchCodeMode } from './types.js';
+import { clampCodeMode, CODE_MODE_ENV } from './jobCodeMode.js';
+export { CODE_MODE_SETTINGS, CODE_MODE_ENV, CODE_MODE_CONSENT_FLAGS, clampCodeMode } from './jobCodeMode.js';
+import { clampAdvisorModel } from './advisorModel.js';
+export { ADVISOR_MODELS, clampAdvisorModel } from './advisorModel.js';
 import { codexSupportsHookTrustBypass } from './codexCapabilities.js';
 import { GROK_ONESHOT_DENIED_TOOLS } from '../providers/adapters/grok-build/transport/grokSpawn.js';
 import { resolveGrokBinaryPath } from '../providers/adapters/grok-build/config.js';
@@ -76,9 +80,12 @@ export function resolveModelForFramework(
     // full rationale + the live-probe record).
     // 2026-09-23: light → gpt-6-luna, medium → gpt-6-sol (live-probed on codex
     // CLI 0.156.1; older CLIs refuse both — see models.ts header).
+    // 2026-11-17: medium → gpt-6.2-sol, heavy → gpt-6.2-astra (CLI >= 0.166.0;
+    // SessionManager.resolveCodexLaunchModel swaps in gpt-6-sol / gpt-6-astra on
+    // an older CLI). No gpt-6.2-luna exists, so light stays gpt-6-luna.
     if (key === 'fast' || key === 'haiku') return 'gpt-6-luna';      // light tier
-    if (key === 'balanced' || key === 'sonnet') return 'gpt-6-sol';  // medium
-    if (key === 'capable' || key === 'opus') return 'gpt-6-astra';  // heavy — frontier; gpt-5.5 retired 2026-09-09
+    if (key === 'balanced' || key === 'sonnet') return 'gpt-6.2-sol';  // medium
+    if (key === 'capable' || key === 'opus') return 'gpt-6.2-astra';  // heavy — frontier
     return modelOrTier;
   }
   if (framework === 'gemini-cli') {
@@ -141,7 +148,7 @@ export function resolveInteractiveLaunchModel(
     if (codexLocalProvider) return configuredModel ?? 'llama3.2:latest';
     // No configured model → the `balanced` tier, looked up rather than
     // hardcoded so the default can never drift from the tier map.
-    return resolveModelForFramework(framework, configuredModel ?? 'balanced') ?? 'gpt-6-sol';
+    return resolveModelForFramework(framework, configuredModel ?? 'balanced') ?? 'gpt-6.2-sol';
   }
   if (framework === 'gemini-cli') {
     return resolveModelForFramework(framework, configuredModel) ?? 'gemini-2.5-flash';
@@ -286,13 +293,17 @@ export interface InteractiveLaunchOptions {
    */
   grokInteractiveOptIn?: boolean;
   /**
-   * Subscription & Auth Standard P1.3 (claude-code only): the per-account config
-   * home for this session. When set, the builder injects
-   * `CLAUDE_CONFIG_DIR=<configHome>` into envOverrides so the launched Claude
-   * session authenticates under THAT account's login instead of inheriting the
-   * parent agent's. This is the swap mechanism — selecting/swapping an account =
-   * launching (or `--resume`-ing) with that account's configHome. No effect on
-   * non-claude frameworks. NEVER a token — just the login location.
+   * Subscription & Auth Standard P1.3: the per-account config home for this
+   * session. When set, the builder injects the framework's home variable —
+   * `CLAUDE_CONFIG_DIR` for claude-code, `CODEX_HOME` for codex-cli — so the
+   * launched session authenticates under THAT account's login instead of
+   * inheriting the parent agent's. This is the swap mechanism — selecting/swapping
+   * an account = launching (or resuming) with that account's home. No effect on
+   * other frameworks. NEVER a token — just the login location.
+   *
+   * codex-cli was missing until 2026-11-18: a swap or pin onto a Codex account
+   * tagged the session with that account while Codex ran on the server's default
+   * login, so the wrong account's quota was spent under the right account's name.
    */
   configHome?: string;
   /**
@@ -317,6 +328,13 @@ export interface InteractiveLaunchOptions {
    *  - gemini-cli / pi-cli: strict no-op (no reasoning knob shipped).
    */
   thinkingMode?: ThinkingMode;
+  /**
+   * Per-job advisor model (docs/specs/job-advisor-model.md), passed only by the rerouted job
+   * lane. Claude Code gets `--advisor <model>` appended; other engines record `not-supported`.
+   */
+  advisorModel?: string;
+  /** Per-job Code Mode (docs/specs/job-code-mode.md), passed only by the rerouted job lane. */
+  codeMode?: string;
   /**
    * Topic Profile — per-topic Claude Code `--effort` level pin (a DIRECT pin
    * of the CLI flag value: low|medium|high|xhigh|max). When set, the
@@ -581,6 +599,9 @@ const codexCliBuilder: Builder = (options) => {
       // defense-in-depth so a Codex session can't be mis-detected as
       // a Claude one by downstream tooling that grep's env vars.
       CLAUDECODE: '',
+      // The account the session is tagged with is the account it runs on: the
+      // login location only, never a token. Unset = the inherited default login.
+      ...(options.configHome ? { CODEX_HOME: options.configHome } : {}),
     },
     ...(thinking ? { applied: thinking.applied, dropped: thinking.dropped } : {}),
   };
@@ -752,7 +773,9 @@ export function buildInteractiveLaunch(
   }
   // Clamp first (spec §2): an out-of-enum value never reaches a builder or the record.
   const clamp = clampThinkingMode(options.thinkingMode);
-  return withLaunchIntent(builder({ ...options, thinkingMode: clamp.mode }), clamp);
+  const spec = withLaunchIntent(builder({ ...options, thinkingMode: clamp.mode }), clamp);
+  const withAdv = withAdvisor(spec, builder === claudeCodeBuilder ? 'interactive' : null, clampAdvisorModel(options.advisorModel));
+  return withCodeMode(withAdv, builder === claudeCodeBuilder ? 'interactive' : null, clampCodeMode(options.codeMode));
 }
 
 /**
@@ -1082,6 +1105,15 @@ export interface HeadlessLaunchOptions {
    * no reasoning knob record `not-supported`. A direct `effort` pin wins (D3).
    */
   thinkingMode?: ThinkingMode;
+  /**
+   * Per-job advisor model (docs/specs/job-advisor-model.md). Clamped to ADVISOR_MODELS by
+   * `buildHeadlessLaunch`. Claude Code gets `--advisor <model>` before the `-p` positional; every
+   * other engine has no advisor and records `not-supported`, so a run that falls back to another
+   * framework shows the setting as dropped. Off unless a job sets it.
+   */
+  advisorModel?: string;
+  /** Per-job Code Mode (docs/specs/job-code-mode.md): never runs headless; recorded `headless-lane`. */
+  codeMode?: string;
 }
 
 export interface HeadlessLaunchSpec {
@@ -1141,7 +1173,7 @@ const codexCliHeadlessBuilder: HeadlessBuilder = (options) => {
   const isLocal = options.codexLocalProvider !== undefined;
   const model = isLocal
     ? (options.model ?? 'llama3.2:latest')
-    : (resolveModelForFramework('codex-cli', options.model ?? 'balanced') ?? 'gpt-6-sol');
+    : (resolveModelForFramework('codex-cli', options.model ?? 'balanced') ?? 'gpt-6.2-sol');
   const argv: string[] = [
     options.binaryPath,
     'exec',
@@ -1400,7 +1432,71 @@ export function buildHeadlessLaunch(
   }
   // Clamp first (spec §2): an out-of-enum value never reaches a builder or the record.
   const clamp = clampThinkingMode(options.thinkingMode);
-  return withLaunchIntent(builder({ ...options, thinkingMode: clamp.mode }), clamp);
+  const spec = withLaunchIntent(builder({ ...options, thinkingMode: clamp.mode }), clamp);
+  const withAdv = withAdvisor(spec, builder === claudeCodeHeadlessBuilder ? 'headless' : null, clampAdvisorModel(options.advisorModel));
+  return withCodeMode(withAdv, builder === claudeCodeHeadlessBuilder ? 'headless' : null, clampCodeMode(options.codeMode));
+}
+
+/**
+ * Add the advisor to a finished launch spec and its launch record (job-advisor-model). Only
+ * Claude Code has an advisor. Headless: `--advisor <model>` goes immediately before the `-p`
+ * prompt positional (the prompt must stay last). Interactive (the rerouted job lane): the argv
+ * carries flags only, so it is appended. Any other engine records `not-supported`; an
+ * out-of-enum value records `invalid` and sends nothing.
+ */
+function withAdvisor<S extends { argv: string[] } & LaunchIntentOutcome>(
+  spec: S,
+  lane: 'headless' | 'interactive' | null,
+  clamp: { model?: LaunchAdvisorModel; invalid?: true },
+): S {
+  if (clamp.invalid) {
+    return { ...spec, dropped: [...spec.dropped, { feature: 'advisorModel', reason: 'invalid' }] };
+  }
+  if (!clamp.model) return spec;
+  const promptAt = spec.argv.indexOf('-p'); // the first '-p' is the flag; the prompt text after it may be anything
+  if (lane === null || (lane === 'headless' && promptAt < 0)) {
+    return { ...spec, dropped: [...spec.dropped, { feature: 'advisorModel', requestedValue: clamp.model, reason: 'not-supported' }] };
+  }
+  const argv = lane === 'headless'
+    ? [...spec.argv.slice(0, promptAt), '--advisor', clamp.model, ...spec.argv.slice(promptAt)]
+    : [...spec.argv, '--advisor', clamp.model];
+  return {
+    ...spec,
+    argv,
+    applied: [...spec.applied, { feature: 'advisorModel', requestedValue: clamp.model, value: clamp.model, channel: 'argv' }],
+  };
+}
+
+/**
+ * Whether this framework's interactive launch can run Code Mode (job-code-mode): keyed off the
+ * builder table, so no engine name is spelled out here or at the call site.
+ */
+export function interactiveLaunchRunsCodeMode(framework: IntelligenceFramework): boolean {
+  return BUILDERS[framework] === claudeCodeBuilder;
+}
+
+/**
+ * Add Code Mode to a finished launch spec and its record (job-code-mode). Only an interactive
+ * Claude Code launch can run it: the env channel gets CLAUDE_CODE_EXPERIMENTAL_CODE_MODE=1.
+ * Headless Claude Code records `headless-lane` (Code Mode never starts under `-p`); any other
+ * engine records `not-supported`; `off` sends nothing and records nothing beyond the request;
+ * an out-of-enum value records `invalid`.
+ */
+function withCodeMode<S extends { envOverrides: Record<string, string> } & LaunchIntentOutcome>(
+  spec: S,
+  lane: 'headless' | 'interactive' | null,
+  clamp: { mode?: LaunchCodeMode; invalid?: true },
+): S {
+  if (clamp.invalid) return { ...spec, dropped: [...spec.dropped, { feature: 'codeMode', reason: 'invalid' }] };
+  if (clamp.mode !== 'on') return spec;
+  if (lane !== 'interactive') {
+    return { ...spec, dropped: [...spec.dropped, { feature: 'codeMode', requestedValue: 'on', reason: lane === 'headless' ? 'headless-lane' : 'not-supported' }] };
+  }
+  return {
+    ...spec,
+    envOverrides: { ...spec.envOverrides, [CODE_MODE_ENV]: '1' },
+    applied: [...spec.applied, { feature: 'codeMode', requestedValue: 'on', value: `${CODE_MODE_ENV}=1`, channel: 'env' }],
+  };
 }
 
 /** Per-engine thinking-mode translators, keyed by the engine's headless builder (so this table

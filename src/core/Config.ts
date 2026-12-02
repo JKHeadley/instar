@@ -777,7 +777,7 @@ export function getProviderCredential(
  *   - oauth-token → (no env var — Codex CLI reads its own auth.json)
  *
  * For Google/Gemini:
- *   - api-key     → GOOGLE_API_KEY set
+ *   - api-key     → REFUSED (throws): paid keys stay inside the gemini-api door
  *
  * Returns a flat list of [`-e`, `KEY=value`, ...] suitable for tmux
  * `new-session -e KEY=VAL`. Empty if the credential is missing/unknown.
@@ -836,8 +836,19 @@ export function buildProviderEnvFlags(
       break;
 
     case 'google':
+      // A Google API key bills per token. The only sanctioned paid Gemini path is the
+      // in-server `gemini-api` metered door (gemini-payg-metered-lane §4.5), which never
+      // puts a key in a child environment. This branch had no production caller; it now
+      // refuses, as the openai case does, instead of emitting the key.
+      //
+      // RULE 3: EXEMPT — the GOOGLE_API_KEY identifier is refusal text, not an emission.
       if (credential.kind === 'api-key') {
-        push('GOOGLE_API_KEY', credential.value);
+        throw new Error(
+          'buildProviderEnvFlags refuses google api-key credential: a pay-per-use ' +
+            'Google key must never enter a child environment (GOOGLE_API_KEY). Paid ' +
+            'Gemini calls go only through the in-server gemini-api metered door. See ' +
+            'docs/specs/gemini-payg-metered-lane.md §4.5.',
+        );
       }
       if (credential.baseUrl) {
         push('GEMINI_BASE_URL', credential.baseUrl);
@@ -1179,16 +1190,11 @@ export function loadConfig(projectDir?: string): InstarConfig {
     typeof fileConfig.sessions.componentFrameworks === 'object'
       ? { componentFrameworks: fileConfig.sessions.componentFrameworks }
       : {}),
-    // Per-framework default model pattern (frameworkDefaultModels['pi-cli'] →
-    // the pi-cli provider's required model). SAME LOAD-PATH GAP as componentFrameworks
-    // above (2026-06-25): server.ts reads config.sessions.frameworkDefaultModels to build
-    // the pi-cli provider, but the loader never copied it from the config FILE here — so
-    // the pattern was always undefined at boot, the factory degraded pi-cli to null
-    // ("binary missing / not built"), and pi-cli was silently UNAVAILABLE on every
-    // deployed agent despite a valid binary + config. Pass it through (the factory still
-    // guards each value; an absent/empty pattern degrades per design).
+    // Keep the saved overrides intact. The server resolves the built-in
+    // Codex default separately so an omitted map stays omitted in loaded config.
     ...(fileConfig.sessions?.frameworkDefaultModels &&
-    typeof fileConfig.sessions.frameworkDefaultModels === 'object'
+    typeof fileConfig.sessions.frameworkDefaultModels === 'object' &&
+    !Array.isArray(fileConfig.sessions.frameworkDefaultModels)
       ? { frameworkDefaultModels: fileConfig.sessions.frameworkDefaultModels }
       : {}),
     // dynamicMcp (DYNAMIC-MCP-LIFECYCLE-SPEC). THE SAME LOAD-PATH GAP as

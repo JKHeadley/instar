@@ -42,8 +42,19 @@ import { canonicalConversationKey, cleanConversationTitle, derivedEventId } from
 import { type AppAttachment, validateAttachments, MAX_PURGE_BATCH, mediaPreview } from './appMediaTypes.js';
 import { validConversationOwner, type ConversationOwner } from './MobilePeople.js';
 import type { AccessStamp } from './TeamAccessMerge.js';
+import { compareCreatedEvidence, creationBaseDigest, creationContextDigest, validateAppCreationContext, type AppCreationContext } from './AppCreationContext.js';
 
 export type AppEventKind = 'created' | 'label' | 'tombstone' | 'message' | 'delivery' | 'media-message' | 'purge' | 'platform-media' | 'transcript' | 'pin';
+export interface AppMessageIndexKey {
+  at: string;
+  eventId: string;
+}
+
+export interface AppMessageIndexRow extends AppMessageIndexKey {
+  byteOffset: number | null;
+  byteLength: number | null;
+}
+
 export type DeliveryEventState = 'delivered' | 'refused' | 'intercepted' | 'unknown';
 export type ReducedDeliveryState = DeliveryEventState | 'pending';
 
@@ -84,7 +95,7 @@ export interface AppEventBase {
  * `ownerPerson` (people and roles §3.4): set when an MSP phone created the conversation, namespaced
  * by the machine whose user registry the id belongs to. Absent ⇒ the owner's conversation.
  */
-export interface CreatedEvent extends AppEventBase { kind: 'created'; title: string; ownerPerson?: ConversationOwner }
+export interface CreatedEvent extends AppEventBase { kind: 'created'; title: string; ownerPerson?: ConversationOwner; creationContext?: AppCreationContext }
 export interface LabelEvent extends AppEventBase { kind: 'label'; title: string; setAt: string }
 export interface TombstoneEvent extends AppEventBase { kind: 'tombstone' }
 export interface MessageEvent extends AppEventBase {
@@ -110,8 +121,11 @@ export interface MessageEvent extends AppEventBase {
   /**
    * Work Board §2: set ONLY by the server-side append of a `Work board:` line, never accepted from a
    * request body. An older build's validator drops it and falls back to the line's own prefix.
+   * `work-board-note` (agent-work-cards-default §2): the agent's progress note, written through the notes route.
    */
-  systemSource?: 'work-board';
+  systemSource?: 'work-board' | 'work-board-note';
+  /** agent-work-cards-default §2: the binding of the session that wrote a `work-board-note` (audit only; never authority). */
+  writerBinding?: string;
   /** team-roles-and-access, "Step 2b": what lets any machine judge who may read this. Absent on older events, which every grant opens. */
   accessStamp?: AccessStamp;
 }
@@ -223,8 +237,9 @@ export interface BrowsedMessage {
   /** Unread (mobile-unread-messages §3.4): the sender's registry person, so a count can tell a reader's own rows. */
   senderPerson?: ConversationOwner;
   agentOrigin?: MessageOriginEvidence;
-  /** Work Board §2: this line was written by the work board, not by the agent. */
-  systemSource?: 'work-board';
+  /** Work Board §2: this line was written by the work board, not by the agent; `work-board-note` is the agent's own progress note (agent-work-cards-default §2). */
+  systemSource?: 'work-board' | 'work-board-note';
+  writerBinding?: string;
   accessStamp?: AccessStamp;
 }
 
@@ -237,8 +252,19 @@ export const MAX_STORED_TEXT = 16_000;
 const PREVIEW_CHARS = 140;
 const MAX_LINE_BYTES = 256 * 1024;
 
+/** The exact framing charge, also used by the bounded browse caller before read admission. */
+export function exactAppMessageFrame(row: AppMessageIndexRow): { offset: number; length: number; prefix: number; bytes: number } | null {
+  const { byteOffset, byteLength } = row;
+  if (byteOffset === null || !Number.isSafeInteger(byteOffset) || byteOffset < 0
+    || byteLength === null || !Number.isSafeInteger(byteLength) || byteLength < 1
+    || byteLength >= MAX_LINE_BYTES || !Number.isSafeInteger(byteOffset + byteLength + 1)) return null;
+  const prefix = byteOffset === 0 ? 0 : 1;
+  return { offset: byteOffset, length: byteLength, prefix, bytes: byteLength + prefix + 1 };
+}
+
 const SCHEMA = [
   `CREATE TABLE IF NOT EXISTS files (canonicalKey TEXT PRIMARY KEY, fileName TEXT NOT NULL, indexedBytes INTEGER NOT NULL, nextIngestSeq INTEGER NOT NULL)`,
+  `CREATE TABLE IF NOT EXISTS attachment_index_gaps (fileName TEXT PRIMARY KEY)`,
   `CREATE TABLE IF NOT EXISTS events (canonicalKey TEXT NOT NULL, ingestSeq INTEGER NOT NULL, eventId TEXT NOT NULL, messageId TEXT, kind TEXT NOT NULL, at TEXT NOT NULL, machineId TEXT NOT NULL, byteOffset INTEGER NOT NULL, byteLength INTEGER NOT NULL, PRIMARY KEY (canonicalKey, eventId))`,
   `CREATE INDEX IF NOT EXISTS events_seq ON events(canonicalKey, ingestSeq)`,
   `CREATE INDEX IF NOT EXISTS events_at ON events(canonicalKey, at, eventId)`,
@@ -297,7 +323,9 @@ export function validateAppEvent(raw: unknown): AppEvent | null {
       const title = cleanConversationTitle(r.title);
       if (!title) return null;
       const ownerPerson = validConversationOwner(r.ownerPerson);
-      return { ...base, kind: 'created', title, ...(ownerPerson ? { ownerPerson } : {}) };
+      const creationContext = r.creationContext === undefined ? undefined : validateAppCreationContext(r.creationContext);
+      if (creationContext === null) return null;
+      return { ...base, kind: 'created', title, ...(ownerPerson ? { ownerPerson } : {}), ...(creationContext ? { creationContext } : {}) };
     }
     case 'label': {
       const title = cleanConversationTitle(r.title);
@@ -339,8 +367,12 @@ export function validateAppEvent(raw: unknown): AppEvent | null {
         const agentOrigin = validateMessageOriginEvidence(r.agentOrigin);
         if (agentOrigin && agentOrigin.machineId === machineId) out.agentOrigin = agentOrigin;
       }
-      // Work Board §2: a server-written card line. Only on an agent-role plain message; any other value is dropped.
-      if (r.role === 'agent' && r.kind === 'message' && r.systemSource === 'work-board') (out as MessageEvent).systemSource = 'work-board';
+      // Work Board §2: a server-written card line, or (agent-work-cards-default §2) the agent's progress note. Only on an
+      // agent-role plain message; any other value is dropped. An older build drops `work-board-note` and keeps the line.
+      if (r.role === 'agent' && r.kind === 'message' && (r.systemSource === 'work-board' || r.systemSource === 'work-board-note')) {
+        (out as MessageEvent).systemSource = r.systemSource;
+        if (r.systemSource === 'work-board-note') { const wb = str(r.writerBinding, 200); if (wb) (out as MessageEvent).writerBinding = wb; }
+      }
       return out;
     }
     case 'delivery': {
@@ -461,10 +493,21 @@ export interface AppConversationStoreOptions {
   stateDir: string;
   machineId: () => string;
   now?: () => number;
+  attachmentBrowseEnabled?: () => boolean;
   /** One report per problem (torn tail, index rebuild, a skipped unreadable line). */
   reportDegradation?: (what: string, detail: string) => void;
   /** Called after a LOCAL-origin append committed (the replication emit hook). Never for a replicated ingest. */
   onLocalAppend?: (event: AppEvent) => void;
+}
+
+function sameAttachmentLog(first: fs.Stats, second: fs.Stats): boolean {
+  return second.isFile() && first.dev === second.dev && first.ino === second.ino
+    && first.size === second.size && first.mtimeMs === second.mtimeMs && first.ctimeMs === second.ctimeMs;
+}
+
+interface CreatedEvidenceBase {
+  event: CreatedEvent;
+  contexts: Map<string, AppCreationContext>;
 }
 
 export class AppConversationStore {
@@ -476,6 +519,22 @@ export class AppConversationStore {
   private onLocalAppend: ((event: AppEvent) => void) | undefined;
   private readonly appendListeners = new Set<(event: AppEvent, how: { replicated: boolean }) => void>();
   private stamps: AccessStamps | null = null;
+  // Durable observations retain conflicting/complete copies before event-id suppression.
+  // Retention: append-only alongside the canonical conversation files; no automatic expiry.
+  private readonly creationEvidence = new Map<string, Map<string, Map<string, CreatedEvidenceBase>>>();
+  private creationEvidenceUnreadable = false;
+  private creationVersion = 0;
+  private lastDataVersion = 0;
+  private evidenceDataVersion = 0;
+  private attachmentRepairVersion = 0;
+  private attachmentRepairInFlight = false;
+  private attachmentRepairAfter = '';
+  private attachmentDiscard: {
+    canonicalKey: string;
+    frameStart: number;
+    nextRead: number;
+    snapshot: fs.Stats;
+  } | undefined;
 
   constructor(private readonly opts: AppConversationStoreOptions) {
     this.dir = path.join(opts.stateDir, 'app-conversations');
@@ -485,6 +544,8 @@ export class AppConversationStore {
     fs.mkdirSync(this.deletedDir, { recursive: true, mode: 0o700 });
     this.db = this.openIndex();
     registerSqliteHandle(() => { try { this.db.close(); } catch { /* @silent-fallback-ok — already closed */ } });
+    this.loadCreationEvidence();
+    this.evidenceDataVersion = Number(this.db.pragma('data_version', { simple: true }));
     this.catchUp();
   }
 
@@ -525,6 +586,7 @@ export class AppConversationStore {
       const cols = new Set((db.prepare('PRAGMA table_info(conversations)').all() as Array<{ name: string }>).map((c) => c.name));
       if (!cols.has('ownerMachine')) db.exec('ALTER TABLE conversations ADD COLUMN ownerMachine TEXT');
       if (!cols.has('ownerUser')) db.exec('ALTER TABLE conversations ADD COLUMN ownerUser TEXT');
+      if (!cols.has('creationRecord')) db.exec('ALTER TABLE conversations ADD COLUMN creationRecord TEXT');
       const ok = db.pragma('quick_check', { simple: true });
       if (ok !== 'ok') throw new Error(`index quick_check: ${String(ok)}`);
       return db;
@@ -544,6 +606,7 @@ export class AppConversationStore {
 
   /** Drop the index and rebuild it from the files (tests and the operator's repair path). */
   rebuildIndex(): void {
+    this.attachmentRepairVersion++;
     this.db.exec('DELETE FROM files; DELETE FROM events; DELETE FROM messages; DELETE FROM deliveries; DELETE FROM conversations; DELETE FROM media_refs; DELETE FROM media_blobs; DELETE FROM media_purged; DELETE FROM media_totals; DELETE FROM transcripts; DELETE FROM pins;');
     this.catchUp();
   }
@@ -559,6 +622,7 @@ export class AppConversationStore {
   }
 
   private catchUpFile(filePath: string, fileName: string): void {
+    this.attachmentRepairVersion++;
     this.truncateTornTail(filePath);
     let size: number;
     try { size = fs.statSync(filePath).size; } catch { return; }
@@ -575,31 +639,148 @@ export class AppConversationStore {
     if (from >= size) return;
     const fd = fs.openSync(filePath, 'r');
     try {
-      const buf = Buffer.alloc(size - from);
-      fs.readSync(fd, buf, 0, buf.length, from);
+      const chunk = Buffer.alloc(Math.min(64 * 1024, size - from));
+      const frame = Buffer.alloc(MAX_LINE_BYTES - 1);
       let offset = from;
-      let start = 0;
-      for (let i = 0; i < buf.length; i++) {
-        if (buf[i] !== 0x0a) continue;
-        const lineBuf = buf.subarray(start, i);
-        const lineOffset = offset;
-        offset += i - start + 1;
-        start = i + 1;
-        let parsed: unknown;
-        try { parsed = JSON.parse(lineBuf.toString('utf8')); } catch {
-          this.reportOnce(`bad-line:${fileName}:${lineOffset}`, `an unreadable committed line in ${fileName} at byte ${lineOffset} was skipped (left in place)`);
-          continue;
+      let lineOffset = from;
+      let frameBytes = 0;
+      let oversized = false;
+      while (offset < size) {
+        const bytesRead = fs.readSync(fd, chunk, 0, Math.min(chunk.length, size - offset), offset);
+        if (bytesRead === 0) break;
+        let start = 0;
+        while (start < bytesRead) {
+          const newline = chunk.subarray(start, bytesRead).indexOf(0x0a);
+          const end = newline === -1 ? bytesRead : start + newline;
+          const length = end - start;
+          if (!oversized && frameBytes + length <= frame.length) {
+            chunk.copy(frame, frameBytes, start, end);
+            frameBytes += length;
+          } else {
+            oversized = true;
+          }
+          if (newline === -1) break;
+          if (oversized) {
+            this.recordAttachmentIndexGap(fileName, lineOffset, 'oversized');
+          } else {
+            this.indexCatchUpFrame(frame.subarray(0, frameBytes), fileName, lineOffset);
+          }
+          start = end + 1;
+          lineOffset = offset + start;
+          frameBytes = 0;
+          oversized = false;
         }
-        const ev = validateAppEvent(parsed);
-        const seq = (parsed as { ingestSeq?: unknown }).ingestSeq;
-        if (!ev || typeof seq !== 'number') {
-          this.reportOnce(`bad-line:${fileName}:${lineOffset}`, `an invalid event in ${fileName} at byte ${lineOffset} was skipped (left in place)`);
-          continue;
-        }
-        this.indexEvent({ ...ev, ingestSeq: seq }, fileName, lineOffset, lineBuf.length);
+        offset += bytesRead;
       }
-      this.db.prepare('UPDATE files SET indexedBytes = ? WHERE fileName = ?').run(offset, fileName);
+      // Only a newline proves the next resumable record boundary.
+      this.db.prepare('UPDATE files SET indexedBytes = ? WHERE fileName = ?').run(lineOffset, fileName);
     } finally { fs.closeSync(fd); }
+  }
+
+  /** Advance one known live log from the maintenance tick, never from a browse request. */
+  async reconcileAttachmentIndexBatch(signal: AbortSignal): Promise<void> {
+    if (signal.aborted || this.attachmentRepairInFlight) return;
+    this.attachmentRepairInFlight = true;
+    try {
+      const discard = this.attachmentDiscard;
+      const row = (discard
+        ? this.db.prepare('SELECT canonicalKey, fileName, indexedBytes FROM files WHERE canonicalKey = ?')
+          .get(discard.canonicalKey)
+        : this.db.prepare(`SELECT canonicalKey, fileName, indexedBytes FROM files
+          WHERE canonicalKey > ? AND canonicalKey LIKE 'app:%' ORDER BY canonicalKey LIMIT 1`)
+          .get(this.attachmentRepairAfter)) as { canonicalKey: string; fileName: string; indexedBytes: number } | undefined;
+      if (!discard) this.attachmentRepairAfter = row?.canonicalKey ?? '';
+      else if (!row || row.fileName !== this.fileNameFor(row.canonicalKey)) this.attachmentDiscard = undefined;
+      if (!row || row.fileName !== this.fileNameFor(row.canonicalKey)) return;
+
+      const deadline = performance.now() + 2_000;
+      const filePath = path.join(this.dir, row.fileName);
+      const handle = await fs.promises.open(filePath, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK);
+      try {
+        if (signal.aborted || performance.now() >= deadline) return;
+        const before = await handle.stat();
+        if (signal.aborted || performance.now() >= deadline) return;
+        if (!before.isFile() || before.size <= row.indexedBytes) {
+          this.attachmentDiscard = undefined;
+          return;
+        }
+        const continuing = discard?.frameStart === row.indexedBytes && sameAttachmentLog(discard.snapshot, before);
+        const readStart = continuing ? discard.nextRead : row.indexedBytes;
+        if (!continuing) this.attachmentDiscard = undefined;
+        if (readStart >= before.size) {
+          this.attachmentDiscard = undefined;
+          return;
+        }
+        const buffer = Buffer.alloc(Math.min(1024 * 1024, before.size - readStart));
+        const { bytesRead } = await handle.read(buffer, 0, buffer.length, readStart);
+        if (signal.aborted || performance.now() >= deadline) return;
+        const after = await fs.promises.lstat(filePath);
+        if (signal.aborted || performance.now() >= deadline || !sameAttachmentLog(before, after)) return;
+
+        this.db.transaction(() => {
+          const current = this.attachmentIndexFile(row.canonicalKey);
+          if (current?.indexedBytes !== row.indexedBytes || current.fileName !== row.fileName) {
+            this.attachmentDiscard = undefined;
+            return;
+          }
+          let consumed = 0;
+          for (let count = 0; count < 50 && consumed < bytesRead && performance.now() < deadline; count++) {
+            const newline = buffer.subarray(consumed, bytesRead).indexOf(0x0a);
+            const offset = continuing && count === 0 ? row.indexedBytes : readStart + consumed;
+            if (newline === -1) {
+              const nextRead = readStart + bytesRead;
+              if (nextRead < before.size && nextRead - offset >= MAX_LINE_BYTES) {
+                this.attachmentDiscard = { canonicalKey: row.canonicalKey, frameStart: offset, nextRead, snapshot: before };
+              } else {
+                this.attachmentDiscard = undefined;
+              }
+              break;
+            }
+            if (readStart + consumed + newline - offset < MAX_LINE_BYTES) {
+              this.indexCatchUpFrame(buffer.subarray(consumed, consumed + newline), row.fileName, offset, row.canonicalKey);
+            } else {
+              this.recordAttachmentIndexGap(row.fileName, offset, 'oversized');
+            }
+            this.attachmentDiscard = undefined;
+            consumed += newline + 1;
+          }
+          if (consumed > 0) {
+            this.attachmentRepairVersion++;
+            this.db.prepare('UPDATE files SET indexedBytes = ? WHERE canonicalKey = ?')
+              .run(readStart + consumed, row.canonicalKey);
+          }
+        })();
+      } finally {
+        await handle.close();
+      }
+    } finally {
+      this.attachmentRepairInFlight = false;
+    }
+  }
+
+  private recordAttachmentIndexGap(fileName: string, offset: number, reason: 'oversized' | 'unreadable' | 'invalid'): void {
+    this.db.prepare('INSERT OR IGNORE INTO attachment_index_gaps (fileName) VALUES (?)').run(fileName);
+    this.reportOnce(`bad-line:${fileName}:${offset}`, `an ${reason} committed line in ${fileName} at byte ${offset} was skipped (left in place)`);
+  }
+
+  attachmentIndexHasGap(conversationKey: string): boolean {
+    const file = this.attachmentIndexFile(conversationKey);
+    return !!file && !!this.db.prepare('SELECT 1 FROM attachment_index_gaps WHERE fileName = ?').get(file.fileName);
+  }
+
+  private indexCatchUpFrame(frame: Buffer, fileName: string, offset: number, canonicalKey?: string): void {
+    let parsed: unknown;
+    try { parsed = JSON.parse(frame.toString('utf8')); } catch {
+      this.recordAttachmentIndexGap(fileName, offset, 'unreadable');
+      return;
+    }
+    const event = validateAppEvent(parsed);
+    const seq = (parsed as { ingestSeq?: unknown } | null)?.ingestSeq;
+    if (!event || typeof seq !== 'number' || (canonicalKey && canonicalConversationKey(event.conversationKey) !== canonicalKey)) {
+      this.recordAttachmentIndexGap(fileName, offset, 'invalid');
+      return;
+    }
+    this.indexEvent({ ...event, ingestSeq: seq }, fileName, offset, frame.length);
   }
 
   /** A final line without a newline is an uncommitted write: truncate back to the last newline. */
@@ -641,6 +822,46 @@ export class AppConversationStore {
     return `${crypto.createHash('sha256').update(canonicalKey).digest('hex')}.jsonl`;
   }
 
+  /**
+   * agent-work-cards-default §2 "Progress notes land in the conversation first": the replicated-journal emit is
+   * RESERVED before anything is written, and the durable local append runs only when the emit was accepted (enqueued
+   * for replication). A refused emit (`rate-limited`, or any other non-accepted outcome) writes nothing anywhere and
+   * is returned to the caller to retry; there is no rollback and no spool because nothing was written first.
+   * With no reserving hook configured (a single machine, or a test), this is a plain `append`.
+   */
+  appendWithEmit(input: AppEvent): { appended: boolean; ingestSeq: number; outcome: 'appended' | 'duplicate' | 'rate-limited' | 'not-accepted' } {
+    const stamp = (input.kind === 'message' || input.kind === 'media-message') && !input.accessStamp ? this.stamps?.stamp(input) ?? null : null;
+    const event = stamp ? { ...input, accessStamp: stamp } as AppEvent : input;
+    const canonicalKey = canonicalConversationKey(event.conversationKey);
+    const existing = this.db.prepare('SELECT ingestSeq FROM events WHERE canonicalKey = ? AND eventId = ?').get(canonicalKey, event.eventId) as { ingestSeq: number } | undefined;
+    if (existing) {
+      // Even a duplicate may carry creation evidence stripped by an older codec.
+      if (event.kind === 'created') this.write(event);
+      return { appended: false, ingestSeq: existing.ingestSeq, outcome: 'duplicate' };
+    }
+    if (this.reserveEmit) {
+      if (this.opts.attachmentBrowseEnabled?.()) {
+        const index = this.attachmentIndexFile(canonicalKey);
+        const log = fs.statSync(path.join(this.dir, index?.fileName ?? this.fileNameFor(canonicalKey)), { throwIfNoEntry: false });
+        if ((log?.size ?? 0) !== (index?.indexedBytes ?? 0)) {
+          return { appended: false, ingestSeq: 0, outcome: 'not-accepted' };
+        }
+      }
+      const r = this.reserveEmit(event);
+      const accepted = r.outcome === 'emitted' || r.outcome === 'disabled' || r.outcome === 'skipped';
+      if (!accepted) return { appended: false, ingestSeq: 0, outcome: /rate-limited/.test(r.outcome) ? 'rate-limited' : 'not-accepted' };
+      const w = this.write(event);
+      if (w.appended) this.notifyAppended(event, false);
+      return { ...w, outcome: w.appended ? 'appended' : 'duplicate' };
+    }
+    const r = this.append(event);
+    return { ...r, outcome: r.appended ? 'appended' : 'duplicate' };
+  }
+
+  /** The emit the reserving append runs FIRST (the same emitter the replication hook uses, returning its outcome). */
+  setReservingReplicationHook(hook: ((event: AppEvent) => { outcome: string }) | undefined): void { this.reserveEmit = hook; }
+  private reserveEmit: ((event: AppEvent) => { outcome: string }) | undefined;
+
   /** Append a locally-created event (dedup by eventId). The replication hook fires on a new commit. */
   append(input: AppEvent): { appended: boolean; ingestSeq: number } {
     const stamp = (input.kind === 'message' || input.kind === 'media-message') && !input.accessStamp ? this.stamps?.stamp(input) ?? null : null;
@@ -665,10 +886,25 @@ export class AppConversationStore {
   useAccessStamps(stamps: AccessStamps): void { this.stamps = stamps; }
 
   private write(event: AppEvent): { appended: boolean; ingestSeq: number } {
+    if (event.kind === 'created') {
+      const normalized = validateAppEvent(event);
+      if (!normalized || normalized.kind !== 'created') throw new Error('invalid app creation evidence');
+      event = normalized;
+      const evidenceVersion = Number(this.db.pragma('data_version', { simple: true }));
+      if (this.evidenceDataVersion && evidenceVersion !== this.evidenceDataVersion) this.loadCreationEvidence();
+      this.evidenceDataVersion = evidenceVersion;
+      // A pre-upgrade index may not have replayed its canonical base into the new evidence cache.
+      const original = this.getEvent(event.conversationKey, event.eventId);
+      if (original?.kind === 'created') this.observeCreated(original, false);
+      this.observeCreated(event, true);
+    }
     const canonicalKey = canonicalConversationKey(event.conversationKey);
     const existing = this.db.prepare('SELECT ingestSeq FROM events WHERE canonicalKey = ? AND eventId = ?').get(canonicalKey, event.eventId) as { ingestSeq: number } | undefined;
-    if (existing) return { appended: false, ingestSeq: existing.ingestSeq };
-    const file = this.db.prepare('SELECT fileName, nextIngestSeq FROM files WHERE canonicalKey = ?').get(canonicalKey) as { fileName: string; nextIngestSeq: number } | undefined;
+    if (existing) {
+      if (event.kind === 'created') this.indexCreationRecord(event);
+      return { appended: false, ingestSeq: existing.ingestSeq };
+    }
+    const file = this.attachmentIndexFile(canonicalKey);
     const fileName = file?.fileName ?? this.fileNameFor(canonicalKey);
     const ingestSeq = file?.nextIngestSeq ?? 1;
     const line = `${JSON.stringify({ ...event, ingestSeq })}\n`;
@@ -680,6 +916,10 @@ export class AppConversationStore {
     let offset: number;
     try {
       offset = fs.fstatSync(fd).size;
+      // A new write must not advance the indexed boundary over an unreconciled tail.
+      if (this.opts.attachmentBrowseEnabled?.() && offset !== (file?.indexedBytes ?? 0)) {
+        throw new Error('app conversation index is pending reconciliation');
+      }
       try {
         fs.writeSync(fd, line);
         fs.fsyncSync(fd);
@@ -728,6 +968,7 @@ export class AppConversationStore {
 
   /** Apply one event to the index tables. Idempotent per (canonicalKey, eventId). */
   private indexEvent(ev: StoredAppEvent, fileName: string, byteOffset: number, byteLength: number): void {
+    if (ev.kind === 'created') this.observeCreated(ev, false);
     const canonicalKey = canonicalConversationKey(ev.conversationKey);
     // The file's current location is the one being indexed (a moved-to-deleted file re-points it).
     this.db.prepare('INSERT INTO files (canonicalKey, fileName, indexedBytes, nextIngestSeq) VALUES (?, ?, 0, 1) ON CONFLICT(canonicalKey) DO UPDATE SET fileName = excluded.fileName')
@@ -736,7 +977,8 @@ export class AppConversationStore {
       .run(canonicalKey, ev.ingestSeq, ev.eventId, 'messageId' in ev ? ev.messageId : null, ev.kind, ev.at, ev.machineId, byteOffset, byteLength);
     this.db.prepare('UPDATE files SET nextIngestSeq = MAX(nextIngestSeq, ?) WHERE canonicalKey = ?').run(ev.ingestSeq + 1, canonicalKey);
     if (ins.changes === 0) return;
-    this.db.prepare('INSERT OR IGNORE INTO conversations (canonicalKey, conversationKey) VALUES (?, ?)').run(canonicalKey, ev.conversationKey);
+    const newConversation = this.db.prepare('INSERT OR IGNORE INTO conversations (canonicalKey, conversationKey) VALUES (?, ?)').run(canonicalKey, ev.conversationKey);
+    if (newConversation.changes) this.creationVersion++;
     switch (ev.kind) {
       case 'created':
       case 'label': {
@@ -750,9 +992,11 @@ export class AppConversationStore {
           this.db.prepare('UPDATE conversations SET createdAt = ?, ownerMachine = ?, ownerUser = ? WHERE canonicalKey = ?')
             .run(ev.at, ev.ownerPerson?.machineId ?? null, ev.ownerPerson?.userId ?? null, canonicalKey);
         }
+        if (ev.kind === 'created') this.indexCreationRecord(ev);
         return;
       }
       case 'tombstone':
+        this.creationVersion++;
         this.tombstoneMediaRefs(canonicalKey);
         this.db.prepare('UPDATE conversations SET tombstoned = 1 WHERE canonicalKey = ?').run(canonicalKey);
         return;
@@ -951,6 +1195,146 @@ export class AppConversationStore {
     } catch { return null; } finally { fs.closeSync(fd); } // @silent-fallback-ok — an unreadable row reads as absent
   }
 
+  private creationEvidencePath(): string { return path.join(this.dir, 'creation-evidence.jsonl'); }
+
+  /** Only new evidence is appended; identical stripped copies add no information. */
+  private observeCreated(event: CreatedEvent, durable: boolean): void {
+    const key = canonicalConversationKey(event.conversationKey);
+    const byId = this.creationEvidence.get(key);
+    const bases = byId?.get(event.eventId);
+    const digest = creationBaseDigest(event);
+    const held = bases?.get(digest);
+    const contextHash = event.creationContext ? creationContextDigest(event.creationContext) : null;
+    if (held && (!contextHash || held.contexts.has(contextHash))) return;
+    if (durable) {
+      if (this.creationEvidenceUnreadable) throw new Error('creation evidence log is unreadable; refusing to acknowledge new evidence');
+      const file = this.creationEvidencePath();
+      const created = !fs.existsSync(file);
+      const fd = fs.openSync(file, 'a', 0o600); /* state-registry: app-conversations */
+      try {
+        const bytes = Buffer.from(`${JSON.stringify({ v: 1, event })}\n`);
+        let offset = 0;
+        while (offset < bytes.length) offset += fs.writeSync(fd, bytes, offset, bytes.length - offset);
+        fs.fsyncSync(fd);
+      } finally { fs.closeSync(fd); }
+      if (created) this.fsyncDir(this.dir);
+    }
+    const ids = byId ?? new Map<string, Map<string, CreatedEvidenceBase>>();
+    const variants = bases ?? new Map<string, CreatedEvidenceBase>();
+    const base = held ?? { event: { ...event, creationContext: undefined }, contexts: new Map<string, AppCreationContext>() };
+    if (event.creationContext && contextHash) base.contexts.set(contextHash, event.creationContext);
+    variants.set(digest, base); ids.set(event.eventId, variants); this.creationEvidence.set(key, ids);
+    this.creationVersion++;
+  }
+
+  /** Replay observations without truncation, writes, repair, or a per-row file scan. */
+  private loadCreationEvidence(): void {
+    let fd: number;
+    try { fd = fs.openSync(this.creationEvidencePath(), 'r'); }
+    catch (err) {
+      if ((err as NodeJS.ErrnoException).code === 'ENOENT') return;
+      this.creationEvidenceUnreadable = true;
+      this.reportOnce('creation-evidence-read', 'creation evidence could not be read; placement evidence is unavailable');
+      return;
+    }
+    try {
+      const chunk = Buffer.alloc(64 * 1024);
+      let carry = Buffer.alloc(0), pos = 0;
+      for (;;) {
+        const n = fs.readSync(fd, chunk, 0, chunk.length, pos);
+        if (!n) break;
+        pos += n;
+        const bytes = Buffer.concat([carry, chunk.subarray(0, n)]);
+        let start = 0;
+        for (let i = 0; i < bytes.length; i++) {
+          if (bytes[i] !== 10) continue;
+          if (i > start) {
+            try {
+              const raw = JSON.parse(bytes.subarray(start, i).toString('utf8')) as { v?: unknown; event?: unknown };
+              const event = raw.v === 1 ? validateAppEvent(raw.event) : null;
+              if (!event || event.kind !== 'created') throw new Error('invalid creation observation');
+              this.observeCreated(event, false);
+            } catch { this.creationEvidenceUnreadable = true; /* @silent-fallback-ok: reported once below and all placement evidence becomes unavailable. */ }
+          }
+          start = i + 1;
+        }
+        carry = Buffer.from(bytes.subarray(start));
+        if (carry.length > MAX_LINE_BYTES) { this.creationEvidenceUnreadable = true; break; }
+      }
+      if (carry.length) this.creationEvidenceUnreadable = true;
+    } catch { this.creationEvidenceUnreadable = true; /* @silent-fallback-ok: reported once below and all placement evidence becomes unavailable. */ }
+    finally { fs.closeSync(fd); }
+    if (this.creationEvidenceUnreadable) this.reportOnce('creation-evidence-read', 'creation evidence has an unreadable observation; placement evidence is unavailable');
+  }
+
+  private parseCreationRecord(raw: unknown): CreatedEvent | null {
+    if (typeof raw !== 'string') return null;
+    try { const ev = validateAppEvent(JSON.parse(raw)); return ev?.kind === 'created' ? ev : null; }
+    catch { return null; /* @silent-fallback-ok: malformed historical evidence is explicitly unknown, never authoritative placement. */ }
+  }
+
+  private completeCreated(event: CreatedEvent): CreatedEvent {
+    const bases = this.creationEvidence.get(canonicalConversationKey(event.conversationKey))?.get(event.eventId);
+    const held = bases?.get(creationBaseDigest(event));
+    const context = held?.contexts.size === 1 ? held.contexts.values().next().value : undefined;
+    return { ...event, ...(context ? { creationContext: validateAppCreationContext(context)! } : {}) };
+  }
+
+  private indexCreationRecord(event: CreatedEvent): void {
+    const key = canonicalConversationKey(event.conversationKey);
+    const row = this.db.prepare('SELECT creationRecord FROM conversations WHERE canonicalKey = ?').get(key) as { creationRecord: unknown } | undefined;
+    if (!row) return;
+    const prior = this.parseCreationRecord(row.creationRecord);
+    const chosen = !prior || compareCreatedEvidence(event, prior) < 0 ? event : prior;
+    const conflict = this.snapshotHasCreationConflict(row.creationRecord) || this.observedCreationConflict(key);
+    this.db.prepare('UPDATE conversations SET creationRecord = ? WHERE canonicalKey = ?').run(JSON.stringify({
+      ...this.completeCreated(chosen), ...(conflict ? { creationEvidenceConflict: true } : {}),
+    }), key);
+  }
+
+  private rawCreationRecord(key: string): CreatedEvent | null {
+    const r = this.db.prepare('SELECT creationRecord FROM conversations WHERE canonicalKey = ?').get(canonicalConversationKey(key)) as { creationRecord: unknown } | undefined;
+    return r ? this.parseCreationRecord(r.creationRecord) : null;
+  }
+
+  private snapshotHasCreationConflict(raw: unknown): boolean {
+    if (typeof raw !== 'string') return false;
+    try { return (JSON.parse(raw) as { creationEvidenceConflict?: unknown }).creationEvidenceConflict === true; }
+    catch { return true; /* @silent-fallback-ok: unreadable evidence is conservatively conflicting, suppressing placement without losing the chat. */ }
+  }
+
+  private observedCreationConflict(key: string): boolean {
+    if (this.creationEvidenceUnreadable) return true;
+    for (const variants of this.creationEvidence.get(canonicalConversationKey(key))?.values() ?? []) {
+      if (variants.size > 1 || [...variants.values()].some((value) => value.contexts.size > 1)) return true;
+    }
+    return false;
+  }
+
+  hasCreationConflict(key: string): boolean {
+    const indexed = this.db.prepare('SELECT creationRecord FROM conversations WHERE canonicalKey = ?').get(canonicalConversationKey(key)) as { creationRecord: unknown } | undefined;
+    if (this.observedCreationConflict(key) || this.snapshotHasCreationConflict(indexed?.creationRecord)) return true;
+    const record = this.rawCreationRecord(key);
+    const owner = this.getConversation(key)?.ownerPerson ?? null;
+    return !!record && ((record.ownerPerson?.machineId ?? null) !== (owner?.machineId ?? null) || (record.ownerPerson?.userId ?? null) !== (owner?.userId ?? null));
+  }
+
+  /** Historical evidence only. A missing/stripped legacy context remains absent. */
+  getCreationRecord(key: string): CreatedEvent | null {
+    if (this.hasCreationConflict(key)) return null;
+    const record = this.rawCreationRecord(key);
+    return record ? this.completeCreated(record) : null;
+  }
+
+  /** Changes on new context/index evidence; external writers invalidate the cached projection too. */
+  get creationGeneration(): number {
+    const version = Number(this.db.pragma('data_version', { simple: true }));
+    if (version !== this.lastDataVersion) { this.lastDataVersion = version; this.creationVersion++; }
+    return this.creationVersion;
+  }
+  get generation(): number { return this.creationGeneration; }
+  getCreationGeneration(): number { return this.creationGeneration; }
+
   /** One event by id (the Telegram history join, §4.9), or null. */
   getEvent(conversationKey: string, eventId: string): StoredAppEvent | null {
     const canonicalKey = canonicalConversationKey(conversationKey);
@@ -973,12 +1357,22 @@ export class AppConversationStore {
    * `<activity>|<canonicalKey>`. App-sent Telegram/Slack messages kept here (§4.9) are not listed.
    */
   listConversations(opts: { limit?: number; cursor?: string | null } = {}): { conversations: ConversationSummary[]; nextCursor: string | null } {
+    return this.nativeConversationPage(opts, true);
+  }
+
+  /** Internal creation graph inventory; archived-card hiding is a user-list preference only. */
+  creationInventoryPage(opts: { limit?: number; cursor?: string | null } = {}): { conversations: ConversationSummary[]; nextCursor: string | null } {
+    return this.nativeConversationPage(opts, false);
+  }
+
+  private nativeConversationPage(opts: { limit?: number; cursor?: string | null }, applyHiddenFilter: boolean): { conversations: ConversationSummary[]; nextCursor: string | null } {
     const limit = Math.max(1, Math.min(200, Math.floor(opts.limit ?? 50)));
     const act = `COALESCE(lastActivity, createdAt, '')`;
     // Work Board §2: conversations of archived or removed cards are left out BEFORE paging. If the
-    // card store cannot be read, everything is shown (hiding must never fail closed on a list).
+    // An unreadable classification is a failed read, never permission to expose internal work.
     let hidden: Set<string> | null = null;
-    try { hidden = this.hiddenConversationKeys?.() ?? null; } catch { hidden = null; /* @silent-fallback-ok: an unreadable card store shows every conversation */ }
+    try { hidden = applyHiddenFilter ? this.hiddenConversationKeys?.() ?? null : null; }
+    catch { throw new Error('work-card-visibility-unavailable'); }
     const isHidden = (r: Record<string, unknown>): boolean => !!hidden && hidden.size > 0 && hidden.has(String(r.canonicalKey).replace(/^app:/, ''));
     const kept: Array<Record<string, unknown>> = [];
     let cursor = opts.cursor && opts.cursor.includes('|') ? opts.cursor : null;
@@ -1008,6 +1402,11 @@ export class AppConversationStore {
 
   /** Work Board §2: set by the wiring; returns the conversation keys of archived or removed cards. */
   hiddenConversationKeys: (() => Set<string>) | null = null;
+
+  /** Human discovery only; direct history, replication and worker execution keep their existing access rules. */
+  isHiddenConversation(conversationKey: string): boolean {
+    return this.hiddenConversationKeys?.().has(conversationKey.replace(/^app:/, '').toLowerCase()) === true;
+  }
 
   /** The pin state of one message (conversation-pinned-messages): its winning event's state, or null when never pinned. */
   pinState(conversationKey: string, messageId: string): 'pinned' | 'unpinned' | null {
@@ -1119,6 +1518,100 @@ export class AppConversationStore {
       if (ev) events.push(ev);
     }
     return { events, cursor: Buffer.from(JSON.stringify({ m: self, s: last })).toString('base64url') };
+  }
+
+  private attachmentIndexFile(conversationKey: string): { fileName: string; indexedBytes: number; nextIngestSeq: number } | undefined {
+    return this.db.prepare('SELECT fileName, indexedBytes, nextIngestSeq FROM files WHERE canonicalKey = ?')
+      .get(canonicalConversationKey(conversationKey)) as { fileName: string; indexedBytes: number; nextIngestSeq: number } | undefined;
+  }
+
+  /** Compare before and after asynchronous browse reads. A repair can invalidate any file. */
+  attachmentPublicationRevision(conversationKey: string): string {
+    return JSON.stringify([
+      this.attachmentIndexFile(conversationKey) ?? null,
+      this.attachmentRepairVersion,
+      this.db.pragma('data_version', { simple: true }),
+    ]);
+  }
+
+  /** A lagged or unmeasurable index cannot authorize an attachment scan. */
+  async attachmentIndexReady(conversationKey: string): Promise<boolean> {
+    const file = this.attachmentIndexFile(conversationKey);
+    if (!file || file.fileName !== this.fileNameFor(canonicalConversationKey(conversationKey))) return false;
+    try {
+      const stat = await fs.promises.lstat(path.join(this.dir, file.fileName));
+      return stat.isFile() && stat.size === file.indexedBytes;
+    } catch {
+      // @silent-fallback-ok: the browse handler returns a retryable pending response.
+      return false;
+    }
+  }
+
+  /** Newest-first attachment browse window, with one unconsumed look-ahead row. */
+  attachmentIndexWindow(conversationKey: string, before: AppMessageIndexKey | null): AppMessageIndexRow[] {
+    const canonicalKey = canonicalConversationKey(conversationKey);
+    const query = `SELECT m.at, m.eventId, e.byteOffset, e.byteLength
+      FROM messages m LEFT JOIN events e ON e.canonicalKey = m.canonicalKey AND e.eventId = m.eventId
+      WHERE m.canonicalKey = ?`;
+    const order = 'ORDER BY m.at DESC, m.eventId DESC LIMIT 51';
+    if (before) {
+      return this.db.prepare(`${query} AND (m.at, m.eventId) < (?, ?) ${order}`)
+        .all(canonicalKey, before.at, before.eventId) as AppMessageIndexRow[];
+    }
+    return this.db.prepare(`${query} ${order}`).all(canonicalKey) as AppMessageIndexRow[];
+  }
+
+  attachmentMessageIndex(conversationKey: string, messageId: string): AppMessageIndexRow | null {
+    const row = this.db.prepare(`SELECT m.at, m.eventId, e.byteOffset, e.byteLength
+      FROM messages m JOIN events e ON e.canonicalKey = m.canonicalKey AND e.eventId = m.eventId
+      WHERE m.canonicalKey = ? AND m.messageId = ?`)
+      .get(canonicalConversationKey(conversationKey), messageId) as AppMessageIndexRow | undefined;
+    return row ?? null;
+  }
+
+  /** A null result is structural uncertainty. Operational failures propagate to the page owner. */
+  async readExactAttachmentEvent(
+    conversationKey: string,
+    row: AppMessageIndexRow,
+    signal: AbortSignal,
+  ): Promise<StoredAppEvent | null> {
+    signal.throwIfAborted();
+    const framed = exactAppMessageFrame(row);
+    if (!framed) return null;
+    const { offset: byteOffset, length: byteLength, prefix, bytes } = framed;
+
+    const canonicalKey = canonicalConversationKey(conversationKey);
+    const fd = await fs.promises.open(path.join(this.dir, this.fileNameFor(canonicalKey)),
+      fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK);
+    try {
+      signal.throwIfAborted();
+      const stat = await fd.stat();
+      signal.throwIfAborted();
+      if (!stat.isFile() || byteOffset + byteLength + 1 > stat.size) return null;
+
+      const buffer = Buffer.alloc(bytes);
+      const { bytesRead } = await fd.read(buffer, 0, buffer.length, byteOffset - prefix);
+      signal.throwIfAborted();
+      if (bytesRead !== buffer.length || buffer[buffer.length - 1] !== 10 || (prefix && buffer[0] !== 10)) return null;
+      const payload = buffer.subarray(prefix, buffer.length - 1);
+      if (payload.includes(10)) return null;
+      let parsed: unknown;
+      try {
+        parsed = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(payload));
+      } catch {
+        // @silent-fallback-ok: malformed bytes are structural uncertainty, never match evidence.
+        return null;
+      }
+      const event = validateAppEvent(parsed);
+      if (!event || (event.kind !== 'message' && event.kind !== 'media-message')
+        || canonicalConversationKey(event.conversationKey) !== canonicalKey
+        || event.eventId !== row.eventId || event.at !== row.at) return null;
+      const ingestSeq = (parsed as { ingestSeq?: unknown }).ingestSeq;
+      if (typeof ingestSeq !== 'number' || !Number.isSafeInteger(ingestSeq) || ingestSeq < 1) return null;
+      return { ...event, ingestSeq };
+    } finally {
+      await fd.close();
+    }
   }
 
   /**

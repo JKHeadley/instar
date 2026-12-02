@@ -29,8 +29,13 @@ import {DegradationReporter} from '../monitoring/DegradationReporter.js';
  * machine's device-key ledger and signing-key history: verified / redacted / failed / unknown /
  * none. Only `verified` adds "📱 signed" to the session tag.
  */
+import { maskInbound, sessionRemovedKeyNote } from '../messaging/inboundCredentialMask.js';
+import { credentialScrubEnabledReader } from '../core/outputCredentialScrub.js';
 import { storageErrorResponse } from '../core/storageMachineName.js';
 import { mobileOwnerDeviceAdmission } from './mobileOwnerDeviceAdmission.js';
+import { AppAttachmentOpenToken } from '../core/AppAttachmentOpenToken.js';
+import { registerMobileAttachmentBrowseRoute } from './mobileAttachmentBrowseRoutes.js';
+import { registerMobileAttachmentContentRoute } from './mobileAttachmentContentRoute.js';
 import { DEFAULT_ORIGIN_DISPLAY } from '../messaging/telegram-origin/OriginPresentation.js';
 import type { OriginDisplaySettings } from '../messaging/telegram-origin/types.js';
 import { deviceOriginRow, validateDeviceOriginRow, type DeviceOriginRow } from '../messaging/messageOrigin.js';
@@ -39,13 +44,13 @@ import { deviceKeyOf } from '../core/MobileDeviceKeys.js';
 import { Router, type Request, type Response } from 'express';
 import type { InstarConfig } from '../core/types.js';
 import type { MobilePairingService } from './mobilePairingRoutes.js';
-import { deviceAdmittedAt, deviceAdmittedHost, deviceMayUse, devicePersonOf, isMobileChatEnabled, personOfReaderKey } from './mobilePairingRoutes.js';
+import { deviceAdmittedAt, deviceAdmittedHost, deviceMayUse, devicePersonOf, isMobileChatEnabled, isMobileMediaEnabled, personOfReaderKey } from './mobilePairingRoutes.js';
 import { conversationOwnerFor, validConversationOwner, type ConversationOwner } from '../core/MobilePeople.js';
 import type { AppConversationService } from '../core/AppConversationService.js';
 import { transcriptForDelivery } from '../core/AppConversationService.js';
 import { requestIdAgeOk, requestIdTime, type ChatLookup } from '../core/MobileChatRequests.js';
 import {
-  cleanConversationTitle, derivedEventId, isAppConversationKey, newAppConversationKey, removeAuthorityTokens,
+  canonicalConversationKey, cleanConversationTitle, derivedEventId, isAppConversationKey, newAppConversationKey, removeAuthorityTokens,
 } from '../core/appConversationText.js';
 import { isOwnerPerson } from '../core/MobilePeople.js';
 import { messagePreview, type BrowsedMessage, type DeviceSignedOrigin, type MachineReceipt, type MediaMessageEvent, type MessageEvent } from '../core/AppConversationStore.js';
@@ -70,6 +75,8 @@ import { isMessagePosition, isReaderKey, CATCH_UP_PAGE, accessRefOf, canonicalCo
 import { isConversationListPinsEnabled, MAX_LIST_PINS_PER_READER, type ConversationListPinStore, type PinnedRef } from '../core/ConversationListPins.js';
 import type { ResolvedPerson } from '../core/MobilePeople.js';
 import { mediaOffBody } from './mobileMediaOff.js';
+import { AppCreationHierarchyProjection, confirmedProjectFor, type AppHierarchyFields, type CreationHierarchySource, type CreationHierarchyScope } from './appCreationHierarchy.js';
+import { normalizeCreationParentRef, type AppCreationContext } from '../core/AppCreationContext.js';
 import {
   checkSignedFiles, claimMediaUploads, mediaRecordTooLarge, preflightMediaAttachments, publishMediaMessage, signedFileHashParts,
   type SignedAttachment,
@@ -97,6 +104,9 @@ export interface ConversationListRow {
   readUpTo?: { atMs: number; id: string } | null;
   /** Chief of Staff tree (docs/specs/chief-of-staff-topic.md §1.4): the parent conversation key; owner-role callers only. Older apps ignore it. */
   parentConversationKey?: string | null;
+  projectConversationKey?: string;
+  creationSource?: AppHierarchyFields['creationSource'];
+  hierarchyState?: AppHierarchyFields['hierarchyState'];
 }
 
 /** The unread fields of a row as the app receives them (§3.5). */
@@ -178,7 +188,7 @@ function sanitizePeerConversation(raw: unknown, machine: string): ConversationLi
 }
 
 /** A peer's browse row, re-validated. Its verdict is never trusted (§4.8): recomputed or `unknown`. */
-function sanitizePeerMessage(raw: unknown, machine: string, display?: OriginDisplaySettings): Record<string, unknown> | null {
+function sanitizePeerMessage(raw: unknown, machine: string, display?: OriginDisplaySettings, agentName?: string): Record<string, unknown> | null {
   const m = raw as Record<string, unknown> | null;
   if (!m || typeof m !== 'object') return null;
   if (typeof m.eventId !== 'string' || !m.eventId || m.eventId.length > 80 || typeof m.messageId !== 'string' || m.messageId.length > 80) return null;
@@ -197,7 +207,7 @@ function sanitizePeerMessage(raw: unknown, machine: string, display?: OriginDisp
     ...(typeof m.senderName === 'string' && m.senderName.length > 0 ? { senderName: m.senderName.slice(0, 128) } : {}),
     ...(m.senderRole === 'owner' || m.senderRole === 'msp' || m.senderRole === 'team' ? { senderRole: m.senderRole } : {}),
     // A peer's origin row is re-checked; its display bits are replaced by this machine's (§4).
-    ...(m.role === 'agent' && display ? { origin: validateDeviceOriginRow(m.origin, display) ?? deviceOriginRow(null, display, 'other-machine') } : {}),
+    ...(m.role === 'agent' && display ? { origin: validateDeviceOriginRow(m.origin, display, agentName) ?? deviceOriginRow(null, display, 'other-machine', agentName) } : {}),
   };
 }
 
@@ -211,15 +221,17 @@ function strictIso(v: unknown): string | undefined {
 const POOL_TIMEOUT_MS = 5000;
 const MAX_POOL_LIST_BYTES = 512 * 1024;
 const MAX_POOL_BROWSE_BYTES = 2 * 1024 * 1024;
-type PoolReadCtx = Pick<RouteContext, 'resolvePeerUrls' | 'recordRopeResult'> & { config: InstarConfig };
+type PoolReadCtx = Pick<RouteContext, 'resolvePeerUrls' | 'recordRopeResult' | 'listPoolMachines'> & { config: InstarConfig };
 
 /** GET a peer's own (non-pool) read with the agent's Bearer token. A 404 is "nothing there", not a failure. */
 async function fetchPeers<T>(
   ctx: PoolReadCtx, pathFor: string, maxBytes: number, take: (body: Record<string, unknown>, machineId: string) => T,
-): Promise<{ results: T[]; failed: Array<{ machineId: string; reason: string }> }> {
+): Promise<{ results: T[]; failed: Array<{ machineId: string; reason: string }>; answered: Set<string>; allAnswered: boolean }> {
   const results: T[] = [];
   const failed: Array<{ machineId: string; reason: string }> = [];
-  const peers = (ctx.resolvePeerUrls?.() ?? []).slice(0, 16);
+  const answered = new Set<string>();
+  const knownPeers = ctx.resolvePeerUrls?.() ?? [];
+  const peers = knownPeers.slice(0, 16);
   const allow = (ctx.config.multiMachine as { peerUrlAllowlist?: string[] } | undefined)?.peerUrlAllowlist;
   await Promise.all(peers.map(async (p) => {
     if (!isPeerUrlAllowedForCredentials({ url: p.url, kind: p.kind }, allow).ok) { failed.push({ machineId: p.machineId, reason: 'peer-url-refused' }); return; }
@@ -232,15 +244,19 @@ async function fetchPeers<T>(
       const text = await r.text();
       if (Buffer.byteLength(text) > maxBytes) { failed.push({ machineId: p.machineId, reason: 'too-large' }); return; }
       results.push(take(JSON.parse(text) as Record<string, unknown>, p.machineId));
+      answered.add(p.machineId);
     } catch (err) { // @silent-fallback-ok — a dark peer is a visible pool.failed row naming the machine
       failed.push({ machineId: p.machineId, reason: err instanceof Error && err.name === 'TimeoutError' ? 'deadline' : 'unreachable' });
     }
   }));
-  return { results, failed };
+  return { results, failed, answered, allAnswered: knownPeers.every((p) => answered.has(p.machineId)) };
 }
 
 export interface MobileConversationRouteDeps {
+  historyAcquisition?: import('./historyAcquisitionRoutes.js').HistoryAcquisitionChat;
   config: InstarConfig;
+  /** SEC-164 §4.5: posts the fixed removed-key notice into the conversation. Absent ⇒ no notice. */
+  credentialNotice?: ((input: { conversationKey: string; messageId: string }) => void) | null;
   pairing: MobilePairingService;
   /** Null when `mobilePairing.native.enabled` resolved off at boot. */
   service: AppConversationService | null;
@@ -252,10 +268,17 @@ export interface MobileConversationRouteDeps {
    * where the feature is off. Served only to owner-role callers (a team or MSP phone sees neither field).
    */
   chiefOfStaff?: () => { pinnedKey: string | null; parents: Map<string, string | null> } | null;
+  /** Complete cached placement/card/registry view; absence is unknown, never an empty tree. */
+  creationHierarchySource?: () => CreationHierarchySource | null | undefined;
+  /** Optional extra permission-source version; default derives the actual current admitted device/person. */
+  creationAuthorizationVersion?: (req: Request) => string;
+  /** Focused tests may supply the same substantive projector they prime before reading. */
+  creationHierarchyProjection?: AppCreationHierarchyProjection;
   /** Chief of Staff §4: the owner's phone checks in; absent where the feature is off. */
   chiefOfStaffCheckIn?: (principal: string) => { ok: true; lease: unknown } | { ok: false; reason: string };
   /** Telegram topics for the unified list (absent when Telegram is not configured). */
-  telegramTopics?: () => Array<{ topicId: number; topicName: string | null; lastActivity: string | null; lastPreview: string | null }>;
+  /** `partial: true` on the returned array = some previews are not known yet (the page is marked partial). */
+  telegramTopics?: () => Array<{ topicId: number; topicName: string | null; lastActivity: string | null; lastPreview: string | null }> & { partial?: boolean };
   /**
    * Slack conversations for the unified list (§4.9). Absent when Slack is not configured; returns
    * null when Slack is configured but the operator's Slack user id is unset (rows withheld, and
@@ -263,7 +286,7 @@ export interface MobileConversationRouteDeps {
    */
   slackConversations?: () => Array<{ id: number; title: string | null; lastActivity: string | null; lastPreview: string | null }> | null;
   /** The inbound classifier (pause / stop decisions after persist). */
-  sentinel?: { decideInboundDisposition(message: string, topicId?: number): Promise<{ disposition: string }> } | null;
+  sentinel?: { decideInboundDisposition(message: string, topicId?: number, messageKey?: string): Promise<{ disposition: string }> } | null;
   /** The pool fan-out (`?scope=pool`, §4.8). Absent ⇒ a pool read is this machine alone. */
   pool?: PoolReadCtx | null;
   /** The agent's current origin display bits (message-origin-all-platforms §5). Absent ⇒ all on. */
@@ -306,9 +329,9 @@ export function attachmentRows(attachments: ReadonlyArray<AppAttachment>, svc: A
  * (`false`) only for an event this machine wrote; another machine's event may have lost its record
  * to an older peer, so it reads `null` (`other-machine`).
  */
-export function agentOriginRow(m: Pick<BrowsedMessage, 'agentOrigin' | 'machineId'>, ctx: { display: OriginDisplaySettings; selfMachineId: string }): DeviceOriginRow {
-  if (m.agentOrigin) return deviceOriginRow(m.agentOrigin, ctx.display);
-  return deviceOriginRow(null, ctx.display, m.machineId === ctx.selfMachineId ? 'not-recorded' : 'other-machine');
+export function agentOriginRow(m: Pick<BrowsedMessage, 'agentOrigin' | 'machineId'>, ctx: { display: OriginDisplaySettings; selfMachineId: string; agentName?: string }): DeviceOriginRow {
+  if (m.agentOrigin) return deviceOriginRow(m.agentOrigin, ctx.display, 'not-recorded', ctx.agentName);
+  return deviceOriginRow(null, ctx.display, m.machineId === ctx.selfMachineId ? 'not-recorded' : 'other-machine', ctx.agentName);
 }
 
 /** The signing browser's device id, so a page can say "signed (this browser)" for its own key (§4.8). */
@@ -318,7 +341,7 @@ function originDeviceOf(m: { origin?: unknown }): { originDeviceId?: string } {
 }
 
 export function historyRow(m: BrowsedMessage, verify: (m: BrowsedMessage) => OriginVerdict, svc?: AppConversationService,
-  originCtx?: { display: OriginDisplaySettings; selfMachineId: string }): Record<string, unknown> {
+  originCtx?: { display: OriginDisplaySettings; selfMachineId: string; agentName?: string }): Record<string, unknown> {
   const verdict = verify(m);
   // How the signing phone was approved (§4.6 display: "approved on dashboard"), only with a good verdict.
   const approvedVia = svc ? svc.originApprovedVia(m, verdict) : null;
@@ -357,7 +380,11 @@ export function localConversationListPage(deps: MobileConversationRouteDeps, lim
     let tgRows: ConversationListRow[] = [];
     if (deps.telegramTopics) {
       try {
-        tgRows = deps.telegramTopics()
+        const topics = deps.telegramTopics();
+        // Previews still being indexed: show every topic, but say the page is incomplete so no
+        // reader records a missing preview as "no activity".
+        if (topics.partial) partial = true;
+        tgRows = topics
           .map((t): ConversationListRow => ({ id: t.topicId, platform: 'telegram', title: t.topicName, lastActivity: t.lastActivity, lastPreview: t.lastPreview }))
           .filter((r) => isAfterListCursor(r, c));
       } catch { partial = true; DegradationReporter.getInstance().report({feature:'Conversations.slack-inventory',primary:'Read local Slack inventory',fallback:'Return explicitly partial inventory',reason:'slack-inventory-unavailable',impact:'Some Slack conversations are unavailable',internalOnly:true}); }
@@ -419,6 +446,39 @@ export function createMobileConversationRouter(deps: MobileConversationRouteDeps
   const sendRate = new Map<string, number[]>();
   const mutationRate = new Map<string, number[]>();
   const svc = deps.service;
+  const creationProjection = deps.creationHierarchyProjection ?? (svc ? new AppCreationHierarchyProjection(svc.store, () => deps.creationHierarchySource?.()) : null);
+  const ownerMetadata = (req: Request): boolean => {
+    const principal = principalOf(req);
+    return principal.kind === 'token' || (principal.kind === 'device' && devicePersonOf(req)?.role === 'owner');
+  };
+  const readableCreationRef = (req: Request, raw: string, capturedSource?: CreationHierarchySource | null): boolean => {
+    try {
+    const source = capturedSource === undefined ? deps.creationHierarchySource?.() : capturedSource;
+    let resolved = source?.resolveRef(raw) ?? null;
+    // Native App existence is directly verifiable even when Chief sources are unavailable.
+    const appKey = raw.startsWith('app:') ? raw.slice(4) : raw;
+    if (!resolved && isAppConversationKey(appKey) && svc?.liveConversation(appKey)) resolved = `app:${appKey}`;
+    if (!resolved && /^telegram:[1-9][0-9]*$/.test(raw) && deps.telegramTopics?.().some((t) => `telegram:${t.topicId}` === raw)) resolved = raw;
+    return !!resolved && deviceMayUse(deps.pairing, req, resolved);
+    } catch { return false; /* @silent-fallback-ok: identity failure suppresses parent metadata and exposes unplaced/unknown; it cannot grant access. */ }
+  };
+  const creationScope = (req: Request): CreationHierarchyScope => {
+    let source: CreationHierarchySource | null = null;
+    try { source = deps.creationHierarchySource?.() ?? null; } catch { /* @silent-fallback-ok: unavailable hierarchy is explicitly unknown in the response, never empty authority. */ }
+    const principal = principalOf(req);
+    const person = devicePersonOf(req);
+    const device = principal.kind === 'device' ? deps.pairing.devices.get(principal.deviceId) : null;
+    return {
+      key: principal.kind === 'token' ? 'bearer' : `device:${principal.deviceId}`,
+      source,
+      authorizationVersion: deps.creationAuthorizationVersion?.(req) ?? JSON.stringify([
+        principal.kind, person?.role, person?.userId, person?.tier, person?.grants,
+        device?.status, device?.role, device?.userId,
+      ]),
+      mayRead: (ref) => readableCreationRef(req, ref, source),
+    };
+  };
+
 
   /** Sends and conversation mutations keep separate buckets, so renames can never starve sends. */
   const rateIn = (bucket: Map<string, number[]>, deviceId: string): boolean => {
@@ -508,16 +568,33 @@ export function createMobileConversationRouter(deps: MobileConversationRouteDeps
     if (!validRequestId(res, body.requestId)) return;
     const title = cleanConversationTitle(body.title);
     if (!title) { res.status(400).json({ error: 'bad-title', detail: 'A title of 1-80 characters is required.' }); return; }
-    // The new UUID is chosen and written into the reservation BEFORE the store or registry is touched.
+    const hasParent = Object.prototype.hasOwnProperty.call(body, 'parentConversationKey');
+    const parent = body.parentConversationKey === null ? null : normalizeCreationParentRef(body.parentConversationKey);
+    if (hasParent && body.parentConversationKey !== null && parent === null) { res.status(400).json({ error: 'bad-parent' }); return; }
+    // Preserve old no-parent hashes. Resolve intent identity before checking current existence,
+    // so completed retries never rederive historical context from today's placement.
+    const hash = hasParent ? hashOf('create', title, 'parent', JSON.stringify(parent)) : hashOf('create', title);
+    const previous = svc!.deps.requests.lookup(deviceId, body.requestId as string, hash);
+    if (previous.kind === 'done') {
+      const child = (previous.body as { conversationKey?: unknown }).conversationKey;
+      if (typeof child === 'string' && (!svc!.liveConversation(child) || !deviceMayUse(deps.pairing, req, child))) {
+        res.status(404).json({ error: 'unknown-conversation' }); return;
+      }
+    }
+    if (answerLookup(res, previous)) return;
+    if (typeof parent === 'string' && !readableCreationRef(req, parent)) { res.status(404).json({ error: 'unknown-parent' }); return; }
     const conversationKey = newAppConversationKey();
-    // People and roles §3.4: a conversation an MSP phone creates is theirs (machine-namespaced).
     const creator = devicePersonOf(req);
     const ownerPerson = creator ? conversationOwnerFor(creator, deps.pairing.machineId()) : null;
-    mutation(res, deviceId, body.requestId, hashOf('create', title),
-      { op: 'create', conversationKey, title, ...(ownerPerson ? { ownerMachine: ownerPerson.machineId, ownerUser: ownerPerson.userId } : {}) },
+    const context: AppCreationContext = {
+      v: 1, source: { kind: 'person' },
+      parentConversationKey: hasParent ? parent : null, parentBasis: 'explicit',
+    };
+    mutation(res, deviceId, body.requestId as string, hash,
+      { op: 'create', conversationKey, title, creationContext: JSON.stringify(context), ...(ownerPerson ? { ownerMachine: ownerPerson.machineId, ownerUser: ownerPerson.userId } : {}) },
       () => {
         if (creator?.role === 'team' && creator.userId) deps.pairing.confineOwnConversation(conversationKey, creator.userId);
-        return svc!.applyCreate(deviceId, body.requestId as string, conversationKey, title, ownerPerson);
+        return svc!.applyCreate(deviceId, body.requestId as string, conversationKey, title, ownerPerson, context);
       });
   });
 
@@ -537,7 +614,10 @@ export function createMobileConversationRouter(deps: MobileConversationRouteDeps
       for (const x of svc!.store.listConversations({ limit: 500, cursor: c ? cursor : null }).conversations) {
         out.push({ id: x.conversationKey, platform: 'app', title: x.title, lastActivity: x.lastActivity ?? x.createdAt, lastPreview: null, ...(x.ownerPerson ? { ownerPerson: x.ownerPerson } : {}) });
       }
-    } catch { /* @silent-fallback-ok — the flag is a hint; a failed read leaves it false */ }
+    } catch (error) {
+      if (error instanceof Error && error.message === 'work-card-visibility-unavailable') throw error;
+      // @silent-fallback-ok: an ordinary history read failure leaves this optional hint false.
+    }
     try {
       for (const t of deps.telegramTopics?.() ?? []) {
         const r: ConversationListRow = { id: t.topicId, platform: 'telegram', title: t.topicName, lastActivity: t.lastActivity, lastPreview: null };
@@ -596,7 +676,24 @@ export function createMobileConversationRouter(deps: MobileConversationRouteDeps
   /** The access ref the shared check takes for a canonical ref (Slack: the `slack:` grant). */
   const pinAccessRef = (ref: string): string => (ref.startsWith('slack:') ? 'slack:' : accessRefOf(ref));
 
+  router.get('/mobile/conversations/parent-preview', (req: Request, res: Response) => {
+    if (!readGate(req, res)) return;
+    if (!ownerMetadata(req)) { res.status(403).json({ error: 'owner-only' }); return; }
+    if ((req.query.cursor !== undefined && typeof req.query.cursor !== 'string')
+      || (req.query.limit !== undefined && (typeof req.query.limit !== 'string' || !/^[1-9][0-9]*$/.test(req.query.limit)))) {
+      res.status(400).json({ error: 'bad-preview-page' }); return;
+    }
+    const limit = Math.max(1, Math.min(200, Number(req.query.limit) || 50));
+    const cursor = typeof req.query.cursor === 'string' ? req.query.cursor : null;
+    const page = svc!.store.listConversations({ limit, cursor });
+    const scope = creationScope(req);
+    const rows = page.conversations.filter((c) => deviceMayUse(deps.pairing, req, c.conversationKey)).map((c) =>
+      creationProjection?.preview(c.conversationKey, scope) ?? { conversationRef: `app:${c.conversationKey}`, action: 'unresolved', reason: 'hierarchy-evidence-not-ready' });
+    res.json({ dryRun: true, canApply: false, rows, nextCursor: page.nextCursor });
+  });
+
   router.get('/mobile/conversations', async (req: Request, res: Response) => {
+    try {
     if (!readGate(req, res)) return;
     if (req.query.scope !== undefined && req.query.scope !== 'pool') { res.status(400).json({ error: 'invalid-scope' }); return; }
     const limit = Math.max(1, Math.min(200, Number(req.query.limit) || 50));
@@ -615,7 +712,7 @@ export function createMobileConversationRouter(deps: MobileConversationRouteDeps
     const visible = (rows: ConversationListRow[]): ConversationListRow[] => rows.filter((r) => {
       if (r.platform === 'telegram') return deviceMayUse(deps.pairing, req, `telegram:${String(r.id)}`);
       if (r.platform === 'slack') return deviceMayUse(deps.pairing, req, 'slack:');
-      return deviceMayUse(deps.pairing, req, String(r.id));
+      return !svc!.store.isHiddenConversation?.(String(r.id)) && deviceMayUse(deps.pairing, req, String(r.id));
     }).map(shownPreview);
     // Unread (§3.5): read fields for a reader on every visible row, the page total, and whether
     // anything after the page is unread. A Bearer read without a forwarded reader gets none.
@@ -654,7 +751,20 @@ export function createMobileConversationRouter(deps: MobileConversationRouteDeps
     // (no cursor), a separate `pinned` row; everyone else gets neither. A Bearer read is the operator's own.
     const cosView = (person === null || person.role === 'owner') ? (deps.chiefOfStaff?.() ?? null) : null;
     const rowKey = (r: ConversationListRow): string => (r.platform === 'app' ? `app:${String(r.id)}` : `${r.platform}:${String(r.id)}`);
-    const withTree = (rows: ConversationListRow[]): ConversationListRow[] => !cosView ? rows : rows.map((r) => (cosView.parents.has(rowKey(r)) ? { ...r, parentConversationKey: cosView.parents.get(rowKey(r)) ?? null } : r));
+    const scope = ownerMetadata(req) ? creationScope(req) : null;
+    const withTree = (rows: ConversationListRow[]): ConversationListRow[] => rows.map((r) => {
+      const { projectConversationKey: _project, ...base } = r;
+      let row: ConversationListRow = base;
+      if (base.platform === 'app') {
+        const { parentConversationKey: _parent, creationSource: _source, hierarchyState: _state, ...ordinary } = base;
+        row = scope && creationProjection ? { ...ordinary, ...creationProjection.fields(String(base.id), scope) } : ordinary;
+      } else if (cosView?.parents.has(rowKey(base))) {
+        row = { ...base, parentConversationKey: cosView.parents.get(rowKey(base)) ?? null };
+      }
+      const project = scope && confirmedProjectFor(rowKey(row), scope,
+        row.platform === 'app' ? row.parentConversationKey : undefined);
+      return project ? { ...row, projectConversationKey: project } : row;
+    });
     const pinnedOut = (rows: ConversationListRow[]): Record<string, unknown> => {
       if (!cosView || !cosView.pinnedKey || cursor !== null) return {};
       const inPage = rows.find((r) => rowKey(r) === cosView.pinnedKey);
@@ -673,14 +783,17 @@ export function createMobileConversationRouter(deps: MobileConversationRouteDeps
       if (!pinReader) return {};
       let refs: PinnedRef[] = [];
       try { refs = store.pinnedFor(pinReader.key); } catch { return {}; } // @silent-fallback-ok — no pin fields rather than a failed list
-      const shown = refs.filter((p) => pinReaderMay(req, pinReader, pinAccessRef(p.ref)));
+      const shown = refs.filter((p) => !(p.ref.startsWith('app:') && svc!.store.isHiddenConversation?.(p.ref)) && pinReaderMay(req, pinReader, pinAccessRef(p.ref)));
       const byRef = new Map<string, ConversationListRow>();
       const offer = (r: ConversationListRow) => { const k = canonicalRefOfRow(r); if (k && !byRef.has(k)) byRef.set(k, r); };
       for (const r of rows) offer(r);
       const missing = () => shown.some((p) => !byRef.has(p.ref));
       if (missing()) for (const r of withTree(withFields(visible(peerRows), true))) offer(r);
       if (missing()) {
-        try { for (const r of withTree(withFields(visible(localConversationListPage(deps, 200, null).rows.map((x) => ({ ...x, machine: self }))), false))) offer(r); } catch { /* @silent-fallback-ok — a pinned row not found stays in pinnedRefs only */ }
+        try { for (const r of withTree(withFields(visible(localConversationListPage(deps, 200, null).rows.map((x) => ({ ...x, machine: self }))), false))) offer(r); } catch (error) {
+          if (error instanceof Error && error.message === 'work-card-visibility-unavailable') throw error;
+          // @silent-fallback-ok: a pinned row not found stays in pinnedRefs only.
+        }
       }
       // An app conversation older than every page is read straight from the store (every machine holds it).
       for (const p of shown) {
@@ -690,7 +803,10 @@ export function createMobileConversationRouter(deps: MobileConversationRouteDeps
           if (!c || c.tombstoned) continue;
           const raw: ConversationListRow = { id: c.conversationKey, platform: 'app', title: c.title, lastActivity: c.lastActivity ?? c.createdAt, lastPreview: c.lastPreview, machine: self, ...(c.ownerPerson ? { ownerPerson: c.ownerPerson } : {}) };
           for (const r of withTree(withFields(visible([raw]), false))) offer(r);
-        } catch { /* @silent-fallback-ok — a pinned row not found stays in pinnedRefs only */ }
+        } catch (error) {
+          if (error instanceof Error && error.message === 'work-card-visibility-unavailable') throw error;
+          // @silent-fallback-ok: a pinned row not found stays in pinnedRefs only.
+        }
       }
       const pinnedRows = shown.map((p) => byRef.get(p.ref)).filter((r): r is ConversationListRow => !!r);
       return { pinnedRefs: shown, pinnedRows };
@@ -698,7 +814,7 @@ export function createMobileConversationRouter(deps: MobileConversationRouteDeps
     if (req.query.scope !== 'pool' || person?.role === 'team') {
       const m = mergeConversationPages([local], limit);
       const rows = withTree(withFields(visible(m.rows), false));
-      res.json({ conversations: rows, nextCursor: m.nextCursor, ...pinnedOut(rows), ...listPinsOut(rows, []), ...ownerNote, ...totals(rows, beyondLocal(m.rows, m.nextCursor !== null)) });
+      res.json({ ownerProjectionVersion: 1, conversations: rows, nextCursor: m.nextCursor, listCoverageComplete: !local.partial, ...pinnedOut(rows), ...listPinsOut(rows, []), ...ownerNote, ...totals(rows, beyondLocal(m.rows, m.nextCursor !== null)) });
       return;
     }
     // Pool read (§4.8): every answering machine's own page after the same cursor, merged on the
@@ -706,17 +822,20 @@ export function createMobileConversationRouter(deps: MobileConversationRouteDeps
     const readerQ = reader ? `&reader=${encodeURIComponent(reader.key)}` : '';
     const q = `/mobile/conversations?limit=${limit}${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}${readerQ}`;
     let peerBeyond = false;
+    let unreadProjectionIncomplete = false;
     const peers = deps.pool
       ? await fetchPeers(deps.pool, q, MAX_POOL_LIST_BYTES, (body, machineId) => {
-        if (body.unreadBeyondPage === true) peerBeyond = true;
-        return {
-          rows: (Array.isArray(body.conversations) ? body.conversations.slice(0, limit) : [])
-            .map((r) => sanitizePeerConversation(r, machineId))
-            .filter((r): r is ConversationListRow => r !== null && isAfterListCursor(r, parseListCursor(cursor))),
-          more: typeof body.nextCursor === 'string' && body.nextCursor.length > 0,
-        };
+        if (body.ownerProjectionVersion === 1) {
+          if (body.unreadBeyondPage === true) peerBeyond = true;
+        } else if (body.unreadBeyondPage === true) unreadProjectionIncomplete = true;
+        const raw = Array.isArray(body.conversations) ? body.conversations : null;
+        const sanitized = (raw ?? []).slice(0, limit).map((r) => sanitizePeerConversation(r, machineId));
+        const rows = sanitized.filter((r): r is ConversationListRow => r !== null && isAfterListCursor(r, parseListCursor(cursor)));
+        const more = typeof body.nextCursor === 'string' && body.nextCursor.length > 0;
+        return { rows, more, complete: body.ownerProjectionVersion === 1 && body.listCoverageComplete === true && raw !== null
+          && raw.length === rows.length && (body.nextCursor === null || more) };
       })
-      : { results: [], failed: [] };
+      : { results: [], failed: [], answered: new Set<string>(), allAnswered: true };
     // A peer's Slack rows are never listed: a Slack conversation id is local to the machine that
     // minted it, and the Slack routes on this machine look ids up here, so a peer row could name a
     // different conversation that shares the number (and would otherwise collapse onto this
@@ -735,7 +854,17 @@ export function createMobileConversationRouter(deps: MobileConversationRouteDeps
       beyond = visible(all.slice(limit)).some((r) => r.hasUnread === true || (r.machine === self || r.platform === 'app' ? !!unread.rowFields(reader, r)?.hasUnread : false));
     }
     const treeRows = withTree(rows);
-    res.json({ conversations: treeRows, ...pinnedOut(rows), ...listPinsOut(treeRows, peerPages.flatMap((p) => p.rows)), nextCursor: m.nextCursor, ...ownerNote, pool: { failed: peers.failed }, ...totals(rows, beyond) });
+    // The URL resolver can omit registered computers that have no usable endpoint.
+    const registeredComputersCovered = deps.pool?.listPoolMachines?.().every((p) => p.machineId === self || peers.answered.has(p.machineId)) ?? true;
+    const listCoverageComplete = !local.partial && peers.allAnswered && registeredComputersCovered && peers.results.every((p) => p.complete);
+    res.json({ ownerProjectionVersion: 1, conversations: treeRows, ...pinnedOut(rows), ...listPinsOut(treeRows, peerPages.flatMap((p) => p.rows)), nextCursor: m.nextCursor, listCoverageComplete, ...ownerNote, pool: { failed: peers.failed }, ...(unreadProjectionIncomplete ? { unreadProjectionIncomplete: true } : {}), ...totals(rows, beyond) });
+    } catch (error) {
+      if (error instanceof Error && error.message === 'work-card-visibility-unavailable') {
+        res.status(503).json({ error: 'work-card-visibility-unavailable', detail: 'Work card visibility is not ready. Try this read again.' });
+        return;
+      }
+      throw error;
+    }
   });
 
   // ── Read reports (mobile-unread-messages §3.5) ──
@@ -902,26 +1031,34 @@ export function createMobileConversationRouter(deps: MobileConversationRouteDeps
     const conv = s.liveConversation(key);
     if (!conv) { res.status(404).json({ error: 'unknown-conversation' }); return; }
 
+    // A pruned old request must never become a NEW stop against a later session.
+    // Retained results were answered above; fresh exact stops still bypass feature/rate gates.
+    if (!requestIdAgeOk(requestId, now())) { res.status(400).json({ error: 'request-id-too-old' }); return; }
+
     // Step 2a — an exact emergency stop skips the feature setting and the rate limit.
     const exactStop = isExactStopMessage(text);
     if (!exactStop) {
       // Step 3 — preflight (its one effect: scanInbound may decline a leaked pending pairing).
       if (!isMobileChatEnabled(deps.config)) { res.status(503).json({ error: 'Chat from the app is turned off on this agent.' }); return; }
       if (!rateOk(deviceId)) { res.status(429).json({ error: 'too-many-requests' }); return; }
-      if (!requestIdAgeOk(requestId, now())) { res.status(400).json({ error: 'request-id-too-old' }); return; }
       deps.pairing.scanInbound(text);
     }
-    const removed = removeAuthorityTokens(text);
+    // SEC-164 §3.5: after the device signature is checked, live keys are masked before the authority
+    // tokens are removed, and their kinds join the signed redaction attestation, so the stored record
+    // holds only the masked text and still verifies (the raw body is not kept when anything is removed).
+    const credMasked = maskInbound(text, { enabled: appCredentialScrubOn(deps.config) });
+    const credRemovedKinds = credMasked.outcome === 'masked' || credMasked.outcome === 'fallback' ? credMasked.kinds : [];
+    const removed = removeAuthorityTokens(credMasked.text);
     const delivered = removed.text;
 
     // Media preflight (§4.3): every named upload must be this device's finished upload for this
     // conversation, with exactly the signed fields. Transcripts and filenames get the caption's
     // treatment, so a dictated code or a named invite never reaches a session or the store.
-    const removedKinds = new Set<string>(removed.kinds);
+    const removedKinds = new Set<string>([...removed.kinds, ...credRemovedKinds]);
     let uploadIds: string[] = [];
     let stored: AppAttachment[] = [];
     if (signedFiles) {
-      const pre = preflightMediaAttachments(s, { deviceId, conversationRef: `app:${key}`, messageId, files: signedFiles, scanInbound: (t) => deps.pairing.scanInbound(t) });
+      const pre = preflightMediaAttachments(s, { deviceId, conversationRef: `app:${key}`, messageId, files: signedFiles, scanInbound: (t) => deps.pairing.scanInbound(t), maskCredentials: appCredentialScrubOn(deps.config) });
       if (!pre.ok) { res.status(pre.status).json(pre.body); return; }
       uploadIds = pre.uploadIds;
       stored = pre.stored;
@@ -1051,7 +1188,7 @@ export function createMobileConversationRouter(deps: MobileConversationRouteDeps
     }
     if (deps.sentinel && classifiedText) {
       try {
-        const d = await deps.sentinel.decideInboundDisposition(classifiedText, alias);
+        const d = await deps.sentinel.decideInboundDisposition(classifiedText, alias, `app:${key}:${messageId}`);
         if (d.disposition === 'kill' || d.disposition === 'pause') {
           if (!(await urgentRoute(d.disposition === 'kill' ? 'stop' : 'pause', d.disposition === 'kill' ? 'sentinel-kill' : 'sentinel-pause'))) return;
           s.noteEmergency(key);
@@ -1062,6 +1199,18 @@ export function createMobileConversationRouter(deps: MobileConversationRouteDeps
           return;
         }
       } catch { /* @silent-fallback-ok — FAIL-OPEN: a classifier error routes the message normally, as on the Telegram path */ }
+    }
+    if (deps.historyAcquisition && msg.kind === 'message') {
+      let answer: 'ignored'|'refused'|'handled';
+      try { answer = await deps.historyAcquisition.handle(req, key, messageId, msg.text); }
+      catch { answer = 'refused'; } // Sensitive commands never fall through to ordinary agent dispatch.
+      if (answer !== 'ignored') {
+        const state = answer === 'handled' ? 'intercepted' : 'refused';
+        s.appendDelivery(key, messageId, state, seed);
+        finish(answer === 'handled' ? 200 : 403, {ok:answer === 'handled', outcome:state, conversationKey:key, eventId, messageId,
+          deliveryState:state, ...(answer === 'refused' ? {error:'private-owner-chat-required'} : {}), ...extras});
+        return;
+      }
     }
     // Routed (§2.4): a record naming another machine forwards the stored, signed event; a record mid-move
     // or a closed lease gate holds it; anything else is delivered here. Nothing in this path places.
@@ -1103,7 +1252,13 @@ export function createMobileConversationRouter(deps: MobileConversationRouteDeps
     let outcome: 'delivered' | 'refused';
     let originVerdict: OriginVerdict = 'unknown';
     try {
-      const r = await dispatchStoredAppMessage(s, { key, alias, title: conv.title ?? 'Untitled', event: msg, ownerName: sender?.name ?? s.ownerName(), memoryPersonId });
+      const credTeam = credRemovedKinds.length > 0 && (sender?.role === 'owner' || sender?.role === 'team' || !sender);
+      const r = await dispatchStoredAppMessage(s, { key, alias, title: conv.title ?? 'Untitled', event: msg, ownerName: sender?.name ?? s.ownerName(), memoryPersonId,
+        ...(credRemovedKinds.length > 0 ? { sessionNote: sessionRemovedKeyNote(credTeam && !!deps.credentialNotice) } : {}) });
+      // SEC-164 §4.5: the person who pasted the key gets one fixed notice in the same conversation.
+      if (credTeam && deps.credentialNotice) {
+        try { deps.credentialNotice({ conversationKey: key, messageId }); } catch { /* @silent-fallback-ok — the notice reports its own failures; the message is already delivered */ }
+      }
       outcome = r.outcome;
       originVerdict = r.originVerdict;
     } catch (err) {
@@ -1129,6 +1284,20 @@ export function createMobileConversationRouter(deps: MobileConversationRouteDeps
     res.json(getAppPoolMoves()?.placement(key) ?? { conversationRef: `app:${key}`, moved: false, bringBack: { can: false } });
   });
 
+  const attachmentOpenTokens = new AppAttachmentOpenToken();
+  const attachmentContext = (req: Request, key: string) => {
+    if (!deps.mediaEnabled || !isMobileMediaEnabled(deps.config) || !svc?.media
+      || deps.config.mobilePairing?.native?.attachmentBrowse?.enabled !== true || !svc.liveConversation(key)) return {};
+    const owner = mobileOwnerDeviceAdmission(deps.pairing, req);
+    if (!owner) return {};
+    return { attachmentContext: attachmentOpenTokens.contextFor({
+      deviceId: owner.deviceId, deviceKeyHash: owner.identity.keyHash,
+      personId: owner.identity.userId, canonicalConversationKey: canonicalConversationKey(key),
+    }) };
+  };
+  registerMobileAttachmentBrowseRoute(router, deps, attachmentOpenTokens);
+  registerMobileAttachmentContentRoute(router, deps, attachmentOpenTokens);
+
   // ── Browse ──
   router.get('/mobile/chat/app/:key/messages', async (req: Request, res: Response) => {
     if (!readGate(req, res)) return;
@@ -1148,7 +1317,7 @@ export function createMobileConversationRouter(deps: MobileConversationRouteDeps
     const page = live ? svc!.store.browseMessages(key, before, limit) : { messages: [], nextBefore: null };
     const shown = page.messages.filter((m) => deps.pairing.mayReadStored(reader, key, m));
     const display = deps.originDisplay?.() ?? { ...DEFAULT_ORIGIN_DISPLAY };
-    const originCtx = { display, selfMachineId: deps.machineId() };
+    const originCtx = { display, selfMachineId: deps.machineId(), agentName: deps.config.projectName ?? 'agent' };
     const rows = shown.map((m) => {
       const row = historyRow(m, (x) => svc!.verify({ ...x, conversationKey: key }), svc!, originCtx);
       const heldFrom = reader === null || isOwnerPerson(reader) ? deps.pairing.heldFrom(key, m) : [];
@@ -1159,7 +1328,7 @@ export function createMobileConversationRouter(deps: MobileConversationRouteDeps
     const readUpTo = unreadReader && unreadOn() ? { readUpTo: unreadOn()!.readUpTo(unreadReader, `app:${key.toLowerCase()}`) } : {};
     // Pinned messages (conversation-pinned-messages) ride on every history answer, so a poll sees new pins.
     const pins = pinsOn() && live ? { pins: pinRowsFor(svc!.store, key, (id) => deps.pairing.mayReadMessageId(reader, key, id)) } : {};
-    if (!pool) { res.json({ conversationKey: key, messages: rows, nextBefore: page.nextBefore, ...readUpTo, ...pins }); return; }
+    if (!pool) { res.json({ conversationKey: key, messages: rows, nextBefore: page.nextBefore, ...readUpTo, ...pins, ...attachmentContext(req, key) }); return; }
     // Pool read (§4.5/§4.8): each machine's page before the same boundary, merged by eventId
     // (this machine's row wins). A row only a peer holds is not yet replicated here, so this
     // machine cannot check it: `originVerified: "unknown"`, never the peer's verdict. Never
@@ -1171,7 +1340,7 @@ export function createMobileConversationRouter(deps: MobileConversationRouteDeps
     const peers = deps.pool
       ? await fetchPeers(deps.pool, q, MAX_POOL_BROWSE_BYTES, (body, machineId) => ({
         rows: (Array.isArray(body.messages) ? body.messages.slice(0, limit) : [])
-          .map((r) => sanitizePeerMessage(r, machineId, display))
+          .map((r) => sanitizePeerMessage(r, machineId, display, originCtx.agentName))
           .filter((r): r is Record<string, unknown> => r !== null && isBefore(String(r.at), String(r.eventId))),
         more: typeof body.nextBefore === 'string' && body.nextBefore.length > 0,
       }))
@@ -1237,7 +1406,7 @@ export function createMobileConversationRouter(deps: MobileConversationRouteDeps
         if (e.kind === 'pin' && !svc!.store.getMessageEvent(key, about)) return false;
         return deps.pairing.mayReadMessageId(devicePersonOf(req), key, about);
       }).map((e) => {
-        const { origin: _origin, receipt: _receipt, ingestSeq: _seq, ...rest } = e as typeof e & { origin?: DeviceSignedOrigin; receipt?: MachineReceipt };
+        const { origin: _origin, receipt: _receipt, ingestSeq: _seq, creationContext: _creationContext, ...rest } = e as typeof e & { origin?: DeviceSignedOrigin; receipt?: MachineReceipt; creationContext?: AppCreationContext };
         return {
           ...rest,
           ...(e.kind === 'message' || e.kind === 'media-message' ? (() => {
@@ -1252,6 +1421,7 @@ export function createMobileConversationRouter(deps: MobileConversationRouteDeps
         };
       }),
       cursor: page.cursor,
+      ...attachmentContext(req, key),
     });
   });
 
@@ -1397,3 +1567,13 @@ export function withTelegramMediaForDevice(
   });
 }
 
+
+/** SEC-164: `security.credentialScrub.enabled`, read live from the settings file; unreadable is off. */
+const appCredentialScrubReaders = new Map<string, () => boolean>();
+function appCredentialScrubOn(config: { projectDir?: string } | null | undefined): boolean {
+  const dir = config?.projectDir;
+  if (!dir) return false;
+  let reader = appCredentialScrubReaders.get(dir);
+  if (!reader) { reader = credentialScrubEnabledReader(dir); appCredentialScrubReaders.set(dir, reader); }
+  try { return reader(); } catch { return false; } // @silent-fallback-ok — an unreadable switch is off, as before
+}

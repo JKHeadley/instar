@@ -184,7 +184,10 @@ describe('signed pool reads between machines with different tokens', () => {
     expect((h.body.messages as Array<Record<string, unknown>>).find((m) => m.machine === SERVER)).toMatchObject({ eventId: 'ev-5', messageId: 5, provenance: { source: 'telegram' } });
 
     const status = await a.get('/pool/signed-reads');
-    expect(status.body.signedCapable).toEqual({ [SERVER]: { transcript: true, list: false, historyPool: true } });
+    // lineEpisodes (the line steward's signed read, docs/specs/test-machine-version-self-heal.md) is a
+    // signed-read kind too; this file's stand-in server does not advertise its verb, so it reads false.
+    // It is never a bearer-fallback kind, so bearerFallbackNeededBy below is unchanged.
+    expect(status.body.signedCapable).toEqual({ [SERVER]: { transcript: true, list: false, historyPool: true, lineEpisodes: false } });
     expect(status.body.bearerFallbackNeededBy).toEqual([{ machineId: SERVER, kinds: ['list'] }]);
     expect((status.body.counts as { bearerReads: number }).bearerReads).toBe(0);
   });
@@ -211,6 +214,17 @@ describe('signed pool reads between machines with different tokens', () => {
     expect(a.meshCalls).toHaveLength(1);
     const status = await a.get('/pool/signed-reads');
     expect((status.body.bearerFallbackNeededBy as Array<{ kinds: string[] }>)[0].kinds).toContain('transcript');
+  });
+
+  it('SEC-114: a no-handler answer from a peer seen at a serving version is refused, never a bearer hop', async () => {
+    const server = await servingMachine({ verbs: 'none' });
+    const forged = async () => ({ status: 501, ok: false, reason: 'no-handler' });
+    const a = await askingMachine({ server, peerVersion: '1.3.1800', meshSignedRead: forged });
+    const t = await a.get(`/sessions/echo-remote/transcript?machineId=${SERVER}`);
+    expect(t.status).toBe(502);
+    const counts = (await a.get('/pool/signed-reads')).body.counts as { bearerReads: number; fallbacksRefused: number };
+    expect(counts.bearerReads).toBe(0);
+    expect(counts.fallbacksRefused).toBe(1);
   });
 
   it('claim-unauthorized from a peer advertising the new version is a refusal, never a bearer hop', async () => {
@@ -244,7 +258,7 @@ describe('signed pool reads between machines with different tokens', () => {
     // The default-shape answer did not echo `shape: 'pool'`, so the pool read went by bearer (and was refused).
     expect((h.body.pool as { failed: Array<{ error: string }> }).failed[0].error).toBe('HTTP 401');
     const status = await a.get('/pool/signed-reads');
-    expect(status.body.signedCapable).toEqual({ [SERVER]: { transcript: false, list: false, historyPool: false } });
+    expect(status.body.signedCapable).toEqual({ [SERVER]: { transcript: false, list: false, historyPool: false, lineEpisodes: false } });
     expect(status.body.bearerFallbackNeededBy).toEqual([{ machineId: SERVER, kinds: ['transcript', 'list', 'historyPool'] }]);
   });
 
@@ -261,7 +275,7 @@ describe('signed pool reads between machines with different tokens', () => {
     await a.get(`/telegram/topics/${TOPIC}/messages?scope=pool&limit=50`);
     await a.get(`/sessions/echo-remote/transcript?machineId=${SERVER}`);
     const status = await a.get('/pool/signed-reads');
-    expect((status.body.signedCapable as Record<string, Record<string, boolean>>)[SERVER]).toEqual({ transcript: false, list: false, historyPool: true });
+    expect((status.body.signedCapable as Record<string, Record<string, boolean>>)[SERVER]).toEqual({ transcript: false, list: false, historyPool: true, lineEpisodes: false });
     expect(status.body.bearerFallbackNeededBy).toEqual([{ machineId: SERVER, kinds: ['transcript', 'list'] }]);
   });
 

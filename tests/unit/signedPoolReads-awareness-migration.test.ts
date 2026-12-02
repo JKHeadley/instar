@@ -67,14 +67,14 @@ describe('bearer fallback only on the named reasons', () => {
     expect(signedCalls).toBe(1);
     await read('1.3.1701');
     expect(signedCalls).toBe(2);
-    expect(cap.status(['m1']).counts).toEqual({ signedReads: 0, bearerReads: 3, failuresNotDowngraded: 1 });
+    expect(cap.status(['m1']).counts).toEqual({ signedReads: 0, bearerReads: 3, failuresNotDowngraded: 1, fallbacksRefused: 0 });
     expect(cap.bearerFallbackNeededBy(['m1'])).toEqual([{ machineId: 'm1', kinds: ['transcript', 'list', 'historyPool'] }]);
   });
   it('signed capability is per kind', async () => {
     const cap = new SignedReadCapability();
     await signedThenBearer({ machineId: 'm2', kind: 'historyPool', peerVersion: '1.3.1740', capability: cap,
       signed: async () => ({ status: 200, ok: true, result: { ok: true, shape: 'pool' } }), accept: (r) => r, bearer: null });
-    expect(cap.signedCapable('m2')).toEqual({ transcript: false, list: false, historyPool: true });
+    expect(cap.signedCapable('m2')).toEqual({ transcript: false, list: false, historyPool: true, lineEpisodes: false });
     expect(cap.bearerFallbackNeededBy(['m2'])).toEqual([{ machineId: 'm2', kinds: ['transcript', 'list'] }]);
   });
 });

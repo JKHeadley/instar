@@ -6,7 +6,7 @@ import { docpageString as serverString, DOCPAGE_OPS } from '../../src/documents/
 import { canonicalJson as serverCanonical } from '../../src/documents/chain.js';
 import { blobHash } from '../../src/documents/blobs.js';
 import { commentKeysHashOf } from '../../src/documents/service.js';
-import { renderTree } from '../../src/documents/render.js';
+import { renderPageTree, renderTree } from '../../src/documents/render.js';
 import { projectText } from '../../src/documents/projection.js';
 
 const sha = async (s: string) => crypto.createHash('sha256').update(s, 'utf8').digest('hex');
@@ -93,6 +93,35 @@ describe('selection → projection offsets', () => {
     expect(m.projectionOf(blocks)).toBe(text);
   });
 
+  it('quotes the final word at its server offset when settings are hidden', () => {
+    const markdown = '---\ntitle: Internal note\n---\n\n# Plan\n\nWe ship the viewer on Friday';
+    const visible = renderPageTree(markdown);
+    const browserText = m.projectionOf(visible);
+    const final = visible.at(-1)!;
+    const lengths = final.runs.map(run => run.text.length);
+    const word = 'Friday';
+    const start = m.pointOffset(final.start, lengths, 0, lengths[0] - word.length);
+    const end = m.pointOffset(final.start, lengths, lengths.length, 0);
+    const selection = m.normalizeSelection(start, end, browserText);
+    expect(selection).toEqual({ start, end });
+    expect(browserText.slice(start, end)).toBe(word);
+    expect(projectText(markdown).text.slice(start, end)).toBe(word);
+    expect(browserText).not.toContain('Internal note');
+  });
+
+  it('clips a comment across the hidden boundary to its visible words', () => {
+    const visible = renderPageTree('---\ntitle: Internal note\n---\n\n# Article\n\nBody');
+    const first = visible[0];
+    const hits = m.segmentBlock(first, [
+      { key: 'hidden', start: 0, end: first.start - 1 },
+      { key: 'crossing', start: first.start - 2, end: first.start + 3 },
+    ]);
+    expect(hits.map(piece => [piece.text, piece.keys])).toEqual([
+      ['Art', ['crossing']],
+      ['icle', []],
+    ]);
+  });
+
   it('maps a point inside a run', () => {
     const p = blocks[1];
     const lens = p.runs.map((r) => r.text.length);
@@ -133,7 +162,7 @@ describe('selection → projection offsets', () => {
     expect(pieces[0].keys).toEqual([]);
   });
 
-  it('highlights only on the latest version and only placed open comments', () => {
+  it('highlights placed open comments on whichever version is being read', () => {
     const comments = [
       { key: 'a', start: 1, end: 3, resolved: false, anchorState: 'ok' },
       { key: 'b', start: 1, end: 3, resolved: true, anchorState: 'ok' },
@@ -141,7 +170,8 @@ describe('selection → projection offsets', () => {
       { key: 'd', start: 4, end: 9, resolved: false, anchorState: 'edited' },
     ];
     expect(m.highlightRanges({ version: { latest: true }, comments }).map((r) => r.key)).toEqual(['a', 'd']);
-    expect(m.highlightRanges({ version: { latest: false }, comments })).toEqual([]);
+    expect(m.highlightRanges({ version: { latest: false }, comments }).map((r) => r.key)).toEqual(['a', 'd']);
+    expect(m.highlightRanges({ version: null, comments })).toEqual([]);
   });
 
   it('numbers ordered items per level', () => {
@@ -181,7 +211,15 @@ describe('links, location and words', () => {
     expect(m.canSend(page)).toBe(false);
     page.comments.push({ key: 'c', mine: true, resolved: false, sent: false });
     expect(m.canSend(page)).toBe(true);
+    const batch = { batchId: '1795890000000-1aaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee', keys: 'same', messageSent: true };
+    expect(m.commentSendRetry(JSON.stringify(batch), 'same')).toEqual({ batch, unreadable: false });
+    expect(m.commentSendRetry(JSON.stringify(batch), 'new')).toEqual({ batch: null, unreadable: false });
+    expect(m.commentSendRetry('{', 'same')).toEqual({ batch: null, unreadable: true });
+    expect(m.commentSendRetry(null, 'same')).toEqual({ batch: null, unreadable: false });
     expect(m.unsentMine(page).map((c) => c.key)).toEqual(['c']);
+    expect(m.commentSendStatus(page)).toEqual({ count: 1, sent: false, words: '1 new comment' });
+    const confirmed = { ...page, comments: page.comments.map(c => c.key === 'c' ? { ...c, sent: true } : c) };
+    expect(m.commentSendStatus(confirmed)).toEqual({ count: 0, sent: true, words: '0 new comments' });
     expect(m.canSend({ ...page, primary: { sendPath: null, primaryRow: 'A:1' } })).toBe(false);
     // The conversation was removed (bug 3): Send is off even with a stale send path.
     expect(m.canSend({ ...page, primary: { ref: null, removed: true, sendPath: '/mobile/chat/7', primaryRow: 'A:1' } })).toBe(false);
@@ -204,6 +242,12 @@ describe('links, location and words', () => {
     expect(m.anchorNote('edited')).toBe('The passage changed since this comment');
     expect(m.anchorNote('orphaned')).toBe('The passage this comment was on was removed');
     expect(m.anchorNote('ok')).toBeNull();
+    const page = { version: { id: 'v2' } };
+    const fromV1 = { onVersion: 'v1', onVersionLabel: 1 };
+    expect(m.anchorNote('ok', { onVersion: 'v2', onVersionLabel: 2 }, page)).toBeNull();
+    expect(m.anchorNote('ok', fromV1, page)).toBe('Made on version 1');
+    expect(m.anchorNote('edited', fromV1, page)).toBe('Made on version 1. The passage changed since this comment');
+    expect(m.anchorNote('orphaned', fromV1, page)).toBe("Made on version 1. This passage isn't in the version you're reading");
   });
 
   it('turns errors into plain words, never raw codes', () => {
@@ -313,5 +357,35 @@ describe('the decision panel (document-decisions §3.3)', () => {
     expect(m.phoneAskWords('no-phone')).toMatch(/Pair your phone/);
     expect(m.phoneAskWords('unavailable')).toMatch(/Open this document in the Instar app/);
     expect(m.decisionPollDelays().reduce((a: number, b: number) => a + b, 0)).toBeLessThanOrEqual(600_000);
+  });
+});
+
+describe('joining a computer from a team invite (member-browser-any-computer)', async () => {
+  const { joinConfirmString, joinForgetString } = await import('../../src/server/documentJoinRoutes.js');
+  it('parses the join fragment: a 22-character code, an optional document id, nothing else', () => {
+    const code = 'A'.repeat(22);
+    expect(m.parseJoinFragment(`#v=1&c=${code}`)).toEqual({ code, docId: null });
+    const doc = crypto.randomUUID();
+    expect(m.parseJoinFragment(`#v=1&c=${code}&d=${doc}`)).toEqual({ code, docId: doc });
+    expect(m.parseJoinFragment(`#v=1&c=${code}&d=not-a-doc`)).toEqual({ code, docId: null });
+    expect(m.parseJoinFragment(`#v=2&c=${code}`)).toBeNull();
+    expect(m.parseJoinFragment('#v=1&c=short')).toBeNull();
+    expect(m.parseJoinFragment('')).toBeNull();
+  });
+  it('signs exactly what the server verifies', () => {
+    expect(m.joinConfirmString({ deviceId: 'd', host: 'Echo.Example.dev', timeMs: '1', code: '123456' })).toBe(joinConfirmString('d', 'echo.example.dev', '1', '123456'));
+    expect(m.joinForgetString({ deviceId: 'd', host: 'Echo.Example.dev', timeMs: '1' })).toBe(joinForgetString('d', 'echo.example.dev', '1'));
+  });
+  it('cleans a typed code, and words refusals plainly', () => {
+    expect(m.cleanJoinCode('123 456')).toBe('123456');
+    expect(m.cleanJoinCode('12345')).toBeNull();
+    expect(m.joinErrorWords(403, { error: 'wrong-code', attemptsLeft: 1 }, 'Justin')).toBe('That code isn\'t right. One try left.');
+    expect(m.joinErrorWords(403, null, 'Justin')).toContain('Ask Justin for a new link');
+    expect(m.joinErrorWords(409, { detail: 'Your agent is finishing an update on echo-laptop. Try this link again later.' }, 'Justin')).toContain('echo-laptop');
+  });
+  it('shows the end line only in the last 7 days', () => {
+    const now = Date.parse('2026-11-20T12:00:00Z');
+    expect(m.computerEndLine(new Date(now + 10 * 86_400_000).toISOString(), 'Justin', now)).toBeNull();
+    expect(m.computerEndLine(new Date(now + 3 * 86_400_000).toISOString(), 'Justin', now)).toMatch(/ask Justin for a new link\.$/);
   });
 });

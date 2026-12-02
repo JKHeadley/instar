@@ -28,10 +28,12 @@
  * routing decides claude-vs-codex first; this decides WHICH Claude path).
  */
 
+import { CLAUDE_CODE_FRAMEWORK } from './frameworkFacts.js';
 import type { IntelligenceProvider, IntelligenceOptions } from './types.js';
 import { decideSdkVsSubscription } from '../providers/costAwareRouting.js';
 import type { AgentSdkCreditSnapshot } from '../providers/primitives/observability/usageMeterProvider.js';
 import type { AccountUseDecision } from './AccountFollowMeSpendSlice.js';
+import { describeFailureSafely } from './safeErrorDetail.js';
 
 export type SubscriptionPathMode = 'auto' | 'force';
 
@@ -87,6 +89,7 @@ export interface AnthropicSubscriptionRouterOptions {
 const DEFAULT_SAFETY_MARGIN_FRACTION = 0.1;
 
 export class AnthropicSubscriptionRouter implements IntelligenceProvider {
+  readonly frameworkId = CLAUDE_CODE_FRAMEWORK;
   private readonly opts: AnthropicSubscriptionRouterOptions;
   private readonly safetyMarginFraction: number;
 
@@ -145,11 +148,17 @@ export class AnthropicSubscriptionRouter implements IntelligenceProvider {
       // @silent-fallback-ok — auto-mode cross-path fallback is the Rule-1
       // contract; the failure is reported via onDegrade (DegradationReporter
       // at the server wiring), and a fallback failure re-throws loudly.
-      const reason = err instanceof Error ? err.message : String(err);
+      //
+      // The reason is a fixed description (error class from llmErrorClass, exit code, signal,
+      // timeout flag), never the error's text: a failed `tmux send-keys -l` or `claude -p` repeats
+      // its whole command line, which is the prompt, and onDegrade becomes a DegradationReporter
+      // report that leaves the machine as feedback. The thrown error itself is untouched for the
+      // fallback path and any caller that reads it.
+      const reason = describeFailureSafely(err);
       this.opts.onDegrade?.({ from: primaryLabel, to: fallbackLabel, reason, component });
       this.opts.onRoute?.({
         path: fallbackLabel,
-        reason: `fallback-after-primary-failure: ${reason.slice(0, 200)}`,
+        reason: `fallback-after-primary-failure: ${reason}`,
         component,
       });
       if (fallbackLabel === 'subscription-pool') this.consultSliceForSubscription(options, component);

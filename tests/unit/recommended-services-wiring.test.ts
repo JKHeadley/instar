@@ -17,8 +17,10 @@ describe('recommended services wiring', () => {
   it('the server registers, enables, ingests and passes the ledger', () => {
     const server = read('src/commands/server.ts');
     expect(server).toContain('replicatedKindRegistry.register(RECOMMENDED_SERVICES_KIND_REGISTRATION)');
-    expect(server).toContain('recommendedServices: { enabled: true }');
-    expect(server).toContain('!!coherenceJournal && _stateSyncStoresBase?.recommendedServices?.enabled !== false');
+    const resolver = read('src/core/resolveStateSyncStores.ts');
+    expect(resolver).toContain('recommendedServices: { enabled: true }');
+    expect(resolver).toContain('!!coherenceJournal && _stateSyncStoresBase?.recommendedServices?.enabled !== false');
+    expect(server.slice(server.indexOf('= resolveFinalStateSyncStores({'), server.indexOf('});', server.indexOf('= resolveFinalStateSyncStores({')))).toContain('_stateSyncStoresBase, coherenceJournal, config');
     expect(server).toContain('Rows written while the journal was off');
     expect(server).toContain('ledger.setReplicating(_stateSyncStoresResolved?.recommendedServices?.enabled === true && config.multiMachine?.coherenceJournal?.replication?.enabled === true)');
     expect(server).toContain("kind === 'recommended-service-record'");
@@ -72,7 +74,7 @@ describe('recommended services wiring', () => {
     expect(routes).toContain("configured: () => telegramWrittenHere ?? readTelegramEntry(ctx.config as unknown as { messaging?: unknown }),");
     expect(routes).toContain('probe: (token, chatId) => probeTelegram(token, chatId),');
     expect(routes).toContain("const entry = { type: 'telegram', enabled: true, config: { token, chatId, pollIntervalMs: 2000, stallTimeoutMinutes: 5 } };");
-    expect(routes).toContain("requestRestart: (reason) => { const r = ctx.requestSupervisedRestart?.(reason, 'recommended-services-telegram'); return r === true; },");
+    expect(routes).toContain("requestRestart: async (reason) => (await ctx.requestSupervisedRestart?.(reason, 'recommended-services-telegram')) === true,");
     // Rollout step 5: the existing-agents switch is read live from the config.
     expect(routes).toContain('existingAgentsEnabled: () => !!ctx.config.recommendedServices?.offers?.existingAgents,');
     // Cloudflare: the real API client, this agent's tunnel block (remembered until the restart), one public read, the planned restart.
@@ -82,7 +84,7 @@ describe('recommended services wiring', () => {
     expect(routes).toContain('cfg.tunnel = restoredTunnelBlock(cfg.tunnel as Record<string, unknown> | undefined, previous);');
     expect(routes).toContain('const tunnelFromConfig = (): TunnelSettings | null => tunnelSettingsFrom(ctx.config.tunnel);');
     expect(routes).toContain('const r = await fetch(`https://${hostname}/health`, { signal: AbortSignal.timeout(8000), redirect: \'manual\' });');
-    expect(routes).toContain("requestRestart: (reason) => { const r = ctx.requestSupervisedRestart?.(reason, 'recommended-services-cloudflare'); return r === true; },");
+    expect(routes).toContain("requestRestart: async (reason) => (await ctx.requestSupervisedRestart?.(reason, 'recommended-services-cloudflare')) === true,");
     // The key route refuses a Cloudflare value the sync could not use, before anything is stored.
     expect(read('src/server/recommendedServiceRoutes.ts')).toContain("if (row.id === 'cloudflare-domain' && !parseCloudflareSecret(value)) {");
     const adapter = fs.readFileSync(path.join(root, 'src/messaging/TelegramAdapter.ts'), 'utf8');

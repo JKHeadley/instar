@@ -46,7 +46,11 @@ async function fixture(erased=false){
  const recovery={newMembership:next,authorization,currentLease:lease,originalCurrentLease:native.originalLease,revalidations,stateTransferReceipts,sourceManifest};const raw={recovery,memberships:[f.membership],operations:records.map(record=>({operation:witness.operation('echo',record.packet.idempotencyKey)!,encryptedSourceBundle:record.encryptedSourceBundle})),erasures:witness.inventory('echo','a'.repeat(43)).erasures,...(erased?{backupAttestations:[witness.checkpointErasure('echo','erase-a').backupAttestation!]}:{}),previousFenceEpoch:1};const request:GraphWitnessBootstrapRequest={...raw,bootstrapSignature:signGraphRecord('graph-witness-bootstrap-v1',graphWitnessBootstrapPayload(raw),f.owner.privateKey)};
  const config={databasePath:path.join(await directory(),'new.sqlite'),witnessId:next.witnessId,failureDomain:next.failureDomain,signingPrivateKey:key.privateKey,enrollments:{echo:{ownerPublicKey:pem(f.owner.publicKey),bearerToken:'replacement-transport-secret'}},installedFailureDomains:['installed'],historicalWitnessPublicKeys:{[f.membership.witnessId]:pem(f.witness.publicKey)},historicalBackupPolicyAuditorPublicKeys:{[f.membership.witnessId]:pem(auditor.publicKey)},now:()=>Date.parse('2026-11-05T08:07:00Z')};
  let runtime:ReturnType<typeof createGraphWitnessServer>;let server:ReturnType<ReturnType<typeof createGraphWitnessServer>['app']['listen']>;let base='';
- async function start(){runtime=createGraphWitnessServer(config);server=runtime.app.listen(0,'127.0.0.1');await new Promise<void>(resolve=>server.once('listening',resolve));base=`http://127.0.0.1:${(server.address() as {port:number}).port}`;}
+ async function start(){runtime=createGraphWitnessServer(config);server=runtime.app.listen(0,'127.0.0.1');
+  // Inventory setup does synchronous work between requests. Close each fixture
+  // connection explicitly so Undici cannot race a server-side idle close.
+  server.maxRequestsPerSocket=1;
+  await new Promise<void>(resolve=>server.once('listening',resolve));base=`http://127.0.0.1:${(server.address() as {port:number}).port}`;}
  async function stop(){await new Promise<void>((resolve,reject)=>server.close(err=>err?reject(err):resolve()));runtime.service.close();}
  await start();cleanups.push(stop);
  const client=()=>new GraphWitnessClient({baseUrl:base,agentId:'echo',bearerToken:config.enrollments.echo.bearerToken,witnessId:next.witnessId,witnessPublicKey:pem(key.publicKey),ownerPublicKey:pem(f.owner.publicKey),expectedFailureDomain:next.failureDomain,historicalWitnessPublicKeys:config.historicalWitnessPublicKeys,allowLoopbackHttpForTests:true});
@@ -64,7 +68,12 @@ describe('bounded witness transfer over actual HTTP',()=>{
   expect((await f.post(`/bootstrap-transfers/${transferId}/chunks/membership/0`,{value:f.request.memberships[0]})).ok).toBe(true);
   const {revalidations,stateTransferReceipts,sourceManifest,...rest}=f.request.recovery;
   expect((await f.post(`/bootstrap-transfers/${transferId}/chunks/control/0`,{value:{...rest,sourceManifest:{...sourceManifest,entries:[]}}})).ok).toBe(true);
-  const corrupt=structuredClone(f.request.operations[0]);corrupt.encryptedSourceBundle!.ciphertext='A'+corrupt.encryptedSourceBundle!.ciphertext.slice(1);
+  // The corruption must change the ciphertext. It used to write 'A' over the first character, which is a
+  // no-op whenever the random ciphertext already starts with 'A' (about 1 run in 64 for base64): the
+  // chunk was then valid and the next line failed. Seven fail-then-pass runs since 11-16 and one final
+  // failure (2026-11-19, where the retry hit it again) trace to this.
+  const corrupt=structuredClone(f.request.operations[0]);{const c=corrupt.encryptedSourceBundle!.ciphertext;corrupt.encryptedSourceBundle!.ciphertext=(c[0]==='A'?'B':'A')+c.slice(1);}
+  expect(corrupt.encryptedSourceBundle!.ciphertext).not.toBe(f.request.operations[0].encryptedSourceBundle!.ciphertext);
   expect((await f.post(`/bootstrap-transfers/${transferId}/chunks/operation/0`,{value:corrupt})).ok).toBe(false);
   expect((await f.post(`/bootstrap-transfers/${transferId}/chunks/operation/0`,{value:f.request.operations[0]})).ok).toBe(true);
   expect((await f.post(`/bootstrap-transfers/${transferId}/finish`,{})).status).toBe(409);

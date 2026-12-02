@@ -6,7 +6,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { NeverSilentStore, type ConversationPlatform } from './NeverSilentStore.js';
-import { NeverSilentWatcher, parseAskCallback, type NeverSilentConfig, type SessionFacts } from './NeverSilentWatcher.js';
+import { NeverSilentWatcher, parseAskCallback, type NeverSilentConfig, type NoticeUndelivered, type SessionFacts } from './NeverSilentWatcher.js';
 import { ConversationSilenceJudge, type RefereeRoute } from './ConversationSilenceJudge.js';
 import { ENGINE_LOGIN_READERS } from '../../providers/adapters/engineSessionHooks.js';
 import type { IntelligenceFramework } from '../../core/intelligenceProviderFactory.js';
@@ -45,7 +45,9 @@ export interface NeverSilentWiringInput {
   // pool
   poolAccounts: () => PoolAccountLike[];
   loginCheck: (accountId: string) => string | null;
-  observeLoginExpired: (configHome: string, tmuxSession: string) => Promise<string | void>;
+  observeLoginExpired: (configHome: string, tmuxSession: string) => Promise<string | void | { reason: string; probe?: 'ok' | 'refused' | 'pending' | 'inconclusive' }>;
+  /** Spec stale-process-login-expired: is an in-place refresh in progress or still possible for this session? */
+  inPlaceRefreshPossible?: (tmuxSession: string, accountId: string | null) => boolean;
   repairStarted: (accountId: string | null) => boolean;
   swap: (session: SessionFacts) => Promise<{ swapped: boolean; reason?: string }>;
   // topic profile (Telegram topics only)
@@ -57,8 +59,8 @@ export interface NeverSilentWiringInput {
   /** A referee provider for an engine (built once per engine by the caller), or null when that engine has none. */
   refereeFor: (framework: string) => IntelligenceProvider | null;
   // notices
-  sendTelegramNotice: (topicId: number, text: string, inboundMessageId: string, button?: { text: string; data: string }) => Promise<string | null>;
-  sendSlackNotice: (channelId: string, text: string) => Promise<string | null>;
+  sendTelegramNotice: (topicId: number, text: string, inboundMessageId: string, button?: { text: string; data: string }) => Promise<string | null | NoticeUndelivered>;
+  sendSlackNotice: (channelId: string, text: string) => Promise<string | null | NoticeUndelivered>;
   /** Shared feature-evidence log (the maturation ladder reads it). */
   evidence?: (kind: 'fired' | 'error', reason: string, context: Record<string, unknown>) => void;
   now?: () => number;
@@ -157,6 +159,7 @@ export function buildNeverSilent(input: NeverSilentWiringInput): NeverSilentWiri
       return !!p?.framework && (!by.startsWith('system:') || by.startsWith(NEVER_SILENT_RESTORED_PIN_PREFIX));
     },
     observeLoginExpired: input.observeLoginExpired,
+    ...(input.inPlaceRefreshPossible ? { inPlaceRefreshPossible: input.inPlaceRefreshPossible } : {}),
     swap: input.swap,
     applyFallback: async (platform, key, target, by, text) => {
       if (platform !== 'telegram') return { ok: false, from: null, fromUpdatedBy: null, reason: 'engine moves need a Telegram topic' };

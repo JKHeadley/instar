@@ -468,8 +468,8 @@ describe('propose-confirm echo (§10.1 — server-rendered, split named)', () =>
     const echo = h.surface.renderProposalEcho(23, { framework: 'codex-cli', thinkingMode: 'high' });
     expect(echo.ok).toBe(true);
     if (echo.ok) {
-      expect(echo.echo).toContain('framework → codex-cli: switches now (live)');
-      expect(echo.echo).toContain("thinkingMode → high: refused — the thinkingMode control isn't enabled");
+      expect(echo.echo).toContain('Use Codex for this conversation.');
+      expect(echo.echo).toContain('Thinking level: high cannot be applied because this setting is not enabled.');
     }
   });
 
@@ -477,7 +477,7 @@ describe('propose-confirm echo (§10.1 — server-rendered, split named)', () =>
     const h = harness(DEV_REGIME);
     const echo = h.surface.renderProposalEcho(23, { thinkingMode: 'high' });
     expect(echo.ok).toBe(true);
-    if (echo.ok) expect(echo.echo).toContain('recorded as a dry-run intent');
+    if (echo.ok) expect(echo.echo).toContain('recorded for preview only');
   });
 
   it('refuses an invalid proposal at propose time (never armed)', () => {
@@ -536,5 +536,79 @@ describe('model undo and recovery leave cosmetic preferences independent', () =>
     expect(h.store.resolve(42)?.model).toBe('sonnet'); expect(h.store.resolve(42)?.messageOriginDisplay).toEqual({ enabled: false });
     await h.surface.clear({ topicKey: 42, principal: OPERATOR, origin: 'http' });
     expect(h.store.resolve(42)?.model).toBeNull(); expect(h.store.resolve(42)?.messageOriginDisplay).toEqual({ enabled: false });
+  });
+});
+
+describe('identity-security-creation-provenance v5: a change the owner confirmed in another conversation', () => {
+  it('an operator write to an UNBOUND topic is accepted only with crossTopicConfirm, and the accepted audit names the source', async () => {
+    const h = harness({ enabled: true, dryRun: false }, { boundUid: null });
+    const refused = await h.surface.applyWrite({ topicKey: 24, patch: { framework: 'codex-cli' }, principal: OPERATOR, origin: 'propose-confirm' });
+    expect(refused.ok).toBe(false);
+    expect(refused.refusal?.reason).toBe('no-bound-operator');
+    const ok = await h.surface.applyWrite({ topicKey: 24, patch: { model: 'opus' }, principal: OPERATOR, origin: 'propose-confirm', crossTopicConfirm: { sourceTopicId: 130715 } });
+    expect(ok.ok, JSON.stringify(ok)).toBe(true);
+    const framework = await h.surface.applyWrite({ topicKey: 24, patch: { framework: 'codex-cli' }, principal: OPERATOR, origin: 'propose-confirm', crossTopicConfirm: { sourceTopicId: 130715 } });
+    expect(framework.ok, JSON.stringify(framework)).toBe(true);
+    expect(h.store.resolve(24)?.framework).toBe('codex-cli');
+    expect(h.store.resolve(24)?.updatedBy).toBe('telegram:777');
+    expect(h.respawns).toEqual(['24']);
+    const outside = await h.surface.applyWrite({ topicKey: 24, patch: { escalationOverride: 'suppress' }, principal: OPERATOR, origin: 'propose-confirm', crossTopicConfirm: { sourceTopicId: 130715 } });
+    expect(outside.refusal?.reason).toBe('cross-topic-field');
+    expect(h.audits.some(a => a.outcome === 'accepted' && a.authorizedBy === 'owner-confirmed-in:130715')).toBe(true);
+  });
+  it('a topic bound to SOMEONE ELSE still refuses, crossTopicConfirm or not', async () => {
+    const h = harness(FLEET_REGIME, { boundUid: '7000001' });
+    const r = await h.surface.applyWrite({ topicKey: 24, patch: { framework: 'codex-cli' }, principal: OPERATOR, origin: 'propose-confirm', crossTopicConfirm: { sourceTopicId: 130715 } });
+    expect(r.ok).toBe(false);
+    expect(r.refusal?.reason).toBe('not-bound-operator');
+    expect(h.store.resolve(24)).toBeNull();
+    expect(h.respawns).toEqual([]);
+  });
+  it('a non-Telegram key never takes the cross-conversation path', async () => {
+    const h = harness(FLEET_REGIME, { boundUid: null });
+    const r = await h.surface.applyWrite({ topicKey: 'app:abc', patch: { model: 'opus' }, principal: OPERATOR, origin: 'propose-confirm', crossTopicConfirm: { sourceTopicId: 130715 } });
+    expect(r.ok).toBe(false);
+  });
+  it('the token principal is unchanged: an unbound topic still refuses an agent-token write', async () => {
+    const h = harness(FLEET_REGIME, { boundUid: null });
+    const r = await h.surface.applyWrite({ topicKey: 24, patch: { framework: 'codex-cli' }, principal: { kind: 'token' }, origin: 'http' });
+    expect(r.refusal?.reason).toBe('no-bound-operator');
+  });
+});
+
+
+describe('confirmed identified proposals', () => {
+  it('rejects a consequence change under the lock before either live or shadow fields land', async () => {
+    const h = harness({ ...DEV_REGIME }); const patch = { framework: 'codex-cli', thinkingMode: 'high' };
+    const echo = h.surface.renderProposalEcho('23', patch, 'Scaling'); if (!echo.ok) throw new Error('echo');
+    let release!: () => void; let entered!: () => void;
+    const ready = new Promise<void>(r => { entered = r; });
+    const locked = h.store.withTopicLock('23', async () => { entered(); await new Promise<void>(r => { release = r; }); });
+    await ready;
+    const write = h.surface.applyWrite({ topicKey: '23', patch, principal: OPERATOR, origin: 'propose-confirm',
+      confirmation: { echo: echo.echo, name: 'Scaling', eligible: () => true }, discloseInReply: true });
+    h.regime.dryRun = false; release(); await locked;
+    const result = await write;
+    expect(result.refusal?.reason).toBe('proposal-changed'); expect(h.store.resolve('23')).toBeNull();
+    expect(h.store.get('23')?.intendedProfile ?? null).toBeNull(); expect(h.respawns).toEqual([]);
+  });
+  it('saves confirmed mixed live and preview fields in the same durable state', async () => {
+    const h = harness({ ...DEV_REGIME }); const patch = { framework: 'codex-cli', thinkingMode: 'high' };
+    const echo = h.surface.renderProposalEcho('23', patch, 'Scaling'); if (!echo.ok) throw new Error('echo');
+    const result = await h.surface.applyWrite({ topicKey: '23', patch, principal: OPERATOR, origin: 'propose-confirm',
+      confirmation: { echo: echo.echo, name: 'Scaling', eligible: () => true }, discloseInReply: true });
+    expect(result.ok).toBe(true);
+    const reloaded = new TopicProfileStore({ stateFilePath: path.join(tmpDir, 'state', 'topic-profiles.json'), isDryRun: () => true });
+    expect(reloaded.resolve('23')?.framework).toBe('codex-cli');
+    expect(reloaded.get('23')?.intendedProfile?.fields.thinkingMode).toBe('high');
+  });
+  it('reports saved settings separately when ownership changes during flush and skips runtime', async () => {
+    const h = harness({ ...FLEET_REGIME }); const patch = { framework: 'codex-cli' };
+    const echo = h.surface.renderProposalEcho('23', patch, 'Scaling'); if (!echo.ok) throw new Error('echo');
+    let checks = 0;
+    const result = await h.surface.applyWrite({ topicKey: '23', patch, principal: OPERATOR, origin: 'propose-confirm',
+      confirmation: { echo: echo.echo, name: 'Scaling', eligible: () => ++checks === 1 }, discloseInReply: true });
+    expect(result.ok).toBe(true); expect(result.reply).toContain('settings were saved');
+    expect(h.store.resolve('23')?.framework).toBe('codex-cli'); expect(h.respawns).toEqual([]);
   });
 });

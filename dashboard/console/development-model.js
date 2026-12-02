@@ -369,10 +369,20 @@ const EXECUTOR_WORDS = {
   'publish-fork-unset': 'waiting: no fork is set to publish fixes from, so no new attempts start', 'not-canonical-owner': 'runs on another machine', 'not-checked-yet': 'not checked yet',
 };
 
+/** A fix whose pull request is open and whose current head did not fail its independent review (a failed one is closed and reworked by the fix worker after its grace period, so it is not offered for approval). */
+const openFix = (i) => !!i && (i.executionState === 'pr-open' || i.executionState === 'spec-pr-open') && i.reviewFailed !== true;
+const githubLink = (l) => typeof l === 'string' && /^https:\/\/github\.com\//.test(l);
+
+/** Open fixes whose GitHub link is not known yet (the fix worker has not read the repository since a restart): "could not check", never "nothing waiting". */
+export function fixesWithoutLink(queue) {
+  const items = queue && Array.isArray(queue.items) ? queue.items : [];
+  return items.filter((i) => openFix(i) && !githubLink(i.prLink));
+}
+
 /** Fixes whose pull request waits for the operator's GitHub approval (same rule as the legacy headline). */
 export function fixesAwaitingReview(queue) {
   const items = queue && Array.isArray(queue.items) ? queue.items : [];
-  return items.filter((i) => (i.executionState === 'pr-open' || i.executionState === 'spec-pr-open') && typeof i.prLink === 'string' && /^https:\/\/github\.com\//.test(i.prLink));
+  return items.filter((i) => openFix(i) && githubLink(i.prLink));
 }
 
 /** Where an authority stands, in plain words (an authority "generation" is said as such, never "version"). */
@@ -397,6 +407,8 @@ export function authorityCard(kind, p) {
     envelope: { maxBatch: env.maxBatch, maxTokens: env.maxTokens, maxDailySpendUsd: env.maxDailySpendUsd },
     boundTo: p && p.proposal ? `agent ${p.proposal.agentId} · machine ${p.proposal.ownerMachineId} (epoch ${p.proposal.ownerEpoch}) · model ${p.proposal.modelFamily} via ${p.proposal.provider}` : '',
     approveAction: (p && p.approveAction) || null,
+    // Sent back with the approval so the server binds exactly the model shown here.
+    shownModelFamily: (p && p.proposal && p.proposal.modelFamily) || null,
     approveLabel: p && p.approveAction === 'restore' ? 'Approve (restore)' : 'Approve',
     restoreNote: p && p.approveAction === 'restore' ? 'Restore brings back the last approved limits. To change them, restore first, then save new limits.' : null,
     canSaveLimits: Boolean(p && p.status === 'active' && !p.approveAction && (p.blockers || []).length === 0),
@@ -404,13 +416,54 @@ export function authorityCard(kind, p) {
   };
 }
 
+function consumerPromotionState(proposal) {
+  // A follower can show the owner’s status, but the owner’s PIN may only be sent locally.
+  return proposal?.state === 'pending' && proposal.localAction === false ? 'non-owner' : proposal?.state;
+}
+
+/** The console only surfaces an actionable proposal from the serving drain. */
+function pendingConsumerPromotion(response) {
+  const proposal = sourceState(response) === 'ok' ? response.data : null;
+  if (proposal?.state !== 'pending' || proposal.localAction !== true) return null;
+  const { proposalSetHash, approvedBatchBound, items } = proposal;
+  if (typeof proposalSetHash !== 'string' || !/^[a-f0-9]{64}$/.test(proposalSetHash) ||
+      !Number.isSafeInteger(approvedBatchBound) || approvedBatchBound < 1 || approvedBatchBound > 50 ||
+      !Array.isArray(items) || items.length !== approvedBatchBound) return null;
+  if (!items.every((item) => item && typeof item.workId === 'string' && item.workId.length > 0 &&
+    typeof item.title === 'string' && item.title.length > 0 &&
+    typeof item.priority === 'string' && item.priority.length > 0 &&
+    Number.isSafeInteger(item.reportCount) && item.reportCount > 0) ||
+    new Set(items.map((item) => item.workId)).size !== items.length) return null;
+  return { evidenceHash: proposalSetHash, approvedBatchBound, items };
+}
+
+export function consumerPromotionSummary(batch) {
+  return `Turn on feedback processing. It starts with this batch and can create up to ${plural(batch, 'work item')} per run.`;
+}
+
+const PROMOTION_NOTES = {
+  'configured-simulation': 'Feedback processing is set to practice mode. The agent needs to prepare it for promotion.',
+  'no-work': 'There are no approved feedback items ready for promotion yet.',
+  'non-owner': 'Feedback promotion is available from the machine that runs feedback processing.',
+  restore: 'Feedback promotion will be available once restoration is complete.',
+  unavailable: 'Feedback promotion is currently unavailable.',
+};
+
 /** Everything on this page that is the operator's to do, most important first. */
-export function operatorTodos({ readiness, triageProposal, execute, queue } = {}) {
+export function operatorTodos({ readiness, triageProposal, execute, queue, consumerPromotion } = {}) {
   const todos = [];
   const r = sourceState(readiness) === 'ok' ? readiness.data : null;
   if (pending(r)) todos.push({ kind: 'readiness-authority', action: r.approveAction, sentence: 'Feedback is waiting on one approval from you.', detail: `Approve which model sorts incoming reports.${r.status === 'proposal-only' ? ` It was paused: ${r.pausedBecause || 'a safety brake fired.'}` : r.status === 'revoked' ? ' You turned it off earlier.' : ''}`, button: r.approveAction === 'restore' ? 'Approve (restore)' : 'Approve', proposal: r });
   const t = sourceState(triageProposal) === 'ok' ? triageProposal.data : null;
   if (pending(t)) todos.push({ kind: 'triage-authority', action: t.approveAction, sentence: 'Feedback is waiting on one approval from you.', detail: 'Approve which model decides which reports get fixed.', button: t.approveAction === 'restore' ? 'Approve (restore)' : 'Approve', proposal: t });
+  const promotion = pendingConsumerPromotion(consumerPromotion);
+  if (promotion) todos.push({
+    kind: 'consumer-promotion', sentence: 'Feedback needs your approval to create work items.',
+    detail: consumerPromotion.data.promotionRecord?.requiresReapproval === true
+      ? 'The previous approval needs to be renewed before feedback processing can create work items.'
+      : 'Feedback processing is currently in practice mode.',
+    proposal: promotion,
+  });
   const x = sourceState(execute) === 'ok' ? execute.data : null;
   if (x && x.reason === 'approver-not-independent') todos.push({ kind: 'plan', action: 'accept-approver-dependence', sentence: 'The fix worker needs your one-time OK to run.', detail: 'This agent could approve its own fixes on GitHub, so it waits for you. Every fix still needs your GitHub approval to merge.', button: 'Let it run anyway…' });
   const held = ((x && x.attempts) || []).filter((a) => a.state === 'held' && a.reason === 'needs-review-secret-shape');
@@ -440,7 +493,7 @@ export function progressLine(drain, readiness, now = Date.now()) {
 /** One queue item as a row (severity as a coloured word, state in words). */
 export function queueRow(item) {
   const sev = String(item.severity || 'unrated');
-  const state = EXEC_WORDS[item.executionState] || '';
+  const state = item.reviewFailed === true && (item.executionState === 'pr-open' || item.executionState === 'spec-pr-open') ? 'did not pass its review' : EXEC_WORDS[item.executionState] || '';
   return {
     key: `q:${item.initiativeId || item.rank}`, main: String(item.title || item.clusterId || 'A feedback item').slice(0, 140),
     sub: [`${item.rank}`, sev, state].filter(Boolean).join(' · '), end: item.priority ? `P${item.priority}` : '', tone: SEVERITY_TONE[sev.toLowerCase()] || null,
@@ -459,7 +512,29 @@ export function buildFeedback(res = {}, now = Date.now()) {
   const todoFeeds = ['readiness', 'triageSummary', 'triageProposal', 'execute', 'queue'];
   const allOff = todoFeeds.every((k) => states[k] === 'off');
   const drainOff = states.drain === 'off' || (states.drain === 'ok' && res.drain.data && res.drain.data.posture && res.drain.data.posture.state === 'unavailable');
+  const promotionRead = res.consumerPromotion;
+  const promotionState = consumerPromotionState(promotionRead?.data);
+  const promotionBadRead = promotionRead && ![404, 503].includes(promotionRead.status) && (
+    !promotionRead.ok || (promotionState === 'pending' && !pendingConsumerPromotion(promotionRead)) ||
+    (promotionState !== 'pending' && promotionState !== 'already-live' && !Object.hasOwn(PROMOTION_NOTES, promotionState))
+  );
+  if (promotionBadRead) {
+    states.consumerPromotion = 'failed';
+    names.consumerPromotion = 'the feedback promotion proposal';
+    failed.push('consumerPromotion');
+    todoFeeds.push('consumerPromotion');
+  }
+  // An open fix whose GitHub link is not known yet cannot be offered for approval: say "can't tell", never "nothing".
+  const unlinked = states.queue === 'ok' ? fixesWithoutLink(res.queue.data).length : 0;
+  if (unlinked) {
+    states.fixLinks = 'failed';
+    names.fixLinks = `the GitHub ${unlinked === 1 ? 'link of an open fix' : `links of ${unlinked} open fixes`}`;
+    failed.push('fixLinks');
+    todoFeeds.push('fixLinks');
+  }
   const todos = operatorTodos(res);
+  // `openPrs` is a store count with no per-item review data; fixes whose review failed are taken out using the queue's items.
+  const failedReview = states.queue === 'ok' ? ((res.queue.data && res.queue.data.items) || []).filter((i) => i && (i.executionState === 'pr-open' || i.executionState === 'spec-pr-open') && i.reviewFailed === true).length : 0;
   const progress = progressLine(res.drain, res.readiness, now);
   const summary = states.triageSummary === 'ok' ? (res.triageSummary.data || {}) : null;
   const exec = states.execute === 'ok' ? (res.execute.data || {}) : null;
@@ -470,7 +545,7 @@ export function buildFeedback(res = {}, now = Date.now()) {
   const tiles = [
     // warning-path: row
     { key: 'needs', label: 'Needs you', n: failed.some((k) => todoFeeds.includes(k)) && !todos.length ? 'Can’t tell' : todos.length, tone: todos.length ? 'attn' : failed.length ? 'unknown' : null },
-    { key: 'fixing', label: 'Being fixed', n: exec ? (Number(exec.live) || 0) + (Number(exec.openPrs) || 0) : states.execute === 'off' ? 'off' : 'Can’t tell', tone: exec ? null : states.execute === 'off' ? 'off' : 'unknown', reason: exec ? `${plural(Number(exec.live) || 0, 'attempt')} running, ${plural(Number(exec.openPrs) || 0, 'fix', 'fixes')} waiting for review` : states.execute === 'off' ? 'the fix worker is off on this agent' : reasonOf(res.execute) },
+    { key: 'fixing', label: 'Being fixed', n: exec ? (Number(exec.live) || 0) + (Number(exec.openPrs) || 0) : states.execute === 'off' ? 'off' : 'Can’t tell', tone: exec ? null : states.execute === 'off' ? 'off' : 'unknown', reason: exec ? `${plural(Number(exec.live) || 0, 'attempt')} running, ${plural(Math.max(0, (Number(exec.openPrs) || 0) - failedReview), 'fix', 'fixes')} waiting for review${failedReview ? `, ${plural(failedReview, 'fix', 'fixes')} that did not pass review` : ''}` : states.execute === 'off' ? 'the fix worker is off on this agent' : reasonOf(res.execute) },
     { key: 'sorting', label: 'Waiting to sort', n: waiting === null ? (states.triageSummary === 'off' ? 'off' : 'Can’t tell') : waiting, tone: waiting === null ? (states.triageSummary === 'off' ? 'off' : 'unknown') : null, reason: waiting === null ? (states.triageSummary === 'off' ? 'triage is off on this agent' : reasonOf(res.triageSummary)) : null },
     { key: 'progress', label: 'Progress', n: progress.n, tone: progress.tone === 'ok' ? null : progress.tone, reason: progress.text },
   ];
@@ -482,7 +557,8 @@ export function buildFeedback(res = {}, now = Date.now()) {
   } else if (failed.some((k) => todoFeeds.includes(k))) {
     state = 'cant-tell';
     const k = failed.find((x) => todoFeeds.includes(x));
-    headline = `I can’t tell whether feedback needs you: ${names[k]} didn’t answer (${reasonOf(res[k])}).`; tone = 'muted';
+    headline = k === 'fixLinks' ? `I can’t tell whether feedback needs you: ${names[k]} ${unlinked === 1 ? 'is' : 'are'} not known yet (${unlinked === 1 ? 'it appears' : 'they appear'} once the fix worker reads its repository again).`
+      : `I can’t tell whether feedback needs you: ${names[k]} didn’t answer (${reasonOf(res[k])}).`; tone = 'muted';
     if (todos.length) sub = `${plural(todos.length, 'thing')} that ${todos.length === 1 ? 'does' : 'do'} need you ${todos.length === 1 ? 'is' : 'are'} shown, from the reads that answered.`;
   } else if (todos.length) {
     headline = todos[0].sentence; tone = 'attn';
@@ -492,11 +568,12 @@ export function buildFeedback(res = {}, now = Date.now()) {
     headline = 'Nothing needs you.';
     const bits = [];
     if (counts) bits.push(`${plural(counts.work || 0, 'item')} picked to work on`, `${waiting} waiting to be sorted`);
-    if (exec) bits.push(`${plural(Number(exec.openPrs) || 0, 'fix', 'fixes')} waiting for GitHub approval`);
+    if (exec) bits.push(`${plural(Math.max(0, (Number(exec.openPrs) || 0) - failedReview), 'fix', 'fixes')} waiting for GitHub approval`);
     sub = bits.length ? `Feedback is being sorted and fixed on its own: ${bits.join(', ')}.` : states.readiness === 'ok' && res.readiness.data && res.readiness.data.status === 'none' && (res.readiness.data.blockers || []).length ? `Feedback sorting can’t be set up on this machine yet: ${res.readiness.data.blockers[0]}` : 'Incoming feedback is being sorted on its own.';
   }
 
   const notes = [];
+  if (promotionRead?.ok && Object.hasOwn(PROMOTION_NOTES, promotionState)) notes.push(PROMOTION_NOTES[promotionState]);
   if (summary && summary.quotaPause && summary.quotaPause.at) notes.push('Triage is paused for now: the account serving it is near its usage limit.');
   if (summary && summary.ignoreBrake && summary.ignoreBrake.engaged) notes.push('Ignores are braked: the ignore rate rose sharply, so new ignores are being held.');
   if (states.drain === 'ok' && res.drain.data && res.drain.data.restorePending) notes.push('A failover restore is pending; writes are refused until it is finalized.');
@@ -537,10 +614,11 @@ export function newDecisionRef(prefix = 'console', now = new Date(), rand = Math
 }
 
 /** POST /feedback-factory/readiness-authorities body (create/replace/restore/revoke). An emptied limit means "use the default", never 0. */
-export function readinessAuthorityRequest(action, envelope, pin, operatorDecisionRef) {
+export function readinessAuthorityRequest(action, envelope, pin, operatorDecisionRef, shownModelFamily) {
   const body = { action, pin, operatorDecisionRef };
   if (action === 'create' || action === 'replace') {
     body.useProposal = true;
+    if (shownModelFamily) body.shownModelFamily = shownModelFamily;
     for (const k of ['maxBatch', 'maxTokens', 'maxDailySpendUsd']) {
       const v = String((envelope || {})[k] ?? '').trim();
       if (v !== '') body[k] = Number(v);
@@ -549,10 +627,11 @@ export function readinessAuthorityRequest(action, envelope, pin, operatorDecisio
   return body;
 }
 /** POST /feedback-factory/triage/authority body: the server fills every binding field from its proposal. */
-export function triageAuthorityRequest(action, envelope, pin, operatorDecisionRef) {
+export function triageAuthorityRequest(action, envelope, pin, operatorDecisionRef, shownModelFamily) {
   const body = { action, pin, operatorDecisionRef };
   if (action === 'create' || action === 'replace') {
     body.useProposal = true;
+    if (shownModelFamily) body.shownModelFamily = shownModelFamily;
     for (const k of ['maxBatch', 'maxTokens', 'maxDailySpendUsd']) {
       const v = String((envelope || {})[k] ?? '').trim();
       if (v !== '') body[k] = Number(v);
@@ -609,4 +688,42 @@ export function developmentHeadline({ shipping, feedback, pace } = {}) {
   const allOff = (!shipping || shipping.state === 'off') && (!feedback || feedback.state === 'off');
   if (allOff) return { text: 'Development tools aren’t set up on this machine.', tone: 'muted', sub: 'Shipping and the feedback factory run on a machine with the Instar source checkout.' };
   return { text: 'Nothing here needs you.', tone: 'ok', sub: lines.join(' · ') };
+}
+
+// ── Borrowed machines on the run machine (docs/specs/local-verify-borrowed-slices-count.md, G) ──
+const BORROWED_LANE_WORDS = Object.freeze({ unit: 'quick tests', integration: 'integration tests', e2e: 'end-to-end tests' });
+
+/** One lane's state in plain words. */
+export function borrowedLaneWords(x) {
+  const l = x && typeof x === 'object' ? x : {};
+  if (l.proven === false || !l.evidence) return 'not tried yet (no dry run)';
+  if (l.state === 'counting') return 'its passing results count';
+  if (l.state === 'suspended') return 'paused after many disagreements in one run';
+  if (typeof l.state === 'string' && l.state.startsWith('lapsed')) return 'back to practice after a problem';
+  const ev = l.evidence;
+  const done = ['coverage', 'spread', 'failingDirection', 'checkSlice', 'wrongPassWindow'].filter((k) => ev[k] && ev[k].complete).length;
+  return `practising (${done} of 5 checks met)`;
+}
+
+/**
+ * The run machine's borrowed helpers in plain words: a title, then per helper its lanes, what the
+ * last run sent and it finished, and a dry run in progress. Null when no helper is set up here.
+ */
+export function borrowedSummary(b) {
+  if (!b || typeof b !== 'object' || !b.mode || b.mode === 'off' || !Array.isArray(b.helpers) || b.helpers.length === 0) return null;
+  const rows = b.helpers.filter((h) => h && typeof h.machineId === 'string').map((h) => {
+    const lanes = h.lanes && typeof h.lanes === 'object' ? h.lanes : {};
+    const laneLines = ['unit', 'integration', 'e2e'].map((k) => `${BORROWED_LANE_WORDS[k]}: ${borrowedLaneWords(lanes[k])}`);
+    const lasts = ['unit', 'integration', 'e2e'].map((k) => lanes[k] && lanes[k].lastVerify).filter((x) => x && typeof x.sent === 'number');
+    lasts.sort((a, c) => String(c.at).localeCompare(String(a.at)));
+    const last = lasts[0] ? `Last run: it was given ${plural(lasts[0].sent, 'file')} and finished ${lasts[0].finished}.` : 'It has not been given any work yet.';
+    const intent = h.dryRunIntent && h.dryRunIntent.state;
+    const dry = h.dryRunRunning ? 'A dry run is going on.' : intent === 'requested' ? 'A dry run is waiting to start.' : null;
+    return { machine: h.machineId, lanes: laneLines, last, dry };
+  });
+  return {
+    title: b.mode === 'count' ? 'Borrowed machines help the test line' : 'Borrowed machines practise for the test line',
+    sub: 'Their answers are compared with this machine’s own; a lane counts only after it has proven itself and the line’s session records that decision.',
+    rows,
+  };
 }
