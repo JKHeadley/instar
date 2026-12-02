@@ -18,6 +18,8 @@ import {
   checkThrowawayExpiry,
   classifyLocation,
   decideInitPosture,
+  applyInitPosture,
+  ensureTunnelOff,
   expiredMarkerPath,
   isHomeSandboxed,
   isThrowawayExpired,
@@ -29,6 +31,8 @@ import {
   teardownExpiredThrowaway,
   throwawayStartupDecision,
   withTeardownLock,
+  throwawayFeedbackDecision,
+  isUnderTestDeploys,
 } from '../../src/core/ThrowawayAgentGuard.js';
 import { installAutoStart } from '../../src/commands/setup.js';
 import { takeLastAutoStartRefusal } from '../../src/core/ThrowawayAgentGuard.js';
@@ -184,6 +188,71 @@ describe('init posture', () => {
   it('--expires-in at a normal location records an expiry', () => {
     const p = decideInitPosture({ projectDir: real, interactive: true, expiresIn: '6h', env: { HOME } as NodeJS.ProcessEnv, accountHome: HOME, now });
     expect(p.throwawayAgent?.expiresAt).toBe('2026-10-27T06:00:00.000Z');
+  });
+});
+
+describe('init posture: public tunnel default', () => {
+  const real = path.join(HOME, 'not-a-temp-agent-xyz');
+  const now = new Date('2026-10-27T00:00:00Z');
+  const env = { HOME } as NodeJS.ProcessEnv;
+
+  it('an ordinary agent keeps the tunnel default (no tunnel change recorded)', () => {
+    expect(decideInitPosture({ projectDir: real, interactive: true, env, accountHome: HOME, now }).tunnelOff).toBeUndefined();
+    expect(decideInitPosture({ projectDir: real, interactive: false, env, accountHome: HOME, now }).tunnelOff).toBeUndefined();
+  });
+
+  it('a temp-folder agent, an --expires-in agent and a .instar/test-deploys agent start with the tunnel off', () => {
+    expect(decideInitPosture({ projectDir: path.join(tmp, 'rtcheck'), interactive: true, env, accountHome: HOME, now }).tunnelOff).toBe(true);
+    expect(decideInitPosture({ projectDir: real, interactive: true, expiresIn: '6h', env, accountHome: HOME, now }).tunnelOff).toBe(true);
+    const deploy = path.join(HOME, '.instar', 'test-deploys', 'practice-1');
+    expect(decideInitPosture({ projectDir: deploy, interactive: true, env, accountHome: HOME, now }).tunnelOff).toBe(true);
+  });
+
+  it('the test-as-self skill recipe home (~/.instar/agents/test-as-self-<timestamp>) starts with the tunnel off; a lookalike name does not', () => {
+    const recipe = path.join(HOME, '.instar', 'agents', 'test-as-self-20261129-133000');
+    expect(decideInitPosture({ projectDir: recipe, interactive: true, env, accountHome: HOME, now }).tunnelOff).toBe(true);
+    const lookalike = path.join(HOME, '.instar', 'agents', 'test-as-selfish');
+    expect(decideInitPosture({ projectDir: lookalike, interactive: true, env, accountHome: HOME, now }).tunnelOff).toBeUndefined();
+    // The name alone is not enough: a real agent elsewhere with that basename keeps the default.
+    const elsewhere = path.join(HOME, 'projects', 'test-as-self-2026');
+    expect(decideInitPosture({ projectDir: elsewhere, interactive: true, env, accountHome: HOME, now }).tunnelOff).toBeUndefined();
+  });
+
+  it('--keep only controls lifetime: an ordinary project keeps the default, a recognized test home stays off', () => {
+    expect(decideInitPosture({ projectDir: real, interactive: true, keep: true, env, accountHome: HOME, now }).tunnelOff).toBeUndefined();
+    expect(decideInitPosture({ projectDir: path.join(tmp, 'kept'), interactive: true, keep: true, env, accountHome: HOME, now }).tunnelOff).toBe(true);
+    const deploy = path.join(HOME, '.instar', 'test-deploys', 'kept-1');
+    expect(decideInitPosture({ projectDir: deploy, interactive: true, keep: true, env, accountHome: HOME, now }).tunnelOff).toBe(true);
+  });
+
+  it('applyInitPosture turns an enabled tunnel off, keeps its other fields, and is idempotent', () => {
+    const dir = makeAgent(path.join(tmp, 'tun'), { tunnel: { enabled: true, type: 'quick' } });
+    applyInitPosture(dir, { tunnelOff: true });
+    const cfgPath = path.join(dir, '.instar', 'config.json');
+    expect(JSON.parse(fs.readFileSync(cfgPath, 'utf-8')).tunnel).toEqual({ enabled: false, type: 'quick' });
+    // Idempotent: applying twice leaves the same result.
+    applyInitPosture(dir, { tunnelOff: true });
+    expect(JSON.parse(fs.readFileSync(cfgPath, 'utf-8')).tunnel).toEqual({ enabled: false, type: 'quick' });
+  });
+});
+
+describe('ensureTunnelOff (test-as-self custom targets)', () => {
+  it('turns an enabled tunnel off for a custom target path and keeps other fields', () => {
+    const dir = makeAgent(path.join(tmp, 'custom-target-xyz'), { tunnel: { enabled: true, type: 'quick' }, port: 4999 });
+    ensureTunnelOff(dir);
+    const cfg = JSON.parse(fs.readFileSync(path.join(dir, '.instar', 'config.json'), 'utf-8'));
+    expect(cfg.tunnel).toEqual({ enabled: false, type: 'quick' });
+    expect(cfg.port).toBe(4999);
+  });
+
+  it('also sets it off when the config has no tunnel block', () => {
+    const dir = makeAgent(path.join(tmp, 'no-tunnel-block'));
+    ensureTunnelOff(dir);
+    expect(JSON.parse(fs.readFileSync(path.join(dir, '.instar', 'config.json'), 'utf-8')).tunnel.enabled).toBe(false);
+  });
+
+  it('throws (so the harness stops before spawning the server) when there is no config to verify', () => {
+    expect(() => ensureTunnelOff(path.join(tmp, 'no-such-agent'))).toThrow(/tunnel/);
   });
 });
 
@@ -378,3 +447,28 @@ describe('installAutoStart funnel', () => {
     expect(fs.existsSync(expiredMarkerPath(dir))).toBe(false);
   });
 });
+
+describe('throwawayFeedbackDecision (2026-11-29: a test deploy sent a degradation to the real webhook)', () => {
+  const home = '/Users/someone';
+  it('keeps a real agent home forwarding', () => {
+    expect(throwawayFeedbackDecision({ projectDir: '/Users/someone/.instar/agents/echo', accountHome: home })).toEqual({ off: false, reasons: [] });
+  });
+  it('turns forwarding off for a temp-folder project', () => {
+    expect(throwawayFeedbackDecision({ projectDir: '/private/tmp/x/agent', accountHome: home }).reasons).toContain('project-under-temp');
+  });
+  it('turns forwarding off for a recorded expiring throwaway, but not a keep record', () => {
+    const rec = { createdAt: '2026-11-29T17:17:02Z', expiresAt: '2026-11-29T23:17:02Z' };
+    expect(throwawayFeedbackDecision({ projectDir: '/Users/someone/agents/x', record: rec, accountHome: home }).reasons).toEqual(['recorded']);
+    expect(throwawayFeedbackDecision({ projectDir: '/Users/someone/agents/x', record: { ...rec, keep: true }, accountHome: home }).off).toBe(false);
+  });
+  it('turns forwarding off for a test deploy under .instar/test-deploys/', () => {
+    const d = '/Users/someone/.instar/test-deploys/ls-practice-fold-20261129';
+    expect(isUnderTestDeploys(d)).toBe(true);
+    expect(isUnderTestDeploys('/Users/someone/.instar/test-deploys-archive/x')).toBe(false);
+    expect(throwawayFeedbackDecision({ projectDir: d, accountHome: home }).reasons).toEqual(['test-deploy']);
+  });
+  it('lets an explicit allowOnThrowawayAgent through', () => {
+    expect(throwawayFeedbackDecision({ projectDir: '/private/tmp/x', allowOnThrowawayAgent: true, accountHome: home }).off).toBe(false);
+  });
+});
+
