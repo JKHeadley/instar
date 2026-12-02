@@ -206,9 +206,7 @@ import { MachineIdentityManager } from './MachineIdentity.js';
 import { SourceTreeGuardError } from './SourceTreeGuard.js';
 import { PlaywrightProfileRegistry } from './PlaywrightProfileRegistry.js';
 import { ensureInteractiveReady } from './ensureInteractiveReady.js';
-import { installCodexHooks } from './installCodexHooks.js';
-import { armCodexHooks, makeTmuxTrustDriver } from './codexHookArm.js';
-import { detectCodexPath, detectTmuxPath, standaloneAgentsDir } from './Config.js';
+import { detectCodexPath, standaloneAgentsDir } from './Config.js';
 import { DegradationReporter } from '../monitoring/DegradationReporter.js';
 import {
   MigratorStepEngine,
@@ -8903,61 +8901,11 @@ if [[ "$ACTIVE" != "true" ]]; then`;
       result.errors.push(`doorway-scan-guard.js: ${err instanceof Error ? err.message : String(err)}`);
     }
 
-    // Codex enforcement-hook registration (migration parity): existing Codex
-    // agents get the per-project .codex/hooks.json on update. installCodexHooks
-    // otherwise runs only via init's refreshHooksAndSettings — so without this an
-    // existing Codex agent would receive the updated gate SCRIPTS but never the
-    // registration that makes Codex actually fire them. Idempotent; preserves
-    // any user-added Codex hooks. The referenced gate scripts are written above.
+    // Refresh the built-in hook scripts, but leave the project's Codex hook
+    // registration and trust state alone during update. A single group may
+    // contain both Instar and operator registrations.
     if (this.getEnabledFrameworks().includes('codex-cli')) {
-      try {
-        installCodexHooks(this.config.projectDir);
-        result.upgraded.push('.codex/hooks.json (Codex enforcement-hook registration)');
-        // P0 (codex-full-parity): ARM the just-(re)written hooks so Codex actually runs
-        // them — registration alone leaves them untrusted/dark until a human clicks the
-        // trust prompt (which an autonomous agent can't). Atomic with the rewrite (B2):
-        // the hash changed → trust invalidated → re-arm now. Idempotent: armCodexHooks
-        // skips the spawn when the hooks are already trusted (unchanged), so this only
-        // drives Codex when the hook set actually changed. Fail-soft: a failure is logged,
-        // never aborts the migration. Opt-out: config.codex.autoArmHooks === false.
-        let autoArm = true; // default ON; opt-out via config.codex.autoArmHooks === false
-        try {
-          const cfg = JSON.parse(fs.readFileSync(path.join(this.config.stateDir, 'config.json'), 'utf-8')) as { codex?: { autoArmHooks?: boolean } };
-          if (cfg.codex?.autoArmHooks === false) autoArm = false;
-        } catch { /* default ON */ }
-        // Never spawn a real codex TUI under the test runner (armCodexHooks is unit-tested
-        // directly + live-proven; spawning here during vitest would be a slow side-effect).
-        if (process.env.VITEST) autoArm = false;
-        const codexBinary = detectCodexPath();
-        if (autoArm && codexBinary) {
-          try {
-            const outcome = armCodexHooks({
-              projectDir: this.config.projectDir,
-              trustDriver: makeTmuxTrustDriver({
-                tmuxPath: detectTmuxPath() || 'tmux',
-                codexBinary,
-                model: 'gpt-5.2',
-                // The driver reports whether the arm session was created WITH its
-                // self-destruct (or refused) — without a logger that line is dropped
-                // and "is the source fix working?" is unanswerable from the update log.
-                log: (m) => console.warn(m),
-              }),
-            });
-            result.upgraded.push(`.codex hook auto-arm: ${outcome.status}`);
-            if (outcome.status === 'partial') {
-              result.errors.push(`codex hook auto-arm incomplete: untrusted=${outcome.untrusted.join(',')} disabled=${outcome.disabled.join(',')} — guards may not fire until re-armed`);
-            }
-          } catch (armErr) {
-            result.errors.push(`codex hook auto-arm: ${armErr instanceof Error ? armErr.message : String(armErr)}`);
-          }
-        } else if (autoArm && !codexBinary) {
-          // Not an error — expected on hosts/CI without a codex binary. The guards are
-          // registered; they get armed on a host where codex resolves (or on the next update).
-          result.skipped.push('codex hook auto-arm: no codex binary resolved (guards registered, will arm when codex is available)');
-        }
-      } catch (err) {
-        result.errors.push(`codex hooks: ${err instanceof Error ? err.message : String(err)}`);
-      }
+      result.skipped.push('.codex/hooks.json (project registration skipped during update)');
     }
 
     try {
