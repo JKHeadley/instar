@@ -1,0 +1,28 @@
+{
+  "version": 2,
+  "slug": "update-steps-hard-time-limit",
+  "sessionId": "5bae2dd6-88ca-4f46-8974-67ed17b9ad60",
+  "timestamp": "2026-11-30T03:58:44.732Z",
+  "artifactPath": "upgrades/side-effects/update-steps-hard-time-limit.md",
+  "artifactSha256": "4052920ea9486c8110a264544b51accd3593feb79e8e5f9fba8998a4360721a5",
+  "coveredFiles": [
+    "docs/specs/update-steps-hard-time-limit.eli16.md",
+    "src/core/UpdateChecker.ts",
+    "src/core/deadlineExec.ts",
+    "tests/unit/deadlineExec.test.ts",
+    "upgrades/next/update-steps-hard-time-limit.md",
+    "upgrades/side-effects/update-steps-hard-time-limit.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Enforcement-only change: update commands keep their existing limits but are now stopped by a separate watchdog process that signals the whole process group, and failures name the step and limit. No new decision authority and no change to what an update does when on time; it touches the update path, so it has real-process tests, three fresh-reviewer passes and a revert restores the old behaviour.",
+  "eli16Path": "docs/specs/update-steps-hard-time-limit.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/update-steps-hard-time-limit.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "One-shot, per-command deadline, not a self-triggered loop: the watchdog signals the process group once per command at its limit (SIGTERM then one SIGKILL after a grace period) and is cancelled when the command ends. It adds no retry or re-drive; the existing bounded retry in applyUpdate (3 attempts, fixed delays) is unchanged."
+  }
+}

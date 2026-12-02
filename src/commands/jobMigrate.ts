@@ -177,6 +177,10 @@ function writeManifest(scheduleDir: string, slug: string, origin: 'instar' | 'us
     // Per-job thinking mode (job-launch-intent-record §1): carried as written; the
     // producer self-check below refuses an out-of-enum value by name.
     thinkingMode: entry.thinkingMode !== undefined ? entry.thinkingMode : undefined,
+    // Per-job advisor model (job-advisor-model): carried the same way.
+    advisorModel: entry.advisorModel !== undefined ? entry.advisorModel : undefined,
+    // Per-job Code Mode (job-code-mode): carried the same way.
+    codeMode: entry.codeMode !== undefined ? entry.codeMode : undefined,
   });
   // Producer self-check — fail loud at migrate time, not silently at load.
   validateManifest(manifest, slug);

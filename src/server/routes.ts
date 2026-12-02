@@ -1,4 +1,10 @@
+import { pendingUpdateRestartTarget, readRestartRequestFile } from '../core/restartRequestFile.js';
+import { isStandingRequest, standingRelaySendBranch, standingGateBranch, standingThreadlineHardRestriction, normalizeStandingRequest, STANDING_FP_RE, STANDING_SEND_TOOL_NAMES } from '../threadline/StandingPeerSend.js';
+import { previewOwnerBindingBatch } from '../core/ChiefOfStaffBindingBatch.js';
+import { buildProjectCoverage } from '../core/ChiefOfStaffProjectProgress.js';
+import { isProjectAnchorSourceMessage, isValidProjectAnchor, type ProjectAnchorSourceMessage } from '../core/ProjectAnchorRegistry.js';
 import { ManualQuotaBalance } from '../core/ManualQuotaBalance.js';
+import { promotionMismatchReason, unavailableConsumerPromotionProposal } from '../feedback-factory/drain/consumerPromotionProposal.js';
 import { normalizeCreationParentRef, type AppCreationContext } from '../core/AppCreationContext.js';
 // Governed by (docs/STANDARDS-REGISTRY.md cites this file as enforcement of):
 //   *Recall Over Our Own Material Is by Meaning, Not by Word-Match*
@@ -82,6 +88,17 @@ import { registerWorkBoardRoutes, performOwnerTap, type WorkBoardRouteDeps } fro
 import { answerPhoneCardCreate, phoneCardPrecheck } from './phoneWorkCards.js';
 import { telegramTopicKnown } from '../messaging/telegramTopicKnown.js';
 import { mountProjectsRoutes } from './workProjectsRoutes.js';
+import { mountProjectMomentumRoutes } from './projectMomentumRoutes.js';
+import { mountProjectMomentumWriteRoutes } from './projectMomentumWriteRoutes.js';
+import { foldProjectMomentum } from '../core/ProjectMomentumFold.js';
+import { judgmentsFor } from '../core/MomentumJudgmentFold.js';
+import { MomentumOutageRecorder } from '../core/MomentumOutageRecorder.js';
+import { planSelfJudgment } from '../core/MomentumSelfJudge.js';
+import { checkResultsFor, latestOutageRecord } from '../core/MomentumJudgeService.js';
+import { writeEnvAllowlist } from './projectMomentumChecksRuntime.js';
+import { mountProjectMomentumStopgapRoutes } from './projectMomentumStopgapRoutes.js';
+import { readPurposeReview } from '../core/MomentumPurposeReview.js';
+import { projectMomentumEnabled } from '../core/ProjectMomentumRecords.js';
 import { projectTapPort } from './workProjectActions.js';
 import { isOwnerAppDevice, mountImportedHistoryRoutes } from './importedHistoryRoutes.js';
 import { mountProjectAppsRoutes } from './projectAppsRoutes.js';
@@ -91,6 +108,7 @@ import { isPhoneOnlyCard } from './ProjectAppCustomSource.js';
 import { customProjectAppsEnabled } from './ProjectAppSandbox.js';
 import { projectAppsEnabled } from '../core/ProjectAppStore.js';
 import { projectAppsLog, projectAppsOpens } from './projectAppsLog.js';
+import { createOwnerNeedsSourceProvider } from './ownerNeedsSources.js';
 import { mountNeedsRoutes, NeedsCanary, NEEDS_READ_TIMEOUT_MS, NEEDS_CANARY_INTERVAL_MS, NEEDS_CANARY_FIRST_DELAY_MS, NEEDS_CANARY_READ_TIMEOUT_MS } from './needsRoutes.js';
 import { workBoardEnabled, requestCardId as requestCardIdFor } from '../core/WorkCardStore.js';
 import { resolveWorkBoardSettings } from '../core/WorkBoardService.js';
@@ -108,6 +126,7 @@ import { parseAutoExpiryHold } from '../core/AutoExpiryLedger.js';
 import { getCodexDeviceLimitWiring } from '../core/codexDeviceLimitWiring.js';
 import type { AutoExpiryHold } from '../core/types.js';
 import { registerLocalVerifyRoutes } from '../localVerify/localVerifyRoutes.js';
+import { registerLineStewardRoutes } from '../localVerify/lineSteward/lineStewardRoutes.js';
 import { registerHelperRoutes } from '../localVerify/helper/helperRoutes.js';
 import { cleanMergeHoldReason } from '../localVerify/operatorQueue.js';
 import { getActiveWorkAdmission } from '../core/workAdmission.js';
@@ -150,6 +169,7 @@ import { loadJobsDetailed } from '../scheduler/JobLoader.js';
 import { JobCoverageMonitor } from '../core/JobCoverageMonitor.js';
 import { isLoopbackPeer } from '../core/desktopTransport.js';
 import { DESKTOP_CHECK_FAILED_REASON, desktopProbeUnavailableReason } from '../core/DesktopProbeReadiness.js';
+import { desktopPeerCheckReason } from './desktopPeerRopeFetch.js';
 import { mountTelegramOriginRoutes, sendOriginHoldResponse } from './telegramOriginRoutes.js';
 import { PR_LINK_REPLY_ROUTES, createSelfLoginReader, prLinkReviewMiddleware } from '../messaging/prLinkReviewRequest.js';
 import { createAuthenticatedGhExec } from '../core/githubRuntime.js';
@@ -304,6 +324,8 @@ import {
   describeSubscriptionReloginConfig,
   readOnDiskSubscriptionReloginBlock,
   subscriptionReloginConfigureDigest,
+  subscriptionReloginPoolTargetConfig,
+  prepareSubscriptionReloginPoolTarget,
   validateSubscriptionReloginOperatorInput,
   writeSubscriptionReloginRestartRequest,
   subscriptionReloginFinishRestartDigest,
@@ -373,6 +395,7 @@ import { buildNatureRoutingMap, traceComponent } from '../core/natureRoutingMap.
 import { buildRoutingSpendSummary, buildRoutingSpendCaps, DEFAULT_METERED_CAPS, type SpendGrain } from '../core/routingSpendView.js';
 import { isValidTimeZone } from '../core/RoutingSpendCapsStore.js';
 import { SecretStore } from '../core/SecretStore.js';
+import { durableDropExpired, sweepExpiredDurableDrops } from './secretDropDurable.js';
 import { secretKeyPaths } from '../core/SecretSync.js';
 import {
   PlaywrightProfileRegistry,
@@ -409,7 +432,7 @@ import { PairingInviteTelegram, CALLBACK_PREFIX as PAIRING_CALLBACK_PREFIX, reso
 import { PairingTopicStore } from '../threadline/PairingTopicStore.js';
 import { ConnectEnableController, readConnectEnableStatus } from '../threadline/connectEnable.js';
 import { shouldOwnTelegramPoll } from '../lifeline/telegramPollOwnership.js';
-import { sharedLifelineIngressSecretHolder, readLifelineIngressSecret, LIFELINE_INGRESS_CALLER_HEADER, LIFELINE_INGRESS_CALLER_SERVER_SELF } from '../core/LifelineIngressSecret.js';
+import { lifelineSecretMatches, LIFELINE_SECRET_HEADER, sharedLifelineIngressSecretHolder, readLifelineIngressSecret, LIFELINE_INGRESS_CALLER_HEADER, LIFELINE_INGRESS_CALLER_SERVER_SELF } from '../core/LifelineIngressSecret.js';
 import { TelegramCallbackDedupe } from './TelegramCallbackDedupe.js';
 import { readSessionClocks } from '../core/SessionClockReader.js';
 import { P13_PROTOCOL_VERSION } from '../core/CompletionEvaluator.js';
@@ -440,7 +463,7 @@ import {
 import { GUARD_MANIFEST } from '../monitoring/guardManifest.js';
 import { GuardRegistry } from '../monitoring/GuardRegistry.js';
 import { isPeerUrlAllowedForCredentials, type PeerEndpointKind } from './peerUrlGuard.js';
-import { poolPeerFetch } from './poolPeerFetch.js';
+import { poolPeerFetch, PoolPeerBootingError, isCloudflareEdgeFailure } from './poolPeerFetch.js';
 import { TeamConfinement } from '../users/TeamConfinement.js';
 import { persistDiskTopicSessionBinding, resolveSessionSpawnTopicBinding, resolveTopicSpawnProfile } from './sessionSpawnTopicBinding.js';
 import { acceptedHeavy, classifySpawnRefusal, heavyReservations, previewPlacement, heavyPlacementExecutor, forwardHeavySpawn } from '../core/heavyWorkPlacement.js';
@@ -508,6 +531,7 @@ import { execFile as execFileCb } from 'node:child_process';
 import { promisify } from 'node:util';
 import { SafeGitExecutor } from '../core/SafeGitExecutor.js';
 import { SafeFsExecutor } from '../core/SafeFsExecutor.js';
+import { profileProposalPlacement } from '../core/profileProposalPlacement.js';
 import { TopicCreationProvenanceStore, checkCitation, parseOnBehalfOf, crossTopicEligible, safeConversationName, CROSS_TOPIC_FIELDS, type CitationDeps } from '../core/topicCreationProvenance.js';
 import { StageTransitionWiringError, validateStageTransition } from '../core/StageTransitionValidator.js';
 import { createProductionStageTransitionContext } from '../core/StageTransitionContext.js';
@@ -682,7 +706,7 @@ import type { ExternalOperationGate } from '../core/ExternalOperationGate.js';
 import type { OperationMutability, OperationReversibility } from '../core/ExternalOperationGate.js';
 import type { MessageSentinel } from '../core/MessageSentinel.js';
 import type { AdaptiveTrust } from '../core/AdaptiveTrust.js';
-import { configPatchRaises, isKnownTrustLevel, orgCapRefusal, raiseRefusal, slackRoleRaises, TrustRaiseRefusedError } from '../core/TrustRaiseGuard.js';
+import { APPROVABLE_CONFIG_PATCH_KEYS, configPatchRaises, isKnownTrustLevel, orgCapRefusal, raiseRefusal, slackRoleRaises, TrustRaiseRefusedError } from '../core/TrustRaiseGuard.js';
 import { askSentence } from '../core/trustJourney/admission.js';
 import type { AutonomyProfileManager } from '../core/AutonomyProfileManager.js';
 import type { TrustElevationTracker } from '../core/TrustElevationTracker.js';
@@ -902,6 +926,8 @@ import { INITIATIVE_UPDATE_FIELDS } from '../core/InitiativeTracker.js';
 import { telegramTopicRef, topicRef } from '../messaging/shared/topicRef.js';
 import { peerFingerprintOfPlace } from '../users/peerPlaceAdmission.js';
 import { CODEX_CLI_FRAMEWORK } from '../core/frameworkFacts.js';
+import { SUBSCRIPTION_FRAMEWORKS } from '../core/subscriptionEnums.js';
+import { effectiveFrameworkModelDefaults } from '../core/frameworkModelDefaults.js';
 import { resolveFrameworkBinaryPath } from '../core/frameworkSessionLaunch.js';
 import { codexCliVersionCached, refreshCodexCliVersion } from '../core/codexCapabilities.js';
 import { operatorOnlyPathsInPatch } from '../config/bearerConfigWrite.js';
@@ -1294,7 +1320,7 @@ export function parseTrustChange(raw: unknown): import('../core/trustJourney/Tru
       const patch = c.patch as Record<string, unknown> | undefined;
       if (!patch || typeof patch !== 'object' || Array.isArray(patch)) return null;
       const keys = Object.keys(patch);
-      return keys.length > 0 && keys.every((k) => k === 'externalOperations' || k === 'evolution') && JSON.stringify(patch).length <= 2_000
+      return keys.length > 0 && keys.every((k) => APPROVABLE_CONFIG_PATCH_KEYS.has(k)) && JSON.stringify(patch).length <= 2_000
         ? { kind: 'config-patch', patch } : null;
     }
     case 'slack-role':
@@ -1307,6 +1333,16 @@ export function parseTrustChange(raw: unknown): import('../core/trustJourney/Tru
 }
 
 export interface RouteContext {
+  /** Standing owner-approved Threadline sends (StandingPeerSend). Absent = every standing request is refused. */
+  standingPeerSend?: import('../threadline/StandingPeerSend.js').StandingPeerSendContext | null;
+  requestStartSnapshot?: () => {
+    timeOriginMs: number;
+    entries: Array<{ id: number; route: string; startedMs: number; pool: boolean }>;
+  };
+  plannedRestartLeaseAdmission?: (request: { requestedBy: string; requestedAt: string }) => 'ready' | 'wait' | 'not-applicable';
+
+  ownerNeedsCandidate?: import('./needsRoutes.js').NeedsDeps['ownerCardCandidate'];
+  ownerNeedsWithdrawalJournalFor?: import('./needsRoutes.js').NeedsDeps['withdrawalJournalFor'];
   /** Actual signed post-spawn capture; absent until graph storage is configured. */
   conversationGraphDelegationRuntime?: import('./ConversationGraphDelegationRuntime.js').ConversationGraphDelegationRuntime | null;
   conversationGraphDelegationRemoteRuntime?: import('./ConversationGraphDelegationRemoteRuntime.js').ConversationGraphDelegationRemoteRuntime | null;
@@ -1574,6 +1610,8 @@ export interface RouteContext {
   greenPrAutoMerger: import('../monitoring/GreenPrAutoMerger.js').GreenPrAutoMerger | null;
   /** local-verify (spec local-verify-merge-authority §2); null → routes 503. */
   localVerify?: import('../localVerify/LocalVerifyService.js').LocalVerifyService | null;
+  /** Line Steward (test-machine-version-self-heal A5): fences, skew rows, out-of-line episodes, apply-exact. */
+  lineSteward?: import('../localVerify/lineSteward/lineStewardRoutes.js').LineStewardRouteDeps | null;
   /** The `instar/local-verify` status reconcile loop (local-verify-merge-authority §3); null → GET /local-verify/status 503. */
   localVerifyStatus?: import('../localVerify/StatusReconciler.js').StatusReconciler | null;
   /** Borrowed-machine helper role (docs/specs/local-verify-borrowed-unit-slices.md, B); null/disabled → helper routes 404. */
@@ -2038,6 +2076,8 @@ export interface RouteContext {
     service: import('../feedback-factory/drain/FeedbackDrainService.js').FeedbackDrainService;
     store: import('../feedback-factory/drain/FeedbackDrainStore.js').FeedbackDrainStore;
     promotion: import('../feedback-factory/drain/FeedbackConsumerPromotionStore.js').FeedbackConsumerPromotionStore;
+    /** Current consumer-promotion proposal, derived fresh on every call. */
+    promotionProposal: () => import('../feedback-factory/drain/consumerPromotionProposal.js').PromotionProposal;
     tickProxy: import('../feedback-factory/drain/FeedbackDrainTickProxy.js').FeedbackDrainTickProxy;
     checkpointBackup: (trigger: 'promotion' | 'failover') => void;
     finalizeFailoverRestore: (input: { restoredOwnerAuthorityEpoch: number; operatorDecisionRef: string; snapshotId: string; manifestChecksum: string;
@@ -2105,7 +2145,7 @@ export interface RouteContext {
   desktopTargetSigningKey?: (machineId: string) => string | null;
   /** Other pool machines a pool status read should ask. */
   desktopTargets?: () => string[];
-  desktopProbePeer?: (machineId: string) => Promise<{ machineId: string; label: string; ready: boolean; unavailableReason?: string }>;
+  desktopProbePeer?: (machineId: string) => Promise<{ machineId: string; label: string; ready: boolean; unavailableReason?: string; checkFailure?: string }>;
   /** Guided setup: reachable with desktop off, because it is how desktop comes on. */
   desktopSetupTarget?: import('../core/DesktopSetupTarget.js').DesktopSetupTarget | null;
   desktopSetupPeerCall?: (machineId: string, body: Record<string, unknown>) => Promise<Record<string, unknown>>;
@@ -2189,6 +2229,11 @@ export interface RouteContext {
   /** Disk Steward (docs/specs/disk-steward.md); null when turned off. Read lazily. */
   diskSteward?: (() => DiskStewardRouteDeps | null) | null;
   ownedRepos?: (() => OwnedRepoRouteDeps | null) | null;
+  projectMomentumUnion?: (() => import('../core/ProjectMomentumUnion.js').MomentumUnionRead) | null;
+  projectMomentumWaitCheck?: import('../core/MomentumWaitCheckService.js').MomentumWaitCheckService | null;
+  projectMomentumJudge?: import('../core/MomentumJudgeService.js').MomentumJudgeService | null;
+  projectMomentumChecks?: import('../core/MomentumCheckService.js').MomentumCheckService | null;
+  projectMomentumApplyWake?: ((key: string, plan: import('../core/MomentumStopgapBridge.js').WakeRequestPlan) => { outcome: string }) | null;
   ownerRecord?: (() => OwnerRecordRouteDeps | null) | null;
   /** Work Board (docs/specs/work-board-asks.md): the runtime, null while off. Read lazily. */
   workBoard?: (() => import('../core/WorkBoardRuntime.js').WorkBoardRuntime | null) | null;
@@ -3148,6 +3193,8 @@ export const OPERATOR_ONLY_SESSION_KEYS: ReadonlyArray<string> = [
 
 /** Keys that name JavaScript's object machinery; never valid as config keys (SEC-071). */
 const RESERVED_OBJECT_KEYS = new Set(['__proto__', 'prototype', 'constructor']);
+/** A value in a `monitoring.localVerify` patch that means "delete this key" (used only by the server itself). */
+const LV_PATCH_DELETE = '__instar-lv-delete__';
 
 /** The dotted path of the first reserved key anywhere in a JSON value, or null. */
 export function findReservedObjectKey(value: unknown, prefix = ''): string | null {
@@ -3349,6 +3396,26 @@ export function createRoutes(ctx: RouteContext): Router {
     };
     for (const route of PR_LINK_REPLY_ROUTES) router.use(route.path, prLinkReviewMiddleware(prLinkDeps, route.maxLength));
   }
+  // @write-domain:none — reads current lease evidence and returns an admission verdict.
+  router.post('/internal/planned-restart-lease-admission', (req, res) => {
+    const address = req.socket.remoteAddress;
+    const local = address === '127.0.0.1' || address === '::1' || address === '::ffff:127.0.0.1';
+    if (!local || !lifelineSecretMatches(req.headers[LIFELINE_SECRET_HEADER],
+      sharedLifelineIngressSecretHolder(ctx.config.stateDir).get())) {
+      res.sendStatus(403);
+      return;
+    }
+    const { requestedBy, requestedAt } = req.body ?? {};
+    if (typeof requestedBy !== 'string' || !requestedBy || requestedBy.length > 200 ||
+        typeof requestedAt !== 'string' || requestedAt.length > 40 || !Number.isFinite(Date.parse(requestedAt))) {
+      res.sendStatus(400);
+      return;
+    }
+    res.set('Cache-Control', 'no-store').json({
+      admission: ctx.plannedRestartLeaseAdmission?.({ requestedBy, requestedAt }) ?? 'wait',
+      requestedBy, requestedAt,
+    });
+  });
   mountNotificationRoutes(router, ctx, headers => lifelineIngressGuard.evaluate(headers as import('node:http').IncomingHttpHeaders, 'telegram-forward').verified);
   mountDiskStewardRoutes(router, () => ctx.diskSteward?.() ?? null);
   mountOwnedRepoRoutes(router, () => ctx.ownedRepos?.() ?? null);
@@ -3450,12 +3517,23 @@ export function createRoutes(ctx: RouteContext): Router {
     read: (p) => needsSelfRead(p, NEEDS_CANARY_READ_TIMEOUT_MS),
     notice: (why) => DegradationReporter.getInstance().report({ feature: 'NeedsYou.canary', primary: 'Show everything that needs the person in one list', fallback: 'Each page still shows its own needs; the list may be missing some.', reason: `The Needs-you canary missed twice: ${why}.`, impact: 'The Needs-you list on the console and the apps may be incomplete or failing.' }),
   });
-  setTimeout(() => {
-    void needsCanary.tick();
-    setInterval(() => { void needsCanary.tick(); }, NEEDS_CANARY_INTERVAL_MS).unref();
-  }, NEEDS_CANARY_FIRST_DELAY_MS).unref();
+  const ownerNeedsCandidate = ctx.ownerNeedsCandidate ?? (ctx.config.needsYou?.ownerAdmission?.enabled === true
+    ? createOwnerNeedsSourceProvider(ctx.trustAccountPath) : undefined);
+  // The legacy canary can't inject a typed owner action or negotiate the strict client contract.
+  if (!ownerNeedsCandidate) {
+    setTimeout(() => {
+      void needsCanary.tick();
+      setInterval(() => { void needsCanary.tick(); }, NEEDS_CANARY_INTERVAL_MS).unref();
+    }, NEEDS_CANARY_FIRST_DELAY_MS).unref();
+  }
   mountNeedsRoutes(router, {
-    canary: needsCanary,
+    ownerCardCandidate: ownerNeedsCandidate,
+    withdrawalJournalFor: ctx.ownerNeedsWithdrawalJournalFor,
+    canary: ownerNeedsCandidate ? undefined : needsCanary,
+    appBuildFor: (id) => {
+      const pairing = ctx.mobilePairingService?.devices.get(id);
+      return pairing?.status === 'active' ? pairing.appBuild : undefined;
+    },
     read: (p) => needsSelfRead(p),
     bearerOk: (req) => bearerMatches(req, ctx.config.authToken),
     boardFor: (req) => (workBoardReadAs ? workBoardReadAs(req) : { status: 503, body: { error: 'work-board-starting' } }),
@@ -3480,6 +3558,111 @@ export function createRoutes(ctx: RouteContext): Router {
     ...(ctx.chiefOfStaffLoop ? { checkNow: (key: string, by: 'owner-tap' | 'chief-of-staff') => ctx.chiefOfStaffLoop!.checkNow(key, by) } : {}),
   });
   ctx.projectAppsRuntime?.()?.setWorkInvalidator(_projectsRoute.invalidate);
+  // Project Momentum stopgap routes (§5.3, §7), mounted BEFORE the `:key` routes so `momentum` is never a project key.
+  mountProjectMomentumStopgapRoutes(router, {
+    enabled: () => projectMomentumEnabled(ctx.config),
+    ready: () => !!ctx.projectMomentumApplyWake,
+    bearerOk: (req) => !!ctx.config.authToken && bearerMatches(req, ctx.config.authToken),
+    readUnion: () => (ctx.projectMomentumUnion ? ctx.projectMomentumUnion() : { complete: false, entries: [], reason: 'read-failed' }),
+    intervalMs: 180_000,
+    turnState: async (key) => {
+      const m = /^telegram:(\d+)$/.exec(key);
+      if (!m) return 'unknown';
+      // Only a session on THIS machine can be probed here; one elsewhere (or none) is unknown, never "idle".
+      const s = ctx.sessionManager.listRunningSessions().find((x) => x.telegramTopicId === Number(m[1]));
+      if (!s) return 'unknown';
+      const w = await ctx.sessionManager.checkSessionWorkState(s.tmuxSession);
+      return w === 'idle' ? 'idle' : w === 'working' ? 'running' : 'unknown';
+    },
+    isOwnerPaused: (key) => { if (!ctx.chiefOfStaffLoop) throw new Error('chief-of-staff-unavailable'); return ctx.chiefOfStaffLoop.isOwnerPaused(key); },
+    apply: (key, plan) => (ctx.projectMomentumApplyWake ? ctx.projectMomentumApplyWake(key, plan) : { outcome: 'disabled' }),
+    priorities: ctx.chiefOfStaffLoop ? () => {
+      const reg = ctx.chiefOfStaffLoop!.priorityRegister();
+      return { ...reg, projects: ctx.chiefOfStaffLoop!.projectsSummary().map((p) => ({ conversationKey: p.conversationKey, title: p.title })) };
+    } : undefined,
+    purposeReview: () => readPurposeReview((ctx.liveConfig?.get<string | undefined>('projectMomentum.purposeReview.dir', undefined)) ?? (ctx.config as { projectMomentum?: { purposeReview?: { dir?: string } } }).projectMomentum?.purposeReview?.dir ?? null, Date.now()),
+  });
+  // Project Momentum (docs/specs/project-momentum-registry-additions.md §7): the read-only momentum view, off by default.
+  mountProjectMomentumRoutes(router, {
+    enabled: () => projectMomentumEnabled(ctx.config),
+    syncOn: () => (ctx.config as { multiMachine?: { stateSync?: { projectMomentum?: { enabled?: boolean } } } }).multiMachine?.stateSync?.projectMomentum?.enabled !== false,
+    readUnion: () => (ctx.projectMomentumUnion ? ctx.projectMomentumUnion() : { complete: false, entries: [], reason: 'read-failed' }),
+    waitCheckStatus: () => ctx.projectMomentumWaitCheck?.getStatus() ?? null,
+    // An agent with no auth token configured has no bearer: never hand every caller the neutral view.
+    bearerOk: (req) => !!ctx.config.authToken && bearerMatches(req, ctx.config.authToken),
+  });
+  // Project Momentum write routes (spec §7 Write): the session's own server-minted bind token, bound to its project.
+  mountProjectMomentumWriteRoutes(router, {
+    enabled: () => projectMomentumEnabled(ctx.config),
+    lookups: {
+      verifyBindToken: (token) => (ctx.conversationBindAuth ? ctx.conversationBindAuth.verify(token) : null),
+      runningSession: (tmux) => { const s = ctx.sessionManager.listRunningSessions().find((x) => x.tmuxSession === tmux); return s ? { startedAt: s.startedAt } : null; },
+      conversationKeyForId: (id) => {
+        if (id > 0) return `telegram:${id}`;
+        try {
+          const d = ctx.conversationRegistry?.resolve(id);
+          // The descriptor's `key` is the prefixed `app:<uuid>` form the Chief of Staff binds (its `conversationKey` is the bare uuid).
+          return d && d.platform === 'app' ? d.key : null;
+        } catch { return null; } // @silent-fallback-ok — an unresolved id is not this session's conversation, and the write is refused
+      },
+      bindingFor: (key) => {
+        if (!ctx.chiefOfStaffLoop) throw new Error('chief-of-staff-unavailable');
+        return ctx.chiefOfStaffLoop.bindingSummary(key);
+      },
+    },
+    projectEdges: (key) => {
+      const read = ctx.projectMomentumUnion ? ctx.projectMomentumUnion() : null;
+      if (!read || !read.complete) return null;
+      const view = foldProjectMomentum(key, read.entries);
+      return new Map(view.nodes.map((n) => [n.nodeId, [...n.dependsOn]]));
+    },
+    // Self-judged verdicts (§5.3). The outage is read from the persisted, replicated state on the same complete read,
+    // never from one machine's memory, so every machine sees the same outage and a former lease holder can't act on a stale one.
+    requestCheck: ctx.projectMomentumChecks && ctx.projectMomentumUnion ? (k, nodeId) => {
+      // Only a node in this project's own tree; an unreadable tree refuses (the request is the session's to retry).
+      const read = ctx.projectMomentumUnion!();
+      if (!read.complete || !foldProjectMomentum(k, read.entries).nodes.some((n) => n.nodeId === nodeId)) return false;
+      ctx.projectMomentumChecks!.request(k, nodeId);
+      return true;
+    } : undefined,
+    setEnvAllowlist: ctx.projectMomentumChecks ? (k, names) => writeEnvAllowlist(ctx.config.stateDir, k, names) : undefined,
+    selfJudgment: ctx.projectMomentumUnion ? (conversationKey, sjReq) => {
+      const read = ctx.projectMomentumUnion!();
+      if (!read.complete) throw new Error('momentum-union-incomplete');
+      const now = Date.now();
+      // An open outage counts only while the judge is still probing it: a persisted state older than three probe
+      // intervals means no lease holder is watching, so nothing may be self-judged on it.
+      const outageRec = latestOutageRecord(read.entries);
+      const snap = outageRec && now - outageRec.at <= 15 * 60_000 ? outageRec.snapshot : null;
+      const outage = new MomentumOutageRecorder(undefined, snap ?? undefined);
+      const view = foldProjectMomentum(conversationKey, read.entries, now);
+      const revOf = (id: string) => view.waits.find((w) => w.waitId === id)?.revision ?? null;
+      return planSelfJudgment({
+        // Waits the fold derives (a dependency, a root with nothing runnable) are never self-judged: only the judge looks at them (§3).
+        view: { waits: view.waits.filter((w) => !w.synthetic).map((w) => ({ waitId: w.waitId, revision: w.revision, holds: w.holds })), nodes: view.nodes.map((n) => ({ nodeId: n.nodeId, parentId: n.parentId, checkAccepted: n.checkAccepted, checkAcceptedAt: n.checkAcceptedAt, acceptanceHash: n.acceptanceHash, doneItemId: n.doneItemId })) },
+        req: sjReq,
+        outage,
+        now,
+        waitCheckIntervalMs: 180_000,
+        previous: (waitId) => {
+          const rev = revOf(waitId);
+          const hist = rev ? judgmentsFor(read.entries, conversationKey, waitId, rev, now) : [];
+          const lastJudge = [...hist].reverse().find((j) => !j.selfJudged && !j.couldNotCheck) ?? null;
+          // A renewal is any earlier self-judged keep for this revision under the same outage, expired or not.
+          const selfKeepExists = hist.some((j) => j.selfJudged && j.outageId === (snap?.outageId ?? -1) && Object.values(j.dispositions).some((d) => d === 'blocks'));
+          return { recheckAt: lastJudge?.recheckAt ?? null, selfKeepExists };
+        },
+        checkResults: (nodeId) => checkResultsFor(read.entries, conversationKey, nodeId),
+        // Done items that only the owner can confirm are never self-judged; a done-item mapping isn't read yet, so any mapped item counts as owner-confirmed (the safe side).
+        ownerConfirmsItem: (doneItemId) => !!doneItemId,
+      });
+    } : undefined,
+    emit: (store, recordKey, build) => {
+      if (!ctx.replicatedRecordEmitter) return { outcome: 'disabled' };
+      const r = ctx.replicatedRecordEmitter.emit(store, recordKey, build) as { outcome: string; seq?: number };
+      return { outcome: r.outcome, ...(r.seq !== undefined ? { seq: r.seq } : {}) };
+    },
+  });
   mountProjectAppsRoutes(router, {
     runtime: () => ctx.projectAppsRuntime?.() ?? null,
     enabled: () => projectAppsEnabled(ctx.config),
@@ -6672,6 +6855,9 @@ export function createRoutes(ctx: RouteContext): Router {
       status: isDegraded ? 'degraded' : 'ok',
       uptime: uptimeMs,
       uptimeHuman: formatUptime(uptimeMs),
+      // identity-security piece 3a: devices approve only through the owner record here (the Windows app checks this
+      // before pairing; the agent's own rule is the protection).
+      approverMark: 1,
       degradations: degradations.length,
       ...(llmReliability ? { llmReliability } : {}),
       ...(degradations.length > 0 && {
@@ -6689,6 +6875,9 @@ export function createRoutes(ctx: RouteContext): Router {
     // (`bearerMatches`): byte-identical to the inline check it replaced.
     const isAuthed = bearerMatches(req, ctx.config.authToken);
     if (isAuthed) {
+      if (ctx.config.authToken && ctx.requestStartSnapshot && req.query?.requestStarts === '1') {
+        base.requestStarts = ctx.requestStartSnapshot();
+      }
       const claudeKey = activeClaudeKeyHealth()?.status();
       if (claudeKey) base.claudeKey = claudeKey;
       const claudeUsage = activeUsageLimitWatch()?.status();
@@ -7110,17 +7299,33 @@ export function createRoutes(ctx: RouteContext): Router {
     }
     // A pending UPDATE restart (one naming a targetVersion) already restarts the server, and
     // overwriting it would drop the version and its restart-loop detection. Leave it in place.
-    try {
-      const pending = JSON.parse(fs.readFileSync(path.join(ctx.config.stateDir, 'state', 'restart-requested.json'), 'utf8')) as { targetVersion?: unknown; expiresAt?: unknown };
-      const live = typeof pending.expiresAt !== 'string' || Date.parse(pending.expiresAt) > Date.now();
-      if (live && typeof pending.targetVersion === 'string' && pending.targetVersion) {
-        res.status(202).json({ requested: true, requestedBy, reason, alreadyPending: { kind: 'update', targetVersion: pending.targetVersion }, next: 'An update restart is already pending; it restarts the server and applies your change too.' });
-        return;
+    const pendingUpdate = (): string | null => {
+      const flag = path.join(ctx.config.stateDir, 'state', 'restart-requested.json');
+      try {
+        return pendingUpdateRestartTarget(flag, readRestartRequestFile(flag));
+      } catch (error) {
+        // @silent-fallback-ok: warn here; the writer rechecks the request under the lock.
+        console.warn('[planned restart] Could not read the pending update request:', error);
+        return null;
       }
-    } catch { /* @silent-fallback-ok — no pending request (or unreadable): write ours */ }
+    };
+    const reportPendingUpdate = (targetVersion: string) => {
+      res.status(202).json({ requested: true, requestedBy, reason, alreadyPending: { kind: 'update', targetVersion }, next: 'An update restart is already pending; it restarts the server and applies your change too.' });
+    };
+    const existingUpdate = pendingUpdate();
+    if (existingUpdate) {
+      reportPendingUpdate(existingUpdate);
+      return;
+    }
     const ok = await ctx.requestSupervisedRestart(reason, requestedBy);
     if (ok !== true) {
       res.status(503).json({ error: 'restart-request-not-written', detail: 'the restart request could not be written; nothing will restart' });
+      return;
+    }
+    // A publisher may install an update while the lease announcement is pending.
+    const overlappingUpdate = pendingUpdate();
+    if (overlappingUpdate) {
+      reportPendingUpdate(overlappingUpdate);
       return;
     }
     res.status(202).json({
@@ -8414,9 +8619,11 @@ export function createRoutes(ctx: RouteContext): Router {
 
   router.post('/backups', async (_req, res) => {
     try {
-      const { BackupManager } = await import('../core/BackupManager.js');
-      const manager = new BackupManager(ctx.config.stateDir, ctx.config.backup);
-      const snapshot = manager.createSnapshot('manual');
+      // The bulk copy runs in a worker thread: on a large state directory the
+      // synchronous copy held the event loop until the supervisor restarted the
+      // server (2026-11-29 Studio, 11:27 PT). See backupSnapshotJob.ts.
+      const { createManualSnapshotOffThread } = await import('../core/backupSnapshotJob.js');
+      const snapshot = await createManualSnapshotOffThread({ stateDir: ctx.config.stateDir, config: ctx.config.backup });
       res.json(snapshot);
     } catch (err) {
       res.status(500).json({ error: err instanceof Error ? operatorError(err, res.app?.locals?.stateDir) : 'Backup failed' });
@@ -10213,10 +10420,15 @@ export function createRoutes(ctx: RouteContext): Router {
       return;
     }
     const cosTopic = ctx.state.get<number>('chief-of-staff-topic');
+    const conversationKey = typeof cosTopic === 'number' && cosTopic > 1 ? `telegram:${cosTopic}` : null;
+    const completeProjects = ctx.chiefOfStaffLoop.projectsSummaryComplete?.() ?? null;
+    const projects = completeProjects ?? ctx.chiefOfStaffLoop.projectsSummary();
     res.json({
-      ...ctx.chiefOfStaffLoop.status(), protocol: ctx.chiefOfStaffProtocol?.status() ?? null, projects: ctx.chiefOfStaffLoop.projectsSummary(),
-      // §1.4 surfaces: the CoS conversation's key (null until the topic exists) and the owner's display name.
-      conversationKey: typeof cosTopic === 'number' && cosTopic > 1 ? `telegram:${cosTopic}` : null,
+      ...ctx.chiefOfStaffLoop.status(), protocol: ctx.chiefOfStaffProtocol?.status() ?? null, projects,
+      projectCoverage: ctx.initiativeTracker && completeProjects
+        ? buildProjectCoverage(completeProjects, ctx.initiativeTracker.list({ kind: 'project' }), conversationKey)
+        : null,
+      conversationKey,
       displayName: String(ctx.liveConfig?.get<string | undefined>('chiefOfStaff.displayName', undefined) || 'Chief of Staff'),
     });
   });
@@ -10280,6 +10492,33 @@ export function createRoutes(ctx: RouteContext): Router {
     if (!ctx.state.readOnly) { try { ctx.state.set('chief-of-staff-triage-view', view.id); } catch { /* @silent-fallback-ok: a standby cannot record the id; the view still exists and the response carries its link */ } }
     res.status(201).json({ ok: true, id: view.id, localUrl: `/view/${view.id}`, counts: list.counts, rows: list.rows.length, generatedAt: list.generatedAt });
   });
+  router.post('/chief-of-staff/project-binding-preview', (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const enabled = ctx.liveConfig?.get(
+      'chiefOfStaff.bindingBatchPreview', ctx.config.chiefOfStaff?.bindingBatchPreview ?? false,
+    ) ?? ctx.config.chiefOfStaff?.bindingBatchPreview;
+    if (enabled !== true || !ctx.chiefOfStaffLoop) {
+      res.status(503).json({ error: 'project-binding-preview-disabled' });
+      return;
+    }
+    const operatorSession = req.get('x-instar-operator-session');
+    if (ctx.verifyDashboardOperatorSession?.(operatorSession) !== true) {
+      res.status(403).json({ error: 'dashboard-operator-session-required' });
+      return;
+    }
+    const bound = ctx.chiefOfStaffLoop.bindingPreviewKeys();
+    if (!bound) {
+      res.status(503).json({ error: 'project-list-unavailable' });
+      return;
+    }
+    const preview = previewOwnerBindingBatch(req.body?.draft, bound);
+    if (!preview) {
+      res.status(400).json({ error: 'invalid-project-binding-draft' });
+      return;
+    }
+    res.json(preview);
+  });
+
   // POST /chief-of-staff/projects — the owner binds a conversation as a project (spec §1.3: a binding is
   // written ONLY by an owner tap; here the dashboard's PIN is that tap). Body: conversationKey, goal,
   // doneDefinition[{id,kind,text,certify?}], checkCadenceHours?, linked{repos,branches,domains}?, initiativeId?,
@@ -11369,6 +11608,10 @@ export function createRoutes(ctx: RouteContext): Router {
       cartographer?: { freshnessSweep?: { enabled?: boolean; minSummaryChars?: number; maxSummaryChars?: number; maxLeafBytes?: number } };
     }).cartographer?.freshnessSweep;
     if (!sweepCfg?.enabled) { res.status(503).json({ error: 'Cartographer freshness sweep not enabled' }); return; }
+    if (root.tree.isScaffolding) {
+      res.set('Retry-After', '1').status(503).json({ error: 'Cartographer is refreshing its tree. Try again shortly.' });
+      return;
+    }
 
     // Write-rate bound (per-process): at most 30 inline refreshes / 60s.
     const nowMs = Date.now();
@@ -13976,7 +14219,7 @@ export function createRoutes(ctx: RouteContext): Router {
     }
     const options = buildTopicProfileOptions({
       ...dashboardChoiceDeps(tp),
-      frameworkDefaultModels: () => ctx.config.sessions?.frameworkDefaultModels ?? {},
+      frameworkDefaultModels: () => effectiveFrameworkModelDefaults(ctx.config.sessions?.frameworkDefaultModels),
       regime: () => tp.surface.currentRegime(),
       newTopicDefault: () => tp.newTopicDefault?.read() ?? null,
     });
@@ -14164,6 +14407,42 @@ export function createRoutes(ctx: RouteContext): Router {
       return;
     }
     const body = (req.body ?? {}) as Record<string, unknown>;
+    if (body.clarifyPending === true) {
+      if (Object.keys(body).some(k => k !== 'clarifyPending')) {
+        res.status(400).json({ error: 'A clarification cannot include a change.' }); return;
+      }
+      const pending = ctx.topicProfile.confirmSlots.proposals.list(gate.key);
+      const eligible = pending.filter(p => {
+        try { return crossTopicEligibilityFor(Number(gate.key), p.target).ok
+          && profileProposalPlacement(ctx.sessionOwnershipRegistry, ctx.meshSelfId, gate.key, p.target, !!ctx.coordinator?.enabled) !== null; }
+        catch (err) {
+          // @silent-fallback-ok: fails CLOSED. A proposal whose eligibility cannot be checked
+          // is left out of the clarification list (never offered); the reason is logged.
+          console.warn(`[topic-profile] could not check a pending change for clarification: ${err instanceof Error ? err.message : String(err)}`);
+          return false;
+        }
+      });
+      const text = eligible.length === pending.length && eligible.length
+        ? `Which change do you mean?\n${eligible.map(p => `${p.core.split('\n')[0]} Request ${p.id}.`).join('\n')}`
+        : 'Which change do you mean? Please name the change you want to make.';
+      if (!ctx.topicProfile.confirmSlots.proposals.reserveNotice(gate.key)) {
+        res.status(429).json({ ok: false, reason: 'send-budget', message: 'The pending questions are still available. Please wait before sending another clarification.' }); return;
+      }
+      // A new question must not leave an older bare-yes recovery armed.
+      ctx.topicProfile.confirmSlots.disarm(gate.key);
+      try {
+        const sent = await withNotificationEnvelope(stampProfileConfirmation(), async () => (ctx.telegram)!.sendToTopic(Number(gate.key), text));
+        requireTelegramDelivery(sent);
+        res.json({ ok: true, clarification: true, text, requests: eligible.length === pending.length
+          ? eligible.map(p => ({ requestId: p.id, targetTopicId: p.target, summary: p.core.split('\n')[0] })) : [] });
+      } catch (err) { res.status(502).json({ ok: false, error: operatorError(err, res.app?.locals?.stateDir) }); }
+      return;
+    }
+    const remindId = body.remindRequestId;
+    if (remindId !== undefined && (typeof remindId !== 'string' || Object.keys(body).some(k => !['remindRequestId', 'confirmIn'].includes(k)))) {
+      res.status(400).json({ error: 'A reminder takes only the existing request id and confirming conversation.' }); return;
+    }
+
     const patch: import('../core/topicProfileValidation.js').ProfilePatchInput = {};
     if ('messageOriginDisplay' in body) patch.messageOriginDisplay = body.messageOriginDisplay as typeof patch.messageOriginDisplay;
     for (const field of ['framework', 'model', 'modelTier', 'thinkingMode', 'effort', 'escalationOverride'] as const) {
@@ -14220,33 +14499,48 @@ export function createRoutes(ctx: RouteContext): Router {
         return;
       }
     }
-    const rendered = gate.surface.renderProposalEcho(gate.key, patch);
-    if (!rendered.ok) {
-      res.status(400).json({ ok: false, message: rendered.reply });
-      return;
-    }
     const echoTopic = confirmIn ?? Number(gate.key);
-    let echoText = confirmIn !== null
-      ? rendered.echo.replace('Proposed profile change for this topic:', `Proposed change for the conversation "${safeConversationName(ctx.telegram.getTopicName(Number(gate.key)), gate.key)}" (not this one):`)
-      : rendered.echo;
-    const armed = ctx.topicProfile.confirmSlots.arm(String(echoTopic), 'propose-confirm', rendered.patch, echoText, 'agent-composed', confirmIn !== null ? gate.key : undefined);
-    if (armed.ok && armed.superseded) echoText = `${echoText}\n(This replaces the earlier proposal here.)`;
-    if (!armed.ok) {
-      res.status(429).json({ ok: false, reason: armed.reason, message: 'Proposal churn cooldown — re-state the intent later' });
-      return;
+    const proposals = ctx.topicProfile.confirmSlots.proposals;
+    if (typeof remindId === 'string') {
+      const prior = proposals.get(String(echoTopic), remindId);
+      if (!prior || prior.target !== gate.key) {
+        res.status(409).json({ ok: false, reason: 'fresh-proposal-needed', message: 'That question is no longer available. Ask for a fresh question.' }); return;
+      }
+      Object.assign(patch, prior.patch);
     }
+    const contextStamp = profileProposalPlacement(ctx.sessionOwnershipRegistry, ctx.meshSelfId, String(echoTopic), gate.key, !!ctx.coordinator?.enabled);
+    if (contextStamp === null) {
+      res.status(409).json({ ok: false, reason: 'destination-owner', message: 'I need to prepare this question in the destination conversation. No settings changed.' }); return;
+    }
+    const name = safeConversationName(ctx.telegram.getTopicName(Number(gate.key)), gate.key);
+    const rendered = gate.surface.renderProposalEcho(gate.key, patch, name);
+    if (!rendered.ok) { res.status(400).json({ ok: false, message: rendered.reply }); return; }
+    const attempt = typeof remindId === 'string'
+      ? proposals.remind(String(echoTopic), remindId, rendered.echo, contextStamp)
+      : proposals.begin(String(echoTopic), gate.key, rendered.patch, rendered.echo, contextStamp);
+    if (!attempt.ok) {
+      res.status(attempt.reason === 'send-budget' ? 429 : 409).json({ ok: false, reason: attempt.reason,
+        message: attempt.reason === 'send-budget' ? 'The question is still available. Please wait before requesting another reminder.' : 'The change is different now. Ask for a fresh question.' }); return;
+    }
+    // Suspend older bare recovery before the question can become visible.
+    ctx.topicProfile.confirmSlots.disarm(String(echoTopic));
     try {
-      // This armed exact-change proposal needs a human answer, so it uses the
-      // existing bounded owner-decision lane rather than the quiet report feed.
-      const sent = await withNotificationEnvelope(stampProfileConfirmation(), async () => (ctx.telegram)!.sendToTopic(echoTopic, echoText));
-      ctx.topicProfile.confirmSlots.recordEchoMessageId(String(echoTopic), requireTelegramDelivery(sent).messageId);
-      res.json({ ok: true, echo: echoText, superseded: armed.superseded, ...(confirmIn !== null ? { confirmIn } : {}) });
+      const sent = await withNotificationEnvelope(stampProfileConfirmation(), async () => (ctx.telegram)!.sendToTopic(echoTopic, attempt.text));
+      const delivered = requireTelegramDelivery(sent).messageId;
+      proposals.complete(String(echoTopic), attempt.request.id, attempt.attemptId, delivered);
+      const legacy = ctx.topicProfile.confirmSlots.peek(String(echoTopic));
+      if (legacy?.echoPlatformMessageId != null && legacy.echoPlatformMessageId < delivered) ctx.topicProfile.confirmSlots.disarm(String(echoTopic));
+      res.json({ ok: true, requestId: attempt.request.id, targetTopicId: gate.key, echo: attempt.text,
+        reminder: !attempt.created, superseded: false, ...(confirmIn !== null ? { confirmIn } : {}) });
     } catch (err) {
-      // Echo undelivered — tear the slot down (an unseen echo must never be
-      // confirmable; matchConfirm would refuse on no-echo-id anyway).
+      // @silent-fallback-ok: not silent. The attempt is completed without a result, the
+      // confirm slot is disarmed, and the caller gets a 502 naming the delivery failure.
+      console.warn(`[topic-profile] change question delivery failed: ${err instanceof Error ? err.message : String(err)}`);
+      proposals.complete(String(echoTopic), attempt.request.id, attempt.attemptId, null);
       ctx.topicProfile.confirmSlots.disarm(String(echoTopic));
-      res.status(502).json({ ok: false, error: `Echo delivery failed: ${operatorError(err, res.app?.locals?.stateDir)}` });
+      res.status(502).json({ ok: false, error: `Question delivery failed: ${operatorError(err, res.app?.locals?.stateDir)}` });
     }
+
   });
 
   // §10.3 / §5.2(b) recovery surfaces (token-trust like the main POST).
@@ -14378,6 +14672,12 @@ export function createRoutes(ctx: RouteContext): Router {
   })();
 
   router.post('/sessions/spawn', spawnLimiter, async (req, res) => {
+    // A request with no parsed body (no JSON content type) must be refused, not
+    // throw: on 2026-11-29 it crashed the Studio server.
+    if (req.body === null || typeof req.body !== 'object' || Array.isArray(req.body)) {
+      res.status(400).json({ error: 'a JSON object body with "name" and "prompt" is required' });
+      return;
+    }
     const { name, prompt, model, jobSlug, framework, ultracode, topicId, topicName, requireTopicBinding, spawnRole, targetMachineId, workWeight, placement } = req.body;
     if (placement !== undefined && placement !== 'auto') {
       res.status(400).json({ error: '"placement" must be "auto" (or omitted)' });
@@ -16137,12 +16437,17 @@ export function createRoutes(ctx: RouteContext): Router {
       .filter(peer => peer.machineId !== target.machineId && /^m_[a-f0-9]{32}$/.test(peer.machineId))
       .slice(0, 7);
     const peerMachines = await Promise.all(knownPeers.map(async peer => {
+      const checkStarted = Date.now();
       try {
         if (!ctx.desktopMeshBroker || !ctx.desktopProbePeer) throw new Error('desktop-peer-unavailable');
         // The pool's name wins: a peer's own copy of the registry can lag a rename.
-        const probed = await ctx.desktopProbePeer(peer.machineId);
+        const { checkFailure, ...probed } = await ctx.desktopProbePeer(peer.machineId);
+        // The peer answered, but could not check its own desktop: log its fixed word, never show it.
+        if (checkFailure) console.warn(`[desktop] ${peer.machineId} could not check its own desktop: ${checkFailure} after ${Date.now() - checkStarted} ms`);
         return { ...probed, label: verifiedEntityName(peer.machineId, peer.nickname) ?? probed.label };
-      } catch {
+      } catch (error) {
+        // The viewer shows one plain sentence; the log keeps the fixed reason and the time taken.
+        console.warn(`[desktop] could not check ${peer.machineId}: ${desktopPeerCheckReason(error)} after ${Date.now() - checkStarted} ms`);
         return { machineId: peer.machineId, label: peer.nickname || 'Other machine', ready: false,
           unavailableReason: DESKTOP_CHECK_FAILED_REASON };
       }
@@ -18549,15 +18854,55 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
     } catch (error) { res.status(409).json({ error: error instanceof Error ? operatorError(error, res.app?.locals?.stateDir) : 'release failed' }); }
   });
 
+  // The exact batch the operator would approve by promoting the consumer
+  // (docs/specs/feedback-factory-operating-drain.md, "Batch promotion is proposal-set bound").
+  // Read-only. A non-owner reads through the canonical owner; a PIN is never proxied.
+  router.get('/feedback-factory/consumer/promotion/proposal', async (_req, res) => {
+    if (!ctx.feedbackDrain) { res.json(unavailableConsumerPromotionProposal()); return; }
+    try {
+      const local = ctx.feedbackDrain.promotionProposal();
+      if (local.state !== 'non-owner') { res.json(local); return; }
+      if (!ctx.feedbackTriage) {
+        // No owner transport here: name the owner, never look actionable.
+        res.json({ ...local, localAction: false, owner: ctx.feedbackDrain.authorityBinding?.().ownerMachineId ?? null });
+        return;
+      }
+      const owner = ctx.feedbackTriage.ownerMachineId();
+      const fetched = await ctx.feedbackTriage.fetchFromOwner('/feedback-factory/consumer/promotion/proposal');
+      if (fetched && fetched.status === 200 && fetched.body && typeof fetched.body === 'object') {
+        // A proxied read is never actionable here: the PIN must be entered on the owner.
+        res.json({ ...(fetched.body as Record<string, unknown>), localAction: false, servedBy: owner });
+        return;
+      }
+      res.json({ ...local, localAction: false, servedBy: owner, stale: true });
+    } catch (error) { // @silent-fallback-ok: not silent — the error is returned to the caller as an HTTP error status
+      res.status(500).json({ error: error instanceof Error ? operatorError(error, res.app?.locals?.stateDir) : 'promotion proposal failed' });
+    }
+  });
+
   router.post('/feedback-factory/consumer/promote', (req, res) => {
     if (!ctx.feedbackDrain) { res.status(503).json({ error: 'feedback-factory drain unavailable' }); return; }
     if (feedbackRestorePendingGate(res)) return;
     if (!feedbackMutationIntentValid(req, res)) return;
     try {
+      const approvedBatchBound = Number(req.body?.approvedBatchBound);
+      const evidenceHash = String(req.body?.evidenceHash ?? '');
+      // Proposal-set bound: the hash must name the exact batch the server would
+      // propose RIGHT NOW. A stale, replayed or invented hash never promotes.
+      const fresh = ctx.feedbackDrain.promotionProposal();
+      const mismatch = promotionMismatchReason(fresh, { evidenceHash, approvedBatchBound });
+      if (mismatch) {
+        res.status(409).json({ error: mismatch, state: fresh.state, ...(fresh.state === 'pending' ? {} : { reason: fresh.reason }) });
+        return;
+      }
       const record = ctx.feedbackDrain.promotion.promote({
-        approvedBatchBound: Number(req.body?.approvedBatchBound),
-        evidenceHash: String(req.body?.evidenceHash ?? ''),
+        approvedBatchBound,
+        evidenceHash,
         operatorDecisionId: String(req.body?.operatorDecisionId ?? ''),
+        approvedWorkIds: fresh.state === 'pending' ? fresh.items.map((item) => item.workId) : [],
+        approvedAttempts: fresh.state === 'pending'
+          ? Object.fromEntries(fresh.items.map((item) => [item.workId, ctx.feedbackDrain!.store.workById(item.workId)?.attempts ?? 0]))
+          : {},
       });
       try { ctx.feedbackDrain.checkpointBackup('promotion'); }
       catch (backupError) {
@@ -20292,6 +20637,11 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
     res.json({ ok: true, enabled: true });
   });
 
+  // ── Line Steward (test-machine-version-self-heal A5) ───────────────────
+  // Registered BEFORE the Local Verify routes: its extended peer-status answers even on a
+  // machine whose service was not built, and falls through to the service's own when off.
+  if (ctx.lineSteward) registerLineStewardRoutes(router, { ...ctx.lineSteward, verifyOperatorSession: ctx.lineSteward.verifyOperatorSession ?? ((token: string | undefined) => ctx.verifyDashboardOperatorSession?.(token) === true) });
+
   // ── local-verify (local-verify-merge-authority §2) ─────────────────────
   // The server runs the full suite on a PR's merge tree and keeps the result.
   // 503 when not constructed; a standby answers 409 naming the lease holder.
@@ -20310,6 +20660,8 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
     // Queue controls: a hold with `blockMerge` also applies the merge-side [HOLD] marker, through
     // the same function POST /green-pr-automerge/hold calls (read at call time: the watcher is late-bound).
     ...(ctx.greenPrAutoMerger ? { applyMergeHold: (pr: number, reason: string) => ctx.greenPrAutoMerger!.applyHold(pr, reason) } : {}),
+    // docs/specs/local-verify-peer-drain.md: a running or queued borrowed-helper slice counts as "machine in use" in the drain answer.
+    helperBusy: () => ctx.localVerifyHelper?.get()?.busyNow() === true,
   });
 
   // ── borrowed-machine helper role (local-verify-borrowed-unit-slices B) ──
@@ -22631,13 +22983,14 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
     res.json({ topicId: id, provenance: creationProvenance.get(id) });
   });
 
+  const projectTopicCreates = new Set<string>();
   router.post('/telegram/topics', async (req, res) => {
     if (!ctx.telegram) {
       res.status(503).json({ error: 'Telegram not configured' });
       return;
     }
 
-    const { name, color, firstMessage, kind } = req.body;
+    const { name, color, firstMessage, kind, projectId, projectVersion } = req.body ?? {};
     // identity-security-creation-provenance: an optional citation of the operator message this
     // conversation is started from. Checked before anything is created; a refusal creates nothing.
     const onBehalfOf = parseOnBehalfOf(req.body?.onBehalfOf);
@@ -22679,14 +23032,93 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
       return;
     }
 
+    const linksProject = projectId !== undefined || projectVersion !== undefined;
+    if (linksProject && (kind === 'issue' || typeof projectId !== 'string' || !initiativeIdRe.test(projectId)
+      || !Number.isSafeInteger(projectVersion) || projectVersion < 1)) {
+      return void res.status(400).json({ error: 'project-topic-requires-id-and-version' });
+    }
+    const tracker = ctx.initiativeTracker;
+    if (linksProject && (!tracker || (ctx.coordinator?.enabled && !ctx.coordinator.holdsLease()))) {
+      return void res.status(503).json({ error: 'project-topic-registry-unavailable' });
+    }
+    if (linksProject && projectTopicCreates.has(projectId)) {
+      return void res.status(409).json({ error: 'project-topic-creation-in-progress' });
+    }
+
     // Color is optional — defaults to green (9367192)
     const iconColor = typeof color === 'number' ? color : 9367192;
 
+    let projectTopicId: number | undefined;
+    let projectBindingCommitted = false;
+    let projectCreatedAt: string | undefined;
+    let projectSnapshot: string | undefined;
+    if (linksProject) projectTopicCreates.add(projectId);
     try {
+      if (linksProject) {
+        const project = tracker!.get(projectId);
+        if (!project || project.kind !== 'project' || project.status !== 'active') {
+          return void res.status(409).json({ error: 'project-topic-project-not-active' });
+        }
+        projectCreatedAt = project.createdAt;
+        projectSnapshot = JSON.stringify(project);
+        if (project.telegramTopicId) {
+          const existingId = ctx.telegram.findTopicIdByName(name.trim());
+          if (existingId === undefined || String(existingId) !== String(project.telegramTopicId)) {
+            return void res.status(409).json({ error: 'project-topic-already-bound', topicId: project.telegramTopicId });
+          }
+          // A replay never re-sends the first message (it may have been delivered before a lost reply).
+          // Say so explicitly, so a caller recovering from project-topic-follow-up-failed sends it itself.
+          return void res.json({ topicId: existingId, name: name.trim(), created: false,
+            reused: true, messageSent: false, group: 'main', projectId, projectVersion: project.version,
+            ...(typeof firstMessage === 'string' && firstMessage.trim() ? { firstMessageNotSent: true } : {}) });
+        }
+        if ((project.version ?? 1) !== projectVersion) {
+          return void res.status(409).json({ error: 'project-topic-version-changed' });
+        }
+      }
       // An issue topic goes to the agent's issues group when one is configured
       // (docs/specs/telegram-issues-group.md); otherwise the main group, as before.
       const space = kind === 'issue' && ctx.telegram.hasIssuesGroup?.() === true ? 'issues' : 'main';
       const topic = await ctx.telegram.findOrCreateForumTopic(name.trim(), iconColor, { origin: 'user', space });
+
+      let boundProjectVersion: number | undefined;
+      if (linksProject) {
+        projectTopicId = topic.topicId;
+        // A name match is not proof that an existing conversation belongs to this project.
+        // Return its exact identifier for explicit reconciliation through the project registry.
+        // A name match is not ownership, and a fresh id already filed under another
+        // record (a stale or hand-entered binding) must not be bound twice.
+        if (topic.reused || tracker!.list().some(item =>
+          item.id !== projectId && String(item.telegramTopicId) === String(topic.topicId))) {
+          return void res.status(409).json({ error: 'project-topic-existing-conversation', topicId: topic.topicId });
+        }
+        if (ctx.coordinator?.enabled && !ctx.coordinator.holdsLease()) {
+          return void res.status(503).json({ error: 'project-topic-binding-pending', topicId: topic.topicId, projectId });
+        }
+        // An id and version can be reused by a replacement record created while Telegram answered
+        // (createdAt is only millisecond-precise), so bind only if the record is still exactly the
+        // one this request checked. Every write bumps the version, so an unchanged record serialises
+        // identically; a record that was only updated (archived, renamed) is a version conflict.
+        const current = tracker!.get(projectId);
+        if (current && current.createdAt === projectCreatedAt && (current.version ?? 1) !== projectVersion) {
+          return void res.status(409).json({ error: 'project-topic-version-changed', topicId: topic.topicId, projectId,
+            currentVersion: current.version });
+        }
+        if (!current || JSON.stringify(current) !== projectSnapshot) {
+          return void res.status(409).json({ error: 'project-topic-project-replaced', topicId: topic.topicId, projectId });
+        }
+        const updated = await tracker!.update(projectId, { telegramTopicId: String(topic.topicId), ifMatch: projectVersion });
+        // The durable store can hand back a competing row without raising (a lost TaskFlow
+        // revision race is logged, not thrown). Success needs the binding read back from it.
+        const durable = tracker!.get(projectId);
+        if (String(updated.telegramTopicId) !== String(topic.topicId)
+          || String(durable?.telegramTopicId) !== String(topic.topicId)) {
+          return void res.status(409).json({ error: 'project-topic-binding-not-saved', topicId: topic.topicId, projectId,
+            currentVersion: durable?.version });
+        }
+        boundProjectVersion = durable?.version ?? updated.version;
+        projectBindingCommitted = true;
+      }
 
       // Send initial message if provided — goes through sendToTopic so it's
       // properly logged to JSONL + TopicMemory. This ensures new sessions
@@ -22705,9 +23137,12 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
         console.error(`[topic-creation-provenance] could not record topic ${topic.topicId}: ${err instanceof Error ? err.message : String(err)}`);
       }
       let messageSent = false;
+      let firstMessageHeld = false;
       if (firstMessage && !topic.reused) {
-        await withNotificationEnvelope(stampNotification(), async () => (ctx.telegram)!.sendToTopic(topic.topicId, firstMessage));
-        messageSent = true;
+        // A quiet receipt means the selectivity gate recorded the text without posting it.
+        const receipt = await withNotificationEnvelope(stampNotification(), async () => (ctx.telegram)!.sendToTopic(topic.topicId, firstMessage));
+        messageSent = !isQuietReceipt(receipt);
+        firstMessageHeld = !messageSent;
       }
 
       res.status(topic.reused ? 200 : 201).json({
@@ -22716,11 +23151,40 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
         created: !topic.reused,
         reused: topic.reused,
         messageSent,
+        ...(firstMessageHeld ? { firstMessageHeld: true } : {}),
         group: space,
         provenance: citation && citation.ok ? 'linked-message' : 'source-unknown',
+        ...(linksProject ? { projectId, projectVersion: boundProjectVersion } : {}),
       });
     } catch (err) {
+      if (res.headersSent) return; // the request deadline already answered; finally records the topic id
+      if (projectTopicId !== undefined) {
+        // The topic exists in Telegram; report its exact id so a repair never opens a second chat.
+        if (!projectBindingCommitted && err instanceof Error && err.name === 'OccVersionMismatchError') {
+          return void res.status(409).json({ error: 'project-topic-version-changed', topicId: projectTopicId, projectId,
+            currentVersion: (err as Error & { currentVersion?: number }).currentVersion });
+        }
+        return void res.status(503).json({ error: projectBindingCommitted ? 'project-topic-follow-up-failed' : 'project-topic-binding-pending',
+          topicId: projectTopicId, projectId });
+      }
       res.status(500).json({ error: operatorError(err, res.app?.locals?.stateDir) });
+    } finally {
+      if (linksProject) projectTopicCreates.delete(projectId);
+      // If the request deadline answered first, the caller saw a bare 408 without the topic id.
+      if (linksProject && projectTopicId !== undefined && res.locals?.requestTimedOut === true) {
+        // Always in the server log: the degradation report below can be silenced by the owner's
+        // alert preference, and an unbound topic id is not recoverable from the registry.
+        console.error(`[project-topic] project ${projectId} topic ${projectTopicId} finished after the request timeout (binding ${projectBindingCommitted ? 'saved' : 'not saved'})`);
+        DegradationReporter.getInstance().report({
+          feature: 'routes.telegramProjectTopic',
+          primary: 'Return the created project topic id to the caller',
+          fallback: 'Record the topic id here after the request deadline answered first',
+          reason: `project ${projectId} ${topicRef(projectTopicId)} finished after the request timeout (binding ${projectBindingCommitted ? 'saved' : 'not saved'})`,
+          impact: projectBindingCommitted
+            ? 'Look the topic up with GET /projects/:id before retrying, so a second chat is not opened.'
+            : `The topic is not bound; reconcile ${topicRef(projectTopicId)} through the versioned registry update before retrying, so a second chat is not opened.`,
+        });
+      }
     }
   });
 
@@ -23656,6 +24120,8 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
     return effectiveDisplay(currentAgentDisplay({ liveConfig: ctx.liveConfig, config: ctx.config as unknown as Record<string, unknown> }), override);
   };
   const ORIGIN_LOOKUP_BUDGET_MS = 750;
+  // The agent name the origin line starts with, as in the Telegram and Slack footers.
+  const originAgentName = ctx.config.projectName ?? 'agent';
   const joinTelegramOrigin = async (topicId: number, rows: ReadonlyArray<Record<string, unknown>>,
     _unused: null): Promise<Array<Record<string, unknown>>> => {
     const display = telegramOriginDisplay(topicId);
@@ -23686,17 +24152,17 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
       if (m.fromUser !== false) return { ...m };
       const hit = found?.get(String(m.messageId));
       let origin: DeviceOriginRow;
-      if (found === null) origin = deviceOriginRow(null, display, !(store && chatId) ? 'not-found' : lookupFailure);
-      else if (!hit) origin = deviceOriginRow(null, display, 'not-found');
-      else if (hit.state === 'ambiguous') origin = deviceOriginRow(null, display, 'ambiguous');
-      else if (hit.state !== 'found' || !hit.producer) origin = deviceOriginRow(null, display, 'not-retained');
+      if (found === null) origin = deviceOriginRow(null, display, !(store && chatId) ? 'not-found' : lookupFailure, originAgentName);
+      else if (!hit) origin = deviceOriginRow(null, display, 'not-found', originAgentName);
+      else if (hit.state === 'ambiguous') origin = deviceOriginRow(null, display, 'ambiguous', originAgentName);
+      else if (hit.state !== 'found' || !hit.producer) origin = deviceOriginRow(null, display, 'not-retained', originAgentName);
       else {
         const p = hit.producer as Partial<TelegramOriginProducer>;
         const evidence = p.machine && p.harness && p.model ? validateMessageOriginEvidence(originEvidenceFromProducer({
           producerKind: p.producerKind ?? 'session', originMachineId: String(p.originMachineId ?? ''), originMachineName: String(p.originMachineName ?? ''),
           harnessName: p.harnessName ?? null, machine: p.machine, harness: p.harness, model: p.model,
         } as TelegramOriginProducer, now)) : null;
-        origin = evidence ? deviceOriginRow(evidence, display) : deviceOriginRow(null, display, 'not-retained');
+        origin = evidence ? deviceOriginRow(evidence, display, 'not-recorded', originAgentName) : deviceOriginRow(null, display, 'not-retained', originAgentName);
       }
       return { ...m, origin };
     });
@@ -23835,7 +24301,15 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
         }, TOPIC_HISTORY_POOL_TIMEOUT_MS);
         const b = (r.ok ? r.result : null) as Record<string, unknown> | null;
         if (!b || b.ok !== true) { res.status(r.ok ? 400 : 502).json({ error: `That machine could not return the row (${String(b?.reason ?? r.reason ?? 'refused')})` }); return; }
-        const msgs = Array.isArray(b.messages) ? (b.messages as Array<Record<string, unknown>>).map((m) => ({ ...m, machine })) : [];
+        // A peer's origin row is re-checked and its display and line rebuilt here, as on the pool page read.
+        const display = telegramOriginDisplay(topicId);
+        const msgs = Array.isArray(b.messages) ? (b.messages as Array<Record<string, unknown>>)
+          .filter((m) => m !== null && typeof m === 'object' && !Array.isArray(m)).map((m) => {
+          const out: Record<string, unknown> = { ...m, machine };
+          if (m.fromUser !== false || !(isDevice || req.query.includeOrigin === '1')) delete out.origin;
+          else out.origin = validateDeviceOriginRow(m.origin, display, originAgentName) ?? deviceOriginRow(null, display, 'other-machine', originAgentName);
+          return out;
+        }) : [];
         res.json({ topicId, machine, via: 'signed', messages: isDevice ? stripViewSignatures(msgs) : msgs, rowTruncated: b.rowTruncated });
       } catch (err) {
         const reason = operatorError(err, ctx.config.stateDir);
@@ -23914,7 +24388,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
         const m = rows[i];
         if (m.machine === self) { rows[i] = ownByKey.get(keyOf(m)) ?? m; continue; }
         if (m.fromUser !== false) { delete m.origin; continue; }
-        m.origin = validateDeviceOriginRow(m.origin, display) ?? deviceOriginRow(null, display, 'other-machine');
+        m.origin = validateDeviceOriginRow(m.origin, display, originAgentName) ?? deviceOriginRow(null, display, 'other-machine', originAgentName);
         const mine = ownByKey.get(keyOf(m)) as Record<string, unknown> | undefined;
         if (mine && (mine.origin as { recorded?: unknown } | undefined)?.recorded !== true && (m.origin as { recorded?: unknown }).recorded === true) mine.origin = m.origin;
       }
@@ -26470,6 +26944,180 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
   // don't re-check the bearer here. Rate limiting on POST /projects is
   // enforced via a small per-token counter in `.instar/local/projects-rate.json`.
 
+  // Project roster shadow inventory (docs/specs/project-roster-shadow-inventory.md): a read-only join of
+  // the project registry with the Chief of Staff roster. authority is "none": nothing may write on the basis
+  // of a row. Master bearer only (projects carry no per-item grants yet). Mounted before /projects/:id,
+  // whose id pattern also matches "roster-inventory". The answer comes from the machine lease holder,
+  // because the registry is machine-local.
+  const rosterInventoryForwardLimiter = rateLimiter(60_000, 12);
+  router.get('/projects/roster-inventory', async (req, res) => {
+    // Fail closed: with no master token configured, the shared auth would let any caller through.
+    if (typeof ctx.config.authToken !== 'string' || ctx.config.authToken.length === 0) { res.status(403).json({ error: 'master-token-not-configured' }); return; }
+    if (!bearerMatches(req, ctx.config.authToken)) { res.status(403).json({ error: 'master-bearer-only' }); return; }
+    // Import first, then read the lease, so no await sits between the lease view and the answer it labels.
+    const { buildRosterInventory, checkForwardedInventory, normalizeInventory } = await import('../core/projectRosterInventory.js');
+    const { readLocalRosterInventory } = await import('../core/projectRosterLocal.js');
+    const selfId = ctx.meshSelfId ?? null;
+    const sync = ctx.coordinator?.enabled ? ctx.coordinator.getSyncStatus() : null;
+    const holder = sync?.leaseHolder ?? null;
+    const epoch = typeof sync?.leaseEpoch === 'number' ? sync.leaseEpoch : null;
+    const holdsHere = !ctx.coordinator?.enabled || ctx.coordinator.holdsLease();
+    const unknownAll = (code: string) => ({
+      ...buildRosterInventory({ registry: { state: 'failed', projects: [] }, roster: { state: 'failed', bindings: [] } }),
+      generatedAt: new Date().toISOString(),
+      coverage: { holder: { code, machineId: holder, epoch }, registryMachine: null, registry: { state: 'failed', reason: code }, roster: { state: 'failed', reason: code } },
+    });
+    const answerLocally = (holderCode?: string, registryRefused?: string) => readLocalRosterInventory({
+      tracker: ctx.initiativeTracker, loop: ctx.chiefOfStaffLoop as never, selfId, holder, epoch, holdsHere, holderCode, registryRefused,
+      warn: (m, err) => console.warn(`[roster-inventory] ${m}: ${operatorError(err, res.app?.locals?.stateDir)}`),
+    }).answer;
+    if (req.query.scope === 'local' && !holdsHere) {
+      // A forwarded request that reached a machine which does not hold the lease (a handoff in progress) is
+      // never forwarded again. Rows that need the registry are unknown-source; roster rows are kept, and the
+      // forwarder adds its own view of the holder beside this one.
+      res.json(answerLocally('holder-not-self', 'holder-not-self'));
+      return;
+    }
+    if (holdsHere || !holder) { res.json(answerLocally()); return; }
+    // An expired lease has no holder to ask (even when it names this machine): answer locally and say so.
+    if (ctx.coordinator?.isLeaseHolderLive?.(holder) === false) { res.json(answerLocally('holder-expired')); return; }
+    if (holder === selfId) { res.json(unknownAll('self-lease-not-held')); return; }
+    // Forwarding dials another machine, so it shares a small per-minute budget; a refusal is a 429, never a guess.
+    let limited = true;
+    await new Promise<void>((resolve) => { rosterInventoryForwardLimiter(req, res, () => { limited = false; resolve(); }); if (res.headersSent) resolve(); });
+    if (limited) return;
+    let peer: ReturnType<NonNullable<typeof ctx.resolvePeerUrls>>[number] | undefined;
+    try { peer = (ctx.resolvePeerUrls?.() ?? []).find((p) => p.machineId === holder); } catch (err) { peer = undefined; console.warn(`[roster-inventory] peer resolve failed: ${operatorError(err, res.app?.locals?.stateDir)}`); }
+    if (!peer) { res.json(unknownAll('holder-unresolvable')); return; }
+    try {
+      const fetchPeer = async () => {
+        const r = await poolPeerFetch(ctx.recordRopeResult ?? undefined, peer, '/projects/roster-inventory?scope=local', {
+          headers: { Authorization: `Bearer ${ctx.config.authToken}` },
+          signal: AbortSignal.timeout(3000),
+        });
+        if (r.status !== 200) throw new Error(`HTTP ${r.status}`);
+        const parsed = (await r.json()) as unknown;
+        // Every check runs before the cache keeps the reply, so a refused reply never shadows a recovered
+        // holder; only the rebuilt, allowlisted copy is kept and relayed.
+        const verdict = checkForwardedInventory(200, parsed, epoch, false);
+        if (verdict !== 'ok' && verdict !== 'handoff') throw new Error(verdict);
+        return normalizeInventory(parsed) as unknown as Record<string, unknown>;
+      };
+      let body: Record<string, unknown>; let stale = false;
+      if (ctx.poolPollCache) {
+        // The cache key carries the epoch, so a reply from an earlier lease never answers for a newer one.
+        const cached = await ctx.poolPollCache.fetchPeer(peer.machineId, `/projects/roster-inventory?scope=local#epoch=${epoch ?? 'none'}`, fetchPeer);
+        body = cached.body as Record<string, unknown>; stale = cached.stale === true;
+      } else {
+        body = await fetchPeer();
+      }
+      // A cached entry can predate a newer epoch: check it again against this request's view.
+      const verdict = checkForwardedInventory(200, body, epoch, stale);
+      if (verdict === 'handoff') {
+        // The holder this machine named no longer holds the lease: relay its partial answer with both views.
+        const cov = body.coverage as Record<string, unknown>;
+        res.json({ ...body, complete: false, coverage: { ...cov, holder: { code: 'holder-not-self', machineId: holder, epoch, holderView: cov.holder } } });
+        return;
+      }
+      if (verdict !== 'ok') { res.json(unknownAll(verdict)); return; }
+      res.json(body);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : '';
+      const code = msg === 'holder-stale' ? 'holder-stale'
+        : err instanceof Error && /timeout|abort/i.test(err.name + err.message) ? 'holder-timeout' : 'holder-unavailable';
+      console.warn(`[roster-inventory] forward to ${holder} failed: ${code} (${operatorError(err, res.app?.locals?.stateDir)})`);
+      res.json(unknownAll(code));
+    }
+  });
+
+  /** A peer that answered the history read with a non-200 status: it is up, so it is never excused as offline. */
+  class RosterHistoryHttpError extends Error { constructor(readonly status: number) { super(`HTTP ${status}`); } }
+
+  // Project roster daily record, read side (docs/specs/project-roster-shadow-inventory.md, "Daily record"). Master
+  // bearer only, like the inventory. scope=local reads this machine's file and archives; scope=pool (the default)
+  // also asks every pool machine with scope=local and names any that did not answer, never treating it as empty.
+  const rosterHistoryPoolLimiter = rateLimiter(60_000, 12);
+  router.get('/projects/roster-inventory/history', async (req, res) => {
+    if (typeof ctx.config.authToken !== 'string' || ctx.config.authToken.length === 0) { res.status(403).json({ error: 'master-token-not-configured' }); return; }
+    if (!bearerMatches(req, ctx.config.authToken)) { res.status(403).json({ error: 'master-bearer-only' }); return; }
+    const [{ readHistory }, { readRosterHistorySnapshot }] = await Promise.all([import('../core/projectRosterHistory.js'), import('../core/projectRosterJournal.js')]);
+    const selfId = ctx.meshSelfId ?? null;
+    const readLocal = () => {
+      const snap = readRosterHistorySnapshot(ctx.config.stateDir, (f, err) => console.warn(`[roster-history] could not read ${path.basename(f)}: ${operatorError(err, res.app?.locals?.stateDir)}`));
+      // A file that rotated during both read attempts counts as unreadable, so the answer is never complete.
+      const unreadableFiles = snap.unreadableFiles + (snap.unstable ? 1 : 0);
+      return { machineId: selfId, complete: unreadableFiles === 0, unreadableFiles, rotating: snap.unstable, ...readHistory(snap.text) };
+    };
+    const local = readLocal();
+    if (req.query.scope === 'local') { res.json({ authority: 'none', scope: 'local', ...local }); return; }
+    let limited = true;
+    await new Promise<void>((resolve) => { rosterHistoryPoolLimiter(req, res, () => { limited = false; resolve(); }); if (res.headersSent) resolve(); });
+    if (limited) return;
+    let peers: ReturnType<NonNullable<typeof ctx.resolvePeerUrls>> = [];
+    let resolveFailed = false;
+    try { peers = ctx.resolvePeerUrls?.() ?? []; } catch (err) { resolveFailed = true; console.warn(`[roster-history] peer resolve failed: ${operatorError(err, res.app?.locals?.stateDir)}`); }
+    const answered: Array<Record<string, unknown>> = [];
+    const unavailable: Array<{ machineId: string; reason: string }> = [];
+    // Every machine with an address is asked: the registry's `online` flag only means a heartbeat arrived recently since
+    // this server started, so it can be false for a live machine right after a restart. A machine that did not answer, or
+    // that has no address, is named in `unavailable`, never silently left out; when the registry also shows no recent
+    // heartbeat for it, its reason says `offline`. `complete` stays false for any of these. `completeExceptOffline` says
+    // that every gap is such a machine (often a retired or sleeping one), so a reader can tell that case apart without
+    // ever reading the missing history as empty.
+    const onlineFlag = new Map<string, boolean>();
+    try {
+      const caps = ctx.machinePoolRegistry?.getCapacities?.() ?? [];
+      for (const c of caps) { const id = (c as { machineId?: unknown }).machineId; if (typeof id === 'string') onlineFlag.set(id, (c as { online?: unknown }).online !== false); }
+      const reachable = new Set(peers.map((p) => p.machineId));
+      for (const id of onlineFlag.keys()) {
+        if (id === selfId || reachable.has(id)) continue;
+        unavailable.push({ machineId: id, reason: onlineFlag.get(id) === false ? 'offline-no-address' : 'no-address' });
+      }
+    } catch (err) { resolveFailed = true; console.warn(`[roster-history] machine list failed: ${operatorError(err, res.app?.locals?.stateDir)}`); }
+    const urlAllowlist = (ctx.config.multiMachine as { peerUrlAllowlist?: string[] } | undefined)?.peerUrlAllowlist;
+    await Promise.all(peers.filter((p) => p.machineId !== selfId).map(async (p) => {
+      // The master bearer is sent only to an address the credential guard allows, as the other bearer fan-outs do.
+      if (!isPeerUrlAllowedForCredentials({ url: p.url, kind: p.kind }, urlAllowlist).ok) { unavailable.push({ machineId: p.machineId, reason: 'url-refused' }); return; }
+      try {
+        const r = await poolPeerFetch(ctx.recordRopeResult ?? undefined, p, '/projects/roster-inventory/history?scope=local', {
+          headers: { Authorization: `Bearer ${ctx.config.authToken}` }, signal: AbortSignal.timeout(3000),
+        });
+        // A Cloudflare edge error (520-530) is the tunnel answering for a machine it could not reach, not the machine.
+        if (r.status !== 200 && isCloudflareEdgeFailure(p.kind, r.status)) { void r.body?.cancel().catch(() => {}); throw new Error(`edge-${r.status}`); }
+        if (r.status !== 200) throw new RosterHistoryHttpError(r.status);
+        // A 200 whose body is not JSON (a proxy page, a cut-off body) is an answer too: malformed, never offline.
+        let body: Record<string, unknown>;
+        try { body = (await r.json()) as Record<string, unknown>; } catch { throw new Error('malformed-history-response'); }
+        if (body?.authority !== 'none' || body?.scope !== 'local' || !Array.isArray(body?.machines)) throw new Error('malformed-history-response');
+        const { authority: _a, scope: _s, ...rest } = body;
+        answered.push({ ...rest, machineId: p.machineId });
+      } catch (err) {
+        // Only a machine that could not be reached at all may be excused as offline. One that answered (any HTTP
+        // status, a malformed body, or a still-starting reply) is up, and its reason says what it answered.
+        const answeredSomething = err instanceof RosterHistoryHttpError || err instanceof PoolPeerBootingError || (err instanceof Error && err.message === 'malformed-history-response');
+        const base = err instanceof RosterHistoryHttpError ? `http-${err.status}`
+          : err instanceof PoolPeerBootingError ? 'starting'
+          : err instanceof Error && err.message === 'malformed-history-response' ? 'malformed'
+          : err instanceof Error && /timeout|abort/i.test(err.name + err.message) ? 'timeout' : 'unavailable';
+        // A peer the resolver knows but the registry does not list has no heartbeat flag, so it is never called offline.
+        const reason = !answeredSomething && onlineFlag.get(p.machineId) === false ? 'offline' : base;
+        unavailable.push({ machineId: p.machineId, reason });
+      }
+    }));
+    // Each machine writes only runs about its own registry, so one registry machine must come from one source; two
+    // sources for the same registry machine would never compete under the winner rule, so that is reported, not merged.
+    const sources = new Map<string, number>();
+    for (const m of [local, ...answered]) for (const h of ((m as { machines?: Array<{ registryMachine?: unknown }> }).machines ?? [])) {
+      const k = String(h.registryMachine ?? ''); sources.set(k, (sources.get(k) ?? 0) + 1);
+    }
+    const duplicateRegistryMachines = [...sources].filter(([, n]) => n > 1).map(([k]) => k || null);
+    const peerUnreadable = answered.some((m) => typeof m.unreadableFiles === 'number' && m.unreadableFiles > 0);
+    const otherwiseWhole = !resolveFailed && local.unreadableFiles === 0 && !peerUnreadable && duplicateRegistryMachines.length === 0;
+    const complete = otherwiseWhole && unavailable.length === 0;
+    const completeExceptOffline = otherwiseWhole && unavailable.every((u) => u.reason === 'offline' || u.reason === 'offline-no-address');
+    res.json({ authority: 'none', scope: 'pool', complete, completeExceptOffline, machines: [local, ...answered], coverage: { unavailable, resolveFailed, duplicateRegistryMachines } });
+  });
+
   router.get('/projects', (_req, res) => {
     if (!ctx.initiativeTracker) {
       res.status(503).json({ error: 'Initiative tracker not configured' });
@@ -26477,6 +27125,68 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
     }
     const items = ctx.initiativeTracker.list({ kind: 'project' });
     res.json({ items, count: items.length });
+  });
+
+  router.put('/projects/:id/alignment-anchor', async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    if (ctx.verifyDashboardOperatorSession?.(req.get('X-Instar-Operator-Session')) !== true) {
+      res.status(403).json({ error: 'dashboard-operator-session-required' });
+      return;
+    }
+    if (refuseUnsupportedFields(res, req.body, ['expectedVersion', 'conversationKey', 'sourceMessage'])) return;
+    const { expectedVersion, conversationKey, sourceMessage } = req.body ?? {};
+    const tracker = ctx.initiativeTracker;
+    if (!tracker || ctx.state.readOnly || (ctx.coordinator?.enabled && !ctx.coordinator.holdsLease())) {
+      res.status(503).json({ error: 'project-registry-writer-unavailable' });
+      return;
+    }
+    if (!Number.isSafeInteger(expectedVersion) || expectedVersion < 1 || typeof conversationKey !== 'string' ||
+      !/^telegram:[1-9]\d*$/.test(conversationKey) || !isProjectAnchorSourceMessage(sourceMessage)) {
+      res.status(400).json({ error: 'invalid-project-anchor' });
+      return;
+    }
+    const matches = tracker.list({ kind: 'project' }).filter((project) =>
+      project.telegramTopicId === conversationKey.slice('telegram:'.length));
+    if (matches.length !== 1 || matches[0]!.id !== req.params.id) {
+      res.status(409).json({ error: 'project-membership-is-missing-or-ambiguous' });
+      return;
+    }
+    const verifiedOwner = ctx.telegram?.getVerifiedOwner();
+    const readOwnerText = (source: ProjectAnchorSourceMessage): string | undefined => {
+      if (verifiedOwner === undefined) return undefined;
+      const topic = Number(source.conversationKey.slice('telegram:'.length));
+      const id = Number(source.messageId);
+      if (!Number.isSafeInteger(topic) || !Number.isSafeInteger(id)) return undefined;
+      const row = ctx.telegram?.findTopicMessage(topic, id, Date.parse(source.at)).entry;
+      if (row?.fromUser === true && row.forwarded === false && row.telegramUserId === verifiedOwner &&
+        Date.parse(row.timestamp) === Date.parse(source.at)) return row.text;
+    };
+    const project = matches[0]!;
+    if (project.version !== expectedVersion) {
+      res.status(409).json({ error: 'project-anchor-stale-or-not-stored' });
+      return;
+    }
+    if (project.approvedProjectAnchor) {
+      res.status(409).json({ error: 'project-anchor-already-exists' });
+      return;
+    }
+    const anchor = {
+      revision: (project.approvedProjectAnchorRevision ?? 0) + 1,
+      purpose: readOwnerText(sourceMessage),
+      sourceMessages: [sourceMessage],
+      done: [],
+      outOfScope: [],
+    };
+    if (!isValidProjectAnchor(anchor)) {
+      res.status(409).json({ error: 'project-anchor-owner-source-unverified' });
+      return;
+    }
+    try {
+      const saved = await tracker.approveProjectAnchor(req.params.id, expectedVersion, conversationKey, anchor);
+      res.json({ projectId: saved.id, revision: anchor.revision, projectVersion: saved.version });
+    } catch {
+      res.status(409).json({ error: 'project-anchor-stale-or-not-stored' });
+    }
   });
 
   router.get('/projects/:id', async (req, res) => {
@@ -31432,6 +32142,21 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
   // ── Secret Drop (secure secret submission) ─────────────────────
 
   const secretDrop = new SecretDrop(ctx.config.projectName || 'Agent');
+  // SEC-157: stored Secret Drop copies older than their age limit are removed when the routes start.
+  // Only when a secret store already exists here: never creates one, and never throws during route setup
+  // (a minimal context with no state folder has none).
+  if (ctx.config.secrets?.persistDrops !== false && typeof ctx.config.stateDir === 'string' && ctx.config.stateDir) {
+    try {
+      const bootStore = new SecretStore({ stateDir: ctx.config.stateDir, forceFileKey: ctx.config.secrets?.forceFileKey });
+      if (bootStore.exists) {
+        const removed = sweepExpiredDurableDrops(bootStore as never, Date.now());
+        if (removed > 0) console.log(`[secret-drop] removed ${removed} stored submission(s) past their age limit`);
+      }
+    } catch (err) {
+      // @silent-fallback-ok — logged; the retrieve fallback still refuses an expired copy, and the next submission sweeps again
+      console.warn(`[secret-drop] startup sweep of stored submissions failed: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  }
 
   // Stuck-consumer hardening: when an agent's consumer chain fails to
   // claim a submitted secret within the grace window, route a visible
@@ -31681,8 +32406,8 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
       const target = JSON.parse(fs.readFileSync(regPath, 'utf-8')).topicToSession?.[String(topicId)] ?? null;
       if (target && ctx.sessionManager.isSessionAlive(target)) {
         // The hourly slot is spent only when the line is actually delivered.
-        keylessTopicNoticeAt.set(topicId, now);
         ctx.sessionManager.injectPasteNotification(target, `<system-reminder>[secret-drop-notice] ${KEYLESS_RECEIPT_NOTICE}</system-reminder>`);
+        keylessTopicNoticeAt.set(topicId, now);
       }
     } catch (err) {
       // @silent-fallback-ok — the answer itself also carries the notice for current helpers
@@ -31897,6 +32622,8 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
     if (ctx.config.secrets?.persistDrops !== false && !submission.browserHost) {
       try {
         const store = new SecretStore({ stateDir: ctx.config.stateDir, forceFileKey: ctx.config.secrets?.forceFileKey });
+        // SEC-157: each new submission also clears stored copies past their age limit.
+        try { sweepExpiredDurableDrops(store as never, Date.now()); } catch { /* @silent-fallback-ok — the persist below still runs; the fallback refuses expired copies */ }
         store.set(`secretDrops.${req.params.token}`, {
           mintAuth: submission.mintAuth ?? 'none',
           label: submission.label,
@@ -31959,8 +32686,15 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
 
       if (targetSession && ctx.sessionManager.isSessionAlive(targetSession)) {
         // Inject into existing session as a system reminder
-        ctx.sessionManager.injectPasteNotification(targetSession,
-          `<system-reminder>${systemMsg}</system-reminder>`);
+        try {
+          ctx.sessionManager.injectPasteNotification(targetSession,
+            `<system-reminder>${systemMsg}</system-reminder>`);
+        } catch {
+          // @silent-fallback-ok: the secret is already stored successfully.
+          // A refused best-effort notification must not make the user submit
+          // it again. Do not log the notification, token or field values.
+          console.error('[secret-drop] submitted secret notification was not delivered');
+        }
       } else {
         // No live session — spawn one to handle the secret receipt
         let topicName = `topic-${topicId}`;
@@ -32025,7 +32759,8 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
         const tmpDir = getTelegramInboundDir(ctx.config.projectDir);
         fs.mkdirSync(tmpDir, { recursive: true });
         const ctxPath = path.join(tmpDir, `ctx-${topicId}-${Date.now()}.txt`);
-        fs.writeFileSync(ctxPath, contextLines.join('\n'));
+        // SEC-157: the thread history is private: owner-only, not the default world-readable mode.
+        fs.writeFileSync(ctxPath, contextLines.join('\n'), { mode: 0o600 });
 
         const { buildTelegramRelayBlock } = await import('../messaging/shared/telegramRelayPrompt.js');
         const relayBlock = buildTelegramRelayBlock({ topicId, framework: 'claude-code' });
@@ -32151,7 +32886,10 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
         const durable = store.get(`secretDrops.${token}`) as
           | { label?: string; topicId?: number | null; receivedAt?: string; values?: Record<string, string>; mintAuth?: MintAuth }
           | undefined;
-        if (durable && durable.values) {
+        if (durable && durable.values && durableDropExpired(durable.receivedAt, Date.now())) {
+          // SEC-157: past its age limit, a stored copy is gone. Delete it rather than hand it out.
+          try { store.delete(`secretDrops.${token}`); } catch { /* @silent-fallback-ok — never returned either way; the next sweep removes it */ }
+        } else if (durable && durable.values) {
           if (consume && !durableDeleted()) { refuseUnconsumed(); return; }
           submission = {
             mintAuth: durable.mintAuth, // absent on records stored before this change = unverified
@@ -32974,6 +33712,10 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
           firstName: fromFirstName,
           messageThreadId: topicId,
           viaLifeline: !trust,
+          // Only the verified lifeline's native platform receipt can identify a confirmation.
+          ...(!trust && ingressDecision.verified && !senderUntrusted
+            && Number.isSafeInteger(req.body.replyToMessageId) && req.body.replyToMessageId > 0
+            ? { replyToMessageId: req.body.replyToMessageId } : {}),
           // §3c: the files, in process (a confined local path never leaves this machine). Absent for an
           // older lifeline's plain text, so the receiver can tell; a new sender always sets it.
           ...(fwdMedia.legacy && fwdMedia.media.length === 0 ? {} : { media: fwdMedia.media }),
@@ -33090,7 +33832,13 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
             setTimeout(() => {
               const hint = `<system-reminder>The user's previous message may be truncated (${truncation.reason}). ` +
                 `If their content appears incomplete, suggest they paste longer content into this session's message box on the dashboard's Sessions page: ${dzUrl}</system-reminder>`;
-              ctx.sessionManager.injectPasteNotification(targetSession, hint);
+              try {
+                ctx.sessionManager.injectPasteNotification(targetSession, hint);
+              } catch {
+                // @silent-fallback-ok: the owner message is already accepted;
+                // this delayed advisory must not throw outside route handling.
+                console.error('[telegram-forward] truncation hint was not delivered');
+              }
             }, 1000);
           }
 
@@ -34103,7 +34851,10 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
     }
     if (status === 'completed' && currentAction && ctx.classReviewStore) {
       const refTag = currentAction.tags?.find((tag) => tag.startsWith('class-review:'));
-      if (refTag) ctx.classReviewStore.transitionOutcome(refTag.slice('class-review:'.length), 'process', 'shipped');
+      // Marks the arm shipped but never grades the review: an action is usually
+      // completed by the agent's own session on this unpinned route, so it is not
+      // an independent decision (graded evidence comes only from the PIN route).
+      if (refTag) ctx.classReviewStore.transitionOutcome(refTag.slice('class-review:'.length), 'process', 'shipped', null);
     }
     res.json({ ok: true, id: req.params.id, status });
   });
@@ -36902,7 +37653,8 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
       });
       record = ctx.classReviewStore.defer(req.params.dedupeKey, arm, tracking.id);
     } else {
-      record = ctx.classReviewStore.transitionOutcome(req.params.dedupeKey, arm, outcome);
+      // The PIN was checked above: this is the operator's decision, the only grade source.
+      record = ctx.classReviewStore.transitionOutcome(req.params.dedupeKey, arm, outcome, 'operator-outcome');
     }
     if (!record) { res.status(404).json({ error: 'not found' }); return; }
     res.json(record);
@@ -38470,6 +39222,21 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
     res.json(classification);
   });
 
+  // The hotfix is agent-wide. Keep thread-level authority on the ordinary route
+  // when it needs trusted session provenance, which standing requests do not carry.
+  const standingThreadRestriction = (threadId: string): string | null => {
+    const rawConfig = (ctx.config as { threadline?: { singleNegotiator?: unknown } }).threadline?.singleNegotiator;
+    const negotiator = resolveSingleNegotiatorConfig(rawConfig, {
+      developmentAgent: ctx.config.developmentAgent,
+    });
+    if (negotiator.enabled && !negotiator.dryRun) return 'negotiator-requires-session-proof';
+    if (ctx.threadResumeMap?.get(threadId)?.sessionName) return 'warm-thread-requires-session-proof';
+    if (ctx.commitmentTracker?.getActive().some((c) => c.revivalMode === 'status-only-until-revalidated')) {
+      return 'revived-session-requires-session-proof';
+    }
+    return null;
+  };
+
   // POST /operations/evaluate — full gate evaluation
   router.post('/operations/evaluate', async (req, res) => {
     if (!ctx.operationGate) {
@@ -38487,7 +39254,9 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
       // checkpoint). Resolution is session→topic→commitment; the cost is a
       // single negative lookup for normal sessions (which carry no revivalMode
       // commitment), and reads fast-path out in the hook before reaching here.
-      if (sessionName && mutability !== 'read' && ctx.telegram && ctx.commitmentTracker) {
+      const standingRequested = typeof req.body.tool_name === 'string'
+        && STANDING_SEND_TOOL_NAMES.has(req.body.tool_name) && isStandingRequest(req.body.tool_input);
+      if (sessionName && (mutability !== 'read' || standingRequested) && ctx.telegram && ctx.commitmentTracker) {
         const topicId = ctx.telegram.getTopicForSession?.(String(sessionName));
         if (topicId != null) {
           const tId = typeof topicId === 'number' ? topicId : Number(topicId);
@@ -38525,6 +39294,22 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
           || fs.existsSync(path.join(ctx.config.stateDir, 'state', 'trust-legacy-kinds.json')))) {
         return res.json({ action: 'block', reason: 'Trust settings are unavailable on this machine right now, so this action is refused. It can run once the agent server has restarted cleanly.', llmEvaluated: false, evaluatedAt: new Date().toISOString() });
       }
+      // Standing owner-approved Threadline sends: a threadline_send carrying the explicit discriminator
+      // is decided here, always explicitly (proceed under the scoped per-peer grant, or block). Without
+      // the discriminator the call continues to today's admission unchanged.
+      if (standingRequested) {
+        const restriction = standingThreadlineHardRestriction(ctx.operationGate);
+        if (restriction) return res.json({ action: 'block', reason: restriction });
+        const normalized = normalizeStandingRequest(req.body.tool_input, 'agentId');
+        if (!normalized.ok) return res.json({ action: 'block', reason: normalized.reason });
+        const threadRestriction = standingThreadRestriction(normalized.value.threadId);
+        if (threadRestriction) return res.json({ action: 'block', reason: threadRestriction });
+        const standing = ctx.standingPeerSend;
+        const g = standing ? standingGateBranch(req.body.tool_name, req.body.tool_input, standing.deps) : null;
+        if (g?.handled && g.action === 'proceed') return res.json({ action: 'proceed', reason: 'current Threadline send policy for this verified peer' });
+        const why = !standing ? 'standing sends are not available on this machine' : g?.handled && g.action === 'refuse' ? g.reason : 'not a standing request';
+        return res.json({ action: 'block', reason: `Standing send refused: ${why}` });
+      }
       if (ctx.trustAccountPath && typeof req.body.tool_name === 'string') {
         const { decision: adm, ask } = await ctx.trustAccountPath.admit(req.body.tool_name, req.body.tool_input ?? {});
         const now = new Date().toISOString();
@@ -38553,7 +39338,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
         }
         if (adm.verdict === 'ask') {
           const st = ask && (ask.status === 'sent' || ask.status === 'awaiting-acceptance' || ask.status === 'undelivered') ? ask.status : 'other';
-          return res.json({ action: 'ask', reason: askSentence(adm.why, st), trust: adm, ...(ask && 'requestId' in ask ? { requestId: ask.requestId } : {}), llmEvaluated: false, evaluatedAt: now });
+          return res.json({ action: 'ask', reason: askSentence(adm.why, st, ask && 'message' in ask ? ask.message : undefined), trust: adm, ...(ask && 'requestId' in ask ? { requestId: ask.requestId } : {}), llmEvaluated: false, evaluatedAt: now });
         }
         if (adm.verdict === 'refused') {
           return res.json({ action: 'block', reason: 'The person set this kind of action to "Don\'t do this", so it is refused. Only the person can change that setting.', trust: adm, llmEvaluated: false, evaluatedAt: now });
@@ -38875,7 +39660,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
     if (!change) return res.status(400).json({ error: 'invalid-change', message: 'change must be one of: {kind:"trust-grant",service,operation,level} | {kind:"autonomy-profile",from,to} | {kind:"config-patch",patch} | {kind:"slack-role",slackUserId,displayName,role,mode} | {kind:"board-policy",policy} | {kind:"trust-recovery",incidentId}' });
     const r = await ctx.trustAccountPath.propose(change);
     const status = r.status === 'sent' || r.status === 'awaiting-acceptance' ? 202
-      : r.status === 'not-a-raise' || r.status === 'no-approver' || r.status === 'not-holder' || r.status === 'too-large' ? 409
+      : r.status === 'not-a-raise' || r.status === 'no-approver' || r.status === 'not-holder' || r.status === 'too-large' || r.status === 'other-machine' ? 409
       : r.status === 'too-many-open' ? 429 : 503;
     // The approval code is for the person's card only; the agent never needs it.
     const { code: _code, ...body } = r as typeof r & { code?: string };
@@ -39583,6 +40368,63 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
       }
     }
 
+    // ── NESTED-PATH deep merge for `monitoring.localVerify` (test-machine-version-self-heal,
+    // Deliverables): the generic one-level merge would replace the whole `localVerify` object on any
+    // sibling patch (laneShards, mainRedHold, ...) and wipe `peer.enabled` + `peer.fenceSetHash`. The
+    // subtree is merged deeply instead, and a `peer.enabled` change goes through the fence records:
+    // false mints a `manual` record (`by: config-patch`); true is accepted from a plain bearer caller
+    // only when no fence is active, otherwise only from the manual-lift principals, and archives them.
+    let lvPatch: Record<string, unknown> | null = null;
+    if (patch && typeof patch === 'object' && 'monitoring' in patch) {
+      const mon = (patch as Record<string, unknown>).monitoring;
+      if (mon && typeof mon === 'object' && !Array.isArray(mon) && 'localVerify' in (mon as Record<string, unknown>)) {
+        const lv = (mon as Record<string, unknown>).localVerify;
+        if (!lv || typeof lv !== 'object' || Array.isArray(lv)) { res.status(400).json({ error: 'monitoring.localVerify must be an object' }); return; }
+        lvPatch = lv as Record<string, unknown>;
+        const peerPatch = lvPatch.peer;
+        if (peerPatch && typeof peerPatch === 'object' && !Array.isArray(peerPatch) && 'fenceSetHash' in (peerPatch as Record<string, unknown>)) {
+          res.status(400).json({ error: 'monitoring.localVerify.peer.fenceSetHash is written only by the fence route (POST /local-verify/peer/fence)' });
+          return;
+        }
+        const fences = ctx.lineSteward?.steward() ? ctx.lineSteward.fences() : null;
+        const wantEnabled = peerPatch && typeof peerPatch === 'object' && !Array.isArray(peerPatch) ? (peerPatch as Record<string, unknown>).enabled : undefined;
+        if (fences && typeof wantEnabled === 'boolean') {
+          const opSession = req.headers['x-instar-operator-session'];
+          let person = false;
+          try { person = typeof opSession === 'string' && ctx.verifyDashboardOperatorSession?.(opSession) === true; } catch { person = false; } // @silent-fallback-ok — an unverifiable session is a plain bearer caller
+          const dev = (req as unknown as { instarPrincipal?: { kind?: string } }).instarPrincipal;
+          if (dev?.kind === 'device') person = true;
+          if (wantEnabled === false) {
+            const minted = fences.mintForDirectDisable();
+            if (!minted.ok) { res.status(409).json({ error: `peer.enabled=false refused: ${minted.reason}`, detail: minted.detail ?? null }); return; }
+            // The fence route wrote peer.enabled + fenceSetHash already; drop `enabled` from the patch so the merge below cannot undo it.
+            const rest = { ...(peerPatch as Record<string, unknown>) }; delete rest.enabled;
+            if (Object.keys(rest).length === 0) delete lvPatch.peer; else lvPatch.peer = rest;
+            if (ctx.lineSteward?.audit) ctx.lineSteward.audit({ event: 'config-patch-peer-disable', fence: minted.record.id, person });
+          } else {
+            const active = fences.active();
+            // An unknown disable (bit set, no records) is alarm-only for a machine: only a person re-enables it.
+            if (active.length === 0 && fences.posture().unknown && !person) {
+              res.status(403).json({ error: 'peer.enabled=true refused: this machine is disabled with no fence record that matches the config (unknown); only a person (dashboard PIN session or paired app) may re-enable it' });
+              return;
+            }
+            if (active.length > 0 && !person) {
+              res.status(403).json({ error: 'peer.enabled=true refused: fence records are active; lift them through POST /local-verify/peer/fence {action:"lift"} or re-enable from the dashboard or app', activeFences: active.map((f) => ({ id: f.id, by: f.by, reasonCode: f.reasonCode, clearsWhen: f.clearsWhen })) });
+              return;
+            }
+            if (active.length > 0) {
+              const archived = fences.archiveAllForEnable(person ? 'person' : 'bearer');
+              if (ctx.lineSteward?.audit) ctx.lineSteward.audit({ event: 'config-patch-peer-enable', archived, person });
+            }
+            // Active records never sit beside enabled:true: the merge below deletes the hash.
+            lvPatch.peer = { ...(peerPatch as Record<string, unknown>), enabled: true, fenceSetHash: LV_PATCH_DELETE };
+          }
+        }
+        delete (mon as Record<string, unknown>).localVerify;
+        if (Object.keys(mon as Record<string, unknown>).length === 0) delete (patch as Record<string, unknown>).monitoring;
+      }
+    }
+
     let sagPatch: Record<string, unknown> | null = null;
     if ('intelligence' in patch) {
       const intel = (patch as Record<string, unknown>).intelligence;
@@ -39655,6 +40497,29 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
         }
         res.status(403).json(refusal);
         return;
+      }
+
+      // Deep merge for the `monitoring.localVerify` subtree (test-machine-version-self-heal).
+      if (lvPatch) {
+        const deepMergeLv = (base: Record<string, any>, overlay: Record<string, unknown>): Record<string, any> => {
+          for (const [k, v] of Object.entries(overlay)) {
+            if (RESERVED_OBJECT_KEYS.has(k)) continue;
+            if (v === undefined || v === LV_PATCH_DELETE) { delete base[k]; continue; }
+            const own = Object.prototype.hasOwnProperty.call(base, k);
+            if (v && typeof v === 'object' && !Array.isArray(v) && own && base[k] && typeof base[k] === 'object' && !Array.isArray(base[k])) deepMergeLv(base[k], v as Record<string, unknown>);
+            else base[k] = v;
+          }
+          return base;
+        };
+        for (const target of [fileConfig, ctx.config as any]) {
+          target.monitoring = target.monitoring && typeof target.monitoring === 'object' ? target.monitoring : {};
+          target.monitoring.localVerify = deepMergeLv(target.monitoring.localVerify && typeof target.monitoring.localVerify === 'object' ? target.monitoring.localVerify : {}, structuredClone(lvPatch));
+        }
+        if (Object.keys(patch).length === 0 && !sagPatch) {
+          fs.writeFileSync(configPath, JSON.stringify(fileConfig, null, 2) + '\n');
+          res.json({ success: true, patched: ['monitoring.localVerify'], note: 'merged deeply; laneShards, peer, selfHeal and the other sub-blocks are read live.' });
+          return;
+        }
       }
 
       // Deep merge for the validated selfActionGovernor subtree (multi-level
@@ -42203,6 +43068,8 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
     } else if (localAvailability?.state === 'unconfigured') {
       failed.push({ machineId: selfMachineId ?? 'self', error: 'peer-pool-unconfigured' });
     }
+    const answeredMachines: Array<{ machineId: string; nickname: string | null }> =
+      selfMachineId && ctx.subscriptionPool && localReadable ? [{ machineId: selfMachineId, nickname: selfMachineNickname }] : [];
     const remote: Record<string, unknown>[] = [];
     const remoteEmailGaps: Record<string, unknown>[] = [];
     const remoteReconciliation: Array<{
@@ -42229,6 +43096,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
           };
         };
         const nickname = ctx.machinePoolRegistry?.getCapacity(p.machineId)?.nickname ?? null;
+        if (Array.isArray(body.accounts)) answeredMachines.push({ machineId: p.machineId, nickname });
         for (const a of body.accounts ?? []) {
           remote.push({
             ...a,
@@ -42293,6 +43161,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
         selfMachineNickname,
         peersQueried: peers.length,
         peersOk: peers.length - failed.length,
+        answeredMachines: answeredMachines.sort((a, b) => a.machineId.localeCompare(b.machineId)),
         failed,
       },
       // This machine's device-limit counters (machine-local; peers report their own).
@@ -42300,6 +43169,27 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
       scope: 'pool',
     };
   }
+
+  // Read-only account lease for standalone Sol source reviewers. No model is started here.
+  router.get('/subscription-pool/routine-codex-placement', (req, res) => {
+    if (!ctx.usageWallRescue) {
+      if (ctx.config.subscriptionPool?.routineCodexPlacement?.enabled === true) {
+        res.status(503).json({ error: 'routine-codex-placement-unavailable' });
+      } else res.json({ mode: 'inactive' });
+      return;
+    }
+    const model = typeof req.query.model === 'string' ? req.query.model : null;
+    const pick = ctx.usageWallRescue.routineCodexPlacement({ routine: true, model });
+    if (pick.kind === 'refused') { res.status(409).json({ error: pick.reason }); return; }
+    if (pick.kind === 'inactive') { res.json({ mode: 'inactive' }); return; }
+    const configHome = ctx.sessionManager.resolvePinnedSpawnHome(pick);
+    try {
+      if (!path.isAbsolute(configHome) || !fs.statSync(configHome).isDirectory()) throw new Error('home-unavailable');
+    } catch {
+      res.status(409).json({ error: 'routine-codex-placement-home-unavailable' }); return;
+    }
+    res.json({ mode: 'selected', accountOverride: { accountId: pick.accountId, configHome }, validUntil: pick.validUntil });
+  });
 
   router.get('/subscription-pool', async (req, res) => {
     // sibling-machine-reach §3.1: every plain response names the machine that answered, so a
@@ -42523,36 +43413,22 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
     }
   };
 
-  // Fronting route: a recent dashboard unlock (header only — never a PIN in the body), then each
-  // ticked machine: peers first with a signed single-use mandate, this machine last.
-  router.post('/subscription-relogin/configure-pool', async (req, res) => {
-    if (!ctx.verifyDashboardOperatorSession?.(req.get('X-Instar-Operator-Session'))) {
-      res.status(401).json({ error: 'recent dashboard PIN unlock required' });
-      return;
-    }
-    const body = (req.body ?? {}) as { action?: unknown; mode?: unknown; targets?: unknown };
+  // Peer mandates and local application share the same target normalization. This writer is
+  // still PIN-only until the recipient machines support a distinct verified biometric proof.
+  const configureReloginPoolWithVerifiedPin = async (input: unknown) => {
+    const body = (input ?? {}) as { action?: unknown; mode?: unknown; targets?: unknown };
     const action = body.action === undefined ? 'configure' : body.action;
-    if (action !== 'configure' && action !== 'finish-restart') { res.status(400).json({ error: 'action must be configure or finish-restart' }); return; }
-    if (action === 'configure' && body.mode !== 'unattended' && body.mode !== 'approval') { res.status(400).json({ error: 'mode must be unattended or approval' }); return; }
-    if (!Array.isArray(body.targets) || body.targets.length === 0) { res.status(400).json({ error: 'at least one target is required' }); return; }
+    if (action !== 'configure' && action !== 'finish-restart') { return { status: 400, body: { error: 'action must be configure or finish-restart' } }; }
+    if (action === 'configure' && body.mode !== 'unattended' && body.mode !== 'approval') { return { status: 400, body: { error: 'mode must be unattended or approval' } }; }
+    if (!Array.isArray(body.targets) || body.targets.length === 0) { return { status: 400, body: { error: 'at least one target is required' } }; }
     const targets = body.targets as Array<Record<string, unknown>>;
     const ids = targets.map((t) => (typeof t?.machineId === 'string' ? t.machineId : ''));
-    if (ids.some((id) => !id) || new Set(ids).size !== ids.length) { res.status(400).json({ error: 'each target needs a unique machineId' }); return; }
+    if (ids.some((id) => !id) || new Set(ids).size !== ids.length) { return { status: 400, body: { error: 'each target needs a unique machineId' } }; }
     if (targets.some((t) => typeof t.expectedRevision !== 'string' || !/^sha256:[0-9a-f]{64}$/.test(t.expectedRevision as string))) {
-      res.status(400).json({ error: 'each target needs the expectedRevision it was read at' }); return;
+      return { status: 400, body: { error: 'each target needs the expectedRevision it was read at' } };
     }
     const selfId = reloginSelfMachineId();
     const mode = body.mode as 'unattended' | 'approval' | undefined;
-    const buildConfig = (t: Record<string, unknown>, isSelf: boolean) => ({
-      enabled: true, mode, dryRun: false,
-      unattendedPolicy: {
-        identities: Array.isArray(t.identities) ? t.identities : [],
-        // The card sends 0/0 when it turns this machine on, and the current waits otherwise; the
-        // point-of-use rules refuse any other value (spec §2, §3 step 4).
-        minimumSuccessfulRepairs: t.minimumSuccessfulRepairs,
-        minimumEvidenceDays: t.minimumEvidenceDays,
-      },
-    });
     const peers = new Map((ctx.resolvePeerUrls?.() ?? []).map((p) => [p.machineId, p]));
     const results: ConfigureTargetResult[] = [];
     const issuedMandates = new Map<string, string>();
@@ -42570,11 +43446,10 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
       if (action === 'finish-restart') {
         configDigest = subscriptionReloginFinishRestartDigest(expectedRevision);
       } else {
-        rawConfig = buildConfig(t, false);
-        const parsed = validateSubscriptionReloginOperatorInput(rawConfig);
-        if (!parsed.ok) return { machineId, ok: false, error: 'invalid-config' };
-        rawConfig = parsed.value;
-        configDigest = subscriptionReloginConfigureDigest(parsed.value, expectedRevision);
+        const prepared = prepareSubscriptionReloginPoolTarget(t, mode, expectedRevision);
+        if (!prepared) return { machineId, ok: false, error: 'invalid-config' };
+        rawConfig = prepared.config;
+        configDigest = prepared.configDigest;
       }
       let mandateId: string;
       try {
@@ -42642,14 +43517,24 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
     // This machine last (its own restart can then never cut off the fan-out or the response).
     const selfTarget = targets.find((t) => t.machineId === selfId);
     if (selfTarget) {
-      const local = applyConfigureHere({ action, rawConfig: action === 'configure' ? buildConfig(selfTarget, true) : undefined,
+      const local = applyConfigureHere({ action, rawConfig: action === 'configure' ? subscriptionReloginPoolTargetConfig(selfTarget, mode) : undefined,
         expectedRevision: selfTarget.expectedRevision as string, remote: false, provenance: { via: 'configure-pool-self' } });
       results.push(local.status < 300
         ? { machineId: selfId, ok: true, mode: local.body.mode as string | undefined, changed: local.body.changed === true,
           restartRequested: local.body.restartRequested === true, revision: local.body.revision as string | undefined }
         : { machineId: selfId, ok: false, error: String(local.body.error ?? 'apply-failed') });
     }
-    res.json({ ok: results.every((r) => r.ok), results });
+    return { status: 200, body: { ok: results.every((r) => r.ok), results } };
+  };
+
+  // The dashboard carrier must prove a recent PIN unlock before reaching the shared writer.
+  router.post('/subscription-relogin/configure-pool', async (req, res) => {
+    if (!ctx.verifyDashboardOperatorSession?.(req.get('X-Instar-Operator-Session'))) {
+      res.status(401).json({ error: 'recent dashboard PIN unlock required' });
+      return;
+    }
+    const result = await configureReloginPoolWithVerifiedPin(req.body);
+    res.status(result.status).json(result.body);
   });
 
   // Target point of use (§3): verify the delivered mandate FIRST, then the setting checks.
@@ -42687,6 +43572,10 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
       consume: () => !!store.consume(mandateId) });
     res.status(result.status).json(result.body);
   });
+
+  function isReloginPeerTimeout(error: unknown): boolean {
+    return error instanceof Error && (error.name === 'TimeoutError' || error.name === 'AbortError');
+  }
 
   router.get('/subscription-relogin', async (req, res) => {
     if (!ctx.subscriptionRelogin && req.query.scope !== 'pool') {
@@ -42738,9 +43627,26 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
       const suffix = query.size > 0 ? `?${query.toString()}` : '';
       await Promise.all((ctx.resolvePeerUrls?.() ?? []).map(async (peer) => {
         try {
-          const response = await poolPeerFetch(ctx.recordRopeResult ?? undefined, peer, `/subscription-relogin${suffix}`, {
-            headers: { Authorization: `Bearer ${ctx.config.authToken}` },
-            signal: AbortSignal.timeout(5_000),
+          const readPeer = async (deadlineMs: number) => {
+            const signal = AbortSignal.timeout(deadlineMs);
+            try {
+              const response = await poolPeerFetch(ctx.recordRopeResult ?? undefined, peer, `/subscription-relogin${suffix}`, {
+                headers: { Authorization: `Bearer ${ctx.config.authToken}` },
+                signal,
+              });
+              const body = (response.ok ? await response.json() : response.status === 503
+                ? await response.json().catch(error => { if (signal.aborted) throw error; return null; })
+                : null) as { enabled?: boolean; episodes?: Array<Record<string, unknown>>;
+                blockers?: Array<Record<string, unknown>>; config?: unknown } | null;
+              return { response, body };
+            } catch (error) {
+              if (signal.aborted) throw signal.reason;
+              throw error;
+            }
+          };
+          const { response, body } = await readPeer(5_000).catch(error => {
+            if (req.query.retryTimeout === '1' && isReloginPeerTimeout(error)) return readPeer(8_000);
+            throw error;
           });
           const takeConfig = (body: { config?: unknown } | null) => {
             const c = body?.config;
@@ -42751,15 +43657,14 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
           };
           if (!response.ok) {
             if (response.status === 503) {
-              takeConfig(await response.json().catch(() => null) as { config?: unknown } | null);
+              takeConfig(body);
               unavailable.push({ machineId: peer.machineId, reason: 'feature-unavailable' });
               return;
             }
             failed.push({ machineId: peer.machineId, error: response.status === 401 || response.status === 403 ? 'unauthorized' : 'error' });
             return;
           }
-          const body = await response.json() as { enabled?: boolean; episodes?: Array<Record<string, unknown>>;
-            blockers?: Array<Record<string, unknown>>; config?: unknown };
+          if (!body) throw new Error('missing peer re-login response');
           takeConfig(body);
           if (body.enabled === false) {
             unavailable.push({ machineId: peer.machineId, reason: 'feature-unavailable' });
@@ -42776,11 +43681,14 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
               machineId: peer.machineId, machineNickname: nickname, remote: true });
           }
         } catch (error) {
-          const name = error instanceof Error ? error.name : '';
-          failed.push({ machineId: peer.machineId, error: name === 'TimeoutError' || name === 'AbortError' ? 'timeout' : 'unreachable' });
+          failed.push({ machineId: peer.machineId, error: isReloginPeerTimeout(error) ? 'timeout' : 'unreachable' });
         }
       }));
-      res.json({ enabled: true, episodes, blockers, scope: 'pool', pool: { failed, unavailable, blockersUnknown, configs, configsMissing } });
+      res.json({ enabled: true, episodes, blockers, scope: 'pool', pool: { failed, unavailable, blockersUnknown, configs, configsMissing,
+        ...(req.query.retryTimeout === '1' ? { expectedMachines: [
+          { machineId: selfMachineId, nickname: selfMachineNickname },
+          ...(ctx.listPoolMachines?.() ?? []).map(({ machineId, nickname }) => ({ machineId, nickname })),
+        ] } : {}) } });
     } catch (error) {
       res.status(400).json({ error: error instanceof Error ? operatorError(error, res.app?.locals?.stateDir) : 'invalid re-login query' });
     }
@@ -44072,12 +44980,39 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
       return;
     }
     const { sessionName, exhaustedAccountId, balanceUnusedQuota } = req.body ?? {};
+    const rawTarget: unknown = req.body?.targetAccountId;
+    const targetAccountId = typeof rawTarget === 'string' ? rawTarget.trim() : rawTarget;
     if (balanceUnusedQuota !== undefined && typeof balanceUnusedQuota !== 'boolean') {
       res.status(400).json({ error: 'balanceUnusedQuota must be boolean' }); return;
     }
     if (typeof sessionName !== 'string' || typeof exhaustedAccountId !== 'string' || !sessionName || !exhaustedAccountId) {
       res.status(400).json({ error: 'sessionName and exhaustedAccountId are required' });
       return;
+    }
+    if (targetAccountId !== undefined && (typeof targetAccountId !== 'string' || !targetAccountId)) {
+      res.status(400).json({ error: 'targetAccountId must be a non-empty string' }); return;
+    }
+    if (targetAccountId !== undefined && balanceUnusedQuota === true) {
+      res.status(400).json({ error: 'targetAccountId and balanceUnusedQuota cannot be combined' }); return;
+    }
+    // The framework is the SESSION's, never inferred from exhaustedAccountId: a session tagged with
+    // an account of another framework (2026-11-28, Mama topic 144319: a Codex session tagged with a
+    // Claude account) must be moved onto an account of its own framework.
+    let liveSession: { framework?: string } | undefined;
+    try {
+      liveSession = typeof ctx.sessionManager?.listRunningSessions === 'function'
+        ? ctx.sessionManager.listRunningSessions().find((s) => s.tmuxSession === sessionName)
+        : undefined;
+    } catch {
+      liveSession = undefined; // @silent-fallback-ok — no session list keeps today's framework inference
+    }
+    const sessionFramework = ((SUBSCRIPTION_FRAMEWORKS as readonly string[]).includes(liveSession?.framework ?? '') ? liveSession!.framework : undefined) as import('../core/SubscriptionPool.js').SubscriptionFramework | undefined;
+    if (typeof targetAccountId === 'string') {
+      const target = ctx.subscriptionPool?.list().find((a) => a.id === targetAccountId);
+      if (!target) { res.status(404).json({ error: 'targetAccountId is not a pool account', code: 'target-not-found' }); return; }
+      if (sessionFramework && target.framework !== sessionFramework) {
+        res.status(409).json({ error: `target account is ${target.framework}, the session runs ${sessionFramework}`, code: 'target-framework-mismatch' }); return;
+      }
     }
     try {
       if (balanceUnusedQuota === true) {
@@ -44089,6 +45024,8 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
         sessionName,
         exhaustedAccountId,
         nowMs: Date.now(),
+        ...(sessionFramework ? { framework: sessionFramework } : {}),
+        ...(typeof targetAccountId === 'string' ? { repairTargetAccountId: targetAccountId } : {}),
       });
       res.json({ enabled: true, ...result });
     } catch (err) {
@@ -47302,15 +48239,30 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
       waitForReply,
       timeoutSeconds,
       originTopicId,
-      originSessionName,
+      originSessionName: providedOriginSessionName,
       purpose,
       priority,
     } = req.body;
+    const originSessionName = isStandingRequest(req.body) ? undefined : providedOriginSessionName;
 
     if (!targetAgent || !rawMessage) {
       res.status(400).json({ success: false, error: 'Missing required fields: targetAgent, message' });
       return;
     }
+
+    // Standing sends: a side-effect-free structural pre-check, BEFORE the ordinary steps below (some
+    // of which claim replies or resolve names), so an unsupported standing request is refused with no
+    // claim, resolution or transport call. The full decision runs after the ordinary checks.
+    if (isStandingRequest(req.body)) {
+      const pre = normalizeStandingRequest(req.body as Record<string, unknown>, 'targetAgent');
+      const preReason = !ctx.standingPeerSend ? 'standing sends are not available on this machine'
+        : !pre.ok ? pre.reason : !STANDING_FP_RE.test(pre.value.address) ? 'address-not-full-fingerprint' : standingThreadRestriction(pre.value.threadId);
+      if (preReason) {
+        res.status(403).json({ success: false, error: `Standing send refused: ${preReason}`, standing: true });
+        return;
+      }
+    }
+
     // ── SEC-164 §3.5: outgoing agent-to-agent text is masked before it is logged, encrypted or sent ──
     // Every later step (local route, relay, thread log, outbox, mirrors) uses the masked `message`.
     // The ONE exception (Chief of Staff c835d801): a send the credential-share gate itself allowed
@@ -47726,6 +48678,11 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
       });
 
       if (negVerdict.decision === 'hold') {
+        // A standing request is never answered with a transport call: no holding notice, refused.
+        if (isStandingRequest(req.body)) {
+          res.status(403).json({ success: false, error: 'Standing send refused: held by the conversation negotiator', standing: true });
+          return;
+        }
         // ENFORCE: withhold this non-owner's content. Best-effort emit the holding
         // notice to the peer (additive; NEVER creates an awaiting-ack record —
         // FD-11). The owning session is the only voice.
@@ -47793,6 +48750,37 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
         };
       }
     } catch { /* advisory only — never affects the send */ }
+
+    // ── Standing owner-approved sends (StandingPeerSend) ─────────────
+    // Placed AFTER every ordinary check above (SEC-164 masking, fork and warm-reply rules, priority,
+    // size, memory privacy, thread resolution, negotiator gate) and BEFORE local delivery,
+    // forwarding and directory resolution. A request carrying the explicit discriminator is decided
+    // here and never continues: sent once on the pinned key (the masked text) under a live admission,
+    // or refused. A pooled sender also needs the recorded approval for the pooled path.
+    if (isStandingRequest(req.body)) {
+      const restriction = standingThreadlineHardRestriction(ctx.operationGate) ?? standingThreadRestriction(effectiveThreadId);
+      if (restriction) return void res.status(403).json({ success: false, error: restriction, standing: true });
+      const standing = ctx.standingPeerSend;
+      // SEC-164 masking is unconditional inside standingRelaySendBranch (only masked text is sent).
+      const decided = !standing ? null
+        : standingRelaySendBranch(req.body as Record<string, unknown>, standing.deps,
+            { routeThreadId: effectiveThreadId });
+      if (decided?.handled && decided.result.outcome === 'submitted') {
+        res.json({ success: true, accepted: false, delivered: false, deliveryOutcome: 'submitted-locally', deliveryPath: 'standing-pinned',
+          messageId: decided.result.messageId, threadId: decided.result.threadId });
+        return;
+      }
+      const reason = !standing ? 'standing sends are not available on this machine'
+        : decided?.handled && decided.result.outcome === 'refused' ? decided.result.reason : 'not a standing request';
+      // A pinned-send failure is a defined failure: a typed code and a FIXED public message (502),
+      // distinct from a refusal; never retried another way.
+      if (reason === 'pinned-send-failed') {
+        res.status(502).json({ success: false, code: 'pinned-send-failed', error: 'Standing send failed: the pinned send could not be completed.', standing: true });
+        return;
+      }
+      res.status(403).json({ success: false, error: `Standing send refused: ${reason}`, standing: true });
+      return;
+    }
 
     // ── Try local delivery first (same-machine agents) ──────────────
     // Read known-agents.json for local agent info. If the target is local,

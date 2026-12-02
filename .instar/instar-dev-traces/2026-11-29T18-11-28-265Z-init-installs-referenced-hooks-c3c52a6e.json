@@ -1,0 +1,23 @@
+{
+  "version": 2,
+  "slug": "init-installs-referenced-hooks",
+  "sessionId": "5bae2dd6-88ca-4f46-8974-67ed17b9ad60",
+  "timestamp": "2026-11-29T18:11:28.265Z",
+  "artifactPath": "upgrades/side-effects/init-installs-referenced-hooks.md",
+  "artifactSha256": "765fd8f0ca6b83cd49635344d28b1ba8089d2e628314f28554817145f5033725",
+  "coveredFiles": [
+    "docs/specs/init-installs-referenced-hooks.eli16.md",
+    "src/commands/init.ts",
+    "src/core/PostUpdateMigrator.ts",
+    "tests/unit/init-installs-every-referenced-hook.test.ts",
+    "upgrades/next/init-installs-referenced-hooks.md",
+    "upgrades/side-effects/init-installs-referenced-hooks.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Small completeness fix: init now writes four hook files its own settings already reference, using the same generator content the update path writes. No new decision authority and no behaviour change for existing agents; a revert restores the old behaviour.",
+  "eli16Path": "docs/specs/init-installs-referenced-hooks.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/init-installs-referenced-hooks.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

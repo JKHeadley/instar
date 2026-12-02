@@ -20,6 +20,19 @@ describe('Windows desktop bootstrap status', () => {
       .toEqual({ state: 'install-failed', phase: 'stage', code: 'companion-compile-failed' });
   });
 
+  it('names a missing WSL interop socket and a failed cmd.exe call with fixed codes', () => {
+    expect(classifyWindowsDesktopBootstrapError({
+      message: 'Command failed: /usr/bin/node install-windows-desktop-companion.mjs --enable',
+      stderr: 'instar-desktop-installer-phase:preflight\nWSL interop unavailable\n',
+    })).toEqual({ state: 'install-failed', phase: 'preflight', code: 'wsl-interop-unavailable' });
+    const cmdFailure = classifyWindowsDesktopBootstrapError({
+      message: 'Command failed: /usr/bin/node install-windows-desktop-companion.mjs --enable',
+      stderr: 'instar-desktop-installer-phase:preflight\nCommand failed: cmd.exe /c echo %LOCALAPPDATA%\nC:\\Users\\private\n',
+    });
+    expect(cmdFailure).toEqual({ state: 'install-failed', phase: 'preflight', code: 'windows-command-failed' });
+    expect(JSON.stringify(cmdFailure)).not.toContain('private');
+  });
+
   it('distinguishes update transport failures using only fixed codes', () => {
     for (const code of ['prepare-http-forbidden', 'prepare-http-not-found', 'prepare-http-other',
       'prepare-connect-refused', 'prepare-connect-unavailable', 'prepare-timeout', 'prepare-reply-invalid',

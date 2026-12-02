@@ -1,0 +1,97 @@
+{
+  "ts": "2026-11-28T22:25:24.310Z",
+  "slug": "http-stall-inbox",
+  "headCommit": "60ad5faf17019d847ef71bcf89e8dea07faa3402",
+  "suggestedTier": 1,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 1,
+  "loc": 2,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/server/routes.ts"
+    ],
+    "addedLines": 1,
+    "deletedLines": 1
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "This restores ordinary health responses when diagnostic query data is absent and does not change trace access control.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-11-28T22-17-28-709Z-http-stall-inbox-6c71ca65.json",
+      "hash": "6ac3b6752af292f83e053d42aee012d09c345d8e",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/http-stall-inbox.md",
+      "hash": "119203b1560f75e5969724093ab5813f04e35f9a",
+      "stagedHash": "119203b1560f75e5969724093ab5813f04e35f9a"
+    },
+    "spec": null,
+    "template": "a33b7e354c2b936bb350305efddc4de1f6e1d658",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 131
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 222
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 120
+      },
+      "4. Signal vs authority compliance": {
+        "present": true,
+        "chars": 169
+      },
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": {
+        "present": true,
+        "chars": 207
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 237
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 158
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 125
+      },
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 123
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 106
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 409
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/server/routes.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "4bd781a317ce809ec10913be9c248943ceb0fdd8",
+        "stagedBlob": "7729a2431ab8b00119ef4c4986ae247e6a36ede0"
+      }
+    ]
+  }
+}

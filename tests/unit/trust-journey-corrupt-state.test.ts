@@ -4,18 +4,19 @@
  * with unreadable history is unavailable (blocked). Also: an admitted governed effect gets an outcome
  * row labelled "not yet checked".
  */
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { AdaptiveTrust } from '../../src/core/AdaptiveTrust.js';
 import { createTrustJourneyRuntime } from '../../src/core/trustJourney/TrustJourneyRuntime.js';
-import { issueOperatorProofForTesting } from '../../src/core/TrustRaiseGuard.js';
+import { proposalHashOf, issueOperatorProofForTesting } from '../../src/core/TrustRaiseGuard.js';
+import { trustGrantProofSubject } from '../../src/data/effect-kinds.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 
 let dir: string;
 beforeEach(() => { dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tj-corrupt-')); fs.writeFileSync(path.join(dir, 'config.json'), '{}'); });
-afterEach(() => { SafeFsExecutor.safeRmSync(dir, { recursive: true, force: true, operation: 'tests/unit/trust-journey-corrupt-state.test.ts' }); });
+afterEach(() => { vi.unstubAllEnvs(); SafeFsExecutor.safeRmSync(dir, { recursive: true, force: true, operation: 'tests/unit/trust-journey-corrupt-state.test.ts' }); });
 
 const mk = (trust: AdaptiveTrust) => createTrustJourneyRuntime({
   stateDir: dir, configPath: path.join(dir, 'config.json'), runtimeConfig: {}, installationId: 'x', machineId: 'm1',
@@ -79,5 +80,34 @@ describe('outcome rows', () => {
     expect(rows).toHaveLength(1);
     expect(rows[0].outcome).toBe('not-yet-checked');
     expect(rows[0].sourceType).toBe('admitted-once');
+  });
+});
+
+
+describe('paired Threadline send policy', () => {
+  it('requires durable owner proof and obeys a later ask-every-time setting', async () => {
+    const trust = new AdaptiveTrust({ stateDir: dir });
+    vi.stubEnv('INSTAR_THREADLINE_PAIRED_SEND_HOTFIX', '1');
+    const subject = trustGrantProofSubject('threadline', 'modify', 'log');
+    trust.grantTrust('threadline', 'modify', 'log', 'owner setting', issueOperatorProofForTesting(subject));
+    const runtime = mk(trust);
+    expect(runtime.threadlineStandingPolicyRevision?.()).toBeNull();
+    await runtime.store.write('change', { key: 'threadline.modify', changeId: 'confirmed-log',
+      from: 'log', to: 'log', direction: 'same', source: 'user-explicit', consumptionId: 'owner-proof' });
+    expect(runtime.threadlineStandingPolicyRevision?.()).toBeNull();
+    await runtime.store.write('consumption', { consumptionId: 'owner-proof', requestId: 'request',
+      receiptId: 'receipt', acceptanceId: 'acceptance', proposalHash: proposalHashOf(subject), principal: 'owner' });
+    expect(runtime.threadlineStandingPolicyRevision?.()).not.toBeNull();
+    trust.grantTrust('threadline', 'modify', 'approve-always', 'ask every time');
+    expect(runtime.threadlineStandingPolicyRevision?.()).toBeNull();
+  });
+
+  it('does not authorize standing sends using the default policy or unreadable change history', async () => {
+    const trust = new AdaptiveTrust({ stateDir: dir });
+    const runtime = mk(trust);
+    expect(runtime.threadlineStandingPolicyRevision?.()).toBeNull();
+    await runtime.store.write('change', { changeId: 'future', key: 'threadline.modify',
+      from: 'approve-always', to: 'autonomous', direction: 'raise', source: 'test', minReader: 999 });
+    expect(runtime.threadlineStandingPolicyRevision?.()).toBeNull();
   });
 });

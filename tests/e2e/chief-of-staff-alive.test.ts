@@ -17,6 +17,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import { AgentServer } from '../../src/server/AgentServer.js';
+import { InitiativeTracker } from '../../src/core/InitiativeTracker.js';
 import { StateManager } from '../../src/core/StateManager.js';
 import type { InstarConfig } from '../../src/core/types.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
@@ -50,6 +51,31 @@ const auth = () => ({ Authorization: `Bearer ${AUTH}` });
 afterAll(() => { for (const d of tmpDirs) SafeFsExecutor.safeRmSync(d, { recursive: true, force: true, operation: 'tests/e2e/chief-of-staff-alive.test.ts' }); });
 
 describe('Chief of Staff E2E (feature is alive)', () => {
+  it('mounts the source-backed anchor route behind operator authorization', async () => {
+    const { config, stateDir } = mkConfig();
+    const tracker = new InitiativeTracker(stateDir);
+    const project = await tracker.create({
+      id: 'anchor-pilot', title: 'Anchor Pilot', kind: 'project', description: 'Fixture',
+      phases: [{ id: 'first', name: 'First' }], telegramTopicId: '141014',
+    });
+    const server = new AgentServer({
+      config, sessionManager: sm(), state: new StateManager(stateDir), initiativeTracker: tracker,
+    });
+    await server.start();
+    try {
+      const body = {
+        expectedVersion: project.version, conversationKey: CK,
+        sourceMessage: { conversationKey: CK, messageId: '41', at: '2026-11-26T22:00:00Z' },
+      };
+      const route = '/projects/anchor-pilot/alignment-anchor';
+      await request(server.getApp()).put(route).set('X-Instar-Request', '1').send(body).expect(401);
+      await request(server.getApp()).put(route).set(auth()).set('X-Instar-Request', '1').send(body)
+        .expect(403, { error: 'dashboard-operator-session-required' });
+      expect(tracker.get(project.id)?.approvedProjectAnchor).toBeUndefined();
+    } finally { await server.stop(); }
+  });
+
+
   it('without the loop (dev-gated off) the routes answer an honest 503', async () => {
     const { config, stateDir } = mkConfig();
     const server = new AgentServer({ config, sessionManager: sm(), state: new StateManager(stateDir) });
@@ -58,6 +84,8 @@ describe('Chief of Staff E2E (feature is alive)', () => {
       const r = await request(server.getApp()).get('/chief-of-staff').set(auth());
       expect(r.status).toBe(503); expect(r.body.error).toMatch(/not enabled/);
       await request(server.getApp()).get('/chief-of-staff/pr-search?q=instar.sh').set(auth()).expect(503);
+      await request(server.getApp()).post('/chief-of-staff/project-binding-preview')
+        .set({ ...auth(), 'X-Instar-Request': '1' }).send({}).expect(503);
       const d = await request(server.getApp()).get(`/chief-of-staff/projects/${encodeURIComponent(CK)}`).set(auth());
       expect(d.status).toBe(503);
       const ask = await request(server.getApp()).post(`/chief-of-staff/projects/${encodeURIComponent(CK)}/pause-ask`).set(auth()).send({ action: 'pause', marker: '[source: telegram 1/2 2026-11-13]' });
@@ -74,7 +102,7 @@ describe('Chief of Staff E2E (feature is alive)', () => {
     const loadUnion = (): UnionEntry[] => journal.readTail(CHIEF_OF_STAFF_RECORD_KIND, 10_000).entries.map((e) => ({ data: e.data as Record<string, unknown>, origin: 'm1' }));
     const loop = new ChiefOfStaffLoop({
       now: () => Date.now(), machineId: 'm1', enabled: () => true, holdsLease: () => true, config: () => CHIEF_OF_STAFF_LOOP_DEFAULTS,
-      journal: { emit: (k, b) => { const r = emitter.emit(CHIEF_OF_STAFF_STORE_KEY, k, b); return { outcome: r.outcome, ...(r.seq !== undefined ? { seq: r.seq } : {}) }; }, loadUnion },
+      journal: { emit: (k, b) => { const r = emitter.emit(CHIEF_OF_STAFF_STORE_KEY, k, b); return { outcome: r.outcome, ...(r.seq !== undefined ? { seq: r.seq } : {}) }; }, loadUnion, loadUnionCompleteReadOnly: loadUnion },
       verifyRenewal: () => true,
       gather: async () => { throw new Error('not exercised here'); },
       judge: async () => null,
@@ -86,6 +114,8 @@ describe('Chief of Staff E2E (feature is alive)', () => {
     journal.flush();
 
     config.developmentAgent = true;
+    config.dashboardPin = '424242';
+    config.chiefOfStaff = { bindingBatchPreview: true };
     const server = new AgentServer({ config, sessionManager: sm(), state: new StateManager(stateDir), chiefOfStaffLoop: loop });
     await server.start();
     try {
@@ -96,6 +126,26 @@ describe('Chief of Staff E2E (feature is alive)', () => {
       expect(Array.isArray(r.body.projects)).toBe(true);
       expect(r.body.projects.map((p: { conversationKey: string }) => p.conversationKey)).toEqual([CK]);
       expect(r.body.projects[0].goal).toBe('Ship the thing');
+      expect(r.body.projects[0]).toMatchObject({
+        lastProgressAt: null, lastProgressKind: null, waitingOn: [], stalledSince: null,
+        progressCheckedAt: null, progressEvidenceComplete: false,
+      });
+
+      const unlock = await request(server.getApp()).post('/dashboard/unlock').send({ pin: '424242' }).expect(200);
+      const preview = await request(server.getApp()).post('/chief-of-staff/project-binding-preview')
+        .set({ ...auth(), 'X-Instar-Request': '1', 'X-Instar-Operator-Session': unlock.body.operatorSessionToken })
+        .send({ draft: {
+          version: 1, id: '1'.repeat(32), createdAt: '2026-11-26T20:00:00Z',
+          sourceMessageRefs: ['telegram:1/2'],
+          items: [{
+            kind: 'project-bind', title: 'Already bound project',
+            binding: { conversationKey: CK, goal: 'Ship the thing', doneDefinition: [
+              { id: 'd1', kind: 'judgment', text: 'owner says done' },
+            ], checkCadenceHours: 24, linked: {} },
+          }],
+        } }).expect(200);
+      expect(preview.body.items[0].disposition).toBe('already-tracked');
+      expect(loadUnion()).toHaveLength(1);
 
       const d = await request(server.getApp()).get(`/chief-of-staff/projects/${encodeURIComponent(CK)}`).set(auth());
       expect(d.status).toBe(200); expect(d.body.conversationKey).toBe(CK); expect(Array.isArray(d.body.checks)).toBe(true); expect(Array.isArray(d.body.intents)).toBe(true);

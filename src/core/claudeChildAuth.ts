@@ -90,31 +90,70 @@ export function applyClaudeReviewerLogin<T extends NodeJS.ProcessEnv>(env: T): T
 }
 
 /** How a `claude -p` failed on auth, from its stdout JSON. Null when it was not an auth failure. */
-export type ClaudeAuthFailure = 'rejected' | 'no-auth';
+export type ClaudeAuthFailure = 'rejected' | 'no-auth' | 'expired';
 
 /**
- * Read the CLI's own verdict. Both failures exit 1 with nothing useful on stderr; the reason is only
- * in the stdout JSON (measured on Claude Code 2.1.316). `rejected` is Anthropic's 401. `no-auth` is
- * the CLI saying it has nothing to send, which with a key configured means the key never arrived.
+ * The CLI's wording for a stored login that can no longer be used (measured on Claude Code 2.1.332,
+ * 2026-11-29, on a Mac whose default login had passed its hard time limit):
+ * "Failed to authenticate: this login reached its time limit and cannot be renewed. Run `claude auth
+ * login` ...". `api_error_status` is null and the exit code is 1, so neither the 401 nor the
+ * "not logged in" check sees it.
+ */
+const FAILED_TO_AUTHENTICATE = /^failed to authenticate\b/i;
+const LOGIN_EXPIRED_WORDING = /time limit|cannot be renewed|\bexpired\b/i;
+
+/**
+ * Read the CLI's own verdict. Every failure exits 1 with nothing useful on stderr; the reason is only
+ * in the stdout JSON (measured on Claude Code 2.1.316 and 2.1.332). `rejected` is Anthropic's 401.
+ * `no-auth` is the CLI saying it has nothing to send, which with a key configured means the key never
+ * arrived. `expired` is a stored login the CLI says can no longer be renewed: a person has to sign it
+ * in again. Any other "Failed to authenticate" still gives no verdict, as before: the key and
+ * fresh-login probes act on `no-auth`, and this change must not move them.
  */
 export function classifyClaudeAuthFailure(stdout: string): ClaudeAuthFailure | null {
   let parsed: { is_error?: unknown; api_error_status?: unknown; result?: unknown };
   try { parsed = JSON.parse(stdout) as typeof parsed; } catch { return null; } // @silent-fallback-ok: non-JSON output is simply not an auth verdict
   if (parsed?.is_error !== true) return null;
   if (parsed.api_error_status === 401) return 'rejected';
-  return typeof parsed.result === 'string' && /^not logged in\b/i.test(parsed.result) ? 'no-auth' : null;
+  if (typeof parsed.result !== 'string') return null;
+  if (/^not logged in\b/i.test(parsed.result)) return 'no-auth';
+  if (FAILED_TO_AUTHENTICATE.test(parsed.result) && LOGIN_EXPIRED_WORDING.test(parsed.result)) return 'expired';
+  return null;
 }
 
-/** Heard by ClaudeKeyHealth. A signal only: it asks for a probe and decides nothing. */
-export type ClaudeCallOutcome = 'ok' | ClaudeAuthFailure;
-let outcomeListener: ((outcome: ClaudeCallOutcome) => void) | null = null;
+/**
+ * What a model call says about the login it used. `signed-out` comes from the subscription pool's
+ * poller, not from a model call: the login it watches reads signed out.
+ */
+export type ClaudeCallOutcome = 'ok' | ClaudeAuthFailure | 'signed-out';
 
-export function setClaudeCallOutcomeListener(listener: ((outcome: ClaudeCallOutcome) => void) | null): void {
+/** Which login a call used and who is reporting it. `configHome` null means the default login. */
+export interface ClaudeCallContext {
+  configHome: string | null;
+  source: 'internal-call' | 'pool-poller';
+}
+
+type OutcomeListener = (outcome: ClaudeCallOutcome, context: ClaudeCallContext | null) => void;
+
+/** Heard by ClaudeKeyHealth (set) and InternalCallLoginHealth (added). Signals only: they decide nothing. */
+let outcomeListener: OutcomeListener | null = null;
+const extraOutcomeListeners = new Set<OutcomeListener>();
+
+export function setClaudeCallOutcomeListener(listener: OutcomeListener | null): void {
   outcomeListener = listener;
 }
 
-export function reportClaudeCallOutcome(outcome: ClaudeCallOutcome): void {
-  try { outcomeListener?.(outcome); } catch { /* @silent-fallback-ok: a signal must never break the model call */ }
+/** Add a further listener beside the one `set` installs. Returns its removal. */
+export function addClaudeCallOutcomeListener(listener: OutcomeListener): () => void {
+  extraOutcomeListeners.add(listener);
+  return () => { extraOutcomeListeners.delete(listener); };
+}
+
+export function reportClaudeCallOutcome(outcome: ClaudeCallOutcome, context: ClaudeCallContext | null = null): void {
+  try { outcomeListener?.(outcome, context); } catch { /* @silent-fallback-ok: a signal must never break the model call */ }
+  for (const listener of extraOutcomeListeners) {
+    try { listener(outcome, context); } catch { /* @silent-fallback-ok: a signal must never break the model call */ }
+  }
 }
 
 /**
@@ -130,6 +169,18 @@ export function isUsageLimitOutput(stdout: string): boolean {
     const parsed = JSON.parse(stdout) as { is_error?: unknown; result?: unknown };
     return parsed?.is_error === true && typeof parsed.result === 'string' && USAGE_LIMIT_RESULT.test(parsed.result);
   } catch { return false; } // @silent-fallback-ok: unreadable output says nothing about usage
+}
+
+/**
+ * Whether a `claude -p --output-format json` stdout says the call hit its turn limit. The provider
+ * carries this one fixed token into its error, so the error class can tell a real turn limit from
+ * the `--max-turns` flag every one-shot call passes (CMT-110).
+ */
+export function isMaxTurnsOutput(stdout: string): boolean {
+  try {
+    const parsed = JSON.parse(stdout.trim()) as { subtype?: unknown };
+    return parsed?.subtype === 'error_max_turns';
+  } catch { return false; } // @silent-fallback-ok: unreadable output says nothing about turns
 }
 
 /** Heard by UsageLimitWatch: an internal call was refused for usage. A signal only. */

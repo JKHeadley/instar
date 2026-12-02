@@ -1,0 +1,26 @@
+{
+  "version": 2,
+  "slug": "sec157-drop-copy-age-limit",
+  "sessionId": "9e61051d-090e-4131-9a78-d2501f667661",
+  "timestamp": "2026-12-01T03:03:10.717Z",
+  "artifactPath": "upgrades/side-effects/sec157-drop-copy-age-limit.md",
+  "artifactSha256": "8c2435d02df7f87e0cdac3443b25ba4709024741c4f1b0e9b2a3919f34642d5d",
+  "coveredFiles": [
+    "docs/specs/sec157-drop-copy-age-limit.eli16.md",
+    "src/server/SecretDrop.ts",
+    "src/server/routes.ts",
+    "src/server/secretDropDurable.ts",
+    "tests/e2e/secret-drop-store-first-lifecycle.test.ts",
+    "tests/integration/secret-drop-store-first.test.ts",
+    "tests/unit/sec157-drop-copy-age-limit.test.ts",
+    "upgrades/next/sec157-drop-copy-age-limit.md",
+    "upgrades/side-effects/sec157-drop-copy-age-limit.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "SEC-157: stored Secret Drop copies get a 24-hour age limit (fallback refuses and deletes, startup and on-submit sweeps), the session context file is owner-only, the form wording is corrected; reversible by revert; independently reviewed.",
+  "eli16Path": "docs/specs/sec157-drop-copy-age-limit.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/sec157-drop-copy-age-limit.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

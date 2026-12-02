@@ -322,6 +322,13 @@ export interface Episode {
   nextEligibleAt?: number;
   lastOutcome?: string;
   /**
+   * fix-classification §2: what the PR looked like (head and labels) at its last change-class
+   * refusal, so a change to either re-reads it before the 15-minute ceiling.
+   */
+  changeClassKey?: string;
+  /** fix-classification §2: the transient refusal's current backoff (5 minutes doubling to 1 hour). */
+  changeClassBackoffMs?: number;
+  /**
    * NEW (mergerunner-auto-arm-handoff). When set, GitHub native auto-merge was
    * armed for this PR at `armedAt` (ms) against `armedHead` (the head sha we
    * passed to `--match-head-commit`). An armed episode is GitHub's — it stays

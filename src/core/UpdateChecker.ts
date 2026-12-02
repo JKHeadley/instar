@@ -11,7 +11,8 @@
  * GitHub releases API for changelogs.
  */
 
-import { execFile, spawn } from 'node:child_process';
+import { spawn } from 'node:child_process';
+import { runWithDeadline } from './deadlineExec.js';
 import { versionAtLeast } from './poolSignedReads.js';
 import { belowFence, lastVerifiedFenceAt } from './identityBuildFence.js';
 import os from 'node:os';
@@ -176,6 +177,24 @@ export class UpdateChecker {
 
   async applyUpdate(): Promise<UpdateResult> {
     return this.applySelectedUpdate(await this.check());
+  }
+
+  /**
+   * Install EXACTLY one registry release, `instar@<version>` (spec
+   * docs/specs/test-machine-version-self-heal.md B3): never "latest", never a local tarball.
+   * Every normal step stays: the identity build fence (`belowFence`, the real install floor),
+   * `validateCandidate`, the rollback point, migrations and the restart handshake. A downgrade
+   * passes only the fence check here; whether the target is the lead's advertised running
+   * version is the caller's rule (the route and the steward enforce it). `updateAvailable` is
+   * forced true so a version equal to the one on disk still re-installs and restarts (the
+   * running process may be older than the disk).
+   */
+  async installExactVersion(version: string): Promise<UpdateResult> {
+    if (!/^\d+\.\d+\.\d+$/.test(version)) throw new Error('installExactVersion: expected a release version like 1.3.2133');
+    return this.applySelectedUpdate({
+      currentVersion: this.getInstalledVersion(), latestVersion: version,
+      updateAvailable: true, checkedAt: new Date().toISOString(),
+    });
   }
 
   private async applySelectedUpdate(info: UpdateInfo, localTarball?: string): Promise<UpdateResult> {
@@ -356,7 +375,7 @@ export class UpdateChecker {
         } catch (dirErr) {
           const dirErrMsg = dirErr instanceof Error ? dirErr.message : String(dirErr);
           const dirErrStderr = (dirErr as Error & { stderr?: string }).stderr || '';
-          if (dirErrMsg.includes('unknown option') && dirErrMsg.includes('--dir')) {
+          if ((dirErrMsg.includes('unknown option') && dirErrMsg.includes('--dir')) || (dirErrStderr.includes('unknown option') && dirErrStderr.includes('--dir'))) {
             // Old binary — retry without --dir
             output = await this.execAsync(cmd, [...baseArgs, 'migrate'], 30000, 64 * 1024 * 1024);
           } else if (dirErrStderr.includes('unknown command')) {
@@ -446,11 +465,11 @@ export class UpdateChecker {
     const newVersion = installed.version ?? 'unknown';
     if (newVersion !== targetVersion) throw new Error(`Installed version is ${newVersion}, expected ${targetVersion}`);
     const nodeRuntime = this.resolveRuntimeNode();
-    await this.execAsync(nodeRuntime, ['--check', newCliPath], 10000);
-    const startupVersion = await this.execAsync(nodeRuntime, [newCliPath, '--version'], 15000);
+    await this.execAsync(nodeRuntime, ['--check', newCliPath], 10000, undefined, undefined, 'validate: syntax check');
+    const startupVersion = await this.execAsync(nodeRuntime, [newCliPath, '--version'], 15000, undefined, undefined, 'validate: cli --version');
     if (startupVersion !== targetVersion) throw new Error(`CLI startup reported ${startupVersion || 'no version'}, expected ${targetVersion}`);
     const probe = `const {createRequire}=require('node:module'); const Database=createRequire(process.argv[1])('better-sqlite3'); const db=new Database(':memory:'); try { const row=db.prepare('SELECT 1 AS value').get(); if (row.value !== 1) throw new Error('SQLite query returned an unexpected result'); } finally { db.close(); }`;
-    await this.execAsync(nodeRuntime, ['-e', probe, newCliPath], 10000);
+    await this.execAsync(nodeRuntime, ['-e', probe, newCliPath], 10000, undefined, undefined, 'validate: better-sqlite3 load');
     return newVersion;
   }
 
@@ -850,31 +869,18 @@ export class UpdateChecker {
   private npmExec(args: string[], timeoutMs: number): Promise<string> {
     const npm = this.npmForRuntime();
     if (npm.note) console.warn(`[UpdateChecker] ${npm.note}`);
-    return this.execAsync(npm.cmd, [...npm.prefixArgs, ...args], timeoutMs, undefined, npm.env);
+    // The step name is the npm subcommand and its package, e.g. "npm install instar@1.3.2162".
+    return this.execAsync(npm.cmd, [...npm.prefixArgs, ...args], timeoutMs, undefined, npm.env, `npm ${args[0]}${args[1] ? ` ${args[1]}` : ''}`);
   }
 
   /**
-   * Run a command asynchronously, returning trimmed stdout.
+   * Run a command asynchronously, returning trimmed stdout. The time limit is enforced by a separate
+   * watchdog process that stops the command's whole process group (deadlineExec.ts), so it holds even
+   * while this server's event loop is blocked. The error names the step and the limit.
    */
-  private execAsync(cmd: string, args: string[], timeoutMs: number, maxBuffer = 1024 * 1024, env?: NodeJS.ProcessEnv): Promise<string> {
-    return new Promise((resolve, reject) => {
-      const child = execFile(cmd, args, {
-        encoding: 'utf-8',
-        timeout: timeoutMs,
-        maxBuffer,
-        ...(env ? { env } : {}),
-      }, (err, stdout, stderr) => {
-        if (err) {
-          // Attach stderr for richer diagnostics in error handlers
-          (err as Error & { stderr?: string }).stderr = stderr || '';
-          reject(err);
-        } else {
-          resolve((stdout || '').trim());
-        }
-      });
-      // Safety: ensure child doesn't leak if parent is GC'd
-      child.unref?.();
-    });
+  private execAsync(cmd: string, args: string[], timeoutMs: number, maxBuffer = 1024 * 1024, env?: NodeJS.ProcessEnv, label?: string): Promise<string> {
+    const step = label ?? [path.basename(cmd), args[0]].filter(Boolean).join(' ');
+    return runWithDeadline(cmd, args, { timeoutMs, maxBuffer, env, label: step });
   }
 
   /**
