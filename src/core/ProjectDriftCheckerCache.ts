@@ -8,12 +8,9 @@
  * TTL:        24h (cache entries older than this are treated as misses)
  *
  * Mtime fast-path:
- *   Before computing the cache key, the cache compares (specPath mtime,
- *   referencedFile mtimes) to the values it last saw associated with the
- *   stored entry. If every mtime matches, the cache key is REUSED without
- *   re-hashing — file contents haven't changed. If any mtime moved, full
- *   hashing falls back. This is the spec's stated optimization: hashing
- *   only happens when an mtime moved.
+ *   Reuse the last hashed key when the timestamps, paths and bytes match.
+ *   Equal timestamps alone can hide edits on coarse-resolution filesystems.
+ *   On restart or for larger inputs, hash the supplied bytes directly.
  *
  * Storage:
  *   In-memory Map keyed by `${projectId}:${roundIndex}` (the natural id
@@ -102,6 +99,9 @@ export class ProjectDriftCheckerCache {
   private persist: boolean;
   private entries = new Map<string, CacheEntry>();
 
+  // Keep one bounded copy of the bytes that actually produced a key.
+  private recentContent?: { key: string; spec: Buffer; files: { path: string; bytes: Buffer }[] };
+
   constructor(config: ProjectDriftCheckerCacheConfig) {
     this.stateDir = config.stateDir;
     this.ttlMs = config.ttlMs ?? DEFAULT_TTL_MS;
@@ -125,11 +125,8 @@ export class ProjectDriftCheckerCache {
     const now = Date.now();
 
     // ── Mtime fast-path ──────────────────────────────────────────
-    // Cheap: verify the non-content cache-key inputs (templateVersion,
-    // modelId) match, then stat() each file and compare mtimes to the
-    // recorded mtimes. If everything matches, the cached entry is still
-    // valid and the cache key the entry holds is the one that matches
-    // the current bytes — we don't need to re-hash.
+    // Timestamps can collide. Avoid hashing only when the recorded timestamps
+    // match and the supplied bytes equal the snapshot that produced the key.
     if (
       existing &&
       now - Date.parse(existing.computedAt) < this.ttlMs &&
@@ -151,7 +148,12 @@ export class ProjectDriftCheckerCache {
           // Also require referenced set hasn't shrunk OR grown
           const sameSet =
             Object.keys(existing.referencedFileMtimesMs).length === input.referencedFilePaths.length;
-          if (allMatch && sameSet) {
+          const recent = this.recentContent;
+          if (allMatch && sameSet && recent?.key === existing.key &&
+              recent.spec.equals(input.specBytes) &&
+              recent.files.length === input.referencedFilePaths.length &&
+              recent.files.every((file, i) => file.path === input.referencedFilePaths[i] &&
+                input.referencedFileBytes[i] && file.bytes.equals(input.referencedFileBytes[i]))) {
             return {
               hit: true,
               verdict: existing.verdict,
@@ -176,6 +178,15 @@ export class ProjectDriftCheckerCache {
         bytes: input.referencedFileBytes[i] ?? Buffer.alloc(0),
       }))
     );
+    const byteCount = input.referencedFileBytes.reduce((sum, bytes) => sum + bytes.length, input.specBytes.length);
+    if (byteCount <= 1024 * 1024 && input.referencedFilePaths.length <= 256 &&
+        input.referencedFilePaths.length === input.referencedFileBytes.length) {
+      this.recentContent = {
+        key,
+        spec: Buffer.from(input.specBytes),
+        files: input.referencedFilePaths.map((path, i) => ({ path, bytes: Buffer.from(input.referencedFileBytes[i]) })),
+      };
+    }
     if (existing && existing.key === key && now - Date.parse(existing.computedAt) < this.ttlMs) {
       return {
         hit: true,
