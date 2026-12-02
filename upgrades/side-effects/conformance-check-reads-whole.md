@@ -118,3 +118,7 @@ Whole-file runs on the exact tree 4b0e76b9 on main 1d2c1ea8 through the M5 heavy
 - **`defectClass`:** `unknown-classification-fail-open` — the reviewer (an agent-authored prompt pipeline) treated a run it could not judge as the safest result: an empty findings list and a `fit` verdict, which every caller read as a clean pass.
 - **`closure`:** `guard`.
 - **`guardEvidence`:** `{enforcementType: ratchet, citation: tests/unit/standards-conformance-gate.test.ts ("A spec is judged whole, never cut" and the not-checked fit tests), tests/unit/spec-conformance-cli.test.ts, tests/integration/standards-conformance-gate.test.ts, howCaught: every degraded review must carry checked false, a plain reason, zero judged characters and a not-checked fit verdict, and the CLI must exit 2, so a run that could not judge can no longer come back looking like a pass; the same tests require a 200,000-character spec to reach the model whole, so a reintroduced cut also fails}`.
+
+## Fallback annotation verification
+
+The annotation records the existing behavior of both model judgments. A provider failure produces an explicit unchecked result, which supplies no passing evidence. The annotation changes no runtime path, decision authority, stored state, or peer behavior. The two focused suites passed all 35 tests on the merged candidate. Reverting the annotation requires only a source revert.

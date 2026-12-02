@@ -287,6 +287,8 @@ export class StandardsConformanceReviewer {
     });
     if (!this.intelligence) return notChecked('no-intelligence', 0);
     let raw: string;
+    // @llm-fallback-ok — both judgments surface provider failure as not checked.
+    // A failed judgment supplies no evidence that its check passed.
     const prompt = buildConformancePrompt(specMarkdown, articles);
     try {
       raw = await this.intelligence.evaluate(prompt, {
