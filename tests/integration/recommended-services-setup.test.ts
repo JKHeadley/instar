@@ -481,7 +481,15 @@ describe('recommended services setup', () => {
     it('the four named stop paths call the hold', () => {
       const source = (f: string) => fs.readFileSync(path.join(process.cwd(), f), 'utf8');
       const server = source('src/commands/server.ts');
-      expect(server.slice(server.indexOf('telegram.onSentinelKillSession ='), server.indexOf('telegram.onSentinelKillSession =') + 200)).toContain('holdSetupForSession');
+      const telegramStopStart = server.indexOf('telegram.onSentinelKillSession =');
+      const telegramStopEnd = server.indexOf('telegram.onSentinelPauseSession =', telegramStopStart);
+      expect(telegramStopStart).toBeGreaterThan(-1);
+      expect(telegramStopEnd).toBeGreaterThan(telegramStopStart);
+      const telegramStop = server.slice(telegramStopStart, telegramStopEnd);
+      const hold = telegramStop.indexOf('holdSetupForSession(');
+      const kill = telegramStop.search(/sessionManager\.killSession(?:ByTmuxName)?\(/);
+      expect(hold).toBeGreaterThan(-1);
+      expect(kill).toBeGreaterThan(hold);
       const slack = server.indexOf("'🛑 Emergency stop — all sessions killed.'");
       expect(slack).toBeGreaterThan(0);
       expect(server.slice(server.lastIndexOf("classification.category === 'emergency-stop'", slack), slack)).toContain('holdAllSetups');
