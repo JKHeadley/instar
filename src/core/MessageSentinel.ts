@@ -1,3 +1,4 @@
+import { emergencyStopDegradationReporter } from '../monitoring/EmergencyStopDegradationReporter.js';
 /**
  * Message Sentinel — Intelligent interrupt interpreter for agent sessions.
  *
@@ -179,6 +180,7 @@ const MAX_PAUSE_DIRECTIVE_WORDS = 25;
  */
 export const FAST_STOP_EXACT: ReadonlySet<string> = new Set([
   'stop',
+  'stop.',
   'stop!',
   'stop!!',
   'stop!!!',
@@ -435,6 +437,52 @@ export function exactStopPhrases(): readonly string[] {
   return [...new Set([...SLASH_STOP, ...FAST_STOP_EXACT])];
 }
 
+export function normalizeTelegramStopCommand(message: string, botUsername?: string | null): string {
+  const text = message.trim().toLowerCase();
+  const addressed = text.match(/^(\/[a-z]+)@([a-z0-9_]+)$/);
+  if (addressed && addressed[2] === botUsername?.toLowerCase() && SLASH_STOP.has(addressed[1])) {
+    return addressed[1];
+  }
+  return message;
+}
+
+export type TelegramStopCommand =
+  | { kind: 'message'; text: string }
+  | { kind: 'foreign-bot' }
+  | { kind: 'bot-identity-unavailable' };
+
+export async function resolveTelegramStopCommand(message: string,
+  botIdentity: () => Promise<{ username: string | null } | null>,
+  cachedUsername?: string | null): Promise<TelegramStopCommand> {
+  const addressed = message.trim().toLowerCase().match(/^(\/[a-z]+)@([a-z0-9_]+)$/);
+  if (!addressed || !SLASH_STOP.has(addressed[1])) {
+    return { kind: 'message', text: normalizeTelegramStopCommand(message) };
+  }
+  let deadline: ReturnType<typeof setTimeout> | undefined;
+  let username = cachedUsername;
+  try {
+    const bot = await Promise.race([
+      botIdentity(),
+      new Promise<null>((resolve) => { deadline = setTimeout(() => resolve(null), 1_000); }),
+    ]);
+    username = bot?.username ?? cachedUsername;
+  } catch (error) {
+    emergencyStopDegradationReporter.report({
+      feature: 'telegram-stop.bot-identity',
+      primary: 'Verify the bot named in the command',
+      fallback: 'Use a previously verified bot name, or request the plain command',
+      reason: 'Bot identity lookup failed.',
+      impact: 'An addressed stop requires a verified bot name.',
+      internalOnly: true,
+    }, error);
+  } finally {
+    clearTimeout(deadline);
+  }
+  if (!username) return { kind: 'bot-identity-unavailable' };
+  if (addressed[2] !== username.toLowerCase()) return { kind: 'foreign-bot' };
+  return { kind: 'message', text: addressed[1] };
+}
+
 export function isExactStopMessage(message: string): boolean {
   const t = (message ?? '').toLowerCase().trim();
   if (!t) return false;
@@ -478,6 +526,7 @@ export const INBOUND_DECISION_MAX_ENTRIES = 1000;
 export class MessageSentinel {
   private config: MessageSentinelConfig;
   private stats: SentinelStats;
+  private customStopExact: Set<string>;
   private customPauseExact: Set<string>;
   /** Operator-channel-sacred disposition counters (observability — /metrics/features). */
   public dispositionStats = { pauseConsumed: 0, pauseRoutedThrough: 0, breakerRecovered: 0, stopRescued: 0, decisionReused: 0 };
@@ -502,6 +551,7 @@ export class MessageSentinel {
     };
 
     // Merge custom patterns
+    this.customStopExact = new Set((config.customStopPatterns ?? []).map((pattern) => pattern.toLowerCase().trim()));
     this.customPauseExact = new Set(
       (config.customPausePatterns ?? []).map(p => p.toLowerCase().trim())
     );
@@ -530,7 +580,8 @@ export class MessageSentinel {
    *      route-through ALWAYS delivers — the breaker can only ever convert a
    *      consume into a delivery, never the reverse. Resets by window expiry.
    */
-  async decideInboundDisposition(message: string, topicId?: number, messageKey?: string): Promise<InboundDecision> {
+  async decideInboundDisposition(message: string, topicId?: number, messageKey?: string,
+    useTelegramStopJudge = false): Promise<InboundDecision> {
     // ONE VERDICT PER MESSAGE (idempotency, not judgment). The relay retries a
     // forward it gave up on, and the model's answer to the same text varies from
     // call to call. Re-asking on every delivery meant the most disruptive answer
@@ -539,8 +590,8 @@ export class MessageSentinel {
     // The first decision for a message is the decision; a repeated delivery of
     // the same message (same key AND same text) gets that decision, including
     // while the first classification is still running.
-    if (!messageKey) return this.decideInboundDispositionOnce(message, topicId);
-    const key = `${messageKey}\u0000${buildStructuredSha256Identity(message)}`;
+    if (!messageKey) return this.decideInboundDispositionOnce(message, topicId, useTelegramStopJudge);
+    const key = `${messageKey}\u0000${useTelegramStopJudge ? 'telegram-stop' : 'standard'}\u0000${buildStructuredSha256Identity(message)}`;
     const now = Date.now();
     this.pruneDecisions(now);
     const prior = this.decisionsByMessage.get(key);
@@ -549,7 +600,7 @@ export class MessageSentinel {
       const d = await prior.decision;
       return { ...d, reused: true };
     }
-    const decision = this.decideInboundDispositionOnce(message, topicId);
+    const decision = this.decideInboundDispositionOnce(message, topicId, useTelegramStopJudge);
     this.decisionsByMessage.set(key, { at: now, decision });
     // A failed decision, or one that rests on a fallback rather than a judgment
     // (model failed, shed for capacity, unparseable), is never remembered: the next
@@ -572,8 +623,9 @@ export class MessageSentinel {
     }
   }
 
-  private async decideInboundDispositionOnce(message: string, topicId?: number): Promise<InboundDecision> {
-    const c = await this.classify(message);
+  private async decideInboundDispositionOnce(message: string, topicId: number | undefined,
+    useTelegramStopJudge: boolean): Promise<InboundDecision> {
+    const c = await this.classify(message, useTelegramStopJudge);
     const d = this.dispositionFor(c, topicId);
     return c.degraded ? { ...d, degraded: true } : d;
   }
@@ -630,7 +682,7 @@ export class MessageSentinel {
    * Returns the classification with recommended action.
    * The caller (TelegramAdapter/server) decides whether to execute the action.
    */
-  async classify(message: string): Promise<SentinelClassification> {
+  async classify(message: string, useTelegramStopJudge = false): Promise<SentinelClassification> {
     if (this.config.enabled === false) {
       return {
         category: 'normal',
@@ -651,7 +703,7 @@ export class MessageSentinel {
     const continuePingIntent = classifyContinuePingIntent(message);
 
     // Layer 1: Fast-path classification
-    const fastResult = this.fastClassify(message);
+    const fastResult = this.fastClassify(message, useTelegramStopJudge);
     if (fastResult) {
       const latency = Date.now() - start;
       this.recordStats(fastResult.category, 'fast-path', latency);
@@ -663,11 +715,38 @@ export class MessageSentinel {
       };
     }
 
-    if (this.config.judgeEmergencyStop && !this.config.fastPathOnly) {
+    if (useTelegramStopJudge && this.config.judgeEmergencyStop && !this.config.fastPathOnly) {
       let answer: boolean | null = null;
+      let deadline: ReturnType<typeof setTimeout> | undefined;
       try {
-        answer = await this.config.judgeEmergencyStop(message);
-      } catch { /* @silent-fallback-ok — route through with a confirmation when the judge rejects */ }
+        answer = await Promise.race([
+          this.config.judgeEmergencyStop(message),
+          new Promise<null>((resolve) => {
+            deadline = setTimeout(() => {
+              resolve(null);
+              emergencyStopDegradationReporter.report({
+                feature: 'telegram-stop.judgment-deadline',
+                primary: 'Judge conversational stop intent',
+                fallback: 'Deliver the message normally',
+                reason: 'The stop judgment reached its eight-second deadline.',
+                impact: 'A conversational request may require a new exact stop command.',
+                internalOnly: true,
+              });
+            }, 8_000);
+          }),
+        ]);
+      } catch (error) {
+        emergencyStopDegradationReporter.report({
+          feature: 'telegram-stop.judgment',
+          primary: 'Judge conversational stop intent',
+          fallback: 'Deliver the message normally',
+          reason: 'The stop judgment failed.',
+          impact: 'A conversational request may require a new exact stop command.',
+          internalOnly: true,
+        }, error);
+      } finally {
+        clearTimeout(deadline);
+      }
       const category = answer === true ? 'emergency-stop' : 'normal';
       const latencyMs = Date.now() - start;
       this.recordStats(category, 'llm', latencyMs);
@@ -744,9 +823,18 @@ export class MessageSentinel {
    * This prevents conversational messages like "please stop warning me
    * about memory" from being misclassified as emergency stops.
    */
-  private fastClassify(message: string): Omit<SentinelClassification, 'method' | 'latencyMs'> | null {
+  private fastClassify(message: string, useTelegramStopJudge: boolean): Omit<SentinelClassification, 'method' | 'latencyMs'> | null {
     const trimmed = message.trim();
     const lower = trimmed.toLowerCase();
+
+    if (isExactStopMessage(message) || (!useTelegramStopJudge && this.customStopExact.has(lower))) {
+      return {
+        category: 'emergency-stop',
+        confidence: SLASH_STOP.has(lower) ? 1 : 0.95,
+        action: { type: 'kill-session' },
+        reason: 'Exact emergency command',
+      };
+    }
 
     if (SLASH_PAUSE.has(lower)) {
       return {

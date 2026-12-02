@@ -9,7 +9,7 @@
  * path end-to-end through processUpdate and reads what was sent.
  */
 
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -19,6 +19,7 @@ import {
   EMERGENCY_STOP_USER_MESSAGES,
 } from '../../src/messaging/shared/emergencyStopUserMessage.js';
 import { TelegramAdapter } from '../../src/messaging/TelegramAdapter.js';
+import { DegradationReporter } from '../../src/monitoring/DegradationReporter.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 
 const SESSION = 'echo-topic-4242-worker';
@@ -106,7 +107,7 @@ describe('TelegramAdapter conversational emergency-stop — the user is told the
     sent = [];
     // Tokenless adapter: no polling — but processUpdate runs. Capture what the
     // person in the topic would have been sent.
-    adapter = new TelegramAdapter({ token: '', ownerUserId: 4242 } as never, tmpDir);
+    adapter = new TelegramAdapter({ token: '', chatId: '-1001', ownerUserId: 4242 } as never, tmpDir);
     adapter.sendToTopic = async (_topic: number, text: string) => { sent.push(text); };
   });
 
@@ -137,4 +138,167 @@ describe('TelegramAdapter conversational emergency-stop — the user is told the
     expect(fs.existsSync(file)).toBe(true);
     expect(fs.readFileSync(file, 'utf8')).toMatch(/^active: false$/m);
   });
+
+  it('retries the original reply after recreating the adapter without killing again', async () => {
+    const topic = 4242;
+    adapter.sendToTopic = async () => { throw new Error('Telegram unavailable'); };
+    await stop(topic, true);
+
+    const restarted = new TelegramAdapter({ token: '', chatId: '-1001', ownerUserId: 4242 } as never, tmpDir);
+    (restarted as unknown as { topicToSession: Map<number, string> }).topicToSession.set(topic, 'replacement');
+    restarted.onSentinelIntercept = async () => { throw new Error('the saved stop should bypass judgment'); };
+    let kills = 0;
+    restarted.onSentinelKillSession = () => { kills++; return true; };
+    restarted.sendToTopic = async (_topic, text) => {
+      sent.push(text);
+      return { messageId: 2 };
+    };
+    const receiver = restarted as unknown as { processUpdate: (update: unknown) => Promise<void> };
+    await receiver.processUpdate(textUpdate(topic, 'stop everything'));
+    await receiver.processUpdate(textUpdate(topic, 'stop everything'));
+
+    expect(kills).toBe(0);
+    expect(sent).toEqual(['Session terminated.\n\nSend a new message to start a fresh session.\n\nYour message:\nstop everything']);
+  });
+
+
+  it('uses the verified approver when no Telegram owner id is configured', async () => {
+    adapter = new TelegramAdapter({ token: '', chatId: '-1001' } as never, tmpDir);
+    adapter.setCallbackApproverResolver(() => 4242);
+    adapter.sendToTopic = async (_topic, text) => { sent.push(text); return { messageId: 2 }; };
+    await stop(4242, true);
+    expect(sent[0]).toMatch(/^Session terminated\./);
+  });
+
+  it.each(['/stop', 'stop.'])('stops exact %s once even when SQLite cannot open and reporting throws', async (command) => {
+    fs.mkdirSync(path.join(tmpDir, 'emergency-stop-outcomes.sqlite'));
+    const killed: string[] = [];
+    (adapter as unknown as { topicToSession: Map<number, string> }).topicToSession.set(4242, SESSION);
+    adapter.onSentinelIntercept = async () => { throw new Error('exact stop called the model'); };
+    adapter.onSentinelKillSession = (name) => { killed.push(name); return true; };
+    const receiver = adapter as unknown as { processUpdate: (update: unknown) => Promise<void> };
+    const reporting = vi.spyOn(DegradationReporter.getInstance(), 'report').mockImplementation(() => {
+      throw new Error('reporting unavailable');
+    });
+    try {
+      await receiver.processUpdate(textUpdate(4242, command));
+      await receiver.processUpdate(textUpdate(4242, command));
+    } finally {
+      reporting.mockRestore();
+    }
+    expect(killed).toEqual([SESSION]);
+    expect(sent[0]).toContain('The stop history is temporarily unavailable.');
+  });
+
+  it('does not act on a stale stop delivered by the poller', async () => {
+    const topic = 4242;
+    const job = writeAutonomousJob(topic);
+    const update = textUpdate(topic, '/stop');
+    update.message.date -= 121;
+    adapter.onSentinelIntercept = async () => { throw new Error('exact stop called the model'); };
+    adapter.onSentinelKillSession = () => { throw new Error('stale stop called the kill handler'); };
+    const receiver = adapter as unknown as { processUpdate: (update: unknown) => Promise<void> };
+    await receiver.processUpdate(update);
+    expect(sent[0]).toContain('arrived too late');
+    expect(fs.readFileSync(job, 'utf8')).toMatch(/^active: true$/m);
+  });
+
+
+  it('bypasses emergency handling for another bot with a stale cached name and for a private chat', async () => {
+    (adapter as unknown as { botIdentityCache: unknown }).botIdentityCache = {
+      at: Date.now() - 7_200_000,
+      value: { name: 'Echo', username: 'echo_bot' },
+    };
+    adapter.botIdentity = async () => null;
+    let verdicts = 0;
+    let kills = 0;
+    adapter.onSentinelIntercept = async () => {
+      verdicts++;
+      return { category: 'emergency-stop', action: { type: 'kill-session' } };
+    };
+    adapter.onSentinelKillSession = () => { kills++; return true; };
+    const receiver = adapter as unknown as { processUpdate: (update: unknown) => Promise<void> };
+    await receiver.processUpdate(textUpdate(4242, '/stop@other_bot'));
+    const privateUpdate = textUpdate(4242, '/stop');
+    privateUpdate.message.chat = { id: 4242, type: 'private' };
+    await receiver.processUpdate(privateUpdate);
+    expect(verdicts).toBe(0);
+    expect(kills).toBe(0);
+    expect(sent).toEqual([]);
+    const issues = new TelegramAdapter({ token: '', chatId: '-1001', issuesChatId: '-1002' } as never, tmpDir);
+    expect(issues.matchesStopSource(-1002, 10_000_000_001)).toBe(true);
+    expect(issues.matchesStopSource(-1002, 1)).toBe(false);
+  });
+
+
+  it('reports that queued work is unverified when the cleanup callback fails', async () => {
+    adapter.onSentinelStopCustody = () => { throw new Error('queued work could not be cleared'); };
+    await stop(4242, true);
+    expect(sent[0]).toContain('Session terminated.');
+    expect(sent[0]).toContain('could not verify whether its queued work was cleared');
+  });
+
+
+  it('does not stop the polling-path replacement if it started after the original command', async () => {
+    const topic = 4242;
+    (adapter as unknown as { topicToSession: Map<number, string> }).topicToSession.set(topic, 'replacement');
+    adapter.onSentinelSessionIdentity = () => 'replacement-session-id';
+    adapter.onSentinelSessionStartedAt = () => new Date().toISOString();
+    let kills = 0;
+    adapter.onSentinelKillSession = () => { kills++; return true; };
+    const update = textUpdate(topic, '/stop');
+    update.message.date -= 5;
+    const receiver = adapter as unknown as { processUpdate: (update: unknown) => Promise<void> };
+    await receiver.processUpdate(update);
+    expect(kills).toBe(0);
+    expect(sent[0]).toContain('could not verify that this stop request targeted the current session');
+  });
+
+
+  it.each([0, 10])('accepts the same-second session and an allowed future timestamp (%d s)', async (secondsAhead) => {
+    const topic = 4242;
+    const update = textUpdate(topic, '/stop');
+    const startedAt = new Date(update.message.date * 1000 + 500).toISOString();
+    update.message.date += secondsAhead;
+    (adapter as unknown as { topicToSession: Map<number, string> }).topicToSession.set(topic, SESSION);
+    adapter.onSentinelSessionIdentity = () => 'a-session-id';
+    adapter.onSentinelSessionStartedAt = () => startedAt;
+    let kills = 0;
+    adapter.onSentinelKillSession = () => { kills++; return true; };
+    const receiver = adapter as unknown as { processUpdate: (update: unknown) => Promise<void> };
+    await receiver.processUpdate(update);
+    expect(kills).toBe(1);
+  });
+
+  it('uses the last verified bot username when the cached name has expired and refresh fails', async () => {
+    (adapter as unknown as { botIdentityCache: unknown }).botIdentityCache = {
+      at: Date.now() - 7_200_000,
+      value: { name: 'Echo', username: 'echo_bot' },
+    };
+    adapter.botIdentity = async () => null;
+    (adapter as unknown as { topicToSession: Map<number, string> }).topicToSession.set(4242, SESSION);
+    let kills = 0;
+    adapter.onSentinelKillSession = () => { kills++; return true; };
+    const receiver = adapter as unknown as { processUpdate: (update: unknown) => Promise<void> };
+    await receiver.processUpdate(textUpdate(4242, '/stop@echo_bot'));
+    expect(kills).toBe(1);
+    expect(sent[0]).toMatch(/^Session terminated\./);
+  });
+
+
+  it('records the plain command notice on the polling path with no SQLite or known bot name', async () => {
+    fs.mkdirSync(path.join(tmpDir, 'emergency-stop-outcomes.sqlite'));
+    adapter.botIdentity = async () => null;
+    adapter.sendToTopic = async (_topic, text) => { sent.push(text); return { messageId: 2 }; };
+    adapter.onSentinelIntercept = async () => { throw new Error('unverified command reached judgment'); };
+    adapter.onSentinelKillSession = () => { throw new Error('unverified command reached the stop handler'); };
+    adapter.onTopicMessage = async () => { throw new Error('unverified command reached the conversation'); };
+    const receiver = adapter as unknown as { processUpdate: (update: unknown) => Promise<void> };
+    await receiver.processUpdate(textUpdate(4242, '/stop@echo_bot'));
+    adapter.botIdentity = async () => ({ name: 'Echo', username: 'echo_bot' });
+    await receiver.processUpdate(textUpdate(4242, '/stop@echo_bot'));
+    expect(sent).toHaveLength(1);
+    expect(sent[0]).toContain('Send plain /stop');
+  });
+
 });

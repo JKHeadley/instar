@@ -22056,28 +22056,31 @@ export async function startServer(options: StartOptions): Promise<void> {
 
     // Wire sentinel into Telegram message flow — intercepts BEFORE session routing.
     // Must be wired AFTER sentinel is created but BEFORE server starts.
-    if (sentinel && telegram) {
-      telegram.onSentinelIntercept = async (text: string, topicId: number, messageKey?: string) => {
+    if (telegram) {
+      if (sentinel) telegram.onSentinelIntercept = async (text: string, topicId: number, messageKey?: string) => {
         // Operator-channel-sacred: route the decision through the single disposition
         // helper so a 'pause' consumes ONLY on a deterministic match — a bare-LLM or
         // capacity-shed 'pause' routes THROUGH (returns null), never consuming the
-        // operator's message. A long-form genuine stop is rescued to a kill.
-        const decision = await sentinel.decideInboundDisposition(text, topicId, messageKey);
+        // operator's message. Exact stop handling is independent of this classifier.
+        const decision = await sentinel.decideInboundDisposition(text, topicId, messageKey, true);
         if (decision.disposition === 'kill') {
           return { category: 'emergency-stop', action: { type: 'kill-session' }, reason: decision.reason };
         }
         if (decision.disposition === 'pause') {
           return { category: 'pause', action: { type: 'pause-session' }, reason: decision.reason };
         }
-        return decision.degraded && !decision.reused
-          ? { category: 'normal', action: { type: 'pass-through' }, confirmStop: true }
-          : null;
+        return null;
       };
       // Durable Inbound Message Queue §3.6: emergency stop reaches custody.
       telegram.onSentinelStopCustody = (topicId: number) => {
-        try { _inboundQueueStop?.(String(topicId)); } catch { /* best-effort */ }
+        _inboundQueueStop?.(String(topicId));
       };
-      telegram.onSentinelKillSession = (sessionName: string) => {
+      telegram.onSentinelSessionIdentity = (sessionName) =>
+        sessionManager.listRunningSessions().find((session) => session.tmuxSession === sessionName)?.id ?? null;
+      telegram.onSentinelSessionStartedAt = (sessionId) => state.getSession(sessionId)?.startedAt;
+      telegram.onSentinelSessionWasKilled = (sessionId) => state.getSession(sessionId)?.status === 'killed';
+      telegram.onSentinelKillSession = (sessionName: string, capturedId?: string | null) => {
+        if (capturedId !== undefined && telegram.onSentinelSessionIdentity?.(sessionName) !== capturedId) return false;
         try { holdSetupForSession(config.stateDir, sessionName, telegram.getTopicForSession(sessionName)); } catch { /* @silent-fallback-ok — the stop itself must never fail over this */ }
         // Save resume UUID before killing so respawn can --resume
         if (_topicResumeMap) {
@@ -22103,7 +22106,7 @@ export async function startServer(options: StartOptions): Promise<void> {
         // returned false silently while every caller reported "killed". Resolve
         // the id via the single shared helper, and make a miss LOUD rather than
         // a quiet false.
-        const killed = sessionManager.killSessionByTmuxName(sessionName);
+        const killed = capturedId ? sessionManager.killSession(capturedId) : sessionManager.killSessionByTmuxName(sessionName);
         if (!killed) {
           console.error(
             `[sentinel] KILL FAILED for "${sessionName}": no running session with that tmux name, ` +

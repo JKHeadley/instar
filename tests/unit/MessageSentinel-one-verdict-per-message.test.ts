@@ -111,12 +111,12 @@ describe('MessageSentinel — one verdict per inbound message', () => {
     expect(c.disposition).toBe('route-through');
   });
 
-  it('reuses the model verdict for a redelivered standalone stop', async () => {
+  it('reuses the model verdict for a redelivered conversational request', async () => {
     const { provider, calls } = scriptedIntel(['normal']);
     const s = new MessageSentinel({ intelligence: provider });
 
-    const first = await s.decideInboundDisposition('stop', 9, 'telegram:9:5');
-    const again = await s.decideInboundDisposition('stop', 9, 'telegram:9:5');
+    const first = await s.decideInboundDisposition('Please end the current work', 9, 'telegram:9:5');
+    const again = await s.decideInboundDisposition('Please end the current work', 9, 'telegram:9:5');
 
     expect(first.disposition).toBe('route-through');
     expect(again.disposition).toBe('route-through');

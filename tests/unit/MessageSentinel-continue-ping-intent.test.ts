@@ -131,7 +131,7 @@ describe('MessageSentinel.classify — continuePingIntent field on results', () 
 
   it('still attaches continuePingIntent when a model judges a command to be an emergency stop', async () => {
     const sentinel = new MessageSentinel({ judgeEmergencyStop: async () => true });
-    const result = await sentinel.classify('/stop');
+    const result = await sentinel.classify('Please end the current work', true);
     expect(result.category).toBe('emergency-stop');
     expect(result.continuePingIntent).toBeNull();
   });

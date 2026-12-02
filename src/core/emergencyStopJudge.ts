@@ -1,14 +1,16 @@
+import { emergencyStopDegradationReporter } from '../monitoring/EmergencyStopDegradationReporter.js';
 // Governed by: Signal vs. Authority
 import { createJevAsk, JevFirstDecision, type JevPoint } from './JevFirstDecision.js';
 import type { JudgmentProvenanceLog } from './JudgmentProvenanceLog.js';
 import { CODEX_CLI_FRAMEWORK } from './frameworkFacts.js';
 import { SecretStore } from './SecretStore.js';
+import { scrubForStore } from './durableSecretScrub.js';
 import type { IntelligenceProvider } from './types.js';
 
 const point: JevPoint = {
   id: 'emergency-stop-intent',
   promptId: 'emergency-stop-intent-v1',
-  question: 'Does this message clearly instruct the agent to stop its current work immediately as an emergency? A standalone stop command can qualify. A request to stop a specific conversational behavior, a negation, a quoted instruction, or a discussion of the stop mechanism does not qualify. If uncertain, do not infer an emergency.',
+  question: 'Does this message clearly instruct the agent to stop its current work immediately as an emergency? A standalone stop command can qualify. A request to stop a specific conversational behavior, a negation, a quoted instruction, or a discussion of the stop mechanism does not qualify. An isolated affirmation or a reference that depends on earlier conversation does not qualify. If uncertain, do not infer an emergency.',
   stage: 'live',
   model: 'jev-1.13.0',
   band: { noMax: 0.25, yesMin: 0.9 },
@@ -34,8 +36,11 @@ export function buildEmergencyStopJudge(input: {
     recordDecision: row => input.provenance()?.recordDecisionFlushed(row) ?? null,
   });
   return async message => {
+    const scrubbed = scrubForStore(message, { maxBytes: point.maxStateBytes });
+    if (scrubbed.error || scrubbed.truncated) return null;
+    const state = JSON.stringify({ incomingMessage: scrubbed.text });
+    if (Buffer.byteLength(state, 'utf8') > point.maxStateBytes) return null;
     let unavailable = false;
-    const state = JSON.stringify({ incomingMessage: message });
     const result = await gateway.decide({
       point,
       state,
@@ -54,7 +59,16 @@ export function buildEmergencyStopJudge(input: {
           );
           const verdict = response?.trim().toLowerCase();
           if (verdict === 'yes' || verdict === 'no') return { answer: verdict === 'yes', model: 'gpt-6-luna' };
-        } catch { /* @silent-fallback-ok — the unavailable verdict routes through and asks for confirmation */ }
+        } catch (error) {
+          emergencyStopDegradationReporter.report({
+            feature: 'telegram-stop.luna',
+            primary: 'Ask Luna to resolve uncertain stop intent',
+            fallback: 'Return an unavailable judgment',
+            reason: 'The fallback model could not complete its judgment.',
+            impact: 'The message follows normal delivery if there is no other judgment.',
+            internalOnly: true,
+          }, error);
+        }
         unavailable = true;
         return { answer: false, model: 'unavailable' };
       },

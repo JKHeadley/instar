@@ -65,19 +65,19 @@ describe('decideInboundDisposition — the operator-channel-sacred fix', () => {
     expect(d.disposition).toBe('route-through');
   });
 
-  it('routes standalone stops through when the model cannot judge or says pause', async () => {
+  it('routes non-exact messages through when the model cannot judge or says pause', async () => {
     for (const behavior of ['capacity', 'pause'] as const) {
-      for (const m of ['stop', 'stop everything', '/stop']) {
+      for (const m of ['Could you stop now?', 'Please end the current work', 'Could you call a halt?']) {
         const s = new MessageSentinel({ intelligence: mockIntel(behavior) });
         const d = await s.decideInboundDisposition(m, 28131);
-        expect(d.disposition, `exact "${m}" under ${behavior}`).toBe('route-through');
+        expect(d.disposition, `"${m}" under ${behavior}`).toBe('route-through');
       }
     }
   });
 
-  it('does not stop on a standalone stop when the model says normal', async () => {
+  it('does not stop on a non-exact request when the model says normal', async () => {
     const s = new MessageSentinel({ intelligence: mockIntel('normal') });
-    const d = await s.decideInboundDisposition('stop', 28130);
+    const d = await s.decideInboundDisposition('Could you end the current work?', 28130);
     expect(d.disposition).toBe('route-through');
     expect(d.method).toBe('llm');
   });

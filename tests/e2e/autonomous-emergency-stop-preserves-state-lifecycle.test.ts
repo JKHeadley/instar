@@ -60,6 +60,10 @@ describe('E2E: autonomous emergency-stop preserves state record', () => {
       scheduler: {},
     } as InstarConfig;
     const state = new StateManager(stateDir);
+    state.saveSession({
+      id: 'original-session', name: SESSION, tmuxSession: SESSION,
+      status: 'running', startedAt: '2026-08-23T21:00:00Z',
+    } as Parameters<StateManager['saveSession']>[0]);
     const app = express();
     app.use(express.json());
     app.use(createRoutes({
@@ -78,9 +82,14 @@ describe('E2E: autonomous emergency-stop preserves state record', () => {
       } as never,
       telegram: {
         logInboundMessage: () => {},
-        getOwnerUserId: () => 1,
-      getSessionForTopic: () => SESSION,
-        onSentinelKillSession: (name: string) => { killed.push(name); return killOutcome; },
+        getVerifiedOwner: () => 1,
+        matchesStopSource: (sourceChatId: number) => sourceChatId === -1001,
+        getSessionForTopic: () => SESSION,
+        onSentinelKillSession: (name: string, sessionId: string) => {
+          expect(sessionId).toBe('original-session');
+          killed.push(name);
+          return killOutcome;
+        },
         sendToTopic: async (_topic: number, text: string) => { sent.push(text);  return { messageId: 1, topicId: Number(_topic) }; },
         onTopicMessage: () => { throw new Error('emergency stop routed to session'); },
       } as never,
@@ -130,6 +139,9 @@ describe('E2E: autonomous emergency-stop preserves state record', () => {
         topicId: TOPIC,
         text: 'stop everything',
         fromUserId: 1,
+        sourceChatId: -1001,
+        stopProofVersion: 1,
+        timestamp: new Date().toISOString(),
         fromUsername: 'operator',
         fromFirstName: 'Operator',
         messageId: 1,
@@ -165,6 +177,9 @@ describe('E2E: autonomous emergency-stop preserves state record', () => {
         topicId: TOPIC,
         text: 'stop everything',
         fromUserId: 1,
+        sourceChatId: -1001,
+        stopProofVersion: 1,
+        timestamp: new Date().toISOString(),
         fromUsername: 'operator',
         fromFirstName: 'Operator',
         messageId: 2,
