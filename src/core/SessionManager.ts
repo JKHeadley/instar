@@ -414,9 +414,6 @@ const CODEX_SIGNIN_TRIGGER_QUIET_MS = 60 * 60_000;
 /** Broad, recall-oriented: it only decides WHEN to look, never what is true. */
 const CODEX_SIGNIN_TRIGGER_RE = /device|limit|log ?in|sign ?in|signed out|logged out/i;
 /** Prepended to a topic bootstrap when its earlier conversation could not be reopened (spec §3.1, P24 in-band disclosure). */
-/** Generic tier words agy resolves to its own default (never a model pin to check for withdrawal). */
-const AGY_TIER_WORDS: ReadonlySet<string> = new Set(['fast', 'balanced', 'capable', 'haiku', 'sonnet', 'opus']);
-
 export const RESUME_REOPEN_FAILED_NOTE =
   'Note: your earlier conversation in this topic could not be reopened, so you only have the recent topic messages below.';
 /** Lines captured per startup-tail sample — enough to show a menu/banner/error,
@@ -947,6 +944,10 @@ export function isExecTimeout(err: unknown): boolean {
   if (!e) return false;
   return e.code === 'ETIMEDOUT' || (e.killed === true && (e.signal === 'SIGKILL' || e.signal === 'SIGTERM'));
 }
+
+/** Generic tier words agy resolves to its own default (never a model pin to check for withdrawal).
+ *  A closed-set whole-value check on a configured model id, not a reading of anyone's text. */
+const AGY_TIER_WORDS: ReadonlySet<string> = new Set(['fast', 'balanced', 'capable', 'haiku', 'sonnet', 'opus']);
 
 export class SessionManager extends EventEmitter {
   private pendingHeadlessSpawns = 0;

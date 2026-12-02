@@ -406,6 +406,16 @@ routes, so placement on a standby is unaffected.
 
 ---
 
+### 7c. Keyword-intent ratchet after the main merge
+
+The shared verify failed the keyword-intent decision ratchet. `AGY_TIER_WORDS`, a closed set of
+generic tier words checked by whole-value membership against a configured model id, sat inside the
+1,500-character window the detector reads after main's existing `CODEX_SIGNIN_TRIGGER_RE`. It now
+sits next to the class that uses it. Neither the ratchet nor its baseline changed, and the set reads
+no one's text.
+
+---
+
 ## 8. Rollback cost
 
 - **Turning it off:** removing `antigravity-cli` from `enabledFrameworks` stops the reader and
