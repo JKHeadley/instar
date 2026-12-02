@@ -28910,7 +28910,7 @@ export async function startServer(options: StartOptions): Promise<void> {
             status: async () => { if (!reader) throw new Error('enrolment status not wired'); return reader.read(); },
             ingressArmed: ec.enrolmentTapsProvable,
             sendOffer: async (text, buttons) => {
-              const topic = tg.getLifelineTopicId();
+              const topic = _cosTopicId() ?? tg.getLifelineTopicId();
               return topic === undefined ? null : tg.sendOfferList(topic, text, buttons);
             },
             openApps: async () => {
