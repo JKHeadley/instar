@@ -100,6 +100,15 @@ describe('project roster inventory — production wiring', () => {
     expect(steady.rosterBindingsComplete()).toHaveLength(1);
     expect(steady.rosterBindingsComplete()).toHaveLength(1);
     expect(folds - start).toBe(1); // the second read at the same version reuses the fold
+    // A caller changing its copy never changes what the next caller reads from the cache.
+    const mine = steady.rosterBindingsComplete()!;
+    mine[0].goal = 'changed by a caller';
+    expect(mine[0].bindingHlc).not.toBeNull();
+    expect(mine[0].bindingHlc).toBeTypeOf('object'); // the fixture's binding carries an HLC object, so the deep copy is exercised
+    (mine[0].bindingHlc as Record<string, unknown>).changed = true;
+    const again = steady.rosterBindingsComplete()![0];
+    expect(again.goal).not.toBe('changed by a caller');
+    expect((again.bindingHlc as Record<string, unknown> | null)?.changed).toBeUndefined();
   });
 
   it('the daily-record history route is alive on the production path', async () => {
