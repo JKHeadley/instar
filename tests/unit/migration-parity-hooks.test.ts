@@ -52,45 +52,12 @@ const MIGRATOR_PATH = path.join(REPO_ROOT, 'src/core/PostUpdateMigrator.ts');
  * Audit timestamp: 2026-05-29 (during the pipeline post-mortem PR).
  */
 const INSTALL_VS_MIGRATE_KNOWN_GAPS: Record<string, string> = {
-  'slopcheck-guard.js':
-    'Deferred-install accepted: optional review hook; first auto-update covers it.',
-  'scope-coherence-collector.js':
-    'Deferred-install accepted: scope-coherence-* hooks are scaffolded by the ' +
-    'auto-update path. Follow-up: move to installHooks() for fresh-init parity.',
-  'scope-coherence-checkpoint.js':
-    'Deferred-install accepted: same scope-coherence-* group.',
   'free-text-guard.sh':
     'Deferred-install accepted: free-text-guard hook is migrator-only.',
-  'skill-usage-telemetry.sh':
-    'Deferred-install accepted: telemetry hook is migrator-only.',
-  'action-claim-followthrough.js':
-    'Deferred-install accepted: action-claim follow-through sentinel hook (#1178) is ' +
-    'dark by default (messaging.actionClaim.enabled, off) and in dev-first soak before ' +
-    'fleet rollout — installed migrator-only for now, like free-text-guard.sh / ' +
-    'skill-usage-telemetry.sh. Follow-up: add to installHooks() at fleet rollout.',
-  'pr-hand-lease-guard.js':
-    'Deferred-install accepted: parallel-hand PR-lease guard (spec parallel-hand-pr-lease) is ' +
-    'dev-gated dark (monitoring.prHandLease, developmentAgent-only) + dryRun-first and in ' +
-    'dev soak before fleet rollout — installed migrator-only for now, like ' +
-    'action-claim-followthrough.js. Fail-open on every uncertainty, so a migrator-only ' +
-    'install never blocks a push on a fresh-init agent. Follow-up: add to installHooks() at fleet rollout.',
-  'doorway-scan-guard.js':
-    'Deferred-install accepted: doorway-scan command-allowlist guard (spec ' +
-    'DOORWAY-MODEL-KNOWLEDGE-REGISTRY §2.7) fires ONLY inside the doorway-scan job session ' +
-    '(env-first INSTAR_JOB_SLUG=doorway-scan), and that job ships enabled:false — so the guard ' +
-    'is inert until the job is enabled (rollout step 4). SCOPE resolution fails OPEN (a missing ' +
-    'file / guard bug never blocks Bash in any other session — a missing hook command is a ' +
-    'non-blocking error, execution continues), exactly like pr-hand-lease-guard.js. Installed ' +
-    'migrator-only for now; a fresh-init agent gets it on first auto-update, well before any ' +
-    'operator enables the dark job. Follow-up: add to installHooks() at fleet rollout.',
-  'working-set-artifact-recorder.js':
-    'Deferred-install accepted: interactive working-set artifact recorder (spec ' +
-    'intelligent-working-set-lazy-sync §F8) is a PostToolUse Write/Edit hook that fires ' +
-    'fire-and-forget + NON-blocking and early-exits fast when the feature is off — dark by ' +
-    'default (coherenceJournal.workingSet.recordInteractive, code-default off). It records ' +
-    'nothing until an operator enables the flag, exactly like action-claim-followthrough.js. ' +
-    'Installed migrator-only for now; a fresh-init agent gets it on first auto-update, well ' +
-    'before any operator enables it. Follow-up: add to installHooks() at fleet rollout.',
+  // 2026-11-29: slopcheck-guard, skill-usage-telemetry, action-claim-followthrough,
+  // working-set-artifact-recorder, pr-hand-lease-guard, doorway-scan-guard and the two
+  // scope-coherence hooks are now installed by installHooks() (and registered from the shared source
+  // in instarSettingsHooks.ts), so they no longer need an allowlist entry.
 };
 
 /**
@@ -125,11 +92,18 @@ function extractWrittenFiles(filePath: string, regionStart: RegExp, regionEnd: R
 }
 
 function installHooksWrites(): Set<string> {
-  return extractWrittenFiles(
+  const files = extractWrittenFiles(
     INIT_PATH,
     /^function installHooks\(/m,
     /\n\}\s*\n\s*function /,
   );
+  // installHooks() also writes a batch through a template-literal loop:
+  //   for (const name of ['a', 'b', ...] as const) { fs.writeFileSync(path.join(hooksDir, `${name}.js`), ...) }
+  // WRITE_RE cannot see those, so read the array literal too.
+  const src = fs.readFileSync(INIT_PATH, 'utf-8');
+  const loop = /for \(const name of \[([^\]]+)\] as const\) \{\s*fs\.writeFileSync\(path\.join\(hooksDir, `\$\{name\}\.js`\)/.exec(src);
+  if (loop) for (const m of loop[1].matchAll(/'([^']+)'/g)) files.add(`${m[1]}.js`);
+  return files;
 }
 
 function migrateHooksWrites(): Set<string> {
