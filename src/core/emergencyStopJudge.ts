@@ -1,6 +1,7 @@
 // Governed by: Signal vs. Authority
 import { createJevAsk, JevFirstDecision, type JevPoint } from './JevFirstDecision.js';
 import type { JudgmentProvenanceLog } from './JudgmentProvenanceLog.js';
+import { CODEX_CLI_FRAMEWORK } from './frameworkFacts.js';
 import { SecretStore } from './SecretStore.js';
 import type { IntelligenceProvider } from './types.js';
 
@@ -46,7 +47,7 @@ export function buildEmergencyStopJudge(input: {
               maxTokens: 10,
               noLocalTools: true,
               strictModelPin: true,
-              requiredRoute: { framework: 'codex-cli', modelId: 'gpt-6-luna' },
+              requiredRoute: { framework: CODEX_CLI_FRAMEWORK, modelId: 'gpt-6-luna' },
               signal: AbortSignal.timeout(5_000),
               attribution: { component: 'MessageSentinel', gating: true },
             },
