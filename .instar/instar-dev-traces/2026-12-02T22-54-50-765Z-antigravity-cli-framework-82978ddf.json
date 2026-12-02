@@ -1,0 +1,29 @@
+{
+  "version": 3,
+  "slug": "antigravity-cli-framework",
+  "sessionId": "unknown",
+  "timestamp": "2026-12-02T22:54:50.765Z",
+  "artifactPath": "upgrades/side-effects/antigravity-cli-framework.md",
+  "artifactSha256": "31b80bcad46686fb821fd2141750a83e83f0fb1eab1f1ea8990ffe097dcfda6c",
+  "specPath": "docs/specs/antigravity-ai-pro-lane.md",
+  "coveredFiles": [
+    "src/commands/setup-wizard/agyPreWizard.ts",
+    "src/providers/adapters/antigravity-cli/agyServerWiring.ts",
+    "src/providers/adapters/antigravity-cli/googleCodeFlow.ts",
+    "tests/unit/antigravity-chooser-dom.test.ts",
+    "tests/unit/antigravity-google-code-flow.test.ts",
+    "upgrades/side-effects/antigravity-cli-framework.md"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "Sign-in browser step for the agy framework: answers Google's account chooser once, only for the exact shown recorded email, fail-closed; one shared module used by both existing ports; no new routes, config or persisted state.",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "toolchain": {
+    "convergence": {
+      "reportPath": "docs/specs/reports/antigravity-ai-pro-lane-convergence.md",
+      "iterations": 11,
+      "verified": true
+    }
+  }
+}

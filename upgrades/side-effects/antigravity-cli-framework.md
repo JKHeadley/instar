@@ -501,6 +501,58 @@ only for a link.
   no-second-Enter bound, the fail-closed path, and the pane-port argv.
 - Secrets and terms: unchanged. The token is still never read; the menu answer carries no secret.
 
+### 7h. Google's account chooser (found live)
+
+With the menu fix in place, the next cleared live run (2026-12-02 13:23) opened agy's sign-in link and
+stopped within about 4 s on a page matching the challenge list. A cleared, diagnostic-only run
+(14:21; no click, no input, no code passed on) reported the fixed match ID M10, "choose an account",
+read from accounts.google.com. That is Google's ordinary account chooser. Neither production
+browser port (`agyPreWizard`, `agyServerWiring`) could get past it, so a sign-in could never finish
+without a person at the screen.
+
+- New shared module `googleCodeFlow.ts`; both ports now call `obtainAgyCodeViaChrome` instead of
+  their own loops.
+- One monotonic 60 s budget (`performance.now`) covers the whole browser step. The open, every 2 s
+  wait and every page read are capped to the time left. The old loops were 30 x (2 s + up to 20 s)
+  and had no overall deadline.
+- `classifyGoogleAccountsPage` (deterministic, P15 tier0) sorts accounts.google.com text into
+  'challenge' (verify or confirm it's you, 2-step, unusual activity, reCAPTCHA, not a robot, check
+  your phone, try another way), 'chooser' ("choose an account") or 'other'. A challenge outranks the
+  chooser.
+- On the chooser, the recorded email must first be a valid address; otherwise the flow stops with no
+  click. It then runs ONE origin-pinned script through `chrome-js.sh` (expected origin
+  https://accounts.google.com, the same-task origin check, and the account-page safety preflight).
+  Because a same-origin navigation could have replaced the page since it was read, the script
+  re-checks inside the click's own task (Identity 03f39167, 19e3c504):
+  - a SHOWN heading (h1, h2 or role=heading) reads exactly "Choose an account", and the rendered page
+    text holds none of the challenge phrases, else `not-chooser`;
+  - exactly one candidate qualifies: its `data-identifier` equals the recorded email, ONE complete
+    line of its rendered text (innerText only, never textContent, so hidden labels do not count)
+    equals the recorded email, so a longer address containing it never matches; it sits in an
+    enabled account control (role link or button, a or button: itself or up to 3 ancestors; not
+    disabled, not :disabled as inside a disabled fieldset, not inside aria-disabled); and
+    neither the candidate, the control nor any ancestor is hidden, inert, aria-hidden, display
+    none, visibility hidden or collapse, or opacity 0, and both have client rects. That control is
+    clicked.
+  It prints `clicked`, `not-chooser`, `absent` or `ambiguous`. The attempt is marked BEFORE the
+  call is sent. Any other result, including a thrown call, a wrong-origin refusal or a
+  safety-preflight signal, stops at the physical step and is never retried.
+- It never clicks twice. A chooser seen again after the click stops. A challenge stops at once,
+  with no interaction. It never types or fills anything. The code is still read only from
+  codeassist.google.com, exactly as before.
+- Any other page (for example a consent screen) is just polled until the budget ends, then stops at
+  the physical step. Answering a consent screen is not in this change.
+- Tests: the classifier; email validity; the click script run against a fake DOM (exact match,
+  near-miss email, a shown superstring address, a hidden label, two shown matches, each hidden,
+  inert, disabled or zero-opacity tile or ancestor, no account control, hidden duplicate, missing,
+  hidden or different heading, a challenge in the page, quote-safe embedding);
+  the same rules against a real DOM (jsdom, with layout stand-ins), including a button inside a
+  disabled fieldset and a control 3 versus 4 levels above the account entry; the flow (code first, one chooser click then code, chooser again,
+  every non-`clicked` result, challenge first, budget end, read caps); and the `agyServerWiring`
+  wiring (own profile id, accounts origin, recorded email in the script).
+- Secrets and terms: unchanged. The token is never read. The click carries the recorded email only,
+  which is already shown on the page.
+
 ## 8. Rollback cost
 
 - **Turning it off:** removing `antigravity-cli` from `enabledFrameworks` stops the reader and

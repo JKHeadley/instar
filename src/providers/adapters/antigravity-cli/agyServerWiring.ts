@@ -602,6 +602,8 @@ export interface AgyRecordedSignInDeps {
   exec?: (cmd: string, args: readonly string[], timeoutMs: number) => Promise<{ code: number; stdout: string }>;
   run?: typeof import('./signInHandOff.js').runAgyCliSignIn;
   sleep?: (ms: number) => Promise<void>;
+  /** Monotonic clock seam (tests); production uses performance.now. */
+  now?: () => number;
 }
 
 /**
@@ -636,10 +638,14 @@ export function makeAgyRecordedIdentitySignIn(deps: AgyRecordedSignInDeps): (e: 
     const { agyTmuxSignInPanePorts, runAgyCliSignIn } = await import('./signInHandOff.js');
     const { agyHomeIsSignedIn } = await import('./config.js');
     const pane = agyTmuxSignInPanePorts();
-    const readPage = async (origin: string): Promise<string> => {
-      const r = await exec(path.join(deps.browserScriptsDir, 'chrome-js.sh'), [profile.profileId, '--read-page', origin, '0'], 20_000);
+    const readPage = async (origin: string, timeoutMs = 20_000): Promise<string> => {
+      const r = await exec(path.join(deps.browserScriptsDir, 'chrome-js.sh'), [profile.profileId, '--read-page', origin, '0'], timeoutMs);
       if (r.code !== 0) return '';
       try { const p = JSON.parse(r.stdout.trim()) as { text?: unknown }; return typeof p.text === 'string' ? p.text : ''; } catch { return ''; /* @silent-fallback-ok — unread page = retry */ }
+    };
+    const runPageJs = async (js: string, origin: string, timeoutMs: number): Promise<string> => {
+      const r = await exec(path.join(deps.browserScriptsDir, 'chrome-js.sh'), [profile.profileId, js, origin], timeoutMs);
+      return r.code === 0 ? r.stdout.trim() : '';
     };
     const isReview = typeof row?.configHome === 'string' && row.configHome
       ? agyHomeForPurpose(row.configHome, 'review') === e.home
@@ -650,13 +656,14 @@ export function makeAgyRecordedIdentitySignIn(deps: AgyRecordedSignInDeps): (e: 
       ports: {
         ...pane,
         obtainCode: async ({ url }) => {
-          await exec('/usr/bin/open', ['-na', 'Google Chrome', '--args', `--user-data-dir=${profile.userDataDir}`, url], 20_000);
-          for (let i = 0; i < 30; i++) {
-            await sleep(2_000);
-            const m = (await readPage('https://codeassist.google.com')).match(/\b(4\/[A-Za-z0-9_-]{20,})\b/);
-            if (m) return { kind: 'code', code: m[1]! };
-          }
-          return { kind: 'physical-step', action: `Approve the Google sign-in for ${email} on your phone`, url };
+          const { obtainAgyCodeViaChrome } = await import('./googleCodeFlow.js');
+          return obtainAgyCodeViaChrome({
+            open: async (u, ms) => { await exec('/usr/bin/open', ['-na', 'Google Chrome', '--args', `--user-data-dir=${profile.userDataDir}`, u], ms); },
+            readPage: (origin, ms) => readPage(origin, ms),
+            runJs: (js, origin, ms) => runPageJs(js, origin, ms),
+            sleep,
+            now: deps.now ?? (() => performance.now()),
+          }, { url, email, physicalAction: `Approve the Google sign-in for ${email} on your phone` });
         },
         verifyIdentity: async (h, expected) => {
           const { verifyAgyHomeIdentity } = await import('./policy.js');

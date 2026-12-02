@@ -141,10 +141,14 @@ export function makeAgyPreWizardPorts(deps: {
     for (const f of fs.readdirSync(src)) if (f.endsWith('.sh')) { fs.copyFileSync(path.join(src, f), path.join(browserDir, f)); fs.chmodSync(path.join(browserDir, f), 0o755); }
   };
   const openInProfile = (userDataDir: string, url: string) => exec('/usr/bin/open', ['-na', 'Google Chrome', '--args', `--user-data-dir=${userDataDir}`, url], 20_000);
-  const readPage = async (profileId: string, origin: string): Promise<string> => {
-    const r = await exec(path.join(browserDir, 'chrome-js.sh'), [profileId, '--read-page', origin, '0'], 20_000);
+  const readPage = async (profileId: string, origin: string, timeoutMs = 20_000): Promise<string> => {
+    const r = await exec(path.join(browserDir, 'chrome-js.sh'), [profileId, '--read-page', origin, '0'], timeoutMs);
     if (r.code !== 0) return '';
     try { const p = JSON.parse(r.stdout.trim()) as { text?: unknown }; return typeof p.text === 'string' ? p.text : ''; } catch { return ''; } // @silent-fallback-ok — unread page = retry
+  };
+  const runPageJs = async (profileId: string, js: string, origin: string, timeoutMs: number): Promise<string> => {
+    const r = await exec(path.join(browserDir, 'chrome-js.sh'), [profileId, js, origin], timeoutMs);
+    return r.code === 0 ? r.stdout.trim() : '';
   };
 
   return {
@@ -200,15 +204,15 @@ export function makeAgyPreWizardPorts(deps: {
         },
         pressEnter: async (name) => { await tmux(['send-keys', '-t', `=${name}:`, 'Enter']); },
         clearAndKill: async (name) => { await tmux(['clear-history', '-t', `=${name}:`]); await tmux(['kill-session', '-t', `=${name}`]); },
-        obtainCode: async ({ url }): Promise<AgyCodeOutcome> => {
-          await openInProfile(profileDir, url);
-          for (let i = 0; i < 30; i++) {
-            await sleep(2_000);
-            const text = await readPage(profileId, 'https://codeassist.google.com');
-            const m = text.match(/\b(4\/[A-Za-z0-9_-]{20,})\b/);
-            if (m) return { kind: 'code', code: m[1]! };
-          }
-          return { kind: 'physical-step', action: 'Finish the Google sign-in in the Chrome window that opened (for example a phone prompt), then run setup again.', url };
+        obtainCode: async ({ url, email: codeEmail }): Promise<AgyCodeOutcome> => {
+          const { obtainAgyCodeViaChrome } = await import('../../providers/adapters/antigravity-cli/googleCodeFlow.js');
+          return obtainAgyCodeViaChrome({
+            open: async (u, ms) => { await exec('/usr/bin/open', ['-na', 'Google Chrome', '--args', `--user-data-dir=${profileDir}`, u], ms); },
+            readPage: (origin, ms) => readPage(profileId, origin, ms),
+            runJs: (js, origin, ms) => runPageJs(profileId, js, origin, ms),
+            sleep,
+            now: () => performance.now(),
+          }, { url, email: codeEmail, physicalAction: 'Finish the Google sign-in in the Chrome window that opened (for example a phone prompt), then run setup again.' });
         },
         verifyIdentity: async (h, expected) => {
           const { verifyAgyHomeIdentity } = await import('../../providers/adapters/antigravity-cli/policy.js');
