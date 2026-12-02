@@ -23,6 +23,12 @@ const TOO_OLD: RecoveryFacts = {
 const tokenIn = (text: string) => /fix\/([A-Za-z0-9_-]{43})/.exec(text)?.[1] ?? '';
 
 describe('memoryFixText', () => {
+  it('names unavailable Codex custody instead of blaming the executable or file sandbox', () => {
+    const text=memoryFixText({...TOO_OLD,blocker:'codex-custody'});
+    expect(text).toContain('Safe message recovery');
+    expect(text).toContain('standalone');
+    expect(text).not.toContain('Update Claude');
+  });
   it('names the real cause on a Mac instead of saying the platform has no sandbox', () => {
     const text = memoryFixText(TOO_OLD);
     expect(text).toContain('2.1.300');
@@ -50,6 +56,16 @@ describe('memoryFixText', () => {
   it('gives each platform its own sandbox advice', () => {
     expect(memoryFixText({ ...TOO_OLD, blocker: 'sandbox', platform: 'linux' })).toMatch(/bubblewrap/);
     expect(memoryFixText({ ...TOO_OLD, blocker: 'sandbox', platform: 'darwin' })).toMatch(/macOS sandbox/);
+  });
+
+  it('names failed Codex confinement instead of recommending a Claude version workaround', () => {
+    const text = memoryFixText({ ...TOO_OLD, blocker: 'codex-sandbox', framework: 'codex-cli' });
+    expect(text).toContain('Codex could not verify');
+    expect(text).toContain('only its own files');
+    expect(text).toContain('other people stay unavailable until that check passes');
+    expect(text).not.toContain('2.1.316');
+    expect(text).not.toContain('/opt/homebrew/bin/claude');
+    expect(text).not.toMatch(/Update Claude Code|Set sessions\.claudePath/);
   });
 });
 
@@ -86,8 +102,18 @@ describe('MemoryPrivacyRecovery', () => {
     const r = make();
     const token = tokenIn(r.ownerMessage('framework'));
     expect(token).toHaveLength(43);
-    expect(r.describe(token)).toMatch(/needs Claude Code/);
+    expect(r.describe(token)).toMatch(/no verified confinement adapter/);
     expect(r.canRepair(token)).toBe(false);
+  });
+
+  it('does not turn a Codex confinement failure into a Claude-binary repair', async () => {
+    facts = { ...TOO_OLD, blocker: 'codex-sandbox', framework: 'codex-cli' };
+    const r = make();
+    const token = tokenIn(r.ownerMessage());
+    expect(token).toHaveLength(43);
+    expect(r.canRepair(token)).toBe(false);
+    expect(await r.redeem(token)).toBe('not-fixed');
+    expect(repair).not.toHaveBeenCalled();
   });
 
   it('never sends a localhost link: with no public address it says so', () => {
@@ -304,9 +330,9 @@ describe('MemoryInboundTracker.refuse', () => {
   });
 
   it('owner on another framework hears that, with a link', async () => {
-    framework = 'codex-cli';
+    framework = 'gemini-cli';
     await make().refuse(facts({}), send);
-    expect(sent[0]).toMatch(/needs Claude Code/);
+    expect(sent[0]).toMatch(/no verified confinement adapter/);
     expect(sent[0]).toContain('/memory-privacy/fix/');
   });
 });

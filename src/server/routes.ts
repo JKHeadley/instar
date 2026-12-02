@@ -25856,6 +25856,10 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
     const appBoundSession = boundSessionName((verdict as { boundBy?: string }).boundBy);
     const key = ctx.conversationRegistry?.appConversationFor(conversationId) ?? null;
     if (!key || !app.liveConversation(key)) { res.status(404).json({ error: 'unknown-conversation' }); return; }
+    const scopedReplyAllowed = (): boolean => !res.locals.memorySession
+      || (typeof res.locals.scopedAppReplyCheck === 'function'
+        && res.locals.scopedAppReplyCheck(key, appBoundSession) === true);
+    if (!scopedReplyAllowed()) { res.status(403).json({ error: 'not-available-to-this-session' }); return; }
     if (!app.ownsAlias(conversationId)) {
       res.status(409).json({ error: 'not-owner', detail: 'This machine does not currently run this app conversation.' });
       return;
@@ -25908,6 +25912,12 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
     const messageId = derivedEventId('am', key, seed);
     // message-origin-all-platforms §3: the origin is part of the same append as the reply.
     const agentOrigin = await resolveReplyOrigin(replyOriginDeps(app.deps.machineId()), { boundSession: appBoundSession, originCredential: originHeader(req) });
+    // No await may separate these authoritative reads from the synchronous append.
+    if (!scopedReplyAllowed() || ctx.conversationRegistry?.appConversationFor(conversationId) !== key
+      || !app.liveConversation(key) || !app.ownsAlias(conversationId)) {
+      if (preparedFiles) discardPrepared(app.media, preparedFiles);
+      res.status(403).json({ error: 'not-available-to-this-session' }); return;
+    }
     try {
       const common = { eventId, conversationKey: key, messageId, role: 'agent' as const, text, at: new Date().toISOString(), machineId: app.deps.machineId(), agentOrigin };
       if (preparedFiles) {

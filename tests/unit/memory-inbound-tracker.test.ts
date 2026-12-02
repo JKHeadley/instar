@@ -11,6 +11,7 @@ describe('MemoryInboundTracker', () => {
   let lists: ReachableLists;
   let sandbox: boolean;
   let framework: string;
+  let provenFramework: string;
   const retire = vi.fn(async () => [] as string[]);
   const retireOne = vi.fn(async (_name: string, _audience: string) => true);
   const make = () => {
@@ -18,11 +19,11 @@ describe('MemoryInboundTracker', () => {
       stateDir: path.join(root, 'a'), instarRoot: root, agentId: 'x',
       config: () => ({}), users: () => [], reachable: () => lists,
     });
-    return { privacy, tracker: new MemoryInboundTracker({ privacy, retireSessions: retire, retireSessionUnlessAudience: retireOne, sandboxReady: () => sandbox, framework: () => framework }) };
+    return { privacy, tracker: new MemoryInboundTracker({ privacy, retireSessions: retire, retireSessionUnlessAudience: retireOne, sandboxReady: (requested = framework) => sandbox && requested === provenFramework, framework: () => framework }) };
   };
   beforeEach(() => {
     root = fs.mkdtempSync(path.join(os.tmpdir(), 'memory-inbound-'));
-    lists = {}; sandbox = true; framework = 'claude-code'; retire.mockClear(); retireOne.mockClear();
+    lists = {}; sandbox = true; framework = 'claude-code'; provenFramework = 'claude-code'; retire.mockClear(); retireOne.mockClear();
   });
   afterEach(() => SafeFsExecutor.safeRmSync(root, { recursive: true, force: true, operation: 'tests/unit/memory-inbound-tracker.test.ts' }));
 
@@ -95,8 +96,26 @@ describe('MemoryInboundTracker', () => {
 
   it('refuses on a framework with no adapter', async () => {
     lists = { slackAuthorizedIds: ['U1', 'U2'], slackBotUserId: 'B' };
-    framework = 'codex-cli';
+    framework = 'gemini-cli';
     const { tracker } = make();
+    expect(await tracker.onInbound(dm('2'))).toBe('unavailable');
+  });
+
+  it('delivers a scoped Codex message only with proof for that framework', async () => {
+    lists = { slackAuthorizedIds: ['U1', 'U2'], slackBotUserId: 'B' };
+    framework = 'codex-cli';
+    provenFramework = 'codex-cli';
+    const { tracker } = make();
+    expect(await tracker.onInbound(dm('2'))).toBe('deliver');
+    sandbox = false;
+    expect(await tracker.onInbound(dm('2'))).toBe('unavailable');
+  });
+
+  it('does not admit Codex using cached Claude confinement proof', async () => {
+    lists = { slackAuthorizedIds: ['U1', 'U2'], slackBotUserId: 'B' };
+    const { tracker } = make();
+    expect(await tracker.onInbound(dm('2'))).toBe('deliver');
+    framework = 'codex-cli';
     expect(await tracker.onInbound(dm('2'))).toBe('unavailable');
   });
 

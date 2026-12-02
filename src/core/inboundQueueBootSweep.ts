@@ -123,6 +123,7 @@ export function runInboundQueueBootSweep(deps: BootSweepDeps): BootSweepResult {
     }
     const dropped: LossItem[] = [];
     for (const row of rows) {
+      if (retainScopedHandoffIntent(store,row,deps,result)) continue;
       const prior = row.state as 'queued' | 'claimed';
       const reason = row.fold_id ? `gate:${gate} (held by fold ${row.fold_id})` : `gate:${gate}`;
       if (store.transition(row.enqueue_seq, prior, 'expired', { nowIso, terminalReason: reason })) {
@@ -142,6 +143,7 @@ export function runInboundQueueBootSweep(deps: BootSweepDeps): BootSweepResult {
     // PIS veto — STOP-scoped ONLY (round-9). Terminal rows aren't in this
     // list; stop rows are terminal, so the veto scans terminal reasons below.
     if (row.state !== 'claimed') continue;
+    if (retainScopedHandoffIntent(store,row,deps,result)) continue;
     const hasReceipt = store.hasReceipt(row.session_key, row.message_id, 'injection');
     if (hasReceipt) {
       const hasPis = deps.hasPisRecord(row.session_key);
@@ -196,6 +198,21 @@ export function runInboundQueueBootSweep(deps: BootSweepDeps): BootSweepResult {
 }
 
 // ── helpers ───────────────────────────────────────────────────────────
+
+/** A pre-effect scoped handoff may already have reached its child runtime.
+ * Preserve canonical parent custody and forbid generic PIS/bootstrap replay. */
+function retainScopedHandoffIntent(store: PendingInboundStore, row: PendingInboundRow, deps: BootSweepDeps, result: BootSweepResult): boolean {
+  const intent=store.getReceipt(row.session_key,row.message_id,'scoped-intent');
+  if(!intent) return false;
+  deps.clearPisRecord(row.session_key);
+  if(!intent.reported) {
+    deps.reportPossiblyNotInjected([lossItem(row,'scoped-handoff-outcome-unknown')]);
+    store.markReceiptReported(row.session_key,row.message_id,'scoped-intent');
+    store.incrementCounter('possiblyNotInjected');
+    result.possiblyNotInjected++;
+  }
+  return true;
+}
 
 function lossItem(row: PendingInboundRow, reason: string): LossItem {
   return {

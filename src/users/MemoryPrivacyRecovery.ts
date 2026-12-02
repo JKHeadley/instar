@@ -20,6 +20,8 @@ export type MemoryBlocker = MemorySandboxBlocker | 'framework';
 
 export interface RecoveryFacts {
   blocker: MemoryBlocker;
+  /** The framework whose confinement was assessed, not an inferred binary name. */
+  framework?: string;
   platform: NodeJS.Platform;
   floor: string;
   /** What the configured binary reports, when it runs at all. */
@@ -34,7 +36,9 @@ export interface RecoveryFacts {
  */
 export function memoryFixText(facts: RecoveryFacts, shareable = false): string {
   const { blocker, floor, candidate, haveVersion, platform } = facts;
-  if (blocker === 'framework') return 'Private memory needs Claude Code, and this agent runs on a different framework. Conversations for more than one person cannot run here until it uses Claude Code.';
+  if (blocker === 'framework' || blocker === 'framework-unsupported') return 'Private memory has no verified confinement adapter for this framework. Conversations for more than one person cannot run here until a supported adapter is available.';
+  if (blocker === 'codex-custody') return 'Safe message recovery for Codex is not ready on this agent. This first version requires verified standalone operation and a running recovery service. Conversations for other people stay unavailable until both are verified; moving them between machines is not supported yet.';
+  if (blocker === 'codex-sandbox') return 'Codex could not verify that this conversation can reach only its own files. Check that this agent uses Codex and Instar versions that support private memory, then restart the agent. Conversations for other people stay unavailable until that check passes.';
   if (blocker === 'sandbox') {
     if (platform === 'linux') return 'The sandbox did not start. Install bubblewrap and socat as an administrator (on Ubuntu 24.04, also the bubblewrap AppArmor profile), then restart the agent.';
     if (platform === 'darwin') return 'The macOS sandbox did not start for this agent. Check that its server is not running inside another sandbox, then restart the agent.';

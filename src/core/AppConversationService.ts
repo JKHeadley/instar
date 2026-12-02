@@ -1070,6 +1070,22 @@ export class AppConversationService {
     this.store.append(ev);
   }
 
+  /** Called only by the canonical scoped consumer after verified native/channel evidence.
+   * Replaces the request's cached waiting answer, so retries observe the actual terminal outcome. */
+  settleScopedRuntimeOutcome(conversationKey: string, messageId: string, state: 'delivered' | 'refused' | 'unknown', receiptId: string, detail?: string): void {
+    if (!receiptId) throw new Error('scoped-runtime-settlement-receipt-required');
+    if (!this.store.getMessageEvent(conversationKey, messageId)) throw new Error('scoped-runtime-settlement-message-unavailable');
+    const rec = this.deps.requests.findSendByMessage(messageId);
+    const prior = rec ? this.deps.requests.get(rec.deviceId, rec.requestId)?.result?.body : undefined;
+    const seed = `scoped-runtime\u0000${messageId}\u0000${receiptId}`;
+    this.appendDelivery(conversationKey, messageId, state, seed);
+    if (rec && !this.deps.requests.finish(rec.deviceId, rec.requestId, {
+      status: state === 'delivered' ? 200 : 409,
+      body: { ...prior, ok: state === 'delivered', outcome: state, conversationKey, messageId, deliveryState: state, receiptId,
+        custody: undefined, error: state === 'delivered' ? undefined : state === 'unknown' ? 'outcome-unknown' : 'not-delivered', detail },
+    })) throw new Error('scoped-runtime-request-settlement-unavailable');
+  }
+
   /**
    * The queue gave up on a held send (app-conversations-in-the-pool §2.2): the phone's request record is
    * finished in words, as `refused` or `unknown` (appLossState). Nothing re-places the conversation.
@@ -1093,6 +1109,9 @@ export class AppConversationService {
   private settleOverdueWaiting(): void {
     if (!this.activePool()) return;
     for (const w of this.deps.requests.waitingOlderThan(WAITING_OVERDUE_MS)) {
+      const cached = this.deps.requests.get(w.deviceId, w.requestId)?.result?.body;
+      // Canonical scoped custody has its own operated recovery consumer. Queue age is not loss evidence.
+      if (typeof cached?.receiptId === 'string' && cached.receiptId.startsWith('scoped-custody:')) continue;
       if (this.store.deliveryState(w.messageId) === 'pending') {
         this.finishExpiredForward(w.conversationKey, w.messageId, MAY_NOT_BE_DELIVERED, 'unknown');
       } else {

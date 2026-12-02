@@ -153,6 +153,7 @@ import { chatRecordDelivered } from '../documents/decisions.js';
 import { secretKeyPaths } from '../core/SecretSync.js';
 import { fileURLToPath } from 'node:url';
 import type { SessionManager, SessionTerminateAuthority } from '../core/SessionManager.js';
+import { captureScopedAppReplyAuthority } from './scopedAppReplyAuthority.js';
 import type { StateManager } from '../core/StateManager.js';
 import type { JobScheduler } from '../scheduler/JobScheduler.js';
 import type { TelegramAdapter } from '../messaging/TelegramAdapter.js';
@@ -3210,6 +3211,12 @@ export class AgentServer {
       // SEC-002b: a credential route with a dst_ token needs a fresh live-PIN step-up proof (distinct
       // token type, minted only by POST /dashboard/session/step-up).
       (req: Request) => this.dashboardStepUpSessions.verify(req.get('X-Instar-Step-Up') ?? undefined),
+      options.memoryPrivacy ? (token, session) => captureScopedAppReplyAuthority({
+        privacy: options.memoryPrivacy!, session: id => options.state.getSession(id),
+        alive: tmux => options.sessionManager.isSessionAlive(tmux),
+        eligible: current => options.sessionManager.scopedSessionCustodyCurrent(current) === true,
+        pairing: () => this.mobilePairing, app: () => this.appConversations,
+      }, token, session) : undefined,
     ));
     // Capture the routes under investigation before their first filesystem call.
     // Fixed route keys keep request data, path parameters and credentials out.
@@ -8747,7 +8754,7 @@ export class AgentServer {
         isJobTopic: isJobTopicHere,
         isUnconfinableTopic: (id) => {
           const framework = options.topicProfile?.store.resolve(id)?.framework;
-          return !!framework && framework !== 'claude-code';
+          return !!framework && !options.sessionManager.scopedSessionsReady?.(framework);
         },
         ownerProfile: () => {
           const users = new UserManager(options.config.stateDir, options.config.users).listUsers();

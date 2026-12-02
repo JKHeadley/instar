@@ -36,6 +36,8 @@ export function setAsideUnlessRealFolder(dir: string): void {
 
 export interface MemoryPrivacyConfig {
   enabled?: boolean;
+  /** Explicit owner provisioning request; never enabled by migration or inferred from an empty roster. */
+  codexSingleHostCustody?: { provision: true; requestId: string };
   ownerUserId?: string;
   sharedMemoryPeople?: string[];
   privateGroups?: string[];

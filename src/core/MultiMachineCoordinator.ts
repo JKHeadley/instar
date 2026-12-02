@@ -159,6 +159,10 @@ const SILENT_STANDBY_EVIDENCE_CHECK_MS = 5 * 60_000;
 export interface CoordinatorConfig {
   /** State directory (.instar) */
   stateDir: string;
+  /** Trusted boot authority; a signing identity alone never grants remote custody in this mode. */
+  singleHostCustodySnapshot?: () => { machineId: string; generation: string } | null;
+  /** Only positively untouched authority may enter ordinary coordination. */
+  singleHostCustodyDisposition?: () => 'untouched' | 'sealed' | 'refused';
   /** Multi-machine config from config.json */
   multiMachine?: MultiMachineConfig;
   /**
@@ -476,6 +480,23 @@ export class MultiMachineCoordinator extends EventEmitter {
    */
   start(): MachineRole {
     this.leaseRenewStopped = false;
+    const singleHost = this.config.singleHostCustodySnapshot?.();
+    const disposition = this.config.singleHostCustodyDisposition?.();
+    const authorityConfigured = this.config.singleHostCustodySnapshot !== undefined
+      || this.config.singleHostCustodyDisposition !== undefined;
+    if (authorityConfigured && (disposition === 'refused'
+      || !singleHost && disposition !== 'untouched'
+      || singleHost && disposition === 'untouched')) {
+      throw new Error('single-host-custody-startup-unavailable');
+    }
+    if (singleHost) {
+      const identity = this.identityManager.loadIdentity();
+      if (identity.machineId !== singleHost.machineId) throw new Error('single-host-custody-identity-mismatch');
+      this._identity = identity;
+      this._enabled = false;
+      this._role = 'awake';
+      return this._role;
+    }
     // Check if multi-machine is set up
     if (!this.identityManager.hasIdentity()) {
       this._enabled = false;

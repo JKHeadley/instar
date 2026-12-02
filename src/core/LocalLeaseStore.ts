@@ -1,4 +1,5 @@
 import {syncNativeLeaseFile} from './NativeLeaseDurability.js';
+import {withCodexSingleHostTopologyMutation,retainCodexSingleHostTopologyExclusion} from './codexSingleHostCustody.js';
 /**
  * LocalLeaseStore — a git-less LeaseStore for LeaseCoordinator.
  *
@@ -32,6 +33,8 @@ import type { LeaseStore } from './LeaseCoordinator.js';
 import type { LeaseRecord } from './types.js';
 
 export interface LocalLeaseStoreDeps {
+  /** Canonical production agent root; generic isolated substrates may omit. */
+  stateDir?: string;
   /** Absolute path of the local lease file (persisted across restarts). */
   filePath: string;
   logger?: (msg: string) => void;
@@ -78,16 +81,29 @@ export class LocalLeaseStore implements LeaseStore {
   }
 
   private persist(lease: LeaseRecord | null, pendingEpisodeId: string | null = this.pendingEpisodeId): void {
-    this.cached = lease;
-    this.pendingEpisodeId = lease ? pendingEpisodeId : null;
+    const root=this.d.stateDir??(path.basename(this.d.filePath)==='lease-local.json'?path.dirname(this.d.filePath):undefined);
+    if(root){withCodexSingleHostTopologyMutation(root,'lease',null,token=>{
+      try{this.persistUnderTopologyLock(lease,pendingEpisodeId);}catch{retainCodexSingleHostTopologyExclusion(root,token);}
+    });return;}
+    this.persistUnderTopologyLock(lease,pendingEpisodeId);
+  }
+  private persistUnderTopologyLock(lease: LeaseRecord | null, pendingEpisodeId: string | null): void {
     try {
       const dir = path.dirname(this.d.filePath);
       if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
       const tmp = `${this.d.filePath}.${process.pid}.tmp`;
-      fs.writeFileSync(tmp, JSON.stringify(this.pendingEpisodeId ? { lease, pendingEpisodeId: this.pendingEpisodeId } : { lease }, null, 2));
+      const nextPending=lease?pendingEpisodeId:null;
+      const bytes=JSON.stringify(nextPending ? { lease, pendingEpisodeId: nextPending } : { lease }, null, 2);
+      const fd=fs.openSync(tmp,fs.constants.O_WRONLY|fs.constants.O_CREAT|fs.constants.O_EXCL|fs.constants.O_NOFOLLOW,0o600);
+      try{fs.writeFileSync(fd,bytes);fs.fsyncSync(fd);}finally{fs.closeSync(fd);}
       fs.renameSync(tmp, this.d.filePath); // atomic swap
+      const directory=fs.openSync(dir,fs.constants.O_RDONLY|fs.constants.O_DIRECTORY|fs.constants.O_NOFOLLOW);
+      try{fs.fsyncSync(directory);}finally{fs.closeSync(directory);}
+      if(fs.readFileSync(this.d.filePath,'utf8')!==bytes)throw new Error('local-lease-durable-readback-mismatch');
+      this.cached=lease;this.pendingEpisodeId=nextPending;
     } catch (err) {
       this.log(`persist failed: ${err instanceof Error ? err.message : String(err)}`);
+      throw err;
     }
   }
 

@@ -1,3 +1,4 @@
+import { withCodexSingleHostTopologyMutation } from './codexSingleHostCustody.js';
 /**
  * PairingSessionStore — durably persist the active pairing session so the
  * running server's `/api/pair` handler can validate a join request's code.
@@ -26,22 +27,29 @@ export type StoredPairingSession = Omit<PairingSession, 'ephemeralKeys'>;
 export class PairingSessionStore {
   private readonly filePath: string;
 
-  constructor(stateDir: string) {
-    this.filePath = path.join(stateDir, 'machine', 'pairing-session.json');
+  constructor(private readonly stateDir: string) {
+    this.stateDir = fs.existsSync(stateDir) ? fs.realpathSync(stateDir) : stateDir;
+    this.filePath = path.join(this.stateDir, 'machine', 'pairing-session.json');
   }
 
   /** Persist (or overwrite) the active pairing session, secret-permissioned. */
   save(session: StoredPairingSession): void {
-    const slim: StoredPairingSession = {
-      code: session.code,
-      createdAt: session.createdAt,
-      failedAttempts: session.failedAttempts,
-      maxAttempts: session.maxAttempts,
-      expiryMs: session.expiryMs,
-      consumed: session.consumed,
-    };
-    fs.mkdirSync(path.dirname(this.filePath), { recursive: true });
-    fs.writeFileSync(this.filePath, JSON.stringify(slim, null, 2), { mode: 0o600 });
+    return withCodexSingleHostTopologyMutation(this.stateDir, 'pairing', undefined, () => {
+      const slim: StoredPairingSession = {
+        code: session.code,
+        createdAt: session.createdAt,
+        failedAttempts: session.failedAttempts,
+        maxAttempts: session.maxAttempts,
+        expiryMs: session.expiryMs,
+        consumed: session.consumed,
+      };
+      fs.mkdirSync(path.dirname(this.filePath), { recursive: true });
+      const fd = fs.openSync(this.filePath, 'w', 0o600);
+      try { fs.writeFileSync(fd, JSON.stringify(slim, null, 2)); fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
+      const parent = fs.openSync(path.dirname(this.filePath), fs.constants.O_RDONLY | fs.constants.O_DIRECTORY);
+      try { fs.fsyncSync(parent); } finally { fs.closeSync(parent); }
+
+    });
   }
 
   /** Load the active pairing session, or null if none / unreadable. */

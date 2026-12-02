@@ -43,9 +43,32 @@ export interface SessionFacts {
   startedAt: number | null;
 }
 
+/** The canonical inbound store owns custody, claims, permission checks and
+ * durable dispositions. Never-Silent supplies its existing operated cadence;
+ * this port never grants the legacy fallback path permission to replay. */
+export interface ScopedCustodyConsumer {
+  enabled(): boolean;
+  /** With an original message ID, terminal canonical custody remains managed.
+   * Without it, only unresolved conversation custody is managed. */
+  classify(platform: ConversationPlatform, conversationKey: string, messageId?: string): 'managed' | 'unmanaged' | 'unavailable';
+  runDue(options: { limit: number; signal: AbortSignal }): Promise<{
+    scanned: number;
+    more: boolean;
+    outcomes: Array<{
+      caseId: string;
+      disposition: 'waiting' | 'continued' | 'answered' | 'ambiguous' | 'lost' | 'permission-revoked' | 'notice-unavailable';
+    }>;
+  }>;
+}
+
+/** Scheduling batch size, not a limit on retained custody. Remaining cases
+ * stay due in the canonical store for a later pass. */
+export const SCOPED_CUSTODY_BATCH_LIMIT = 16;
+
 export interface NeverSilentDeps {
   store: NeverSilentStore;
   config: () => NeverSilentConfig;
+  scopedCustody?: ScopedCustodyConsumer;
   judge: ConversationSilenceJudge | null;
   resolveSession: (platform: ConversationPlatform, key: string) => SessionFacts | null;
   /**
@@ -119,9 +142,51 @@ export class NeverSilentWatcher {
     this.now = d.now ?? (() => Date.now());
   }
 
+  private classifyOriginal(platform: ConversationPlatform, key: string, messageId?: string): 'managed' | 'unmanaged' | 'unavailable' {
+    if (!this.d.scopedCustody) return 'unmanaged';
+    try { return this.d.scopedCustody.classify(platform, key, messageId); }
+    catch {
+      this.log({ event: 'scoped-custody-classification-unavailable', platform, key });
+      return 'unavailable';
+    }
+  }
+
+  private legacyOpenFor(platform: ConversationPlatform, key: string): Obligation[] {
+    return this.d.store.openFor(platform, key).filter((obligation) => {
+      const classification = this.classifyOriginal(platform, key, obligation.inboundMessageId);
+      if (classification === 'managed') {
+        try { this.d.store.delegateScopedMessage(platform, key, obligation.inboundMessageId); }
+        catch { this.log({ event: 'scoped-custody-delegation-unavailable', platform, key }); }
+      }
+      return classification === 'unmanaged';
+    });
+  }
+
+  private legacyMayHandle(platform: ConversationPlatform, key: string): boolean {
+    if (!this.d.scopedCustody) return true;
+    if (this.d.store.openFor(platform, key).length) return this.legacyOpenFor(platform, key).length > 0;
+    return this.classifyOriginal(platform, key) === 'unmanaged';
+  }
+
+  /** An async judgment/action must not reuse a snapshot whose originals have
+   * since transferred to native custody or changed while it was waiting. */
+  private sameLegacySnapshot(platform: ConversationPlatform, key: string, open: Obligation[]): boolean {
+    const current = this.legacyOpenFor(platform, key);
+    return current.length === open.length && current.every((o, index) => o.id === open[index].id);
+  }
+
   // ── Inputs from the message logs ────────────────────────────────────────────
 
   onInbound(platform: ConversationPlatform, key: string, inboundMessageId: string, text: string, senderName?: string): void {
+    const classification = this.classifyOriginal(platform, key, inboundMessageId);
+    if (classification === 'managed') {
+      try { this.d.store.delegateScopedMessage(platform, key, inboundMessageId); }
+      catch { this.log({ event: 'scoped-custody-delegation-unavailable', platform, key }); }
+      return;
+    }
+    // An unavailable lookup cannot discard follow-through. Retain the original
+    // in the existing store; legacyOpenFor holds it out of every action and
+    // reply/standby update until exact-message classification becomes available.
     const cfg = this.d.config();
     if (!cfg.enabled) return;
     try { this.d.store.accept({ platform, conversationKey: key, inboundMessageId, text, senderName, deadlineMs: cfg.noticeAfterMs }); }
@@ -132,7 +197,8 @@ export class NeverSilentWatcher {
   onReply(platform: ConversationPlatform, key: string): void {
     if (!this.d.config().enabled) return;
     try {
-      const closed = this.d.store.recordReply(platform, key);
+      const open = this.legacyOpenFor(platform, key);
+      const closed = this.d.store.recordReply(platform, key, this.now(), open.map((o) => o.id));
       if (closed.length) {
         const inc = this.d.store.openIncident(platform, key);
         if (inc && this.d.store.openFor(platform, key).length === 0) this.d.store.closeIncident(inc.id, 'answered');
@@ -142,17 +208,35 @@ export class NeverSilentWatcher {
 
   onStandby(platform: ConversationPlatform, key: string): void {
     if (!this.d.config().enabled) return;
-    try { this.d.store.recordStandby(platform, key); } catch { /* @silent-fallback-ok — worst case a waiting notice is also sent */ }
+    try {
+      const open = this.legacyOpenFor(platform, key);
+      this.d.store.recordStandby(platform, key, this.now(), open.map((o) => o.id));
+    } catch { /* @silent-fallback-ok — worst case a waiting notice is also sent */ }
   }
 
   // ── The sweep ───────────────────────────────────────────────────────────────
 
-  async tick(): Promise<void> {
+  async tick(signal: AbortSignal = new AbortController().signal): Promise<void> {
+    if (signal.aborted) return;
+    // Scoped recovery is required by configured privacy even when the ordinary
+    // Never-Silent experiment is dark. Its durable inventory is not this store.
+    try {
+      if (this.d.scopedCustody?.enabled()) {
+        const result = await this.d.scopedCustody.runDue({ limit: SCOPED_CUSTODY_BATCH_LIMIT, signal });
+        this.log({ event: 'scoped-custody-pass', scanned: result.scanned, more: result.more,
+          dispositions: result.outcomes.map((outcome) => outcome.disposition) });
+      }
+    } catch {
+      // Never log the exception: inventory errors may contain private text.
+      this.log({ event: 'scoped-custody-pass-unavailable' });
+    }
+    if (signal.aborted) return;
     const cfg = this.d.config();
     if (!cfg.enabled) return;
     let groups: ReturnType<NeverSilentStore['overdueConversations']> = [];
     try { groups = this.d.store.overdueConversations(this.now()); } catch (err) { this.log({ event: 'sweep-failed', error: String(err) }); }
     for (const g of groups) {
+      if (!this.legacyMayHandle(g.platform, g.conversationKey)) continue;
       const k = `${g.platform}:${g.conversationKey}`;
       if (this.inflight.has(k)) continue;
       this.inflight.add(k);
@@ -165,13 +249,14 @@ export class NeverSilentWatcher {
 
   private async handleConversation(platform: ConversationPlatform, key: string, cfg: NeverSilentConfig): Promise<void> {
     const session = this.safe(() => this.d.resolveSession(platform, key), null);
-    const open = this.d.store.openFor(platform, key);
+    const open = this.legacyOpenFor(platform, key);
     if (!open.length) return;
     const incident = this.d.store.ensureIncident(platform, key, {
       sessionName: session?.tmuxSession ?? null, framework: session?.framework ?? null, accountId: session?.accountId ?? null,
     });
 
     const { verdict, revision } = await this.judgeSafely(incident, session, open, cfg);
+    if (!this.sameLegacySnapshot(platform, key, open)) return;
     let decision: { action: NeverSilentAction; reason: string; target?: string } = { action: 'tell', reason: 'no verdict' };
     let loginProbe: 'ok' | 'refused' | 'pending' | 'inconclusive' | undefined;
     {
@@ -202,6 +287,7 @@ export class NeverSilentWatcher {
       });
     }
     const cls: SilenceClass = verdict.silenceClass;
+    if (!this.sameLegacySnapshot(platform, key, open)) return;
 
     if (decision.action === 'wait' && decision.reason === STALE_LOGIN_WAIT_REASON) {
       // A stale-login restart is under way: the persisted clock starts at the first hold-off.
@@ -218,6 +304,8 @@ export class NeverSilentWatcher {
     let outcome: 'started' | 'succeeded' | 'refused' | 'exhausted' | null = null;
     let askReason: 'pinned' | 'replay' | undefined;
     const current = this.d.store.getIncident(incident.id) ?? incident;
+    // A policy/ownership lookup may have changed while the judge awaited I/O.
+    if (!this.sameLegacySnapshot(platform, key, open)) return;
     const alreadyActed = current.action === decision.action && current.outcome !== null && current.actedRevision === revision;
     if (!alreadyActed && session) {
       if (decision.action === 'swap') {
@@ -330,7 +418,8 @@ export class NeverSilentWatcher {
   }
 
   private async moveConversation(platform: ConversationPlatform, key: string, incident: Incident, target: string, by: 'automatic' | 'tap'): Promise<'succeeded' | 'refused'> {
-    const open = this.d.store.openFor(platform, key);
+    const open = this.legacyOpenFor(platform, key);
+    if (!open.length) return 'refused';
     const text = this.buildRedriveText(incident, target, open);
     const r = await this.safeAsync(() => this.d.applyFallback(platform, key, target, by, text), { ok: false, from: null, fromUpdatedBy: null, reason: 'move threw' });
     if (!r.ok) {
@@ -349,6 +438,7 @@ export class NeverSilentWatcher {
   }
 
   private async sendWaitingIfUncovered(platform: ConversationPlatform, key: string, incident: Incident, open: Obligation[], cls: SilenceClass, waitingReason?: 'restarting-sign-in'): Promise<void> {
+    if (!this.sameLegacySnapshot(platform, key, open)) return;
     const uncovered = open.filter((o) => !o.coveredBy.includes('waiting') && !o.standbySeenAt);
     if (!uncovered.length) return;
     const text = renderNotice({ kind: 'waiting', count: uncovered.length, silenceClass: cls, framework: incident.framework, action: null, outcome: null, ...(waitingReason ? { waitingReason } : {}) });
@@ -362,6 +452,7 @@ export class NeverSilentWatcher {
 
   private async sendStatus(platform: ConversationPlatform, key: string, incident: Incident, open: Obligation[],
     s: { silenceClass: SilenceClass; action: NeverSilentAction; outcome: 'started' | 'succeeded' | 'refused' | 'exhausted' | null; target: string | null; askReason?: 'pinned' | 'replay' }): Promise<void> {
+    if (!this.sameLegacySnapshot(platform, key, open)) return;
     const revision = `${s.silenceClass}|${s.action}|${s.outcome ?? ''}`;
     const fresh = this.d.store.getIncident(incident.id) ?? incident;
     const alreadySent = fresh.notices.some((n) => n.kind === 'status' && n.revision === revision);
@@ -404,6 +495,7 @@ export class NeverSilentWatcher {
     if (!fromIsOwner) return 'Only the owner can move this conversation.';
     const inc = this.d.store.incidentByAskNonce(nonce);
     if (!inc || !inc.ask) return 'That button is no longer active.';
+    if (!this.legacyMayHandle(inc.platform, inc.conversationKey)) return 'This private conversation is being checked before it can safely continue.';
     if (inc.ask.state === 'tapped') return `Already moving it to ${engineName(inc.ask.target)}.`;
     if (inc.ask.state !== 'open' || inc.closedAt) return 'Nothing to move: this conversation has answered since.';
     const target = inc.ask.target;
@@ -412,6 +504,7 @@ export class NeverSilentWatcher {
     const k = `${inc.platform}:${inc.conversationKey}`;
     this.pendingTaps.add(this.withLock(k, async () => {
       const fresh = this.d.store.getIncident(inc.id) ?? inc;
+      if (!this.legacyMayHandle(fresh.platform, fresh.conversationKey)) return;
       // The conversation may have answered while the tap waited for the lock: never move it then.
       if (fresh.closedAt || this.d.store.openFor(fresh.platform, fresh.conversationKey).length === 0) {
         this.d.store.updateIncident(inc.id, { ask: { ...(fresh.ask ?? inc.ask!), state: 'closed' } });
@@ -444,6 +537,7 @@ export class NeverSilentWatcher {
 
   private async restoreMoved(): Promise<void> {
     for (const inc of this.d.store.movedIncidents()) {
+      if (this.classifyOriginal(inc.platform, inc.conversationKey) !== 'unmanaged') continue;
       if (!inc.accountId || !this.safe(() => this.d.accountHealthy(inc.accountId!), false)) continue;
       if (this.d.store.openFor(inc.platform, inc.conversationKey).length) continue; // never mid-answer
       const ok = await this.safeAsync(() => this.d.restoreFallback(inc.platform, inc.conversationKey, inc.fallback!.from, inc.fallback!.fromUpdatedBy ?? null), false);
@@ -461,6 +555,7 @@ export class NeverSilentWatcher {
   }
   /** Send one notice and name why it did not go out, as a bounded label (CMT-2078). Never throws. */
   private async deliverNotice(platform: ConversationPlatform, key: string, text: string, button?: { text: string; data: string }): Promise<{ id: string } | { reason: string }> {
+    if (!this.legacyMayHandle(platform, key)) return { reason: 'scoped-custody-managed-or-unavailable' };
     try {
       const r = await this.d.sendNotice(platform, key, text, button);
       if (typeof r === 'string' && r) return { id: r };

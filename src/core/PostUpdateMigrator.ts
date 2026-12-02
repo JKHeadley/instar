@@ -10443,6 +10443,15 @@ setTimeout(() => process.exit(0), 2000);
       result.upgraded.push('CLAUDE.md: added Memory privacy recovery');
     }
 
+    // Core Registry First row: existing agents receive the same effective-engine
+    // lookup as new installs. Do not create a table in a hand-authored document.
+    if (!content.includes('| Can the current engine serve private members? |') && /^\| What can I do\? \|/m.test(content)) {
+      const row = '| Can the current engine serve private members? | Read `GET /memory-privacy` for the effective engine\'s confinement result and `blocker` / `fix`. Never infer Codex readiness from a Claude version or file presence. |';
+      content = content.replace(/^(\| What can I do\? \|.*)$/m, `$1\n${row}`);
+      patched = true;
+      result.upgraded.push('CLAUDE.md: added effective-engine memory privacy to Registry First');
+    }
+
     // Registry First: metered spend is a question with a place to look (gemini-payg §10).
     if (!content.includes('| How much have we spent on Gemini') && content.includes('| What jobs do I have?')) {
       const row = `| How much have we spent on Gemini / metered models? | \`GET /routing-spend/caps\` (answer in dollars from it; on any machine it reads the spending machine's figures). NEVER from memory |`;

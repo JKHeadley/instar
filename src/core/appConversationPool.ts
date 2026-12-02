@@ -14,6 +14,7 @@
  *  - the owner's receive side (§2.4) and the one delivery path both sides share.
  */
 import type { AppEvent, MediaMessageEvent, MessageEvent } from './AppConversationStore.js';
+import { dispatchResultToOutcome, type AppPendingDispatchResult } from './appInboundDispatch.js';
 import type { AppConversationService } from './AppConversationService.js';
 import type { OwnershipAction, SessionOwnershipRecord } from './SessionOwnership.js';
 import type { RouteOutcome, InboundMessage } from './SessionRouter.js';
@@ -22,6 +23,8 @@ import { isAppConversationKey } from './appConversationText.js';
 import type { AppAttachment } from './appMediaTypes.js';
 import type { MachineCapacity } from './types.js';
 import type { DrainDispatchResult } from './QueueDrainLoop.js';
+import { parseAppForward as parseAppForwardPayload, type AppForwardPayload as ParsedAppForwardPayload } from './appForwardPayload.js';
+export type { AppUrgent } from './appForwardPayload.js';
 
 // ── Words the person reads ──────────────────────────────────────────────────────────────────────
 
@@ -85,25 +88,9 @@ export function dispatchQueuedInbound<M extends { sessionKey: string }, H, R>(
 
 // ── The forward (§2.4) ──────────────────────────────────────────────────────────────────────────
 
-export type AppUrgent = 'stop' | 'pause';
-
-export interface AppForwardPayload {
-  kind: 'app-forward';
-  /** The stored, signed event, not just its id. */
-  event: MessageEvent | MediaMessageEvent;
-  /** The phone's request (`deviceId\0requestId`): delivery events derive from it, so both sides merge. */
-  seed: string;
-  ownerName: string | null;
-  memoryPersonId: string | null;
-  urgent?: AppUrgent;
-  /**
-   * A team member's stop ends their own conversation, not the agent's resume queue, on whichever machine
-   * acts on it (team-roles-and-access §4.1). It travels on every forward, because the owner can turn a
-   * plain send into a stop: an exact stop text, or the classifier. A forward whose event names a team
-   * sender reads as scoped whatever it says, so an older holder or a queued row can't widen a stop.
-   */
-  stopScope?: 'conversation';
-}
+/** Preserve the public full-event payload type; the shared parser itself stays
+ * independent of the app store, pool routing and host dependency graph. */
+export interface AppForwardPayload extends ParsedAppForwardPayload<MessageEvent | MediaMessageEvent> {}
 
 export function buildAppForward(p: Omit<AppForwardPayload, 'kind'>): AppForwardPayload {
   return { kind: 'app-forward', ...p };
@@ -111,22 +98,7 @@ export function buildAppForward(p: Omit<AppForwardPayload, 'kind'>): AppForwardP
 
 /** A forward as a queue row or a mesh command carries it. Null for anything that isn't one. */
 export function parseAppForward(payload: unknown): AppForwardPayload | null {
-  let v: unknown = payload;
-  if (typeof v === 'string') {
-    try { v = JSON.parse(v); } catch { return null; } // @silent-fallback-ok — not a forward; the caller answers for it
-  }
-  if (!v || typeof v !== 'object') return null;
-  const p = v as Record<string, unknown>;
-  if (p.kind !== 'app-forward' || !p.event || typeof p.event !== 'object' || typeof p.seed !== 'string') return null;
-  const ev = p.event as { kind?: unknown; conversationKey?: unknown; messageId?: unknown; senderRole?: unknown };
-  if ((ev.kind !== 'message' && ev.kind !== 'media-message') || typeof ev.conversationKey !== 'string' || typeof ev.messageId !== 'string') return null;
-  return {
-    kind: 'app-forward', event: p.event as MessageEvent | MediaMessageEvent, seed: p.seed,
-    ownerName: typeof p.ownerName === 'string' ? p.ownerName : null,
-    memoryPersonId: typeof p.memoryPersonId === 'string' ? p.memoryPersonId : null,
-    ...(p.urgent === 'stop' || p.urgent === 'pause' ? { urgent: p.urgent } : {}),
-    ...(p.stopScope === 'conversation' || ev.senderRole === 'team' ? { stopScope: 'conversation' as const } : {}),
-  };
+  return parseAppForwardPayload<MessageEvent | MediaMessageEvent>(payload);
 }
 
 /**
@@ -497,7 +469,7 @@ export interface DeliverStoredInput {
  * The inline steps of a send, on whichever machine delivers: session lines, what the session missed,
  * the origin verdict (deliver on any verdict, tag only on `verified`), the dispatch.
  */
-export async function dispatchStoredAppMessage(s: AppConversationService, input: DeliverStoredInput): Promise<{ outcome: 'delivered' | 'refused'; originVerdict: ReturnType<AppConversationService['verify']> }> {
+export async function dispatchStoredAppMessage(s: AppConversationService, input: DeliverStoredInput): Promise<({ outcome: 'delivered' | 'refused' } | AppPendingDispatchResult) & { originVerdict: ReturnType<AppConversationService['verify']> }> {
   const dispatch = s.deps.dispatch();
   if (!dispatch) return { outcome: 'refused', originVerdict: 'unknown' };
   const { event, key } = input;
@@ -515,13 +487,17 @@ export async function dispatchStoredAppMessage(s: AppConversationService, input:
   const originVerdict = s.verify(event);
   // 💻 for a browser key, from the signed ledger activation row (dashboard-conversations-browser-device §4.3, §4.7).
   const originClient = s.originClient(event, originVerdict);
-  const outcome = await dispatch({
-    conversationKey: key, alias: input.alias, title: input.title, text: sessionText, messageId: event.messageId,
+  const dispatchInput = {
+    conversationKey: key, alias: input.alias, title: input.title, text: sessionText, messageId: event.messageId, canonicalBody: event.text,
     ownerName: input.ownerName, memoryPersonId: input.memoryPersonId, originVerdict,
     ...(originClient ? { originClient } : {}),
     ...(notes.length > 0 ? { notes } : {}),
-  });
+  };
+  const result = dispatch.detailed ? await dispatch.detailed(dispatchInput) : null;
+  const outcome = result ? dispatchResultToOutcome(result) : await dispatch(dispatchInput);
   if (outcome === 'delivered') pending.ack();
+  if (result?.outcome === 'pending') return { ...result, originVerdict };
+  if (outcome === 'pending') throw new Error('scoped-app-custody-receipt-unavailable');
   return { outcome, originVerdict };
 }
 
@@ -642,7 +618,7 @@ async function deliverForwarded(s: AppConversationService, key: string, f: AppFo
     key, alias, title: conv.title ?? 'Untitled', event: f.event,
     ownerName: forwardSpeakerName(s, f), memoryPersonId: f.memoryPersonId,
   });
-  s.appendDelivery(key, f.event.messageId, r.outcome, f.seed);
+  if (r.outcome !== 'pending') s.appendDelivery(key, f.event.messageId, r.outcome, f.seed);
 }
 
 // ── The inbound queue's app tail (§2.4) ─────────────────────────────────────────────────────────
@@ -653,7 +629,7 @@ export interface AppDrainDeps {
   routerReady(): boolean;
 }
 export interface AppDrainRow { sessionKey: string; messageId: string; payload: string; senderEnvelope?: InboundMessage['senderEnvelope'] }
-export interface AppDrainHandover { commitReceipt(): boolean; stopRecheck(): boolean }
+export interface AppDrainHandover { commitReceipt(): boolean; commitScopedHandoffIntent?(): boolean; stopRecheck(): boolean }
 
 /** A held message routes again; when it lands here it delivers like the send route. */
 export function createAppDrainDeliver(d: AppDrainDeps) {
@@ -684,7 +660,10 @@ export function createAppDrainDeliver(d: AppDrainDeps) {
     const conv = svc.liveConversation(key);
     const alias = svc.deps.registry.appAliasFor(key);
     if (!conv || alias === null) { svc.appendDelivery(key, dmsg.messageId, 'unknown', f.seed); return { kind: 'local-delivered', injectError: 'conversation-gone' }; }
-    if (!handover.commitReceipt()) return { kind: 'handover-refused' };
+    // Ordinary sends may create a scoped child. Record that intent before dispatch,
+    // without guessing the framework or granting a generic injection receipt.
+    const ordinary = !f.urgent && !teamSignatureFailed(svc, f) && !teamPersonMissing(f);
+    if (ordinary ? !handover.commitScopedHandoffIntent?.() : !handover.commitReceipt()) return { kind: 'handover-refused' };
     if (handover.stopRecheck()) return { kind: 'stopped-before-inject' };
     dispatching.add(dmsg.messageId);
     try {
@@ -699,8 +678,9 @@ export function createAppDrainDeliver(d: AppDrainDeps) {
       const r = await dispatchStoredAppMessage(svc, { key, alias, title: conv.title ?? 'Untitled', event: f.event, ownerName: forwardSpeakerName(svc, f), memoryPersonId: f.memoryPersonId });
       // A refusal here says nothing about an earlier attempt that may have reached a machine:
       // `unknown` yields to its outcome, where a refusal could override it.
+      if (r.outcome === 'pending') return { kind: 'scoped-custody', seq: r.seq, custody: r.custody };
       svc.appendDelivery(key, dmsg.messageId, r.outcome === 'refused' ? 'unknown' : r.outcome, f.seed);
-      return { kind: 'local-delivered' };
+      return { kind: 'local-delivered', ...(r.outcome === 'delivered' ? { verifiedNonScoped: true as const } : {}) };
     } catch (err) { // @silent-fallback-ok — the message reads `unknown` in the app, and the queue reports it as possibly not injected
       svc.appendDelivery(key, dmsg.messageId, 'unknown', f.seed);
       return { kind: 'local-delivered', injectError: err instanceof Error ? err.message : String(err) };

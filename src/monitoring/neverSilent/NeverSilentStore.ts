@@ -12,7 +12,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 
-export type ConversationPlatform = 'telegram' | 'slack';
+export type ConversationPlatform = 'telegram' | 'slack' | 'app' | 'whatsapp' | 'threadline';
 export type ObligationState = 'pending' | 'told-pending' | 'answered' | 'released';
 
 export interface Obligation {
@@ -243,10 +243,11 @@ export class NeverSilentStore {
    * obligation accepted before it (§3.1 honest limit — "answered" means a reply went out
    * after the message, not that it addressed every point).
    */
-  recordReply(platform: ConversationPlatform, conversationKey: string, at: number = this.now()): Obligation[] {
+  recordReply(platform: ConversationPlatform, conversationKey: string, at: number = this.now(), onlyIds?: readonly string[]): Obligation[] {
     const closed: Obligation[] = [];
     for (const o of this.data.obligations) {
       if (o.platform !== platform || o.conversationKey !== conversationKey) continue;
+      if (onlyIds && !onlyIds.includes(o.id)) continue;
       if (o.state !== 'pending' && o.state !== 'told-pending') continue;
       if (o.acceptedAt > at) continue;
       o.state = 'answered';
@@ -260,12 +261,31 @@ export class NeverSilentStore {
   }
 
   /** A standby line was delivered in the conversation (counts as the waiting notice, §3.4). */
-  recordStandby(platform: ConversationPlatform, conversationKey: string, at: number = this.now()): void {
+  recordStandby(platform: ConversationPlatform, conversationKey: string, at: number = this.now(), onlyIds?: readonly string[]): void {
     let changed = false;
     for (const o of this.openFor(platform, conversationKey)) {
+      if (onlyIds && !onlyIds.includes(o.id)) continue;
       if (o.acceptedAt <= at && !o.standbySeenAt) { o.standbySeenAt = at; changed = true; }
     }
     if (changed) this.flush();
+  }
+
+  /** Positive exact-ID canonical custody transfers follow-through to that
+   * owner. This releases only legacy replay text; it does not claim an answer. */
+  delegateScopedMessage(platform: ConversationPlatform, conversationKey: string, inboundMessageId: string): void {
+    const obligation = this.openFor(platform, conversationKey).find((o) => o.inboundMessageId === inboundMessageId);
+    if (!obligation) return;
+    obligation.state = 'released'; obligation.closedAt = this.now();
+    obligation.closedReason = 'delegated-to-scoped-custody'; obligation.text = null;
+    const incident = this.openIncident(platform, conversationKey);
+    if (incident) {
+      // An old button was offered against a different set of obligations.
+      if (incident.ask) incident.ask.state = 'closed';
+      if (this.openFor(platform, conversationKey).length === 0) {
+        incident.closedAt = this.now(); incident.closedReason = 'delegated-to-scoped-custody';
+      }
+    }
+    this.flush();
   }
 
   /** The user or operator deliberately ended the session. */

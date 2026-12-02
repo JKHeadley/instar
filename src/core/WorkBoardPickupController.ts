@@ -25,8 +25,9 @@ import { transcriptLineFor, lineIdFor } from './WorkBoardService.js';
 import type { PickupState, PickupCause } from './WorkCardStore.js';
 import { compareHlc } from './WorkCardStore.js';
 import type { WorkBoardPickupSettings } from './WorkBoardService.js';
+import type { AppPendingDispatchResult } from './appInboundDispatch.js';
 
-export type DeliverOutcome = { outcome: 'injected' | 'spawned' } | { outcome: 'refused'; reason: string };
+export type DeliverOutcome = { outcome: 'injected' | 'spawned' } | { outcome: 'refused'; reason: string } | AppPendingDispatchResult;
 
 export interface PickupDeps {
   svc: WorkBoardService;
@@ -260,6 +261,11 @@ export class WorkBoardPickupController {
       if (card.archives.length || card.done || card.redacted || !q || q.state !== 'answered') { this.voidWithLine(cardId, p, 'the question was replaced or the card closed'); return; }
     } else if (!card.workable) { this.voidWithLine(cardId, p, 'the card is no longer workable'); return; }
 
+    // An accepted canonical child retains this original attempt. Neither a tick,
+    // an ownership change nor a retry tap authorizes a new-ID replay of it.
+    if (s.recordsOf(cardId).some((r) => r.d.recordType === 'dispatched' && r.d.for === p.cause.id
+      && r.d.outcome === 'parked' && String(r.d.reason ?? '').startsWith('decision:pending-custody:'))) return;
+
     // Churn: at most one agent-caused work pickup between person-proven records.
     if (this.agentChurn(cardId, p) && p.retriesGranted === 0) { await this.park(cardId, v, p, 'decision:agent-churn'); return; }
 
@@ -328,7 +334,15 @@ export class WorkBoardPickupController {
       let out: DeliverOutcome;
       try { out = await this.deps.deliver(ck, brief, again.card.title); } catch (err) { /* @silent-fallback-ok: a throw from the spawn is recorded as a refused attempt with its reason */ out = { outcome: 'refused', reason: (err as Error)?.message || 'spawn failed' }; }
       // ── 7. closing record ──
-      if (out.outcome === 'refused') {
+      if (out.outcome === 'pending') {
+        // Existing decision parks survive rebuild and are never automatically
+        // rearmed. Preserve the exact child reference rather than report pickup.
+        const reason = `decision:pending-custody:${JSON.stringify({ seq: out.seq, receiptId: out.receiptId, custody: out.custody })}`;
+        const held = s.writeSystem('dispatched', cardId, { for: p.cause.id, outcome: 'parked', attempt, reason });
+        if (!held.ok) throw new Error('work-board-pending-custody-record-unavailable');
+        this.stats.parked++;
+      }
+      else if (out.outcome === 'refused') {
         this.close(cardId, p, 'refused', attempt, out.reason, recovery); this.stats.refused++;
         const after = s.view(cardId)!.pickups.find((x) => x.cause.id === p.cause.id);
         if (after && !after.parkId && this.budgetLeft(cardId, after) <= 0) await this.park(cardId, s.view(cardId)!, after, `failure: ${out.reason}`);

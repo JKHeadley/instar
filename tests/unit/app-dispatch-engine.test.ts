@@ -199,3 +199,27 @@ describe('a new session with its own app conversation (session-conversation-for-
     expect(seen).toEqual(['not-served', 'gone', 'relay', 'admission']);
   });
 });
+
+
+describe('canonical scoped app input custody', () => {
+  it('reports pending after a fresh spawn and reads the exact canonical receipt again after a live injection', async () => {
+    const d = deps();
+    const receipt = vi.fn(() => ({ seq: 41, status: 'pending' as const, custody: { kind: 'recorded-here' as const, machineId: 'machine-one' } }));
+    d.sessions.scopedCustodyReceipt = receipt;
+    const dispatch = createAppInboundDispatch(d);
+    expect(await dispatch.detailed!(input)).toEqual({ outcome: 'pending', seq: 41, receiptId: 'scoped-custody:41', custody: { kind: 'recorded-here', machineId: 'machine-one' } });
+    expect(spawns[0].opts.scopedInbound).toMatchObject({ platform: 'app', conversationKey: KEY, messageId: 'm1', body: 'hi' });
+    expect(receipt).toHaveBeenLastCalledWith('app', KEY, 'm1');
+    receipt.mockReturnValueOnce({ seq: 42, status: 'pending', custody: { kind: 'recorded-here', machineId: 'machine-one' } });
+    expect(await dispatch({ ...input, messageId: 'm2' })).toBe('pending');
+    expect(receipt).toHaveBeenLastCalledWith('app', KEY, 'm2');
+    expect(spawns).toHaveLength(1);
+    expect(receipt).toHaveBeenCalledTimes(2);
+  });
+
+  it('keeps ordinary session delivery when canonical lookup has no scoped child', async () => {
+    const d = deps();
+    d.sessions.scopedCustodyReceipt = () => null;
+    expect(await createAppInboundDispatch(d)(input)).toBe('delivered');
+  });
+});

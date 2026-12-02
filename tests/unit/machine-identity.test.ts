@@ -613,6 +613,17 @@ describe('MachineIdentityManager', () => {
   });
 
   describe('removeLocalIdentity', () => {
+    it('refuses final-component state symlinks without changing the target identity', async () => {
+      const target=path.join(tmpDir,'real-state'), alias=path.join(tmpDir,'state-link');
+      const real=new MachineIdentityManager(target);
+      await real.generateIdentity();
+      const before=fs.readFileSync(real.identityPath);
+      fs.symlinkSync(target,alias,process.platform==='win32'?'junction':'dir');
+      const linked=new MachineIdentityManager(alias);
+      expect(()=>linked.removeLocalIdentity()).toThrow('machine-identity-state-root-unavailable');
+      await expect(linked.generateIdentity({force:true})).rejects.toThrow('machine-identity-state-root-unavailable');
+      expect(fs.readFileSync(real.identityPath)).toEqual(before);
+    });
     it('removes identity and key files', async () => {
       await manager.generateIdentity();
       expect(manager.hasIdentity()).toBe(true);
@@ -625,7 +636,9 @@ describe('MachineIdentityManager', () => {
     });
 
     it('does not throw if files already missing', () => {
+      expect(fs.existsSync(instarDir)).toBe(false);
       expect(() => manager.removeLocalIdentity()).not.toThrow();
+      expect(fs.existsSync(instarDir)).toBe(false);
     });
   });
 

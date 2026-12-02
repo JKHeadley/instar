@@ -1414,6 +1414,7 @@ I maintain registries that are the source of truth for specific categories. Thes
 | Question | Check First |
 |----------|-------------|
 | What can I do? | \`GET /capabilities\` |
+| Can the current engine serve private members? | Read \`GET /memory-privacy\` for the effective engine's confinement result and \`blocker\` / \`fix\`. Never infer Codex readiness from a Claude version or file presence. |
 | Who said this? / where did this rule come from? / did I really say that? | Read \`GET /attribution/trace?q=WORDS\`. Never answer from a note alone (→ Lookup details) |
 | Can I use a browser? / can this be done on a website? | \`curl -H "Authorization: Bearer $AUTH" http://localhost:${port}/browser/state\` |
 | Which machine can serve a capability? | Read \`GET /capability-registry\` (→ Lookup details) |

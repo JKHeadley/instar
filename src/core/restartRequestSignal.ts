@@ -40,6 +40,8 @@ let subscriber: RestartAnnounceSubscriber | null = null;
 let withdrawSubscriber: RestartWithdrawSubscriber | null = null;
 let deadlineMs = DEFAULT_RESTART_SIGNAL_DEADLINE_MS;
 let inFlight: Promise<RestartAnnounceOutcome | null> | null = null;
+/** Actual subscribers outlive the legacy deadline; topology writers must await them. */
+const settling = new Set<Promise<RestartAnnounceOutcome>>();
 let errorSink: ((err: unknown) => void) | null = null;
 
 /** Attach the one subscriber (the lease coordinator, through MultiMachineCoordinator). Returns a detach. */
@@ -66,6 +68,34 @@ export function restartSignalDeadlineMs(): number {
   return deadlineMs;
 }
 
+/** Start one subscriber and retain its actual lifetime independently of the legacy timer. */
+function startSubscriber(announce: RestartAnnounce): Promise<RestartAnnounceOutcome> | null {
+  const fn = subscriber;
+  if (!fn) return null;
+  let signed: Promise<RestartAnnounceOutcome> | null;
+  try { signed = fn(announce); }
+  catch (err) { report(err); return null; }
+  if (!signed) return null;
+  const actual = Promise.resolve(signed).catch((err) => {
+    report(err); return 'unconfirmed' as RestartAnnounceOutcome;
+  }).finally(() => { settling.delete(actual); });
+  settling.add(actual);
+  return actual;
+}
+
+/**
+ * For a topology-locked caller only: wait for actual subscriber settlement, including
+ * earlier timed-out announcements. There is deliberately no cancellation-by-timeout:
+ * a hung subscriber keeps its caller's exclusion held because it may still mutate
+ * authority. No stale-lock takeover is permitted. Ordinary writers retain the legacy
+ * deadline below. The returned value supplies no new authority.
+ */
+export function announceRestartRequestedToSettlement(announce: RestartAnnounce): Promise<RestartAnnounceOutcome | null> {
+  const existing = [...settling];
+  if (existing.length) return Promise.all(existing).then(results => results[results.length - 1] ?? null);
+  return startSubscriber(announce) ?? Promise.resolve(null);
+}
+
 /**
  * Announce a restart request before it becomes visible. Never throws; resolves with the
  * subscriber's outcome, or `null` when nothing was signed (no subscriber / not the holder /
@@ -73,16 +103,7 @@ export function restartSignalDeadlineMs(): number {
  */
 export function announceRestartRequested(announce: RestartAnnounce): Promise<RestartAnnounceOutcome | null> {
   if (inFlight) return inFlight;
-  const fn = subscriber;
-  if (!fn) return Promise.resolve(null);
-  let signed: Promise<RestartAnnounceOutcome> | null;
-  try {
-    signed = fn(announce);
-  } catch (err) {
-    // @silent-fallback-ok: handed to the caller's report() hook; null tells the caller the announce did not go out
-    report(err);
-    return Promise.resolve(null);
-  }
+  const signed = startSubscriber(announce);
   if (!signed) return Promise.resolve(null);
   let timer: ReturnType<typeof setTimeout> | null = null;
   const deadline = new Promise<RestartAnnounceOutcome>((resolve) => {
@@ -112,6 +133,7 @@ function report(err: unknown): void {
 
 /** Test seam: forget every subscriber and the in-flight announce. */
 export function _resetRestartSignalForTests(): void {
+  settling.clear();
   subscriber = null;
   withdrawSubscriber = null;
   errorSink = null;

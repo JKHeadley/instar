@@ -31,6 +31,13 @@ import { ConversationListPinStore } from '../../src/core/ConversationListPins.js
 import { makeDevice } from '../helpers/mobileDevice.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 import { markApproverForTest } from '../../src/server/mobileApprover.js';
+import { MemoryPrivacy } from '../../src/users/MemoryPrivacy.js';
+import { captureScopedAppReplyAuthority } from '../../src/server/scopedAppReplyAuthority.js';
+import { createConversationBindAuth } from '../../src/core/conversationBindToken.js';
+import * as orgActionCheck from '../../src/core/OrgActionCheck.js';
+import * as replyOrigin from '../../src/server/replyOrigin.js';
+import { TeamAccessLog, verifyTeamAccessRow, rowSignedByKnownMachine } from '../../src/core/TeamAccessLog.js';
+import { writeCodexMemoryPrivateJson } from '../../src/core/codexMemoryRuntime.js';
 
 const HOST = 'echo.example.dev';
 const GRANTED = 50;
@@ -44,7 +51,7 @@ afterAll(() => {
   for (const d of dirs) SafeFsExecutor.safeRmSync(d, { recursive: true, force: true, operation: 'tests/integration/team-access-guards.test.ts' });
 });
 
-async function setup(opts: { machine?: string; pool?: AppPoolHandle } = {}) {
+async function setup(opts: { machine?: string; pool?: AppPoolHandle; scoped?: boolean } = {}) {
   const machine = opts.machine ?? 'm1';
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'team-guard-'));
   dirs.push(dir);
@@ -81,12 +88,22 @@ async function setup(opts: { machine?: string; pool?: AppPoolHandle } = {}) {
     session('s-granted', { telegramTopicId: GRANTED }), session('s-other', { telegramTopicId: OTHER }),
     session('s-app', { memoryPlaceInput: { memoryPlaceKey: 'app:11111111-1111-4111-8111-111111111111' } }),
   ];
+  const privacy = new MemoryPrivacy({ stateDir: dir, instarRoot: dir, agentId: 'echo',
+    config: () => ({ enabled: true, ownerUserId: 'owner-1' }),
+    users: () => [
+      { id: 'owner-1', name: 'Owner', channels: [], permissions: [] },
+      { id: 'mia', name: 'Mia', channels: [], permissions: [] },
+    ], reachable: () => ({}) });
+  privacy.observeSender('user:mia');
+  const bindAuth = createConversationBindAuth(dir);
+  const eligibility = { ready: true };
   const ctx = {
     config, startTime: new Date(), scheduler: null, meshSelfId: 'm1', mobilePairingService: pairing,
     sessionManager: { listRunningSessions: () => running, killSession: () => true, isSessionAlive: () => true, captureOutput: () => '' },
     sentinel: { decideInboundDisposition: async () => ({ disposition: 'route-through', category: 'normal' }) },
     state: { getJobState: () => null, getSession: () => null, queryEvents: () => [], getCoherenceJournal: () => undefined, listSessions: () => running, get: () => undefined },
     topicOperatorStore: { setAuthenticatedOperator: () => undefined }, conversationRegistry: registry, appConversations: svc,
+    conversationBindAuth: bindAuth,
     telegram: {
       getOwnerUserId: () => 777, getTopicHistory: (id: number) => [{ text: `words in ${id}`, timestamp: new Date().toISOString() }],
       getAllTopicMappings: () => [GRANTED, OTHER].map((topicId) => ({ topicId, topicName: `Topic ${topicId}`, sessionName: null })),
@@ -97,7 +114,14 @@ async function setup(opts: { machine?: string; pool?: AppPoolHandle } = {}) {
   } as unknown as RouteContext;
   const app = express();
   app.use(express.json({ verify: (req, _res, buf) => { (req as unknown as { rawBody: Buffer }).rawBody = buf; } }));
-  app.use(authMiddleware(() => 'tok-1', 'echo', undefined, deviceAuthenticator(pairing)));
+  app.use(authMiddleware(() => 'tok-1', 'echo', undefined, deviceAuthenticator(pairing),
+    opts.scoped ? t => privacy.sessionForToken(t) : undefined,
+    opts.scoped ? s => privacy.noteSessionReply(s.sessionId) : undefined, undefined, undefined,
+    opts.scoped ? (token, original) => captureScopedAppReplyAuthority({ privacy,
+      session: id => running.find(s => s.id === id) as never, alive: tmux => running.some(s => s.tmuxSession === tmux),
+      eligible: () => eligibility.ready,
+      pairing: () => pairing, app: () => svc,
+    }, token, original) : undefined));
   app.use(createTeamRouter(pairing, {
     signer: () => signer, applyConversationChange: async (_r, c) => c(), isSystemTopic: () => false, isJobTopic: () => false,
     ownerProfile: () => ({ userId: 'owner-1', several: false, links: {} }), logsDir: path.join(dir, 'logs'), stateDir: dir, conversationTitle: () => null,
@@ -110,7 +134,7 @@ async function setup(opts: { machine?: string; pool?: AppPoolHandle } = {}) {
     telegramTopics: () => [GRANTED, OTHER].map((topicId) => ({ topicId, topicName: `Topic ${topicId}`, lastActivity: null, lastPreview: `words in ${topicId}` })),
   }));
   app.use(createMobilePairingRouter(pairing, deps, ctx));
-  return { app, pairing, svc, spies, dir, registry, dispatched, listPins };
+  return { app, pairing, svc, spies, dir, registry, dispatched, listPins, privacy, bindAuth, running, ctx, eligibility };
 }
 type Env = Awaited<ReturnType<typeof setup>>;
 type Phone = { dev: ReturnType<typeof makeDevice>; id: string };
@@ -134,6 +158,186 @@ function send(e: Env, p: Phone, method: 'GET' | 'POST', url: string, body?: unkn
   return raw ? q.send(raw.toString()) : q;
 }
 const rid = () => `${Date.now()}-${crypto.randomUUID()}`;
+
+/** Real signed team state and real app stores; this is an HTTP authority test,
+ * not evidence that a native kernel sandbox has run. */
+async function scopedApp() {
+  const { e, owner } = await withMember('use', { scoped: true });
+  const key = crypto.randomUUID();
+  e.svc.applyCreate('fixture-device', rid(), key, 'Member private', { machineId: 'm1', userId: 'mia' });
+  e.pairing.teamLog()!.confine({ ref: key, placeKey: `app:${key}`, personKey: 'mia' });
+  e.pairing.teamLog()!.appendMachineEvents([{ type: 'conversation-own', ref: key, personKey: 'mia' }]);
+  const session = e.running[2]!;
+  Object.assign(session, { framework: 'claude-code', memoryAudience: 'person:mia',
+    memoryScopeDir: path.join(e.dir, 'member-scope'), memorySettingsPath: path.join(e.dir, 'member-settings.json'),
+    memoryPlaceInput: { memoryPlaceKey: `app:${key}` } });
+  fs.mkdirSync(path.join(e.dir, 'member-scope'), { mode: 0o700 });
+  fs.writeFileSync(path.join(e.dir, 'member-settings.json'), '{}', { mode: 0o600 });
+  const alias = e.registry.appAliasFor(key)!;
+  e.svc.channels.register(String(alias), session.tmuxSession);
+  const token = e.privacy.issueSessionToken(session.id, { kind: 'person', userId: 'mia' }, `app:${key}`);
+  const bind = e.bindAuth.mint(session.tmuxSession, [alias]);
+  const post = (id = alias, binding = bind) => request(e.app).post('/app/session-reply')
+    .set('Authorization', `Bearer ${token}`).set('X-Instar-Bind-Token', binding)
+    .set('X-Instar-DeliveryId', crypto.randomUUID()).send({ conversationId: id, text: 'Scoped reply.' });
+  const messages = () => e.svc.store.browseMessages(key, null, 100).messages.filter(m => m.role === 'agent');
+  return { e, owner, key, session, alias, token, bind, post, messages };
+}
+
+function barrier() {
+  let entered!: () => void, release!: () => void;
+  return { entered: new Promise<void>(resolve => { entered = resolve; }),
+    wait: new Promise<void>(resolve => { release = resolve; }),
+    enter: () => entered(), release: () => release() };
+}
+
+function nativeReceiptFixture(x: Awaited<ReturnType<typeof scopedApp>>) {
+  const root = path.join(fs.realpathSync(x.e.dir), 'native-session');
+  const work = path.join(root, 'work'), home = path.join(root, '.settings', 'codex-memory-http');
+  fs.mkdirSync(work, { recursive: true, mode: 0o700 });
+  fs.mkdirSync(home, { recursive: true, mode: 0o700 });
+  fs.writeFileSync(path.join(home, 'config.toml'), '# synthetic HTTP authority receipt only', { mode: 0o600 });
+  Object.assign(x.session, { framework: 'codex-cli', memoryRuntime: 'codex-rpc-v1',
+    memoryScopeDir: work, memorySettingsPath: path.join(home, 'config.toml') });
+  const write = (runtimeId = 'fixture-runtime', heartbeatAt = Date.now()) => writeCodexMemoryPrivateJson(
+    path.join(home, 'runtime-state.json'), { sessionId: x.session.id, runtimeId,
+      threadId: 'fixture-thread', state: 'ready', heartbeatAt }, true);
+  write();
+  return { write };
+}
+
+describe('scoped app publication revalidates current authority after asynchronous work', () => {
+  it('allows the exact supported native session/runtime shape through the actual HTTP guard', async () => {
+    const x = await scopedApp(); nativeReceiptFixture(x);
+    expect((await x.post()).status).toBe(200);
+    expect(x.messages()).toHaveLength(1);
+  });
+
+  it.each(['runtime-replaced', 'heartbeat-stale', 'eligibility-withdrawn'] as const)('refuses %s during an awaited origin lookup', async change => {
+    const x = await scopedApp(), native = nativeReceiptFixture(x), gate = barrier();
+    const actual = replyOrigin.resolveReplyOrigin;
+    const spy = vi.spyOn(replyOrigin, 'resolveReplyOrigin').mockImplementation(async (...args) => {
+      gate.enter(); await gate.wait; return actual(...args);
+    });
+    const note = vi.spyOn(x.e.privacy, 'noteSessionReply');
+    try {
+      const response = x.post().then(r => r); await gate.entered;
+      if (change === 'runtime-replaced') native.write('replacement-runtime');
+      else if (change === 'heartbeat-stale') native.write('fixture-runtime', Date.now() - 60_000);
+      else x.e.eligibility.ready = false;
+      gate.release();
+      expect((await response).status).toBe(403);
+      expect(x.messages()).toHaveLength(0); expect(note).not.toHaveBeenCalled();
+    } finally { gate.release(); spy.mockRestore(); note.mockRestore(); }
+  });
+
+  it('refuses an alias that resolves to another live conversation after an awaited lookup', async () => {
+    const x = await scopedApp(), gate = barrier();
+    const other = crypto.randomUUID(); x.e.svc.applyCreate('fixture-device', rid(), other, 'Other live conversation');
+    const actualOrigin = replyOrigin.resolveReplyOrigin;
+    const origin = vi.spyOn(replyOrigin, 'resolveReplyOrigin').mockImplementation(async (...args) => {
+      gate.enter(); await gate.wait; return actualOrigin(...args);
+    });
+    const actualAlias = x.e.registry.appConversationFor.bind(x.e.registry);
+    let restoreAlias = () => {};
+    const note = vi.spyOn(x.e.privacy, 'noteSessionReply');
+    try {
+      const response = x.post().then(r => r); await gate.entered;
+      const alias = vi.spyOn(x.e.registry, 'appConversationFor').mockImplementation(id => id === x.alias ? other : actualAlias(id));
+      restoreAlias = () => alias.mockRestore();
+      gate.release(); expect((await response).status).toBe(403);
+      expect(x.messages()).toHaveLength(0);
+      expect(x.e.svc.store.browseMessages(other, null, 100).messages.filter(m => m.role === 'agent')).toHaveLength(0);
+      expect(note).not.toHaveBeenCalled();
+    } finally { gate.release(); origin.mockRestore(); restoreAlias(); note.mockRestore(); }
+  });
+
+  it('refuses an unavailable initial session snapshot without publishing or noting a reply', async () => {
+    const x = await scopedApp();
+    const find = vi.spyOn(x.e.running, 'find').mockImplementation(() => { throw new Error('authority unavailable'); });
+    const note = vi.spyOn(x.e.privacy, 'noteSessionReply');
+    try {
+      expect((await x.post()).status).toBe(403);
+      expect(x.messages()).toHaveLength(0); expect(note).not.toHaveBeenCalled();
+    } finally { find.mockRestore(); note.mockRestore(); }
+  });
+
+  it('publishes an authorized compatibility reply and refuses a different alias even with its valid bind', async () => {
+    const x = await scopedApp();
+    expect((await x.post()).status).toBe(200);
+    expect(x.messages()).toHaveLength(1);
+    const other = crypto.randomUUID();
+    x.e.svc.applyCreate('fixture-device', rid(), other, 'Unshared');
+    const alias = x.e.registry.appAliasFor(other)!;
+    const r = await x.post(alias, x.e.bindAuth.mint(x.session.tmuxSession, [alias]));
+    expect(r.status).toBe(403);
+    expect(x.e.svc.store.browseMessages(other, null, 100).messages.filter(m => m.role === 'agent')).toHaveLength(0);
+  });
+
+  it.each(['outbound', 'origin'] as const)('refuses a token revoked while awaiting %s, without a sent note', async stage => {
+    const x = await scopedApp(), gate = barrier();
+    const note = vi.spyOn(x.e.privacy, 'noteSessionReply');
+    let restore: () => void;
+    if (stage === 'outbound') {
+      (x.e.ctx.config as unknown as { orgPolicy: unknown }).orgPolicy = { actions: { mode: 'block', blockingApproved: true } };
+      const spy = vi.spyOn(orgActionCheck, 'runOrgCheck').mockImplementation(async () => {
+        gate.enter(); await gate.wait;
+        return { decision: 'allow', checkId: 'fixture-authorized', reason: 'Allowed' } as never;
+      }); restore = () => spy.mockRestore();
+    } else {
+      const actual = replyOrigin.resolveReplyOrigin;
+      const spy = vi.spyOn(replyOrigin, 'resolveReplyOrigin').mockImplementation(async (...args) => {
+        gate.enter(); await gate.wait; return actual(...args);
+      }); restore = () => spy.mockRestore();
+    }
+    try {
+      const response = x.post().then(r => r);
+      await gate.entered;
+      expect(x.e.privacy.sessionForToken(x.token)).not.toBeNull();
+      x.e.privacy.revokeSessionTokens(x.session.id);
+      gate.release();
+      expect((await response).status).toBe(403);
+      expect(x.messages()).toHaveLength(0);
+      expect(note).not.toHaveBeenCalled();
+    } finally { gate.release(); restore!(); note.mockRestore(); }
+  });
+
+  it('reads a committed peer narrowing before asynchronous session retirement runs', async () => {
+    const x = await scopedApp(), gate = barrier();
+    const peerDir = fs.mkdtempSync(path.join(os.tmpdir(), 'scoped-peer-'));
+    dirs.push(peerDir); fs.cpSync(x.e.dir, peerDir, { recursive: true });
+    const signer = loadMachineSigner(x.e.dir)!, lookup = identityKeyLookup(x.e.dir);
+    const peer = new TeamAccessLog({ stateDir: peerDir, signer,
+      verify: row => verifyTeamAccessRow(row, x.e.pairing.keyLedger!.view(), lookup),
+      machineSigned: row => rowSignedByKnownMachine(row, lookup) });
+    const actual = replyOrigin.resolveReplyOrigin;
+    const spy = vi.spyOn(replyOrigin, 'resolveReplyOrigin').mockImplementation(async (...args) => {
+      gate.enter(); await gate.wait; return actual(...args);
+    });
+    const note = vi.spyOn(x.e.privacy, 'noteSessionReply');
+    try {
+      const response = x.post().then(r => r); await gate.entered;
+      const row = peer.appendMachineEvents([{ type: 'lower', personKey: 'mia', remove: true }]);
+      expect(x.e.pairing.teamLog()!.ingest([row]).added).toBe(1);
+      // No retirement callback or next inbound has revoked the old token yet.
+      expect(x.e.privacy.sessionForToken(x.token)).not.toBeNull();
+      expect(x.e.running).toContain(x.session);
+      gate.release();
+      expect((await response).status).toBe(403);
+      expect(x.messages()).toHaveLength(0); expect(note).not.toHaveBeenCalled();
+    } finally { gate.release(); spy.mockRestore(); note.mockRestore(); }
+  });
+
+  it.each([
+    { framework: 'unknown-framework' },
+    { framework: 'codex-cli', memoryRuntime: undefined },
+    { framework: 'claude-code', memoryRuntime: 'codex-rpc-v1' },
+    { framework: 'codex-cli', memoryRuntime: 'unknown-runtime' },
+  ])('refuses unknown or incompatible runtime capability %j', async fields => {
+    const x = await scopedApp(); Object.assign(x.session, fields);
+    expect((await x.post()).status).toBe(403); expect(x.messages()).toHaveLength(0);
+  });
+});
 
 /** Team access on, Mia a member holding one topic. */
 async function withMember(access: 'read' | 'use' = 'use', opts: Parameters<typeof setup>[0] = {}) {
@@ -408,7 +612,7 @@ describe('the same rules through a conversation on another machine (app-conversa
     if (!m.owner.svc.liveConversation(key)) m.owner.svc.applyCreate('d', rid(), key, 'Moved');
     m.owner.svc.channels.register(String(m.owner.registry.appAliasFor(key)), 'sess-owner');
   };
-  const handover = { commitReceipt: () => true, stopRecheck: () => false };
+  const handover = { commitReceipt: () => true, commitScopedHandoffIntent: () => true, stopRecheck: () => false };
   const landsHere = (m: Awaited<ReturnType<typeof moved>>, h: Partial<typeof handover> = {}) => {
     const deliver = createAppDrainDeliver({ service: () => m.owner.svc, routerReady: () => true, route: async () => ({ action: 'handled-locally', acked: true }) });
     return (row: ReturnType<typeof rowOf>) => deliver(row, { ...handover, ...h });
@@ -516,7 +720,7 @@ describe('the same rules through a conversation on another machine (app-conversa
       const row = rowOf(m);
       m.receiver.ingest(row.sessionKey, row.payload);
       const deliver = landsHere(m);
-      expect(await deliver(row)).toEqual({ kind: 'local-delivered' });
+      expect(await deliver(row)).toEqual({ kind: 'local-delivered', verifiedNonScoped: true });
       expect(m.owner.dispatched).toHaveLength(1);
       expect(m.owner.dispatched[0].memoryPersonId).toBe('mia');
       expect(m.owner.svc.store.deliveryState(row.messageId)).toBe('delivered');
@@ -540,7 +744,7 @@ describe('the same rules through a conversation on another machine (app-conversa
       const via = (out: Record<string, unknown>) => createAppDrainDeliver({ service: () => m.owner.svc, routerReady: () => true, route: async () => out as never });
       expect(await via({ action: 'queued', detail: 'mid-move' })(row, handover)).toEqual({ kind: 'un-routable', reason: 'mid-move' });
       expect(await via({ action: 'forwarded' })(row, handover)).toEqual({ kind: 'remote-delivered' });
-      expect(await landsHere(m, { commitReceipt: () => false })(row)).toEqual({ kind: 'handover-refused' });
+      expect(await landsHere(m, { commitReceipt: () => false, commitScopedHandoffIntent: () => false })(row)).toEqual({ kind: 'handover-refused' });
       expect(await landsHere(m, { stopRecheck: () => true })(row)).toEqual({ kind: 'stopped-before-inject' });
       expect(m.owner.dispatched).toEqual([]);
       expect(await via({ action: 'rejected' })(row, handover)).toEqual({ kind: 'sender-rejected' });

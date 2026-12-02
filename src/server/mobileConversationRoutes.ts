@@ -1249,7 +1249,8 @@ export function createMobileConversationRouter(deps: MobileConversationRouteDeps
     // §4.5: one line per file before the caption, with a server-chosen path to a private copy.
     // §4.12: a file not on this machine is pulled first (≤ 60 s), else "[file still copying: …]"
     // and one "[file now available: …]" line follows when it lands.
-    let outcome: 'delivered' | 'refused';
+    let outcome: 'delivered' | 'refused' | 'pending';
+    let scopedPending: { receiptId?: string; custody?: { kind: 'recorded-here'; machineId: string } } | undefined;
     let originVerdict: OriginVerdict = 'unknown';
     try {
       const credTeam = credRemovedKinds.length > 0 && (sender?.role === 'owner' || sender?.role === 'team' || !sender);
@@ -1260,6 +1261,7 @@ export function createMobileConversationRouter(deps: MobileConversationRouteDeps
         try { deps.credentialNotice({ conversationKey: key, messageId }); } catch { /* @silent-fallback-ok — the notice reports its own failures; the message is already delivered */ }
       }
       outcome = r.outcome;
+      if (r.outcome === 'pending') scopedPending = r;
       originVerdict = r.originVerdict;
     } catch (err) {
       try { s.appendDelivery(key, messageId, 'unknown', seed); } catch { /* @silent-fallback-ok — the request itself is recorded outcome-unknown below */ }
@@ -1267,6 +1269,18 @@ export function createMobileConversationRouter(deps: MobileConversationRouteDeps
       s.deps.reportDegradation?.('AppConversations.dispatch', err instanceof Error ? err.message : String(err));
       featureEvidence.record('mobilePairing.native', { kind: 'error', reason: 'outcome unknown: dispatch threw', context: { messageId, deviceId, originVerdict, files: stored.length } });
       res.status(409).json({ error: 'outcome-unknown', eventId, messageId, detail: 'This message may or may not have reached the agent. Check the conversation.' });
+      return;
+    }
+    if (outcome === 'pending') {
+      // Completion may have settled while dispatch was returning. Never overwrite it with waiting.
+      const settled = s.store.deliveryState(messageId);
+      if (settled === 'delivered' || settled === 'refused' || settled === 'unknown') {
+        finish(settled === 'delivered' ? 200 : 409, { ok: settled === 'delivered', outcome: settled, conversationKey: key, eventId, messageId, deliveryState: settled, ...extras });
+      } else {
+        finish(202, { ok: true, outcome: 'waiting', conversationKey: key, eventId, messageId, deliveryState: 'pending',
+          custody: scopedPending?.custody, receiptId: scopedPending?.receiptId,
+          detail: `Your message is recorded on ${s.deps.machineName?.() || 'the serving machine'} and is waiting for the agent. Only that machine currently holds this processing receipt; if it is lost, this pending work may be lost.`, ...extras });
+      }
       return;
     }
     s.appendDelivery(key, messageId, outcome, seed);

@@ -1,4 +1,6 @@
 import {syncNativeLeaseFile} from './NativeLeaseDurability.js';
+import path from 'node:path';
+import {withCodexSingleHostTopologyMutation,type CodexSingleHostTopologyToken} from './codexSingleHostCustody.js';
 /**
  * GitLeaseStore — the durable (git-backed) LeaseStore for LeaseCoordinator.
  *
@@ -18,10 +20,12 @@ import type { LeaseStore } from './LeaseCoordinator.js';
 import type { LeaseRecord, MachineRegistry } from './types.js';
 
 export interface GitLeaseStoreDeps {
+  /** Canonical production root. Generic isolated non-agent substrates may omit. */
+  stateDir?: string;
   /** This machine's id (the only entry we bump syncSequence on). */
   machineId: string;
   loadRegistry: () => MachineRegistry;
-  saveRegistry: (r: MachineRegistry) => void;
+  saveRegistry: (r: MachineRegistry, topologyToken?:CodexSingleHostTopologyToken) => void;
   /** Absolute path of the registry file to stage. */
   registryAbsPath: string;
   /** Pull-rebase (best-effort) before reading/writing. */
@@ -53,6 +57,11 @@ export class GitLeaseStore implements LeaseStore {
 
   constructor(deps: GitLeaseStoreDeps) {
     this.d = deps;
+  }
+  private topologyMutation<T>(callback:(token?:CodexSingleHostTopologyToken)=>T):T{
+    const parent=path.dirname(this.d.registryAbsPath);
+    const root=this.d.stateDir??(path.basename(parent)==='machines'&&path.basename(this.d.registryAbsPath)==='registry.json'?path.dirname(parent):undefined);
+    return root?withCodexSingleHostTopologyMutation(root,'lease',null,callback):callback();
   }
 
   private log(m: string): void {
@@ -92,6 +101,9 @@ export class GitLeaseStore implements LeaseStore {
    * failover decision (the fresh-join-grabs-lease bug, 2026-05-28).
    */
   syncDown(): void {
+    this.topologyMutation(()=>this.syncDownUnderTopologyLock());
+  }
+  private syncDownUnderTopologyLock():void{
     try {
       this.d.pullRebase();
       this.gitHealth.lastOkAt = (this.d.now ?? Date.now)();
@@ -109,6 +121,9 @@ export class GitLeaseStore implements LeaseStore {
   }
 
   casWrite(candidate: LeaseRecord): { ok: boolean; observed: { lease: LeaseRecord | null; epoch: number } } {
+    return this.topologyMutation(token=>this.casWriteUnderTopologyLock(candidate,token));
+  }
+  private casWriteUnderTopologyLock(candidate: LeaseRecord,token?:CodexSingleHostTopologyToken): { ok: boolean; observed: { lease: LeaseRecord | null; epoch: number } } {
     // 1. Pull-rebase to shrink the reject window, then re-read the committed epoch.
     this.d.pullRebase();
     let reg = this.d.loadRegistry();
@@ -128,7 +143,7 @@ export class GitLeaseStore implements LeaseStore {
       entry.syncSequence = (entry.syncSequence ?? 0) + 1;
       entry.authoredUnderEpoch = candidate.epoch;
     }
-    this.d.saveRegistry(reg);
+    this.d.saveRegistry(reg,token);
 
     // 4. Commit + push. On success the CAS landed.
     const pushed = this.d.commitAndPush(
@@ -166,15 +181,21 @@ export class GitLeaseStore implements LeaseStore {
    * there, and nothing here is committed: the winner's higher epoch replaces it.
    */
   forceLocalExpiry(): void {
+    this.topologyMutation(token=>this.forceLocalExpiryUnderTopologyLock(token));
+  }
+  private forceLocalExpiryUnderTopologyLock(token?:CodexSingleHostTopologyToken):void{
     if (!this.d.localCommitIsFinal?.()) return;
     const reg = this.d.loadRegistry();
     if (!reg.lease || reg.lease.holder !== this.d.machineId) return;
     reg.lease = { ...reg.lease, expiresAt: new Date(0).toISOString() };
-    this.d.saveRegistry(reg);
+    this.d.saveRegistry(reg,token);
     this.log(`local self-lease forced expired (epoch ${reg.lease.epoch} kept as floor)`);
   }
 
   refresh(lease: LeaseRecord): boolean {
+    return this.topologyMutation(token=>this.refreshUnderTopologyLock(lease,token));
+  }
+  private refreshUnderTopologyLock(lease:LeaseRecord,token?:CodexSingleHostTopologyToken):boolean{
     // Pull first; if a peer has advanced past our epoch we've been superseded —
     // do NOT overwrite a higher epoch with a same-epoch refresh.
     this.d.pullRebase();
@@ -190,7 +211,7 @@ export class GitLeaseStore implements LeaseStore {
       entry.syncSequence = (entry.syncSequence ?? 0) + 1;
       entry.authoredUnderEpoch = lease.epoch;
     }
-    this.d.saveRegistry(reg);
+    this.d.saveRegistry(reg,token);
     return this.d.commitAndPush(`chore(mesh): lease renew epoch ${lease.epoch}`, [this.d.registryAbsPath]);
   }
 }

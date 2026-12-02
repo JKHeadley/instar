@@ -78,7 +78,7 @@ describe('memory privacy routes (integration)', () => {
     const link = /\/memory-privacy\/fix\/[A-Za-z0-9_-]{43}/.exec(recovery.ownerMessage('framework'))?.[0] as string;
     const page = await request(app).get(link);
     expect(page.status).toBe(200);
-    expect(page.text).toContain('needs Claude Code');
+    expect(page.text).toContain('no verified confinement adapter');
     expect(page.text).not.toContain('<form');
   });
 

@@ -1123,6 +1123,7 @@ export function transcriptLineFor(recordType: WorkRecordType, data: Record<strin
       return `Work board: the earlier question was replaced. The agent's reason: "${r.length > 120 ? `${r.slice(0, 120)}…` : r}"`;
     }
     case 'dispatched':
+      if (data.outcome === 'parked' && String(data.reason ?? '').startsWith('decision:pending-custody:')) return 'Work board: this pickup is recorded and waiting for the agent. Its original processing receipt must be checked before it can be sent again.';
       if (data.outcome === 'parked') return `Work board: this could not be handed to the agent (${plainParkReason(String(data.reason ?? ''))})`;
       return null;
     case 'policy': return `Work board: ${who} changed how approval works; this card can start now`;
@@ -1131,6 +1132,7 @@ export function transcriptLineFor(recordType: WorkRecordType, data: Record<strin
 }
 
 export function plainParkReason(reason: string): string {
+  if (reason.startsWith('decision:pending-custody:')) return 'this pickup is recorded and waiting; check its original processing receipt before sending it again';
   if (reason.startsWith('decision:uncertain')) return 'this may already have been picked up before a machine change; check the chat first';
   if (reason.startsWith('decision:agent-churn')) return 'the agent keeps changing this card';
   if (reason.startsWith('failure:')) return reason.slice('failure:'.length).trim() || 'it failed three times';

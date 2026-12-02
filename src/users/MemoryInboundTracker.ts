@@ -7,6 +7,7 @@
  * session holding wider memory never answers a new reader.
  */
 
+import { privateMemoryStrategyFor } from '../providers/adapters/privateMemoryStrategy.js';
 import type { SessionPlaceInput } from './MemoryPrivacy.js';
 import { featureEvidence } from '../monitoring/FeatureEvidenceLog.js';
 import { audienceKey, OPERATOR_PERSON_ID, type MemoryPrivacy } from './MemoryPrivacy.js';
@@ -34,7 +35,7 @@ export interface MemoryInboundDeps {
   retireSessions: () => Promise<string[]>;
   /** End this session unless its audience matches. False means it survived, so do not deliver. */
   retireSessionUnlessAudience: (tmuxSession: string, audience: string) => Promise<boolean>;
-  sandboxReady: () => boolean;
+  sandboxReady: (framework?: string) => boolean;
   /** Framework new sessions would use. */
   framework: () => string;
   /** The owner's way out of the fixed reply. */
@@ -82,7 +83,9 @@ export class MemoryInboundTracker {
     // The owner's own private chat needs no boundary, so private memory is not the cause.
     const audience = privacy.audienceFor(privacy.placeFor(facts.placeInput ?? { memoryPlaceKey: facts.placeKey }, null));
     if (!isScopedAudience(audience)) return MEMORY_PRIVACY_RETRY_REPLY;
-    const blocker: MemoryBlocker | undefined = this.deps.framework() !== 'claude-code' ? 'framework' : undefined;
+    const framework = this.deps.framework();
+    const blocker: MemoryBlocker | undefined = !privateMemoryStrategyFor(framework)
+      ? 'framework-unsupported' : undefined;
     if (!recovery.hasCause(blocker)) return MEMORY_PRIVACY_RETRY_REPLY;
     if (!sendOwnerPrivately) return MEMORY_PRIVACY_UNAVAILABLE_REPLY;
     if (recovery.noticeIsRecent()) return MEMORY_PRIVACY_OWNER_CHANNEL_REPLY;
@@ -135,7 +138,9 @@ export class MemoryInboundTracker {
     const live = facts.liveSession?.();
     if (live && !(await this.deps.retireSessionUnlessAudience(live, audienceKey(audience)))) return 'unavailable';
 
-    if (isScopedAudience(audience) && (facts.scopedUnsupported || this.deps.framework() !== 'claude-code' || !this.deps.sandboxReady())) {
+    const framework = this.deps.framework();
+    if (isScopedAudience(audience) && (facts.scopedUnsupported
+      || (!privateMemoryStrategyFor(framework)) || !this.deps.sandboxReady(framework))) {
       return 'unavailable';
     }
     return 'deliver';

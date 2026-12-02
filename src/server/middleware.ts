@@ -267,6 +267,7 @@ export function authMiddleware(
   dashboardSessionVerify?: (token: string) => boolean,
   /** True iff THIS request carries a valid fresh-PIN step-up proof (for a credential route). */
   dashboardStepUpOk?: (req: Request) => boolean,
+  captureScopedAppReply?: (token: string, session: SessionTokenRecord) => import('./scopedAppReplyAuthority.js').ScopedAppReplyCheck,
 ) {
   return (req: Request, res: Response, next: NextFunction): void => {
     // Identity A4: a request that arrived on the same-network (home) listener is judged here, FIRST and
@@ -574,6 +575,13 @@ export function authMiddleware(
         return;
       }
       res.locals.memorySession = session;
+      if (req.method === 'POST' && req.path === '/app/session-reply') {
+        try { res.locals.scopedAppReplyCheck = captureScopedAppReply?.(header.slice(7), session); }
+        catch {
+          res.status(403).json({ error: 'not-available-to-this-session' });
+          return;
+        }
+      }
       const replyChannel = memoryReplyChannel(req.method, req.path);
       if (replyChannel) {
         res.once('finish', () => {

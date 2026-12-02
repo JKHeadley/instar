@@ -726,3 +726,114 @@ describe('sustained-failure (P19 clause): wedged owner, fake clock, bounded ever
     expect(deps.logs.length).toBeLessThan(100);
   });
 });
+
+
+describe('canonical scoped child custody transfer', () => {
+  it('retires the parent only after proving exact local child custody without counting model delivery', async () => {
+    const forwarded = JSON.stringify({ kind: 'app-forward', seed: 'seed', event: { kind: 'message', conversationKey: 'private-room', messageId: 'original-id', text: 'original words' } });
+    const parent = enqueue('app:private-room', 'original-id', forwarded);
+    const child = store.acceptScopedRuntime({ platform: 'app', conversationKey: 'private-room', messageId: 'original-id',
+      body: 'original words', submissionText: 'private bootstrap', audienceKey: 'person:member', now: clock.wall },
+      { maxPerSession: 4, maxTotal: 16, hardMaxTotal: 16, maxPayloadBytes: 256 * 1024 });
+    const claim = store.claimScopedRecovery(child.seq, 'mac-a', clock.wall, clock.wall + 60_000)!;
+    store.beginScopedSubmission(child.seq, claim, { inputId: 'native-input', runtimeId: 'runtime', sessionId: 'session', audienceKey: 'person:member', ownerMachineId: 'mac-a', ownerEpoch: 1 }, clock.wall);
+    deps.dispatchResults.set('original-id', { kind: 'scoped-custody', seq: child.seq, custody: { kind: 'recorded-here', machineId: 'mac-a' } });
+    const summary = await loop.runDrainPass('test');
+    expect(store.getRow(parent)).toMatchObject({ state: 'scoped-transferred', terminal_reason: `scoped-custody:${child.seq}`, payload: null });
+    expect(store.getScopedRuntime(child.seq)).toMatchObject({ messageId: 'original-id', body: 'original words', data: { status: 'waiting' } });
+    expect(summary?.delivered).toBe(0);
+    expect(deps.pniReports).toEqual([]);
+    expect(deps.lossReports).toEqual([]);
+  });
+
+  it('keeps parent bytes when a claimed child is foreign or cannot be verified locally', async () => {
+    const forwarded = JSON.stringify({ kind: 'app-forward', seed: 'seed', event: { kind: 'message', conversationKey: 'private-room', messageId: 'original-id', text: 'original words' } });
+    const parent = enqueue('app:private-room', 'original-id', forwarded);
+    deps.dispatchResults.set('original-id', { kind: 'scoped-custody', seq: 9000, custody: { kind: 'recorded-here', machineId: 'another-machine' } });
+    const summary = await loop.runDrainPass('test');
+    expect(store.getRow(parent)).toMatchObject({ state: 'claimed', payload: forwarded });
+    expect(summary?.delivered).toBe(0);
+    expect(deps.lossReports).toEqual([]);
+  });
+});
+
+
+describe('interrupted scoped handoff intent', () => {
+  it('does not dispatch again or claim delivery when only the pre-effect intent survived', async () => {
+    const forwarded = JSON.stringify({ kind: 'app-forward', seed: 'seed', event: { kind: 'message', conversationKey: 'private-room', messageId: 'original-id', text: 'original words' } });
+    const parent = enqueue('app:private-room', 'original-id', forwarded);
+    const at = new Date(clock.wall).toISOString();
+    store.claim(parent, at);
+    expect(store.writeScopedHandoffIntentIfClaimed(parent, 'app:private-room', 'original-id', at)).toBe(true);
+    store.release(parent, { nowIso: at, attempts: 0, nextAttemptAt: null });
+    const summary = await loop.runDrainPass('reconcile');
+    expect(deps.dispatchCalls).toEqual([]);
+    expect(summary?.delivered).toBe(0);
+    expect(store.getRow(parent)).toMatchObject({ state: 'claimed', payload: forwarded });
+    expect(deps.pniReports.flat()).toEqual([expect.objectContaining({ messageId: 'original-id', reason: 'scoped-handoff-outcome-unknown' })]);
+  });
+});
+
+describe('typed app handoff settlement through the real drain and canonical store', () => {
+  const appPayload = () => JSON.stringify({kind:'app-forward',seed:'fixture',event:{
+    kind:'message',conversationKey:'room-one',messageId:'original-message',text:'Original app words',
+  }});
+  it('consumes intent only on a positively verified ordinary completion and allows normal retention', async () => {
+    const seq=enqueue('app:room-one','original-message',appPayload());
+    deps.dispatchResults.set('original-message',async(h:DrainHandover)=>{
+      expect(h.commitScopedHandoffIntent?.()).toBe(true);
+      expect(store.hasReceipt('app:room-one','original-message','scoped-intent')).toBe(true);
+      return {kind:'local-delivered',verifiedNonScoped:true};
+    });
+    const pass=await loop.runDrainPass('verified-ordinary');
+    expect(pass?.delivered).toBe(1);
+    expect(store.getRow(seq)).toMatchObject({state:'delivered',payload:null,delivered_unconfirmed:0});
+    expect(store.hasReceipt('app:room-one','original-message','scoped-intent')).toBe(false);
+    expect(store.getReceipt('app:room-one','original-message','injection')?.injected).toBe(1);
+    const cutoff=new Date(clock.wall+deps.qcfg.deliveredRetentionMs+1000).toISOString();
+    expect(store.pruneTerminal(cutoff)).toBe(1);expect(store.confirmPruneReceipts(cutoff)).toBe(1);
+  });
+  it.each(['unknown','refused','missing-positive-flag','throw'] as const)('retains body, fence and recovery custody for %s and never dispatches it twice',async(fault)=>{
+    const seq=enqueue('app:room-one','original-message',appPayload());
+    deps.dispatchResults.set('original-message',async(h:DrainHandover)=>{
+      expect(h.commitScopedHandoffIntent?.()).toBe(true);
+      if(fault==='throw') throw new Error('dispatch acknowledgement unknown');
+      if(fault==='unknown') return {kind:'local-delivered',injectError:'outcome-unknown'};
+      // App callback maps both a refusal and an unqualified local result to
+      // local-delivered WITHOUT positive ordinary proof. Neither clears intent.
+      return {kind:'local-delivered'};
+    });
+    const first=await loop.runDrainPass(`uncertain-${fault}`);
+    expect(first?.delivered).toBe(0);expect(store.counts().delivered24h).toBe(0);
+    expect(store.getRow(seq)?.payload).toBe(appPayload());
+    expect(store.hasReceipt('app:room-one','original-message','scoped-intent')).toBe(true);
+    expect(store.hasScopedMessage('app','room-one','original-message')).toBe(true);
+    expect(store.getScopedHandoffIntent(seq)?.data.status).toBe('ambiguous');
+    const cutoff=new Date(clock.wall+deps.qcfg.deliveredRetentionMs+1000).toISOString();
+    expect(store.confirmPruneReceipts(cutoff)).toBe(0);expect(store.pruneTerminal(cutoff)).toBe(0);
+    advance(deps.qcfg.maxBackoffMs+1000);
+    const next=await loop.runDrainPass(`after-uncertain-${fault}`);
+    expect(next?.delivered).toBe(0);expect(deps.dispatchCalls).toHaveLength(1);
+    expect(store.getRow(seq)?.payload).toBe(appPayload());
+    expect(store.hasReceipt('app:room-one','original-message','scoped-intent')).toBe(true);
+  });
+  it('refuses an ordinary-completion flag when the exact canonical scoped child already owns intake',async()=>{
+    const seq=enqueue('app:room-one','original-message',appPayload());
+    let childSeq=0;
+    deps.dispatchResults.set('original-message',async(h:DrainHandover)=>{
+      expect(h.commitScopedHandoffIntent?.()).toBe(true);
+      const child=store.acceptScopedRuntime({platform:'app',conversationKey:'room-one',messageId:'original-message',body:'Original app words',
+        submissionText:'Shaped scoped input',audienceKey:'person:member',now:clock.wall},
+        {maxPerSession:4,maxTotal:16,hardMaxTotal:16,maxPayloadBytes:256*1024});
+      childSeq=child.seq;
+      return {kind:'local-delivered',verifiedNonScoped:true};
+    });
+    const pass=await loop.runDrainPass('conflicting-ordinary-claim');
+    expect(pass?.delivered).toBe(0);expect(store.counts().delivered24h).toBe(0);
+    expect(store.getRow(seq)?.payload).toBe(appPayload());
+    expect(store.getScopedRuntime(childSeq)?.body).toBe('Original app words');
+    expect(store.hasReceipt('app:room-one','original-message','scoped-intent')).toBe(true);
+    advance(deps.qcfg.maxBackoffMs+1000);await loop.runDrainPass('after-conflicting-ordinary-claim');
+    expect(deps.dispatchCalls).toHaveLength(1);
+  });
+});

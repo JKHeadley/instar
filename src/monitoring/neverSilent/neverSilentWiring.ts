@@ -6,7 +6,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { NeverSilentStore, type ConversationPlatform } from './NeverSilentStore.js';
-import { NeverSilentWatcher, parseAskCallback, type NeverSilentConfig, type NoticeUndelivered, type SessionFacts } from './NeverSilentWatcher.js';
+import { NeverSilentWatcher, parseAskCallback, type NeverSilentConfig, type NoticeUndelivered, type SessionFacts, type ScopedCustodyConsumer } from './NeverSilentWatcher.js';
 import { ConversationSilenceJudge, type RefereeRoute } from './ConversationSilenceJudge.js';
 import { ENGINE_LOGIN_READERS } from '../../providers/adapters/engineSessionHooks.js';
 import type { IntelligenceFramework } from '../../core/intelligenceProviderFactory.js';
@@ -34,9 +34,12 @@ export interface NeverSilentWiringInput {
   stateDir: string;
   logsDir: string;
   config: () => NeverSilentConfig;
+  scopedCustody?: ScopedCustodyConsumer;
   // sessions
   sessionForTelegramTopic: (topicId: number) => string | null;
   sessionForSlackChannel: (channelId: string) => string | null;
+  /** Exact conversation lookup for additional transports; never a Slack fallback. */
+  sessionForConversation?: (platform: ConversationPlatform, key: string) => string | null;
   sessionFacts: (tmuxSession: string) => Omit<SessionFacts, 'tmuxSession'> | null;
   /** The machine this conversation's waiting message is held for in the inbound queue, or null. */
   awaitingMachineFor?: (platform: ConversationPlatform, key: string) => string | null;
@@ -61,6 +64,11 @@ export interface NeverSilentWiringInput {
   // notices
   sendTelegramNotice: (topicId: number, text: string, inboundMessageId: string, button?: { text: string; data: string }) => Promise<string | null | NoticeUndelivered>;
   sendSlackNotice: (channelId: string, text: string) => Promise<string | null | NoticeUndelivered>;
+  /** App/WhatsApp/Threadline only: bind the exact current-authorized conversation
+   * and report an actual receipt. Telegram/Slack retain their own send paths.
+   * Missing transport support is an explicit refusal. */
+  sendConversationNotice?: (platform: ConversationPlatform, key: string, text: string, inboundMessageId: string,
+    button?: { text: string; data: string }) => Promise<string | null | NoticeUndelivered>;
   /** Shared feature-evidence log (the maturation ladder reads it). */
   evidence?: (kind: 'fired' | 'error', reason: string, context: Record<string, unknown>) => void;
   now?: () => number;
@@ -73,7 +81,7 @@ export interface NeverSilentWiring {
   observeLogged: (platform: ConversationPlatform, key: string, row: { messageId: string; text: string; fromUser: boolean; provenance?: string; senderName?: string }) => void;
   handleTelegramTap: (tap: { data: string; fromIsOwner: boolean }) => Promise<string>;
   start: (intervalMs?: number) => void;
-  stop: () => void;
+  stop: () => Promise<void>;
 }
 
 const isHealthy = (a: PoolAccountLike, loginCheck: string | null): boolean =>
@@ -110,7 +118,13 @@ export function buildNeverSilent(input: NeverSilentWiringInput): NeverSilentWiri
   const judge = new ConversationSilenceJudge({ readJevKey: input.readJevKey, pickReferee });
 
   const resolve = (platform: ConversationPlatform, key: string): SessionFacts | null => {
-    const tmux = platform === 'telegram' ? input.sessionForTelegramTopic(Number(key)) : input.sessionForSlackChannel(key);
+    let tmux: string | null;
+    switch (platform) {
+      case 'telegram': tmux = input.sessionForTelegramTopic(Number(key)); break;
+      case 'slack': tmux = input.sessionForSlackChannel(key); break;
+      case 'app': case 'whatsapp': case 'threadline': tmux = input.sessionForConversation?.(platform, key) ?? null; break;
+      default: { const unexpected: never = platform; void unexpected; return null; }
+    }
     if (!tmux) return null;
     const f = input.sessionFacts(tmux);
     return f ? { tmuxSession: tmux, ...f } : null;
@@ -119,6 +133,7 @@ export function buildNeverSilent(input: NeverSilentWiringInput): NeverSilentWiri
   const watcher = new NeverSilentWatcher({
     store,
     config: input.config,
+    scopedCustody: input.scopedCustody,
     judge,
     resolveSession: resolve,
     ...(input.awaitingMachineFor ? { awaitingMachine: input.awaitingMachineFor } : {}),
@@ -196,11 +211,16 @@ export function buildNeverSilent(input: NeverSilentWiringInput): NeverSilentWiri
       return input.writeFramework(topicId, from, from && fromUpdatedBy ? `${NEVER_SILENT_RESTORED_PIN_PREFIX}${fromUpdatedBy}` : `${NEVER_SILENT_SYSTEM_PRINCIPAL}:restore`);
     },
     sendNotice: async (platform, key, text, button) => {
+      const newest = store.openFor(platform, key).at(-1)?.inboundMessageId ?? '';
       if (platform === 'telegram') {
-        const newest = store.openFor(platform, key).at(-1)?.inboundMessageId ?? '';
         return input.sendTelegramNotice(Number(key), text, newest, button);
       }
-      return input.sendSlackNotice(key, text);
+      switch (platform) {
+        case 'slack': return input.sendSlackNotice(key, text);
+        case 'app': case 'whatsapp': case 'threadline': return input.sendConversationNotice
+          ? input.sendConversationNotice(platform, key, text, newest, button) : { undelivered: 'no-adapter' };
+        default: { const unexpected: never = platform; void unexpected; return { undelivered: 'no-adapter' }; }
+      }
     },
     repairStarted: input.repairStarted,
     // Moving back needs PROOF the login works (a passing sign-in check), never "not known to be broken":
@@ -212,7 +232,9 @@ export function buildNeverSilent(input: NeverSilentWiringInput): NeverSilentWiri
     log: (event) => {
       try {
         const kind = event.event === 'notice-sent' || event.event === 'fallback-applied' ? 'fired'
-          : event.event === 'handle-failed' || event.event === 'notice-undelivered' || event.event === 'sweep-failed' ? 'error' : null;
+          : event.event === 'handle-failed' || event.event === 'notice-undelivered' || event.event === 'sweep-failed'
+            || event.event === 'scoped-custody-pass-unavailable' || event.event === 'scoped-custody-classification-unavailable'
+            || event.event === 'scoped-custody-delegation-unavailable' ? 'error' : null;
         if (kind) input.evidence?.(kind, String(event.event), { ...event });
       } catch { /* @silent-fallback-ok — evidence is a measurement, never a gate */ }
       try {
@@ -224,7 +246,10 @@ export function buildNeverSilent(input: NeverSilentWiringInput): NeverSilentWiri
   });
 
   let timer: ReturnType<typeof setInterval> | null = null;
+  let initialTick: ReturnType<typeof setTimeout> | null = null;
+  let controller: AbortController | null = null;
   let running = false;
+  let pendingTick: Promise<void> | null = null;
   return {
     store,
     watcher,
@@ -247,15 +272,27 @@ export function buildNeverSilent(input: NeverSilentWiringInput): NeverSilentWiri
     },
     start: (intervalMs = 15_000) => {
       if (timer) return;
+      if (!input.config().enabled && !input.scopedCustody?.enabled()) return;
+      controller = new AbortController();
+      const signal = controller.signal;
       const run = () => {
-        if (running) return;
+        if (running || signal.aborted) return;
         running = true;
-        watcher.tick().finally(() => { running = false; });
+        pendingTick = watcher.tick(signal).catch(() => {
+          try { input.evidence?.('error', 'never-silent-tick-unavailable', {}); }
+          catch { /* Measurement failure must not break the operated cadence. */ }
+        }).finally(() => { running = false; pendingTick = null; });
       };
-      setTimeout(run, 5_000).unref?.();
+      initialTick = setTimeout(run, 5_000);
+      initialTick.unref?.();
       timer = setInterval(run, intervalMs);
       timer.unref?.();
     },
-    stop: () => { if (timer) clearInterval(timer); timer = null; },
+    stop: async () => {
+      controller?.abort(); controller = null;
+      if (initialTick) clearTimeout(initialTick); initialTick = null;
+      if (timer) clearInterval(timer); timer = null;
+      await pendingTick;
+    },
   };
 }
