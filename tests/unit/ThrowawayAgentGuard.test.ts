@@ -29,6 +29,8 @@ import {
   teardownExpiredThrowaway,
   throwawayStartupDecision,
   withTeardownLock,
+  throwawayFeedbackDecision,
+  isUnderTestDeploys,
 } from '../../src/core/ThrowawayAgentGuard.js';
 import { installAutoStart } from '../../src/commands/setup.js';
 import { takeLastAutoStartRefusal } from '../../src/core/ThrowawayAgentGuard.js';
@@ -378,3 +380,28 @@ describe('installAutoStart funnel', () => {
     expect(fs.existsSync(expiredMarkerPath(dir))).toBe(false);
   });
 });
+
+describe('throwawayFeedbackDecision (2026-11-29: a test deploy sent a degradation to the real webhook)', () => {
+  const home = '/Users/someone';
+  it('keeps a real agent home forwarding', () => {
+    expect(throwawayFeedbackDecision({ projectDir: '/Users/someone/.instar/agents/echo', accountHome: home })).toEqual({ off: false, reasons: [] });
+  });
+  it('turns forwarding off for a temp-folder project', () => {
+    expect(throwawayFeedbackDecision({ projectDir: '/private/tmp/x/agent', accountHome: home }).reasons).toContain('project-under-temp');
+  });
+  it('turns forwarding off for a recorded expiring throwaway, but not a keep record', () => {
+    const rec = { createdAt: '2026-11-29T17:17:02Z', expiresAt: '2026-11-29T23:17:02Z' };
+    expect(throwawayFeedbackDecision({ projectDir: '/Users/someone/agents/x', record: rec, accountHome: home }).reasons).toEqual(['recorded']);
+    expect(throwawayFeedbackDecision({ projectDir: '/Users/someone/agents/x', record: { ...rec, keep: true }, accountHome: home }).off).toBe(false);
+  });
+  it('turns forwarding off for a test deploy under .instar/test-deploys/', () => {
+    const d = '/Users/someone/.instar/test-deploys/ls-practice-fold-20261129';
+    expect(isUnderTestDeploys(d)).toBe(true);
+    expect(isUnderTestDeploys('/Users/someone/.instar/test-deploys-archive/x')).toBe(false);
+    expect(throwawayFeedbackDecision({ projectDir: d, accountHome: home }).reasons).toEqual(['test-deploy']);
+  });
+  it('lets an explicit allowOnThrowawayAgent through', () => {
+    expect(throwawayFeedbackDecision({ projectDir: '/private/tmp/x', allowOnThrowawayAgent: true, accountHome: home }).off).toBe(false);
+  });
+});
+

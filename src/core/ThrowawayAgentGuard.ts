@@ -248,6 +248,37 @@ export function readThrowawayRecord(projectDir: string): ThrowawayRecord | null 
   return null;
 }
 
+// ── Feedback guard ────────────────────────────────────────────
+
+/** True when `projectDir` sits inside an agent home's `.instar/test-deploys/` (disposable test deploys). */
+export function isUnderTestDeploys(projectDir: string): boolean {
+  const parts = [path.resolve(projectDir), canonicalPath(projectDir)];
+  const marker = `${path.sep}.instar${path.sep}test-deploys${path.sep}`;
+  return parts.some((p) => `${p}${path.sep}`.includes(marker));
+}
+
+/**
+ * Whether a throwaway agent must keep its feedback off the real canonical webhook. A throwaway is a
+ * project under a temp folder, a recorded expiring throwaway, or a test deploy under
+ * `.instar/test-deploys/`. 2026-11-29: a test deploy made with `instar init --expires-in 6h` sent a
+ * degradation report to the real webhook within two minutes of starting, because the feedback default
+ * is on and nothing consulted this guard. `feedback.allowOnThrowawayAgent: true` is the only way
+ * through, as with the scheduler guard. Pure: inputs are injectable.
+ */
+export function throwawayFeedbackDecision(opts: {
+  projectDir: string;
+  record?: ThrowawayRecord | null;
+  allowOnThrowawayAgent?: boolean;
+  accountHome?: string;
+}): { off: boolean; reasons: string[] } {
+  if (opts.allowOnThrowawayAgent === true) return { off: false, reasons: [] };
+  const reasons: string[] = [];
+  if (isUnderTempRoot(opts.projectDir, opts.accountHome ?? accountHomeDir())) reasons.push('project-under-temp');
+  if (opts.record && opts.record.expiresAt !== undefined && !opts.record.keep) reasons.push('recorded');
+  if (isUnderTestDeploys(opts.projectDir)) reasons.push('test-deploy');
+  return { off: reasons.length > 0, reasons };
+}
+
 // ── Scheduler guard ───────────────────────────────────────────
 
 export interface ThrowawayJobGuardResult {
