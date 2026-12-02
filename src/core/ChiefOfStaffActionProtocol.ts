@@ -33,7 +33,7 @@
 import type { HlcTimestamp } from './HybridLogicalClock.js';
 import {
   CHIEF_OF_STAFF_STORE_KEY,
-  buildIntent, buildOutcome, deriveIntentKey, foldIntentState, latestPerKey, compareHlc,
+  buildIntent, buildOutcome, deriveIntentKey, foldIntentState, foldBindingState, latestPerKey, compareHlc,
   type CosAction, type CosTransition, type IntentState, type UnionEntry,
 } from './ChiefOfStaffStore.js';
 
@@ -80,6 +80,8 @@ export type CosRejectReason =
   | 'not-current-holder'
   | 'holder-lease-stale'
   | 'not-owner'
+  | 'not-local-owner'
+  | 'momentum-observation-changed'
   | 'transfer-barrier'
   | 'operator-lease-expired'
   | 'next-action-not-allowed'
@@ -170,6 +172,7 @@ export interface CosJournalSeam {
   loadUnion(): UnionEntry[];
   /** The union from a COMPLETE read of this machine's journal (all files, in full); null when it could not be read completely. See ChiefOfStaffLoop.boundProjectContents. */
   loadUnionComplete?(): UnionEntry[] | null;
+  loadMomentumEvidence?(): UnionEntry[] | null;
 }
 
 export interface CosProtocolDeps {
@@ -206,7 +209,7 @@ export interface CosProtocolDeps {
   withConversationLock<T>(conversationKey: string, fn: () => Promise<T>): Promise<T>;
   executors: {
     startRun(input: { conversationKey: string; idempotencyKey: string; durationHours?: number; text?: string }): Promise<{ runId: string }>;
-    inject(input: { conversationKey: string; idempotencyKey: string; text: string }): Promise<{ injectId: string }>;
+    inject(input: { conversationKey: string; idempotencyKey: string; text: string; beforeInject?: () => boolean }): Promise<{ injectId: string }>;
     liveSession(conversationKey: string): boolean;
   };
   /** Send a command to another machine; the protocol calls it only when owner ≠ self. */
@@ -311,14 +314,21 @@ export class ChiefOfStaffActionProtocol {
 
   // ── step 1: claim (lease holder) ──
 
-  async claim(input: { conversationKey: string; action: CosAction; payload: CosActionCommand['payload'] }): Promise<CosProtocolOutcome> {
+  async claim(input: { conversationKey: string; action: CosAction; payload: CosActionCommand['payload']; beforeEffect?: (intentKey?: string) => boolean }): Promise<CosProtocolOutcome> {
     if (!this.d.enabled()) return { outcome: 'disabled' };
     if (!this.d.lease.holdsLease()) return { outcome: 'rejected', reason: 'not-current-holder' };
     if (!this.d.operatorLeaseLive()) return { outcome: 'rejected', reason: 'operator-lease-expired' };
     const pre = this.standDown(input.conversationKey);
     if (pre) return { outcome: 'rejected', reason: 'stand-down' };
+    if (input.beforeEffect && this.safeOwner(input.conversationKey) !== this.d.machineId) return { outcome: 'rejected', reason: 'not-local-owner' };
     const leaseEpoch = this.d.lease.currentEpoch();
-    const sequence = ++this.sequence + Math.floor(this.d.now() % 1_000_000) * 1000; // unique per holder process + time
+    const intents = this.openIntentsForOrNull(input.conversationKey);
+    if (!intents) return { outcome: 'rejected', reason: 'dedupe-index-unreadable' };
+    // Sequence must remain monotonic within an epoch, including after a holder process restarts.
+    const lastSequence = intents.reduce((max, intent) => intent.leaseEpoch === leaseEpoch ? Math.max(max, intent.sequence) : max, this.sequence);
+    const sequence = lastSequence + 1;
+    if (!Number.isSafeInteger(sequence)) return { outcome: 'rejected', reason: 'invalid-command' };
+    this.sequence = sequence;
     const intentKey = deriveIntentKey(input.conversationKey, leaseEpoch, sequence);
     if (!intentKey) return { outcome: 'rejected', reason: 'invalid-command' };
     const claimedAt = new Date(this.d.now()).toISOString();
@@ -337,12 +347,13 @@ export class ChiefOfStaffActionProtocol {
     const post = this.standDown(input.conversationKey, intentKey);
     if (post && post !== 'cos-intent-open') { await this.writeOutcome(intentKey, 'superseded', 'holder', post); return { outcome: 'superseded', reason: post }; }
     const owner = this.safeOwner(input.conversationKey);
+    if (input.beforeEffect && owner !== this.d.machineId) { await this.writeOutcome(intentKey, 'superseded', 'holder', 'not-local-owner'); return { outcome: 'superseded', reason: 'not-local-owner' }; }
     if (owner && owner !== this.d.machineId) {
       let result: unknown;
       try { result = await this.d.route(owner, cmd); } catch (e) { /* @silent-fallback-ok: resolves to the SAFE side by design (refuse / stand down / no side effect) — the Chief of Staff action protocol must never act on an unreadable seam; every refusal is recorded or returned, never swallowed into action (docs/specs/chief-of-staff-topic.md §2.4) */ result = { outcome: 'rejected', reason: 'executor-failed', error: (e as Error)?.message }; }
       return { outcome: 'routed', target: owner, result };
     }
-    return this.execute(cmd);
+    return this.execute(cmd, input.beforeEffect);
   }
 
   private safeOwner(conversationKey: string): string | null {
@@ -366,7 +377,7 @@ export class ChiefOfStaffActionProtocol {
     return this.d.lease.freshRenewalWithin(holder, this.d.lease.ttlMs);
   }
 
-  verifyCommand(cmd: CosActionCommand): CosRejectReason | null {
+  verifyCommand(cmd: CosActionCommand, requireUnpaused = false): CosRejectReason | null {
     if (!cmd || cmd.type !== 'cos-action' || !deriveIntentKey(cmd.conversationKey, cmd.leaseEpoch, cmd.sequence)) return 'invalid-command';
     if (typeof cmd.claimedAt !== 'string' || !Number.isFinite(Date.parse(cmd.claimedAt))) return 'invalid-command';
     let ok = false;
@@ -388,14 +399,15 @@ export class ChiefOfStaffActionProtocol {
     const owner = this.safeOwner(cmd.conversationKey);
     if (owner !== this.d.machineId) return 'not-owner';
     if (!this.safeBool(() => this.d.operatorLeaseLive(), false)) return 'operator-lease-expired';
-    let gate: { nextActionAllowedAt: string | null; newestCheckAgeMs: number | null };
+    let gate: ReturnType<CosProtocolDeps['actionGate']>;
     try { gate = this.d.actionGate(cmd.conversationKey); } catch { /* @silent-fallback-ok: resolves to the SAFE side by design (refuse / stand down / no side effect) — the Chief of Staff action protocol must never act on an unreadable seam; every refusal is recorded or returned, never swallowed into action (docs/specs/chief-of-staff-topic.md §2.4) */ return 'lagging-fold'; }
     if (gate.newestCheckAgeMs !== null && gate.newestCheckAgeMs > this.d.laggingFoldMs) return 'lagging-fold';
     if (gate.nextActionAllowedAt && Date.parse(gate.nextActionAllowedAt) > this.d.now()) return 'next-action-not-allowed';
+    if (requireUnpaused && gate.paused !== false) return 'owner-paused';
     return null;
   }
 
-  async execute(cmd: CosActionCommand): Promise<CosProtocolOutcome> {
+  async execute(cmd: CosActionCommand, beforeEffect?: (intentKey?: string) => boolean): Promise<CosProtocolOutcome> {
     if (!this.safeBool(() => this.d.enabled(), false)) return { outcome: 'disabled' };
     const intentKey = deriveIntentKey(cmd.conversationKey, cmd.leaseEpoch, cmd.sequence);
     const reject = this.verifyCommand(cmd);
@@ -446,10 +458,24 @@ export class ChiefOfStaffActionProtocol {
       } catch { /* @silent-fallback-ok: resolves to the SAFE side by design (refuse / stand down / no side effect) — an unreadable gate refuses (docs/specs/chief-of-staff-topic.md §2.4) */ await this.writeOutcome(key, 'rejected', 'ownership-machine', 'lagging-fold'); return { outcome: 'rejected', reason: 'lagging-fold' }; }
       if (paused) { await this.writeOutcome(key, 'rejected', 'ownership-machine', 'owner-paused'); return { outcome: 'rejected', reason: 'owner-paused' }; }
       // `executing` durable BEFORE the side effect.
-      const ex = this.d.journal.emit(`${key}:outcome:executing`, buildOutcome({ intentKey: key, transition: 'executing', writer: 'ownership-machine', machine: this.d.machineId, at: new Date(this.d.now()).toISOString() }));
+      // Bind evidence ownership at execution, using the complete read if available.
+      let complete: UnionEntry[] | null = null;
+      try { complete = this.d.journal.loadMomentumEvidence?.() ?? null; } catch { /* @silent-fallback-ok: no binding proof means no fingerprint ownership for this attempt */ }
+      const bindingHlc = complete ? foldBindingState(complete).get(cmd.conversationKey)?.bindingHlc : null;
+      const ex = this.d.journal.emit(`${key}:outcome:executing`, buildOutcome({ intentKey: key, transition: 'executing', writer: 'ownership-machine', machine: this.d.machineId, at: new Date(this.d.now()).toISOString(), ...(bindingHlc ? { bindingHlc } : {}) }));
       if ((ex.outcome !== 'emitted' && ex.outcome !== 'accepted') || ex.seq === undefined) { await this.writeOutcome(key, 'rejected', 'ownership-machine', 'durability-failed'); return { outcome: 'rejected', reason: 'durability-failed' }; }
       try { await this.d.journal.awaitDurable(ex.seq); } catch { /* @silent-fallback-ok: resolves to the SAFE side by design (refuse / stand down / no side effect) — the Chief of Staff action protocol must never act on an unreadable seam; every refusal is recorded or returned, never swallowed into action (docs/specs/chief-of-staff-topic.md §2.4) */ await this.writeOutcome(key, 'rejected', 'ownership-machine', 'durability-failed'); return { outcome: 'rejected', reason: 'durability-failed' }; }
       this.index.set(key, { state: 'executing' });
+      const beforeInject = beforeEffect ? () => {
+        try {
+          return !!bindingHlc && this.verifyCommand(cmd, true) === null && beforeEffect(key);
+        } catch { return false; } // @silent-fallback-ok: unreadable authority or evidence prevents the effect
+      } : undefined;
+      if (beforeInject && !beforeInject()) {
+        await this.writeOutcome(key, 'aborted', 'ownership-machine', 'momentum-observation-changed');
+        this.index.set(key, { state: 'aborted' });
+        return { outcome: 'rejected', reason: 'momentum-observation-changed' };
+      }
       // Perform.
       try {
         if (cmd.action === 'restart-run') {
@@ -460,7 +486,7 @@ export class ChiefOfStaffActionProtocol {
           return { outcome: 'started', runId };
         }
         const text = cmd.payload?.text ?? '';
-        const { injectId } = await this.d.executors.inject({ conversationKey: cmd.conversationKey, idempotencyKey: key, text });
+        const { injectId } = await this.d.executors.inject({ conversationKey: cmd.conversationKey, idempotencyKey: key, text, beforeInject });
         await this.writeOutcome(key, 'started', 'ownership-machine', undefined, { injectId });
         this.index.set(key, { state: 'started', injectId });
         return { outcome: 'started', injectId };

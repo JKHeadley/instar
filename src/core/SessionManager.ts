@@ -1,6 +1,7 @@
 import type { RoutineCodexPlacementContext } from './routineCodexPlacement.js';
 import { accountFrameworkMismatch, type AccountFrameworkLookup } from './accountFrameworkMatch.js';
 import { neutralizeTerminalControls, sanitizeTypedText } from './terminalControlBytes.js';
+import { resolveFrameworkModelDefault } from './frameworkModelDefaults.js';
 import { assertBrowserMcpProfilesSafe } from './BrowserMcpProfileGuard.js';
 /**
  * Session Manager — spawn and monitor Claude Code sessions via tmux.
@@ -46,6 +47,7 @@ import { paneShowsClaudeWorking } from './claudeActivityIndicators.js';
 // (a leaf module, so no load-order cycle — see baselineProcessPatterns.ts).
 import { BASELINE_PROCESS_PATTERNS, CLAUDE_TOOL_SHELL_PATTERN, isMcpLauncherShell, isToolShellCommand } from './baselineProcessPatterns.js';
 import { chunkLiteralForTmux, buildLiteralSendArgs } from './tmuxLiteralSend.js';
+import { classifyTmuxFailure, describeTmuxFailure, formatExitValues, safeErrorDetail } from './safeErrorDetail.js';
 import { isReadyPromptTail, classifyPaneReadiness, type PaneReadiness } from './claudeReadinessProbe.js';
 import { RerouteRefusedError } from './rerouteRefusedError.js';
 import { SessionCapacityRefusedError } from './sessionCapacityRefusedError.js';
@@ -158,6 +160,8 @@ import { CodexDeliveryObserver, type ComposerObservation } from './CodexDelivery
 import { observeCodexComposerFrame, type CodexComposerFrame } from './CodexComposerAdapter.js';
 import { createPhysicalEffectLock } from './PhysicalEffectLock.js';
 import { TrackedPhysicalEffectDispatcher } from './TrackedPhysicalEffectDispatcher.js';
+import { InjectionSequencer, injectionDelay } from './InjectionSequencer.js';
+import { hasEarlierDrainablePrepared, type PreparedRowShape } from './preparedDeliveryOrder.js';
 import { AgeKillBackoff } from './AgeKillBackoff.js';
 import { governor, consumeAdmissionToken } from '../monitoring/selfaction/governor.js';
 import type { DerivedTarget } from '../monitoring/selfaction/types.js';
@@ -635,6 +639,7 @@ type TmuxOutcome =
  *  off-path/test caller) keep today's behavior byte-for-byte: tmuxAsyncEnabled
  *  defaults false ⇒ the legacy sync hot path runs unchanged. */
 export interface SessionManagerOptions {
+  frameworkDefaultModels?: () => SessionManagerConfig['frameworkDefaultModels'];
   /** Resolved once at boot. Absence/inactive preserves the legacy injection path byte-for-byte. */
   stageBActivation?: StageBActivationStatus;
   localMachineId?: () => string;
@@ -918,6 +923,13 @@ export function writePrivatePasteFile(content: string, baseDir: string = os.tmpd
  * server restart's re-enrollment (enrollExistingOriginSessions) never hands it one back. */
 const ORIGIN_OMITTED_KEY = 'INSTAR_ORIGIN_OMITTED';
 const ORIGIN_OMITTED_FLAGS: string[] = ['-e', 'INSTAR_ORIGIN_TOKEN=', '-e', `${ORIGIN_OMITTED_KEY}=1`];
+
+/** True when a synchronous child_process call was ended by its own timeout (spec §2.3). */
+export function isExecTimeout(err: unknown): boolean {
+  const e = err as { code?: string; signal?: string | null; killed?: boolean } | null;
+  if (!e) return false;
+  return e.code === 'ETIMEDOUT' || (e.killed === true && (e.signal === 'SIGKILL' || e.signal === 'SIGTERM'));
+}
 
 export class SessionManager extends EventEmitter {
   private pendingHeadlessSpawns = 0;
@@ -1519,8 +1531,11 @@ export class SessionManager extends EventEmitter {
   private threadlineMcpWiring: ThreadlineMcpSpawnWiring | null = null;
   private static readonly CLAUDE_BINARY_PRUNE_INTERVAL_MS = 60 * 60 * 1000;
 
+  private readonly frameworkDefaultModels: NonNullable<SessionManagerOptions['frameworkDefaultModels']>;
+
   constructor(config: SessionManagerConfig, state: StateManager, opts: SessionManagerOptions = {}) {
     super();
+    this.frameworkDefaultModels = opts.frameworkDefaultModels ?? (() => this.config.frameworkDefaultModels);
     this.config = config;
     this.state = state;
     this.claudeBinaryRetainer = new ClaudeBinaryRetainer({
@@ -2141,6 +2156,44 @@ rm()  { "${shimRunner}" rm  "$@"; }
    *  and `INSTAR_TOPIC_ID` (when the spawn knows a numeric topic). Both are omitted
    *  rather than exported blank, so a consumer's "absent" branch is the only
    *  degraded path it needs. */
+  /**
+   * Run one `tmux new-session` with a bounded client wait (docs/specs/lease-git-off-event-loop.md §2.3).
+   * The client gets NEW_SESSION_TIMEOUT_MS, enforced with SIGKILL so a client that ignores SIGTERM still
+   * returns control to the server's only thread. Only a timeout takes the new path: the session's own
+   * INSTAR_SESSION_ID (set by this spawn's `-e` flag) decides whether tmux created THIS attempt's session
+   * slowly. Anything else is unconfirmed — never mistaken for this attempt — and throws a distinct error the
+   * callers' existing failure handling catches. No recheck sleep and no late kill: names are stable per
+   * topic/job, so killing later could hit a session someone has since adopted.
+   */
+  runBoundedNewSession(args: string[], tmuxSession: string, attemptId: string): void {
+    try {
+      withSyncOp(() => execFileSync(this.config.tmuxPath, args, { encoding: 'utf-8', timeout: SessionManager.NEW_SESSION_TIMEOUT_MS, killSignal: 'SIGKILL' }), 'tmux.new-session');
+      return;
+    } catch (err) {
+      if (!isExecTimeout(err)) throw err; // any other tmux error keeps today's path
+    }
+    let observed: string | null = null;
+    try {
+      const out = withSyncOp(() => execFileSync(this.config.tmuxPath, ['show-environment', '-t', `=${tmuxSession}`, 'INSTAR_SESSION_ID'], { encoding: 'utf-8', timeout: SessionManager.NEW_SESSION_LOOKUP_TIMEOUT_MS, killSignal: 'SIGKILL' }), 'tmux.lookup');
+      const m = /^INSTAR_SESSION_ID=(.*)$/m.exec(out);
+      observed = m ? m[1].trim() : null;
+    } catch {
+      // @silent-fallback-ok — an absent session or a timed-out lookup is reported below as unconfirmed.
+      observed = null;
+    }
+    if (observed === attemptId) {
+      console.log(`[SessionManager] tmux new-session for ${tmuxSession} passed its ${SessionManager.NEW_SESSION_TIMEOUT_MS}ms client wait but the session carries this attempt's id — continuing (slow create).`);
+      return;
+    }
+    console.warn(`[SessionManager] tmux new-session for ${tmuxSession} unconfirmed after ${SessionManager.NEW_SESSION_TIMEOUT_MS}ms (attempt ${attemptId}; lookup saw ${observed === null ? 'no session or no answer' : 'another attempt'}). A late session is left to duplicate-session handling.`);
+    throw new Error(`tmux session creation unconfirmed after ${Math.round(SessionManager.NEW_SESSION_TIMEOUT_MS / 1000)} s`);
+  }
+
+  /** Client wait for `tmux new-session` (spec §2.3): worst case on the thread is this plus the lookup. */
+  static NEW_SESSION_TIMEOUT_MS = 10_000;
+  /** Identity lookup after a new-session timeout, same 5 s as other tmux calls. */
+  static NEW_SESSION_LOOKUP_TIMEOUT_MS = 5_000;
+
   private telemetryIdentityEnvFlags(topicId?: number | 'platform' | null): string[] {
     const flags: string[] = [];
     const machineId = this.telemetryMachineId();
@@ -4264,12 +4317,23 @@ rm()  { "${shimRunner}" rm  "$@"; }
               // sits in the input buffer without being submitted. This happens when
               // the Enter key sent after the paste end sequence doesn't register.
               // Re-send Enter to unstick it. Only try once per session to avoid loops.
-              if (!this.pasteRetried.has(session.id)) {
+              // A pane mid-submit shows "[Pasted text #N]" during its post-paste wait by design;
+              // its own Enter is about to land, so this is not a stuck paste (CMT-2537).
+              if (!this.pasteRetried.has(session.id) && !this.injectionSequencer().isBusy(session.tmuxSession)
+                && !this.injectionSequencer().isClosed()) {
                 const recentForPaste = await this.captureOutputMaybeAsync(session.tmuxSession, 15);
-                if (recentForPaste && /\[Pasted text #\d+\]/.test(recentForPaste)) {
+                if (recentForPaste && /\[Pasted text #\d+\]/.test(recentForPaste)
+                  && !this.injectionSequencer().isBusy(session.tmuxSession)
+                  && !this.injectionSequencer().isClosed()) {
                   this.pasteRetried.add(session.id);
                   console.log(`[SessionManager] Session "${session.name}" has unsubmitted pasted text — resending Enter.`);
-                  await this.sendKeyMaybeAsync(session.tmuxSession, 'Enter');
+                  // Reserve the pane for the whole async send so no paste can start while the
+                  // tmux child is still outstanding (CMT-2537).
+                  const retryEnter = this.sendKeyMaybeAsync(session.tmuxSession, 'Enter');
+                  this.injectionSequencer().run(session.tmuxSession, () => ({ value: undefined, tail: retryEnter }), (err) => {
+                    console.error(`[SessionManager] Paste-retry Enter for "${session.name}" failed: ${err instanceof Error ? err.message : String(err)}`);
+                  });
+                  await retryEnter;
                   this.clearIdleClock(session); // Reset idle timer (durable too)
                   this.idleKillBackoff?.reset(session.id);
                   continue; // Skip to next session
@@ -5033,7 +5097,9 @@ rm()  { "${shimRunner}" rm  "$@"; }
     // Match interactive spawns: an explicit model (including a tier used by
     // internal judges) wins; otherwise honor the saved default for the actual
     // launch framework, after any closed-lane fallback.
-    const requestedModel = options.model ?? this.config.frameworkDefaultModels?.[headlessFramework];
+    const requestedModel = options.model ?? (options.codexLocalProvider ? undefined : resolveFrameworkModelDefault(
+      headlessFramework, this.frameworkDefaultModels()?.[headlessFramework],
+    ));
     const launchModel = await this.resolveCodexLaunchModel(headlessFramework, requestedModel, options.codexLocalProvider);
 
 
@@ -5285,7 +5351,7 @@ rm()  { "${shimRunner}" rm  "$@"; }
       // (its synchronous timing is part of the spawn contract) but still funnels
       // through withSyncOp so a drift during the blocking spawn is classed as an
       // event-loop BLOCK, not sleep.
-      withSyncOp(() => execFileSync(this.config.tmuxPath, this.captureLaunchRecord(headlessLaunchCapture, headlessBinaryPath, headlessSpec, options.thinkingMode, [
+      this.runBoundedNewSession(this.captureLaunchRecord(headlessLaunchCapture, headlessBinaryPath, headlessSpec, options.thinkingMode, [
         'new-session', '-d',
         '-s', tmuxSession,
         '-c', resolvedCwd,
@@ -5364,7 +5430,7 @@ rm()  { "${shimRunner}" rm  "$@"; }
         // After the blanking: the narrow memory-session token is the session's only credential.
         ...(options.memorySessionToken ? ['-e', `INSTAR_AUTH_TOKEN=${options.memorySessionToken}`] : []),
         ...headlessSpec.argv,
-      ], options.advisorModel, options.codeMode), { encoding: 'utf-8' }));
+      ], options.advisorModel, options.codeMode), tmuxSession, sessionId);
 
       // Increase tmux scrollback buffer for dashboard history support
       try {
@@ -5811,7 +5877,7 @@ rm()  { "${shimRunner}" rm  "$@"; }
       // §B: excluded from §A async conversion (spawn timing is contractual) but
       // funnels through withSyncOp so a drift during this blocking spawn reads as
       // an event-loop BLOCK, not sleep.
-      withSyncOp(() => execFileSync(this.config.tmuxPath, this.captureLaunchRecord(reroutedLaunchCapture, binaryPath, launchSpec, options.thinkingMode, [
+      this.runBoundedNewSession(this.captureLaunchRecord(reroutedLaunchCapture, binaryPath, launchSpec, options.thinkingMode, [
         'new-session', '-d',
         '-s', tmuxSession,
         '-c', resolvedCwd,
@@ -5881,7 +5947,7 @@ rm()  { "${shimRunner}" rm  "$@"; }
         // After the blanking, as on the headless lane: the memory-session token is the only credential.
         ...(options.memorySessionToken ? ['-e', `INSTAR_AUTH_TOKEN=${options.memorySessionToken}`] : []),
         ...launchSpec.argv,
-      ], options.advisorModel, options.codeMode), { encoding: 'utf-8' }));
+      ], options.advisorModel, options.codeMode), tmuxSession, sessionId);
 
       try {
         withSyncOp(() => execFileSync(this.config.tmuxPath, [
@@ -7853,19 +7919,43 @@ rm()  { "${shimRunner}" rm  "$@"; }
 
   sendKey(tmuxSession: string, key: string): boolean {
     if (this.confinedWriteRefused(tmuxSession, `key ${key}`)) return false;
-    try {
-      withSyncOp(() =>
-        execFileSync(
-          this.config.tmuxPath,
-          ['send-keys', '-t', `=${tmuxSession}:`, key],
-          { encoding: 'utf-8', timeout: 5000 }
-        )
-      );
-      return true;
-    } catch {
-      // @silent-fallback-ok — send-key boolean return
-      return false;
-    }
+    // In turn with this pane's message submits (CMT-2537): a key pressed while a
+    // message waits for its Enter would split or merge that message. Before the
+    // waits became timers, such a key simply waited out the frozen thread; it now
+    // waits in the pane's queue instead. Other panes are never delayed.
+    return this.runPaneWrite(tmuxSession, `key ${key}`, () => {
+      try {
+        withSyncOp(() =>
+          execFileSync(
+            this.config.tmuxPath,
+            ['send-keys', '-t', `=${tmuxSession}:`, key],
+            { encoding: 'utf-8', timeout: 5000 }
+          )
+        );
+        return true;
+      } catch {
+        // @silent-fallback-ok — send-key boolean return
+        return false;
+      }
+    });
+  }
+
+  /**
+   * Run a short synchronous pane write in turn with that pane's message submits (CMT-2537).
+   * Idle pane: runs now and returns its result. Mid-submit: queued in order behind it and
+   * returns true (accepted). Full queue: returns false. Used by sendKey and by the
+   * MessageDelivery tmux operations so no writer can land between a paste and its Enter.
+   */
+  runPaneWrite(tmuxSession: string, label: string, write: () => boolean): boolean {
+    const incarnationAtAccept = this.injectionIncarnationId(tmuxSession);
+    const tmuxIdAtAccept = this.injectionSequencer().isBusy(tmuxSession) ? this.tmuxSessionIdOf(tmuxSession) : null;
+    const run = this.injectionSequencer().run(tmuxSession, (ctx) => ({
+      value: ctx.deferred && !this.paneStillCurrent(tmuxSession, incarnationAtAccept, tmuxIdAtAccept) ? false : write(),
+    }), (err) => this.reportDeferredPaneWriteFailure(tmuxSession, label, err), (ok) => {
+      if (!ok) this.reportDeferredPaneWriteFailure(tmuxSession, label, new Error('the write did not reach the pane (session ended, replaced, or send failed)'));
+    });
+    if (run.mode === 'refused') return false;
+    return run.mode === 'queued' ? true : run.value;
   }
 
   /**
@@ -7873,8 +7963,8 @@ rm()  { "${shimRunner}" rm  "$@"; }
    * WRITE, so it is NOT single-flight-coalesced (two Enter presses must each
    * fire — coalescing would silently swallow one); it still respects the
    * max-in-flight ceiling (fail CLOSED ⇒ report not-sent) and feeds (C). Used by
-   * the paste-retry path only — NOT the injection send-keys sequence (which
-   * stays synchronous because its timing IS the correctness mechanism).
+   * the paste-retry path only, which skips a pane that is mid-submit (CMT-2537);
+   * the injection sequence itself runs through the per-pane InjectionSequencer.
    */
   private async sendKeyAsync(tmuxSession: string, key: string): Promise<boolean> {
     if (this.confinedWriteRefused(tmuxSession, `key ${key}`)) return false;
@@ -8598,12 +8688,15 @@ rm()  { "${shimRunner}" rm  "$@"; }
       // instar-composed bootstrap content (F7) — mark it first-party so the
       // InputGuard doesn't flag instar's own boot template as an injection.
       if (initialMessage) {
-        this.injectMessage(tmuxSession, initialMessage, {
-          firstParty: { source: 'session-bootstrap' },
-          conversationId: options?.bootstrapConversationIds?.[0] !== undefined
-            ? String(options.bootstrapConversationIds[0])
-            : undefined,
-        });
+        const conversationId = options?.bootstrapConversationIds?.[0];
+        if (options?.awaitInitialInjection) {
+          await this.injectBootstrap(tmuxSession, initialMessage, conversationId, { wait: true });
+        } else {
+          this.injectMessage(tmuxSession, initialMessage, {
+            firstParty: { source: 'session-bootstrap' },
+            conversationId: conversationId === undefined ? undefined : String(conversationId),
+          });
+        }
       }
       return tmuxSession;
     }
@@ -8693,7 +8786,9 @@ rm()  { "${shimRunner}" rm  "$@"; }
     // Per-call defaultModel override (used by /local-model to set Codex's
     // local model id) wins over config defaults. Config defaults survive
     // for cloud-Codex topics that haven't been customized.
-    const defaultModel = options?.defaultModel ?? this.config.frameworkDefaultModels?.[framework];
+    const defaultModel = options?.defaultModel ?? (options?.codexLocalProvider ? undefined : resolveFrameworkModelDefault(
+      framework, this.frameworkDefaultModels()?.[framework],
+    ));
     // Codex rate-limit model-swap (see resolveCodexLaunchModel) — applies to the
     // interactive (user-facing) codex session too, not just headless spawns.
     const launchDefaultModel = await this.resolveCodexLaunchModel(framework, defaultModel, options?.codexLocalProvider);
@@ -9040,7 +9135,7 @@ rm()  { "${shimRunner}" rm  "$@"; }
         console.log(`[SessionManager] Spawning interactive session "${tmuxSession}" (framework: ${framework})`);
       }
 
-      withSyncOp(() => execFileSync(this.config.tmuxPath, tmuxArgs, { encoding: 'utf-8' }));
+      this.runBoundedNewSession(tmuxArgs, tmuxSession, interactiveSessionId);
       interactiveTmuxCreated = true;
       this.retainFailedExitStatus(tmuxSession);
 
@@ -9146,6 +9241,29 @@ rm()  { "${shimRunner}" rm  "$@"; }
     }
   }
 
+  private async injectBootstrap(
+    tmuxSession: string,
+    initialMessage: string,
+    conversationId: number | undefined,
+    options: { wait: boolean; onHandedOff?: () => void },
+  ): Promise<void> {
+    let handedOff = false;
+    const accepted = this.injectMessage(tmuxSession, initialMessage, {
+      firstParty: { source: 'session-bootstrap' },
+      conversationId: conversationId === undefined ? undefined : String(conversationId),
+      onHandedOff: () => {
+        handedOff = true;
+        options.onHandedOff?.();
+      },
+    });
+    if (!accepted) throw new Error(`Initial message injection refused for "${tmuxSession}"`);
+    // Journal-held messages can hand off synchronously. Otherwise wait only for
+    // the writes already in this pane's queue, including this bootstrap's submit.
+    if (!options.wait) return;
+    if (!handedOff) await this.injectionSequencer().waitForCurrentWrites(tmuxSession);
+    if (!handedOff) throw new Error(`Initial message injection did not settle for "${tmuxSession}"`);
+  }
+
   /**
    * Wait for Claude to be ready, inject the initial message, and — when the
    * resume path crashes during startup — fall back to a fresh spawn carrying
@@ -9166,7 +9284,7 @@ rm()  { "${shimRunner}" rm  "$@"; }
     initialMessage: string,
     readyTimeout: number,
     options?: {
-      telegramTopicId?: number; slackChannelId?: string; slackThreadTs?: string; resumeSessionId?: string; bootstrapConversationIds?: number[];
+      telegramTopicId?: number; slackChannelId?: string; slackThreadTs?: string; resumeSessionId?: string; bootstrapConversationIds?: number[]; awaitInitialInjection?: boolean;
       // Carried into the single fresh-spawn retry so it relaunches the same session shape (spec §3.2).
       framework?: IntelligenceFramework; cwd?: string; defaultModel?: string; thinkingMode?: import('./topicProfileValidation.js').ThinkingMode; effort?: import('./topicProfileValidation.js').EffortLevel; configHome?: string; subscriptionAccountId?: string;
       /** An automatic account move must not discard its saved conversation. */
@@ -9183,17 +9301,9 @@ rm()  { "${shimRunner}" rm  "$@"; }
       // through ready-and-inject — cold spawns, moved-topic respawns, and the
       // pending-inject boot recovery — so the InputGuard never flags instar's
       // own boot template as a suspected prompt injection (audit F7).
-      const injected = this.injectMessage(tmuxSession, initialMessage, {
-        firstParty: { source: 'session-bootstrap' },
-        conversationId: options?.bootstrapConversationIds?.[0] !== undefined
-          ? String(options.bootstrapConversationIds[0])
-          : (options?.telegramTopicId !== undefined ? String(options.telegramTopicId) : undefined),
-      });
-      if (!injected) {
-        console.error(`[SessionManager] Initial message injection refused for "${tmuxSession}"; pending inject retained.`);
-        throw new Error(`Initial message injection refused for "${tmuxSession}"`);
-      }
-      this.pendingInjects.clear(tmuxSession);
+      await this.injectBootstrap(tmuxSession, initialMessage,
+        options?.bootstrapConversationIds?.[0] ?? options?.telegramTopicId,
+        { wait: options?.awaitInitialInjection === true, onHandedOff: () => this.pendingInjects.clear(tmuxSession) });
       console.log(`[SessionManager] Injected initial message into "${tmuxSession}" (${initialMessage.length} chars${stabilizationMs ? ', after stabilization delay' : ''})`);
       return;
     }
@@ -9339,17 +9449,9 @@ rm()  { "${shimRunner}" rm  "$@"; }
       console.error(`[SessionManager] Session not ready in "${tmuxSession}" — message NOT injected. Session may need manual intervention.`);
       console.log(`[SessionManager] Session "${tmuxSession}" still alive — attempting injection anyway`);
       // Same instar-composed bootstrap as the ready path above — first-party (F7).
-      const injected = this.injectMessage(tmuxSession, initialMessage, {
-        firstParty: { source: 'session-bootstrap' },
-        conversationId: options?.bootstrapConversationIds?.[0] !== undefined
-          ? String(options.bootstrapConversationIds[0])
-          : (options?.telegramTopicId !== undefined ? String(options.telegramTopicId) : undefined),
-      });
-      if (!injected) {
-        console.error(`[SessionManager] Initial message injection refused for "${tmuxSession}" after readiness timeout; pending inject retained.`);
-        throw new Error(`Initial message injection refused for "${tmuxSession}" after readiness timeout`);
-      }
-      this.pendingInjects.clear(tmuxSession);
+      await this.injectBootstrap(tmuxSession, initialMessage,
+        options?.bootstrapConversationIds?.[0] ?? options?.telegramTopicId,
+        { wait: options?.awaitInitialInjection === true, onHandedOff: () => this.pendingInjects.clear(tmuxSession) });
       return;
     }
 
@@ -9428,6 +9530,9 @@ rm()  { "${shimRunner}" rm  "$@"; }
       if (eligibleEffects >= 4) break;
       const session = runningByTmux.get(delivery.incarnation);
       if (!session || delivery.framework !== 'codex-cli' || !session.claudeSessionId) continue;
+      // A submit is still in flight for this pane (CMT-2537): leave the row
+      // prepared; the next monitor tick drains it once the pane is free.
+      if (this.injectionSequencer().isBusy(delivery.incarnation)) continue;
       if (!this.inboundDeliveries.ownsLiveDelivery(
         delivery.conversationId, delivery.deliveryId, delivery.ownerMachineId, delivery.ownerEpoch,
       ) || this.localMachineId() !== delivery.ownerMachineId
@@ -9449,26 +9554,72 @@ rm()  { "${shimRunner}" rm  "$@"; }
         delivery = this.inboundDeliveries.get(delivery.conversationId, delivery.deliveryId) ?? delivery;
       }
       eligibleEffects += 1;
-      const result = this.trackedPhysicalEffects.dispatchSync({
-        scope: delivery.incarnation,
-        conversationId: delivery.conversationId,
-        deliveryId: delivery.deliveryId,
-        deadlineMs: Date.now() + 15_000,
-        reconcile: () => {
-          this.inboundDeliveries!.reconcileInterruptedEffects();
-          return !this.inboundDeliveries!.hasUnreconciledEffects(delivery.conversationId);
-        },
-        fence: () => this.inboundDeliveries!.ownsLiveDelivery(
-          delivery.conversationId, delivery.deliveryId, delivery.ownerMachineId, delivery.ownerEpoch,
-        ) && this.localMachineId() === delivery.ownerMachineId
-          && this.ownerEpochForConversation(delivery.conversationId) === delivery.ownerEpoch,
-        effect: () => this.performTmuxInjectionEffect(delivery.incarnation, envelope, delivery.framework),
-      });
-      if (!result.ok) {
-        console.error(`[SessionManager] Prepared FIFO dispatch refused for ${delivery.incarnation}: ${result.reason}`);
-      }
+      const tracked = this.trackedPhysicalEffects;
+      const drained = delivery;
+      this.injectionSequencer().run(drained.incarnation, () => {
+        const result = tracked.dispatchSync({
+          scope: drained.incarnation,
+          conversationId: drained.conversationId,
+          deliveryId: drained.deliveryId,
+          deadlineMs: Date.now() + 15_000,
+          reconcile: () => {
+            if (!this.reconcileInterruptedEffectsUnlessLive()) return false;
+            return !this.inboundDeliveries!.hasUnreconciledEffects(drained.conversationId);
+          },
+          fence: () => this.inboundDeliveries!.ownsLiveDelivery(
+            drained.conversationId, drained.deliveryId, drained.ownerMachineId, drained.ownerEpoch,
+          ) && this.localMachineId() === drained.ownerMachineId
+            && this.ownerEpochForConversation(drained.conversationId) === drained.ownerEpoch,
+          effect: (lease) => this.performTmuxInjectionEffect(drained.incarnation, envelope, drained.framework, () => lease.assertHeld()),
+        });
+        if (!result.ok) {
+          console.error(`[SessionManager] Prepared FIFO dispatch refused for ${drained.incarnation}: ${result.reason}`);
+          return { value: undefined };
+        }
+        if (result.status === 'completed') {
+          this.afterDrainedSubmit(drained.incarnation, envelope, drained.framework, drained.deliveryId, drained.conversationId);
+        }
+        return {
+          value: undefined,
+          tail: result.status === 'submitting'
+            ? result.settled.then((settled) => {
+              try { this.refreshLifecycleCompatibilityProjection(); } catch (err) {
+                console.error(`[SessionManager] Lifecycle projection refresh failed after drained submit to ${drained.incarnation}: ${err instanceof Error ? err.message : String(err)}`);
+              }
+              if (!settled.ok) throw new Error(`prepared FIFO submit ended ${settled.status}: ${settled.reason}`);
+              this.afterDrainedSubmit(drained.incarnation, envelope, drained.framework, drained.deliveryId, drained.conversationId);
+            })
+            : undefined,
+        };
+      }, (err) => this.reportDeferredPaneWriteFailure(drained.incarnation, 'prepared delivery', err));
     }
     this.refreshLifecycleCompatibilityProjection();
+  }
+
+  /**
+   * The journal reconcile marks EVERY `*-started` row `effect-unknown`. While this process still
+   * has a submit in flight, its own row is started and live, so reconciling now would mislabel a
+   * delivery that is in fact landing (CMT-2537). In that case nothing is reconciled and the
+   * acquire is refused; it is retried once the in-flight submit settles (well under 2 s). The
+   * store is part of the Stage-B certified set, so this policy lives here, not in the store.
+   */
+  private reconcileInterruptedEffectsUnlessLive(): boolean {
+    if ((this.trackedPhysicalEffects?.liveEffects().length ?? 0) > 0) return false;
+    this.inboundDeliveries!.reconcileInterruptedEffects();
+    return true;
+  }
+
+  /** A newer tracked delivery waits behind an older one the drain will still dispatch (CMT-2537). */
+  private hasEarlierDrainablePrepared(me: PreparedRowShape): boolean {
+    if (!this.inboundDeliveries) return false;
+    return hasEarlierDrainablePrepared(me, this.inboundDeliveries.dispatchablePrepared(Number.MAX_SAFE_INTEGER));
+  }
+
+  /** The same post-submit bookkeeping rawInject does, for a row the prepared-FIFO drain delivered:
+   *  the stranded-draft marker StuckInputSentinel rescues, and the submit verifier (CMT-2537). */
+  private afterDrainedSubmit(tmuxSession: string, text: string, framework: string, deliveryId: string, conversationId: string): void {
+    this.recordStrandedDraftMarker(tmuxSession, text, framework, deliveryId, conversationId);
+    this.verifyInjection(tmuxSession, text);
   }
 
   private refreshLifecycleCompatibilityProjection(): void {
@@ -9637,7 +9788,7 @@ rm()  { "${shimRunner}" rm  "$@"; }
         tmuxArgs.push('--mcp-config', triageThreadline.claudeConfigPath);
       }
 
-      withSyncOp(() => execFileSync(this.config.tmuxPath, tmuxArgs, { encoding: 'utf-8' }));
+      this.runBoundedNewSession(tmuxArgs, tmuxSession, triageSessionId);
       this.retainFailedExitStatus(tmuxSession);
 
       // Increase tmux scrollback buffer for dashboard history support
@@ -10101,6 +10252,10 @@ rm()  { "${shimRunner}" rm  "$@"; }
       firstParty?: { source: string };
       /** Canonical durable delivery-ledger conversation key. */
       conversationId?: string;
+      /** Runs once the message has left the caller's hands for good: it was SUBMITTED (Enter
+       *  landed, not merely pasted), or it was durably handed to the delivery journal, which
+       *  delivers it from there. The bootstrap clears its pending-inject record here (CMT-2537). */
+      onHandedOff?: () => void;
     },
   ): boolean {
     text = this.withInboundFilesInScope(tmuxSession, text);
@@ -10119,7 +10274,7 @@ rm()  { "${shimRunner}" rm  "$@"; }
           });
         } catch { /* logging must never block a bootstrap injection */ }
       }
-      return this.rawInject(tmuxSession, text, opts.conversationId);
+      return this.rawInject(tmuxSession, text, opts.conversationId, opts.onHandedOff);
     }
 
     // ── Input Guard: Layer 1 + 1.5 (deterministic, synchronous) ──
@@ -10216,7 +10371,7 @@ rm()  { "${shimRunner}" rm  "$@"; }
     }
 
     // ── Normal injection (verified provenance or no InputGuard) ──
-    return this.rawInject(tmuxSession, text, opts?.conversationId);
+    return this.rawInject(tmuxSession, text, opts?.conversationId, opts?.onHandedOff);
   }
 
   /**
@@ -10268,14 +10423,22 @@ rm()  { "${shimRunner}" rm  "$@"; }
   injectInternalControlCommand(tmuxSession: string, conversationId: string, command: InternalControlCommand): boolean {
     if (!INTERNAL_CONTROL_COMMANDS.includes(command) || !conversationId || !this.isSessionAlive(tmuxSession)) return false;
     const framework = this.getSessionFramework(tmuxSession);
-    if (this.stageBActivation.active && framework === 'codex-cli') {
-      if (!this.trackedPhysicalEffects || !this.inboundDeliveries) return false;
+    const tracked = this.stageBActivation.active && framework === 'codex-cli';
+    if (tracked && (!this.trackedPhysicalEffects || !this.inboundDeliveries)) return false;
+    const incarnationAtAccept = this.injectionIncarnationId(tmuxSession);
+    const tmuxIdAtAccept = this.injectionSequencer().isBusy(tmuxSession) ? this.tmuxSessionIdOf(tmuxSession) : null;
+    const step = (ctx: { deferred: boolean }): { value: boolean; tail?: Promise<unknown> } => {
+      if (ctx.deferred && !this.paneStillCurrent(tmuxSession, incarnationAtAccept, tmuxIdAtAccept)) return { value: false };
+      if (!tracked) {
+        const submit = this.performTmuxInjectionEffect(tmuxSession, command, framework);
+        return { value: true, tail: submit || undefined };
+      }
       const ownerEpoch = this.ownerEpochForConversation(conversationId);
-      const result = this.trackedPhysicalEffects.controlSync({
+      const result = this.trackedPhysicalEffects!.controlSync({
         scope: tmuxSession,
         deadlineMs: Date.now() + 15_000,
         reconcile: () => {
-          this.inboundDeliveries!.reconcileInterruptedEffects();
+          if (!this.reconcileInterruptedEffectsUnlessLive()) return false;
           return !this.inboundDeliveries!.hasUnreconciledEffects(conversationId);
         },
         fence: () => this.isSessionAlive(tmuxSession)
@@ -10283,24 +10446,113 @@ rm()  { "${shimRunner}" rm  "$@"; }
           && !this.inboundDeliveries!.hasOtherActiveDispatch(conversationId, '')
           && (conversationId === tmuxSession
             || !this.inboundDeliveries!.hasOtherActiveDispatch(tmuxSession, '')),
-        effect: () => this.performTmuxInjectionEffect(tmuxSession, command, framework),
+        effect: (lease) => this.performTmuxInjectionEffect(tmuxSession, command, framework, () => lease.assertHeld()),
       });
       if (!result.ok) {
         console.error(`[SessionManager] Control injection refused for ${tmuxSession}: ${result.reason}`);
-        return false;
+        return { value: false };
       }
-      return true;
+      return {
+        value: true,
+        tail: result.status === 'submitting'
+          ? result.settled.then((settled) => {
+            if (!settled.ok) throw new Error(`control submit ended ${settled.status}: ${settled.reason}`);
+          })
+          : undefined,
+      };
+    };
+    const reportControlFailure = (err: unknown): void => this.reportDeferredPaneWriteFailure(tmuxSession, command, err);
+    // Same per-pane sequencing as message delivery, so a control command never
+    // lands between another inject's paste and its Enter (CMT-2537).
+    const run = this.injectionSequencer().run(tmuxSession, step, reportControlFailure, (accepted) => {
+      if (!accepted) reportControlFailure(new Error(`queued ${command} was refused when its turn came`));
+    });
+    if (run.mode === 'refused') return false;
+    return run.mode === 'queued' ? true : run.value;
+  }
+
+  private injectionSequencerInstance?: InjectionSequencer;
+
+  /**
+   * For a pane write that waited in the queue: is the pane still the session it was accepted
+   * for? A killed session, or one respawned under the same name (its native id rotated),
+   * must not receive a write meant for the old one (CMT-2537).
+   */
+  private paneStillCurrent(tmuxSession: string, incarnationAtAccept: string | null, tmuxIdAtAccept: string | null = null): boolean {
+    if (tmuxIdAtAccept) {
+      // The tmux session id ($N) is unique per created session: a same-name replacement differs.
+      const idNow = this.tmuxSessionIdOf(tmuxSession);
+      if (idNow !== tmuxIdAtAccept) return false;
+    } else if (!this.tmuxSessionExists(tmuxSession)) {
+      return false;
     }
-    this.performTmuxInjectionEffect(tmuxSession, command, framework);
-    return true;
+    const now = this.injectionIncarnationId(tmuxSession);
+    return !(incarnationAtAccept && now && now !== incarnationAtAccept);
+  }
+
+  /** tmux's own id for the session currently named `tmuxSession` (`$N`), or null if unknown. */
+  private tmuxSessionIdOf(tmuxSession: string): string | null {
+    try {
+      const out = withSyncOp(() => execFileSync(this.config.tmuxPath,
+        ['display-message', '-p', '-t', `=${tmuxSession}:`, '#{session_id}'],
+        { encoding: 'utf-8', timeout: 5000 })).trim();
+      return /^\$\d+$/.test(out) ? out : null;
+    } catch {
+      return null; // @silent-fallback-ok: unknown id → callers fall back to the name and the native-id check
+    }
+  }
+
+  /** A pane write the caller was already told succeeded did not land (CMT-2537): log it and put
+   *  it on the degradation feed, the same place message-delivery failures go. */
+  private reportDeferredPaneWriteFailure(tmuxSession: string, label: string, err: unknown): void {
+    const errMsg = err instanceof Error ? err.message : String(err);
+    console.error(`[SessionManager] Deferred pane write (${label}) into ${tmuxSession} failed: ${errMsg}`);
+    DegradationReporter.getInstance().report({
+      feature: 'SessionManager.paneWrite',
+      primary: `Deliver ${label} to the session after its in-flight message submits`,
+      fallback: 'The write was dropped after the caller had been told it was accepted',
+      reason: `Deferred ${label} failed: ${errMsg}`,
+      impact: `A ${label} accepted for ${tmuxSession} did not reach it`,
+    });
+  }
+
+  /** Give accepted-but-queued pane writes a bounded chance to submit before shutdown. */
+  async drainPaneWrites(timeoutMs: number): Promise<void> {
+    // Close first: from here on every pane write is refused (its caller keeps the message), so
+    // nothing can be pasted with an Enter that process exit would kill. Then let what was
+    // already accepted finish.
+    this.injectionSequencer().close();
+    const left = await this.injectionSequencer().drainAll(timeoutMs);
+    if (left.length > 0) {
+      console.error(`[SessionManager] Shutdown: pane writes still pending after ${timeoutMs} ms for ${left.join(', ')}; they are not submitted.`);
+      DegradationReporter.getInstance().report({
+        feature: 'SessionManager.drainPaneWrites',
+        primary: 'Submit every accepted message before the server stops',
+        fallback: 'Messages still queued at shutdown are dropped',
+        reason: `Pane queues still busy at the shutdown deadline: ${left.length}`,
+        impact: 'A message accepted in the last seconds before a restart may not have reached its session',
+      });
+    }
+  }
+
+  /** The per-pane FIFO every tmux effect goes through. Lazy so narrow test harnesses
+   *  built without the constructor still get one. */
+  private injectionSequencer(): InjectionSequencer {
+    return (this.injectionSequencerInstance ??= new InjectionSequencer());
   }
 
   /**
    * Raw tmux send-keys injection. No validation — just sends text to the session.
    * Used by injectMessage after provenance checks pass.
    */
-  private rawInject(tmuxSession: string, text: string, authoritativeConversationId?: string): boolean {
+  private rawInject(tmuxSession: string, text: string, authoritativeConversationId?: string, onHandedOff?: () => void): boolean {
     if (this.confinedWriteRefused(tmuxSession, 'text')) return false;
+    // Shutting down (CMT-2537): refuse before anything is journaled, so the sender keeps sole
+    // custody and a retry after restart can never race a journal row delivering the same text.
+    if (this.injectionSequencer().isClosed()) {
+      console.error(`[SessionManager] Injection into ${tmuxSession} refused: the server is shutting down; the message stays with its sender.`);
+      return false;
+    }
     // Strip any EMBEDDED bracketed-paste markers from the prompt content before
     // we wrap it in our own \x1b[200~…\x1b[201~ (june15-headless-spawn-reroute,
     // PR2 finding S2). A job/A2A prompt containing a literal \x1b[201~ would
@@ -10342,6 +10594,14 @@ rm()  { "${shimRunner}" rm  "$@"; }
     const conversationId = authoritativeConversationId
       ?? String(this.getTopicBinding(tmuxSession)?.topicId ?? tmuxSession);
     let delivery: ReturnType<InboundDeliveryStore['prepare']> | null = null;
+    let handedOffDone = false;
+    const handedOff = (): void => {
+      if (handedOffDone || !onHandedOff) return;
+      handedOffDone = true;
+      try { onHandedOff(); } catch (err) {
+        console.error(`[SessionManager] onHandedOff callback failed for ${tmuxSession}: ${err instanceof Error ? err.message : String(err)}`);
+      }
+    };
     // Stage B's acceptance authority is the Codex rollout adapter. Other
     // frameworks have no matching transcript observer, so journaling them here
     // would create permanently-dispatched rows that can only age into false
@@ -10381,6 +10641,17 @@ rm()  { "${shimRunner}" rm  "$@"; }
           // an unconsumed physical dispatch. The monitor drains this prepared
           // row after the predecessor reaches a terminal response.
           this.refreshLifecycleCompatibilityProjection();
+          handedOff(); // custody is the durable journal row now
+          return true;
+        }
+        if (!preRolloutBootstrap && (this.injectionSequencer().isBusy(tmuxSession)
+          || this.hasEarlierDrainablePrepared(delivery))) {
+          // The pane is mid-submit, or an older message of this conversation is still waiting
+          // for the drain (CMT-2537). Custody is durable as a `prepared` row; the prepared-FIFO
+          // drain dispatches rows in order once the pane is free and binds the rollout baseline
+          // at dispatch time. Dispatching this one now could overtake the older one.
+          this.refreshLifecycleCompatibilityProjection();
+          handedOff();
           return true;
         }
         if (!preRolloutBootstrap && !this.inboundDeliveries.bindRolloutBaseline(
@@ -10398,92 +10669,191 @@ rm()  { "${shimRunner}" rm  "$@"; }
         return false;
       }
     }
-    try {
-      if (delivery) {
-        const ownerMachineId = delivery.ownerMachineId;
-        const ownerEpoch = delivery.ownerEpoch;
-        const result = this.trackedPhysicalEffects!.dispatchSync({
-          scope: tmuxSession, conversationId, deliveryId: delivery.deliveryId,
-          deadlineMs: Date.now() + 15_000,
-          reconcile: () => {
-            this.inboundDeliveries!.reconcileInterruptedEffects();
-            return !this.inboundDeliveries!.hasUnreconciledEffects(conversationId);
-          },
-          fence: () => this.inboundDeliveries!.ownsLiveDelivery(
-            conversationId, delivery!.deliveryId, ownerMachineId, ownerEpoch,
-          ) && this.localMachineId() === ownerMachineId
-            && this.ownerEpochForConversation(conversationId) === ownerEpoch,
-          effect: () => this.performTmuxInjectionEffect(tmuxSession, text, framework),
-        });
-        if (!result.ok) {
-          this.refreshLifecycleCompatibilityProjection();
-          console.error(`[SessionManager] Tracked injection refused for ${tmuxSession}: ${result.reason}`);
-          return false;
-        }
-        this.refreshLifecycleCompatibilityProjection();
-      } else {
-        this.performTmuxInjectionEffect(tmuxSession, text, framework);
-      }
+    // Every pane effect runs through the per-session sequencer: the paste is
+    // synchronous, the submit is awaited, and a second inject into the same
+    // pane waits until the first one's Enter has landed (CMT-2537).
+    const trackedDelivery = delivery;
+    const afterSubmit = (): void => {
+      // The message is submitted: record the hand-off FIRST, so a failure in the bookkeeping
+      // below can never leave the bootstrap's pending record behind to be replayed (CMT-2537).
+      handedOff();
+      try {
         // Track the just-injected message so the persistent StuckInputSentinel
         // can recover it if it strands at the prompt. This is the durable-across-
         // turn backstop for codex specifically: codex holds a busy-delivery as an
         // unsubmitted draft and does NOT auto-submit it when the turn ends, and a
         // long codex turn far outlasts verifyInjection's 6.5s in-process window.
-      if (framework === 'codex-cli') {
-        this.recordStrandedDraftMarker(tmuxSession, text, framework, delivery?.deliveryId, conversationId);
-      }
+        if (framework === 'codex-cli') {
+          this.recordStrandedDraftMarker(tmuxSession, text, framework, trackedDelivery?.deliveryId, conversationId);
+        }
         // Verify Enter actually submitted — on fresh Claude Code TUIs (v2.1.105+)
         // the Enter after bracketed-paste-end is occasionally eaten, leaving the
         // text sitting in the input box unsubmitted. verifyInjection captures the
         // pane after a short delay and sends one extra Enter if the marker text
-        // is still visible at the ❯ (or codex `›`) prompt.
-      this.verifyInjection(tmuxSession, text);
-      return true;
-    } catch (err) {
-        const errMsg = err instanceof Error ? err.message : String(err);
-        console.error(`[SessionManager] Failed to inject message into ${tmuxSession}: ${errMsg}`);
-        // Once dispatch-started is durable, any thrown tmux error may have
-        // happened after a partial paste or submit. Preserve uncertainty and
-        // never blindly repeat the body inside this call.
-        DegradationReporter.getInstance().report({
-          feature: 'SessionManager.injectMessage',
-          primary: 'Inject Telegram message into tmux session',
-          fallback: 'Message delivery failed — caller notified for user-facing error relay',
-          reason: `Failed to inject message: ${errMsg}`,
-          impact: 'User message not delivered to session',
+        // is still visible at the ❯ (or codex `›`) prompt. It starts after the
+        // submit, so its schedule is measured from the Enter, as it always was.
+        this.verifyInjection(tmuxSession, text);
+      } catch (err) {
+        console.error(`[SessionManager] Post-submit bookkeeping failed for ${tmuxSession}: ${err instanceof Error ? err.message : String(err)}`);
+      }
+    };
+    const paneReplaced = new Error('the session ended or was respawned while this message waited for the pane');
+    const incarnationAtAccept = this.injectionIncarnationId(tmuxSession);
+    const tmuxIdAtAccept = this.injectionSequencer().isBusy(tmuxSession) ? this.tmuxSessionIdOf(tmuxSession) : null;
+    const step = (ctx: { deferred: boolean }): { value: boolean; tail?: Promise<unknown> } => {
+      if (ctx.deferred && !this.paneStillCurrent(tmuxSession, incarnationAtAccept, tmuxIdAtAccept)) {
+        if (trackedDelivery) {
+          // Never let the drain deliver it into whatever session now has this name; the
+          // pending-inject record (not cleared) stays the single recovery path.
+          this.inboundDeliveries?.transition(conversationId, trackedDelivery.deliveryId, 'prepared', 'dispatch-failed');
+          this.refreshLifecycleCompatibilityProjection();
+        }
+        throw paneReplaced;
+      }
+      if (trackedDelivery) {
+        const ownerMachineId = trackedDelivery.ownerMachineId;
+        const ownerEpoch = trackedDelivery.ownerEpoch;
+        const result = this.trackedPhysicalEffects!.dispatchSync({
+          scope: tmuxSession, conversationId, deliveryId: trackedDelivery.deliveryId,
+          deadlineMs: Date.now() + 15_000,
+          reconcile: () => {
+            if (!this.reconcileInterruptedEffectsUnlessLive()) return false;
+            return !this.inboundDeliveries!.hasUnreconciledEffects(conversationId);
+          },
+          fence: () => this.inboundDeliveries!.ownsLiveDelivery(
+            conversationId, trackedDelivery.deliveryId, ownerMachineId, ownerEpoch,
+          ) && this.localMachineId() === ownerMachineId
+            && this.ownerEpochForConversation(conversationId) === ownerEpoch,
+          effect: (lease) => this.performTmuxInjectionEffect(tmuxSession, text, framework, () => lease.assertHeld()),
         });
+        // Bookkeeping must never free the pane while a submit is still scheduled: a throwing
+        // refresh is logged, and the tail below is still handed to the sequencer.
+        try { this.refreshLifecycleCompatibilityProjection(); } catch (err) {
+          console.error(`[SessionManager] Lifecycle projection refresh failed after dispatch to ${tmuxSession}: ${err instanceof Error ? err.message : String(err)}`);
+        }
+        if (!result.ok) {
+          console.error(`[SessionManager] Tracked injection refused for ${tmuxSession}: ${result.reason}`);
+          return { value: false };
+        }
+        if (result.status === 'submitting') {
+          return {
+            value: true,
+            tail: result.settled.then((settled) => {
+              try { this.refreshLifecycleCompatibilityProjection(); } catch (err) {
+                console.error(`[SessionManager] Lifecycle projection refresh failed after submit to ${tmuxSession}: ${err instanceof Error ? err.message : String(err)}`);
+              }
+              if (!settled.ok) {
+                throw new Error(`tracked submit ended ${settled.status}: ${settled.reason}`);
+              }
+              afterSubmit();
+            }),
+          };
+        }
+        afterSubmit();
+        return { value: true };
+      }
+      const submit = this.performTmuxInjectionEffect(tmuxSession, text, framework);
+      if (submit) return { value: true, tail: submit.then(afterSubmit) };
+      afterSubmit();
+      return { value: true };
+    };
+    const reportInjectFailure = (err: unknown): void => {
+      // A failed tmux send-keys command can carry the user's full message in the error.
+      // Keep only fixed failure kinds and exit values in logs and degradation reports.
+      const errMsg = err === paneReplaced
+        ? paneReplaced.message
+        : `${describeTmuxFailure(classifyTmuxFailure(err))}${formatExitValues(safeErrorDetail(err))}`;
+      console.error(`[SessionManager] Failed to inject message into ${tmuxSession}: ${errMsg}`);
+      // Once dispatch-started is durable, any thrown tmux error may have
+      // happened after a partial paste or submit. Preserve uncertainty and
+      // never blindly repeat the body inside this call.
+      DegradationReporter.getInstance().report({
+        feature: 'SessionManager.injectMessage',
+        primary: 'Inject Telegram message into tmux session',
+        fallback: 'Message delivery failed — caller notified for user-facing error relay',
+        reason: `Failed to inject message: ${errMsg}`,
+        impact: 'User message not delivered to session',
+      });
+    };
+    try {
+      const run = this.injectionSequencer().run(tmuxSession, step, reportInjectFailure, (accepted) => {
+        if (!accepted) reportInjectFailure(new Error('queued injection was refused when its turn came (see the refusal logged above)'));
+      });
+      if (run.mode === 'refused') {
+        console.error(`[SessionManager] Injection into ${tmuxSession} refused: ${run.reason === 'shutting-down'
+          ? 'the server is shutting down; the message stays with its sender'
+          : 'the pane already has a full queue of messages waiting to submit'}.`);
+        return false;
+      }
+      // Queued behind an in-flight submit to the same pane: accepted (held in memory, in
+      // arrival order, drained on shutdown); a later failure is reported, not returned.
+      return run.mode === 'queued' ? true : run.value;
+    } catch (err) {
+      reportInjectFailure(err);
       return false;
     }
   }
 
-  /** The sole tmux mutation body; Stage B calls it only while holding the physical-effect lease. */
-  private performTmuxInjectionEffect(tmuxSession: string, text: string, framework: string | null): void {
+  /**
+   * The sole tmux mutation body; Stage B calls it only while holding the physical-effect lease.
+   *
+   * The typing/paste runs synchronously (a failure throws to the caller). When the submit needs
+   * a wait (post-paste settle, or Codex's gap between its two Enters) the wait is an awaited
+   * timer, never a synchronous sleep on the server thread (CMT-2537), and the method returns the
+   * promise for that submit. Callers keep the pane exclusive until it settles: the injection
+   * sequencer for every path, plus the physical-effect lease for tracked Codex deliveries.
+   */
+  private performTmuxInjectionEffect(
+    tmuxSession: string, text: string, framework: string | null,
+    /** Called immediately before every key pressed after an await; a throw stops the remaining keys.
+     *  Tracked callers pass the lease's assertHeld so a lost lease never sends another key. */
+    beforeDelayedKey?: () => void,
+  ): void | Promise<void> {
     // D3 (docs/specs/confined-spawn-subscription-reroute.md): the real text chokepoint. A confined
     // session takes text from no Instar writer (prompt delivery, control commands, retries).
     if (this.confinedWriteRefused(tmuxSession, 'text')) return;
     text = this.guardConfinedToolsText(tmuxSession, text);
     const exactTarget = `=${tmuxSession}:`;
-    const postPasteDelaySec = framework === 'codex-cli' ? '1.5' : '0.5';
+    const postPasteDelayMs = framework === 'codex-cli' ? 1500 : 500;
     const enterPresses = framework === 'codex-cli' ? 2 : 1;
+    let enterTarget = exactTarget;
+    const pressEnter = (): void => {
+      withSyncOp(() => execFileSync(this.config.tmuxPath, ['send-keys', '-t', enterTarget, 'Enter'], { encoding: 'utf-8', timeout: 5000 }));
+    };
     // SEC-137: a tab typed key-by-key can trigger completion; send it inside a paste instead.
-    if (text.includes('\n') || text.includes('\t')) {
+    const pasted = text.includes('\n') || text.includes('\t');
+    if (pasted) {
       withSyncOp(() => execFileSync(this.config.tmuxPath, ['send-keys', '-t', exactTarget, '\x1b[200~'], { encoding: 'utf-8', timeout: 5000 }));
       for (const chunk of chunkLiteralForTmux(text)) {
         withSyncOp(() => execFileSync(this.config.tmuxPath, buildLiteralSendArgs(exactTarget, chunk), { encoding: 'utf-8', timeout: 10000 }));
       }
       withSyncOp(() => execFileSync(this.config.tmuxPath, ['send-keys', '-t', exactTarget, '\x1b[201~'], { encoding: 'utf-8', timeout: 5000 }));
-      withSyncOp(() => execFileSync('/bin/sleep', [postPasteDelaySec], { timeout: 4000 }));
     } else {
       for (const chunk of chunkLiteralForTmux(text)) {
         withSyncOp(() => execFileSync(this.config.tmuxPath, buildLiteralSendArgs(exactTarget, chunk), { encoding: 'utf-8', timeout: 10000 }));
       }
     }
-    for (let i = 0; i < enterPresses; i++) {
-      withSyncOp(() => execFileSync(this.config.tmuxPath, ['send-keys', '-t', exactTarget, 'Enter'], { encoding: 'utf-8', timeout: 5000 }));
-      if (i < enterPresses - 1) {
-        try { withSyncOp(() => execFileSync('/bin/sleep', ['0.3'], { timeout: 2000 })); } catch { /* @silent-fallback-ok */ }
-      }
+    // A single-line Claude message needs no wait: submit now, exactly as before.
+    if (!pasted && enterPresses === 1) {
+      pressEnter();
+      return;
     }
+    // A delayed Enter must reach the session that got the paste, never a same-name replacement
+    // created during the wait: target tmux's own session id ($N) when it can be read (CMT-2537).
+    const pastedSessionId = this.tmuxSessionIdOf(tmuxSession);
+    if (pastedSessionId) enterTarget = `${pastedSessionId}:`;
+    // Typed (not pasted) text needs no settle wait, so its first Enter is pressed now, in the
+    // synchronous part: a failure still reaches the caller as false, as before.
+    let firstEnterDone = false;
+    if (!pasted) { pressEnter(); firstEnterDone = true; }
+    return (async () => {
+      if (pasted) await injectionDelay(postPasteDelayMs);
+      for (let i = firstEnterDone ? 1 : 0; i < enterPresses; i++) {
+        if (i > 0) await injectionDelay(300);
+        beforeDelayedKey?.();
+        pressEnter();
+      }
+    })();
   }
 
   /**
@@ -10534,6 +10904,9 @@ rm()  { "${shimRunner}" rm  "$@"; }
     const verifyOnlyIdx = markerCheckSchedule.length - 1;
     let recoveryFiredOnce = false;
     let recoveryRefusedOnce = false;
+    // A rung refused only because a newer message is mid-submit on the pane is re-run, not
+    // spent (CMT-2537). Bounded by the ladder length so a pane that stays busy still ends.
+    let transientRechecks = 0;
 
     // ── The ladder is scoped to ONE incarnation (2026-10-21) ──
     // The marker is text and the target is a tmux NAME, and both survive a
@@ -10624,7 +10997,15 @@ rm()  { "${shimRunner}" rm  "$@"; }
         // while the operator's message sat at the prompt (indra, 2026-10-20).
         const fired = this.fireStuckInputRecovery(tmuxSession, attempt);
         if (fired.status === 'refused') {
-          if (!recoveryRefusedOnce) {
+          // A newer inject is mid-submit on this pane; its Enter is about to land.
+          // Not a failure: keep polling without reporting one (CMT-2537).
+          const transient = fired.reason === 'injection-in-flight' || fired.reason === 'shutting-down';
+          if (transient && transientRechecks < markerCheckSchedule.length) {
+            transientRechecks += 1;
+            setTimeout(() => runCheck(attempt), 500);
+            return;
+          }
+          if (!recoveryRefusedOnce && !transient) {
             recoveryRefusedOnce = true;
             console.warn(`[SessionManager] Injection stuck in "${tmuxSession}" and recovery was REFUSED (${fired.reason ?? 'no reason given'}) — marker "${marker.slice(0, 30)}…" is still at the prompt and no key was sent. The message is NOT delivered.`);
             DegradationReporter.getInstance().report({
@@ -10846,32 +11227,60 @@ rm()  { "${shimRunner}" rm  "$@"; }
     // Keep the fence wherever the evidence exists; where it structurally cannot
     // exist, fall through to the pre-Stage-B best-effort keypress — the same
     // untracked path this session's own injection still takes.
+    // A message submit is still in flight on this pane (CMT-2537): its own
+    // Enter is about to land, and a recovery key now could split it. No key is
+    // sent; both callers treat a refusal as transient and ask again.
+    if (this.injectionSequencer().isBusy(tmuxSession)) {
+      return { status: 'refused', reason: 'injection-in-flight' };
+    }
+    const reportKeyTailFailure = (err: unknown): void => {
+      console.error(`[SessionManager] fireStuckInputRecovery second Enter for "${tmuxSession}" attempt ${attempt} failed: ${err instanceof Error ? err.message : String(err)}`);
+    };
     if (this.stageBActivation.active && deliveryId) {
       if (!this.inboundDeliveries || !this.trackedPhysicalEffects) {
         return { status: 'refused', reason: 'missing-durable-delivery-evidence' };
       }
       const delivery = this.inboundDeliveries.get(conversationId, deliveryId);
       if (!delivery) return { status: 'refused', reason: 'missing-durable-delivery-evidence' };
-      const result = this.trackedPhysicalEffects.keyAttemptSync({
-        scope: tmuxSession, conversationId, deliveryId, attemptIndex: attempt,
-        deadlineMs: Date.now() + 8_000,
-        reconcile: () => {
-          this.inboundDeliveries!.reconcileInterruptedEffects();
-          return !this.inboundDeliveries!.hasUnreconciledEffects(conversationId);
-        },
-        fence: () => this.inboundDeliveries!.ownsLiveDelivery(
-          conversationId, deliveryId, delivery.ownerMachineId, delivery.ownerEpoch,
-        ) && this.localMachineId() === delivery.ownerMachineId
-          && this.ownerEpochForConversation(conversationId) === delivery.ownerEpoch,
-        effect: () => this.performStuckInputKeyEffect(target, tmuxPath, attempt),
-      });
+      const tracked = this.trackedPhysicalEffects;
+      const run = this.injectionSequencer().run(tmuxSession, () => {
+        const keyResult = tracked.keyAttemptSync({
+          scope: tmuxSession, conversationId, deliveryId, attemptIndex: attempt,
+          deadlineMs: Date.now() + 8_000,
+          reconcile: () => {
+            if (!this.reconcileInterruptedEffectsUnlessLive()) return false;
+            return !this.inboundDeliveries!.hasUnreconciledEffects(conversationId);
+          },
+          fence: () => this.inboundDeliveries!.ownsLiveDelivery(
+            conversationId, deliveryId, delivery.ownerMachineId, delivery.ownerEpoch,
+          ) && this.localMachineId() === delivery.ownerMachineId
+            && this.ownerEpochForConversation(conversationId) === delivery.ownerEpoch,
+          effect: (lease) => this.performStuckInputKeyEffect(target, tmuxPath, attempt, () => lease.assertHeld()),
+        });
+        return {
+          value: keyResult,
+          tail: keyResult.ok && keyResult.status === 'submitting'
+            ? keyResult.settled.then((settled) => {
+              if (!settled.ok) throw new Error(`recovery key ended ${settled.status}: ${settled.reason}`);
+            })
+            : undefined,
+        };
+      }, reportKeyTailFailure);
+      // isBusy was false above and nothing ran in between, so this ran now.
+      if (run.mode !== 'now') return { status: 'refused', reason: 'injection-in-flight' };
+      const result = run.value;
       if (result.ok) return { status: 'attempted' };
       return result.status === 'effect-unknown'
         ? { status: 'effect-unknown', reason: result.reason }
         : { status: 'refused', reason: result.reason };
     }
     try {
-      this.performStuckInputKeyEffect(target, tmuxPath, attempt);
+      const run = this.injectionSequencer().run(tmuxSession, () => {
+        const submit = this.performStuckInputKeyEffect(target, tmuxPath, attempt);
+        return { value: undefined, tail: submit || undefined };
+      }, reportKeyTailFailure);
+      if (run.mode === 'refused') return { status: 'refused', reason: run.reason };
+      if (run.mode === 'queued') return { status: 'refused', reason: 'injection-in-flight' };
       return { status: 'attempted' };
     } catch (err) {
       console.error(`[SessionManager] fireStuckInputRecovery error for "${tmuxSession}" attempt ${attempt}: ${err instanceof Error ? err.message : err}`);
@@ -10879,7 +11288,7 @@ rm()  { "${shimRunner}" rm  "$@"; }
     }
   }
 
-  private performStuckInputKeyEffect(target: string, tmuxPath: string, attempt: number): void {
+  private performStuckInputKeyEffect(target: string, tmuxPath: string, attempt: number, beforeDelayedKey?: () => void): void | Promise<void> {
     // D3: the stuck-input recovery keys are raw sends; a confined session takes none of them.
     if (this.confinedWriteRefused(target.replace(/^=/, '').replace(/:$/, ''), 'stuck-input recovery key')) return;
     if (attempt === 0 || attempt === 1) {
@@ -10887,9 +11296,16 @@ rm()  { "${shimRunner}" rm  "$@"; }
     } else if (attempt === 2) {
       withSyncOp(() => execFileSync(tmuxPath, ['send-keys', '-t', target, 'C-m'], { encoding: 'utf-8', timeout: 5000 }));
     } else {
+      // Enter, a 150 ms awaited gap (never a synchronous sleep; CMT-2537), Enter. The second Enter
+      // targets tmux's own session id so a same-name replacement never receives it.
       withSyncOp(() => execFileSync(tmuxPath, ['send-keys', '-t', target, 'Enter'], { encoding: 'utf-8', timeout: 5000 }));
-      try { withSyncOp(() => execFileSync('/bin/sleep', ['0.15'], { timeout: 1000 })); } catch { /* @silent-fallback-ok */ }
-      withSyncOp(() => execFileSync(tmuxPath, ['send-keys', '-t', target, 'Enter'], { encoding: 'utf-8', timeout: 5000 }));
+      const sessionId = this.tmuxSessionIdOf(target.replace(/^=/, '').replace(/:$/, ''));
+      const secondTarget = sessionId ? `${sessionId}:` : target;
+      return (async () => {
+        await injectionDelay(150);
+        beforeDelayedKey?.();
+        withSyncOp(() => execFileSync(tmuxPath, ['send-keys', '-t', secondTarget, 'Enter'], { encoding: 'utf-8', timeout: 5000 }));
+      })();
     }
   }
 
@@ -10975,6 +11391,8 @@ rm()  { "${shimRunner}" rm  "$@"; }
       // D3: a confined session's only answerer is its startup driver (exact-match frames); this
       // generic auto-accept never presses a key in one. Readiness stays false; the driver decides.
       if (this.confinedWriteRefused(tmuxSession, 'consent auto-accept keys')) return false;
+      // Never press keys into a pane mid-submit (CMT-2537); the next readiness poll retries.
+      if (this.injectionSequencer().isBusy(tmuxSession)) return false;
       console.log(`[SessionManager] Consent dialog detected in "${tmuxSession}" — auto-accepting`);
       try {
         // Press Down to select "Yes, I accept", then Enter to confirm

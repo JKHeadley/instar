@@ -41,6 +41,7 @@ const LONG_LIVED_STORES = [
   'src/core/GraphWitnessService.ts',
   'src/core/StopGateDb.ts',
   'src/core/FeatureRegistry.ts',
+  'src/core/MomentumRolloutLookup.ts',
   'src/providers/uxConfirm/PreferenceStore.ts',
   'src/threadline/SpawnLedger.ts',
   'src/threadline/relay/RegistryStore.ts',

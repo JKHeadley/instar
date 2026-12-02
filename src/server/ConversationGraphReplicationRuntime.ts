@@ -85,6 +85,8 @@ export interface ConversationGraphReplicationRuntimeOptions {
  instanceLock:SingleInstanceLock;endpointResolver:PeerEndpointResolver;journal:CoherenceJournal;
  registry:ReplicatedKindRegistry;peerStreams:ReplicatedPeerStreamReader;clock:HybridLogicalClock;
  droppedOrigins:DroppedOriginRegistry;conflictStore:ConflictStore;
+ /** The operator's extra https host suffixes for credential-bearing peer calls (multiMachine.peerUrlAllowlist), read per call. */
+ peerUrlAllowlist?():readonly string[]|undefined;
 }
 function key(value:string):crypto.KeyObject{return value.includes('BEGIN PUBLIC KEY')?crypto.createPublicKey(value):crypto.createPublicKey({key:Buffer.from(value,'base64'),format:'der',type:'spki'});}
 function sameKey(a:string,b:string):boolean{try{return key(a).export({format:'der',type:'spki'}).equals(key(b).export({format:'der',type:'spki'}));}catch{/* @silent-fallback-ok: invalid public-key encoding is a failed identity equality predicate, never a replacement identity. */return false;}}
@@ -753,7 +755,7 @@ export class ConversationGraphReplicationRuntime {
   const value={v:1 as const,agentId:this.config.agentId,membershipHash:canonicalHash(this.config.membership),sender:this.machineId,target:machineId,
    action,requestId:crypto.randomBytes(16).toString('hex'),issuedAt:new Date().toISOString(),body:wireBody};
   const request={...value,signature:signGraphRecord(REQUEST_DOMAIN,value,this.signingKey)};const member=this.config.membership.members.find(row=>row.machineId===machineId)!;
-  for(const endpoint of endpoints){try{if(!isPeerUrlAllowedForCredentials({url:endpoint.url,kind:endpoint.kind}).ok)continue;const url=new URL(endpoint.url);if(url.username||url.password||url.search||url.hash)continue;
+  for(const endpoint of endpoints){try{if(!isPeerUrlAllowedForCredentials({url:endpoint.url,kind:endpoint.kind},this.options.peerUrlAllowlist?.()).ok)continue;const url=new URL(endpoint.url);if(url.username||url.password||url.search||url.hash)continue;
     const response=await fetch(new URL(PREFIX+'/replicate',url.origin),{method:'POST',headers:{Authorization:`Bearer ${this.config.peerBearerToken}`,'Content-Type':'application/json'},
      body:canonicalJson(request),signal:AbortSignal.timeout(5000),redirect:'error'});if(!response.ok)continue;
     const reader=response.body?.getReader();if(!reader)continue;let total=0;const chunks:Uint8Array[]=[];for(;;){const next=await reader.read();if(next.done)break;total+=next.value.byteLength;if(total>MAX_BYTES){await reader.cancel();throw new Error('graph-peer-response-too-large');}chunks.push(next.value);}

@@ -1,0 +1,23 @@
+{
+  "version": 2,
+  "slug": "init-tunnel-off-disposable",
+  "sessionId": "unknown",
+  "timestamp": "2026-11-29T22:34:37.111Z",
+  "artifactPath": "upgrades/side-effects/init-tunnel-off-disposable.md",
+  "artifactSha256": "4e61729d71d64a896ed40939ee252fbf624481f131c464d5cc8e53ad485b172e",
+  "coveredFiles": [
+    "docs/specs/init-tunnel-off-disposable.eli16.md",
+    "src/core/ThrowawayAgentGuard.ts",
+    "tests/unit/ThrowawayAgentGuard.test.ts",
+    "tests/unit/init-disposable-tunnel-off.test.ts",
+    "upgrades/next/init-tunnel-off-disposable.md",
+    "upgrades/side-effects/init-tunnel-off-disposable.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Small safety-default change: a newly created disposable agent (temp folder, expiry record, test-deploys, test-as-self home) starts with its public tunnel off. It removes exposure and adds no decision authority; existing agents and --keep are unchanged, and a revert restores the old default.",
+  "eli16Path": "docs/specs/init-tunnel-off-disposable.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/init-tunnel-off-disposable.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

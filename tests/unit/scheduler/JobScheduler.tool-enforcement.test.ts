@@ -212,8 +212,10 @@ describe('scheduler wiring: confinedTools reaches the launch and the record (EVO
 
   it('an explicit switch overrides the development-agent default both ways', async () => {
     writeConfig({ developmentAgent: false, jobs: { toolAllowlistEnforcement: { enabled: true } } });
+    fs.utimesSync(path.join(stateDir, 'config.json'), 946684800, 946684800);
     expect((await trigger(agentmd({ slug: 'f1', origin: 'user', frontmatter: { toolAllowlist: ['Read', 'Grep'] } })))?.confinedTools).toEqual(['Read', 'Grep']);
     writeConfig({ developmentAgent: true, jobs: { toolAllowlistEnforcement: { enabled: false } } });
+    fs.utimesSync(path.join(stateDir, 'config.json'), 946684800, 946684800);
     expect((await trigger(agentmd({ slug: 'f2', origin: 'user', frontmatter: { toolAllowlist: ['Read', 'Grep'] } })))?.confinedTools).toBeUndefined();
   });
 

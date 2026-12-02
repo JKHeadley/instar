@@ -1,0 +1,20 @@
+{
+  "version": 2,
+  "slug": "restore-claude-core-headroom",
+  "sessionId": "unknown",
+  "timestamp": "2026-12-02T02:45:30.034Z",
+  "artifactPath": "upgrades/side-effects/restore-claude-core-headroom.md",
+  "artifactSha256": "0d0a492f426d9afd0f805f139e605a04a7a9c7ebe0ece5fd564cd154ac66b7c5",
+  "coveredFiles": [
+    "docs/specs/restore-claude-core-headroom.eli16.md",
+    "src/scaffold/templates.ts",
+    "upgrades/side-effects/restore-claude-core-headroom.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Reorders one instruction based on independent feedback; no runtime path changes",
+  "eli16Path": "docs/specs/restore-claude-core-headroom.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/restore-claude-core-headroom.md",
+  "secondPass": "not-required",
+  "reviewerConcurred": null
+}
