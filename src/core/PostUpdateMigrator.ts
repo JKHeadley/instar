@@ -1235,9 +1235,9 @@ export function EXTERNAL_HOG_CLAUDEMD_SECTION(port: number): string {
 
 A watcher that surfaces any sustained EXTERNAL CPU hog (broad observability) and AUTO-KILLS exactly one narrow class — orphaned Electron editor extension-host wrappers (the 2026-07-03 VS Code MongoDB-extension zombie that pinned ~2.2 cores for ~24h). Intelligence decides kill/leave/alert WITHIN a mechanical veto-only safety floor; a kill fires iff \`floor_pass && classifier==='kill'\` — the model can only ever SPARE, never widen the target set. Ships **dev-gated dark on the fleet, watch-only dryRun on a dev agent** (\`monitoring.externalHogSentinel.enabled\` OMITTED → resolveDevAgentGate; \`dryRun:true\` is the kill-safety canary). Nothing is killed until a deliberate **PIN-gated arm** — and even then only that one class.
 - **Status** (Registry First — read it, never guess): \`curl -H "Authorization: Bearer $AUTH" http://localhost:${port}/external-hog\` → \`{ status: { effectiveState, samplerDead, recentOutcomes, ... }, arm: { armed, armEpoch, armedClasses, ... } }\`. 503 when dark (fleet).
-- **Arm the live kill (PIN-gated — a Bearer token CANNOT arm a real kill; Know Your Principal):** \`curl -X POST http://localhost:${port}/external-hog/arm -H 'Content-Type: application/json' -d '{"pin":"<dashboard PIN>"}'\`. Writes a durable armed marker binding the operator PIN to the CURRENT allowlist-class content-hashes; a matcher change forces a re-arm. NEVER ask the user to paste the PIN into chat — point them at the dashboard.
+- **Arm the live kill (PIN-gated — a Bearer token CANNOT arm a real kill; Know Your Principal):** \`curl -X POST http://localhost:${port}/external-hog/arm -H 'Content-Type: application/json' -d '{"pin":"<dashboard PIN>"}'\`. Writes a durable armed marker binding the operator PIN to the CURRENT allowlist-class content-hashes; a matcher change forces a re-arm. No dashboard screen arms it yet, so never send the user to one; NEVER ask the user to paste the PIN into chat.
 - **Disarm (return to watch-only, Bearer — the safe direction):** \`curl -X POST -H "Authorization: Bearer $AUTH" http://localhost:${port}/external-hog/disarm\`. A disarm can NEVER be silently un-done (epoch monotonicity — returning to live-kill needs a fresh PIN arm).
-- **When to use** (PROACTIVE): user asks "what's pinning my CPU / is anything a runaway?" → \`GET /external-hog\` (\`recentOutcomes\` lists sustained hogs, killed or left-alive). "why did an editor helper get killed?" → it was an armed, orphaned (owner editor dead), sustained editor-exthost zombie the floor + the model both cleared. "why is it only watching?" → it ships watch-only; a real kill needs your PIN arm. On the fleet the routes 503 (dark) — say so honestly.
+- **When to use** (PROACTIVE): user asks "what's pinning my CPU / is anything a runaway?" → \`GET /external-hog\` (\`recentOutcomes\` lists sustained hogs, killed or left-alive). "why did an editor helper get killed?" → it was an armed, orphaned (owner editor dead), sustained editor-exthost zombie the floor + the model both cleared. "why is it only watching?" → it ships watch-only; a real kill needs a PIN arm and no screen offers that arm yet; read \`arm.armed\` from the status call before saying whether it is armed. On the fleet the routes 503 (dark) — say so honestly.
 - **Safety:** kill-SAFETY is carried entirely by the deterministic floor (same-uid non-root, orphaned-owner, launchctl-unmanaged, sustained N-window CPU, code-defined allowlist class, kill-time CPU re-confirm); the model carries EFFECTIVENESS. Spec: \`docs/specs/external-hog-zombie-autokill-sentinel.md\`.\n`;
 }
 
@@ -3388,6 +3388,28 @@ export class PostUpdateMigrator {
     return result;
   }
 
+  /**
+   * One Decision Card D-032: `.instar/context/safety.md` is written once by
+   * ContextHierarchy and never overwritten. Its level-1 line told the agent to
+   * ask the user before a blocked command, but no reply lifts that block.
+   * Replace the whole stock line in place (any line ending, or end of file);
+   * a quoted copy is left alone. Runs on its own, so an agent without a
+   * CLAUDE.md (Codex-only) still gets it, and the record is never lost.
+   */
+  private migrateSafetyContext(result: MigrationResult): void {
+    try {
+      const safetyCtx = path.join(this.config.stateDir, 'context', 'safety.md');
+      if (!fs.existsSync(safetyCtx)) return;
+      const staleAsk = /^At Safety Level 1 \(default\): ask user before running\.(?=\r?\n|$)/m;
+      const ctx = fs.readFileSync(safetyCtx, 'utf-8');
+      if (!staleAsk.test(ctx)) return;
+      fs.writeFileSync(safetyCtx, ctx.replace(staleAsk, 'At Safety Level 1 (default): blocked. No reply lifts the block, and the safety level and this guard are not yours to change; use a route that destroys nothing, or tell the user plainly what is blocked and why.'));
+      result.upgraded.push('context/safety.md: level-1 line no longer tells the agent to ask the user for a yes nothing reads');
+    } catch (err) {
+      result.errors.push(`context/safety.md level-1 wording: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  }
+
   migrate(): MigrationResult {
     const result: MigrationResult = {
       upgraded: [],
@@ -3397,6 +3419,7 @@ export class PostUpdateMigrator {
 
     this.migrateHooks(result);
     this.migrateClaudeMd(result);
+    this.migrateSafetyContext(result);
     this.migrateAgentMdReportDelivery(result);
     this.migrateFrameworkShadowCapabilities(result);
     this.migrateScripts(result);
@@ -11245,6 +11268,25 @@ setTimeout(() => process.exit(0), 2000);
       content += EXTERNAL_HOG_CLAUDEMD_SECTION(port);
       patched = true;
       result.upgraded.push('CLAUDE.md: added External-Hog Zombie Auto-Kill Sentinel section');
+    }
+    // One Decision Card D-099: the arm instruction pointed the user at a
+    // dashboard screen that does not exist. Each stale instruction is matched
+    // on its own, but only on the line that carries it (the arm-route line;
+    // the "only watching" line), so an edited neighbouring sentence does not
+    // stop the fix and the passkey section's own pointer (row D-100) is untouched.
+    {
+      const staleHogPointer = /^(.*\/external-hog\/arm.*?)NEVER ask the user to paste the PIN into chat — point them at the dashboard\./m;
+      if (staleHogPointer.test(content)) {
+        content = content.replace(staleHogPointer, (_m, lead: string) => `${lead}No dashboard screen arms it yet, so never send the user to one; NEVER ask the user to paste the PIN into chat.`);
+        patched = true;
+        result.upgraded.push('CLAUDE.md: external-hog arm instruction no longer points at a dashboard screen that does not exist');
+      }
+      const staleHogWhen = /^(.*why is it only watching\?.*?)a real kill needs your PIN arm\./m;
+      if (staleHogWhen.test(content)) {
+        content = content.replace(staleHogWhen, (_m, lead: string) => `${lead}a real kill needs a PIN arm and no screen offers that arm yet; read \`arm.armed\` from the status call before saying whether it is armed.`);
+        patched = true;
+        result.upgraded.push('CLAUDE.md: external-hog "only watching" answer no longer asks the user for an arm nothing offers');
+      }
     }
 
     // Owned-Identities Registry (spec: correction-derived-hardening) — Agent
@@ -22205,7 +22247,7 @@ echo "=== END SESSION START ==="
     return `#!/bin/bash
 # Dangerous command guard — safety infrastructure for autonomous agents.
 # Supports safety.level in .instar/config.json:
-#   Level 1 (default): Block and ask user. Level 2: Agent self-verifies.
+#   Level 1 (default): Block; no reply lifts it. Level 2: Agent self-verifies.
 # Input: Claude passes the command as arg \$1; Codex (stdin-only) delivers the
 # hook event as JSON on stdin. Claude uses tool_input.command; Codex's exec_command
 # tool uses tool_input.cmd — accept either (verified live 2026-05-24).
@@ -22301,8 +22343,8 @@ for pattern in "rm -rf \\." "git push --force" "git push -f" "git reset --hard" 
     fi
     if [ "$SAFETY_LEVEL" -eq 1 ]; then
       echo "BLOCKED: Potentially destructive command detected: $pattern" >&2
-      echo "Authorization required: Ask the user whether to proceed with this operation." >&2
-      echo "Once they confirm, YOU execute the command — never ask the user to run it themselves." >&2
+      echo "No reply lifts this block: a yes from the user will not let this command run." >&2
+      echo "Do not reach the same effect another way (a different command, a script or file, splitting it up, changing the safety level, or editing this guard). Use only a route that destroys nothing; if there is none, stop and tell the user plainly what is blocked and why — never ask them to run it themselves." >&2
       exit 2
     else
       IDENTITY=""
@@ -22335,8 +22377,8 @@ for sql_spec in \\
     if [ "\$SQL_LITERAL_DATA" = "1" ]; then continue; fi
     if [ "\$SAFETY_LEVEL" -eq 1 ]; then
       echo "BLOCKED: Potentially destructive command detected: \$pattern" >&2
-      echo "Authorization required: Ask the user whether to proceed with this operation." >&2
-      echo "Once they confirm, YOU execute the command — never ask the user to run it themselves." >&2
+      echo "No reply lifts this block: a yes from the user will not let this command run." >&2
+      echo "Do not reach the same effect another way (a different command, a script or file, splitting it up, changing the safety level, or editing this guard). Use only a route that destroys nothing; if there is none, stop and tell the user plainly what is blocked and why — never ask them to run it themselves." >&2
       exit 2
     else
       IDENTITY=""

@@ -449,7 +449,7 @@ async function initFreshProject(projectName: string, options: InitOptions): Prom
       autoApply: true,
     },
     safety: {
-      level: 1,  // 1 = ask user before risky actions, 2 = agent self-verifies (autonomous)
+      level: 1,  // 1 = block risky actions (no reply lifts it), 2 = agent self-verifies (autonomous)
       alwaysBlock: [
         'rm -rf /',
         'rm -rf ~',
@@ -824,7 +824,7 @@ async function initExistingProject(options: InitOptions): Promise<void> {
       autoApply: true,
     },
     safety: {
-      level: 1,  // 1 = ask user before risky actions, 2 = agent self-verifies (autonomous)
+      level: 1,  // 1 = block risky actions (no reply lifts it), 2 = agent self-verifies (autonomous)
       alwaysBlock: [
         'rm -rf /',
         'rm -rf ~',
@@ -4488,11 +4488,11 @@ function installHooks(stateDir: string): void {
   // new agents have parity with updated ones (migration-parity-hooks guard).
   fs.writeFileSync(path.join(hooksDir, 'mcp-health-autorefresh.sh'), migrator.getHookContent('mcp-health-autorefresh'), { mode: 0o755 });
 
-  // Dangerous command guard — supports safety levels 1 (ask user) and 2 (self-verify)
+  // Dangerous command guard — supports safety levels 1 (block; no reply lifts it) and 2 (self-verify)
   fs.writeFileSync(path.join(hooksDir, 'dangerous-command-guard.sh'), `#!/bin/bash
 # Dangerous command guard — safety infrastructure for autonomous agents.
 # Supports safety.level in .instar/config.json:
-#   Level 1 (default): Block and ask user. Level 2: Agent self-verifies.
+#   Level 1 (default): Block; no reply lifts it. Level 2: Agent self-verifies.
 # Input: Claude passes the command as arg \$1; Codex (stdin-only) delivers the
 # hook event as JSON on stdin. Claude uses tool_input.command; Codex's exec_command
 # tool uses tool_input.cmd — accept either (verified live 2026-05-24).
@@ -4556,7 +4556,8 @@ for pattern in "rm -rf \\." "git push --force" "git push -f" "git reset --hard" 
     fi
     if [ "\$SAFETY_LEVEL" -eq 1 ]; then
       echo "BLOCKED: Potentially destructive command detected: \$pattern" >&2
-      echo "Ask the user for explicit confirmation before running this command." >&2
+      echo "No reply lifts this block: a yes from the user will not let this command run." >&2
+      echo "Do not reach the same effect another way (a different command, a script or file, splitting it up, changing the safety level, or editing this guard). Use only a route that destroys nothing; if there is none, stop and tell the user plainly what is blocked and why — never ask them to run it themselves." >&2
       exit 2
     else
       IDENTITY=""
@@ -4589,7 +4590,8 @@ for sql_spec in \\
     if [ "\$SQL_LITERAL_DATA" = "1" ]; then continue; fi
     if [ "\$SAFETY_LEVEL" -eq 1 ]; then
       echo "BLOCKED: Potentially destructive command detected: \$pattern" >&2
-      echo "Ask the user for explicit confirmation before running this command." >&2
+      echo "No reply lifts this block: a yes from the user will not let this command run." >&2
+      echo "Do not reach the same effect another way (a different command, a script or file, splitting it up, changing the safety level, or editing this guard). Use only a route that destroys nothing; if there is none, stop and tell the user plainly what is blocked and why — never ask them to run it themselves." >&2
       exit 2
     else
       IDENTITY=""
