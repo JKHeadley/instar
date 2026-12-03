@@ -150,4 +150,16 @@ above are design judgments with stated fallbacks. The spec has no open questions
 never has to stop and ask. It is ready for the Chief's approval of the text. PR C's build started on the Chief's direction
 approval (18ae6310); it opens Fri 4 Dec 12:00 PT if a test lane is free by Fri 08:00, else 18:00 PT.
 
-related-work-review-sha256: e00371100c3b27978d90489eea320ba48e487df4a54277c4f6e36b182c8e5dcc
+related-work-review-sha256: acac7ed66082f7e8e167a55491197e74d445d8fbbeea8ae0e3c03e3c7688c090
+
+### Build-time measurement (3 Dec 2026, Laptop, claude 2.1.336)
+
+The real-CLI gate ran against the installed binary with a throwaway home per input and a local capture
+endpoint standing in for the API. Hooks, `env`, `apiKeyHelper` and an installed, enabled plugin's hook
+each fired under today's launch (`--setting-sources user`) and none under the locked-down launch
+(`--setting-sources ''` + `disableAllHooks`). No CLAUDE.md (config home, HOME, cwd) appeared in the
+request body under either launch, nor under `--setting-sources user,project`, so CLAUDE.md has no
+positive control on this CLI; the spec's §2.2 records it as unproven and the resolver refuses a pool
+home that carries one. `LEAKING_HOME_INPUTS` is empty. The second-pass reviewer (PR C, 3 Dec) raised
+the gap between the spec's five inputs and the first gate's three; both missing inputs are now in the
+gate, one proven and one honestly unproven.
