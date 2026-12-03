@@ -622,6 +622,15 @@ the page. The old judge read `location.search`, always found it empty and waited
   the throwaway login by design.
 - **Tests:** 14 stop fixtures plus the fresh-code path in `antigravity-google-code-flow.test.ts`.
 
+### 7k. Merge with main: one exemption back inside the scanner window
+
+- **Found:** after merging main 0e6428b5, the no-silent-fallbacks ratchet counted 494 against its 493
+  baseline (each side alone is 493). This PR's two-line capacity-wait check at the top of the Telegram
+  auto-spawn `.catch` pushed that catch's existing `@silent-fallback-ok` past the scanner's 20-line window.
+- **Fix:** one in-window `@silent-fallback-ok` comment with its reason. The catch is not silent: the
+  capacity hold is logged by `agyHeldInCapacityWait`, and every other error is logged and gets custody or
+  the cold-start reply. No behavior change; the baseline is not moved; the merged count is 493 again.
+
 ## 8. Rollback cost
 
 - **Turning it off:** removing `antigravity-cli` from `enabledFrameworks` stops the reader and

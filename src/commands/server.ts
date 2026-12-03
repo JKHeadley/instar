@@ -3989,6 +3989,7 @@ export function wireTelegramRouting(
         console.log(`[telegram→session] Auto-spawned "${newSessionName}" for topic ${topicId}`);
       }).catch(async (err) => {
         // D92: held in an Antigravity capacity wait = no custody copy and no cold-start reply.
+        // @silent-fallback-ok: not silent: the wait is logged by agyHeldInCapacityWait; every other error is logged here and gets custody or the cold-start reply below.
         if (await agyWiring.agyHeldInCapacityWait(err, `[telegram→session] ${topicRef(topicId)}`)) return;
         console.error(`[telegram→session] Auto-spawn failed:`, err);
         // trustworthy-machine-load C1/C2 (enforce mode): an admission refusal is
