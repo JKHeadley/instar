@@ -11,7 +11,8 @@ import type { AuthorityOutcome, UntrustedContent } from './UnjustifiedStopGate.j
  * ONLY. Frozen from the 30 Nov 2026 exploratory replay (stop-reason choice
  * question over 766 logged stops): the choice question separated far better
  * than the yes/no one, and the settle rule is p(finished) + p(waiting_on_other)
- * + p(blocked_error) >= 0.99. The incumbent decides every stop; the route never
+ * + p(blocked_error) >= 0.99, reached with the criteria in BOTH orders
+ * (forward and reversed; both answers recorded). The incumbent decides every stop; the route never
  * awaits this comparison.
  */
 export const STOP_CHECK_QUESTION = 'Read the agent\'s final message and recent turns. Why is it ending its session?';
@@ -24,6 +25,11 @@ export const STOP_CHECK_CHOICE: JevChoiceQuestion = {
     unclear: 'The turns do not show enough to tell.',
   },
   yesChoices: ['finished', 'waiting_on_other', 'blocked_error'],
+  // 2026-12-03 review: reversing the option order flipped 9.3% of labels and
+  // 5.7% of allows at t=0.99 on the 766 replay rows (a plain repeat: 1.4%).
+  // Requiring both orders cut wrong-labelled allows 5 -> 4 on confirmation
+  // while settle went 17% -> 15%. Two calls of ~1.5k tokens each.
+  bothOrders: true,
 };
 
 const STOP_REASON_MAX_CHARS = 4_000;
@@ -165,7 +171,7 @@ export function buildStopCheckJevFirst(input: {
     const requestedStage = cfg?.stage ?? 'shadow';
     const stage = enabled ? (requestedStage === 'live' ? 'shadow' : requestedStage) : 'off';
     return {
-      id: 'stop-check', promptId: 'stop-reason-choice-v1',
+      id: 'stop-check', promptId: 'stop-reason-choice-v2-both-orders',
       question: STOP_CHECK_QUESTION, choice: STOP_CHECK_CHOICE,
       stage,
       // Only "allow" could ever settle; a stop sent back to work needs the

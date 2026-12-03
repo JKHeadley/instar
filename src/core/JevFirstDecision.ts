@@ -38,6 +38,53 @@ export interface JevChoiceQuestion {
   criteria: Record<string, string>;
   /** Labels whose summed probability is the point's "yes" probability. */
   yesChoices: string[];
+  /**
+   * Ask twice, with the criteria forward and reversed, and settle only when
+   * both orders settle on the same side. Both answers are recorded. Option
+   * order alone flipped 9.3% of stop-check labels on replay (2026-12-03).
+   */
+  bothOrders?: boolean;
+}
+/** One order's answer on a both-orders point (null when that call failed). */
+export interface JevOrderRecord { order: 'forward' | 'reversed'; probability: number | null; choice: JevChoiceAnswer | null; tokensIn: number | null }
+
+/** The same choice question with its criteria listed in reverse order. */
+export function reversedChoice(c: JevChoiceQuestion): JevChoiceQuestion {
+  const criteria: Record<string, string> = {};
+  for (const label of Object.keys(c.criteria).reverse()) criteria[label] = c.criteria[label];
+  return { ...c, criteria };
+}
+
+/**
+ * Fold one or more order answers into the row's single Jev answer. One answer
+ * passes through unchanged. For two, the recorded probability is the lower
+ * one (the yes-probability both orders reach), time is the slower call,
+ * tokens add up, and the label is the forward order's.
+ */
+function combineOrders(answers: JevAnswer[]): JevAnswer {
+  if (answers.length === 1) return answers[0];
+  const mismatch = answers.find((a) => a.model !== answers[0].model);
+  const tokens = answers.every((a) => typeof a.tokensIn === 'number') ? answers.reduce((s, a) => s + (a.tokensIn as number), 0) : undefined;
+  const probs = answers.map((a) => a.probability);
+  return {
+    model: mismatch ? mismatch.model : answers[0].model,
+    probability: probs.some((p) => !Number.isFinite(p)) ? NaN : Math.min(...probs),
+    ms: Math.max(...answers.map((a) => a.ms)),
+    ...(tokens !== undefined ? { tokensIn: tokens } : {}),
+    ...(answers[0].choice ? { choice: answers[0].choice } : {}),
+  };
+}
+
+function orderRecords(asked: PromiseSettledResult<JevAnswer>[]): JevOrderRecord[] {
+  return asked.map((a, i) => {
+    const v = a.status === 'fulfilled' && a.value && typeof a.value === 'object' ? a.value : null;
+    return {
+      order: i === 0 ? 'forward' : 'reversed',
+      probability: v && Number.isFinite(v.probability) ? v.probability : null,
+      choice: v?.choice ?? null,
+      tokensIn: typeof v?.tokensIn === 'number' ? v.tokensIn : null,
+    };
+  });
 }
 export interface JevChoiceAnswer { label: string | null; probabilities: Record<string, number> }
 export interface JevAnswer { model: string; probability: number; ms: number; tokensIn?: number; choice?: JevChoiceAnswer }
@@ -96,7 +143,8 @@ function validChoice(c: JevChoiceQuestion): boolean {
       && c.criteria[l].trim().length > 0 && c.criteria[l].length <= 600)
     && Array.isArray(c.yesChoices) && c.yesChoices.length >= 1 && c.yesChoices.length < labels.length
     && new Set(c.yesChoices).size === c.yesChoices.length
-    && c.yesChoices.every((l) => labels.includes(l));
+    && c.yesChoices.every((l) => labels.includes(l))
+    && (c.bothOrders === undefined || typeof c.bothOrders === 'boolean');
 }
 
 /** Pure threshold decision. Missing/invalid probabilities are uncertain. */
@@ -134,6 +182,7 @@ export class JevFirstDecision {
     let key: string | null = null;
     let jevElapsedMs: number | null = null;
     let failure: ReturnType<typeof classifyJevFailure> | null = null;
+    let jevOrders: JevOrderRecord[] | null = null;
     if (point.stage !== 'off') {
       if (bytes > point.maxStateBytes) reason = 'oversize';
       else if (!scrub || scrub.error || scrub.truncated) reason = 'scrub-error';
@@ -145,35 +194,51 @@ export class JevFirstDecision {
         }
         if (!key) reason = 'no-key';
         else {
+          // A both-orders choice point asks the same question twice, once with
+          // the criteria in each order, concurrently; one order alone may not settle.
+          const variants: Array<JevChoiceQuestion | undefined> = point.choice?.bothOrders
+            ? [point.choice, reversedChoice(point.choice)] : [point.choice];
           const askStart = now();
-          try {
-            jev = await this.deps.askJev({ key, state: scrub.text, question: point.question, model: point.model, timeoutMs: point.timeoutMs, ...(point.choice ? { choice: point.choice } : {}) });
-            jevElapsedMs = Math.max(0, now() - askStart);
-            try { this.deps.onJevCall?.(point.id, jev); } catch {
+          const asked = await Promise.allSettled(variants.map((c) => this.deps.askJev({
+            key: key as string, state: scrub.text, question: point.question, model: point.model, timeoutMs: point.timeoutMs, ...(c ? { choice: c } : {}),
+          })));
+          jevElapsedMs = Math.max(0, now() - askStart);
+          for (const a of asked) {
+            try { this.deps.onJevCall?.(point.id, a.status === 'fulfilled' ? a.value : null); } catch {
               /* @silent-fallback-ok — a metrics write cannot change the decision */
             }
-            if (jev.model !== point.model) reason = 'wrong-model';
-            else {
-              selected = settleJevProbability(jev.probability, point.band);
-              reason = selected === null
-                ? (Number.isFinite(jev.probability) && jev.probability >= 0 && jev.probability <= 1 ? 'uncertain' : 'invalid-answer')
-                : 'confident';
-              if (selected !== null && point.settleOnly && (selected ? 'yes' : 'no') !== point.settleOnly) {
-                selected = null;
-                reason = 'requires-detail';
-              }
-            }
-          } catch (err) {
-            if (jevElapsedMs === null) {
-              jevElapsedMs = Math.max(0, now() - askStart);
-              failure = classifyJevFailure(err);
-            } else {
-              // askJev returned, but its answer object could not be read.
-              failure = { kind: 'invalid-body', httpStatus: null };
-            }
+          }
+          const rejected = asked.find((a): a is PromiseRejectedResult => a.status === 'rejected');
+          if (rejected) {
+            failure = classifyJevFailure(rejected.reason);
             reason = 'jev-error';
-            try { this.deps.onJevCall?.(point.id, null); } catch {
-              /* @silent-fallback-ok — the Jev failure already routes to the incumbent */
+            if (variants.length > 1) jevOrders = orderRecords(asked);
+          } else {
+            try {
+              if (variants.length > 1) jevOrders = orderRecords(asked);
+              const answers = asked.map((a) => (a as PromiseFulfilledResult<JevAnswer>).value);
+              jev = combineOrders(answers);
+              if (answers.some((a) => a.model !== point.model)) reason = 'wrong-model';
+              else {
+                const settles = answers.map((a) => settleJevProbability(a.probability, point.band));
+                // Settle only when every order settles, and on the same side.
+                selected = settles.every((s) => s !== null && s === settles[0]) ? settles[0] : null;
+                reason = selected !== null ? 'confident'
+                  : answers.every((a) => Number.isFinite(a.probability) && a.probability >= 0 && a.probability <= 1) ? 'uncertain' : 'invalid-answer';
+                if (selected !== null && point.settleOnly && (selected ? 'yes' : 'no') !== point.settleOnly) {
+                  selected = null;
+                  reason = 'requires-detail';
+                }
+              }
+            } catch {
+              // askJev returned, but its answer object could not be read.
+              jev = undefined;
+              selected = null;
+              failure = { kind: 'invalid-body', httpStatus: null };
+              reason = 'jev-error';
+              try { this.deps.onJevCall?.(point.id, null); } catch {
+                /* @silent-fallback-ok — the Jev failure already routes to the incumbent */
+              }
             }
           }
         }
@@ -211,6 +276,7 @@ export class JevFirstDecision {
         jevTokensIn: jev?.tokensIn ?? null, fallbackModel: incumbent?.model ?? null,
         fallbackSelection: point.fallbackSelection, benchmarkTaskId: point.benchmarkTaskId ?? null,
         ...(point.choice ? { jevChoice: jev?.choice ?? null, jevYesChoices: point.choice.yesChoices } : {}),
+        ...(point.choice?.bothOrders ? { jevOrders } : {}),
         ...(incumbent?.detail ? { fallbackDetail: incumbent.detail } : {}),
         handoffReason: reason, jevFailureKind: failure?.kind ?? null,
         jevHttpStatus: failure?.httpStatus ?? null, jevElapsedMs, auditDisagree,

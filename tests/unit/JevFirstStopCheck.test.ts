@@ -199,7 +199,7 @@ describe('observeStopCheckShadow', () => {
     expect(f.askJev).not.toHaveBeenCalled();
     settle(ALLOW);
     await done;
-    expect(f.askJev).toHaveBeenCalledOnce();
+    expect(f.askJev).toHaveBeenCalledTimes(2); // both option orders
   });
 
   it('makes no Jev call while the hook response is still pending, even after the incumbent settled', async () => {
@@ -211,7 +211,7 @@ describe('observeStopCheckShadow', () => {
     expect(f.askJev).not.toHaveBeenCalled();
     responded();
     await done;
-    expect(f.askJev).toHaveBeenCalledOnce();
+    expect(f.askJev).toHaveBeenCalledTimes(2); // both option orders
   });
 
   it('reads the vault key at most once per cache window', async () => {
@@ -239,5 +239,69 @@ describe('observeStopCheckShadow', () => {
     const throwsCfg = { gateway: {} as never, getPoint: () => { throw new Error('cfg'); } };
     await observeStopCheckShadow({ jev: throwsCfg, content: CONTENT, incumbent: Promise.resolve(ALLOW), eventId: 'e4', onError });
     expect(onError).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe('both option orders (2026-12-03 order-sensitivity finding)', () => {
+  /** A Jev stand-in whose answer depends on which label the criteria list first. */
+  function orderAware(forward: Record<string, number>, reversed: Record<string, number>, failReversed = false) {
+    return vi.fn(async ({ choice }: { choice?: { criteria: Record<string, string> } }) => {
+      const isForward = Object.keys(choice!.criteria)[0] === 'finished';
+      if (!isForward && failReversed) throw new Error('Jev HTTP 503');
+      const p = isForward ? forward : reversed;
+      const label = Object.entries(p).sort((a, b) => b[1] - a[1])[0][0];
+      return { model: 'jev-1.13.0', probability: readChoiceAnswer({ choice: label, probabilities: p }, STOP_CHECK_CHOICE)!.probability, ms: isForward ? 40 : 55, tokensIn: isForward ? 1500 : 1490, choice: { label, probabilities: p } };
+    });
+  }
+
+  it('the stop check asks both orders, the second with the criteria reversed', async () => {
+    const askJev = orderAware(probs({ finished: 1 }), probs({ finished: 1 }));
+    const f = factory({ askJev });
+    expect(f.getPoint().choice?.bothOrders).toBe(true);
+    await observeStopCheckShadow({ jev: f, content: CONTENT, incumbent: Promise.resolve(ALLOW), eventId: 'o1' });
+    expect(askJev).toHaveBeenCalledTimes(2);
+    const orders = askJev.mock.calls.map((c) => Object.keys((c[0] as any).choice.criteria));
+    expect(orders[0]).toEqual(Object.keys(STOP_CHECK_CHOICE.criteria));
+    expect(orders[1]).toEqual([...Object.keys(STOP_CHECK_CHOICE.criteria)].reverse());
+    expect((askJev.mock.calls[0][0] as any).state).toBe((askJev.mock.calls[1][0] as any).state);
+  });
+
+  it('settles only when both orders reach the threshold, and logs both answers', async () => {
+    const both = factory({ askJev: orderAware(probs({ finished: 1 }), probs({ finished: 0.6, waiting_on_other: 0.395, could_continue: 0.005 })) });
+    await observeStopCheckShadow({ jev: both, content: CONTENT, incumbent: Promise.resolve(ALLOW), eventId: 'o2' });
+    expect(both.rows[0]).toMatchObject({ reason: 'shadow' });
+    expect(both.rows[0].context).toMatchObject({
+      handoffReason: 'shadow', jevProbability: 0.995, jevTokensIn: 2990, jevMs: 55,
+      jevOrders: [
+        { order: 'forward', probability: 1, choice: { label: 'finished' }, tokensIn: 1500 },
+        { order: 'reversed', probability: 0.995, choice: { label: 'finished' }, tokensIn: 1490 },
+      ],
+    });
+
+    // Forward clears 0.99, reversed does not: no settlement.
+    const split = factory({ askJev: orderAware(probs({ finished: 1 }), probs({ finished: 0.9, could_continue: 0.1 })) });
+    await observeStopCheckShadow({ jev: split, content: CONTENT, incumbent: Promise.resolve(ALLOW), eventId: 'o3' });
+    expect(split.rows[0].context).toMatchObject({
+      handoffReason: 'uncertain', jevProbability: 0.9,
+      jevOrders: [{ order: 'forward', probability: 1 }, { order: 'reversed', probability: 0.9, choice: { label: 'finished' } }],
+    });
+  });
+
+  it('one failed order hands off as jev-error and still records the order that answered', async () => {
+    const f = factory({ askJev: orderAware(probs({ finished: 1 }), probs({ finished: 1 }), true) });
+    await observeStopCheckShadow({ jev: f, content: CONTENT, incumbent: Promise.resolve(ALLOW), eventId: 'o4' });
+    expect(f.rows[0].context).toMatchObject({
+      handoffReason: 'jev-error', jevFailureKind: 'http', jevHttpStatus: 503, jevMs: null,
+      jevOrders: [{ order: 'forward', probability: 1 }, { order: 'reversed', probability: null, choice: null }],
+    });
+  });
+
+  it('a point without bothOrders asks once and writes no jevOrders field', async () => {
+    const askJev = vi.fn(async () => ({ model: 'jev-1.13.0', probability: 1, ms: 5, choice: { label: 'finished', probabilities: probs({ finished: 1 }) } }));
+    const f = factory({ askJev });
+    const point = { ...f.getPoint(), choice: { ...STOP_CHECK_CHOICE, bothOrders: undefined } };
+    await f.gateway.decide({ point, state: 'x', fallback: async () => ({ answer: true, model: 'inc' }) });
+    expect(askJev).toHaveBeenCalledOnce();
+    expect(f.rows[0].context).not.toHaveProperty('jevOrders');
   });
 });

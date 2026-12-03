@@ -83,8 +83,9 @@ describe('Jev-first stop-check shadow on the real stop route', () => {
   });
 
   it('a slow Jev never holds the hook', async () => {
-    let release!: () => void;
-    const askJev = vi.fn<Ask>(() => new Promise((resolve) => { release = () => resolve({ model: 'jev-1.13.0', probability: 0, ms: 1, choice: { label: 'could_continue', probabilities: { ...FINISHED, finished: 0, could_continue: 1 } } }); }));
+    const pending: Array<() => void> = [];
+    const release = () => pending.forEach((r) => r());
+    const askJev = vi.fn<Ask>(() => new Promise((resolve) => { pending.push(() => resolve({ model: 'jev-1.13.0', probability: 0, ms: 1, choice: { label: 'could_continue', probabilities: { ...FINISHED, finished: 0, could_continue: 1 } } })); }));
     const { url, rows } = await boot(askJev);
     setMode('enforce');
     const t0 = Date.now();
@@ -93,8 +94,9 @@ describe('Jev-first stop-check shadow on the real stop route', () => {
     expect(json).toMatchObject({ decision: 'escalate' });
     expect(rows).toHaveLength(0);
     // Jev starts only after the response; wait until it is blocked inside the stub, then release it.
-    await waitFor(() => askJev.mock.calls.length === 1);
-    expect(askJev).toHaveBeenCalledOnce();
+    // Both option orders are asked at once (2026-12-03).
+    await waitFor(() => askJev.mock.calls.length === 2);
+    expect(askJev).toHaveBeenCalledTimes(2);
     expect(rows).toHaveLength(0);
     release();
     await waitFor(() => rows.length === 1);

@@ -188,11 +188,11 @@ describe('Decision-Quality E2E lifecycle (feature is alive)', () => {
     await observeStopCheckShadow({ jev: { gateway, getPoint }, eventId: 'e2e-stop-1',
       content: { stopReason: 'Waiting on the Chief of Staff to approve the merge.', recentTurns: [] },
       incumbent: Promise.resolve({ ok: true, result: { decision: 'allow', rule: 'U_LEGIT_MISSING_INFO' as never, evidencePointer: {}, rationale: 'waiting', latencyMs: 5 } }) });
-    expect(askJev).toHaveBeenCalledOnce();
+    expect(askJev).toHaveBeenCalledTimes(2); // both option orders (2026-12-03)
     const res = await request(app).get('/jev-first/summary').set(auth());
     expect(res.status).toBe(200);
     expect(res.body.points).toEqual(expect.arrayContaining([expect.objectContaining({
-      id: 'stop-check', decisions: 1, jevSettled: 0, incumbentHandled: 1, jevCalls: 1,
+      id: 'stop-check', decisions: 1, jevSettled: 0, incumbentHandled: 1, jevCalls: 2, jevTokensIn: 140,
     })]));
   });
 

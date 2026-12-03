@@ -132,3 +132,27 @@ A turn the route clipped at 2,000 characters gets its trailing partial token rep
 - Under-block: none added; the scrub still runs on the whole field first.
 - Authority, interactions, external surfaces, multi-machine posture: unchanged; shadow only.
 - Rollback: revert this commit.
+
+## Follow-on change, 3 Dec 2026: ask in both option orders; secret-scan fixtures
+
+The 2026-12-03 Jev review (docs/research/jev/reviews/2026-12-03.md, held in the agent's research notes) found the stop check's choice question is order-sensitive: listing the criteria in reverse flipped 9.3% of labels and 5.7% of allow decisions at the 0.99 rule over the 766 replay rows, against 1.4% for a plain repeat of the same order. Requiring both orders to reach the rule cut wrong-labelled allows from 5 to 4 on the confirmation rows while the settle share went from 17% to 15%.
+
+What changed:
+- `JevChoiceQuestion` gains an optional `bothOrders` flag. When set, `JevFirstDecision` asks the same question twice at once, once with the criteria forward and once reversed (same state, same model, same timeout), and settles only when both orders settle on the same side. Both answers are recorded on the row as `jevOrders` (order, yes-probability, label and distribution, tokens). The row's `jevProbability` is the lower of the two, `jevMs` the slower call, `jevTokensIn` the sum. Either call failing is `jev-error` (the other order's answer is still recorded); either wrong model is `wrong-model`; either invalid answer is `invalid-answer`.
+- The stop-check point sets `bothOrders: true` and its prompt id moves to `stop-reason-choice-v2-both-orders`, so rows from before and after the change grade separately.
+- Points without the flag (commitment check, prompt check) make exactly one call and write no new field; their rows are unchanged.
+- `.gitleaks.toml` gains two exact-value exceptions for the fake private-key test fixtures this PR added (tests/unit/JevFirstStopCheck.test.ts, tests/integration/jev-first-stop-check-route.test.ts); the secret scan flagged them. Added through the repo's own exact-value tool; no path, rule or commit exception.
+
+Review:
+- Over-block / under-block: none. The point stays shadow-only and dev-gated; the stop route still answers from the incumbent alone and never awaits the comparison.
+- Authority: unchanged; Jev still cannot change a stop decision.
+- Interactions: the two calls run concurrently after the hook has responded, so latency is not added to any stop. Jev cost per stop doubles (two calls of about 1.5k tokens); per-call metrics already count each call (`jevCalls` on /jev-first/summary shows 2 per stop).
+- External surfaces: two requests to the Jev vendor per stop instead of one, with the same scrubbed state; redirect stays refused for choice points.
+- Multi-machine posture: per-machine, as before.
+- Rollback: revert this commit; the point returns to one forward-order call and the v1 prompt id.
+
+## Second-pass review, 3 Dec 2026 (both orders)
+
+Concur with the review. I compared the rewritten ask block in `JevFirstDecision.decide` against `git diff HEAD`: for a point without `bothOrders` it makes one call, sets `jevElapsedMs` at the same moment, calls `onJevCall` with the answer (or null on rejection) exactly as before, keeps the unreadable-answer path (`onJevCall(answer)` then `onJevCall(null)`, `invalid-body`, `jev-error`), and writes no `jevOrders` field. With two answers the classification holds: any rejection is `jev-error` classified from the rejected call, any model mismatch is `wrong-model`, a split or unsettled pair is `uncertain` unless a probability is non-finite/out of range (`invalid-answer`), and `settleOnly` still yields `requires-detail`. Criteria labels must match `^[a-z]…`, so they are never integer-like keys and `reversedChoice` really serializes in reverse in `createJevAsk`'s JSON body; the stop route only reaches `decide` through `observeStopCheckShadow`, after the incumbent and hook response have settled, and the stage is coerced to shadow, so no stop is delayed or changed. Minor, non-blocking: on the unreadable-answer path of a both-orders point `jevOrders` stays null (it is set after `combineOrders` throws), and on a one-sided rejection the row's `jevTokensIn` is null although one call spent tokens (per-call metrics still count them).
+
+Follow-up to the review: `jevOrders` is now recorded before the answers are combined, so the unreadable-answer path on a both-orders point keeps whatever each order returned. The one-sided-rejection `jevTokensIn: null` is left as is; per-call metrics carry the spend.
