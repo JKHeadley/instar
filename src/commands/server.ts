@@ -21247,7 +21247,7 @@ export async function startServer(options: StartOptions): Promise<void> {
           featureEvidence.record('monitoring.neverSilent', { kind, reason, context: flat });
         },
       });
-      setNeverSilentInstance({ store: neverSilent.store, enabled: () => nsCfg().enabled });
+      setNeverSilentInstance({ store: neverSilent.store, enabled: () => nsCfg().enabled, noticeAfterMs: () => nsCfg().noticeAfterMs });
       agyWiring.setAgyLateRefs({ neverSilentStore: neverSilent.store });
       // lease-freshness-lapse-retry — count this machine's replies held at the send boundary for the lease. The
       // origin runtime boots before never-silent exists, so the recorder is assigned late (as readDetectorHealth is).

@@ -1,3 +1,4 @@
+import { observeRejectedConversationReply } from './neverSilentRoutes.js';
 import { emergencyStopDegradationReporter } from '../monitoring/EmergencyStopDegradationReporter.js';
 import { pendingUpdateRestartTarget, readRestartRequestFile } from '../core/restartRequestFile.js';
 import { isStandingRequest, standingRelaySendBranch, standingGateBranch, standingThreadlineHardRestriction, normalizeStandingRequest, STANDING_FP_RE, STANDING_SEND_TOOL_NAMES } from '../threadline/StandingPeerSend.js';
@@ -6374,6 +6375,8 @@ export function createRoutes(ctx: RouteContext): Router {
       toneAdvisoryComplied?: string;
       /** jev-signal-live opt-in — see evaluateOutbound's option doc. */
       liveArtefactSignals?: boolean;
+      /** Real conversational reply context, not an unsolicited announcement or job. */
+      conversationReply?: boolean;
       /** A resend nobody can react to (a sentinel redrive); see evaluateOutbound. */
       noReactionPossible?: boolean;
     },
@@ -6420,6 +6423,7 @@ export function createRoutes(ctx: RouteContext): Router {
 
     const decision = await evaluateOutbound(text, channel, options);
     if (!decision.ok) {
+      observeRejectedConversationReply(channel, options.topicId === undefined ? undefined : String(options.topicId), options.conversationReply === true);
       res.status(decision.status).json(decision.body);
       return true;
     }
@@ -6490,13 +6494,24 @@ export function createRoutes(ctx: RouteContext): Router {
   // flags cannot turn a session reply into a proxy/system exemption.
   ctx.telegramOrigin?.attachSendPolicy({
     ...originContentDedup(outboundContentDedup, ctx.telegramOrigin.options.bot.chatId),
-    review: (record, input) => evaluateOutbound(input.text, 'telegram', {
-      ...(record.destination.topicId === null ? {} : { topicId: Number(record.destination.topicId) }),
-      messageKind: record.producerKind === 'session' ? 'reply' : 'automated',
-      ...input.reaction,
-      // The origin boundary carries the sender's reaction (override/complied), so an advisory is overridable here.
-      liveArtefactSignals: true,
-    }),
+    review: async (record, input) => {
+      const decision = await evaluateOutbound(input.text, 'telegram', {
+        ...(record.destination.topicId === null ? {} : { topicId: Number(record.destination.topicId) }),
+        messageKind: record.producerKind === 'session' ? 'reply' : 'automated',
+        ...input.reaction,
+        liveArtefactSignals: true,
+      });
+      if (!decision.ok && record.producerKind === 'session' && record.notification?.origin !== 'automated'
+        && !ctx.telegramOrigin!.service.notificationJobSession(record.sessionId)) {
+        const bot = ctx.telegramOrigin!.options.bot;
+        const destination = record.destination;
+        const topic = destination.topicId === null ? 1 : Number(destination.topicId);
+        const key = destination.chatId === bot.chatId ? String(topic)
+          : destination.chatId === askTelegramChats().issuesChatId ? String(ISSUES_TOPIC_OFFSET + topic) : undefined;
+        observeRejectedConversationReply('telegram', key, true);
+      }
+      return decision;
+    },
     authorizeDispatch: record => {
       // A local stand-down marker belongs to the losing LOCAL copy. It must
       // not muzzle a rightful remote source whose message this holder relays.
@@ -23700,6 +23715,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
     const gateLocally = async (): Promise<boolean> => {
       if (await checkOutboundMessage(text, 'telegram', res, {
         topicId,
+        conversationReply: provenance === 'agent' && !notificationJobSession && !metadataJobSlug && senderClass !== 'script',
         allowDebugText,
         allowDuplicate,
         allowLocalhostLink,
@@ -47031,6 +47047,14 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
       const { from, to, type, priority, subject, body, options } = req.body;
       if (!from || !to || !type || !priority || !subject || !body) {
         res.status(400).json({ error: 'Missing required fields: from, to, type, priority, subject, body' });
+        return;
+      }
+      // A missing to.machine used to fall through the router's peer check (an undefined machine is
+      // "not local, not *, not me") and fail with a misleading 'receiving session generation not
+      // proved' or 'target machine undefined is not known'. It is NOT defaulted to local: that could
+      // quietly redirect a message meant for a peer. The sender names the machine.
+      if (typeof to.machine !== 'string' || to.machine.trim() === '') {
+        res.status(400).json({ error: 'to.machine is required: use "local" for this machine, "*" for any, or a machine id' });
         return;
       }
       // messages-reach-renamed-sessions §C: only the router creates delivery notices.
