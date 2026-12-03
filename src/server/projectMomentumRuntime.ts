@@ -6,9 +6,10 @@
  * stays within the compiler's control-flow analysis limit. Called only when the feature is on
  * (the union reader exists only then); every service also re-reads `projectMomentum.enabled` live.
  */
+import type { LinkedProgressScope } from '../core/ChiefOfStaffStore.js';
 import type { InstarConfig, IntelligenceProvider } from '../core/types.js';
 import type { MomentumUnionRead } from '../core/ProjectMomentumUnion.js';
-import { projectMomentumEnabled } from '../core/ProjectMomentumRecords.js';
+import { projectMomentumEnabled, s12GateOpen as s12GateOpenFor, PROJECT_MOMENTUM_S12_CAPABILITY } from '../core/ProjectMomentumRecords.js';
 import { buildBoundedContext, buildStructuredSha256Identity } from '../core/JudgmentProvenanceLog.js';
 import { DP_MOMENTUM_WAIT_CHECK, DP_MOMENTUM_WAIT_JUDGMENT, DP_MOMENTUM_DONE_JUDGMENT, DP_MOMENTUM_PRIORITY_SUGGESTION } from '../data/provenanceCoverage.js';
 
@@ -16,6 +17,7 @@ export interface ProjectMomentumRuntimeDeps {
   config: InstarConfig;
   liveConfig: { get<T>(path: string, fallback: T): T };
   holdsLease: () => boolean;
+  leaseEpoch?: () => number;
   cosLoop: () => { isOwnerPaused(key: string): boolean } | null | undefined;
   localVerify: () => import('../localVerify/LocalVerifyService.js').LocalVerifyService | null | undefined;
   subscriptionPool: import('../core/SubscriptionPool.js').SubscriptionPool;
@@ -25,6 +27,8 @@ export interface ProjectMomentumRuntimeDeps {
   emitter: import('../core/ReplicatedRecordEmitter.js').ReplicatedRecordEmitter | undefined;
   selfMachineId: string;
   /** Session ownership (SessionOwnershipRegistry.ownerOf): who owns a topic or conversation now. */
+  localJudgmentUnion?: () => MomentumUnionRead;
+  enrollmentAbsenceConfirmed?: () => boolean;
   ownerOf: (sessionKey: string) => string | null;
   runningSessions: () => Array<{ id?: string; tmuxSession: string; telegramTopicId?: number; cwd?: string; framework?: string; startedAt: string }>;
   /** The session manager's work-state read for a tmux session (SessionManager.checkSessionWorkState). */
@@ -32,14 +36,26 @@ export interface ProjectMomentumRuntimeDeps {
   /** Native Stop hook events (HookEventReceiver). */
   subscribeStop: ((cb: (payload: Record<string, unknown>) => void) => void) | null;
   /** The Chief of Staff attempt path (ChiefOfStaffActionProtocol.claim), or null when it isn't running. */
-  cosClaim: ((input: { conversationKey: string; action: 'restart-inject'; payload: { text: string } }) => Promise<{ outcome: string; reason?: string }>) | null;
+  cosClaim: ((input: { conversationKey: string; action: 'restart-inject'; payload: { text: string }; beforeEffect?: (intentKey?: string) => boolean }) => Promise<{ outcome: string; reason?: string }>) | null;
   /** The transcript checkpoint source, when transcript replication is on (stop-record references). */
   checkpointSource: () => { state(sessionId: string): { seq: number; toOffset: number } | null } | null;
   /** The Work Board runtime (S8's one daily owner card), or null when the board is off. */
   workBoard?: () => { svc: import('../core/WorkBoardService.js').WorkBoardService } | null;
   /** Codex turn-end capture: the newest rollout for a conversation since a session start (default: a read-only lookup). */
   codexRolloutFor?: (conversationId: string, sinceMs: number, tmuxSession?: string) => string | null;
+  /**
+   * The S12 version gate (docs/specs/project-momentum-s12-states.md, Version gate): true only while every pool machine
+   * advertises `stateSync.projectMomentumS12`. Re-read before every write of an S12 record type. Absent: closed.
+   */
+  s12GateOpen?: () => boolean;
 }
+
+/** The Chief of Staff loop's S12 entry points, read through the loose `cosLoop()` handle. */
+type CosS12 = {
+  linkedProgressAttempt?: (conversationKey: string, excludeIntentKey?: string) => LinkedProgressScope | null;
+  recordLinkedProgress?: (k: string, c: { changeKey: string; firstObservedAt: string; attemptKey: string | null }, scopeKey: string) => { outcome: string };
+  progressActivity?: (k: string) => Array<{ at: number; ids: string[]; truncated: boolean }> | null;
+} | null | undefined;
 
 export async function startProjectMomentumRuntime(union: () => MomentumUnionRead, d: ProjectMomentumRuntimeDeps): Promise<{
   waitCheck: import('../core/MomentumWaitCheckService.js').MomentumWaitCheckService;
@@ -47,6 +63,10 @@ export async function startProjectMomentumRuntime(union: () => MomentumUnionRead
   checks: import('../core/MomentumCheckService.js').MomentumCheckService;
   freshAt: (key: string) => number | null;
   applyWakeRequest: (key: string, plan: import('../core/MomentumStopgapBridge.js').WakeRequestPlan) => { outcome: string };
+  /** s12 §1: a project's wait facet for the Chief of Staff loop (null when off, not enrolled or unreadable). */
+  facet: (key: string) => import('../core/ChiefOfStaffLoop.js').MomentumFacetInput | null;
+  /** s12 §7: the repeat-wake floor's pacing keys for an enrolled project while Momentum is on, else null. */
+  pacing: (key: string) => import('../core/ChiefOfStaffLoop.js').MomentumEnrollment;
 }> {
     const { MomentumWaitCheckService } = await import('../core/MomentumWaitCheckService.js');
     const { createEvidenceReaders } = await import('../core/MomentumEvidenceReaders.js');
@@ -98,6 +118,7 @@ export async function startProjectMomentumRuntime(union: () => MomentumUnionRead
       // Read live, so turning the feature off stops checks at the next tick without a restart.
       enabled: () => d.liveConfig.get<boolean>('projectMomentum.enabled', false) === true,
       holdsLease: () => (d.holdsLease()),
+      leaseEpoch: d.leaseEpoch,
       readUnion: union,
       isOwnerPaused: (key) => { const cos = d.cosLoop(); if (!cos) throw new Error('chief-of-staff-unavailable'); return cos.isOwnerPaused(key); },
       deterministicReaders: _pmReaders,
@@ -119,6 +140,12 @@ export async function startProjectMomentumRuntime(union: () => MomentumUnionRead
             context: buildBoundedContext({ promptIdentitySha256: buildStructuredSha256Identity(prompt), promptChars: prompt.length }) } }),
       }) : null,
       log: (m) => console.log(m),
+      // s12 §5: the lease holder's probe records, an S12 record type: written only under the version gate.
+      writeProbe: _pmRecords.gatedMomentumWrite(() => d.s12GateOpen?.() === true, (r: { type: 'source-probe'; conversationKey: string; keyParts: string[]; body: Record<string, unknown> }) => {
+        if (!d.emitter) return { outcome: 'disabled' };
+        const recordKey = _pmRecords.momentumRecordKey(r.type, r.conversationKey, r.keyParts);
+        return d.emitter.emit(_pmRecords.PROJECT_MOMENTUM_STORE_KEY, recordKey, _pmRecords.buildMomentumRecordData({ type: r.type, writerRole: 'server', conversationKey: r.conversationKey, recordKey, body: r.body })) as { outcome: string };
+      }),
     });
     waitCheck.start();
 
@@ -162,6 +189,8 @@ export async function startProjectMomentumRuntime(union: () => MomentumUnionRead
         return evaluateTripwire({ ...tripwireInputsFromUnion(r.complete ? r.entries : [], Date.now()), replayReopenRate: 0, clearedAt: { wait: cleared?.wait ? Date.parse(cleared.wait) : null, done: cleared?.done ? Date.parse(cleared.done) : null }, now: Date.now() });
       },
       outageSnapshot: _pmOutageSeed,
+      // s12 §4: the budget-skip record is S12 behaviour, written only under the version gate.
+      s12GateOpen: () => d.s12GateOpen?.() === true,
     });
     judge.start();
   // Typed checks (§5.2): command checks on the origin machine, read-only checks on the lease holder.
@@ -186,7 +215,7 @@ export async function startProjectMomentumRuntime(union: () => MomentumUnionRead
   const cap = buildCaptureRuntime({
     stateDir: d.config.stateDir,
     enabled: () => d.liveConfig.get<boolean>('projectMomentum.enabled', false) === true,
-    holdsLease: () => d.holdsLease(), union,
+    holdsLease: () => d.holdsLease(), union: d.localJudgmentUnion ?? union,
     write: (r) => {
       if (!d.emitter) return { outcome: 'disabled' };
       const recordKey = _pmRecords.momentumRecordKey(r.type, r.conversationKey, r.keyParts);
@@ -242,6 +271,10 @@ export async function startProjectMomentumRuntime(union: () => MomentumUnionRead
     nextActionAllowedAt: (k) => { const cos = d.cosLoop() as unknown as { actionGate?: (k: string) => { nextActionAllowedAt: string | null } } | null; const t = cos?.actionGate?.(k).nextActionAllowedAt; return t ? Date.parse(t) : null; },
     intervalMs: 180_000,
     machineId: d.selfMachineId,
+    // s12 §7 and §6: linked changes go into the Chief of Staff journal; its progress evidence feeds the drift label.
+    linkedProgressAttempt: (key, exclude) => d.ownerOf(key) === d.selfMachineId ? (d.cosLoop() as unknown as CosS12)?.linkedProgressAttempt?.(key, exclude) ?? null : null,
+    recordLinkedProgress: (k, c, scope) => { const cos = d.cosLoop() as unknown as CosS12; return cos?.recordLinkedProgress ? cos.recordLinkedProgress(k, c, scope) : { outcome: 'disabled' }; },
+    cosActivity: (k) => { const cos = d.cosLoop() as unknown as CosS12; return cos?.progressActivity ? cos.progressActivity(k) : null; },
     latestRolloutPath: d.codexRolloutFor ?? ((lookup) => (c: string, since: number, tmux?: string) => (tmux ? lookup.latestRolloutPath(c, since, tmux) : null))(new MomentumRolloutLookup(d.config.stateDir)),
   });
   _pmReassess = (k) => { void cap.capture.released(k).catch(() => { /* @silent-fallback-ok: the scheduled assessment still runs */ }); };
@@ -305,7 +338,33 @@ export async function startProjectMomentumRuntime(union: () => MomentumUnionRead
   });
   const suggestionTimer = setInterval(() => { suggestions.tick().catch(() => { /* @silent-fallback-ok: the next pass (every 15 minutes) retries; an assessment is marked only once its card is open */ }); }, 15 * 60_000);
   suggestionTimer.unref?.();
-  return { waitCheck, judge, checks, freshAt: cap.freshAt, applyWakeRequest: cap.applyWakeRequest };
+  // s12 §1 and §7: what the Chief of Staff loop reads from Momentum. Both re-read `projectMomentum.enabled` live, so
+  // turning the feature off returns the loop to its own assessment and its full-cadence pacing at once.
+  const { computeWaitStates, clampWaitStateLimits } = await import('../core/MomentumWaitStates.js');
+  const { enrolledKeys } = await import('../core/MomentumStopgapBridge.js');
+  const pmOn = () => d.liveConfig.get<boolean>('projectMomentum.enabled', false) === true;
+  const facet = (key: string): import('../core/ChiefOfStaffLoop.js').MomentumFacetInput | null => {
+    if (!pmOn() || d.ownerOf(key) !== d.selfMachineId) return null;
+    const r = (d.localJudgmentUnion ?? union)();
+    if (!r.complete) return null; // an incomplete read is no facet: the Chief of Staff's own assessment stands
+    const now = Date.now();
+    const view = foldProjectMomentum(key, r.entries, now);
+    if (view.nodes.length === 0) return null;
+    const st = computeWaitStates(view, r.entries, now, clampWaitStateLimits(d.liveConfig.get<Record<string, unknown> | undefined>('projectMomentum.waitStates', undefined) as never));
+    return { facet: st.facet, coveredNodes: st.covered, uncoveredNodes: st.uncovered };
+  };
+  const pacing = (key: string): import('../core/ChiefOfStaffLoop.js').MomentumEnrollment => {
+    if (!pmOn()) return null;
+    const r = union();
+    if (!r.complete) return 'unknown';
+    if (!enrolledKeys(r.entries, Date.now()).includes(key)) return d.enrollmentAbsenceConfirmed?.() ? null : 'unknown';
+    return {
+      repeatWakeFloorHours: d.liveConfig.get<unknown>('projectMomentum.repeatWakeFloorHours', undefined),
+      floorWakesPerWeek: d.liveConfig.get<unknown>('projectMomentum.floorWakesPerWeek', undefined),
+      fixWakesPerWeek: d.liveConfig.get<unknown>('projectMomentum.fixWakesPerWeek', undefined),
+    };
+  };
+  return { waitCheck, judge, checks, freshAt: cap.freshAt, applyWakeRequest: cap.applyWakeRequest, facet, pacing };
 }
 
 /**
@@ -318,8 +377,24 @@ export async function startProjectMomentumForServer(args: () => {
   journal: unknown;
   registry: unknown;
   selfMachineId: string;
-  /** Called once with the started runtime's freshness getter and wake applier (server.ts keeps them module-level). */
-  onReady?: (pm: { freshAt: ((key: string) => number | null) | null; applyWakeRequest: ((key: string, plan: import('../core/MomentumStopgapBridge.js').WakeRequestPlan) => { outcome: string }) | undefined }) => void;
+  /**
+   * The S12 version gate's inputs (docs/specs/project-momentum-s12-states.md, Version gate): every pool machine's
+   * advertised state-sync receive flags, and this machine's own. The gate is composed here (re-read on every S12 write)
+   * so server.ts main() carries no condition for it. A `deps.s12GateOpen` given directly wins; absent both, it is closed.
+   */
+  s12Pool?: {
+    machines: () => ReadonlyArray<{ machineId: string; stateSyncReceive?: Record<string, boolean> | null }>;
+    selfReceive: () => Record<string, boolean>;
+  };
+  /** Called once with the started runtime's getters and wake applier (server.ts keeps them module-level). */
+  onReady?: (pm: {
+    freshAt: ((key: string) => number | null) | null;
+    applyWakeRequest: ((key: string, plan: import('../core/MomentumStopgapBridge.js').WakeRequestPlan) => { outcome: string }) | undefined;
+    /** s12 §1: the wait facet the Chief of Staff loop reads. */
+    facet: (key: string) => import('../core/ChiefOfStaffLoop.js').MomentumFacetInput | null;
+    /** s12 §7: the repeat-wake floor's pacing keys the Chief of Staff loop reads. */
+    pacing: (key: string) => import('../core/ChiefOfStaffLoop.js').MomentumEnrollment;
+  }) => void;
   deps: ProjectMomentumRuntimeDeps;
 }): Promise<{
   union?: () => MomentumUnionRead;
@@ -335,8 +410,13 @@ export async function startProjectMomentumForServer(args: () => {
   const { ReplicatedPeerStreamReader } = await import('../core/ReplicatedPeerStreamReader.js');
   const peers = new ReplicatedPeerStreamReader({ stateDir: a.deps.config.stateDir, registry: a.registry as never, selfMachineId: a.selfMachineId, autoRebuild: true });
   const union = createMomentumUnionReader({ journal: a.journal as never, peers: peers as never, selfMachineId: a.selfMachineId });
-  const rt = await startProjectMomentumRuntime(union, a.deps);
-  a.onReady?.({ freshAt: rt.freshAt, applyWakeRequest: rt.applyWakeRequest });
+  const pool = a.s12Pool;
+  const s12GateOpen = a.deps.s12GateOpen ?? (pool
+    ? () => s12GateOpenFor(pool.machines(), { machineId: a.selfMachineId, advertises: pool.selfReceive()[PROJECT_MOMENTUM_S12_CAPABILITY] === true })
+    : undefined);
+  const localJudgmentUnion = createMomentumUnionReader({ journal: a.journal as never, peers: null, selfMachineId: a.selfMachineId });
+  const rt = await startProjectMomentumRuntime(union, { ...a.deps, s12GateOpen, localJudgmentUnion });
+  a.onReady?.({ freshAt: rt.freshAt, applyWakeRequest: rt.applyWakeRequest, facet: rt.facet, pacing: rt.pacing });
   return { union, waitCheck: rt.waitCheck, judge: rt.judge, checks: rt.checks, freshAt: rt.freshAt, applyWakeRequest: rt.applyWakeRequest };
 }
 

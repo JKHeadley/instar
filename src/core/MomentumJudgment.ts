@@ -12,6 +12,7 @@
  * is declared in the prompt. Any answer that isn't the exact expected shape is couldn't-check,
  * never a negative verdict.
  */
+import { validateWaitJudgmentAnswers, type WaitJudgmentAnswers } from './ProjectMomentumRecords.js';
 
 export type Disposition = 'blocks' | 'not-blocking' | 'couldnt-check';
 export type WaitCategory = 'quota-throttle' | 'external' | 'internal-turn' | 'other-evidenced' | 'not-real';
@@ -33,6 +34,14 @@ export interface WaitJudgment {
   category: WaitCategory;
   reason: string;
   recheckAt: string | null;
+  /**
+   * s12 §0: the structured answers in the same call (owner confirmation, the owner action, agent-fixable), each
+   * checked against its closed list and cap; an invalid answer is dropped (unanswered), never guessed. Absent when the
+   * judge gave none. Acting on them is S12b's.
+   */
+  answers?: WaitJudgmentAnswers;
+  /** Answers the parser dropped as invalid (recorded for the quality meter, never acted on). */
+  droppedAnswers?: string[];
 }
 
 export interface DoneJudgmentInput {
@@ -93,7 +102,7 @@ const CATEGORIES: ReadonlySet<string> = new Set(['quota-throttle', 'external', '
  * Strict parse. Every held node must get exactly one valid disposition; extra node ids are refused.
  * A recheckAt before now or more than 7 days out is clamped by the caller (MomentumWaitSchedule.clampRecheckAt).
  */
-export function parseWaitJudgment(raw: string, heldNodeIds: string[]): WaitJudgment | CouldNotCheck {
+export function parseWaitJudgment(raw: string, heldNodeIds: string[], opts: { accountableParty?: string } = {}): WaitJudgment | CouldNotCheck {
   const j = extractJson(raw);
   if (!j) return { ok: false, reason: 'unparseable-answer' };
   const d = j.dispositions;
@@ -113,7 +122,28 @@ export function parseWaitJudgment(raw: string, heldNodeIds: string[]): WaitJudgm
   else if (j.recheckAt !== null && j.recheckAt !== undefined) return { ok: false, reason: 'bad-recheckAt' };
   // A "not-real" category with any node still blocked is self-contradictory.
   if (j.category === 'not-real' && Object.values(dispositions).some((x) => x === 'blocks')) return { ok: false, reason: 'contradictory-answer' };
-  return { ok: true, dispositions, category: j.category as WaitCategory, reason: j.reason.slice(0, 600), recheckAt };
+  const out: WaitJudgment = { ok: true, dispositions, category: j.category as WaitCategory, reason: j.reason.slice(0, 600), recheckAt };
+  const parsed = parseWaitAnswers(j, opts.accountableParty);
+  if (parsed.answers) out.answers = parsed.answers;
+  if (parsed.dropped.length) out.droppedAnswers = parsed.dropped;
+  return out;
+}
+
+/**
+ * s12 §0: the structured answers from one judge reply. Owner confirmation and the owner action count only for a wait
+ * whose accountable party is the owner; any answer outside its closed list or cap is dropped.
+ */
+export function parseWaitAnswers(j: Record<string, unknown>, accountableParty: string | undefined): { answers: WaitJudgmentAnswers | null; dropped: string[] } {
+  const pick: Record<string, unknown> = {};
+  const dropped: string[] = [];
+  for (const f of ['ownerConfirm', 'correctedAccountableParty', 'ownerAction'] as const) {
+    if (j[f] === undefined) continue;
+    if (accountableParty === 'owner') pick[f] = j[f]; else dropped.push(f);
+  }
+  if (j.agentFixable !== undefined) pick.agentFixable = j.agentFixable;
+  if (Object.keys(pick).length === 0) return { answers: null, dropped };
+  const v = validateWaitJudgmentAnswers(pick, { lenient: true });
+  return { answers: Object.keys(v.answers).length ? v.answers : null, dropped: [...dropped, ...v.dropped] };
 }
 
 export function buildAcceptCheckPrompt(node: DoneJudgmentInput['node'], isFix: boolean): string {

@@ -85,3 +85,17 @@ describe('waitStandings', () => {
     expect(waitStandings([waits[0]], m).heldNodes.has('n1')).toBe(true);
   });
 });
+
+describe('S12 §0: the judge\'s structured answers on the standing judgment', () => {
+  it('a judge record carries its answers; an invalid one is dropped as unanswered', () => {
+    const m = latestJudgments([j({ dispositions: { n1: 'blocks' }, ownerConfirm: 'confirmed', ownerAction: { kind: 'instruction', service: 'apple-developer', instruction: 'Scan your passport' }, agentFixable: null })], KEY, rev, NOW);
+    expect(m.get('w1')!.answers).toEqual({ ownerConfirm: 'confirmed', ownerAction: { kind: 'instruction', service: 'apple-developer', instruction: 'Scan your passport' }, agentFixable: null });
+    expect(latestJudgments([j({ dispositions: { n1: 'blocks' }, ownerConfirm: 'probably' })], KEY, rev, NOW).get('w1')!.answers).toBeUndefined();
+    expect(latestJudgments([j({ dispositions: { n1: 'blocks' } })], KEY, rev, NOW).get('w1')!.answers).toBeUndefined();
+  });
+  it('answers on a record not written by the judge count for nothing', () => {
+    const m = latestJudgments([outage(), j({ dispositions: { n1: 'blocks' }, outageId: 1, expiresAt: '2026-11-29T01:10:00Z', ownerConfirm: 'confirmed' }, 'project-session')], KEY, rev, NOW);
+    expect(m.get('w1')!.selfJudged).toBe(true);
+    expect(m.get('w1')!.answers).toBeUndefined();
+  });
+});
