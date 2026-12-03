@@ -156,15 +156,41 @@ esac
     expect(r.counts.grade.none).toBe(1);
   });
 
+  /** The switch-off path reads the SERVER's environment (today's login choice), so pin it per case. */
+  function withServerEnv(patch: Record<string, string | undefined>): void {
+    const saved: Record<string, string | undefined> = {};
+    for (const k of ['CLAUDE_CONFIG_DIR', 'CLAUDE_CODE_OAUTH_TOKEN', 'ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN']) saved[k] = process.env[k];
+    for (const [k, v] of Object.entries(patch)) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }
+    cleanups.push(() => { for (const [k, v] of Object.entries(saved)) { if (v === undefined) delete process.env[k]; else process.env[k] = v; } });
+  }
+
   it('on the fleet (switch dark) the calls still launch locked down, on today\'s login, and the readback says enabled:false', async () => {
     const b = await boot({ accounts: [['one', 10, 'active']], developmentAgent: false });
+    // Today's login on this server: an inherited config home (the stopgap shape), no key of any kind.
+    const inherited = path.join(b.dir, 'inherited-home');
+    fs.mkdirSync(inherited);
+    withServerEnv({ CLAUDE_CONFIG_DIR: inherited, CLAUDE_CODE_OAUTH_TOKEN: undefined, ANTHROPIC_API_KEY: undefined, ANTHROPIC_AUTH_TOKEN: undefined });
     const { audit } = await runWholeFold(b.intelligence);
     expect(audit.status).toBe('ok');
-    for (const l of b.launched()) {
-      expect(l.home).not.toContain('.claude-one');
+    const launches = b.launched();
+    expect(launches.length).toBeGreaterThanOrEqual(3);
+    for (const l of launches) {
+      expect(l.home).toBe(inherited);
       expect(l.apiKey).toBe('');
       expect(l.argv).toContain('{"disableAllHooks":true}');
     }
+    expect((await b.read()).enabled).toBe(false);
+  });
+
+  it('on the fleet (switch dark), a server holding ONLY a metered key: all three refuse before any child starts (Identity f72d6f36)', async () => {
+    const b = await boot({ accounts: [['one', 10, 'active']], developmentAgent: false });
+    // Any non-empty metered-shaped value stands in for a key here; nothing real is ever used.
+    withServerEnv({ CLAUDE_CONFIG_DIR: undefined, CLAUDE_CODE_OAUTH_TOKEN: undefined, ANTHROPIC_API_KEY: 'placeholder-not-a-key', ANTHROPIC_AUTH_TOKEN: undefined });
+    const { audit, probe, grade } = await runWholeFold(b.intelligence);
+    expect(audit).toEqual({ status: 'no-judge', reason: 'metered-key-not-approved' });
+    expect(probe).toEqual({ status: 'no-judge', calls: 0, reason: 'metered-key-not-approved' });
+    expect(grade.modelGrade).toBe('no-judge');
+    expect(b.launched()).toEqual([]);
     expect((await b.read()).enabled).toBe(false);
   });
 });
