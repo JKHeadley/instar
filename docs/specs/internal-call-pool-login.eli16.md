@@ -10,7 +10,7 @@ Besides the conversations people see, the agent's server makes many small Claude
 ## The fix, in three pieces
 - **Piece A:** send the prompt through the program's input instead of the command line, and keep it out of error messages. A draft is already with the summaries team to try.
 - **Piece B:** pass only a short, named list of settings to these calls. The security session (Identity) decides which names are on the list.
-- **Piece C:** these calls get their login from the pool, the same way a new conversation does, with one alarm if a login is signed out, and a status page that shows, for every machine, which login internal calls are using and why.
+- **Piece C:** these calls get their login from the pool (starting with one kind of call), a dead pool login is repaired by the pool before anyone is told, and a status page that shows, for every machine, which login internal calls are using and why.
 
 ## The decision (made by the security session, 3 Dec)
 - **Start with one kind of call.** The first change covers only the check that summaries kept the important parts (FoldAudit). It takes its login from the pool: a named account if one is set and fit to use, otherwise the pool account with the most room.
