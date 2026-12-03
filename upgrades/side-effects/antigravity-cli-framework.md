@@ -553,6 +553,75 @@ without a person at the screen.
 - Secrets and terms: unchanged. The token is never read. The click carries the recorded email only,
   which is already shown on the page.
 
+### 7i. Google's app sign-in page and Antigravity's callback (found live)
+
+Two more cleared diagnostic runs (2026-12-02 18:34 and 19:10; chooser click only, then fixed-ID reads) showed
+that after the chooser Google shows its app sign-in confirmation: a `/signin/oauth/` route with "Sign in to"
+text, one Cancel and one Sign in button, footer links and no fields. A URL-only probe (agy started in a
+throwaway HOME, no browser, no account touched, the pane killed and the home deleted) read agy 1.5.21's
+sign-in link. It carries client `1071006060591-tmhssin2h21lcre235vtolojh4g403ep.apps.googleusercontent.com`,
+the redirect to Antigravity's own callback page, `response_type=code`, an S256 challenge, `prompt=consent`,
+offline access and seven scopes (cloud-platform, userinfo.email, userinfo.profile, cclog,
+experimentsandconfigs, aicode, openid).
+
+- **Bug fixed:** the code page origin was `https://codeassist.google.com`. agy's redirect lands on the
+  antigravity.google origin at `/oauth-callback`, so the old flow could never have read the code.
+  `AGY_CODE_PAGE_ORIGIN` now names that origin.
+- **The link is pinned before any browser step:** `checkAgySignInUrl` accepts only Google's
+  `/o/oauth2/(v2/)auth` with exactly the nine reviewed parameters, each once; Antigravity's client and
+  redirect; a code response; S256 with a challenge; offline; `prompt=consent`; a state; and exactly the seven
+  reviewed scopes, each once, in any order. Anything else stops at the physical step before Chrome opens. A
+  future agy that asks for more access is never confirmed silently.
+- **One Sign in click, bound in its own task** (`appSignInClickScript`, origin-pinned to
+  accounts.google.com through `chrome-js.sh`): the path is `/signin/oauth/` but not a warning, danger or
+  unverified route. The page's single `client_id` is Antigravity's, the page shows "Antigravity", "sign in
+  to" and the recorded email on one full shown line. No challenge phrase and no unreviewed permission
+  wording appear, no shown input of any kind exists, and there is exactly one shown Cancel and exactly one
+  shown, enabled, non-inert button reading "Sign in". Every shown button must be Cancel, Sign in, or one of at most three
+  naming Antigravity; any other shown button stops. Anything else returns a fixed refusal and the flow
+  stops. The click is marked before dispatch and never repeated, and a page shown again stops.
+- **The code is bound to this sign-in:** `AGY_CALLBACK_READ_SCRIPT` (no secret embedded, so nothing sensitive
+  is in a process argument) returns the live callback path plus the state values and code candidates of the
+  document's own navigation entry. `judgeAgyCallback` accepts only the exact `/oauth-callback` path entered by one
+  fresh navigation from the exact callback origin, exactly one state equal to the launch link's state, and exactly
+  one well-formed code (any code shown in the page must equal it). A reload or back/forward revisit, a missing or
+  unbound navigation entry, a mismatch, an error redirect or a second code all stop.
+- **Delivery is unchanged:** the code goes once to agy's own pane through tmux `load-buffer` stdin and
+  `paste-buffer`, and the pane history is cleared and killed in `finally` (round-7 P11 test). The token file
+  is checked for existence only, and the account is confirmed by `agy models`. The token is never read
+  (Google terms clause 6).
+- **Owner authority:** Justin 2026-12-01 19:57 (topic 145625 message 152809) asked to move forward with the
+  recommended path, which was his AI Pro on the Mac Studio (152813). The same client and scope grant was
+  made on his account that evening and reported to him (152820). He then asked for full parity at 20:50
+  (152843). Each further agy home re-grants that identical request, and the pinned link refuses any other.
+- **Tests:** new flow, link-refusal and callback cases in `antigravity-google-code-flow.test.ts`; jsdom
+  cases in `antigravity-app-signin-dom.test.ts` (wrong client, repeated client_id, another app name,
+  missing Cancel, unreviewed permission screen, shown field, hidden, disabled, inert, duplicate and
+  decoy buttons, and the wrong account).
+
+### 7j. The callback page wipes its own address (found live, fixed, proven)
+
+Two cleared live runs (2026-12-02 22:01 and 22:30) passed the chooser and the app sign-in page ("Make sure that
+you downloaded this app from Google", `/signin/oauth/v3/firstparty/nativeapp`: Cancel, Sign in, no permission
+list, no fields) and reached the callback origin, but the flow never got a code. The public page source shows
+why: a synchronous head script on `antigravity.google/oauth-callback` (`sensitiveParams = "*"`) moves every query
+parameter out of the address with `history.replaceState` before any outside read can run, then shows the code in
+the page. The old judge read `location.search`, always found it empty and waited until the budget ran out.
+
+- **Fix:** the read takes state and code from `performance.getEntriesByType('navigation')[0].name`, the address
+  the document was loaded from, which `replaceState` does not change. The state is therefore observed for the
+  same navigation that delivered the code (Identity's condition: no binding, no acceptance).
+- **Proof without an account:** a headless throwaway browser serving the real page bytes with made-up values:
+  the old reader waited in every case; the new one reads the code after a cross-origin 302 and after a fresh
+  redirect, stops on a reload, another sign-in's redirect, a back-navigation replay and an error redirect, and
+  waits before the callback. A loopback run through the real `chrome-js.sh` (Chrome's isolated world,
+  throwaway profile, external loads blocked by CSP) confirmed the navigation entry is visible there and a
+  reload reports `reload`.
+- **Live proof:** 2026-12-02 23:30, one attended session on the reviewed package: chooser, Sign in, code read
+  privately and delivered once, agy signed in, and `agy models` matched the recorded account. Teardown removed
+  the throwaway login by design.
+- **Tests:** 14 stop fixtures plus the fresh-code path in `antigravity-google-code-flow.test.ts`.
+
 ## 8. Rollback cost
 
 - **Turning it off:** removing `antigravity-cli` from `enabledFrameworks` stops the reader and

@@ -1,26 +1,45 @@
 import { describe, it, expect } from 'vitest';
 import {
-  obtainAgyCodeViaChrome, classifyGoogleAccountsPage, chooserClickScript, isValidRecordedEmail,
-  AGY_CODE_PAGE_ORIGIN, GOOGLE_ACCOUNTS_ORIGIN, type GoogleCodeFlowPorts,
+  obtainAgyCodeViaChrome, classifyGoogleAccountsPage, chooserClickScript, isValidRecordedEmail, checkAgySignInUrl,
+  appSignInClickScript, AGY_CODE_PAGE_ORIGIN, GOOGLE_ACCOUNTS_ORIGIN, AGY_OAUTH_CLIENT_ID, AGY_OAUTH_REDIRECT_URI,
+  AGY_OAUTH_ALLOWED_SCOPES, AGY_CALLBACK_READ_SCRIPT, judgeAgyCallback, type GoogleCodeFlowPorts,
 } from '../../src/providers/adapters/antigravity-cli/googleCodeFlow.js';
 import { makeAgyRecordedIdentitySignIn } from '../../src/providers/adapters/antigravity-cli/agyServerWiring.js';
 
 const CODE = '4/0AbCdEfGhIjKlMnOpQrStUvWxYz123';
 const EMAIL = 'Person.One@example.com';
+/** The shape of agy 1.5.21's real sign-in link (state and challenge values are placeholders). */
+function signInUrl(over: Record<string, string | null> = {}): string {
+  const u = new URL('https://accounts.google.com/o/oauth2/auth');
+  const q: Record<string, string | null> = { access_type: 'offline', client_id: AGY_OAUTH_CLIENT_ID, code_challenge: 'xyz', code_challenge_method: 'S256',
+    prompt: 'consent', redirect_uri: AGY_OAUTH_REDIRECT_URI, response_type: 'code', scope: AGY_OAUTH_ALLOWED_SCOPES.join(' '), state: 'abc', ...over };
+  for (const [k, v] of Object.entries(q)) if (v !== null) u.searchParams.set(k, v);
+  return u.toString();
+}
+const URL_OK = signInUrl();
 
-/** Scripted pages: each poll consumes one frame per origin read. */
-function harness(frames: Array<{ code?: string; accounts?: string }>, js: (script: string) => string = () => 'clicked') {
+/** Scripted pages: each poll consumes one frame. `code` text becomes a well-formed callback read (state 'abc');
+ *  `cb` gives the raw callback-read output directly. */
+function harness(frames: Array<{ code?: string; cb?: string; accounts?: string }>, js: (script: string) => string = () => 'clicked') {
   let t = 0; let i = -1;
   const calls: string[] = [];
   const timeouts: number[] = [];
+  const callback = (f: { code?: string; cb?: string } | undefined): string => {
+    if (f?.cb !== undefined) return f.cb;
+    const m = /4\/[A-Za-z0-9_-]{20,}/.exec(f?.code ?? '');
+    return m ? JSON.stringify({ path: '/oauth-callback', navOrigin: 'https://antigravity.google', navPath: '/oauth-callback', navType: 'navigate', states: ['abc'], urlCodes: [m[0]], pageCodes: [m[0]] }) : '';
+  };
   const ports: GoogleCodeFlowPorts = {
     open: async (_u, ms) => { calls.push('open'); timeouts.push(ms); },
     readPage: async (origin, ms) => {
       timeouts.push(ms);
-      if (origin === AGY_CODE_PAGE_ORIGIN) { i++; calls.push('read-code'); return frames[Math.min(i, frames.length - 1)]?.code ?? ''; }
       calls.push('read-accounts'); return frames[Math.min(i, frames.length - 1)]?.accounts ?? '';
     },
-    runJs: async (script, origin, ms) => { calls.push(`js@${origin}`); timeouts.push(ms); return js(script); },
+    runJs: async (script, origin, ms) => {
+      timeouts.push(ms);
+      if (script === AGY_CALLBACK_READ_SCRIPT) { i++; calls.push('read-code'); expect(origin).toBe(AGY_CODE_PAGE_ORIGIN); return callback(frames[Math.min(i, frames.length - 1)]); }
+      calls.push(`js@${origin}`); return js(script);
+    },
     sleep: async (ms) => { t += ms; },
     now: () => t,
   };
@@ -35,6 +54,41 @@ describe('classifyGoogleAccountsPage', () => {
     expect(classifyGoogleAccountsPage('Choose an account\nTry another way')).toBe('challenge');
     expect(classifyGoogleAccountsPage('Antigravity wants to access your Google Account')).toBe('other');
     expect(classifyGoogleAccountsPage('')).toBe('other');
+  });
+  it('names the app sign-in page, below challenge and chooser', () => {
+    expect(classifyGoogleAccountsPage('Sign in to Antigravity\nperson.one@example.com\nCancel\nSign in')).toBe('app-sign-in');
+    expect(classifyGoogleAccountsPage('Sign in to Antigravity\nVerify it\'s you')).toBe('challenge');
+    expect(classifyGoogleAccountsPage('Choose an account\nto continue to Antigravity\nSign in to x')).toBe('chooser');
+    expect(classifyGoogleAccountsPage('Sign in\nto continue to Antigravity')).toBe('other');
+  });
+});
+
+describe('checkAgySignInUrl', () => {
+  it('accepts agy\'s own link, with its scopes in any order', () => {
+    expect(checkAgySignInUrl(URL_OK)).toBeNull();
+    expect(checkAgySignInUrl(signInUrl({ scope: [...AGY_OAUTH_ALLOWED_SCOPES].reverse().join(' ') }))).toBeNull();
+  });
+  it.each([
+    ['not a URL', 'nope'],
+    ['another host', URL_OK.replace('accounts.google.com', 'accounts.google.com.evil.net')],
+    ['another path', URL_OK.replace('/o/oauth2/auth', '/signin/x')],
+    ['another client', signInUrl({ client_id: '1-other.apps.googleusercontent.com' })],
+    ['no client', signInUrl({ client_id: null })],
+    ['another redirect', signInUrl({ redirect_uri: 'https://evil.example/cb' })],
+    ['a token response', signInUrl({ response_type: 'token' })],
+    ['an extra Drive scope', signInUrl({ scope: `${AGY_OAUTH_ALLOWED_SCOPES.join(' ')} https://www.googleapis.com/auth/drive` })],
+    ['no scope', signInUrl({ scope: null })],
+    ['a repeated scope', signInUrl({ scope: `${AGY_OAUTH_ALLOWED_SCOPES.join(' ')} openid` })],
+    ['a removed scope', signInUrl({ scope: AGY_OAUTH_ALLOWED_SCOPES.slice(1).join(' ') })],
+    ['a lone openid scope', signInUrl({ scope: 'openid' })],
+    ['a plain code challenge', signInUrl({ code_challenge_method: 'plain' })],
+    ['no state', signInUrl({ state: null })],
+    ['no consent prompt', signInUrl({ prompt: 'none' })],
+    ['an extra parameter', signInUrl({ login_hint: 'x@example.com' })],
+    ['a repeated client_id', `${URL_OK}&client_id=${encodeURIComponent(AGY_OAUTH_CLIENT_ID)}`],
+    ['a repeated redirect', `${URL_OK}&redirect_uri=${encodeURIComponent('https://evil.example/cb')}`],
+  ])('refuses %s', (_n, url) => {
+    expect(checkAgySignInUrl(url)).toEqual(expect.any(String));
   });
 });
 
@@ -129,7 +183,48 @@ describe('isValidRecordedEmail', () => {
 });
 
 describe('obtainAgyCodeViaChrome', () => {
-  const input = { url: 'https://accounts.google.com/o/oauth2/auth?x', email: EMAIL, physicalAction: 'do the step' };
+  const input = { url: URL_OK, email: EMAIL, physicalAction: 'do the step' };
+
+  it('refuses a link that is not Antigravity\'s own before opening any browser', async () => {
+    const h = harness([{ code: CODE }]);
+    const r = await obtainAgyCodeViaChrome(h.ports, { ...input, url: signInUrl({ client_id: '1-x.apps.googleusercontent.com' }) });
+    expect(r.kind).toBe('physical-step');
+    expect(h.calls).toEqual([]);
+  });
+
+  it('chooser, then app sign-in, then the code: one click on each page', async () => {
+    const scripts: string[] = [];
+    const h = harness([{ accounts: 'Choose an account' }, { accounts: 'Sign in to Antigravity' }, { code: `code ${CODE}` }], (s) => { scripts.push(s); return 'clicked'; });
+    expect(await obtainAgyCodeViaChrome(h.ports, input)).toEqual({ kind: 'code', code: CODE });
+    expect(scripts).toHaveLength(2);
+    expect(scripts[0]).toBe(chooserClickScript(EMAIL));
+    expect(scripts[1]).toBe(appSignInClickScript(EMAIL));
+    expect(scripts[1]).toContain(JSON.stringify(AGY_OAUTH_CLIENT_ID));
+  });
+
+  it('stops if the app sign-in page comes back after its click (never a second click)', async () => {
+    let n = 0;
+    const h = harness([{ accounts: 'Sign in to Antigravity' }, { accounts: 'Sign in to Antigravity' }], () => { n++; return 'clicked'; });
+    expect((await obtainAgyCodeViaChrome(h.ports, input)).kind).toBe('physical-step');
+    expect(n).toBe(1);
+  });
+
+  it.each(['not-app-sign-in', 'wrong-client', 'wrong-account', 'absent', 'ambiguous', '', '{"kind":"account-action-review"}'])('stops when the app sign-in script returns %j', async (out) => {
+    const h = harness([{ accounts: 'Sign in to Antigravity' }, { code: CODE }], () => out);
+    expect((await obtainAgyCodeViaChrome(h.ports, input)).kind).toBe('physical-step');
+  });
+
+  it('an app sign-in click call that throws stops and is never retried', async () => {
+    let n = 0;
+    const h = harness([{ accounts: 'Sign in to Antigravity' }, { accounts: 'Sign in to Antigravity' }], () => { n++; throw new Error('lost'); });
+    expect((await obtainAgyCodeViaChrome(h.ports, input)).kind).toBe('physical-step');
+    expect(n).toBe(1);
+  });
+
+  it('reads the code from Antigravity\'s own callback site', () => {
+    expect(AGY_CODE_PAGE_ORIGIN).toBe('https://antigravity.google');
+    expect(new URL(AGY_OAUTH_REDIRECT_URI).origin).toBe(AGY_CODE_PAGE_ORIGIN);
+  });
 
   it('returns the code when it is already shown, with no chooser click', async () => {
     const h = harness([{ code: `code ${CODE}` }]);
@@ -193,15 +288,64 @@ describe('obtainAgyCodeViaChrome', () => {
   });
 });
 
+describe('judgeAgyCallback', () => {
+  // The real page moves every query parameter out of its address on load; the read takes state and code from the
+  // document's own navigation entry, which keeps the address it was loaded from.
+  const cb = (o: Record<string, unknown>) => JSON.stringify({ path: '/oauth-callback', navOrigin: 'https://antigravity.google', navPath: '/oauth-callback', navType: 'navigate', states: ['S1'], urlCodes: [CODE], pageCodes: [CODE], ...o });
+  it('returns the single code of this transaction, bound to the state of the same navigation', () => {
+    expect(judgeAgyCallback(cb({}), 'S1')).toEqual({ code: CODE });
+    expect(judgeAgyCallback(cb({ pageCodes: [] }), 'S1')).toEqual({ code: CODE }); // the page text need not show it
+  });
+  it('waits until the live page is the callback path', () => {
+    expect(judgeAgyCallback('', 'S1')).toBe('wait');
+    expect(judgeAgyCallback(cb({ path: '/' }), 'S1')).toBe('wait');
+    expect(judgeAgyCallback(cb({ path: '/oauth-callback/' }), 'S1')).toBe('wait');
+  });
+  it.each([
+    ['another transaction', cb({ states: ['S2'] })],
+    ['a code with no state', cb({ states: [] })],
+    ['no state and no code in the navigation (nothing binds a shown code)', cb({ states: [], urlCodes: [] })],
+    ['a state with no code in the navigation (an error redirect; a shown code is not bound)', cb({ urlCodes: [] })],
+    ['two states', cb({ states: ['S1', 'S1'] })],
+    ['two codes in the address', cb({ urlCodes: [CODE, `${CODE}X`] })],
+    ['a page code that differs from the address code', cb({ pageCodes: [`${CODE}X`] })],
+    ['a malformed code', cb({ urlCodes: ['4/short'] })],
+    ['a reload (replays an older callback)', cb({ navType: 'reload' })],
+    ['a back/forward revisit', cb({ navType: 'back_forward' })],
+    ['no navigation entry', cb({ navType: null, navOrigin: null, navPath: null })],
+    ['a document entered at another path, then moved to the callback path', cb({ navPath: '/' })],
+    ['a document from another origin', cb({ navOrigin: 'https://evil.example' })],
+    ['unreadable output', 'not json'],
+  ])('stops on %s', (_n, raw) => {
+    expect(judgeAgyCallback(raw, 'S1')).toEqual({ stop: expect.any(String) });
+  });
+});
+
+describe('callback binding in the flow', () => {
+  const input = { url: URL_OK, email: EMAIL, physicalAction: 'do the step' };
+  it('stops (no code returned) when the callback belongs to another sign-in', async () => {
+    const h = harness([{ cb: JSON.stringify({ path: '/oauth-callback', navOrigin: 'https://antigravity.google', navPath: '/oauth-callback', navType: 'navigate', states: ['other'], urlCodes: [CODE], pageCodes: [CODE] }) }]);
+    expect((await obtainAgyCodeViaChrome(h.ports, input)).kind).toBe('physical-step');
+  });
+  it('the page-text match keeps a code that ends in a hyphen whole', () => {
+    expect(AGY_CALLBACK_READ_SCRIPT).toContain('(?<![A-Za-z0-9_-])(4\\/[A-Za-z0-9_-]{20,})(?![A-Za-z0-9_-])');
+    const live = /(?<![A-Za-z0-9_-])(4\/[A-Za-z0-9_-]{20,})(?![A-Za-z0-9_-])/g;
+    expect(Array.from(`code: ${CODE}- end`.matchAll(live), (m) => m[1])).toEqual([`${CODE}-`]);
+  });
+  it('the callback read script embeds no state, code or verifier', () => {
+    expect(AGY_CALLBACK_READ_SCRIPT).not.toMatch(/abc|4\/0A|code_verifier/);
+  });
+});
+
 describe('makeAgyRecordedIdentitySignIn wiring', () => {
   it('routes obtainCode through the chooser flow with the account\'s own profile and the accounts origin', async () => {
     const execs: Array<{ cmd: string; args: readonly string[]; ms: number }> = [];
     let reads = 0;
     const exec = async (cmd: string, args: readonly string[], ms: number) => {
       execs.push({ cmd, args, ms });
-      if (cmd.endsWith('chrome-js.sh') && args[1] === '--read-page') {
-        if (args[2] === 'https://codeassist.google.com') { reads++; return { code: 0, stdout: JSON.stringify({ text: reads > 1 ? CODE : '' }) }; }
-        return { code: 0, stdout: JSON.stringify({ text: 'Choose an account' }) };
+      if (cmd.endsWith('chrome-js.sh') && args[1] === '--read-page') return { code: 0, stdout: JSON.stringify({ text: 'Choose an account' }) };
+      if (cmd.endsWith('chrome-js.sh') && args[1] === AGY_CALLBACK_READ_SCRIPT) {
+        reads++; return reads > 1 ? { code: 0, stdout: JSON.stringify({ path: '/oauth-callback', navOrigin: 'https://antigravity.google', navPath: '/oauth-callback', navType: 'navigate', states: ['abc'], urlCodes: [CODE], pageCodes: [CODE] }) } : { code: 3, stdout: 'ERR wrong-origin' };
       }
       if (cmd.endsWith('chrome-js.sh')) return { code: 0, stdout: 'clicked\n' };
       return { code: 0, stdout: '' };
@@ -219,13 +363,13 @@ describe('makeAgyRecordedIdentitySignIn wiring', () => {
       sleep: async (ms) => { t += ms; },
       now: () => t,
       run: (async (i: { ports: { obtainCode: (x: { url: string; email: string; accountId: string }) => Promise<unknown> } }) => {
-        outcome = await i.ports.obtainCode({ url: 'https://accounts.google.com/o/oauth2/auth?x', email: EMAIL, accountId: 'acct-1' });
+        outcome = await i.ports.obtainCode({ url: URL_OK, email: EMAIL, accountId: 'acct-1' });
         return { ok: false, step: 'no-url', detail: '' };
       }) as never,
     });
     await signIn({ home: '/tmp/home', accountId: 'acct-1' } as never);
     expect(outcome).toEqual({ kind: 'code', code: CODE });
-    const js = execs.filter((e) => e.cmd.endsWith('chrome-js.sh') && e.args[1] !== '--read-page');
+    const js = execs.filter((e) => e.cmd.endsWith('chrome-js.sh') && e.args[1] !== '--read-page' && e.args[1] !== AGY_CALLBACK_READ_SCRIPT);
     expect(js).toHaveLength(1);
     expect(js[0]!.args[0]).toBe('p-one');
     expect(js[0]!.args[2]).toBe('https://accounts.google.com');
