@@ -1,5 +1,7 @@
 import { observeRejectedConversationReply } from './neverSilentRoutes.js';
 import { emergencyStopDegradationReporter } from '../monitoring/EmergencyStopDegradationReporter.js';
+import { TrustProfilesUnavailableError } from '../threadline/AgentTrustManager.js';
+import { EMPTY_PAIRING_INSTRUCTION, UNAVAILABLE_PAIRING_INSTRUCTION } from '../threadline/pairingStatus.js';
 import { pendingUpdateRestartTarget, readRestartRequestFile } from '../core/restartRequestFile.js';
 import { isStandingRequest, standingRelaySendBranch, standingGateBranch, standingThreadlineHardRestriction, normalizeStandingRequest, STANDING_FP_RE, STANDING_SEND_TOOL_NAMES } from '../threadline/StandingPeerSend.js';
 import { previewOwnerBindingBatch } from '../core/ChiefOfStaffBindingBatch.js';
@@ -24990,6 +24992,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
           } else {
             body = await fetchPeer();
           }
+          if (!Array.isArray(body.pairings)) throw new Error('incomplete pairing response');
           const nickname = cap?.nickname ?? null;
           for (const pr of body.pairings ?? []) {
             remote.push({ ...pr, machineId: pr.machineId ?? p.machineId, machineNickname: pr.machineNickname ?? nickname ?? undefined, remote: true });
@@ -25008,6 +25011,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
     const mutualVerifiedCount = pairings.filter((pr) => pr.state === 'mutual-verified' || pr.state === 'identity-verified').length;
     const payload = {
       pairings,
+      ...(pairings.length === 0 && failed.length === 0 && !poolStale ? { instruction: EMPTY_PAIRING_INSTRUCTION } : {}),
       mutualVerifiedCount,
       scope: 'pool',
       pool: {
@@ -25264,12 +25268,18 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
       res.status(503).json({ error: 'trust manager unavailable' });
       return;
     }
-    const pairings = buildLocalPairings();
+    let pairings: Array<Record<string, unknown>>;
+    try { pairings = buildLocalPairings(); }
+    catch (error) {
+      if (!(error instanceof TrustProfilesUnavailableError)) throw error;
+      res.status(503).json({ error: UNAVAILABLE_PAIRING_INSTRUCTION, code: 'trust-profiles-unavailable' });
+      return;
+    }
     if (req.query.scope === 'pool') {
       res.json(await pairingPoolMerge(pairings));
       return;
     }
-    res.json({ pairings });
+    res.json({ pairings, ...(pairings.length === 0 ? { instruction: EMPTY_PAIRING_INSTRUCTION } : {}) });
   });
 
   // One pairing's detail. The SAS WORDS are included ONLY while the pairing is
