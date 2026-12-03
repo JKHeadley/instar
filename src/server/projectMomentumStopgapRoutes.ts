@@ -33,6 +33,11 @@ export interface StopgapRouteDeps {
   priorities?: () => { available: boolean; priorities: Map<string, PriorityRecord>; projects: Array<{ conversationKey: string; title: string }> };
   /** The newest daily purpose review (§2a), or null. */
   purposeReview?: () => PurposeReview | null;
+  /**
+   * S11's use-time access filter (docs/specs/project-momentum-s11-purpose-review.md §7, F20): run on every request before
+   * any rating, date or reason is rendered. A rating whose cited sources narrowed, or whose record is not held, is withheld.
+   */
+  purposeReviewAccess?: (review: PurposeReview | null) => PurposeReview | null;
   now?: () => number;
 }
 
@@ -66,6 +71,7 @@ export function mountProjectMomentumStopgapRoutes(router: Router, d: StopgapRout
     try { reg = d.priorities(); } catch { res.status(503).json({ error: 'priorities-unreadable' }); return; } // @silent-fallback-ok: answered as couldn't-read, never as "not set"
     let review: PurposeReview | null = null;
     try { review = d.purposeReview ? d.purposeReview() : null; } catch { review = null; } // @silent-fallback-ok: no purpose review shows as none
+    if (d.purposeReviewAccess) { try { review = d.purposeReviewAccess(review); } catch { review = null; /* @silent-fallback-ok: a filter that throws withholds every rating, never serves one */ } }
     const rows = registerRows(reg.projects, reg.priorities, reg.available).map((r) => {
       const pr = review?.results.get(r.conversationKey) ?? null;
       return { ...r, purposeReview: pr ? { rating: pr.rating, verdict: pr.verdict, source: pr.source, reviewedAt: new Date(pr.reviewedAt).toISOString() } : null };

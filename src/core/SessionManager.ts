@@ -8542,13 +8542,13 @@ rm()  { "${shimRunner}" rm  "$@"; }
   /**
    * Send input to a running tmux session.
    */
-  sendInput(tmuxSession: string, input: string): boolean {
+  sendInput(tmuxSession: string, input: string, onSubmitted?: () => void): boolean {
     // One production injection funnel. Historically this method duplicated a
     // raw `tmux send-keys` implementation and silently bypassed the Stage-B
     // journal/lock used by injectMessage(). Every in-process caller now reaches
     // the same rawInject authority; InputGuard remains the responsibility of
     // the external injectMessage boundary.
-    return this.rawInject(tmuxSession, input);
+    return this.rawInject(tmuxSession, input, undefined, undefined, onSubmitted);
   }
 
   /** Privacy-safe lifecycle counts for authenticated diagnostics. */
@@ -11244,6 +11244,7 @@ rm()  { "${shimRunner}" rm  "$@"; }
        * name the signing agent and the account that carried the message.
        */
       signedByAgent?: string;
+      onSubmitted?: () => void;
     },
   ): boolean {
     // Structural dedup at the delivery chokepoint: a given Telegram messageId
@@ -11314,8 +11315,12 @@ rm()  { "${shimRunner}" rm  "$@"; }
     const topicTag = buildInjectionTag(topicId, safeTopic, safeName, telegramUserId, opts?.reDelivered, opts?.signedByAgent);
     const taggedText = `${topicTag} ${transformed}`;
 
+    const onSubmitted = () => {
+      this.emitTelegramDelivered(tmuxSession, topicId, messageId, telegramUserId);
+      opts?.onSubmitted?.();
+    };
     if (taggedText.length <= FILE_THRESHOLD) {
-      return this.injectMessage(tmuxSession, taggedText) !== false;
+      return this.injectMessage(tmuxSession, taggedText, { onSubmitted }) !== false;
     }
 
     // Write full message to a project-local inbound file readable by sandboxed agents.
@@ -11332,7 +11337,17 @@ rm()  { "${shimRunner}" rm  "$@"; }
     // falsy flag returns `[telegram:N]`, byte-identical to the previous literal.
     const refTag = buildInjectionTag(topicId, safeTopic, undefined, undefined, opts?.reDelivered, opts?.signedByAgent);
     const ref = `${refTag} [Long message saved to ${filepath} — read it to see the full message]`;
-    return this.injectMessage(tmuxSession, ref) !== false;
+    return this.injectMessage(tmuxSession, ref, { onSubmitted }) !== false;
+  }
+
+  /**
+   * Project Momentum S11 §5: a Telegram message with a real id reached a session. Listeners (the `purposeReplyOf`
+   * reply-link tracker) add it to the session's current turn. Metadata only: a listener can never change the inject.
+   */
+  private emitTelegramDelivered(tmuxSession: string, topicId: number, messageId: number | undefined, telegramUserId: number | undefined): void {
+    if (typeof messageId !== 'number' || messageId <= 0) return;
+    try { this.emit('telegramMessageDelivered', { tmuxSession, topicId, messageId, telegramUserId: telegramUserId ?? null }); }
+    catch { /* @silent-fallback-ok: a listener error must not change a delivered inject; the reply link is metadata */ }
   }
 
   /**
@@ -11478,6 +11493,8 @@ rm()  { "${shimRunner}" rm  "$@"; }
        *  landed, not merely pasted), or it was durably handed to the delivery journal, which
        *  delivers it from there. The bootstrap clears its pending-inject record here (CMT-2537). */
       onHandedOff?: () => void;
+      /** Observes a successful pane submit in this process. Durable custody alone does not fire it. */
+      onSubmitted?: () => void;
     },
   ): boolean {
     text = this.withInboundFilesInScope(tmuxSession, text);
@@ -11496,7 +11513,7 @@ rm()  { "${shimRunner}" rm  "$@"; }
           });
         } catch { /* logging must never block a bootstrap injection */ }
       }
-      return this.rawInject(tmuxSession, text, opts.conversationId, opts.onHandedOff);
+      return this.rawInject(tmuxSession, text, opts.conversationId, opts.onHandedOff, opts.onSubmitted);
     }
 
     // ── Input Guard: Layer 1 + 1.5 (deterministic, synchronous) ──
@@ -11548,7 +11565,7 @@ rm()  { "${shimRunner}" rm  "$@"; }
             }
             if (action === 'warn') {
               // Inject the message, then inject warning afterward
-              const result = this.rawInject(tmuxSession, text, opts?.conversationId);
+              const result = this.rawInject(tmuxSession, text, opts?.conversationId, undefined, opts?.onSubmitted);
               // Small delay so warning arrives after message
               setTimeout(() => {
                 const warning = this.inputGuard!.buildWarning(binding, `Matched injection pattern: ${pattern}`);
@@ -11561,7 +11578,7 @@ rm()  { "${shimRunner}" rm  "$@"; }
 
           // Layer 2: Async LLM topic coherence review (non-blocking)
           // Inject immediately, review in background
-          const injected = this.rawInject(tmuxSession, text, opts?.conversationId);
+          const injected = this.rawInject(tmuxSession, text, opts?.conversationId, undefined, opts?.onSubmitted);
           this.inputGuard.reviewTopicCoherence(text, binding).then(result => {
             if (result.verdict === 'suspicious') {
               const action = this.inputGuard!['config'].action ?? 'warn';
@@ -11593,7 +11610,7 @@ rm()  { "${shimRunner}" rm  "$@"; }
     }
 
     // ── Normal injection (verified provenance or no InputGuard) ──
-    return this.rawInject(tmuxSession, text, opts?.conversationId, opts?.onHandedOff);
+    return this.rawInject(tmuxSession, text, opts?.conversationId, opts?.onHandedOff, opts?.onSubmitted);
   }
 
   /**
@@ -11767,7 +11784,7 @@ rm()  { "${shimRunner}" rm  "$@"; }
    * Raw tmux send-keys injection. No validation — just sends text to the session.
    * Used by injectMessage after provenance checks pass.
    */
-  private rawInject(tmuxSession: string, text: string, authoritativeConversationId?: string, onHandedOff?: () => void): boolean {
+  private rawInject(tmuxSession: string, text: string, authoritativeConversationId?: string, onHandedOff?: () => void, onSubmitted?: () => void): boolean {
     if (this.confinedWriteRefused(tmuxSession, 'text')) return false;
     // Shutting down (CMT-2537): refuse before anything is journaled, so the sender keeps sole
     // custody and a retry after restart can never race a journal row delivering the same text.
@@ -11918,6 +11935,7 @@ rm()  { "${shimRunner}" rm  "$@"; }
       } catch (err) {
         console.error(`[SessionManager] Post-submit bookkeeping failed for ${tmuxSession}: ${err instanceof Error ? err.message : String(err)}`);
       }
+      try { onSubmitted?.(); } catch { /* @silent-fallback-ok: submission observers cannot change delivery */ }
     };
     const paneReplaced = new Error('the session ended or was respawned while this message waited for the pane');
     const incarnationAtAccept = this.injectionIncarnationId(tmuxSession);
@@ -11931,6 +11949,13 @@ rm()  { "${shimRunner}" rm  "$@"; }
           this.refreshLifecycleCompatibilityProjection();
         }
         throw paneReplaced;
+      }
+      if (this.confinedWriteRefused(tmuxSession, 'text')) {
+        if (trackedDelivery) {
+          this.inboundDeliveries?.transition(conversationId, trackedDelivery.deliveryId, 'prepared', 'dispatch-failed');
+          this.refreshLifecycleCompatibilityProjection();
+        }
+        return { value: false };
       }
       if (trackedDelivery) {
         const ownerMachineId = trackedDelivery.ownerMachineId;

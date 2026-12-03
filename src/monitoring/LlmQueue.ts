@@ -72,7 +72,12 @@ interface Waiter {
  */
 export type LlmQueueAdmissionCode = 'daily-spend-cap' | 'lane-reserve' | 'component-budget';
 export class LlmQueueAdmissionError extends Error {
-  constructor(readonly code: LlmQueueAdmissionCode, message: string) { super(message); }
+  /**
+   * For `component-budget`: whether an hourly rate limit (`rate`) or a daily budget (`budget`) refused it. A rate refusal
+   * clears within the hour; a budget refusal lasts the day. Absent for the other codes.
+   */
+  readonly reason?: 'rate' | 'budget';
+  constructor(readonly code: LlmQueueAdmissionCode, message: string, reason?: 'rate' | 'budget') { super(message); if (reason) this.reason = reason; }
 }
 
 export class LlmQueue {
@@ -146,14 +151,15 @@ export class LlmQueue {
     const now = this.now();
     const rows = (this.metered.get(request.component) ?? []).filter((row) => now - row.at <= 86_400_000);
     const hourly = rows.filter((row) => now - row.at <= 3_600_000);
-    if (hourly.length >= request.hourly.requests
-      || (request.hourly.topic && request.hourly.perTopicRequests !== undefined
-        && hourly.filter((row) => row.topic === request.hourly.topic).length >= request.hourly.perTopicRequests)
+    const rateLimited = hourly.length >= request.hourly.requests
+      || (!!request.hourly.topic && request.hourly.perTopicRequests !== undefined
+        && hourly.filter((row) => row.topic === request.hourly.topic).length >= request.hourly.perTopicRequests);
+    if (rateLimited
       || rows.length >= request.daily.requests
       || rows.reduce((sum, row) => sum + row.inputTokens, 0) + request.estimatedInputTokens > request.daily.inputTokens
       || rows.reduce((sum, row) => sum + row.outputTokens, 0) + request.maxOutputTokens > request.daily.outputTokens
       || rows.reduce((sum, row) => sum + row.costCents, 0) + request.estimatedCostCents > request.daily.costCents) {
-      throw new LlmQueueAdmissionError('component-budget', 'LLM metered component budget exhausted');
+      throw new LlmQueueAdmissionError('component-budget', 'LLM metered component budget exhausted', rateLimited ? 'rate' : 'budget');
     }
     const reservation = { at: now, ...(request.hourly.topic ? { topic: request.hourly.topic } : {}),
       inputTokens: request.estimatedInputTokens, outputTokens: request.maxOutputTokens, costCents: request.estimatedCostCents };
