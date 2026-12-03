@@ -13,16 +13,17 @@ Besides the conversations people see, the agent's server makes many small Claude
 - **Piece C:** these calls get their login from the pool, the same way a new conversation does, with one alarm if a login is signed out, and a status page that shows, for every machine, which login internal calls are using and why.
 
 ## The decision (made by the security session, 3 Dec)
-- **The pool wins.** These calls use a pool login: a named account if it's usable, otherwise the pool's pick.
-- **Start small.** The first change covers only one kind of call (the check that summaries kept the important parts). Other calls come later, one step at a time.
-- **No paid API key.** Justin's rule is that pay-per-use keys are never spent on a local machine without his written yes. There is no such yes for this, so these calls use subscription accounts only.
-- **Falling back to the server's own login** is off unless someone turns it on for a machine, and even then it can only use an account the pool says is fine to use right now. Otherwise the call fails and raises the alarm.
-- **Settings:** the calls no longer inherit any keys, login tokens, server addresses or other-provider switches. Only the chosen account is passed in. Proxy settings the machine already uses still pass through; nothing new is added.
+- **Start with one kind of call.** The first change covers only the check that summaries kept the important parts (FoldAudit). It takes its login from the pool: a named account if one is set and fit to use, otherwise the pool account with the most room.
+- **If no account is fit to use, the call doesn't run.** The fold is set aside, as it already is when that check fails, and the reason is recorded. It never quietly falls back to the machine's own login.
+- **No paid API key, ever, on this path.** Justin's rule is that pay-per-use keys are never spent on a local machine without his written yes. There is no such yes, and the change closes the two places a key could still slip through.
+- **The check runs with no tools.** It reads conversation text, so it gets no tools, no plug-ins and an empty folder.
+- **Settings:** the calls no longer inherit keys, login tokens, server addresses or other-provider switches. Proxy settings the machine already uses still pass through.
+- **A dead pool login fixes itself first.** The pool re-reads that account. If it really is signed out, the pool's own repair signs it back in, and the next call uses another account. People hear about it only if that repair can't finish.
 
-An expired pool login marks that account for repair, so it signs itself back in and the next call uses another one.
+**What this does not fix yet:** the message-checking gate (PromptGate), which caused most of the failures on the M5, and every other background call still use the machine's own login. The hand-made workaround stays in place for them. That second step has its own plan, due Wednesday 9 December. Until then, a dead machine login is at least announced instead of silent.
 
 ## What changes for people
 Nothing to do. Internal calls use a little of the pool accounts' allowance; the volume is small next to normal conversations, and the pool already keeps calls off full accounts.
 
 ## Dates
-About two days of building. The pull request is due Friday 4 December, 18:00 Pacific, if the Chief approves this plan by Friday 09:00.
+About two days of building for the pool login, and half a day more for the settings change. The pool login's pull request is due Friday 4 December, 18:00 Pacific, if the Chief approves this plan by Friday 09:00. The settings change follows on Monday 7 December at noon. The plan for the remaining calls is due Wednesday 9 December.
