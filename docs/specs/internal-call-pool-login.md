@@ -11,7 +11,7 @@ review-convergence: "2026-12-03T22:23:58.245Z"
 review-iterations: 6
 review-completed-at: "2026-12-03T22:23:58.245Z"
 review-report: "docs/specs/reports/internal-call-pool-login-convergence.md"
-related-work-review-sha256: 3134e47bb2f47ad37d7f35be473c33e169ea63e2ebb5f632c13a2173e8699a42
+related-work-review-sha256: 727488e48d96ac95fbbcad6737a7413372a58384ce6da66997dc478167e2d80e
 cross-model-review: "codex-cli:gpt-6.2-astra (gemini-cli degraded: error all rounds)"
 single-run-completable: true
 frontloaded-decisions: 18

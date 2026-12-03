@@ -150,7 +150,7 @@ above are design judgments with stated fallbacks. The spec has no open questions
 never has to stop and ask. It is ready for the Chief's approval of the text. PR C's build started on the Chief's direction
 approval (18ae6310); it opens Fri 4 Dec 12:00 PT if a test lane is free by Fri 08:00, else 18:00 PT.
 
-related-work-review-sha256: 3134e47bb2f47ad37d7f35be473c33e169ea63e2ebb5f632c13a2173e8699a42
+related-work-review-sha256: 727488e48d96ac95fbbcad6737a7413372a58384ce6da66997dc478167e2d80e
 
 ### Build-time measurement (3 Dec 2026, Laptop, claude 2.1.336)
 
