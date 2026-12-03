@@ -17,6 +17,8 @@ single-run-completable: true
 frontloaded-decisions: 18
 cheap-to-change-tags: 0
 contested-then-cleared: 3
+approved: true
+approved-by: "echo, on the Chief of Staff's text approval of PR C (f172ff73, 14:16 PT 3 Dec 2026, read at 21c789cbee, with its three text corrections and Identity f72d6f36 folded) after the direction approval 18ae6310 and Identity's conditions a8b33425 and e98ca495; the convergence report was read first. PR B is released on Identity f72d6f36 (positive allowlist in both switch states)."
 ---
 
 # The server's own Claude calls
