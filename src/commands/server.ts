@@ -349,6 +349,7 @@ import { ReplyMarkerTransport } from '../core/ReplyMarkerTransport.js';
 import { decryptFromSync, encryptForSync } from '../core/SecretStore.js';
 import { createPrivateKey, createPublicKey, createHash, randomBytes, randomInt } from 'node:crypto';
 import { sign as signEd25519, verify as verifyEd25519 } from '../core/MachineIdentity.js';
+import { createProfileTokenCheckHandler, remoteProfileTokenOperatorBound } from '../core/topicProfileTokenCheck.js';
 import { ProjectMapper } from '../core/ProjectMapper.js';
 import { CartographerRootRegistry } from '../core/CartographerRootRegistry.js';
 import { CapabilityMapper } from '../core/CapabilityMapper.js';
@@ -8737,6 +8738,21 @@ export async function startServer(options: StartOptions): Promise<void> {
             const op = _agentServerRef?.getTopicOperatorStore()?.getOperator(topicKey) ?? null;
             return op ? { platform: op.platform, uid: op.uid } : null;
           },
+          remoteTokenOperatorBound: (topicKey) => remoteProfileTokenOperatorBound({
+            selfMachineId: () => coordinator.identity?.machineId ?? null,
+            store: () => _agentServerRef?.getTopicOperatorStore() ?? null,
+            scope: key => telegram?.getTopicAddress(Number(key)) ?? null,
+            peers: () => (_resolvePeerUrls?.() ?? []).map(p => p.machineId),
+            publicKey: machineId => {
+              const manager = coordinator.managers.identityManager;
+              const entry = manager.loadRegistry().machines[machineId];
+              return entry?.status === 'active' && !entry.revokedAt ? manager.getSigningPublicKeyPem(machineId) : null;
+            },
+            read: (machineId, command, timeoutMs) => _meshSignedRead
+              ? _meshSignedRead(machineId, command, timeoutMs)
+              : Promise.resolve({ ok: false, status: 503, reason: 'mesh-unavailable' }),
+            log: message => console.warn(`[topic-profile] ${message}`),
+          }, topicKey),
           // session-swap-any-conversation §3.4: a token write to an app or Slack conversation.
           tokenMayWrite: (topicKey) => tokenMayWriteConversation(topicKey, {
             app: (key) => {
@@ -21175,7 +21191,7 @@ export async function startServer(options: StartOptions): Promise<void> {
           featureEvidence.record('monitoring.neverSilent', { kind, reason, context: flat });
         },
       });
-      setNeverSilentInstance({ store: neverSilent.store, enabled: () => nsCfg().enabled });
+      setNeverSilentInstance({ store: neverSilent.store, enabled: () => nsCfg().enabled, noticeAfterMs: () => nsCfg().noticeAfterMs });
       // lease-freshness-lapse-retry — count this machine's replies held at the send boundary for the lease. The
       // origin runtime boots before never-silent exists, so the recorder is assigned late (as readDetectorHealth is).
       // The conversation key follows the delivery notice: the topic for the main chat, the offset topic for the
@@ -24083,7 +24099,7 @@ export async function startServer(options: StartOptions): Promise<void> {
                   void collaborationSurfacer.notify({
                     threadId: gateThreadId,
                     title: 'Conversation loop paused',
-                    body: `Stopped auto-replying to a thread with ${senderName} that kept going with no new content (thread ${gateThreadId.slice(0, 8)}). Say "re-engage" in this topic if you want me to pick it back up.`,
+                    body: `Stopped auto-replying to a thread with ${senderName} that kept going with no new content (thread ${gateThreadId.slice(0, 8)}).`,
                     peerName: senderName,
                   }).catch(escErr => console.warn(`[relay] loop-gate hub notice failed: ${escErr instanceof Error ? escErr.message : escErr}`));
                 }
@@ -31717,6 +31733,12 @@ export async function startServer(options: StartOptions): Promise<void> {
               if (typeof platform !== 'string' || typeof platformId !== 'string') return { ok: false, reason: 'malformed' };
               return _serveLiveCopyProbe ? _serveLiveCopyProbe(platform, platformId) : { ok: false, reason: 'no-duplicate-check' };
             },
+            'topic-profile-token-check': (cmd, sender) => createProfileTokenCheckHandler({
+              selfMachineId: meshSelfId,
+              store: () => _agentServerRef?.getTopicOperatorStore() ?? null,
+              scope: key => telegram?.getTopicAddress(Number(key)) ?? null,
+              sign: canonical => signEd25519(canonical, meshIdMgr.loadSigningKey()),
+            })(cmd as import('../core/topicProfileTokenCheck.js').ProfileTokenCheckCommand, sender),
             'topic-profile-pull': (cmd) => {
               if (!_topicProfileStore) return { ok: false, reason: 'topic-profile disabled' };
               return createTopicProfilePullHandler({
@@ -32437,7 +32459,7 @@ export async function startServer(options: StartOptions): Promise<void> {
                   return topic !== null && sessionOwnershipRegistry?.ownerOf(String(topic)) === meshSelfId;
                 },
                 momentumPacing: (k) => _projectMomentumPacing ? _projectMomentumPacing(k) : liveConfig.get<boolean>('projectMomentum.enabled', false) ? 'unknown' : null,
-                now: () => Date.now(), machineId: meshSelfId, enabled: cosEnabled, holdsLease: () => cosLease.holdsLease(), config: cosCfg,
+                now: () => Date.now(), machineId: meshSelfId, enabled: cosEnabled, holdsLease: () => cosLease.holdsLease(), leaseEpoch: () => cosLease.currentEpoch(), waitCardsDurable: (seq) => (_workBoardRuntime ? _workBoardRuntime.awaitDurable(seq) : Promise.reject(new Error('work-board-not-ready'))), config: cosCfg,
                 journal: { emit: (recordKey, build) => { const r = cosEmitter.emit(storeMod.CHIEF_OF_STAFF_STORE_KEY, recordKey, build); return { outcome: r.outcome, ...(r.seq !== undefined ? { seq: r.seq } : {}) }; }, loadUnion: () => protocol['d'].journal.loadUnion(), loadUnionComplete: cosLoadUnionComplete, loadUnionCompleteReadOnly: () => cosLoadUnionComplete(false), loadMomentumEvidence: cosLoadMomentumEvidence, creationSourceVersion: () => creationPlacementSourceVersion(config.stateDir, cosJournal.streamStatuses().filter(s => s.kind === storeMod.CHIEF_OF_STAFF_RECORD_KIND)), awaitDurable: (seq) => protocol['d'].journal.awaitDurable(seq) },
                 verifyRenewal: (r) => { const m = String(r.machine ?? ''); const pem = cosRenewalKey(m); const canonical = `cos-renewal:${r.renewedAt}:${r.renewedVia}:${r.principal}:${m}`; return pem ? idMod.verify(canonical, String(r.machineSignature ?? ''), pem) : false; },
                 gather, judge, protocol,

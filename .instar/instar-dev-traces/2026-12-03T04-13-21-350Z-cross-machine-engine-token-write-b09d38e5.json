@@ -1,0 +1,60 @@
+{
+  "version": 3,
+  "slug": "cross-machine-engine-token-write",
+  "sessionId": "31f7a4f6-45ea-411b-9708-b2db49cee66b",
+  "timestamp": "2026-12-03T04:13:21.350Z",
+  "artifactPath": "upgrades/side-effects/cross-machine-engine-token-write.md",
+  "artifactSha256": "a03c56291498f9905d653ef4308db42750a227a2172228d99d14def8cf3f924a",
+  "specPath": "docs/specs/cross-machine-engine-token-write.md",
+  "coveredFiles": [
+    "docs/specs/cross-machine-engine-token-write.eli16.md",
+    "docs/specs/cross-machine-engine-token-write.md",
+    "docs/specs/reports/cross-machine-engine-token-write-convergence.md",
+    "src/commands/server.ts",
+    "src/core/MeshRpc.ts",
+    "src/core/meshVerbFenceClass.ts",
+    "src/core/topicProfileTokenCheck.ts",
+    "src/core/topicProfileWriteSurface.ts",
+    "src/data/awareness/cross-machine-engine-control.md",
+    "src/messaging/TelegramAdapter.ts",
+    "tests/e2e/topic-profile-token-check-lifecycle.test.ts",
+    "tests/helpers/profileTokenCheck.ts",
+    "tests/helpers/profileTokenServers.ts",
+    "tests/integration/topic-profile-token-check.test.ts",
+    "tests/unit/topic-profile-server-wiring.test.ts",
+    "tests/unit/topicProfileTokenCheck.test.ts",
+    "tests/unit/topicProfileWriteSurface.test.ts",
+    "upgrades/next/cross-machine-engine-token-write.md",
+    "upgrades/side-effects/cross-machine-engine-token-write.md"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "Security-sensitive cross-machine authorization evidence; preserves the existing token predicate and human identity boundary. Full converged design and independent code/constitutional review.",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "toolchain": {
+    "buildSkill": {
+      "name": "instar-dev",
+      "version": "370389ce13f1",
+      "verified": true
+    },
+    "reviewSkills": [
+      {
+        "name": "spec-converge",
+        "outcome": "converged",
+        "verified": false,
+        "iterations": 3
+      },
+      {
+        "name": "systematic-debugging",
+        "outcome": "verified",
+        "verified": false
+      }
+    ],
+    "convergence": {
+      "reportPath": "docs/specs/reports/cross-machine-engine-token-write-convergence.md",
+      "iterations": 3,
+      "verified": true
+    }
+  }
+}

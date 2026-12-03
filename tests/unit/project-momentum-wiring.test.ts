@@ -78,7 +78,8 @@ describe('Project Momentum S12a wiring — SOURCE (docs/specs/project-momentum-s
   it('every fold of a project\'s pacing in the loop goes through the one CheckStateConfig helper', () => {
     const src = read('src/core/ChiefOfStaffLoop.ts');
     const folds = (src.match(/foldProjectCheckState\(/g) ?? []).length;
-    expect(folds).toBe(9);
+    // 10: Needs-you's currentWait (#4178) is the tenth fold; it also goes through stateCfg, checked on the next line.
+    expect(folds).toBe(10);
     expect((src.match(/foldProjectCheckState\([^;]*this\.stateCfg\(cfg, /g) ?? []).length).toBe(folds);
   });
   it('the config migration carries the new pacing keys (clamped in code)', () => {

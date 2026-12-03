@@ -1,3 +1,4 @@
+import { observeRejectedConversationReply } from './neverSilentRoutes.js';
 import { emergencyStopDegradationReporter } from '../monitoring/EmergencyStopDegradationReporter.js';
 import { mountIntentAlignmentRoutes } from './intentAlignmentRoutes.js';
 import { getIntentAlignmentRuntime } from '../intentAlignment/runtime.js';
@@ -88,6 +89,7 @@ import { mountMobilePhonesMessagesRoutes, MAX_PEERS as MAX_PHONE_PEERS } from '.
 import { mountMobilePermissionsRoutes, actionsState as mobileActionsState, isTrustApprovalEnabled } from './mobilePermissionsRoutes.js';
 import { createMobileTrustPort } from './mobileTrustApproval.js';
 import { registerWorkBoardRoutes, performOwnerTap, type WorkBoardRouteDeps } from './workBoardRoutes.js';
+import { projectQuestionRoute, projectQuestionReadRoute } from './chiefOfStaffQuestionRoute.js';
 import { answerPhoneCardCreate, phoneCardPrecheck } from './phoneWorkCards.js';
 import { telegramTopicKnown } from '../messaging/telegramTopicKnown.js';
 import { mountProjectsRoutes } from './workProjectsRoutes.js';
@@ -3522,8 +3524,10 @@ export function createRoutes(ctx: RouteContext): Router {
     read: (p) => needsSelfRead(p, NEEDS_CANARY_READ_TIMEOUT_MS),
     notice: (why) => DegradationReporter.getInstance().report({ feature: 'NeedsYou.canary', primary: 'Show everything that needs the person in one list', fallback: 'Each page still shows its own needs; the list may be missing some.', reason: `The Needs-you canary missed twice: ${why}.`, impact: 'The Needs-you list on the console and the apps may be incomplete or failing.' }),
   });
-  const ownerNeedsCandidate = ctx.ownerNeedsCandidate ?? (ctx.config.needsYou?.ownerAdmission?.enabled === true
-    ? createOwnerNeedsSourceProvider(ctx.trustAccountPath) : undefined);
+  // The gated provider, built whatever the flag says: the live list uses it only when the flag is on; the read-only
+  // replay (needs-you-owner-source-adapters §9) always does, with no request.
+  const gatedNeedsProvider = ctx.ownerNeedsCandidate ?? createOwnerNeedsSourceProvider(ctx.trustAccountPath, () => ctx.workBoard?.()?.svc ?? null, () => ctx.subscriptionRelogin?.store ?? null);
+  const ownerNeedsCandidate = ctx.ownerNeedsCandidate ?? (ctx.config.needsYou?.ownerAdmission?.enabled === true ? gatedNeedsProvider : undefined);
   // The legacy canary can't inject a typed owner action or negotiate the strict client contract.
   if (!ownerNeedsCandidate) {
     setTimeout(() => {
@@ -3533,6 +3537,10 @@ export function createRoutes(ctx: RouteContext): Router {
   }
   mountNeedsRoutes(router, {
     ownerCardCandidate: ownerNeedsCandidate,
+    replayCandidate: gatedNeedsProvider,
+    // Schema 2 keeps pending owner-approved actions as typed legacy rows (needs-you-owner-source-adapters appendix).
+    pendingActionApprovals: () => ((ctx.config as { security?: { ownerApprovedActions?: { enabled?: boolean } } }).security?.ownerApprovedActions?.enabled === true
+      && ctx.ownerApprovedActionPending ? ctx.ownerApprovedActionPending.list() : null),
     withdrawalJournalFor: ctx.ownerNeedsWithdrawalJournalFor,
     canary: ownerNeedsCandidate ? undefined : needsCanary,
     appBuildFor: (id) => {
@@ -6293,6 +6301,8 @@ export function createRoutes(ctx: RouteContext): Router {
       toneAdvisoryComplied?: string;
       /** jev-signal-live opt-in — see evaluateOutbound's option doc. */
       liveArtefactSignals?: boolean;
+      /** Real conversational reply context, not an unsolicited announcement or job. */
+      conversationReply?: boolean;
       /** A resend nobody can react to (a sentinel redrive); see evaluateOutbound. */
       noReactionPossible?: boolean;
     },
@@ -6339,6 +6349,7 @@ export function createRoutes(ctx: RouteContext): Router {
 
     const decision = await evaluateOutbound(text, channel, options);
     if (!decision.ok) {
+      observeRejectedConversationReply(channel, options.topicId === undefined ? undefined : String(options.topicId), options.conversationReply === true);
       res.status(decision.status).json(decision.body);
       return true;
     }
@@ -6409,13 +6420,24 @@ export function createRoutes(ctx: RouteContext): Router {
   // flags cannot turn a session reply into a proxy/system exemption.
   ctx.telegramOrigin?.attachSendPolicy({
     ...originContentDedup(outboundContentDedup, ctx.telegramOrigin.options.bot.chatId),
-    review: (record, input) => evaluateOutbound(input.text, 'telegram', {
-      ...(record.destination.topicId === null ? {} : { topicId: Number(record.destination.topicId) }),
-      messageKind: record.producerKind === 'session' ? 'reply' : 'automated',
-      ...input.reaction,
-      // The origin boundary carries the sender's reaction (override/complied), so an advisory is overridable here.
-      liveArtefactSignals: true,
-    }),
+    review: async (record, input) => {
+      const decision = await evaluateOutbound(input.text, 'telegram', {
+        ...(record.destination.topicId === null ? {} : { topicId: Number(record.destination.topicId) }),
+        messageKind: record.producerKind === 'session' ? 'reply' : 'automated',
+        ...input.reaction,
+        liveArtefactSignals: true,
+      });
+      if (!decision.ok && record.producerKind === 'session' && record.notification?.origin !== 'automated'
+        && !ctx.telegramOrigin!.service.notificationJobSession(record.sessionId)) {
+        const bot = ctx.telegramOrigin!.options.bot;
+        const destination = record.destination;
+        const topic = destination.topicId === null ? 1 : Number(destination.topicId);
+        const key = destination.chatId === bot.chatId ? String(topic)
+          : destination.chatId === askTelegramChats().issuesChatId ? String(ISSUES_TOPIC_OFFSET + topic) : undefined;
+        observeRejectedConversationReply('telegram', key, true);
+      }
+      return decision;
+    },
     authorizeDispatch: record => {
       // A local stand-down marker belongs to the losing LOCAL copy. It must
       // not muzzle a rightful remote source whose message this holder relays.
@@ -10565,6 +10587,22 @@ export function createRoutes(ctx: RouteContext): Router {
     const r = await ctx.chiefOfStaffLoop.requestOwnerPause(key, b.action, b.marker);
     if (!r.ok) { res.status(r.status).json({ error: r.reason }); return; }
     res.json({ ok: true, asked: true, olderMachines: r.olderMachines, note: 'The owner has been asked; nothing is paused until they tap.' });
+  });
+  // POST /chief-of-staff/projects/:key/question — a project's own session puts one question with fixed options on its
+  // Chief of Staff wait card (needs-you-owner-source-adapters §6). Only a scoped session whose binding names that project's
+  // conversation; only on the Chief of Staff lease holder ("not the holder" elsewhere, never forwarded, nothing written
+  // locally). Body: text, options[], idempotencyKey, expectedWaitEpisode, expectedQuestionId (null for none). An exact
+  // retry returns the original question id; a changed episode or question is refused (409). GET on the same path gives the
+  // bound session the open episode's public id and the question open now.
+  router.post('/chief-of-staff/projects/:key/question', async (req, res) => {
+    const session = (res.locals as { memorySession?: { placeKey: string | null } } | undefined)?.memorySession;
+    const r = await projectQuestionRoute(ctx.chiefOfStaffLoop, session, String(req.params.key ?? ''), req.body);
+    res.status(r.status).json(r.body);
+  });
+  router.get('/chief-of-staff/projects/:key/question', (req, res) => {
+    const session = (res.locals as { memorySession?: { placeKey: string | null } } | undefined)?.memorySession;
+    const r = projectQuestionReadRoute(ctx.chiefOfStaffLoop, session, String(req.params.key ?? ''));
+    res.status(r.status).json(r.body);
   });
   router.get('/chief-of-staff/projects/:key', (req, res) => {
     if (!ctx.chiefOfStaffLoop) {
@@ -23596,6 +23634,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
     const gateLocally = async (): Promise<boolean> => {
       if (await checkOutboundMessage(text, 'telegram', res, {
         topicId,
+        conversationReply: provenance === 'agent' && !notificationJobSession && !metadataJobSlug && senderClass !== 'script',
         allowDebugText,
         allowDuplicate,
         allowLocalhostLink,
@@ -43851,6 +43890,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
       // Machines whose blockers could not be read (failed read, or an older peer without the
       // field): unknown, never "nothing blocked".
       const blockersUnknown: string[] = ctx.subscriptionRelogin && !localBlockers ? [selfMachineId] : [];
+      const episodesUnknown: string[] = [];
       if (!ctx.subscriptionRelogin) unavailable.push({ machineId: selfMachineId, reason: 'feature-unavailable' });
       const query = new URLSearchParams();
       if (state) query.set('state', state);
@@ -43907,6 +43947,8 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
             episodes.push({ ...episode, machineId: peer.machineId, machineNickname: nickname, remote: true } as typeof episodes[number]);
           }
           if (!Array.isArray(body.blockers)) blockersUnknown.push(peer.machineId);
+          // An answer without an episode list told us nothing about that machine's repairs: unknown, never "none".
+          if (!Array.isArray(body.episodes)) episodesUnknown.push(peer.machineId);
           for (const blocker of Array.isArray(body.blockers) ? body.blockers : []) {
             if (typeof blocker?.accountId !== 'string' || typeof blocker?.reason !== 'string') continue;
             blockers.push({ accountId: blocker.accountId, framework: blocker.framework, reason: blocker.reason,
@@ -43916,7 +43958,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
           failed.push({ machineId: peer.machineId, error: isReloginPeerTimeout(error) ? 'timeout' : 'unreachable' });
         }
       }));
-      res.json({ enabled: true, episodes, blockers, scope: 'pool', pool: { failed, unavailable, blockersUnknown, configs, configsMissing,
+      res.json({ enabled: true, episodes, blockers, scope: 'pool', pool: { failed, unavailable, blockersUnknown, episodesUnknown, configs, configsMissing,
         ...(req.query.retryTimeout === '1' ? { expectedMachines: [
           { machineId: selfMachineId, nickname: selfMachineNickname },
           ...(ctx.listPoolMachines?.() ?? []).map(({ machineId, nickname }) => ({ machineId, nickname })),
@@ -46691,6 +46733,14 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
       const { from, to, type, priority, subject, body, options } = req.body;
       if (!from || !to || !type || !priority || !subject || !body) {
         res.status(400).json({ error: 'Missing required fields: from, to, type, priority, subject, body' });
+        return;
+      }
+      // A missing to.machine used to fall through the router's peer check (an undefined machine is
+      // "not local, not *, not me") and fail with a misleading 'receiving session generation not
+      // proved' or 'target machine undefined is not known'. It is NOT defaulted to local: that could
+      // quietly redirect a message meant for a peer. The sender names the machine.
+      if (typeof to.machine !== 'string' || to.machine.trim() === '') {
+        res.status(400).json({ error: 'to.machine is required: use "local" for this machine, "*" for any, or a machine id' });
         return;
       }
       // messages-reach-renamed-sessions §C: only the router creates delivery notices.

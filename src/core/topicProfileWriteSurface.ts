@@ -129,6 +129,8 @@ export interface TopicProfileWriteSurfaceDeps {
    * operator, which they never have: today's refusal.
    */
   tokenMayWrite?: (topicKey: string) => { ok: true } | { ok: false; reply: string };
+  /** Request-scoped signed peer check of binding existence, for unbound Telegram token writes only. */
+  remoteTokenOperatorBound?: (topicKey: string) => Promise<boolean>;
   /** Active `/local-model` binding (§5.2 — refuses cloud model pins). */
   localModelBinding: (topicKey: string) => { provider: string } | null;
   /**
@@ -219,7 +221,7 @@ export class TopicProfileWriteSurface {
         return { ok: false, reply: 'From another conversation I can change only the engine, model, model tier, thinking mode or effort.', refusal: { reason: 'cross-topic-field' } };
       }
     }
-    const authRefusal = this.authorize(topicKey, req.principal, req.origin, req.crossTopicConfirm);
+    const authRefusal = await this.authorize(topicKey, req.principal, req.origin, req.crossTopicConfirm);
     if (authRefusal) return authRefusal;
     const updatedBy = this.principalStamp(req.principal);
 
@@ -467,7 +469,7 @@ export class TopicProfileWriteSurface {
     discloseInReply?: boolean;
   }): Promise<ProfileWriteResult> {
     const topicKey = String(req.topicKey);
-    const authRefusal = this.authorize(topicKey, req.principal, req.origin);
+    const authRefusal = await this.authorize(topicKey, req.principal, req.origin);
     if (authRefusal) return authRefusal;
     const updatedBy = this.principalStamp(req.principal);
 
@@ -551,7 +553,7 @@ export class TopicProfileWriteSurface {
     discloseInReply?: boolean;
   }): Promise<ProfileWriteResult> {
     const topicKey = String(req.topicKey);
-    const authRefusal = this.authorize(topicKey, req.principal, req.origin);
+    const authRefusal = await this.authorize(topicKey, req.principal, req.origin);
     if (authRefusal) return authRefusal;
     const updatedBy = this.principalStamp(req.principal);
 
@@ -610,7 +612,7 @@ export class TopicProfileWriteSurface {
     discloseInReply?: boolean;
   }): Promise<ReapplyResult> {
     const topicKey = String(req.topicKey);
-    const authRefusal = this.authorize(topicKey, req.principal, req.origin);
+    const authRefusal = await this.authorize(topicKey, req.principal, req.origin);
     if (authRefusal) return authRefusal;
     const updatedBy = this.principalStamp(req.principal);
 
@@ -773,12 +775,12 @@ export class TopicProfileWriteSurface {
 
   // ── internals ─────────────────────────────────────────────────────────────
 
-  private authorize(
+  private async authorize(
     topicKey: string,
     principal: ProfileWritePrincipal,
     origin: ProfileWriteOrigin,
     crossTopicConfirm?: { sourceTopicId: number },
-  ): ProfileWriteResult | null {
+  ): Promise<ProfileWriteResult | null> {
     const bound = this.deps.boundOperator(topicKey);
     if (principal.kind === 'token') {
       // session-swap-any-conversation §3.4: app and Slack conversations never get a bound operator;
@@ -789,12 +791,21 @@ export class TopicProfileWriteSurface {
         this.deps.audit({ type: 'write', outcome: 'refused', reason: 'no-bound-operator', topic: topicKey, principal: 'api-token', origin });
         return { ok: false, reply: may.reply, refusal: { reason: 'no-bound-operator' } };
       }
-      // §10.1: token-trust still refuses writes to topics with no bound operator.
+      // The same verified-binding existence predicate can be read from another machine.
+      // This boolean never authenticates a person or enters the local binding store.
+      if (!bound && /^\d+$/.test(topicKey) && this.deps.remoteTokenOperatorBound) {
+        try {
+          if (await this.deps.remoteTokenOperatorBound(topicKey) === true) return null;
+        } catch { /* @silent-fallback-ok: unavailable remote evidence retains the refusal below */ }
+      }
+      // §10.1: token-trust refuses when no authoritative binding can be verified.
       if (!bound) {
         this.deps.audit({ type: 'write', outcome: 'refused', reason: 'no-bound-operator', topic: topicKey, principal: 'api-token', origin });
         return {
           ok: false,
-          reply: 'Send one message in this topic first, then switch. The topic only learns who its operator is from that first message.',
+          reply: this.deps.remoteTokenOperatorBound
+            ? 'I could not verify this conversation’s operator record on this machine or reach a trusted record on another machine. No settings changed.'
+            : 'Send one message in this topic first, then switch. The topic only learns who its operator is from that first message.',
           refusal: { reason: 'no-bound-operator' },
         };
       }
