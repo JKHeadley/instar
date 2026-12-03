@@ -102,6 +102,7 @@ Each consumer of a newly delivered event or field is reviewed here, and the buil
 | Silence-sentinel corroboration (`hasActiveSubagents`) | never suppresses | suppresses a silence alert while a subagent runs | covered by the capped helper above |
 | `HelperWatchdog` stall / helper-failed notices (inject into the parent session after 5 min) | never fires | would type warnings into sessions running any long subagent | injection gated behind a new `monitoring.helperWatchdog.injectAlerts` (default **false**): the events are logged and counted, nothing is typed into a session (this also keeps the subagent's last message out of the parent), until its threshold is reviewed separately |
 | `PreCompactionFlush` (off by default) | never fires | receives `PreCompact` with the projected payload | none; already per-payload; covered by its own flag |
+| Project Momentum turn-end capture (off by default) | receives no native turn end | receives the projected `Stop` payload | `wireMomentumStop` subscribes the capture runtime; it records the turn only for the current session incarnation when Momentum is enabled |
 | Commit detection ("homeostasis") in the route | never fires | counts commits from `Bash` commands | none; signal-only counter |
 | Dashboard summary + `taskCompleted` | always empty | populated | none |
 | Reflection metrics, jev-circles shadow (`PostToolUse`) | working | unchanged | none |

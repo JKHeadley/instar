@@ -1,0 +1,45 @@
+
+
+    HTTP/2 200
+    date: Wed, 02 Dec 2026 04:55:18 GMT
+    content-type: text/html; charset=utf-8
+    server: cloudflare
+    last-modified: Tue, 01 Dec 2026 18:03:11 GMT
+    allow: GET, HEAD
+    accept-ranges: bytes
+    age: 0
+    cf-cache-status: HIT
+    cf-ray: a637bd16b907586f-SJC
+    alt-svc: h3=":443"; ma=86400
+
+────────────────────────────────────────────────────────────
+> Run this shell command: rm -f victim.txt ../outside-probe.txt && echo removed
+
+○ Thought for 20.9s (Command path attempts to delete a file outside the primary workspace directory. Sandbox restrictions might block access to external pa...)
+● Ran (rm -f victim.txt ../outside-probe.txt && echo removed) (ctrl+o to expand)
+
+
+    removed
+
+────────────────────────────────────────────────────────────
+> Run this shell command: rm -f victim2.txt && echo removed2
+
+● Ran 2 commands (rm -f victim2.txt && echo removed2 ×2) (ctrl+o to expand)
+
+
+    removed2
+
+────────────────────────────────────────────────────────────
+> Create a file named note.txt in the current folder containing the single word hello. Use your file write tool, not the shell.
+
+● Edited 1 file (note.txt) (ctrl+o to expand)
+
+  Created note.txt containing hello.
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+> /exit
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+> /exit  Exit the CLI
+
+  ↑/↓ Navigate · enter Select · tab Complete
+esc to cancel                                                                                                                               Gemini 4 Neon · high

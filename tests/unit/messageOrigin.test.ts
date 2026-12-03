@@ -4,11 +4,12 @@
  */
 import { describe, it, expect } from 'vitest';
 import {
-  agentDisplaySetting, deviceOriginRow, effectiveDisplay, escapeSlackLabel, machineEvidence, originEvidenceFromLaunchRecord,
+  agentDisplaySetting, deviceOriginLine, deviceOriginRow, effectiveDisplay, escapeSlackLabel, machineEvidence, originEvidenceFromLaunchRecord,
   originEvidenceFromProducer, originEvidenceWithoutSession, slackOriginFooter, validateDeviceOriginRow, validateMessageOriginEvidence,
   type MessageOriginEvidence,
 } from '../../src/messaging/messageOrigin.js';
 import type { TelegramOriginProducer } from '../../src/messaging/telegram-origin/types.js';
+import { originFooter } from '../../src/messaging/telegram-origin/OriginPresentation.js';
 
 const ALL_ON = { enabled: true, machine: true, harness: true, model: true };
 const observed = (value: string) => ({ value, status: 'observed' as const, sourceEventRef: 'transcript:/Users/x/.claude/session.jsonl#42', observedAt: 1, reason: null });
@@ -86,6 +87,7 @@ describe('the phone row (§4)', () => {
       harness: { value: 'Claude Code', id: 'claude-code', status: 'observed' },
       model: { value: 'claude-opus-5-5', status: 'observed' },
       display: ALL_ON,
+      kind: 'session',
     });
   });
   it('false only for not-recorded; every other missing reason is null', () => {
@@ -142,5 +144,59 @@ describe('the Slack footer (§5)', () => {
     expect(escapeSlackLabel('<!channel>')).toBe('&lt;!channel&gt;');
     const evil = originEvidenceFromLaunchRecord({ machineId: 'm', machineName: '<!channel>', sessionId: 's', framework: 'claude-code', model: null, at: 1 });
     expect(slackOriginFooter('echo', evil, ALL_ON)).not.toContain('<!channel>');
+  });
+});
+
+describe('the app and web origin line (Telegram parity)', () => {
+  const session = originEvidenceFromProducer(producer(), 1);
+  const automationProducer = producer({ producerKind: 'server-automation', harness: { value: null, status: 'not-applicable', sourceEventRef: null, observedAt: 1, reason: null },
+    model: { value: null, status: 'not-applicable', sourceEventRef: null, observedAt: 1, reason: null } } as never);
+  const automation = originEvidenceFromProducer(automationProducer, 1);
+  it('matches the Telegram footer word for word for a session and for automation, at every display setting', () => {
+    const settings = [ALL_ON, { ...ALL_ON, machine: false }, { ...ALL_ON, harness: false }, { ...ALL_ON, model: false },
+      { enabled: true, machine: true, harness: false, model: false }];
+    for (const d of settings) {
+      expect(deviceOriginRow(session, d, 'not-recorded', 'echo').line).toBe(originFooter(producer(), d));
+      expect(deviceOriginRow(automation, d, 'not-recorded', 'echo').line).toBe(originFooter(automationProducer, d));
+    }
+    expect(deviceOriginRow(session, ALL_ON, 'not-recorded', 'echo').line).toBe('echo · Mac Studio · Claude Code · claude-opus-5-5');
+    expect(deviceOriginRow(automation, ALL_ON, 'not-recorded', 'echo')).toMatchObject({ kind: 'server-automation', line: 'echo · Mac Studio · automation' });
+  });
+  it('is empty when display is off, nothing is shown, or no origin was recorded; unknown values are left out', () => {
+    expect(deviceOriginRow(session, { ...ALL_ON, enabled: false }, 'not-recorded', 'echo').line).toBe('');
+    expect(deviceOriginRow(session, { enabled: true, machine: false, harness: false, model: false }, 'not-recorded', 'echo').line).toBe('');
+    expect(deviceOriginRow(null, ALL_ON, 'other-machine', 'echo')).toMatchObject({ kind: 'unknown', line: '' });
+    const partial = originEvidenceFromProducer(producer({ harness: { value: null, status: 'unknown', sourceEventRef: null, observedAt: 1, reason: 'x' },
+      model: { value: null, status: 'unknown', sourceEventRef: null, observedAt: 1, reason: 'x' } } as never), 1);
+    expect(deviceOriginRow(partial, ALL_ON, 'not-recorded', 'echo').line).toBe('echo · Mac Studio');
+    expect(deviceOriginLine('echo\u0007', deviceOriginRow(session, ALL_ON))).toBe('');
+    expect(deviceOriginLine(123 as unknown as string, deviceOriginRow(session, ALL_ON))).toBe('');
+    expect(deviceOriginRow(session, ALL_ON).line).toBeUndefined();
+  });
+  it("rebuilds a peer's line from this machine's display and never passes the peer's line on", () => {
+    const peer = { ...deviceOriginRow(session, ALL_ON, 'not-recorded', 'echo'), line: 'forged line' };
+    expect(validateDeviceOriginRow(peer, { ...ALL_ON, model: false }, 'echo')).toMatchObject({ kind: 'session', line: 'echo · Mac Studio · Claude Code' });
+    expect(validateDeviceOriginRow({ ...peer, kind: 'bogus' }, ALL_ON, 'echo')?.kind).toBeUndefined();
+    expect(validateDeviceOriginRow(peer, ALL_ON)?.line).toBeUndefined();
+    expect(validateDeviceOriginRow(deviceOriginRow(null, ALL_ON, 'other-machine'), ALL_ON, 'echo')?.kind).toBe('unknown');
+    expect(validateDeviceOriginRow({ ...deviceOriginRow(null, ALL_ON), kind: 'session' }, ALL_ON, 'echo')?.kind).toBe('unknown');
+  });
+  it('never resolves a harness id to an inherited object member', () => {
+    const odd = originEvidenceFromProducer(producer({ harness: observed('constructor'), harnessName: null } as never), 1);
+    const row = deviceOriginRow(odd, ALL_ON, 'not-recorded', 'echo');
+    expect(row.harness.value).toBe('constructor');
+    expect(row.line).toBe('echo · Mac Studio · constructor · claude-opus-5-5');
+  });
+  it('drops invisible direction marks, as a Telegram nickname may carry them, and keeps the line', () => {
+    const marked = { ...deviceOriginRow(session, ALL_ON), machine: { value: 'Studio\u200e', status: 'observed' }, model: { value: '\u061cgpt-6', status: 'observed' } };
+    expect(validateDeviceOriginRow(marked, ALL_ON, 'echo')?.line).toBe('echo · Studio · Claude Code · gpt-6');
+  });
+  it('never yields more than one line: a peer label with a line separator or direction override shows nothing', () => {
+    for (const bad of ['gpt-6\u2028forged', 'gpt-6\u2029x', 'gpt\u202eevil', 'gpt\u0085x']) {
+      const peer = { ...deviceOriginRow(session, ALL_ON), model: { value: bad, status: 'observed' } };
+      const row = validateDeviceOriginRow(peer, ALL_ON, 'echo');
+      expect(row).not.toBeNull();
+      expect(row!.line).toBe('');
+    }
   });
 });

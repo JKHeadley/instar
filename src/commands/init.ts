@@ -56,12 +56,12 @@ import { ensurePrerequisites } from '../core/Prerequisites.js';
 import { packageInstallCommand } from '../core/packageInstall.js';
 import { SUPPORTED_FRAMEWORKS } from '../core/TopicFrameworksStore.js';
 import type { IntelligenceFramework } from '../core/intelligenceProviderFactory.js';
-import { INSTAR_BASH_PRETOOLUSE_HOOKS, INSTAR_MCP_PRETOOLUSE_HOOKS, INSTAR_WILDCARD_PRETOOLUSE_HOOKS, ensureInstarWildcardPreToolUseHooks, ensureInstarWritePreToolUseHooks, INSTAR_WRITE_PRETOOLUSE_HOOKS, INSTAR_WRITE_PRETOOLUSE_MATCHER, type SettingsMatcherEntry } from '../core/instarSettingsHooks.js';
+import { ensureInstarUserPromptSubmitHooks, INSTAR_BASH_PRETOOLUSE_HOOKS, INSTAR_MCP_PRETOOLUSE_HOOKS, INSTAR_WILDCARD_PRETOOLUSE_HOOKS, ensureInstarWildcardPreToolUseHooks, ensureInstarWritePreToolUseHooks, INSTAR_WRITE_PRETOOLUSE_HOOKS, INSTAR_WRITE_PRETOOLUSE_MATCHER, type SettingsMatcherEntry } from '../core/instarSettingsHooks.js';
 import { allocatePort, registerAgent, validateAgentName } from '../core/AgentRegistry.js';
 import { defaultIdentity } from '../scaffold/bootstrap.js';
 import { MachineIdentityManager, ensureGitignore } from '../core/MachineIdentity.js';
 import { OrgPolicyGateHooks } from '../core/OrgPolicyGateHooks.js';
-import { PostUpdateMigrator, CLEAR_SEED_SETTINGS_HOOK, POST_COMPACT_SETTINGS_HOOK, PRE_COMPACT_STEER_SETTINGS_HOOK } from '../core/PostUpdateMigrator.js';
+import { PostUpdateMigrator, CLEAR_SEED_SETTINGS_HOOK, COMPACT_SESSION_START_TIMEOUT_SECONDS, POST_COMPACT_SETTINGS_HOOK, PRE_COMPACT_STEER_SETTINGS_HOOK } from '../core/PostUpdateMigrator.js';
 import { normalizeSkillFrontmatter } from '../core/skillCanonicalFrontmatter.js';
 import { findCoreRegion, REFERENCE_DIR_REL as CLAUDE_MD_REFERENCE_DIR_REL } from '../scaffold/claudeMdLayout.js';
 import { ProjectMapper } from '../core/ProjectMapper.js';
@@ -88,6 +88,7 @@ import { ensureSlackReplyRelay, isSlackConfigured } from '../core/SlackReplyRela
 import { ensureAppReplyRelay } from '../core/AppReplyRelayInstaller.js';
 import { ensureThreadlineReplyRelay } from '../core/ThreadlineReplyRelayInstaller.js';
 import { verifyBundledStageBReleaseEvidence } from '../core/StageBActivationGate.js';
+import { ANTIGRAVITY_CLI_FRAMEWORK, type AntigravityCliFramework } from '../core/frameworkFacts.js';
 
 /**
  * Find a free port in the default range (4040-4099) by checking if anything
@@ -124,7 +125,7 @@ interface InitOptions {
    * a Codex-only install with no `.claude/` writes. `'both'` enables
    * dual-runtime use.
    */
-  framework?: 'claude-code' | 'codex-cli' | 'gemini-cli' | 'pi-cli' | 'grok-build' | 'both';
+  framework?: 'claude-code' | 'codex-cli' | 'gemini-cli' | 'pi-cli' | 'grok-build' | AntigravityCliFramework | 'both';
   /** Test-agent leak guard: allow self-installed autostart despite a non-interactive init. */
   autostart?: boolean;
   /** Test-agent leak guard: record an expiry (e.g. "30m", "6h", "2d"). */
@@ -145,8 +146,8 @@ interface InitOptions {
  * users and the historical `npx instar` flow.
  */
 export function resolveEnabledFrameworks(
-  choice: 'claude-code' | 'codex-cli' | 'gemini-cli' | 'pi-cli' | 'grok-build' | 'both' | undefined,
-): ReadonlyArray<'claude-code' | 'codex-cli' | 'gemini-cli' | 'pi-cli' | 'grok-build'> {
+  choice: 'claude-code' | 'codex-cli' | 'gemini-cli' | 'pi-cli' | 'grok-build' | AntigravityCliFramework | 'both' | undefined,
+): ReadonlyArray<'claude-code' | 'codex-cli' | 'gemini-cli' | 'pi-cli' | 'grok-build' | AntigravityCliFramework> {
   switch (choice) {
     case 'codex-cli':
       return ['codex-cli'];
@@ -159,6 +160,10 @@ export function resolveEnabledFrameworks(
       return ['pi-cli'];
     case 'grok-build':
       return ['grok-build'];
+    case ANTIGRAVITY_CLI_FRAMEWORK:
+      // An Antigravity-only agent is supported (Justin 2026-12-01 21:02); its
+      // quick internal checks route through another door (internalProviderGap).
+      return [ANTIGRAVITY_CLI_FRAMEWORK];
     case 'both':
       return ['claude-code', 'codex-cli'];
     case 'claude-code':
@@ -508,6 +513,7 @@ async function initFreshProject(projectName: string, options: InitOptions): Prom
   // Install hooks
   installHooks(stateDir);
   console.log(`  ${pc.green('✓')} Created .instar/hooks/instar/ (behavioral guardrails)`);
+  installSelectedCodexHooks(projectDir, enabledFrameworks);
 
   // Initialize coherence infrastructure
   try {
@@ -909,6 +915,7 @@ async function initExistingProject(options: InitOptions): Promise<void> {
   // Install hooks
   installHooks(stateDir);
   console.log(pc.green('  Created:') + ' .instar/hooks/instar/ (behavioral guardrails)');
+  installSelectedCodexHooks(projectDir, enabledFrameworks);
 
   // Ensure manifest signing key exists (additive — won't overwrite)
   const manifestIntegrity = new ManifestIntegrity(path.join(stateDir, 'state'));
@@ -3979,7 +3986,7 @@ export function refreshHooksAndSettings(projectDir: string, stateDir: string): v
   // resolved URLs AND Claude-Code-only writes can be gated for codex-only
   // installs (portability audit PR 2 of 4).
   let serverPort: number | undefined;
-  let enabledFrameworks: ReadonlyArray<string> = ['claude-code'];
+  let enabledFrameworks: ReadonlyArray<IntelligenceFramework> = ['claude-code'];
   try {
     const configPath = path.join(stateDir, 'config.json');
     if (fs.existsSync(configPath)) {
@@ -4007,9 +4014,7 @@ export function refreshHooksAndSettings(projectDir: string, stateDir: string): v
   // installClaudeSettings for the codex-cli framework. Writes the per-project
   // <projectDir>/.codex/hooks.json (NOT the global ~/.codex — that would leak
   // gates into the operator's personal Codex). Spec: docs/specs/codex-enforcement-hook-layer.md
-  const codexEnabled = enabledFrameworks.includes('codex-cli');
-  if (codexEnabled) {
-    installCodexHooks(projectDir);
+  if (installSelectedCodexHooks(projectDir, enabledFrameworks)) {
     // P0 (codex-full-parity): arm the hooks so Codex actually runs them on the first
     // session — registration alone leaves them untrusted/dark. Best-effort + fail-soft at
     // init: a brand-new agent may not be Codex-logged-in yet (auth lives in CODEX_HOME), in
@@ -4041,6 +4046,12 @@ export function refreshHooksAndSettings(projectDir: string, stateDir: string): v
     fs.mkdirSync(skillsDir, { recursive: true });
     installBuiltinSkills(skillsDir, serverPort ?? 4321);
   }
+}
+
+function installSelectedCodexHooks(projectDir: string, enabledFrameworks: readonly IntelligenceFramework[]): boolean {
+  if (!enabledFrameworks.includes('codex-cli')) return false;
+  installCodexHooks(projectDir);
+  return true;
 }
 
 /**
@@ -4468,6 +4479,7 @@ function installHooks(stateDir: string): void {
   const migrator = new PostUpdateMigrator(
     { stateDir, port: 4040, sessions: { claudePath: 'claude' } } as any
   );
+  fs.writeFileSync(path.join(hooksDir, 'telegram-topic-context.sh'), migrator.getHookContent('telegram-topic-context'), { mode: 0o755 });
   fs.writeFileSync(path.join(hooksDir, 'session-start.sh'), migrator.getHookContent('session-start'), { mode: 0o755 });
   // Clear-seed hook (context-budget-layered-summaries §9.2 rung 1): silent on a human /clear.
   fs.writeFileSync(path.join(hooksDir, 'clear-seed.sh'), migrator.getHookContent('clear-seed'), { mode: 0o755 });
@@ -4653,6 +4665,8 @@ fi
   const instarScriptsDir = path.join(stateDir, 'scripts');
   fs.mkdirSync(instarScriptsDir, { recursive: true });
   fs.writeFileSync(path.join(instarScriptsDir, 'convergence-check.sh'), migrator.getConvergenceCheckPublic(), { mode: 0o755 });
+  // fix-classification §2: the installed-safe-merge shim (regenerated by every update).
+  fs.writeFileSync(path.join(instarScriptsDir, 'safe-merge.sh'), migrator.getSafeMergeShim(), { mode: 0o755 });
 
   // Compaction recovery — shared from PostUpdateMigrator (single source of truth).
   fs.writeFileSync(path.join(hooksDir, 'compaction-recovery.sh'), migrator.getHookContent('compaction-recovery'), { mode: 0o755 });
@@ -4734,6 +4748,13 @@ fi
   // file (settings-template.json registers both for fresh agents).
   fs.writeFileSync(path.join(hooksDir, 'model-tier-skill-entry.sh'), migrator.getHookContent('model-tier-skill-entry'), { mode: 0o755 });
   fs.writeFileSync(path.join(hooksDir, 'model-tier-reconciler.js'), migrator.getHookContent('model-tier-reconciler'), { mode: 0o755 });
+
+  // Hooks that settings.json references for a new agent. Until now only the upgrade path wrote
+  // these four, so a fresh init logged MODULE_NOT_FOUND on every tool call and every stop.
+  // Shares the PostUpdateMigrator content so init and upgrade produce the same files.
+  for (const name of ['pr-hand-lease-guard', 'doorway-scan-guard', 'scope-coherence-collector', 'scope-coherence-checkpoint'] as const) {
+    fs.writeFileSync(path.join(hooksDir, `${name}.js`), migrator.getHookContent(name), { mode: 0o755 });
+  }
 }
 
 export function getHookEventReporterScript(): string {
@@ -5556,7 +5577,7 @@ function installClaudeSettings(projectDir: string, serverPort?: number): void {
     hooks.SessionStart = [
       { matcher: 'startup', hooks: [sessionStartHook] },
       { matcher: 'resume', hooks: [sessionStartHook] },
-      { matcher: 'compact', hooks: [sessionStartHook] },
+      { matcher: 'compact', hooks: [{ ...sessionStartHook, timeout: COMPACT_SESSION_START_TIMEOUT_SECONDS }] },
       { matcher: 'clear', hooks: [{ ...CLEAR_SEED_SETTINGS_HOOK }] },
     ];
   } else {
@@ -5564,7 +5585,8 @@ function installClaudeSettings(projectDir: string, serverPort?: number): void {
     const sessionStart = hooks.SessionStart as Array<{ matcher?: string; hooks?: unknown[] }>;
     for (const matcher of ['startup', 'resume', 'compact']) {
       if (!sessionStart.some(e => e.matcher === matcher)) {
-        sessionStart.push({ matcher, hooks: [sessionStartHook] });
+        const hook = matcher === 'compact' ? { ...sessionStartHook, timeout: COMPACT_SESSION_START_TIMEOUT_SECONDS } : sessionStartHook;
+        sessionStart.push({ matcher, hooks: [hook] });
       }
     }
     if (!sessionStart.some(e => (e.hooks as Array<{ command?: string }> | undefined)?.some(h => h.command?.includes('clear-seed.sh')))) {
@@ -5587,6 +5609,10 @@ function installClaudeSettings(projectDir: string, serverPort?: number): void {
       preCompact.push({ matcher: '', hooks: [{ ...PRE_COMPACT_STEER_SETTINGS_HOOK }] });
     }
   }
+
+  // UserPromptSubmit (telegram-topic-context, model-tier-reconciler): the same shared source the
+  // update path uses, so a new agent is not missing them until its first update.
+  ensureInstarUserPromptSubmitHooks(hooks);
 
   // Clean up legacy hooks from older versions
   // PostToolUse with empty matcher for session-start was noisy (fired every tool use)

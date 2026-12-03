@@ -9,10 +9,60 @@ import { verifiedDisplayName } from './display-identity.js';
 import { unreachableSentence, poolMachine } from './unreachable-model.js';
 
 export const READING_STALE_MS = 60 * 60 * 1000;
+const READING_FUTURE_SKEW_MS = 5 * 60 * 1000;
 const NEEDS_SIGN_IN = new Set(['needs-reauth', 'signed-out', 'expired', 'broken']);
-const FRAMEWORK_WORDS = { 'claude-code': 'Claude', 'codex-cli': 'Codex', 'gemini-cli': 'Gemini', 'grok-build': 'Grok', 'pi-cli': 'Pi' };
+const FRAMEWORK_WORDS = { 'claude-code': 'Claude', 'codex-cli': 'Codex', 'gemini-cli': 'Gemini', 'grok-build': 'Grok', 'pi-cli': 'Pi', 'antigravity-cli': 'Antigravity' };
 
 export function frameworkName(f) { return FRAMEWORK_WORDS[f] || f || 'Other'; }
+
+export const ACCOUNT_SORTS = [
+  ['reset', 'Soonest weekly reset'],
+  ['used', 'Most used'],
+  ['name', 'Name'],
+];
+export const ACCOUNT_GROUPS = [
+  ['provider', 'Provider'],
+  ['machine', 'Machine'],
+  ['none', 'None'],
+];
+
+export function accountLayoutPreferences(value) {
+  return {
+    sort: ACCOUNT_SORTS.some(([key]) => key === value?.sort) ? value.sort : 'reset',
+    group: ACCOUNT_GROUPS.some(([key]) => key === value?.group) ? value.group : 'provider',
+  };
+}
+
+const compareNames = (a, b) => String(a ?? '').localeCompare(String(b ?? ''));
+const compareAccounts = (a, b) => compareNames(a.name, b.name) || compareNames(a.id, b.id);
+const compareWeeklyReset = (a, b) => (a.weeklyResetAt ?? Infinity) - (b.weeklyResetAt ?? Infinity) || compareAccounts(a, b);
+const compareUsage = (a, b) => (b.tight?.pct ?? -Infinity) - (a.tight?.pct ?? -Infinity) || compareAccounts(a, b);
+
+/** Group only the rows. Global totals, forecasts, and sign-in notices still use the original accounts. */
+export function layoutAccounts(accounts, preferences) {
+  const { sort, group } = accountLayoutPreferences(preferences);
+  const compare = sort === 'used' ? compareUsage : sort === 'name' ? compareAccounts : compareWeeklyReset;
+  const ordered = [...accounts].sort(compare);
+  if (group === 'none') return [{ key: 'all', name: null, accounts: ordered }];
+
+  const groups = new Map();
+  function add(key, name, account) {
+    if (!groups.has(key)) groups.set(key, { key, name, accounts: [] });
+    groups.get(key).accounts.push(account);
+  }
+  for (const account of ordered) {
+    if (group === 'provider') {
+      add(account.framework || 'other', frameworkName(account.framework), account);
+      continue;
+    }
+    const machines = new Map(account.cells.filter(cell => !cell.missing && cell.machineId).map(cell => [cell.machineId, cell]));
+    if (!machines.size) add('unassigned', 'No machine listed', account);
+    for (const cell of machines.values()) {
+      add(`machine:${cell.machineId}`, cell.machine, { ...account, cells: [cell] });
+    }
+  }
+  return [...groups.values()].sort((a, b) => compareNames(a.name, b.name) || compareNames(a.key, b.key));
+}
 
 /** The one blocker that is a decision only the operator can make (which accounts live on this machine). */
 const OPERATOR_BLOCKERS = new Set(['device-limit-benched']);
@@ -57,6 +107,7 @@ export function cellState(row, episode, blocker, now = Date.now()) {
   return { state: 'unknown', label: String(row.status || 'unknown').replace(/-/g, ' ') };
 }
 
+const ACCOUNT_WINDOW_FIELDS = { 'five-hour': 'fiveHour', weekly: 'sevenDay', fable: 'fable' };
 const WINDOW_KEYS = [['fiveHour', '5-hour'], ['sevenDay', 'weekly'], ['fable', 'Fable weekly'], ['primary', '5-hour'], ['secondary', 'weekly']];
 
 /**
@@ -82,15 +133,64 @@ export function usageWindows(q, now = Date.now()) {
   return out;
 }
 
+/** Plain names for the model groups a plan meters separately (Antigravity). */
+export const QUOTA_GROUP_NAMES = { gemini: 'Gemini models', 'claude-gpt': 'Claude and GPT models' };
+/** Short names for the row labels ("Gemini · 5-hour"), so a label fits on one line. */
+export const QUOTA_GROUP_SHORT_NAMES = { gemini: 'Gemini', 'claude-gpt': 'Claude & GPT' };
+const GROUP_WINDOWS = [['fiveHour', '5-hour', 'five-hour'], ['sevenDay', 'weekly', 'weekly']];
+
+/**
+ * The per-model-group windows on a reading (Antigravity meters "Gemini models" and
+ * "Claude and GPT models" separately). A window the page could not be read for stays
+ * "unknown" — never shown as 0% or 100% — and a group with no windows at all is shown
+ * with both windows unknown, so a missing reading is visible rather than silent.
+ */
+export function quotaGroups(q, now = Date.now()) {
+  if (!q || !q.groups || typeof q.groups !== 'object' || Array.isArray(q.groups)) return [];
+  const out = [];
+  for (const key of Object.keys(QUOTA_GROUP_NAMES)) {
+    const g = q.groups[key];
+    if (!g || typeof g !== 'object') continue;
+    const windows = GROUP_WINDOWS.map(([field, label, wkey]) => {
+      const w = g[field];
+      const pct = w && w.unknown !== true ? Number(w.utilizationPct) : NaN;
+      if (!Number.isFinite(pct)) {
+        return { key: wkey, label, name: label.charAt(0).toUpperCase() + label.slice(1), unknown: true, pct: null, pctText: 'unknown', reset: null, tone: null, rolledOver: false };
+      }
+      const resetsAt = w.resetsAt || null;
+      const t = Date.parse(resetsAt);
+      return { ...windowRow({ key: wkey, label, pct, resetsAt, rolledOver: Number.isFinite(t) && t <= now }, now), unknown: false };
+    });
+    out.push({ key, name: QUOTA_GROUP_NAMES[key], short: QUOTA_GROUP_SHORT_NAMES[key], windows });
+  }
+  return out;
+}
+
+/** One plain sentence per group: "Gemini models: 5-hour 3% used, resets …; weekly unknown". */
+export function quotaGroupsText(groups) {
+  return groups.map((g) => `${g.name}: ${g.windows.map((w) => w.unknown ? `${w.label} unknown`
+    : w.rolledOver ? `${w.label} ${w.reset}` : `${w.label} ${w.pctText} used${w.reset ? `, ${w.reset}` : ''}`).join('; ')}`);
+}
+
 /** Future weekly reset only; short-window and specialist limits do not reorder the account list. */
 export function nextWeeklyReset(q, now = Date.now()) {
   const times = usageWindows(q, now).filter((w) => w.key === 'weekly').map((w) => Date.parse(w.resetsAt)).filter((t) => Number.isFinite(t) && t > now);
   return times.length ? Math.min(...times) : null;
 }
 
-/** The tightest usage window on a reading: { pct, label, resetsAt, second }. */
-export function tightest(q, now = Date.now()) {
+/**
+ * The tightest usage window on a reading: { pct, label, resetsAt, second }. With `groups`
+ * (from quotaGroups), each known group window counts too, labelled "Claude & GPT 5-hour";
+ * an unknown or rolled-over window never counts.
+ */
+export function tightest(q, now = Date.now(), groups = []) {
   const wins = usageWindows(q, now).filter((w) => !w.rolledOver).map(({ pct, label, resetsAt }) => ({ pct, label, resetsAt }));
+  for (const g of groups || []) {
+    for (const w of g.windows || []) {
+      if (w.unknown || w.rolledOver || !Number.isFinite(w.pct)) continue;
+      wins.push({ pct: w.pct, label: `${g.short || g.name} ${w.label}`, resetsAt: w.resetsAt || null });
+    }
+  }
   if (!wins.length) return null;
   wins.sort((a, b) => b.pct - a.pct);
   return { ...wins[0], second: wins[1] || null };
@@ -152,41 +252,20 @@ function windowsOf(q, now = Date.now()) {
   return usageWindows(q, now).filter((w) => !w.rolledOver).map(({ pct, resetsAt }) => ({ pct, resetsAt }));
 }
 
-/**
- * The page's notice spot: only what needs the person or changes what they can do, and nothing at all
- * otherwise. Same rules as the phone's (src/server/mobileCapacityRoutes.ts accountNotices). Sign-ins are
- * the "Needs you" card and its count, so they are not repeated here. One account full while others have
- * room is on its row and is never a notice.
- *  - a machine with no signed-in account, where a sign-in would fix it;
- *  - every usable account, or every usable account of one kind, at or over the line, with when room returns.
- * Returns [{ key, tone, title, returnsAt, action: { kind: 'sign-in' } | { kind: 'ask', about } }].
- * Reads each cell's `actionable` (set by buildAccountsPage) to choose the machine notice's action.
- */
+const roomTight = (a) => (a.accountTight !== undefined ? a.accountTight : a.tight);
+
+/** Usage notices describe exhausted capacity. Sign-in gaps have their own machine status section. */
 export function accountNotices(accounts, { partial = false, now = Date.now() } = {}) {
   const scope = partial ? ' (on the machines that answered)' : '';
-  const byMachine = new Map();
-  for (const a of accounts) for (const c of a.cells) {
-    if (c.missing) continue; // an account a machine never held does not make that machine empty
-    const g = byMachine.get(c.machineId) || { name: c.machine, states: [], canSignIn: false };
-    g.states.push(c.state);
-    if (c.state === 'attn' && c.actionable) g.canSignIn = true;
-    byMachine.set(c.machineId, g);
-  }
-  const machine = [];
-  for (const [id, g] of byMachine) {
-    if (g.states.some((s) => s === 'ok' || s === 'working') || !g.states.includes('attn')) continue;
-    const title = `${g.name} has no signed-in account, so nothing can run there.`;
-    // The sign-in is on the "Needs you" card when it can be started from here; otherwise ask the agent.
-    // warning-path: inline
-    machine.push({ key: `machine:${id}`, tone: 'bad', title, returnsAt: null, action: g.canSignIn ? { kind: 'sign-in' } : { kind: 'ask', about: title } });
-  }
   const usable = accounts.filter((a) => a.cells.some((c) => c.state === 'ok'));
   const kinds = [...new Set(usable.map((a) => frameworkName(a.framework)))].sort();
   const outKinds = [];
   for (const kind of kinds) {
     const list = usable.filter((a) => frameworkName(a.framework) === kind);
-    if (list.some((a) => !a.tight)) continue; // one we can't read may have room
-    if (list.every((a) => a.tight.pct >= NEAR_OUT_PCT)) outKinds.push({ kind, list });
+    // Room is judged on the account-wide windows: one full model group (Antigravity's
+    // Claude & GPT) does not make the account out of room while another group has some.
+    if (list.some((a) => !roomTight(a))) continue; // one we can't read may have room
+    if (list.every((a) => roomTight(a).pct >= NEAR_OUT_PCT)) outKinds.push({ kind, list });
   }
   const returnsAt = (a) => {
     let latest = 0;
@@ -198,7 +277,7 @@ export function accountNotices(accounts, { partial = false, now = Date.now() } =
     return latest || null;
   };
   const room = (list, kind) => {
-    const usedUp = list.every((a) => a.tight.pct >= 100);
+    const usedUp = list.every((a) => roomTight(a).pct >= 100);
     const state = usedUp ? 'used up' : 'nearly out';
     const noun = kind ? `${kind} account` : 'account';
     const title = list.length === 1 ? `The only ${noun} is ${state}${scope}.` : `All ${list.length} ${noun}s are ${state}${scope}.`;
@@ -209,7 +288,7 @@ export function accountNotices(accounts, { partial = false, now = Date.now() } =
   const rooms = outKinds.length && outKinds.length === kinds.length
     ? [room(outKinds.flatMap((k) => k.list), kinds.length === 1 ? kinds[0] : null)]
     : outKinds.map((k) => room(k.list, k.kind));
-  return [...machine, ...rooms].sort((a, b) => Number(b.tone === 'bad') - Number(a.tone === 'bad'));
+  return rooms.sort((a, b) => Number(b.tone === 'bad') - Number(a.tone === 'bad'));
 }
 
 /**
@@ -235,7 +314,94 @@ export function accountCounts(accounts) {
  * Build the page. episodes: /subscription-relogin?scope=pool episodes (optional).
  * Returns { ok, needs, notices, accounts, headline, sub, facts, partial, tone }.
  */
-export function buildAccountsPage(res, now = Date.now(), { episodes = [], blockers = [], inUse = null, names: extraNames = {}, poolMachines = null } = {}) {
+function repairStatus(cell) {
+  if (cell.state === 'ok') return 'Waiting for the agent to recheck the sign-in';
+  if (cell.state === 'working') return 'Signing in';
+  if (cell.episode?.state === 'failed') return 'Last repair stopped. Waiting for the agent to review it.';
+  if (cell.episode?.state === 'suggested') return 'Ready for the agent to repair';
+  if (cell.state === 'missing') return 'Waiting for the agent to set up this account';
+  if (cell.row.status === 'disabled') return 'Sign-in disabled. Waiting for agent follow-up.';
+  if (cell.state === 'waiting') return 'Waiting for the agent to confirm the sign-in';
+  return 'Sign-in needs checking by the agent';
+}
+
+const AGY_HOME_WORDS = {
+  verified: 'signed in and checked', unverified: 'signed in, not yet checked', 'not-signed-in': 'not signed in',
+  'no-home': 'not set up', 'signing-in': 'signing in', drift: 'signed in to a different account', unknown: 'unknown',
+};
+/** A home state that is not fine, as the start of one short row sentence ("Work home not signed in yet"). */
+const AGY_HOME_TROUBLE = {
+  'not-signed-in': ['not signed in yet', 'the agent is signing it in', 'the agent is signing them in'],
+  'no-home': ['not set up yet', 'the agent is setting it up', 'the agent is setting them up'],
+  'signing-in': ['signing in', null, null],
+  drift: ['signed in to a different account', 'the agent is fixing it', 'the agent is fixing them'],
+};
+const AGY_REFUSAL_RECENT_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * One short plain line for the account row, only when something is not fine: a home that is
+ * not signed in, not set up, signing in or drifting, or else work turned away in the last 24 h.
+ * Null when all is fine, so a healthy row stays calm.
+ */
+function agyAttentionLine(homes, r, words, at, now) {
+  const trouble = [['Work home', homes.work], ['Review home', homes.review]]
+    .map(([name, h]) => [name, h && AGY_HOME_TROUBLE[h.state] ? h.state : null]).filter(([, st]) => st);
+  if (trouble.length === 2 && trouble[0][1] === trouble[1][1]) {
+    const [what, , both] = AGY_HOME_TROUBLE[trouble[0][1]];
+    return `Both homes ${what}${both ? `; ${both}` : ''}.`;
+  }
+  if (trouble.length) {
+    const [name, st] = trouble[0];
+    const [what, one] = AGY_HOME_TROUBLE[st];
+    return `${name} ${what}${one ? `; ${one}` : ''}.`;
+  }
+  if (words && Number.isFinite(at) && at <= now + 60_000 && now - at <= AGY_REFUSAL_RECENT_MS) {
+    return `Last turned away ${ago(at, now)}: ${words.replace(/ \([^)]*\)$/, '')}.`;
+  }
+  return null;
+}
+const AGY_REFUSAL_WORDS = {
+  'quota-reserve': 'kept the reserve for your own use', walled: 'out of quota until its reset',
+  'reservation-cap': 'too many open bookings (the agent is repairing this)',
+  excluded: 'this account is set aside for now',
+  'antigravity-not-signed-in': 'not signed in yet (the agent signs it in)',
+  'antigravity-work-home-not-signed-in': 'its work home was not signed in yet (the agent signs it in)',
+  'antigravity-identity-unverified': 'its sign-in had not been checked yet',
+  'antigravity-identity-mismatch': 'it was signed in as a different Google account (the agent is fixing this)',
+  'antigravity-config-drift': 'its settings had changed and were being put back',
+  'antigravity-home-integrity': 'its home folder failed a safety check',
+  'antigravity-version-drift': 'Antigravity was being updated',
+  'antigravity-credit-overflow': 'it would have spent paid AI credits',
+  'antigravity-credit-override-unverified': 'the setting that protects paid AI credits was not confirmed yet',
+  'antigravity-credit-verification-hold': 'the paid AI credit protection was being checked',
+  'antigravity-gates-not-ready': 'its safety checks were not ready yet',
+  'antigravity-not-owner-work': "the work wasn't the owner's own",
+  'antigravity-machine': "this machine isn't set up for Antigravity",
+};
+
+/**
+ * Antigravity details for one account row, from GET /subscription-pool/antigravity/quota:
+ * each home's state and the last admission refusal, in plain words. Null without data.
+ */
+export function agyAccountDetails(entry, now = Date.now()) {
+  if (!entry || typeof entry !== 'object') return null;
+  const homes = entry.homes || {};
+  const word = (h) => AGY_HOME_WORDS[(h && h.state) || 'unknown'] || 'unknown';
+  const homesText = `Review home: ${word(homes.review)}. Work home: ${word(homes.work)}.`;
+  const r = entry.lastRefusal;
+  const at = r && Date.parse(r.at);
+  const lane = r && (r.lane === 'reviewer' ? 'a review' : r.lane === 'session' ? 'a conversation' : 'a job');
+  const why = r && typeof r.reason === 'string' ? `${AGY_REFUSAL_WORDS[r.reason] || 'a safety check stopped it'}${Number.isFinite(at) ? `, ${ago(at, now)}` : ''}` : null;
+  const refusalText = why ? `Last turned away (${lane}): ${why}.` : null;
+  // For the details panel, under the label "Last turned away": "A job: kept the reserve …, 5m ago".
+  const refusalDetail = why ? `${lane.charAt(0).toUpperCase()}${lane.slice(1)}: ${why}` : null;
+  const words = r && typeof r.reason === 'string' ? (AGY_REFUSAL_WORDS[r.reason] || 'a safety check stopped it') : null;
+  const attention = agyAttentionLine(homes, r, words, at, now);
+  return { homes, homesText, lastRefusal: r || null, refusalText, refusalDetail, attention };
+}
+
+export function buildAccountsPage(res, now = Date.now(), { episodes = [], blockers = [], inUse = null, names: extraNames = {}, poolMachines = null, agyQuota = null } = {}) {
+  const agyById = new Map(Array.isArray(agyQuota && agyQuota.accounts) ? agyQuota.accounts.map((a) => [a.accountId, a]) : []);
   if (!res.ok) return { ok: false, reason: `Couldn't read accounts: ${res.reason}.` };
   if (res.data && res.data.enabled === false) return { ok: false, reason: 'The account pool is not set up on this agent.' };
   const rows = Array.isArray(res.data && res.data.accounts) ? res.data.accounts : null;
@@ -250,22 +416,36 @@ export function buildAccountsPage(res, now = Date.now(), { episodes = [], blocke
   for (const r of rows) {
     if (!r || !r.id) continue;
     const email = verifiedDisplayName(r.email, r.id);
-    const g = byId.get(r.id) || { id: r.id, name: verifiedDisplayName(r.nickname, r.id) || email || 'Account name unavailable', email, framework: r.framework, cells: [], reading: null, readingAt: 0 };
+    const g = byId.get(r.id) || { id: r.id, name: verifiedDisplayName(r.nickname, r.id) || email || 'Account name unavailable', email, framework: r.framework, cells: [], readings: new Map(), groupsReading: null, lastCheckedAt: 0 };
     if (g.name === 'Account name unavailable') g.name = verifiedDisplayName(r.nickname, r.id) || email || g.name;
     if (!g.email && email) g.email = email;
     const ep = epFor(r.id, r.machineId);
     const blocker = blockers.find((b) => b && b.accountId === r.id && b.machineId === r.machineId) || null;
-    g.cells.push({ machineId: r.machineId, machine: verifiedDisplayName(r.machineNickname, r.machineId) || 'Machine name unavailable', ...cellState(r, ep, blocker, now), episode: ep, row: r });
+    g.cells.push({ machineId: r.machineId, machine: verifiedDisplayName(r.machineNickname, r.machineId) || 'Machine name unavailable', ...cellState(r, ep, blocker, now), episode: ep, blocker, row: r });
     const at = Date.parse(r.lastQuota && r.lastQuota.measuredAt);
-    if (r.lastQuota && Number.isFinite(at) && at > g.readingAt) { g.reading = r.lastQuota; g.readingAt = at; }
+    if (Number.isFinite(at) && at <= now + READING_FUTURE_SKEW_MS) {
+      g.lastCheckedAt = Math.max(g.lastCheckedAt, at);
+      for (const window of usageWindows(r.lastQuota, now)) {
+        const prior = g.readings.get(window.key);
+        if (!prior || at > prior.at) g.readings.set(window.key, { window, at });
+      }
+      // Per-model-group readings are kept whole (newest wins): mixing groups across
+      // machines' readings could pair a window with another reading's unknown.
+      // The machine whose row carries the reading is the one that measured it (each machine
+      // writes only its own page reads), so the page can say where the numbers came from.
+      if (r.lastQuota.groups && (!g.groupsReading || at > g.groupsReading.at)) g.groupsReading = { q: r.lastQuota, at, machineId: r.machineId || null, machineNickname: r.machineNickname || null };
+    }
     byId.set(r.id, g);
   }
-  // A machine that answered but does not hold an account gets a "missing" cell, so a machine that
-  // was offline (or rebuilt) when an account was added elsewhere shows the gap and can be set up from
-  // here. A machine that did not answer is left out: its accounts are unknown, not missing. A missing
-  // cell is never "needs you" — not every account belongs on every machine — it is a quiet Set up.
+  // Only successful account reads prove that a slot is missing. An offline
+  // machine stays unknown even if the registry still lists it.
   const failedIds = new Set(failed.map((f) => f && f.machineId).filter(Boolean));
   const answered = new Map();
+  const answeredMachines = res.data.pool?.answeredMachines;
+  if (Array.isArray(answeredMachines)) for (const machine of answeredMachines) {
+    if (typeof machine?.machineId !== 'string' || failedIds.has(machine.machineId)) continue;
+    answered.set(machine.machineId, verifiedDisplayName(machine.nickname || extraNames?.[machine.machineId], machine.machineId) || 'Machine name unavailable');
+  }
   for (const r of rows) if (r && r.machineId && !failedIds.has(r.machineId) && !answered.has(r.machineId)) {
     answered.set(r.machineId, verifiedDisplayName(r.machineNickname, r.machineId) || 'Machine name unavailable');
   }
@@ -278,25 +458,45 @@ export function buildAccountsPage(res, now = Date.now(), { episodes = [], blocke
       g.cells.push({ machineId, machine, ...(working ? { state: 'working', label: 'signing in' } : { state: 'missing', label: 'not on this machine' }), missing: true, episode: ep, row: {} });
     }
   }
-  const accounts = [...byId.values()].map((g) => {
-    const t = tightest(g.reading, now);
-    const windows = usageWindows(g.reading, now).map((w) => windowRow(w, now));
-    const stale = g.readingAt && now - g.readingAt > READING_STALE_MS;
+  const accounts = [...byId.values()].map(({ readings, groupsReading, ...g }) => {
+    // Every machine measures the same account. Keep the newest usable reading
+    // for each window, since a newer partial read may omit a window entirely.
+    const values = [...readings.values()];
+    const reading = values.length ? Object.fromEntries(values.map(({ window }) => [
+      ACCOUNT_WINDOW_FIELDS[window.key], { utilizationPct: window.pct, resetsAt: window.resetsAt },
+    ])) : null;
+    const readingAt = values.length ? Math.min(...values.map(({ at }) => at)) : (groupsReading ? groupsReading.at : 0);
+    const windows = usageWindows(reading, now).map((w) => windowRow(w, now));
+    const groups = groupsReading ? quotaGroups(groupsReading.q, now) : [];
+    // The row's big number is the tightest known window, the model groups included.
+    const t = tightest(reading, now, groups);
+    const accountTight = tightest(reading, now);
+    const groupsText = quotaGroupsText(groups);
+    const groupsMeasuredOn = groupsReading && groupsReading.machineId
+      ? verifiedDisplayName(groupsReading.machineNickname, groupsReading.machineId)
+      : null;
+    const stale = readingAt && now - readingAt > READING_STALE_MS;
     return {
-      ...g, tight: t, stale, windows, weeklyResetAt: nextWeeklyReset(g.reading, now),
+      ...g, reading, readingAt, tight: t, accountTight, stale, windows, weeklyResetAt: nextWeeklyReset(reading, now),
       inUse: Boolean(inUse && inUse.activeAccountId === g.id),
-      readingAge: g.readingAt ? ago(g.readingAt, now) : null,
-      line: !t ? (g.framework === 'grok-build' ? "Usage isn't readable for this kind of account." : 'No reading yet.')
+      readingAge: readingAt ? ago(readingAt, now) : null,
+      lastCheckAge: g.lastCheckedAt ? ago(g.lastCheckedAt, now) : null,
+      groups,
+      groupsAge: groupsReading ? ago(groupsReading.at, now) : null,
+      // Which machine read the usage page, in plain words ("Read on Mac Studio, 5 min ago").
+      groupsMeasuredOn,
+      groupsSource: groupsReading ? `Read on ${groupsMeasuredOn || 'another machine'}, ${ago(groupsReading.at, now)}` : null,
+      // Antigravity: each home's state and the last admission refusal (plain words).
+      agy: g.framework === 'antigravity-cli' ? agyAccountDetails(agyById.get(g.id), now) : null,
+      line: !t ? (groups.length ? groupsText[0] : g.framework === 'grok-build' ? "Usage isn't readable for this kind of account." : 'No reading yet.')
         : `${Math.round(t.pct)}% of ${t.label}${resetWords(t.resetsAt, now) ? ' · ' + resetWords(t.resetsAt, now) : ''}`,
       second: t && t.second ? `${t.second.label} ${Math.round(t.second.pct)}%` : null,
       // One plain sentence per window, for the details sheet: "5-hour: 100% used, resets 5:59 PM (in 3m)".
-      windowsText: windows.map((w) => `${w.label}: ${w.rolledOver ? w.reset : `${w.pctText} used${w.reset ? `, ${w.reset}` : ''}`}`),
+      windowsText: groups.length ? groupsText : windows.map((w) => `${w.label}: ${w.rolledOver ? w.reset : `${w.pctText} used${w.reset ? `, ${w.reset}` : ''}`}`),
       // warning-path: row
       tone: t ? usageTone(t.pct) : null,
     };
-  }).sort((a, b) => (a.weeklyResetAt ?? Infinity) - (b.weeklyResetAt ?? Infinity)
-    // Stable ties keep equally timed or unknown accounts from moving between refreshes.
-    || String(a.name || '').localeCompare(String(b.name || '')) || String(a.id).localeCompare(String(b.id)));
+  }).sort(compareWeeklyReset);
 
   const accountKeys = accounts.map((a) => verifiedDisplayName(a.name, a.id)
     ? `${a.name.toLocaleLowerCase()}\u0000${(a.email || '').toLocaleLowerCase()}` : null);
@@ -314,36 +514,65 @@ export function buildAccountsPage(res, now = Date.now(), { episodes = [], blocke
   }
 
   const needs = [];
-  for (const a of accounts) for (const c of a.cells) {
-    if (c.state !== 'attn' || !c.actionable) continue;
-    const ep = c.episode;
-    const repairable = !c.wrongLogin && ep && (ep.state === 'suggested' || ep.state === 'failed');
-    needs.push({
-      key: `${a.id}::${c.machineId}`, accountId: a.id, machineId: c.machineId, machine: c.machine,
-      title: `Sign in ${frameworkName(a.framework)} (${a.email || a.name}) on ${c.machine}`,
-      label: `${frameworkName(a.framework)} · ${a.email || a.name}`,
-      sub: !c.actionable ? 'A unique account and machine name are needed before you can act here.' : c.wrongLogin ? `This slot holds ${c.wrongLoginWho || "another account"}'s login, so this account can't run on ${c.machine}.` : repairable ? (ep.state === 'failed' ? 'The last automatic repair stopped safely; you can try again.' : 'An automatic repair is ready to run.') : 'Its sign-in has expired.',
-      actionable: c.actionable,
-      action: repairable ? (ep.state === 'failed' ? 'retry' : 'approve') : 'start',
-      episodeId: ep ? ep.id : null,
-      remote: Boolean(c.row.remote),
-    });
+  const repairGroups = new Map();
+  for (const account of accounts) for (const cell of account.cells) {
+    if (failedIds.has(cell.machineId)) continue;
+    const machineKey = cell.machineId ?? cell.machine;
+    if (!repairGroups.has(machineKey)) repairGroups.set(machineKey, { key: machineKey, machine: cell.machine, cells: new Map() });
+    const machine = repairGroups.get(machineKey);
+    if (cell.state === 'ok' && cell.row.loginCheck === 'ok') {
+      machine.cells.set(account.id, null);
+      continue;
+    }
+    const episode = cell.episode;
+    const signInRequired = episode?.state === 'waiting-operator-only'
+      || cell.blocker?.reason === 'device-limit-benched'
+      || cell.row.identityDrift?.repairState === 'owner-relogin-required';
+    let action;
+    if (cell.actionable && ['attn', 'waiting'].includes(cell.state)) {
+      if (signInRequired) action = 'start';
+      else if (!cell.wrongLogin && episode?.mode === 'approval') {
+        if (episode.state === 'suggested') action = 'approve';
+        if (episode.state === 'failed') action = 'retry';
+      }
+    }
+    const row = {
+      key: `${account.id}::${cell.machineId}`, accountId: account.id, machineId: cell.machineId, machine: cell.machine,
+      title: `Sign in ${frameworkName(account.framework)} (${account.email || account.name}) on ${cell.machine}`,
+      label: `${account.name} · ${frameworkName(account.framework)}`,
+      remote: Boolean(cell.row.remote),
+    };
+    const ownerAction = action ? {
+      ...row, actionable: true, action, episodeId: episode?.id ?? null, accountName: account.email || account.name,
+      // A reason to sign in that is not the repair episode (a benched device, a login proven gone): the owner's sign-in is
+      // needed whatever the episode does, so the Needs-you adapter keeps such a row as today (needs-you-owner-source-adapters §7).
+      independentSignIn: cell.blocker?.reason === 'device-limit-benched' || cell.row.identityDrift?.repairState === 'owner-relogin-required'
+        || cell.row.identityDrift?.actualAccountId === 'missing-local-login',
+      buttonLabel: action === 'approve' ? 'Repair' : action === 'retry' ? 'Try again' : 'Sign in',
+      title: action === 'start' ? row.title
+        : `${action === 'approve' ? 'Approve' : 'Retry'} sign-in repair for ${frameworkName(account.framework)} (${account.email || account.name}) on ${cell.machine}`,
+      sub: action === 'approve' ? 'This repair is ready and needs your approval.'
+        : action === 'retry' ? 'The last repair stopped. You can try again.'
+        : cell.blocker?.reason === 'device-limit-benched' ? 'This machine has reached its sign-in limit.'
+        : 'This repair needs you to complete sign-in.',
+    } : null;
+    if (ownerAction) needs.push(ownerAction);
+    const status = ownerAction?.sub || repairStatus(cell);
+    machine.cells.set(account.id, { ...row, status, ownerAction });
   }
-  // A waiting sign-in (unconfirmed, or repair the agent owns) shows on its row only: a line saying
-  // there is nothing to do is not worth the space (operator rule 2026-11-06, topic 134088).
-  const counts = accountCounts(accounts);
-  const busiest = accounts.filter((a) => a.tight).sort((a, b) => b.tight.pct - a.tight.pct)[0];
+  const signInMachines = [...repairGroups.values()].sort((a, b) => compareNames(a.machine, b.machine)).map(group => {
+    const rows = [...group.cells.values()].filter(Boolean).sort((a, b) => compareNames(a.label, b.label));
+    return { key: group.key, machine: group.machine, total: group.cells.size, signedIn: group.cells.size - rows.length, rows };
+  });
+  const repairs = signInMachines.filter(machine => machine.rows.length);
+  const signedInMachines = signInMachines.filter(machine => !machine.rows.length).map(machine => machine.machine);
+  const usageAccounts = accounts.filter(account => account.windows.length > 0 || account.groups.some((g) => g.windows.some((w) => !w.unknown)));
+  const busiest = [...usageAccounts].filter(account => account.tight).sort(compareUsage)[0];
   const notices = accountNotices(accounts, { partial: failed.length > 0, now });
-  // The title says what needs the person; otherwise it is just the page name and the notices
-  // (each with its own action) sit under it.
-  const headline = needs.length ? (needs.length === 1 ? '1 sign-in needs you.' : `${needs.length} sign-ins need you.`) : 'Accounts';
+  const headline = 'Account usage';
+  const sub = usageAccounts.length ? 'See how much of each account’s limit has been used and when it resets.' : 'No usage readings are available.';
   const facts = [
-    // The header agrees with the rows: how many accounts are ready everywhere, and how many need a sign-in.
-    { n: `${counts.ready} of ${counts.total}`, label: 'ready' },
-    // warning-path: inline
-    counts.needSignIn ? { n: counts.needSignIn, label: counts.needSignIn === 1 ? 'needs you to sign in' : 'need you to sign in', tone: 'attn', href: '#/capacity/accounts?s=needs' } : null,
-    counts.inProgress ? { n: counts.inProgress, label: 'not ready yet, nothing for you to do' } : null,
-    // A routine number: one full account among others with room is not a warning (the notices say when it is).
+    { n: String(usageAccounts.length), label: usageAccounts.length === 1 ? 'account with usage data' : 'accounts with usage data' },
     busiest ? { n: `${Math.round(busiest.tight.pct)}%`, label: `most used · ${busiest.name}` } : null,
     inUse && inUse.activeAccountId ? { n: (byId.get(inUse.activeAccountId) || {}).name || 'Account name unavailable', label: 'in use here' } : null,
   ].filter(Boolean);
@@ -354,5 +583,5 @@ export function buildAccountsPage(res, now = Date.now(), { episodes = [], blocke
   const partial = failed.length ? `${failed.map((f) => unreachableSentence(verifiedDisplayName(f.nickname, f.machineId) || verifiedDisplayName(f.machineNickname, f.machineId) || machineNames[f.machineId] || null,
     poolMachine(poolMachines, f.machineId), f, now)).join(' ')} ${failed.length === 1 ? 'Its accounts' : 'Their accounts'} may be out of date.` : null;
   // warning-path: pageHead
-  return { ok: true, needs, notices, accounts, headline, sub: '', facts, partial, tone: needs.length ? 'attn' : 'ok' };
+  return { ok: true, needs, notices, accounts, usageAccounts, repairs, signedInMachines, headline, sub, facts, partial, tone: 'ok' };
 }

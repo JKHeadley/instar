@@ -146,6 +146,7 @@ describe('peer verifier routes (integration, real HTTP)', () => {
     expect((await run(runBody())).body.reason).toBe('peer-disabled');
     expect((await run({ ...runBody(), kind: 'main-arbitration', pr: 0, headSha: sha('b'), smallPeerTrial: policy })).status).toBe(400);
     expect((await run({ ...runBody(), smallPeerTrial: { ...policy, e2e: 3 } })).status).toBe(400);
+    expect((await run({ ...runBody(), smallPeerTrial: { ...policy, unitWorkers: 1 } })).body.reason).toBe('peer-disabled');
     expect((await run({ ...runBody(), smallPeerTrial: { ...policy, floorBytes: 9999 } })).body.reason).toBe('peer-disabled');
     expect((await request(url).post('/local-verify/peer-trial-lease').set(headers).send({
       attemptId: ATT, leaseEpoch: 7, coordinatorMachineId: 'coord',
@@ -295,6 +296,22 @@ describe('peer verifier routes (integration, real HTTP)', () => {
     expect(input).toMatchObject({ pr: 0, kind: 'main', headSha: sha('b'), baseSha: sha('b'), attempt: { id: ATT, coordinatorMachineId: 'coord', leaseEpoch: 7 } });
     expect(await client.status(peer)).toMatchObject({ inFlight: { attemptId: ATT, pr: 0 }, slotBusy: true });
     expect(await client.result(peer, ATT)).toEqual({ state: 'running' });
+    p.svc.shutdown();
+  });
+
+  it('deadlineScale (CMT-2085 D1): 2 is accepted and reaches the run child with the scaled deadlines and the same policy hash; 3 is a 400', async () => {
+    const headers = { Authorization: `Bearer ${AUTH}`, 'X-Instar-AgentId': 'echo' };
+    const input = (file: string) => JSON.parse(fs.readFileSync(file, 'utf-8')) as { deadlineScale?: number; deadlines?: { lanes: Record<string, number>; totalActiveMs: number }; policyHash: string };
+    const p = peerService();
+    const url = await listen(appFor(ctx(p.stateDir, p.svc, false)));
+    expect((await request(url).post('/local-verify/peer-run').set(headers).send({ ...runBody(), deadlineScale: 3 })).status).toBe(400);
+    expect(p.children).toHaveLength(0);
+    expect((await request(url).post('/local-verify/peer-run').set(headers).send({ ...runBody(), deadlineScale: 2 })).status).toBe(202);
+    expect(p.children).toHaveLength(1);
+    const child = input(p.children[0]);
+    expect(child.deadlineScale).toBe(2);
+    expect(child.deadlines).toMatchObject({ totalActiveMs: 240 * 60_000, lanes: { unit: 80 * 60_000, integration: 90 * 60_000, e2e: 120 * 60_000 } });
+    expect(child.policyHash).toBe(runBody().policyHash);
     p.svc.shutdown();
   });
 

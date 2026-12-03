@@ -17,7 +17,7 @@
  * The only mock is tmux operations (since tests run without tmux).
  */
 
-import { describe, it, expect, beforeAll, afterAll } from 'vitest';
+import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
 import request from 'supertest';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -988,6 +988,45 @@ describe('E2E: Multi-Agent Messaging (same machine)', () => {
       expect(res.body).toHaveProperty('messages');
       expect(res.body).toHaveProperty('count');
       expect(res.body.count).toBeGreaterThan(0);
+    });
+
+    it('answers health and reports the route while the inbox is waiting on disk', async () => {
+      const authorization = `Bearer ${agentB.authToken}`;
+      const storeDir = path.join(agentB.stateDir, 'messages', 'store');
+      const readdir = fs.promises.readdir.bind(fs.promises);
+      let scanStarted!: () => void;
+      let releaseScan!: () => void;
+      const scanning = new Promise<void>(resolve => { scanStarted = resolve; });
+      const diskReady = new Promise<void>(resolve => { releaseScan = resolve; });
+      const directoryRead = vi.spyOn(fs.promises, 'readdir').mockImplementation(async (...args) => {
+        if (args[0] === storeDir) {
+          scanStarted();
+          await diskReady;
+        }
+        return readdir(...args);
+      });
+      const inbox = request(agentB.app).get('/messages/inbox?fromAgent=private-marker')
+        .set('Authorization', authorization).timeout(2000).then(response => response);
+
+      try {
+        await Promise.race([scanning, inbox.then(() => { throw new Error('Inbox did not wait for disk'); })]);
+        const trace = await request(agentB.app).get('/health?requestStarts=1')
+          .set('Authorization', authorization).timeout(1000).expect(200);
+        const { timeOriginMs, entries } = trace.body.requestStarts;
+        expect(timeOriginMs).toBeGreaterThan(0);
+        expect(entries.at(-1)).toEqual({
+          id: expect.any(Number), route: 'GET /messages/inbox',
+          startedMs: expect.any(Number), pool: false,
+        });
+        expect(JSON.stringify(entries)).not.toContain('private-marker');
+
+        const publicHealth = await request(agentB.app).get('/health?requestStarts=1').expect(200);
+        expect(publicHealth.body.requestStarts).toBeUndefined();
+      } finally {
+        releaseScan();
+        directoryRead.mockRestore();
+        expect((await inbox).status).toBe(200);
+      }
     });
 
     it('GET /messages/outbox returns sent messages via HTTP', async () => {

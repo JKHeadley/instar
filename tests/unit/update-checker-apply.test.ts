@@ -9,10 +9,22 @@ import { describe, it, expect, beforeEach, afterEach, vi, type MockInstance } fr
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
+import { PostUpdateMigrator } from '../../src/core/PostUpdateMigrator.js';
 import { UpdateChecker } from '../../src/core/UpdateChecker.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 
 type ExecSeam = { execAsync(cmd: string, args: string[], timeoutMs: number, maxBuffer?: number, env?: NodeJS.ProcessEnv): Promise<string> };
+
+async function applyUpdateThroughRetries(checker: UpdateChecker) {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  try {
+    const update = checker.applyUpdate();
+    const [result] = await Promise.all([update, vi.runAllTimersAsync()]);
+    return result;
+  } finally {
+    vi.useRealTimers();
+  }
+}
 
 describe('UpdateChecker.applyUpdate()', () => {
   let tmpDir: string;
@@ -61,9 +73,10 @@ describe('UpdateChecker.applyUpdate()', () => {
     // network. Before 2026-09-03 this relied on a REAL npm invocation failing
     // fast; a slow registry made it hang to the 30s timeout on every CI shard
     // and locally (ACT-361).
-    vi.spyOn(checker as never as { execAsync(cmd: string, args: string[], t: number): Promise<string> }, 'execAsync' as never)
+    const exec = vi.spyOn(checker as unknown as ExecSeam, 'execAsync')
       .mockRejectedValue(new Error('npm install failed (mocked network seam)'));
-    const result = await checker.applyUpdate();
+    const result = await applyUpdateThroughRetries(checker);
+    expect(exec).toHaveBeenCalledTimes(3);
 
     // Should return a structured result even on failure
     expect(result).toHaveProperty('success');
@@ -73,7 +86,62 @@ describe('UpdateChecker.applyUpdate()', () => {
     expect(result).toHaveProperty('restartNeeded');
     expect(typeof result.message).toBe('string');
     expect(result.message.length).toBeGreaterThan(0);
-  }, 30000);
+  });
+
+  it.each(['child failure', 'unsupported directory', 'invalid output', 'blank target'])('defers candidate migration after %s without calling the running migrator', async (failure) => {
+    const projectDir = path.join(tmpDir, 'agent');
+    const stateDir = path.join(projectDir, '.instar');
+    const hooksPath = path.join(projectDir, '.codex', 'hooks.json');
+    fs.mkdirSync(path.dirname(hooksPath), { recursive: true });
+    fs.writeFileSync(hooksPath, '{ "hooks": {}, "operatorNote": "keep bytes" }\n');
+    const before = fs.readFileSync(hooksPath);
+    const markerPath = path.join(stateDir, 'state', 'last-migrated-version.json');
+    fs.mkdirSync(path.dirname(markerPath), { recursive: true });
+    const marker = '{ "version": "1.0.0" }\n';
+    fs.writeFileSync(markerPath, marker);
+    const updater = new UpdateChecker({ stateDir, projectDir: failure === 'blank target' ? '  ' : projectDir, projectName: 'fixture' });
+    const legacyMigration = vi.spyOn(PostUpdateMigrator.prototype, 'migrateAsync')
+      .mockRejectedValue(new Error('the running migrator must not be invoked'));
+    vi.spyOn(updater, 'getInstalledVersion').mockReturnValue('1.0.0');
+    vi.spyOn(updater, 'check').mockResolvedValue({
+      currentVersion: '1.0.0', latestVersion: '1.0.1', updateAvailable: true, checkedAt: new Date().toISOString(),
+    });
+    const exec = vi.spyOn(updater as unknown as ExecSeam, 'execAsync').mockImplementation(async (_cmd, args) => {
+      if (args.includes('install')) {
+        const pkg = path.join(args[args.indexOf('--prefix') + 1], 'node_modules', 'instar');
+        fs.mkdirSync(path.join(pkg, 'dist'), { recursive: true });
+        fs.writeFileSync(path.join(pkg, 'package.json'), '{"version":"1.0.1"}');
+        fs.writeFileSync(path.join(pkg, 'dist', 'cli.js'), '');
+      }
+      if (args.includes('migrate')) {
+        if (failure === 'invalid output') return 'setup output';
+        throw new Error(failure === 'unsupported directory' ? 'unknown option --dir' : 'candidate migration subprocess failed');
+      }
+      return args.includes('--version') ? '1.0.1' : '';
+    });
+
+    try {
+      const result = await updater.applyUpdate();
+      expect(result).toMatchObject({ success: true, restartNeeded: true, newVersion: '1.0.1' });
+      expect(result.message).toContain('deferred to startup of the installed version');
+      const migrations = exec.mock.calls.filter(([, args]) => args.includes('migrate'));
+      if (failure === 'blank target') {
+        expect(migrations).toEqual([]);
+      } else {
+        expect(migrations).toHaveLength(1);
+        expect(migrations[0]?.[1]).toEqual([
+          path.join(stateDir, 'shadow-install', 'node_modules', 'instar', 'dist', 'cli.js'),
+          'migrate', '--dir', projectDir,
+        ]);
+        expect(migrations[0]?.[0]).not.toBe('instar');
+      }
+      expect(legacyMigration).not.toHaveBeenCalled();
+      expect(fs.readFileSync(hooksPath)).toEqual(before);
+      expect(fs.readFileSync(markerPath, 'utf8')).toBe(marker);
+    } finally {
+      legacyMigration.mockRestore();
+    }
+  });
 
   it('includes changeSummary in message when available', async () => {
     vi.spyOn(checker, 'check').mockResolvedValue({
@@ -84,15 +152,16 @@ describe('UpdateChecker.applyUpdate()', () => {
       changeSummary: 'Fixed security issues and improved performance',
     });
     // Same mocked exec seam as above — never a real npm call (ACT-361).
-    vi.spyOn(checker as never as { execAsync(cmd: string, args: string[], t: number): Promise<string> }, 'execAsync' as never)
+    const exec = vi.spyOn(checker as unknown as ExecSeam, 'execAsync')
       .mockRejectedValue(new Error('npm install failed (mocked network seam)'));
 
-    const result = await checker.applyUpdate();
+    const result = await applyUpdateThroughRetries(checker);
+    expect(exec).toHaveBeenCalledTimes(3);
 
     // Even if the npm update fails, the result should be structured
     expect(result).toHaveProperty('message');
     expect(typeof result.message).toBe('string');
-  }, 30000);
+  });
 });
 
 describe('UpdateChecker.fetchChangelog()', () => {

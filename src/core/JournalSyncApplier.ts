@@ -260,7 +260,9 @@ const STATE_SYNC_FEATURE_BY_KIND: Readonly<Record<string, string>> = {
   'conversation-graph-suggestion-record': 'multiMachine.stateSync.conversationGraphSuggestions',
   'telegram-topic-name-record': 'multiMachine.stateSync.telegramTopicNames',
   'context-layer-record': 'multiMachine.stateSync.contextLayers',
+  'project-momentum-record': 'multiMachine.stateSync.projectMomentum',
   'session-transcript-checkpoint': 'multiMachine.stateSync.sessionTranscripts',
+  'antigravity-settings-record': 'multiMachine.stateSync.antigravitySettings',
 };
 /** A peer retries a refused batch every sync, so one row per stream and verdict per hour. */
 const STATE_SYNC_REFUSAL_EVIDENCE_WINDOW_MS = 60 * 60 * 1000;

@@ -55,7 +55,10 @@ import {
   type ValidatedProfilePatch,
 } from './topicProfileValidation.js';
 import type { IntelligenceFramework } from './intelligenceProviderFactory.js';
+import { FRAMEWORK_DISPLAY_NAMES, CLAUDE_CODE_FRAMEWORK } from './frameworkFacts.js';
 import { CROSS_TOPIC_FIELDS } from './topicCreationProvenance.js';
+import { ANTIGRAVITY_CLI_FRAMEWORK } from './frameworkFacts.js';
+import { ensureAgyModelPinnable } from '../providers/adapters/antigravity-cli/models.js';
 
 // ── locally-defined shared types (noted in the build report) ────────────────
 
@@ -128,6 +131,8 @@ export interface TopicProfileWriteSurfaceDeps {
    * operator, which they never have: today's refusal.
    */
   tokenMayWrite?: (topicKey: string) => { ok: true } | { ok: false; reply: string };
+  /** Request-scoped signed peer check of binding existence, for unbound Telegram token writes only. */
+  remoteTokenOperatorBound?: (topicKey: string) => Promise<boolean>;
   /** Active `/local-model` binding (§5.2 — refuses cloud model pins). */
   localModelBinding: (topicKey: string) => { provider: string } | null;
   /**
@@ -168,6 +173,7 @@ const NEW_AXES = ['model', 'modelTier', 'thinkingMode', 'effort', 'escalationOve
 const ALL_FIELDS = ['framework', ...NEW_AXES] as const;
 const EXECUTION_FIELDS = ALL_FIELDS.filter(field => field !== 'messageOriginDisplay');
 const DEFAULT_REAPPLY_COOLDOWN_MS = 600_000;
+class ProposalChangedError extends Error {}
 
 export class TopicProfileWriteSurface {
   private readonly deps: TopicProfileWriteSurfaceDeps;
@@ -194,6 +200,8 @@ export class TopicProfileWriteSurface {
     discloseInReply?: boolean;
     /** §10.1 propose-confirm provenance flag for the audit. */
     agentComposedPayload?: boolean;
+    /** Server-held disclosure and eligibility fence; never read from HTTP bodies. */
+    confirmation?: { echo: string; name?: string; eligible: () => boolean; validAtCommit?: () => boolean };
     /** Trusted HTTP cosmetic compare-and-set; store checks under its lock. */
     expectedDisplayRevision?: string;
     /**
@@ -215,12 +223,32 @@ export class TopicProfileWriteSurface {
         return { ok: false, reply: 'From another conversation I can change only the engine, model, model tier, thinking mode or effort.', refusal: { reason: 'cross-topic-field' } };
       }
     }
-    const authRefusal = this.authorize(topicKey, req.principal, req.origin, req.crossTopicConfirm);
+    const authRefusal = await this.authorize(topicKey, req.principal, req.origin, req.crossTopicConfirm);
     if (authRefusal) return authRefusal;
     const updatedBy = this.principalStamp(req.principal);
 
     // ── §10.2 closed-enum clamp (every field, before persist) ──────────────
     const resolved = this.deps.resolver.resolve(topicKey);
+    // round-6 D15: an Antigravity model pin missing from the agy model snapshot gets
+    // ONE fresh `agy models` probe before validation; it is refused only when the
+    // fresh list still lacks it (plain reason). Free: a model-list call, no quota.
+    const agyFramework = typeof req.patch.framework === 'string' && req.patch.framework !== ''
+      ? req.patch.framework
+      : resolved.framework;
+    if (agyFramework === ANTIGRAVITY_CLI_FRAMEWORK && typeof req.patch.model === 'string' && req.patch.model !== '') {
+      const pin = await ensureAgyModelPinnable(req.patch.model);
+      if (!pin.ok) {
+        this.deps.audit({
+          type: 'write', outcome: 'refused', reason: `validation:${pin.failure}`, field: 'model',
+          topic: topicKey, principal: updatedBy, origin: req.origin,
+        });
+        return {
+          ok: false,
+          reply: `Can't apply that: ${pin.reason}. The profile is unchanged.`,
+          refusal: { reason: 'validation' },
+        };
+      }
+    }
     const validated = validateProfileFields(req.patch, resolved.framework);
     if (!validated.ok) {
       this.deps.audit({
@@ -309,26 +337,38 @@ export class TopicProfileWriteSurface {
     const before = this.profileSnapshot(topicKey);
     let supersededParked = false;
     let changed = false;
-    if (liveFields.length > 0) {
+    if (liveFields.length > 0 || req.confirmation) {
       try {
         const result = await this.deps.store.mutate(
           topicKey,
           { ...livePatch, updatedBy },
           // §5.1 cadence: every accepted write here is individually disclosed
           // (no §8 coalescing window until the orchestrator is live).
-          { shiftPrevious: true, expectedDisplayRevision: req.expectedDisplayRevision },
+          { shiftPrevious: true, expectedDisplayRevision: req.expectedDisplayRevision,
+            ...(req.confirmation ? {
+              beforeWrite: () => {
+                const fresh = this.renderProposalEcho(topicKey, req.patch, req.confirmation!.name);
+                if (!req.confirmation!.eligible() || req.confirmation!.validAtCommit?.() === false
+                  || !fresh.ok || fresh.echo !== req.confirmation!.echo) throw new ProposalChangedError();
+              },
+              ...(shadowFields.length ? { shadow: shadowNewAxes } : {}),
+            } : {}),
+          },
         );
         changed = result.changed;
         supersededParked = result.supersededParked;
       } catch (err) {
+        if (err instanceof ProposalChangedError) return { ok: false,
+          reply: 'The settings or ownership changed after that question. I need to send a fresh question before changing anything.',
+          refusal: { reason: 'proposal-changed' } };
         return this.writeFailure(err, topicKey, updatedBy, req.origin);
       }
       // §5.3: the mutate's flush durably landed (mutate resolved) — a local
       // operator/HTTP write cancels any pending transfer-pull REPLACE.
-      this.notifyLocalWriteDurable(topicKey, req.origin);
+      if (liveFields.length > 0) this.notifyLocalWriteDurable(topicKey, req.origin);
     }
 
-    if (shadowFields.length > 0) {
+    if (shadowFields.length > 0 && !req.confirmation) {
       try {
         // §14: the dry-run shadow records the intent; resolution never reads it.
         const current = this.deps.store.get(topicKey)?.intendedProfile?.fields ?? {};
@@ -354,6 +394,18 @@ export class TopicProfileWriteSurface {
       new: after,
       ...(supersededParked ? { supersededParked: true } : {}),
     }) ?? new Date(this.now()).toISOString();
+
+    if (req.confirmation && !req.confirmation.eligible()) {
+      const reply = 'The settings were saved. I did not start or restart the conversation because I could no longer verify permission to do that.';
+      if (!req.discloseInReply) {
+        await this.deps.disclose(topicKey, reply).catch((err: unknown) => {
+          // @silent-fallback-ok: the settings are already saved and the reply is also returned
+          // to the caller; a failed disclosure is logged and changes no outcome.
+          console.warn(`[topic-profile] could not disclose the not-restarted notice: ${err instanceof Error ? err.message : String(err)}`);
+        });
+      }
+      return { ok: true, reply, appliedLive: liveFields, shadowed: shadowFields };
+    }
 
     // ── application arm ─────────────────────────────────────────────────────
     const fullyLive = regime.enabled && !regime.dryRun;
@@ -439,7 +491,7 @@ export class TopicProfileWriteSurface {
     discloseInReply?: boolean;
   }): Promise<ProfileWriteResult> {
     const topicKey = String(req.topicKey);
-    const authRefusal = this.authorize(topicKey, req.principal, req.origin);
+    const authRefusal = await this.authorize(topicKey, req.principal, req.origin);
     if (authRefusal) return authRefusal;
     const updatedBy = this.principalStamp(req.principal);
 
@@ -523,7 +575,7 @@ export class TopicProfileWriteSurface {
     discloseInReply?: boolean;
   }): Promise<ProfileWriteResult> {
     const topicKey = String(req.topicKey);
-    const authRefusal = this.authorize(topicKey, req.principal, req.origin);
+    const authRefusal = await this.authorize(topicKey, req.principal, req.origin);
     if (authRefusal) return authRefusal;
     const updatedBy = this.principalStamp(req.principal);
 
@@ -582,7 +634,7 @@ export class TopicProfileWriteSurface {
     discloseInReply?: boolean;
   }): Promise<ReapplyResult> {
     const topicKey = String(req.topicKey);
-    const authRefusal = this.authorize(topicKey, req.principal, req.origin);
+    const authRefusal = await this.authorize(topicKey, req.principal, req.origin);
     if (authRefusal) return authRefusal;
     const updatedBy = this.principalStamp(req.principal);
 
@@ -659,6 +711,7 @@ export class TopicProfileWriteSurface {
   renderProposalEcho(
     topicKey: string | number,
     patch: ProfilePatchInput,
+    conversationName?: string,
   ): { ok: true; echo: string; patch: ValidatedProfilePatch } | { ok: false; reply: string; validation?: ProfileValidationError } {
     const key = String(topicKey);
     const resolved = this.deps.resolver.resolve(key);
@@ -670,27 +723,37 @@ export class TopicProfileWriteSurface {
       return { ok: false, reply: 'This topic has a local-model binding — clear it first to pin a cloud model.' };
     }
     const regime = this.deps.regime();
-    const lines: string[] = ['Proposed profile change for this topic:'];
+    const name = conversationName ? `“${conversationName}”` : 'this conversation';
+    const lines: string[] = [`Change how ${name} runs?`];
+    const labels: Record<string, string> = { model: 'Model', modelTier: 'Model level', thinkingMode: 'Thinking level',
+      effort: 'Reasoning effort', escalationOverride: 'Automatic model upgrades', messageOriginDisplay: 'Message signatures' };
     for (const field of ALL_FIELDS) {
       const value = (validated.patch as Record<string, unknown>)[field];
       if (value === undefined) continue;
       const rendered = value === null ? 'cleared' : typeof value === 'object' ? JSON.stringify(value) : String(value);
       if (field === 'framework') {
-        lines.push(`  • framework → ${rendered}: switches now (live)`);
+        const engine = value === null ? 'the default engine' : FRAMEWORK_DISPLAY_NAMES[value as IntelligenceFramework] ?? rendered;
+        lines.push(`Use ${engine} for ${name}.`);
+        lines.push(regime.enabled && !regime.dryRun && this.deps.orchestrator
+          ? 'If a session is running, it will wait for an idle moment before restarting with a summary of recent work. Otherwise, this engine applies when the conversation next starts. The full transcript may not carry over.'
+          : 'If a session is running, it will restart with a summary of recent work. Otherwise, this engine applies when the conversation next starts. The full transcript may not carry over.');
+        if (regime.enabled && !regime.dryRun && resolved.framework === CLAUDE_CODE_FRAMEWORK && value !== null && value !== CLAUDE_CODE_FRAMEWORK) lines.push('Automatic upgrades to a stronger model for heavy work will no longer be available in this conversation.');
       } else if (field === 'messageOriginDisplay') {
-        lines.push(`  • Message signature display → ${rendered}: applies to new messages after confirmation; recording continues`);
+        const signatureLabels: Record<string, string> = { enabled: 'Message signatures', machine: 'Machine name', harness: 'Engine name', model: 'Model name' };
+        lines.push(value === null ? 'Return message signatures to the defaults.'
+          : Object.entries(value as Record<string, boolean>).map(([key, enabled]) => `${signatureLabels[key]}: ${enabled ? 'show' : 'hide'}.`).join(' '));
+        lines.push('This affects new messages; origin recording continues.');
       } else if (value === null) {
-        lines.push(`  • ${field} → ${rendered}: applies now (recovery write, live in every regime)`);
+        lines.push(`${labels[field]}: return to the default setting after confirmation.`);
       } else if (!regime.enabled) {
-        lines.push(`  • ${field} → ${rendered}: refused — the ${field} control isn't enabled on this agent`);
+        lines.push(`${labels[field]}: ${rendered} cannot be applied because this setting is not enabled.`);
       } else if (regime.dryRun) {
-        lines.push(`  • ${field} → ${rendered}: recorded as a dry-run intent (not applied)`);
+        lines.push(`${labels[field]}: ${rendered} will be recorded for preview only. It will not change the running model.`);
       } else {
-        lines.push(`  • ${field} → ${rendered}: applies after you confirm`);
+        lines.push(`${labels[field]}: ${rendered} will apply after confirmation, when the conversation can restart safely.`);
       }
     }
     if (lines.length === 1) return { ok: false, reply: 'Nothing to propose — the delta is empty.' };
-    lines.push('Reply "yes" to apply exactly the above.');
     return { ok: true, echo: lines.join('\n'), patch: validated.patch };
   }
 
@@ -734,12 +797,12 @@ export class TopicProfileWriteSurface {
 
   // ── internals ─────────────────────────────────────────────────────────────
 
-  private authorize(
+  private async authorize(
     topicKey: string,
     principal: ProfileWritePrincipal,
     origin: ProfileWriteOrigin,
     crossTopicConfirm?: { sourceTopicId: number },
-  ): ProfileWriteResult | null {
+  ): Promise<ProfileWriteResult | null> {
     const bound = this.deps.boundOperator(topicKey);
     if (principal.kind === 'token') {
       // session-swap-any-conversation §3.4: app and Slack conversations never get a bound operator;
@@ -750,12 +813,21 @@ export class TopicProfileWriteSurface {
         this.deps.audit({ type: 'write', outcome: 'refused', reason: 'no-bound-operator', topic: topicKey, principal: 'api-token', origin });
         return { ok: false, reply: may.reply, refusal: { reason: 'no-bound-operator' } };
       }
-      // §10.1: token-trust still refuses writes to topics with no bound operator.
+      // The same verified-binding existence predicate can be read from another machine.
+      // This boolean never authenticates a person or enters the local binding store.
+      if (!bound && /^\d+$/.test(topicKey) && this.deps.remoteTokenOperatorBound) {
+        try {
+          if (await this.deps.remoteTokenOperatorBound(topicKey) === true) return null;
+        } catch { /* @silent-fallback-ok: unavailable remote evidence retains the refusal below */ }
+      }
+      // §10.1: token-trust refuses when no authoritative binding can be verified.
       if (!bound) {
         this.deps.audit({ type: 'write', outcome: 'refused', reason: 'no-bound-operator', topic: topicKey, principal: 'api-token', origin });
         return {
           ok: false,
-          reply: 'Send one message in this topic first, then switch. The topic only learns who its operator is from that first message.',
+          reply: this.deps.remoteTokenOperatorBound
+            ? 'I could not verify this conversation’s operator record on this machine or reach a trusted record on another machine. No settings changed.'
+            : 'Send one message in this topic first, then switch. The topic only learns who its operator is from that first message.',
           refusal: { reason: 'no-bound-operator' },
         };
       }

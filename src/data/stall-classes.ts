@@ -22,6 +22,7 @@
  */
 
 import type { IntelligenceFramework } from '../core/intelligenceProviderFactory.js';
+import { ANTIGRAVITY_CLI_FRAMEWORK } from '../core/frameworkFacts.js';
 
 export interface StallClass {
   /** Canonical id — lowercase kebab, stable forever. */
@@ -154,6 +155,7 @@ export const REQUIRED_MATRIX_FRAMEWORKS = [
   'gemini-cli',
   'pi-cli',
   'grok-build',
+  ANTIGRAVITY_CLI_FRAMEWORK,
 ] as const satisfies readonly IntelligenceFramework[];
 
 // Exhaustiveness: if IntelligenceFramework gains a member missing from

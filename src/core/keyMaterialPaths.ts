@@ -26,7 +26,14 @@
  * `conversations.json`, `trust-profiles.json` and thread history are the
  * operator's own audit surfaces and stay servable.
  */
+// Raw exports can contain credentials. The local importer, its state and even the
+// scrubbed history are private to the originating machine and their owner-only APIs.
+export const PRIVATE_IMPORT_DIRECTORIES = Object.freeze([
+  'history-acquisition/', 'history-acquisition-archives/', 'import-preview-staging/', 'imported-history/',
+]);
+
 export const KEY_MATERIAL_PATHS: readonly string[] = Object.freeze([
+  ...PRIVATE_IMPORT_DIRECTORIES,
   // The agent identity (routing private key). Covers `.superseded-*` /
   // `.invalid-*` siblings and the owner-only writer's temp names.
   'identity.json',
@@ -126,6 +133,10 @@ export const KEY_MATERIAL_PATHS: readonly string[] = Object.freeze([
  * hard link to them escapes every prefix check just the same.
  */
 export const KEY_MATERIAL_FILES: readonly string[] = Object.freeze([
+  // Fixed import metadata and SQLite sidecars. Dynamically named chat and archive files are protected by path.
+  ...['history-acquisition/jobs.sqlite', 'history-acquisition/worker-lock.sqlite', 'imported-history/write-lock.sqlite']
+    .flatMap(file => ['', '-wal', '-shm', '-journal'].map(suffix => file + suffix)),
+  'imported-history/manifest.json',
   'identity.json',
   'threadline/identity.json',
   'threadline/inbox-hmac.key',
@@ -139,6 +150,8 @@ export const KEY_MATERIAL_FILES: readonly string[] = Object.freeze([
   'machine/signing-key.pem',
   'machine/encryption-key.pem',
   'machine/secrets-master.key',
+  // identity-security piece 3a §2: a lone agent's record-only key (signs owner-record entries, never mesh traffic).
+  'machine/owner-record-key.pem',
   'secrets/passkeys/store.enc',
   'remediation-keys.age',
   'telemetry/local-secret',

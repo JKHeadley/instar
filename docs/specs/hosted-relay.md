@@ -116,7 +116,7 @@ Reachability uses the existing proof that this process answers on the name. A ce
 - **dev-agent-live:** the development agent uses a relay name alongside its existing routes, and the operator completes a phone-first run.
 - **fleet:** offered as an option in setup after the operator's deployment decision. Never a default that excludes other options.
 - **graduation criterion:** 30 days of operation within the cost ceiling, with the relay-blocked independence test passing.
-- **dark-window:** no code ships before the operator's deployment decision. After it, off for the fleet for at most 30 days, then a maturation item is raised.
+- **dark-window:** nothing is deployed, hosted, switched on or enrolled, and nothing is spent, before the operator's deployment decision, except approved disposable testing (which enrolls no real device). Code that is off and unreachable may land before it: no listener, outbound call or reachable route. The test fixture `scripts/hosted-relay-wsl-fixture.mjs` opens temporary listeners only when a person or its test runs it. "Enrolls no real device" is a rule for whoever runs the fixture; the code does not enforce it. (Amended 2026-12-03 on the Chief of Staff's ruling 6fd780b5, corrected in 31a7f5e7, not the operator's words; the line before read "no code ships before the operator's deployment decision".) After that decision, off for the fleet for at most 30 days, then a maturation item is raised.
 
 ## Open questions
 

@@ -216,4 +216,14 @@ describe('wireBorrowedRunMachine: real dependencies, not no-ops', () => {
     expect(await makePeerClient('t', 'echo', answer({ ...base, wantsBaseline: 1, helpers: ['a', 'b', 'c'], helperEvents: 'x' })).status(peer))
       .toEqual({ inFlight: null, verifierVersion: 'v', policyHash: 'p', slotBusy: false });
   });
+
+  it('a fenced peer, or one whose service was not built, ANSWERS as disabled (never null, so never a breaker failure)', async () => {
+    const answer = (body: unknown): typeof fetch => (async () => new Response(JSON.stringify(body), { status: 200 })) as typeof fetch;
+    const peer = { machineId: 'm_m5', url: 'http://m5:4042' };
+    expect(await makePeerClient('t', 'echo', answer({ enabled: false, inFlight: null, verifierVersion: 'v', policyHash: 'p', slotBusy: false })).status(peer))
+      .toEqual({ enabled: false, inFlight: null, verifierVersion: 'v', policyHash: 'p', slotBusy: true });
+    expect(await makePeerClient('t', 'echo', answer({ enabled: true, serviceBuilt: false, fences: [], verifier: null })).status(peer))
+      .toEqual({ enabled: false, inFlight: null, verifierVersion: 'disabled', policyHash: '', slotBusy: true });
+    expect(await makePeerClient('t', 'echo', (async () => new Response('{}', { status: 503 })) as typeof fetch).status(peer)).toBeNull();
+  });
 });

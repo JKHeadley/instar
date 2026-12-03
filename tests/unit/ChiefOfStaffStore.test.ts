@@ -9,11 +9,18 @@ import type { HlcTimestamp } from '../../src/core/HybridLogicalClock.js';
 import {
   CHIEF_OF_STAFF_KIND_REGISTRATION, CHIEF_OF_STAFF_RECORD_KIND, CHIEF_OF_STAFF_STORE_KEY,
   chiefOfStaffRecordStoreSchema, LEGAL_TRANSITIONS, isLegalTransition,
-  buildTreePut, buildTreeTombstone, buildBindingPut, buildLifecycleEvent, buildCheckEvent, buildIntent, buildOutcome, buildRenewal, buildGraduation, buildLastTick,
-  foldBindingState, foldIntentState, foldProjectCheckState, deriveLeaseExpiry, foldLastTicks, latestPerKey, deriveIntentKey, deriveOutcomeKey,
+  buildOwnerNeedsWithdrawal, buildTreePut, buildTreeTombstone, buildBindingPut, buildLifecycleEvent, buildCheckEvent, buildIntent, buildOutcome, buildRenewal, buildGraduation, buildLastTick,
+  foldBindingState, foldIntentState, foldProjectCheckState, deriveLeaseExpiry, cachedKeyLookup, foldLastTicks, latestPerKey, deriveIntentKey, deriveOutcomeKey,
+  findOwnerNeedsWithdrawal,
+  buildOwnerNeedsCompletion,
+  ownerNeedsCompletionRecordKey,
+  confirmsOwnerNeedsDecision,
+  buildLinkedProgressEvent, linkedProgressRecordKey, foldLinkedProgress, boundProgressEvidenceIds, LINKED_PROGRESS_WRITER, COS_LIFECYCLE_EVENTS, unknownLifecycleEvents,
   type UnionEntry,
 } from '../../src/core/ChiefOfStaffStore.js';
 import { JOURNAL_KINDS, DEFAULT_RETENTION } from '../../src/core/CoherenceJournal.js';
+
+import { ownerNeedsAskKey } from '../../src/core/OwnerNeedsWithdrawal.js';
 
 const hlc = (physical: number, logical = 0, node = 'm_a'): HlcTimestamp => ({ physical, logical, node });
 const ctx = () => ({ countDroppedField: () => {}, countJailReject: () => {} });
@@ -62,8 +69,10 @@ describe('ChiefOfStaffStore — schema (both sides of each boundary)', () => {
     expect(() => entry(buildGraduation('2026-11-23', { restarts: 3 }, 'pass'), hlc(8))).not.toThrow();
     expect(() => entry(buildLastTick('m_a', iso(T0)), hlc(9))).not.toThrow();
   });
-  it('rejects an unknown recordType, a bad conversation key, and a path-shaped machine', () => {
+  it('keeps a bounded unknown recordType as a bare record (forward-compatible, CMT-2419); rejects a malformed one, a bad conversation key, and a path-shaped machine', () => {
+    expect(chiefOfStaffRecordStoreSchema.validate({ recordType: 'bogus', recordKey: 'bogus:1' }, ctx())).toEqual({ recordType: 'bogus' });
     expect(chiefOfStaffRecordStoreSchema.validate({ recordType: 'bogus' }, ctx())).toBeNull();
+    expect(chiefOfStaffRecordStoreSchema.validate({ recordType: 'Bogus!' }, ctx())).toBeNull();
     expect(chiefOfStaffRecordStoreSchema.validate({ recordType: 'tree', conversationKey: '../etc', parentConversationKey: null }, ctx())).toBeNull();
     expect(chiefOfStaffRecordStoreSchema.validate({ recordType: 'last-tick', machine: '../x', tickAt: iso(T0) }, ctx())).toBeNull();
     expect(buildTreePut('not-a-key', null)(hlc(1), 'm_a')).toBeNull();
@@ -277,9 +286,63 @@ describe('ChiefOfStaffStore — deriveLeaseExpiry', () => {
     expect(deriveLeaseExpiry([renewal(0, true)], verify, 72, new Date(T0 + 72 * H - 1)).live).toBe(true);
     expect(deriveLeaseExpiry([renewal(0, true)], verify, 72, new Date(T0 + 72 * H)).live).toBe(false);
   });
+  it('checks the newest renewals first and stops at the first valid one (one verify for a long history)', () => {
+    const history = Array.from({ length: 500 }, (_, i) => renewal(i * 60_000, true));
+    let calls = 0;
+    const counting = (r: Record<string, unknown>) => { calls++; return verify(r); };
+    const st = deriveLeaseExpiry(history, counting, 72, new Date(T0 + 600 * 60_000));
+    expect(st.renewedAt).toBe(iso(T0 + 499 * 60_000));
+    expect(calls).toBe(1);
+  });
+  it('a newer invalid renewal is skipped and counted; the next valid one wins; older ones are not checked', () => {
+    let calls = 0;
+    const counting = (r: Record<string, unknown>) => { calls++; return verify(r); };
+    const st = deriveLeaseExpiry([renewal(1 * H, true), renewal(2 * H, true), renewal(4 * H, false), renewal(3 * H, false)], counting, 72, new Date(T0 + 5 * H));
+    expect(st.renewedAt).toBe(iso(T0 + 2 * H));
+    expect(st.ignored).toBe(2);
+    expect(calls).toBe(3);
+  });
+  it('ties on the same instant resolve as the full scan did (first valid in input order)', () => {
+    const a = entry(buildRenewal({ renewedAt: iso(T0 + 2 * H), renewedVia: 'telegram', principal: 'owner:1', machine: 'm_a', machineSignature: 'bad' }), hlc(1));
+    const b = entry(buildRenewal({ renewedAt: iso(T0 + 2 * H), renewedVia: 'app', principal: 'owner:1', machine: 'm_b', machineSignature: 'good' }), hlc(2));
+    const st = deriveLeaseExpiry([a, b, renewal(1 * H, true)], verify, 72, new Date(T0 + 3 * H));
+    expect(st.renewedAt).toBe(iso(T0 + 2 * H)); expect(st.ignored).toBe(1);
+  });
+  it('matches a reference full scan on random histories', () => {
+    const reference = (list: ReturnType<typeof renewal>[], now: number) => {
+      let best: string | null = null;
+      for (const e of list) { const d = e.data; const t = Date.parse(d.renewedAt as string); if (t - now > 2 * H) continue; if (!verify(d)) continue; if (best === null || t > Date.parse(best)) best = d.renewedAt as string; }
+      return best;
+    };
+    let seed = 7; const rnd = () => { seed = (seed * 1103515245 + 12345) % 2147483648; return seed / 2147483648; };
+    for (let run = 0; run < 200; run++) {
+      const list = Array.from({ length: 1 + Math.floor(rnd() * 12) }, () => renewal(Math.floor(rnd() * 20) * H, rnd() > 0.4));
+      const now = T0 + 10 * H;
+      expect(deriveLeaseExpiry(list, verify, 72, new Date(now)).renewedAt).toBe(reference(list, now));
+    }
+  });
+  it('same result as checking every renewal, for any input order', () => {
+    const list = [renewal(0, true), renewal(10 * H, false), renewal(5 * H, true), renewal(7 * H, false), renewal(2 * H, true)];
+    const expected = iso(T0 + 5 * H);
+    for (let k = 0; k < list.length; k++) {
+      const rotated = [...list.slice(k), ...list.slice(0, k)];
+      expect(deriveLeaseExpiry(rotated, verify, 72, new Date(T0 + 11 * H)).renewedAt).toBe(expected);
+    }
+  });
   it('a renewal from the future beyond clock tolerance is ignored; a verifier that throws counts as invalid', () => {
     expect(deriveLeaseExpiry([renewal(3 * H, true)], verify, 72, new Date(T0)).live).toBe(false);
     expect(deriveLeaseExpiry([renewal(0, true)], () => { throw new Error('boom'); }, 72, new Date(T0)).live).toBe(false);
+  });
+});
+
+describe('ChiefOfStaffStore — cachedKeyLookup', () => {
+  it('reads each machine key once per window, and again after the window', () => {
+    let reads = 0; let now = 0;
+    const get = cachedKeyLookup((m) => { reads++; return m === 'm_a' ? 'PEM-A' : null; }, 30_000, () => now);
+    expect(get('m_a')).toBe('PEM-A'); expect(get('m_a')).toBe('PEM-A'); expect(reads).toBe(1);
+    expect(get('m_b')).toBeNull(); expect(get('m_b')).toBeNull(); expect(reads).toBe(2);
+    now = 30_000;
+    expect(get('m_a')).toBe('PEM-A'); expect(reads).toBe(3);
   });
 });
 
@@ -296,5 +359,245 @@ describe('ChiefOfStaffStore — tree + last-tick folds', () => {
     const b = entry(buildLastTick('m_b', iso(T0)), hlc(1, 0, 'm_b'));
     const m = foldLastTicks([a2, b, a]);
     expect(m.get('m_a')).toBe(iso(T0 + H)); expect(m.get('m_b')).toBe(iso(T0));
+  });
+});
+
+describe('owner request withdrawal journal records', () => {
+  it('preserves the exact request without affecting the project binding', () => {
+    const ask = { project: CK, bindingVersion: 'v1', episode: 'e1', requestVersion: 'r1' };
+    const withdrawal = { kind: 'owner-ask-withdrawal' as const, ask, key: ownerNeedsAskKey(ask), coordinator: 'coordinator', leaseEpoch: 1 };
+    const record = entry(buildOwnerNeedsWithdrawal(withdrawal), hlc(2));
+    const bound = entry(buildBindingPut(bindingInput), hlc(1));
+    expect(record.data.withdrawal).toEqual(withdrawal);
+    expect(findOwnerNeedsWithdrawal([bound, record], ask)).toEqual(withdrawal);
+    expect(findOwnerNeedsWithdrawal([bound, record], { ...ask, requestVersion: 'r2' })).toBeNull();
+    expect(findOwnerNeedsWithdrawal([bound], ask)).toBeNull();
+    expect(foldBindingState([bound, record])).toEqual(foldBindingState([bound]));
+    for (const invalid of [
+      { ...record.data, op: 'delete' },
+      { ...record.data, recordType: 'tree', conversationKey: CK },
+      { ...record.data, recordKey: 'owner-ask-withdrawal:wrong-key' },
+    ]) {
+      expect(chiefOfStaffRecordStoreSchema.validate(invalid, ctx())).toBeNull();
+    }
+  });
+});
+
+
+describe('owner request completion journal records', () => {
+  it('binds the verification and close to the same exact request and lease', () => {
+    const binding = hlc(1);
+    const ask = { project: CK, bindingVersion: '1.0.m_a', episode: 'e1', requestVersion: 'r1' };
+    const evidence = { evidenceHash: SHA, evidenceIds: ['pr'], machine: 'm_a', at: iso(T0), doneItems: { pr: 'pass' as const } };
+    const { data } = entry(buildOwnerNeedsCompletion(ask, binding, 4, evidence), hlc(2));
+    expect(data).toMatchObject({
+      recordKey: ownerNeedsCompletionRecordKey(ask),
+      recordType: 'binding-lifecycle',
+      event: 'owner-ask-completed',
+      verdict: 'done-verified',
+      completionAsk: ask,
+      bindingHlc: binding,
+      leaseEpoch: 4,
+      ...evidence,
+    });
+    const config = { checkCadenceHours: 24, maxRestartsWithoutProgress: 3, breakerRestartsPerWeek: 5 };
+    const journal = [{ data, origin: 'm_a' }, entry(buildBindingPut(bindingInput), binding)];
+    const current = foldBindingState(journal).get(CK);
+    expect(current?.closed).toBe(true);
+    expect(foldProjectCheckState(journal, CK, config, new Date(T0), current).lastVerdict).toBe('done-verified');
+
+    const rebound = [...journal, entry(buildBindingPut(bindingInput), hlc(3))];
+    const replacement = foldBindingState(rebound).get(CK);
+    expect(replacement?.closed).toBe(false);
+    expect(foldProjectCheckState(rebound, CK, config, new Date(T0), replacement).lastVerdict).toBeNull();
+    for (const change of [
+      { op: 'delete' },
+      { by: 'chief-of-staff' },
+      { event: 'closed' },
+      { leaseEpoch: 0 },
+      { bindingHlc: hlc(3) },
+      { completionAsk: { ...ask, requestVersion: 'r2' } },
+      { evidenceHash: undefined },
+    ]) {
+      expect(chiefOfStaffRecordStoreSchema.validate({ ...data, ...change }, ctx())).toBeNull();
+    }
+  });
+});
+
+describe('owner decision journal reconciliation', () => {
+  it('requires the exact verified local entry and rejects conflicting or incomplete peer history', () => {
+    const ask = { project: CK, bindingVersion: '1.0.m_a', episode: 'e1', requestVersion: 'r1' };
+    const key = ownerNeedsAskKey(ask);
+    const completion = entry(buildOwnerNeedsCompletion(ask, hlc(1), 4, {
+      evidenceHash: SHA, evidenceIds: [], machine: 'm_a', at: iso(T0),
+    }), hlc(2));
+    const withdrawal = entry(buildOwnerNeedsWithdrawal({
+      kind: 'owner-ask-withdrawal', ask, key, coordinator: 'm_a', leaseEpoch: 4,
+    }), hlc(3));
+
+    expect(confirmsOwnerNeedsDecision(completion, [completion], [completion])).toBe(true);
+    expect(confirmsOwnerNeedsDecision(withdrawal, [withdrawal], [])).toBe(true);
+    expect(confirmsOwnerNeedsDecision(completion, [], [completion])).toBe(false);
+    expect(confirmsOwnerNeedsDecision(completion, [completion], null)).toBe(false);
+    expect(confirmsOwnerNeedsDecision(completion, [completion], [withdrawal])).toBe(false);
+    expect(confirmsOwnerNeedsDecision(withdrawal, [withdrawal], [completion])).toBe(false);
+    const changed = { ...completion, data: { ...completion.data, evidenceHash: 'b'.repeat(64) } };
+    expect(confirmsOwnerNeedsDecision(completion, [completion], [changed])).toBe(false);
+  });
+});
+
+// ── Project Momentum S12 (docs/specs/project-momentum-s12-states.md §1, §6, §7) ──
+
+describe('ChiefOfStaffStore — S12 linked-progress lifecycle events (§7)', () => {
+  const bHlc = hlc(1);
+  const lp = (changeKey: string, observedH: number, atH = observedH, node = 'm_a', binding = bHlc) => entry(buildLinkedProgressEvent(CK, binding, { changeKey, firstObservedAt: iso(T0 + observedH * H), attemptKey: null }, iso(T0 + atH * H)), hlc(atH * H + 1, 0, node));
+  const raw = (over: Record<string, unknown>) => ({ recordType: 'binding-lifecycle', conversationKey: CK, event: 'linked-progress', bindingHlc: bHlc, by: LINKED_PROGRESS_WRITER, at: iso(T0), changeKey: 'a'.repeat(64), firstObservedAt: iso(T0), attemptKey: null, ...over });
+
+  it('is a known lifecycle event, so it is no longer counted as unknown', () => {
+    expect(COS_LIFECYCLE_EVENTS).toContain('linked-progress');
+    expect(unknownLifecycleEvents([lp('a'.repeat(64), 1)])).toEqual({});
+  });
+  it('accepts Momentum\'s own write with its fields, and refuses any other writer', () => {
+    expect(chiefOfStaffRecordStoreSchema.validate(raw({}), ctx())).toMatchObject({ event: 'linked-progress', changeKey: 'a'.repeat(64), by: 'project-momentum' });
+    expect(chiefOfStaffRecordStoreSchema.validate(raw({ by: 'chief-of-staff' }), ctx())).toBeNull();
+    expect(chiefOfStaffRecordStoreSchema.validate(raw({ by: 'owner-tap' }), ctx())).toBeNull();
+  });
+  it('keeps a copy without its change key (an older build stored only the base fields), and the fold ignores it', () => {
+    const kept = chiefOfStaffRecordStoreSchema.validate(raw({ changeKey: undefined, firstObservedAt: undefined, attemptKey: undefined }), ctx());
+    expect(kept).toEqual({ recordType: 'binding-lifecycle', conversationKey: CK, event: 'linked-progress', bindingHlc: bHlc, by: 'project-momentum', at: iso(T0) });
+    expect(foldLinkedProgress([{ data: { ...kept!, hlc: hlc(5) }, origin: 'm_a' }], CK, null)).toEqual([]);
+  });
+  it('refuses a malformed change key or first-observed time, and an over-long attempt key', () => {
+    expect(chiefOfStaffRecordStoreSchema.validate(raw({ changeKey: 'xyz' }), ctx())).toBeNull();
+    expect(chiefOfStaffRecordStoreSchema.validate(raw({ firstObservedAt: 'yesterday' }), ctx())).toBeNull();
+    const timestamp = '2026-99-01T00:00:00Z';
+    const malformed = raw({ firstObservedAt: timestamp });
+    expect(chiefOfStaffRecordStoreSchema.validate(malformed, ctx())).toBeNull();
+    expect(buildLinkedProgressEvent(CK, bHlc, { changeKey: 'a'.repeat(64), firstObservedAt: timestamp, attemptKey: null }, iso(T0))(hlc(2), 'm_a')).toBeNull();
+    expect(foldLinkedProgress([{ data: malformed, origin: 'm_a' }], CK, bHlc)).toEqual([]);
+    expect(chiefOfStaffRecordStoreSchema.validate(raw({ attemptKey: 'k'.repeat(300) }), ctx())).not.toBeNull();
+    expect(chiefOfStaffRecordStoreSchema.validate(raw({ attemptKey: 'k'.repeat(301) }), ctx())).toBeNull();
+  });
+  it('equal observations share a key while different observed times both survive replication', () => {
+    expect(linkedProgressRecordKey(CK, bHlc, 'a'.repeat(64), iso(T0))).toContain(`:${'a'.repeat(64)}:${T0}`);
+    const a = buildLinkedProgressEvent(CK, bHlc, { changeKey: 'a'.repeat(64), firstObservedAt: iso(T0), attemptKey: null }, iso(T0))(hlc(1), 'm_a');
+    const b = buildLinkedProgressEvent(CK, bHlc, { changeKey: 'a'.repeat(64), firstObservedAt: iso(T0), attemptKey: null }, iso(T0 + H))(hlc(2, 0, 'm_b'), 'm_b');
+    expect(a!.recordKey).toBe(b!.recordKey);
+    const later = buildLinkedProgressEvent(CK, bHlc, { changeKey: 'a'.repeat(64), firstObservedAt: iso(T0 + H), attemptKey: null }, iso(T0 + H))(hlc(3, 0, 'm_b'), 'm_b');
+    expect(later!.recordKey).not.toBe(a!.recordKey);
+    const entries: UnionEntry[] = [{ data: a!, origin: 'm_a' }, { data: later!, origin: 'm_b' }];
+    const read = (rows: UnionEntry[]) => foldLinkedProgress([...latestPerKey(rows).values()].map(({ data }) => ({ data, origin: String(data.origin) })), CK, bHlc);
+    expect(read(entries)).toEqual([{ changeKey: 'a'.repeat(64), firstObservedAt: iso(T0), attemptKey: null }]);
+    expect(read([...entries].reverse())).toEqual(read(entries));
+    expect(buildLinkedProgressEvent(CK, bHlc, { changeKey: 'nothex', firstObservedAt: iso(T0), attemptKey: null }, iso(T0))(hlc(1), 'm_a')).toBeNull();
+  });
+  it('the fold dedupes by change key at the earliest first-observed time, and binds to the current binding', () => {
+    const k = 'b'.repeat(64);
+    const out = foldLinkedProgress([lp(k, 3, 3, 'm_b'), lp(k, 2, 4, 'm_a'), lp('c'.repeat(64), 5)], CK, bHlc);
+    expect(out).toEqual([{ changeKey: k, firstObservedAt: iso(T0 + 2 * H), attemptKey: null }, { changeKey: 'c'.repeat(64), firstObservedAt: iso(T0 + 5 * H), attemptKey: null }]);
+    expect(foldLinkedProgress([lp(k, 2)], CK, hlc(99))).toEqual([]); // an older binding's change counts for nothing
+  });
+});
+
+describe('ChiefOfStaffStore — S12 check-event fields (§1, §6)', () => {
+  const base = { recordType: 'check-event', conversationKey: CK, verdict: 'moving', evidenceHash: SHA, evidenceIds: [], progressSeen: false, machine: 'm_a', at: iso(T0) };
+  it('keeps a wait facet from its closed list and refuses any other', () => {
+    expect(chiefOfStaffRecordStoreSchema.validate({ ...base, waitFacet: 'all-held' }, ctx())).toMatchObject({ waitFacet: 'all-held' });
+    expect(chiefOfStaffRecordStoreSchema.validate({ ...base, waitFacet: 'fix-in-progress' }, ctx())).toMatchObject({ waitFacet: 'fix-in-progress' });
+    expect(chiefOfStaffRecordStoreSchema.validate({ ...base, waitFacet: 'waiting' }, ctx())).toBeNull();
+    expect(chiefOfStaffRecordStoreSchema.validate(base, ctx())).not.toHaveProperty('waitFacet');
+  });
+  it('bounds progress evidence ids at 256 ids of 128 characters', () => {
+    const ids = (n: number, len = 10) => Array.from({ length: n }, (_, i) => `${i}`.padStart(len, 'x'));
+    expect(chiefOfStaffRecordStoreSchema.validate({ ...base, progressEvidenceIds: ids(256) }, ctx())).not.toBeNull();
+    expect(chiefOfStaffRecordStoreSchema.validate({ ...base, progressEvidenceIds: ids(257) }, ctx())).toBeNull();
+    expect(chiefOfStaffRecordStoreSchema.validate({ ...base, progressEvidenceIds: ids(1, 128) }, ctx())).not.toBeNull();
+    expect(chiefOfStaffRecordStoreSchema.validate({ ...base, progressEvidenceIds: ids(1, 129) }, ctx())).toBeNull();
+    expect(chiefOfStaffRecordStoreSchema.validate({ ...base, progressEvidenceTruncated: true }, ctx())).toMatchObject({ progressEvidenceTruncated: true });
+    expect(chiefOfStaffRecordStoreSchema.validate({ ...base, progressEvidenceTruncated: 'yes' }, ctx())).toBeNull();
+  });
+  it('boundProgressEvidenceIds keeps what fits and says when anything did not', () => {
+    expect(boundProgressEvidenceIds(['prs:o/r', 'done:a'])).toEqual({ ids: ['prs:o/r', 'done:a'], truncated: false });
+    expect(boundProgressEvidenceIds(['ok', 'x'.repeat(129)])).toEqual({ ids: ['ok'], truncated: true });
+    expect(boundProgressEvidenceIds(['x'.repeat(128)]).truncated).toBe(false);
+    const many = Array.from({ length: 257 }, (_, i) => `id${i}`);
+    expect(boundProgressEvidenceIds(many.slice(0, 256))).toMatchObject({ truncated: false });
+    expect(boundProgressEvidenceIds(many)).toMatchObject({ truncated: true });
+    expect(boundProgressEvidenceIds(many).ids).toHaveLength(256);
+  });
+});
+
+describe('ChiefOfStaffStore — S12 repeat-wake floor (§7)', () => {
+  const bindingHlc = hlc(1);
+  const binding = { bindingHlc } as import('../../src/core/ChiefOfStaffStore.js').BindingState;
+  const cfg = { checkCadenceHours: 24, maxRestartsWithoutProgress: 3, breakerRestartsPerWeek: 5 };
+  const momentum = { floorHours: 1, floorWakesPerWeek: 10 };
+  const attempt = (seq: number, h: number) => {
+    const k = `${CK}:1:${seq}`;
+    return [
+      entry(buildIntent({ conversationKey: CK, action: 'restart-inject', leaseEpoch: 1, sequence: seq, claimedAt: iso(T0 + h), machine: 'm_a', holderSignature: 's' }), hlc(h)),
+      entry(buildOutcome({ intentKey: k, transition: 'executing', bindingHlc, writer: 'ownership-machine', machine: 'm_b', at: iso(T0 + h + 1) }), hlc(h + 1)),
+      entry(buildOutcome({ intentKey: k, transition: 'started', writer: 'ownership-machine', machine: 'm_b', at: iso(T0 + h + 2), runId: `r${seq}` }), hlc(h + 2)),
+    ];
+  };
+  let n = 0;
+  const linked = (h: number, seq: number | null = 1) => entry(buildLinkedProgressEvent(CK, hlc(1), { changeKey: (++n).toString(16).padStart(64, '0'), firstObservedAt: iso(T0 + h), attemptKey: seq === null ? null : `${CK}:1:${seq}` }, iso(T0 + h)), hlc(h + 3));
+  const now = new Date(T0 + 30 * H);
+
+  it('without Momentum (no floor config) a linked change is ignored: the full cadence holds', () => {
+    const st = foldProjectCheckState([...attempt(1, 0), linked(10 * 60_000)], CK, cfg, now);
+    expect(st.nextActionAllowedAt).toBe(iso(T0 + 24 * H)); expect(st.floorApplied).toBe(false); expect(st.lastLinkedProgressAt).toBeNull();
+  });
+  it('with a linked change since the last attempt, the next attempt is allowed one floor after it', () => {
+    const st = foldProjectCheckState([...attempt(1, 0), linked(10 * 60_000)], CK, { ...cfg, momentum }, now, binding);
+    expect(st.nextActionAllowedAt).toBe(iso(T0 + H)); expect(st.floorApplied).toBe(true); expect(st.restartsWithoutProgress).toBe(0);
+  });
+  it('no linked change since the last attempt: no floor (the boundary is the attempt itself)', () => {
+    const st = foldProjectCheckState([linked(-60_000, null), ...attempt(1, 0)], CK, { ...cfg, momentum }, now, binding);
+    expect(st.floorApplied).toBe(false); expect(st.nextActionAllowedAt).toBe(iso(T0 + 24 * H));
+  });
+  it('a linked change resets restartsWithoutProgress, as progressSeen does', () => {
+    const recs = [...attempt(1, 0), ...attempt(2, H), linked(-2 * H, 2)];
+    expect(foldProjectCheckState(recs, CK, cfg, now).restartsWithoutProgress).toBe(2);
+    expect(foldProjectCheckState(recs, CK, { ...cfg, momentum }, now, binding).restartsWithoutProgress).toBe(0);
+  });
+  it('a late observation for an older attempt leaves the newer attempt counted under clock skew', () => {
+    const rows = [...attempt(1, H), ...attempt(2, 0), linked(3 * H, 1)];
+    const fold = (entries: UnionEntry[]) => foldProjectCheckState(entries, CK, { ...cfg, momentum }, now, binding);
+    expect(fold(rows)).toMatchObject({ restartsWithoutProgress: 1, restartsInWindow: 1, floorApplied: false });
+    expect(fold([...rows].reverse())).toEqual(fold(rows));
+  });
+  it('after a floor wake with no progress the next attempt waits the full cadence; doubling and the park are unchanged', () => {
+    const one = foldProjectCheckState([...attempt(1, 0), linked(10 * 60_000), ...attempt(2, H)], CK, { ...cfg, momentum }, now, binding);
+    expect(one.floorApplied).toBe(false); expect(one.nextActionAllowedAt).toBe(iso(T0 + H + 24 * H)); expect(one.floorWakesInWindow).toBe(1);
+    const three = foldProjectCheckState([...attempt(1, 0), linked(10 * 60_000), ...attempt(2, H), ...attempt(3, 26 * H), ...attempt(4, 75 * H)], CK, { ...cfg, momentum }, new Date(T0 + 80 * H), binding);
+    expect(three.restartsWithoutProgress).toBe(3); expect(three.parked).toBe(true);
+  });
+  it('a progress-followed attempt never counts toward the weekly breaker', () => {
+    const recs: UnionEntry[] = [];
+    for (let i = 1; i <= 6; i++) recs.push(...attempt(i, i * 2 * H), linked(i * 2 * H + 30 * 60_000, i));
+    expect(foldProjectCheckState(recs, CK, cfg, new Date(T0 + 20 * H), binding).breakerTripped).toBe(true); // without Momentum: as before
+    const st = foldProjectCheckState(recs, CK, { ...cfg, momentum }, new Date(T0 + 20 * H), binding);
+    expect(st.breakerTripped).toBe(false); expect(st.restartsInWindow).toBe(0); expect(st.parked).toBe(false);
+  });
+  it('the weekly floor-wake cap: the eleventh floor-shortened wake falls back to the full cadence, and nothing parks', () => {
+    const recs: UnionEntry[] = [];
+    for (let i = 0; i <= 10; i++) recs.push(...attempt(i + 1, i * 2 * H), linked(i * 2 * H + 30 * 60_000, i + 1));
+    const st = foldProjectCheckState(recs, CK, { ...cfg, momentum }, new Date(T0 + 21 * H), binding);
+    expect(st.floorWakesInWindow).toBe(10); expect(st.floorApplied).toBe(false);
+    expect(st.nextActionAllowedAt).toBe(iso(T0 + 20 * H + 24 * H)); expect(st.parked).toBe(false); expect(st.breakerTripped).toBe(false);
+    const under = foldProjectCheckState(recs.slice(0, recs.length - 4), CK, { ...cfg, momentum }, new Date(T0 + 19 * H), binding);
+    expect(under.floorWakesInWindow).toBe(9); expect(under.floorApplied).toBe(true);
+    expect(foldProjectCheckState(recs.slice(0, 8), CK, { ...cfg, momentum: { floorHours: 1, floorWakesPerWeek: 0 } }, now, binding).floorApplied).toBe(false);
+  });
+  it('floor-shortened wakes older than 7 days leave the cap', () => {
+    const recs: UnionEntry[] = [];
+    for (let i = 0; i <= 10; i++) recs.push(...attempt(i + 1, i * 2 * H), linked(i * 2 * H + 30 * 60_000, i + 1));
+    expect(foldProjectCheckState(recs, CK, { ...cfg, momentum }, new Date(T0 + 9 * 24 * H), binding).floorWakesInWindow).toBe(0);
+  });
+  it('the newest check\'s wait facet is reported, and an old facet does not stick', () => {
+    const c = (h: number, facet?: 'all-held') => entry(buildCheckEvent({ conversationKey: CK, verdict: 'moving', evidenceHash: SHA, evidenceIds: [], progressSeen: false, machine: 'm_a', at: iso(T0 + h), ...(facet ? { waitFacet: facet } : {}) }), hlc(h));
+    expect(foldProjectCheckState([c(0), c(H, 'all-held')], CK, cfg, now).lastWaitFacet).toBe('all-held');
+    expect(foldProjectCheckState([c(0, 'all-held'), c(H)], CK, cfg, now).lastWaitFacet).toBeNull();
   });
 });

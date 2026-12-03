@@ -1,6 +1,6 @@
 {
-  "tier": "patch",
-  "reason": "Resume publish to land PR #281 (NativeModuleHealer failure surfacing) — required to unblock the v22/v25 better-sqlite3 cascade affecting Echo and any agent landed on Node 25 without a compatible prebuilt binary.",
-  "setAt": "2026-05-20T19:55:00Z",
-  "setBy": "JKHeadley (manual flip from hold to publish PR #281)"
+  "tier": "hold",
+  "reason": "The legacy updater fallback can overwrite custom Codex hooks when candidate migration fails. Review December 2 at noon Pacific. Resume stable publication after legacy client containment and Identity concurrence.",
+  "setAt": "2026-12-02T07:43:51.671Z",
+  "setBy": "Chief of Staff, decision 6a1342b7-fa89-4172-9882-d77eca59f60e"
 }

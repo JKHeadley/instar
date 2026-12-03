@@ -1,0 +1,191 @@
+{
+  "ts": "2026-11-28T23:51:25.229Z",
+  "slug": "project-momentum-s1-storage",
+  "headCommit": "d77c40c91696fa9950788ebcb92071c58ec76a41",
+  "suggestedTier": 2,
+  "declaredTier": 2,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "irreversibility: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator",
+    "migration / fleet-rollout surface: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator (fleet migration machinery)",
+    "new capability: new route (router.<verb>() added",
+    "new capability: new exported class / subsystem added",
+    "new capability: new config key added"
+  ],
+  "belowFloor": false,
+  "files": 12,
+  "loc": 686,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/server.ts",
+      "src/core/BackupManager.ts",
+      "src/core/CoherenceJournal.ts",
+      "src/core/JournalSyncApplier.ts",
+      "src/core/PostUpdateMigrator.ts",
+      "src/core/ProjectMomentumFold.ts",
+      "src/core/ProjectMomentumRecords.ts",
+      "src/core/ProjectMomentumUnion.ts",
+      "src/core/ReplicatedStoreReconcilerWiring.ts",
+      "src/server/AgentServer.ts",
+      "src/server/projectMomentumRoutes.ts",
+      "src/server/routes.ts"
+    ],
+    "addedLines": 681,
+    "deletedLines": 5
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Adds a new replicated journal kind (fleet-visible storage surface), dark behind projectMomentum.enabled; no decision point acts in this slice.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-11-28T23-22-32-389Z-project-momentum-s1-storage-495524ab.json",
+      "hash": "90bcca7b1901a843b82db8abe33a2033067a6a10",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/project-momentum-s1-storage.md",
+      "hash": "c78bccccee6bbd0dcfc1b3cc5f8ebc17c44d498b",
+      "stagedHash": "c78bccccee6bbd0dcfc1b3cc5f8ebc17c44d498b"
+    },
+    "spec": {
+      "path": "docs/specs/project-momentum-registry-additions.md",
+      "hash": "f6aabd6ab25c3cb6ce4c4558b76958ba49521201",
+      "stagedHash": "f6aabd6ab25c3cb6ce4c4558b76958ba49521201",
+      "staged": true,
+      "convergenceReport": {
+        "path": "docs/specs/reports/project-momentum-registry-additions-convergence.md",
+        "stagedHash": "ed4a2ab93a4b220d9b484dc64aa0911a3bdd46da"
+      }
+    },
+    "template": "a33b7e354c2b936bb350305efddc4de1f6e1d658",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 435
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 348
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 257
+      },
+      "4. Signal vs authority compliance": {
+        "present": true,
+        "chars": 320
+      },
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 178
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 456
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 377
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 238
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 261
+      }
+    },
+    "secondPassStatus": "not-required",
+    "perFileLines": [
+      {
+        "path": "src/commands/server.ts",
+        "added": 21,
+        "deleted": 2,
+        "baseBlob": "25baeeaf8926bb3ec421fb5d6f96a991bdd2e090",
+        "stagedBlob": "e6e9dfe4441368471db986e82378e8791a06c748"
+      },
+      {
+        "path": "src/core/BackupManager.ts",
+        "added": 15,
+        "deleted": 0,
+        "baseBlob": "ee40b339d11da24ff819907096f6146c1cf128be",
+        "stagedBlob": "d0b6518f07039603edb5f046f158f048cda5c0cd"
+      },
+      {
+        "path": "src/core/CoherenceJournal.ts",
+        "added": 11,
+        "deleted": 3,
+        "baseBlob": "e8cb39304c93d6916f9f3360446d6606c8ff4eb4",
+        "stagedBlob": "73d11c3b8b4e9769a9ad226050655f1cc68ef7ec"
+      },
+      {
+        "path": "src/core/JournalSyncApplier.ts",
+        "added": 1,
+        "deleted": 0,
+        "baseBlob": "6d610a3fa044257877eaba886b5903ef00e84523",
+        "stagedBlob": "a2f9c3f7e6a41ac30f07bac52b6971f061cb73e3"
+      },
+      {
+        "path": "src/core/PostUpdateMigrator.ts",
+        "added": 22,
+        "deleted": 0,
+        "baseBlob": "17f615a4246e32e3eedae38f296a05608b14498a",
+        "stagedBlob": "ffdac8f432b51954b2e51fb2891851295307ec16"
+      },
+      {
+        "path": "src/core/ProjectMomentumFold.ts",
+        "added": 156,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "5cf96c2c25831097947a200783095e0264966e80"
+      },
+      {
+        "path": "src/core/ProjectMomentumRecords.ts",
+        "added": 324,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "059599780f322a4cdb15894ca4e035e76d088f9c"
+      },
+      {
+        "path": "src/core/ProjectMomentumUnion.ts",
+        "added": 52,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "e2bd5f08be4460b9000543b3e070b2b98a527619"
+      },
+      {
+        "path": "src/core/ReplicatedStoreReconcilerWiring.ts",
+        "added": 1,
+        "deleted": 0,
+        "baseBlob": "e7e27090a7d5c7d153e4b247c85840b6c3559ea5",
+        "stagedBlob": "d5718248c25a61499135f70c794504c081ebd345"
+      },
+      {
+        "path": "src/server/AgentServer.ts",
+        "added": 3,
+        "deleted": 0,
+        "baseBlob": "04ea20c4d7780d5c60685251a9aab3495dc48306",
+        "stagedBlob": "d6bbd34b34abe4dab3b2c043a8967c7b7cfe3f09"
+      },
+      {
+        "path": "src/server/projectMomentumRoutes.ts",
+        "added": 66,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "9fd5f2eb117c05f4a76b5388994862a877cfd664"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 9,
+        "deleted": 0,
+        "baseBlob": "7c3720eb3757413e112f2f8236ac84a9f4b3ba58",
+        "stagedBlob": "ce9d5df3935538bc39811ff49348813d4eac8b89"
+      }
+    ]
+  }
+}
