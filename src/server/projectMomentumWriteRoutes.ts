@@ -45,6 +45,11 @@ export interface ProjectMomentumWriteDeps {
   requestCheck?: (conversationKey: string, nodeId: string) => boolean;
   /** Store the project's environment allowlist (variable names only), machine-local, mode 0600. */
   setEnvAllowlist?: (conversationKey: string, names: string[]) => void;
+  /**
+   * S11 §8, §11: the purpose-review capability gate. A node carrying `purposeDeliverableId` is accepted only while it
+   * holds; absent or false refuses the field (an older peer's validator would not keep it).
+   */
+  purposeGateOpen?: () => boolean;
   now?: () => number;
 }
 
@@ -134,6 +139,7 @@ export function mountProjectMomentumWriteRoutes(router: Router, deps: ProjectMom
       const withKey = { ...(raw as Record<string, unknown>), conversationKey: bound.conversationKey };
       if (kind === 'node') {
         const n = validateNodeRevision(withKey);
+        if (n.purposeDeliverableId !== undefined && deps.purposeGateOpen?.() !== true) { res.status(400).json({ error: 'momentum-record-invalid', field: 'purposeDeliverableId', limit: 'accepted only while every pool machine runs the purpose review' }); return; }
         const edges = deps.projectEdges(bound.conversationKey);
         if (!edges) { res.status(503).json({ error: 'project-tree-unreadable', retryable: true }); return; }
         const missing = n.dependsOn.filter((d) => d !== n.nodeId && !edges.has(d));
