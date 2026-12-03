@@ -7,11 +7,11 @@ parent-principle: "No Silent Degradation to Brittle Fallback"
 eli16-overview: "docs/specs/internal-call-pool-login.eli16.md"
 collaborators: "Engine (alert path, PR #4154), Identity (environment names, login order, isolation), Machine Stewardship (overrides to retire), Layered Summaries (FoldAudit proof)"
 origin: "Chief of Staff decision f613b48d (2026-11-29), option A made a real Instar fix; CMT-2088"
-review-convergence: "2026-12-03T20:37:08.728Z"
+review-convergence: "2026-12-03T21:12:18.894Z"
 review-iterations: 6
-review-completed-at: "2026-12-03T20:37:08.728Z"
+review-completed-at: "2026-12-03T21:12:18.894Z"
 review-report: "docs/specs/reports/internal-call-pool-login-convergence.md"
-related-work-review-sha256: 0dd51e34b4bb3e72f9f171cfbf0cfc945d7c1a4fd56bb27c6e47e88fbbc254fc
+related-work-review-sha256: e00371100c3b27978d90489eea320ba48e487df4a54277c4f6e36b182c8e5dcc
 cross-model-review: "codex-cli:gpt-6.2-astra (gemini-cli degraded: error all rounds)"
 single-run-completable: true
 frontloaded-decisions: 17
@@ -742,7 +742,8 @@ PR C's pool login is a dev-gated feature (`sessions.internalCallLogin.enabled` t
   readback store (or equivalent evidence the widening PR's reviewer accepts). A zero count is not a pass.
 - **dark-window:** at most 14 days on the fleet after PR C's release; if the criterion is not met by
   then, the reason and a new date go on CMT-2109.
-- **ladder:** sessions.internalCallLogin.enabled (dev-gated: test agent, then dev agents, then fleet, CMT-2109)
+- **ladder:** sessions.internalCallLogin
+- **ladder rungs:** dev-gated: test agent, then dev agents, then fleet (CMT-2109); the entry is in src/data/feature-ladders.json
 
 ## Open questions
 
