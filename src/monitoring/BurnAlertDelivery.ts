@@ -15,6 +15,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { SafeFsExecutor } from '../core/SafeFsExecutor.js';
+import { isTopicGoneText } from '../messaging/topicGone.js';
 
 export interface BurnAttentionInput {
   id: string;
@@ -47,7 +48,7 @@ interface TerminalTopicState {
 
 export function isTerminalBurnAlertTopicError(error: unknown): boolean {
   const errorText = error instanceof Error ? error.message : String(error);
-  return /message thread not found|thread not found|topic[ _-]?deleted|topic[ _-]?closed|chat not found/i.test(errorText);
+  return isTopicGoneText(errorText);
 }
 
 export class BurnAlertDelivery {

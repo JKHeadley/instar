@@ -58,6 +58,72 @@ export interface IncidentNotice {
   covered: string[];
 }
 
+/**
+ * One notice that did not go out on its first try (docs/specs/never-silent-notice-delivery.md §2.1).
+ * Render inputs only, never the text or the ask nonce: every attempt re-renders from current state.
+ */
+export interface PendingNoticeRender {
+  silenceClass: SilenceClass;
+  action?: string | null;
+  outcome?: 'started' | 'succeeded' | 'refused' | 'exhausted' | null;
+  target?: string | null;
+  askReason?: 'pinned' | 'replay';
+  waitingReason?: 'restarting-sign-in';
+}
+export type PhoneRouteState = 'none' | 'dispatching' | 'accepted' | 'queued' | 'fanned' | 'unconfirmed' | 'suppressed' | 'over-ceiling' | 'unrouted';
+export interface PendingNotice {
+  noticeKey: string;
+  kind: 'waiting' | 'status';
+  revision: string;
+  render: PendingNoticeRender;
+  obligations: string[];
+  conversation: {
+    state: 'retrying' | 'parked' | 'delivered' | 'gone';
+    attempts: number;
+    firstAttemptAt: number;
+    nextAttemptAt: number;
+    lastAttemptAt: number;
+    lastReason: string;
+    /** Late-attempt spacing (10 min doubling to 6 h) once parked. */
+    lateSpacingMs?: number;
+    /** Parked only because the per-platform brake was set: tried as soon as it clears. */
+    parkedByBrake?: boolean;
+    /** `gone` because another machine took the conversation (undone when that stops being true). */
+    handedOff?: boolean;
+  };
+  phone: { state: PhoneRouteState; dispatchId?: string; at?: number; reason?: string; pushBoundAt?: number; /** Push readiness when last judged unrouted: a re-check fires only on a no→yes change. */ readyWhenUnrouted?: boolean };
+  /** The one measured outcome (immutable once set, §2.4). */
+  outcome?: { kind: string; at: number };
+}
+
+/** A persisted second-route push batch (crash-safe dispatch, §2.3). */
+export interface PushBatch {
+  dispatchId: string;
+  createdAt: number;
+  members: Array<{ incidentId: string; kind: 'waiting' | 'status'; noticeKey: string; platform: ConversationPlatform; conversationKey: string }>;
+  platformOutage?: ConversationPlatform;
+  result?: { outcome: 'accepted' | 'queued' | 'fanned' | 'unconfirmed' | 'unrouted'; reason?: string; at: number };
+}
+
+/** An evidence row stored atomically with its outcome, appended, then cleared (§2.4). */
+export interface OutcomeRow {
+  subject: string;
+  kind: 'fired' | 'held' | 'error';
+  reason: string;
+  context: Record<string, string | number | boolean | null>;
+}
+
+export interface DeliveryState {
+  /** Last second-route push per conversation (`platform:key`) or platform outage (`outage:platform`). */
+  pushes: Record<string, { at: number; dispatchId: string }>;
+  daily: { day: string; count: number };
+  batches: PushBatch[];
+  evidenceOutbox: OutcomeRow[];
+  counters: { lateDelivered: number; lateTold: number; firstAttemptFailures: number };
+  /** Outcome counts per UTC day (14 kept): the incidents summary (§2.4). */
+  outcomeDays: Record<string, Record<string, number>>;
+}
+
 export interface Incident {
   id: string;
   platform: ConversationPlatform;
@@ -90,6 +156,10 @@ export interface Incident {
   attempts: number;
   /** When this incident first held off for a stale-login restart (persisted, so a restart cannot reset the 3-minute cap). */
   staleLoginWaitStartedAt?: number;
+  /** Notices that did not go out on the first try, one slot per kind (never-silent-notice-delivery §2.1). */
+  pending?: { waiting?: PendingNotice; status?: PendingNotice };
+  /** Sequence for this incident's notice keys. */
+  noticeSeq?: number;
   closedAt?: number;
   closedReason?: string;
 }
@@ -121,7 +191,16 @@ interface FileShape {
   incidents: Incident[];
   /** Additive (files from before this list load with it empty; an older reader carries it along untouched). */
   sendHolds?: SendHold[];
+  /** Additive: second-route and outcome bookkeeping (never-silent-notice-delivery). */
+  delivery?: DeliveryState;
 }
+
+const emptyDelivery = (): DeliveryState => ({
+  pushes: {}, daily: { day: '', count: 0 }, batches: [], evidenceOutbox: [],
+  counters: { lateDelivered: 0, lateTold: 0, firstAttemptFailures: 0 },
+  outcomeDays: {},
+});
+const MAX_BATCHES = 200;
 
 const RETAIN_CLOSED_MS = 7 * 24 * 60 * 60_000;
 const MAX_CLOSED_OBLIGATIONS = 500;
@@ -145,6 +224,19 @@ export class NeverSilentStore {
       if (parsed && parsed.schema === 'never-silent/1' && Array.isArray(parsed.obligations) && Array.isArray(parsed.incidents)) {
         this.data = parsed;
         if (!Array.isArray(this.data.sendHolds)) this.data.sendHolds = [];
+        const d = this.data.delivery;
+        if (!d || typeof d !== 'object') this.data.delivery = emptyDelivery();
+        else {
+          const e = emptyDelivery();
+          this.data.delivery = {
+            pushes: d.pushes && typeof d.pushes === 'object' ? d.pushes : e.pushes,
+            daily: d.daily && typeof d.daily.count === 'number' ? d.daily : e.daily,
+            batches: Array.isArray(d.batches) ? d.batches : e.batches,
+            evidenceOutbox: Array.isArray(d.evidenceOutbox) ? d.evidenceOutbox : e.evidenceOutbox,
+            counters: { ...e.counters, ...(d.counters ?? {}) },
+            outcomeDays: d.outcomeDays && typeof d.outcomeDays === 'object' ? d.outcomeDays : {},
+          };
+        }
       }
     } catch {
       // @silent-fallback-ok — an unreadable file starts empty; the corrupt copy is kept beside it for audit
@@ -175,6 +267,39 @@ export class NeverSilentStore {
     const openHolds = holds.filter((h) => !h.closedAt);
     const closedHolds = holds.filter((h) => h.closedAt && h.closedAt >= cutoff).slice(-MAX_CLOSED_SEND_HOLDS);
     this.data.sendHolds = [...closedHolds, ...openHolds].sort((a, b) => a.heldAt - b.heldAt);
+    const d = this.data.delivery;
+    if (d) {
+      const pushCutoff = this.now() - 24 * 60 * 60_000;
+      for (const [k, v] of Object.entries(d.pushes)) if (v.at < pushCutoff) delete d.pushes[k];
+      const days = Object.keys(d.outcomeDays).sort();
+      for (const day of days.slice(0, Math.max(0, days.length - 14))) delete d.outcomeDays[day];
+      // Unfinished batches are kept (they are replayed); finished ones are history.
+      const unfinished = d.batches.filter((b) => !b.result);
+      const finished = d.batches.filter((b) => b.result).slice(-MAX_BATCHES);
+      d.batches = [...finished, ...unfinished].sort((a, b) => a.createdAt - b.createdAt);
+    }
+  }
+
+  /** Second-route and outcome bookkeeping. Mutate it, then call `commit()`. */
+  delivery(): DeliveryState {
+    if (!this.data.delivery) this.data.delivery = emptyDelivery();
+    return this.data.delivery;
+  }
+
+  /** Persist the current state in one atomic write. */
+  commit(): void { this.flush(); }
+
+  /** Open incidents holding a notice that did not go out on its first try. */
+  incidentsWithPending(): Incident[] {
+    return this.data.incidents.filter((i) => !i.closedAt && (i.pending?.waiting || i.pending?.status));
+  }
+
+  /** Allocate the next notice key for an incident (persisted with the next write). */
+  nextNoticeKey(incidentId: string, kind: 'waiting' | 'status'): string {
+    const inc = this.data.incidents.find((i) => i.id === incidentId);
+    const n = (inc?.noticeSeq ?? 0) + 1;
+    if (inc) inc.noticeSeq = n;
+    return `${incidentId}:${kind}:${n}`;
   }
 
   /** An undelivered send hold past its operation deadline: this store saw no delivery, so it claims none either way. */
@@ -305,6 +430,18 @@ export class NeverSilentStore {
     this.flush();
   }
 
+  /** Undo `markCovered` for one kind (a hand-off that stopped being true: this machine speaks again). */
+  uncover(ids: string[], kind: 'waiting' | 'status'): void {
+    let changed = false;
+    for (const o of this.data.obligations) {
+      if (!ids.includes(o.id) || !o.coveredBy.includes(kind)) continue;
+      o.coveredBy = o.coveredBy.filter((k) => k !== kind);
+      if (o.state === 'told-pending' && o.coveredBy.length === 0) o.state = 'pending';
+      changed = true;
+    }
+    if (changed) this.flush();
+  }
+
   openIncident(platform: ConversationPlatform, conversationKey: string): Incident | null {
     return this.data.incidents.find((i) => i.platform === platform && i.conversationKey === conversationKey && !i.closedAt) ?? null;
   }
@@ -392,7 +529,7 @@ export class NeverSilentStore {
     return this.data.incidents.filter((i) => i.fallback && !i.fallback.restoredAt);
   }
 
-  snapshot(): { obligations: Obligation[]; incidents: Incident[]; sendHolds: SendHold[] } {
+  snapshot(): { obligations: Obligation[]; incidents: Incident[]; sendHolds: SendHold[]; delivery: { counters: DeliveryState['counters']; daily: DeliveryState['daily']; outcomes14d: Record<string, number>; unfinishedBatches: number; recentBatches: PushBatch[] } } {
     // A read also settles send holds past their deadline (a quiet agent may not write for hours); it flushes only
     // when something was closed.
     if (this.closeExpiredSendHolds()) this.flush();
@@ -400,7 +537,15 @@ export class NeverSilentStore {
       // The waiting text never leaves the store through a read surface.
       obligations: this.data.obligations.map((o) => ({ ...o, text: null })),
       sendHolds: (this.data.sendHolds ?? []).map((h) => ({ ...h })),
-      incidents: this.data.incidents.map((i) => ({ ...i })),
+      // The ask nonce is a tap credential: never served (never-silent-notice-delivery §2.1).
+      incidents: this.data.incidents.map((i) => ({ ...i, ...(i.ask ? { ask: { ...i.ask, nonce: '' } } : {}) })),
+      delivery: (() => {
+        const d = this.data.delivery ?? emptyDelivery();
+        const outcomes14d: Record<string, number> = {};
+        for (const day of Object.values(d.outcomeDays)) for (const [k, n] of Object.entries(day)) outcomes14d[k] = (outcomes14d[k] ?? 0) + n;
+        return { counters: { ...d.counters }, daily: { ...d.daily }, outcomes14d, unfinishedBatches: d.batches.filter((b) => !b.result).length,
+          recentBatches: d.batches.slice(-20).map((b) => ({ ...b, members: b.members.map((m) => ({ ...m })) })) };
+      })(),
     };
   }
 }

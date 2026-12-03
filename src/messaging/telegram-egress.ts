@@ -49,6 +49,7 @@ import { dispatchOriginBotEgress } from './telegram-origin/OriginBotEgress.js';
 import { OriginTransportCancelledBeforeNetwork, OriginTransportUnsent, provedUnsentCode } from './telegram-origin/OriginTransportCancellation.js';
 import { OriginCapacityUnavailable } from './telegram-origin/OriginEgressCapacity.js';
 import type { OriginPreparedBotOperation } from './telegram-origin/TelegramOriginService.js';
+import { notePlatformSendOk, TELEGRAM_READER_VISIBLE } from './platformSendOk.js';
 import {
   assertOutgoingPayloadVisible,
   emitInvisiblePayloadRefusal,
@@ -553,9 +554,17 @@ export async function telegramFetch(
     const { params } = collectParams(href, checkedBody);
     const recorded = await dispatchOriginBotEgress({ method, url: href, init: outgoing, params,
       noticeCapability: originNoticeCapability, preparedOperation: originPreparedOperation }, (sealedUrl, sealedInit) => network(sealedUrl, sealedInit, true));
-    if (recorded) return recorded;
+    if (recorded) return noteSendOk(method, recorded);
   }
-  return network(href, outgoing);
+  return noteSendOk(method, await network(href, outgoing));
+}
+
+/** never-silent-notice-delivery §2.2: a reader-visible send that Telegram accepted (HTTP 200 ⇔ ok:true). */
+function noteSendOk(method: string | null, response: Response): Response {
+  try {
+    if (method && response.ok && TELEGRAM_READER_VISIBLE.has(method)) notePlatformSendOk('telegram');
+  } catch { /* @silent-fallback-ok — a signal only; the response is returned untouched */ }
+  return response;
 }
 
 /**

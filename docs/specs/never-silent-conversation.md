@@ -384,6 +384,13 @@ operator review — and only those grades feed recalibration (§3.7).
 
 Everything below that this version leaves for later is tracked as one commitment. <!-- tracked: CMT-1781 -->
 
+**Correction (2026-11-30, docs/specs/never-silent-notice-delivery.md).** Two statements in this spec
+did not match what was built. §3.4 says notices are "persisted and retried with the existing
+delivery retry"; in fact a failed notice was re-sent on every sweep with no record or bound. The
+notice-delivery spec replaces that with a durable per-notice record, bounded retries, a push to the
+owner's phone and one measured outcome per notice. §8 says the incidents log is proxied-on-read via
+`?scope=pool`; no pool read was built, and `GET /never-silent/incidents` is per machine.
+
 > **CMT-1781** — "After the first never-silent PR merges: (1) run the held-out pane corpus measurement and turn actions on per class (spec 3.7); (2) move the other recovery producers onto one shared per-conversation lease (Phase 2); (3) add the every-poll claude auth status read; (4) engine moves and the one-tap ask on Slack and app conversations; (5) the bounded probe rung on the stuck account."
 
 What the first build does differently from §3, and why. Each item is the smaller version of the

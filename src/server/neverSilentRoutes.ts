@@ -33,6 +33,9 @@ export function createNeverSilentRoutes(): Router {
       incidents: incidents.slice(-200).reverse(),
       obligations: obligations.slice(-500).reverse(),
       sendHolds: sendHolds.slice(-200).reverse(),
+      // never-silent-notice-delivery §2.4: outcomes once per notice, first-attempt failures, late deliveries,
+      // today's second-route pushes, and unfinished push batches (each incident's `pending` shows the rest).
+      delivery: snap.delivery,
       counts: {
         openObligations: snap.obligations.filter((o) => o.state === 'pending' || o.state === 'told-pending').length,
         openIncidents: snap.incidents.filter((i) => !i.closedAt).length,

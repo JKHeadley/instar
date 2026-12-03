@@ -342,7 +342,7 @@ export const CAPABILITY_INDEX: readonly CapabilityEntry[] = [
   {
     key: 'neverSilent',
     prefixes: ['/never-silent'],
-    description: 'Never-silent conversations (docs/specs/never-silent-conversation.md) — every inbound conversation message ends in a reply or a plain Instar notice. GET /never-silent/incidents (?open=1) lists each waiting message (and, under sendHolds, each reply this machine held at the send boundary for the lease, with its delivery time), the judged reason (from a judge on a different engine than the stuck one), the action and every notice sent; the waiting text itself is never served. Dev-gated (monitoring.neverSilent.enabled); 503 when off. When asked "why did that conversation go quiet?" → read this, don\'t guess.',
+    description: 'Never-silent conversations (docs/specs/never-silent-conversation.md) — every inbound conversation message ends in a reply or a plain Instar notice. GET /never-silent/incidents (?open=1) lists each waiting message (and, under sendHolds, each reply this machine held at the send boundary for the lease, with its delivery time), the judged reason (from a judge on a different engine than the stuck one), the action and every notice sent; the waiting text itself is never served. A notice that could not be posted is retried a bounded number of times and then reaches the owner\'s phone once; the `delivery` block counts each notice once by outcome (posted, owner told, queued, handed to another machine, chat gone, nobody reachable). Dev-gated (monitoring.neverSilent.enabled); 503 when off. When asked "why did that conversation go quiet?" → read this, don\'t guess.',
     build: () => ({
       configured: true,
       endpoints: ['GET /never-silent/incidents'],

@@ -6,7 +6,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { NeverSilentStore, type ConversationPlatform } from './NeverSilentStore.js';
-import { NeverSilentWatcher, parseAskCallback, type NeverSilentConfig, type NoticeUndelivered, type SessionFacts } from './NeverSilentWatcher.js';
+import { NeverSilentWatcher, parseAskCallback, type NeverSilentConfig, type NoticeUndelivered, type SessionFacts, type OwnerPushResult } from './NeverSilentWatcher.js';
+import type { PushBatch } from './NeverSilentStore.js';
 import { ConversationSilenceJudge, type RefereeRoute } from './ConversationSilenceJudge.js';
 import { ENGINE_LOGIN_READERS } from '../../providers/adapters/engineSessionHooks.js';
 import type { IntelligenceFramework } from '../../core/intelligenceProviderFactory.js';
@@ -61,8 +62,14 @@ export interface NeverSilentWiringInput {
   // notices
   sendTelegramNotice: (topicId: number, text: string, inboundMessageId: string, button?: { text: string; data: string }) => Promise<string | null | NoticeUndelivered>;
   sendSlackNotice: (channelId: string, text: string) => Promise<string | null | NoticeUndelivered>;
-  /** Shared feature-evidence log (the maturation ladder reads it). */
-  evidence?: (kind: 'fired' | 'error', reason: string, context: Record<string, unknown>) => void;
+  /** Shared feature-evidence log (the maturation ladder reads it). `subject` = the notice key for outcome rows. */
+  evidence?: (kind: 'fired' | 'held' | 'error', reason: string, context: Record<string, unknown>, subject?: string) => void;
+  /** Another machine has provably taken the conversation (never-silent-notice-delivery §2.3). */
+  handedOff?: (platform: ConversationPlatform, key: string) => boolean;
+  /** Second route: one push to the owner's phones (late-bound; `push-not-ready` until the service exists). */
+  notifyOwner?: (batch: PushBatch) => Promise<OwnerPushResult>;
+  pushReadiness?: () => boolean;
+  reportDegradation?: (what: string, detail: string) => void;
   now?: () => number;
 }
 
@@ -72,6 +79,8 @@ export interface NeverSilentWiring {
   /** Feed one logged conversation row. */
   observeLogged: (platform: ConversationPlatform, key: string, row: { messageId: string; text: string; fromUser: boolean; provenance?: string; senderName?: string }) => void;
   handleTelegramTap: (tap: { data: string; fromIsOwner: boolean }) => Promise<string>;
+  /** A reader-visible send on this platform succeeded (egress hook). */
+  onPlatformSendOk: (platform: ConversationPlatform) => void;
   start: (intervalMs?: number) => void;
   stop: () => void;
 }
@@ -197,7 +206,8 @@ export function buildNeverSilent(input: NeverSilentWiringInput): NeverSilentWiri
     },
     sendNotice: async (platform, key, text, button) => {
       if (platform === 'telegram') {
-        const newest = store.openFor(platform, key).at(-1)?.inboundMessageId ?? '';
+        // The newest open obligation that has an id: the never-silent floor needs a non-empty one (§2.5).
+        const newest = store.openFor(platform, key).filter((o) => o.inboundMessageId).at(-1)?.inboundMessageId ?? '';
         return input.sendTelegramNotice(Number(key), text, newest, button);
       }
       return input.sendSlackNotice(key, text);
@@ -209,10 +219,17 @@ export function buildNeverSilent(input: NeverSilentWiringInput): NeverSilentWiri
       const a = input.poolAccounts().find((x) => x.id === id);
       return !!a && a.status === 'active' && input.loginCheck(id) === 'ok';
     },
+    ...(input.handedOff ? { handedOff: input.handedOff } : {}),
+    ...(input.notifyOwner ? { notifyOwner: input.notifyOwner } : {}),
+    ...(input.pushReadiness ? { pushReadiness: input.pushReadiness } : {}),
+    ...(input.reportDegradation ? { reportDegradation: input.reportDegradation } : {}),
+    // One evidence row per notice, keyed by its notice key (never-silent-notice-delivery §2.4).
+    recordOutcome: (row) => { input.evidence?.(row.kind, row.reason, row.context, row.subject); },
     log: (event) => {
       try {
-        const kind = event.event === 'notice-sent' || event.event === 'fallback-applied' ? 'fired'
-          : event.event === 'handle-failed' || event.event === 'notice-undelivered' || event.event === 'sweep-failed' ? 'error' : null;
+        // Notice sends and failures are measured once per notice through recordOutcome, not per attempt.
+        const kind = event.event === 'fallback-applied' ? 'fired'
+          : event.event === 'handle-failed' || event.event === 'sweep-failed' ? 'error' : null;
         if (kind) input.evidence?.(kind, String(event.event), { ...event });
       } catch { /* @silent-fallback-ok — evidence is a measurement, never a gate */ }
       try {
@@ -240,6 +257,7 @@ export function buildNeverSilent(input: NeverSilentWiringInput): NeverSilentWiri
       if (isSystemOrProxyMessage(text)) return;
       watcher.onReply(platform, key);
     },
+    onPlatformSendOk: (platform) => watcher.onPlatformSendOk(platform),
     handleTelegramTap: async (tap) => {
       const nonce = parseAskCallback(tap.data);
       if (!nonce) return 'That button is no longer active.';

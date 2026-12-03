@@ -11,6 +11,7 @@
 import { getTier, type RateLimitTier } from './types.js';
 import { redactToken } from './sanitize.js';
 import { Agent, fetch as undiciFetch } from 'undici';
+import { notePlatformSendOk } from '../platformSendOk.js';
 
 // RULE 3: EXEMPT — this transport consumes Slack's documented Web API JSON
 // contract; malformed/non-ok responses fail loudly and never establish hidden
@@ -172,6 +173,8 @@ export class SlackApiClient {
       throw err;
     }
 
+    // never-silent-notice-delivery §2.2: a reader-visible Slack post that went out.
+    if (method === 'chat.postMessage') notePlatformSendOk('slack');
     return data;
   }
 
