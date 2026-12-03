@@ -150,7 +150,7 @@ above are design judgments with stated fallbacks. The spec has no open questions
 never has to stop and ask. It is ready for the Chief's approval of the text. PR C's build started on the Chief's direction
 approval (18ae6310); it opens Fri 4 Dec 12:00 PT if a test lane is free by Fri 08:00, else 18:00 PT.
 
-related-work-review-sha256: 7e352e72b1545f666230323ee89d15a27516b708da13a1b28442becf706faa81
+related-work-review-sha256: 3134e47bb2f47ad37d7f35be473c33e169ea63e2ebb5f632c13a2173e8699a42
 
 ### Build-time measurement (3 Dec 2026, Laptop, claude 2.1.336)
 
@@ -167,3 +167,7 @@ first gate's three; both missing inputs are now in the gate and proven.
 ### Approval (3 Dec 2026, 14:16 PT)
 
 The Chief of Staff approved PR C to build (message f172ff73, read at 21c789cbee) with three text corrections that change no design: the two switch states stated once (inherited home removed with the switch on; today's login, still locked down and stripped, with it off), one sentence for a key-only agent with the switch off (sign-in token, never a metered key, with a unit test), and three small consistency fixes (fleet-flip criterion names all three calls; the marker is set at three call sites; 18 frontloaded decisions). PR B is not approved: the Chief's points 4 and 5 go to Identity first.
+
+### Identity rulings folded (3 Dec 2026, 14:18 PT, f72d6f36 via the Chief 16ebda8b)
+
+PR B: one empty child environment with named inputs in both switch states (a positive allowlist; the switch changes login selection only and never restores ambient credentials). The one exemption is the existing, untouched agenticSessionHeadless path through Tue 9 Dec 2026, named in §1B and the decision-points table, out of the new routing, under the written metered-use rule. PR C: an agent holding only a metered key is refused with the switch off too (`metered-key-not-approved`, no child), held by a unit test; no hold from Identity.

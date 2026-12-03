@@ -7,11 +7,11 @@ parent-principle: "No Silent Degradation to Brittle Fallback"
 eli16-overview: "docs/specs/internal-call-pool-login.eli16.md"
 collaborators: "Engine (alert path, PR #4154), Identity (environment names, login order, isolation), Machine Stewardship (overrides to retire), Layered Summaries (FoldAudit proof)"
 origin: "Chief of Staff decision f613b48d (2026-11-29), option A made a real Instar fix; CMT-2088"
-review-convergence: "2026-12-03T22:15:59.129Z"
+review-convergence: "2026-12-03T22:23:58.245Z"
 review-iterations: 6
-review-completed-at: "2026-12-03T22:15:59.129Z"
+review-completed-at: "2026-12-03T22:23:58.245Z"
 review-report: "docs/specs/reports/internal-call-pool-login-convergence.md"
-related-work-review-sha256: 7e352e72b1545f666230323ee89d15a27516b708da13a1b28442becf706faa81
+related-work-review-sha256: 3134e47bb2f47ad37d7f35be473c33e169ea63e2ebb5f632c13a2173e8699a42
 cross-model-review: "codex-cli:gpt-6.2-astra (gemini-cli degraded: error all rounds)"
 single-run-completable: true
 frontloaded-decisions: 18
@@ -155,10 +155,14 @@ Both launch paths: `ClaudeCliIntelligenceProvider.evaluate` (both branches) and 
   any new endpoint: the code never sets or adds a proxy value.
 - **`oneShotCompletion`:** today its config reads `ANTHROPIC_API_KEY` from the server's environment
   (anthropic-headless config `configFromEnv`) and puts it back on the child when no oauth-token is
-  configured. PR B stops that read for the one-shot path in production, and since `oneShotCompletion`
-  copies the whole `process.env` (oneShotCompletion.ts:60), it also strips the never-inherited names
-  from that copy before injecting the caller's explicit credential. `agenticSessionHeadless` shares
-  `configFromEnv` and is listed for the widening step, not changed here. Callers pass credentials explicitly. The one existing caller
+  configured. PR B stops that read for the one-shot path in production and replaces the whole-copy of
+  `process.env` (oneShotCompletion.ts:60) with ONE EMPTY child environment into which only named,
+  approved runtime, route and selected auth inputs are injected: a positive allowlist in BOTH switch
+  states (Identity f72d6f36 via the Chief 16ebda8b, 3 Dec: "the switch may change login selection; it
+  must never restore ambient credentials"). `agenticSessionHeadless` shares `configFromEnv` and is the
+  ONE named exemption: its existing, untouched path keeps today's behaviour until Tue 9 Dec 2026, when
+  the widening spec (CMT-2109) must close it; it is kept out of the new routing, no new code path or
+  expanded use runs under the exemption, and the written metered-use rule applies to it unchanged. Callers pass credentials explicitly. The one existing caller
   that passes an API key, `ReloginLastResortProvider` (a key the operator stored in the vault under
   its repair-specific name, ReloginLastResortProvider.ts:11-16, 198), is unchanged: storing it there
   is not an internal-call path; this spec neither widens nor asserts the scope of that feature's
@@ -167,9 +171,10 @@ Both launch paths: `ClaudeCliIntelligenceProvider.evaluate` (both branches) and 
   caller. A test with `ANTHROPIC_API_KEY` in the parent environment asserts it
   never reaches the child.
 - **Rollback lever:** `intelligence.childEnvAllowlist.enabled` (inline default true, read per call).
-  Off widens plain non-FoldAudit calls back to today's environment copy **minus the never-inherited
-  names, which are always stripped**; FoldAudit's resolver-managed environment (§2.2) does not depend
-  on it. It is changed by extending the existing `intelligence` validator block (routes.ts:40429-40436,
+  Off changes login selection only: plain non-FoldAudit calls go back to today's credential choice,
+  but the child environment is STILL built empty with named inputs (never today's whole copy, never
+  the never-inherited names: Identity f72d6f36); the fold's resolver-managed environment (§2.2) does not
+  depend on it. It is changed by extending the existing `intelligence` validator block (routes.ts:40429-40436,
   today only `selfActionGovernor`) with this one boolean, not by opening `intelligence` wider.
 - Rollout evidence: variable names and auth mode per machine only, no values (Identity 51332853).
 
@@ -289,10 +294,14 @@ only, keep named approved proxy routing."
   rollout). A key-only agent with the switch off runs them on its configured subscription sign-in
   token (`CLAUDE_CODE_OAUTH_TOKEN`, injected by `applyClaudeChildAuth`), never on a metered key: the
   allowlist drops `ANTHROPIC_API_KEY` before the off path adds anything back, and the off path adds
-  only the inherited home and the sign-in token. With neither a token nor a usable inherited login the
-  call fails at the CLI's auth check as today (`invalid`, no judge), still having spent nothing
-  metered. The unit test "with the resolver off, a key-only agent runs on the sign-in token, never a
-  metered key" holds this.
+  only the inherited home and the sign-in token. An agent holding ONLY a metered key (a metered-shaped
+  credential in the server's environment, no sign-in token, no inherited login) gets an explicit
+  refusal in the off state too: `no-judge: metered-key-not-approved`, and no child is started, with
+  or without that key (Identity f72d6f36 via the Chief 16ebda8b, 3 Dec). With no credential of any
+  kind and no inherited login the CLI's own auth check decides as today. The unit test "with the
+  resolver off, a key-only agent runs on the sign-in token, never a metered key (Chief f172ff73 point
+  2)" in tests/unit/ClaudeCliIntelligenceProvider-foldCall.test.ts holds all three cases, including
+  that no child process is spawned on the refusal.
 - **No inherited fallback.** Identity allowed one if explicitly approved. With step 3 in place, any
   inherited home that is a usable pool account is already reachable, so a fallback would only add a
   way to use a login the pool does not vouch for. It is not built.
@@ -580,7 +589,7 @@ this resolver and readback. Direct credential probes (cloud-key-internal-calls' 
 
 | Decision point | Classification | Basis |
 |---|---|---|
-| Never-inherited environment names, on every internal call and under every switch | invariant | basis: external-constraint; evidence: Identity 8990d553 names them; a stray credential variable changes which account or provider is billed |
+| Never-inherited environment names, on every internal call this spec routes and under every switch (the one named exemption: the existing, untouched `agenticSessionHeadless` path until Tue 9 Dec 2026, Identity f72d6f36) | invariant | basis: external-constraint; evidence: Identity 8990d553 names them; a stray credential variable changes which account or provider is billed |
 | No metered key on FoldAudit's child (env and settings both closed, §2.2); no inherited key in any internal-call child's environment (§1B) | invariant | basis: external-constraint; evidence: Justin's rule (message 152316, as relayed by the Chief 6b64664f) and Identity 8990d553. `agenticSessionHeadless`'s environment read (anthropic-headless/config.ts:54) and settings-borne keys (`env`, `apiKeyHelper`) on non-FoldAudit launches are deferred to the widening step (CMT-2109), which must close them before moving any call |
 | Shared breaker: a breaker opened by rate limits on the inherited login also refuses FoldAudit | judgment-candidate | floor: fail closed, the fold aborts as today; arbiter: the widening step (CMT-2109), which scopes breaker state per login |
 | No eligible account → child not started | invariant | basis: irreversible-consequence; evidence: a started child spends an unapproved login's quota under its identity, which cannot be undone |
