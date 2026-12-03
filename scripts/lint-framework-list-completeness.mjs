@@ -73,6 +73,24 @@ const LITERAL = /'([a-z][a-z0-9-]*)'|"([a-z][a-z0-9-]*)"/g;
  * one. Used only to decide whether a declaration is ABOUT frameworks; the
  * completeness comparison is still against the declaration's own annotation.
  */
+/**
+ * Framework-id CONSTANTS from frameworkFacts.ts (`export const X_FRAMEWORK =
+ * 'id' as const`). 2.0 Rule 30 + the framework-name ratchet push code outside
+ * the adapters to name an engine through these constants instead of a quoted
+ * id (antigravity-cli is named ONLY that way). A list member written as
+ * `ANTIGRAVITY_CLI_FRAMEWORK` is therefore as much a member as the literal —
+ * a lint that read only quoted ids would call such a list incomplete, and the
+ * canonical union itself would lose a member.
+ */
+const FRAMEWORK_CONSTANTS = (() => {
+  const raw = fs.readFileSync(path.join(SRC, 'core', 'frameworkFacts.ts'), 'utf8');
+  const map = new Map();
+  for (const m of raw.matchAll(/export\s+const\s+([A-Z][A-Z0-9_]*_FRAMEWORK)\s*=\s*'([a-z][a-z0-9-]*)'\s+as\s+const/g)) {
+    map.set(m[1], m[2]);
+  }
+  return map;
+})();
+
 const FRAMEWORK_UNIVERSE = (() => {
   const raw = fs.readFileSync(path.join(SRC, 'core', 'TopicFrameworksStore.ts'), 'utf8');
   const start = raw.indexOf('export const SUPPORTED_FRAMEWORKS');
@@ -80,14 +98,19 @@ const FRAMEWORK_UNIVERSE = (() => {
   if (start === -1 || end === -1) {
     throw new Error('SUPPORTED_FRAMEWORKS declaration not found — lint cannot run');
   }
-  const members = [...raw.slice(start, end).matchAll(/'([a-z][a-z0-9-]*)'/g)].map((m) => m[1]);
+  const members = [...membersOf(raw.slice(start, end))];
   if (members.length < 2) throw new Error('SUPPORTED_FRAMEWORKS parsed to <2 members');
   return new Set(members);
 })();
 
 function membersOf(text) {
   const out = new Set();
-  for (const m of text.matchAll(LITERAL)) out.add(m[1] ?? m[2]);
+  // Comments are not members (a list's doc comment often names a framework).
+  const code = text.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/[^\n]*/g, '');
+  for (const m of code.matchAll(LITERAL)) out.add(m[1] ?? m[2]);
+  for (const [name, id] of FRAMEWORK_CONSTANTS) {
+    if (new RegExp(`\\b${name}\\b`).test(code)) out.add(id);
+  }
   return out;
 }
 

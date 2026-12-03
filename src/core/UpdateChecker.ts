@@ -30,6 +30,16 @@ import { withSyncOp } from './InFlightSyncOpMarker.js';
 
 const GITHUB_RELEASES_URL = 'https://api.github.com/repos/JKHeadley/instar/releases';
 
+/**
+ * Runs before an install to an older release. May return an undo, run if the install then
+ * fails (round-6 D5). Throwing refuses the install.
+ */
+/** Why a downgrade is happening: a failed restart (crash), a version-skew self-heal, or a person. */
+export type DowngradeReason = 'crash' | 'skew' | 'manual';
+export type DowngradeGuard = (targetVersion: string, currentVersion: string, reason: DowngradeReason) => string | null;
+
+export type BeforeDowngradeHook = (targetVersion: string, currentVersion: string) => void | (() => void);
+
 export interface RollbackResult {
   success: boolean;
   previousVersion: string;
@@ -67,6 +77,20 @@ export class UpdateChecker {
    *  returns the NEW version, but the running process still has OLD code in memory.
    *  Caching prevents false "already up to date" results. */
   private cachedInstalledVersion: string | null = null;
+  /**
+   * Runs before an install to an OLDER release (installExactVersion, rollback). It may
+   * move state an older release cannot read out of its way (antigravity-ai-pro-lane §6.3:
+   * Antigravity pool rows go to state/subscription-pool.antigravity-held.json). If it
+   * throws, the downgrade is refused: installing anyway would leave the older release
+   * unable to load the account pool.
+   */
+  private beforeDowngrade: BeforeDowngradeHook[] = [];
+  /**
+   * Consulted before EVERY downgrade (antigravity round-7 D42) with why it is happening.
+   * May act (point the default engine elsewhere) and let it proceed (null), or refuse with a
+   * message (the guard then rolls forward or stays, its own decision). Throwing refuses.
+   */
+  private downgradeGuard: DowngradeGuard | null = null;
 
   constructor(config: string | UpdateCheckerConfig) {
     // Backwards-compatible: accept plain string (stateDir) or config object
@@ -188,12 +212,83 @@ export class UpdateChecker {
    * forced true so a version equal to the one on disk still re-installs and restarts (the
    * running process may be older than the disk).
    */
-  async installExactVersion(version: string): Promise<UpdateResult> {
+  async installExactVersion(version: string, opts: { reason?: DowngradeReason } = {}): Promise<UpdateResult> {
     if (!/^\d+\.\d+\.\d+$/.test(version)) throw new Error('installExactVersion: expected a release version like 1.3.2133');
-    return this.applySelectedUpdate({
-      currentVersion: this.getInstalledVersion(), latestVersion: version,
-      updateAvailable: true, checkedAt: new Date().toISOString(),
-    });
+    const current = this.getInstalledVersion();
+    const prepared = this.prepareDowngrade(version, current, opts.reason ?? 'manual');
+    if (!prepared.ok) {
+      return { success: false, previousVersion: current, newVersion: current, message: prepared.refusal, restartNeeded: false, healthCheck: 'skipped' } as UpdateResult;
+    }
+    let result: UpdateResult;
+    try {
+      result = await this.applySelectedUpdate({
+        currentVersion: this.getInstalledVersion(), latestVersion: version,
+        updateAvailable: true, checkedAt: new Date().toISOString(),
+      });
+    } catch (err) {
+      prepared.undo();
+      throw err;
+    }
+    // D5: a downgrade that did not land puts the set-aside state straight back.
+    if (!result.success) prepared.undo();
+    return result;
+  }
+
+  /**
+   * Install the hook that runs before any install to an older release (replaces every hook).
+   * A hook may return an undo, run at once when the install or rollback then fails.
+   */
+  setBeforeDowngrade(hook: BeforeDowngradeHook | null): void {
+    this.beforeDowngrade = hook ? [hook] : [];
+  }
+
+  /** Add one more before-downgrade hook (run in the order added). */
+  addBeforeDowngrade(hook: BeforeDowngradeHook): void {
+    this.beforeDowngrade.push(hook);
+  }
+
+  /** Install the guard consulted before every downgrade (D42). */
+  setDowngradeGuard(guard: DowngradeGuard | null): void {
+    this.downgradeGuard = guard;
+  }
+
+  /**
+   * Before a move to an older release: the downgrade guard, then
+   * every before-downgrade hook. A hook that throws refuses the install and undoes the hooks
+   * that already ran. On success, `undo` puts everything back (for a failed install).
+   */
+  private prepareDowngrade(target: string, current: string, reason: DowngradeReason): { ok: true; undo: () => void } | { ok: false; refusal: string } {
+    const noop = { ok: true as const, undo: () => {} };
+    if (versionAtLeast(target, current)) return noop;
+    if (this.downgradeGuard) {
+      let refusal: string | null = null;
+      try {
+        refusal = this.downgradeGuard(target, current, reason);
+      } catch (err) {
+        refusal = `the downgrade guard could not decide (${err instanceof Error ? err.message : String(err)})`;
+      }
+      if (refusal) return { ok: false, refusal: `Downgrade to v${target} refused: ${refusal}` };
+    }
+    const undos: Array<() => void> = [];
+    const undoAll = (): void => {
+      for (const u of undos.reverse()) {
+        try { u(); } catch (err) {
+          // @silent-fallback-ok (logged): each hook's own boot restore retries the put-back.
+          console.warn(`[UpdateChecker] could not put set-aside state back: ${err instanceof Error ? err.message : String(err)}`);
+        }
+      }
+      undos.length = 0;
+    };
+    for (const hook of this.beforeDowngrade) {
+      try {
+        const u = hook(target, current);
+        if (typeof u === 'function') undos.push(u);
+      } catch (err) {
+        undoAll();
+        return { ok: false, refusal: `Install refused: state that v${target} cannot read could not be set aside first (${err instanceof Error ? err.message : String(err)}).` };
+      }
+    }
+    return { ok: true, undo: undoAll };
   }
 
   private async applySelectedUpdate(info: UpdateInfo, localTarball?: string): Promise<UpdateResult> {
@@ -480,7 +575,7 @@ export class UpdateChecker {
    * Roll back to the previous version.
    * Only available after a successful update has saved rollback info.
    */
-  async rollback(): Promise<RollbackResult> {
+  async rollback(opts: { reason?: DowngradeReason } = {}): Promise<RollbackResult> {
     const rollbackInfo = this.getRollbackInfo();
     if (!rollbackInfo) {
       return {
@@ -512,6 +607,10 @@ export class UpdateChecker {
         restoredVersion: currentVersion,
         message: 'Rollback refused: live Codex delivery evidence requires the compatibility-projector floor. Drain the 24-hour tombstone window or ship a forward hotfix.',
       };
+    }
+    const prepared = this.prepareDowngrade(rollbackInfo.previousVersion, currentVersion, opts.reason ?? 'manual');
+    if (!prepared.ok) {
+      return { success: false, previousVersion: currentVersion, restoredVersion: currentVersion, message: prepared.refusal };
     }
 
     // Rollback is also an activation: never mutate the currently runnable
@@ -545,6 +644,8 @@ export class UpdateChecker {
         }
       }
     } catch (err) {
+      // D5: the older release never landed, so the set-aside state goes straight back.
+      prepared.undo();
       return {
         success: false,
         previousVersion: currentVersion,
@@ -562,6 +663,8 @@ export class UpdateChecker {
     if (success) {
       // Clear rollback info after successful rollback
       this.clearRollbackInfo();
+    } else {
+      prepared.undo();
     }
 
     return {
