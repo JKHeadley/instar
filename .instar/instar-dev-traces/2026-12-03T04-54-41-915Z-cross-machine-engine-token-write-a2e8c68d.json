@@ -1,0 +1,39 @@
+{
+  "version": 3,
+  "slug": "cross-machine-engine-token-write",
+  "sessionId": "31f7a4f6-45ea-411b-9708-b2db49cee66b",
+  "timestamp": "2026-12-03T04:54:41.915Z",
+  "artifactPath": "upgrades/side-effects/cross-machine-engine-token-write.md",
+  "artifactSha256": "fe14e53a312d75cee4ccf5c4655e9c148ede03910b0145fbd99168064eaf7f65",
+  "specPath": "docs/specs/cross-machine-engine-token-write.md",
+  "coveredFiles": [
+    "docs/specs/cross-machine-engine-token-write.md",
+    "docs/specs/reports/cross-machine-engine-token-write-convergence.md",
+    "upgrades/side-effects/cross-machine-engine-token-write.md"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "Evidence-only correction for a security-sensitive Tier2 authorization fix. Preserves converged design and production code; normal pre-push marker test now passes.",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "toolchain": {
+    "buildSkill": {
+      "name": "instar-dev",
+      "version": "370389ce13f1",
+      "verified": true
+    },
+    "reviewSkills": [
+      {
+        "name": "spec-converge",
+        "outcome": "converged",
+        "verified": false,
+        "iterations": 3
+      }
+    ],
+    "convergence": {
+      "reportPath": "docs/specs/reports/cross-machine-engine-token-write-convergence.md",
+      "iterations": 3,
+      "verified": true
+    }
+  }
+}

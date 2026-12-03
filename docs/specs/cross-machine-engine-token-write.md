@@ -57,7 +57,7 @@ Revert code and ship patch. No new persistent identity, profile schema or instal
 - **fleet:** default-on correction preserving the existing predicate, via normal release.
 - **graduation criterion:** all three test tiers and independent final implementation review pass.
 - **dark-window:** none; this fixes existing engine control, not a dark capability.
-- **ladder:** not-applicable (correction with no switched-off capability)
+- **ladder:** not applicable: correction with no switched-off capability
 
 ## Questions for the operator
 None. The existing API predicate is retained and its evidence is read across machines, rather than widening the role or changing constitutional policy.
