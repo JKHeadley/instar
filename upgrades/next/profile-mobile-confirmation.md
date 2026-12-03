@@ -6,7 +6,7 @@ This is the typed fallback alongside the separate One Decision Card work. Pendin
 
 ## What to Tell Your User
 
-When Instar asks whether to change a conversation's model or engine, you can reply `Yes` as your phone normally types it. Reply directly to that question within thirty minutes. If it has expired, Instar explains that this reply did not make the change while it still has the question's receipt. A move to another machine can still lose the pending question until the separate custody fix reaches that conversation.
+When Instar asks whether to change a conversation's model or engine, you can reply Yes as your phone normally types it. Reply directly to that question within thirty minutes. If it has expired, Instar explains that this reply did not make the change while it still has the question's receipt. A move to another machine can still lose the pending question until the separate custody fix reaches that conversation.
 
 ## Summary of New Capabilities
 
