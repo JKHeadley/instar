@@ -20,6 +20,7 @@ import type { InteractivePoolConfig } from './config.js';
 import type { InteractivePool, PoolSession } from './pool.js';
 import { getSignature } from './canary/emptyPromptSignature.js';
 import { chunkLiteralForTmux, buildLiteralSendArgs } from '../../../core/tmuxLiteralSend.js';
+import { classifyTmuxFailure, describeTmuxFailure, formatExitValues, safeErrorDetail } from '../../../core/safeErrorDetail.js';
 
 const execFileAsync = promisify(execFile);
 
@@ -133,10 +134,20 @@ export async function runPrompt(
       { timeout: 5000 },
     );
   } catch (err) {
+    // The tmux error's message is "Command failed: tmux send-keys ... -l -- <prompt chunk>\n<stderr>",
+    // and its `cmd`/`stderr`/`stdout` fields repeat the same. None of that may travel: the message
+    // reaches AnthropicSubscriptionRouter's degradation report, the circuit breaker and any caller's
+    // log. Only a fixed tmux failure kind (read from stderr here, never copied) and structured exit
+    // values leave this function; the raw error is not kept as `cause` either.
+    //
+    // The message deliberately carries no LLM error class: callers (LlmCircuitBreaker's
+    // classifyRateLimit, classifyTripCause, classifyLlmError) read this message, and a send
+    // failure must read as a transport failure, never as a rate limit.
+    const detail = safeErrorDetail(err);
     throw new UnexpectedError(
-      `Failed to send prompt: ${(err as Error).message}`,
+      `Failed to send prompt to pool session: ${describeTmuxFailure(classifyTmuxFailure(err))}${formatExitValues(detail)}`,
       ANTHROPIC_INTERACTIVE_POOL_ID,
-      err,
+      { exitCode: detail.exitCode, signal: detail.signal, errno: detail.errno, timedOut: detail.timedOut },
     );
   }
 

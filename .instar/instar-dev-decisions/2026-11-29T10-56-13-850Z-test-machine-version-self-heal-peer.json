@@ -1,0 +1,133 @@
+{
+  "ts": "2026-11-29T10:56:13.850Z",
+  "slug": "test-machine-version-self-heal-peer",
+  "headCommit": "aed4ead072b788c13584935b3c77a5ee74c5b17a",
+  "suggestedTier": 2,
+  "declaredTier": 2,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 4,
+  "loc": 15,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/server.ts",
+      "src/core/AutoUpdater.ts",
+      "src/data/feature-ladders.json",
+      "src/scaffold/templates.ts"
+    ],
+    "addedLines": 12,
+    "deletedLines": 3
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Fix-up of the Tier-2 peer half (#4102) for three rule tests the verify line found: a shortened CLAUDE.md core row, two catch blocks reported or tagged, and the missing ladder entry the spec names; no steward behaviour change",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-11-29T10-54-15-566Z-test-machine-version-self-heal-peer-1d458008.json",
+      "hash": "f572470345a65e089de9badb6c1029753c8a892c",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/test-machine-version-self-heal-peer.md",
+      "hash": "15492318da0d0212a862d935d98f1cdd5dc3c404",
+      "stagedHash": "15492318da0d0212a862d935d98f1cdd5dc3c404"
+    },
+    "spec": {
+      "path": "docs/specs/test-machine-version-self-heal.md",
+      "hash": "fb745b3861b0075c758b1a716c6145d305984618",
+      "stagedHash": "fb745b3861b0075c758b1a716c6145d305984618",
+      "staged": false,
+      "convergenceReport": {
+        "path": "docs/specs/reports/test-machine-version-self-heal-convergence.md",
+        "stagedHash": "7f442d79b075537f9a27f8b774c7489e3404ff0e"
+      }
+    },
+    "template": "a33b7e354c2b936bb350305efddc4de1f6e1d658",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 1368
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 1517
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 650
+      },
+      "4. Signal vs authority compliance": {
+        "present": true,
+        "chars": 898
+      },
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 386
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 1795
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 1196
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 538
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 373
+      },
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 53
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 52
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 1814
+      }
+    },
+    "secondPassStatus": "not-required",
+    "perFileLines": [
+      {
+        "path": "src/commands/server.ts",
+        "added": 7,
+        "deleted": 0,
+        "baseBlob": "756e74d11820da72f469ac86bf353dacd949019d",
+        "stagedBlob": "44b018008e6f8c7012b004af31ed5b6fe7d8328a"
+      },
+      {
+        "path": "src/core/AutoUpdater.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "1d9f39d0517fa9f0d45674bde89ff4447d354d29",
+        "stagedBlob": "6aeaadd84f0cb49069533c9e5ad327b3c972050a"
+      },
+      {
+        "path": "src/data/feature-ladders.json",
+        "added": 2,
+        "deleted": 1,
+        "baseBlob": "eb3737d0dec73434ea07e20ea8f5d4fc6feb1f77",
+        "stagedBlob": "88e842b94b3c89e9671f56c13fd5f5f4f4a24ea5"
+      },
+      {
+        "path": "src/scaffold/templates.ts",
+        "added": 2,
+        "deleted": 1,
+        "baseBlob": "645f7a8f69e6990e2ddc4c07d9b88e436a74a262",
+        "stagedBlob": "ac8af5ee38b9fedc94d3b0fba011580d1a6c9bee"
+      }
+    ]
+  }
+}

@@ -95,6 +95,11 @@ export interface ProjectionInput {
   mainHealth: MainHealthView;
   /** Required for the mirror (actions floor or ineligible); ignored on the local floor. */
   mirror?: MirrorInput;
+  /**
+   * fix-classification §2: safe-merge's cached change-class verdict for this exact PR state, or
+   * absent. Only a POLICY refusal is mirrored; safe-merge stays the authority.
+   */
+  changeClass?: { state: 'pass' | 'policy' | 'transient' | 'unknown'; reason?: string } | null;
 }
 
 function clip(s: string): string {
@@ -134,6 +139,9 @@ export function projectLocal(input: ProjectionInput): Projection {
     // The repair exception: a record verified against the current `main` head.
     const repair = mainHealth.mainHeadSha !== null && record.baseSha === mainHealth.mainHeadSha;
     if (!repair) return p('pending', mainHealth.state, `${mainHealth.state} · repair-only`);
+  }
+  if (input.changeClass?.state === 'policy') {
+    return p('failure', 'change-class-policy', `change-class · ${input.changeClass.reason ?? 'refused'}`);
   }
   return p('success', 'authorized', statusDescription(record));
 }

@@ -1,0 +1,84 @@
+{
+  "ts": "2026-11-30T00:04:59.825Z",
+  "slug": "init-writes-userpromptsubmit-hooks",
+  "headCommit": "cc5e45a28eab3cd8c05816f6402e6b7089472de9",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "irreversibility: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator",
+    "migration / fleet-rollout surface: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator (fleet migration machinery)"
+  ],
+  "belowFloor": true,
+  "files": 3,
+  "loc": 94,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/init.ts",
+      "src/core/PostUpdateMigrator.ts",
+      "src/core/instarSettingsHooks.ts"
+    ],
+    "addedLines": 55,
+    "deletedLines": 39
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Completeness fix: a fresh init now registers the two UserPromptSubmit hooks that the update path already adds to existing agents, from one shared list. Entries are byte-identical to the update path; no new decision authority; a revert restores the old behaviour.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-11-30T00-03-37-862Z-init-writes-userpromptsubmit-hooks-7e8376da.json",
+      "hash": "966eec3b514bc1390ad644c0cf5e97926e3a5cfa",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/init-writes-userpromptsubmit-hooks.md",
+      "hash": "19a0a12275cc31108f7b0d9747f854892d9b2167",
+      "stagedHash": "19a0a12275cc31108f7b0d9747f854892d9b2167"
+    },
+    "spec": null,
+    "template": "a33b7e354c2b936bb350305efddc4de1f6e1d658",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "Second-pass review": {
+        "present": true,
+        "chars": 998
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/commands/init.ts",
+        "added": 5,
+        "deleted": 1,
+        "baseBlob": "1701dce49ffd8d5f0cba0dce0e47af8a44b85eea",
+        "stagedBlob": "759e403fca18db45f10d680cbfbcddbd98e872cc"
+      },
+      {
+        "path": "src/core/PostUpdateMigrator.ts",
+        "added": 5,
+        "deleted": 38,
+        "baseBlob": "82f5250ba3f227851dace19dd553d70db24ea93f",
+        "stagedBlob": "256ab69763ee50ef09e7db49c0b2e5c4eb3f3567"
+      },
+      {
+        "path": "src/core/instarSettingsHooks.ts",
+        "added": 45,
+        "deleted": 0,
+        "baseBlob": "2794bfce74a762a393af8afc249583df87eadf08",
+        "stagedBlob": "cb4d2566fdbbb4af30c27ba4b137f0af3fb4faaf"
+      }
+    ]
+  }
+}

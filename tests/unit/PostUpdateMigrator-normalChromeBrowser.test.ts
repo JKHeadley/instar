@@ -42,7 +42,7 @@ const HEADING = NORMAL_CHROME_BROWSER_CLAUDEMD_HEADING;
 const HEADING_V1 = NORMAL_CHROME_BROWSER_CLAUDEMD_HEADING_V1;
 const V1_FIXTURE = path.resolve(process.cwd(), 'tests/fixtures/skills/normal-chrome-browser-v1.md');
 
-function call(m: PostUpdateMigrator, method: 'migrateClaudeMd' | 'migrateScripts' | 'migrateNormalChromeBrowserSkill' | 'migrateNormalChromeWindowsBlankPageNote' | 'migrateAccountActionSafetySkill' | 'migrateFrameworkShadowCapabilities'): MigrationResult {
+function call(m: PostUpdateMigrator, method: 'migrateClaudeMd' | 'migrateScripts' | 'migrateNormalChromeBrowserSkill' | 'migrateNormalChromeWindowsBlankPageNote' | 'migrateNormalChromeWindowsPickerNote' | 'migrateAccountActionSafetySkill' | 'migrateFrameworkShadowCapabilities'): MigrationResult {
   const result: MigrationResult = { upgraded: [], skipped: [], errors: [] };
   (m as unknown as Record<string, (r: MigrationResult) => void>)[method](result);
   return result;
@@ -300,21 +300,27 @@ describe('PostUpdateMigrator — normal-Chrome browser', () => {
       expect(previous()).toContain(NORMAL_CHROME_BROWSER_SKILL_MARKER);
     });
 
-    it('an untouched previous copy ends byte-identical to a fresh install (LF and CRLF), once', () => {
+    const PICKER_LABEL = 'skills/normal-chrome-browser/SKILL.md (Windows file picker and secret input)';
+
+    it('the Windows skill migrations bring an untouched previous copy to fresh-install parity (LF and CRLF), once', () => {
       fs.mkdirSync(path.dirname(skillPath()), { recursive: true });
       fs.writeFileSync(skillPath(), previous());
       expect(call(m, 'migrateNormalChromeWindowsBlankPageNote').upgraded).toEqual([NOTE_LABEL]);
+      expect(call(m, 'migrateNormalChromeWindowsPickerNote').upgraded).toEqual([PICKER_LABEL]);
       expect(fs.readFileSync(skillPath(), 'utf-8')).toBe(NORMAL_CHROME_BROWSER_SKILL_CONTENT);
       expect(call(m, 'migrateNormalChromeWindowsBlankPageNote').upgraded).toEqual([]);
+      expect(call(m, 'migrateNormalChromeWindowsPickerNote').upgraded).toEqual([]);
       fs.writeFileSync(skillPath(), previous().replace(/\n/g, '\r\n'));
       expect(call(m, 'migrateNormalChromeWindowsBlankPageNote').upgraded).toEqual([NOTE_LABEL]);
+      expect(call(m, 'migrateNormalChromeWindowsPickerNote').upgraded).toEqual([PICKER_LABEL]);
       expect(fs.readFileSync(skillPath(), 'utf-8')).toBe(NORMAL_CHROME_BROWSER_SKILL_CONTENT.replace(/\n/g, '\r\n'));
     });
 
-    it('an edited copy gets all three edits in place and keeps its own text', () => {
+    it('an edited copy gets the Windows notes in place and keeps its own text', () => {
       fs.mkdirSync(path.dirname(skillPath()), { recursive: true });
       fs.writeFileSync(skillPath(), previous() + '\n## My notes\n\nkeep me\n');
       expect(call(m, 'migrateNormalChromeWindowsBlankPageNote').upgraded).toEqual([NOTE_LABEL]);
+      expect(call(m, 'migrateNormalChromeWindowsPickerNote').upgraded).toEqual([PICKER_LABEL]);
       const after = fs.readFileSync(skillPath(), 'utf-8');
       expect(after).toBe(NORMAL_CHROME_BROWSER_SKILL_CONTENT + '\n## My notes\n\nkeep me\n');
       expect(after.indexOf(NORMAL_CHROME_BROWSER_WINDOWS_BLANK_PAGE_HEADING)).toBeLessThan(after.indexOf(NORMAL_CHROME_BROWSER_SKILL_MARKER));

@@ -285,3 +285,48 @@ export function ensureInstarWritePreToolUseHooks(preToolUse: SettingsMatcherEntr
   }
   return added;
 }
+
+/**
+ * The instar UserPromptSubmit hook entries, shared by init (new agents) and PostUpdateMigrator
+ * (existing agents). Before this, only the migrator added them, so a brand-new agent had no
+ * UserPromptSubmit entry at all until its first update: telegram-topic-context.sh (which carries
+ * the time injection and the foreground-fold-prompt block) and the model-tier reconciler never ran.
+ * The objects are written verbatim into settings.json, so their shape must stay byte-stable.
+ */
+export interface InstarUserPromptSubmitHook {
+  /** Filename used to detect that the hook is already present. */
+  id: string;
+  /** Short label for migration messages. */
+  label: string;
+  hook: { type: 'command'; command: string; timeout: number };
+}
+
+export const INSTAR_USERPROMPTSUBMIT_HOOKS: readonly InstarUserPromptSubmitHook[] = [
+  {
+    id: 'telegram-topic-context',
+    label: 'telegram-topic-context',
+    hook: { type: 'command', command: 'bash "${CLAUDE_PROJECT_DIR}/.instar/hooks/instar/telegram-topic-context.sh"', timeout: 5000 },
+  },
+  {
+    id: 'model-tier-reconciler',
+    label: 'model-tier-reconciler',
+    hook: { type: 'command', command: 'node "${CLAUDE_PROJECT_DIR}/.instar/hooks/instar/model-tier-reconciler.js"', timeout: 5000 },
+  },
+];
+
+/**
+ * Idempotently ensure every canonical UserPromptSubmit hook is registered (append-only, never
+ * reorders or removes). Returns the labels it added, in order.
+ */
+export function ensureInstarUserPromptSubmitHooks(hooks: Record<string, unknown>): string[] {
+  const added: string[] = [];
+  for (const canonical of INSTAR_USERPROMPTSUBMIT_HOOKS) {
+    const list = (hooks.UserPromptSubmit ??= []) as Array<{ matcher?: string; hooks?: Array<{ command?: string }> }>;
+    const present = list.some((e) => e.hooks?.some((h) => typeof h.command === 'string' && h.command.includes(canonical.id)));
+    if (!present) {
+      list.push({ matcher: '', hooks: [{ ...canonical.hook }] } as never);
+      added.push(canonical.label);
+    }
+  }
+  return added;
+}

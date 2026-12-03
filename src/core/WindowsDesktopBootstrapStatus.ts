@@ -25,6 +25,7 @@ export function classifyWindowsDesktopPrepareFailure(error: unknown): string {
 const phases = new Set<WindowsDesktopBootstrapPhase>(['preflight', 'address', 'stage', 'update', 'install', 'confirm']);
 const codes: Array<[RegExp, string]> = [
   [/Windows companion installer requires WSL/i, 'wsl-unavailable'],
+  [/WSL interop unavailable/i, 'wsl-interop-unavailable'],
   [/Packaged Windows companion source is missing/i, 'companion-source-missing'],
   [/Windows user directory unavailable/i, 'windows-user-directory-unavailable'],
   [/WSL gateway unavailable/i, 'wsl-gateway-unavailable'],
@@ -52,6 +53,8 @@ const codes: Array<[RegExp, string]> = [
   [/(?:Schedule\.Service|RegisterTaskDefinition|Task Scheduler service)/i, 'windows-task-scheduler-failed'],
   [/(?:spawn powershell\.exe ENOENT|powershell\.exe: not found)/i, 'powershell-unavailable'],
   [/(?:spawn wslpath ENOENT|wslpath: not found)/i, 'wslpath-unavailable'],
+  // Last: a more specific code above wins when the same output names one.
+  [/Command failed: cmd\.exe/i, 'windows-command-failed'],
 ];
 const safeCodes = new Set([...codes.map(([, code]) => code), 'installer-process-failed']);
 const bootNonce = randomBytes(16).toString('hex');

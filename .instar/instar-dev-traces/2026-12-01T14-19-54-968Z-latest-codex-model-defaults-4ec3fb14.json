@@ -1,0 +1,35 @@
+{
+  "version": 3,
+  "slug": "latest-codex-model-defaults",
+  "sessionId": "fe25d1c8-71c3-4f02-9153-a3154ca280b7",
+  "timestamp": "2026-12-01T14:19:54.968Z",
+  "artifactPath": "upgrades/side-effects/latest-codex-model-defaults.md",
+  "artifactSha256": "407ca7e3f28464b443a70c35e7f8e6d064b50031bc20c0bb22fc36a37982bef4",
+  "specPath": "docs/specs/latest-codex-model-defaults.md",
+  "coveredFiles": [
+    "docs/specs/latest-codex-model-defaults.eli16.md",
+    "docs/specs/latest-codex-model-defaults.md",
+    "src/core/frameworkModelDefaults.ts",
+    "src/data/awareness/codex-model-defaults.md",
+    "src/server/routes.ts",
+    "tests/e2e/topic-profile-lifecycle.test.ts",
+    "tests/unit/framework-model-defaults.test.ts",
+    "upgrades/next/latest-codex-model-defaults.md",
+    "upgrades/side-effects/latest-codex-model-defaults.md"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "Preserve the operator-only configuration boundary while narrowing a new-launch model default and its lifecycle tests.",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "toolchain": {
+    "reviewSkills": [
+      {
+        "name": "independent-codex",
+        "outcome": "concurred",
+        "verified": false,
+        "iterations": 1
+      }
+    ]
+  }
+}

@@ -187,6 +187,8 @@ export function buildNeeds(res, now = Date.now(), names = {}) {
     const stale = !g.items.some(neverStale) && now - g.last > STALE_DAYS * DAY;
     return {
       key: groupKey(top), stale, last: g.last, prio: PRIORITY[top.priority] ?? 9,
+      // The lead attention item's own id: an app opens its attention panel on it (needs-you-owner-source-adapters appendix).
+      ...(typeof top.id === 'string' && top.id ? { askId: top.id } : {}),
       main: top.title || top.summary || 'Untitled item',
       // The machine only when the title does not already start with it; the
       // priority word is the queue's bookkeeping, not something to act on.

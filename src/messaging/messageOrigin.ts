@@ -30,7 +30,16 @@ export interface DeviceOriginRow {
   harness: { value: string | null; id: string | null; status: OriginEvidenceStatus };
   model: { value: string | null; status: OriginEvidenceStatus };
   display: OriginDisplaySettings;
+  /** Who produced the message: a session, or server automation (the Telegram footer's "automation"). */
+  kind?: DeviceOriginKind;
+  /**
+   * The ready-made one-line origin text, worded exactly like the Telegram footer and built from this row and this
+   * machine's display settings. '' means show nothing (display off, or no recorded origin). Present when the
+   * server knows the agent name.
+   */
+  line?: string;
 }
+export type DeviceOriginKind = 'session' | 'server-automation' | 'unknown';
 export type DeviceOriginReason = 'not-recorded' | 'other-machine' | 'not-found' | 'not-retained' | 'lookup-timeout' | 'lookup-failed' | 'ambiguous' | 'unlinked';
 
 const STATUSES: ReadonlySet<string> = new Set(['observed', 'configured', 'unknown', 'not-applicable']);
@@ -167,29 +176,65 @@ export function agentDisplaySetting(messaging: unknown, topLevelMessageOrigin: u
   return undefined;
 }
 
+// Own keys only: an id such as "constructor" must never resolve to an inherited Object member.
 const harnessName = (id: string | null, recorded: string | null): string | null =>
-  id ? HARNESS_NAMES[id] ?? recorded ?? id : null;
+  id ? (Object.prototype.hasOwnProperty.call(HARNESS_NAMES, id) ? HARNESS_NAMES[id] : null) ?? recorded ?? id : null;
 
 /** The phone row. `evidence` null ⇒ `recorded` is `false` (checked, none) or `null` (could not tell), per `reason`. */
 export function deviceOriginRow(evidence: MessageOriginEvidence | null, display: OriginDisplaySettings,
-  missing: DeviceOriginReason = 'not-recorded'): DeviceOriginRow {
+  missing: DeviceOriginReason = 'not-recorded', agentName?: string): DeviceOriginRow {
   if (!evidence) {
-    return { recorded: missing === 'not-recorded' ? false : null, reason: missing,
+    return withLine({ recorded: missing === 'not-recorded' ? false : null, reason: missing,
       machine: { value: null, status: 'unknown' }, harness: { value: null, id: null, status: 'unknown' },
-      model: { value: null, status: 'unknown' }, display: { ...display } };
+      model: { value: null, status: 'unknown' }, display: { ...display }, kind: 'unknown' }, agentName);
   }
   const harnessId = evidence.harness.value;
-  return {
+  return withLine({
     recorded: true,
     machine: { value: evidence.machine.value, status: evidence.machine.status },
     harness: { value: harnessName(harnessId, evidence.harnessName), id: harnessId, status: evidence.harness.status },
     model: { value: evidence.model.value, status: evidence.model.status },
     display: { ...display },
+    kind: evidence.producerKind,
+  }, agentName);
+}
+
+function withLine(row: DeviceOriginRow, agentName: string | undefined): DeviceOriginRow {
+  return agentName === undefined ? row : { ...row, line: deviceOriginLine(agentName, row) };
+}
+
+/**
+ * The plain-text origin line for an app or web message, built by the same rules as the Telegram footer
+ * (`originFooter`, telegram-origin/OriginPresentation.ts): `agent · machine · harness · model`, with
+ * `automation` after the machine for server automation. A value that is not known is left out, never shown as
+ * "unknown"; a configured value is marked "(configured)". '' when display is off or no origin was recorded.
+ */
+export function deviceOriginLine(agentName: string, row: Pick<DeviceOriginRow, 'recorded' | 'machine' | 'harness' | 'model' | 'display' | 'kind'>): string {
+  const d = row.display;
+  if (row.recorded !== true || !d.enabled || (!d.machine && !d.harness && !d.model)) return '';
+  const label = (f: { value: string | null; status: OriginEvidenceStatus }): string | null => {
+    if (f.status === 'not-applicable' || f.status === 'unknown' || typeof f.value !== 'string') return null;
+    return f.status === 'configured' ? `${f.value} (configured)` : f.value;
   };
+  // The agent name comes from configuration, which does not guarantee a string.
+  if (typeof agentName !== 'string') return '';
+  const parts = [agentName];
+  if (d.machine) { const m = label(row.machine); if (m) parts.push(m); }
+  if (d.harness) {
+    if (row.kind === 'server-automation') parts.push('automation');
+    const h = label(row.harness); if (h) parts.push(h);
+  }
+  if (d.model) { const m = label(row.model); if (m) parts.push(m); }
+  // One line, always. Invisible direction marks (which a Telegram nickname may carry) are dropped; a part with a C1
+  // control, a line separator or a direction override makes the whole line empty rather than mis-render.
+  const clean = parts.map((p) => p.replace(/[\u061c\u200e\u200f]/g, ''));
+  if (clean.some((p) => !safeText(p, 128) || /[\u0080-\u009f\u2028\u2029\u202a-\u202e\u2066-\u2069]/.test(p))) return '';
+  parts.splice(0, parts.length, ...clean);
+  return parts.join(' · ');
 }
 
 /** A peer's device row, re-checked before it is passed on. Null when it does not validate. */
-export function validateDeviceOriginRow(raw: unknown, display: OriginDisplaySettings): DeviceOriginRow | null {
+export function validateDeviceOriginRow(raw: unknown, display: OriginDisplaySettings, agentName?: string): DeviceOriginRow | null {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
   const r = raw as Record<string, unknown>;
   const field = (v: unknown, withId: boolean) => {
@@ -204,14 +249,18 @@ export function validateDeviceOriginRow(raw: unknown, display: OriginDisplaySett
   if (!m || !h || !mo || !(r.recorded === true || r.recorded === false || r.recorded === null)) return null;
   const reasons: ReadonlySet<string> = new Set(['not-recorded', 'other-machine', 'not-found', 'not-retained', 'lookup-timeout', 'lookup-failed', 'ambiguous', 'unlinked']);
   if (r.recorded !== true && !(typeof r.reason === 'string' && reasons.has(r.reason))) return null;
-  return {
+  // A peer's kind is kept when it is a known value; its line is never passed on, only rebuilt here, because the
+  // display setting (and so the line) is this machine's.
+  const kind = r.recorded !== true ? 'unknown' : typeof r.kind === 'string' && KINDS.has(r.kind) ? r.kind as DeviceOriginKind : undefined;
+  return withLine({
     recorded: r.recorded as boolean | null, ...(r.recorded !== true ? { reason: r.reason as DeviceOriginReason } : {}),
     machine: { value: m.value as string | null, status: m.status as OriginEvidenceStatus },
     harness: { value: h.value as string | null, id: (h.id as string | null) ?? null, status: h.status as OriginEvidenceStatus },
     model: { value: mo.value as string | null, status: mo.status as OriginEvidenceStatus },
     // The display setting is this machine's, never the peer's.
     display: { ...display },
-  };
+    ...(kind ? { kind } : {}),
+  }, agentName);
 }
 
 /** The agent default display bits, read from a live config when one is available (spec §5). */
