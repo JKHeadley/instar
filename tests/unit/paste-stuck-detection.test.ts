@@ -212,22 +212,13 @@ describe('pasted text stuck pattern', () => {
 // ── rawInject paste delay ─────────────────────────────────────────────
 
 describe('rawInject paste delay', () => {
-  it('uses 0.5s delay (not 0.1s) for bracketed paste mode on claude-code', async () => {
-    // Source-code verification: the post-paste delay for the claude-code
-    // framework must be 0.5s (was 0.1s before the paste-stuck fix). The
-    // value now lives in a framework-aware ternary (codex-cli takes longer
-    // to commit a paste); assert against that ternary directly.
+  it('allows Claude Code 500 ms to commit a bracketed paste', () => {
     const source = fs.readFileSync(
       path.join(__dirname, '../../src/core/SessionManager.ts'),
       'utf-8'
     );
-
-    const ternaryMatch = source.match(
-      /postPasteDelaySec\s*=\s*framework\s*===\s*['"]codex-cli['"]\s*\?\s*['"](\d+\.?\d*)['"]\s*:\s*['"](\d+\.?\d*)['"]/
+    expect(source).toMatch(
+      /postPasteDelayMs\s*=\s*framework\s*===\s*['"]codex-cli['"]\s*\?\s*1500\s*:\s*500\s*;/
     );
-    expect(ternaryMatch).not.toBeNull();
-    // [2] is the claude-code branch (falsy side of the ternary).
-    expect(ternaryMatch![2]).toBe('0.5');
-    expect(ternaryMatch![2]).not.toBe('0.1');
   });
 });

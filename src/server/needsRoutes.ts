@@ -342,7 +342,11 @@ type ComposeMode = 'legacy' | 'filtered' | 'strict';
 /** Sources only schema 2 carries; their labels stay out of NEED_SOURCE_LABELS so schema 1 and team answers are unchanged. */
 const STRICT_SOURCE_LABELS: Record<string, string> = { 'action-approvals': 'actions waiting for your approval' };
 /** Sources whose own row flag `ownerAction: false` already proves agent work (the composer floor, before any provider). */
-const AGENT_WORK_FLAG_SOURCES = new Set(['workBoard', 'repos', 'context', 'health']);
+// accounts: a pool repair episode describes operations, not an authenticated request to this owner (#3887); the console
+// marks every sign-in row `ownerAction: false` and agents repair it.
+const AGENT_WORK_FLAG_SOURCES = new Set(['workBoard', 'repos', 'context', 'health', 'accounts']);
+/** The floor alone, for a grace copy: the row's own stored flag is a known negative, so it needs no fresh read. */
+const flaggedAgentWork = (source: string, row: Rec): boolean => AGENT_WORK_FLAG_SOURCES.has(source) && row.ownerAction === false;
 
 function page(answer: Composed, start: number): Composed {
   return { ...answer, items: answer.items.slice(start, start + NEEDS_MAX_ITEMS) };
@@ -421,7 +425,7 @@ function createFullComposer(deps: ComposerDeps): NeedsComposer {
 
   /** The provider's verdict for one source row, behind the composer's own agent-work floor. */
   const classify = async (it: NeedItem, row: Rec, source: string, request: Request | undefined, rows: ReadonlyArray<{ row: Rec; source: string }>, results?: OwnerNeedsSourceContext['results']): Promise<OwnerNeedsSourceResult> => {
-    if (AGENT_WORK_FLAG_SOURCES.has(source) && row.ownerAction === false) return undefined;
+    if (flaggedAgentWork(source, row)) return undefined;
     return deps.ownerCardCandidate!(it, request, { row, rows, ...(results ? { results } : {}) });
   };
 
@@ -455,8 +459,9 @@ function createFullComposer(deps: ComposerDeps): NeedsComposer {
       const rowKey = mode === 'strict' ? JSON.stringify([source, it.id]) : it.id;
       if (seen.has(rowKey)) continue;
       if (mode !== 'strict') { seen.add(rowKey); push(it); continue; }
-      // A failed source's last good row (grace copy): kept exactly as today with its link, never admitted or hidden.
-      if (grace) { keepAsToday(it, row, grace); continue; }
+      // A failed source's last good row (grace copy): kept exactly as today with its link, never admitted. Only the
+      // composer floor applies: a row its own source flagged as agent work stays hidden while that source is failing.
+      if (grace) { if (flaggedAgentWork(source, row)) { divertedRows.add(rowKey); continue; } keepAsToday(it, row, grace); continue; }
       // Only a shown row claims its key: a later copy of a held or hidden row is still decided on its own.
       let result: OwnerNeedsSourceResult;
       // A provider that cannot answer leaves the row as today: unsure never hides (§1).
@@ -585,6 +590,13 @@ function createFullComposer(deps: ComposerDeps): NeedsComposer {
         // A provider that cannot answer keeps the row as today and names its source as not checked.
         try { result = await classify(toItem(row, source), row, source, undefined, freshRows, builtResults); } catch { providerFailed.add(source); }
         if (result === undefined) hidden.add(`${source}#${index}`);
+      }
+      // A failed source's grace copy is never classified, but the floor still applies: a row its own source flagged as
+      // agent work does not come back to the owner while that source is failing.
+      for (const s of all) {
+        const id = s.id as string; const k = known[id];
+        if (surfaced.built.includes(id) || !AGENT_WORK_FLAG_SOURCES.has(id) || !k || !Array.isArray(k.rows)) continue;
+        (k.rows as Rec[]).forEach((r, index) => { if (flaggedAgentWork(id, r)) hidden.add(`${id}#${index}`); });
       }
       if (hidden.size) surfaced = N.surfacedNeeds(known, t, NEEDS_GRACE_MS, { raw: false, exclude: hidden }) as typeof surfaced;
     }

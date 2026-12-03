@@ -17,8 +17,10 @@ describe('recommended services wiring', () => {
   it('the server registers, enables, ingests and passes the ledger', () => {
     const server = read('src/commands/server.ts');
     expect(server).toContain('replicatedKindRegistry.register(RECOMMENDED_SERVICES_KIND_REGISTRATION)');
-    expect(server).toContain('recommendedServices: { enabled: true }');
-    expect(server).toContain('!!coherenceJournal && _stateSyncStoresBase?.recommendedServices?.enabled !== false');
+    const resolver = read('src/core/resolveStateSyncStores.ts');
+    expect(resolver).toContain('recommendedServices: { enabled: true }');
+    expect(resolver).toContain('!!coherenceJournal && _stateSyncStoresBase?.recommendedServices?.enabled !== false');
+    expect(server.slice(server.indexOf('= resolveFinalStateSyncStores({'), server.indexOf('});', server.indexOf('= resolveFinalStateSyncStores({')))).toContain('_stateSyncStoresBase, coherenceJournal, config');
     expect(server).toContain('Rows written while the journal was off');
     expect(server).toContain('ledger.setReplicating(_stateSyncStoresResolved?.recommendedServices?.enabled === true && config.multiMachine?.coherenceJournal?.replication?.enabled === true)');
     expect(server).toContain("kind === 'recommended-service-record'");

@@ -1,0 +1,173 @@
+{
+  "ts": "2026-11-29T09:42:13.218Z",
+  "slug": "project-roster-history",
+  "headCommit": "76d64722ae5b2661ed94755970015d0b9a12f00b",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "irreversibility: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator",
+    "migration / fleet-rollout surface: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator (fleet migration machinery)",
+    "new capability: new route (router.<verb>() added",
+    "new capability: new exported class / subsystem added"
+  ],
+  "belowFloor": true,
+  "files": 11,
+  "loc": 798,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "scripts/project-roster-compare.mjs",
+      "src/commands/server.ts",
+      "src/core/ChiefOfStaffLoop.ts",
+      "src/core/PostUpdateMigrator.ts",
+      "src/core/projectRosterCompare.ts",
+      "src/core/projectRosterHistory.ts",
+      "src/core/projectRosterJournal.ts",
+      "src/core/projectRosterLocal.ts",
+      "src/core/types.ts",
+      "src/data/awareness/project-roster-inventory.md",
+      "src/server/routes.ts"
+    ],
+    "addedLines": 747,
+    "deletedLines": 51
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Signal-only daily record behind an off-by-default switch, a read-only route and a local file; a revert removes it",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-11-29T09-39-59-410Z-project-roster-history-91a72de9.json",
+      "hash": "9281b0af7c30f0f355abbf18bf56f6a97244c51d",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/project-roster-history.md",
+      "hash": "b78ddfea6be6b74bca02f2c77c6833d2bae2798b",
+      "stagedHash": "b78ddfea6be6b74bca02f2c77c6833d2bae2798b"
+    },
+    "spec": null,
+    "template": "a33b7e354c2b936bb350305efddc4de1f6e1d658",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 60
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 169
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 165
+      },
+      "4. Signal vs authority compliance": {
+        "present": true,
+        "chars": 114
+      },
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 36
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 412
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 211
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 455
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 78
+      }
+    },
+    "secondPassStatus": "required-not-concurred",
+    "perFileLines": [
+      {
+        "path": "scripts/project-roster-compare.mjs",
+        "added": 77,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "1de53c9df15c02c6af4b25057f3b61b765703d6b"
+      },
+      {
+        "path": "src/commands/server.ts",
+        "added": 17,
+        "deleted": 0,
+        "baseBlob": "25baeeaf8926bb3ec421fb5d6f96a991bdd2e090",
+        "stagedBlob": "4e572d3a29007dd167f4fe510e511a45d30f265d"
+      },
+      {
+        "path": "src/core/ChiefOfStaffLoop.ts",
+        "added": 23,
+        "deleted": 1,
+        "baseBlob": "602209e80cf25812fc608c7435e0ec72b7b8d795",
+        "stagedBlob": "b42a2955877b5088545c71113a7448a4779fc3f3"
+      },
+      {
+        "path": "src/core/PostUpdateMigrator.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "17f615a4246e32e3eedae38f296a05608b14498a",
+        "stagedBlob": "638d5959c48db674b0583464cb169da1227b6ca5"
+      },
+      {
+        "path": "src/core/projectRosterCompare.ts",
+        "added": 70,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "f5dc24301981adf66cc65ef515ac9990df7f80d4"
+      },
+      {
+        "path": "src/core/projectRosterHistory.ts",
+        "added": 242,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "b75a5e8b6ff0ab31ea82eaec3993741125442c97"
+      },
+      {
+        "path": "src/core/projectRosterJournal.ts",
+        "added": 157,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "644855ae656765eac3ffd91d0b4eac9004972414"
+      },
+      {
+        "path": "src/core/projectRosterLocal.ts",
+        "added": 91,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "719d6321b852e6d04e4bed92ac95bbce538cafde"
+      },
+      {
+        "path": "src/core/types.ts",
+        "added": 2,
+        "deleted": 0,
+        "baseBlob": "464c026ec72c270dcf1134872676aa34bb698850",
+        "stagedBlob": "d34784748cd4024823ef5b01458cd7f4f887b4db"
+      },
+      {
+        "path": "src/data/awareness/project-roster-inventory.md",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "39b663e83077816cfdd95a890492c4992533e9a2",
+        "stagedBlob": "1cd2a42455113de59f1745e7b51e13008425243d"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 66,
+        "deleted": 48,
+        "baseBlob": "535c74814640d95d7388613456260d0ba12f7608",
+        "stagedBlob": "10678765ae3ae1889e8ba1f66ea73b1b52cf5b0c"
+      }
+    ]
+  }
+}

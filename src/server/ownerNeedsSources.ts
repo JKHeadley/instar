@@ -113,6 +113,9 @@ export function createOwnerNeedsSourceProvider(trust: TrustAccountPathRuntime | 
         return workBoardCandidate(svc, b.cardId) ?? OWNER_NEEDS_LEGACY;
       }
       case 'accounts':
+        // A pool repair episode describes operations, not an authenticated request to this owner (#3887): the console
+        // marks every sign-in row ownerAction false, and agents repair it. Adapter (c) stays for a row that is not so marked.
+        if (row?.ownerAction === false) return undefined;
         return accountsSignInCandidate(row, context, relogin);
       case 'trust-requests': {
         if (!trust || item.refs.length !== 1) return OWNER_NEEDS_LEGACY;

@@ -1,0 +1,130 @@
+{
+  "ts": "2026-11-29T07:29:46.447Z",
+  "slug": "project-roster-inventory",
+  "headCommit": "1604b3ed89fad291cd0f630bf800450d56513336",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "new capability: new route (router.<verb>() added"
+  ],
+  "belowFloor": true,
+  "files": 6,
+  "loc": 557,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/core/ChiefOfStaffLoop.ts",
+      "src/core/InitiativeTracker.ts",
+      "src/core/MultiMachineCoordinator.ts",
+      "src/core/projectRosterInventory.ts",
+      "src/data/awareness/project-roster-inventory.md",
+      "src/server/routes.ts"
+    ],
+    "addedLines": 555,
+    "deletedLines": 2
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Read-only master-bearer route plus read accessors; creates no state; a revert removes it",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-11-29T07-22-23-794Z-project-roster-inventory-5bcfaa2b.json",
+      "hash": "066345fcd26721be192d7f90029756218ef5f103",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/project-roster-inventory.md",
+      "hash": "40345a70bcb24bc09b4c2ec5c4b8499fba634c4d",
+      "stagedHash": "40345a70bcb24bc09b4c2ec5c4b8499fba634c4d"
+    },
+    "spec": null,
+    "template": "a33b7e354c2b936bb350305efddc4de1f6e1d658",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 162
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 254
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 112
+      },
+      "4. Signal vs authority compliance": {
+        "present": true,
+        "chars": 175
+      },
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 36
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 220
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 69
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 759
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 57
+      }
+    },
+    "secondPassStatus": "required-not-concurred",
+    "perFileLines": [
+      {
+        "path": "src/core/ChiefOfStaffLoop.ts",
+        "added": 33,
+        "deleted": 0,
+        "baseBlob": "735a476795e03b86a940c6528e0a35fb409a326c",
+        "stagedBlob": "602209e80cf25812fc608c7435e0ec72b7b8d795"
+      },
+      {
+        "path": "src/core/InitiativeTracker.ts",
+        "added": 41,
+        "deleted": 2,
+        "baseBlob": "f2f760b3517d065a2fe5fbc0c9398b0975587351",
+        "stagedBlob": "c608b6e1c7f87e5ede43baca083b20644fae4c39"
+      },
+      {
+        "path": "src/core/MultiMachineCoordinator.ts",
+        "added": 9,
+        "deleted": 0,
+        "baseBlob": "eb0535ced63291a294a73e23b40aafbab10570dd",
+        "stagedBlob": "7dd6622b6298291ce930735214227670c12a4807"
+      },
+      {
+        "path": "src/core/projectRosterInventory.ts",
+        "added": 339,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "0cf16c419d9f3b0b2c754e582951cbfcc0b0a9f7"
+      },
+      {
+        "path": "src/data/awareness/project-roster-inventory.md",
+        "added": 4,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "39b663e83077816cfdd95a890492c4992533e9a2"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 129,
+        "deleted": 0,
+        "baseBlob": "7c3720eb3757413e112f2f8236ac84a9f4b3ba58",
+        "stagedBlob": "535c74814640d95d7388613456260d0ba12f7608"
+      }
+    ]
+  }
+}

@@ -63,7 +63,7 @@ export interface WaitCardsSyncInput {
 
 export interface WaitCardsSyncResult { opened: string[]; edited: string[]; reopened: string[]; closed: string[]; skipped: Array<{ cardId: string; reason: string }> }
 
-interface SourceRec { ref: string; hlc: HlcTimestamp; kind: 'check' | 'lifecycle'; at: string; verdict?: CosVerdict; event?: string; by?: string; bindingHlc?: HlcTimestamp; note?: string; askId?: string; complete?: boolean; effective?: boolean }
+interface SourceRec { ref: string; hlc: HlcTimestamp; kind: 'check' | 'lifecycle'; at: string; verdict?: CosVerdict; event?: string; by?: string; bindingHlc?: HlcTimestamp; note?: string; askId?: string; complete?: boolean; effective?: boolean; waitFacet?: string }
 
 /**
  * Every Chief of Staff record per project that can open or clear a wait, oldest first by HLC, from one pass over
@@ -75,7 +75,7 @@ function sourcesByProject(union: UnionEntry[]): Map<string, SourceRec[]> {
     const d = e.data;
     if (typeof d.conversationKey !== 'string' || typeof d.recordKey !== 'string' || !isHlc(d.hlc)) continue;
     let rec: (SourceRec & { ck: string }) | null = null;
-    if (d.recordType === 'check-event') rec = { ck: d.conversationKey, ref: d.recordKey, hlc: d.hlc, kind: 'check', at: String(d.at ?? ''), verdict: d.verdict as CosVerdict, note: typeof d.note === 'string' ? d.note : undefined };
+    if (d.recordType === 'check-event') rec = { ck: d.conversationKey, ref: d.recordKey, hlc: d.hlc, kind: 'check', at: String(d.at ?? ''), verdict: d.verdict as CosVerdict, note: typeof d.note === 'string' ? d.note : undefined, ...(typeof d.waitFacet === 'string' ? { waitFacet: d.waitFacet } : {}) };
     else if (d.recordType === 'binding-lifecycle') rec = { ck: d.conversationKey, ref: d.recordKey, hlc: d.hlc, kind: 'lifecycle', at: String(d.at ?? ''), event: String(d.event ?? ''), by: String(d.by ?? ''), ...(isHlc(d.bindingHlc) ? { bindingHlc: d.bindingHlc } : {}),
       ...(typeof d.askId === 'string' ? { askId: d.askId } : {}), complete: typeof d.who === 'string' && typeof d.quote === 'string' && typeof d.messageRef === 'string' && /^\d{4}-\d{2}-\d{2}T/.test(String(d.at ?? '')) };
     if (!rec) continue;
@@ -109,7 +109,9 @@ function isHlc(v: unknown): v is HlcTimestamp {
  * owner pause written by the owner's own tap; a close of the CURRENT binding (an older binding's close does not count).
  */
 function clears(s: SourceRec, bindingHlc: HlcTimestamp | null): boolean {
-  if (s.kind === 'check') return !!s.verdict && s.verdict !== 'waiting-on-user' && s.verdict !== 'unknown';
+  // A check that carries a Project Momentum wait facet (s12 §1) says `moving` only because every step is waiting: it
+  // never clears a wait card (an owner wait is still owed, whatever the facet's verdict word).
+  if (s.kind === 'check') return !s.waitFacet && !!s.verdict && s.verdict !== 'waiting-on-user' && s.verdict !== 'unknown';
   if (s.event === 'owner-pause') return s.effective === true;
   if (s.event === 'closed' || s.event === 'owner-ask-completed') return !!bindingHlc && !!s.bindingHlc && compareHlc(s.bindingHlc, bindingHlc) === 0;
   return false;

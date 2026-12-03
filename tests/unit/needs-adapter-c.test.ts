@@ -185,122 +185,73 @@ describe('adapter (c): an independent sign-in reason, and an incomplete pool vie
   });
 });
 
-describe('adapter (c) through the real composer', () => {
-  it('schema 2 admits the one phone sign-in with its template, steps and typed detail; the row id is today\'s key', async () => {
-    const answer = await compose(() => reads([ep()]), 'v2').serve();
-    const rows = accountRows(answer.items);
-    expect(rows).toHaveLength(1);
-    expect(rows[0]).toMatchObject({ id: 'need:account:luna::m1', presentation: 'subscription-signin-phone', template: 'subscription-signin-phone',
-      title: 'Approve the sign-in on your phone', why: 'Only you can approve this sign-in.', ownerAction: 'physical',
-      detail: { account: 'luna@x.io', machine: 'Mac Studio' },
-      action: { kind: 'instructions', steps: [...OWNER_NEEDS_INSTRUCTION_TEMPLATES['subscription-signin-phone']] } });
-    expect(rows[0].legacy).toBeUndefined();
-    expect(Object.keys(rows[0].action)).toEqual(['kind', 'steps']);
-  });
+// Main #3887: a pool repair episode describes operations, not an authenticated request to this owner. The console marks
+// every sign-in row `ownerAction: false`, and the composer floor hides it from the owner on both schemas, before any
+// provider runs. Adapter (c) above stays built and tested directly; while the console marks every row, no composed
+// row reaches it. Agents repair sign-ins; a step only the owner's phone can do needs its own route, not this list.
+const SCENARIOS: Array<[string, () => Record<string, NeedsSelfRead>, number]> = [
+  ['one phone wait', () => reads([ep()]), 1],
+  ['two concurrent phone waits', () => reads([ep(), ep({ id: 'ep-sol-m1', accountId: 'sol' })], [acct('luna', 'luna@x.io'), acct('sol', 'sol@x.io')]), 2],
+  ['a different failure class', () => reads([ep({ failureClass: 'captcha' })]), 1],
+  ['a lost login with a repair still driving the browser', () => reads([ep({ state: 'browser-driving', failureClass: null })],
+    [{ ...acct('luna', 'luna@x.io'), status: 'active', identityDrifted: true, identityDrift: { actualAccountId: 'missing-local-login', repairState: 'owner-relogin-required', detectedAt: iso(-30) } }]), 1],
+  ['a phone wait on a benched device', () => ({ ...reads([ep()]), [RELOGIN]: { status: 200, body: { enabled: true, scope: 'pool', episodes: [{ ...ep(), updatedAt: iso(-1), mode: 'approval' }],
+    blockers: [{ accountId: 'luna', machineId: 'm1', reason: 'device-limit-benched' }], pool: POOL_OK } } }), 1],
+  ['a peer that did not answer', () => ({ ...reads([ep()]), [RELOGIN]: { status: 200, body: { enabled: true, scope: 'pool', episodes: [{ ...ep(), updatedAt: iso(-1), mode: 'approval' }], blockers: [], pool: { ...POOL_OK, failed: [{ machineId: 'm2', error: 'timeout' }] } } } }), 1],
+  ['a machine whose blockers could not be read', () => ({ ...reads([ep()]), [RELOGIN]: { status: 200, body: { enabled: true, scope: 'pool', episodes: [{ ...ep(), updatedAt: iso(-1), mode: 'approval' }],
+    blockers: [], pool: { ...POOL_OK, blockersUnknown: ['m1'] } } } }), 1],
+];
 
-  it('schema 1 keeps the row exactly as the gate-off list has it', async () => {
-    const off = await compose(() => reads([ep()]), null).serve();
-    const on = await compose(() => reads([ep()]), 'v1').serve();
-    expect(accountRows(on.items)).toEqual(accountRows(off.items));
-    expect(accountRows(off.items)).toHaveLength(1);
-    expect(accountRows(off.items)[0].action).toEqual({ kind: 'href', href: '#/capacity/accounts?s=needs' });
-  });
+describe('owner view: every sign-in repair row is agent work (main #3887), through the real composer', () => {
+  for (const [name, over, n] of SCENARIOS) {
+    it(`${name}: the gate-off list shows it with its link; the owner view hides it on both schemas`, async () => {
+      const off = accountRows((await compose(over, null).serve()).items);
+      expect(off).toHaveLength(n);
+      for (const r of off) expect(r.action).toEqual({ kind: 'href', href: '#/capacity/accounts?s=needs' });
+      for (const production of [true, false]) {
+        expect(accountRows((await compose(over, 'v1', AGREES, production).serve()).items)).toEqual([]);
+        const v2 = await compose(over, 'v2', AGREES, production).serve();
+        expect(accountRows(v2.items)).toEqual([]);
+        expect(v2.divertedCount).toBeGreaterThanOrEqual(n);
+      }
+    });
+  }
 
-  it('two concurrent episodes: both rows stay as today, with their links', async () => {
-    const both = () => reads([ep(), ep({ id: 'ep-sol-m1', accountId: 'sol' })], [acct('luna', 'luna@x.io'), acct('sol', 'sol@x.io')]);
-    const rows = accountRows((await compose(both, 'v2').serve()).items);
-    expect(rows).toHaveLength(2);
-    for (const r of rows) expect(r).toMatchObject({ legacy: true, parser: 'legacy-v1', action: { kind: 'href', href: '#/capacity/accounts?s=needs' } });
-  });
-
-  it('a different failure class stays as today', async () => {
-    const rows = accountRows((await compose(() => reads([ep({ failureClass: 'captcha' })]), 'v2').serve()).items);
-    expect(rows).toHaveLength(1);
-    expect(rows[0]).toMatchObject({ legacy: true, action: { kind: 'href' } });
-  });
-
-  it('automatic repair produces no row on either schema', async () => {
-    for (const contract of ['v1', 'v2'] as const) {
-      expect(accountRows((await compose(() => reads([ep({ state: 'browser-driving', failureClass: null })]), contract).serve()).items)).toHaveLength(0);
-    }
-  });
-
-  it('every serve re-reads the relogin record; the row retires when the episode leaves waiting-operator-only', async () => {
-    let episodes = [ep()];
-    const c = compose(() => reads(episodes), 'v2');
-    expect(accountRows((await c.serve()).items)[0]?.presentation).toBe('subscription-signin-phone');
-    episodes = [ep({ state: 'succeeded', failureClass: null })];
+  it('automatic repair produces no row on either schema, and every serve re-reads the relogin record', async () => {
+    const c = compose(() => reads([ep({ state: 'browser-driving', failureClass: null })]), 'v2');
+    expect(accountRows((await c.serve()).items)).toHaveLength(0);
     expect(accountRows((await c.serve()).items)).toHaveLength(0);
     expect(c.count[RELOGIN]).toBe(2);
+    expect(accountRows((await compose(() => reads([ep({ state: 'browser-driving', failureClass: null })]), 'v1').serve()).items)).toHaveLength(0);
   });
 
-  it('resolved between the pooled read and admission: the live record retires the row', async () => {
-    const rows = accountRows((await compose(() => reads([ep()]), 'v2', liveStore({ 'ep-luna-m1': { state: 'succeeded' } })).serve()).items);
-    expect(rows).toHaveLength(0);
-    // Failed meanwhile: still an ask (a retry), kept as today, never hidden.
-    const kept = accountRows((await compose(() => reads([ep()]), 'v2', liveStore({ 'ep-luna-m1': { state: 'failed' } })).serve()).items);
-    expect(kept).toHaveLength(1);
-    expect(kept[0]).toMatchObject({ legacy: true, action: { kind: 'href' } });
-  });
-
-  it('no live store on this machine: the row stays as today with its link, never dropped (Codex round 5)', async () => {
-    const off = accountRows((await compose(() => reads([ep()]), null).serve()).items);
-    for (const store of [null, { get: () => { throw new Error('closed'); } } as ReloginRecordReader]) {
-      const v2 = accountRows((await compose(() => reads([ep()]), 'v2', store).serve()).items);
-      expect(v2).toHaveLength(1);
-      expect(v2[0]).toMatchObject({ legacy: true, parser: 'legacy-v1', action: off[0].action });
-    }
-  });
-
-  // Piece 1's schema 2 behaviour for every source (composed fresh, no grace copy): the failed source is named as not
-  // checked, so the list is incomplete, never "nothing waiting". Raised with Design Standards (Codex round 3).
-  it('a failed relogin read names the source; schema 2 composes fresh, so it has no rows to admit', async () => {
+  it('a failed relogin read names the source as not checked; schema 2 composes fresh, so no row comes back', async () => {
     const broken = () => ({ ...reads([ep()]), [RELOGIN]: { status: 500, body: null } });
     const answer = await compose(broken, 'v2').serve();
     expect(accountRows(answer.items)).toHaveLength(0);
     expect(answer.couldNotCheck).toContain('accounts and sign-ins');
   });
 
-  it('schema 1 grace copy: the retained row stays, and the provider never sees a result from the failed read', async () => {
-    let failing = false;
-    const seen: Array<unknown> = [];
-    const inner = createOwnerNeedsSourceProvider(null, undefined, () => null);
-    const provider: typeof inner = (item, req, context) => { if (item.source === 'accounts') seen.push(context?.results?.accounts); return inner(item, req, context); };
-    const r = reader(() => (failing ? { ...reads([ep()]), [RELOGIN]: { status: 500, body: null } } : reads([ep()])));
-    const c = createNeedsComposer({ read: r.read, consoleDir: CONSOLE, agentName: () => 'Echo', machineId: () => 'm1', now: () => NOW, ownerCardCandidate: provider });
-    expect(accountRows((await c.owner(undefined, 'v1')).items)).toHaveLength(1);
-    expect(seen.at(-1)).toBeTruthy();
-    failing = true; seen.length = 0;
-    const second = await c.owner(undefined, 'v1');
-    expect(accountRows(second.items)).toHaveLength(1); // the grace copy, as today
-    expect(second.couldNotCheck).toContain('accounts and sign-ins');
-    expect(seen).toEqual([]); // a grace copy is never classified
-  });
-
-  it('a lost login with a repair still driving the browser: the real ask stays as today on both schemas', async () => {
-    const drift = () => reads([ep({ state: 'browser-driving', failureClass: null })],
-      [{ ...acct('luna', 'luna@x.io'), status: 'active', identityDrifted: true, identityDrift: { actualAccountId: 'missing-local-login', repairState: 'owner-relogin-required', detectedAt: iso(-30) } }]);
-    const off = accountRows((await compose(drift, null).serve()).items);
-    expect(off).toHaveLength(1);
-    expect(accountRows((await compose(drift, 'v1').serve()).items)).toEqual(off);
-    const v2 = accountRows((await compose(drift, 'v2').serve()).items);
-    expect(v2).toHaveLength(1);
-    expect(v2[0]).toMatchObject({ legacy: true, action: off[0].action });
-  });
-
-  it('a phone wait on a benched device stays as today', async () => {
-    const benched = () => ({ ...reads([ep()]), [RELOGIN]: { status: 200, body: { enabled: true, scope: 'pool', episodes: [{ ...ep(), updatedAt: iso(-1), mode: 'approval' }],
-      blockers: [{ accountId: 'luna', machineId: 'm1', reason: 'device-limit-benched' }], pool: POOL_OK } } });
-    const v2 = accountRows((await compose(benched, 'v2').serve()).items);
-    expect(v2).toHaveLength(1);
-    expect(v2[0]).toMatchObject({ legacy: true });
-  });
-
-  it('a peer that did not answer: the one visible prompt stays as today', async () => {
-    const partial = () => ({ ...reads([ep()]), [RELOGIN]: { status: 200, body: { enabled: true, scope: 'pool', episodes: [{ ...ep(), updatedAt: iso(-1), mode: 'approval' }], blockers: [], pool: { ...POOL_OK, failed: [{ machineId: 'm2', error: 'timeout' }] } } } });
-    const v2 = accountRows((await compose(partial, 'v2').serve()).items);
-    expect(v2).toHaveLength(1);
-    expect(v2[0]).toMatchObject({ legacy: true });
+  it('a grace copy of a flagged row stays hidden on both schemas while the source is failing, and is never classified', async () => {
+    for (const contract of ['v1', 'v2'] as const) {
+      let failing = false;
+      const seen: Array<unknown> = [];
+      const inner = createOwnerNeedsSourceProvider(null, undefined, () => null);
+      const provider: typeof inner = (item, req, context) => { if (item.source === 'accounts') seen.push(context?.results?.accounts); return inner(item, req, context); };
+      const r = reader(() => (failing ? { ...reads([ep()]), [RELOGIN]: { status: 500, body: null } } : reads([ep()])));
+      const c = createNeedsComposer({ read: r.read, consoleDir: CONSOLE, agentName: () => 'Echo', machineId: () => 'm1', now: () => NOW, ownerCardCandidate: provider });
+      expect(accountRows((await c.owner(undefined, contract)).items)).toHaveLength(0);
+      failing = true; seen.length = 0;
+      const second = await c.owner(undefined, contract);
+      expect(accountRows(second.items)).toHaveLength(0);
+      expect(second.couldNotCheck).toContain('accounts and sign-ins');
+      expect(seen).toEqual([]);
+      // The gate-off list keeps its grace copy exactly as before.
+      const off = createNeedsComposer({ read: r.read, consoleDir: CONSOLE, agentName: () => 'Echo', machineId: () => 'm1', now: () => NOW });
+      failing = false; await off.owner(undefined, 'v1');
+      failing = true;
+      expect(accountRows((await off.owner(undefined, 'v1')).items)).toHaveLength(1);
+    }
   });
 });
 
@@ -314,27 +265,18 @@ describe('console strip: the owner can match the prompt', () => {
 });
 
 describe('production: phone-confirmation admission is held (design question for Machine Stewardship, Codex round 2)', () => {
-  it('the shipped provider keeps the one phone wait as today, with its link, on both schemas', async () => {
+  it('the shipped candidate keeps the one phone wait as today when called directly', () => {
     expect(SUBSCRIPTION_SIGNIN_PHONE_ADMISSION_HELD).toBe(true);
     expect(productionCandidate(row(), ctxWith(row(), [ep()]) as never)).toBe(OWNER_NEEDS_LEGACY);
-    const off = accountRows((await compose(() => reads([ep()]), null).serve()).items);
-    const v2 = accountRows((await compose(() => reads([ep()]), 'v2', AGREES, true).serve()).items);
-    expect(v2).toHaveLength(1);
-    expect(v2[0]).toMatchObject({ legacy: true, parser: 'legacy-v1', action: off[0].action });
-    expect(accountRows((await compose(() => reads([ep()]), 'v1', AGREES, true).serve()).items)).toEqual(off);
   });
 
-  it('the shipped provider still hides automatic repair on a row with no other reason to sign in', () => {
+  it('the shipped provider hides a row the console flagged as agent work, whatever its episode', () => {
+    const provider = createOwnerNeedsSourceProvider(null, undefined, () => AGREES);
+    const flagged = { ...row(), ownerAction: false };
+    expect(provider({ source: 'accounts' } as never, undefined, ctxWith(flagged, [ep()]) as never)).toBeUndefined();
+  });
+
+  it('the shipped candidate still hides automatic repair on a row with no other reason to sign in', () => {
     expect(productionCandidate(row(), ctxWith(row(), [ep({ state: 'browser-driving', failureClass: null })]) as never)).toBeUndefined();
-  });
-});
-
-describe('unread blockers leave the sign-in reason unknown (Codex round 2)', () => {
-  it('a machine whose blockers could not be read keeps its phone-wait row as today', async () => {
-    const unread = () => ({ ...reads([ep()]), [RELOGIN]: { status: 200, body: { enabled: true, scope: 'pool', episodes: [{ ...ep(), updatedAt: iso(-1), mode: 'approval' }],
-      blockers: [], pool: { ...POOL_OK, blockersUnknown: ['m1'] } } } });
-    const v2 = accountRows((await compose(unread, 'v2').serve()).items);
-    expect(v2).toHaveLength(1);
-    expect(v2[0]).toMatchObject({ legacy: true });
   });
 });
