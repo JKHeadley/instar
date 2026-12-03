@@ -1,0 +1,12 @@
+{
+  "generatedAt": "2026-12-03T06:35:18.374Z",
+  "slug": "profile-mobile-confirmation",
+  "carriers": {
+    "CMT-2657": {
+      "status": "pending",
+      "owner": "agent",
+      "blockedOn": "none",
+      "excerpt": "I will implement shared proposal authority, owner-epoch fencing, durable reply receipts and a two-machine proof in the second pull request after the wording fix merges. I will give the Chief of Staff an hour-by-hour schedule Thursday at 10:00 Pacific."
+    }
+  }
+}

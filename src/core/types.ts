@@ -4576,6 +4576,8 @@ export interface InstarConfig {
     spawnFailureBreakerThreshold?: number;
     /** §8 'switch now' confirmation validity window, ms (default 300000). */
     switchNowConfirmTtlMs?: number;
+    /** Identified owner profile proposal lifetime, ms (default 1800000). */
+    proposalConfirmTtlMs?: number;
     /**
      * Optional per-topic config-default profiles (§5.2); keys use the §10.5
      * conversation-key scheme (numeric topic id, or `slack:<channel>[:<thread>]`).

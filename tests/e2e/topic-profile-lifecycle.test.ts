@@ -38,6 +38,7 @@ import { TopicProfileStore } from '../../src/core/TopicProfileStore.js';
 import { TopicProfileResolver } from '../../src/core/TopicProfileResolver.js';
 import { TopicProfileWriteSurface } from '../../src/core/topicProfileWriteSurface.js';
 import { ProfileConfirmSlots } from '../../src/core/topicProfileIngress.js';
+import { handleProfileProposalReply } from '../../src/core/handleProfileProposalReply.js';
 import { resolveDevAgentGate } from '../../src/core/devAgentGate.js';
 import { createMockSessionManager } from '../helpers/setup.js';
 import type { InstarConfig } from '../../src/core/types.js';
@@ -53,6 +54,8 @@ describe('Topic Profile E2E lifecycle', () => {
   let app: ReturnType<AgentServer['getApp']>;
   let respawns: string[];
   let config: InstarConfig;
+  let confirmSlots: ProfileConfirmSlots;
+  let surface: TopicProfileWriteSurface;
 
   beforeAll(() => {
     tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'topic-profile-e2e-'));
@@ -91,9 +94,9 @@ describe('Topic Profile E2E lifecycle', () => {
       frameworkBinaryPath: (framework) => framework === 'codex-cli' ? process.execPath : null,
       codexModelSupported: () => true,
     });
-    const confirmSlots = new ProfileConfirmSlots({ ttlMs: () => 300_000 });
+    confirmSlots = new ProfileConfirmSlots({ ttlMs: () => 300_000, proposalTtlMs: () => 1_800_000 });
     respawns = [];
-    const surface = new TopicProfileWriteSurface({
+    surface = new TopicProfileWriteSurface({
       store,
       resolver,
       // Production regime resolution verbatim: enabled rides the dev-agent dark
@@ -136,6 +139,31 @@ describe('Topic Profile E2E lifecycle', () => {
     expect(res.status).toBe(200);
     expect(res.body.resolved.framework).toBe('claude-code');
     expect(res.body.pin).toBeNull();
+  });
+
+  it('accepts a capitalized phone reply through the booted profile bundle and persists the change', async () => {
+    const target = 19999;
+    server.getTopicOperatorStore()?.setAuthenticatedOperator(
+      target, { platform: 'telegram', uid: '7812716706', displayName: 'Justin' },
+      { kind: 'authenticated-inbound', ingress: 'telegram-polling', authorization: 'telegram-is-authorized-sender', senderUid: '7812716706', messageId: 'tg-profile-phone-e2e' },
+    );
+    const rendered = surface.renderProposalEcho(target, { framework: 'codex-cli' }, 'Phone Test');
+    expect(rendered.ok).toBe(true);
+    if (!rendered.ok) return;
+    const sent = confirmSlots.proposals.begin(String(target), String(target), rendered.patch, rendered.echo, 'standalone');
+    expect(sent.ok).toBe(true);
+    if (!sent.ok) return;
+    confirmSlots.proposals.complete(String(target), sent.request.id, sent.attemptId, 100);
+    const outcome = await handleProfileProposalReply({
+      requests: confirmSlots.proposals, surface, source: String(target), text: 'Yes',
+      messageId: 101, replyTo: 100, forwarded: false,
+      principal: { kind: 'operator', platform: 'telegram', uid: '7812716706' },
+      eligible: () => true, placement: () => 'standalone', name: () => 'Phone Test',
+    });
+    expect(outcome.result?.ok, JSON.stringify(outcome)).toBe(true);
+    const read = await request(app).get(`/topic-profile/${target}`).set(auth());
+    expect(read.status).toBe(200);
+    expect(read.body.pin.framework).toBe('codex-cli');
   });
 
   // ── Phase 2: write → read → durable persistence over the live server ──

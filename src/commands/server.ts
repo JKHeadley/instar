@@ -6,6 +6,7 @@ import {ConversationGraphDelegationManager} from '../server/ConversationGraphDel
 import { crossTopicEligible, applyCrossTopicConfirm, safeConversationName } from '../core/topicCreationProvenance.js';
 import { profileProposalPlacement } from '../core/profileProposalPlacement.js';
 import { handleAndAcknowledgeProfileProposalReply, profileProposalConversationContext } from '../core/handleProfileProposalReply.js';
+import { isExactProfileApproval } from '../core/ProfileProposalRequests.js';
 import { TeamConfinement } from '../users/TeamConfinement.js';
 import { ALWAYS_AVAILABLE_REFUSAL, daemonRunsAgent } from '../core/alwaysAvailable.js';
 import { boundedHead, boundedTail, BOUNDED_INPUT_MIN_CHARS } from '../core/boundedInput.js';
@@ -2882,7 +2883,7 @@ async function handleTopicProfileIngress(
   const rawReply = msg.metadata?.replyToMessageId;
   const replyTo = typeof rawReply === 'number' && Number.isSafeInteger(rawReply) && rawReply > 0 ? rawReply : null;
   if (slots && !forwarded) {
-    if (text.trim() === 'yes' && replyTo !== null && messageId !== null) {
+    if (isExactProfileApproval(text) && replyTo !== null && messageId !== null) {
       const result = await handleAndAcknowledgeProfileProposalReply({
         requests: slots.proposals, surface, source, text, messageId, replyTo, forwarded,
         principal: { kind: 'operator', platform: 'telegram', uid: String(telegramUserId) },
@@ -8632,6 +8633,7 @@ export async function startServer(options: StartOptions): Promise<void> {
             enabled?: boolean;
             dryRun?: boolean;
             switchNowConfirmTtlMs?: number;
+            proposalConfirmTtlMs?: number;
             defaults?: Record<string, { model?: string; thinkingMode?: string; effort?: string }>;
             groupDefaults?: { issues?: { framework?: IntelligenceFramework; model?: string } };
           };
@@ -8711,6 +8713,7 @@ export async function startServer(options: StartOptions): Promise<void> {
         };
         _topicProfileConfirmSlots = new ProfileConfirmSlots({
           ttlMs: () => topicProfilesCfg?.switchNowConfirmTtlMs ?? 300_000,
+          proposalTtlMs: () => topicProfilesCfg?.proposalConfirmTtlMs ?? 1_800_000,
           audit: (event) => { appendTopicProfileAudit(config.stateDir, event); },
         });
         _topicProfileWriteSurface = new TopicProfileWriteSurface({
