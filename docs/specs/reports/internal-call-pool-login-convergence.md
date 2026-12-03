@@ -150,7 +150,7 @@ above are design judgments with stated fallbacks. The spec has no open questions
 never has to stop and ask. It is ready for the Chief's approval of the text. PR C's build started on the Chief's direction
 approval (18ae6310); it opens Fri 4 Dec 12:00 PT if a test lane is free by Fri 08:00, else 18:00 PT.
 
-related-work-review-sha256: 655186a40b303a30d69eee7e7dfbd0afee85ff266cf5193a618dff00601ddde8
+related-work-review-sha256: 7e352e72b1545f666230323ee89d15a27516b708da13a1b28442becf706faa81
 
 ### Build-time measurement (3 Dec 2026, Laptop, claude 2.1.336)
 
@@ -163,3 +163,7 @@ read when `CLAUDE_CONFIG_DIR` is set; the cwd's only with the `project` source),
 with a positive control like the others. `LEAKING_HOME_INPUTS` and `UNPROVEN_HOME_INPUTS` are both
 empty. The second-pass reviewer (PR C, 3 Dec) raised the gap between the spec's five inputs and the
 first gate's three; both missing inputs are now in the gate and proven.
+
+### Approval (3 Dec 2026, 14:16 PT)
+
+The Chief of Staff approved PR C to build (message f172ff73, read at 21c789cbee) with three text corrections that change no design: the two switch states stated once (inherited home removed with the switch on; today's login, still locked down and stripped, with it off), one sentence for a key-only agent with the switch off (sign-in token, never a metered key, with a unit test), and three small consistency fixes (fleet-flip criterion names all three calls; the marker is set at three call sites; 18 frontloaded decisions). PR B is not approved: the Chief's points 4 and 5 go to Identity first.

@@ -2,19 +2,19 @@
 title: "The server's own Claude calls — prompt transport, environment, and a pool-managed login"
 slug: "internal-call-pool-login"
 author: "echo (Subscription Management)"
-status: "converged v15 (six rounds, Tier 2 cap; Chief 18ae6310, Identity a8b33425 and the fresh post-round review folded)"
+status: "approved for PR C (Chief f172ff73, 3 Dec); converged v16 (six rounds, Tier 2 cap; Chief 18ae6310, Identity a8b33425/e98ca495, the fresh post-round review and the Chief's three text corrections folded); PR B held on Identity points 4 and 5"
 parent-principle: "No Silent Degradation to Brittle Fallback"
 eli16-overview: "docs/specs/internal-call-pool-login.eli16.md"
 collaborators: "Engine (alert path, PR #4154), Identity (environment names, login order, isolation), Machine Stewardship (overrides to retire), Layered Summaries (FoldAudit proof)"
 origin: "Chief of Staff decision f613b48d (2026-11-29), option A made a real Instar fix; CMT-2088"
-review-convergence: "2026-12-03T22:10:24.596Z"
+review-convergence: "2026-12-03T22:15:59.129Z"
 review-iterations: 6
-review-completed-at: "2026-12-03T22:10:24.596Z"
+review-completed-at: "2026-12-03T22:15:59.129Z"
 review-report: "docs/specs/reports/internal-call-pool-login-convergence.md"
-related-work-review-sha256: 655186a40b303a30d69eee7e7dfbd0afee85ff266cf5193a618dff00601ddde8
+related-work-review-sha256: 7e352e72b1545f666230323ee89d15a27516b708da13a1b28442becf706faa81
 cross-model-review: "codex-cli:gpt-6.2-astra (gemini-cli degraded: error all rounds)"
 single-run-completable: true
-frontloaded-decisions: 17
+frontloaded-decisions: 18
 cheap-to-change-tags: 0
 contested-then-cleared: 3
 ---
@@ -281,8 +281,18 @@ only, keep named approved proxy routing."
   When every account is cooling down while the Mac reads locked, the reason is `mac-locked`. "Cannot bypass
   quota or drain" is this predicate: a walled account is never chosen. When CMT-2091's swap line
   ships, it joins the wrapper.
-- **The inherited `CLAUDE_CONFIG_DIR` is always removed** on the FoldAudit path before the selected
-  one is set, so the stopgap or a default login never serves a FoldAudit call.
+- **The inherited `CLAUDE_CONFIG_DIR` and the switch, stated once.** With the switch ON, the
+  inherited home is removed before the selected one is set, so the stopgap or a default login never
+  serves one of the three calls. With the switch OFF (the rollback, and the fleet default until
+  graduation) the three calls use today's login choice, which is today's behaviour: still locked
+  down, still stripped of the never-inherited names (Chief f172ff73, 3 Dec: accepted for the staged
+  rollout). A key-only agent with the switch off runs them on its configured subscription sign-in
+  token (`CLAUDE_CODE_OAUTH_TOKEN`, injected by `applyClaudeChildAuth`), never on a metered key: the
+  allowlist drops `ANTHROPIC_API_KEY` before the off path adds anything back, and the off path adds
+  only the inherited home and the sign-in token. With neither a token nor a usable inherited login the
+  call fails at the CLI's auth check as today (`invalid`, no judge), still having spent nothing
+  metered. The unit test "with the resolver off, a key-only agent runs on the sign-in token, never a
+  metered key" holds this.
 - **No inherited fallback.** Identity allowed one if explicitly approved. With step 3 in place, any
   inherited home that is a usable pool account is already reachable, so a fallback would only add a
   way to use a login the pool does not vouch for. It is not built.
@@ -313,8 +323,9 @@ only, keep named approved proxy routing."
   in ConfigDefaults; in the "unprovable isolation" case the launch branch is not shipped at all (above).
 - **Staged default (maturation path):** the switch's inline default is true on development agents
   through the existing `resolveDevAgentGate(flag, config)` (an explicit setting wins; unset means on for development agents, off on the fleet). A follow-up one-line PR flips the fleet default once the
-  readback shows model-answered FoldAudit successes from pool sources on at least two development
-  machines over 48 h with no unresolved auth failure; that PR is due Wed 9 Dec with the widening spec
+  readback shows model-answered successes for each of the three fold calls from pool sources on at
+  least two development machines over 48 h with no unresolved auth failure (the graduation criterion
+  in the maturation plan); that PR is due Wed 9 Dec with the widening spec
   (CMT-2109).
 - **Rollback lever:** `sessions.internalCallLogin.enabled` (inline default per the staged default, read per call;
   `sessions` is already PATCH-able). Off returns the fold's three calls to today's login choice and
@@ -616,7 +627,7 @@ fixed-limits:
    room (no repair, no notice); an auth failure gets a cooldown, then the poller's re-read only (never `observeCliLoginExpired`); a
    repeat failure the pool did not confirm goes to #4154 and excludes the account; PR C builds the
    lock reader where the dev gate leaves it absent.
-8. Marker: a private `Symbol()` set at the audit call site.
+8. Marker: a private `Symbol()` set at the three call sites (audit, probe, grade), each tagged with its kind; a CI lint restricts who may import it.
 9. Probe calls: included (Identity a8b33425 via the Chief 311ea018, 3 Dec).
 9a. Breaker: a state-neutral `release()` for the two resolver errors; accepted reverse case: a
     breaker opened by inherited-login rate limits fails closed for FoldAudit until the widening step.
