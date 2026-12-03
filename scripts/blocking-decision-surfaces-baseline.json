@@ -116,8 +116,8 @@
     },
     {
       "path": "src/templates/hooks/session-start.sh",
-      "sha256": "6c76a9926404681de70912f3ff5b46bf977d02fa0c07cb5bc520ff3b16b3e830",
-      "reason": "injects startup context; exits open when config/port/health are unavailable"
+      "sha256": "87b5241c0822ac9c588f687e0bc41c105f8ebca85accdd9ca4b6100336005f70",
+      "reason": "injects startup context; best-effort authenticated scope-coherence reset on startup/clear only; exits open when config/port/health are unavailable"
     },
     {
       "path": "src/templates/hooks/skill-usage-telemetry.sh",

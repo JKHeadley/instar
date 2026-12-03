@@ -2,11 +2,13 @@
  * Integration test — Scope Coherence API routes.
  *
  * Tests the HTTP API for scope coherence tracking:
- * - GET /scope-coherence — current state
- * - POST /scope-coherence/record — record tool actions
- * - GET /scope-coherence/check — checkpoint trigger evaluation
- * - POST /scope-coherence/reset — reset state
+ * - GET /scope-coherence — machine summary, or per-session detail with ?sessionId=
+ * - POST /scope-coherence/record — record tool actions for one session
+ * - GET /scope-coherence/check — read-only checkpoint evaluation for one session
+ * - POST /scope-coherence/reset — reset one session (no machine-wide reset)
  * - GET /context/active-job — active job context
+ *
+ * Per session: docs/specs/scope-coherence-per-session.md.
  */
 
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
@@ -18,6 +20,10 @@ import {
 } from '../helpers/setup.js';
 import type { TempProject, MockSessionManager } from '../helpers/setup.js';
 import type { InstarConfig } from '../../src/core/types.js';
+import fs from 'node:fs';
+import path from 'node:path';
+import { sessionKey } from '../../src/core/scopeCoherenceRules.js';
+import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 
 describe('Scope Coherence API routes', () => {
   let project: TempProject;
@@ -52,6 +58,16 @@ describe('Scope Coherence API routes', () => {
       users: [],
     };
 
+    // An abandoned session, idle 3 days, seeded BEFORE start: the start-up sweep must remove it.
+    const localDir = path.join(project.stateDir, 'state', 'scope-coherence', 'local');
+    fs.mkdirSync(localDir, { recursive: true });
+    const stale = path.join(localDir, `${sessionKey('abandoned')}.json`);
+    fs.writeFileSync(stale, JSON.stringify({ version: 2, implementationDepth: 7, lastActivity: new Date().toISOString() }));
+    const old = new Date(Date.now() - 3 * 24 * 3600 * 1000);
+    fs.utimesSync(stale, old, old);
+
+    // This server's start-up sweep is under test, so opt in (the sweep is off under VITEST otherwise).
+    process.env.INSTAR_SCOPE_SWEEP_UNDER_TEST = '1';
     server = new AgentServer({
       config,
       sessionManager: mockSM as any,
@@ -63,102 +79,132 @@ describe('Scope Coherence API routes', () => {
   });
 
   afterAll(async () => {
+    delete process.env.INSTAR_SCOPE_SWEEP_UNDER_TEST;
     await server.stop();
     project.cleanup();
   });
 
   const auth = () => ({ Authorization: `Bearer ${AUTH_TOKEN}` });
 
+  const SID = 'route-session-A';
+  const record = (sid: unknown, toolName: string, toolInput: Record<string, unknown>) =>
+    request(app).post('/scope-coherence/record').set(auth()).send({ sessionId: sid, toolName, toolInput });
+
   describe('GET /scope-coherence', () => {
-    it('returns 200 with default state', async () => {
+    it('returns the machine summary shape without sessionId', async () => {
       const res = await request(app).get('/scope-coherence').set(auth());
       expect(res.status).toBe(200);
-      expect(res.body.implementationDepth).toBe(0);
-      expect(res.body.sessionDocsRead).toEqual([]);
+      expect(res.body).toMatchObject({ version: 2, scope: 'machine', resolver: 'local' });
+      expect(typeof res.body.truncated).toBe('boolean');
+      expect(res.body.counters).toHaveProperty('evictions');
+      expect(Array.isArray(res.body.sessions)).toBe(true);
+    });
+
+    it('returns exists:false defaults for an unknown session', async () => {
+      const res = await request(app).get('/scope-coherence').query({ sessionId: 'never-seen' }).set(auth());
+      expect(res.status).toBe(200);
+      expect(res.body).toMatchObject({ exists: false, implementationDepth: 0, sessionStart: null, resetAt: null, lastCheckpointPrompt: null, checkpointsDismissed: 0 });
+    });
+
+    it('rejects an over-length sessionId (1,025 bytes)', async () => {
+      const res = await request(app).get('/scope-coherence').query({ sessionId: 'x'.repeat(1025) }).set(auth());
+      expect(res.status).toBe(400);
+    });
+
+    it('rejects an array sessionId', async () => {
+      const res = await request(app).get('/scope-coherence?sessionId=a&sessionId=b').set(auth());
+      expect(res.status).toBe(400);
+    });
+
+    it('the start-up sweep removed the 3-day-idle session without any request', async () => {
+      const stale = path.join(project.stateDir, 'state', 'scope-coherence', 'local', `${sessionKey('abandoned')}.json`);
+      for (let i = 0; i < 40 && fs.existsSync(stale); i++) await new Promise(r => setTimeout(r, 50));
+      expect(fs.existsSync(stale)).toBe(false);
     });
   });
 
   describe('POST /scope-coherence/record', () => {
-    it('records an Edit action and increments depth', async () => {
-      // Reset first
-      await request(app).post('/scope-coherence/reset').set(auth());
-
-      const res = await request(app)
-        .post('/scope-coherence/record')
-        .set(auth())
-        .send({ toolName: 'Edit', toolInput: { file_path: 'src/app.ts' } });
-
+    it('records an Edit action and increments depth for that session only', async () => {
+      const res = await record(SID, 'Edit', { file_path: 'src/test.ts' });
       expect(res.status).toBe(200);
       expect(res.body.implementationDepth).toBe(1);
+      expect(res.body.exists).toBe(true);
+      const other = await request(app).get('/scope-coherence').query({ sessionId: 'route-session-B' }).set(auth());
+      expect(other.body.exists).toBe(false);
     });
 
     it('returns 400 when toolName is missing', async () => {
-      const res = await request(app)
-        .post('/scope-coherence/record')
-        .set(auth())
-        .send({ toolInput: {} });
-
+      const res = await request(app).post('/scope-coherence/record').set(auth()).send({ sessionId: SID, toolInput: {} });
       expect(res.status).toBe(400);
-      expect(res.body.error).toContain('toolName');
+    });
+
+    it('returns 400 without a sessionId, or with an object sessionId', async () => {
+      expect((await record(undefined, 'Edit', {})).status).toBe(400);
+      expect((await record({ a: 1 }, 'Edit', {})).status).toBe(400);
     });
 
     it('reduces depth when recording a scope doc Read', async () => {
-      // Reset and add some depth
-      await request(app).post('/scope-coherence/reset').set(auth());
-      for (let i = 0; i < 8; i++) {
-        await request(app)
-          .post('/scope-coherence/record')
-          .set(auth())
-          .send({ toolName: 'Edit', toolInput: { file_path: `src/f${i}.ts` } });
-      }
+      for (let i = 0; i < 12; i++) await record(SID, 'Edit', { file_path: `src/f${i}.ts` });
+      const res = await record(SID, 'Read', { file_path: 'docs/specs/MY-SPEC.md' });
+      expect(res.body.implementationDepth).toBe(3); // 13 - 10
+    });
 
-      // Read a spec
-      const res = await request(app)
-        .post('/scope-coherence/record')
-        .set(auth())
-        .send({ toolName: 'Read', toolInput: { file_path: 'docs/specs/MY_SPEC.md' } });
-
+    it('a document read for a session with no file writes nothing', async () => {
+      const res = await record('reader-only', 'Read', { file_path: 'docs/specs/MY-SPEC.md' });
       expect(res.status).toBe(200);
-      expect(res.body.implementationDepth).toBe(0); // max(0, 8-10)
-      expect(res.body.sessionDocsRead).toContain('docs/specs/MY_SPEC.md');
+      expect(res.body.exists).toBe(false);
     });
   });
 
   describe('GET /scope-coherence/check', () => {
     it('returns trigger=false when below threshold', async () => {
-      await request(app).post('/scope-coherence/reset').set(auth());
-
-      const res = await request(app).get('/scope-coherence/check').set(auth());
+      const res = await request(app).get('/scope-coherence/check').query({ sessionId: SID }).set(auth());
       expect(res.status).toBe(200);
       expect(res.body.trigger).toBe(false);
       expect(res.body.skipReason).toBe('below_threshold');
     });
 
-    it('returns jobContext=null when no active job', async () => {
-      await request(app).post('/scope-coherence/reset').set(auth());
-
+    it('returns 400 without a sessionId', async () => {
       const res = await request(app).get('/scope-coherence/check').set(auth());
-      expect(res.status).toBe(200);
+      expect(res.status).toBe(400);
+    });
+
+    it('returns jobContext=null when no active job', async () => {
+      const res = await request(app).get('/scope-coherence/check').query({ sessionId: SID }).set(auth());
       expect(res.body.jobContext).toBeNull();
     });
   });
 
   describe('POST /scope-coherence/reset', () => {
-    it('resets all state', async () => {
-      // Add some depth
-      await request(app)
-        .post('/scope-coherence/record')
-        .set(auth())
-        .send({ toolName: 'Edit', toolInput: { file_path: 'src/a.ts' } });
+    it('resets one session and leaves another', async () => {
+      await record('route-session-B', 'Edit', { file_path: 'src/b.ts' });
+      const res = await request(app).post('/scope-coherence/reset').set(auth()).send({ sessionId: SID });
+      expect(res.status).toBe(200);
+      const a = await request(app).get('/scope-coherence').query({ sessionId: SID }).set(auth());
+      const b = await request(app).get('/scope-coherence').query({ sessionId: 'route-session-B' }).set(auth());
+      expect(a.body.implementationDepth).toBe(0);
+      expect(a.body.resetAt).toBeTruthy();
+      expect(a.body.lastActivity).toBeTruthy();
+      expect(b.body.implementationDepth).toBe(1);
+    });
 
-      // Reset
-      const resetRes = await request(app).post('/scope-coherence/reset').set(auth());
-      expect(resetRes.status).toBe(200);
-      expect(resetRes.body.reset).toBe(true);
+    it('a reset of a session with no files creates none', async () => {
+      const res = await request(app).post('/scope-coherence/reset').set(auth()).send({ sessionId: 'no-files-yet' });
+      expect(res.status).toBe(200);
+      expect(res.body.files).toEqual({ collector: false, checkpoint: false });
+      const d = await request(app).get('/scope-coherence').query({ sessionId: 'no-files-yet' }).set(auth());
+      expect(d.body.exists).toBe(false);
+    });
 
-      // Verify reset
-      const stateRes = await request(app).get('/scope-coherence').set(auth());
-      expect(stateRes.body.implementationDepth).toBe(0);
+    it('a bare reset gets 400, and so does a body with all', async () => {
+      expect((await request(app).post('/scope-coherence/reset').set(auth()).send({})).status).toBe(400);
+      expect((await request(app).post('/scope-coherence/reset').set(auth()).send({ all: true })).status).toBe(400);
+      expect((await request(app).post('/scope-coherence/reset').set(auth()).send({ all: true, sessionId: SID })).status).toBe(400);
+    });
+
+    it('requires auth', async () => {
+      const res = await request(app).post('/scope-coherence/reset').send({ sessionId: SID });
+      expect(res.status).toBe(401);
     });
   });
 
@@ -193,22 +239,35 @@ describe('Scope Coherence API routes', () => {
     });
   });
 
+  describe('unreadable machine identity', () => {
+    it('GET ?sessionId=, record and reset all answer 503 with the resolver, and the summary reports it', async () => {
+      const idDir = path.join(project.stateDir, 'machine');
+      fs.mkdirSync(idDir, { recursive: true });
+      fs.writeFileSync(path.join(idDir, 'identity.json'), '{not json');
+      try {
+        const detail = await request(app).get('/scope-coherence').query({ sessionId: SID }).set(auth());
+        expect(detail.status).toBe(503);
+        expect(detail.body.resolver).toBe('identity-unreadable');
+        expect((await record(SID, 'Edit', {})).status).toBe(503);
+        expect((await request(app).post('/scope-coherence/reset').set(auth()).send({ sessionId: SID })).status).toBe(503);
+        const summary = await request(app).get('/scope-coherence').set(auth());
+        expect(summary.status).toBe(200);
+        expect(summary.body.resolver).toBe('identity-unreadable');
+      } finally {
+        SafeFsExecutor.safeRmSync(idDir, { recursive: true, force: true, operation: 'tests/integration/scope-coherence-routes.test.ts:identity' });
+      }
+    });
+  });
+
   describe('wiring integrity', () => {
-    it('scope-coherence routes use the same StateManager as the server', async () => {
-      // Record via API
-      await request(app).post('/scope-coherence/reset').set(auth());
-      await request(app)
-        .post('/scope-coherence/record')
-        .set(auth())
-        .send({ toolName: 'Write', toolInput: { file_path: 'src/new.ts' } });
-
-      // Read via API — should see the same state
-      const res = await request(app).get('/scope-coherence').set(auth());
+    it('scope-coherence routes write the per-session file under the server\'s state dir', async () => {
+      await record('wiring-session', 'Write', { file_path: 'src/new.ts' });
+      const res = await request(app).get('/scope-coherence').query({ sessionId: 'wiring-session' }).set(auth());
       expect(res.body.implementationDepth).toBe(1);
-
-      // Read directly from StateManager — should also match
-      const directState = project.state.get<{ implementationDepth: number }>('scope-coherence');
-      expect(directState?.implementationDepth).toBe(1);
+      const file = path.join(project.stateDir, 'state', 'scope-coherence', 'local', `${sessionKey('wiring-session')}.json`);
+      expect(JSON.parse(fs.readFileSync(file, 'utf-8')).implementationDepth).toBe(1);
+      // The old machine-wide StateManager record is no longer written.
+      expect(project.state.get('scope-coherence')).toBeFalsy();
     });
   });
 });

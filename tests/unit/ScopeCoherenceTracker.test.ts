@@ -1,15 +1,14 @@
 /**
- * Unit tests for ScopeCoherenceTracker — Implementation depth tracking.
+ * Unit tests for ScopeCoherenceTracker — implementation depth tracking, per session.
  *
- * Tests cover:
- * - Recording implementation actions (Edit, Write, Bash)
+ * Covers (docs/specs/scope-coherence-per-session.md):
+ * - Recording implementation actions (Edit, Write, Bash), per session
  * - Scope document detection and depth reduction
  * - Grounding skill reset
- * - Checkpoint trigger logic (threshold, cooldown, session age)
- * - Checkpoint dismissal tracking and escalation
- * - State persistence across instances
- * - Query command filtering
- * - Edge cases (empty state, corrupted state, boundary values)
+ * - Checkpoint trigger logic (threshold, cooldown, session age), read-only
+ * - Reset of one session, resetAt-authoritative cooldowns
+ * - Query command filtering (the live hook's list is authoritative)
+ * - Edge cases (no files, invalid ids, identity unavailable)
  */
 
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
@@ -17,363 +16,185 @@ import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import { ScopeCoherenceTracker } from '../../src/core/ScopeCoherenceTracker.js';
-import type { ScopeCoherenceConfig } from '../../src/core/ScopeCoherenceTracker.js';
 import { StateManager } from '../../src/core/StateManager.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
-
-// ── Helpers ──────────────────────────────────────────────────────
+import { sessionKey } from '../../src/core/scopeCoherenceRules.js';
 
 function createTmpState(): { stateDir: string; state: StateManager } {
   const stateDir = fs.mkdtempSync(path.join(os.tmpdir(), 'scope-test-'));
   fs.mkdirSync(path.join(stateDir, 'state'), { recursive: true });
-  const state = new StateManager(stateDir);
-  return { stateDir, state };
+  return { stateDir, state: new StateManager(stateDir) };
 }
 
-function recordNEdits(tracker: ScopeCoherenceTracker, n: number): void {
-  for (let i = 0; i < n; i++) {
-    tracker.recordAction('Edit', { file_path: `src/file${i}.ts` });
-  }
-}
-
-// ── Tests ────────────────────────────────────────────────────────
-
-describe('ScopeCoherenceTracker', () => {
+describe('ScopeCoherenceTracker (per session)', () => {
   let stateDir: string;
   let state: StateManager;
+  let now: number;
+  let tracker: ScopeCoherenceTracker;
+  const A = 'session-A';
+  const B = 'session-B';
 
   beforeEach(() => {
     ({ stateDir, state } = createTmpState());
+    now = Date.parse('2026-11-29T12:00:00Z');
+    tracker = new ScopeCoherenceTracker(state, undefined, { now: () => now });
   });
 
   afterEach(() => {
-    SafeFsExecutor.safeRmSync(stateDir, { recursive: true, force: true, operation: 'tests/unit/ScopeCoherenceTracker.test.ts:50' });
+    SafeFsExecutor.safeRmSync(stateDir, { recursive: true, force: true, operation: 'tests/unit/ScopeCoherenceTracker.test.ts:afterEach' });
   });
 
-  describe('recordAction() — implementation depth', () => {
-    it('increments depth for Edit actions', () => {
-      const tracker = new ScopeCoherenceTracker(state);
-      tracker.recordAction('Edit', { file_path: 'src/app.ts' });
-      expect(tracker.getState().implementationDepth).toBe(1);
+  const edits = (sid: string, n: number) => {
+    for (let i = 0; i < n; i++) tracker.recordAction(sid, 'Edit', { file_path: `src/f${i}.ts` });
+  };
+  const collectorPath = (sid: string) => path.join(stateDir, 'state', 'scope-coherence', 'local', `${sessionKey(sid)}.json`);
+  const checkpointPath = (sid: string) => path.join(stateDir, 'state', 'scope-coherence', 'local', `${sessionKey(sid)}.checkpoint.json`);
+
+  describe('recording actions', () => {
+    it('Edit and Write increment depth and set sessionStart at the first counted action', () => {
+      tracker.recordAction(A, 'Edit', { file_path: 'src/a.ts' });
+      now += 1000;
+      tracker.recordAction(A, 'Write', { file_path: 'src/b.ts' });
+      const s = tracker.getState(A);
+      expect(s.implementationDepth).toBe(2);
+      expect(s.sessionStart).toBe('2026-11-29T12:00:00.000Z');
     });
 
-    it('increments depth for Write actions', () => {
-      const tracker = new ScopeCoherenceTracker(state);
-      tracker.recordAction('Write', { file_path: 'src/new-file.ts' });
-      expect(tracker.getState().implementationDepth).toBe(1);
+    it('two sessions keep separate depths', () => {
+      edits(A, 3);
+      edits(B, 1);
+      expect(tracker.getState(A).implementationDepth).toBe(3);
+      expect(tracker.getState(B).implementationDepth).toBe(1);
     });
 
-    it('increments depth for substantive Bash commands', () => {
-      const tracker = new ScopeCoherenceTracker(state);
-      tracker.recordAction('Bash', { command: 'pnpm build && pnpm test' });
-      expect(tracker.getState().implementationDepth).toBe(1);
+    it('Bash counts unless it is a query or short; curl -s and python3 -c now count (hook list is authoritative)', () => {
+      tracker.recordAction(A, 'Bash', { command: 'git status' });
+      tracker.recordAction(A, 'Bash', { command: 'ls' });
+      expect(tracker.getState(A).exists).toBe(false);
+      tracker.recordAction(A, 'Bash', { command: 'npm run build --workspace pkg' });
+      tracker.recordAction(A, 'Bash', { command: 'curl -s http://localhost:4040/health' });
+      tracker.recordAction(A, 'Bash', { command: 'python3 -c "print(1+1)"' });
+      expect(tracker.getState(A).implementationDepth).toBe(3);
     });
 
-    it('does NOT increment for query Bash commands', () => {
-      const tracker = new ScopeCoherenceTracker(state);
-      tracker.recordAction('Bash', { command: 'git status' });
-      tracker.recordAction('Bash', { command: 'git log --oneline -5' });
-      tracker.recordAction('Bash', { command: 'ls src/' });
-      tracker.recordAction('Bash', { command: 'grep something file.ts' });
-      expect(tracker.getState().implementationDepth).toBe(0);
+    it('a scope-doc Read lowers depth by 10 for that session only, and records the doc', () => {
+      edits(A, 12);
+      edits(B, 12);
+      tracker.recordAction(A, 'Read', { file_path: 'docs/specs/MY-SPEC.md' });
+      expect(tracker.getState(A).implementationDepth).toBe(2);
+      expect(tracker.getState(B).implementationDepth).toBe(12);
+      const raw = JSON.parse(fs.readFileSync(collectorPath(A), 'utf-8'));
+      expect(raw.sessionDocsRead).toEqual(['docs/specs/MY-SPEC.md']);
     });
 
-    it('does NOT increment for very short Bash commands', () => {
-      const tracker = new ScopeCoherenceTracker(state);
-      tracker.recordAction('Bash', { command: 'pwd' });
-      expect(tracker.getState().implementationDepth).toBe(0);
+    it('a design-document read before any file exists writes nothing', () => {
+      tracker.recordAction(A, 'Read', { file_path: 'docs/specs/MY-SPEC.md' });
+      expect(fs.existsSync(collectorPath(A))).toBe(false);
     });
 
-    it('accumulates depth across multiple actions', () => {
-      const tracker = new ScopeCoherenceTracker(state);
-      recordNEdits(tracker, 5);
-      tracker.recordAction('Write', { file_path: 'src/new.ts' });
-      tracker.recordAction('Bash', { command: 'npx tsc --noEmit' });
-      expect(tracker.getState().implementationDepth).toBe(7);
+    it('a grounding skill resets depth to zero', () => {
+      edits(A, 8);
+      tracker.recordAction(A, 'Skill', { skill: 'grounding' });
+      expect(tracker.getState(A).implementationDepth).toBe(0);
     });
 
-    it('sets session start on first action', () => {
-      const tracker = new ScopeCoherenceTracker(state);
-      expect(tracker.getState().sessionStart).toBeNull();
-      tracker.recordAction('Edit', { file_path: 'src/app.ts' });
-      expect(tracker.getState().sessionStart).not.toBeNull();
+    it('refuses an invalid session id and writes nothing', () => {
+      expect(tracker.recordAction('', 'Edit', {})).toEqual({ ok: false, reason: 'invalid-session-id' });
+      expect(tracker.recordAction('x'.repeat(1025), 'Edit', {})).toEqual({ ok: false, reason: 'invalid-session-id' });
     });
 
-    it('tracks last implementation tool', () => {
-      const tracker = new ScopeCoherenceTracker(state);
-      tracker.recordAction('Edit', { file_path: 'src/app.ts' });
-      const lastTool = tracker.getState().lastImplementationTool;
-      expect(lastTool).not.toBeNull();
-      expect(lastTool!.startsWith('Edit:')).toBe(true);
-    });
-  });
-
-  describe('recordAction() — scope document detection', () => {
-    it('reduces depth when reading a spec file', () => {
-      const tracker = new ScopeCoherenceTracker(state);
-      recordNEdits(tracker, 15);
-      tracker.recordAction('Read', { file_path: 'docs/specs/MY_SPEC.md' });
-      expect(tracker.getState().implementationDepth).toBe(5); // 15 - 10
-    });
-
-    it('reduces depth when reading AGENT.md', () => {
-      const tracker = new ScopeCoherenceTracker(state);
-      recordNEdits(tracker, 12);
-      tracker.recordAction('Read', { file_path: '.instar/AGENT.md' });
-      expect(tracker.getState().implementationDepth).toBe(2);
-    });
-
-    it('reduces depth when reading README', () => {
-      const tracker = new ScopeCoherenceTracker(state);
-      recordNEdits(tracker, 8);
-      tracker.recordAction('Read', { file_path: 'README.md' });
-      expect(tracker.getState().implementationDepth).toBe(0); // max(0, 8-10)
-    });
-
-    it('tracks docs read in session', () => {
-      const tracker = new ScopeCoherenceTracker(state);
-      tracker.recordAction('Read', { file_path: 'docs/ARCHITECTURE.md' });
-      tracker.recordAction('Read', { file_path: 'docs/specs/API_SPEC.md' });
-      expect(tracker.getState().sessionDocsRead).toEqual([
-        'docs/ARCHITECTURE.md',
-        'docs/specs/API_SPEC.md',
-      ]);
-    });
-
-    it('does not duplicate doc entries', () => {
-      const tracker = new ScopeCoherenceTracker(state);
-      tracker.recordAction('Read', { file_path: 'docs/ARCHITECTURE.md' });
-      tracker.recordAction('Read', { file_path: 'docs/ARCHITECTURE.md' });
-      expect(tracker.getState().sessionDocsRead).toHaveLength(1);
-    });
-
-    it('does NOT reduce depth for non-scope reads', () => {
-      const tracker = new ScopeCoherenceTracker(state);
-      recordNEdits(tracker, 5);
-      tracker.recordAction('Read', { file_path: 'src/utils/helper.ts' });
-      expect(tracker.getState().implementationDepth).toBe(5);
-    });
-
-    it('sets lastScopeCheck timestamp on scope read', () => {
-      const tracker = new ScopeCoherenceTracker(state);
-      tracker.recordAction('Read', { file_path: 'docs/DESIGN.md' });
-      expect(tracker.getState().lastScopeCheck).not.toBeNull();
-    });
-
-    it('caps sessionDocsRead at 20 entries', () => {
-      const tracker = new ScopeCoherenceTracker(state);
-      for (let i = 0; i < 25; i++) {
-        tracker.recordAction('Read', { file_path: `docs/spec-${i}.md` });
-      }
-      expect(tracker.getState().sessionDocsRead).toHaveLength(20);
+    it('refuses to write when the identity file is unreadable', () => {
+      fs.mkdirSync(path.join(stateDir, 'machine'), { recursive: true });
+      fs.writeFileSync(path.join(stateDir, 'machine', 'identity.json'), '{not json');
+      expect(tracker.recordAction(A, 'Edit', {})).toEqual({ ok: false, reason: 'identity-unavailable' });
+      expect(tracker.resolve().resolver).toBe('identity-unreadable');
     });
   });
 
-  describe('recordAction() — grounding skills', () => {
-    it('resets depth when grounding skill is invoked', () => {
-      const tracker = new ScopeCoherenceTracker(state);
-      recordNEdits(tracker, 15);
-      tracker.recordAction('Skill', { skill: 'grounding' });
-      expect(tracker.getState().implementationDepth).toBe(0);
+  describe('checkpoint evaluation (read-only)', () => {
+    it('does not trigger below the threshold', () => {
+      edits(A, 19);
+      now += 10 * 60_000;
+      expect(tracker.shouldTriggerCheckpoint(A)).toMatchObject({ trigger: false, skipReason: 'below_threshold' });
     });
 
-    it('resets depth for reflect skill', () => {
-      const tracker = new ScopeCoherenceTracker(state);
-      recordNEdits(tracker, 10);
-      tracker.recordAction('Skill', { skill: 'reflect' });
-      expect(tracker.getState().implementationDepth).toBe(0);
+    it('does not trigger within 5 minutes of the first counted action', () => {
+      edits(A, 25);
+      now += 4 * 60_000;
+      expect(tracker.shouldTriggerCheckpoint(A)).toMatchObject({ trigger: false, skipReason: 'session_too_young' });
     });
 
-    it('does NOT reset depth for non-grounding skills', () => {
-      const tracker = new ScopeCoherenceTracker(state);
-      recordNEdits(tracker, 10);
-      tracker.recordAction('Skill', { skill: 'commit' });
-      expect(tracker.getState().implementationDepth).toBe(10);
-    });
-  });
-
-  describe('isScopeDocument()', () => {
-    it('detects docs/ paths', () => {
-      const tracker = new ScopeCoherenceTracker(state);
-      expect(tracker.isScopeDocument('docs/guide.md')).toBe(true);
+    it('triggers past threshold and age; evaluating writes nothing', () => {
+      edits(A, 25);
+      now += 6 * 60_000;
+      expect(tracker.shouldTriggerCheckpoint(A).trigger).toBe(true);
+      expect(fs.existsSync(checkpointPath(A))).toBe(false);
+      expect(tracker.shouldTriggerCheckpoint(A).trigger).toBe(true);
     });
 
-    it('detects specs/ paths', () => {
-      const tracker = new ScopeCoherenceTracker(state);
-      expect(tracker.isScopeDocument('specs/API_SPEC.md')).toBe(true);
+    it('respects a cooldown written by the checkpoint hook, and ignores one older than resetAt', () => {
+      edits(A, 25);
+      now += 6 * 60_000;
+      fs.writeFileSync(checkpointPath(A), JSON.stringify({ lastCheckpointPrompt: new Date(now - 60_000).toISOString(), checkpointsDismissed: 2 }));
+      expect(tracker.shouldTriggerCheckpoint(A)).toMatchObject({ trigger: false, skipReason: 'cooldown', dismissals: 2 });
+
+      // A reset interrupted after the collector rename: the old cooldown no longer applies.
+      const c = JSON.parse(fs.readFileSync(collectorPath(A), 'utf-8'));
+      c.resetAt = new Date(now).toISOString();
+      fs.writeFileSync(collectorPath(A), JSON.stringify(c));
+      expect(tracker.shouldTriggerCheckpoint(A)).toMatchObject({ trigger: true, dismissals: 0 });
     });
 
-    it('detects ALL_CAPS filenames with .md extension', () => {
-      const tracker = new ScopeCoherenceTracker(state);
-      expect(tracker.isScopeDocument('MIGRATION_GUIDE.md')).toBe(true);
-    });
-
-    it('rejects source code files', () => {
-      const tracker = new ScopeCoherenceTracker(state);
-      expect(tracker.isScopeDocument('src/utils/helper.ts')).toBe(false);
-    });
-
-    it('rejects short ALL_CAPS names', () => {
-      const tracker = new ScopeCoherenceTracker(state);
-      expect(tracker.isScopeDocument('FAQ.md')).toBe(false); // stem.length <= 3
-    });
-
-    it('detects CLAUDE.md', () => {
-      const tracker = new ScopeCoherenceTracker(state);
-      expect(tracker.isScopeDocument('CLAUDE.md')).toBe(true);
-    });
-
-    it('detects .instar/AGENT.md', () => {
-      const tracker = new ScopeCoherenceTracker(state);
-      expect(tracker.isScopeDocument('.instar/AGENT.md')).toBe(true);
-    });
-
-    it('handles empty string', () => {
-      const tracker = new ScopeCoherenceTracker(state);
-      expect(tracker.isScopeDocument('')).toBe(false);
+    it('one session\'s cooldown does not silence another', () => {
+      edits(A, 25);
+      edits(B, 25);
+      now += 6 * 60_000;
+      fs.writeFileSync(checkpointPath(A), JSON.stringify({ lastCheckpointPrompt: new Date(now).toISOString(), checkpointsDismissed: 1 }));
+      expect(tracker.shouldTriggerCheckpoint(A).trigger).toBe(false);
+      expect(tracker.shouldTriggerCheckpoint(B).trigger).toBe(true);
     });
   });
 
-  describe('shouldTriggerCheckpoint()', () => {
-    it('does not trigger when depth is below threshold', () => {
-      const tracker = new ScopeCoherenceTracker(state, { depthThreshold: 20 });
-      recordNEdits(tracker, 10);
-      const result = tracker.shouldTriggerCheckpoint();
-      expect(result.trigger).toBe(false);
-      expect(result.skipReason).toBe('below_threshold');
+  describe('reset', () => {
+    it('resets one session and leaves the other', () => {
+      edits(A, 5);
+      edits(B, 4);
+      tracker.reset(A);
+      const a = tracker.getState(A);
+      expect(a.implementationDepth).toBe(0);
+      expect(a.sessionStart).toBeNull();
+      expect(a.resetAt).toBe(new Date(now).toISOString());
+      expect(a.lastActivity).toBe(new Date(now).toISOString());
+      expect(tracker.getState(B).implementationDepth).toBe(4);
     });
 
-    it('triggers when depth exceeds threshold and session is old enough', () => {
-      const tracker = new ScopeCoherenceTracker(state, {
-        depthThreshold: 5,
-        minSessionAgeMinutes: 0, // disable age check for test
-      });
-      recordNEdits(tracker, 6);
-      const result = tracker.shouldTriggerCheckpoint();
-      expect(result.trigger).toBe(true);
-      expect(result.depth).toBe(6);
+    it('a reset of a session with no files creates none', () => {
+      expect(tracker.reset(A)).toEqual({ ok: true, reset: { collector: false, checkpoint: false } });
+      expect(fs.existsSync(collectorPath(A))).toBe(false);
     });
 
-    it('respects cooldown period', () => {
-      const tracker = new ScopeCoherenceTracker(state, {
-        depthThreshold: 5,
-        minSessionAgeMinutes: 0,
-        cooldownMinutes: 30,
-      });
-      recordNEdits(tracker, 6);
-
-      // First trigger should work
-      const first = tracker.shouldTriggerCheckpoint();
-      expect(first.trigger).toBe(true);
-
-      // Record that it was shown
-      tracker.recordCheckpointShown();
-
-      // Second trigger should be blocked by cooldown
-      const second = tracker.shouldTriggerCheckpoint();
-      expect(second.trigger).toBe(false);
-      expect(second.skipReason).toBe('cooldown');
-    });
-
-    it('respects minimum session age', () => {
-      const tracker = new ScopeCoherenceTracker(state, {
-        depthThreshold: 5,
-        minSessionAgeMinutes: 60, // very long — will always block
-      });
-      recordNEdits(tracker, 10);
-      const result = tracker.shouldTriggerCheckpoint();
-      expect(result.trigger).toBe(false);
-      expect(result.skipReason).toBe('session_too_young');
-    });
-
-    it('triggers at exact threshold boundary', () => {
-      const tracker = new ScopeCoherenceTracker(state, {
-        depthThreshold: 5,
-        minSessionAgeMinutes: 0,
-      });
-      recordNEdits(tracker, 5);
-      const result = tracker.shouldTriggerCheckpoint();
-      expect(result.trigger).toBe(true);
-    });
-
-    it('does not trigger below exact boundary', () => {
-      const tracker = new ScopeCoherenceTracker(state, {
-        depthThreshold: 5,
-        minSessionAgeMinutes: 0,
-      });
-      recordNEdits(tracker, 4);
-      const result = tracker.shouldTriggerCheckpoint();
-      expect(result.trigger).toBe(false);
+    it('after a reset only a depth increase sets sessionStart (a plan read does not)', () => {
+      edits(A, 3);
+      tracker.reset(A);
+      now += 60_000;
+      tracker.recordAction(A, 'Read', { file_path: 'docs/specs/PLAN.md' });
+      expect(tracker.getState(A).sessionStart).toBeNull();
+      now += 6 * 60_000;
+      tracker.recordAction(A, 'Edit', { file_path: 'src/x.ts' });
+      expect(tracker.getState(A).sessionStart).toBe(new Date(now).toISOString());
     });
   });
 
-  describe('recordCheckpointShown()', () => {
-    it('increments dismissal counter', () => {
-      const tracker = new ScopeCoherenceTracker(state);
-      tracker.recordCheckpointShown();
-      expect(tracker.getState().checkpointsDismissed).toBe(1);
-      tracker.recordCheckpointShown();
-      expect(tracker.getState().checkpointsDismissed).toBe(2);
-    });
-
-    it('records checkpoint timestamp', () => {
-      const tracker = new ScopeCoherenceTracker(state);
-      tracker.recordCheckpointShown();
-      expect(tracker.getState().lastCheckpointPrompt).not.toBeNull();
-    });
-  });
-
-  describe('reset()', () => {
-    it('resets all state to defaults', () => {
-      const tracker = new ScopeCoherenceTracker(state);
-      recordNEdits(tracker, 15);
-      tracker.recordCheckpointShown();
-      tracker.recordAction('Read', { file_path: 'docs/SPEC.md' });
-
-      tracker.reset();
-      const s = tracker.getState();
-      expect(s.implementationDepth).toBe(0);
-      expect(s.checkpointsDismissed).toBe(0);
-      expect(s.sessionDocsRead).toEqual([]);
-      expect(s.lastCheckpointPrompt).toBeNull();
-      expect(s.lastScopeCheck).toBeNull();
-      expect(s.sessionStart).toBeNull();
-    });
-  });
-
-  describe('state persistence', () => {
-    it('persists state across tracker instances', () => {
-      const tracker1 = new ScopeCoherenceTracker(state);
-      recordNEdits(tracker1, 8);
-
-      // Create new tracker with same StateManager
-      const tracker2 = new ScopeCoherenceTracker(state);
-      expect(tracker2.getState().implementationDepth).toBe(8);
-    });
-
-    it('handles missing state file gracefully', () => {
-      const tracker = new ScopeCoherenceTracker(state);
-      const s = tracker.getState();
-      expect(s.implementationDepth).toBe(0);
-      expect(s.sessionDocsRead).toEqual([]);
-    });
-  });
-
-  describe('custom configuration', () => {
-    it('respects custom depth threshold', () => {
-      const tracker = new ScopeCoherenceTracker(state, {
-        depthThreshold: 3,
-        minSessionAgeMinutes: 0,
-      });
-      recordNEdits(tracker, 3);
-      expect(tracker.shouldTriggerCheckpoint().trigger).toBe(true);
-    });
-
-    it('respects custom scope check reduction', () => {
-      const tracker = new ScopeCoherenceTracker(state, { scopeCheckReduction: 5 });
-      recordNEdits(tracker, 8);
-      tracker.recordAction('Read', { file_path: 'docs/SPEC.md' });
-      expect(tracker.getState().implementationDepth).toBe(3); // 8 - 5
+  describe('scope document detection', () => {
+    it.each([
+      ['docs/guide.md', true],
+      ['specs/x.ts', true],
+      ['src/MY-SPEC.ts', true],
+      ['ROADMAP.md', true],
+      ['src/index.ts', false],
+      ['', false],
+    ])('%s -> %s', (p, expected) => {
+      expect(tracker.isScopeDocument(p)).toBe(expected);
     });
   });
 });

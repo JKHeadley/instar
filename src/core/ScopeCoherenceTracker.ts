@@ -12,29 +12,34 @@
  * This tracker counts implementation-focused tool calls and decrements
  * when scope-checking actions occur (reading specs, docs, proposals).
  * When depth exceeds a threshold, it signals that a checkpoint should fire.
+ *
+ * Per session (docs/specs/scope-coherence-per-session.md): every method takes a
+ * session id, and each session's count lives in its own small files under
+ * <instarDir>/state/scope-coherence/<machine>/. The rule lists and the pure
+ * state step come from scopeCoherenceRules.ts, shared with the generated hooks.
+ * Credit: outside pull request #133 (brianjones) found the shared counter.
  */
 
 import type { StateManager } from './StateManager.js';
 import { mergeDefaults } from './mergeDefaults.js';
+import {
+  SCOPE_COHERENCE_LIMITS,
+  applyToolEvent,
+  isScopeDocument as rulesIsScopeDocument,
+  isValidSessionId,
+  type MachineDirResolution,
+} from './scopeCoherenceRules.js';
+import {
+  ScopeCoherenceStore,
+  effectiveCheckpoint,
+  type ScopeSessionDetail,
+  type ScopeSummary,
+} from './ScopeCoherenceStore.js';
 
 // ── Types ────────────────────────────────────────────────────────────
 
-export interface ScopeCoherenceState {
-  /** Number of implementation actions since last scope check */
-  implementationDepth: number;
-  /** ISO timestamp of last scope-checking action */
-  lastScopeCheck: string | null;
-  /** ISO timestamp of last checkpoint prompt shown */
-  lastCheckpointPrompt: string | null;
-  /** Design docs read this session */
-  sessionDocsRead: string[];
-  /** How many checkpoints have been dismissed without scope check */
-  checkpointsDismissed: number;
-  /** Last implementation tool call (for debugging) */
-  lastImplementationTool: string | null;
-  /** When the current tracking session started */
-  sessionStart: string | null;
-}
+/** Per-session detail, as returned by GET /scope-coherence?sessionId=… */
+export type ScopeCoherenceState = ScopeSessionDetail;
 
 export interface CheckpointResult {
   /** Whether to trigger the checkpoint */
@@ -54,246 +59,97 @@ export interface ScopeCoherenceConfig {
   cooldownMinutes?: number;
   /** Minimum session age before first trigger in minutes (default: 5) */
   minSessionAgeMinutes?: number;
-  /** How much reading a scope doc reduces depth (default: 10) */
-  scopeCheckReduction?: number;
 }
 
-// ── Constants ────────────────────────────────────────────────────────
-
-const STATE_KEY = 'scope-coherence';
+export type RecordOutcome =
+  | { ok: true; state: ScopeSessionDetail }
+  | { ok: false; reason: 'invalid-session-id' | 'identity-unavailable' | 'session-cap' };
 
 const DEFAULT_CONFIG: Required<ScopeCoherenceConfig> = {
-  depthThreshold: 20,
-  cooldownMinutes: 30,
-  minSessionAgeMinutes: 5,
-  scopeCheckReduction: 10,
+  depthThreshold: SCOPE_COHERENCE_LIMITS.depthThreshold,
+  cooldownMinutes: SCOPE_COHERENCE_LIMITS.cooldownMinutes,
+  minSessionAgeMinutes: SCOPE_COHERENCE_LIMITS.minSessionAgeMinutes,
 };
-
-/**
- * Path patterns that indicate a file is a design/scope document.
- * Reading these files counts as a "scope check" and reduces implementation depth.
- */
-const SCOPE_DOC_PATTERNS = [
-  'docs/',
-  'specs/',
-  'SPEC',
-  'PROPOSAL',
-  'DESIGN',
-  'ARCHITECTURE',
-  'README',
-  '.instar/AGENT.md',
-  '.instar/USER.md',
-  '.claude/context/',
-  '.claude/grounding/',
-  'CLAUDE.md',
-];
-
-/** File extensions typically used for design docs */
-const SCOPE_DOC_EXTENSIONS = ['.md', '.txt', '.rst'];
-
-/** Skills that represent explicit scope/identity grounding */
-const GROUNDING_SKILLS = ['grounding', 'dawn', 'reflect', 'introspect', 'session-bootstrap'];
-
-/** Simple query commands that don't count as implementation */
-const QUERY_COMMAND_PREFIXES = [
-  'git status', 'git log', 'git diff', 'ls ', 'cat ', 'grep ',
-  'echo ', 'which ', 'head ', 'tail ', 'wc ', 'pwd', 'date',
-  'curl -s', 'python3 -c',
-];
 
 // ── Tracker ──────────────────────────────────────────────────────────
 
 export class ScopeCoherenceTracker {
-  private state: StateManager;
   private config: Required<ScopeCoherenceConfig>;
+  readonly store: ScopeCoherenceStore;
+  private readonly now: () => number;
 
-  constructor(state: StateManager, config?: ScopeCoherenceConfig) {
-    this.state = state;
+  constructor(
+    state: StateManager | { baseDir: string },
+    config?: ScopeCoherenceConfig,
+    opts?: { store?: ScopeCoherenceStore; now?: () => number },
+  ) {
     this.config = mergeDefaults(DEFAULT_CONFIG, config);
+    this.now = opts?.now ?? (() => Date.now());
+    this.store = opts?.store ?? new ScopeCoherenceStore({ instarDir: state.baseDir, now: this.now });
   }
 
-  /**
-   * Record a tool action and update implementation depth accordingly.
-   */
-  recordAction(toolName: string, toolInput: Record<string, unknown> = {}): void {
-    const current = this.getState();
-    const now = new Date().toISOString();
+  /** The machine directory this machine writes under, or the reason writes are skipped. */
+  resolve(): MachineDirResolution {
+    return this.store.resolve();
+  }
 
-    // Initialize session start if not set
-    if (!current.sessionStart) {
-      current.sessionStart = now;
+  /** Record a tool action for one session (POST /scope-coherence/record). */
+  recordAction(sessionId: string, toolName: string, toolInput: Record<string, unknown> = {}): RecordOutcome {
+    if (!isValidSessionId(sessionId)) return { ok: false, reason: 'invalid-session-id' };
+    const res = this.resolve();
+    if (!res.machine) return { ok: false, reason: 'identity-unavailable' };
+    const prev = this.store.readCollector(res.machine, sessionId);
+    const nowIso = new Date(this.now()).toISOString();
+    const step = applyToolEvent(prev, toolName, toolInput, nowIso);
+    if (step.changed && step.state) {
+      const written = this.store.writeCollector(res.machine, sessionId, step.state, prev === null);
+      if (!written) return { ok: false, reason: 'session-cap' };
     }
+    return { ok: true, state: this.store.detail(res.machine, sessionId) };
+  }
 
-    if (toolName === 'Edit' || toolName === 'Write') {
-      current.implementationDepth += 1;
-      current.lastImplementationTool = `${toolName}:${now}`;
-
-    } else if (toolName === 'Bash') {
-      const command = String(toolInput.command || '');
-      if (!this.isQueryCommand(command) && command.length > 10) {
-        current.implementationDepth += 1;
-        current.lastImplementationTool = `Bash:${now}`;
-      }
-
-    } else if (toolName === 'Read') {
-      const filePath = String(toolInput.file_path || '');
-      if (this.isScopeDocument(filePath)) {
-        current.implementationDepth = Math.max(
-          0,
-          current.implementationDepth - this.config.scopeCheckReduction,
-        );
-        current.lastScopeCheck = now;
-        if (!current.sessionDocsRead.includes(filePath)) {
-          current.sessionDocsRead.push(filePath);
-          if (current.sessionDocsRead.length > 20) {
-            current.sessionDocsRead = current.sessionDocsRead.slice(-20);
-          }
-        }
-      }
-
-    } else if (toolName === 'Skill') {
-      const skillName = String(toolInput.skill || '');
-      if (GROUNDING_SKILLS.includes(skillName)) {
-        current.implementationDepth = 0;
-        current.lastScopeCheck = now;
-      }
+  /** Read-only: whether the checkpoint would fire for this session now. */
+  shouldTriggerCheckpoint(sessionId: string): CheckpointResult {
+    const res = this.resolve();
+    const c = res.machine ? this.store.readCollector(res.machine, sessionId) : null;
+    const k = res.machine ? this.store.readCheckpoint(res.machine, sessionId) : null;
+    const cooldown = effectiveCheckpoint(k, c?.resetAt ?? null);
+    const depth = c?.implementationDepth ?? 0;
+    const dismissals = cooldown.checkpointsDismissed;
+    const now = this.now();
+    if (depth < this.config.depthThreshold) {
+      return { trigger: false, depth, dismissals, skipReason: 'below_threshold' };
     }
-
-    this.saveState(current);
-  }
-
-  /**
-   * Check whether a scope coherence checkpoint should trigger.
-   */
-  shouldTriggerCheckpoint(): CheckpointResult {
-    const current = this.getState();
-    const now = new Date();
-
-    // Check depth threshold
-    if (current.implementationDepth < this.config.depthThreshold) {
-      return {
-        trigger: false,
-        depth: current.implementationDepth,
-        dismissals: current.checkpointsDismissed,
-        skipReason: 'below_threshold',
-      };
+    if (cooldown.lastCheckpointPrompt
+      && now - Date.parse(cooldown.lastCheckpointPrompt) < this.config.cooldownMinutes * 60_000) {
+      return { trigger: false, depth, dismissals, skipReason: 'cooldown' };
     }
-
-    // Check cooldown
-    if (current.lastCheckpointPrompt) {
-      const lastPrompt = new Date(current.lastCheckpointPrompt);
-      const cooldownMs = this.config.cooldownMinutes * 60 * 1000;
-      if (now.getTime() - lastPrompt.getTime() < cooldownMs) {
-        return {
-          trigger: false,
-          depth: current.implementationDepth,
-          dismissals: current.checkpointsDismissed,
-          skipReason: 'cooldown',
-        };
-      }
+    if (c?.sessionStart && now - Date.parse(c.sessionStart) < this.config.minSessionAgeMinutes * 60_000) {
+      return { trigger: false, depth, dismissals, skipReason: 'session_too_young' };
     }
-
-    // Check minimum session age
-    if (current.sessionStart) {
-      const start = new Date(current.sessionStart);
-      const minAgeMs = this.config.minSessionAgeMinutes * 60 * 1000;
-      if (now.getTime() - start.getTime() < minAgeMs) {
-        return {
-          trigger: false,
-          depth: current.implementationDepth,
-          dismissals: current.checkpointsDismissed,
-          skipReason: 'session_too_young',
-        };
-      }
-    }
-
-    return {
-      trigger: true,
-      depth: current.implementationDepth,
-      dismissals: current.checkpointsDismissed,
-    };
+    return { trigger: true, depth, dismissals };
   }
 
-  /**
-   * Record that a checkpoint was shown (and presumably dismissed).
-   * Called when the checkpoint fires — if the agent then reads a spec,
-   * the depth counter will decrease naturally.
-   */
-  recordCheckpointShown(): void {
-    const current = this.getState();
-    current.lastCheckpointPrompt = new Date().toISOString();
-    current.checkpointsDismissed += 1;
-    this.saveState(current);
+  /** Reset one session's existing files (never creates one). */
+  reset(sessionId: string): { ok: true; reset: { collector: boolean; checkpoint: boolean } } | { ok: false; reason: 'invalid-session-id' | 'identity-unavailable' } {
+    if (!isValidSessionId(sessionId)) return { ok: false, reason: 'invalid-session-id' };
+    const res = this.resolve();
+    if (!res.machine) return { ok: false, reason: 'identity-unavailable' };
+    return { ok: true, reset: this.store.reset(res.machine, sessionId) };
   }
 
-  /**
-   * Reset all tracking state. Called at session boundaries.
-   */
-  reset(): void {
-    this.saveState(this.defaultState());
+  /** Per-session detail (GET /scope-coherence?sessionId=…). */
+  getState(sessionId: string): ScopeSessionDetail {
+    return this.store.detail(this.resolve().machine, sessionId);
   }
 
-  /**
-   * Get the current scope coherence state.
-   */
-  getState(): ScopeCoherenceState {
-    const stored = this.state.get<ScopeCoherenceState>(STATE_KEY);
-    if (!stored) return this.defaultState();
-
-    // Merge with defaults for any missing keys
-    const defaults = this.defaultState();
-    return mergeDefaults(defaults, stored);
+  /** This machine's summary (GET /scope-coherence). */
+  summary(): Promise<ScopeSummary> {
+    return this.store.summary();
   }
 
-  /**
-   * Check if a file path looks like a design/scope document.
-   */
+  /** Check if a file path looks like a design/scope document. */
   isScopeDocument(filePath: string): boolean {
-    if (!filePath) return false;
-
-    const pathLower = filePath.toLowerCase();
-
-    for (const pattern of SCOPE_DOC_PATTERNS) {
-      if (pathLower.includes(pattern.toLowerCase())) {
-        return true;
-      }
-    }
-
-    // All-caps filenames with scope extensions are typically design docs
-    const parts = filePath.split('/');
-    const fileName = parts[parts.length - 1] || '';
-    const dotIndex = fileName.lastIndexOf('.');
-    if (dotIndex > 0) {
-      const ext = fileName.slice(dotIndex);
-      const stem = fileName.slice(0, dotIndex);
-      if (SCOPE_DOC_EXTENSIONS.includes(ext) && stem === stem.toUpperCase() && stem.length > 3) {
-        return true;
-      }
-    }
-
-    return false;
-  }
-
-  // ── Private ────────────────────────────────────────────────────────
-
-  private isQueryCommand(command: string): boolean {
-    const trimmed = command.trim();
-    return QUERY_COMMAND_PREFIXES.some(prefix => trimmed.startsWith(prefix));
-  }
-
-  private saveState(state: ScopeCoherenceState): void {
-    this.state.set(STATE_KEY, state);
-  }
-
-  private defaultState(): ScopeCoherenceState {
-    return {
-      implementationDepth: 0,
-      lastScopeCheck: null,
-      lastCheckpointPrompt: null,
-      sessionDocsRead: [],
-      checkpointsDismissed: 0,
-      lastImplementationTool: null,
-      sessionStart: null,
-    };
+    return rulesIsScopeDocument(filePath);
   }
 }

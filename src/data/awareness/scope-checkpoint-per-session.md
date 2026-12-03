@@ -1,0 +1,4 @@
+---
+title: Scope checkpoint counts per session
+---
+The scope checkpoint (the Stop-time nudge to re-read the plan after about 20 edits without reading a design document) now counts each session separately, so another session's edits or reads never set it off or silence it. A count starts at the session's first edit and resets only on a real start or `/clear`. Codex sessions never get this nudge for now: their checkpoint has no count to read. If a user asks why they were nudged, or weren't, read that session's count with `curl -H "Authorization: Bearer $AUTH" "http://localhost:{{port}}/scope-coherence?sessionId=<session id>"` (the `sessionId` is the Claude Code hook `session_id`, not `INSTAR_SESSION_ID`), or this machine's summary without `sessionId` (its `resolver` field says whether counting is on).

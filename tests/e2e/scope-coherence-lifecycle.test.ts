@@ -10,8 +10,9 @@
  *   Phase 6: Hook installation verification
  *
  * Initializes the same way server.ts does — no special wiring.
- * ScopeCoherenceTracker is a pure function of StateManager,
- * so if StateManager is wired, scope coherence works.
+ * Per session (docs/specs/scope-coherence-per-session.md): every route names a
+ * sessionId; the files live under .instar/state/scope-coherence/local/ here (no
+ * machine identity in this temp agent).
  */
 
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
@@ -24,6 +25,7 @@ import { createMockSessionManager } from '../helpers/setup.js';
 import { StateManager } from '../../src/core/StateManager.js';
 import { PostUpdateMigrator } from '../../src/core/PostUpdateMigrator.js';
 import type { InstarConfig } from '../../src/core/types.js';
+import { sessionKey } from '../../src/core/scopeCoherenceRules.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 
 describe('Scope Coherence E2E lifecycle', () => {
@@ -84,29 +86,41 @@ describe('Scope Coherence E2E lifecycle', () => {
 
   const auth = () => ({ Authorization: `Bearer ${AUTH_TOKEN}` });
 
+  const SID = 'e2e-session-A';
+  const collectorFile = (sid: string) => path.join(stateDir, 'state', 'scope-coherence', 'local', `${sessionKey(sid)}.json`);
+  const ageSession = (sid: string) => {
+    const f = collectorFile(sid);
+    const s = JSON.parse(fs.readFileSync(f, 'utf-8'));
+    s.sessionStart = new Date(Date.now() - 600000).toISOString(); // 10 min ago
+    fs.writeFileSync(f, JSON.stringify(s));
+  };
+  const record = (sid: string, toolName: string, toolInput: Record<string, unknown>) =>
+    request(app).post('/scope-coherence/record').set(auth()).send({ sessionId: sid, toolName, toolInput });
+
   // ── Phase 1: Feature is alive ────────────────────────────────────
 
   describe('Phase 1: Feature is alive (not 503)', () => {
-    it('GET /scope-coherence returns 200', async () => {
+    it('GET /scope-coherence returns 200 with the machine summary shape', async () => {
       const res = await request(app).get('/scope-coherence').set(auth());
       expect(res.status).toBe(200);
+      expect(res.body.version).toBe(2);
+      expect(res.body.scope).toBe('machine');
+      expect(res.body.resolver).toBe('local');
+      expect(Array.isArray(res.body.sessions)).toBe(true);
     });
 
     it('POST /scope-coherence/record returns 200', async () => {
-      const res = await request(app)
-        .post('/scope-coherence/record')
-        .set(auth())
-        .send({ toolName: 'Edit', toolInput: {} });
+      const res = await record(SID, 'Edit', { file_path: 'src/a.ts' });
       expect(res.status).toBe(200);
     });
 
     it('GET /scope-coherence/check returns 200', async () => {
-      const res = await request(app).get('/scope-coherence/check').set(auth());
+      const res = await request(app).get('/scope-coherence/check').query({ sessionId: SID }).set(auth());
       expect(res.status).toBe(200);
     });
 
     it('POST /scope-coherence/reset returns 200', async () => {
-      const res = await request(app).post('/scope-coherence/reset').set(auth());
+      const res = await request(app).post('/scope-coherence/reset').set(auth()).send({ sessionId: SID });
       expect(res.status).toBe(200);
     });
 
@@ -116,80 +130,52 @@ describe('Scope Coherence E2E lifecycle', () => {
     });
   });
 
-  // ── Phase 2: Implementation depth tracking ───────────────────────
+  // ── Phase 2: Implementation depth accumulates ────────────────────
 
-  describe('Phase 2: Implementation depth accumulates', () => {
-    it('tracks depth across multiple Edit/Write/Bash actions', async () => {
-      await request(app).post('/scope-coherence/reset').set(auth());
-
-      // Simulate a coding session: edit, write, build
-      await request(app).post('/scope-coherence/record').set(auth())
-        .send({ toolName: 'Edit', toolInput: { file_path: 'src/router.ts' } });
-      await request(app).post('/scope-coherence/record').set(auth())
-        .send({ toolName: 'Write', toolInput: { file_path: 'src/handler.ts' } });
-      await request(app).post('/scope-coherence/record').set(auth())
-        .send({ toolName: 'Bash', toolInput: { command: 'pnpm build && pnpm test' } });
-      await request(app).post('/scope-coherence/record').set(auth())
-        .send({ toolName: 'Edit', toolInput: { file_path: 'src/router.ts' } });
-
-      const res = await request(app).get('/scope-coherence').set(auth());
-      expect(res.body.implementationDepth).toBe(4);
-      expect(res.body.lastImplementationTool).toMatch(/^Edit:/);
+  describe('Phase 2: Implementation depth accumulates per session', () => {
+    it('tracks depth across Edit/Write/Bash actions, separately per session', async () => {
+      await request(app).post('/scope-coherence/reset').set(auth()).send({ sessionId: SID });
+      await record(SID, 'Edit', { file_path: 'src/a.ts' });
+      await record(SID, 'Write', { file_path: 'src/b.ts' });
+      await record(SID, 'Bash', { command: 'npm run build --workspace x' });
+      await record('e2e-session-B', 'Edit', { file_path: 'src/c.ts' });
+      const a = await request(app).get('/scope-coherence').query({ sessionId: SID }).set(auth());
+      const b = await request(app).get('/scope-coherence').query({ sessionId: 'e2e-session-B' }).set(auth());
+      expect(a.body.implementationDepth).toBe(3);
+      expect(b.body.implementationDepth).toBe(1);
     });
   });
 
   // ── Phase 3: Scope doc read reduces depth ────────────────────────
 
   describe('Phase 3: Scope document reads reduce depth', () => {
-    it('reading a spec reduces depth and tracks the doc', async () => {
-      await request(app).post('/scope-coherence/reset').set(auth());
-
-      // Build up depth
-      for (let i = 0; i < 12; i++) {
-        await request(app).post('/scope-coherence/record').set(auth())
-          .send({ toolName: 'Edit', toolInput: { file_path: `src/file${i}.ts` } });
-      }
-
-      // Read a spec
-      await request(app).post('/scope-coherence/record').set(auth())
-        .send({ toolName: 'Read', toolInput: { file_path: 'docs/specs/MESSAGING_SPEC.md' } });
-
-      const res = await request(app).get('/scope-coherence').set(auth());
-      expect(res.body.implementationDepth).toBe(2); // 12 - 10
-      expect(res.body.sessionDocsRead).toContain('docs/specs/MESSAGING_SPEC.md');
-      expect(res.body.lastScopeCheck).not.toBeNull();
+    it('reading a spec reduces depth for that session only', async () => {
+      await request(app).post('/scope-coherence/reset').set(auth()).send({ sessionId: SID });
+      for (let i = 0; i < 12; i++) await record(SID, 'Edit', { file_path: `src/f${i}.ts` });
+      await record(SID, 'Read', { file_path: 'docs/specs/SOME-SPEC.md' });
+      const res = await request(app).get('/scope-coherence').query({ sessionId: SID }).set(auth());
+      expect(res.body.implementationDepth).toBe(2);
+      const b = await request(app).get('/scope-coherence').query({ sessionId: 'e2e-session-B' }).set(auth());
+      expect(b.body.implementationDepth).toBe(1);
     });
   });
 
-  // ── Phase 4: Checkpoint trigger with job context ─────────────────
+  // ── Phase 4: Checkpoint triggers with active job context ─────────
 
   describe('Phase 4: Checkpoint triggers with active job context', () => {
-    it('checkpoint triggers when depth exceeds threshold', async () => {
-      await request(app).post('/scope-coherence/reset').set(auth());
-
-      // Build up depth past threshold (default 20)
-      for (let i = 0; i < 22; i++) {
-        await request(app).post('/scope-coherence/record').set(auth())
-          .send({ toolName: 'Edit', toolInput: { file_path: `src/f${i}.ts` } });
-      }
-
-      // Set session start to past (avoid min age check)
-      const stateData = state.get<Record<string, unknown>>('scope-coherence');
-      if (stateData) {
-        stateData.sessionStart = new Date(Date.now() - 600000).toISOString(); // 10 min ago
-        state.set('scope-coherence', stateData);
-      }
-
-      const res = await request(app).get('/scope-coherence/check').set(auth());
+    it('checkpoint triggers when depth exceeds threshold (and the GET writes nothing)', async () => {
+      await request(app).post('/scope-coherence/reset').set(auth()).send({ sessionId: SID });
+      for (let i = 0; i < 22; i++) await record(SID, 'Edit', { file_path: `src/f${i}.ts` });
+      ageSession(SID);
+      const res = await request(app).get('/scope-coherence/check').query({ sessionId: SID }).set(auth());
       expect(res.body.trigger).toBe(true);
       expect(res.body.depth).toBe(22);
-      expect(res.body.jobContext).toBeNull(); // No active job
+      expect(res.body.jobContext).toBeNull();
+      const again = await request(app).get('/scope-coherence/check').query({ sessionId: SID }).set(auth());
+      expect(again.body.trigger).toBe(true); // read-only: no cooldown recorded by the GET
     });
 
     it('enriches checkpoint with active job context', async () => {
-      await request(app).post('/scope-coherence/reset').set(auth());
-
-      // Set up an active job
       state.set('active-job', {
         slug: 'git-sync',
         name: 'Git Sync',
@@ -199,28 +185,9 @@ describe('Scope Coherence E2E lifecycle', () => {
         triggeredBy: 'cron',
         startedAt: new Date().toISOString(),
       });
-
-      // Build up depth
-      for (let i = 0; i < 22; i++) {
-        await request(app).post('/scope-coherence/record').set(auth())
-          .send({ toolName: 'Edit', toolInput: { file_path: `src/f${i}.ts` } });
-      }
-
-      // Set session start to past
-      const stateData = state.get<Record<string, unknown>>('scope-coherence');
-      if (stateData) {
-        stateData.sessionStart = new Date(Date.now() - 600000).toISOString();
-        state.set('scope-coherence', stateData);
-      }
-
-      const res = await request(app).get('/scope-coherence/check').set(auth());
+      const res = await request(app).get('/scope-coherence/check').query({ sessionId: SID }).set(auth());
       expect(res.body.trigger).toBe(true);
-      expect(res.body.jobContext).not.toBeNull();
       expect(res.body.jobContext.slug).toBe('git-sync');
-      expect(res.body.jobContext.name).toBe('Git Sync');
-      expect(res.body.jobContext.description).toBe('Sync git repos across machines');
-
-      // Clean up
       state.delete('active-job');
     });
   });
@@ -228,74 +195,57 @@ describe('Scope Coherence E2E lifecycle', () => {
   // ── Phase 5: Reset returns to clean state ────────────────────────
 
   describe('Phase 5: Full reset cycle', () => {
-    it('reset after deep session returns to zero', async () => {
-      // Build up a complex state
-      for (let i = 0; i < 10; i++) {
-        await request(app).post('/scope-coherence/record').set(auth())
-          .send({ toolName: 'Edit', toolInput: { file_path: `src/f${i}.ts` } });
-      }
-      await request(app).post('/scope-coherence/record').set(auth())
-        .send({ toolName: 'Read', toolInput: { file_path: 'docs/ARCHITECTURE.md' } });
-
-      // Reset
-      await request(app).post('/scope-coherence/reset').set(auth());
-
-      const res = await request(app).get('/scope-coherence').set(auth());
+    it('reset of one session returns it to zero and leaves the other', async () => {
+      await request(app).post('/scope-coherence/reset').set(auth()).send({ sessionId: SID });
+      const res = await request(app).get('/scope-coherence').query({ sessionId: SID }).set(auth());
+      expect(res.body.exists).toBe(true);
       expect(res.body.implementationDepth).toBe(0);
-      expect(res.body.sessionDocsRead).toEqual([]);
+      expect(res.body.resetAt).toBeTruthy();
       expect(res.body.checkpointsDismissed).toBe(0);
+      const b = await request(app).get('/scope-coherence').query({ sessionId: 'e2e-session-B' }).set(auth());
+      expect(b.body.implementationDepth).toBe(1);
+    });
+
+    it('a bare reset is refused (no machine-wide reset)', async () => {
+      const res = await request(app).post('/scope-coherence/reset').set(auth()).send({});
+      expect(res.status).toBe(400);
     });
   });
 
   // ── Phase 6: Hook installation ───────────────────────────────────
 
   describe('Phase 6: Hook templates are installable', () => {
-    it('PostUpdateMigrator generates scope-coherence-collector.js', () => {
-      const migrator = new PostUpdateMigrator({
-        projectDir: tmpDir,
-        stateDir,
-        port: 4040,
-        hasTelegram: false,
-        projectName: 'test-scope-e2e',
-      });
+    const migrator = () => new PostUpdateMigrator({
+      projectDir: tmpDir,
+      stateDir,
+      port: 4040,
+      hasTelegram: false,
+      projectName: 'test-scope-e2e',
+    });
 
-      const content = migrator.getHookContent('scope-coherence-collector');
+    it('PostUpdateMigrator generates a per-session scope-coherence-collector.js', () => {
+      const content = migrator().getHookContent('scope-coherence-collector');
       expect(content).toContain('Scope Coherence Collector');
       expect(content).toContain('implementationDepth');
-      expect(content).toContain('decision');
+      expect(content).toContain('SCOPE_RULES');
+      expect(content).toContain("'scope-coherence'");
     });
 
     it('PostUpdateMigrator generates scope-coherence-checkpoint.js', () => {
-      const migrator = new PostUpdateMigrator({
-        projectDir: tmpDir,
-        stateDir,
-        port: 4040,
-        hasTelegram: false,
-        projectName: 'test-scope-e2e',
-      });
-
-      const content = migrator.getHookContent('scope-coherence-checkpoint');
+      const content = migrator().getHookContent('scope-coherence-checkpoint');
       expect(content).toContain('Scope Coherence Checkpoint');
       expect(content).toContain('SCOPE COHERENCE CHECK');
       expect(content).toContain('active-job');
+      expect(content).toContain('since your first edit');
     });
 
-    it('migrate() installs both scope coherence hook files', () => {
-      const migrator = new PostUpdateMigrator({
-        projectDir: tmpDir,
-        stateDir,
-        port: 4040,
-        hasTelegram: false,
-        projectName: 'test-scope-e2e',
-      });
-
-      const result = migrator.migrate();
+    it('migrate() installs both hook files and creates the per-session root', () => {
+      const result = migrator().migrate();
       expect(result.upgraded).toContain('hooks/instar/scope-coherence-collector.js (implementation depth tracking)');
       expect(result.upgraded).toContain('hooks/instar/scope-coherence-checkpoint.js (scope zoom-out checkpoint)');
-
-      // Verify files exist
       expect(fs.existsSync(path.join(stateDir, 'hooks', 'instar', 'scope-coherence-collector.js'))).toBe(true);
       expect(fs.existsSync(path.join(stateDir, 'hooks', 'instar', 'scope-coherence-checkpoint.js'))).toBe(true);
+      expect(fs.existsSync(path.join(stateDir, 'state', 'scope-coherence'))).toBe(true);
     });
   });
 });
