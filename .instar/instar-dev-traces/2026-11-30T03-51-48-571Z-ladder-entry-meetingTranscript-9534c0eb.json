@@ -1,0 +1,18 @@
+{
+  "version": 2,
+  "slug": "ladder-entry-meetingTranscript",
+  "sessionId": "90a22207-29cc-4d57-b48e-c58da3c7929c",
+  "timestamp": "2026-11-30T03:51:48.571Z",
+  "artifactPath": "upgrades/side-effects/ladder-entry-meetingTranscript.md",
+  "artifactSha256": "b768a760ad038195bb470dc28bdf16b6447bf188f1dec7dd8504f3d75a37b828",
+  "coveredFiles": [
+    "src/data/feature-ladders.json"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Spec-only PR plus one dark ladder entry; the main merge only joined two lists.",
+  "eli16Path": "docs/specs/ladder-entry-meetingTranscript.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/ladder-entry-meetingTranscript.md",
+  "secondPass": "not-required",
+  "reviewerConcurred": null
+}

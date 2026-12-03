@@ -1,0 +1,20 @@
+{
+  "version": 2,
+  "slug": "delivered-not-dead-lettered",
+  "sessionId": "4244f82a-98d2-467f-b9ae-c554caa155ed",
+  "timestamp": "2026-12-01T00:25:49.030Z",
+  "artifactPath": "upgrades/side-effects/delivered-not-dead-lettered.md",
+  "artifactSha256": "c5b827b4b4a7eeac9ea86a2af57c69d330b2fd3d897789ae677f6f457d8b3ae3",
+  "coveredFiles": [
+    "docs/specs/delivered-not-dead-lettered.eli16.md",
+    "src/messaging/DeliveryRetryManager.ts",
+    "upgrades/side-effects/delivered-not-dead-lettered.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Variable rename for the keyword-intent ratchet; no behavior change",
+  "eli16Path": "docs/specs/delivered-not-dead-lettered.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/delivered-not-dead-lettered.md",
+  "secondPass": "not-required",
+  "reviewerConcurred": null
+}

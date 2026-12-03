@@ -6,7 +6,7 @@
  * publish clone runs no hook and no repository-config helper (a planted pre-commit/commit-msg/
  * post-commit hook, a planted hooksPath and a planted fsmonitor never run); the push is argv-pinned
  * (explicit https remote, --no-verify, hooks off, credential helper reset). The SafeGitExecutor
- * carve-out admits only the enumerated verbs, only inside `.worktrees/feedback-*-a<n>[-publish|-base]`.
+ * carve-out admits only the enumerated verbs, only inside `.worktrees/feedback-*-a<n>[-publish|-base|-head|-gate|-reference]`.
  */
 import type { ChildProcess } from 'node:child_process';
 import { EventEmitter } from 'node:events';
@@ -19,6 +19,7 @@ import { SafeFsExecutor } from '../../../src/core/SafeFsExecutor.js';
 import { SafeGitExecutor, isAttemptBaseRefPin, isFeedbackAttemptClonePath } from '../../../src/core/SafeGitExecutor.js';
 import { SourceTreeGuardError } from '../../../src/core/SourceTreeGuard.js';
 import { SafeAttemptGit } from '../../../src/feedback-factory/execute/executorPorts.js';
+import { FeedbackExecutorService } from '../../../src/feedback-factory/execute/FeedbackExecutorService.js';
 
 const dirs: string[] = [];
 afterEach(() => { vi.restoreAllMocks(); for (const d of dirs.splice(0)) SafeFsExecutor.safeRmSync(d, { recursive: true, force: true, operation: 'execute-attempt-git.test.ts' }); });
@@ -50,10 +51,32 @@ describe('the SafeGitExecutor carve-out for attempt clones', () => {
     expect(isFeedbackAttemptClonePath('/h/.worktrees/feedback-x-1234abcd-a1')).toBe(true);
     expect(isFeedbackAttemptClonePath('/h/.worktrees/feedback-x-1234abcd-a2-publish/src')).toBe(true);
     expect(isFeedbackAttemptClonePath('/h/.worktrees/feedback-x-a3-base')).toBe(true);
+    expect(isFeedbackAttemptClonePath('/h/.worktrees/feedback-x-a3-head')).toBe(true);
+    expect(isFeedbackAttemptClonePath('/h/.worktrees/feedback-x-a3-gate/src')).toBe(true);
+    expect(isFeedbackAttemptClonePath('/h/.worktrees/feedback-x-a3-reference')).toBe(true);
+    expect(isFeedbackAttemptClonePath('/h/.worktrees/feedback-x-a3-review')).toBe(false);
+    expect(isFeedbackAttemptClonePath('/h/.worktrees/feedback-x-a3-reports')).toBe(false);
     expect(isFeedbackAttemptClonePath('/h/.worktrees/feedback-x-a1-tmp')).toBe(false);
     expect(isFeedbackAttemptClonePath('/h/.worktrees/other-branch')).toBe(false);
     expect(isFeedbackAttemptClonePath('/h/feedback-x-a1')).toBe(false);
     expect(isFeedbackAttemptClonePath('/h')).toBe(false);
+  });
+
+  it('admits every clone the executor creates for an attempt, and none of its other folders', () => {
+    // The pattern and attemptPaths must not drift apart: a missing -head stalled every verified
+    // attempt in `verifying` (2026-11-29) because the head check's base-ref pin was refused.
+    const p = FeedbackExecutorService.prototype.attemptPaths.call(
+      { opts: { paths: { agentHome: '/h' } } } as unknown as FeedbackExecutorService,
+      { initiativeId: 'feedback-66f8c06c-674e-46d1-9ffb-d7fb92b88950', attempt: 6 },
+    );
+    // Every folder attemptPaths defines must be classified here, so a new one forces a decision.
+    const clones = new Set(['workspace', 'publishClone', 'baseClone', 'headClone', 'gateClone', 'referenceClone']);
+    const notClones = new Set(['reviewDir', 'reportsDir', 'tmpDir']);
+    for (const [key, dir] of Object.entries(p)) {
+      expect(clones.has(key) || notClones.has(key), `unclassified attempt folder ${key}`).toBe(true);
+      expect(isFeedbackAttemptClonePath(dir), `${key}: ${dir}`).toBe(clones.has(key));
+    }
+    expect(Object.keys(p).length).toBe(clones.size + notClones.size);
   });
 
   it('without the opt-in an instar clone is protected; with it only the enumerated verbs run; elsewhere it never applies', async () => {

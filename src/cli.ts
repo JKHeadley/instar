@@ -2941,7 +2941,7 @@ program
 
 program
   .command('dev:profile-node [pid]')
-  .description("CPU-profile a running node process (via SIGUSR1 + the inspector) and print its hottest JS functions — sees the JS frames macOS `sample` can't")
+  .description("CPU-profile a running node process (via SIGUSR1 + the inspector) and print its hottest JS functions — sees the JS frames macOS `sample` can't. WARNING: it can CRASH a live agent server (V8's profiler samples with SIGPROF, which crashed a server running onnxruntime; see BootSlowCallbackAttributor), and it leaves a loopback inspector port open until that process restarts, which any local account can attach to. Never run it on a live server; use logs/sync-calls.jsonl or the boot slow-callback log instead.")
   .option('--duration <sec>', 'Sampling duration in seconds (default 5)', (v) => parseInt(v, 10))
   .option('--top <n>', 'Number of hot frames to print (default 15)', (v) => parseInt(v, 10))
   .action(async (pid: string | undefined, opts: { duration?: number; top?: number }) => {

@@ -33,6 +33,7 @@
  *     call (fail-soft on log write failure).
  */
 
+import { blockingStart, blockingEnd, gitKind } from './BlockingIntervalLog.js';
 import {
   execFileSync,
   spawn as nodeSpawn,
@@ -1489,6 +1490,7 @@ export class SafeGitExecutor {
     const env = gitChildEnv(opts);
 
     let stdout: string;
+    const blockingToken = blockingStart(gitKind(verb), `${verb} ${opts.operation}`);
     try {
       stdout = execFileSync('git', args as string[], {
         cwd: opts.cwd,
@@ -1499,7 +1501,9 @@ export class SafeGitExecutor {
         input: opts.input,
         maxBuffer: opts.maxBuffer ?? 10 * 1024 * 1024,
       }) as string;
+      blockingEnd(blockingToken, 'ok');
     } catch (err) {
+      blockingEnd(blockingToken, 'error');
       audit('git', opts.operation, verb, targets[0], 'denied', `subprocess-error: ${(err as Error).message}`);
       throw err;
     }
@@ -1638,6 +1642,7 @@ export class SafeGitExecutor {
 
     const env = gitChildEnv(opts);
     let stdout: string;
+    const blockingToken = blockingStart(gitKind(verb), `${verb} ${opts.operation}`);
     try {
       stdout = execFileSync('git', args as string[], {
         cwd: opts.cwd,
@@ -1648,7 +1653,9 @@ export class SafeGitExecutor {
         input: opts.input,
         maxBuffer: opts.maxBuffer ?? 10 * 1024 * 1024,
       }) as string;
+      blockingEnd(blockingToken, 'ok');
     } catch (err) {
+      blockingEnd(blockingToken, 'error');
       audit('git', opts.operation, verb, targets[0], 'denied', `subprocess-error: ${(err as Error).message}`);
       throw err;
     }
@@ -1759,6 +1766,8 @@ function refuseReadSurfaceOverrides(
   for (const [key, value] of Object.entries(opts.env ?? {})) {
     if (value === process.env[key]) continue; // inherited, not the caller's
     if (READ_SURFACE_ENV_ADMITTED.has(key)) continue;
+    // An empty allowlist disables every transport, including implicit partial-clone fetches.
+    if (key === 'GIT_ALLOW_PROTOCOL' && value === '') continue;
     audit('git', opts.operation, verb, targets[0], 'denied', 'read-surface-env-not-admitted');
     throw new SafeGitExecutorError(
       `SafeGitExecutor: env ${key} is not admitted on a read surface. A read may only add or change the variables in READ_SURFACE_ENV_ADMITTED.`,
@@ -1793,7 +1802,11 @@ function isSourceTreeCheckBypassed(
   return false;
 }
 
-const FEEDBACK_ATTEMPT_CLONE_DIR = /^feedback-[a-z0-9-]+-a\d+(-publish|-base)?$/;
+// Every clone the executor makes with createClone: the workspace, the publish clone, and the base,
+// head, gate and reference check clones (attemptPaths in FeedbackExecutorService). Missing -head, the
+// head check's base-ref pin was refused as the source tree and every verified attempt stalled in
+// `verifying` (2026-11-29, attempt feedback-66f8c06c:a6, tick result `degraded`).
+const FEEDBACK_ATTEMPT_CLONE_DIR = /^feedback-[a-z0-9-]+-a\d+(-publish|-base|-head|-gate|-reference)?$/;
 const FEEDBACK_ATTEMPT_CLONE_VERBS: ReadonlySet<string> = new Set([
   'checkout', 'add', 'commit', 'push', 'status', 'diff', 'rev-parse', 'ls-files', 'log', 'show', 'cat-file',
 ]);
@@ -1811,7 +1824,7 @@ export function isAttemptBaseRefPin(verbArgs: readonly string[]): boolean {
     && /^[0-9a-f]{40}$/.test(verbArgs[1]);
 }
 
-/** True when `target` is an executor attempt clone (or inside one): `<…>/.worktrees/feedback-<slug>-a<n>[-publish|-base]/…`. */
+/** True when `target` is an executor attempt clone (or inside one): `<…>/.worktrees/feedback-<slug>-a<n>[-publish|-base|-head|-gate|-reference]/…`. */
 export function isFeedbackAttemptClonePath(target: string): boolean {
   const parts = path.resolve(target).split(path.sep);
   for (let i = parts.length - 1; i > 0; i--) {

@@ -17,6 +17,8 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 import { installedSafeMergePath } from '../core/installedSafeMerge.js';
+import { execFile } from 'node:child_process';
+import { ChangeClassProjector, checkOutcomeFromResult, type CheckOutcome } from './changeClassProjector.js';
 import { createAuthenticatedGitHubCliRuntimeResolver } from '../core/githubRuntime.js';
 import { PROTECTED_PATH_PREFIXES } from '../monitoring/greenPrAutomergeWiring.js';
 import { DegradationReporter } from '../monitoring/DegradationReporter.js';
@@ -73,8 +75,14 @@ export interface LocalVerifyConfigBlock {
    * requests (docs/specs/local-verify-likely-failing-first.md). Read live at each run start.
    */
   likelyFailingFirst?: 'off' | 'on' | 'alternate';
-  /** Coordinator: peers it may hand verifies to (`[{ machineId, url }]`, at most 3). Default none. */
-  peers?: Array<{ machineId: string; url: string }>;
+  /**
+   * Coordinator: peers it may hand verifies to (`[{ machineId, url }]`, at most 3). Default none.
+   * An entry may add `takesWorkWhenBusy: true`: that one machine is still offered pull requests
+   * when it reads busy or has no fresh load reading. It may add `deadlineScale` ([1, 2]): pull-request
+   * checks sent to it are held to that many times the stall limits; and `busyLoadPerCore` ([1, 8]):
+   * the per-core load counted as busy when it reports no processor-idle window (CMT-2085).
+   */
+  peers?: Array<{ machineId: string; url: string; takesWorkWhenBusy?: true; deadlineScale?: number; busyLoadPerCore?: number }>;
   /**
    * Operator controls on the queue: hold a change, and move a change to the front, without a
    * restart (default false; docs/specs/local-verify-queue-controls.md). Read live.
@@ -502,11 +510,37 @@ export interface StatusReconcilerWiringOpts {
   /** Test overrides. */
   gh?: GhRunner;
   floorExports?: SafeMergeFloorExports;
+  /** fix-classification §2: the change-class check; null switches the projection's verdict off (tests). */
+  changeClassCheck?: ((pr: number) => Promise<CheckOutcome>) | null;
 }
 
 export type StatusReconcilerWiringResult =
   | { reconciler: StatusReconciler; floorGate: FloorGate; reason: null }
   | { reconciler: null; floorGate: null; reason: 'no-source-checkout' | 'no-gh-login' | 'no-safe-merge-floor' };
+
+/** fix-classification §2: run the installed `safe-merge --check-only <pr>` and read its result line. */
+export function installedChangeClassCheck(repo: string, stateDir: string, safeMergePath: string = installedSafeMergePath(), resolveEnv?: () => NodeJS.ProcessEnv | null): (pr: number) => Promise<CheckOutcome> {
+  const runtime = resolveEnv ? null : createAuthenticatedGitHubCliRuntimeResolver({ stateDir });
+  return async (pr: number) => {
+    let env: NodeJS.ProcessEnv | null = null;
+    try { env = resolveEnv ? resolveEnv() : runtime!().env; } catch { env = null; } // @silent-fallback-ok — no GitHub identity: no verdict, so nothing is mirrored
+    if (!env) return { verdict: { state: 'unknown', reason: 'no GitHub identity' }, requests: 0, rateLimited: false };
+    const clean: NodeJS.ProcessEnv = { ...env };
+    delete clean.INSTAR_MERGE_FLOOR; // a human's manual override never reaches the server's own reads
+    const out = await new Promise<string>((resolve) => {
+      execFile(process.execPath, [safeMergePath, '--check-only', String(pr), '--repo', repo], { env: clean, timeout: 120_000, maxBuffer: 8 * 1024 * 1024 },
+        (_err, stdout) => resolve(String(stdout ?? ''))); // a refusal exits 1; its result line is what counts
+    });
+    let result: Record<string, unknown> | null = null;
+    for (const line of out.split('\n').reverse()) {
+      const m = line.match(/safe-merge-result:\s*(\{.*\})/);
+      if (!m) continue;
+      try { result = JSON.parse(m[1]) as Record<string, unknown>; } catch { result = null; } // @silent-fallback-ok — unparseable is "no verdict"
+      break;
+    }
+    return checkOutcomeFromResult(result);
+  };
+}
 
 export async function buildStatusReconciler(opts: StatusReconcilerWiringOpts): Promise<StatusReconcilerWiringResult> {
   if (!fs.existsSync(path.join(opts.repoPath, '.git')) || !fs.existsSync(path.join(opts.repoPath, 'scripts', 'safe-merge.mjs'))) {
@@ -541,11 +575,16 @@ export async function buildStatusReconciler(opts: StatusReconcilerWiringOpts): P
     signal: opts.signal,
     audit,
   };
+  // fix-classification §2: the installed safe-merge judges, as `--check-only` in a child process,
+  // so the projection never imports the judge and the event loop never waits on GitHub.
+  // Under test runners the default is off (as the reaper's is): a test that wants the verdict passes a check.
+  const changeClassCheck = opts.changeClassCheck === undefined ? (process.env.VITEST ? null : installedChangeClassCheck(opts.repo, opts.stateDir)) : opts.changeClassCheck;
+  const projector = changeClassCheck ? new ChangeClassProjector({ check: changeClassCheck, now: () => Date.now(), log: audit }) : null;
   const reconciler = new StatusReconciler({
     repo: opts.repo, agentLogin: login, operatorGhLogin: opts.operatorGhLogin, ...(opts.liveOperatorGhLogin ? { liveOperatorGhLogin: opts.liveOperatorGhLogin } : {}), machineId: opts.machineId,
     postStatuses: opts.postStatuses, localVerifyEnabled: opts.localVerifyEnabled,
     actionsFloor: floor.actionsFloor, evaluate: floor.evaluate,
-  }, seams, floorGate, opts.service);
+  }, seams, floorGate, opts.service, projector);
   return { reconciler, floorGate, reason: null };
 }
 
@@ -649,7 +688,7 @@ export function wireLocalVerifyPeers(
     lease: { holdsLease(): boolean; leaseEpoch(): number | null; holderMachineId(): string | null } | null;
     fetchImpl?: typeof fetch;
     /** Resource-aware placement §4: a peer's fit for a full verify; absent ⇒ no filter. */
-    peerFit?: (machineId: string) => import('./LocalVerifyService.js').PeerFit;
+    peerFit?: (machineId: string, peer?: import('./peer.js').PeerTarget) => import('./LocalVerifyService.js').PeerFit;
     /** SEC-113 D1: the agent state dir, for this machine's signer and the pinned peer keys. Absent ⇒ unsigned answers and no peer dispatch. */
     stateDir?: string;
   },

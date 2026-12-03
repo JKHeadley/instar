@@ -702,6 +702,22 @@ export class ThreadlineClient extends EventEmitter {
   }
 
   /**
+   * An ordinary message under a standing owner grant (StandingPeerSend), ENCRYPTED to the peer's
+   * PINNED identity key on the same core as credential sends: never a key the relay supplied, never
+   * directory resolution, never plaintext. Throws when it cannot be sent (no fallback).
+   */
+  sendOrdinaryToPinned(
+    recipientId: AgentFingerprint,
+    pinnedIdentityPubHex: string,
+    content: string,
+    threadId: string,
+    callerMessageId?: string,
+  ): { messageId: string; threadId: string } {
+    if (!threadId) throw new Error('A standing send requires an explicit thread');
+    return this.sendToPinned(recipientId, pinnedIdentityPubHex, { content }, threadId, callerMessageId);
+  }
+
+  /**
    * Send a fixed server notice to a peer, ENCRYPTED to its PINNED identity key (never a key the
    * relay supplied, never plaintext). Used to tell a paired peer that a plaintext message in its
    * name was refused (spec threadline-standalone-pairing D6). Throws when it cannot be sent.

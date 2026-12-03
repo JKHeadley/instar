@@ -1,0 +1,22 @@
+{
+  "version": 2,
+  "slug": "project-topic-creation",
+  "sessionId": "7b52ea5f-28c8-4ac5-8573-a7871281c3ca",
+  "timestamp": "2026-11-29T01:34:45.389Z",
+  "artifactPath": "upgrades/side-effects/project-topic-creation.md",
+  "artifactSha256": "a7014e2bd9af745259f35a8a1066c63db284f963925a9773e87fca438361a3eb",
+  "coveredFiles": [
+    "docs/specs/project-topic-creation.eli16.md",
+    "src/server/routes.ts",
+    "tests/integration/project-topic-creation.test.ts",
+    "upgrades/next/project-topic-creation.md",
+    "upgrades/side-effects/project-topic-creation.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Test for the store read-back and clearer recovery text on the opt-in project-topic route; a revert fully undoes it",
+  "eli16Path": "docs/specs/project-topic-creation.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/project-topic-creation.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

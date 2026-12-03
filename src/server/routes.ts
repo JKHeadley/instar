@@ -1,5 +1,9 @@
+import { emergencyStopDegradationReporter } from '../monitoring/EmergencyStopDegradationReporter.js';
 import { pendingUpdateRestartTarget, readRestartRequestFile } from '../core/restartRequestFile.js';
+import { isStandingRequest, standingRelaySendBranch, standingGateBranch, standingThreadlineHardRestriction, normalizeStandingRequest, STANDING_FP_RE, STANDING_SEND_TOOL_NAMES } from '../threadline/StandingPeerSend.js';
 import { previewOwnerBindingBatch } from '../core/ChiefOfStaffBindingBatch.js';
+import { buildProjectCoverage } from '../core/ChiefOfStaffProjectProgress.js';
+import { isProjectAnchorSourceMessage, isValidProjectAnchor, type ProjectAnchorSourceMessage } from '../core/ProjectAnchorRegistry.js';
 import { ManualQuotaBalance } from '../core/ManualQuotaBalance.js';
 import { promotionMismatchReason, unavailableConsumerPromotionProposal } from '../feedback-factory/drain/consumerPromotionProposal.js';
 import { normalizeCreationParentRef, type AppCreationContext } from '../core/AppCreationContext.js';
@@ -82,10 +86,22 @@ import { mountMobilePhonesMessagesRoutes, MAX_PEERS as MAX_PHONE_PEERS } from '.
 import { mountMobilePermissionsRoutes, actionsState as mobileActionsState, isTrustApprovalEnabled } from './mobilePermissionsRoutes.js';
 import { createMobileTrustPort } from './mobileTrustApproval.js';
 import { registerWorkBoardRoutes, performOwnerTap, type WorkBoardRouteDeps } from './workBoardRoutes.js';
+import { projectQuestionRoute, projectQuestionReadRoute } from './chiefOfStaffQuestionRoute.js';
 import { answerPhoneCardCreate, phoneCardPrecheck } from './phoneWorkCards.js';
 import { telegramTopicKnown } from '../messaging/telegramTopicKnown.js';
 import { mountProjectPriorityRoutes } from './projectPriorityRoutes.js';
 import { mountProjectsRoutes } from './workProjectsRoutes.js';
+import { mountProjectMomentumRoutes } from './projectMomentumRoutes.js';
+import { mountProjectMomentumWriteRoutes } from './projectMomentumWriteRoutes.js';
+import { foldProjectMomentum } from '../core/ProjectMomentumFold.js';
+import { judgmentsFor } from '../core/MomentumJudgmentFold.js';
+import { MomentumOutageRecorder } from '../core/MomentumOutageRecorder.js';
+import { planSelfJudgment } from '../core/MomentumSelfJudge.js';
+import { checkResultsFor, latestOutageRecord } from '../core/MomentumJudgeService.js';
+import { writeEnvAllowlist } from './projectMomentumChecksRuntime.js';
+import { mountProjectMomentumStopgapRoutes } from './projectMomentumStopgapRoutes.js';
+import { readPurposeReview } from '../core/MomentumPurposeReview.js';
+import { projectMomentumEnabled } from '../core/ProjectMomentumRecords.js';
 import { projectTapPort } from './workProjectActions.js';
 import { isOwnerAppDevice, mountImportedHistoryRoutes } from './importedHistoryRoutes.js';
 import { mountProjectAppsRoutes } from './projectAppsRoutes.js';
@@ -168,7 +184,7 @@ import { verify as verifyEd25519 } from '../threadline/ThreadlineCrypto.js';
 import { IdentityManager as ThreadlineIdentityManager } from '../threadline/client/IdentityManager.js';
 import { resolveAgentRelayStatus } from '../threadline/agentRelayStatus.js';
 import { telegramFetch } from '../messaging/telegram-egress.js';
-import { emergencyStopUserMessage } from '../messaging/shared/emergencyStopUserMessage.js';
+import { EmergencyStopOutcomeStore, EmergencyStopClaim, isFreshTelegramStop, sessionWasStopped, stopAuthorityUnavailable, telegramStopKey, telegramStopTargetsSession, unverifiedStopReceipt } from '../messaging/EmergencyStopOutcomeStore.js';
 import { verifiedChannelIdentity, isVerifiedChannelName, verifiedEntityName } from '../messaging/shared/channelIdentity.js';
 import type { Request as ExpressRequest, Response as ExpressResponse } from 'express';
 import { execFileSync } from 'node:child_process';
@@ -382,6 +398,7 @@ import { buildNatureRoutingMap, traceComponent } from '../core/natureRoutingMap.
 import { buildRoutingSpendSummary, buildRoutingSpendCaps, DEFAULT_METERED_CAPS, type SpendGrain } from '../core/routingSpendView.js';
 import { isValidTimeZone } from '../core/RoutingSpendCapsStore.js';
 import { SecretStore } from '../core/SecretStore.js';
+import { durableDropExpired, sweepExpiredDurableDrops } from './secretDropDurable.js';
 import { secretKeyPaths } from '../core/SecretSync.js';
 import {
   PlaywrightProfileRegistry,
@@ -449,7 +466,7 @@ import {
 import { GUARD_MANIFEST } from '../monitoring/guardManifest.js';
 import { GuardRegistry } from '../monitoring/GuardRegistry.js';
 import { isPeerUrlAllowedForCredentials, type PeerEndpointKind } from './peerUrlGuard.js';
-import { poolPeerFetch } from './poolPeerFetch.js';
+import { poolPeerFetch, PoolPeerBootingError, isCloudflareEdgeFailure } from './poolPeerFetch.js';
 import { TeamConfinement } from '../users/TeamConfinement.js';
 import { persistDiskTopicSessionBinding, resolveSessionSpawnTopicBinding, resolveTopicSpawnProfile } from './sessionSpawnTopicBinding.js';
 import { acceptedHeavy, classifySpawnRefusal, heavyReservations, previewPlacement, heavyPlacementExecutor, forwardHeavySpawn } from '../core/heavyWorkPlacement.js';
@@ -690,9 +707,9 @@ import type { ContextHierarchy } from '../core/ContextHierarchy.js';
 import type { CanonicalState } from '../core/CanonicalState.js';
 import type { ExternalOperationGate } from '../core/ExternalOperationGate.js';
 import type { OperationMutability, OperationReversibility } from '../core/ExternalOperationGate.js';
-import type { MessageSentinel } from '../core/MessageSentinel.js';
+import { isExactStopMessage, resolveTelegramStopCommand, type MessageSentinel } from '../core/MessageSentinel.js';
 import type { AdaptiveTrust } from '../core/AdaptiveTrust.js';
-import { configPatchRaises, isKnownTrustLevel, orgCapRefusal, raiseRefusal, slackRoleRaises, TrustRaiseRefusedError } from '../core/TrustRaiseGuard.js';
+import { APPROVABLE_CONFIG_PATCH_KEYS, configPatchRaises, isKnownTrustLevel, orgCapRefusal, raiseRefusal, slackRoleRaises, TrustRaiseRefusedError } from '../core/TrustRaiseGuard.js';
 import { askSentence } from '../core/trustJourney/admission.js';
 import type { AutonomyProfileManager } from '../core/AutonomyProfileManager.js';
 import type { TrustElevationTracker } from '../core/TrustElevationTracker.js';
@@ -913,6 +930,7 @@ import { telegramTopicRef, topicRef } from '../messaging/shared/topicRef.js';
 import { peerFingerprintOfPlace } from '../users/peerPlaceAdmission.js';
 import { CODEX_CLI_FRAMEWORK } from '../core/frameworkFacts.js';
 import { SUBSCRIPTION_FRAMEWORKS } from '../core/subscriptionEnums.js';
+import { effectiveFrameworkModelDefaults } from '../core/frameworkModelDefaults.js';
 import { resolveFrameworkBinaryPath } from '../core/frameworkSessionLaunch.js';
 import { codexCliVersionCached, refreshCodexCliVersion } from '../core/codexCapabilities.js';
 import { operatorOnlyPathsInPatch } from '../config/bearerConfigWrite.js';
@@ -1305,7 +1323,7 @@ export function parseTrustChange(raw: unknown): import('../core/trustJourney/Tru
       const patch = c.patch as Record<string, unknown> | undefined;
       if (!patch || typeof patch !== 'object' || Array.isArray(patch)) return null;
       const keys = Object.keys(patch);
-      return keys.length > 0 && keys.every((k) => k === 'externalOperations' || k === 'evolution') && JSON.stringify(patch).length <= 2_000
+      return keys.length > 0 && keys.every((k) => APPROVABLE_CONFIG_PATCH_KEYS.has(k)) && JSON.stringify(patch).length <= 2_000
         ? { kind: 'config-patch', patch } : null;
     }
     case 'slack-role':
@@ -1318,6 +1336,8 @@ export function parseTrustChange(raw: unknown): import('../core/trustJourney/Tru
 }
 
 export interface RouteContext {
+  /** Standing owner-approved Threadline sends (StandingPeerSend). Absent = every standing request is refused. */
+  standingPeerSend?: import('../threadline/StandingPeerSend.js').StandingPeerSendContext | null;
   requestStartSnapshot?: () => {
     timeOriginMs: number;
     entries: Array<{ id: number; route: string; startedMs: number; pool: boolean }>;
@@ -2212,6 +2232,11 @@ export interface RouteContext {
   /** Disk Steward (docs/specs/disk-steward.md); null when turned off. Read lazily. */
   diskSteward?: (() => DiskStewardRouteDeps | null) | null;
   ownedRepos?: (() => OwnedRepoRouteDeps | null) | null;
+  projectMomentumUnion?: (() => import('../core/ProjectMomentumUnion.js').MomentumUnionRead) | null;
+  projectMomentumWaitCheck?: import('../core/MomentumWaitCheckService.js').MomentumWaitCheckService | null;
+  projectMomentumJudge?: import('../core/MomentumJudgeService.js').MomentumJudgeService | null;
+  projectMomentumChecks?: import('../core/MomentumCheckService.js').MomentumCheckService | null;
+  projectMomentumApplyWake?: ((key: string, plan: import('../core/MomentumStopgapBridge.js').WakeRequestPlan) => { outcome: string }) | null;
   ownerRecord?: (() => OwnerRecordRouteDeps | null) | null;
   /** Work Board (docs/specs/work-board-asks.md): the runtime, null while off. Read lazily. */
   workBoard?: (() => import('../core/WorkBoardRuntime.js').WorkBoardRuntime | null) | null;
@@ -3496,7 +3521,7 @@ export function createRoutes(ctx: RouteContext): Router {
     notice: (why) => DegradationReporter.getInstance().report({ feature: 'NeedsYou.canary', primary: 'Show everything that needs the person in one list', fallback: 'Each page still shows its own needs; the list may be missing some.', reason: `The Needs-you canary missed twice: ${why}.`, impact: 'The Needs-you list on the console and the apps may be incomplete or failing.' }),
   });
   const ownerNeedsCandidate = ctx.ownerNeedsCandidate ?? (ctx.config.needsYou?.ownerAdmission?.enabled === true
-    ? createOwnerNeedsSourceProvider(ctx.trustAccountPath) : undefined);
+    ? createOwnerNeedsSourceProvider(ctx.trustAccountPath, () => ctx.workBoard?.()?.svc ?? null, () => ctx.subscriptionRelogin?.store ?? null) : undefined);
   // The legacy canary can't inject a typed owner action or negotiate the strict client contract.
   if (!ownerNeedsCandidate) {
     setTimeout(() => {
@@ -3506,6 +3531,9 @@ export function createRoutes(ctx: RouteContext): Router {
   }
   mountNeedsRoutes(router, {
     ownerCardCandidate: ownerNeedsCandidate,
+    // Schema 2 keeps pending owner-approved actions as typed legacy rows (needs-you-owner-source-adapters appendix).
+    pendingActionApprovals: () => ((ctx.config as { security?: { ownerApprovedActions?: { enabled?: boolean } } }).security?.ownerApprovedActions?.enabled === true
+      && ctx.ownerApprovedActionPending ? ctx.ownerApprovedActionPending.list() : null),
     withdrawalJournalFor: ctx.ownerNeedsWithdrawalJournalFor,
     canary: ownerNeedsCandidate ? undefined : needsCanary,
     appBuildFor: (id) => {
@@ -3544,6 +3572,111 @@ export function createRoutes(ctx: RouteContext): Router {
     invalidate: _projectsRoute.invalidate,
   });
   ctx.projectAppsRuntime?.()?.setWorkInvalidator(_projectsRoute.invalidate);
+  // Project Momentum stopgap routes (§5.3, §7), mounted BEFORE the `:key` routes so `momentum` is never a project key.
+  mountProjectMomentumStopgapRoutes(router, {
+    enabled: () => projectMomentumEnabled(ctx.config),
+    ready: () => !!ctx.projectMomentumApplyWake,
+    bearerOk: (req) => !!ctx.config.authToken && bearerMatches(req, ctx.config.authToken),
+    readUnion: () => (ctx.projectMomentumUnion ? ctx.projectMomentumUnion() : { complete: false, entries: [], reason: 'read-failed' }),
+    intervalMs: 180_000,
+    turnState: async (key) => {
+      const m = /^telegram:(\d+)$/.exec(key);
+      if (!m) return 'unknown';
+      // Only a session on THIS machine can be probed here; one elsewhere (or none) is unknown, never "idle".
+      const s = ctx.sessionManager.listRunningSessions().find((x) => x.telegramTopicId === Number(m[1]));
+      if (!s) return 'unknown';
+      const w = await ctx.sessionManager.checkSessionWorkState(s.tmuxSession);
+      return w === 'idle' ? 'idle' : w === 'working' ? 'running' : 'unknown';
+    },
+    isOwnerPaused: (key) => { if (!ctx.chiefOfStaffLoop) throw new Error('chief-of-staff-unavailable'); return ctx.chiefOfStaffLoop.isOwnerPaused(key); },
+    apply: (key, plan) => (ctx.projectMomentumApplyWake ? ctx.projectMomentumApplyWake(key, plan) : { outcome: 'disabled' }),
+    priorities: ctx.chiefOfStaffLoop ? () => {
+      const reg = ctx.chiefOfStaffLoop!.priorityRegister();
+      return { ...reg, projects: ctx.chiefOfStaffLoop!.projectsSummary().map((p) => ({ conversationKey: p.conversationKey, title: p.title })) };
+    } : undefined,
+    purposeReview: () => readPurposeReview((ctx.liveConfig?.get<string | undefined>('projectMomentum.purposeReview.dir', undefined)) ?? (ctx.config as { projectMomentum?: { purposeReview?: { dir?: string } } }).projectMomentum?.purposeReview?.dir ?? null, Date.now()),
+  });
+  // Project Momentum (docs/specs/project-momentum-registry-additions.md §7): the read-only momentum view, off by default.
+  mountProjectMomentumRoutes(router, {
+    enabled: () => projectMomentumEnabled(ctx.config),
+    syncOn: () => (ctx.config as { multiMachine?: { stateSync?: { projectMomentum?: { enabled?: boolean } } } }).multiMachine?.stateSync?.projectMomentum?.enabled !== false,
+    readUnion: () => (ctx.projectMomentumUnion ? ctx.projectMomentumUnion() : { complete: false, entries: [], reason: 'read-failed' }),
+    waitCheckStatus: () => ctx.projectMomentumWaitCheck?.getStatus() ?? null,
+    // An agent with no auth token configured has no bearer: never hand every caller the neutral view.
+    bearerOk: (req) => !!ctx.config.authToken && bearerMatches(req, ctx.config.authToken),
+  });
+  // Project Momentum write routes (spec §7 Write): the session's own server-minted bind token, bound to its project.
+  mountProjectMomentumWriteRoutes(router, {
+    enabled: () => projectMomentumEnabled(ctx.config),
+    lookups: {
+      verifyBindToken: (token) => (ctx.conversationBindAuth ? ctx.conversationBindAuth.verify(token) : null),
+      runningSession: (tmux) => { const s = ctx.sessionManager.listRunningSessions().find((x) => x.tmuxSession === tmux); return s ? { startedAt: s.startedAt } : null; },
+      conversationKeyForId: (id) => {
+        if (id > 0) return `telegram:${id}`;
+        try {
+          const d = ctx.conversationRegistry?.resolve(id);
+          // The descriptor's `key` is the prefixed `app:<uuid>` form the Chief of Staff binds (its `conversationKey` is the bare uuid).
+          return d && d.platform === 'app' ? d.key : null;
+        } catch { return null; } // @silent-fallback-ok — an unresolved id is not this session's conversation, and the write is refused
+      },
+      bindingFor: (key) => {
+        if (!ctx.chiefOfStaffLoop) throw new Error('chief-of-staff-unavailable');
+        return ctx.chiefOfStaffLoop.bindingSummary(key);
+      },
+    },
+    projectEdges: (key) => {
+      const read = ctx.projectMomentumUnion ? ctx.projectMomentumUnion() : null;
+      if (!read || !read.complete) return null;
+      const view = foldProjectMomentum(key, read.entries);
+      return new Map(view.nodes.map((n) => [n.nodeId, [...n.dependsOn]]));
+    },
+    // Self-judged verdicts (§5.3). The outage is read from the persisted, replicated state on the same complete read,
+    // never from one machine's memory, so every machine sees the same outage and a former lease holder can't act on a stale one.
+    requestCheck: ctx.projectMomentumChecks && ctx.projectMomentumUnion ? (k, nodeId) => {
+      // Only a node in this project's own tree; an unreadable tree refuses (the request is the session's to retry).
+      const read = ctx.projectMomentumUnion!();
+      if (!read.complete || !foldProjectMomentum(k, read.entries).nodes.some((n) => n.nodeId === nodeId)) return false;
+      ctx.projectMomentumChecks!.request(k, nodeId);
+      return true;
+    } : undefined,
+    setEnvAllowlist: ctx.projectMomentumChecks ? (k, names) => writeEnvAllowlist(ctx.config.stateDir, k, names) : undefined,
+    selfJudgment: ctx.projectMomentumUnion ? (conversationKey, sjReq) => {
+      const read = ctx.projectMomentumUnion!();
+      if (!read.complete) throw new Error('momentum-union-incomplete');
+      const now = Date.now();
+      // An open outage counts only while the judge is still probing it: a persisted state older than three probe
+      // intervals means no lease holder is watching, so nothing may be self-judged on it.
+      const outageRec = latestOutageRecord(read.entries);
+      const snap = outageRec && now - outageRec.at <= 15 * 60_000 ? outageRec.snapshot : null;
+      const outage = new MomentumOutageRecorder(undefined, snap ?? undefined);
+      const view = foldProjectMomentum(conversationKey, read.entries, now);
+      const revOf = (id: string) => view.waits.find((w) => w.waitId === id)?.revision ?? null;
+      return planSelfJudgment({
+        // Waits the fold derives (a dependency, a root with nothing runnable) are never self-judged: only the judge looks at them (§3).
+        view: { waits: view.waits.filter((w) => !w.synthetic).map((w) => ({ waitId: w.waitId, revision: w.revision, holds: w.holds })), nodes: view.nodes.map((n) => ({ nodeId: n.nodeId, parentId: n.parentId, checkAccepted: n.checkAccepted, checkAcceptedAt: n.checkAcceptedAt, acceptanceHash: n.acceptanceHash, doneItemId: n.doneItemId })) },
+        req: sjReq,
+        outage,
+        now,
+        waitCheckIntervalMs: 180_000,
+        previous: (waitId) => {
+          const rev = revOf(waitId);
+          const hist = rev ? judgmentsFor(read.entries, conversationKey, waitId, rev, now) : [];
+          const lastJudge = [...hist].reverse().find((j) => !j.selfJudged && !j.couldNotCheck) ?? null;
+          // A renewal is any earlier self-judged keep for this revision under the same outage, expired or not.
+          const selfKeepExists = hist.some((j) => j.selfJudged && j.outageId === (snap?.outageId ?? -1) && Object.values(j.dispositions).some((d) => d === 'blocks'));
+          return { recheckAt: lastJudge?.recheckAt ?? null, selfKeepExists };
+        },
+        checkResults: (nodeId) => checkResultsFor(read.entries, conversationKey, nodeId),
+        // Done items that only the owner can confirm are never self-judged; a done-item mapping isn't read yet, so any mapped item counts as owner-confirmed (the safe side).
+        ownerConfirmsItem: (doneItemId) => !!doneItemId,
+      });
+    } : undefined,
+    emit: (store, recordKey, build) => {
+      if (!ctx.replicatedRecordEmitter) return { outcome: 'disabled' };
+      const r = ctx.replicatedRecordEmitter.emit(store, recordKey, build) as { outcome: string; seq?: number };
+      return { outcome: r.outcome, ...(r.seq !== undefined ? { seq: r.seq } : {}) };
+    },
+  });
   mountProjectAppsRoutes(router, {
     runtime: () => ctx.projectAppsRuntime?.() ?? null,
     enabled: () => projectAppsEnabled(ctx.config),
@@ -6736,6 +6869,9 @@ export function createRoutes(ctx: RouteContext): Router {
       status: isDegraded ? 'degraded' : 'ok',
       uptime: uptimeMs,
       uptimeHuman: formatUptime(uptimeMs),
+      // identity-security piece 3a: devices approve only through the owner record here (the Windows app checks this
+      // before pairing; the agent's own rule is the protection).
+      approverMark: 1,
       degradations: degradations.length,
       ...(llmReliability ? { llmReliability } : {}),
       ...(degradations.length > 0 && {
@@ -8497,9 +8633,11 @@ export function createRoutes(ctx: RouteContext): Router {
 
   router.post('/backups', async (_req, res) => {
     try {
-      const { BackupManager } = await import('../core/BackupManager.js');
-      const manager = new BackupManager(ctx.config.stateDir, ctx.config.backup);
-      const snapshot = manager.createSnapshot('manual');
+      // The bulk copy runs in a worker thread: on a large state directory the
+      // synchronous copy held the event loop until the supervisor restarted the
+      // server (2026-11-29 Studio, 11:27 PT). See backupSnapshotJob.ts.
+      const { createManualSnapshotOffThread } = await import('../core/backupSnapshotJob.js');
+      const snapshot = await createManualSnapshotOffThread({ stateDir: ctx.config.stateDir, config: ctx.config.backup });
       res.json(snapshot);
     } catch (err) {
       res.status(500).json({ error: err instanceof Error ? operatorError(err, res.app?.locals?.stateDir) : 'Backup failed' });
@@ -10296,10 +10434,15 @@ export function createRoutes(ctx: RouteContext): Router {
       return;
     }
     const cosTopic = ctx.state.get<number>('chief-of-staff-topic');
+    const conversationKey = typeof cosTopic === 'number' && cosTopic > 1 ? `telegram:${cosTopic}` : null;
+    const completeProjects = ctx.chiefOfStaffLoop.projectsSummaryComplete?.() ?? null;
+    const projects = completeProjects ?? ctx.chiefOfStaffLoop.projectsSummary();
     res.json({
-      ...ctx.chiefOfStaffLoop.status(), protocol: ctx.chiefOfStaffProtocol?.status() ?? null, projects: ctx.chiefOfStaffLoop.projectsSummary(),
-      // §1.4 surfaces: the CoS conversation's key (null until the topic exists) and the owner's display name.
-      conversationKey: typeof cosTopic === 'number' && cosTopic > 1 ? `telegram:${cosTopic}` : null,
+      ...ctx.chiefOfStaffLoop.status(), protocol: ctx.chiefOfStaffProtocol?.status() ?? null, projects,
+      projectCoverage: ctx.initiativeTracker && completeProjects
+        ? buildProjectCoverage(completeProjects, ctx.initiativeTracker.list({ kind: 'project' }), conversationKey)
+        : null,
+      conversationKey,
       displayName: String(ctx.liveConfig?.get<string | undefined>('chiefOfStaff.displayName', undefined) || 'Chief of Staff'),
     });
   });
@@ -10431,6 +10574,22 @@ export function createRoutes(ctx: RouteContext): Router {
     const r = await ctx.chiefOfStaffLoop.requestOwnerPause(key, b.action, b.marker);
     if (!r.ok) { res.status(r.status).json({ error: r.reason }); return; }
     res.json({ ok: true, asked: true, olderMachines: r.olderMachines, note: 'The owner has been asked; nothing is paused until they tap.' });
+  });
+  // POST /chief-of-staff/projects/:key/question — a project's own session puts one question with fixed options on its
+  // Chief of Staff wait card (needs-you-owner-source-adapters §6). Only a scoped session whose binding names that project's
+  // conversation; only on the Chief of Staff lease holder ("not the holder" elsewhere, never forwarded, nothing written
+  // locally). Body: text, options[], idempotencyKey, expectedWaitEpisode, expectedQuestionId (null for none). An exact
+  // retry returns the original question id; a changed episode or question is refused (409). GET on the same path gives the
+  // bound session the open episode's public id and the question open now.
+  router.post('/chief-of-staff/projects/:key/question', async (req, res) => {
+    const session = (res.locals as { memorySession?: { placeKey: string | null } } | undefined)?.memorySession;
+    const r = await projectQuestionRoute(ctx.chiefOfStaffLoop, session, String(req.params.key ?? ''), req.body);
+    res.status(r.status).json(r.body);
+  });
+  router.get('/chief-of-staff/projects/:key/question', (req, res) => {
+    const session = (res.locals as { memorySession?: { placeKey: string | null } } | undefined)?.memorySession;
+    const r = projectQuestionReadRoute(ctx.chiefOfStaffLoop, session, String(req.params.key ?? ''));
+    res.status(r.status).json(r.body);
   });
   router.get('/chief-of-staff/projects/:key', (req, res) => {
     if (!ctx.chiefOfStaffLoop) {
@@ -14090,7 +14249,7 @@ export function createRoutes(ctx: RouteContext): Router {
     }
     const options = buildTopicProfileOptions({
       ...dashboardChoiceDeps(tp),
-      frameworkDefaultModels: () => ctx.config.sessions?.frameworkDefaultModels ?? {},
+      frameworkDefaultModels: () => effectiveFrameworkModelDefaults(ctx.config.sessions?.frameworkDefaultModels),
       regime: () => tp.surface.currentRegime(),
       newTopicDefault: () => tp.newTopicDefault?.read() ?? null,
     });
@@ -14543,6 +14702,12 @@ export function createRoutes(ctx: RouteContext): Router {
   })();
 
   router.post('/sessions/spawn', spawnLimiter, async (req, res) => {
+    // A request with no parsed body (no JSON content type) must be refused, not
+    // throw: on 2026-11-29 it crashed the Studio server.
+    if (req.body === null || typeof req.body !== 'object' || Array.isArray(req.body)) {
+      res.status(400).json({ error: 'a JSON object body with "name" and "prompt" is required' });
+      return;
+    }
     const { name, prompt, model, jobSlug, framework, ultracode, topicId, topicName, requireTopicBinding, spawnRole, targetMachineId, workWeight, placement } = req.body;
     if (placement !== undefined && placement !== 'auto') {
       res.status(400).json({ error: '"placement" must be "auto" (or omitted)' });
@@ -22848,13 +23013,14 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
     res.json({ topicId: id, provenance: creationProvenance.get(id) });
   });
 
+  const projectTopicCreates = new Set<string>();
   router.post('/telegram/topics', async (req, res) => {
     if (!ctx.telegram) {
       res.status(503).json({ error: 'Telegram not configured' });
       return;
     }
 
-    const { name, color, firstMessage, kind } = req.body;
+    const { name, color, firstMessage, kind, projectId, projectVersion } = req.body ?? {};
     // identity-security-creation-provenance: an optional citation of the operator message this
     // conversation is started from. Checked before anything is created; a refusal creates nothing.
     const onBehalfOf = parseOnBehalfOf(req.body?.onBehalfOf);
@@ -22896,14 +23062,93 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
       return;
     }
 
+    const linksProject = projectId !== undefined || projectVersion !== undefined;
+    if (linksProject && (kind === 'issue' || typeof projectId !== 'string' || !initiativeIdRe.test(projectId)
+      || !Number.isSafeInteger(projectVersion) || projectVersion < 1)) {
+      return void res.status(400).json({ error: 'project-topic-requires-id-and-version' });
+    }
+    const tracker = ctx.initiativeTracker;
+    if (linksProject && (!tracker || (ctx.coordinator?.enabled && !ctx.coordinator.holdsLease()))) {
+      return void res.status(503).json({ error: 'project-topic-registry-unavailable' });
+    }
+    if (linksProject && projectTopicCreates.has(projectId)) {
+      return void res.status(409).json({ error: 'project-topic-creation-in-progress' });
+    }
+
     // Color is optional — defaults to green (9367192)
     const iconColor = typeof color === 'number' ? color : 9367192;
 
+    let projectTopicId: number | undefined;
+    let projectBindingCommitted = false;
+    let projectCreatedAt: string | undefined;
+    let projectSnapshot: string | undefined;
+    if (linksProject) projectTopicCreates.add(projectId);
     try {
+      if (linksProject) {
+        const project = tracker!.get(projectId);
+        if (!project || project.kind !== 'project' || project.status !== 'active') {
+          return void res.status(409).json({ error: 'project-topic-project-not-active' });
+        }
+        projectCreatedAt = project.createdAt;
+        projectSnapshot = JSON.stringify(project);
+        if (project.telegramTopicId) {
+          const existingId = ctx.telegram.findTopicIdByName(name.trim());
+          if (existingId === undefined || String(existingId) !== String(project.telegramTopicId)) {
+            return void res.status(409).json({ error: 'project-topic-already-bound', topicId: project.telegramTopicId });
+          }
+          // A replay never re-sends the first message (it may have been delivered before a lost reply).
+          // Say so explicitly, so a caller recovering from project-topic-follow-up-failed sends it itself.
+          return void res.json({ topicId: existingId, name: name.trim(), created: false,
+            reused: true, messageSent: false, group: 'main', projectId, projectVersion: project.version,
+            ...(typeof firstMessage === 'string' && firstMessage.trim() ? { firstMessageNotSent: true } : {}) });
+        }
+        if ((project.version ?? 1) !== projectVersion) {
+          return void res.status(409).json({ error: 'project-topic-version-changed' });
+        }
+      }
       // An issue topic goes to the agent's issues group when one is configured
       // (docs/specs/telegram-issues-group.md); otherwise the main group, as before.
       const space = kind === 'issue' && ctx.telegram.hasIssuesGroup?.() === true ? 'issues' : 'main';
       const topic = await ctx.telegram.findOrCreateForumTopic(name.trim(), iconColor, { origin: 'user', space });
+
+      let boundProjectVersion: number | undefined;
+      if (linksProject) {
+        projectTopicId = topic.topicId;
+        // A name match is not proof that an existing conversation belongs to this project.
+        // Return its exact identifier for explicit reconciliation through the project registry.
+        // A name match is not ownership, and a fresh id already filed under another
+        // record (a stale or hand-entered binding) must not be bound twice.
+        if (topic.reused || tracker!.list().some(item =>
+          item.id !== projectId && String(item.telegramTopicId) === String(topic.topicId))) {
+          return void res.status(409).json({ error: 'project-topic-existing-conversation', topicId: topic.topicId });
+        }
+        if (ctx.coordinator?.enabled && !ctx.coordinator.holdsLease()) {
+          return void res.status(503).json({ error: 'project-topic-binding-pending', topicId: topic.topicId, projectId });
+        }
+        // An id and version can be reused by a replacement record created while Telegram answered
+        // (createdAt is only millisecond-precise), so bind only if the record is still exactly the
+        // one this request checked. Every write bumps the version, so an unchanged record serialises
+        // identically; a record that was only updated (archived, renamed) is a version conflict.
+        const current = tracker!.get(projectId);
+        if (current && current.createdAt === projectCreatedAt && (current.version ?? 1) !== projectVersion) {
+          return void res.status(409).json({ error: 'project-topic-version-changed', topicId: topic.topicId, projectId,
+            currentVersion: current.version });
+        }
+        if (!current || JSON.stringify(current) !== projectSnapshot) {
+          return void res.status(409).json({ error: 'project-topic-project-replaced', topicId: topic.topicId, projectId });
+        }
+        const updated = await tracker!.update(projectId, { telegramTopicId: String(topic.topicId), ifMatch: projectVersion });
+        // The durable store can hand back a competing row without raising (a lost TaskFlow
+        // revision race is logged, not thrown). Success needs the binding read back from it.
+        const durable = tracker!.get(projectId);
+        if (String(updated.telegramTopicId) !== String(topic.topicId)
+          || String(durable?.telegramTopicId) !== String(topic.topicId)) {
+          return void res.status(409).json({ error: 'project-topic-binding-not-saved', topicId: topic.topicId, projectId,
+            currentVersion: durable?.version });
+        }
+        boundProjectVersion = durable?.version ?? updated.version;
+        projectBindingCommitted = true;
+      }
 
       // Send initial message if provided — goes through sendToTopic so it's
       // properly logged to JSONL + TopicMemory. This ensures new sessions
@@ -22922,9 +23167,12 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
         console.error(`[topic-creation-provenance] could not record topic ${topic.topicId}: ${err instanceof Error ? err.message : String(err)}`);
       }
       let messageSent = false;
+      let firstMessageHeld = false;
       if (firstMessage && !topic.reused) {
-        await withNotificationEnvelope(stampNotification(), async () => (ctx.telegram)!.sendToTopic(topic.topicId, firstMessage));
-        messageSent = true;
+        // A quiet receipt means the selectivity gate recorded the text without posting it.
+        const receipt = await withNotificationEnvelope(stampNotification(), async () => (ctx.telegram)!.sendToTopic(topic.topicId, firstMessage));
+        messageSent = !isQuietReceipt(receipt);
+        firstMessageHeld = !messageSent;
       }
 
       res.status(topic.reused ? 200 : 201).json({
@@ -22933,11 +23181,40 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
         created: !topic.reused,
         reused: topic.reused,
         messageSent,
+        ...(firstMessageHeld ? { firstMessageHeld: true } : {}),
         group: space,
         provenance: citation && citation.ok ? 'linked-message' : 'source-unknown',
+        ...(linksProject ? { projectId, projectVersion: boundProjectVersion } : {}),
       });
     } catch (err) {
+      if (res.headersSent) return; // the request deadline already answered; finally records the topic id
+      if (projectTopicId !== undefined) {
+        // The topic exists in Telegram; report its exact id so a repair never opens a second chat.
+        if (!projectBindingCommitted && err instanceof Error && err.name === 'OccVersionMismatchError') {
+          return void res.status(409).json({ error: 'project-topic-version-changed', topicId: projectTopicId, projectId,
+            currentVersion: (err as Error & { currentVersion?: number }).currentVersion });
+        }
+        return void res.status(503).json({ error: projectBindingCommitted ? 'project-topic-follow-up-failed' : 'project-topic-binding-pending',
+          topicId: projectTopicId, projectId });
+      }
       res.status(500).json({ error: operatorError(err, res.app?.locals?.stateDir) });
+    } finally {
+      if (linksProject) projectTopicCreates.delete(projectId);
+      // If the request deadline answered first, the caller saw a bare 408 without the topic id.
+      if (linksProject && projectTopicId !== undefined && res.locals?.requestTimedOut === true) {
+        // Always in the server log: the degradation report below can be silenced by the owner's
+        // alert preference, and an unbound topic id is not recoverable from the registry.
+        console.error(`[project-topic] project ${projectId} topic ${projectTopicId} finished after the request timeout (binding ${projectBindingCommitted ? 'saved' : 'not saved'})`);
+        DegradationReporter.getInstance().report({
+          feature: 'routes.telegramProjectTopic',
+          primary: 'Return the created project topic id to the caller',
+          fallback: 'Record the topic id here after the request deadline answered first',
+          reason: `project ${projectId} ${topicRef(projectTopicId)} finished after the request timeout (binding ${projectBindingCommitted ? 'saved' : 'not saved'})`,
+          impact: projectBindingCommitted
+            ? 'Look the topic up with GET /projects/:id before retrying, so a second chat is not opened.'
+            : `The topic is not bound; reconcile ${topicRef(projectTopicId)} through the versioned registry update before retrying, so a second chat is not opened.`,
+        });
+      }
     }
   });
 
@@ -26697,6 +26974,180 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
   // don't re-check the bearer here. Rate limiting on POST /projects is
   // enforced via a small per-token counter in `.instar/local/projects-rate.json`.
 
+  // Project roster shadow inventory (docs/specs/project-roster-shadow-inventory.md): a read-only join of
+  // the project registry with the Chief of Staff roster. authority is "none": nothing may write on the basis
+  // of a row. Master bearer only (projects carry no per-item grants yet). Mounted before /projects/:id,
+  // whose id pattern also matches "roster-inventory". The answer comes from the machine lease holder,
+  // because the registry is machine-local.
+  const rosterInventoryForwardLimiter = rateLimiter(60_000, 12);
+  router.get('/projects/roster-inventory', async (req, res) => {
+    // Fail closed: with no master token configured, the shared auth would let any caller through.
+    if (typeof ctx.config.authToken !== 'string' || ctx.config.authToken.length === 0) { res.status(403).json({ error: 'master-token-not-configured' }); return; }
+    if (!bearerMatches(req, ctx.config.authToken)) { res.status(403).json({ error: 'master-bearer-only' }); return; }
+    // Import first, then read the lease, so no await sits between the lease view and the answer it labels.
+    const { buildRosterInventory, checkForwardedInventory, normalizeInventory } = await import('../core/projectRosterInventory.js');
+    const { readLocalRosterInventory } = await import('../core/projectRosterLocal.js');
+    const selfId = ctx.meshSelfId ?? null;
+    const sync = ctx.coordinator?.enabled ? ctx.coordinator.getSyncStatus() : null;
+    const holder = sync?.leaseHolder ?? null;
+    const epoch = typeof sync?.leaseEpoch === 'number' ? sync.leaseEpoch : null;
+    const holdsHere = !ctx.coordinator?.enabled || ctx.coordinator.holdsLease();
+    const unknownAll = (code: string) => ({
+      ...buildRosterInventory({ registry: { state: 'failed', projects: [] }, roster: { state: 'failed', bindings: [] } }),
+      generatedAt: new Date().toISOString(),
+      coverage: { holder: { code, machineId: holder, epoch }, registryMachine: null, registry: { state: 'failed', reason: code }, roster: { state: 'failed', reason: code } },
+    });
+    const answerLocally = (holderCode?: string, registryRefused?: string) => readLocalRosterInventory({
+      tracker: ctx.initiativeTracker, loop: ctx.chiefOfStaffLoop as never, selfId, holder, epoch, holdsHere, holderCode, registryRefused,
+      warn: (m, err) => console.warn(`[roster-inventory] ${m}: ${operatorError(err, res.app?.locals?.stateDir)}`),
+    }).answer;
+    if (req.query.scope === 'local' && !holdsHere) {
+      // A forwarded request that reached a machine which does not hold the lease (a handoff in progress) is
+      // never forwarded again. Rows that need the registry are unknown-source; roster rows are kept, and the
+      // forwarder adds its own view of the holder beside this one.
+      res.json(answerLocally('holder-not-self', 'holder-not-self'));
+      return;
+    }
+    if (holdsHere || !holder) { res.json(answerLocally()); return; }
+    // An expired lease has no holder to ask (even when it names this machine): answer locally and say so.
+    if (ctx.coordinator?.isLeaseHolderLive?.(holder) === false) { res.json(answerLocally('holder-expired')); return; }
+    if (holder === selfId) { res.json(unknownAll('self-lease-not-held')); return; }
+    // Forwarding dials another machine, so it shares a small per-minute budget; a refusal is a 429, never a guess.
+    let limited = true;
+    await new Promise<void>((resolve) => { rosterInventoryForwardLimiter(req, res, () => { limited = false; resolve(); }); if (res.headersSent) resolve(); });
+    if (limited) return;
+    let peer: ReturnType<NonNullable<typeof ctx.resolvePeerUrls>>[number] | undefined;
+    try { peer = (ctx.resolvePeerUrls?.() ?? []).find((p) => p.machineId === holder); } catch (err) { peer = undefined; console.warn(`[roster-inventory] peer resolve failed: ${operatorError(err, res.app?.locals?.stateDir)}`); }
+    if (!peer) { res.json(unknownAll('holder-unresolvable')); return; }
+    try {
+      const fetchPeer = async () => {
+        const r = await poolPeerFetch(ctx.recordRopeResult ?? undefined, peer, '/projects/roster-inventory?scope=local', {
+          headers: { Authorization: `Bearer ${ctx.config.authToken}` },
+          signal: AbortSignal.timeout(3000),
+        });
+        if (r.status !== 200) throw new Error(`HTTP ${r.status}`);
+        const parsed = (await r.json()) as unknown;
+        // Every check runs before the cache keeps the reply, so a refused reply never shadows a recovered
+        // holder; only the rebuilt, allowlisted copy is kept and relayed.
+        const verdict = checkForwardedInventory(200, parsed, epoch, false);
+        if (verdict !== 'ok' && verdict !== 'handoff') throw new Error(verdict);
+        return normalizeInventory(parsed) as unknown as Record<string, unknown>;
+      };
+      let body: Record<string, unknown>; let stale = false;
+      if (ctx.poolPollCache) {
+        // The cache key carries the epoch, so a reply from an earlier lease never answers for a newer one.
+        const cached = await ctx.poolPollCache.fetchPeer(peer.machineId, `/projects/roster-inventory?scope=local#epoch=${epoch ?? 'none'}`, fetchPeer);
+        body = cached.body as Record<string, unknown>; stale = cached.stale === true;
+      } else {
+        body = await fetchPeer();
+      }
+      // A cached entry can predate a newer epoch: check it again against this request's view.
+      const verdict = checkForwardedInventory(200, body, epoch, stale);
+      if (verdict === 'handoff') {
+        // The holder this machine named no longer holds the lease: relay its partial answer with both views.
+        const cov = body.coverage as Record<string, unknown>;
+        res.json({ ...body, complete: false, coverage: { ...cov, holder: { code: 'holder-not-self', machineId: holder, epoch, holderView: cov.holder } } });
+        return;
+      }
+      if (verdict !== 'ok') { res.json(unknownAll(verdict)); return; }
+      res.json(body);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : '';
+      const code = msg === 'holder-stale' ? 'holder-stale'
+        : err instanceof Error && /timeout|abort/i.test(err.name + err.message) ? 'holder-timeout' : 'holder-unavailable';
+      console.warn(`[roster-inventory] forward to ${holder} failed: ${code} (${operatorError(err, res.app?.locals?.stateDir)})`);
+      res.json(unknownAll(code));
+    }
+  });
+
+  /** A peer that answered the history read with a non-200 status: it is up, so it is never excused as offline. */
+  class RosterHistoryHttpError extends Error { constructor(readonly status: number) { super(`HTTP ${status}`); } }
+
+  // Project roster daily record, read side (docs/specs/project-roster-shadow-inventory.md, "Daily record"). Master
+  // bearer only, like the inventory. scope=local reads this machine's file and archives; scope=pool (the default)
+  // also asks every pool machine with scope=local and names any that did not answer, never treating it as empty.
+  const rosterHistoryPoolLimiter = rateLimiter(60_000, 12);
+  router.get('/projects/roster-inventory/history', async (req, res) => {
+    if (typeof ctx.config.authToken !== 'string' || ctx.config.authToken.length === 0) { res.status(403).json({ error: 'master-token-not-configured' }); return; }
+    if (!bearerMatches(req, ctx.config.authToken)) { res.status(403).json({ error: 'master-bearer-only' }); return; }
+    const [{ readHistory }, { readRosterHistorySnapshot }] = await Promise.all([import('../core/projectRosterHistory.js'), import('../core/projectRosterJournal.js')]);
+    const selfId = ctx.meshSelfId ?? null;
+    const readLocal = () => {
+      const snap = readRosterHistorySnapshot(ctx.config.stateDir, (f, err) => console.warn(`[roster-history] could not read ${path.basename(f)}: ${operatorError(err, res.app?.locals?.stateDir)}`));
+      // A file that rotated during both read attempts counts as unreadable, so the answer is never complete.
+      const unreadableFiles = snap.unreadableFiles + (snap.unstable ? 1 : 0);
+      return { machineId: selfId, complete: unreadableFiles === 0, unreadableFiles, rotating: snap.unstable, ...readHistory(snap.text) };
+    };
+    const local = readLocal();
+    if (req.query.scope === 'local') { res.json({ authority: 'none', scope: 'local', ...local }); return; }
+    let limited = true;
+    await new Promise<void>((resolve) => { rosterHistoryPoolLimiter(req, res, () => { limited = false; resolve(); }); if (res.headersSent) resolve(); });
+    if (limited) return;
+    let peers: ReturnType<NonNullable<typeof ctx.resolvePeerUrls>> = [];
+    let resolveFailed = false;
+    try { peers = ctx.resolvePeerUrls?.() ?? []; } catch (err) { resolveFailed = true; console.warn(`[roster-history] peer resolve failed: ${operatorError(err, res.app?.locals?.stateDir)}`); }
+    const answered: Array<Record<string, unknown>> = [];
+    const unavailable: Array<{ machineId: string; reason: string }> = [];
+    // Every machine with an address is asked: the registry's `online` flag only means a heartbeat arrived recently since
+    // this server started, so it can be false for a live machine right after a restart. A machine that did not answer, or
+    // that has no address, is named in `unavailable`, never silently left out; when the registry also shows no recent
+    // heartbeat for it, its reason says `offline`. `complete` stays false for any of these. `completeExceptOffline` says
+    // that every gap is such a machine (often a retired or sleeping one), so a reader can tell that case apart without
+    // ever reading the missing history as empty.
+    const onlineFlag = new Map<string, boolean>();
+    try {
+      const caps = ctx.machinePoolRegistry?.getCapacities?.() ?? [];
+      for (const c of caps) { const id = (c as { machineId?: unknown }).machineId; if (typeof id === 'string') onlineFlag.set(id, (c as { online?: unknown }).online !== false); }
+      const reachable = new Set(peers.map((p) => p.machineId));
+      for (const id of onlineFlag.keys()) {
+        if (id === selfId || reachable.has(id)) continue;
+        unavailable.push({ machineId: id, reason: onlineFlag.get(id) === false ? 'offline-no-address' : 'no-address' });
+      }
+    } catch (err) { resolveFailed = true; console.warn(`[roster-history] machine list failed: ${operatorError(err, res.app?.locals?.stateDir)}`); }
+    const urlAllowlist = (ctx.config.multiMachine as { peerUrlAllowlist?: string[] } | undefined)?.peerUrlAllowlist;
+    await Promise.all(peers.filter((p) => p.machineId !== selfId).map(async (p) => {
+      // The master bearer is sent only to an address the credential guard allows, as the other bearer fan-outs do.
+      if (!isPeerUrlAllowedForCredentials({ url: p.url, kind: p.kind }, urlAllowlist).ok) { unavailable.push({ machineId: p.machineId, reason: 'url-refused' }); return; }
+      try {
+        const r = await poolPeerFetch(ctx.recordRopeResult ?? undefined, p, '/projects/roster-inventory/history?scope=local', {
+          headers: { Authorization: `Bearer ${ctx.config.authToken}` }, signal: AbortSignal.timeout(3000),
+        });
+        // A Cloudflare edge error (520-530) is the tunnel answering for a machine it could not reach, not the machine.
+        if (r.status !== 200 && isCloudflareEdgeFailure(p.kind, r.status)) { void r.body?.cancel().catch(() => {}); throw new Error(`edge-${r.status}`); }
+        if (r.status !== 200) throw new RosterHistoryHttpError(r.status);
+        // A 200 whose body is not JSON (a proxy page, a cut-off body) is an answer too: malformed, never offline.
+        let body: Record<string, unknown>;
+        try { body = (await r.json()) as Record<string, unknown>; } catch { throw new Error('malformed-history-response'); }
+        if (body?.authority !== 'none' || body?.scope !== 'local' || !Array.isArray(body?.machines)) throw new Error('malformed-history-response');
+        const { authority: _a, scope: _s, ...rest } = body;
+        answered.push({ ...rest, machineId: p.machineId });
+      } catch (err) {
+        // Only a machine that could not be reached at all may be excused as offline. One that answered (any HTTP
+        // status, a malformed body, or a still-starting reply) is up, and its reason says what it answered.
+        const answeredSomething = err instanceof RosterHistoryHttpError || err instanceof PoolPeerBootingError || (err instanceof Error && err.message === 'malformed-history-response');
+        const base = err instanceof RosterHistoryHttpError ? `http-${err.status}`
+          : err instanceof PoolPeerBootingError ? 'starting'
+          : err instanceof Error && err.message === 'malformed-history-response' ? 'malformed'
+          : err instanceof Error && /timeout|abort/i.test(err.name + err.message) ? 'timeout' : 'unavailable';
+        // A peer the resolver knows but the registry does not list has no heartbeat flag, so it is never called offline.
+        const reason = !answeredSomething && onlineFlag.get(p.machineId) === false ? 'offline' : base;
+        unavailable.push({ machineId: p.machineId, reason });
+      }
+    }));
+    // Each machine writes only runs about its own registry, so one registry machine must come from one source; two
+    // sources for the same registry machine would never compete under the winner rule, so that is reported, not merged.
+    const sources = new Map<string, number>();
+    for (const m of [local, ...answered]) for (const h of ((m as { machines?: Array<{ registryMachine?: unknown }> }).machines ?? [])) {
+      const k = String(h.registryMachine ?? ''); sources.set(k, (sources.get(k) ?? 0) + 1);
+    }
+    const duplicateRegistryMachines = [...sources].filter(([, n]) => n > 1).map(([k]) => k || null);
+    const peerUnreadable = answered.some((m) => typeof m.unreadableFiles === 'number' && m.unreadableFiles > 0);
+    const otherwiseWhole = !resolveFailed && local.unreadableFiles === 0 && !peerUnreadable && duplicateRegistryMachines.length === 0;
+    const complete = otherwiseWhole && unavailable.length === 0;
+    const completeExceptOffline = otherwiseWhole && unavailable.every((u) => u.reason === 'offline' || u.reason === 'offline-no-address');
+    res.json({ authority: 'none', scope: 'pool', complete, completeExceptOffline, machines: [local, ...answered], coverage: { unavailable, resolveFailed, duplicateRegistryMachines } });
+  });
+
   router.get('/projects', (_req, res) => {
     if (!ctx.initiativeTracker) {
       res.status(503).json({ error: 'Initiative tracker not configured' });
@@ -26704,6 +27155,68 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
     }
     const items = ctx.initiativeTracker.list({ kind: 'project' });
     res.json({ items, count: items.length });
+  });
+
+  router.put('/projects/:id/alignment-anchor', async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    if (ctx.verifyDashboardOperatorSession?.(req.get('X-Instar-Operator-Session')) !== true) {
+      res.status(403).json({ error: 'dashboard-operator-session-required' });
+      return;
+    }
+    if (refuseUnsupportedFields(res, req.body, ['expectedVersion', 'conversationKey', 'sourceMessage'])) return;
+    const { expectedVersion, conversationKey, sourceMessage } = req.body ?? {};
+    const tracker = ctx.initiativeTracker;
+    if (!tracker || ctx.state.readOnly || (ctx.coordinator?.enabled && !ctx.coordinator.holdsLease())) {
+      res.status(503).json({ error: 'project-registry-writer-unavailable' });
+      return;
+    }
+    if (!Number.isSafeInteger(expectedVersion) || expectedVersion < 1 || typeof conversationKey !== 'string' ||
+      !/^telegram:[1-9]\d*$/.test(conversationKey) || !isProjectAnchorSourceMessage(sourceMessage)) {
+      res.status(400).json({ error: 'invalid-project-anchor' });
+      return;
+    }
+    const matches = tracker.list({ kind: 'project' }).filter((project) =>
+      project.telegramTopicId === conversationKey.slice('telegram:'.length));
+    if (matches.length !== 1 || matches[0]!.id !== req.params.id) {
+      res.status(409).json({ error: 'project-membership-is-missing-or-ambiguous' });
+      return;
+    }
+    const verifiedOwner = ctx.telegram?.getVerifiedOwner();
+    const readOwnerText = (source: ProjectAnchorSourceMessage): string | undefined => {
+      if (verifiedOwner === undefined) return undefined;
+      const topic = Number(source.conversationKey.slice('telegram:'.length));
+      const id = Number(source.messageId);
+      if (!Number.isSafeInteger(topic) || !Number.isSafeInteger(id)) return undefined;
+      const row = ctx.telegram?.findTopicMessage(topic, id, Date.parse(source.at)).entry;
+      if (row?.fromUser === true && row.forwarded === false && row.telegramUserId === verifiedOwner &&
+        Date.parse(row.timestamp) === Date.parse(source.at)) return row.text;
+    };
+    const project = matches[0]!;
+    if (project.version !== expectedVersion) {
+      res.status(409).json({ error: 'project-anchor-stale-or-not-stored' });
+      return;
+    }
+    if (project.approvedProjectAnchor) {
+      res.status(409).json({ error: 'project-anchor-already-exists' });
+      return;
+    }
+    const anchor = {
+      revision: (project.approvedProjectAnchorRevision ?? 0) + 1,
+      purpose: readOwnerText(sourceMessage),
+      sourceMessages: [sourceMessage],
+      done: [],
+      outOfScope: [],
+    };
+    if (!isValidProjectAnchor(anchor)) {
+      res.status(409).json({ error: 'project-anchor-owner-source-unverified' });
+      return;
+    }
+    try {
+      const saved = await tracker.approveProjectAnchor(req.params.id, expectedVersion, conversationKey, anchor);
+      res.json({ projectId: saved.id, revision: anchor.revision, projectVersion: saved.version });
+    } catch {
+      res.status(409).json({ error: 'project-anchor-stale-or-not-stored' });
+    }
   });
 
   router.get('/projects/:id', async (req, res) => {
@@ -31659,6 +32172,21 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
   // ── Secret Drop (secure secret submission) ─────────────────────
 
   const secretDrop = new SecretDrop(ctx.config.projectName || 'Agent');
+  // SEC-157: stored Secret Drop copies older than their age limit are removed when the routes start.
+  // Only when a secret store already exists here: never creates one, and never throws during route setup
+  // (a minimal context with no state folder has none).
+  if (ctx.config.secrets?.persistDrops !== false && typeof ctx.config.stateDir === 'string' && ctx.config.stateDir) {
+    try {
+      const bootStore = new SecretStore({ stateDir: ctx.config.stateDir, forceFileKey: ctx.config.secrets?.forceFileKey });
+      if (bootStore.exists) {
+        const removed = sweepExpiredDurableDrops(bootStore as never, Date.now());
+        if (removed > 0) console.log(`[secret-drop] removed ${removed} stored submission(s) past their age limit`);
+      }
+    } catch (err) {
+      // @silent-fallback-ok — logged; the retrieve fallback still refuses an expired copy, and the next submission sweeps again
+      console.warn(`[secret-drop] startup sweep of stored submissions failed: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  }
 
   // Stuck-consumer hardening: when an agent's consumer chain fails to
   // claim a submitted secret within the grace window, route a visible
@@ -32124,6 +32652,8 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
     if (ctx.config.secrets?.persistDrops !== false && !submission.browserHost) {
       try {
         const store = new SecretStore({ stateDir: ctx.config.stateDir, forceFileKey: ctx.config.secrets?.forceFileKey });
+        // SEC-157: each new submission also clears stored copies past their age limit.
+        try { sweepExpiredDurableDrops(store as never, Date.now()); } catch { /* @silent-fallback-ok — the persist below still runs; the fallback refuses expired copies */ }
         store.set(`secretDrops.${req.params.token}`, {
           mintAuth: submission.mintAuth ?? 'none',
           label: submission.label,
@@ -32259,7 +32789,8 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
         const tmpDir = getTelegramInboundDir(ctx.config.projectDir);
         fs.mkdirSync(tmpDir, { recursive: true });
         const ctxPath = path.join(tmpDir, `ctx-${topicId}-${Date.now()}.txt`);
-        fs.writeFileSync(ctxPath, contextLines.join('\n'));
+        // SEC-157: the thread history is private: owner-only, not the default world-readable mode.
+        fs.writeFileSync(ctxPath, contextLines.join('\n'), { mode: 0o600 });
 
         const { buildTelegramRelayBlock } = await import('../messaging/shared/telegramRelayPrompt.js');
         const relayBlock = buildTelegramRelayBlock({ topicId, framework: 'claude-code' });
@@ -32385,7 +32916,10 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
         const durable = store.get(`secretDrops.${token}`) as
           | { label?: string; topicId?: number | null; receivedAt?: string; values?: Record<string, string>; mintAuth?: MintAuth }
           | undefined;
-        if (durable && durable.values) {
+        if (durable && durable.values && durableDropExpired(durable.receivedAt, Date.now())) {
+          // SEC-157: past its age limit, a stored copy is gone. Delete it rather than hand it out.
+          try { store.delete(`secretDrops.${token}`); } catch { /* @silent-fallback-ok — never returned either way; the next sweep removes it */ }
+        } else if (durable && durable.values) {
           if (consume && !durableDeleted()) { refuseUnconsumed(); return; }
           submission = {
             mintAuth: durable.mintAuth, // absent on records stored before this change = unverified
@@ -32874,116 +33408,6 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
       return;
     }
 
-    // ── Sentinel intercept (P0 safety: emergency-stop on the LIFELINE path) ──
-    // The sentinel emergency-stop/pause intercept also lives in
-    // TelegramAdapter.processUpdate(), but lifeline-owned-polling agents (e.g.
-    // echo, server.ts ~"lifeline-owned polling mode") never run processUpdate —
-    // their inbound arrives here, via the lifeline forward. Without this block
-    // "stop everything" would be injected as a normal message and nothing would
-    // structurally halt a running (or wedged, mid-tool-call) session.
-    // Spec: docs/specs/emergency-stop-forward-path-wiring.md
-    // FAIL-OPEN: any sentinel error falls through to normal routing — the safety
-    // check must never block message delivery. Mirrors processUpdate's behavior.
-    if (ctx.sentinel) {
-      try {
-        // Operator-channel-sacred: the single disposition helper decides — a 'pause'
-        // consumes ONLY on a deterministic match; a bare-LLM/capacity-shed 'pause'
-        // (the 2026-06-25 lockout mechanism) routes THROUGH (falls past this block to
-        // normal routing) instead of consuming the operator's message; a long-form
-        // genuine stop is rescued to a kill.
-        // One verdict per Telegram message: the lifeline re-sends a forward it gave up
-        // on (10s), and a classification can take longer than that. Without the key,
-        // each re-send asked the model again and any one 'emergency-stop' among the
-        // answers killed the session (2026-11-18, topic 144201).
-        const decision = await ctx.sentinel.decideInboundDisposition(text, Number(topicId),
-          messageId ? `telegram:${Number(topicId)}:${messageId}` : undefined);
-        if (decision.disposition === 'kill' || decision.disposition === 'pause') {
-          // Resolve the topic's session. Prefer the on-disk registry (the
-          // persistent source of truth that both polling modes maintain) since
-          // a lifeline-owned adapter's in-memory topicToSession map may be empty;
-          // fall back to the adapter map.
-          let sessionName: string | null = null;
-          try {
-            const registryPath = path.join(ctx.config.stateDir, 'topic-session-registry.json');
-            if (fs.existsSync(registryPath)) {
-              const reg = JSON.parse(fs.readFileSync(registryPath, 'utf-8'));
-              sessionName = reg.topicToSession?.[String(topicId)] ?? null;
-            }
-          } catch { /* registry read failed — fall through to adapter map */ }
-          if (!sessionName) {
-            sessionName = ctx.telegram?.getSessionForTopic(Number(topicId)) ?? null;
-          }
-          if (decision.disposition === 'kill') {
-            // Default false: no kill has happened yet at this point, and an
-            // unset outcome must never read as success.
-            let killOutcome = false;
-            if (sessionName) {
-              // W26 lane 1 — report what happened, not what was attempted.
-              // The outcome used to be discarded here and `killed` was derived
-              // from whether a session NAME resolved, so a kill that never
-              // landed still answered killed:true and logged "killed session".
-              if (ctx.telegram?.onSentinelKillSession) {
-                killOutcome = ctx.telegram.onSentinelKillSession(sessionName) === true; // saves resume UUID + kills
-              } else {
-                try {
-                  // killSession resolves by session ID, so a tmux name must be
-                  // translated first — passing the name straight through is the
-                  // original defect and returns false silently. The shared helper
-                  // owns that resolution and returns the REAL outcome.
-                  killOutcome = ctx.sessionManager?.killSessionByTmuxName(sessionName) === true;
-                } catch { killOutcome = false; }
-              }
-              // Clear this topic's autonomous job so it doesn't zombie-resume.
-              try { stopAutonomousTopic(ctx.config.stateDir, String(topicId), ctx.state.getCoherenceJournal()); } catch { /* best-effort */ }
-              if (killOutcome) {
-                console.log(`[telegram-forward] sentinel emergency-stop: killed session "${sessionName}" for ${topicRef(topicId)}`);
-              } else {
-                console.error(
-                  `[telegram-forward] sentinel emergency-stop: KILL FAILED for session "${sessionName}" ` +
-                  `(${topicRef(topicId)}) — the session was NOT killed. The stop record is still preserved.`,
-                );
-              }
-            }
-            // Emergency stop reaches the resume queue (reap-notify R2.7): the
-            // MessageSentinel stop pauses the queue globally + cancels this
-            // topic's queued resumes — the killed session must not be
-            // auto-resurrected out from under the user's explicit stop.
-            try {
-              // A team phone's stop is for its own conversation: it never pauses the agent's queue.
-              if (trust?.sender?.role !== 'team') ctx.resumeQueue?.pause('message-sentinel emergency stop');
-              ctx.resumeQueue?.cancelByTopic(Number(topicId));
-              ctx.operatorStopRecorder?.(Number(topicId));
-            } catch { /* the stop must succeed regardless */ }
-            if (decision.reason) {
-              console.log(`[telegram-forward] sentinel stop reason: ${decision.reason}`);
-            }
-            // The text a PERSON reads is keyed on the kill OUTCOME, never on
-            // whether a session name resolved — it used to say "Session
-            // terminated." for a kill that failed (W26 lane 1 addendum).
-            withNotificationEnvelope(stampForwardResponse(), async () => ctx.telegram?.sendToTopic(Number(topicId), emergencyStopUserMessage(sessionName, killOutcome)))
-              .catch(() => { /* best-effort */ });
-            // `killed` is the OUTCOME of the kill, never merely "a session name
-            // resolved" — the latter reported success for a kill that never ran.
-            res.json({ ok: true, sentinel: 'emergency-stop', killed: killOutcome });
-            return;
-          }
-          // pause
-          if (sessionName && ctx.telegram?.onSentinelPauseSession) {
-            ctx.telegram.onSentinelPauseSession(sessionName);
-            console.log(`[telegram-forward] sentinel pause: paused session "${sessionName}" for ${topicRef(topicId)}`);
-          }
-          withNotificationEnvelope(stampForwardResponse(), async () => ctx.telegram?.sendToTopic(Number(topicId), sessionName
-            ? 'Session paused.\n\nSend a message to resume.'
-            : 'No active session to pause.')).catch(() => { /* best-effort */ });
-          res.json({ ok: true, sentinel: 'pause', paused: !!sessionName });
-          return;
-        }
-      } catch (err) {
-        // FAIL-OPEN — never block message delivery on a sentinel hiccup.
-        console.error(`[telegram-forward] sentinel intercept error (fail-open, routing normally): ${err}`);
-      }
-    }
-
     // Log the message so it appears in JSONL + TopicMemory even when
     // the normal polling handler didn't receive it (Lifeline forwarding).
     // Only log if we have a real Telegram messageId — re-deliveries from
@@ -33007,6 +33431,343 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
         ...(trust ? { via: 'mobile-device' as const, deviceId: trust.deviceId, eventId: trust.eventId } : {}),
         ...(trust?.sender ? { senderRole: trust.sender.role, ...(trust.sender.person ? { senderPerson: trust.sender.person } : {}) } : {}),
       });
+    }
+
+    // ── Sentinel intercept (P0 safety: emergency-stop on the LIFELINE path) ──
+    // The sentinel emergency-stop/pause intercept also lives in
+    // TelegramAdapter.processUpdate(), but lifeline-owned-polling agents (e.g.
+    // echo, server.ts ~"lifeline-owned polling mode") never run processUpdate —
+    // their inbound arrives here, via the lifeline forward. Without this block
+    // "stop everything" would be injected as a normal message and nothing would
+    // structurally halt a running (or wedged, mid-tool-call) session.
+    // Spec: docs/specs/emergency-stop-forward-path-wiring.md
+    // FAIL-OPEN: any sentinel error falls through to normal routing — the safety
+    // check must never block message delivery. Mirrors processUpdate's behavior.
+    const telegramOwnerId = ctx.telegram?.getVerifiedOwner?.();
+    const sourceChatId = Number(req.body.sourceChatId);
+    const stopDestinationMatches = ctx.telegram?.matchesStopSource?.(sourceChatId, Number(topicId)) === true;
+    const stopSender = !trust && typeof text === 'string' && req.body.forwarded !== true && senderIsBot !== true
+      && req.body.viaBot !== true && senderChatId == null && senderBotId == null;
+    const resolvedStop = stopSender && stopDestinationMatches && (telegramOwnerId === undefined || Number(req.body.fromUserId) === telegramOwnerId)
+      ? await resolveTelegramStopCommand(text, async () => ctx.telegram?.botIdentity?.() ?? null, ctx.telegram?.getCachedBotUsername?.())
+      : { kind: 'message' as const, text };
+    const stopText = resolvedStop.kind === 'message' ? resolvedStop.text : null;
+    const botIdentityUnavailable = resolvedStop.kind === 'bot-identity-unavailable';
+    const exactStop = typeof stopText === 'string' && isExactStopMessage(stopText);
+    const acknowledge = (reply: string) => withNotificationEnvelope(stampForwardResponse(),
+      async () => ctx.telegram?.sendToTopic(Number(topicId), reply));
+    const receiptFailure = (error: unknown) => emergencyStopDegradationReporter.report({
+      feature: 'telegram-stop.receipt',
+      primary: 'Deliver the stop receipt in Telegram',
+      fallback: 'Keep the original stop record for delivery on retry',
+      reason: 'Telegram did not accept the stop receipt.',
+      impact: 'The operator may not see the outcome until Telegram retries.',
+      internalOnly: true,
+    }, error);
+    const verifiedTelegramStopOwner = !trust && ingressDecision.verified
+      && Number.isSafeInteger(Number(messageId)) && Number(messageId) > 0
+      && req.headers[LIFELINE_INGRESS_CALLER_HEADER] !== LIFELINE_INGRESS_CALLER_SERVER_SELF
+      && telegramOwnerId !== undefined && Number(fromUserId) === telegramOwnerId
+      && stopSender && stopDestinationMatches
+      && req.body.stopProofVersion === 1;
+    if ((exactStop || botIdentityUnavailable) && stopSender && stopDestinationMatches && !verifiedTelegramStopOwner
+      && (telegramOwnerId === undefined || Number(req.body.fromUserId) === telegramOwnerId)) {
+      console.warn('[telegram-forward] Exact stop refused because ingress or operator proof was unavailable');
+      await acknowledge(stopAuthorityUnavailable()).catch(receiptFailure);
+      res.json({ ok: true, sentinel: 'stop-authority-unavailable', killed: false });
+      return;
+    }
+    const verifiedStopOwner = verifiedTelegramStopOwner || trust?.sender?.role === 'owner';
+    const mayStopOwnConversation = typeof text === 'string' && (verifiedStopOwner || trust?.sender?.role === 'team');
+    if (mayStopOwnConversation) {
+      let consumed = false;
+      let store: EmergencyStopOutcomeStore | undefined;
+      const key = trust
+        ? `signed-app:${Number(topicId)}:${trust.eventId}`
+        : telegramStopKey(sourceChatId, Number(topicId), Number(messageId));
+      const stopClaim = verifiedTelegramStopOwner ? new EmergencyStopClaim(ctx.config.stateDir, key) : null;
+      const wasKilled = (id: string) => ctx.state.getSession?.(id)?.status === 'killed';
+      const acknowledgeClaim = async () => {
+        if (!stopClaim) return null;
+        let record: ReturnType<EmergencyStopClaim['get']>;
+        try { record = stopClaim.get(); }
+        catch (error) { consumed = true; throw error; }
+        if (!record || record.outcome === 'route-through') return null;
+        consumed = true;
+        const recovered = stopClaim.recover(record, wasKilled);
+        await stopClaim.acknowledge(recovered, acknowledge, !store).catch(receiptFailure);
+        return recovered;
+      };
+      try {
+        let existing: ReturnType<EmergencyStopOutcomeStore['get']>;
+        try {
+          store = new EmergencyStopOutcomeStore(ctx.config.stateDir);
+          existing = store.get(key);
+        } catch (error) {
+          emergencyStopDegradationReporter.report({
+            feature: 'telegram-stop.store',
+            primary: 'Read and save the stop record',
+            fallback: 'Use the durable claim for a known stop or verified exact command',
+            reason: 'The stop database could not be opened or read.',
+            impact: 'Conversational stops cannot claim new authority while the database is unavailable.',
+            internalOnly: true,
+          }, error);
+          try { store?.close(); } catch (closeError) { emergencyStopDegradationReporter.report({
+            feature: 'telegram-stop.store-close',
+            primary: 'Close the stop database cleanly',
+            fallback: 'Keep the existing stop result',
+            reason: 'The stop database did not close cleanly.',
+            impact: 'The existing stop result remains available.',
+            internalOnly: true,
+          }, closeError); }
+          store = undefined;
+        }
+        const acknowledgeRecord = async (record: NonNullable<ReturnType<EmergencyStopOutcomeStore['get']>>) => {
+          consumed = true;
+          const exactRecord = await acknowledgeClaim();
+          if (exactRecord) return sessionWasStopped(exactRecord.outcome);
+          const recovered = store!.recover(record, wasKilled);
+          await store!.acknowledge(recovered, acknowledge).catch(receiptFailure);
+          return sessionWasStopped(recovered.outcome);
+        };
+        if (existing && existing.outcome !== 'route-through') {
+          const killed = await acknowledgeRecord(existing);
+          res.json({ ok: true, sentinel: 'emergency-stop', killed });
+          return;
+        }
+        if (!existing && stopClaim) {
+          const fallback = await acknowledgeClaim();
+          if (fallback) {
+            res.json({ ok: true, sentinel: 'emergency-stop', killed: sessionWasStopped(fallback.outcome) });
+            return;
+          }
+        }
+        const currentSession = (): string | null => {
+          try {
+            const registryPath = path.join(ctx.config.stateDir, 'topic-session-registry.json');
+            const registry = JSON.parse(fs.readFileSync(registryPath, 'utf-8'));
+            const name = registry.topicToSession?.[String(topicId)];
+            if (name) return name;
+          } catch (error) {
+            if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
+              emergencyStopDegradationReporter.report({
+                feature: 'telegram-stop.topic-registry',
+                primary: 'Read the current session binding',
+                fallback: 'Use the adapter binding and check the session generation',
+                reason: 'The persisted topic binding could not be read.',
+                impact: 'The stop may report an unknown result if its target cannot be verified.',
+                internalOnly: true,
+              }, error);
+            }
+          }
+          return ctx.telegram?.getSessionForTopic(Number(topicId)) ?? null;
+        };
+        const sessionName = currentSession();
+        const identify = ctx.telegram?.onSentinelSessionIdentity
+          ?? (ctx.state.findSessionByTmux ? (name: string) => ctx.state.findSessionByTmux(name)?.id ?? null : undefined);
+        const sessionId = sessionName ? identify?.(sessionName) ?? null : null;
+        const decision = existing ? null : verifiedTelegramStopOwner && (exactStop || botIdentityUnavailable)
+          ? { disposition: 'kill', method: 'fast-path', reason: 'Exact emergency command' }
+          : store && stopText !== null ? await ctx.sentinel?.decideInboundDisposition(stopText, Number(topicId), key, verifiedTelegramStopOwner) : null;
+        if (decision?.disposition === 'kill' || decision?.disposition === 'pause') {
+          if (decision.disposition === 'kill') {
+            consumed = true;
+            const reservation = { key, topicId: Number(topicId), messageId: String(trust?.eventId ?? messageId),
+              original: text, sessionName, sessionId, judge: decision.method ?? 'sentinel', startedAt: Date.now() };
+            if (stopClaim && !stopClaim.reserve(reservation)) {
+              const record = store?.get(key);
+              let killed = false;
+              if (record) killed = await acknowledgeRecord(record);
+              else {
+                const fallback = await acknowledgeClaim();
+                if (fallback) killed = sessionWasStopped(fallback.outcome);
+                else await acknowledge(unverifiedStopReceipt(text)).catch(receiptFailure);
+              }
+              res.json({ ok: true, sentinel: 'emergency-stop', killed });
+              return;
+            }
+            let reserved = true;
+            try {
+              if (store) reserved = store.reserve(reservation);
+            } catch (error) {
+              if (!verifiedTelegramStopOwner || (!exactStop && !botIdentityUnavailable)) throw error;
+              emergencyStopDegradationReporter.report({
+                feature: 'telegram-stop.reserve',
+                primary: 'Reserve the stop in the database',
+                fallback: 'Use the exclusive local claim for the verified exact command',
+                reason: 'The stop database could not save the reservation.',
+                impact: 'The exact command can still act. The outcome is available through the local claim.',
+                internalOnly: true,
+              }, error);
+              try { store?.close(); } catch (closeError) { emergencyStopDegradationReporter.report({
+                feature: 'telegram-stop.store-close',
+                primary: 'Close the stop database cleanly',
+                fallback: 'Keep the existing stop result',
+                reason: 'The stop database did not close cleanly.',
+                impact: 'The existing stop result remains available.',
+                internalOnly: true,
+              }, closeError); }
+              store = undefined;
+            }
+            if (!reserved && store) {
+              const record = store.get(key);
+              if (record?.outcome !== 'route-through') {
+                const killed = record ? await acknowledgeRecord(record) : false;
+                res.json({ ok: true, sentinel: 'emergency-stop', killed });
+                return;
+              }
+              stopClaim?.finish(reservation, 'route-through');
+              consumed = false;
+            } else {
+              const sentAt = Date.parse(req.body.timestamp);
+              const activeStartedAt = sessionId ? Date.parse(ctx.state.getSession(sessionId)?.startedAt ?? '') : null;
+              const refused = !verifiedTelegramStopOwner ? null : botIdentityUnavailable ? 'bot-identity-unavailable'
+                : !isFreshTelegramStop(sentAt) ? 'stale'
+                  : activeStartedAt !== null && !telegramStopTargetsSession(activeStartedAt, sentAt) ? 'replacement' : null;
+              if (refused) {
+                stopClaim?.finish(reservation, refused);
+                store?.finish(key, refused, Date.now());
+                const record = store?.get(key);
+                if (record) await acknowledgeRecord(record);
+                else await acknowledgeClaim();
+                res.json({ ok: true, sentinel: 'emergency-stop', killed: false });
+                return;
+              }
+              const sameSession = sessionName === currentSession()
+                && (!sessionName || !identify || (sessionId !== null && identify(sessionName) === sessionId));
+              // Default false: no kill has happened yet at this point, and an
+              // unset outcome must never read as success.
+              let killOutcome = false;
+              if (sameSession && sessionName) {
+                // W26 lane 1 — report what happened, not what was attempted.
+                // The outcome used to be discarded here and `killed` was derived
+                // from whether a session NAME resolved, so a kill that never
+                // landed still answered killed:true and logged "killed session".
+                if (ctx.telegram?.onSentinelKillSession) {
+                  try { killOutcome = ctx.telegram.onSentinelKillSession(sessionName, sessionId) === true; }
+                  catch (error) { emergencyStopDegradationReporter.report({
+                    feature: 'telegram-stop.execution',
+                    primary: 'Stop the captured session',
+                    fallback: 'Retain the original request and report the failed stop',
+                    reason: 'The session stop handler failed.',
+                    impact: 'The current session may still be running.',
+                    internalOnly: true,
+                  }, error); }
+                } else {
+                  try {
+                    // killSession resolves by session ID, so a tmux name must be
+                    // translated first — passing the name straight through is the
+                    // original defect and returns false silently. The shared helper
+                    // owns that resolution and returns the REAL outcome.
+                    killOutcome = (sessionId ? ctx.sessionManager?.killSession(sessionId) : ctx.sessionManager?.killSessionByTmuxName(sessionName)) === true;
+                  } catch (error) { emergencyStopDegradationReporter.report({
+                    feature: 'telegram-stop.execution',
+                    primary: 'Stop the captured session',
+                    fallback: 'Retain the original request and report the failed stop',
+                    reason: 'The session stop handler failed.',
+                    impact: 'The current session may still be running.',
+                    internalOnly: true,
+                  }, error); }
+                }
+                if (killOutcome) {
+                  console.log(`[telegram-forward] sentinel emergency-stop: killed session "${sessionName}" for ${topicRef(topicId)}`);
+                } else {
+                  console.error(
+                    `[telegram-forward] sentinel emergency-stop: KILL FAILED for session "${sessionName}" ` +
+                    `(${topicRef(topicId)}) — the session was NOT killed. The stop record is still preserved.`,
+                  );
+                }
+              }
+              // Queue cleanup must not touch a replacement bound during the session kill.
+              const boundAfterStop = currentSession();
+              const generationAfterStop = boundAfterStop ? identify?.(boundAfterStop) : null;
+              let custodyKnown = sameSession && (boundAfterStop === null ||
+                (boundAfterStop === sessionName && (!generationAfterStop || generationAfterStop === sessionId)));
+              if (custodyKnown) {
+                if (sessionName) {
+                  try { stopAutonomousTopic(ctx.config.stateDir, String(topicId), ctx.state.getCoherenceJournal()); }
+                  catch (error) { custodyKnown = false; emergencyStopDegradationReporter.report({
+                    feature: 'telegram-stop.autonomous-work',
+                    primary: 'Clear the stopped session’s autonomous work',
+                    fallback: 'Retain the known stop outcome and report cleanup uncertainty',
+                    reason: 'The autonomous-work stop handler failed.',
+                    impact: 'Autonomous work may still be recorded as active.',
+                    internalOnly: true,
+                  }, error); }
+                }
+                try {
+                  // A signed team member can stop only their own conversation.
+                  if (verifiedStopOwner) ctx.resumeQueue?.pause('message-sentinel emergency stop');
+                  ctx.resumeQueue?.cancelByTopic(Number(topicId));
+                  ctx.operatorStopRecorder?.(Number(topicId));
+                } catch (error) { custodyKnown = false; emergencyStopDegradationReporter.report({
+                  feature: 'telegram-stop.queue-cleanup',
+                  primary: 'Clear queued work for the stopped session',
+                  fallback: 'Report that queued work could not be verified',
+                  reason: 'The queued-work stop handler failed.',
+                  impact: 'Previously queued work may remain.',
+                  internalOnly: true,
+                }, error); }
+              }
+              const outcome = !sameSession ? 'unknown'
+                : killOutcome ? (custodyKnown ? 'stopped' : 'stopped-custody-unknown')
+                  : sessionName ? 'not-stopped' : 'no-session';
+              stopClaim?.finish(reservation, outcome);
+              store?.finish(key, outcome, Date.now());
+              const record = store?.get(key);
+              if (record) await acknowledgeRecord(record);
+              else await acknowledgeClaim();
+              // `killed` is the OUTCOME of the kill, never merely "a session name
+              // resolved" — the latter reported success for a kill that never ran.
+              res.json({ ok: true, sentinel: 'emergency-stop', killed: killOutcome });
+              return;
+            }
+          } else {
+            // pause
+            if (sessionName && ctx.telegram?.onSentinelPauseSession) {
+              ctx.telegram.onSentinelPauseSession(sessionName);
+              console.log(`[telegram-forward] sentinel pause: paused session "${sessionName}" for ${topicRef(topicId)}`);
+            }
+            withNotificationEnvelope(stampForwardResponse(), async () => ctx.telegram?.sendToTopic(Number(topicId), sessionName
+              ? 'Session paused.\n\nSend a message to resume.'
+              : 'No active session to pause.')).catch(receiptFailure);
+            res.json({ ok: true, sentinel: 'pause', paused: !!sessionName });
+            return;
+          }
+        }
+        if (!existing && store && !store.reserve({ key, topicId: Number(topicId), messageId: String(trust?.eventId ?? messageId),
+          original: '', sessionName: null, sessionId: null, judge: 'route-through', startedAt: Date.now() }, true)) {
+          const winner = store.get(key);
+          if (winner && winner.outcome !== 'route-through') {
+            const killed = await acknowledgeRecord(winner);
+            res.json({ ok: true, sentinel: 'emergency-stop', killed });
+            return;
+          }
+        }
+      } catch (err) {
+        emergencyStopDegradationReporter.report({
+          feature: 'telegram-stop.handler',
+          primary: 'Finish the emergency-stop handler',
+          fallback: 'Keep reserved stops terminal and report uncertainty. Other messages retain normal delivery.',
+          reason: 'The stop handler failed.',
+          impact: 'A stop request may need a new exact command.',
+          internalOnly: true,
+        }, err);
+        if (consumed) {
+          await acknowledge(unverifiedStopReceipt(text)).catch(receiptFailure);
+          res.json({ ok: true, sentinel: 'emergency-stop', killed: false });
+          return;
+        }
+      } finally {
+        try { store?.close(); } catch (error) { emergencyStopDegradationReporter.report({
+          feature: 'telegram-stop.store-close',
+          primary: 'Close the stop database cleanly',
+          fallback: 'Keep the existing stop result',
+          reason: 'The stop database did not close cleanly.',
+          impact: 'The existing stop result remains available.',
+          internalOnly: true,
+        }, error); }
+      }
     }
 
     // ── Scope-accretion ratification observer (R45 — lifeline-forward ingress) ──
@@ -38718,6 +39479,21 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
     res.json(classification);
   });
 
+  // The hotfix is agent-wide. Keep thread-level authority on the ordinary route
+  // when it needs trusted session provenance, which standing requests do not carry.
+  const standingThreadRestriction = (threadId: string): string | null => {
+    const rawConfig = (ctx.config as { threadline?: { singleNegotiator?: unknown } }).threadline?.singleNegotiator;
+    const negotiator = resolveSingleNegotiatorConfig(rawConfig, {
+      developmentAgent: ctx.config.developmentAgent,
+    });
+    if (negotiator.enabled && !negotiator.dryRun) return 'negotiator-requires-session-proof';
+    if (ctx.threadResumeMap?.get(threadId)?.sessionName) return 'warm-thread-requires-session-proof';
+    if (ctx.commitmentTracker?.getActive().some((c) => c.revivalMode === 'status-only-until-revalidated')) {
+      return 'revived-session-requires-session-proof';
+    }
+    return null;
+  };
+
   // POST /operations/evaluate — full gate evaluation
   router.post('/operations/evaluate', async (req, res) => {
     if (!ctx.operationGate) {
@@ -38735,7 +39511,9 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
       // checkpoint). Resolution is session→topic→commitment; the cost is a
       // single negative lookup for normal sessions (which carry no revivalMode
       // commitment), and reads fast-path out in the hook before reaching here.
-      if (sessionName && mutability !== 'read' && ctx.telegram && ctx.commitmentTracker) {
+      const standingRequested = typeof req.body.tool_name === 'string'
+        && STANDING_SEND_TOOL_NAMES.has(req.body.tool_name) && isStandingRequest(req.body.tool_input);
+      if (sessionName && (mutability !== 'read' || standingRequested) && ctx.telegram && ctx.commitmentTracker) {
         const topicId = ctx.telegram.getTopicForSession?.(String(sessionName));
         if (topicId != null) {
           const tId = typeof topicId === 'number' ? topicId : Number(topicId);
@@ -38772,6 +39550,22 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
         && ((ctx.config as { trustJourney?: { legacyImportedAt?: string } }).trustJourney?.legacyImportedAt
           || fs.existsSync(path.join(ctx.config.stateDir, 'state', 'trust-legacy-kinds.json')))) {
         return res.json({ action: 'block', reason: 'Trust settings are unavailable on this machine right now, so this action is refused. It can run once the agent server has restarted cleanly.', llmEvaluated: false, evaluatedAt: new Date().toISOString() });
+      }
+      // Standing owner-approved Threadline sends: a threadline_send carrying the explicit discriminator
+      // is decided here, always explicitly (proceed under the scoped per-peer grant, or block). Without
+      // the discriminator the call continues to today's admission unchanged.
+      if (standingRequested) {
+        const restriction = standingThreadlineHardRestriction(ctx.operationGate);
+        if (restriction) return res.json({ action: 'block', reason: restriction });
+        const normalized = normalizeStandingRequest(req.body.tool_input, 'agentId');
+        if (!normalized.ok) return res.json({ action: 'block', reason: normalized.reason });
+        const threadRestriction = standingThreadRestriction(normalized.value.threadId);
+        if (threadRestriction) return res.json({ action: 'block', reason: threadRestriction });
+        const standing = ctx.standingPeerSend;
+        const g = standing ? standingGateBranch(req.body.tool_name, req.body.tool_input, standing.deps) : null;
+        if (g?.handled && g.action === 'proceed') return res.json({ action: 'proceed', reason: 'current Threadline send policy for this verified peer' });
+        const why = !standing ? 'standing sends are not available on this machine' : g?.handled && g.action === 'refuse' ? g.reason : 'not a standing request';
+        return res.json({ action: 'block', reason: `Standing send refused: ${why}` });
       }
       if (ctx.trustAccountPath && typeof req.body.tool_name === 'string') {
         const { decision: adm, ask } = await ctx.trustAccountPath.admit(req.body.tool_name, req.body.tool_input ?? {});
@@ -39123,7 +39917,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
     if (!change) return res.status(400).json({ error: 'invalid-change', message: 'change must be one of: {kind:"trust-grant",service,operation,level} | {kind:"autonomy-profile",from,to} | {kind:"config-patch",patch} | {kind:"slack-role",slackUserId,displayName,role,mode} | {kind:"board-policy",policy} | {kind:"trust-recovery",incidentId}' });
     const r = await ctx.trustAccountPath.propose(change);
     const status = r.status === 'sent' || r.status === 'awaiting-acceptance' ? 202
-      : r.status === 'not-a-raise' || r.status === 'no-approver' || r.status === 'not-holder' || r.status === 'too-large' ? 409
+      : r.status === 'not-a-raise' || r.status === 'no-approver' || r.status === 'not-holder' || r.status === 'too-large' || r.status === 'other-machine' ? 409
       : r.status === 'too-many-open' ? 429 : 503;
     // The approval code is for the person's card only; the agent never needs it.
     const { code: _code, ...body } = r as typeof r & { code?: string };
@@ -43082,6 +43876,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
       // Machines whose blockers could not be read (failed read, or an older peer without the
       // field): unknown, never "nothing blocked".
       const blockersUnknown: string[] = ctx.subscriptionRelogin && !localBlockers ? [selfMachineId] : [];
+      const episodesUnknown: string[] = [];
       if (!ctx.subscriptionRelogin) unavailable.push({ machineId: selfMachineId, reason: 'feature-unavailable' });
       const query = new URLSearchParams();
       if (state) query.set('state', state);
@@ -43138,6 +43933,8 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
             episodes.push({ ...episode, machineId: peer.machineId, machineNickname: nickname, remote: true } as typeof episodes[number]);
           }
           if (!Array.isArray(body.blockers)) blockersUnknown.push(peer.machineId);
+          // An answer without an episode list told us nothing about that machine's repairs: unknown, never "none".
+          if (!Array.isArray(body.episodes)) episodesUnknown.push(peer.machineId);
           for (const blocker of Array.isArray(body.blockers) ? body.blockers : []) {
             if (typeof blocker?.accountId !== 'string' || typeof blocker?.reason !== 'string') continue;
             blockers.push({ accountId: blocker.accountId, framework: blocker.framework, reason: blocker.reason,
@@ -43147,7 +43944,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
           failed.push({ machineId: peer.machineId, error: isReloginPeerTimeout(error) ? 'timeout' : 'unreachable' });
         }
       }));
-      res.json({ enabled: true, episodes, blockers, scope: 'pool', pool: { failed, unavailable, blockersUnknown, configs, configsMissing,
+      res.json({ enabled: true, episodes, blockers, scope: 'pool', pool: { failed, unavailable, blockersUnknown, episodesUnknown, configs, configsMissing,
         ...(req.query.retryTimeout === '1' ? { expectedMachines: [
           { machineId: selfMachineId, nickname: selfMachineNickname },
           ...(ctx.listPoolMachines?.() ?? []).map(({ machineId, nickname }) => ({ machineId, nickname })),
@@ -47702,15 +48499,30 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
       waitForReply,
       timeoutSeconds,
       originTopicId,
-      originSessionName,
+      originSessionName: providedOriginSessionName,
       purpose,
       priority,
     } = req.body;
+    const originSessionName = isStandingRequest(req.body) ? undefined : providedOriginSessionName;
 
     if (!targetAgent || !rawMessage) {
       res.status(400).json({ success: false, error: 'Missing required fields: targetAgent, message' });
       return;
     }
+
+    // Standing sends: a side-effect-free structural pre-check, BEFORE the ordinary steps below (some
+    // of which claim replies or resolve names), so an unsupported standing request is refused with no
+    // claim, resolution or transport call. The full decision runs after the ordinary checks.
+    if (isStandingRequest(req.body)) {
+      const pre = normalizeStandingRequest(req.body as Record<string, unknown>, 'targetAgent');
+      const preReason = !ctx.standingPeerSend ? 'standing sends are not available on this machine'
+        : !pre.ok ? pre.reason : !STANDING_FP_RE.test(pre.value.address) ? 'address-not-full-fingerprint' : standingThreadRestriction(pre.value.threadId);
+      if (preReason) {
+        res.status(403).json({ success: false, error: `Standing send refused: ${preReason}`, standing: true });
+        return;
+      }
+    }
+
     // ── SEC-164 §3.5: outgoing agent-to-agent text is masked before it is logged, encrypted or sent ──
     // Every later step (local route, relay, thread log, outbox, mirrors) uses the masked `message`.
     // The ONE exception (Chief of Staff c835d801): a send the credential-share gate itself allowed
@@ -48126,6 +48938,11 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
       });
 
       if (negVerdict.decision === 'hold') {
+        // A standing request is never answered with a transport call: no holding notice, refused.
+        if (isStandingRequest(req.body)) {
+          res.status(403).json({ success: false, error: 'Standing send refused: held by the conversation negotiator', standing: true });
+          return;
+        }
         // ENFORCE: withhold this non-owner's content. Best-effort emit the holding
         // notice to the peer (additive; NEVER creates an awaiting-ack record —
         // FD-11). The owning session is the only voice.
@@ -48193,6 +49010,37 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
         };
       }
     } catch { /* advisory only — never affects the send */ }
+
+    // ── Standing owner-approved sends (StandingPeerSend) ─────────────
+    // Placed AFTER every ordinary check above (SEC-164 masking, fork and warm-reply rules, priority,
+    // size, memory privacy, thread resolution, negotiator gate) and BEFORE local delivery,
+    // forwarding and directory resolution. A request carrying the explicit discriminator is decided
+    // here and never continues: sent once on the pinned key (the masked text) under a live admission,
+    // or refused. A pooled sender also needs the recorded approval for the pooled path.
+    if (isStandingRequest(req.body)) {
+      const restriction = standingThreadlineHardRestriction(ctx.operationGate) ?? standingThreadRestriction(effectiveThreadId);
+      if (restriction) return void res.status(403).json({ success: false, error: restriction, standing: true });
+      const standing = ctx.standingPeerSend;
+      // SEC-164 masking is unconditional inside standingRelaySendBranch (only masked text is sent).
+      const decided = !standing ? null
+        : standingRelaySendBranch(req.body as Record<string, unknown>, standing.deps,
+            { routeThreadId: effectiveThreadId });
+      if (decided?.handled && decided.result.outcome === 'submitted') {
+        res.json({ success: true, accepted: false, delivered: false, deliveryOutcome: 'submitted-locally', deliveryPath: 'standing-pinned',
+          messageId: decided.result.messageId, threadId: decided.result.threadId });
+        return;
+      }
+      const reason = !standing ? 'standing sends are not available on this machine'
+        : decided?.handled && decided.result.outcome === 'refused' ? decided.result.reason : 'not a standing request';
+      // A pinned-send failure is a defined failure: a typed code and a FIXED public message (502),
+      // distinct from a refusal; never retried another way.
+      if (reason === 'pinned-send-failed') {
+        res.status(502).json({ success: false, code: 'pinned-send-failed', error: 'Standing send failed: the pinned send could not be completed.', standing: true });
+        return;
+      }
+      res.status(403).json({ success: false, error: `Standing send refused: ${reason}`, standing: true });
+      return;
+    }
 
     // ── Try local delivery first (same-machine agents) ──────────────
     // Read known-agents.json for local agent info. If the target is local,

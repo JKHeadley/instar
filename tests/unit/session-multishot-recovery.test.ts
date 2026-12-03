@@ -123,10 +123,11 @@ some history
     expect(keys[0]).toBe('Enter');
     expect(keys[1]).toBe('Enter');
     expect(keys[2]).toBe('C-m');
-    // The final attempt should emit two Enters separated by a sleep
+    // The final attempt emits two Enters 150 ms apart on an awaited timer —
+    // never a synchronous /bin/sleep on the server thread (CMT-2537).
     expect(keys[3]).toBe('Enter');
     expect(keys[4]).toBe('Enter');
-    expect(sleepCalls).toBeGreaterThanOrEqual(1);
+    expect(sleepCalls).toBe(0);
   });
 
   it('is bounded — never exceeds markerCheckSchedule.length recovery actions even if pane never clears', async () => {
