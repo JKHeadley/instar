@@ -84,7 +84,10 @@ describe('Telegram reply path across an origin worker stall', () => {
 
   it('holds during the stall and delivers again after automatic recovery, with no server restart', async () => {
     const report = vi.spyOn(DegradationReporter.getInstance(), 'report').mockImplementation(() => undefined);
-    const h = await harness();
+    // The stall below is 60 s, so a held reply and the stall-driven restart do not depend on short deadlines.
+    // With the 200 ms default, the first request to the freshly started generation could miss its deadline on a
+    // loaded machine and be held (409) right after the store read ready (Local Verify, PR 4103, 2026-11-29).
+    const h = await harness({ requestTimeoutMs: 2000, stallTimeoutMs: 4000 });
     const store = h.runtime.store;
     expect((await h.reply('Before the stall.')).status).toBe(200);
     expect(h.network).toHaveBeenCalledTimes(1);
@@ -96,7 +99,7 @@ describe('Telegram reply path across an origin worker stall', () => {
     // Fail-closed: nothing reached Telegram while the worker was stuck.
     expect(h.network).toHaveBeenCalledTimes(1);
 
-    await vi.waitFor(() => expect(store.health()).toMatchObject({ state: 'ready', generation: 2 }), { timeout: 5000 });
+    await vi.waitFor(() => expect(store.health()).toMatchObject({ state: 'ready', generation: 2 }), { timeout: 35000 }); // the worker itself allows 30 s to start
     // The same store object recovered in place — no runtime reopen, no process restart.
     expect(h.runtime.store).toBe(store);
 

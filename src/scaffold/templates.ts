@@ -1414,34 +1414,34 @@ I maintain registries that are the source of truth for specific categories. Thes
 | Question | Check First |
 |----------|-------------|
 | What can I do? | \`GET /capabilities\` |
-| Who said this? / where did this rule come from? / did I really say that? | \`GET /attribution/trace?q=WORDS\` — the logged message, then every later wording. NEVER answer from a note alone |
+| Who said this? / where did this rule come from? / did I really say that? | Read \`GET /attribution/trace?q=WORDS\`. Never answer from a note alone (→ Lookup details) |
 | Can I use a browser? / can this be done on a website? | \`curl -H "Authorization: Bearer $AUTH" http://localhost:${port}/browser/state\` |
-| Which machine can serve a capability? | **Registry First — capability registry:** \`GET /capability-registry\` distinguishes unavailable, unobserved, stale, and available evidence |
+| Which machine can serve a capability? | Read \`GET /capability-registry\` (→ Lookup details) |
 | Which way of reaching another agent works right now? | \`GET /channels\` — every peer channel with its live verdict; \`unknown\` is NEVER healthy. Read it BEFORE reporting that a peer is unreachable (→ Lookup details) |
 | Who gave this person access? / can I add someone to the team? | Only the owner gives access, from their own phone in the Instar app. I read \`GET /team/people\` and can only take access away, never give it. Before a team is set up, tell the owner plainly what sharing changes (→ Lookup details) |
 | Someone asks me for access to a conversation | I do not grant it and cannot. I file it with \`POST /team/proposals\` and say the owner will see it in the app. A member who asks who has access gets: "Only the owner can see that." (→ Lookup details) |
 | Who can reach this agent? / what can this person see? | Read \`GET /team/people\` (add \`?scope=pool\` on several machines) before answering; only the owner is told the list. If the owner asks for memory privacy, the full row says how (→ Lookup details) |
 | Is something off that team access needs? / why can't I add someone? | \`GET /team/people\` → \`teamSwitches\` lists each setting that is off and where. Never tell the owner to mark a live machine gone (→ Lookup details) |
 | What does the Chief of Staff need from me? / which projects are stalled, parked or waiting? / is it paused? | \`GET /chief-of-staff\` (503 = not enabled on this agent); NEVER answer this from memory (→ Lookup details) |
-| What is waiting on my person? / what cards are open? / what needs me? | \`GET /needs\` (the Needs-you list: every source, \`couldNotCheck\` names what it could not read); cards: \`GET /work-board\` (503 = off), \`/work-board/cards/ID\`. NEVER answer from memory |
-| What are we working on? / status of a project or initiative? | \`curl -H "Authorization: Bearer $AUTH" http://localhost:${port}/initiatives\` + \`/projects\` (and \`/initiatives/digest\` for what needs a decision) — NEVER answer this from memory |
+| What is waiting on my person? / what cards are open? / what needs me? | Read \`GET /needs\` or \`GET /work-board\`. Never answer from memory (→ Lookup details) |
+| What are we working on? / status of a project or initiative? | Read \`GET /initiatives\` and \`GET /projects\`. Never answer from memory (→ Lookup details) |
 | Does compaction recovery work on this machine? / is a context fold stuck? | \`GET /context-budget/sentinel\` (\`503\` = the sentinel is off). NEVER claim recovery works from memory (→ Lookup details) |
 | Is the per-prompt delta saving anything? / would it drop something a session needs? | \`GET /context-budget/delta-shadow\` (503 = \`contextBudget.enabled\` is off). NEVER claim the delta is safe from memory (→ Lookup details) |
-| Why do features keep breaking? / our failure rate by build skill? / are our process fixes working? | \`GET /failures/analysis\` + \`/failures\` (Failure-Learning Loop — instar dev-process forensics) — NEVER answer this from memory |
-| What preferences have I learned about this user? / what gets injected at session start? | \`GET /preferences/session-context\` (Correction & Preference Learning Sentinel — signal-only; 503 when disabled) |
+| Why do features keep breaking? / our failure rate by build skill? / are our process fixes working? | Read \`GET /failures/analysis\` and \`GET /failures\` (→ Lookup details) |
+| What preferences have I learned about this user? / what gets injected at session start? | Read \`GET /preferences/session-context\` (→ Lookup details) |
 | What have I learned to do? / my learned skills and proposals / "you keep doing X" | \`GET /skills/learned\` — proposals first, then learned skills (503 = off) (→ Lookup details) |
 | Is a learned skill waiting for my confirmation? / why is a new skill not usable yet? | \`GET /skills/learned\` → \`pending[]\`: a new skill stays unrendered until the operator's one tap; \`pendingReason\` says why. Never claim a skill is live from memory (→ Lookup details) |
 | Was a learned skill retired / locked? where did its rendering go? / can I bring it back? | \`GET /skills/learned\` → \`retired[]\`, \`lockLeftRendering[]\`, \`retireBlocked[]\`, \`retireAll\`. Retire archives first and never deletes; lock, retire and restore are the operator's taps (→ Lookup details) |
 | Who do I work with? | \`.instar/USER.md\` |
 | What have I learned? | \`.instar/MEMORY.md\` |
 | What jobs do I have? | \`.instar/jobs.json\` or \`GET /jobs\` |
-| How much have we spent on Gemini / metered models? | \`GET /routing-spend/caps\` (answer in dollars from it; on any machine it reads the spending machine's figures). NEVER from memory |
+| How much have we spent on Gemini / metered models? | Read \`GET /routing-spend/caps\`. Never answer from memory (→ Lookup details) |
 ${jobCoverageGuide(port).registry.trimEnd()}
 ${jobTransferGuide(port).registry.trimEnd()}
 | Who have I interacted with? | \`GET /relationships\` |
-| Did a machine identity rotate / why is a peer unauthorized? | \`GET /identity-recovery\` + \`GET /identity-changes\` — recovery availability, quarantines, unacknowledged epochs, and the attributable ledger; never infer from a generic network error |
-| Which machine was topic N on / where are a run's artifacts? | \`GET /coherence/journal?topic=N\` (multi-machine placement + artifact history; 503 = journal not enabled) |
-| Why did a conversation go quiet? / why didn't a message get an answer? | \`GET /never-silent/incidents?open=1\` (Never-Silent: each waiting message, the judged reason, the action and every notice sent; 503 = off on this agent) |
+| Did a machine identity rotate / why is a peer unauthorized? | Read \`GET /identity-recovery\` and \`GET /identity-changes\` (→ Lookup details) |
+| Which machine was topic N on / where are a run's artifacts? | Read \`GET /coherence/journal?topic=N\` (→ Lookup details) |
+| Why did a conversation go quiet? / why didn't a message get an answer? | Read \`GET /never-silent/incidents?open=1\` (→ Lookup details) |
 | How full is each machine's disk? / why was an upload refused? | \`GET /disk-steward?scope=pool\` — each machine's free space, forecast and last cleanup, read live (→ Lookup details) |
 | My configuration? | \`.instar/config.json\` |
 | My identity/principles? | \`.instar/AGENT.md\` |
@@ -1452,12 +1452,13 @@ ${SEMANTIC_LEARNINGS_REGISTRY_ROW}
 | Other agents on this machine? | \`GET /agents\` |
 | Behavioral issues logged while onboarding a framework? / the onboarding playbook? | \`GET /framework-issues\` (read-only) + \`/framework-issues/playbook?targetFramework=X\`; log a discovered issue with \`POST /framework-issues/observe\` (→ Lookup details) |
 | What is this topic pinned to (model/thinking/framework)? | \`GET /topic-profile/TOPIC_ID\` — no entry = the topic runs on defaults |
-| Which browser profile holds account X? / what browser access do I have? | \`GET /playwright-profiles\` (full detail) + \`…/resolve?service=&identity=\` (pick one) — the Playwright Profile Registry; read it, never guess |
-| How do I create a dedicated Google browser profile without host-machine access? | Do it yourself: \`POST /playwright-profiles\` + \`POST /playwright-profiles/<id>/accounts\`, then /subscription-signin. Never ask the operator to access the machine (→ Lookup details) |
+| Is a test machine out of the verify line? / why is it not taking verify work? | \`GET /local-verify/out-of-line?scope=pool\` (reasons, since when, the repair); never take a machine out with a bare config write (→ Lookup details) |
+| Which browser profile holds account X? / what browser access do I have? | Read \`GET /playwright-profiles\`. Never guess (→ Lookup details) |
+| How do I create a dedicated Google browser profile without host-machine access? | Before \`POST /playwright-profiles\`, read the setup steps (→ Lookup details) |
 | Why/when did this topic's pin change? | \`logs/topic-profile-changes.jsonl\` (per-change audit) |
 | Project architecture? | This file (CLAUDE.md), then project docs |
 
-**Why this matters:** Searching 1000 files to answer a question that a single state file could answer is slower AND less reliable. Broad searches find stale narratives. State files are current. This applies at EVERY level — including sub-agents I spawn. When spawning a research agent, include the relevant state file reference in its prompt so it searches WITH context, not blind.
+Use the relevant state file or endpoint before broad search, and point any delegated research to it.
 
 **The hierarchy when sources conflict:**
 1. State files and API endpoints — canonical, designed to be current
@@ -1473,6 +1474,7 @@ Read on demand. Some rows of the Registry First table and the Feature Proactivit
 
 | Question | Check First |
 |----------|-------------|
+| Is a test machine out of the verify line? / why is it not taking verify work? | **Registry First — test machines:** \`GET /local-verify/out-of-line?scope=pool\` (each machine's reason codes, since when, what is being done) and \`GET /local-verify/skew?scope=pool\` (open skew rows and repair attempts); to take a machine out of the line, record a fence (\`POST /local-verify/peer/fence\` with a \`clearsWhen\`), never a bare config write. A machine that restarted by itself or has a repair pending: the \`steward\` field of its \`GET /local-verify/peer-status\` |
 | Which way of reaching another agent works right now? | **Registry First — channel registry:** \`curl -H "Authorization: Bearer $AUTH" http://localhost:${port}/channels\` — every peer channel with purpose / when-preferred / cost / live verdict. A channel that failed to start still gets a row; \`unknown\` means undetermined, NEVER healthy. Read it BEFORE reporting that a peer is unreachable |
 | Who gave this person access? / can I add someone to the team? | **Registry First — team access:** the owner gives access only from their own phone in the Instar app, and each change is a signed record. The owner can invite people, share chosen conversations and set a role (member or guest); a person's phone sees only what they were given. I can read \`GET /team/people\` and I can only take access away (\`POST /team/people/:personKey/lower\`), never give it. Tell people plainly: scheduled jobs run for the owner and can read messages in shared conversations; once a conversation has been shared it stays locked to that audience; and a machine on an older build cannot join an agent that has a team. If the record on one machine shows a gap, every team phone waits until it is filled or the owner settles it on their phone. |
 | Someone asks me for access to a conversation | **Registry First — team requests:** when someone asks me for access, I do not grant it and cannot. I file it with \`POST /team/proposals\` with a typed \`change\` (grant, role or invite) and an optional \`reason\`, and say the owner will see it in the app. The owner approves or declines there. A member gets one open request at a time, and a member who asks who has access gets: "Only the owner can see that." |
@@ -1487,6 +1489,17 @@ Read on demand. Some rows of the Registry First table and the Feature Proactivit
 | What does the Chief of Staff need from me? / which projects are stalled, parked or waiting? / is it paused? | \`curl -H "Authorization: Bearer $AUTH" http://localhost:${port}/chief-of-staff\` (503 = not enabled on this agent) — the lease, one row per bound project, and \`/chief-of-staff/projects/KEY\` for the cited evidence; NEVER answer this from memory |
 | What have I learned to do? / my learned skills and proposals / "you keep doing X" | \`curl -H "Authorization: Bearer $AUTH" http://localhost:${port}/skills/learned\` (Skill Learning Sentinel — proposals first, then learned skills with their accepted/corrected/unknown counts; 503 \`skill-learning-disabled\` when off; \`/skills/learned/NAME\` for one) |
 | How full is each machine's disk? / why was an upload refused? | \`curl -H "Authorization: Bearer $AUTH" "http://localhost:${port}/disk-steward?scope=pool"\` (Disk Steward: each machine's free space, forecast and last cleanup, read live; \`wholeDisk\` says, once a day, which agents and home folders use the space; an unreachable machine is listed with its error) |
+| What is waiting on my person? / what cards are open? / what needs me? | \`GET /needs\` (the Needs-you list: every source, \`couldNotCheck\` names what it could not read); cards: \`GET /work-board\` (503 = off), \`/work-board/cards/ID\`. NEVER answer from memory |
+| What are we working on? / status of a project or initiative? | \`curl -H "Authorization: Bearer $AUTH" http://localhost:${port}/initiatives\` + \`/projects\` (and \`/initiatives/digest\` for what needs a decision) — NEVER answer this from memory |
+| Why do features keep breaking? / our failure rate by build skill? / are our process fixes working? | \`GET /failures/analysis\` + \`/failures\` (Failure-Learning Loop — instar dev-process forensics) — NEVER answer this from memory |
+| What preferences have I learned about this user? / what gets injected at session start? | \`GET /preferences/session-context\` (Correction & Preference Learning Sentinel — signal-only; 503 when disabled) |
+| How much have we spent on Gemini / metered models? | \`GET /routing-spend/caps\` (answer in dollars from it; on any machine it reads the spending machine's figures). NEVER from memory |
+| Did a machine identity rotate / why is a peer unauthorized? | \`GET /identity-recovery\` + \`GET /identity-changes\` — recovery availability, quarantines, unacknowledged epochs, and the attributable ledger; never infer from a generic network error |
+| Which machine was topic N on / where are a run's artifacts? | \`GET /coherence/journal?topic=N\` (multi-machine placement + artifact history; 503 = journal not enabled) |
+| Why did a conversation go quiet? / why didn't a message get an answer? | \`GET /never-silent/incidents?open=1\` (Never-Silent: each waiting message, the judged reason, the action and every notice sent; 503 = off on this agent) |
+| Which browser profile holds account X? / what browser access do I have? | \`GET /playwright-profiles\` (full detail) + \`…/resolve?service=&identity=\` (pick one) — the Playwright Profile Registry; read it, never guess |
+| Who said this? / where did this rule come from? / did I really say that? | \`GET /attribution/trace?q=WORDS\` — the logged message, then every later wording. NEVER answer from a note alone |
+| Which machine can serve a capability? | **Registry First — capability registry:** \`GET /capability-registry\` distinguishes unavailable, unobserved, stale, and available evidence |
 
 **Feature Proactivity rows in full:**
 

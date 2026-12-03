@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { cosConversationRef, cardPlacementsFromBoard, projectSuggestionSources } from '../../src/core/workFrontDoorsGraph.js';
+import { cosConversationRef, cardPlacementsFromBoard, mergeTreeProjects, projectSuggestionSources, registryTreeProjects } from '../../src/core/workFrontDoorsGraph.js';
 import { nodeKey } from '../../src/core/conversationGraph.js';
 
 describe('cosConversationRef', () => {
@@ -49,5 +49,34 @@ describe('projectSuggestionSources', () => {
     expect(out[0].title).toBe('Ship the thing');
     expect(out[0].key).toBe(nodeKey({ kind: 'conversation', platform: 'telegram', chatId: '-1001', topicId: 42 }));
     expect(out[0].children.map((c) => (c.ref as { topicId: number }).topicId)).toEqual([43]);
+  });
+});
+
+describe('registryTreeProjects', () => {
+  const tg = (topicId: number) => ({ kind: 'conversation' as const, platform: 'telegram' as const, chatId: '-1001', topicId });
+  it('keeps active projects bound to one Telegram topic, and leaves out the rest', () => {
+    const rows = [
+      { kind: 'project', status: 'active', title: 'Disk space', telegramTopicId: '140571' },
+      { kind: 'project', status: 'active', title: 'Numeric id', telegramTopicId: 150870 },
+      { kind: 'project', status: 'archived', title: 'Old', telegramTopicId: '146872' },
+      { kind: 'project', status: 'paused', title: 'Paused', telegramTopicId: '149815' },
+      { kind: 'project', status: 'active', title: 'No topic' },
+      { kind: 'task', status: 'active', title: 'A task', telegramTopicId: '5000' },
+      { kind: 'project', status: 'active', title: 'Rebuild', telegramTopicId: '145840' },
+      { kind: 'project', status: 'active', title: 'Takeover', telegramTopicId: '145840' },
+      { kind: 'project', status: 'active', title: 'Chief of Staff', telegramTopicId: '141385' },
+      { kind: 'project', status: 'active', title: 'Bad id', telegramTopicId: '12a' },
+      { kind: 'project', status: 'active', title: '   ', telegramTopicId: '6000' },
+    ];
+    expect(registryTreeProjects(rows, '-1001', 141385)).toEqual([
+      { ref: tg(140571), title: 'Disk space', conversationKey: 'telegram:140571', source: 'registry' },
+      { ref: tg(150870), title: 'Numeric id', conversationKey: 'telegram:150870', source: 'registry' },
+    ]);
+    expect(registryTreeProjects(rows, '')).toEqual([]);
+  });
+  it('merges after the tracked projects, adding only conversations they do not hold', () => {
+    const tracked = [{ conversationKey: 'telegram:1', title: 'Tracked' }];
+    const registry = [{ conversationKey: 'telegram:1', title: 'Registry copy' }, { conversationKey: 'telegram:2', title: 'New' }, { conversationKey: 'telegram:2', title: 'Dup' }];
+    expect(mergeTreeProjects(tracked, registry)).toEqual([{ conversationKey: 'telegram:1', title: 'Tracked' }, { conversationKey: 'telegram:2', title: 'New' }]);
   });
 });

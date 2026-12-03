@@ -29,6 +29,8 @@
  * breaker re-trips immediately.
  */
 
+import type { LlmErrorClass } from './llmErrorClass.js';
+
 /** Thrown by a provider (or re-thrown by the decorator) when the underlying LLM call was rejected for a usage/rate limit. */
 export class RateLimitError extends Error {
   readonly isRateLimit = true as const;
@@ -207,6 +209,9 @@ export interface LlmCircuitBreakerStatus {
 }
 
 const DEFAULT_OPEN_MS = 15 * 60_000; // 15 minutes
+
+/** The fixed llmErrorClass label every stored trip reason carries (type-only import: no cycle). */
+const RATE_LIMIT_CLASS: LlmErrorClass = 'rate-limit';
 const DEFAULT_PROBE_POLL_MS = 250;
 
 /**
@@ -428,13 +433,20 @@ export class LlmCircuitBreaker {
       this.currentOpenMs = this.openMs;
     }
     this.tripCount += 1;
-    this.lastReason = reason.slice(0, 200);
+    // The provider's message is read here, never kept: it can repeat a CLI's whole command line
+    // (the prompt) or provider text, and lastReason is logged, served by status(), and handed to
+    // onTrip listeners (the ResourceLedger records it to disk). The breaker is only ever told about
+    // usage/rate limits, so the stored reason is the fixed `rate-limit` class from llmErrorClass
+    // plus classifyTripCause's fixed narration. The window length above already used the parsed
+    // retry-after hint, so the open/close behaviour is unchanged.
+    const tripCause = classifyTripCause(reason);
+    this.lastReason = `${RATE_LIMIT_CLASS}: ${tripCause}`;
     this.lastTrippedAt = now;
     this.state = 'open';
     this.openUntil = now + this.currentOpenMs;
     this.probeInFlight = false;
     this.log(
-      `[llm-circuit] OPEN: ${classifyTripCause(this.lastReason)} — pausing further calls on THIS provider for ~${Math.round(
+      `[llm-circuit] OPEN: ${tripCause} — pausing further calls on THIS provider for ~${Math.round(
         this.currentOpenMs / 1000,
       )}s (trip #${this.tripCount}); other frameworks have their own breakers; reason: ${this.lastReason}`,
     );

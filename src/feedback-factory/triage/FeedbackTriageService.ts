@@ -123,7 +123,7 @@ export interface FeedbackTriageServiceOptions {
 /** The executor's surface the triage service reads (docs/specs/feedback-triage-and-execution.md §3–§5). */
 export interface TriageExecutorHooks {
   status(): { available: boolean; reason: string };
-  executionStateFor(initiativeId: string): { state: string; prLink: string | null };
+  executionStateFor(initiativeId: string): { state: string; prLink: string | null; reviewFailed?: boolean };
   actionItems(): Array<{ line: string; metaKey: string }>;
   /** True while the executor owns the item (a live attempt, a PR awaiting review, or a merged fix being verified). */
   holdsItem(initiativeId: string): boolean;
@@ -971,7 +971,7 @@ export class FeedbackTriageService {
         rank: index + 1, initiativeId: row.initiativeId, clusterId: row.clusterId,
         title: initiatives.get(row.initiativeId)?.title ?? null, summary: row.summary, severity: row.severity, priority: row.priority,
         effectiveRecurrence: rank.effectiveRecurrence, evidenceComplete: row.evidenceComplete, needsSpec: row.needsSpec,
-        ...(this.executor ? (() => { const e = this.executor!.executionStateFor(row.initiativeId); return { executionState: e.state, prLink: e.prLink }; })() : { executionState: 'queued', prLink: null }),
+        ...(this.executor ? (() => { const e = this.executor!.executionStateFor(row.initiativeId); return { executionState: e.state, prLink: e.prLink, reviewFailed: e.reviewFailed === true }; })() : { executionState: 'queued', prLink: null, reviewFailed: false }),
         decidedAt: row.decidedAt,
       }));
   }

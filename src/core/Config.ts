@@ -15,6 +15,7 @@ import { DegradationReporter } from '../monitoring/DegradationReporter.js';
 import os from 'node:os';
 import type { InstarConfig, SessionManagerConfig, JobSchedulerConfig, FeedbackConfig, AgentType } from './types.js';
 import { CANONICAL_FEEDBACK_URL } from './canonicalFeedback.js';
+import { throwawayFeedbackDecision, readThrowawayRecord } from './ThrowawayAgentGuard.js';
 import { resolveFrameworkAlias } from './frameworkFacts.js';
 import { agentRegistryPath } from './AgentRegistryPaths.js';
 
@@ -1190,16 +1191,11 @@ export function loadConfig(projectDir?: string): InstarConfig {
     typeof fileConfig.sessions.componentFrameworks === 'object'
       ? { componentFrameworks: fileConfig.sessions.componentFrameworks }
       : {}),
-    // Per-framework default model pattern (frameworkDefaultModels['pi-cli'] →
-    // the pi-cli provider's required model). SAME LOAD-PATH GAP as componentFrameworks
-    // above (2026-06-25): server.ts reads config.sessions.frameworkDefaultModels to build
-    // the pi-cli provider, but the loader never copied it from the config FILE here — so
-    // the pattern was always undefined at boot, the factory degraded pi-cli to null
-    // ("binary missing / not built"), and pi-cli was silently UNAVAILABLE on every
-    // deployed agent despite a valid binary + config. Pass it through (the factory still
-    // guards each value; an absent/empty pattern degrades per design).
+    // Keep the saved overrides intact. The server resolves the built-in
+    // Codex default separately so an omitted map stays omitted in loaded config.
     ...(fileConfig.sessions?.frameworkDefaultModels &&
-    typeof fileConfig.sessions.frameworkDefaultModels === 'object'
+    typeof fileConfig.sessions.frameworkDefaultModels === 'object' &&
+    !Array.isArray(fileConfig.sessions.frameworkDefaultModels)
       ? { frameworkDefaultModels: fileConfig.sessions.frameworkDefaultModels }
       : {}),
     // dynamicMcp (DYNAMIC-MCP-LIFECYCLE-SPEC). THE SAME LOAD-PATH GAP as
@@ -1332,6 +1328,13 @@ export function loadConfig(projectDir?: string): InstarConfig {
       webhookUrl: CANONICAL_FEEDBACK_URL,
       feedbackFile: path.join(stateDir, 'feedback.json'),
       ...fileConfig.feedback,
+      // A throwaway (temp folder, recorded expiry, or .instar/test-deploys/) never forwards to the
+      // real webhook unless its config opts in with feedback.allowOnThrowawayAgent: true.
+      ...(throwawayFeedbackDecision({
+        projectDir: resolvedProjectDir,
+        record: readThrowawayRecord(resolvedProjectDir),
+        allowOnThrowawayAgent: (fileConfig.feedback as { allowOnThrowawayAgent?: boolean } | undefined)?.allowOnThrowawayAgent,
+      }).off ? { enabled: false } : {}),
     },
     dispatches: fileConfig.dispatches,
     updates: fileConfig.updates,

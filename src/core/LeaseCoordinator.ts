@@ -156,7 +156,42 @@ export interface LeaseTransport {
 /** lease-freshness-lapse-retry — which of `holdsLease()`'s checks answered, in its order; `holding` when all pass. */
 export type LeaseHoldVerdict = 'holding' | 'suspended' | 'not-current-holder' | 'renewal-lapsed' | 'superseded';
 
+/** How holding last resumed after a lapse (lease-lapse-deferred-role-restart, attribution only). */
+export type LeaseHoldRecoveryPath = 'new-epoch-acquire' | 'same-epoch-renew' | 'late-confirmation';
+
+/**
+ * lease-lapse-deferred-role-restart §2.1 — one read-only snapshot of the facts a demoted machine
+ * needs to tell a pure self-lapse from a takeover. All fields come from ONE effectiveView() sample
+ * (plus the transport's per-peer observations), so they cannot disagree with each other.
+ */
+export interface LeaseLapseState {
+  /** holdsLease() in the same snapshot. */
+  holds: boolean;
+  verdict: LeaseHoldVerdict;
+  epoch: number;
+  /** The view's lease names this machine at the view epoch, is not released, and verifies. */
+  ownVerifiedLeaseAtEpoch: boolean;
+  /** A verified, unreleased lease naming another machine: the view's, or a live same-epoch peer lease. */
+  foreignVerifiedHolder: string | null;
+  /** A peer's verified ack reported an epoch above the view's. */
+  higherEpochEvidence: boolean;
+  /** This process relinquished since its last confirmed renewal (covers stores that never fold the tombstone). */
+  relinquishedSinceConfirm: boolean;
+  /** Monotonic count of this process's own epoch-advancing acquisitions. */
+  ownEpochAcquisitions: number;
+  /** The last (at most 10) epochs this process acquired itself. */
+  ownAcquiredEpochs: number[];
+  lastRecoveryPath: LeaseHoldRecoveryPath | null;
+  msSinceConfirmedRenewal: number | null;
+  ttlMs: number;
+}
+
 export interface LeaseCoordinatorDeps {
+  /** identity-security piece 2d §2: holders below the minimum build that may be taken over now (within the
+   *  takeover budget). Read live; absent or empty refuses nothing. */
+  belowFenceHolders?: () => ReadonlySet<string>;
+  /** Counts a takeover from a below holder against its budget. */
+  onBelowFenceTakeover?: (holder: string) => void;
   lease: FencedLease;
   store: LeaseStore;
   tunnel?: LeaseTransport;
@@ -348,6 +383,7 @@ export class LeaseCoordinator {
   private cappedRequest: { requestedAt: string | null; requestedBy: string } | null = null;
   /** planned-restart-keeps-lead §2 — the window lease found at construction, awaiting its verdict. */
   private bootReclaim: BootReclaim | null = null;
+  private postRestartRenewals: { epoch: number; reclaimedAtMono: number; remaining: number } | null = null;
   private reclaimWaiters: Array<(v: ReclaimVerdict) => void> = [];
   /** Peers logged once as alive-and-unknown (every route refused on this machine's side). */
   private reclaimUnknownLogged = new Set<string>();
@@ -384,6 +420,12 @@ export class LeaseCoordinator {
    * cannot tell a relinquished lease from a live one.
    */
   private relinquishGeneration = 0;
+  /** lease-lapse-deferred-role-restart — relinquishGeneration at the last confirmed renewal. */
+  private relinquishGenerationAtConfirm = 0;
+  /** lease-lapse-deferred-role-restart — own epoch-advancing acquisitions (attribution + epoch-gap rule). */
+  private ownEpochAcquisitions = 0;
+  private ownAcquiredEpochs: number[] = [];
+  private lastHoldRecovery: LeaseHoldRecoveryPath | null = null;
   /**
    * F2 (staleHolderTakeover) — per-holder freshness on the OBSERVER's own
    * monotonic clock: the time we last saw that holder's signed nonce watermark
@@ -519,6 +561,7 @@ export class LeaseCoordinator {
    */
   private markRenewOk(confirmedNonce: number | null = null): void {
     this.lastRenewOkMonoMs = this.monotonicNow();
+    this.relinquishGenerationAtConfirm = this.relinquishGeneration;
     if (confirmedNonce !== null) this.lastConfirmedNonce = confirmedNonce;
   }
   /**
@@ -811,6 +854,54 @@ export class LeaseCoordinator {
     return this.d.tunnel?.higherEpochEvidence?.() ?? 0;
   }
 
+  /** lease-lapse-deferred-role-restart — record one own epoch-advancing acquisition. */
+  private noteOwnAcquisition(epoch: number): void {
+    this.ownEpochAcquisitions++;
+    this.ownAcquiredEpochs.push(epoch);
+    if (this.ownAcquiredEpochs.length > 10) this.ownAcquiredEpochs.shift();
+    this.lastHoldRecovery = 'new-epoch-acquire';
+  }
+
+  /**
+   * lease-lapse-deferred-role-restart §2.1 — read-only lapse facts from one view sample. Never
+   * mutates lease state; safe to call from the role-restart controller on every reconcile.
+   */
+  leaseLapseState(): LeaseLapseState {
+    const view = this.effectiveView();
+    const lease = view.lease;
+    const ownVerifiedLeaseAtEpoch = !!lease && lease.holder === this.selfMachineId
+      && lease.epoch === view.epoch && !lease.released && this.fl.verifyLease(lease);
+    let foreignVerifiedHolder: string | null = null;
+    if (lease && lease.holder !== this.selfMachineId && !lease.released && this.fl.verifyLease(lease)) {
+      foreignVerifiedHolder = lease.holder;
+    }
+    if (!foreignVerifiedHolder) {
+      // planned-restart-keeps-lead §2 step 4: the selected view can mask a live same-epoch peer lease.
+      const now = this.now();
+      for (const { lease: peerLease } of this.peerLeaseObservations().values()) {
+        if (!peerLease || peerLease.holder === this.selfMachineId || peerLease.released) continue;
+        if (peerLease.epoch < view.epoch || this.fl.isExpired(peerLease, now)) continue;
+        if (!this.fl.verifyLease(peerLease)) continue;
+        foreignVerifiedHolder = peerLease.holder;
+        break;
+      }
+    }
+    return {
+      holds: this.holdsLease(),
+      verdict: this.holdVerdict(),
+      epoch: view.epoch,
+      ownVerifiedLeaseAtEpoch,
+      foreignVerifiedHolder,
+      higherEpochEvidence: this.higherEpochEvidence() > view.epoch,
+      relinquishedSinceConfirm: this.relinquishGeneration !== this.relinquishGenerationAtConfirm,
+      ownEpochAcquisitions: this.ownEpochAcquisitions,
+      ownAcquiredEpochs: [...this.ownAcquiredEpochs],
+      lastRecoveryPath: this.lastHoldRecovery,
+      msSinceConfirmedRenewal: this.msSinceConfirmedRenewal(),
+      ttlMs: this.fl.ttlMs,
+    };
+  }
+
   /** No new native owner step can claim durable storage from an arbitrary
    * injected callback or from LocalLeaseStore's in-memory cache. */
   syncOwnerDecommissionDurably():string{
@@ -989,7 +1080,7 @@ export class LeaseCoordinator {
       this.selfIssued = candidate;
       await this.broadcast(candidate);
       this.markRenewOk();
-      this.emitEpoch(candidate.epoch);
+      this.noteOwnAcquisition(candidate.epoch);this.emitEpoch(candidate.epoch);
       this.log(`advanced to epoch ${candidate.epoch} to resolve contested same-epoch tie (winner)`);
       return true;
     }
@@ -1358,6 +1449,8 @@ export class LeaseCoordinator {
       this.d.presumedDeadHolders(),
       this.now(),
       this.staleHolderOpts(view.lease),
+      undefined,
+      this.d.belowFenceHolders?.(),
     ).can;
   }
 
@@ -1514,7 +1607,10 @@ export class LeaseCoordinator {
       // from the local file.
       if (view.lease && view.lease.holder === this.selfMachineId && !this.fl.isExpired(view.lease, this.now())) {
         if (this.bootReclaim && this.bootReclaim.verdict === null) return this.evaluateReclaim(view);
-        return this.renew();
+        const wasHolding = this.holdsLease();
+        const renewedOk = await this.renew();
+        if (renewedOk && !wasHolding && this.holdsLease()) this.lastHoldRecovery = 'same-epoch-renew';
+        return renewedOk;
       }
       // Rule 1b, lapsed: the window ran out before a verdict; today's lapsed path (rule 1) applies and
       // the reclaim is closed as such, never as a takeover.
@@ -1528,7 +1624,7 @@ export class LeaseCoordinator {
           && (view.lease.holder !== this.selfMachineId || view.epoch > this.bootReclaim.lease.epoch)) {
         this.finishReclaim('superseded', 'none', null);
       }
-      const decision = this.fl.canAcquire(view.lease, dead, this.now(), this.staleHolderOpts(view.lease));
+      const decision = this.fl.canAcquire(view.lease, dead, this.now(), this.staleHolderOpts(view.lease), undefined, this.d.belowFenceHolders?.());
       if (!decision.can) {
         this.log(`acquire skipped: ${decision.reason}`);
         return false;
@@ -1588,6 +1684,7 @@ export class LeaseCoordinator {
       const res = this.casWrite(candidate);
       if (res.ok) {
         this.selfIssued = candidate;
+        if (view.lease && decision.reason.startsWith('holder-below-minimum-build')) this.d.onBelowFenceTakeover?.(view.lease.holder);
         if (stallVerdict?.claim) this.noteStallConfirmedClaim(stallVerdict, { holder: view.lease && !view.lease.released ? view.lease.holder : '(none)', epoch: view.epoch }, candidate.epoch);
         if (view.lease && decision.reason.startsWith('holder-not-renewing')) {
           this.staleTakeoverEvidence = { holder: view.lease.holder, epoch: candidate.epoch, atMono: this.monotonicNow() };
@@ -1608,9 +1705,25 @@ export class LeaseCoordinator {
         ) {
           this.peerTakeoverAuthorizedEpoch = candidate.epoch;
         }
+        const prior = view.lease;
+        const priorObservedAt = prior ? this.freshObservedMonoMs.get(prior.holder) : undefined;
+        featureEvidence.record('multiMachine.leaseAcquisitionEvidence', {
+          kind: 'fired',
+          reason: 'lease acquisition accepted',
+          context: {
+            epoch: candidate.epoch,
+            previousEpoch: view.epoch,
+            previousHolder: prior?.holder ?? null,
+            previousExpiresAt: prior?.expiresAt ?? null,
+            previousReleased: prior?.released ?? false,
+            previousNonce: prior?.nonce ?? null,
+            previousObservationAgeMs: priorObservedAt === undefined ? null : Math.max(0, this.monotonicNow() - priorObservedAt),
+            decision: decision.reason,
+          },
+        });
         await this.broadcast(candidate);
         this.markRenewOk();
-        this.emitEpoch(candidate.epoch);
+        this.noteOwnAcquisition(candidate.epoch);this.emitEpoch(candidate.epoch);
         this.log(`acquired lease at epoch ${candidate.epoch}`);
         if (this.episode) this.persistPending(candidate, false); // a casWrite during an open episode rewrites the file at once
         return true;
@@ -1657,7 +1770,7 @@ export class LeaseCoordinator {
     if(!(permit instanceof NativeDecommissionLeasePermit))throw new Error('native-decommission-permit-required');permit.assertCurrent(this,this.selfMachineId);this.syncOwnerDecommissionDurably();if(this.d.isLeaseEligible&&!this.d.isLeaseEligible())return false;
     const prior=permit.priorAcquisition(this),view=this.effectiveView();if(prior&&view.lease?.holder===this.selfMachineId&&view.epoch>=prior.epoch&&this.holdsLease()){this.syncOwnerDecommissionDurably();/* A real server takes a new epoch every boot. Keep the durable record on the epoch this machine actually holds, so an interrupted removal can finish. */if(view.epoch>prior.epoch)await permit.recordAcquisition(this,view.lease);return true;}if(this.higherEpochEvidence()>view.epoch)throw new Error('native-decommission-higher-native-evidence-unresolved');const base=permit.acquisitionBase(view.lease,view.epoch),candidate=this.fl.buildAcquisition(base,this.now(),this.nextNonce());permit.assertCurrent(this,this.selfMachineId);
     const result=this.casWrite(candidate);if(!result.ok){this.emitEpoch(result.observed.epoch);return false;}this.syncOwnerDecommissionDurably();this.selfIssued=candidate;if(base.holder!==this.selfMachineId)this.peerTakeoverAuthorizedEpoch=candidate.epoch;this.suspended=false;this.suspendedByRenewal=null;
-    await this.broadcast(candidate);permit.assertCurrent(this,this.selfMachineId);this.syncOwnerDecommissionDurably();this.markRenewOk();this.emitEpoch(candidate.epoch);if(!this.holdsLease())return false;await permit.recordAcquisition(this,candidate);return true;
+    await this.broadcast(candidate);permit.assertCurrent(this,this.selfMachineId);this.syncOwnerDecommissionDurably();this.markRenewOk();this.noteOwnAcquisition(candidate.epoch);this.emitEpoch(candidate.epoch);if(!this.holdsLease())return false;await permit.recordAcquisition(this,candidate);return true;
   }
 
   async acquireOnConsent(yieldFromMachineId: string): Promise<boolean> {
@@ -1676,7 +1789,7 @@ export class LeaseCoordinator {
       this.selfIssued = candidate;
       await this.broadcast(candidate);
       this.markRenewOk();
-      this.emitEpoch(candidate.epoch);
+      this.noteOwnAcquisition(candidate.epoch);this.emitEpoch(candidate.epoch);
       this.log(`acquired lease on consent at epoch ${candidate.epoch} (yield from ${yieldFromMachineId})`);
       return true;
     }
@@ -1745,7 +1858,7 @@ export class LeaseCoordinator {
       this.selfIssued = candidate;
       await this.broadcast(candidate);
       this.markRenewOk();
-      this.emitEpoch(candidate.epoch);
+      this.noteOwnAcquisition(candidate.epoch);this.emitEpoch(candidate.epoch);
       this.log(`acquired lease on hand-back consent at epoch ${candidate.epoch} (from ${token.holder})`);
       return { ok: true, reason: 'handback-claimed' };
     }
@@ -1823,6 +1936,7 @@ export class LeaseCoordinator {
       new Date(this.now() + (pendingWindow ?? this.fl.ttlMs)).toISOString(),
       this.nextNonce(),
     );
+    const attempt = pendingWindow === null ? this.tracePostRestartRenewal(view.lease, renewed) : null;
     if (pendingWindow !== null) { this.persistPending(renewed, false); if (this.episode) this.noteFirstExtension(this.episode, view.epoch); }
 
     // Medium-agnostic renewal requirement: the renewal must be CONFIRMED over a
@@ -1843,6 +1957,14 @@ export class LeaseCoordinator {
       if (this.episode !== episodeAtSign) return this.holdsLease();
     } else {
       confirmed = this.d.store.refresh(renewed);
+    }
+
+    if (attempt !== null) {
+      featureEvidence.record('multiMachine.postRestartRenewal', {
+        kind: confirmed ? 'fired' : 'held',
+        reason: confirmed ? 'ordinary renewal confirmed' : 'ordinary renewal unconfirmed',
+        context: { epoch: renewed.epoch, nonce: renewed.nonce, attempt },
+      });
     }
 
     if (confirmed) {
@@ -1949,7 +2071,9 @@ export class LeaseCoordinator {
       this.log(`late confirmation of the renewal that timed out lifts its provisional suspension (epoch ${renewed.epoch})`);
     }
     this.selfIssued = renewed;
+    const wasHoldingBeforeLate = this.holdsLease();
     this.markRenewOk(renewed.nonce);
+    if (!wasHoldingBeforeLate && this.holdsLease()) this.lastHoldRecovery = 'late-confirmation';
     this.log(`late renewal confirmation adopted (epoch ${renewed.epoch}, nonce ${renewed.nonce})`);
     if (this.episode) this.persistPending(renewed, true);
     if (this.bootReclaim && this.bootReclaim.verdict === null) this.finishReclaim('confirmed', 'peer-confirmed', renewed);
@@ -2530,11 +2654,50 @@ export class LeaseCoordinator {
     return false;
   }
 
+  notePostRestartRenewalSkipped(lease: LeaseRecord): void {
+    const trace = this.postRestartRenewals;
+    if (!trace || trace.epoch !== lease.epoch || trace.remaining === 0) return;
+    this.postRestartRenewals = null;
+    featureEvidence.record('multiMachine.postRestartRenewal', {
+      kind: 'held',
+      reason: 'ordinary renewal skipped after lease lapse',
+      context: {
+        epoch: lease.epoch, nonce: lease.nonce, expiresAt: lease.expiresAt,
+        sinceReclaimMs: Math.max(0, this.monotonicNow() - trace.reclaimedAtMono),
+      },
+    });
+  }
+
+  private tracePostRestartRenewal(previous: LeaseRecord, proposed: LeaseRecord): number | null {
+    const trace = this.postRestartRenewals;
+    if (!trace || trace.epoch !== proposed.epoch || trace.remaining === 0) return null;
+    const attempt = 4 - trace.remaining;
+    trace.remaining -= 1;
+    featureEvidence.record('multiMachine.postRestartRenewal', {
+      kind: 'fired',
+      reason: 'ordinary renewal started',
+      context: {
+        epoch: proposed.epoch, nonce: proposed.nonce, attempt,
+        sinceReclaimMs: Math.max(0, this.monotonicNow() - trace.reclaimedAtMono),
+        previousExpiresAt: previous.expiresAt, proposedExpiresAt: proposed.expiresAt,
+      },
+    });
+    return attempt;
+  }
+
   /** §2 steps 4, 6 and 7 — measure, record, clean up, and settle the waiters. */
   private finishReclaim(verdict: 'confirmed' | 'superseded' | 'survivor-hold' | 'lapsed', basis: 'peer-confirmed' | 'survivor-hold' | 'none', renewed: LeaseRecord | null, peers?: { known: string[]; answered: string[] }): void {
     const r = this.bootReclaim;
     if (!r || r.verdict !== null) return;
     r.verdict = verdict;
+    if (verdict === 'confirmed' && renewed) {
+      this.postRestartRenewals = { epoch: renewed.epoch, reclaimedAtMono: this.monotonicNow(), remaining: 3 };
+      featureEvidence.record('multiMachine.postRestartRenewal', {
+        kind: 'fired',
+        reason: 'planned reclaim confirmed',
+        context: { epoch: renewed.epoch, nonce: renewed.nonce, expiresAt: renewed.expiresAt, ttlMs: this.fl.ttlMs },
+      });
+    }
     const meta = r.file?.meta ?? null;
     const consumption = this.d.findConsumption && meta ? this.d.findConsumption({ requestedAt: meta.requestedAt, sinceMs: Date.parse(meta.episodeOpenedAt) || 0 }).record : null;
     const consumptionAtMs = consumption ? Date.parse(consumption.at) : null;

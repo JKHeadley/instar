@@ -286,6 +286,20 @@ const canonical = (value: unknown): string => JSON.stringify(value, Object.keys(
  */
 export const WORK_CLAIM_ORDER = "CASE lower(priority) WHEN 'high' THEN 0 ELSE 1 END, report_count DESC, first_seen_at, created_at, work_id";
 
+/**
+ * Aging (CMT-2388). Ranked order alone gives lower-ranked work no age bound: it waits for as long as
+ * higher-ranked work keeps arriving. So one claim in every AGED_CLAIM_EVERY of a consumer run is
+ * reserved for the work that has waited longest in the queue, once it has waited at least
+ * AGED_CLAIM_AFTER_MS. The other claims keep the ranked order, so fresh high-priority work still
+ * takes most of each run, and when nothing has waited that long the reserved claim is ranked too.
+ * Waiting time is measured from when the work was queued (created_at), not from its first report.
+ */
+export const AGED_CLAIM_AFTER_MS = 24 * 60 * 60 * 1000;
+export const AGED_CLAIM_EVERY = 4;
+export const AGED_WORK_ORDER = 'created_at, work_id';
+/** Whether the claim at this zero-based position in a consumer run is the reserved aged claim. */
+export const isAgedClaimSlot = (claimIndex: number): boolean => claimIndex % AGED_CLAIM_EVERY === AGED_CLAIM_EVERY - 1;
+
 export class FeedbackDrainStore {
   private readonly db: BetterSqliteDatabase;
   private readonly hmacKey: string | Buffer;
@@ -689,13 +703,17 @@ export class FeedbackDrainStore {
     return Boolean(this.db.prepare('SELECT 1 found FROM work_tombstones WHERE idempotency_key=?').get(key));
   }
 
-  claimNext(input: { consumerId: string; ownerAuthorityEpoch: number; leaseMs: number; now?: number; onlyWorkIds?: readonly string[] }): Claim | null {
+  claimNext(input: { consumerId: string; ownerAuthorityEpoch: number; leaseMs: number; now?: number; onlyWorkIds?: readonly string[]; agedSlot?: boolean }): Claim | null {
     const claim = this.db.transaction(() => {
       this.advanceOwnerAuthorityEpoch(input.ownerAuthorityEpoch);
       const now = input.now ?? this.now();
       const only = input.onlyWorkIds ? [...new Set(input.onlyWorkIds)].slice(0, 50) : null;
       if (only && only.length === 0) return null;
-      const row = (only
+      // The reserved aged claim applies only to the ongoing consumer, never to an approved batch.
+      const aged = !only && input.agedSlot === true
+        ? this.db.prepare(`SELECT work_id FROM work WHERE state IN ('queued','retryable') AND (next_attempt_at IS NULL OR next_attempt_at<=?) AND created_at<=? ORDER BY ${AGED_WORK_ORDER} LIMIT 1`).get(now, now - AGED_CLAIM_AFTER_MS) as { work_id: string } | undefined
+        : undefined;
+      const row = aged ?? (only
         ? this.db.prepare(`SELECT work_id FROM work WHERE state IN ('queued','retryable') AND (next_attempt_at IS NULL OR next_attempt_at<=?) AND work_id IN (${only.map(() => '?').join(',')}) ORDER BY ${WORK_CLAIM_ORDER} LIMIT 1`).get(now, ...only)
         : this.db.prepare(`SELECT work_id FROM work WHERE state IN ('queued','retryable') AND (next_attempt_at IS NULL OR next_attempt_at<=?) ORDER BY ${WORK_CLAIM_ORDER} LIMIT 1`).get(now)) as { work_id: string } | undefined;
       if (!row) return null;
@@ -733,12 +751,26 @@ export class FeedbackDrainStore {
     };
   }
 
-  /** Work the consumer would claim next, in claimNext's exact order (read-only; for the promotion proposal). */
+  /**
+   * Work the consumer would claim next, in the ongoing consumer's exact order (read-only; for the
+   * promotion proposal): ranked, with every AGED_CLAIM_EVERY-th position taken by the longest-waiting
+   * work once it has waited AGED_CLAIM_AFTER_MS, exactly as claimNext does with agedSlot.
+   */
   claimableWork(limit: number, now = this.now()): FeedbackWork[] {
     const bounded = Math.max(0, Math.min(50, Math.trunc(limit)));
-    const rows = this.db.prepare(`SELECT * FROM work WHERE state IN ('queued','retryable') AND (next_attempt_at IS NULL OR next_attempt_at<=?) ORDER BY ${WORK_CLAIM_ORDER} LIMIT ?`)
-      .all(now, bounded) as Record<string, unknown>[];
-    return rows.map((row) => this.workFromRow(row));
+    const eligible = `state IN ('queued','retryable') AND (next_attempt_at IS NULL OR next_attempt_at<=?)`;
+    const ranked = this.db.prepare(`SELECT * FROM work WHERE ${eligible} ORDER BY ${WORK_CLAIM_ORDER} LIMIT ?`).all(now, bounded) as Record<string, unknown>[];
+    const agedRows = this.db.prepare(`SELECT * FROM work WHERE ${eligible} AND created_at<=? ORDER BY ${AGED_WORK_ORDER} LIMIT ?`).all(now, now - AGED_CLAIM_AFTER_MS, bounded) as Record<string, unknown>[];
+    const taken = new Set<string>();
+    const out: Record<string, unknown>[] = [];
+    const nextFrom = (rows: Record<string, unknown>[]) => rows.find((row) => !taken.has(String(row.work_id)));
+    for (let i = 0; out.length < bounded; i++) {
+      const row = (isAgedClaimSlot(i) ? nextFrom(agedRows) : undefined) ?? nextFrom(ranked);
+      if (!row) break;
+      taken.add(String(row.work_id));
+      out.push(row);
+    }
+    return out.map((row) => this.workFromRow(row));
   }
 
   /** Exercise the real claim/link/ack FSM in an isolated ephemeral database. */

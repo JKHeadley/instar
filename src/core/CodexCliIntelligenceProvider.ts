@@ -40,6 +40,7 @@ import {
 } from '../providers/adapters/openai-codex/transport/codexSpawn.js';
 import { CodexUsageAccumulator } from '../providers/adapters/openai-codex/transport/codexUsageParser.js';
 import { scrubForStore } from './durableSecretScrub.js';
+import { execFailureWithoutCommand } from './safeErrorDetail.js';
 
 const DEFAULT_TIMEOUT_MS = 30_000;
 
@@ -646,9 +647,12 @@ export class CodexCliIntelligenceProvider implements IntelligenceProvider {
           if (error) {
             // Generous stderr slice so the circuit breaker's rate-limit
             // classifier can see usage/limit language past the first 200 chars.
+            // The prompt is a positional argv element here, so execFile's
+            // "Command failed: <command line>" message carries it: keep only
+            // the exit values from that part (stderr stays for the classifier).
             reject(
               new Error(
-                `Codex CLI error: ${error.message}` +
+                `Codex CLI error: ${execFailureWithoutCommand(error)}` +
                   (stderr ? ` — ${stderr.slice(0, 600)}` : ''),
               ),
             );

@@ -1,0 +1,30 @@
+{
+  "version": 3,
+  "slug": "update-defer-failed-candidate-migration",
+  "sessionId": "fe25d1c8-71c3-4f02-9153-a3154ca280b7",
+  "timestamp": "2026-12-02T08:08:45.183Z",
+  "artifactPath": "upgrades/side-effects/update-defer-failed-candidate-migration.md",
+  "artifactSha256": "80b5d137003a1824c040fd8b3ff66df95806bef584288727b6904ef14d003a97",
+  "specPath": "docs/specs/update-defer-failed-candidate-migration.md",
+  "coveredFiles": [
+    "docs/specs/reports/update-defer-failed-candidate-migration-convergence.md",
+    "docs/specs/update-defer-failed-candidate-migration.eli16.md",
+    "docs/specs/update-defer-failed-candidate-migration.md",
+    "src/core/UpdateChecker.ts",
+    "tests/unit/update-checker-apply.test.ts",
+    "upgrades/next/update-defer-failed-candidate-migration.md",
+    "upgrades/side-effects/update-defer-failed-candidate-migration.md"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "Corrects a fleet updater migration failure path; startup replay and production activation require independent evidence.",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "toolchain": {
+    "convergence": {
+      "reportPath": "docs/specs/reports/update-defer-failed-candidate-migration-convergence.md",
+      "iterations": 4,
+      "verified": true
+    }
+  }
+}

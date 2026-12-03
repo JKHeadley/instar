@@ -1,0 +1,23 @@
+{
+  "schemaVersion": 1,
+  "reviewedAt": "2026-12-01T00:02:43.000Z",
+  "reviewers": [
+    "echo:identity-and-security"
+  ],
+  "findingDisposition": {
+    "noUnresolvedDesign": true,
+    "resolvedFindings": 0
+  },
+  "convergenceReport": "docs/specs/reports/ratified-security-articles-family-audit-2026-11-30.md",
+  "convergenceSha256": "e31b09da7d4ecf98b9737eee2f83e9ea10d564f7e8aca94cf90b7cf5c669892b",
+  "areas": {
+    "Interaction": {
+      "areaSha256": "fab9636a3967c057c04bdc6a76a1f38a3d10dcb5bb4e242c89e1cbd82cb995cb",
+      "verdict": "accepted"
+    },
+    "The Substrate": {
+      "areaSha256": "50bc554ee7b4ffbe4e2c61f638983ed603ed5f3cf1b1fbbed928c45875f35756",
+      "verdict": "accepted"
+    }
+  }
+}
