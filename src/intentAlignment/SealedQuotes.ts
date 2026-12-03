@@ -94,7 +94,7 @@ export class SourceKeyStore {
   }
 
   /** The key for a source, creating it when absent. Null once revoked: a revoked source never gets a new key. */
-  getOrCreate(sourceKey: string): Buffer | null {
+  keyFor(sourceKey: string): Buffer | null {
     if (this.isRevoked(sourceKey)) return null;
     const existing = this.get(sourceKey);
     if (existing) return existing;

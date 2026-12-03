@@ -69,16 +69,16 @@ describe('sealed words', () => {
   it('a revoked key is destroyed, never served and never re-created or accepted', () => {
     const ks = new SourceKeyStore(dir);
     const sk = 'telegram:default:telegram_42:7';
-    const k = ks.getOrCreate(sk)!;
+    const k = ks.keyFor(sk)!;
     expect(ks.get(sk)?.equals(k)).toBe(true);
     ks.revoke(sk);
     expect(ks.get(sk)).toBeNull();
-    expect(ks.getOrCreate(sk)).toBeNull();
+    expect(ks.keyFor(sk)).toBeNull();
     expect(ks.put(sk, newSourceKey())).toBe(false);
     expect(ks.putById(sourceKeyId(sk), newSourceKey())).toBe(false);
     expect(fs.existsSync(path.join(dir, SourceKeyStore.folderName(), `${sourceKeyId(sk)}.key`))).toBe(false);
     // A fresh store instance (restart) still honours the revoke.
-    expect(new SourceKeyStore(dir).getOrCreate(sk)).toBeNull();
+    expect(new SourceKeyStore(dir).keyFor(sk)).toBeNull();
   });
 
   it('refuses malformed wire ids', () => {

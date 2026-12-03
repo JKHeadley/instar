@@ -170,7 +170,7 @@ export function startUserIntentAlignment(d: RuntimeDeps): IntentAlignmentRuntime
     const out = await queue.enqueueMetered({
       component: INTENT_LLM_COMPONENT, estimatedInputTokens: Math.ceil(prompt.length / 4), maxOutputTokens: 800, estimatedCostCents: est,
       hourly: { requests: 2_000 }, daily: { requests: 20_000, inputTokens: 40_000_000, outputTokens: 4_000_000, costCents: GRANT_CAP_CENTS },
-      run: (signal) => d.intelligence!.evaluate(prompt, { model: tier === 'frontier' ? 'capable' : 'fast', temperature: 0, maxTokens: 800, signal, noLocalTools: true, attribution: { component: `${INTENT_LLM_COMPONENT}:${component}` } } as never),
+      run: (signal) => d.intelligence!.evaluate(prompt, { model: tier === 'frontier' ? 'capable' : 'fast', temperature: 0, maxTokens: 800, signal, noLocalTools: true, attribution: { component: `intent-alignment/${component}` /* literal base: the attribution wiring scan reads it as written; equals INTENT_LLM_COMPONENT */ } } as never),
     });
     recordSpend(est);
     return out;

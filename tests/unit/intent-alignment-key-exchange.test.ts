@@ -29,7 +29,7 @@ afterEach(() => { for (const d of dirs) SafeFsExecutor.safeRmSync(d, { recursive
 describe('SourceKeyExchange', () => {
   it('pushes a new key sealed to the peer; the wire never carries the source key or the raw key', async () => {
     const sk = 'telegram:default:telegram_42:7';
-    const key = a.getOrCreate(sk)!;
+    const key = a.keyFor(sk)!;
     exA.queue(sk);
     await exA.flush();
     expect(b.get(sk)?.equals(key)).toBe(true);
@@ -41,18 +41,18 @@ describe('SourceKeyExchange', () => {
 
   it('a machine missing a key fetches it, sealed to its own key', async () => {
     const sk = 'app:default:app_c:e1';
-    const key = a.getOrCreate(sk)!;
+    const key = a.keyFor(sk)!;
     expect(await exB.fetch(sk)).toBe(true);
     expect(b.get(sk)?.equals(key)).toBe(true);
   });
 
   it('a revoked key is never served and never accepted', async () => {
     const sk = 'telegram:default:telegram_42:9';
-    a.getOrCreate(sk);
+    a.keyFor(sk);
     a.revoke(sk);
     expect(await exB.fetch(sk)).toBe(false);
     const sk2 = 'telegram:default:telegram_42:10';
-    a.getOrCreate(sk2); b.revoke(sk2);
+    a.keyFor(sk2); b.revoke(sk2);
     exA.queue(sk2); await exA.flush();
     expect(b.get(sk2)).toBeNull();
     expect(exB.stats.refused).toBe(1);
@@ -61,7 +61,7 @@ describe('SourceKeyExchange', () => {
   it('an entry sealed to someone else is refused, and a sender with no known key is not served', () => {
     const other = pair();
     const sk = 'telegram:default:telegram_1:1';
-    a.getOrCreate(sk);
+    a.keyFor(sk);
     const res = exA.handle({ type: 'intent-source-key', op: 'fetch', id: sourceKeyId(sk) }, 'Z') as { ok: boolean; reason?: string };
     expect(res).toEqual({ ok: false, reason: 'unknown-peer-key' });
     void other;

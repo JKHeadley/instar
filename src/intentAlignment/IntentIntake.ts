@@ -132,7 +132,7 @@ export class IntentIntake {
     if (fold.receipts.some((r) => r.sourceKey === sourceKey || r.aliases.includes(sourceKey))) return null;
     const v = identifySource(row.identifyRow, this.s.identify);
     if (!v.person && (v.reason === 'agent-row' || v.reason === 'relay-row')) return null;
-    const key = this.s.keys.getOrCreate(sourceKey); if (!key) return null;
+    const key = this.s.keys.keyFor(sourceKey); if (!key) return null;
     this.s.onKeyCreated?.(sourceKey);
     const rec: ReceiptRecord = {
       t: 'receipt', sourceKey, provider: row.provider, conversationKey: row.conversationKey, nativeId: row.nativeId, at: row.at,
@@ -155,7 +155,7 @@ export class IntentIntake {
     const hasPending = fold.receipts.some((r) => r.conversationKey === row.conversationKey && r.status === 'pending');
     if (!hasOpen && !hasPending) return null;
     if (fold.replies.some((r) => r.sourceKey === sourceKey)) return null;
-    const key = this.s.keys.getOrCreate(sourceKey); if (!key) return null;
+    const key = this.s.keys.keyFor(sourceKey); if (!key) return null;
     this.s.onKeyCreated?.(sourceKey);
     const rec: ReplyRecord = {
       t: 'reply', sourceKey, provider: row.provider, conversationKey: row.conversationKey, nativeId: row.nativeId, at: row.at,

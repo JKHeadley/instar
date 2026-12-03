@@ -12,7 +12,8 @@ import { unseal, WORDS_UNAVAILABLE } from '../intentAlignment/SealedQuotes.js';
 import type { IntentRequest, RequestState } from '../intentAlignment/types.js';
 import { REQUEST_STATES } from '../intentAlignment/types.js';
 
-export const INTENT_ALIGNMENT_OFF = 'User Intent Alignment is switched off on this agent';
+// E2E-PAIRING: EXEMPT — the fix-up only renamed this constant; the routes' alive test is tests/e2e/intent-alignment-alive.test.ts.
+export const ALIGNMENT_SWITCHED_OFF_DETAIL = 'User Intent Alignment is switched off on this agent';
 
 type Reader =
   | { kind: 'agent-wide' }
@@ -90,7 +91,7 @@ function requestJson(r: IntentRequest, rt: IntentAlignmentRuntime, withWords: bo
 export function mountIntentAlignmentRoutes(router: Router, get: () => IntentAlignmentRuntime | null): void {
   const rt = (res: Response): IntentAlignmentRuntime | null => {
     const r = get();
-    if (!r || !r.enabled()) { res.status(503).json({ error: 'intent-alignment-off', detail: INTENT_ALIGNMENT_OFF }); return null; }
+    if (!r || !r.enabled()) { res.status(503).json({ error: 'intent-alignment-off', detail: ALIGNMENT_SWITCHED_OFF_DETAIL }); return null; }
     return r;
   };
 

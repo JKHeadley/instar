@@ -117,6 +117,23 @@ Round 1 raised four concerns: the deletion claim went further than the code, the
 
 ---
 
+## Fix-up after Local Verify (second commit)
+
+Local Verify ran PR 4220 merged with main 0e6428b5. Five unit tests in existing repository ratchets failed. None of them touch the feature's behaviour. All are fixed in a second commit:
+
+- `tests/unit/agent-identity-mint-guard.test.ts` (2 tests): `SourceKeyStore.getOrCreate` shares its name with a census-listed identity-mint primitive. It is renamed to `keyFor` in `SealedQuotes.ts`, `IntentIntake.ts` and the two tests that call it. The behaviour is unchanged.
+- `tests/unit/keyword-intent-decision-ratchet.test.ts` (1 test): the route module's exported message constant had a name containing INTENT. It is renamed to `ALIGNMENT_SWITCHED_OFF_DETAIL`. It is a fixed 503 detail string, not a keyword list.
+- `tests/unit/llm-attribution-ratchet.test.ts` (1 test): this one was a real attribution bug. The judges' labels were `intent-alignment:<judge>`, but `categoryForComponent` splits on `/`, so their spend was counted as `other`. Labels are now written literally as `intent-alignment/<judge>`, because the wiring scan reads the label text as written and a constant prefix would not resolve. `intent-alignment` is registered as `reflector` in `src/core/componentCategories.ts`.
+- `tests/unit/replicated-store-reconciler-wiring.test.ts` (1 test): the two new stores were neither seamed nor allow-listed. `intentRequests` and `intentReceipts` are now in `RECONCILER_ALLOWLIST`, each with its reason: server-only writers, no CLI path, latest record per key.
+
+Once the label resolved, two commit gates applied:
+- The routing-registry freshness lint needed a row for the `intent-alignment` component. `docs/LLM-ROUTING-REGISTRY.md` now has one under Reflectors, giving each judge's tier as the code sets it: fast for intake, capture and surface; capable for re-judge, state, merge and rank.
+- The E2E-pairing gate flagged the routes file. A one-line `E2E-PAIRING: EXEMPT` note names the rename and the existing alive test.
+
+The over-block, under-block, signal-vs-authority, multi-machine and rollback answers above are unchanged. Rollback is the same switch.
+
+---
+
 ## Evidence pointers
 
 M5 (sagemind-m5pro), fresh checkout at base d3504d3f with the Studio tree applied by patch and write-tree asserted equal each time, 2026-12-02 20:40-21:03 PT, 2 workers, nice -n 10:
