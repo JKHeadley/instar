@@ -2,16 +2,16 @@
 title: "The server's own Claude calls — prompt transport, environment, and a pool-managed login"
 slug: "internal-call-pool-login"
 author: "echo (Subscription Management)"
-status: "converged v14 (six rounds, Tier 2 cap; Chief 18ae6310, Identity a8b33425 and the fresh post-round review folded)"
+status: "converged v15 (six rounds, Tier 2 cap; Chief 18ae6310, Identity a8b33425 and the fresh post-round review folded)"
 parent-principle: "No Silent Degradation to Brittle Fallback"
 eli16-overview: "docs/specs/internal-call-pool-login.eli16.md"
 collaborators: "Engine (alert path, PR #4154), Identity (environment names, login order, isolation), Machine Stewardship (overrides to retire), Layered Summaries (FoldAudit proof)"
 origin: "Chief of Staff decision f613b48d (2026-11-29), option A made a real Instar fix; CMT-2088"
-review-convergence: "2026-12-03T20:36:08.199Z"
+review-convergence: "2026-12-03T20:37:08.728Z"
 review-iterations: 6
-review-completed-at: "2026-12-03T20:36:08.199Z"
+review-completed-at: "2026-12-03T20:37:08.728Z"
 review-report: "docs/specs/reports/internal-call-pool-login-convergence.md"
-related-work-review-sha256: 5558ab1987a31fc085e3c647805af40bc3d3182cdbf73210fe2bd215f39755fe
+related-work-review-sha256: 0dd51e34b4bb3e72f9f171cfbf0cfc945d7c1a4fd56bb27c6e47e88fbbc254fc
 cross-model-review: "codex-cli:gpt-6.2-astra (gemini-cli degraded: error all rounds)"
 single-run-completable: true
 frontloaded-decisions: 17
@@ -66,13 +66,14 @@ makes a dead inherited login loud rather than silent.
   replace remembering it (§2.3).
 - **Subscription only (the product rule):** Instar never calls the Anthropic API itself
   (path-constraints Rule 2), and an internal call spends a pay-per-use key only with the owner's
-  written, retrievable approval for that use on that machine. Echo's instance is Justin's message
-  152316 of 30 Nov (relayed by the Chief 6b64664f; his own wording could not be retrieved on 3 Dec
-  because the Studio search failed). This spec builds no approved-key path. An agent with only a
+  written, retrievable approval covering metered use for this workload on the intended machine.
+  Justin's message 152316 of 30 Nov (relayed by the Chief 6b64664f) establishes that requirement for
+  Echo; it is the requirement, never itself a usage grant (Identity e98ca495). His own wording could
+  not be retrieved on 3 Dec because the Studio search failed. This spec builds no approved-key path:
+  for the fold's three calls, keys and inherited fallback stay disabled. An agent with only a
   pay-per-use key and no subscription login gets a clear refusal, never a silent failure: the fold's
   calls do not start, the fold aborts `no-judge: metered-key-not-approved`, and the readback shows that
-  reason. Identity is asked (via the Chief) to confirm this reading and the expanded AWS and Google
-  names in §1B.
+  reason. Identity confirmed this reading (e98ca495, relayed by the Chief 135ecf77).
   The CLI would still use an API key from its environment or settings; §1B and §2.2 close those.
 - **Self-Heal Before Notify:** a dead pool home goes to the pool's own re-read and relogin first
   (§3).
@@ -138,10 +139,11 @@ Both launch paths: `ClaudeCliIntelligenceProvider.evaluate` (both branches) and 
 - **Never inherited** (test oracle, one test per name; the allowlist already drops them):
   `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, `CLAUDE_CODE_OAUTH_TOKEN`, `ANTHROPIC_BASE_URL`,
   `CLAUDE_CODE_USE_BEDROCK`, `CLAUDE_CODE_USE_VERTEX`, and ambient AWS/GCP credential and provider
-  settings, tested by one example name each: `AWS_ACCESS_KEY_ID`, `AWS_PROFILE`,
-  `GOOGLE_APPLICATION_CREDENTIALS`, `CLOUDSDK_CORE_PROJECT`, `ANTHROPIC_VERTEX_PROJECT_ID`. Identity's
-  confirmation of the example names is requested on PR B and blocks its merge; if it or the base-URL
-  move is missing by Mon 7 Dec 09:00 PT, CMT-2111 carries PR B's new date, set that morning.
+  settings. Five representative names are exclusion tests: `AWS_ACCESS_KEY_ID`, `AWS_PROFILE`,
+  `GOOGLE_APPLICATION_CREDENTIALS`, `CLOUDSDK_CORE_PROJECT`, `ANTHROPIC_VERTEX_PROJECT_ID`. They are
+  examples under the positive allowlist, never the complete strip list: the allowlist drops every
+  name not on it (Identity e98ca495, confirmed; PR B's merge is released on this point). If the
+  base-URL move is missing by Mon 7 Dec 09:00 PT, CMT-2111 carries PR B's new date, set that morning.
 - **Order:** strip to the allowlist first, then inject selected values. Injection is
   `applyClaudeChildAuth` (configured oauth-token and configured base URL, never an API key) and, for
   FoldAudit only, the resolver's `CLAUDE_CONFIG_DIR` (§2.2).

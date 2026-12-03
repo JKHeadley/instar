@@ -1,6 +1,6 @@
 # Convergence report: the server's own Claude calls (internal-call pool login)
 
-Spec: `docs/specs/internal-call-pool-login.md` (v14). Plain version:
+Spec: `docs/specs/internal-call-pool-login.md` (v15). Plain version:
 `docs/specs/internal-call-pool-login.eli16.md`. Reviewed 3 Dec 2026 by echo (Subscription Management).
 
 > **Honest banner.** The review used all six rounds Tier 2 allows. Every round found design issues,
@@ -79,6 +79,11 @@ against current main. Verdict: one concern, now fixed in v14 (2b8a2966af).
 Everything else it checked was confirmed against the code: the dev-agent gate, the dev-gated
 feature rules, `noteCallOutcome`, the three call sites, `--model` and the oauth-only injection.
 
+**Identity e98ca495 (via the Chief 135ecf77), folded in v15:** yes to the product-rule reading
+(152316 is the requirement, never a grant; key-only agents get `no-judge: metered-key-not-approved`)
+and to the five AWS and Google names as examples under the allowlist, not the full list. PR B's merge
+is released on that point.
+
 **Hours:** about 22 work hours. PR C can open Fri 4 Dec 12:00 PT if a test lane is free by Fri 08:00
 PT; otherwise Fri 18:00 PT stands.
 
@@ -145,4 +150,4 @@ above are design judgments with stated fallbacks. The spec has no open questions
 never has to stop and ask. It is ready for the Chief's approval of the text. PR C's build started on the Chief's direction
 approval (18ae6310); it opens Fri 4 Dec 12:00 PT if a test lane is free by Fri 08:00, else 18:00 PT.
 
-related-work-review-sha256: 5558ab1987a31fc085e3c647805af40bc3d3182cdbf73210fe2bd215f39755fe
+related-work-review-sha256: 0dd51e34b4bb3e72f9f171cfbf0cfc945d7c1a4fd56bb27c6e47e88fbbc254fc
