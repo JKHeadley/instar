@@ -314,11 +314,14 @@ class TestSpikeStillWorks(ChangeDetectionTestCase):
     """The pre-existing behaviour must survive the restructure."""
 
     def test_spike_is_still_detected(self):
-        prev = {"last_day": 100, "last_week": 700, "end_date": "d1", "daily_breakdown": []}
-        current = {"last_day": 500, "last_week": 1100, "end_date": "d2", "daily_breakdown": []}
+        prev = {"last_day": 100, "last_week": 700, "end_date": "2026-11-01",
+                "daily_breakdown": days(("2026-11-01", 100))}
+        current = {"last_day": 500, "last_week": 1100, "end_date": "2026-11-02",
+                   "daily_breakdown": days(("2026-11-01", 100), ("2026-11-02", 500))}
         changes = self.detect(current, prev)
         self.assertIn("npm_spike", changes)
         self.assertEqual(changes["npm_spike"]["ratio"], 5.0)
+        self.assertEqual(changes["npm_spike"]["previous_date"], "2026-11-01")
 
     def test_spike_is_still_skipped_when_data_is_stale(self):
         prev = {"last_day": 100, "last_week": 700, "end_date": "same", "daily_breakdown": []}
@@ -443,3 +446,55 @@ class TestAlertDelivery(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestSpikeComparesAdjacentDays(ChangeDetectionTestCase):
+    """instar-collector-spike-compares-nonadjacent-days-20261102: after a
+    missed run the previous SNAPSHOT is days old; the spike must compare the
+    calendar day before end_date, never the previous run's last_day."""
+
+    # 2026-11-02T17:01 run: previous snapshot ended 10-29 (4,084); the real
+    # previous day 10-31 was 10,359, so 11-01's 8,887 was a 14% DROP.
+    PREV_10_29 = {"last_day": 4084, "last_week": 40000, "end_date": "2026-10-29",
+                  "daily_breakdown": days(("2026-10-29", 4084))}
+    CUR_11_01 = {"last_day": 8887, "last_week": 52000, "end_date": "2026-11-01",
+                 "daily_breakdown": days(("2026-10-29", 4084), ("2026-10-30", 9000),
+                                         ("2026-10-31", 10359), ("2026-11-01", 8887))}
+
+    def test_skipped_run_does_not_fake_a_spike(self):
+        self.assertNotIn("npm_spike", self.detect(self.CUR_11_01, self.PREV_10_29))
+
+    def test_real_adjacent_spike_after_skipped_run_is_caught(self):
+        cur = dict(self.CUR_11_01, daily_breakdown=days(
+            ("2026-10-31", 1000), ("2026-11-01", 8887)))
+        changes = self.detect(cur, self.PREV_10_29)
+        self.assertIn("npm_spike", changes)
+        self.assertEqual(changes["npm_spike"]["previous_date"], "2026-10-31")
+        self.assertEqual(changes["npm_spike"]["previous"], 1000)
+
+    def test_missing_previous_day_means_no_comparison(self):
+        cur = dict(self.CUR_11_01, daily_breakdown=days(("2026-11-01", 8887)))
+        self.assertNotIn("npm_spike", self.detect(cur, self.PREV_10_29))
+
+
+class TestWeekTrendIsByDateNotRows(unittest.TestCase):
+    def _write(self, d, snaps):
+        p = pathlib.Path(d) / "telemetry.jsonl"
+        p.write_text("\n".join(json.dumps({"npm": s}) for s in snaps) + "\n")
+
+    def test_week_prev_is_the_snapshot_ending_seven_days_earlier(self):
+        snaps = [{"end_date": f"2026-10-{n:02d}", "last_week": n * 100, "last_day": 1}
+                 for n in (20, 22, 25, 26, 28, 29, 30, 31)]
+        with tempfile.TemporaryDirectory() as d:
+            self._write(d, snaps)
+            t = collect_metrics.compute_trends(d, "2026-11-01")
+        self.assertEqual(t["npm_week_prev"], 2500)
+        self.assertEqual(t["npm_week_prev_end_date"], "2026-10-25")
+
+    def test_no_snapshot_on_that_date_gives_none_not_a_substitute(self):
+        snaps = [{"end_date": f"2026-10-{n:02d}", "last_week": n * 100, "last_day": 1}
+                 for n in (20, 22, 26, 28)]
+        with tempfile.TemporaryDirectory() as d:
+            self._write(d, snaps)
+            t = collect_metrics.compute_trends(d, "2026-11-01")
+        self.assertIsNone(t["npm_week_prev"])

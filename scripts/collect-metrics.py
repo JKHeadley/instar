@@ -153,13 +153,35 @@ def find_interior_zero_runs(daily_breakdown, min_consecutive: int = GAP_MIN_CONS
     return runs
 
 
+def adjacent_day_pair(daily_breakdown, end_date):
+    """Return ((prev_date, prev_count), (end_date, count)) for end_date and the
+    calendar day before it, or None when either day is missing, unknown, or
+    the previous day is zero (no ratio to take). Never substitutes a
+    non-adjacent day."""
+    if not end_date:
+        return None
+    try:
+        prev_date = (datetime.strptime(end_date, "%Y-%m-%d") - timedelta(days=1)).strftime("%Y-%m-%d")
+    except (TypeError, ValueError):
+        return None
+    by_date = {
+        d.get("date"): d.get("downloads")
+        for d in (daily_breakdown or []) if isinstance(d, dict)
+    }
+    cur, prev = by_date.get(end_date), by_date.get(prev_date)
+    if not (_is_number(cur) and _is_number(prev)) or prev <= 0:
+        return None
+    return (prev_date, prev), (end_date, cur)
+
+
 def detect_significant_changes(current_snapshot: dict, state_dir: str) -> dict:
     """Compare current metrics to the previous snapshot and detect significant changes.
 
     Detects, independently of one another:
       - npm_gap:   GAP_MIN_CONSECUTIVE+ consecutive interior zero-download days
       - npm_drop:  last_week below DROP_THRESHOLD x the previous run's last_week
-      - npm_spike: last_day above SPIKE_THRESHOLD x the previous run's last_day
+      - npm_spike: end_date's downloads above SPIKE_THRESHOLD x the calendar
+                   day before it, both from this snapshot's daily_breakdown
       - npm_stale: npm has published nothing new since the previous run
 
     Staleness skips only the SPIKE comparison. The drop and gap checks still
@@ -224,15 +246,21 @@ def detect_significant_changes(current_snapshot: dict, state_dir: str) -> dict:
         }
         return changes
 
-    current_npm = current_npm_block.get("last_day")
-    prev_npm = prev_npm_block.get("last_day")
-
-    if current_npm and prev_npm and prev_npm > 0:
+    # Day-over-day spike: compare end_date with the calendar day before it,
+    # both read from THIS snapshot's daily_breakdown. The previous run's
+    # last_day is not "the previous day" -- after a missed run it is several
+    # days back (2026-11-02 alerted a +118% spike for 11-01 against 10-29 when
+    # the real previous day, 10-31, was higher: a 14% drop).
+    day_pair = adjacent_day_pair(current_npm_block.get("daily_breakdown"), current_end_date)
+    if day_pair:
+        (prev_date, prev_npm), (cur_date, current_npm) = day_pair
         ratio = current_npm / prev_npm
         if ratio > SPIKE_THRESHOLD:
             changes["npm_spike"] = {
                 "previous": prev_npm,
+                "previous_date": prev_date,
                 "current": current_npm,
+                "current_date": cur_date,
                 "ratio": round(ratio, 2),
                 "end_date": current_end_date,
             }
@@ -283,10 +311,13 @@ def build_change_notes(changes: dict) -> list:
             "kind": "spike",
             "message": (
                 f"npm daily downloads rose {(spike['ratio'] - 1) * 100:.0f}% "
-                f"({spike['previous']:,} -> {spike['current']:,})"
+                f"({spike['previous_date']} {spike['previous']:,} -> "
+                f"{spike['current_date']} {spike['current']:,})"
             ),
             "previous": spike["previous"],
+            "previous_date": spike["previous_date"],
             "current": spike["current"],
+            "current_date": spike["current_date"],
             "ratio": spike["ratio"],
         })
 
@@ -409,40 +440,52 @@ def fetch_github_metrics():
     return metrics
 
 
-def compute_trends(state_dir):
-    """Compare current metrics to previous snapshots for trend detection."""
+def compute_trends(state_dir, current_end_date=None):
+    """Compare current metrics to previous snapshots for trend detection.
+
+    npm_week_prev is the last_week of the snapshot whose npm end_date is
+    exactly 7 days before current_end_date -- found by DATE, not by counting
+    rows, because a missed run makes "7 rows back" a different span
+    (2026-11-02: 7 rows back ended 10-22, driving a false +177% WoW). When no
+    snapshot ends on that date it is None, never a substitute.
+    """
     history_file = Path(state_dir) / "telemetry.jsonl"
     if not history_file.exists():
         return None
 
-    # Read last 7 entries
-    lines = history_file.read_text().strip().split("\n")
     recent = []
-    for line in lines[-7:]:
+    for line in history_file.read_text().strip().split("\n")[-30:]:
         try:
             recent.append(json.loads(line))
         except json.JSONDecodeError:
             continue
 
-    if len(recent) < 2:
+    if not recent:
         return None
 
-    # recent[-1] is the most recent snapshot (previous day)
-    # recent[0] is the oldest of the 7 (approximately 1 week ago)
-    prev = recent[-1] if len(recent) >= 2 else None
-    week_ago = recent[0] if len(recent) >= 7 else recent[0]
-
     trends = {}
-    if prev:
-        prev_npm = prev.get("npm", {}).get("last_day")
-        prev_npm_end = prev.get("npm", {}).get("end_date")
-        trends["npm_day_prev"] = prev_npm
-        if prev_npm_end:
-            trends["npm_day_prev_end_date"] = prev_npm_end
+    prev = recent[-1]
+    prev_npm = (prev.get("npm") or {}).get("last_day")
+    prev_npm_end = (prev.get("npm") or {}).get("end_date")
+    trends["npm_day_prev"] = prev_npm
+    if prev_npm_end:
+        trends["npm_day_prev_end_date"] = prev_npm_end
 
-    if week_ago:
-        week_npm = week_ago.get("npm", {}).get("last_week")
-        trends["npm_week_prev"] = week_npm
+    week_prev = None
+    week_prev_end = None
+    if current_end_date:
+        try:
+            target = (datetime.strptime(current_end_date, "%Y-%m-%d") - timedelta(days=7)).strftime("%Y-%m-%d")
+        except (TypeError, ValueError):
+            target = None
+        if target:
+            for snap in reversed(recent):
+                npm = snap.get("npm") or {}
+                if npm.get("end_date") == target and _is_number(npm.get("last_week")):
+                    week_prev, week_prev_end = npm["last_week"], target
+                    break
+    trends["npm_week_prev"] = week_prev
+    trends["npm_week_prev_end_date"] = week_prev_end
 
     return trends
 
@@ -532,7 +575,7 @@ def main():
     # Collect
     snapshot["npm"] = fetch_npm_downloads()
     snapshot["github"] = fetch_github_metrics()
-    snapshot["trends"] = compute_trends(args.state_dir)
+    snapshot["trends"] = compute_trends(args.state_dir, (snapshot.get("npm") or {}).get("end_date"))
 
     # Detect significant changes (before saving)
     changes = detect_significant_changes(snapshot, args.state_dir)
@@ -545,8 +588,8 @@ def main():
             spike = changes["npm_spike"]
             alert_msg = (
                 f"🎯 Instar npm spike detected!\n"
-                f"Previous 24h: {spike['previous']} downloads\n"
-                f"Current 24h: {spike['current']} downloads\n"
+                f"{spike['previous_date']}: {spike['previous']} downloads\n"
+                f"{spike['current_date']}: {spike['current']} downloads\n"
                 f"Change: +{(spike['ratio'] - 1) * 100:.0f}% ({spike['ratio']}x)"
             )
             if send_telegram_alert(alert_msg):
