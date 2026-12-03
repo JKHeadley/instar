@@ -61,6 +61,12 @@ export interface AppConversationServiceDeps {
   machineId: () => string;
   /** This machine's verified name, so refusals and notices name it (never "this machine" or an id). */
   machineName?: () => string | null;
+  /**
+   * app-send-replicated-repeat: the possible-repeat line. `enabled` is the dev-gated switch
+   * `multiMachine.appSendRepeat.line.enabled`; `machineName` names a pool machine by id, null when
+   * it is not in the current pool. Absent: no line, exactly as before.
+   */
+  repeatLine?: { enabled: () => boolean; machineName: (machineId: string) => string | null };
   registry: ConversationRegistry;
   requests: MobileChatRequestStore;
   store?: AppConversationStore;

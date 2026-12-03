@@ -1,0 +1,181 @@
+{
+  "ts": "2026-11-30T07:00:10.663Z",
+  "slug": "app-send-repeat-line",
+  "headCommit": "48b4d5edd950988049127bf4dcbfae8bdc237fec",
+  "suggestedTier": 2,
+  "declaredTier": 2,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 10,
+  "loc": 152,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/server.ts",
+      "src/core/AppConversationService.ts",
+      "src/core/AppConversationStore.ts",
+      "src/core/appConversationPool.ts",
+      "src/core/appInboundDispatch.ts",
+      "src/core/appSendRepeatNote.ts",
+      "src/core/devGatedFeatures.ts",
+      "src/core/machineCoherenceManifest.ts",
+      "src/core/types.ts",
+      "src/server/mobileConversationRoutes.ts"
+    ],
+    "addedLines": 143,
+    "deletedLines": 9
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "blocked",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Changes what every app-conversation session receives on a cross-machine repeat; dev-gated, additive, spec converged in 8 rounds",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-11-30T06-59-32-676Z-app-send-repeat-line-44c9ee12.json",
+      "hash": "57eeddd9affff4652ac49b0315b28f9fb8214dee",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/app-send-repeat-line.md",
+      "hash": "285eb3ee90bf3924bb30025ec03801b1695aac87",
+      "stagedHash": "285eb3ee90bf3924bb30025ec03801b1695aac87"
+    },
+    "spec": {
+      "path": "docs/specs/app-send-replicated-repeat.md",
+      "hash": "4286f765cd1645867668af779b4498594389f6a2",
+      "stagedHash": "4286f765cd1645867668af779b4498594389f6a2",
+      "staged": true,
+      "convergenceReport": {
+        "path": "docs/specs/reports/app-send-replicated-repeat-convergence.md",
+        "stagedHash": "bebae89fc3c154ead33c1feec38fd60d17fb6558"
+      }
+    },
+    "template": "a33b7e354c2b936bb350305efddc4de1f6e1d658",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 234
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 274
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 293
+      },
+      "4. Signal vs authority compliance": {
+        "present": true,
+        "chars": 244
+      },
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 164
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 482
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 376
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 581
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 209
+      },
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 37
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 130
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 1959
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/commands/server.ts",
+        "added": 8,
+        "deleted": 0,
+        "baseBlob": "cc88e54dc49370c519747a1d4d61503647f0eacd",
+        "stagedBlob": "d963f674581bbe4991f9fa4346e4b54dc909cdb2"
+      },
+      {
+        "path": "src/core/AppConversationService.ts",
+        "added": 6,
+        "deleted": 0,
+        "baseBlob": "3d449cc8f4dc7015a8cfc5d35568e9dc318062a6",
+        "stagedBlob": "1a5b518fc09639b0195321b454d41635863e2899"
+      },
+      {
+        "path": "src/core/AppConversationStore.ts",
+        "added": 8,
+        "deleted": 0,
+        "baseBlob": "64e04d79bc0e7684dc833f292c58ef3b21b07462",
+        "stagedBlob": "2e100d7da6884fefe1aaaa8d353e0df277656a78"
+      },
+      {
+        "path": "src/core/appConversationPool.ts",
+        "added": 30,
+        "deleted": 0,
+        "baseBlob": "d890e54167bbcca563c22c1bb1d31e4a558ca6f2",
+        "stagedBlob": "b54ae1fcd75ca414c9e3262a4e7d3744bac715de"
+      },
+      {
+        "path": "src/core/appInboundDispatch.ts",
+        "added": 17,
+        "deleted": 6,
+        "baseBlob": "27898fc00447c5b629d643b886198e040be38c13",
+        "stagedBlob": "40b8ae8067e73092fbf1c5cb195d9043b7cca04f"
+      },
+      {
+        "path": "src/core/appSendRepeatNote.ts",
+        "added": 49,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "3cc3d11217ea0395c6d70930c587c71dff370845"
+      },
+      {
+        "path": "src/core/devGatedFeatures.ts",
+        "added": 6,
+        "deleted": 0,
+        "baseBlob": "96ababdcfaf7ac6e51f964caba70652b1a74c40b",
+        "stagedBlob": "d5288188bae132cb5354b7d1a8898b17b3ba46e0"
+      },
+      {
+        "path": "src/core/machineCoherenceManifest.ts",
+        "added": 7,
+        "deleted": 0,
+        "baseBlob": "80bc70e853bc9d52531c331f14ae945ea2b7f416",
+        "stagedBlob": "9c36bec2fbad655dd6a26ae9283643df679dc71e"
+      },
+      {
+        "path": "src/core/types.ts",
+        "added": 5,
+        "deleted": 0,
+        "baseBlob": "8dce23e267657fe723521aefa8f998434976fb9b",
+        "stagedBlob": "127379b22b0a8ec720a5f7230ef283c29220e146"
+      },
+      {
+        "path": "src/server/mobileConversationRoutes.ts",
+        "added": 7,
+        "deleted": 3,
+        "baseBlob": "984a72ba21814a5bb588649eb5585ea35b613149",
+        "stagedBlob": "589ab343e492a6d8e8490423f61de9e66bf60cd3"
+      }
+    ]
+  }
+}
