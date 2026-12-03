@@ -180,10 +180,14 @@ only, keep named approved proxy routing."
   name them. Otherwise PR C is audit-only and they lead the widening step. Not
   `attribution.component`, which any caller can write. A lint fails CI if the symbol is imported
   anywhere except the fold-audit wiring and `ClaudeCliIntelligenceProvider`.
-- **Breaker:** `NoEligibleLoginError` is thrown before the breaker admits the call, so it can neither
-  take the half-open probe slot nor close the breaker. A usage limit on a resolver-chosen account
-  cools that account (§3) and is thrown as an account-scoped error the breaker treats as neutral, so
-  one pool account's limit never sheds PromptGate on the inherited login, or the reverse.
+- **Breaker:** the breaker admits a call (`acquire()`, CircuitBreakingIntelligenceProvider.ts:260)
+  before the provider runs, and any non-rate-limit error then closes a half-open breaker
+  (`onResolved()`, line 392). PR C adds a state-neutral `release()` to `LlmCircuitBreaker`; the
+  wrapper calls it, instead of `onResolved()`, for `NoEligibleLoginError` and for the account-scoped
+  usage-limit error (matched by `instanceof`). So neither takes credit for a recovery nor trips the
+  breaker, and one pool account's limit never sheds PromptGate on the inherited login, or the
+  reverse. The account-scoped error's message is fixed text that does not match
+  `classifyRateLimit`.
 - **How FoldAudit launches:** the marker selects `buildClaudeReviewerArgs(model, undefined, true)`
   (FoldAudit sets no `reviewerHardening` today, CCIP.ts:140), i.e. the hardened reviewer launch with no tools (`--tools ''`,
   `--strict-mcp-config`, empty scratch working folder), and it loads **no setting sources** (in
@@ -372,11 +376,12 @@ dedicated fixture identity and keychain is preferred. No real-keychain access fr
 ### 6. Tests (in addition to 1A)
 - Unit (resolver): each step on both sides of its boundary; named account absent, not local
   (`named-not-local`), ineligible (walled, invalid reading, cooling down, drifted) falls to the pick;
-  exactly one usable account is picked; Mac locked → `mac-locked`; none → no child started (spawn
+  exactly one usable account is picked; the lock never gates a call; every account cooling while locked → `mac-locked`; none → no child started (spawn
   count), with the stopgap's `CLAUDE_CONFIG_DIR`, a signed-in fixture default home and
   `ANTHROPIC_API_KEY` all present in the parent; resolver throw → none; Codex's picker unchanged.
 - Unit (FoldAudit failure path): `NoEligibleLoginError` → `no-judge` → fold `aborted` with the
-  reason surviving `codesOnly`; it never takes the breaker's half-open slot or closes it; a pool
+  reason surviving `codesOnly`; through the real breaker wrapper it is released state-neutral: a half-open breaker stays
+  half-open; a pool
   account's usage limit does not trip the shared breaker.
 - Unit (1A): a rate limit still reaches the breaker and router as `RateLimitError` with retry-after.
 - Unit (§3 batch): a late failure from a call launched before the cooldown never triggers the
@@ -492,6 +497,7 @@ fixed-limits:
    lock reader where the dev gate leaves it absent.
 8. Marker: a private `Symbol()` set at the audit call site.
 9. Probe calls: included only on Identity's yes by Fri 4 Dec 09:00 PT; otherwise the widening step.
+9a. Breaker: a state-neutral `release()` for the two resolver errors.
 10. `oneShotCompletion` stops reading `ANTHROPIC_API_KEY` from the environment; no caller other than
     `ReloginLastResortProvider` (its vault key, unchanged) is given a key.
 11. Rollback: two per-call switches with inline defaults (`intelligence.childEnvAllowlist.enabled`
