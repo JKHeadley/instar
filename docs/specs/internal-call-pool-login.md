@@ -7,11 +7,11 @@ parent-principle: "No Silent Degradation to Brittle Fallback"
 eli16-overview: "docs/specs/internal-call-pool-login.eli16.md"
 collaborators: "Engine (alert path, PR #4154), Identity (environment names, login order, isolation), Machine Stewardship (overrides to retire), Layered Summaries (FoldAudit proof)"
 origin: "Chief of Staff decision f613b48d (2026-11-29), option A made a real Instar fix; CMT-2088"
-review-convergence: "2026-12-03T22:03:35.816Z"
+review-convergence: "2026-12-03T22:10:24.596Z"
 review-iterations: 6
-review-completed-at: "2026-12-03T22:03:35.816Z"
+review-completed-at: "2026-12-03T22:10:24.596Z"
 review-report: "docs/specs/reports/internal-call-pool-login-convergence.md"
-related-work-review-sha256: acac7ed66082f7e8e167a55491197e74d445d8fbbeea8ae0e3c03e3c7688c090
+related-work-review-sha256: 655186a40b303a30d69eee7e7dfbd0afee85ff266cf5193a618dff00601ddde8
 cross-model-review: "codex-cli:gpt-6.2-astra (gemini-cli degraded: error all rounds)"
 single-run-completable: true
 frontloaded-decisions: 17
@@ -251,11 +251,12 @@ only, keep named approved proxy routing."
   the request body), so hooks, the helper and a plugin's hook are seen as marker files, `env` as the
   request arriving, and a CLAUDE.md canary is looked for in the captured request body. PR C ships only
   if the locked-down argv is accepted and every canary is absent. An input with NO positive control on
-  the installed CLI (3 Dec 2026, claude 2.1.336: no launch shape put a config-home, HOME or cwd
-  CLAUDE.md into the print-mode request, with `--setting-sources user,project` too) is neither proven
-  nor assumed isolated: it is listed as unproven (`UNPROVEN_HOME_INPUTS`) and a home carrying it is
-  refused (`home-settings-unsafe`) until a positive control exists; the gate test flips to demand the
-  proven set the day the CLI shows the canary. If an input still loads, the resolver refuses homes that actually carry that input
+  the installed CLI is neither proven nor assumed isolated: it is listed as unproven
+  (`UNPROVEN_HOME_INPUTS`) and a home carrying it is refused (`home-settings-unsafe`) until a positive
+  control exists. Measured 3 Dec 2026 on claude 2.1.336: all five inputs have a positive control (the
+  config home's CLAUDE.md is the one `--setting-sources user` loads; HOME's is not read when
+  `CLAUDE_CONFIG_DIR` is set, the cwd's only with the `project` source) and none reaches the
+  locked-down launch, so both sets are empty. If an input still loads, the resolver refuses homes that actually carry that input
   (`home-settings-unsafe`): a non-empty value for that settings key (hooks, `env`, `apiKeyHelper`,
   enabled plugins), or a non-empty CLAUDE.md; an empty settings file disqualifies nothing. That refusal
   must pass the same gate. If an input can be neither isolated nor reliably detected, PR C ships without
