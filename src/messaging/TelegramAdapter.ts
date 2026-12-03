@@ -1,3 +1,4 @@
+import { emergencyStopDegradationReporter } from '../monitoring/EmergencyStopDegradationReporter.js';
 import { categoryForAttention } from './notificationCategories.js';
 import { notificationStamper, responseNotificationStamper, withNotificationEnvelope } from './notificationStampers.js';
 const stampNotification = notificationStamper('src/messaging/TelegramAdapter.ts');
@@ -39,7 +40,8 @@ import { NotificationBatcher, NotificationTier } from './NotificationBatcher.js'
 import type { ContentValidationConfig } from './TopicContentValidator.js';
 import { validateTopicContent, getTopicPurpose, classifyContent } from './TopicContentValidator.js';
 import { SHARED_INFRA_FLAGS } from './shared/FeatureFlags.js';
-import { emergencyStopUserMessage } from './shared/emergencyStopUserMessage.js';
+import { EmergencyStopOutcomeStore, EmergencyStopClaim, isFreshTelegramStop, stopAuthorityUnavailable, telegramStopKey, telegramStopTargetsSession, unverifiedStopReceipt } from './EmergencyStopOutcomeStore.js';
+import { isExactStopMessage, resolveTelegramStopCommand } from '../core/MessageSentinel.js';
 import { MessageLogger, type LogEntry as SharedLogEntry } from './shared/MessageLogger.js';
 import type { MessageProvenance } from './shared/MessageProvenance.js';
 import { SessionChannelRegistry } from './shared/SessionChannelRegistry.js';
@@ -1069,8 +1071,12 @@ export class TelegramAdapter implements MessagingAdapter {
     reason?: string;
   } | null>) | null = null;
 
+  onSentinelSessionIdentity?: (sessionName: string) => string | null;
+  onSentinelSessionStartedAt?: (sessionId: string) => string | undefined;
+  onSentinelSessionWasKilled?: (sessionId: string) => boolean;
+
   // Session kill/pause callbacks — used by sentinel to take immediate action
-  public onSentinelKillSession: ((sessionName: string) => boolean) | null = null;
+  public onSentinelKillSession: ((sessionName: string, sessionId?: string | null) => boolean) | null = null;
   /** Durable Inbound Message Queue §3.6: settle a stopped topic's queued
    *  custody (terminal operator-stop + PIS cleanup + loss report). Wired by
    *  the server when the queue engine is live; null = no queue, no-op. */
@@ -2592,6 +2598,12 @@ export class TelegramAdapter implements MessagingAdapter {
     this.callbackApproverResolver = resolve;
   }
 
+  matchesStopSource(chatId: number, topicId: number): boolean {
+    const { mainChatId, issuesChatId } = this.topicSpace();
+    const expected = isIssuesTopicId(topicId) ? issuesChatId : mainChatId;
+    return expected !== undefined && expected !== '' && String(chatId) === String(expected);
+  }
+
   /**
    * The VERIFIED owner: the configured owner id, else the one verified operator (the same answer
    * authority-bearing buttons use). Undefined means no owner is known — never "anybody".
@@ -2666,6 +2678,11 @@ export class TelegramAdapter implements MessagingAdapter {
    * Telegram message id when Telegram accepted it, else null.
    */
   private botIdentityCache: { at: number; value: { name: string; username: string | null } | null } | null = null;
+
+  getCachedBotUsername(): string | null {
+    return this.botIdentityCache?.value?.username ?? null;
+  }
+
   /**
    * The bot's own display name and username (getMe), cached for an hour. Only for wording, such as the
    * dashboard naming the private chat an approval message arrives in ("Echo Agent"), so a missed message
@@ -7065,73 +7082,228 @@ export class TelegramAdapter implements MessagingAdapter {
     // Sentinel intercept — fires BEFORE routing to detect emergency stop/pause.
     // This runs in the server process, separate from the session, so it can
     // kill/pause the session even when the session is mid-tool-call.
-    if (this.onSentinelIntercept) {
+    const stopSender = msg as unknown as Record<string, unknown>;
+    const couldStop = !msg.from.is_bot && !isForwarded && !stopSender.sender_chat && !stopSender.via_bot;
+    const stopOwner = this.getVerifiedOwner();
+    if (couldStop && this.matchesStopSource(msg.chat.id, numericTopicId) && (stopOwner === undefined || msg.from.id === stopOwner)) {
+      let consumed = false;
+      let store: EmergencyStopOutcomeStore | undefined;
+      const sendReceipt = (reply: string) => withNotificationEnvelope(stampResponse(),
+        () => this.sendToTopic(numericTopicId, reply));
+      const reportFailure = (error: unknown) => emergencyStopDegradationReporter.report({
+        feature: 'telegram-stop.receipt',
+        primary: 'Deliver the stop receipt in Telegram',
+        fallback: 'Keep the original stop record for delivery on retry',
+        reason: 'Telegram did not accept the stop receipt.',
+        impact: 'The operator may not see the outcome until Telegram retries.',
+        internalOnly: true,
+      }, error);
       try {
-        const classification = await this.onSentinelIntercept(text, numericTopicId, `telegram:${numericTopicId}:${msg.message_id}`);
-        if (classification && (classification.category === 'emergency-stop' || classification.category === 'pause')) {
-          const sessionName = this.topicToSession.get(numericTopicId);
-          if (classification.category === 'emergency-stop' && sessionName) {
-            console.log(`[sentinel] Emergency stop for session "${sessionName}" in topic ${numericTopicId}`);
-            // W26 lane 1 — the conversational stop path must not swallow a
-            // failed kill either. Default false: no kill has happened yet, and
-            // an unset outcome must never read as success (a missing kill
-            // handler means nothing was killed).
-            let killed = false;
-            if (this.onSentinelKillSession) {
-              killed = this.onSentinelKillSession(sessionName) === true;
-            }
-            if (!killed) {
-              // The record below is preserved regardless, but a kill that did
-              // not land is logged as a failure, never as silence that reads
-              // like success.
-              console.error(
-                `[sentinel] KILL FAILED for session "${sessionName}" in topic ${numericTopicId} — ` +
-                'the session was NOT killed. Stop custody and the run record still proceed.',
-              );
-            }
-            // Durable Inbound Message Queue §3.6: the stop reaches custody —
-            // queued rows for this topic settle terminal (operator-stop),
-            // loss-reported, PIS records cleared. Without this the drain would
-            // re-inject pre-stop work after the operator said stop.
-            try { this.onSentinelStopCustody?.(numericTopicId); } catch { /* best-effort */ }
-            // Also clear this topic's autonomous job so it doesn't zombie-resume
-            // when a fresh session spawns. (Multi-session: per-topic state file.)
-            try {
-              if (stopAutonomousTopic(this.stateDir, String(numericTopicId), this.coherenceJournalSeam)) {
-                console.log(`[sentinel] Cleared autonomous job for topic ${numericTopicId}`);
-              }
-            } catch { /* best-effort */ }
-            // Never include raw sentinel reasons in user-facing messages.
-            // Log the full reason server-side, show only clean messages to users.
-            if (classification.reason) {
-              console.log(`[sentinel] Stop reason: ${classification.reason}`);
-            }
-            // The text a PERSON reads is keyed on the kill OUTCOME — it used to
-            // say "Session terminated." for a kill that failed (W26 lane 1).
-            await withNotificationEnvelope(stampResponse(), async () => this.sendToTopic(numericTopicId, emergencyStopUserMessage(sessionName, killed))).catch(() => {});
-          } else if (classification.category === 'pause' && sessionName) {
-            console.log(`[sentinel] Pause for session "${sessionName}" in topic ${numericTopicId}`);
-            if (this.onSentinelPauseSession) {
-              this.onSentinelPauseSession(sessionName);
-            }
-            // Never include raw sentinel reasons in user-facing messages.
-            if (classification.reason) {
-              console.log(`[sentinel] Pause reason: ${classification.reason}`);
-            }
-            await withNotificationEnvelope(stampResponse(), async () => this.sendToTopic(numericTopicId,
-              `Session paused.\n\nSend a message to resume.`
-            )).catch(() => {});
-          } else if (!sessionName) {
-            // No active session — just acknowledge the stop/pause signal
-            await withNotificationEnvelope(stampResponse(), async () => this.sendToTopic(numericTopicId,
-              `No active session to ${classification.category === 'emergency-stop' ? 'stop' : 'pause'}.`
-            )).catch(() => {});
+        const command = await resolveTelegramStopCommand(text, () => this.botIdentity(), this.getCachedBotUsername());
+        const commandText = command.kind === 'message' ? command.text : null;
+        const botIdentityUnavailable = command.kind === 'bot-identity-unavailable';
+        const exact = commandText !== null && isExactStopMessage(commandText);
+        if (stopOwner === undefined) {
+          if (exact || botIdentityUnavailable) {
+            console.warn('[sentinel] Exact stop refused because the verified operator is unavailable');
+            await sendReceipt(stopAuthorityUnavailable()).catch(reportFailure);
+            return;
           }
-          return; // Don't route to session — sentinel handled it
+        } else {
+          const key = telegramStopKey(msg.chat.id, numericTopicId, msg.message_id);
+          const stopClaim = new EmergencyStopClaim(this.stateDir, key);
+          const wasKilled = (id: string) => this.onSentinelSessionWasKilled?.(id) === true;
+          const acknowledgeClaim = async () => {
+            let record: ReturnType<EmergencyStopClaim['get']>;
+            try { record = stopClaim.get(); }
+            catch (error) { consumed = true; throw error; }
+            if (!record || record.outcome === 'route-through') return false;
+            consumed = true;
+            const recovered = stopClaim.recover(record, wasKilled);
+            await stopClaim.acknowledge(recovered, sendReceipt, !store).catch(reportFailure);
+            return true;
+          };
+          let existing: ReturnType<EmergencyStopOutcomeStore['get']>;
+          try {
+            store = new EmergencyStopOutcomeStore(this.stateDir);
+            existing = store.get(key);
+          } catch (error) {
+            emergencyStopDegradationReporter.report({
+              feature: 'telegram-stop.store',
+              primary: 'Read and save the stop record',
+              fallback: 'Use the durable claim for a known stop or verified exact command',
+              reason: 'The stop database could not be opened or read.',
+              impact: 'Conversational stops cannot claim new authority while the database is unavailable.',
+              internalOnly: true,
+            }, error);
+            try { store?.close(); } catch (closeError) { emergencyStopDegradationReporter.report({
+              feature: 'telegram-stop.store-close',
+              primary: 'Close the stop database cleanly',
+              fallback: 'Keep the existing stop result',
+              reason: 'The stop database did not close cleanly.',
+              impact: 'The existing stop result remains available.',
+              internalOnly: true,
+            }, closeError); }
+            store = undefined;
+          }
+          const acknowledge = async (record: NonNullable<ReturnType<EmergencyStopOutcomeStore['get']>>) => {
+            consumed = true;
+            if (await acknowledgeClaim()) return;
+            const recovered = store!.recover(record, wasKilled);
+            await store!.acknowledge(recovered, sendReceipt).catch(reportFailure);
+          };
+          if (existing && existing.outcome !== 'route-through') {
+            await acknowledge(existing);
+            return;
+          }
+          if (!existing && await acknowledgeClaim()) return;
+          const sessionName = this.topicToSession.get(numericTopicId);
+          const sessionId = sessionName ? this.onSentinelSessionIdentity?.(sessionName) ?? null : null;
+          const classification = existing ? null
+            : exact || botIdentityUnavailable ? { category: 'emergency-stop', reason: 'Exact emergency command' }
+            : store && commandText !== null ? await this.onSentinelIntercept?.(commandText, numericTopicId, key) : null;
+          if (classification?.category === 'emergency-stop') {
+            consumed = true;
+            const reservation = { key, topicId: numericTopicId, messageId: String(msg.message_id),
+              original: text, sessionName: sessionName ?? null, sessionId,
+              judge: classification.reason ?? 'sentinel', startedAt: Date.now() };
+            if (!stopClaim.reserve(reservation)) {
+              const record = store?.get(key);
+              if (record) await acknowledge(record);
+              else if (!await acknowledgeClaim()) await sendReceipt(unverifiedStopReceipt(text)).catch(reportFailure);
+              return;
+            }
+            let reserved = true;
+            try {
+              if (store) reserved = store.reserve(reservation);
+            } catch (error) {
+              if (!exact && !botIdentityUnavailable) throw error;
+              emergencyStopDegradationReporter.report({
+                feature: 'telegram-stop.reserve',
+                primary: 'Reserve the stop in the database',
+                fallback: 'Use the exclusive local claim for the verified exact command',
+                reason: 'The stop database could not save the reservation.',
+                impact: 'The exact command can still act. The outcome is available through the local claim.',
+                internalOnly: true,
+              }, error);
+              try { store?.close(); } catch (closeError) { emergencyStopDegradationReporter.report({
+                feature: 'telegram-stop.store-close',
+                primary: 'Close the stop database cleanly',
+                fallback: 'Keep the existing stop result',
+                reason: 'The stop database did not close cleanly.',
+                impact: 'The existing stop result remains available.',
+                internalOnly: true,
+              }, closeError); }
+              store = undefined;
+            }
+            if (!reserved && store) {
+              const record = store.get(key);
+              if (record?.outcome !== 'route-through') {
+                if (record) await acknowledge(record);
+                return;
+              }
+              stopClaim.finish(reservation, 'route-through');
+              consumed = false;
+            } else {
+              const sentAt = msg.date * 1000;
+              const activeStartedAt = sessionId && this.onSentinelSessionStartedAt
+                ? Date.parse(this.onSentinelSessionStartedAt(sessionId) ?? '') : null;
+              const refused = botIdentityUnavailable ? 'bot-identity-unavailable'
+                : !isFreshTelegramStop(sentAt) ? 'stale'
+                  : activeStartedAt !== null && !telegramStopTargetsSession(activeStartedAt, sentAt) ? 'replacement' : null;
+              if (refused) {
+                stopClaim.finish(reservation, refused);
+                store?.finish(key, refused, Date.now());
+                const record = store?.get(key);
+                if (record) await acknowledge(record);
+                else await acknowledgeClaim();
+                return;
+              }
+              const sameSession = sessionName === this.topicToSession.get(numericTopicId)
+                && (!sessionName || !this.onSentinelSessionIdentity || (sessionId !== null && this.onSentinelSessionIdentity(sessionName) === sessionId));
+              let killed = false;
+              if (sameSession && sessionName && this.onSentinelKillSession) {
+                try { killed = this.onSentinelKillSession(sessionName, sessionId) === true; }
+                catch (error) { emergencyStopDegradationReporter.report({
+                  feature: 'telegram-stop.execution',
+                  primary: 'Stop the captured session',
+                  fallback: 'Retain the original request and report the failed stop',
+                  reason: 'The session stop handler failed.',
+                  impact: 'The current session may still be running.',
+                  internalOnly: true,
+                }, error); }
+              }
+              const boundAfterStop = this.topicToSession.get(numericTopicId);
+              const generationAfterStop = boundAfterStop ? this.onSentinelSessionIdentity?.(boundAfterStop) : null;
+              let custodyKnown = sameSession && (boundAfterStop === undefined ||
+                (boundAfterStop === sessionName && (!generationAfterStop || generationAfterStop === sessionId)));
+              if (custodyKnown) {
+                try { this.onSentinelStopCustody?.(numericTopicId); }
+                catch (error) { custodyKnown = false; emergencyStopDegradationReporter.report({
+                  feature: 'telegram-stop.queue-cleanup',
+                  primary: 'Clear queued work for the stopped session',
+                  fallback: 'Report that queued work could not be verified',
+                  reason: 'The queued-work stop handler failed.',
+                  impact: 'Previously queued work may remain.',
+                  internalOnly: true,
+                }, error); }
+                try { stopAutonomousTopic(this.stateDir, String(numericTopicId), this.coherenceJournalSeam); }
+                catch (error) { custodyKnown = false; emergencyStopDegradationReporter.report({
+                  feature: 'telegram-stop.autonomous-work',
+                  primary: 'Clear the stopped session’s autonomous work',
+                  fallback: 'Retain the known stop outcome and report cleanup uncertainty',
+                  reason: 'The autonomous-work stop handler failed.',
+                  impact: 'Autonomous work may still be recorded as active.',
+                  internalOnly: true,
+                }, error); }
+              }
+              const outcome = !sameSession ? 'unknown'
+                : killed ? (custodyKnown ? 'stopped' : 'stopped-custody-unknown')
+                  : sessionName ? 'not-stopped' : 'no-session';
+              stopClaim.finish(reservation, outcome);
+              store?.finish(key, outcome, Date.now());
+              const record = store?.get(key);
+              if (record) await acknowledge(record);
+              else await acknowledgeClaim();
+              return;
+            }
+          }
+          if (classification?.category === 'pause') {
+            if (sessionName) this.onSentinelPauseSession?.(sessionName);
+            await sendReceipt(sessionName ? 'Session paused.\n\nSend a message to resume.' : 'No active session to pause.').catch(reportFailure);
+            return;
+          }
+          if (!existing && store && !store.reserve({ key, topicId: numericTopicId, messageId: String(msg.message_id),
+            original: '', sessionName: null, sessionId: null, judge: 'route-through', startedAt: Date.now() }, true)) {
+            const winner = store.get(key);
+            if (winner && winner.outcome !== 'route-through') {
+              await acknowledge(winner);
+              return;
+            }
+          }
         }
-      } catch (err) {
-        console.error(`[sentinel] Intercept error: ${err}`);
-        // On sentinel error, fall through to normal routing (fail-open for message delivery)
+      } catch (error) {
+        emergencyStopDegradationReporter.report({
+          feature: 'telegram-stop.handler',
+          primary: 'Finish the emergency-stop handler',
+          fallback: 'Keep reserved stops terminal and report uncertainty. Other messages retain normal delivery.',
+          reason: 'The stop handler failed.',
+          impact: 'A stop request may need a new exact command.',
+          internalOnly: true,
+        }, error);
+        if (consumed) {
+          await sendReceipt(unverifiedStopReceipt(text)).catch(reportFailure);
+          return;
+        }
+      } finally {
+        try { store?.close(); } catch (error) { emergencyStopDegradationReporter.report({
+          feature: 'telegram-stop.store-close',
+          primary: 'Close the stop database cleanly',
+          fallback: 'Keep the existing stop result',
+          reason: 'The stop database did not close cleanly.',
+          impact: 'The existing stop result remains available.',
+          internalOnly: true,
+        }, error); }
       }
     }
 

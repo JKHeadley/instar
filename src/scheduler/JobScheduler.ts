@@ -248,7 +248,7 @@ export class JobScheduler {
   private projectedRuns: Map<string, { runId: string; slugTag: string; slug: string; trigger: string }> = new Map();
   private tokenLedger: JobSessionLedger | null = null;
   private configReader: (() => Record<string, unknown> | null) | null = null;
-  private configCache: { mtimeMs: number; value: Record<string, unknown> } | null = null;
+  private configCache: { source: string; value: Record<string, unknown> } | null = null;
   /** One degradation report per (slug, untrusted reason) per process. */
   private untrustedReported: Set<string> = new Set();
   /** Slugs already reported to logs/job-runner-migration.jsonl this process. */
@@ -2217,10 +2217,10 @@ export class JobScheduler {
     }
     const p = path.join(this.stateDir, 'config.json');
     try {
-      const mtime = fs.statSync(p).mtimeMs;
-      if (this.configCache && this.configCache.mtimeMs === mtime) return this.configCache.value;
-      const value = JSON.parse(fs.readFileSync(p, 'utf-8')) as Record<string, unknown>;
-      this.configCache = { mtimeMs: mtime, value };
+      const source = fs.readFileSync(p, 'utf-8');
+      if (this.configCache?.source === source) return this.configCache.value;
+      const value = JSON.parse(source) as Record<string, unknown>;
+      this.configCache = { source, value };
       return value;
     } catch {
       // @silent-fallback-ok — no/unreadable config → defaults (the dev gate
@@ -5011,7 +5011,7 @@ export class JobScheduler {
 
   /**
    * EVO-008 §2: the live value of `jobs.toolAllowlistEnforcement.enabled`, read at every
-   * spawn (mtime-cached). Omitted ⇒ the development-agent gate (live on dev, dark on the
+   * spawn (parsed config cached by content). Omitted ⇒ the development-agent gate (live on dev, dark on the
    * fleet). A missing or unparseable config reads `'unreadable'` (fail-open toward running
    * the job as today, recorded distinctly from a deliberate `false`).
    */
