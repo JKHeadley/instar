@@ -1,0 +1,26 @@
+{
+  "version": 2,
+  "slug": "messagedelivery-codex-submit",
+  "sessionId": "8ba38e53-972b-4fe0-afcf-e8782388ec78",
+  "timestamp": "2026-11-30T00:10:52.700Z",
+  "artifactPath": "upgrades/side-effects/messagedelivery-codex-submit.md",
+  "artifactSha256": "1fdfd4d4860535fc009dd26f38c42f2654b222397db302352da5e46bbf64c882",
+  "coveredFiles": [
+    "docs/specs/messagedelivery-codex-submit.eli16.md",
+    "src/commands/server.ts",
+    "src/messaging/messageDeliveryTmuxOps.ts",
+    "tests/unit/confined-send-keys-chokepoints.test.ts",
+    "tests/unit/message-delivery-codex-submit.test.ts",
+    "tests/unit/message-delivery-tmux-ops-wiring.test.ts",
+    "tests/unit/terminal-control-bytes.test.ts",
+    "upgrades/next/messagedelivery-codex-submit.md",
+    "upgrades/side-effects/messagedelivery-codex-submit.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Narrow bug fix: Codex sessions get the existing framework-aware inject on the /messages/send path; non-Codex keystrokes byte-identical; a revert fully undoes it.",
+  "eli16Path": "docs/specs/messagedelivery-codex-submit.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/messagedelivery-codex-submit.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

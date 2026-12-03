@@ -2008,10 +2008,12 @@ export class PresenceProxy {
   }
 
   private async handleRestart(topicId: number): Promise<boolean> {
-    // Restart requires confirmation — send a confirmation prompt
+    // No confirmation reply exists for a session restart from this command, so
+    // never ask for one (One Decision Card D-067: a "yes restart" prompt that
+    // nothing handled). Point at the recovery that does work here.
     await this.sendProxyMessage(
       topicId,
-      `${this.prefix} Are you sure you want to restart ${this.config.agentName}'s session? This will end the current task. Reply "yes restart" to confirm.`,
+      `${this.prefix} I can't restart ${this.config.agentName}'s session from this command. Reply "unstick" and I'll try to recover it.`,
       0,
     );
     return true;

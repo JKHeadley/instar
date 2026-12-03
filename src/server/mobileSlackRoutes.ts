@@ -257,6 +257,10 @@ export function createMobileSlackRouter(deps: MobileSlackRouteDeps): Router {
       const answer = await deps.holderRead({ id, machine: named, limit, before: typeof req.query.before === 'string' ? req.query.before : null, ...(known !== null ? { knownRows: String(req.query.knownRows) } : {}), stillOwner });
       // The helper has parsed/formatted the body; reread at the actual emission boundary.
       if (answer.status === 200 && !stillOwner()) { ownerOnly(res); return; }
+      // The holder's rows are forwarded as the holder built them, origin line included: rewriting them here would
+      // no longer match the change-feed row hashes the holder computed (knownRows). The holder is one of this
+      // agent's own machines, reached only for the owner's phone; its display bits were already passed on this way.
+      // E2E-PAIRING: EXEMPT — this restores the holder read-through to forwarding rows as built, the behaviour before this PR.
       res.status(answer.status).json(answer.body);
       return;
     }
@@ -306,8 +310,9 @@ export function createMobileSlackRouter(deps: MobileSlackRouteDeps): Router {
       let origin: Record<string, unknown> | null = null;
       if (!r.fromUser) {
         const found = ready.bridge.originOf?.(conv, r.ts) ?? { missing: 'other-machine' as const };
-        origin = 'evidence' in found ? deviceOriginRow(found.evidence, display) as unknown as Record<string, unknown>
-          : deviceOriginRow(null, display, found.missing) as unknown as Record<string, unknown>;
+        const agentName = deps.config.projectName ?? 'agent';
+        origin = 'evidence' in found ? deviceOriginRow(found.evidence, display, 'not-recorded', agentName) as unknown as Record<string, unknown>
+          : deviceOriginRow(null, display, found.missing, agentName) as unknown as Record<string, unknown>;
       }
       byId.set(eventId, { eventId, messageId: r.ts, role: r.fromUser ? 'participant' : 'agent', fromUser: r.fromUser, senderName: r.senderName, text, at: r.at, originVerified: 'none', ...(attachments ? { attachments } : {}), ...(origin ? { origin } : {}) });
     }

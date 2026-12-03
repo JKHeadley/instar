@@ -26,7 +26,9 @@ const PROBE_TIMEOUT_MS = 30_000;
 /** Read a finished call. Anything but a clean answer or a named auth failure concludes nothing. */
 export function interpretProbe(failed: boolean, stdout: string): ClaudeKeyProbeResult {
   const auth = classifyClaudeAuthFailure(stdout);
-  if (auth) return auth;
+  // An expired stored login says nothing certain about a configured key, and a wrong `rejected`
+  // would tell the operator to replace a good one: it stays inconclusive, as before CMT-110.
+  if (auth && auth !== 'expired') return auth;
   if (failed) return 'inconclusive';
   try {
     return (JSON.parse(stdout) as { is_error?: unknown }).is_error === false ? 'ok' : 'inconclusive';

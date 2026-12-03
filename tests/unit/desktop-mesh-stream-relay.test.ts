@@ -3,7 +3,12 @@ import { createServer, type Server } from 'node:http';
 import { once } from 'node:events';
 import { WebSocket, WebSocketServer } from 'ws';
 import { DesktopMeshStreamRelay } from '../../src/server/DesktopMeshStreamRelay.js';
-import { generateSigningKeyPair } from '../../src/core/MachineIdentity.js';
+import { generateSigningKeyPair, sign } from '../../src/core/MachineIdentity.js';
+import crypto from 'node:crypto';
+import {
+  sequenceRefusalMessage, MACHINE_AUTH_SEQUENCE_REFUSAL_HEADER, MACHINE_AUTH_LAST_SEEN_HEADER,
+  __resetPeerFloors, configureMachineAuthRetryRecorder,
+} from '../../src/server/machineAuth.js';
 
 describe('DesktopMeshStreamRelay', () => {
   const servers: Server[] = [];
@@ -89,5 +94,93 @@ describe('DesktopMeshStreamRelay', () => {
     await browserClosed;
     expect(opened).not.toHaveBeenCalled();
     heldTargetSocket?.destroy();
+  });
+  // anti-replay-sender-retry §2.5 row 13: a refused upgrade never reaches the ticket check,
+  // so a verified signed refusal is redialed once with fresh headers above the target's floor.
+  async function refusingTarget(targetKeys: { privateKey: string }, targetId: string, signed: boolean, holdSecond = false) {
+    const http = createServer(); servers.push(http);
+    const wss = new WebSocketServer({ noServer: true });
+    const seen: Array<{ nonce: string; sequence: number }> = [];
+    const held: import('node:stream').Duplex[] = [];
+    let onHeld: (() => void) | undefined;
+    const secondArrived = new Promise<void>((r) => { onHeld = r; });
+    http.on('upgrade', (request, socket, head) => {
+      const nonce = String(request.headers['x-nonce']); const sequence = Number(request.headers['x-sequence']);
+      seen.push({ nonce, sequence });
+      if (seen.length === 1) {
+        const lastSeen = sequence + 50_000;
+        const headers = [`HTTP/1.1 403 Forbidden`, 'Connection: close', 'Content-Length: 0'];
+        if (signed) {
+          const msg = sequenceRefusalMessage({ receiverMachineId: targetId, senderMachineId: String(request.headers['x-machine-id']), refusedNonce: nonce,
+            bodyHash: crypto.createHash('sha256').update('{}').digest('hex'), refusedSequence: sequence, lastSeen });
+          headers.push(`${MACHINE_AUTH_SEQUENCE_REFUSAL_HEADER}: ${targetId}.${sign(msg, targetKeys.privateKey)}`, `${MACHINE_AUTH_LAST_SEEN_HEADER}: ${lastSeen}`);
+        }
+        socket.end(headers.join('\r\n') + '\r\n\r\n');
+        return;
+      }
+      if (holdSecond) { held.push(socket); onHeld?.(); return; }
+      wss.handleUpgrade(request, socket, head, ws => { ws.send(Buffer.from([4, 2])); });
+    });
+    http.listen(0, '127.0.0.1'); await once(http, 'listening');
+    return { port: (http.address() as { port: number }).port, seen, wss, held, secondArrived };
+  }
+
+  async function front(relay: DesktopMeshStreamRelay, targetPort: number, targetId: string) {
+    const http = createServer(); servers.push(http);
+    http.on('upgrade', (request, socket, head) => {
+      relay.handleUpgrade(request, socket, head, '12345678-1234-1234-1234-123456789abc', 'K'.repeat(43), `http://127.0.0.1:${targetPort}`, targetId);
+    });
+    http.listen(0, '127.0.0.1'); await once(http, 'listening');
+    return (http.address() as { port: number }).port;
+  }
+
+  it('redials once on a verified signed refusal and the browser gets the stream', async () => {
+    __resetPeerFloors();
+    const records: Array<Record<string, unknown>> = []; configureMachineAuthRetryRecorder(r => records.push(r));
+    const targetKeys = generateSigningKeyPair(); const targetId = `m_${'b'.repeat(32)}`;
+    const target = await refusingTarget(targetKeys, targetId, true);
+    const relay = new DesktopMeshStreamRelay(`m_${'a'.repeat(32)}`, generateSigningKeyPair().privateKey,
+      id => (id === targetId ? targetKeys.publicKey : null)); relays.push(relay);
+    const browser = new WebSocket(`ws://127.0.0.1:${await front(relay, target.port, targetId)}/desktop-stream`);
+    const [frame] = await once(browser, 'message') as [Buffer];
+    expect(Buffer.from(frame)).toEqual(Buffer.from([4, 2]));
+    expect(target.seen).toHaveLength(2);
+    expect(target.seen[1].nonce).not.toBe(target.seen[0].nonce);
+    expect(target.seen[1].sequence).toBeGreaterThan(target.seen[0].sequence + 50_000);
+    expect(records.map(r => r.event)).toEqual(['refusal-verified', 'retried', 'retry-accepted']);
+    browser.terminate(); target.wss.close();
+    configureMachineAuthRetryRecorder(() => {});
+  });
+
+  it('an unsigned 403 is not redialed and the browser is refused', async () => {
+    __resetPeerFloors();
+    const targetKeys = generateSigningKeyPair(); const targetId = `m_${'b'.repeat(32)}`;
+    const target = await refusingTarget(targetKeys, targetId, false);
+    const relay = new DesktopMeshStreamRelay(`m_${'a'.repeat(32)}`, generateSigningKeyPair().privateKey,
+      id => (id === targetId ? targetKeys.publicKey : null)); relays.push(relay);
+    const browser = new WebSocket(`ws://127.0.0.1:${await front(relay, target.port, targetId)}/desktop-stream`);
+    const opened = vi.fn(); browser.on('open', opened);
+    const [error] = await once(browser, 'error') as [Error];
+    expect(String(error.message)).toMatch(/502/);
+    expect(opened).not.toHaveBeenCalled();
+    expect(target.seen).toHaveLength(1);
+    target.wss.close();
+  });
+  it('closing the request while the redial is in flight cancels it; the browser never opens', async () => {
+    __resetPeerFloors();
+    const targetKeys = generateSigningKeyPair(); const targetId = `m_${'b'.repeat(32)}`;
+    const target = await refusingTarget(targetKeys, targetId, true, true);
+    const relay = new DesktopMeshStreamRelay(`m_${'a'.repeat(32)}`, generateSigningKeyPair().privateKey,
+      id => (id === targetId ? targetKeys.publicKey : null)); relays.push(relay);
+    const browser = new WebSocket(`ws://127.0.0.1:${await front(relay, target.port, targetId)}/desktop-stream`);
+    const opened = vi.fn(); browser.on('open', opened); browser.on('error', () => {});
+    const browserClosed = new Promise<void>(resolve => browser.once('close', () => resolve()));
+    await target.secondArrived;
+    expect(target.seen).toHaveLength(2);
+    relay.closeRequest('12345678-1234-1234-1234-123456789abc');
+    await browserClosed;
+    expect(opened).not.toHaveBeenCalled();
+    for (const s of target.held) s.destroy();
+    target.wss.close();
   });
 });

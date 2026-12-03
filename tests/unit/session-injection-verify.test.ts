@@ -99,8 +99,10 @@ describe('SessionManager — submission verification', () => {
     if (recoveryStart < 0) {
       throw new Error('Expected fireStuckInputRecovery helper');
     }
-    const recoveryBlock = source.slice(recoveryStart, recoveryStart + 3000);
-    expect(recoveryBlock).toMatch(/trackedPhysicalEffects\.keyAttemptSync/);
+    const recoveryBlock = source.slice(recoveryStart, recoveryStart + 5000);
+    // The tracked key-attempt lane, reached through the per-pane injection
+    // sequencer since CMT-2537 (bound to a local `tracked` for the closure).
+    expect(recoveryBlock).toMatch(/trackedPhysicalEffects[\s\S]{0,200}\.keyAttemptSync\(/);
     expect(recoveryBlock).toMatch(/performStuckInputKeyEffect\s*\(/);
     const effectStart = source.search(/private\s+performStuckInputKeyEffect\s*\(/);
     expect(effectStart).toBeGreaterThanOrEqual(0);

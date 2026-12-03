@@ -143,6 +143,13 @@ export class SafeAttemptGit implements AttemptGit {
       { cwd: os.tmpdir(), operation: 'feedback-execute create attempt clone', timeout: 300_000, env: gitEnv() });
     await runGitWithoutBlocking([...HARDENED_GIT_CONFIG, 'checkout', '--detach', '--quiet', sha],
       { cwd: dest, operation: 'feedback-execute checkout base', feedbackAttemptCloneOk: true, timeout: 300_000, env: gitEnv() });
+    // The clone's `main` and `origin/main` are the agent home's LOCAL `main`, which can be far behind
+    // the real base; lints that diff against them then judge the whole gap as this change. Pin both at
+    // the base, so "main" inside an attempt means exactly the commit the attempt starts from.
+    for (const ref of ['refs/remotes/origin/main', 'refs/heads/main']) {
+      await runGitWithoutBlocking([...HARDENED_GIT_CONFIG, 'update-ref', ref, sha],
+        { cwd: dest, operation: 'feedback-execute pin base main ref', feedbackAttemptCloneOk: true, timeout: 60_000, env: gitEnv() });
+    }
   }
 
   async commitAndPush(publishClone: string, input: { branch: string; message: string; remoteUrl: string; authorName: string; authorEmail: string; credentialHelper: string | null }): Promise<string> {

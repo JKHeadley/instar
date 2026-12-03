@@ -1,0 +1,257 @@
+[
+ {
+  "id": "R01",
+  "title": "the recorded stalls: the 27 Nov drift, the 28 Nov 01:05 to 10:24 quiet window, and the Windows App silent self-timer and one-shot exit",
+  "slug": "the-recorded-stalls-the-27-nov-drift-the-28-nov-01-05-to-10-"
+ },
+ {
+  "id": "R02",
+  "title": "an evidence source that stays offline",
+  "slug": "an-evidence-source-that-stays-offline"
+ },
+ {
+  "id": "R03",
+  "title": "a woken project that keeps stopping",
+  "slug": "a-woken-project-that-keeps-stopping"
+ },
+ {
+  "id": "R04",
+  "title": "a prompt-injection string inside wait evidence",
+  "slug": "a-prompt-injection-string-inside-wait-evidence"
+ },
+ {
+  "id": "R05",
+  "title": "a lease handoff with a wake already queued",
+  "slug": "a-lease-handoff-with-a-wake-already-queued"
+ },
+ {
+  "id": "R06",
+  "title": "a project with exhausted quota recovering at reset",
+  "slug": "a-project-with-exhausted-quota-recovering-at-reset"
+ },
+ {
+  "id": "R07",
+  "title": "a private turn followed by its access being revoked",
+  "slug": "a-private-turn-followed-by-its-access-being-revoked"
+ },
+ {
+  "id": "R08",
+  "title": "a passing check whose artifact doesn't deliver the result",
+  "slug": "a-passing-check-whose-artifact-doesn-t-deliver-the-result"
+ },
+ {
+  "id": "R09",
+  "title": "a project already idle when it is enrolled",
+  "slug": "a-project-already-idle-when-it-is-enrolled"
+ },
+ {
+  "id": "R10",
+  "title": "two command checks due at once on one machine, and a test command with an empty file list",
+  "slug": "two-command-checks-due-at-once-on-one-machine-and-a-test-com"
+ },
+ {
+  "id": "R11",
+  "title": "an App Store review wait with only a note",
+  "slug": "an-app-store-review-wait-with-only-a-note"
+ },
+ {
+  "id": "R12",
+  "title": "an agent-fixable wait naming the owner",
+  "slug": "an-agent-fixable-wait-naming-the-owner"
+ },
+ {
+  "id": "R13",
+  "title": "a wake whose acknowledgement is lost straight after it was accepted",
+  "slug": "a-wake-whose-acknowledgement-is-lost-straight-after-it-was-a"
+ },
+ {
+  "id": "R14",
+  "title": "reciprocal dependency edits made on two machines",
+  "slug": "reciprocal-dependency-edits-made-on-two-machines"
+ },
+ {
+  "id": "R15",
+  "title": "a mislabeled wait whose evidence shows a real block",
+  "slug": "a-mislabeled-wait-whose-evidence-shows-a-real-block"
+ },
+ {
+  "id": "R16",
+  "title": "an owner-paused project",
+  "slug": "an-owner-paused-project"
+ },
+ {
+  "id": "R17",
+  "title": "a session posting a judge verdict with no outage",
+  "slug": "a-session-posting-a-judge-verdict-with-no-outage"
+ },
+ {
+  "id": "R18",
+  "title": "a peer-written `command` check, which must not run on the lease holder",
+  "slug": "a-peer-written-command-check-which-must-not-run-on-the-lease"
+ },
+ {
+  "id": "R19",
+  "title": "a sandboxed session's command check trying to write outside its workspace, which must be refused",
+  "slug": "a-sandboxed-session-s-command-check-trying-to-write-outside-"
+ },
+ {
+  "id": "R20",
+  "title": "a wake request for a busy session, which must open no episode",
+  "slug": "a-wake-request-for-a-busy-session-which-must-open-no-episode"
+ },
+ {
+  "id": "R21",
+  "title": "a scheduler frozen before its first assessment comes due",
+  "slug": "a-scheduler-frozen-before-its-first-assessment-comes-due"
+ },
+ {
+  "id": "R22",
+  "title": "each of the three attempt-path refusals (lagging fold, restart backoff, owner lease lapsed)",
+  "slug": "each-of-the-three-attempt-path-refusals-lagging-fold-restart"
+ },
+ {
+  "id": "R23",
+  "title": "an accepted wake after which no turn starts, which must be woken again",
+  "slug": "an-accepted-wake-after-which-no-turn-starts-which-must-be-wo"
+ },
+ {
+  "id": "R24",
+  "title": "a readable enrolled list with the Momentum heartbeat missing, where the stopgap must resume",
+  "slug": "a-readable-enrolled-list-with-the-momentum-heartbeat-missing"
+ },
+ {
+  "id": "R25",
+  "title": "a stopgap crash between direct delivery and its log write",
+  "slug": "a-stopgap-crash-between-direct-delivery-and-its-log-write"
+ },
+ {
+  "id": "R26",
+  "title": "an unchanged failing test repeated across scheduled checks, whose progress time must stay fixed",
+  "slug": "an-unchanged-failing-test-repeated-across-scheduled-checks-w"
+ },
+ {
+  "id": "R27",
+  "title": "a new turn starting between assessment and wake dispatch",
+  "slug": "a-new-turn-starting-between-assessment-and-wake-dispatch"
+ },
+ {
+  "id": "R28",
+  "title": "lease takeover with replication delayed, with combined spend within the ceiling",
+  "slug": "lease-takeover-with-replication-delayed-with-combined-spend-"
+ },
+ {
+  "id": "R29",
+  "title": "a dependency edge to another project's node, which must get a first look",
+  "slug": "a-dependency-edge-to-another-project-s-node-which-must-get-a"
+ },
+ {
+  "id": "R30",
+  "title": "churn on a shared PR that the project's session didn't author, which must not count as progress",
+  "slug": "churn-on-a-shared-pr-that-the-project-s-session-didn-t-autho"
+ },
+ {
+  "id": "R31",
+  "title": "a session posting a passing command `check-result` it never ran, which must be refused",
+  "slug": "a-session-posting-a-passing-command-check-result-it-never-ra"
+ },
+ {
+  "id": "R32",
+  "title": "a session forging the session-name header on a write route",
+  "slug": "a-session-forging-the-session-name-header-on-a-write-route"
+ },
+ {
+  "id": "R33",
+  "title": "a source offline for 6 hours, with at most one judge call per wait",
+  "slug": "a-source-offline-for-6-hours-with-at-most-one-judge-call-per"
+ },
+ {
+  "id": "R34",
+  "title": "a project with no runnable node and no wait",
+  "slug": "a-project-with-no-runnable-node-and-no-wait"
+ },
+ {
+  "id": "R35",
+  "title": "a wait naming the owner that the judge finds not real, which must create no owner card",
+  "slug": "a-wait-naming-the-owner-that-the-judge-finds-not-real-which-"
+ },
+ {
+  "id": "R36",
+  "title": "a session filing fresh waits on every turn, and filing a not-real wait again unchanged",
+  "slug": "a-session-filing-fresh-waits-on-every-turn-and-filing-a-not-"
+ },
+ {
+  "id": "R37",
+  "title": "an injected \"the owner must act\" string inside wait evidence",
+  "slug": "an-injected-the-owner-must-act-string-inside-wait-evidence"
+ },
+ {
+  "id": "R38",
+  "title": "one open PR cited by two nodes, only one of which needs it, where the other must stay runnable (both nodes' states asserted)",
+  "slug": "one-open-pr-cited-by-two-nodes-only-one-of-which-needs-it-wh"
+ },
+ {
+  "id": "R39",
+  "title": "a direct stopgap wake followed by delivery of the pending intent for the same episode, with one acceptance",
+  "slug": "a-direct-stopgap-wake-followed-by-delivery-of-the-pending-in"
+ },
+ {
+  "id": "R40",
+  "title": "lease takeover between a provider accepting a call and the spend settling",
+  "slug": "lease-takeover-between-a-provider-accepting-a-call-and-the-s"
+ },
+ {
+  "id": "R41",
+  "title": "the server stopping right after a Stop hook returns, recovered without another turn",
+  "slug": "the-server-stopping-right-after-a-stop-hook-returns-recovere"
+ },
+ {
+  "id": "R42",
+  "title": "the exact bearer response after access is revoked, which must hold no model prose",
+  "slug": "the-exact-bearer-response-after-access-is-revoked-which-must"
+ },
+ {
+  "id": "R43",
+  "title": "a frozen wait-check worker with a healthy lease, which the stopgap must report",
+  "slug": "a-frozen-wait-check-worker-with-a-healthy-lease-which-the-st"
+ },
+ {
+  "id": "R44",
+  "title": "a not-real verdict on a node another wait still holds, which must produce no wake",
+  "slug": "a-not-real-verdict-on-a-node-another-wait-still-holds-which-"
+ },
+ {
+  "id": "R45",
+  "title": "judge calls failing with transport errors (an outage opens) and with spend-cap refusals (no outage)",
+  "slug": "judge-calls-failing-with-transport-errors-an-outage-opens-an"
+ },
+ {
+  "id": "R46",
+  "title": "a new wait whose first look fails, which must show `unjudged`",
+  "slug": "a-new-wait-whose-first-look-fails-which-must-show-unjudged"
+ },
+ {
+  "id": "R47",
+  "title": "a list-only outage longer than 30 minutes while Momentum is healthy, with exactly one accepted wake across both paths",
+  "slug": "a-list-only-outage-longer-than-30-minutes-while-momentum-is-"
+ },
+ {
+  "id": "R48",
+  "title": "a session that commits and ends its turn with runnable work left and no wait, which must get its next assessment and, if there is no linked progress, a wake",
+  "slug": "a-session-that-commits-and-ends-its-turn-with-runnable-work-"
+ },
+ {
+  "id": "R49",
+  "title": "a bound session posting `status: done` or `checkAccepted` itself, including for an owner-confirms item, which must be refused",
+  "slug": "a-bound-session-posting-status-done-or-checkaccepted-itself-"
+ },
+ {
+  "id": "R50",
+  "title": "quota recovering while the judge budget is used up and a second wait still holds the node",
+  "slug": "quota-recovering-while-the-judge-budget-is-used-up-and-a-sec"
+ },
+ {
+  "id": "R51",
+  "title": "the enrolled list unreadable, and the flag turned off",
+  "slug": "the-enrolled-list-unreadable-and-the-flag-turned-off"
+ }
+]

@@ -27,7 +27,11 @@ import type {
 } from '../core/types.js';
 import { validJobDependencyPath } from '../core/JobDependency.js';
 import { THINKING_MODES, type ThinkingMode } from '../core/topicProfileValidation.js';
+import { ADVISOR_MODELS } from '../core/advisorModel.js';
+import { CODE_MODE_SETTINGS } from '../core/jobCodeMode.js';
+import type { LaunchAdvisorModel, LaunchCodeMode } from '../core/types.js';
 import type { IntelligenceFramework } from '../core/intelligenceProviderFactory.js';
+import { ANTIGRAVITY_CLI_FRAMEWORK } from '../core/frameworkFacts.js';
 import {
   readLockFile,
   hashScriptBytes,
@@ -100,6 +104,10 @@ const ALLOWED_FRONTMATTER_KEYS: ReadonlySet<string> = new Set([
   'leanContext',
   // Per-job thinking mode (job-launch-intent-record §1) — decorative here; the manifest is authority.
   'thinkingMode',
+  // Per-job advisor model (job-advisor-model) — decorative here like thinkingMode; the manifest is authority.
+  'advisorModel',
+  // Per-job Code Mode (job-code-mode) — decorative here; the manifest is authority.
+  'codeMode',
   'enabled',
   'tags',
   'unrestrictedTools',
@@ -174,6 +182,10 @@ export interface PerSlugManifest {
   leanContext?: boolean;
   /** Per-job thinking mode (job-launch-intent-record §1). Validated against the closed enum. */
   thinkingMode?: ThinkingMode;
+  /** Per-job advisor model (job-advisor-model). Validated against ADVISOR_MODELS. */
+  advisorModel?: LaunchAdvisorModel;
+  /** Per-job Code Mode (job-code-mode). Validated against CODE_MODE_SETTINGS. */
+  codeMode?: LaunchCodeMode;
   expectedDurationMinutes: number;
   enabled: boolean;
   catchUpPolicy?: 'skip' | 'run-once' | 'ask';
@@ -805,7 +817,9 @@ export function validateManifest(raw: unknown, sourceLabel?: string): PerSlugMan
   if (j.model !== undefined && !VALID_MODELS.includes(j.model as ModelTier)) {
     throw new Error(`${prefix}: "model" must be one of ${VALID_MODELS.join(', ')}, got "${j.model}"`);
   }
-  const frameworks = ['claude-code', 'codex-cli', 'gemini-cli', 'pi-cli', 'grok-build'];
+  // antigravity-cli: a job may run on Antigravity (parity with the other engines). An older
+  // release without it rejects that one manifest (per entry), never the whole load (round-7 D55).
+  const frameworks = ['claude-code', 'codex-cli', 'gemini-cli', 'pi-cli', 'grok-build', ANTIGRAVITY_CLI_FRAMEWORK];
   if (j.framework !== undefined && !frameworks.includes(j.framework as string)) {
     throw new Error(`${prefix}: "framework" must be a known framework`);
   }
@@ -818,6 +832,12 @@ export function validateManifest(raw: unknown, sourceLabel?: string): PerSlugMan
   }
   if (j.thinkingMode !== undefined && !(THINKING_MODES as readonly unknown[]).includes(j.thinkingMode)) {
     throw new Error(`${prefix}: "thinkingMode" must be one of ${THINKING_MODES.join(', ')}`);
+  }
+  if (j.advisorModel !== undefined && !(ADVISOR_MODELS as readonly unknown[]).includes(j.advisorModel)) {
+    throw new Error(`${prefix}: "advisorModel" must be one of ${ADVISOR_MODELS.join(', ')}`);
+  }
+  if (j.codeMode !== undefined && !(CODE_MODE_SETTINGS as readonly unknown[]).includes(j.codeMode)) {
+    throw new Error(`${prefix}: "codeMode" must be one of ${CODE_MODE_SETTINGS.join(', ')}`);
   }
   if (j.leanContext !== undefined && typeof j.leanContext !== 'boolean') {
     throw new Error(`${prefix}: "leanContext" must be a boolean`);
@@ -1545,6 +1565,8 @@ function manifestToJobDefinition(
     frameworkModel: manifest.frameworkModel,
     leanContext: manifest.leanContext,
     ...(manifest.thinkingMode !== undefined ? { thinkingMode: manifest.thinkingMode } : {}),
+    ...(manifest.advisorModel !== undefined ? { advisorModel: manifest.advisorModel } : {}),
+    ...(manifest.codeMode !== undefined ? { codeMode: manifest.codeMode } : {}),
     enabled: manifest.enabled,
     catchUpPolicy: manifest.catchUpPolicy,
     requiredPaths: manifest.requiredPaths,

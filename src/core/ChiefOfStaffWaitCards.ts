@@ -20,7 +20,7 @@
 
 import { createHash } from 'node:crypto';
 import type { HlcTimestamp } from './HybridLogicalClock.js';
-import { compareHlc, sameValue } from './WorkCardStore.js';
+import { compareHlc, sameValue, SCHEMA_MAX, sha256Hex, type QuestionWriter } from './WorkCardStore.js';
 import { foldBindingState, hlcKey, type BindingState, type ProjectCheckState, type UnionEntry, type CosVerdict } from './ChiefOfStaffStore.js';
 import { deriveOwnerNeedsAskIdentity } from './OwnerNeedsWithdrawal.js';
 import type { WorkBoardService, WorkPrincipal } from './WorkBoardService.js';
@@ -63,7 +63,7 @@ export interface WaitCardsSyncInput {
 
 export interface WaitCardsSyncResult { opened: string[]; edited: string[]; reopened: string[]; closed: string[]; skipped: Array<{ cardId: string; reason: string }> }
 
-interface SourceRec { ref: string; hlc: HlcTimestamp; kind: 'check' | 'lifecycle'; at: string; verdict?: CosVerdict; event?: string; by?: string; bindingHlc?: HlcTimestamp; note?: string; askId?: string; complete?: boolean; effective?: boolean }
+interface SourceRec { ref: string; hlc: HlcTimestamp; kind: 'check' | 'lifecycle'; at: string; verdict?: CosVerdict; event?: string; by?: string; bindingHlc?: HlcTimestamp; note?: string; askId?: string; complete?: boolean; effective?: boolean; waitFacet?: string }
 
 /**
  * Every Chief of Staff record per project that can open or clear a wait, oldest first by HLC, from one pass over
@@ -75,7 +75,7 @@ function sourcesByProject(union: UnionEntry[]): Map<string, SourceRec[]> {
     const d = e.data;
     if (typeof d.conversationKey !== 'string' || typeof d.recordKey !== 'string' || !isHlc(d.hlc)) continue;
     let rec: (SourceRec & { ck: string }) | null = null;
-    if (d.recordType === 'check-event') rec = { ck: d.conversationKey, ref: d.recordKey, hlc: d.hlc, kind: 'check', at: String(d.at ?? ''), verdict: d.verdict as CosVerdict, note: typeof d.note === 'string' ? d.note : undefined };
+    if (d.recordType === 'check-event') rec = { ck: d.conversationKey, ref: d.recordKey, hlc: d.hlc, kind: 'check', at: String(d.at ?? ''), verdict: d.verdict as CosVerdict, note: typeof d.note === 'string' ? d.note : undefined, ...(typeof d.waitFacet === 'string' ? { waitFacet: d.waitFacet } : {}) };
     else if (d.recordType === 'binding-lifecycle') rec = { ck: d.conversationKey, ref: d.recordKey, hlc: d.hlc, kind: 'lifecycle', at: String(d.at ?? ''), event: String(d.event ?? ''), by: String(d.by ?? ''), ...(isHlc(d.bindingHlc) ? { bindingHlc: d.bindingHlc } : {}),
       ...(typeof d.askId === 'string' ? { askId: d.askId } : {}), complete: typeof d.who === 'string' && typeof d.quote === 'string' && typeof d.messageRef === 'string' && /^\d{4}-\d{2}-\d{2}T/.test(String(d.at ?? '')) };
     if (!rec) continue;
@@ -109,7 +109,9 @@ function isHlc(v: unknown): v is HlcTimestamp {
  * owner pause written by the owner's own tap; a close of the CURRENT binding (an older binding's close does not count).
  */
 function clears(s: SourceRec, bindingHlc: HlcTimestamp | null): boolean {
-  if (s.kind === 'check') return !!s.verdict && s.verdict !== 'waiting-on-user' && s.verdict !== 'unknown';
+  // A check that carries a Project Momentum wait facet (s12 §1) says `moving` only because every step is waiting: it
+  // never clears a wait card (an owner wait is still owed, whatever the facet's verdict word).
+  if (s.kind === 'check') return !s.waitFacet && !!s.verdict && s.verdict !== 'waiting-on-user' && s.verdict !== 'unknown';
   if (s.event === 'owner-pause') return s.effective === true;
   if (s.event === 'closed' || s.event === 'owner-ask-completed') return !!bindingHlc && !!s.bindingHlc && compareHlc(s.bindingHlc, bindingHlc) === 0;
   return false;
@@ -192,6 +194,65 @@ export function inertText(text: string): string {
     .replace(/<(?=[A-Za-z/!?])/g, '\u2039');
 }
 
+/**
+ * The current wait episode of a project, from the Chief of Staff's own records (needs-you-owner-source-adapters §6): the
+ * ref of the record that started the open `waiting-on-user` wait, or null when the project does not wait on the owner now
+ * (closed, paused, newest check not waiting, nothing recorded). The wait card's `mirror.waitRef` names the same record.
+ */
+export function currentWaitRef(union: UnionEntry[], conversationKey: string): string | null {
+  const binding = foldBindingState(union).get(conversationKey);
+  if (!binding?.confirmed || !binding.bindingHlc || binding.closed || binding.pausedBy) return null;
+  const sources = sourcesByProject(union).get(conversationKey) ?? [];
+  const latestCheck = sources.slice().reverse().find((s) => s.kind === 'check');
+  if (latestCheck?.verdict !== 'waiting-on-user') return null;
+  return waitStart(sources, binding.bindingHlc)?.rec.ref ?? null;
+}
+
+/** A wait episode's public id (16 hex of its record ref): served on reads so a projection can match episodes without the ref. */
+export function waitEpisodeId(ref: string): string { return createHash('sha256').update(`wait-episode|${ref}`).digest('hex').slice(0, 16); }
+
+/** The fixed reason a project's new question gives when it replaces its own open one (§6). */
+export const PROJECT_QUESTION_SUPERSEDE_REASON = 'The project asked a newer question in its place.';
+
+export interface ProjectQuestionInput {
+  conversationKey: string;
+  text: unknown;
+  options: unknown;
+  idempotencyKey: unknown;
+  /** The open wait episode's public id (`waitEpisode` from the question read), never the record ref itself. */
+  expectedWaitEpisode: unknown;
+  /** The open question id the caller saw, or null for none. */
+  expectedQuestionId: unknown;
+}
+
+export type ProjectQuestionResult =
+  | { ok: true; questionId: string; replay: boolean }
+  | { ok: false; status: number; error: string; detail?: Record<string, unknown> };
+
+/**
+ * The question's record key prefix, from the project and the caller's idempotency key; the full key adds a hash of the
+ * request itself. The record IS the idempotency record: the same key with the same request is that record; the same key
+ * with another request is refused here, and on two holders of a split lease it becomes two records with two ids (the fold
+ * shows the newer and marks the older replaced), never one id carrying two texts.
+ */
+export function projectQuestionKeyPrefix(cardId: string, conversationKey: string, idempotencyKey: string): string {
+  return `wc:${cardId}:q:p${sha256Hex(`cos-question|${conversationKey}|${idempotencyKey}`).slice(0, 24)}`;
+}
+export function projectQuestionContent(request: { text: string; options: string[]; expectedWaitEpisode: string; expectedQuestionId: string | null }): string {
+  return sha256Hex(JSON.stringify([request.text, request.options, request.expectedWaitEpisode, request.expectedQuestionId])).slice(0, 24);
+}
+/** The full key also names the lease epoch: the same request accepted under two epochs is two records, and the fold fences the older. */
+export function projectQuestionKey(cardId: string, conversationKey: string, idempotencyKey: string, request: { text: string; options: string[]; expectedWaitEpisode: string; expectedQuestionId: string | null }, leaseEpoch: number): string {
+  return `${projectQuestionKeyPrefix(cardId, conversationKey, idempotencyKey)}:${projectQuestionContent(request)}:e${leaseEpoch}`;
+}
+
+/** The Chief of Staff's own current wait for a project, read fresh: its starting record and kind; null when it does not wait on the owner (closed, paused, parked, breaker tripped, newest check not waiting). */
+export type CurrentWait = { ref: string; kind: WaitKind } | null;
+
+/** How many question records may wait for the journal's on-disk confirmation at once on this machine. */
+export const PENDING_DURABLE_MAX = 1000;
+const IDEMPOTENCY_KEY_RE = /^[A-Za-z0-9_.:-]{8,128}$/;
+
 /** The close evidence keeps its original wording: a retried close under the same record key writes the same text. */
 function minuteUtc(iso: string): string {
   const t = Date.parse(iso);
@@ -218,6 +279,23 @@ export function humanTimeUtc(iso: string): string {
 export function waitIdOf(ref: string): string { return createHash('sha256').update(ref).digest('hex').slice(0, 8); }
 
 export type WaitKind = 'answer' | 'confirm';
+
+/**
+ * The one rule for a wait's kind (needs-you-owner-source-adapters §6): `confirm` when the project has at least one
+ * automatic done item, every automatic item passes, and a judgment item is left; else `answer`. The wait-card writer
+ * stores it; the Chief of Staff read serves it.
+ *
+ * A project whose done list has only judgment items is always `answer`: with no automatic item there is no evidence
+ * the work is finished, so its wait may be a real question, and a `confirm` wait is hidden from Needs you. Hiding a
+ * real ask is worse than showing noise (Design Standards ruling, 2026-11-30, applying the Chief of Staff's rule).
+ * Scope: the stored and served wait kind that decides Needs-you visibility. The daily note's own confirm-done offer
+ * (`ChiefOfStaffLoop.derivedNeeds`) is a separate action, not a visibility rule, and is unchanged.
+ */
+export function waitKindOf(doneDefinition: ReadonlyArray<{ id: string; kind: string }>, lastDoneItems: Record<string, string> | null): WaitKind {
+  const det = doneDefinition.filter((i) => i.kind === 'deterministic');
+  const allPass = det.length > 0 && lastDoneItems !== null && det.every((i) => lastDoneItems[i.id] === 'pass');
+  return allPass && doneDefinition.some((i) => i.kind === 'judgment') ? 'confirm' : 'answer';
+}
 export type WaitCardBrief = CardBrief;
 
 const ASK_MAX = 300;
@@ -303,9 +381,13 @@ export function composeWaitCard(p: WaitCardProject, kind: WaitKind, doneItems: R
 
 function sameBrief(a: CardBrief | null | undefined, b: CardBrief): boolean { return sameValue(a ?? null, b); }
 
+const qRefuse = (status: number, error: string, detail?: Record<string, unknown>): ProjectQuestionResult => ({ ok: false, status, error, ...(detail ? { detail } : {}) });
+
 export class ChiefOfStaffWaitCards {
   /** Refusals already logged, so a standing refusal is one log line per project and reason (machine-local, logging only). */
   private logged = new Set<string>();
+  /** Question records this process appended and has not yet seen confirmed on disk (key → journal seq; machine-local). */
+  private pendingDurable = new Map<string, number>();
   /** The Chief of Staff record a create was refused at, per project (machine-local brake: retried on a newer record only). */
   private refusedAt = new Map<string, string>();
 
@@ -349,9 +431,7 @@ export class ChiefOfStaffWaitCards {
     else if (!project || !st || !st.lastVerdict || st.lastVerdict === 'unknown') return;
     else if (st.parked || st.breakerTripped) clearing = 'parked';
     else if (st.lastVerdict === 'waiting-on-user') {
-      const det = project.doneDefinition.filter((i) => i.kind === 'deterministic');
-      const allPass = det.length === 0 || (st.lastDoneItems !== null && det.every((i) => st.lastDoneItems![i.id] === 'pass'));
-      wait = { kind: allPass && project.doneDefinition.some((i) => i.kind === 'judgment') ? 'confirm' : 'answer' };
+      wait = { kind: waitKindOf(project.doneDefinition, st.lastDoneItems) };
     } else clearing = 'verdict';
 
     const v = svc.view(cardId);
@@ -363,7 +443,18 @@ export class ChiefOfStaffWaitCards {
     // a card closed on a clearing record (cleared mirror) that reads open with no claim (a competing `created` with
     // other material voided its claim) is closed again; after an owner's reopen that waits for a newer clearing record.
     const repair = !!card?.created && card.mirror?.cleared === true && !card.done && !card.currentClaim && !!clearing;
-    if (card?.created && card.mirror && compareHlc(newest.hlc, card.mirror.hlc) <= 0 && !repair) return;
+    if (card?.created && card.mirror && compareHlc(newest.hlc, card.mirror.hlc) <= 0 && !repair) {
+      // Backfill (needs-you-owner-source-adapters §6): a card that already reflects the newest record but predates the
+      // stored wait kind gets it once, keeping the same ref and hlc so the fence does not move. Only when the card's
+      // mirror IS the newest record (equal hlc): a holder whose data is behind writes nothing.
+      if (wait && compareHlc(newest.hlc, card.mirror.hlc) === 0 && card.mirror.cleared !== true && card.mirror.waitKind === undefined
+        && !card.redacted && !card.archives.length && !card.holds.length) {
+        const k = svc.edit(SERVER, cardId, { mirror: { ...card.mirror, waitKind: wait.kind } });
+        if (!k.ok) this.once(`${ck}:wait-kind:${k.error}`, 'cos-wait-card-edit-refused', { conversationKey: ck, step: 'wait-kind', reason: k.error });
+        else out.edited.push(cardId);
+      }
+      return;
+    }
     if (card && (card.redacted || card.archives.length || card.holds.length)) return; // a person's word wins
 
     if (wait && project) {
@@ -381,7 +472,7 @@ export class ChiefOfStaffWaitCards {
         const r = svc.createCard(SERVER, {
           ...text, doneWhen: [{ id: WAIT_CARD_ITEM, text: 'The Chief of Staff no longer marks this project waiting on you.', certify: 'agent-may-certify' }],
           carrier: 'owner', outward: false, links: [], projectKey: ck, covers: [waitCoverKey(ck)],
-          mirror: { ...mirrorOf, waitSince: since, waitRef: start.rec.ref, ...(realNote ? { note: realNote } : {}) },
+          mirror: { ...mirrorOf, waitSince: since, waitRef: start.rec.ref, ...(realNote ? { note: realNote } : {}), waitKind: wait.kind },
         }, { cardId, counted: true });
         if (!r.ok) {
           // Brake: a capacity refusal (the daily ceiling) is tried again only once a newer Chief of Staff record arrives
@@ -404,6 +495,9 @@ export class ChiefOfStaffWaitCards {
         // The brief is not material: refreshing it on a finished card voids nothing and reopens nothing. Written only
         // when it differs, so a card carries the brief from the first newer check after an upgrade, then stays quiet.
         const keepText = composeWaitCard(project, wait.kind, st?.lastDoneItems ?? null, card.mirror?.note ?? realNote, card.mirror?.waitSince ?? start.rec.at, card.mirror?.waitRef ?? start.rec.ref, svc.limits());
+        // No wait kind here: this card is finished (never in the owner's waiting lane) and its mirror names an older
+        // record than the kind computed now, so writing it would pair a kind with the wrong revision. A new wait
+        // episode reopens the card through the branch below, which writes the kind with its own record.
         if (!sameBrief(card.brief, keepText.brief)) {
           const b = svc.edit(SERVER, cardId, { brief: keepText.brief });
           if (!b.ok) this.once(`${ck}:brief:${b.error}`, 'cos-wait-card-edit-refused', { conversationKey: ck, step: 'brief', reason: b.error });
@@ -419,8 +513,8 @@ export class ChiefOfStaffWaitCards {
       // longer carries a wait id, so when the new wait reads word for word like the old one, say "again".
       if (newEpisode && finished && text.need === card.need) text = composeWaitCard(project, wait.kind, st?.lastDoneItems ?? null, note, since, waitRef, svc.limits(), { again: !card.need.includes('Waiting on you again since') });
       const changed = text.title !== card.title || text.need !== card.need || text.recommendation !== card.recommendation || text.whyYou !== card.whyYou || !sameBrief(card.brief, text.brief);
-      if (!changed && !newEpisode) return;
-      const r = svc.edit(SERVER, cardId, { ...text, mirror: { ...mirrorOf, waitSince: since, waitRef, ...(note ? { note } : {}) } }, { serverOwnedRewrite: finished });
+      if (!changed && !newEpisode && card.mirror?.waitKind === wait.kind) return;
+      const r = svc.edit(SERVER, cardId, { ...text, mirror: { ...mirrorOf, waitSince: since, waitRef, ...(note ? { note } : {}), waitKind: wait.kind } }, { serverOwnedRewrite: finished });
       if (!r.ok) { this.once(`${ck}:edit:${r.error}`, 'cos-wait-card-edit-refused', { conversationKey: ck, reason: r.error }); out.skipped.push({ cardId, reason: r.error }); return; }
       (newEpisode && finished ? out.reopened : out.edited).push(cardId);
       return;
@@ -457,5 +551,111 @@ export class ChiefOfStaffWaitCards {
       const m = svc.edit(SERVER, cardId, { mirror: { ref: newest.ref, hlc: newest.hlc, cleared: true, ...(card.mirror?.waitSince ? { waitSince: card.mirror.waitSince } : {}), ...(card.mirror?.waitRef ? { waitRef: card.mirror.waitRef } : {}), ...(card.mirror?.note ? { note: card.mirror.note } : {}) } });
       if (!m.ok) this.once(`${ck}:mirror:${m.error}`, 'cos-wait-card-close-refused', { conversationKey: ck, step: 'mirror', reason: m.error });
     }
+  }
+
+  /**
+   * The Chief of Staff question action (needs-you-owner-source-adapters §6): a project's own session puts one question
+   * with fixed options on its wait card. The caller's binding is checked by the route; here: the lease holder only (the
+   * epoch is captured at the check), a current open `answer` episode equal to the one the caller names (the card's mirror
+   * AND the Chief of Staff's own current records, read fresh), the open question the caller expects, and an idempotency key.
+   * The same checks run again inside the append (the board's fence), and the call is acknowledged only once the record is
+   * durable, so a restart before the acknowledgement finds the record and a retry returns its id.
+   */
+  async askQuestion(input: ProjectQuestionInput, ctx: { holds: () => boolean; epoch: () => number; currentWait: () => CurrentWait; awaitDurable?: (seq: number) => Promise<void> }): Promise<ProjectQuestionResult> {
+    const svc = this.d.board();
+    if (!this.d.enabled() || !svc) return qRefuse(503, 'wait-cards-off');
+    if (!ctx.holds()) return qRefuse(409, 'not the holder');
+    let epoch: number;
+    try { epoch = ctx.epoch(); } catch { epoch = -1; } // @silent-fallback-ok — an unreadable epoch refuses below
+    if (!Number.isSafeInteger(epoch) || epoch < 0) return qRefuse(409, 'not the holder');
+    const ck = input.conversationKey;
+    if (typeof input.idempotencyKey !== 'string' || !IDEMPOTENCY_KEY_RE.test(input.idempotencyKey)) return qRefuse(400, 'idempotency-key-required');
+    if (typeof input.expectedWaitEpisode !== 'string' || !/^[0-9a-f]{16}$/.test(input.expectedWaitEpisode)) return qRefuse(400, 'expected-wait-required');
+    if (input.expectedQuestionId !== null && typeof input.expectedQuestionId !== 'string') return qRefuse(400, 'expected-question-required');
+    if (typeof input.text !== 'string' || !input.text.trim() || input.text.length > SCHEMA_MAX.question) return qRefuse(400, 'question-text-invalid');
+    if (!Array.isArray(input.options) || input.options.length === 0 || input.options.length > 64
+      || !input.options.every((o) => typeof o === 'string' && o.trim().length > 0 && o.length <= SCHEMA_MAX.optionText)) return qRefuse(400, 'question-options-invalid');
+    const text = input.text; const options = [...input.options] as string[];
+    const expectedWaitEpisode = input.expectedWaitEpisode; const expectedQuestionId = input.expectedQuestionId as string | null;
+    const cardId = waitCardId(ck);
+    const prefix = projectQuestionKeyPrefix(cardId, ck, input.idempotencyKey);
+    const request = { text, options, expectedWaitEpisode, expectedQuestionId };
+    const key = projectQuestionKey(cardId, ck, input.idempotencyKey, request, epoch);
+    // Replay first, whatever the wait now says: an acknowledgement lost before the wait ended is still recoverable. The same
+    // request recorded under any epoch is a replay (the newest epoch's record answers); any other request is a mismatch.
+    const prior = svc.recordsWithPrefix(cardId, `${prefix}:`);
+    if (prior.length) {
+      const same = prior.filter((r) => r.id.startsWith(`${prefix}:${projectQuestionContent(request)}:e`)
+        && (r.d.writer as QuestionWriter | undefined)?.via === 'project-session' && (r.d.writer as { conversationKey?: string }).conversationKey === ck)
+        .sort((a, b) => Number(b.d.leaseEpoch ?? -1) - Number(a.d.leaseEpoch ?? -1));
+      if (!same.length) return qRefuse(409, 'idempotency-key-reused');
+      const recorded = same[0].id;
+      // A record this process appended and has not yet seen on disk is replayed only once it is (a concurrent retry, or a
+      // retry after not-confirmed-durable). After a restart the index is rebuilt from disk, so the record is durable.
+      const pending = this.pendingDurable.get(recorded);
+      if (pending !== undefined && ctx.awaitDurable) {
+        try { await ctx.awaitDurable(pending); this.pendingDurable.delete(recorded); }
+        catch { return qRefuse(503, 'not-confirmed-durable', { questionId: recorded, message: 'The question was recorded but not yet confirmed on disk. Send the same call again; it returns this id once it is.' }); } // @silent-fallback-ok — named, retryable
+      }
+      return { ok: true, questionId: recorded, replay: true };
+    }
+    const owner = svc.ownerKey();
+    if (!owner) return qRefuse(409, 'no-team-owner');
+    // Unconfirmed records are never forgotten (a forgotten one could be replayed from memory): past the bound, ask later.
+    if (this.pendingDurable.size >= PENDING_DURABLE_MAX) return qRefuse(503, 'too-many-unconfirmed', { message: 'Too many questions are still waiting to be confirmed on disk here. Try again shortly.' });
+    // The episode and the expected open question, from the Chief of Staff's current records and the card, now and at the append.
+    const check = (): string | null => {
+      if (svc.recordsWithPrefix(cardId, `${prefix}:`).length) return 'idempotency-key-reused';
+      const card = svc.view(cardId)?.card;
+      if (!card?.created || card.redacted || card.archives.length || card.holds.length) return 'no-open-answer-wait';
+      const m = card.mirror;
+      if (card.done || card.currentClaim || !m || m.cleared || m.waitKind !== 'answer' || !m.waitRef) return 'no-open-answer-wait';
+      const now = ctx.currentWait();
+      if (!now || now.kind !== 'answer') return 'no-open-answer-wait';
+      if (now.ref !== m.waitRef || waitEpisodeId(m.waitRef) !== expectedWaitEpisode) return 'wait-episode-changed';
+      const open = card.openQuestion;
+      if ((open?.id ?? null) !== expectedQuestionId) return 'question-changed';
+      // Only the project's own question is replaced (a server-owned card takes no other writer's question).
+      if (open && !(open.writer?.via === 'project-session' && open.writer.conversationKey === ck)) return 'question-not-replaceable';
+      // The lease LAST, after every read (the complete read above can take time): a lease that ended meanwhile refuses.
+      if (!ctx.holds() || ctx.epoch() !== epoch) return 'not the holder';
+      return null;
+    };
+    let first: string | null;
+    try { first = check(); } catch { first = 'not the holder'; } // @silent-fallback-ok — an unreadable lease or record refuses
+    if (first) {
+      const card = svc.view(cardId)?.card;
+      return qRefuse(409, first, first === 'question-changed' ? { currentQuestionId: card?.openQuestion?.id ?? null } : undefined);
+    }
+    const r = svc.setWaitingOn({ kind: 'agent', server: true }, cardId, {
+      principal: { personKey: owner }, question: { text, options },
+      ...(expectedQuestionId ? { supersedes: expectedQuestionId, reason: PROJECT_QUESTION_SUPERSEDE_REASON } : {}),
+    }, { projectSession: { conversationKey: ck, waitRef: svc.view(cardId)!.card.mirror!.waitRef!, leaseEpoch: epoch }, recordKey: key, fence: check });
+    if (!r.ok) return qRefuse(r.status, r.error, r.detail);
+    // Acknowledged only once durable: a crash before that leaves no acknowledged id behind, and a retry finds the record or writes it.
+    if (r.seq !== undefined && ctx.awaitDurable) {
+      this.pendingDurable.set(r.questionId, r.seq);
+      try { await ctx.awaitDurable(r.seq); this.pendingDurable.delete(r.questionId); }
+      catch { return qRefuse(503, 'not-confirmed-durable', { questionId: r.questionId, message: 'The question was recorded but not yet confirmed on disk. Send the same call again; it returns this id once it is.' }); } // @silent-fallback-ok — named, retryable
+    }
+    this.d.log?.('cos-project-question', { conversationKey: ck, cardId, questionId: r.questionId, waitEpisode: expectedWaitEpisode });
+    return { ok: true, questionId: r.questionId, replay: false };
+  }
+
+  /**
+   * What the project's session needs before it asks (§6): the open wait's public episode id and kind, and the question open
+   * on the card now. Read on the lease holder only (the route refuses elsewhere). Null fields mean "no open wait" / "no question".
+   */
+  questionState(conversationKey: string, currentWait: CurrentWait): { waitEpisode: string | null; waitKind: WaitKind | null; openQuestion: { id: string; text: string; options: string[]; ownQuestion: boolean } | null } {
+    const svc = this.d.board();
+    const card = svc?.view(waitCardId(conversationKey))?.card;
+    const m = card?.created && !card.redacted && !card.done ? card.mirror : null;
+    const open = !!m && !m.cleared && !!m.waitRef && m.waitKind === 'answer' && currentWait?.kind === 'answer' && currentWait.ref === m.waitRef;
+    const q = card?.openQuestion ?? null;
+    return {
+      waitEpisode: open ? waitEpisodeId(m!.waitRef!) : null,
+      waitKind: open ? m!.waitKind ?? null : null,
+      openQuestion: q ? { id: q.id, text: q.text, options: q.options ?? [], ownQuestion: q.writer?.via === 'project-session' && q.writer.conversationKey === conversationKey } : null,
+    };
   }
 }

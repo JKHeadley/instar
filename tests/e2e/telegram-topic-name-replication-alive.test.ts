@@ -96,8 +96,10 @@ describe('Telegram topic names — alive on the production init path', () => {
     const src = fs.readFileSync(path.join(ROOT, 'src/commands/server.ts'), 'utf-8');
     expect(src).toContain('replicatedKindRegistry.register(TOPIC_NAMES_KIND_REGISTRATION)');
     expect(src).toContain('_telegramTopicNamesOn = !!coherenceJournal && _stateSyncStoresBase?.telegramTopicNames?.enabled !== false;');
-    expect(src).toContain('if (_telegramTopicNamesOn) s = { ...s, telegramTopicNames: { enabled: true } };');
-    expect(src).toContain('|| _telegramTopicNamesOn ||');
+    const resolver = fs.readFileSync(path.join(ROOT, 'src/core/resolveStateSyncStores.ts'), 'utf-8');
+    expect(resolver).toContain('if (_telegramTopicNamesOn) s = { ...s, telegramTopicNames: { enabled: true } };');
+    expect(resolver).toContain('|| _telegramTopicNamesOn ||');
+    expect(src.slice(src.indexOf('= resolveFinalStateSyncStores({'), src.indexOf('});', src.indexOf('= resolveFinalStateSyncStores({')))).toContain('_telegramTopicNamesOn');
     expect(src).toContain("if (kind === 'telegram-topic-name-record') _telegramTopicNames?.store.ingestReplicatedAll(");
     expect(src).toContain('_telegramTopicNames = tn.wireTelegramTopicNamesSafe({');
     // Wired before the adapter polls, and on the send-only (standby) branch too, with the session label.
