@@ -2,7 +2,7 @@
 title: "The server's own Claude calls — prompt transport, environment, and a pool-managed login"
 slug: "internal-call-pool-login"
 author: "echo (Subscription Management)"
-status: "converged v13 (six rounds, Tier 2 cap; Chief 18ae6310 and Identity a8b33425 folded)"
+status: "converged v14 (six rounds, Tier 2 cap; Chief 18ae6310, Identity a8b33425 and the fresh post-round review folded)"
 parent-principle: "No Silent Degradation to Brittle Fallback"
 eli16-overview: "docs/specs/internal-call-pool-login.eli16.md"
 collaborators: "Engine (alert path, PR #4154), Identity (environment names, login order, isolation), Machine Stewardship (overrides to retire), Layered Summaries (FoldAudit proof)"
@@ -197,7 +197,9 @@ eligibility and explicitly approved inherited fallback that cannot bypass quota/
 Anthropic credentials/base URL and alternate provider flags/credentials; inject selected values
 only, keep named approved proxy routing."
 
-- **Which calls:** the fold's three calls: FoldAudit (foldAudit.ts:102), FoldProbe question
+- **Which calls:** the fold's three calls, each marked with its kind (`audit`, `probe`, `grade`) so
+  the readback counts them separately (grading and probe generation share the `FoldProbe`
+  attribution today): FoldAudit (foldAudit.ts:102), FoldProbe question
   generation (foldProbe.ts:289) and FoldGrade grading (foldGrade.ts:139). Identity a8b33425: "Include
   FoldAudit, FoldProbe question generation and FoldGrade grading in PR C. All three must use the same
   pinned, subscription-only launch with tools and hooks disabled, no setting sources, and the agreed
@@ -222,7 +224,9 @@ only, keep named approved proxy routing."
   rate-limit diagnostic uses the breaker's own `RateLimitError` (LlmCircuitBreaker.ts:35) and spells
   the retry-after hint in the form its parser reads (lines 137-166). The account-scoped error's message is fixed text that does not match
   `classifyRateLimit`.
-- **How FoldAudit launches:** the marker selects `buildClaudeReviewerArgs(model, undefined, true)`
+- **How FoldAudit launches (always, whatever the switch says):** the locked-down launch below applies
+  to every marked fold call, with the switch on or off and whatever login it uses; the switch decides
+  only which login (resolver or today's choice). The marker selects `buildClaudeReviewerArgs(model, undefined, true)`
   (FoldAudit sets no `reviewerHardening` today, CCIP.ts:140), i.e. the hardened reviewer launch with no tools (`--tools ''`,
   `--strict-mcp-config`, empty scratch working folder), and it loads **no setting sources** (in
   place of today's `--setting-sources user`, ClaudeCliIntelligenceProvider.ts:100) plus
@@ -302,8 +306,9 @@ only, keep named approved proxy routing."
   machines over 48 h with no unresolved auth failure; that PR is due Wed 9 Dec with the widening spec
   (CMT-2109).
 - **Rollback lever:** `sessions.internalCallLogin.enabled` (inline default per the staged default, read per call;
-  `sessions` is already PATCH-able). Off returns FoldAudit to today's login choice; its environment
-  stays stripped of the never-inherited names. The named account chooses which account pays, so it is
+  `sessions` is already PATCH-able). Off returns the fold's three calls to today's login choice and
+  nothing else: they still launch locked down (no tools, no setting sources, hooks off, scratch
+  folder, stdin prompt) and their environment stays stripped of the never-inherited names. The named account chooses which account pays, so it is
   its own top-level key, `sessions.internalCallLoginAccount`, added to `OPERATOR_ONLY_SESSION_KEYS`
   (routes.ts:3179). Keeping it out of the `internalCallLogin` object means a one-level PATCH of the
   switch can never erase it. A named account this machine does not hold falls to the pick with
@@ -339,7 +344,7 @@ an approved inherited fallback (above).
   interval (the poller's configured interval, default 15 min). A usage limit instead holds the
   account until its retry-after passes (the limited window's `resetsAt` in the account snapshot,
   SubscriptionPool.ts:102-109; the CLI's own text gives a clock time the breaker's parser cannot
-  read) or a fresh pool reading shows room (`measuredAt`, SubscriptionPool.ts:118, later than the
+  read) or a fresh pool reading shows room (`measuredAt`, SubscriptionPool.ts:125, later than the
   start of the hold), whichever comes first; it
   never counts toward the exhausted case below and never reaches #4154 (which has no usage-limit
   outcome). The failing call is
@@ -373,7 +378,7 @@ an approved inherited fallback (above).
     rather than "the server's safety checks are not running";
   - excludes that account until its pool status or stored-credential fingerprint changes, so it is
     not picked again and again. Neither emits an event: the resolver records
-    `QuotaPoller.lastCredentialFingerprint(id)` (QuotaPoller.ts:1266) and the pool status when it
+    `QuotaPoller.lastCredentialFingerprint(id)` (QuotaPoller.ts:1267) and the pool status when it
     excludes, and compares them at each pick. The exclusion is in memory; a restart
     allows at most one more failure and report, which #4154's once-per-episode rule absorbs. A changed
     status or fingerprint only makes the account eligible again; the next real call is the proof, and
@@ -388,9 +393,11 @@ an approved inherited fallback (above).
   keeps today's loudness: a pool-only agent's FoldAudit failure is never quiet.
 - **Failures are dispatched by credential source:** a failure on the configured oauth-token (step 1)
   reaches `ClaudeKeyHealth.noteCallOutcome` (ClaudeKeyHealth.ts:211) through the existing
-  `reportClaudeCallOutcome` listener (server.ts:25752), as the approved cloud-key design assigns it
+  `reportClaudeCallOutcome` listener (server.ts:25874 (`setClaudeCallOutcomeListener`)), as the approved cloud-key design assigns it
   (cloud-key-internal-calls, Part 2); no new wiring. It never goes to the pool; no pool account is
-  cooled or re-read for it. Only `named` and `pool`
+  cooled or re-read for it. (The reverse is not exact: that listener drops the call context, so the
+  resolver's one exhausted-self-heal report for a pool home also prompts a key probe on an agent that
+  has a key. Harmless, since the probe decides.) Only `named` and `pool`
   sources take the §3 pool path.
 - **The provider's own report:** on resolver-chosen calls whose source is `named` or `pool` (never
   `key`, whose failures must reach `ClaudeKeyHealth`) the provider skips its unconditional
@@ -483,6 +490,9 @@ C's tests use fixture homes only.
   generation and grading on pool accounts; with no eligible account all three refuse and the fold
   aborts `no-judge`; with only a pay-per-use key it aborts `no-judge: metered-key-not-approved`.
 - Unit (marker): the symbol is set at all three call sites and nowhere else.
+- Unit (lockdown regardless of switch): with `sessions.internalCallLogin.enabled` false, each of the
+  three fold calls still launches with no setting sources, hooks off, no tools and the stripped
+  environment; only the login is today's.
 - Unit (failed isolation): with the launch branch absent and an explicit `true`, no resolver-managed
   child starts.
 - Unit (stalled read): a stalled read across cooldown expiry and two failed calls never declares
@@ -582,11 +592,13 @@ fixed-limits:
    names: Identity 6fbd4044 and 8990d553.
 2. No inherited fallback (§2.2).
 3. Picker: `pickInternalCallAccount` with a Claude-only eligibility wrapper; Codex unchanged.
-4a. Staged default: on for development agents, off on the fleet until readback evidence; if
-    isolation can't be proven, off everywhere.
+4a. Staged default: the pool login is on for development agents and off on the fleet until readback
+    evidence; the locked-down launch is on everywhere regardless. If isolation can't be proven, the
+    resolver's launch branch is not shipped.
 4. FoldAudit launches locked down: no tools, strict MCP, scratch folder, no setting sources, hooks
    disabled; if the real-CLI gate shows the CLI loads them anyway, refuse such homes
-   (`home-settings-unsafe`); if an input can't be isolated or detected, ship with the switch off everywhere.
+   (`home-settings-unsafe`); if an input can't be isolated or detected, the resolver's launch branch is not shipped
+   (an explicit `true` cannot start it). The lockdown applies whatever the switch says.
 5. PR C builds FoldAudit's environment itself; it does not wait for PR B or depend on its switch.
 6. No eligible account: typed error, no child, fold aborted `no-judge: <reason>`, no #4154 report.
 7. Failed pool login: a usage limit holds the account until retry-after or a fresh reading with
