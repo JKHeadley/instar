@@ -2,7 +2,7 @@
 title: "The server's own Claude calls — prompt transport, environment, and a pool-managed login"
 slug: "internal-call-pool-login"
 author: "echo (Subscription Management)"
-status: "draft v8 (rounds 1-4 folded; under /spec-converge)"
+status: "draft v9 (rounds 1-5 folded; under /spec-converge)"
 parent-principle: "No Silent Degradation to Brittle Fallback"
 eli16-overview: "docs/specs/internal-call-pool-login.eli16.md"
 collaborators: "Engine (alert path, PR #4154), Identity (environment names, login order, isolation), Machine Stewardship (overrides to retire), Layered Summaries (FoldAudit proof)"
@@ -198,7 +198,8 @@ only, keep named approved proxy routing."
   wrapper calls it, instead of `onResolved()`, for `NoEligibleLoginError` and for the account-scoped
   usage-limit error (matched by `instanceof`). So neither takes credit for a recovery nor trips the
   breaker, and one pool account's limit never sheds PromptGate on the inherited login. The reverse is
-  accepted: a breaker opened by PromptGate's failures still refuses FoldAudit calls (fail closed; the
+  accepted: a breaker opened by rate limits on the inherited login (only rate limits open it; other errors call
+  `onResolved()`, CircuitBreakingIntelligenceProvider.ts:385-393) still refuses FoldAudit calls (fail closed; the
   fold aborts as today) until the widening step moves PromptGate too. Resolver-chosen calls also skip
   the provider's `reportClaudeUsageLimited()` (ClaudeCliIntelligenceProvider.ts:188). The fixed
   rate-limit diagnostic uses the breaker's own `RateLimitError` (LlmCircuitBreaker.ts:35) and spells
@@ -479,8 +480,8 @@ this resolver and readback.
 | Decision point | Classification | Basis |
 |---|---|---|
 | Never-inherited environment names, on every internal call and under every switch | invariant | basis: external-constraint; evidence: Identity 8990d553 names them; a stray credential variable changes which account or provider is billed |
-| No metered key on FoldAudit's child (env and settings both closed, §2.2); no inherited key in any internal-call child's environment (§1B) | invariant | basis: external-constraint; evidence: Justin's rule (message 152316, as relayed by the Chief 6b64664f) and Identity 8990d553. Settings-borne keys (`env`, `apiKeyHelper`) on non-FoldAudit launches are deferred to the widening step (CMT-2109), which must close them before moving any call |
-| Shared breaker: a breaker opened by inherited-login failures also refuses FoldAudit | judgment-candidate | floor: fail closed, the fold aborts as today; arbiter: the widening step (CMT-2109), which scopes breaker state per login |
+| No metered key on FoldAudit's child (env and settings both closed, §2.2); no inherited key in any internal-call child's environment (§1B) | invariant | basis: external-constraint; evidence: Justin's rule (message 152316, as relayed by the Chief 6b64664f) and Identity 8990d553. `agenticSessionHeadless`'s environment read (anthropic-headless/config.ts:54) and settings-borne keys (`env`, `apiKeyHelper`) on non-FoldAudit launches are deferred to the widening step (CMT-2109), which must close them before moving any call |
+| Shared breaker: a breaker opened by rate limits on the inherited login also refuses FoldAudit | judgment-candidate | floor: fail closed, the fold aborts as today; arbiter: the widening step (CMT-2109), which scopes breaker state per login |
 | No eligible account → child not started | invariant | basis: irreversible-consequence; evidence: a started child spends an unapproved login's quota under its identity, which cannot be undone |
 | FoldAudit loads no setting sources and no hooks | invariant | basis: irreversible-consequence; evidence: a pool home's hook would run on conversation text, and its `apiKeyHelper` or `env` could change who is billed; neither can be taken back |
 | Account eligibility | judgment-candidate | floor: active, locally executable, no drift, `readingValid`, not walled, not cooling down or excluded (`mac-locked` is a reason label only, never a gate); arbiter: `pickInternalCallAccount`'s room ranking; fallback ends at "none, child not started" |
@@ -511,6 +512,10 @@ fixed-limits:
   means self-heal did not catch it.
 - Old argv-limit size for the signal-only log line: the platform's `ARG_MAX` read at boot, a
   measurement, not a cap.
+- Verdicts: every entry above clears. The cooldown, debounce, breaker and walled threshold reuse
+  existing values; the 24 h window and size logging are guidance and measurement, not caps. The
+  no-retry limit is a judgment-candidate (floor: one aborted fold; arbiter: the widening step); the
+  counterexample it accepts is a fold a second healthy account would have audited.
 
 ## Frontloaded Decisions
 
@@ -523,12 +528,14 @@ fixed-limits:
    (`home-settings-unsafe`); if an input can't be isolated or detected, refuse every home.
 5. PR C builds FoldAudit's environment itself; it does not wait for PR B or depend on its switch.
 6. No eligible account: typed error, no child, fold aborted `no-judge: <reason>`, no #4154 report.
-7. Failed pool login: cooldown, then the poller's re-read only (never `observeCliLoginExpired`); a
+7. Failed pool login: a usage limit holds the account until retry-after or a fresh reading with
+   room (no repair, no notice); an auth failure gets a cooldown, then the poller's re-read only (never `observeCliLoginExpired`); a
    repeat failure the pool did not confirm goes to #4154 and excludes the account; PR C builds the
    lock reader where the dev gate leaves it absent.
 8. Marker: a private `Symbol()` set at the audit call site.
 9. Probe calls: included only on Identity's yes by Fri 4 Dec 09:00 PT; otherwise the widening step.
-9a. Breaker: a state-neutral `release()` for the two resolver errors.
+9a. Breaker: a state-neutral `release()` for the two resolver errors; accepted reverse case: a
+    breaker opened by inherited-login rate limits fails closed for FoldAudit until the widening step.
 10. `oneShotCompletion` stops reading `ANTHROPIC_API_KEY` from the environment; no caller other than
     `ReloginLastResortProvider` (its vault key, unchanged) is given a key.
 11. Rollback: two per-call switches with inline defaults (`intelligence.childEnvAllowlist.enabled`
