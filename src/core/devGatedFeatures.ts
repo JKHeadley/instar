@@ -820,6 +820,12 @@ export const DEV_GATED_FEATURES: DevGatedFeature[] = [
     justification: 'Shadow changes no PromptGate verdict, relay, or auto-approval: the incumbent call starts first, PromptGate acts only on its response, and the Jev comparison is never awaited by detection. Missing Jev key, uncertain answer, oversize or unscrubbable context, model mismatch, timeout and provenance write failure are all recorded and ignored; the feature works with one provider. Jev receives only the bounded secret-scrubbed 20-line tail, the model is pinned, the stage is clamped to shadow in code, and the kill switch is read live.',
   },
   {
+    name: 'jevFirstStopCheck',
+    configPath: 'intelligence.jevFirstStopCheck.enabled',
+    description: 'Shared Jev-first path for the stop check (UnjustifiedStopGate), asked as a choice question (finished / waiting on another / blocked by an error / could continue / unclear): shadow only — Jev is asked beside the incumbent and the scrubbed stop reason and recent turns are logged for independent grading; the incumbent decides every stop (CMT-2538).',
+    justification: 'Shadow changes no stop decision, reminder, continue count or notice: the route starts the incumbent first, answers from the incumbent\'s own promise and never awaits the Jev comparison. Missing Jev key, uncertain or invalid answer, oversize or unscrubbable context, model mismatch, timeout and provenance write failure are recorded and ignored; the feature works with one provider. Jev receives only the route\'s bounded, secret-scrubbed stop reason and turns, the model is pinned, the stage is clamped to shadow in code, and the kill switch is read live.',
+  },
+  {
     name: 'jevSignalLive',
     configPath: 'intelligence.jevSignalLive.enabled',
     description: 'Jev as a live advisory input to the tone gate\'s B1–B7 artefact signals (jev-signal-live.md): confident Jev answers decide a kind, unsure/missing answers and every failure fall back to the deterministic detectors.',
