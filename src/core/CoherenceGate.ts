@@ -115,7 +115,8 @@ export interface AuditViolation {
 interface SessionRetryState {
   retryCount: number;
   lastViolations: AuditViolation[];
-  transcriptVersion: number;
+  sameTickReviewRestarted?: true;
+  transcriptVersion: { mtimeMs: number; size: number; dev: number; ino: number } | null;
   createdAt: number;
 }
 
@@ -415,7 +416,8 @@ export class CoherenceGate {
       retryState.retryCount++;
       // Conversation advancement detection
       const currentVersion = this.getTranscriptVersion(context.transcriptPath);
-      if (currentVersion > retryState.transcriptVersion) {
+      const previous = retryState.transcriptVersion;
+      if (currentVersion && currentVersion.mtimeMs > (previous?.mtimeMs ?? 0)) {
         // User sent a new message — abandon stale revision
         this.retrySessions.delete(sessionId);
         this.logAudit(sessionId, context, 'abandoned', [], 'Conversation advanced during revision', {
@@ -423,8 +425,16 @@ export class CoherenceGate {
         });
         return { pass: true, _outcome: 'abandoned-stale' };
       }
+      if (!retryState.sameTickReviewRestarted && previous && currentVersion && previous.mtimeMs === currentVersion.mtimeMs &&
+          previous.dev === currentVersion.dev && previous.ino === currentVersion.ino &&
+          currentVersion.size > previous.size) {
+        // A same-tick append changes the context but does not establish its author.
+        // Discard the stale retry budget and evaluate this message from the beginning.
+        retryState = { retryCount: 0, lastViolations: [], transcriptVersion: currentVersion, sameTickReviewRestarted: true, createdAt: Date.now() };
+        this.retrySessions.set(sessionId, retryState);
+      }
     } else {
-      retryState = { retryCount: 1, lastViolations: [], transcriptVersion: 0, createdAt: Date.now() };
+      retryState = { retryCount: 1, lastViolations: [], transcriptVersion: null, createdAt: Date.now() };
       this.retrySessions.set(sessionId, retryState);
     }
 
@@ -1490,13 +1500,13 @@ export class CoherenceGate {
 
   // ── Conversation Advancement ───────────────────────────────────────
 
-  private getTranscriptVersion(transcriptPath?: string): number {
-    if (!transcriptPath) return 0;
+  private getTranscriptVersion(transcriptPath?: string): SessionRetryState['transcriptVersion'] {
+    if (!transcriptPath) return null;
     try {
       const stat = fs.statSync(transcriptPath);
-      return stat.mtimeMs;
+      return { mtimeMs: stat.mtimeMs, size: stat.size, dev: stat.dev, ino: stat.ino };
     } catch {
-      return 0;
+      return null;
     }
   }
 

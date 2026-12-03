@@ -60,6 +60,8 @@ export interface LocalVerifyRecord {
    * concurred and whose coveredFiles include every flagged path. Absent = none found.
    */
   independentReview?: { trace: string; concurred: true };
+  /** fix-classification §4: the switched-off set, main against the merge tree. Absent counts as unmeasurable. */
+  switchedOff?: { status: 'measured' | 'unmeasurable'; added: string[]; left: string[] };
   /**
    * 'main' for a post-merge verify of `main` itself (piece 3a): pr is 0, headSha == baseSha,
    * and the record never enters the PR index or journal (it feeds main health only).
@@ -91,6 +93,12 @@ export interface LocalVerifyRecord {
    * a peer record only when all three match its own dispatch marker.
    */
   attempt?: PeerAttemptRef;
+  /**
+   * docs/specs/local-verify-per-peer-lane-limit.md D1: on a peer record of an attempt sent with a
+   * deadline scale above 1, the scale and the deadlines the run actually used (written by the
+   * orchestrator from its resolved deadlines). Absent = scale 1, the constant deadlines.
+   */
+  effectiveLimits?: { scale: number; deadlines: import('./policy.js').LocalVerifyDeadlines };
   /** Diagnostic or early-red preflight evidence, validated before journal/peer import. */
   preflight?: PreflightEvidence;
   firstPart?: FirstPartEvidence;
@@ -273,6 +281,19 @@ function isIso(s: unknown): s is string {
   return typeof s === 'string' && !Number.isNaN(Date.parse(s)) && /^\d{4}-\d{2}-\d{2}T/.test(s);
 }
 
+/** Shape check only (a finite scale in [1, 2] and positive finite deadlines); the coordinator compares values. */
+function isValidEffectiveLimits(v: unknown): boolean {
+  if (!v || typeof v !== 'object') return false;
+  const e = v as { scale?: unknown; deadlines?: unknown };
+  if (typeof e.scale !== 'number' || !Number.isFinite(e.scale) || e.scale < 1 || e.scale > 2) return false;
+  const d = e.deadlines as Record<string, unknown> | null;
+  if (!d || typeof d !== 'object') return false;
+  const pos = (n: unknown) => typeof n === 'number' && Number.isFinite(n) && n > 0;
+  if (!['fetchMs', 'npmCiMs', 'buildLintMs', 'totalActiveMs', 'gitStepMs'].every((k) => pos(d[k]))) return false;
+  const lanes = d.lanes as Record<string, unknown> | null;
+  return !!lanes && typeof lanes === 'object' && Object.keys(lanes).length > 0 && Object.keys(lanes).length <= 8 && Object.values(lanes).every(pos);
+}
+
 export function validateRecord(r: unknown): { ok: true; record: LocalVerifyRecord } | { ok: false; errors: string[] } {
   const errors: string[] = [];
   if (!r || typeof r !== 'object') return { ok: false, errors: ['not-an-object'] };
@@ -322,12 +343,18 @@ export function validateRecord(r: unknown): { ok: true; record: LocalVerifyRecor
     if (!Array.isArray(x.rerunCutOff) || x.rerunCutOff.length < 1 || x.rerunCutOff.length > named.length
       || new Set(x.rerunCutOff).size !== x.rerunCutOff.length || !x.rerunCutOff.every((f) => typeof f === 'string' && named.includes(f))) errors.push('rerunCutOff');
   }
+  if (x.switchedOff !== undefined) {
+    const so = x.switchedOff as Record<string, unknown> | null;
+    const keys = (v: unknown) => Array.isArray(v) && v.every((k) => typeof k === 'string');
+    if (!so || typeof so !== 'object' || (so.status !== 'measured' && so.status !== 'unmeasurable') || !keys(so.added) || !keys(so.left)) errors.push('switchedOff');
+  }
   if (x.independentReview !== undefined) {
     const ir = x.independentReview as Record<string, unknown> | null;
     if (!ir || typeof ir !== 'object' || ir.concurred !== true || !isTracePath(ir.trace)) errors.push('independentReview');
   }
   // A `main` verify a peer ran for the coordinator carries its attempt like any peer record.
   if (x.attempt !== undefined && !isValidAttemptRef(x.attempt)) errors.push('attempt');
+  if (x.effectiveLimits !== undefined && !isValidEffectiveLimits(x.effectiveLimits)) errors.push('effectiveLimits');
   if (x.preflight !== undefined) {
     const p = x.preflight as Record<string, unknown> | null;
     const isCount = (n: unknown, max: number) => typeof n === 'number' && Number.isSafeInteger(n) && n >= 0 && n <= max;
@@ -389,7 +416,9 @@ function wall(startedAt: string, finishedAt: string): string {
 /** Status description: label, wall time, per-lane counts; at most 140 characters. */
 export function statusDescription(r: LocalVerifyRecord): string {
   const lanes = r.lanes.map((l) => `${l.name} ${l.tests}t/${l.failed}f`).join(' ');
-  const full = `${stateLabel(r)} · ${wall(r.startedAt, r.finishedAt)} · ${lanes}`.trim();
+  // CMT-2085 D1: a run held to scaled limits says so (only when it carries them; every other line is unchanged).
+  const held = r.effectiveLimits && r.effectiveLimits.scale > 1 ? ` · held to ${r.effectiveLimits.scale.toFixed(1)}× limits` : '';
+  const full = `${stateLabel(r)} · ${wall(r.startedAt, r.finishedAt)}${held} · ${lanes}`.trim();
   if (full.length <= STATUS_LIMIT) return full;
   return full.slice(0, STATUS_LIMIT - 1) + '…';
 }

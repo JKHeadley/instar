@@ -69,6 +69,14 @@ export function wireShadowFoldStop(
   return () => { receiver.off('Stop', listener); };
 }
 
+/** Capture the end of a turn for Project Momentum (D2). */
+export function wireMomentumStop(
+  receiver: HookEventReceiver,
+  onStop: (payload: Record<string, unknown>) => void,
+): void {
+  receiver.on('Stop', (payload: HookEventPayload) => onStop({ ...payload }));
+}
+
 /** Pre-compaction memory flush (off by default; its own flag). */
 export function wirePreCompactionFlush(
   receiver: HookEventReceiver,

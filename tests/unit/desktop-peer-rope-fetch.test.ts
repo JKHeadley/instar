@@ -7,12 +7,15 @@ import {
   desktopPeerCheckReason,
   desktopPeerRopes,
   fetchDesktopPeerOverRopes,
+  signedDesktopPeerFetch,
   isConnectClassFailure,
   tcpConnectCheck,
   type DesktopRope,
 } from '../../src/server/desktopPeerRopeFetch.js';
 import { DesktopMeshBroker } from '../../src/server/DesktopMeshBroker.js';
-import { generateSigningKeyPair } from '../../src/core/MachineIdentity.js';
+import { generateSigningKeyPair, sign } from '../../src/core/MachineIdentity.js';
+import crypto from 'node:crypto';
+import { sequenceRefusalMessage, MACHINE_AUTH_SEQUENCE_REFUSAL_HEADER, MACHINE_AUTH_LAST_SEEN_HEADER, __resetPeerFloors } from '../../src/server/machineAuth.js';
 
 const MACHINE = `m_${'e'.repeat(32)}`;
 const TAILSCALE: DesktopRope = { url: 'http://100.101.95.10:4040', kind: 'tailscale' };
@@ -226,6 +229,57 @@ describe('desktopOwnCheckReason', () => {
   });
 });
 
+
+// anti-replay-sender-retry §2.5 rows 10-12: the whole walk is the helper's fetch; one
+// signature covers every rope, only a signed refusal re-signs, and the retry gets only
+// what remains of the original budget.
+describe('signedDesktopPeerFetch', () => {
+  const SELF = `m_${'a'.repeat(32)}`;
+  const target = generateSigningKeyPair();
+  const selfKeys = generateSigningKeyPair();
+  function refusal(init: RequestInit): Response {
+    const h = init.headers as Record<string, string>;
+    const lastSeen = Number(h['X-Sequence']) + 1_000;
+    const msg = sequenceRefusalMessage({ receiverMachineId: MACHINE, senderMachineId: SELF, refusedNonce: h['X-Nonce'],
+      bodyHash: crypto.createHash('sha256').update(String(init.body)).digest('hex'), refusedSequence: Number(h['X-Sequence']), lastSeen });
+    return new Response('{}', { status: 403, headers: { [MACHINE_AUTH_SEQUENCE_REFUSAL_HEADER]: `${MACHINE}.${sign(msg, target.privateKey)}`, [MACHINE_AUTH_LAST_SEEN_HEADER]: String(lastSeen) } });
+  }
+  const call = (fetchImpl: unknown, now: () => number) => signedDesktopPeerFetch({
+    machineId: MACHINE, ropes: [TAILSCALE], path: '/api/desktop/setup', budgetMs: 8_000, connectCheckCapMs: 2_000,
+    allowed: async () => true, selfMachineId: SELF, signingKeyPem: selfKeys.privateKey, peerPublicKeyPem: target.publicKey,
+    body: { step: 1 }, fetchImpl: fetchImpl as typeof fetch, now,
+  });
+
+  it('re-signs once after a verified refusal and returns the answering rope', async () => {
+    __resetPeerFloors();
+    let n = 0;
+    const fetchImpl = vi.fn(async (_url: string, init: RequestInit) => (++n === 1 ? refusal(init) : new Response('{"ok":true}', { status: 200 })));
+    const r = await call(fetchImpl, () => 1_000);
+    expect(r.response.status).toBe(200); expect(r.rope).toEqual(TAILSCALE);
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
+    const [a, b] = fetchImpl.mock.calls.map(c => (c[1] as RequestInit).headers as Record<string, string>);
+    expect(b['X-Nonce']).not.toBe(a['X-Nonce']);
+    expect(fetchImpl.mock.calls[1][0]).toBe('http://100.101.95.10:4040/api/desktop/setup');
+  });
+
+  it('the retry shares the original deadline: a spent budget sends nothing more and returns the refusal', async () => {
+    __resetPeerFloors();
+    let clock = 1_000;
+    const fetchImpl = vi.fn(async (_url: string, init: RequestInit) => { clock += 9_000; return refusal(init); });
+    const r = await call(fetchImpl, () => clock);
+    expect(r.response.status).toBe(403);
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+  });
+
+  it('a retry walk with part of the budget left still runs inside it', async () => {
+    __resetPeerFloors();
+    let clock = 1_000; let n = 0;
+    const fetchImpl = vi.fn(async (_url: string, init: RequestInit) => { clock += 3_000; return ++n === 1 ? refusal(init) : new Response('{}', { status: 200 }); });
+    const r = await call(fetchImpl, () => clock);
+    expect(r.response.status).toBe(200); expect(fetchImpl).toHaveBeenCalledTimes(2);
+  });
+});
+
 describe('fetchDesktopPeerOverRopes — initAtSend (sign at the first send)', () => {
   const headerOf = (call: unknown[]): string | undefined => {
     const init = call[1] as RequestInit | undefined;
@@ -313,16 +367,26 @@ describe('fetchDesktopPeerOverRopes — initAtSend (sign at the first send)', ()
   });
 });
 
-describe('initAtSend wiring: the availability probe signs at send', () => {
-  it('desktopProbePeer passes initAtSend; setup and the broker are unchanged', async () => {
+describe('availability probe wiring: signs at send, under the retry helper', () => {
+  it('desktopProbePeer goes through signedDesktopPeerFetch, and AgentServer never signs with signRequest', async () => {
     const { readFileSync } = await import('node:fs');
     const server = readFileSync(new URL('../../src/server/AgentServer.ts', import.meta.url), 'utf8');
-    const broker = readFileSync(new URL('../../src/server/DesktopMeshBroker.ts', import.meta.url), 'utf8');
     const probe = server.slice(server.indexOf('desktopProbePeer: async'), server.indexOf("'/api/desktop/availability'") + 400);
-    expect(probe).toContain('initAtSend: availabilityInit');
-    expect(probe).not.toContain('availabilityInit()');
-    expect(probe).not.toMatch(/\binit:/);
-    expect(server.match(/initAtSend/g)?.length).toBe(1);
-    expect(broker).not.toContain('initAtSend');
+    expect(probe).toContain('signedDesktopPeerFetch(');
+    expect(server).not.toMatch(/\bsignRequest\(/);
+  });
+
+  it('a dead first rope is connect-checked BEFORE the request is signed and sent, and not checked again', async () => {
+    __resetPeerFloors();
+    const events: string[] = [];
+    const keys = generateSigningKeyPair();
+    const r = await signedDesktopPeerFetch({
+      machineId: MACHINE, ropes: [LAN, TAILSCALE], path: '/api/desktop/availability', budgetMs: 3_000, connectCheckCapMs: 1_000,
+      allowed: async () => true, selfMachineId: `m_${'a'.repeat(32)}`, signingKeyPem: keys.privateKey, peerPublicKeyPem: null, body: {},
+      connectCheck: async (url) => { events.push(`check ${url}`); return url !== LAN.url; },
+      fetchImpl: (async (url: string, init: RequestInit) => { events.push(`send ${url} seq=${(init.headers as Record<string, string>)['X-Sequence'] ? 'signed' : 'unsigned'}`); return new Response('{}', { status: 200 }); }) as unknown as typeof fetch,
+    });
+    expect(r.rope).toEqual(TAILSCALE);
+    expect(events).toEqual([`check ${LAN.url}`, 'send http://100.101.95.10:4040/api/desktop/availability seq=signed']);
   });
 });
