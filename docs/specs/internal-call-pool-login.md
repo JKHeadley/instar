@@ -619,6 +619,14 @@ fixed-limits:
 - Repeat-failure alarm (a fresh attempt after the cooldown and a completed read, no pool mark) — judgment-candidate; floor: never on one failure; arbiter: #4154's once-per-episode rule. Verdict: clears.
 - Argv-size log line (the platform's `ARG_MAX` read at boot) — invariant; basis: external-constraint; evidence: the OS limit, a measurement not a cap. Verdict: clears.
 
+## Deferral carriers
+
+The work this spec names as deferred is carried by commitments in the registry (ledger: `docs/specs/carriers/internal-call-pool-login.json`, generated from the registry, never hand-written):
+
+> **CMT-2109** — "Widening spec to the Chief by Wed 9 Dec 2026 18:00 PT" (the widening step, §8: PromptGate first, then the rest of the §2.3 inventory; the fleet-default flip PR; the agenticSessionHeadless exemption's end)
+>
+> **CMT-2111** — "PR B open by Mon 7 Dec 2026 12:00 PT" (the environment for the other internal calls, §1B)
+
 ## Frontloaded Decisions
 
 1. Order (oauth-token > named > pool pick > none), FoldAudit-only, subscription-only, environment
