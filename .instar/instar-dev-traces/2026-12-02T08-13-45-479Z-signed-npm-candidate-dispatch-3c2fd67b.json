@@ -1,0 +1,31 @@
+{
+  "version": 3,
+  "slug": "signed-npm-candidate-dispatch",
+  "sessionId": "fe25d1c8-71c3-4f02-9153-a3154ca280b7",
+  "timestamp": "2026-12-02T08:13:45.479Z",
+  "artifactPath": "upgrades/side-effects/signed-npm-candidate-dispatch.md",
+  "artifactSha256": "c9b480d85419d189a49c4fb9f532616620f6f35d9470c54bfa7f5a1a166c99a5",
+  "specPath": "docs/specs/signed-npm-candidate-dispatch.md",
+  "coveredFiles": [
+    ".github/workflows/publish.yml",
+    "docs/signed-npm-candidates.md",
+    "docs/specs/reports/signed-npm-candidate-dispatch-convergence.md",
+    "docs/specs/signed-npm-candidate-dispatch.eli16.md",
+    "docs/specs/signed-npm-candidate-dispatch.md",
+    "scripts/signed-candidate-release.mjs",
+    "tests/release/signed-candidate-release.test.mjs",
+    "upgrades/side-effects/signed-npm-candidate-dispatch.md"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "Adds a protected release workflow with scoped npm write and existing hosted signing authority.",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "toolchain": {
+    "convergence": {
+      "reportPath": "docs/specs/reports/signed-npm-candidate-dispatch-convergence.md",
+      "iterations": 3,
+      "verified": true
+    }
+  }
+}

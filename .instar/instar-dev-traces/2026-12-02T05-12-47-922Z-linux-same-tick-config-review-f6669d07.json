@@ -1,0 +1,19 @@
+{
+  "version": 2,
+  "slug": "linux-same-tick-config-review",
+  "sessionId": "6daf32e4-31c1-479f-8d64-735b09d42d36",
+  "timestamp": "2026-12-02T05:12:47.922Z",
+  "artifactPath": "upgrades/side-effects/linux-same-tick-config-review.md",
+  "artifactSha256": "624133ed1805b6aa9db885784cad3144f940d6c116934e40dd8eb461fea4c9f2",
+  "coveredFiles": [
+    "src/core/CoherenceGate.ts",
+    "src/scheduler/JobScheduler.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Two reversible runtime cache and retry corrections. Same-tick growth triggers existing review, confers no new authority, and can reset only once per retry chain.",
+  "eli16Path": "upgrades/drift-cache-byte-identity.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/linux-same-tick-config-review.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

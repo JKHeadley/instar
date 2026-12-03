@@ -1,0 +1,7 @@
+The automatic fixer works in a sealed copy of the code. Before each attempt it runs a safety check: it opens a small database, runs the code checks and runs a few tests, all inside the sealed copy. Tonight, after the earlier fix let the copy find the right program to run, two of those steps still failed, for two new reasons.
+
+First, the code checks compare a change against "main", the shared starting point everyone builds on. The sealed copy is made from the agent's own working folder, and in that folder "main" had not moved since August. So the checks saw almost three months of other people's work as if it were this one change, and refused it. The fix makes the sealed copy's "main" point at the exact starting point of the attempt.
+
+Second, the fixer keeps a shared folder of ready-built libraries so each attempt does not rebuild them. One library has a piece built for a specific version of the program that runs the code. The fixer copied that piece from the agent's own folder because the version number matched, but the agent's folder had been built for an older program. The sealed copy runs a newer one, so the piece would not load. Now a ready-built piece is used only if it really loads, a rebuilt one is checked the same way before the folder is marked ready, and the old folder that holds the wrong piece is retired.
+
+Nothing here makes the sealed copy less sealed. The one new git action allowed inside it can only point "main" at a specific starting point. If something is wrong, undoing it is one revert.

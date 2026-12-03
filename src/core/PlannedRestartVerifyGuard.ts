@@ -5,6 +5,7 @@
  * child has exited but whose marker is still present gets a short settle window
  * (see EXIT_SETTLE_RESTART_HOLD_MS).
  */
+import { restartAdmissionTimedOut } from './plannedRestartAdmissionTimeout.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
@@ -40,6 +41,13 @@ export const EXIT_SETTLE_RESTART_HOLD_MS = 60_000;
  * run ceiling so the two cannot drift apart again.
  */
 export const PEER_RESTART_HOLD_MS = 61 * 60_000;
+/**
+ * Spec local-verify-per-peer-lane-limit.md D1: an entry may carry its own `holdUntil` (a scaled
+ * attempt's run bound + import grace + one poll). This scale-free cap bounds it: twice the base
+ * run ceiling + 5 min + one poll (126 min), the most the scale range [1, 2] allows. It stays
+ * inside the restart request's own 3-hour ceiling. A unit test keeps it equal to that derivation.
+ */
+export const PEER_RESTART_HOLD_MAX_MS = 2 * 60 * 60_000 + 5 * 60_000 + 60_000;
 /** The verifier ticks every 30 s; three missed ticks means it is not speaking for its attempts. */
 export const PEER_HOLD_HEARTBEAT_MAX_AGE_MS = 90_000;
 
@@ -183,6 +191,15 @@ function exitSettleHoldUntil(stateDir: string, attemptToken: string, now: number
  * peer hold. A missing, unreadable, stale, future or malformed heartbeat never defers: the restart
  * then proceeds exactly as it would without peer work.
  */
+/**
+ * One entry's hold bound: its own `holdUntil` when that is a finite number after sentAt, else the
+ * 61-minute fallback; never past sentAt + PEER_RESTART_HOLD_MAX_MS. Pure; shared by both readers.
+ */
+export function peerEntryHoldBound(sentAt: number, holdUntil: unknown): number {
+  const own = typeof holdUntil === 'number' && Number.isFinite(holdUntil) && holdUntil > sentAt ? holdUntil : sentAt + PEER_RESTART_HOLD_MS;
+  return Math.min(own, sentAt + PEER_RESTART_HOLD_MAX_MS);
+}
+
 function peerAttemptHoldUntil(stateDir: string, now: number): number | null {
   let beat: { v?: unknown; writtenAt?: unknown; attempts?: unknown };
   try {
@@ -196,10 +213,10 @@ function peerAttemptHoldUntil(stateDir: string, now: number): number | null {
   if (typeof writtenAt !== 'number' || !Number.isFinite(writtenAt) || writtenAt > now + FUTURE_CLOCK_SKEW_MS) return null;
   if (now - writtenAt > PEER_HOLD_HEARTBEAT_MAX_AGE_MS) return null;
   let until: number | null = null;
-  for (const attempt of beat.attempts as Array<{ sentAt?: unknown } | null>) {
+  for (const attempt of beat.attempts as Array<{ sentAt?: unknown; holdUntil?: unknown } | null>) {
     const sentAt = attempt?.sentAt;
     if (typeof sentAt !== 'number' || !Number.isFinite(sentAt) || sentAt > now + FUTURE_CLOCK_SKEW_MS) continue;
-    const bound = sentAt + PEER_RESTART_HOLD_MS;
+    const bound = peerEntryHoldBound(sentAt, attempt?.holdUntil);
     if (bound > now && (until === null || bound > until)) until = bound;
   }
   return until;
@@ -247,7 +264,10 @@ export function readPlannedRestartVerifyState(
 ): PlannedRestartVerifyState {
   let request: PlannedRestartFlag;
   try {
-    request = JSON.parse(fs.readFileSync(path.join(stateDir, 'state', 'restart-requested.json'), 'utf8')) as PlannedRestartFlag;
+    const flag = path.join(stateDir, 'state', 'restart-requested.json');
+    const raw = fs.readFileSync(flag, 'utf8');
+    if (restartAdmissionTimedOut(flag, raw)) return { pending: false, pendingSinceMs: null, hold: false, holdUntilMs: null };
+    request = JSON.parse(raw) as PlannedRestartFlag;
   } catch {
     // @silent-fallback-ok — absent or unreadable flag means no planned restart is pending.
     return { pending: false, pendingSinceMs: null, hold: false, holdUntilMs: null };

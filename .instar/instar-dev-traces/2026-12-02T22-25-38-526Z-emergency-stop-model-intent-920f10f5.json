@@ -1,0 +1,25 @@
+{
+  "version": 2,
+  "slug": "emergency-stop-model-intent",
+  "sessionId": "c6006615-fc8f-49d4-83fa-6e725c30f29d",
+  "timestamp": "2026-12-02T22:25:38.526Z",
+  "artifactPath": "upgrades/side-effects/emergency-stop-model-intent.md",
+  "artifactSha256": "58bcf9b024b032347bc7e45f0c8b7c1fab67efb2ba7e0501ce98b798789cbbf5",
+  "specPath": "docs/specs/emergency-stop-model-intent.md",
+  "coveredFiles": [
+    "src/core/SqliteRegistry.ts",
+    "src/messaging/EmergencyStopOutcomeStore.ts"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "The emergency-stop record can hold SQLite open across Telegram receipt delivery. Independent review covers its shutdown lifecycle and the shared registry’s reentrancy contract.",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "The SQLite lifecycle repair only registers an active connection for shutdown. The stop remains a one-shot user-driven action.",
+    "prNumber": 4206,
+    "component": "TelegramEmergencyStop"
+  }
+}

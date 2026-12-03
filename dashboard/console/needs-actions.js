@@ -1,4 +1,12 @@
-export const needsContractHeaders = Object.freeze({ 'X-Instar-Needs-Contract': 'in-place-v1' });
+// The console strip reads schema 2 (needs-you-owner-source-adapters §1): admitted rows with typed actions, and rows
+// kept exactly as today marked legacy with their existing links.
+export const needsContractHeaders = Object.freeze({ 'X-Instar-Needs-Contract': 'in-place-v2' });
+export const LEGACY_PARSER = 'legacy-v1';
+
+/** A schema 2 row kept exactly as today: drawn as an ordinary row with its own link. */
+export function isLegacyRow(row) {
+  return !!row && row.legacy === true && row.parser === LEGACY_PARSER;
+}
 
 export function readHeaders(path, token) {
   const needs = typeof path === 'string' && path.split('?', 1)[0] === '/needs';
@@ -26,6 +34,48 @@ export function readStrictAction(row) {
   if (!field || keys.length !== 2 || !keys.includes(field)
     || typeof action[field] !== 'string' || !action[field].trim()) return null;
   return { kind: action.kind, [field]: action[field] };
+}
+
+const CARD_ID = /^wc_[0-9a-f]{16}$/;
+const CARD_APPROVAL = /^card:(wc_[0-9a-f]{16}):approve:[0-9a-f]{64}$/;
+
+/**
+ * A Work Board approval or answer row this device cannot sign in place (needs-you-owner-source-adapters §6): the card's
+ * own page, where the board's tap screen shows the whole card and takes the same approve or answer. Only when the row's
+ * `cardRead` names that same card (appendix: checked, never followed as an address). Null for every other row.
+ */
+export function cardPageFor(row) {
+  if (!row || row.source !== 'workBoard' || !row.action || typeof row.action !== 'object') return null;
+  const a = row.action;
+  const id = a.kind === 'answer' && typeof a.cardId === 'string' && CARD_ID.test(a.cardId) ? a.cardId
+    : a.kind === 'approval' && typeof a.requestId === 'string' ? (CARD_APPROVAL.exec(a.requestId) || [])[1] || null : null;
+  if (!id || !row.detail || row.detail.cardRead !== `/work-board/cards/${id}`) return null;
+  return `#/work/board?card=${encodeURIComponent(id)}`;
+}
+
+/**
+ * The words that let the owner match a sign-in prompt on their phone to this row (needs-you-owner-source-adapters §7):
+ * "<account> on <machine>", quoted from the row's typed detail. Null for every other row or a detail without both names.
+ */
+export function signInMatchLine(row) {
+  if (!row || row.presentation !== 'subscription-signin-phone' || !row.detail || typeof row.detail !== 'object') return null;
+  const { account, machine } = row.detail;
+  if (typeof account !== 'string' || !account.trim() || typeof machine !== 'string' || !machine.trim()) return null;
+  return `${account.trim()} on ${machine.trim()}`;
+}
+
+/**
+ * Rows the strip can draw: legacy rows, in-place rows this device can finish, and card rows it cannot sign, drawn as a
+ * link to the card's own page. Nothing that reaches the list is reduced to a count here when its card can be opened.
+ */
+export function drawableStrictRows(rows, adapters = {}) {
+  const out = [];
+  for (const row of rows) {
+    if (isLegacyRow(row) || canRenderStrictAction(row, adapters)) { out.push(row); continue; }
+    const href = cardPageFor(row);
+    if (href) out.push({ ...row, legacy: true, parser: LEGACY_PARSER, action: { kind: 'href', href } });
+  }
+  return out;
 }
 
 export function canRenderStrictAction(row, adapters = {}) {

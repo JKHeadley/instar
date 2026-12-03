@@ -13,9 +13,13 @@
  *     keep the entry with the later `lastSeen` (the fresher view), but a
  *     `revoked` status on EITHER side is sticky (a revocation must not be
  *     resurrected by a stale active entry).
- *   - lease: the higher `epoch` wins (epoch is the fencing authority clock).
- *     A same-epoch tie is broken deterministically by signature-byte lexical
- *     order, so both machines compute the identical winner without coordination.
+ *   - lease: one total order over records (docs/specs/lease-git-off-event-loop.md §2.2):
+ *     epoch, then holder (machine id, lexically), then nonce, then signature bytes.
+ *     The higher epoch wins (epoch is the fencing authority clock). Within one holder
+ *     at one epoch the higher nonce wins: nonces rise strictly per holder and are
+ *     signed, so that is the latest re-sign, even a deliberately shortened window or
+ *     a tombstone. Signature bytes alone could keep an older re-sign. A total order
+ *     means any number of replicas merging in any order keep the same record.
  *   - version: max of the two (forward-compatible).
  *
  * Pure + deterministic: mergeRegistry(a,b) === mergeRegistry(b,a) for the
@@ -51,13 +55,22 @@ function mergeEntry(a: MachineRegistryEntry, b: MachineRegistryEntry): MachineRe
   return (a.syncSequence ?? 0) >= (b.syncSequence ?? 0) ? a : b;
 }
 
-/** Pick the surviving lease. Higher epoch wins; tie → signature lexical order. */
-function mergeLease(a: LeaseRecord | undefined, b: LeaseRecord | undefined): LeaseRecord | undefined {
+/**
+ * Pick the surviving lease by one total order: epoch, then holder, then nonce, then signature.
+ * Same holder + same epoch → the higher nonce (the latest re-sign) wins. Different holders at one
+ * epoch should not happen (a contested tie moves to a higher epoch); the machine-id rule only has to
+ * make every replica keep the same record until then.
+ */
+export function mergeLease(a: LeaseRecord | undefined, b: LeaseRecord | undefined): LeaseRecord | undefined {
   if (!a) return b;
   if (!b) return a;
   if (a.epoch !== b.epoch) return a.epoch > b.epoch ? a : b;
-  // Same epoch — should be rare; break the tie deterministically so both
-  // machines converge on the identical lease without further coordination.
+  const ah = a.holder ?? '';
+  const bh = b.holder ?? '';
+  if (ah !== bh) return ah > bh ? a : b;
+  const an = typeof a.nonce === 'number' ? a.nonce : 0;
+  const bn = typeof b.nonce === 'number' ? b.nonce : 0;
+  if (an !== bn) return an > bn ? a : b;
   return (a.signature ?? '') >= (b.signature ?? '') ? a : b;
 }
 

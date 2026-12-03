@@ -1,0 +1,31 @@
+{
+  "version": 3,
+  "slug": "codex-update-preserve-project-hooks",
+  "sessionId": "fe25d1c8-71c3-4f02-9153-a3154ca280b7",
+  "timestamp": "2026-12-02T07:08:27.589Z",
+  "artifactPath": "upgrades/side-effects/codex-update-preserve-project-hooks.md",
+  "artifactSha256": "f6e57e1fc60d15489aec056c2771cbb11ecf7be172f149cbf4d73ccb1dc943fb",
+  "specPath": "docs/specs/codex-update-preserve-project-hooks.md",
+  "coveredFiles": [
+    "docs/specs/codex-update-preserve-project-hooks.eli16.md",
+    "docs/specs/codex-update-preserve-project-hooks.md",
+    "docs/specs/reports/codex-update-preserve-project-hooks-convergence.md",
+    "src/core/PostUpdateMigrator.ts",
+    "tests/e2e/signin-profile-guard-lifecycle.test.ts",
+    "tests/unit/PostUpdateMigrator-codexHooks.test.ts",
+    "upgrades/next/codex-update-preserve-project-hooks.md",
+    "upgrades/side-effects/codex-update-preserve-project-hooks.md"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "This is a fleet migration correction. Existing registration and trust state are preserved, and the installed older updater needs independent rehearsal before Studio activation.",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "toolchain": {
+    "convergence": {
+      "reportPath": "docs/specs/reports/codex-update-preserve-project-hooks-convergence.md",
+      "iterations": 4,
+      "verified": true
+    }
+  }
+}
