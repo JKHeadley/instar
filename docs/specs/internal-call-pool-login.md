@@ -2,7 +2,7 @@
 title: "The server's own Claude calls — prompt transport, environment, and a pool-managed login"
 slug: "internal-call-pool-login"
 author: "echo (Subscription Management)"
-status: "draft v5 (rounds 1-3 folded; under /spec-converge)"
+status: "draft v6 (rounds 1-3 folded; under /spec-converge)"
 parent-principle: "No Silent Degradation to Brittle Fallback"
 eli16-overview: "docs/specs/internal-call-pool-login.eli16.md"
 collaborators: "Engine (alert path, PR #4154), Identity (environment names, login order, isolation), Machine Stewardship (overrides to retire), Layered Summaries (FoldAudit proof)"
@@ -71,8 +71,11 @@ Both launch paths: `ClaudeCliIntelligenceProvider.evaluate` (both branches) and 
 - `describeExecFailure` already drops the command line from the thrown error
   (ClaudeCliIntelligenceProvider.ts:220-228). What still leaks is the stderr slice, which can echo
   the prompt. PR A classifies stdout and stderr inside the launcher (rate-limit, auth outcome,
-  other) and throws a fixed diagnostic: category and exit status, no child text. The rate-limit
-  classifier reads the raw streams before the throw, so it loses nothing.
+  other) and throws a fixed diagnostic: category and exit status, no child text. Rate limits are
+  classified downstream from the error (the breaker's `classifyRateLimit`,
+  CircuitBreakingIntelligenceProvider.ts:360; the router's `isRateLimitError`, IntelligenceRouter.ts:383;
+  `classifyLlmError`), so a rate limit is thrown as the existing `RateLimitError` with its retry-after
+  hint, and tests prove the breaker and the router still back off.
 - **No new size cap.** stdin removes the OS argv limit. A prompt larger than the old argv limit
   writes one signal-only log line with its size (no content); nothing is refused. Prompt size stays
   bounded by each caller's own input and the model's context limit; FoldAudit's is bounded
@@ -98,11 +101,12 @@ Both launch paths: `ClaudeCliIntelligenceProvider.evaluate` (both branches) and 
   preserve an operator's own `ANTHROPIC_BASE_URL` gateway set in the environment. Identity 8990d553
   decides it: the base URL is stripped from the inherited environment. A base URL the operator
   configured in Instar (`sessions.credentials.anthropic.baseUrl`) still reaches the child through
-  `applyClaudeChildAuth`, because it is a selected value, not an ambient one. PR B's boot log
-  names `ANTHROPIC_BASE_URL` (name only) when the server's environment carries it. Before PR B
-  merges, echo reads that from each machine (Laptop, Studio, M5, Mini, Mama) through the pool's
-  machine reads and, for any that has it, asks Stewardship to move it to the configured field; PR B
-  merges only after that is done or none has it.
+  `applyClaudeChildAuth`, because it is a selected value, not an ambient one. On every
+  agent, not just ours: when the server's environment carries `ANTHROPIC_BASE_URL` and no base URL is
+  configured, PR B raises one DegradationReporter notice to the agent (the variable's name only)
+  saying internal calls no longer use it, so the agent can set the configured field itself. Before PR
+  B merges, echo also checks our own machines (Laptop, Studio, M5, Mini, Mama) and asks Stewardship to
+  move any it finds.
 - **Never inherited** (test oracle, one test per name; the allowlist already drops them):
   `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, `CLAUDE_CODE_OAUTH_TOKEN`, `ANTHROPIC_BASE_URL`,
   `CLAUDE_CODE_USE_BEDROCK`, `CLAUDE_CODE_USE_VERTEX`, and ambient AWS/GCP credential and provider
@@ -122,15 +126,18 @@ Both launch paths: `ClaudeCliIntelligenceProvider.evaluate` (both branches) and 
 - **`oneShotCompletion`:** today its config reads `ANTHROPIC_API_KEY` from the server's environment
   (anthropic-headless config `configFromEnv`) and puts it back on the child when no oauth-token is
   configured. PR B stops that read in production: the credential comes only from what the caller
-  passes explicitly (the configured oauth-token). No caller is given an API key; a caller with no
+  passes explicitly (the configured oauth-token). Callers pass credentials explicitly. The one existing caller
+  that passes an API key, `ReloginLastResortProvider` (a key the operator stored in the vault under
+  its repair-specific name, ReloginLastResortProvider.ts:11-16, 198), is unchanged: storing it there
+  is that feature's existing consent, and it is not an internal-call path. Every other caller with no
   configured oauth-token runs with no credential and fails loudly through #4154. The PR lists every
   caller. A test with `ANTHROPIC_API_KEY` in the parent environment asserts it
   never reaches the child.
 - **Rollback lever:** `intelligence.childEnvAllowlist.enabled` (inline default true, read per call).
   Off widens plain non-FoldAudit calls back to today's environment copy **minus the never-inherited
   names, which are always stripped**; FoldAudit's resolver-managed environment (§2.2) does not depend
-  on it. It is changed through a narrow config validator for this one nested boolean, not by opening
-  `intelligence` to PATCH (which would expose routing settings).
+  on it. It is changed by extending the existing `intelligence` validator block (routes.ts:40429-40436,
+  today only `selfActionGovernor`) with this one boolean, not by opening `intelligence` wider.
 - Rollout evidence: variable names and auth mode per machine only, no values (Identity 51332853).
 
 ### 2. FoldAudit's login from the pool (PR C)
@@ -173,7 +180,12 @@ only, keep named approved proxy routing."
   name them. Otherwise PR C is audit-only and they lead the widening step. Not
   `attribution.component`, which any caller can write. A lint fails CI if the symbol is imported
   anywhere except the fold-audit wiring and `ClaudeCliIntelligenceProvider`.
-- **How FoldAudit launches:** the hardened reviewer launch with no tools (`--tools ''`,
+- **Breaker:** `NoEligibleLoginError` is thrown before the breaker admits the call, so it can neither
+  take the half-open probe slot nor close the breaker. A usage limit on a resolver-chosen account
+  cools that account (§3) and is thrown as an account-scoped error the breaker treats as neutral, so
+  one pool account's limit never sheds PromptGate on the inherited login, or the reverse.
+- **How FoldAudit launches:** the marker selects `buildClaudeReviewerArgs(model, undefined, true)`
+  (FoldAudit sets no `reviewerHardening` today, CCIP.ts:140), i.e. the hardened reviewer launch with no tools (`--tools ''`,
   `--strict-mcp-config`, empty scratch working folder), and it loads **no setting sources** (in
   place of today's `--setting-sources user`, ClaudeCliIntelligenceProvider.ts:100) plus
   `--settings '{"disableAllHooks":true}'`. A pool home's settings.json can carry hooks, an `env`
@@ -188,14 +200,19 @@ only, keep named approved proxy routing."
   fallback refusal works.
   **Build gate:** a real-CLI test with a fixture home whose settings.json carries a harmless hook
   that writes a marker file, an `env` entry and an `apiKeyHelper` that would each write their own
-  marker or change the billed identity, an enabled plugin, and a CLAUDE.md with a canary line. PR C
-  ships only if the call succeeds on the fixture's own login and every marker and canary is absent.
-  If the CLI loads any of them anyway, the resolver instead refuses a home whose settings carry
-  those keys (reason `home-settings-unsafe`), and PR C ships with that refusal and its test.
+  marker or change the billed identity, an enabled plugin, and a CLAUDE.md with a canary line. Each input (hook, `env`, `apiKeyHelper`, plugin,
+  CLAUDE.md) is tested on its own, each beside a positive control that proves the canary would show
+  if loaded. PR C ships only if the call succeeds on the fixture's own login and every canary is
+  absent. If an input still loads, the resolver refuses homes that carry that input
+  (`home-settings-unsafe`, detected from the file's presence, not only settings keys), and that
+  refusal must pass the same gate. If an input can be neither isolated nor reliably detected, PR C is
+  held and comes back with the finding.
 - **Order:**
-  1. a configured subscription oauth-token (cloud-key agents unchanged, with their configured base
-     URL);
-  2. `sessions.internalCallLogin.account`, a named pool account, if it passes the eligibility
+  1. a configured subscription oauth-token that `applyClaudeChildAuth` will actually inject (its
+     own switch, `sessions.claudeChildAuth.enabled`, on), with the configured base URL; with that
+     switch off this step is skipped, so a default login can never answer while the readback says
+     `key`;
+  2. `sessions.internalCallLoginAccount`, a named pool account, if it passes the eligibility
      predicate; absent means this step is skipped;
   3. `pickInternalCallAccount(accounts, 'claude-code')`;
   4. none: **the child is not started.**
@@ -213,7 +230,8 @@ only, keep named approved proxy routing."
   inherited home that is a usable pool account is already reachable, so a fallback would only add a
   way to use a login the pool does not vouch for. It is not built.
 - **When nothing qualifies:** the provider throws a typed `NoEligibleLoginError{reason}` before any
-  spawn. `auditHandoff` maps it to `{status:'no-judge', reason}` and the shadow runner records the
+  spawn. `auditHandoff` checks `instanceof NoEligibleLoginError` before its catch-all `invalid`
+  (foldAudit.ts:104) and maps it to `{status:'no-judge', reason}` and the shadow runner records the
   fold `aborted` with `no-judge: <reason>`; the fixed reasons (`no-usable-account`, `mac-locked`,
   `all-cooling-down`) are on the codes-only allowlist so they survive `foldShadowLog.codesOnly`. The
   fold is stopped, never passed unaudited. This is not sent through `reportClaudeCallOutcome`, whose
@@ -230,11 +248,13 @@ only, keep named approved proxy routing."
   reviewed change.
 - **Pick cost:** an in-memory read of the pool list per FoldAudit call (a few dozen a day per
   machine); no shadow placement row; no cache.
-- **Rollback lever:** `sessions.internalCallLogin.enabled` (inline default true, read per call,
-  same narrow validator). Off returns FoldAudit to today's login choice; its environment stays
-  stripped of the never-inherited names. `sessions.internalCallLogin.account` chooses which account
-  pays, so it joins `OPERATOR_ONLY_SESSION_KEYS` (routes.ts:3179). A named account this machine does
-  not hold falls to the pick with `skippedReason: named-not-local`.
+- **Rollback lever:** `sessions.internalCallLogin.enabled` (inline default true, read per call;
+  `sessions` is already PATCH-able). Off returns FoldAudit to today's login choice; its environment
+  stays stripped of the never-inherited names. The named account chooses which account pays, so it is
+  its own top-level key, `sessions.internalCallLoginAccount`, added to `OPERATOR_ONLY_SESSION_KEYS`
+  (routes.ts:3179). Keeping it out of the `internalCallLogin` object means a one-level PATCH of the
+  switch can never erase it. A named account this machine does not hold falls to the pick with
+  `skippedReason: named-not-local`.
 - Reviewer calls' login logic (`configureClaudeReviewerLogin`, `applyClaudeReviewerLogin`, where an
   inherited home wins) is unchanged; PR C adds a FoldAudit branch in the hardened launch
   (ClaudeCliIntelligenceProvider.ts:156) that calls `applyFoldAuditLogin` instead. No rename. PR B's
@@ -264,7 +284,10 @@ an approved inherited fallback (above).
 - **Steer first (in memory):** a FoldAudit call on a resolver-chosen account that comes back
   `no-auth`, `expired`, `rejected` or usage-limited puts that account in the resolver's cooldown
   for one poller interval (the poller's configured interval, default 15 min). The failing call is
-  not retried; that fold aborts as today and the next call picks the next eligible account. The
+  not retried; that fold aborts as today and the next call picks the next eligible account. Calls
+  already running on that account when the first failure lands may also fail; their repair requests
+  coalesce into the same re-read. The cooldown ends early when the pool confirms a repair (the
+  account's status or stored-credential fingerprint changes). The
   cooldown only steers this resolver and is lost on restart, which is safe (the worst case is one
   more failed call).
 - **Repair through the pool's existing paths, never on one call's word:**
@@ -280,8 +303,9 @@ an approved inherited fallback (above).
   - While `MachineLockStateReader` reads `locked` or `screensaver-or-display-sleep`, failures still
     cool the account but are not routed for repair and raise no notice (CoS eed2f5e2: never mark a
     locked Mac). `unknown` and `not-applicable` count as unlocked. Calls are not gated on the lock.
-- **Exhausted self-heal:** if the same account fails again after its cooldown ended and the pool
-  did not mark it (the CLI refuses a login the poller reads as fine), the resolver:
+- **Exhausted self-heal:** if a fresh attempt launched after the cooldown ended fails again on the
+  same account and the pool did not mark it (late failures from calls launched before or during the
+  cooldown never count) (the CLI refuses a login the poller reads as fine), the resolver:
   - reports once through `reportClaudeCallOutcome` with that config home and a FoldAudit-scoped
     impact field on `ClaudeCallContext`, so #4154's notice says "the fold check on one pool account"
     rather than "the server's safety checks are not running";
@@ -300,7 +324,7 @@ an approved inherited fallback (above).
 ### 4. Readback and retiring the stopgap
 - `GET /subscription-pool/internal-login`, behind the standard Bearer check, registered before
   `GET /subscription-pool/:id`. Per launch site, the last attempt: `{ source:
-  'key'|'named'|'pool'|'router-pool'|'inherited'|'none'|'unknown', accountId|null, configHome|null,
+  'key'|'named'|'pool'|'router-pool'|'inherited'|'none'|'unknown', accountId|null,
   outcome|null, at, skippedReason|null }`, plus per-source counts since `windowStart`: model-answered
   successes and auth failures. Rows are written from the attempt itself, including a refused one
   (`source: 'none'`, `outcome: null`, its reason), so a later pick never relabels an earlier result.
@@ -316,9 +340,11 @@ an approved inherited fallback (above).
   answers 200 even on a machine with no pool. An older peer answers through `/:id`: 404 shows
   `not-supported`, 503 shows `failed`. At most one request per peer is in flight; concurrent callers share
   it, so load is bounded by the peer count. A peer on an older version (404) shows
-  `not-supported`; a peer that doesn't answer shows `failed`. This machine drops `configHome` from every
-  peer row before answering, whatever the peer sent: config homes never cross machines
-  (SubscriptionPool.ts:15-20).
+  `not-supported`; a peer that doesn't answer shows `failed`. The route never serializes a config home
+  at all (rows carry the account id; the boot log line is the only local place a path appears), so
+  nothing path-shaped leaves a machine (SubscriptionPool.ts:15-20). Peer replies are checked for the
+  expected shape, so an older peer that happens to hold an account with id `internal-login` is not
+  misread.
 - One boot log line: `Internal-call login (FoldAudit): <source> <account|-> (<reason>)`.
 - CLAUDE.md: a Registry-First row in both template tables (templates.ts:1438, 1496) with a
   content-sniff marker and a Lookup-details entry, the `migrateClaudeMd` insertion and its test, and
@@ -346,11 +372,16 @@ dedicated fixture identity and keychain is preferred. No real-keychain access fr
   count), with the stopgap's `CLAUDE_CONFIG_DIR`, a signed-in fixture default home and
   `ANTHROPIC_API_KEY` all present in the parent; resolver throw → none; Codex's picker unchanged.
 - Unit (FoldAudit failure path): `NoEligibleLoginError` → `no-judge` → fold `aborted` with the
-  reason surviving `codesOnly`.
+  reason surviving `codesOnly`; it never takes the breaker's half-open slot or closes it; a pool
+  account's usage limit does not trip the shared breaker.
+- Unit (1A): a rate limit still reaches the breaker and router as `RateLimitError` with retry-after.
+- Unit (§3 batch): a late failure from a call launched before the cooldown never triggers the
+  repeat-failure notice; a pool-confirmed repair ends the cooldown early.
 - Unit (marker): `attribution.component: 'FoldAudit'` without the symbol is not resolved; the symbol
   survives the router's spreads; the lint rejects an import outside the allowed files.
 - Unit (environment): FoldAudit's child lacks every never-inherited name with PR B absent and with
-  both switches off; configured base URL only on step 1, never with a pool home; a non-FoldAudit
+  both switches off; with `sessions.claudeChildAuth.enabled` off and a signed-in default home, step 1
+  is skipped (with and without an eligible pool account) and the readback never says `key`; configured base URL only on step 1, never with a pool home; a non-FoldAudit
   call keeps the inherited `CLAUDE_CONFIG_DIR`; proxy names pass only when already set;
   `oneShotCompletion` never forwards a parent `ANTHROPIC_API_KEY`; the configured-token branch with
   `sessions.claudeChildAuth.enabled` off.
@@ -367,8 +398,11 @@ dedicated fixture identity and keychain is preferred. No real-keychain access fr
 - Integration: readback rows written per attempt (including refused ones), persisted across a
   restart; a pool change between call and read does not relabel; `/cost`-style no-model completions
   are not counted; 401 without Bearer; 200 with no pool; `?scope=pool` shows `not-supported` (404)
-  and `failed` (503 or offline) peers and never a peer `configHome`; the narrow validator accepts
-  only the two booleans and refuses the named account without operator authority.
+  and `failed` (503 or offline) peers; neither the raw peer response nor the merged answer carries a
+  config home; an older peer's 200 for an account named `internal-login` is rejected by shape; the
+  extended `intelligence` validator accepts only the new boolean; a PATCH of
+  `sessions.internalCallLogin` leaves `sessions.internalCallLoginAccount` intact, and that key is
+  refused without operator authority.
 - E2E: a server with a pool and a signed-out default runs a FoldAudit call that succeeds on the pool
   home, and the readback says so; with no eligible account, no child starts and the fold aborts
   `no-judge: no-usable-account`.
@@ -458,7 +492,7 @@ fixed-limits:
     key.
 11. Rollback: two per-call switches with inline defaults, behind a narrow validator; the
     never-inherited names stay stripped when they are off. The named account is operator-only.
-12. Readback rows on disk, written from each attempt; peers without `configHome`.
+12. Readback rows on disk, written from each attempt; no config home is ever serialized.
 13. Stopgaps stay until the widening step meets §4; Stewardship arbitrates retirement.
 14. Widening: echo, spec by Wed 9 Dec 18:00 PT (CMT-2109).
 15. PR A: echo; date set with Layered Summaries' evaluation (§1A).
