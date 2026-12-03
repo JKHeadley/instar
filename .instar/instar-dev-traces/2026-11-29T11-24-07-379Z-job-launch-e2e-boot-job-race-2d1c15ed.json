@@ -1,0 +1,20 @@
+{
+  "version": 2,
+  "slug": "job-launch-e2e-boot-job-race",
+  "sessionId": "f3f2d02c-7855-468d-aefd-49787b274779",
+  "timestamp": "2026-11-29T11:24:07.379Z",
+  "artifactPath": "upgrades/side-effects/job-launch-e2e-boot-job-race.md",
+  "artifactSha256": "a6a8d4c2e6e2193523030261c91eaa1beb568eb7f307bdffc64f384b41fcf6d6",
+  "coveredFiles": [
+    "docs/specs/job-launch-e2e-boot-job-race.eli16.md",
+    "tests/e2e/job-launch-lifecycle.test.ts",
+    "upgrades/side-effects/job-launch-e2e-boot-job-race.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Test-only fixture fix for a flaky e2e (boot jobs held the test agent's two job slots); no runtime code; a revert fully undoes it",
+  "eli16Path": "docs/specs/job-launch-e2e-boot-job-race.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/job-launch-e2e-boot-job-race.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

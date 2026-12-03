@@ -1,0 +1,105 @@
+{
+  "ts": "2026-12-02T22:35:32.275Z",
+  "slug": "emergency-stop-model-intent",
+  "headCommit": "8ee00606a87569b6a821c632218843ddde1bef1c",
+  "suggestedTier": 2,
+  "declaredTier": 2,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 2,
+  "loc": 41,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/core/SqliteRegistry.ts",
+      "src/messaging/EmergencyStopOutcomeStore.ts"
+    ],
+    "addedLines": 26,
+    "deletedLines": 15
+  },
+  "causalAutopsy": null,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "The SQLite lifecycle repair only registers an active connection for shutdown. The stop remains a one-shot user-driven action.",
+    "prNumber": 4206,
+    "component": "TelegramEmergencyStop"
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "The emergency-stop record can hold SQLite open across Telegram receipt delivery. Independent review covers its shutdown lifecycle and the shared registry’s reentrancy contract.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-02T22-25-38-526Z-emergency-stop-model-intent-920f10f5.json",
+      "hash": "bbaa05728d2f92f6a019bec2d88637b3cb9da813",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/emergency-stop-model-intent.md",
+      "hash": "ed7726c52a7c3214b67e51f16a9bcdd7fb1eee84",
+      "stagedHash": "ed7726c52a7c3214b67e51f16a9bcdd7fb1eee84"
+    },
+    "spec": {
+      "path": "docs/specs/emergency-stop-model-intent.md",
+      "hash": "9dd77ea6c587f5cb266b737c3c18d24a77805c1e",
+      "stagedHash": "9dd77ea6c587f5cb266b737c3c18d24a77805c1e",
+      "staged": false,
+      "convergenceReport": {
+        "path": "docs/specs/reports/emergency-stop-model-intent-convergence.md",
+        "stagedHash": "67f5705f57eac61ae955fdbf87498b87c9275e9c"
+      }
+    },
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 183
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 237
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 207
+      },
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": {
+        "present": true,
+        "chars": 765
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 211
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 495
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 216
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/core/SqliteRegistry.ts",
+        "added": 9,
+        "deleted": 7,
+        "baseBlob": "f5f2b8b7f0619f77c05109a092cb1c5341ec39e6",
+        "stagedBlob": "0c30515cee843f506431133b477c54b7f55c1797"
+      },
+      {
+        "path": "src/messaging/EmergencyStopOutcomeStore.ts",
+        "added": 17,
+        "deleted": 8,
+        "baseBlob": "2f6f13626a4931c7bd063b24a868a19c2b2ba526",
+        "stagedBlob": "346fe1cba046bf467146f0856810aa74e868fdbe"
+      }
+    ]
+  }
+}

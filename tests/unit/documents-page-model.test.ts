@@ -211,7 +211,15 @@ describe('links, location and words', () => {
     expect(m.canSend(page)).toBe(false);
     page.comments.push({ key: 'c', mine: true, resolved: false, sent: false });
     expect(m.canSend(page)).toBe(true);
+    const batch = { batchId: '1795890000000-1aaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee', keys: 'same', messageSent: true };
+    expect(m.commentSendRetry(JSON.stringify(batch), 'same')).toEqual({ batch, unreadable: false });
+    expect(m.commentSendRetry(JSON.stringify(batch), 'new')).toEqual({ batch: null, unreadable: false });
+    expect(m.commentSendRetry('{', 'same')).toEqual({ batch: null, unreadable: true });
+    expect(m.commentSendRetry(null, 'same')).toEqual({ batch: null, unreadable: false });
     expect(m.unsentMine(page).map((c) => c.key)).toEqual(['c']);
+    expect(m.commentSendStatus(page)).toEqual({ count: 1, sent: false, words: '1 new comment' });
+    const confirmed = { ...page, comments: page.comments.map(c => c.key === 'c' ? { ...c, sent: true } : c) };
+    expect(m.commentSendStatus(confirmed)).toEqual({ count: 0, sent: true, words: '0 new comments' });
     expect(m.canSend({ ...page, primary: { sendPath: null, primaryRow: 'A:1' } })).toBe(false);
     // The conversation was removed (bug 3): Send is off even with a stale send path.
     expect(m.canSend({ ...page, primary: { ref: null, removed: true, sendPath: '/mobile/chat/7', primaryRow: 'A:1' } })).toBe(false);

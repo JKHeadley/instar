@@ -83,7 +83,7 @@ beforeEach(() => {
   tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tg-cj-seam-'));
   emitted = [];
   // Tokenless adapter: no polling, sendToTopic no-ops — but processUpdate runs.
-  adapter = new TelegramAdapter({ token: '' } as never, tmpDir);
+  adapter = new TelegramAdapter({ token: '', chatId: '-1001', ownerUserId: 4242 } as never, tmpDir);
 });
 
 afterEach(() => {

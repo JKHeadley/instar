@@ -22,6 +22,8 @@ import { BackupManager } from '../../src/core/BackupManager.js';
 const AUTH = 'feedback-drain-e2e-auth';
 const PIN = '481516';
 const INBOX_SECRET = 'feedback-drain-e2e-inbox-secret';
+// How long a background step may take on a loaded test machine before the test reads its result.
+const SETTLE_DEADLINE_MS = 30_000;
 const TOKEN_ENV = 'FEEDBACK_DRAIN_E2E_BLOB_TOKEN';
 
 describe('feedback factory drain — real production-adapter lifecycle', () => {
@@ -82,12 +84,15 @@ describe('feedback factory drain — real production-adapter lifecycle', () => {
     });
     await server.start();
     const app = server.getApp();
-    for (let attempt = 0; attempt < 100; attempt++) {
+    // Wait to a deadline, not a fixed poll count: on a loaded machine the six
+    // inbox drains can take far longer than 2 s (100 x 20 ms).
+    const inboxDeadline = Date.now() + SETTLE_DEADLINE_MS;
+    while (Date.now() < inboxDeadline) {
       const inbox = await request(app).get('/feedback-inbox/status').set({ Authorization: `Bearer ${AUTH}` });
       if (inbox.body?.drained >= 6) break;
-      await new Promise((resolve) => setTimeout(resolve, 20));
+      await new Promise((resolve) => setTimeout(resolve, 50));
     }
-  });
+  }, 90_000); // setup includes the inbox-drain settle wait above
 
   afterAll(async () => {
     await server.stop();
@@ -161,8 +166,9 @@ describe('feedback factory drain — real production-adapter lifecycle', () => {
     expect(tick.body).toMatchObject({ runId: expect.stringMatching(/^run:/), accepted: true });
 
     let status = await request(app).get('/feedback-factory/drain/status').set({ Authorization: `Bearer ${AUTH}` });
-    for (let attempt = 0; attempt < 100 && status.body?.drain?.work?.completed !== 1; attempt++) {
-      await new Promise((resolve) => setTimeout(resolve, 10));
+    const workDeadline = Date.now() + SETTLE_DEADLINE_MS;
+    while (Date.now() < workDeadline && status.body?.drain?.work?.completed !== 1) {
+      await new Promise((resolve) => setTimeout(resolve, 50));
       status = await request(app).get('/feedback-factory/drain/status').set({ Authorization: `Bearer ${AUTH}` });
     }
 
@@ -189,8 +195,9 @@ describe('feedback factory drain — real production-adapter lifecycle', () => {
     expect(repeated.every((response) => response.status === 202)).toBe(true);
     expect(repeated.every((response) => /^run:/.test(response.body.runId))).toBe(true);
     let repeatStatus = await request(app).get('/feedback-factory/drain/status').set({ Authorization: `Bearer ${AUTH}` });
-    for (let attempt = 0; attempt < 100 && ['accepted', 'running'].includes(repeatStatus.body?.lastRun?.state); attempt++) {
-      await new Promise((resolve) => setTimeout(resolve, 10));
+    const repeatDeadline = Date.now() + SETTLE_DEADLINE_MS;
+    while (Date.now() < repeatDeadline && ['accepted', 'running'].includes(repeatStatus.body?.lastRun?.state)) {
+      await new Promise((resolve) => setTimeout(resolve, 50));
       repeatStatus = await request(app).get('/feedback-factory/drain/status').set({ Authorization: `Bearer ${AUTH}` });
     }
     expect(tracker.list().filter((row) => row.feedbackWorkKey === artifact?.feedbackWorkKey)).toHaveLength(1);

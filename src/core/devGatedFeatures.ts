@@ -492,6 +492,12 @@ export const DEV_GATED_FEATURES: DevGatedFeature[] = [
     justification: 'Coordinates between the operator\'s OWN machines only — no external egress; when dark/single-machine the election returns "speak" unconditionally (byte-for-byte today\'s behavior) and never engages below 2 online machines; a verdict only WITHHOLDS a duplicate send (the safe direction), never fabricates one. No destructive action, no third-party spend. Operator directive 2026-06-13 topic 13481.',
   },
   {
+    name: 'deferRoleRestartOnSelfLapse',
+    configPath: 'multiMachine.deferRoleRestartOnSelfLapse',
+    description: 'Deferred role restart after a pure serving-lease self-lapse (docs/specs/lease-lapse-deferred-role-restart.md): the demote keeps every safety effect but skips the restart while the lease still names this machine and nobody else holds it, within a bounded paused-time budget.',
+    justification: 'Changes only WHEN this machine\'s own role restart happens after its own fence trips; the fence (holdsLease false) and the scheduler pause are unchanged, so no authority is granted. Refused whenever any awake-boot actor lacks a live role gate; a verified takeover, relinquish or exhausted budget restarts as today; an explicit false restores the shipped path byte for byte. No external egress, no spend. Approved by the Chief of Staff 2026-11-28 (e28792e5).',
+  },
+  {
     name: 'writeAdmission',
     configPath: 'multiMachine.writeAdmission.enabled',
     description: 'Standby-write reconciliation — ownership-scoped write admission + typed refusal (docs/specs/standby-write-reconciliation.md). Replaces the blanket lease-boolean standby guard with a per-domain, synchronous in-memory admission decision.',
@@ -895,6 +901,12 @@ export const DEV_GATED_FEATURES: DevGatedFeature[] = [
     configPath: 'monitoring.tmuxResilience.inFlightMarker.enabled',
     description: 'tmux Event-Loop Resilience (B) — the in-flight-sync-op marker that lets SleepWakeDetector tell a ~0-CPU synchronous tmux/tunnel block apart from a real OS sleep (the block burns ~0 CPU so the CPU check can\'t see it).',
     justification: 'Signal-only — it changes ONLY the stall-vs-wake classification of a drift, never blocks/rewrites a message and never takes a destructive action. Both-directions-safe via the 2× per-call-timeout TTL self-heal: a leaked marker is auto-reset so a real multi-minute sleep that began mid-op re-classifies as a wake once the TTL expires, and the observable staleMarker counter surfaces any self-heal. Every read fails closed (a marker-read error is treated as not-in-flight). No egress, no spend, no destructive action.',
+  },
+  {
+    name: 'blockingDiagnosis',
+    configPath: 'monitoring.blockingDiagnosis',
+    description: 'Freeze diagnosis (lease-git-off-event-loop §2.1) — records completed synchronous git and tmux calls and logs, next to SleepWakeDetector\'s unchanged verdict, how much of a gap overlapped them and which callers they were.',
+    justification: 'Signal-only and log-only: it never changes a sleep/stall verdict, wake recovery, the in-flight marker, its mirror or the supervisor. Off on the fleet until the 2026-12-15 review; when off every entry point is a no-op. Bounded memory (per-caller totals over a fixed set of call sites plus a 256-entry ring reset every detector tick). No egress, no spend, no destructive action.',
   },
   {
     name: 'tmuxResilienceLatencyGuard',

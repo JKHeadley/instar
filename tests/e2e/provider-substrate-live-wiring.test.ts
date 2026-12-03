@@ -47,12 +47,18 @@ import {
   type RegisterAnthropicAdaptersResult,
 } from '../../src/providers/bootRegistration.js';
 import { buildIntelligenceProvider } from '../../src/core/intelligenceProviderFactory.js';
+import { getHostSpawnSemaphore, _resetHostSpawnSemaphoreForTest } from '../../src/core/hostSpawnSemaphore.js';
+import { __resetLlmCircuitBreakerSingleton } from '../../src/core/LlmCircuitBreaker.js';
 import { CapabilityFlag } from '../../src/providers/capabilities.js';
 import { createMockSessionManager } from '../helpers/setup.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
+import { getHostSpawnSemaphore, _resetHostSpawnSemaphoreForTest } from '../../src/core/hostSpawnSemaphore.js';
+import { _resetSpawnPollersForTest } from '../../src/core/SpawnCapIntelligenceProvider.js';
+import { __resetLlmCircuitBreakerSingleton } from '../../src/core/LlmCircuitBreaker.js';
 
 describe('Provider-substrate live wiring E2E', () => {
   let tmpDir: string;
+  let homeSpy: { mockRestore(): void };
   let stateDir: string;
   let server: AgentServer;
   let app: ReturnType<AgentServer['getApp']>;
@@ -61,6 +67,12 @@ describe('Provider-substrate live wiring E2E', () => {
 
   beforeAll(async () => {
     tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'provider-wiring-e2e-'));
+    homeSpy = vi.spyOn(os, 'homedir').mockReturnValue(tmpDir);
+    _resetHostSpawnSemaphoreForTest();
+    _resetSpawnPollersForTest();
+    __resetLlmCircuitBreakerSingleton();
+    expect(getHostSpawnSemaphore().status().holdersPath)
+      .toBe(path.join(tmpDir, '.instar', 'host-spawn-holders.json'));
     stateDir = path.join(tmpDir, '.instar');
     fs.mkdirSync(path.join(stateDir, 'state', 'sessions'), { recursive: true });
     fs.mkdirSync(path.join(stateDir, 'state', 'jobs'), { recursive: true });
@@ -108,10 +120,17 @@ describe('Provider-substrate live wiring E2E', () => {
   });
 
   afterAll(async () => {
-    await server.stop();
-    await registry.unregister('anthropic-headless' as never);
-    await registry.unregister('anthropic-interactive-pool' as never);
-    SafeFsExecutor.safeRmSync(tmpDir, { recursive: true, force: true, operation: 'tests/e2e/provider-substrate-live-wiring.test.ts:cleanup' });
+    try {
+      await server?.stop();
+      await registry.unregister('anthropic-headless' as never);
+      await registry.unregister('anthropic-interactive-pool' as never);
+    } finally {
+      _resetHostSpawnSemaphoreForTest();
+      _resetSpawnPollersForTest();
+      __resetLlmCircuitBreakerSingleton();
+      homeSpy?.mockRestore();
+      SafeFsExecutor.safeRmSync(tmpDir, { recursive: true, force: true, operation: 'tests/e2e/provider-substrate-live-wiring.test.ts:cleanup' });
+    }
   });
 
   const auth = () => ({ Authorization: `Bearer ${AUTH_TOKEN}` });
@@ -175,7 +194,22 @@ describe('Provider-substrate live wiring E2E', () => {
     (poolAdapter as { primitive: unknown }).primitive = (cap: CapabilityFlag) =>
       cap === CapabilityFlag.OneShotCompletion ? fakeOneShot : originalPrimitive(cap);
 
+    // evaluate() runs through the real host-wide spawn-cap funnel. The default holders file
+    // (~/.instar/host-spawn-holders.json) is shared with the live agent on this machine, whose
+    // helpers can hold every slot and time this case out ("LLM spawn capacity unavailable
+    // (acquire-timeout) after 5028ms"; Studio verifier journal, 24 Nov to 29 Nov 2026 UTC, seven
+    // times in the last three days), whatever the change under test contains. Give the case a
+    // holders file of its own (and, once the shared host cap lands, its caps file, which sits
+    // beside the holders file under the same home), as #4064 did for
+    // the Codex account-room test and the gemini-cli alive test did after it. The funnel itself
+    // still runs; only the shared file is replaced.
+    const capHome = fs.mkdtempSync(path.join(os.tmpdir(), 'provider-wiring-spawncap-'));
+    const homedirSpy = vi.spyOn(os, 'homedir').mockReturnValue(capHome);
+    _resetHostSpawnSemaphoreForTest();
+    __resetLlmCircuitBreakerSingleton(); // the OUTER funnel is a process singleton too
+
     try {
+      expect(getHostSpawnSemaphore().status().holdersPath).toBe(path.join(capHome, '.instar', 'host-spawn-holders.json'));
       const provider = buildIntelligenceProvider({
         framework: 'claude-code',
         binaryPath: '/usr/bin/echo',
@@ -190,6 +224,10 @@ describe('Provider-substrate live wiring E2E', () => {
         .toBe('served-by-pool');
     } finally {
       (poolAdapter as { primitive: unknown }).primitive = originalPrimitive;
+      homedirSpy.mockRestore();
+      _resetHostSpawnSemaphoreForTest();
+      __resetLlmCircuitBreakerSingleton();
+      SafeFsExecutor.safeRmSync(capHome, { recursive: true, force: true, operation: 'tests/e2e/provider-substrate-live-wiring.test.ts:spawncap-home' });
     }
   });
 

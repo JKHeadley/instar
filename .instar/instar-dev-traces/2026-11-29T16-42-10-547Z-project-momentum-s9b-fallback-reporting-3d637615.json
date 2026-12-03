@@ -1,0 +1,19 @@
+{
+  "version": 2,
+  "slug": "project-momentum-s9b-fallback-reporting",
+  "sessionId": "8ba38e53-972b-4fe0-afcf-e8782388ec78",
+  "timestamp": "2026-11-29T16:42:10.547Z",
+  "artifactPath": "upgrades/side-effects/project-momentum-s9b-fallback-reporting.md",
+  "artifactSha256": "ec177ec2d305e361fc0c0b5f6ed706626f3f127ba21133b8936ed6c0cdb612f3",
+  "specPath": "docs/specs/project-momentum-registry-additions.md",
+  "coveredFiles": [
+    "src/commands/server.ts",
+    "src/data/feature-ladders.json",
+    "src/server/projectMomentumRuntime.ts",
+    "tests/unit/project-momentum-wiring.test.ts",
+    "upgrades/side-effects/project-momentum-s9b-fallback-reporting.md"
+  ],
+  "phase": "complete",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

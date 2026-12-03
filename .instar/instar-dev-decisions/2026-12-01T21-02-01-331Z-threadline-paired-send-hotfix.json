@@ -1,0 +1,110 @@
+{
+  "ts": "2026-12-01T21:02:01.331Z",
+  "slug": "threadline-paired-send-hotfix",
+  "headCommit": "5fbd7b7f0d3ffee7473a3af8f12fde54dc19b314",
+  "suggestedTier": 2,
+  "declaredTier": 2,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 6,
+  "loc": 100,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/server.ts",
+      "src/core/trustJourney/TrustJourneyRuntime.ts",
+      "src/data/awareness/threadline-paired-send-hotfix.md",
+      "src/data/effect-kinds.ts",
+      "src/server/routes.ts",
+      "src/threadline/StandingPeerSend.ts"
+    ],
+    "addedLines": 69,
+    "deletedLines": 31
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Default availability changes for standalone agents. Pooled admission requires a distinct governed owner decision disclosing stale permission risk.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-01T20-58-33-854Z-threadline-paired-send-hotfix-cbd162a3.json",
+      "hash": "8210c2d3d80ed4fbb9e6869dd8328a86fc8da921",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/threadline-paired-send-hotfix.md",
+      "hash": "d09ce4fe2a1d31f70bb92b9d13a47923b106d982",
+      "stagedHash": "d09ce4fe2a1d31f70bb92b9d13a47923b106d982"
+    },
+    "spec": {
+      "path": "docs/specs/threadline-paired-send-hotfix.md",
+      "hash": "e07fea1dbd0ebfc4c13ad61a4617707141e9915f",
+      "stagedHash": "e07fea1dbd0ebfc4c13ad61a4617707141e9915f",
+      "staged": true,
+      "convergenceReport": {
+        "path": "docs/specs/reports/threadline-paired-send-hotfix-convergence.md",
+        "stagedHash": "f6614fcd124c98bbaea34301e428a3dcad770546"
+      }
+    },
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing"
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/commands/server.ts",
+        "added": 22,
+        "deleted": 5,
+        "baseBlob": "f50029111e23b88da9e0b2e383bcec101702fc1d",
+        "stagedBlob": "461e5af239a243abafb34a9a1fa04c2e205e8780"
+      },
+      {
+        "path": "src/core/trustJourney/TrustJourneyRuntime.ts",
+        "added": 24,
+        "deleted": 15,
+        "baseBlob": "2b220e25fb8f2b21fadad034fe1372bf2c9ecd17",
+        "stagedBlob": "eb4173c15e6bc0def2e7e1a77aa869faa8bc95a6"
+      },
+      {
+        "path": "src/data/awareness/threadline-paired-send-hotfix.md",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "117aa7d98051bce73ba876344032ecedb2ef6d08",
+        "stagedBlob": "5ad5a5ebe351df632665b0920fa350c510783432"
+      },
+      {
+        "path": "src/data/effect-kinds.ts",
+        "added": 11,
+        "deleted": 9,
+        "baseBlob": "2cdd7e6b9adf2bcb94d987b86dcfe7606e2b361d",
+        "stagedBlob": "e8991808afc74563eb89c79d500bd1d7a4dbf4e2"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "7cbca520c838179b41e257cf3d88c5e37dcf33ea",
+        "stagedBlob": "00fcd7a2abfaccbf8bb307d227eb6b446fd384f9"
+      },
+      {
+        "path": "src/threadline/StandingPeerSend.ts",
+        "added": 10,
+        "deleted": 0,
+        "baseBlob": "3054bd3ab074b8e448e3287c4de8590a5ba22802",
+        "stagedBlob": "5af5ad51f1b8cdbb0bcf64a8d0812f2f4f75c8e7"
+      }
+    ]
+  }
+}

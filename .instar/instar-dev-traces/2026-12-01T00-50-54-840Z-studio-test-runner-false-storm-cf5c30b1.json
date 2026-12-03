@@ -1,0 +1,20 @@
+{
+  "version": 2,
+  "slug": "studio-test-runner-false-storm",
+  "sessionId": "ac0d3686-7701-44fe-b2cb-f35ce5304e51",
+  "timestamp": "2026-12-01T00:50:54.840Z",
+  "artifactPath": "upgrades/side-effects/studio-test-runner-false-storm.md",
+  "artifactSha256": "5edd2d073fd1a20c8f5dcf2e6a2b43aef0d34c16c704e8bfae0531d19e24cd33",
+  "coveredFiles": [
+    "src/core/hostTestRunnerSemaphore.ts",
+    "tests/setup/test-runner-semaphore.globalSetup.ts",
+    "tests/unit/host-test-runner-rendezvous-unwritable.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Records the completed independent review of the unchanged implementation.",
+  "eli16Path": "docs/eli16/studio-test-runner-false-storm.md",
+  "sideEffectsPath": "upgrades/side-effects/studio-test-runner-false-storm.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}
