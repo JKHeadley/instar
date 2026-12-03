@@ -18,5 +18,10 @@
   "eli16Path": "docs/specs/one-decision-card-burn-notice-no-stop.eli16.md",
   "sideEffectsPath": "upgrades/side-effects/one-decision-card-burn-notice-no-stop.md",
   "secondPass": "not-required",
-  "reviewerConcurred": null
+  "reviewerConcurred": null,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "text-only change; the runbook's existing one-shot notice on throttle install is unchanged in when it fires; only its last sentence is removed"
+  }
 }
