@@ -1,0 +1,109 @@
+{
+  "ts": "2026-11-30T15:06:43.152Z",
+  "slug": "needs-you-owner-core-filter",
+  "headCommit": "d1361d54c0a38e26292a44d6446d644b86a8ed45",
+  "suggestedTier": 1,
+  "declaredTier": 2,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 1,
+  "loc": 6,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/server/ownerNeedsSources.ts"
+    ],
+    "addedLines": 5,
+    "deletedLines": 1
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Needs-you owner projection across every client contract plus a replicated work-card fold rule; approved Tier 2 spec piece 1 (Design Standards rulings)",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-11-30T15-05-26-878Z-needs-you-owner-core-filter-b4008482.json",
+      "hash": "3370922f4519f78214d67e60cc6d20699ef44aaf",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/needs-you-owner-core-filter.md",
+      "hash": "6297a0e8ffcce1478292857ff1b7358708a97146",
+      "stagedHash": "6297a0e8ffcce1478292857ff1b7358708a97146"
+    },
+    "spec": {
+      "path": "docs/specs/needs-you-owner-source-adapters.md",
+      "hash": "573166cdfa0adfaba263fb36dc20bcc317f239b4",
+      "stagedHash": "573166cdfa0adfaba263fb36dc20bcc317f239b4",
+      "staged": false,
+      "convergenceReport": {
+        "path": "docs/specs/reports/needs-you-owner-source-adapters-convergence.md",
+        "stagedHash": "76ff91c90e57720bb3e74b7a06a0b1f649c1ec99"
+      }
+    },
+    "template": "a33b7e354c2b936bb350305efddc4de1f6e1d658",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 1196
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 622
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 452
+      },
+      "4. Signal vs authority compliance": {
+        "present": true,
+        "chars": 496
+      },
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 255
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 1358
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 774
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 617
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 503
+      },
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 525
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 1521
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 5573
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/server/ownerNeedsSources.ts",
+        "added": 5,
+        "deleted": 1,
+        "baseBlob": "343205f8a141de4a1b2b9cc89a8c90ada36a7e0e",
+        "stagedBlob": "56969fb37bef02987c7e4504847fbd51fc94954d"
+      }
+    ]
+  }
+}

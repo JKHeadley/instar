@@ -154,6 +154,12 @@ export interface RestartDeferralState {
   targetVersion: string;
   /** A manual apply keeps its window bypass through hold retries and process restarts. */
   bypassWindow?: boolean;
+  /**
+   * test-machine-version-self-heal B2: a Line Steward restart keeps holds and the cascade dampener but
+   * bypasses the restart window and the same-version cooldown; the flag survives hold retries and a
+   * process restart like `bypassWindow` does.
+   */
+  stewardRestart?: boolean;
   firstDeferredAt: string;
   reason: string;
   currentBlockers: string[];
@@ -860,11 +866,65 @@ export class AutoUpdater {
   }
 
   /**
+   * Install exactly `version` and request the planned restart (spec
+   * docs/specs/test-machine-version-self-heal.md B3 / A5, `POST /updates/apply-exact`).
+   * Owns `isApplying` (try-acquire: a contender gets `applier-busy`, never queues behind
+   * another install), the loop-breaker record and the restart handshake. Any pending restart
+   * deferral and its retry timer for a previous target are cancelled first, so no spurious boot
+   * onto the old target follows. The window is bypassed (a steward/job apply is deliberate);
+   * holds and the dampener are kept.
+   */
+  async applyExactVersion(version: string, opts: { reason: string; episodeId?: string; stewardRestart?: boolean }): Promise<
+    | { ok: true; previousVersion: string; newVersion: string; restartRequested: boolean }
+    | { ok: false; reason: 'applier-busy' | 'install-failed' | 'bad-version'; detail: string; previousVersion?: string }
+  > {
+    if (!/^\d+\.\d+\.\d+$/.test(version)) return { ok: false, reason: 'bad-version', detail: `not a release version: ${version.slice(0, 40)}` };
+    if (this.isApplying) return { ok: false, reason: 'applier-busy', detail: 'another install is in progress' };
+    this.isApplying = true;
+    this.updateActivationPendingSince = new Date().toISOString();
+    try {
+      // Cancel a deferral for a previous target and its in-memory retry timer.
+      if (this.restartDeferral?.active && this.restartDeferral.targetVersion !== version) {
+        console.log(`[AutoUpdater] apply-exact (${opts.reason}): cancelling the deferred restart to v${this.restartDeferral.targetVersion} in favour of v${version}`);
+        this.clearRestartDeferral();
+        this.deferralLifecycleGeneration += 1;
+      }
+      console.log(`[AutoUpdater] Applying exact version v${version} (${opts.reason}${opts.episodeId ? `, episode ${opts.episodeId}` : ''})...`);
+      const result = await this.updateChecker.installExactVersion(version);
+      if (!result.success) {
+        this.isApplying = false;
+        this.updateActivationPendingSince = null;
+        this.lastError = result.message;
+        this.saveState();
+        return { ok: false, reason: 'install-failed', detail: result.message, previousVersion: result.previousVersion };
+      }
+      this.lastApply = new Date().toISOString();
+      this.lastAppliedVersion = version;
+      this.pendingUpdate = null;
+      this.pendingUpdateDetectedAt = null;
+      this.coalescingUntil = null;
+      this.saveState();
+      this.isApplying = false;
+      const requestedBefore = this.lastRestartRequestedAt;
+      // A steward apply keeps holds + dampener and bypasses window + same-version cooldown; a job/manual apply bypasses the window as before.
+      await this.gatedRestart(version, opts.stewardRestart !== true, false, opts.stewardRestart === true);
+      // True only when THIS call requested the restart (not when the same-version cooldown or a hold declined it).
+      return { ok: true, previousVersion: result.previousVersion, newVersion: version, restartRequested: this.lastRestartRequestedVersion === version && this.lastRestartRequestedAt !== requestedBefore };
+    } catch (err) { // @silent-fallback-ok: not a silent fallback: the failure goes back to the caller as {ok:false, reason, detail} (the line steward records it as a failed repair rung) and into lastError/state
+      this.isApplying = false;
+      this.updateActivationPendingSince = null;
+      this.lastError = err instanceof Error ? err.message : String(err);
+      this.saveState();
+      return { ok: false, reason: 'install-failed', detail: this.lastError };
+    }
+  }
+
+  /**
    * Attempt restart with session-aware gating.
    * If sessions are active, defers and retries on a timer.
    * After max deferral, restarts regardless with warnings.
    */
-  private async gatedRestart(newVersion: string, bypassWindow = false, bypassHolds = false): Promise<void> {
+  private async gatedRestart(newVersion: string, bypassWindow = false, bypassHolds = false, stewardRestart = false): Promise<void> {
     // Fence new verifier starts while this attempt decides whether to restart.
     // A durable deferral releases this short fence; its own pause rule then
     // governs the wait until the next retry begins.
@@ -874,7 +934,9 @@ export class AutoUpdater {
     // within the last 30 minutes, don't restart again. This is the safety net
     // for binary path mismatches (npx cache, etc.) where the loop breaker in
     // tick() should catch the loop but the process keeps cycling.
-    if (this.lastRestartRequestedVersion === newVersion && this.lastRestartRequestedAt) {
+    // A Line Steward restart (test-machine-version-self-heal B2) re-requests the same version on purpose
+    // (install, lift, re-check), so the same-version cooldown does not apply to it; holds and the dampener do.
+    if (!stewardRestart && this.lastRestartRequestedVersion === newVersion && this.lastRestartRequestedAt) {
       const elapsed = Date.now() - new Date(this.lastRestartRequestedAt).getTime();
       const cooldownMs = 30 * 60_000; // 30 minutes
       if (elapsed < cooldownMs) {
@@ -941,6 +1003,7 @@ export class AutoUpdater {
         this.recordRestartDeferral({
           targetVersion: newVersion,
           bypassWindow,
+          stewardRestart,
           reason,
           currentBlockers: holds.map((h) => h.name),
           nextRetryAt: new Date(Date.now() + retryMs).toISOString(),
@@ -964,7 +1027,7 @@ export class AutoUpdater {
     // Primary-developer mode also skips the restart-window wait — always-latest
     // means no "wait until 02:00". The session gate is short-circuited inside
     // UpdateGate.canRestart (alwaysRestartImmediately), so the restart proceeds.
-    if (!bypassWindow && !this.config.restartImmediately && !this.isInRestartWindow()) {
+    if (!bypassWindow && !stewardRestart && !this.config.restartImmediately && !this.isInRestartWindow()) {
       const blockers = this.sessionManager
         ? this.gate.getBlockingSessions(this.sessionManager, this.sessionMonitor)
         : [];
@@ -975,6 +1038,7 @@ export class AutoUpdater {
         this.recordRestartDeferral({
           targetVersion: newVersion,
           bypassWindow,
+          stewardRestart,
           reason: `outside restart window (${this.config.restartWindow!.start}-${this.config.restartWindow!.end}); ${blockers.length} active session(s)`,
           currentBlockers: blockers,
           nextRetryAt: new Date(Date.now() + waitMs).toISOString(),
@@ -997,7 +1061,7 @@ export class AutoUpdater {
       this.lastRestartRequestedVersion = newVersion;
       this.saveState();
       await new Promise(r => setTimeout(r, 2000));
-      if (!(await this.requestRestart(newVersion, bypassHolds))) this.updateActivationPendingSince = null;
+      if (!(await this.commitRestart(newVersion, bypassHolds))) this.updateActivationPendingSince = null;
       return;
     }
 
@@ -1105,7 +1169,7 @@ export class AutoUpdater {
       this.saveState();
 
       await new Promise(r => setTimeout(r, 2000));
-      if (!(await this.requestRestart(newVersion, bypassHolds))) this.updateActivationPendingSince = null;
+      if (!(await this.commitRestart(newVersion, bypassHolds))) this.updateActivationPendingSince = null;
       return;
     }
 
@@ -1114,6 +1178,7 @@ export class AutoUpdater {
     this.recordRestartDeferral({
       targetVersion: newVersion,
       bypassWindow,
+      stewardRestart,
       reason: result.reason ?? 'active sessions',
       currentBlockers: result.blockingSessions ?? [],
       nextRetryAt: new Date(Date.now() + (result.retryInMs ?? 300_000)).toISOString(),
@@ -1244,7 +1309,8 @@ export class AutoUpdater {
    */
   private async retryDeferredRestart(targetVersion: string, generation: number): Promise<void> {
     try {
-      await this.gatedRestart(targetVersion, this.getActiveRestartDeferral(targetVersion)?.bypassWindow === true);
+      const active = this.getActiveRestartDeferral(targetVersion);
+      await this.gatedRestart(targetVersion, active?.bypassWindow === true, false, active?.stewardRestart === true);
     } catch (err) {
       this.lastError = err instanceof Error ? err.message : String(err);
       console.error(`[AutoUpdater] Deferred restart retry failed: ${this.lastError}`);
@@ -1254,6 +1320,7 @@ export class AutoUpdater {
       this.recordRestartDeferral({
         targetVersion,
         bypassWindow: deferral.bypassWindow,
+        stewardRestart: deferral.stewardRestart,
         reason: deferral.reason,
         currentBlockers: deferral.currentBlockers,
         nextRetryAt,
@@ -1384,6 +1451,35 @@ export class AutoUpdater {
    * a notice that a restart is needed. This is strictly better than attempting
    * self-restart, which can loop or leave the port bound.
    */
+  private restartCommittedListener: ((version: string) => void) | null = null;
+
+  /**
+   * test-machine-version-self-heal B4: a listener run immediately before the restart request is
+   * published (after holds, dampener and window have all passed), so a fence lift can happen
+   * inside the committed restart step. Synchronous and never allowed to throw into the restart.
+   */
+  setRestartCommittedListener(fn: ((version: string) => void) | null): void { this.restartCommittedListener = fn; }
+
+  private async commitRestart(newVersion: string, bypassHolds: boolean): Promise<boolean> {
+    try { this.restartCommittedListener?.(newVersion); } catch (err) {
+      console.warn(`[AutoUpdater] restart-committed listener failed (restart proceeds): ${err instanceof Error ? err.message : String(err)}`);
+    }
+    return this.requestRestart(newVersion, bypassHolds);
+  }
+
+  /**
+   * A planned server-only restart with the Line Steward's reason and no install (test-machine-version-self-heal
+   * B4, the fence-only repair and the re-request after a lift). Holds and the dampener apply; the window and the
+   * same-version cooldown do not. Reports whether the request was published now or durably deferred.
+   */
+  async requestStewardRestart(version: string, opts: { reason: string; episodeId: string }): Promise<{ requested: boolean; deferred: boolean }> {
+    const before = this.lastRestartRequestedAt;
+    console.log(`[AutoUpdater] Steward restart requested (${opts.reason}, episode ${opts.episodeId}) for v${version}`);
+    await this.gatedRestart(version, false, false, true);
+    const requested = this.lastRestartRequestedAt !== before && this.lastRestartRequestedVersion === version;
+    return { requested, deferred: !requested && this.restartDeferral?.active === true && this.restartDeferral.targetVersion === version };
+  }
+
   private async requestRestart(newVersion: string, bypassHolds = false): Promise<boolean> {
     const previousVersion = this.updateChecker.getInstalledVersion();
     const flagPath = path.join(this.stateDir, 'state', 'restart-requested.json');
@@ -1547,6 +1643,7 @@ export class AutoUpdater {
   private recordRestartDeferral(input: {
     targetVersion: string;
     bypassWindow?: boolean;
+    stewardRestart?: boolean;
     reason: string;
     currentBlockers: string[];
     nextRetryAt: string | null;
@@ -1558,6 +1655,7 @@ export class AutoUpdater {
       active: true,
       targetVersion: input.targetVersion,
       ...(input.bypassWindow === true || existing?.bypassWindow === true ? { bypassWindow: true } : {}),
+      ...(input.stewardRestart === true || existing?.stewardRestart === true ? { stewardRestart: true } : {}),
       firstDeferredAt: existing?.firstDeferredAt ?? new Date().toISOString(),
       reason: input.reason,
       currentBlockers: input.currentBlockers,
@@ -1581,6 +1679,7 @@ export class AutoUpdater {
       active: true,
       targetVersion: data.targetVersion,
       ...(data.bypassWindow === true ? { bypassWindow: true } : {}),
+      ...(data.stewardRestart === true ? { stewardRestart: true } : {}),
       firstDeferredAt: typeof data.firstDeferredAt === 'string' ? data.firstDeferredAt : new Date().toISOString(),
       reason: data.reason,
       currentBlockers: Array.isArray(data.currentBlockers)

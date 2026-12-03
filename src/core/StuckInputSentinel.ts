@@ -625,6 +625,14 @@ export class StuckInputSentinel {
     // the session dies, silently (the 75,001-row loop). Give refusals the same
     // budget as the keypress ladder, then treat the ladder as spent so the
     // existing terminal path runs and the wedge is announced exactly once.
+    // A newer message is mid-submit on this pane (CMT-2537): its own Enter is
+    // about to land and will submit whatever is at the prompt. Nothing is wrong
+    // and nothing was refused for a lasting reason, so it spends no budget and
+    // writes no event; the next tick re-checks the pane. This cannot loop
+    // forever: a pane is busy only while real messages submit, and its queue
+    // is bounded (InjectionSequencer DEFAULT_PANE_QUEUE_DEPTH, ~15 s at most).
+    // Likewise while the server shuts down: nothing is wrong with the session.
+    if (outcome === 'refused' && (errMsg === 'injection-in-flight' || errMsg === 'shutting-down')) return;
     if (outcome === 'refused') {
       existing.consecutiveRefusals = (existing.consecutiveRefusals ?? 0) + 1;
       const firstRefusal = !existing.refusalLogged;

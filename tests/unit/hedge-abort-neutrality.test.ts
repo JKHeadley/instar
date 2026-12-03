@@ -13,7 +13,9 @@
 import { describe, it, expect } from 'vitest';
 import { HttpLeaseTransport, isAbortShapedError, type LeasePeer } from '../../src/core/HttpLeaseTransport.js';
 import { PeerEndpointResolver, type PeerEndpointResolverConfig } from '../../src/core/PeerEndpointResolver.js';
-import { signLeaseAck, type LeaseAck } from '../../src/server/machineAuth.js';
+import { signLeaseAck, type LeaseAck, sequenceRefusalMessage, MACHINE_AUTH_SEQUENCE_REFUSAL_HEADER, MACHINE_AUTH_LAST_SEEN_HEADER, __resetPeerFloors } from '../../src/server/machineAuth.js';
+import { sign } from '../../src/core/MachineIdentity.js';
+import crypto from 'node:crypto';
 import { generateSigningKeyPair } from '../../src/core/MachineIdentity.js';
 import type { LeaseRecord, MeshEndpoint } from '../../src/core/types.js';
 
@@ -61,7 +63,7 @@ function abortError(): Error {
  * when the hedge controller aborts it (the winner's finish()), 'refuse' rejects
  * immediately with a REAL network error.
  */
-function mkFetch(loserMode: 'hang-until-abort' | 'refuse', winnerMs = 40) {
+function mkFetch(loserMode: 'hang-until-abort' | 'refuse' | 'signed-refusal-then-hang', winnerMs = 40) {
   const calls: string[] = [];
   const fn = (async (url: string, init?: RequestInit) => {
     calls.push(String(url));
@@ -70,6 +72,14 @@ function mkFetch(loserMode: 'hang-until-abort' | 'refuse', winnerMs = 40) {
       return ackResponse(init);
     }
     // tailscale — the hedge loser
+    if (loserMode === 'signed-refusal-then-hang' && calls.filter((u) => u.includes('100.64.0.9')).length === 1) {
+      // anti-replay-sender-retry §2.6: a signed sequence refusal, so the loser retries inside its attempt.
+      const h = init?.headers as Record<string, string>;
+      const lastSeen = Number(h['X-Sequence']) + 1_000;
+      const msg = sequenceRefusalMessage({ receiverMachineId: PEER_ID, senderMachineId: 'm_self', refusedNonce: h['X-Nonce'],
+        bodyHash: crypto.createHash('sha256').update(String(init?.body)).digest('hex'), refusedSequence: Number(h['X-Sequence']), lastSeen });
+      return new Response('{}', { status: 403, headers: { [MACHINE_AUTH_SEQUENCE_REFUSAL_HEADER]: `${PEER_ID}.${sign(msg, peerKeys.privateKey)}`, [MACHINE_AUTH_LAST_SEEN_HEADER]: String(lastSeen) } });
+    }
     if (loserMode === 'refuse') throw Object.assign(new Error('connect ECONNREFUSED 100.64.0.9:4042'), { code: 'ECONNREFUSED' });
     return new Promise<Response>((_, reject) => {
       const signal = init?.signal as AbortSignal | undefined;
@@ -81,7 +91,7 @@ function mkFetch(loserMode: 'hang-until-abort' | 'refuse', winnerMs = 40) {
   return { fn, calls };
 }
 
-function mkHarness(loserMode: 'hang-until-abort' | 'refuse') {
+function mkHarness(loserMode: 'hang-until-abort' | 'refuse' | 'signed-refusal-then-hang') {
   const resolver = new PeerEndpointResolver({ config: resolverCfg() });
   // Cloudflare is last-known-good (sorts FIRST — endpoints[0], the hedge winner);
   // tailscale is the RECOVERING rope: it went dead, then one probe success cleared
@@ -147,5 +157,17 @@ describe('isAbortShapedError', () => {
     expect(isAbortShapedError(Object.assign(new Error('t'), { name: 'TimeoutError' }))).toBe(false);
     expect(isAbortShapedError(null)).toBe(false);
     expect(isAbortShapedError('AbortError')).toBe(false);
+  });
+  it('a loser whose retry is in flight when the winner lands is still recorded neutrally (anti-replay §2.6)', async () => {
+    __resetPeerFloors();
+    const h = mkHarness('signed-refusal-then-hang');
+    const before = h.resolver.healthOf(PEER_ID, 'tailscale')!;
+    expect(await h.transport.broadcast(mkLease(7))).toBe(true);
+    // The loser was refused, signed, and retried once; the winner then aborted the retry.
+    expect(h.calls.filter((u) => u.includes('100.64.0.9'))).toHaveLength(2);
+    const after = h.resolver.healthOf(PEER_ID, 'tailscale')!;
+    expect(after.recoveryStreak).toBe(before.recoveryStreak);
+    expect(after.consecutiveFailures).toBe(0);
+    expect(after.lastFailAt).toBe(before.lastFailAt);
   });
 });

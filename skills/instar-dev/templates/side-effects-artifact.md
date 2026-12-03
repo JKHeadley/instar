@@ -17,6 +17,11 @@
 **Date:** `[YYYY-MM-DD]`
 **Author:** `[agent or human name]`
 **Second-pass reviewer:** `[agent name, or "not required"]`
+**Change class:** `[the exact line the PR body will carry, drafted here before the second pass so the reviewer judges it — one of:]`
+`Change class: correction — corrects: <evidence> — surface: <what the user sees being fixed>`
+`Change class: capability — ladder: <dark: <key> | entry: <id> | not applicable: <reason>>`
+`Change class: no-behaviour-change — <reason>`
+`[docs/specs/fix-classification.md. Copy the chosen line verbatim into the PR body; safe-merge refuses a mismatch when this artifact is in the PR. A correction cannot change the switched-off set; if it adds or switches on a feature, it is a capability.]`
 
 ## Summary of the change
 
@@ -212,6 +217,8 @@ pool-wide question is answered by a proxied-on-read merged view." Not abstractio
 ---
 
 ## Second-pass review (if required)
+
+[The reviewer also answers: Is the declared change class right? If in doubt, ask for the `class-challenged` label.]
 
 **Reviewer:** [agent name]
 **Independent read of the artifact: [concur | concern]**

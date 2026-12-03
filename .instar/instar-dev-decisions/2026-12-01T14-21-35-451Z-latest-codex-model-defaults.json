@@ -1,0 +1,89 @@
+{
+  "ts": "2026-12-01T14:21:35.451Z",
+  "slug": "latest-codex-model-defaults",
+  "headCommit": "15a8e71a132280ddd264e35e5efb26946b104a74",
+  "suggestedTier": 2,
+  "declaredTier": 2,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 3,
+  "loc": 71,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/core/frameworkModelDefaults.ts",
+      "src/data/awareness/codex-model-defaults.md",
+      "src/server/routes.ts"
+    ],
+    "addedLines": 24,
+    "deletedLines": 47
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Preserve the operator-only configuration boundary while narrowing a new-launch model default and its lifecycle tests.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-01T14-19-54-968Z-latest-codex-model-defaults-4ec3fb14.json",
+      "hash": "0446a4ad38951f73696adae2e1042f65b61f14b8",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/latest-codex-model-defaults.md",
+      "hash": "5b98c55d9350fb0a6e804f49512496cef7450400",
+      "stagedHash": "5b98c55d9350fb0a6e804f49512496cef7450400"
+    },
+    "spec": {
+      "path": "docs/specs/latest-codex-model-defaults.md",
+      "hash": "6d0e3775137bc3d1574d0f9ffc1414ea54595f9e",
+      "stagedHash": "6d0e3775137bc3d1574d0f9ffc1414ea54595f9e",
+      "staged": true,
+      "convergenceReport": {
+        "path": "docs/specs/reports/latest-codex-model-defaults-convergence.md",
+        "stagedHash": "9b57d3699cdd626d8e90446387932f7e9aea3eac"
+      }
+    },
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": {
+        "present": true,
+        "chars": 337
+      },
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing"
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/core/frameworkModelDefaults.ts",
+        "added": 0,
+        "deleted": 8,
+        "baseBlob": "101d0db6c0fc23902bd844b6211c4a3656b67407",
+        "stagedBlob": "9b93677c1aaaf97f9e55b54957518a50887ddeb2"
+      },
+      {
+        "path": "src/data/awareness/codex-model-defaults.md",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "df54da6b8bf6f68e3ecc559a2b4f2474b3f11dbf",
+        "stagedBlob": "2f074aad03829dd205382896b0349e2261dd9b1c"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 23,
+        "deleted": 38,
+        "baseBlob": "e00ff7308c1d04d9f1213ca0297a31c950b61514",
+        "stagedBlob": "4a045e1a86403f1fbd12caf25f3dd7f443c104f5"
+      }
+    ]
+  }
+}

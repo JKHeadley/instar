@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { admitOwnerNeedsCard, ownerNeedsPresentation, type OwnerNeedsCandidate } from '../../src/core/OwnerNeedsCardAdmission.js';
+import { admitOwnerNeedsCard, ownerNeedsPresentation, OWNER_NEEDS_INSTRUCTION_TEMPLATES, type OwnerNeedsCandidate } from '../../src/core/OwnerNeedsCardAdmission.js';
 
 const approval = { kind: 'approval', requestId: 'approval-1' };
 const credential = { kind: 'credential', requestId: 'secret-1' };
@@ -31,12 +31,12 @@ describe('Owner Needs-you card admission', () => {
   });
 
   it('renders the reviewed phone update template in place', () => {
-    expect(admitOwnerNeedsCard({ ...owner, ownerAction: 'physical', actions: [{ kind: 'instructions', template: 'update-instar-phone' }] }))
+    expect(admitOwnerNeedsCard({ ...owner, ownerAction: 'physical', actions: [{ kind: 'instructions', template: 'update-instar-phone' }], verifiesCurrentOwnerRequest: () => true }))
       .toEqual({ disposition: 'show', ownerAction: 'physical', action: { kind: 'instructions', steps: [
         'Open TestFlight on your iPhone and select Instar.',
         'Tap Update if TestFlight offers an update. If you see Open, you already have the latest version available to you.',
         'Open Instar again.',
-      ] } });
+      ] }, template: 'update-instar-phone' });
   });
 
   it.each([undefined, 'physical', 'credential'] as const)('holds an approval with a missing or mismatched declaration (%s)', ownerAction => {
@@ -75,5 +75,46 @@ describe('Owner Needs-you card admission', () => {
   ])('rejects unsupported or externally routed actions', action => {
     expect(admitOwnerNeedsCard({ ...owner, actions: [action] }))
       .toEqual({ disposition: 'hold', reason: 'invalid-action' });
+  });
+
+  // needs-you-owner-source-adapters §3
+  const answer = { kind: 'answer', cardId: 'wc_ddb230fb7f79c504', questionId: 'wc:wc_ddb230fb7f79c504:q:abc', options: ['A', 'B'], titleHash: 'a'.repeat(64) };
+
+  it('admits a choice among a question\'s fixed options, re-checked against the live question', () => {
+    const verify = vi.fn(() => true);
+    expect(admitOwnerNeedsCard({ ...owner, actions: [answer], verifiesCurrentOwnerRequest: verify })).toEqual({ disposition: 'show', ownerAction: 'approve', action: answer });
+    expect(verify).toHaveBeenCalledWith(answer);
+    expect(admitOwnerNeedsCard({ ...owner, actions: [answer], verifiesCurrentOwnerRequest: () => false })).toEqual({ disposition: 'hold', reason: 'request-unavailable' });
+  });
+
+  it.each([
+    { ...answer, options: [] },
+    { ...answer, options: ['A', 'A'] },
+    { ...answer, options: ['A', ' A '] },
+    { ...answer, options: ['A', '  '] },
+    { ...answer, cardId: undefined },
+    { ...answer, cardId: 'not-a-card' },
+    { ...answer, titleHash: 'short' },
+    { ...answer, freeText: true },
+  ])('refuses an answer row without a card id or with empty, duplicate or blank options', action => {
+    expect(admitOwnerNeedsCard({ ...owner, actions: [action], verifiesCurrentOwnerRequest: () => true })).toEqual({ disposition: 'hold', reason: 'invalid-action' });
+  });
+
+  it('runs the source\'s verifier for instructions too, and renders only the closed template map', () => {
+    const signin = { kind: 'instructions', template: 'subscription-signin-phone' };
+    expect(admitOwnerNeedsCard({ ...owner, ownerAction: 'physical', actions: [signin] })).toEqual({ disposition: 'hold', reason: 'request-unavailable' });
+    expect(admitOwnerNeedsCard({ ...owner, ownerAction: 'physical', actions: [signin], verifiesCurrentOwnerRequest: () => { throw new Error('gone'); } }))
+      .toEqual({ disposition: 'hold', reason: 'source-unavailable' });
+    expect(admitOwnerNeedsCard({ ...owner, ownerAction: 'physical', actions: [signin], verifiesCurrentOwnerRequest: () => true }))
+      .toEqual({ disposition: 'show', ownerAction: 'physical', action: { kind: 'instructions', steps: [...OWNER_NEEDS_INSTRUCTION_TEMPLATES['subscription-signin-phone']] }, template: 'subscription-signin-phone' });
+    expect(Object.keys(OWNER_NEEDS_INSTRUCTION_TEMPLATES).sort()).toEqual(['subscription-signin-phone', 'update-instar-phone']);
+  });
+
+  it('has fixed copy for the new presentation keys, each tied to its action class', () => {
+    expect(ownerNeedsPresentation('code-owner-approval', 'approval')).toMatchObject({ key: 'code-owner-approval', title: 'Approve a change only you can approve' });
+    expect(ownerNeedsPresentation('work-card-approval', 'approval')).toMatchObject({ title: 'Approve a card before the agent starts' });
+    expect(ownerNeedsPresentation('work-card-question', 'answer')).toMatchObject({ title: 'Answer a question about your project' });
+    expect(ownerNeedsPresentation('work-card-question', 'approval')).toBeNull();
+    expect(ownerNeedsPresentation('subscription-signin-phone', 'instructions')).toMatchObject({ title: 'Approve the sign-in on your phone' });
   });
 });
