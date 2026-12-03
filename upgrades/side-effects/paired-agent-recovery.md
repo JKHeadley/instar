@@ -3,7 +3,7 @@
 **Slug:** paired-agent-recovery
 **Author:** Echo
 **Change class:**
-Change class: correction — corrects: unreadable trust can become empty writable authority, with stale credential decisions and misleading empty-fleet guidance — surface: existing trust manager, inbound refusal, pairing status and recovery instructions
+Change class: correction — corrects: observed: unreadable trust can become empty writable authority, with stale credential decisions and misleading empty-fleet guidance — surface: existing trust manager, inbound refusal, pairing status and recovery instructions
 
 ## Summary of the change
 
