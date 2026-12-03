@@ -132,6 +132,21 @@ Once the label resolved, two commit gates applied:
 
 The over-block, under-block, signal-vs-authority, multi-machine and rollback answers above are unchanged. Rollback is the same switch.
 
+## Second fix-up after Local Verify (third commit)
+
+Local Verify ran head 68c55cdf merged with main 7accfe19. Integration and e2e passed; 7 unit tests in six repository ratchets failed for one reason: `intent-alignment` became a `COMPONENT_CATEGORY` key in the first fix-up, and each LLM-component inventory must classify every key explicitly. No feature behaviour changes. Each classification was checked against the code:
+
+- Bench coverage: `{ pending: 'wave-3' }`, added to the pinned pending baseline. No bench task exists for these judges yet.
+- `untrustedInput: true`: the judges read the owner's message text, the agent's replies, and server reads whose summaries carry pull request, document, Needs-you, project and Work Board titles.
+- Injection exposure: `exposed(EXPOSED_ALL)`, which keeps it equal to the untrusted-input axis. The state prompt carries user text (the owner's quoted words), model text (the agent's replies) and server-read summaries.
+- Judges claims: `{ claimKind: 'completionClaim' }`. The state judge credits or refuses that an owner request is done, and `checkState` refuses `done` unless it cites a measured outcome read.
+- Parser contract: `{ pending: 'contract-wave-2' }`, added to the pinned pending baseline. Answers are parsed into closed vocabularies (ask kind, request state, a ranking permutation) and are checked by code floors in `IntentJudges.ts`, but no prompt-render contract test exists yet.
+- Provenance census: decision point `intent-alignment-judge`, `pending:backlog:decision-quality-enrolment`, content-bearing, added to the pinned pending baseline.
+
+The branch is then brought up to main with a merge commit, not a rebase. The one conflict was the `MeshCommand` union in `src/core/MeshRpc.ts`, where main added `ProfileTokenCheckCommand` and this branch added `IntentSourceKeyCommand`. Both are kept. The RBAC switch merged without conflict, with both cases present.
+
+Mini, bundle d7381186 (this fix merged with main c04cc962, tree c7d223aa), 2026-12-03 07:03-07:04 PT, 2 workers, nice 10: `judges-claims-classification-ratchet`, `llm-bench-coverage-ratchet`, `nature-routing-injection-exposure-ratchet` 25/25; `parser-contract-classification-ratchet`, `provenance-coverage-ratchet`, `untrusted-input-classification-ratchet` 73/73.
+
 ---
 
 ## Evidence pointers

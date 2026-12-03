@@ -29,6 +29,7 @@ const PENDING_BASELINE = [
   // (INSTAR-Bench v2 wave-2 authoring: 19 task batteries + 5 argued exemptions).
   'AttributionJudge', 'OrgPolicyJudge', 'AlignmentReviewer', 'CartographerSweep', 'ContextualEvaluator', 'DiscoveryEvaluator',
   'JobReflector', 'LLMConflictResolver', 'PipeSessionSpawner',
+  'intent-alignment', // User Intent Alignment judges (docs/specs/user-intent-alignment.md): bench task to author
   'PreCompactionFlush', 'RelationshipManager',
   // spec-approval-constitution-check (Echo Bugs topic 10000002750, 2026-11-15): the B24 Work Board card judge.
   // Low volume (agent card writes only); its verdict is graded by its route and contract tests until a
