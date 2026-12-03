@@ -1,0 +1,105 @@
+{
+  "ts": "2026-11-30T16:33:57.573Z",
+  "slug": "needs-you-grace",
+  "headCommit": "1207e3906fb61ee4d5c9eb93fe914a8b7a538e3e",
+  "suggestedTier": 2,
+  "declaredTier": 2,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 1,
+  "loc": 87,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/server/needsRoutes.ts"
+    ],
+    "addedLines": 78,
+    "deletedLines": 9
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Needs-you schema 2 keeps a failed source's last good rows as legacy rows for the schema 1 grace period, per the approved adapters spec; six Codex rounds, no blocking finding in the last two",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-11-30T16-33-34-250Z-needs-you-grace-8e9b77c6.json",
+      "hash": "27e85ca01f57444b1a0ffa11818a2d6b428c70b6",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/needs-you-grace.md",
+      "hash": "a09407973b1d7418ce67fe27a71ba921180c4daf",
+      "stagedHash": "a09407973b1d7418ce67fe27a71ba921180c4daf"
+    },
+    "spec": {
+      "path": "docs/specs/needs-you-owner-source-adapters.md",
+      "hash": "573166cdfa0adfaba263fb36dc20bcc317f239b4",
+      "stagedHash": "573166cdfa0adfaba263fb36dc20bcc317f239b4",
+      "staged": false,
+      "convergenceReport": {
+        "path": "docs/specs/reports/needs-you-owner-source-adapters-convergence.md",
+        "stagedHash": "76ff91c90e57720bb3e74b7a06a0b1f649c1ec99"
+      }
+    },
+    "template": "a33b7e354c2b936bb350305efddc4de1f6e1d658",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 418
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 676
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 261
+      },
+      "4. Signal vs authority compliance": {
+        "present": true,
+        "chars": 253
+      },
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 141
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 1540
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 443
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 350
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 109
+      },
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 92
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 2220
+      }
+    },
+    "secondPassStatus": "required-not-concurred",
+    "perFileLines": [
+      {
+        "path": "src/server/needsRoutes.ts",
+        "added": 78,
+        "deleted": 9,
+        "baseBlob": "fc714d60b73298b586f4206ad29244a81e75a08b",
+        "stagedBlob": "19c9f85c64a5f035995cb17336c7c2b03045082a"
+      }
+    ]
+  }
+}

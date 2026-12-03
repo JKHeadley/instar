@@ -86,6 +86,7 @@ import { mountMobilePhonesMessagesRoutes, MAX_PEERS as MAX_PHONE_PEERS } from '.
 import { mountMobilePermissionsRoutes, actionsState as mobileActionsState, isTrustApprovalEnabled } from './mobilePermissionsRoutes.js';
 import { createMobileTrustPort } from './mobileTrustApproval.js';
 import { registerWorkBoardRoutes, performOwnerTap, type WorkBoardRouteDeps } from './workBoardRoutes.js';
+import { projectQuestionRoute, projectQuestionReadRoute } from './chiefOfStaffQuestionRoute.js';
 import { answerPhoneCardCreate, phoneCardPrecheck } from './phoneWorkCards.js';
 import { telegramTopicKnown } from '../messaging/telegramTopicKnown.js';
 import { mountProjectsRoutes } from './workProjectsRoutes.js';
@@ -3519,7 +3520,7 @@ export function createRoutes(ctx: RouteContext): Router {
     notice: (why) => DegradationReporter.getInstance().report({ feature: 'NeedsYou.canary', primary: 'Show everything that needs the person in one list', fallback: 'Each page still shows its own needs; the list may be missing some.', reason: `The Needs-you canary missed twice: ${why}.`, impact: 'The Needs-you list on the console and the apps may be incomplete or failing.' }),
   });
   const ownerNeedsCandidate = ctx.ownerNeedsCandidate ?? (ctx.config.needsYou?.ownerAdmission?.enabled === true
-    ? createOwnerNeedsSourceProvider(ctx.trustAccountPath) : undefined);
+    ? createOwnerNeedsSourceProvider(ctx.trustAccountPath, () => ctx.workBoard?.()?.svc ?? null, () => ctx.subscriptionRelogin?.store ?? null) : undefined);
   // The legacy canary can't inject a typed owner action or negotiate the strict client contract.
   if (!ownerNeedsCandidate) {
     setTimeout(() => {
@@ -3529,6 +3530,9 @@ export function createRoutes(ctx: RouteContext): Router {
   }
   mountNeedsRoutes(router, {
     ownerCardCandidate: ownerNeedsCandidate,
+    // Schema 2 keeps pending owner-approved actions as typed legacy rows (needs-you-owner-source-adapters appendix).
+    pendingActionApprovals: () => ((ctx.config as { security?: { ownerApprovedActions?: { enabled?: boolean } } }).security?.ownerApprovedActions?.enabled === true
+      && ctx.ownerApprovedActionPending ? ctx.ownerApprovedActionPending.list() : null),
     withdrawalJournalFor: ctx.ownerNeedsWithdrawalJournalFor,
     canary: ownerNeedsCandidate ? undefined : needsCanary,
     appBuildFor: (id) => {
@@ -10561,6 +10565,22 @@ export function createRoutes(ctx: RouteContext): Router {
     const r = await ctx.chiefOfStaffLoop.requestOwnerPause(key, b.action, b.marker);
     if (!r.ok) { res.status(r.status).json({ error: r.reason }); return; }
     res.json({ ok: true, asked: true, olderMachines: r.olderMachines, note: 'The owner has been asked; nothing is paused until they tap.' });
+  });
+  // POST /chief-of-staff/projects/:key/question — a project's own session puts one question with fixed options on its
+  // Chief of Staff wait card (needs-you-owner-source-adapters §6). Only a scoped session whose binding names that project's
+  // conversation; only on the Chief of Staff lease holder ("not the holder" elsewhere, never forwarded, nothing written
+  // locally). Body: text, options[], idempotencyKey, expectedWaitEpisode, expectedQuestionId (null for none). An exact
+  // retry returns the original question id; a changed episode or question is refused (409). GET on the same path gives the
+  // bound session the open episode's public id and the question open now.
+  router.post('/chief-of-staff/projects/:key/question', async (req, res) => {
+    const session = (res.locals as { memorySession?: { placeKey: string | null } } | undefined)?.memorySession;
+    const r = await projectQuestionRoute(ctx.chiefOfStaffLoop, session, String(req.params.key ?? ''), req.body);
+    res.status(r.status).json(r.body);
+  });
+  router.get('/chief-of-staff/projects/:key/question', (req, res) => {
+    const session = (res.locals as { memorySession?: { placeKey: string | null } } | undefined)?.memorySession;
+    const r = projectQuestionReadRoute(ctx.chiefOfStaffLoop, session, String(req.params.key ?? ''));
+    res.status(r.status).json(r.body);
   });
   router.get('/chief-of-staff/projects/:key', (req, res) => {
     if (!ctx.chiefOfStaffLoop) {
@@ -43847,6 +43867,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
       // Machines whose blockers could not be read (failed read, or an older peer without the
       // field): unknown, never "nothing blocked".
       const blockersUnknown: string[] = ctx.subscriptionRelogin && !localBlockers ? [selfMachineId] : [];
+      const episodesUnknown: string[] = [];
       if (!ctx.subscriptionRelogin) unavailable.push({ machineId: selfMachineId, reason: 'feature-unavailable' });
       const query = new URLSearchParams();
       if (state) query.set('state', state);
@@ -43903,6 +43924,8 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
             episodes.push({ ...episode, machineId: peer.machineId, machineNickname: nickname, remote: true } as typeof episodes[number]);
           }
           if (!Array.isArray(body.blockers)) blockersUnknown.push(peer.machineId);
+          // An answer without an episode list told us nothing about that machine's repairs: unknown, never "none".
+          if (!Array.isArray(body.episodes)) episodesUnknown.push(peer.machineId);
           for (const blocker of Array.isArray(body.blockers) ? body.blockers : []) {
             if (typeof blocker?.accountId !== 'string' || typeof blocker?.reason !== 'string') continue;
             blockers.push({ accountId: blocker.accountId, framework: blocker.framework, reason: blocker.reason,
@@ -43912,7 +43935,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
           failed.push({ machineId: peer.machineId, error: isReloginPeerTimeout(error) ? 'timeout' : 'unreachable' });
         }
       }));
-      res.json({ enabled: true, episodes, blockers, scope: 'pool', pool: { failed, unavailable, blockersUnknown, configs, configsMissing,
+      res.json({ enabled: true, episodes, blockers, scope: 'pool', pool: { failed, unavailable, blockersUnknown, episodesUnknown, configs, configsMissing,
         ...(req.query.retryTimeout === '1' ? { expectedMachines: [
           { machineId: selfMachineId, nickname: selfMachineNickname },
           ...(ctx.listPoolMachines?.() ?? []).map(({ machineId, nickname }) => ({ machineId, nickname })),
