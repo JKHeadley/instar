@@ -103,8 +103,10 @@ Both launch paths: `ClaudeCliIntelligenceProvider.evaluate` (both branches) and 
   configured in Instar (`sessions.credentials.anthropic.baseUrl`) still reaches the child through
   `applyClaudeChildAuth`, because it is a selected value, not an ambient one. On every
   agent, not just ours: when the server's environment carries `ANTHROPIC_BASE_URL` and no base URL is
-  configured, PR B raises one DegradationReporter notice to the agent per boot (the variable's name only)
-  saying internal calls no longer use it, so the agent can set the configured field itself. Before PR
+  configured, the first of PR B or PR C to ship raises one `internalOnly` DegradationReporter notice to the agent
+  per boot (dedupe key `internal-call-base-url-ignored`; the variable's name only) saying internal
+  calls no longer use it. The configured field is operator-only (routes.ts:3191), so the agent offers
+  the change to the operator through the usual approval surface rather than editing it. Before PR
   B merges, echo also checks our own machines (Laptop, Studio, M5, Mini, Mama) and asks Stewardship to
   move any it finds.
 - **Never inherited** (test oracle, one test per name; the allowlist already drops them):
@@ -125,8 +127,10 @@ Both launch paths: `ClaudeCliIntelligenceProvider.evaluate` (both branches) and 
   any new endpoint: the code never sets or adds a proxy value.
 - **`oneShotCompletion`:** today its config reads `ANTHROPIC_API_KEY` from the server's environment
   (anthropic-headless config `configFromEnv`) and puts it back on the child when no oauth-token is
-  configured. PR B stops that read in production: the credential comes only from what the caller
-  passes explicitly (the configured oauth-token). Callers pass credentials explicitly. The one existing caller
+  configured. PR B stops that read for the one-shot path in production, and since `oneShotCompletion`
+  copies the whole `process.env` (oneShotCompletion.ts:60), it also strips the never-inherited names
+  from that copy before injecting the caller's explicit credential. `agenticSessionHeadless` shares
+  `configFromEnv` and is listed for the widening step, not changed here. Callers pass credentials explicitly. The one existing caller
   that passes an API key, `ReloginLastResortProvider` (a key the operator stored in the vault under
   its repair-specific name, ReloginLastResortProvider.ts:11-16, 198), is unchanged: storing it there
   is that feature's existing consent, and it is not an internal-call path. Every other caller with no
@@ -185,8 +189,12 @@ only, keep named approved proxy routing."
   (`onResolved()`, line 392). PR C adds a state-neutral `release()` to `LlmCircuitBreaker`; the
   wrapper calls it, instead of `onResolved()`, for `NoEligibleLoginError` and for the account-scoped
   usage-limit error (matched by `instanceof`). So neither takes credit for a recovery nor trips the
-  breaker, and one pool account's limit never sheds PromptGate on the inherited login, or the
-  reverse. The account-scoped error's message is fixed text that does not match
+  breaker, and one pool account's limit never sheds PromptGate on the inherited login. The reverse is
+  accepted: a breaker opened by PromptGate's failures still refuses FoldAudit calls (fail closed; the
+  fold aborts as today) until the widening step moves PromptGate too. Resolver-chosen calls also skip
+  the provider's `reportClaudeUsageLimited()` (ClaudeCliIntelligenceProvider.ts:188). The fixed
+  rate-limit diagnostic uses the breaker's own `RateLimitError` (LlmCircuitBreaker.ts:35) and spells
+  the retry-after hint in the form its parser reads (lines 137-166). The account-scoped error's message is fixed text that does not match
   `classifyRateLimit`.
 - **How FoldAudit launches:** the marker selects `buildClaudeReviewerArgs(model, undefined, true)`
   (FoldAudit sets no `reviewerHardening` today, CCIP.ts:140), i.e. the hardened reviewer launch with no tools (`--tools ''`,
@@ -320,7 +328,9 @@ an approved inherited fallback (above).
     allows at most one more failure and report, which #4154's once-per-episode rule absorbs.
 - **No usable account for a sustained time:** when no account qualifies (reasons other than
   `mac-locked`) and still none qualifies after the poller's next completed cycle, the resolver raises
-  one DegradationReporter notice for the episode. It closes when any account qualifies again. This
+  one DegradationReporter notice for the episode (dedupe key `internal-call-no-eligible-account`).
+  DegradationReporter has no episodes of its own, so the resolver holds the episode state in memory;
+  it closes when any account qualifies again, and a restart during an episode allows one repeat. This
   keeps today's loudness: a pool-only agent's FoldAudit failure is never quiet.
 - **The provider's own report:** on resolver-chosen calls the provider skips its unconditional
   auth-failure report (ClaudeCliIntelligenceProvider.ts:187) and leaves reporting to the resolver as
