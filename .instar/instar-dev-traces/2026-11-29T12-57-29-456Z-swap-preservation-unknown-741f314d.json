@@ -1,0 +1,21 @@
+{
+  "version": 2,
+  "slug": "swap-preservation-unknown",
+  "sessionId": "e45492ce-e22d-4f78-85a4-a864a45e9da6",
+  "timestamp": "2026-11-29T12:57:29.456Z",
+  "artifactPath": "upgrades/side-effects/swap-preservation-unknown.md",
+  "artifactSha256": "70a0b542ebe27f60e1bc8b17aee267dbe0a0076fc98332886dc158d8e2d1e40d",
+  "coveredFiles": [
+    "src/commands/server.ts",
+    "src/core/QuotaAwareScheduler.ts",
+    "src/core/SessionRefresh.ts",
+    "tests/unit/swap-continuity-verified-recovery.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Merge of main into the executor's swap-continuity fix; one conflict in QuotaAwareScheduler resolved to keep the PR's three-way carry-over log and main's !isRepair guard. No new behaviour beyond the reviewed PR.",
+  "eli16Path": "docs/eli16/swap-preservation-unknown.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/swap-preservation-unknown.md",
+  "secondPass": "not-required",
+  "reviewerConcurred": null
+}
