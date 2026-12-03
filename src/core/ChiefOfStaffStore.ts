@@ -104,8 +104,24 @@ export function isLegalTransition(from: CosTransition, to: CosTransition): boole
   return LEGAL_TRANSITIONS[from]?.includes(to) ?? false;
 }
 
-export const COS_LIFECYCLE_EVENTS = ['closed', 'reopened', 'unpark', 'owner-pause', 'owner-resume', 'owner-item-check', 'check-requested', 'owner-ask-completed'] as const;
+export const COS_LIFECYCLE_EVENTS = ['closed', 'reopened', 'unpark', 'owner-pause', 'owner-resume', 'owner-item-check', 'check-requested', 'owner-ask-completed', 'linked-progress'] as const;
 export type CosLifecycleEvent = typeof COS_LIFECYCLE_EVENTS[number];
+/**
+ * The one writer of a `linked-progress` lifecycle event (docs/specs/project-momentum-s12-states.md §7): Project
+ * Momentum's server, never a session, the Chief of Staff's judge or an owner tap.
+ */
+export const LINKED_PROGRESS_WRITER = 'project-momentum';
+/** A linked change, as Momentum writes it into the Chief of Staff journal (§7): attributed once, by its change key. */
+export interface LinkedProgressRecord { changeKey: string; firstObservedAt: string; attemptKey: string | null }
+/**
+ * The wait facet a check-event may carry (s12 §1). It is never the project's verdict: a check that records it says
+ * `moving` and readers render the facet ("all steps waiting", "held: fix in progress", "waiting on you").
+ */
+export const COS_WAIT_FACETS = ['all-held', 'owner', 'fix-in-progress'] as const;
+export type CosWaitFacet = typeof COS_WAIT_FACETS[number];
+/** s12 §6 bounds on a check-event's progress evidence ids (the replicated journal's record size caps). */
+export const PROGRESS_EVIDENCE_MAX_IDS = 256;
+export const PROGRESS_EVIDENCE_MAX_ID_CHARS = 128;
 /** The owner's pause on a project (docs/specs/cos-owner-pause-record.md). */
 export interface OwnerPauseRecord { who: string; at: string; quote: string; messageRef: string }
 /** The owner's own check on one judgment done item (docs/specs/work-door-project-rows.md §3.3). */
@@ -167,10 +183,25 @@ const KNOWN_FIELDS = [
   'renewedAt', 'renewedVia', 'principal', 'eventRef', 'machineSignature',
   'date', 'metrics', 'decision',
   'tickAt', 'withdrawal', 'completionAsk',
+  // Project Momentum S12 (docs/specs/project-momentum-s12-states.md §1, §6, §7).
+  'changeKey', 'firstObservedAt', 'attemptKey', 'waitFacet', 'progressEvidenceIds', 'progressEvidenceTruncated',
 ] as const;
 
 /** A lifecycle event name a later build may add: one or more lower-case words joined by '-'. */
 const UNKNOWN_EVENT_RE = /^[a-z]+(-[a-z]+)*$/;
+/** Every prefix a known record's recordKey begins with: the record types, the conversation-key platforms (tree, intent and
+ *  outcome keys start with a conversation key), and the lifecycle/check/settle/owner-ask key namespaces. An unknown record
+ *  type may not use any of these as its name (CMT-2419). */
+const RESERVED_KEY_PREFIXES: ReadonlySet<string> = new Set([
+  'tree', 'binding', 'binding-lifecycle', 'check-event', 'intent', 'outcome', 'renewal', 'graduation', 'last-tick', 'note', 'owner-ask-withdrawal',
+  'telegram', 'app', 'slack', 'imessage', 'whatsapp', 'lifecycle', 'lc', 'check', 'cos-settle', 'owner-ask-completion',
+]);
+const KEY_NAMESPACE_RE = /^([a-z]+(?:-[a-z]+)*):/;
+/** True when a recordKey sits in a namespace that only an unknown record type may own (CMT-2419). */
+function inUnknownNamespace(recordKey: string): boolean {
+  const m = KEY_NAMESPACE_RE.exec(recordKey);
+  return m !== null && !RESERVED_KEY_PREFIXES.has(m[1]);
+}
 const isIso = (v: unknown): v is string => typeof v === 'string' && ISO_RE.test(v);
 const isMachine = (v: unknown): v is string => typeof v === 'string' && MACHINE_ID_RE.test(v);
 const isShortText = (v: unknown, max: number): v is string => typeof v === 'string' && v.length > 0 && v.length <= max;
@@ -239,6 +270,12 @@ export const chiefOfStaffRecordStoreSchema: StoreFieldSchema = {
     }
     const completionKey = typeof raw.recordKey === 'string' && raw.recordKey.startsWith('owner-ask-completion:');
     if (completionKey && (raw.recordType !== 'binding-lifecycle' || raw.event !== 'owner-ask-completed' || raw.op !== 'put')) return null;
+    // A namespace outside RESERVED_KEY_PREFIXES belongs to unknown record types only (CMT-2419). No builder writes a known
+    // record or a delete there, so one is malformed. Rejecting it here (as any malformed record already is) means an unknown
+    // put can never share a key with a known record, in the per-origin peer merge or in any fold reading the union directly.
+    if (raw.op === 'delete' || (typeof raw.recordType === 'string' && (COS_RECORD_TYPES as ReadonlyArray<string>).includes(raw.recordType))) {
+      if (typeof raw.recordKey === 'string' && inUnknownNamespace(raw.recordKey)) return null;
+    }
     if (raw.op === 'delete') {
       // Only `tree` is ever tombstoned (unparent). Everything else is immutable.
       const deletedAt = isIso(raw.deletedAt) ? raw.deletedAt : undefined;
@@ -249,7 +286,24 @@ export const chiefOfStaffRecordStoreSchema: StoreFieldSchema = {
       return { recordType: 'tree', ...(deletedAt !== undefined ? { deletedAt } : {}) };
     }
     const type = raw.recordType;
-    if (typeof type !== 'string' || !(COS_RECORD_TYPES as ReadonlyArray<string>).includes(type)) return null;
+    if (typeof type !== 'string') return null;
+    if (!(COS_RECORD_TYPES as ReadonlyArray<string>).includes(type)) {
+      // Forward-compatible reader (CMT-2419): a record type this build does not know is stored and IGNORED,
+      // never rejected. A rejected entry marks the writer's whole peer stream suspect and stops every later
+      // batch at that entry, so one new record type would freeze all Chief of Staff replication from that
+      // writer on every older machine (and on every machine after a rollback). Only the bounded type name is
+      // kept; every fold selects records by exact recordType, so nothing reads an unknown one.
+      // Its key must be namespaced by its own type, and the type must not be a prefix any known record's key uses,
+      // so an unknown record can never share a recordKey with (and win over) a known one in latestPerKey or in the
+      // per-origin winner the peer reader picks before any fold runs.
+      if (type.length > 64 || !UNKNOWN_EVENT_RE.test(type) || RESERVED_KEY_PREFIXES.has(type)) return null;
+      if (typeof raw.recordKey !== 'string' || !raw.recordKey.startsWith(`${type}:`)) return null;
+      for (const k of Object.keys(raw)) {
+        if (k === 'recordType' || k === 'op' || k === 'recordKey') continue;
+        if ((KNOWN_FIELDS as ReadonlyArray<string>).includes(k)) ctx.countDroppedField();
+      }
+      return { recordType: type };
+    }
     const ck = raw.conversationKey;
     switch (type as CosRecordType) {
       case 'tree': {
@@ -302,6 +356,16 @@ export const chiefOfStaffRecordStoreSchema: StoreFieldSchema = {
           if (!check) return null;
           return { ...check, recordType: type, event: raw.event, bindingHlc: raw.bindingHlc, by: raw.by, completionAsk: ask, leaseEpoch: epoch };
         }
+        if (raw.event === 'linked-progress') {
+          // s12 §7: only Momentum's server writes a linked change. A copy without its change key (stored by an older
+          // build, which keeps only the four base fields) is kept and ignored by every fold, never refused.
+          if (raw.by !== LINKED_PROGRESS_WRITER) return null;
+          const base = { recordType: type, conversationKey: ck, event: raw.event, bindingHlc: raw.bindingHlc, by: raw.by, at: raw.at };
+          if (raw.changeKey === undefined) return base;
+          if (typeof raw.changeKey !== 'string' || !SHA256_HEX_RE.test(raw.changeKey) || !isLinkedProgressTime(raw.firstObservedAt)) return null;
+          if (raw.attemptKey !== undefined && raw.attemptKey !== null && !isShortText(raw.attemptKey, 300)) return null;
+          return { ...base, changeKey: raw.changeKey, firstObservedAt: raw.firstObservedAt, attemptKey: raw.attemptKey ?? null };
+        }
         if (raw.event === 'owner-pause' || raw.event === 'owner-resume') {
           // Only the owner's own tap pauses or resumes (spec cos-owner-pause-record §3.1): never the Chief of Staff.
           if (raw.by !== 'owner-tap') return null;
@@ -334,12 +398,20 @@ export const chiefOfStaffRecordStoreSchema: StoreFieldSchema = {
           if (entries.length > 64 || !entries.every(([k, v]) => isShortText(k, 64) && (v === 'pass' || v === 'fail' || v === 'unknown'))) return null;
           doneItems = Object.fromEntries(entries) as Record<string, 'pass' | 'fail' | 'unknown'>;
         }
+        // s12 §1: the wait facet, from its closed list; s12 §6: progress evidence ids, bounded (an oversize set is
+        // recorded truncated by the writer, never here).
+        if (raw.waitFacet !== undefined && !(typeof raw.waitFacet === 'string' && (COS_WAIT_FACETS as ReadonlyArray<string>).includes(raw.waitFacet))) return null;
+        if (raw.progressEvidenceIds !== undefined && !(Array.isArray(raw.progressEvidenceIds) && raw.progressEvidenceIds.length <= PROGRESS_EVIDENCE_MAX_IDS && raw.progressEvidenceIds.every((x) => isShortText(x, PROGRESS_EVIDENCE_MAX_ID_CHARS)))) return null;
+        if (raw.progressEvidenceTruncated !== undefined && typeof raw.progressEvidenceTruncated !== 'boolean') return null;
         return {
           recordType: type, conversationKey: ck, verdict: raw.verdict, evidenceHash: raw.evidenceHash, evidenceIds: raw.evidenceIds,
           progressSeen: raw.progressSeen, machine: raw.machine, at: raw.at,
           ...(raw.netDiffHighWater !== undefined ? { netDiffHighWater: raw.netDiffHighWater } : {}),
           ...(raw.note !== undefined ? { note: raw.note } : {}),
           ...(doneItems !== undefined ? { doneItems } : {}),
+          ...(raw.waitFacet !== undefined ? { waitFacet: raw.waitFacet } : {}),
+          ...(raw.progressEvidenceIds !== undefined ? { progressEvidenceIds: raw.progressEvidenceIds } : {}),
+          ...(raw.progressEvidenceTruncated !== undefined ? { progressEvidenceTruncated: raw.progressEvidenceTruncated } : {}),
         };
       }
       case 'intent': {
@@ -358,11 +430,13 @@ export const chiefOfStaffRecordStoreSchema: StoreFieldSchema = {
         if (raw.writer !== 'ownership-machine' && raw.writer !== 'holder') return null;
         if (!isMachine(raw.machine)) return null;
         if (!isIso(raw.at)) return null;
+        if (raw.bindingHlc !== undefined && (raw.transition !== 'executing' || !isHlc(raw.bindingHlc))) return null;
         if (raw.runId !== undefined && !isShortText(raw.runId, 200)) return null;
         if (raw.injectId !== undefined && !isShortText(raw.injectId, 200)) return null;
         if (raw.reason !== undefined && !isShortText(raw.reason, 200)) return null;
         return {
           recordType: type, intentKey: raw.intentKey, transition: raw.transition, writer: raw.writer, machine: raw.machine, at: raw.at,
+          ...(raw.bindingHlc !== undefined ? { bindingHlc: raw.bindingHlc } : {}),
           ...(raw.runId !== undefined ? { runId: raw.runId } : {}),
           ...(raw.injectId !== undefined ? { injectId: raw.injectId } : {}),
           ...(raw.reason !== undefined ? { reason: raw.reason } : {}),
@@ -451,7 +525,7 @@ export interface BindingInput {
 export function buildBindingPut(b: BindingInput): Build {
   return (hlc, origin, observed) => {
     if (!isValidConversationKey(b.conversationKey)) return null;
-    return envelope(`binding:${b.conversationKey}`, hlc, origin, observed, 'put', { recordType: 'binding', ...b });
+    return envelope(`binding:${b.conversationKey}`, hlc, origin, observed, 'put', { ...b, recordType: 'binding' });
   };
 }
 
@@ -490,12 +564,46 @@ export interface CheckEventInput {
   conversationKey: string; verdict: CosVerdict; evidenceHash: string; evidenceIds: string[]; progressSeen: boolean; netDiffHighWater?: number; machine: string; at: string; note?: string;
   /** The deterministic done-item results at this check — the DURABLE baseline the next check's progress detection compares against (never an in-memory map). */
   doneItems?: Record<string, 'pass' | 'fail' | 'unknown'>;
+  /** s12 §1: the Momentum wait facet applied before the judge call (the verdict is then `moving`). */
+  waitFacet?: CosWaitFacet;
+  /** s12 §6: the evidence ids this check saw as progress (bounded; see boundProgressEvidenceIds). */
+  progressEvidenceIds?: string[];
+  /** s12 §6: the ids were over a bound, so this check's drift label is couldn't-check. */
+  progressEvidenceTruncated?: boolean;
+}
+
+/**
+ * s12 §6: progress evidence ids within the journal's bounds. Over either bound (more than 256 ids, or an id over 128
+ * characters) the event records `progressEvidenceTruncated: true`; the ids that fit are kept, never cut mid-id.
+ */
+export function boundProgressEvidenceIds(ids: ReadonlyArray<string>): { ids: string[]; truncated: boolean } {
+  const fit = [...new Set(ids)].filter((x) => typeof x === 'string' && x.length > 0 && x.length <= PROGRESS_EVIDENCE_MAX_ID_CHARS);
+  const truncated = fit.length !== new Set(ids).size || fit.length > PROGRESS_EVIDENCE_MAX_IDS;
+  return { ids: fit.slice(0, PROGRESS_EVIDENCE_MAX_IDS), truncated };
+}
+
+/** Equal observations share a key; differing times survive so the fold can select the earliest. */
+function isLinkedProgressTime(value: unknown): value is string {
+  return isIso(value) && Number.isFinite(Date.parse(value as string));
+}
+
+export function linkedProgressRecordKey(conversationKey: string, bindingHlc: HlcTimestamp, changeKey: string, firstObservedAt: string, attemptKey: string | null = null): string {
+  const attemptDigest = attemptKey ? crypto.createHash('sha256').update(attemptKey).digest('hex') : 'none';
+  return `lifecycle:${conversationKey}:linked:${hlcKey(bindingHlc)}:${changeKey}:${Date.parse(firstObservedAt)}:${attemptDigest}`;
+}
+
+/** s12 §7: Momentum writes a linked change into the Chief of Staff journal, without running or rescheduling a check. */
+export function buildLinkedProgressEvent(conversationKey: string, bindingHlc: HlcTimestamp, change: LinkedProgressRecord, at: string): Build {
+  return (hlc, origin, observed) => {
+    if (!isValidConversationKey(conversationKey) || !SHA256_HEX_RE.test(change.changeKey) || !isLinkedProgressTime(change.firstObservedAt) || !isIso(at)) return null;
+    return envelope(linkedProgressRecordKey(conversationKey, bindingHlc, change.changeKey, change.firstObservedAt, change.attemptKey), hlc, origin, observed, 'put', { recordType: 'binding-lifecycle', conversationKey, event: 'linked-progress', bindingHlc, by: LINKED_PROGRESS_WRITER, at, changeKey: change.changeKey, firstObservedAt: change.firstObservedAt, attemptKey: change.attemptKey });
+  };
 }
 
 export function buildCheckEvent(c: CheckEventInput): Build {
   return (hlc, origin, observed) => {
     if (!isValidConversationKey(c.conversationKey)) return null;
-    return envelope(`check:${c.conversationKey}:${hlcKey(hlc)}`, hlc, origin, observed, 'put', { recordType: 'check-event', ...c });
+    return envelope(`check:${c.conversationKey}:${hlcKey(hlc)}`, hlc, origin, observed, 'put', { ...c, recordType: 'check-event' });
   };
 }
 
@@ -528,23 +636,23 @@ export function buildIntent(i: IntentInput): Build {
   return (hlc, origin, observed) => {
     const key = deriveIntentKey(i.conversationKey, i.leaseEpoch, i.sequence);
     if (!key) return null;
-    return envelope(key, hlc, origin, observed, 'put', { recordType: 'intent', ...i });
+    return envelope(key, hlc, origin, observed, 'put', { ...i, recordType: 'intent' });
   };
 }
 
-export interface OutcomeInput { intentKey: string; transition: Exclude<CosTransition, 'claimed'>; writer: 'ownership-machine' | 'holder'; machine: string; at: string; runId?: string; injectId?: string; reason?: string }
+export interface OutcomeInput { intentKey: string; transition: Exclude<CosTransition, 'claimed'>; writer: 'ownership-machine' | 'holder'; machine: string; at: string; runId?: string; injectId?: string; reason?: string; bindingHlc?: HlcTimestamp }
 
 export function buildOutcome(o: OutcomeInput): Build {
   return (hlc, origin, observed) => {
     if (!isShortText(o.intentKey, 300) || o.transition === ('claimed' as string)) return null;
-    return envelope(deriveOutcomeKey(o.intentKey, o.transition), hlc, origin, observed, 'put', { recordType: 'outcome', ...o });
+    return envelope(deriveOutcomeKey(o.intentKey, o.transition), hlc, origin, observed, 'put', { ...o, recordType: 'outcome' });
   };
 }
 
 export interface RenewalInput { renewedAt: string; renewedVia: 'telegram' | 'app' | 'console'; principal: string; eventRef?: string; machine: string; machineSignature: string }
 
 export function buildRenewal(r: RenewalInput): Build {
-  return (hlc, origin, observed) => envelope(`renewal:${hlcKey(hlc)}`, hlc, origin, observed, 'put', { recordType: 'renewal', ...r });
+  return (hlc, origin, observed) => envelope(`renewal:${hlcKey(hlc)}`, hlc, origin, observed, 'put', { ...r, recordType: 'renewal' });
 }
 
 export function buildGraduation(date: string, metrics: Record<string, unknown>, decision: 'pass' | 'incomplete' | 'fail'): Build {
@@ -555,7 +663,7 @@ export function buildGraduation(date: string, metrics: Record<string, unknown>, 
 export function noteRecordKey(n: { machine: string; at: string; kind: 'note' | 'immediate'; nonce: string }): string { return `note:${n.kind}:${n.at}:${n.machine}:${n.nonce}`; }
 export function buildNoteSent(n: { machine: string; at: string; kind: 'note' | 'immediate'; itemKeys: string[]; nonce: string }): Build {
   const { nonce, ...rec } = n;
-  return (hlc, origin, observed) => isMachine(n.machine) ? envelope(noteRecordKey({ ...n, nonce }), hlc, origin, observed, 'put', { recordType: 'note', ...rec }) : null;
+  return (hlc, origin, observed) => isMachine(n.machine) ? envelope(noteRecordKey({ ...n, nonce }), hlc, origin, observed, 'put', { ...rec, recordType: 'note' }) : null;
 }
 
 export interface NoteState { lastNoteAt: string | null; immediatesLast24h: number }
@@ -600,6 +708,11 @@ export function latestPerKey(entries: UnionEntry[]): Map<string, { data: Record<
     const hlc = hlcOf(e.data);
     const key = typeof e.data.recordKey === 'string' ? e.data.recordKey : null;
     if (!hlc || key === null) continue;
+    // A record type this build does not know is stored for forward compatibility and never takes part in a merge.
+    if (e.data.op !== 'delete' && !(typeof e.data.recordType === 'string' && (COS_RECORD_TYPES as ReadonlyArray<string>).includes(e.data.recordType))) continue;
+    // A known record sitting in a namespace an unknown type may own is never trusted either: an unknown put at that key
+    // can displace it in the per-origin peer merge, so counting it would let that displacement silently drop data.
+    if (inUnknownNamespace(key)) continue;
     const cur = winner.get(key);
     if (!cur || compareHlc(hlc, cur.hlc) > 0) winner.set(key, { data: e.data, origin: e.origin, hlc });
   }
@@ -690,6 +803,26 @@ export function foldTreeState(entries: UnionEntry[]): Map<string, TreeNode> {
     const parent = typeof w.data.parentConversationKey === 'string' ? w.data.parentConversationKey : null;
     const role = w.data.role;
     out.set(ck, { conversationKey: ck, parentConversationKey: parent, ...(role === 'chief-of-staff' || role === 'project' || role === 'sub-topic' ? { role } : {}) });
+  }
+  return out;
+}
+
+/** One live `tree` record with the identity of the write that set it (its HLC and origin machine). */
+export interface TreeRecord extends TreeNode { hlc: HlcTimestamp; origin: string }
+
+/**
+ * The live tree records with their winning write's identity (work-front-doors §3.1: the graph import names
+ * the exact record it imported). Same merge rule as foldTreeState; a tombstone removes the record.
+ */
+export function foldTreeRecords(entries: UnionEntry[]): TreeRecord[] {
+  const out: TreeRecord[] = [];
+  for (const [, w] of latestPerKey(entries)) {
+    if (w.data.recordType !== 'tree' || w.data.op === 'delete') continue;
+    const ck = w.data.conversationKey; if (typeof ck !== 'string') continue;
+    const parent = typeof w.data.parentConversationKey === 'string' ? w.data.parentConversationKey : null;
+    const role = w.data.role;
+    out.push({ conversationKey: ck, parentConversationKey: parent, ...(role === 'chief-of-staff' || role === 'project' || role === 'sub-topic' ? { role } : {}),
+      hlc: { physical: w.hlc.physical, logical: w.hlc.logical, node: w.hlc.node }, origin: w.origin });
   }
   return out;
 }
@@ -835,6 +968,7 @@ export interface IntentState {
   leaseEpoch: number;
   sequence: number;
   intentHlc: HlcTimestamp;
+  bindingHlc?: HlcTimestamp;
   /** The furthest LEGAL transition reached along a legal chain from `claimed`. */
   state: CosTransition;
   runId?: string;
@@ -883,6 +1017,7 @@ export function foldIntentState(entries: UnionEntry[]): Map<string, IntentState>
         if (!writerOk) { pending.delete(o); continue; }
         if (isLegalTransition(st.state, to)) {
           st.state = to;
+          if (to === 'executing' && isHlc(o.bindingHlc)) st.bindingHlc = o.bindingHlc;
           if (typeof o.runId === 'string') st.runId = o.runId;
           if (typeof o.injectId === 'string') st.injectId = o.injectId;
           pending.delete(o);
@@ -901,6 +1036,12 @@ export interface CheckStateConfig {
   breakerRestartsPerWeek: number;
   /** Deterministic jitter seed (0..1) applied as ±10% to the cadence. */
   jitter?: number;
+  /**
+   * s12 §7, the repeat-wake floor: set only for a Momentum-enrolled project while `projectMomentum.enabled` is on
+   * (null or absent: linked-progress entries are ignored and the pacing is exactly the Chief of Staff's own).
+   * `floorHours` is already clamped to [minCadenceHours, 24]; `floorWakesPerWeek` to [0, 28].
+   */
+  momentum?: { floorHours: number; floorWakesPerWeek: number } | null;
 }
 
 export interface ProjectCheckState {
@@ -922,9 +1063,55 @@ export interface ProjectCheckState {
   lastDoneItems: Record<string, 'pass' | 'fail' | 'unknown'> | null;
   /** The newest check-event's record HLC (null when none or unreadable). */
   lastCheckHlc: HlcTimestamp | null;
+  /** s12 §1: the wait facet the newest check recorded, or null. */
+  lastWaitFacet: CosWaitFacet | null;
+  /** s12 §7: the newest linked change counted for this project (null when none, or the floor is off). */
+  lastLinkedProgressAt: string | null;
+  /** s12 §7: floor-shortened attempts in the rolling 7 days ending at `now`. */
+  floorWakesInWindow: number;
+  /** s12 §7: `nextActionAllowedAt` is the repeat-wake floor, not the full cadence backoff. */
+  floorApplied: boolean;
+}
+
+/** One observation per change. Conflicting attribution gives no pacing credit. */
+export function foldLinkedProgress(entries: UnionEntry[], conversationKey: string, bindingHlc: HlcTimestamp | null): LinkedProgressRecord[] {
+  const byKey = new Map<string, LinkedProgressRecord>();
+  for (const { data } of entries) {
+    if (data.recordType !== 'binding-lifecycle' || data.event !== 'linked-progress' || data.conversationKey !== conversationKey) continue;
+    if (data.by !== LINKED_PROGRESS_WRITER || typeof data.changeKey !== 'string' || !SHA256_HEX_RE.test(data.changeKey) || !isLinkedProgressTime(data.firstObservedAt)) continue;
+    if (bindingHlc && (!isHlc(data.bindingHlc) || compareHlc(data.bindingHlc, bindingHlc) !== 0)) continue;
+    const firstObservedAt = new Date(Date.parse(data.firstObservedAt)).toISOString();
+    const attemptKey = typeof data.attemptKey === 'string' ? data.attemptKey : null;
+    const cur = byKey.get(data.changeKey);
+    byKey.set(data.changeKey, {
+      changeKey: data.changeKey,
+      firstObservedAt: cur && cur.firstObservedAt < firstObservedAt ? cur.firstObservedAt : firstObservedAt,
+      attemptKey: !cur || cur.attemptKey === attemptKey ? attemptKey : null,
+    });
+  }
+  return [...byKey.values()].sort((a, b) => a.firstObservedAt.localeCompare(b.firstObservedAt) || a.changeKey.localeCompare(b.changeKey));
 }
 
 const ACTION_ATTEMPT_ACTIONS: ReadonlySet<CosAction> = new Set<CosAction>(['restart-inject', 'restart-run', 'redirect']);
+
+function compareAttemptOrder(a: IntentState, b: IntentState): number {
+  return a.leaseEpoch - b.leaseEpoch || a.sequence - b.sequence;
+}
+
+export interface LinkedProgressScope {
+  key: string;
+  attemptKey: string | null;
+}
+
+export function linkedProgressScope(entries: UnionEntry[], conversationKey: string, bindingKey: string, excludeIntentKey?: string): LinkedProgressScope {
+  const latest = [...foldIntentState(entries).values()]
+    .filter((st) => st.conversationKey === conversationKey && st.intentKey !== excludeIntentKey && ACTION_ATTEMPT_ACTIONS.has(st.action))
+    .sort(compareAttemptOrder).at(-1);
+  const attemptKey = latest?.state === 'started' && latest.bindingHlc && hlcKey(latest.bindingHlc) === bindingKey ? latest.intentKey : null;
+  const key = crypto.createHash('sha256').update(JSON.stringify([bindingKey, latest?.intentKey, latest?.state, attemptKey])).digest('hex');
+  return { key, attemptKey };
+}
+
 const WEEK_MS = 7 * 24 * 60 * 60 * 1000;
 
 /**
@@ -947,16 +1134,17 @@ export function foldProjectCheckState(entries: UnionEntry[], conversationKey: st
   }
   checks.sort((a, b) => String(a.at).localeCompare(String(b.at)));
   const intents = foldIntentState(entries);
-  const attempts: Array<{ at: string; hlc: HlcTimestamp }> = [];
+  const attempts: Array<IntentState & { at: string }> = [];
+  const claims = latestPerKey(entries);
   for (const st of intents.values()) {
     if (st.conversationKey !== conversationKey || !ACTION_ATTEMPT_ACTIONS.has(st.action)) continue;
     if (st.state === 'started' || st.state === 'lost') {
-      const claim = latestPerKey(entries).get(st.intentKey);
+      const claim = claims.get(st.intentKey);
       const at = claim && isIso(claim.data.claimedAt) ? (claim.data.claimedAt as string) : new Date(st.intentHlc.physical).toISOString();
-      attempts.push({ at, hlc: st.intentHlc });
+      attempts.push({ ...st, at });
     }
   }
-  attempts.sort((a, b) => a.at.localeCompare(b.at));
+  attempts.sort(cfg.momentum ? compareAttemptOrder : (a, b) => a.at.localeCompare(b.at));
 
   const last = checks.length ? checks[checks.length - 1] : null;
   let lastProgressAt: string | null = null;
@@ -965,10 +1153,23 @@ export function foldProjectCheckState(entries: UnionEntry[], conversationKey: st
     if (c.progressSeen === true) lastProgressAt = c.at as string;
     if (typeof c.netDiffHighWater === 'number') highWater = Math.max(highWater, c.netDiffHighWater);
   }
+  const linked = cfg.momentum ? foldLinkedProgress(entries, conversationKey, bindingState?.bindingHlc ?? null) : [];
+  const creditedKeys = new Set(linked.flatMap((change) => change.attemptKey ? [change.attemptKey] : []));
+  const followed = (i: number): boolean => {
+    const attempt = attempts[i];
+    const binding = bindingState?.bindingHlc;
+    return attempt.state === 'started' && creditedKeys.has(attempt.intentKey) &&
+      !!binding && !!attempt.bindingHlc && compareHlc(attempt.bindingHlc, binding) === 0;
+  };
+  const lastLinkedProgressAt = linked.at(-1)?.firstObservedAt ?? null;
+  const attemptMs = attempts.map((a) => Date.parse(a.at));
+  let lastCredited = -1;
+  for (let i = 0; i < attempts.length; i++) if (followed(i)) lastCredited = i;
   const unparkAt = bindingState?.lastUnparkAt ?? null;
-  const sinceProgress = attempts.filter((a) => (!lastProgressAt || a.at > lastProgressAt) && (!unparkAt || a.at > unparkAt));
+  const sinceProgress = attempts.filter((a, i) => i > lastCredited && (!lastProgressAt || a.at > lastProgressAt) && (!unparkAt || a.at > unparkAt));
   const nowMs = now.getTime();
-  const inWindow = attempts.filter((a) => nowMs - Date.parse(a.at) <= WEEK_MS && (!unparkAt || a.at > unparkAt));
+  // A progress-followed attempt never counts toward the weekly breaker (s12 §7, amending parent §2.7).
+  const inWindow = attempts.filter((a, i) => nowMs - Date.parse(a.at) <= WEEK_MS && (!unparkAt || a.at > unparkAt) && !followed(i));
   const restartsWithoutProgress = sinceProgress.length;
   const breakerTripped = inWindow.length > cfg.breakerRestartsPerWeek;
   const parked = breakerTripped || restartsWithoutProgress >= cfg.maxRestartsWithoutProgress;
@@ -977,7 +1178,19 @@ export function foldProjectCheckState(entries: UnionEntry[], conversationKey: st
   const jitter = cfg.jitter === undefined ? 0 : (Math.min(1, Math.max(0, cfg.jitter)) - 0.5) * 0.2; // ±10%
   const nextCheckAt = last ? new Date(Date.parse(last.at as string) + cadenceMs * (1 + jitter)).toISOString() : null;
   const lastAttempt = attempts.length ? attempts[attempts.length - 1] : null;
-  const backoffMs = lastAttempt ? cadenceMs * Math.pow(2, Math.max(0, restartsWithoutProgress - 1)) : 0;
+  let backoffMs = lastAttempt ? cadenceMs * Math.pow(2, Math.max(0, restartsWithoutProgress - 1)) : 0;
+  // The floor (s12 §7): when the interval since the last attempt holds a linked change, the next attempt is allowed
+  // floorHours after it. A floor-shortened attempt is one taken inside the full cadence after a progress-followed
+  // attempt; past floorWakesPerWeek of those in 7 days the floor is off (the full cadence, never a park).
+  let floorWakesInWindow = 0;
+  for (let j = 1; j < attempts.length; j++) {
+    if (followed(j - 1) && attemptMs[j] - attemptMs[j - 1] < cadenceMs && nowMs - attemptMs[j] <= WEEK_MS) floorWakesInWindow++;
+  }
+  let floorApplied = false;
+  if (cfg.momentum && lastAttempt && followed(attempts.length - 1) && floorWakesInWindow < cfg.momentum.floorWakesPerWeek) {
+    const floorMs = cfg.momentum.floorHours * 3_600_000;
+    if (floorMs < backoffMs) { backoffMs = floorMs; floorApplied = true; }
+  }
   const nextActionAllowedAt = lastAttempt ? new Date(Date.parse(lastAttempt.at) + backoffMs).toISOString() : null;
 
   return {
@@ -995,6 +1208,10 @@ export function foldProjectCheckState(entries: UnionEntry[], conversationKey: st
     nextActionAllowedAt,
     lastDoneItems: last && last.doneItems && typeof last.doneItems === 'object' ? (last.doneItems as Record<string, 'pass' | 'fail' | 'unknown'>) : null,
     lastCheckHlc: last ? hlcOf(last) : null,
+    lastWaitFacet: last && typeof last.waitFacet === 'string' && (COS_WAIT_FACETS as ReadonlyArray<string>).includes(last.waitFacet) ? (last.waitFacet as CosWaitFacet) : null,
+    lastLinkedProgressAt,
+    floorWakesInWindow,
+    floorApplied,
   };
 }
 
@@ -1003,7 +1220,9 @@ export interface LeaseState {
   renewedAt: string | null;
   expiresAt: string | null;
   live: boolean;
-  /** Renewals ignored because their signature did not verify or their time was implausible. */
+  /** Renewals ignored because their time was implausible, or because their signature did not
+   *  verify. Only renewals newer than the accepted one are signature-checked (older ones cannot
+   *  change the answer), so an invalid renewal older than the accepted one is not counted. */
   ignored: number;
 }
 
@@ -1020,22 +1239,57 @@ export function deriveLeaseExpiry(
   now: Date,
   clockToleranceMs = 2 * 60 * 60 * 1000,
 ): LeaseState {
-  let best: string | null = null;
+  // The answer is the NEWEST signature-valid renewal, so check candidates newest first and
+  // stop at the first that verifies. Verifying every renewal ever recorded was O(history) in
+  // synchronous key reads and Ed25519 checks on every status call (GET /capabilities runs it
+  // at each session start), and it held the Studio's event loop for about a second
+  // (2026-11-29 freeze capture). The result is identical: an older renewal can never
+  // outrank a newer valid one.
   let ignored = 0;
   const nowMs = now.getTime();
+  const candidates: Array<{ t: number; at: string; d: Record<string, unknown> }> = [];
   for (const e of entries) {
     const d = e.data;
     if (d.recordType !== 'renewal' || !isIso(d.renewedAt)) continue;
     const t = Date.parse(d.renewedAt as string);
     if (t - nowMs > clockToleranceMs) { ignored++; continue; }
+    candidates.push({ t, at: d.renewedAt as string, d });
+  }
+  candidates.sort((a, b) => b.t - a.t);
+  let best: string | null = null;
+  for (const c of candidates) {
     let ok = false;
-    try { ok = verifySignature(d) === true; } catch { ok = false; }
-    if (!ok) { ignored++; continue; }
-    if (best === null || t > Date.parse(best)) best = d.renewedAt as string;
+    try { ok = verifySignature(c.d) === true; } catch { ok = false; }
+    if (ok) { best = c.at; break; }
+    ignored++;
   }
   if (best === null) return { renewedAt: null, expiresAt: null, live: false, ignored };
   const expiresAt = new Date(Date.parse(best) + operatorLeaseHours * 3_600_000).toISOString();
   return { renewedAt: best, expiresAt, live: Date.parse(expiresAt) > nowMs, ignored };
+}
+
+/**
+ * A short-lived cache for the renewal verifier's peer-key lookup. The production lookup
+ * (`getSigningPublicKeyPem`) reads a key file synchronously on every call; the lease is
+ * derived on every Chief of Staff status read. Keys change only on an identity rotation,
+ * so a cache of a few seconds removes the repeated reads without holding a rotated key
+ * for long: after `ttlMs` the next lookup reads the file again. A missing key (null) is
+ * cached for the same time, so a machine with no registered key costs one read per window.
+ */
+export function cachedKeyLookup(
+  lookup: (machineId: string) => string | null | undefined,
+  ttlMs = 30_000,
+  nowMs: () => number = () => Date.now(),
+): (machineId: string) => string | null {
+  const cache = new Map<string, { pem: string | null; at: number }>();
+  return (machineId: string) => {
+    const hit = cache.get(machineId);
+    const t = nowMs();
+    if (hit && t - hit.at < ttlMs) return hit.pem;
+    const pem = lookup(machineId) ?? null;
+    cache.set(machineId, { pem, at: t });
+    return pem;
+  };
 }
 
 /** Per-machine last-tick markers (the §2.9 liveness input; classification happens on the

@@ -1,0 +1,30 @@
+{
+  "version": 2,
+  "slug": "state-sync-stores-resolver-split",
+  "sessionId": "8ba38e53-972b-4fe0-afcf-e8782388ec78",
+  "timestamp": "2026-11-29T17:00:32.745Z",
+  "artifactPath": "upgrades/side-effects/state-sync-stores-resolver-split.md",
+  "artifactSha256": "704adf70278abe530065729a46259a841e5a953ae9d55864390f29700c6dc5c3",
+  "coveredFiles": [
+    "docs/eli16/state-sync-stores-resolver-split.eli16.md",
+    "src/commands/server.ts",
+    "src/core/resolveStateSyncStores.ts",
+    "tests/e2e/conversation-graph-suggestion-decisions-alive.test.ts",
+    "tests/e2e/telegram-topic-name-replication-alive.test.ts",
+    "tests/unit/chief-of-staff-store-wiring.test.ts",
+    "tests/unit/project-app-custom-wiring.test.ts",
+    "tests/unit/recommended-services-wiring.test.ts",
+    "tests/unit/resolveStateSyncStores.test.ts",
+    "tests/unit/work-board-wiring.test.ts",
+    "tests/unit/ws52-account-follow-me-wiring.test.ts",
+    "upgrades/next/state-sync-stores-resolver-split.md",
+    "upgrades/side-effects/state-sync-stores-resolver-split.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Pure refactor: moves one IIFE body into a named function with identical inputs and output, plus a pinning test; a revert fully undoes it.",
+  "eli16Path": "docs/eli16/state-sync-stores-resolver-split.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/state-sync-stores-resolver-split.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

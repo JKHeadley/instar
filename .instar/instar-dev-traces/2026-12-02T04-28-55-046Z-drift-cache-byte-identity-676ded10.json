@@ -1,0 +1,18 @@
+{
+  "version": 2,
+  "slug": "drift-cache-byte-identity",
+  "sessionId": "6daf32e4-31c1-479f-8d64-735b09d42d36",
+  "timestamp": "2026-12-02T04:28:55.046Z",
+  "artifactPath": "upgrades/side-effects/drift-cache-byte-identity.md",
+  "artifactSha256": "25ff2b2250569e5321cbc2d2c4bb36f4b2273b5f45379b1949935883fcc8c571",
+  "coveredFiles": [
+    "src/core/ProjectDriftCheckerCache.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Narrow cache correctness fix with a bounded in-memory snapshot and unchanged disk format.",
+  "eli16Path": "upgrades/drift-cache-byte-identity.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/drift-cache-byte-identity.md",
+  "secondPass": "not-required",
+  "reviewerConcurred": null
+}

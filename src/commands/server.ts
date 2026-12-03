@@ -61,6 +61,7 @@ import { createHmac } from 'node:crypto';
 import fs from 'node:fs';
 import { classifyWindowsDesktopBootstrapError, writeWindowsDesktopBootstrapStatus,
   type WindowsDesktopBootstrapStatus } from '../core/WindowsDesktopBootstrapStatus.js';
+import { prepareWslInteropForServer } from '../core/WslInteropSocket.js';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -116,8 +117,6 @@ import { buildHandoffContinuationInstruction, type HandoffCommitment } from '../
 import { BASELINE_PROCESS_PATTERNS } from '../core/baselineProcessPatterns.js';
 import { StandDownAudit } from '../core/StandDownAudit.js';
 import { resolveStandardsRegistry } from '../core/standardsRegistryPath.js';
-import { chunkLiteralForTmux, buildLiteralSendArgs } from '../core/tmuxLiteralSend.js';
-import { sanitizeTypedText } from '../core/terminalControlBytes.js';
 import { parseStandardsRegistry } from '../core/StandardsRegistryParser.js';
 import { loadConfig, getInstarVersion, ensureStateDir, detectTmuxPath, detectGeminiPath, detectClaudePath, readConfiguredAnthropicKey } from '../core/Config.js';
 import { handleProcessLevelError } from '../core/uncaughtExceptionPolicy.js';
@@ -132,7 +131,9 @@ import { TopicReachabilityVerifier } from '../monitoring/TopicReachabilityVerifi
 import { probeTranscript } from '../monitoring/transcriptProber.js';
 import { SingleInstanceLock, installReleaseHandlers } from '../core/SingleInstanceLock.js';
 import { resolveDevAgentGate, resolveStateSyncStores } from '../core/devAgentGate.js';
+import { resolveFinalStateSyncStores } from '../core/resolveStateSyncStores.js';
 import { startBootSlowCallbackAttributor } from '../monitoring/BootSlowCallbackAttributor.js';
+import { installSyncCallRecorder } from '../monitoring/SyncCallRecorder.js';
 import { resolveWriteAdmissionGate } from '../core/writeAdmissionGate.js';
 import { chiefOfStaffInboundVerdict, chiefOfStaffRefusalLine, chiefOfStaffRefusesInbound, makeChiefOfStaffGate, CHIEF_OF_STAFF_NO_OWNER_NOTICE } from '../core/chiefOfStaffOwner.js';
 import { chiefOfStaffStoreEnabled } from '../core/ChiefOfStaffStore.js';
@@ -175,7 +176,8 @@ import {
   type TopicProfileOrchestratorDeps,
 } from '../core/TopicProfileOrchestrator.js';
 import { TopicSpawnBriefStore, formatCarriedBriefBlock } from '../core/TopicSpawnBriefStore.js';
-import { effectivePending, heavyFit, peerMemoryReason, selfHeavyJobProfile } from '../core/machineResourceProfile.js';
+import { effectivePending, heavyFit, HEAVY_WORK_FLOOR, PENDING_HEAVY_PER_CORE, peerMemoryReason, selfHeavyJobProfile } from '../core/machineResourceProfile.js';
+import { loadReportSignals } from '../core/machineLoadReport.js';
 import { acceptedHeavy, heavyReservations } from '../core/heavyWorkPlacement.js';
 import { CodexResumeMap, type CodexSpawnFence } from '../core/CodexResumeMap.js';
 import { resolveStageBProductionActivation } from '../core/StageBActivationGate.js';
@@ -208,6 +210,7 @@ import {
   LIFELINE_INGRESS_CALLER_SERVER_SELF,
 } from '../core/LifelineIngressSecret.js';
 import { configureSyncOpMarker, defaultInflightMarkerReader, flushSyncOpMirror } from '../core/InFlightSyncOpMarker.js';
+import { configureBlockingIntervalLog, withBlockingLabel } from '../core/BlockingIntervalLog.js';
 import { StateManager, SYSTEM_TOPIC_STATE_KEYS } from '../core/StateManager.js';
 import { StuckInputSentinel } from '../core/StuckInputSentinel.js';
 import { SessionRecoveryChannel } from '../core/SessionRecoveryChannel.js';
@@ -365,7 +368,10 @@ import { classifyLoginExpired } from '../core/LoginExpiredSignature.js';
 import * as ownerRecordWiring from '../core/ownerRecordWiring.js';
 import { unreportedRegistryDegradations } from '../awareness/registry.js';
 import { gitLeaseHasNoRemote, reportLeaseMediumSelection, selectLeaseMedium } from '../core/leaseMediumSelection.js';
-import { decideRoleRestart, readLastRoleRestart, requestRoleRestart, withdrawRoleRestart } from '../core/roleFollowRestart.js';
+import { clampDeferredGraceMs, decideRoleRestart, ownRoleRestartPending, readLastRoleRestart, requestRoleRestart, RoleRestartDeferral, withdrawRoleRestart } from '../core/roleFollowRestart.js';
+import { LeaseLapseRecorder } from '../core/LeaseLapseRecorder.js';
+import { evaluateAwakeBootIngress } from '../core/awakeBootIngress.js';
+import { resolvePollFollowsLeaseLive } from '../core/pollFollowsLeaseLive.js';
 import { HumanAsDetectorLog, observeInboundMessage } from '../monitoring/HumanAsDetectorLog.js';
 import { skillLearningSlackLink, skillLearningTelegramLink } from '../monitoring/skillLearning/SeamFilter.js';
 import { PromisedUpdateCapture, chainPromisedUpdateCapture, resolvePromisedUpdateCaptureEnabled, type PromisedUpdateCommitmentsConfig } from '../monitoring/PromisedUpdateCapture.js';
@@ -400,6 +406,7 @@ import { MessageStore } from '../messaging/MessageStore.js';
 import { MessageFormatter } from '../messaging/MessageFormatter.js';
 import { MessageDelivery } from '../messaging/MessageDelivery.js';
 import type { TmuxOperations } from '../messaging/MessageDelivery.js';
+import { createMessageDeliveryTmuxOps } from '../messaging/messageDeliveryTmuxOps.js';
 import { MessageRouter } from '../messaging/MessageRouter.js';
 import { resolveSessionTarget } from '../messaging/sessionAddressResolver.js';
 import { SenderNotifier } from '../messaging/SenderNotifier.js';
@@ -464,6 +471,7 @@ import { shouldOwnTelegramPoll } from '../lifeline/telegramPollOwnership.js';
 import { TopicRef, topicRef, setTopicNameResolver } from '../messaging/shared/topicRef.js';
 import { isConfigureOnlyMandate } from '../coordination/AccountFollowMeMandateDelivery.js';
 import { CLAUDE_CODE_FRAMEWORK, CODEX_CLI_FRAMEWORK } from '../core/frameworkFacts.js';
+import { effectiveFrameworkModelDefaults } from '../core/frameworkModelDefaults.js';
 
 /** Helper-death alert: the tail of the helper's last message (see the helper-failed wiring). */
 export const HELPER_DEATH_SNIPPET_CHARS = 160 + BOUNDED_INPUT_MIN_CHARS;
@@ -1478,6 +1486,13 @@ let _transcriptCopies: import('../server/routes.js').RouteContext['transcriptCop
 let _transcriptCheckpointTick: (() => Promise<void>) | null = null;
 let _transcriptCheckpointFinal: ((done: import('../core/types.js').Session) => void) | null = null;
 let _transcriptCopyIngest: ((sender: string, entries: Array<{ data: Record<string, unknown> }>) => void) | null = null;
+/** Project Momentum: the transcript checkpoint source (for stop-record references) and the freshness getter the Chief of Staff gate reads. */
+let _transcriptCheckpointSource: { state(sessionId: string): { seq: number; toOffset: number } | null } | null = null;
+let _projectMomentumFreshAt: ((key: string) => number | null) | null = null;
+/** Project Momentum S12 (docs/specs/project-momentum-s12-states.md §1, §7): the wait facet and the repeat-wake floor the Chief of Staff loop reads. */
+let _projectMomentumFacet: ((key: string) => import('../core/ChiefOfStaffLoop.js').MomentumFacetInput | null) | null = null;
+let _projectMomentumPacing: ((key: string) => import('../core/ChiefOfStaffLoop.js').MomentumEnrollment) | null = null;
+let _projectMomentumApplyWake: ((key: string, plan: import('../core/MomentumStopgapBridge.js').WakeRequestPlan) => { outcome: string }) | undefined;
 // Unread (mobile-unread-messages §3.3): the read-marker store and, once the server is up, its service.
 let _readMarkerStore: import('../core/ConversationReadMarkers.js').ConversationReadMarkerStore | null = null;
 let _listPinStore: import('../core/ConversationListPins.js').ConversationListPinStore | null = null;
@@ -2308,11 +2323,16 @@ function wireTelegramCallbacks(
   // /interrupt — send Escape key to a tmux session
   telegram.onInterruptSession = async (sessionName: string): Promise<boolean> => {
     try {
-      // confined-write-allowed: operator /interrupt sends Escape only — a non-typing key that cancels (never accepts) a dialog
-      execFileSync(detectTmuxPath()!, ['send-keys', '-t', `=${sessionName}:`, 'Escape'], {
-        encoding: 'utf-8', timeout: 5000,
+      // In turn with the pane's message submits (CMT-2537): an Escape between a paste and its
+      // Enter would wipe the pasted message from the input box. It lands right after the Enter.
+      const sent = sessionManager.runPaneWrite(sessionName, 'operator interrupt', () => {
+        // confined-write-allowed: operator /interrupt sends Escape only — a non-typing key that cancels (never accepts) a dialog
+        execFileSync(detectTmuxPath()!, ['send-keys', '-t', `=${sessionName}:`, 'Escape'], {
+          encoding: 'utf-8', timeout: 5000,
+        });
+        return true;
       });
-      return true;
+      return sent;
     } catch {
       // @silent-fallback-ok — interrupt boolean return
       return false;
@@ -5154,6 +5174,10 @@ function setupServerLog(stateDir: string): void {
 
 export async function startServer(options: StartOptions): Promise<void> {
   const config = loadConfig(options.dir);
+  // Sync-call recorder: names every synchronous child process (execFileSync/spawnSync/execSync)
+  // that holds the event loop >= 250 ms — command basename, duration, caller — in
+  // logs/sync-calls.jsonl. Installed first so every later subsystem's calls are covered. Signal only.
+  installSyncCallRecorder(config as { projectDir: string; monitoring?: { syncCallRecorder?: { enabled?: boolean; thresholdMs?: number } } });
   // Boot slow-callback attributor (fb-756ec068-89d): for the first 2 min after boot, logs any
   // callback that holds the event loop over 1 s, with the stack that scheduled it. Observation
   // only; dev-gated (live on development agents, dark on the fleet).
@@ -6200,9 +6224,7 @@ export async function startServer(options: StartOptions): Promise<void> {
       if (sorErr) throw new Error(sorErr);
       const { validateHandbackEnableChokepoint } = await import('../core/LeaseHandbackReconciler.js');
       const hbCfg = config.multiMachine?.leaseSelfHeal?.preferredCaptainHandback ?? {};
-      const pollLive =
-        resolveDevAgentGate(config.multiMachine?.pollFollowsLease?.enabled, config) &&
-        config.multiMachine?.pollFollowsLease?.dryRun === false;
+      const pollLive = resolvePollFollowsLeaseLive(config);
       const hbErr = validateHandbackEnableChokepoint(
         { enabled: hbCfg.enabled === true, dryRun: hbCfg.dryRun !== false },
         pollLive,
@@ -6275,6 +6297,12 @@ export async function startServer(options: StartOptions): Promise<void> {
     // whether their work exists anywhere else, so a survivor can name a dead machine's single-copy work.
     const { OWNED_REPO_KIND_REGISTRATION } = await import('../core/OwnedRepoReplicatedStore.js');
     replicatedKindRegistry.register(OWNED_REPO_KIND_REGISTRATION);
+    // docs/specs/project-momentum-registry-additions.md §1 — the `project-momentum-record` kind: milestone
+    // trees, wait records, judgments and per-project momentum state. Registered always; emission is gated
+    // by `projectMomentum.enabled` through the stateSync store resolution below.
+    // E2E-PAIRING: EXEMPT — existing registration and Stop subscription use the standard wiring helpers. No route changes.
+    const { PROJECT_MOMENTUM_KIND_REGISTRATION } = await import('../core/ProjectMomentumRecords.js');
+    replicatedKindRegistry.register(PROJECT_MOMENTUM_KIND_REGISTRATION);
 
     // WS2.3 (ws23-relationships-userregistry-security) — register the SECOND concrete
     // replicated kind, `relationship-record`, onto the registry: the FIRST PII kind.
@@ -6711,45 +6739,17 @@ export async function startServer(options: StartOptions): Promise<void> {
     const _ownedRepoOn = !!coherenceJournal && resolveDevAgentGate((config as { noDataLoss?: { repos?: { enabled?: boolean } } }).noDataLoss?.repos?.enabled, config) && _stateSyncStoresBase?.ownedRepo?.enabled !== false;
     // Telegram topic names (docs/specs/topic-name-replication.md): on wherever the journal runs; `enabled: false` is the kill switch.
     _telegramTopicNamesOn = !!coherenceJournal && _stateSyncStoresBase?.telegramTopicNames?.enabled !== false;
-    const _stateSyncStoresResolved: import('../core/ReplicatedRecordEnvelope.js').StateSyncStores | undefined = (() => {
-      let s = _stateSyncStoresBase ?? {};
-      s = { ...s, failureCallout: { enabled: !!coherenceJournal && resolveCorrectionLearningMode(config).failureCalloutsEnabled && (config.multiMachine?.stateSync?.failureCallout as { enabled?: boolean } | undefined)?.enabled !== false } };
-      // On wherever the journal is live: a yes or no belongs to the person, not one machine
-      // (docs/specs/recommended-services.md). Without the journal there is no applier, so it isn't advertised.
-      const _recommendedServicesOn = !!coherenceJournal && _stateSyncStoresBase?.recommendedServices?.enabled !== false;
-      if (_recommendedServicesOn) s = { ...s, recommendedServices: { enabled: true } };
-      // The email outbox rides the same condition: a live row must reach a successor (backup-email-sending).
-      if (_recommendedServicesOn && _stateSyncStoresBase?.emailOutbox?.enabled !== false) s = { ...s, emailOutbox: { enabled: true } };
-      if (_appNativeOn) s = { ...s, appConversations: { enabled: true }, mobileDeviceKeyLedger: { enabled: true }, ...(_appUnreadOn ? { readMarkers: { enabled: true } } : {}), listPins: { enabled: true } };
-      if (resolveDevAgentGate(config.ecosystemIdeas?.enabled, config)) s = { ...s, ecosystemIdeas: { enabled: true } };
-      if (_accountFollowMeEnabled) s = { ...s, subscriptionAccountMeta: { enabled: true } };
-      if (_pinReplicateEnabled) s = { ...s, topicPins: { enabled: true } };
-      if (_staleOwnerReleaseResolved) s = { ...s, topicClaimAnnotations: { enabled: true } };
-      // Chief of Staff (docs/specs/chief-of-staff-topic.md §1.2): its records — check-ins, notes,
-      // bindings, last-tick — must be agent-wide, never machine-local. The store follows the feature
-      // switch; without it every record was refused 'disabled' and a check-in never counted anywhere.
-      if (_chiefOfStaffStoreOn) s = { ...s, chiefOfStaff: { enabled: true } };
-      // Work Board (docs/specs/work-board-asks.md, Multi-machine posture): cards are the agent's, never
-      // one machine's, so the store is forced on with the feature.
-      if (_workBoardOn) s = { ...s, workBoard: { enabled: true } };
-      // Trust journey: authority replication is part of stage 0 and forced on wherever the journal
-      // runs, never behind a flag (trust-journey spec 6a "Backup, config, rollback").
-      const _trustJourneyStoreOn = !!coherenceJournal;
-      if (_trustJourneyStoreOn) s = { ...s, trustJourney: { enabled: true }, trustJourneyOutcomes: { enabled: true } };
-      // Project apps (docs/specs/project-apps.md §5): offers and the owner's answers are the agent's.
-      if (_projectAppsOn) s = { ...s, projectApps: { enabled: true } };
-      // Project apps part 2 (docs/specs/project-apps-sandbox.md §3.2): the custom apps' code and data are
-      // the agent's, so their own kind is forced on with `projectApps.custom.enabled`.
-      if (_projectAppsCustomOn) s = { ...s, projectAppBlobs: { enabled: true } };
-      // Conversations suggestions (docs/specs/conversation-graph-suggestions-replicated-decisions.md): the owner's
-      // decisions are the agent's, so the store is on wherever the journal runs; `enabled: false` is the kill switch.
-      if (_suggestionDecisionsOn) s = { ...s, conversationGraphSuggestions: { enabled: true } };
-      // Owned-repository registry (docs/specs/no-data-loss-on-machine-death.md §1.8): the records follow
-      // `noDataLoss.repos.enabled` (development-agent gate); `ownedRepo.enabled: false` is the kill switch.
-      if (_ownedRepoOn) s = { ...s, ownedRepo: { enabled: true } };
-      if (_telegramTopicNamesOn) s = { ...s, telegramTopicNames: { enabled: true } };
-      return _ownedRepoOn || s.failureCallout?.enabled || _recommendedServicesOn || _appNativeOn || _accountFollowMeEnabled || _pinReplicateEnabled || _workBoardOn || _projectAppsOn || _trustJourneyStoreOn || _suggestionDecisionsOn || _telegramTopicNamesOn || _staleOwnerReleaseResolved || _chiefOfStaffStoreOn || _stateSyncStoresBase ? s : _stateSyncStoresBase;
-    })();
+    // Project Momentum (docs/specs/project-momentum-registry-additions.md §10): off unless `projectMomentum.enabled` is
+    // explicitly true; `multiMachine.stateSync.projectMomentum.enabled: false` is the kill switch.
+    const _projectMomentumOn = (await import('../server/projectMomentumRuntime.js')).projectMomentumStoreOn(coherenceJournal, config, _stateSyncStoresBase);
+    const _stateSyncStoresResolvedBeforeMomentum: import('../core/ReplicatedRecordEnvelope.js').StateSyncStores | undefined = resolveFinalStateSyncStores({
+      _stateSyncStoresBase, coherenceJournal, config,
+      _appNativeOn, _appUnreadOn, _accountFollowMeEnabled, _pinReplicateEnabled, _staleOwnerReleaseResolved,
+      _chiefOfStaffStoreOn, _workBoardOn, _projectAppsOn, _projectAppsCustomOn, _suggestionDecisionsOn,
+      _ownedRepoOn, _telegramTopicNamesOn,
+    });
+    // Project Momentum's store joins outside the resolver above, so the shared resolver remains independent of Momentum.
+    const _stateSyncStoresResolved = (await import('../server/projectMomentumRuntime.js')).withProjectMomentumStore(_stateSyncStoresResolvedBeforeMomentum, _projectMomentumOn);
 
     // WS2 send-side: the generic journal-backed record emitter (the concrete emitter
     // the per-store managers' emit hooks call). Needs the journal sink, the HLC clock,
@@ -6814,6 +6814,7 @@ export async function startServer(options: StartOptions): Promise<void> {
       _transcriptCheckpointTick = wired.tick;
       _transcriptCheckpointFinal = (done) => { void wired.final(done).catch(() => { /* @silent-fallback-ok — the end is saved first; the next pass cuts the final checkpoint */ }); };
       _transcriptCopyIngest = wired.ingest;
+      _transcriptCheckpointSource = wired.source as unknown as typeof _transcriptCheckpointSource;
       void wired.catchUp().catch(() => { /* @silent-fallback-ok — peer commits keep landing; a missed batch waits for the next boot */ });
       console.log(pc.dim('  [transcript-copies] on: checkpoints out, copies in'));
     }
@@ -6863,6 +6864,9 @@ export async function startServer(options: StartOptions): Promise<void> {
         // kind we'd silently drop (the named skew-failure mode).
         if (stores?.[store]?.enabled === true) out[store] = true;
       }
+      // Project Momentum S12's version gate (PROJECT_MOMENTUM_S12_CAPABILITY): this build validates every S12 record type,
+      // so it advertises it whenever it receives the Momentum kind at all.
+      if (out.projectMomentum === true) out.projectMomentumS12 = true;
       return out;
     };
 
@@ -7008,6 +7012,8 @@ export async function startServer(options: StartOptions): Promise<void> {
     let gitSync: GitSyncManager | undefined;
     let registrySyncDebouncer: RegistrySyncDebouncer | undefined;
     let leaseTransport: HttpLeaseTransport | undefined;
+    // lease-lapse-deferred-role-restart §2.3 — git medium health for the lapse attribution record (set when the store is git).
+    let deferralGitMediumHealth: (() => { lastOkAt: number | null; lastErrorClass: string | null }) | null = null;
     // mesh-endpoint-http-propagation — the peer-endpoint recorder (receiver + pull-response
     // chokepoint) and this machine's self-endpoints getter, hoisted so the AgentServer
     // construction (far below) can wire the /api/lease[/pull] receivers to real registry fns.
@@ -7162,7 +7168,7 @@ export async function startServer(options: StartOptions): Promise<void> {
             console.log(pc.green('  Git commit signing configured'));
           }
           // Pull (and auto-push) latest on startup — awake machine only.
-          if (coordinator.isAwake) {
+          if (coordinator.isAwake) { // awake-boot-ingress: boot-git-sync
             const syncResult = await gitSync.sync();
             if (syncResult.pulled) {
               console.log(pc.green(`  Git sync: pulled ${syncResult.commitsPulled} commit(s)`));
@@ -7196,9 +7202,9 @@ export async function startServer(options: StartOptions): Promise<void> {
           if (leaseMedium.medium !== 'local') {
             const gitSyncForDebounce = gitSyncRef;
             registrySyncDebouncer = new RegistrySyncDebouncer({
-              commitAndPush: (msg, paths) => gitSyncForDebounce.commitAndPush(msg, paths),
+              commitAndPush: (msg, paths) => withBlockingLabel('registry-sync', () => gitSyncForDebounce.commitAndPush(msg, paths)),
               registryAbsPath: coordinator.managers.identityManager.registryPath,
-              isAuthoritative: () => coordinator.isAwake,
+              isAuthoritative: () => coordinator.isAwake, // awake-boot-ingress: live-role-check
               debounceMs: seamlessness.registrySyncDebounceMs,
               logger: (m) => console.log(pc.dim(m)),
             });
@@ -7235,7 +7241,12 @@ export async function startServer(options: StartOptions): Promise<void> {
       };
       // Unproved, the inviter serves as it always did; only the joiner must wait.
       const acquireHeldBack = (): boolean => config.multiMachine?.leaseSelfHeal?.soloCaptainHold?.pairRole === 'joiner' && noLinkProved();
-      const survivorMayHold = (): boolean => !config.multiMachine?.leaseSelfHeal?.preferredAwakeMachineId
+      // identity-security piece 2d §2: a preferred captain below the minimum build counts as no preference.
+      const effectivePreferred = (): string | null => {
+        const p = config.multiMachine?.leaseSelfHeal?.preferredAwakeMachineId ?? null;
+        return p && ownerRecordWiring.ownerRecordIsBelow(p) ? null : p;
+      };
+      const survivorMayHold = (): boolean => !effectivePreferred()
         && livePeerIds().length > 0
         && !acquireHeldBack();
       _noLastingLinkYet = noLinkProved;
@@ -7275,8 +7286,8 @@ export async function startServer(options: StartOptions): Promise<void> {
             loadRegistry: () => idMgr.loadRegistry(),
             saveRegistry: (r) => idMgr.saveRegistry(r),
             registryAbsPath: idMgr.registryPath,
-            pullRebase: () => gs.pullRebase(),
-            commitAndPush: (msg, paths) => gs.commitAndPush(msg, paths),
+            pullRebase: () => withBlockingLabel('lease.store', () => gs.pullRebase()),
+            commitAndPush: (msg, paths) => withBlockingLabel('lease.store', () => gs.commitAndPush(msg, paths)),
             localCommitIsFinal: () => !!config.multiMachine?.leaseSelfHeal?.soloCaptainHold?.enabled
               && survivorMayHold() && gitLeaseHasNoRemote(config.projectDir) === true,
             hasNoRemote: () => gitLeaseHasNoRemote(config.projectDir),
@@ -7295,7 +7306,6 @@ export async function startServer(options: StartOptions): Promise<void> {
         // single-machine mesh (no peers) broadcast is a no-op and isReachable()
         // stays true, so the lease behaves exactly as git-only. Multi-machine
         // meshes get RTT-bounded acquisition + the renewal-requires-medium rule.
-        let leaseSeq = Date.now();
         // multi-transport-mesh-comms (Layer 1) — the hedged-failover resolver,
         // built from the FLAT meshTransport config. Injected into the transport;
         // when meshTransport.enabled is false the transport falls back to the
@@ -7376,7 +7386,6 @@ export async function startServer(options: StartOptions): Promise<void> {
                 meshAckCapable: (e.endpoints?.length ?? 0) > 0 && !!idMgr.getSigningPublicKeyPem(id),
               }));
           },
-          nextSequence: () => ++leaseSeq,
           reachabilityWindowMs: seamlessness.leaseTtlMs,
           // P19 hung-socket brake, derived from config: must stay BELOW the
           // self-suspend horizon (leaseTtlMs) so one slow renewal can't burn
@@ -7425,11 +7434,15 @@ export async function startServer(options: StartOptions): Promise<void> {
             leaseFlapSwitch('unconfirmedWriteAlert'),
           );
         } catch { /* @silent-fallback-ok — boot diagnostics cannot abort lease initialization. */ }
+        if (leaseStore instanceof GitLeaseStore) { const gitStoreForHealth = leaseStore; deferralGitMediumHealth = () => gitStoreForHealth.mediumHealth(); }
         const leaseCoordinator = new LeaseCoordinator({
           lease: fencedLease,
           store: leaseStore,
           tunnel: leaseTransport,
           presumedDeadHolders: leaseLiveness.presumedDeadHolders,
+          // identity-security piece 2d §2: take the lease from a holder below the minimum build, within a budget.
+          belowFenceHolders: () => ownerRecordWiring.belowFenceHoldersForLease(config.stateDir),
+          onBelowFenceTakeover: (holder) => ownerRecordWiring.noteBelowFenceTakeover(config.stateDir, holder),
           // a2a-single-agent-identity §1.1: an unprovisioned machine yields the lease ONLY to
           // a live provisioned sibling (read live; adoption lifting the posture needs no restart).
           isLeaseEligible: () => _identityLeaseEligible(),
@@ -7616,7 +7629,8 @@ export async function startServer(options: StartOptions): Promise<void> {
             selfMachineId: () => selfMachineId,
             // F4's ONE authority — the SAME config field shouldDeferToPreferred
             // reads (multiMachine.leaseSelfHeal.preferredAwakeMachineId).
-            preferredAwakeMachineId: () => config.multiMachine?.leaseSelfHeal?.preferredAwakeMachineId ?? null,
+            // identity-security piece 2d §2: never hand the lease back to a captain below the minimum build.
+            preferredAwakeMachineId: () => { const p = config.multiMachine?.leaseSelfHeal?.preferredAwakeMachineId ?? null; return p && ownerRecordWiring.ownerRecordIsBelow(p) ? null : p; },
             holdsLease: () => coordinator.holdsLease(),
             currentEpoch: () => leaseCoordinator.currentEpoch(),
             preferredHealth: (machineId) => {
@@ -7702,7 +7716,7 @@ export async function startServer(options: StartOptions): Promise<void> {
           return { enabled: o.enabled === true, dryRun: o.dryRun !== false };
         };
         await coordinator.initializeLease().catch(error => { releaseOriginLeaseRenewal(); throw error; });
-        bootRoleAwakeForLease = coordinator.isAwake;
+        bootRoleAwakeForLease = coordinator.isAwake; // awake-boot-ingress: lease-boot-role
         console.log(pc.dim(`  Fenced lease active (epoch ${leaseCoordinator.currentEpoch()}, holder=${leaseCoordinator.currentHolder() ?? 'none'})`));
 
         // ── U4.3 — traffic-independent rope-health recovery probe ──────────
@@ -7880,7 +7894,6 @@ export async function startServer(options: StartOptions): Promise<void> {
         // CAS). A handoff is strictly 1:1, so peer() resolves the single
         // reachable counterpart. Solo agent (no peer) → sends are reachable
         // no-ops, so a single-machine mesh behaves exactly as before.
-        let handoffSeq = Date.now();
         handoffWireTransport = new HandoffWireTransport({
           selfMachineId,
           signingKeyPem: idMgr.loadSigningKey(),
@@ -7888,11 +7901,11 @@ export async function startServer(options: StartOptions): Promise<void> {
             const reg = idMgr.loadRegistry();
             for (const [id, e] of Object.entries(reg.machines ?? {})) {
               if (id === selfMachineId || !e.lastKnownUrl || e.revokedAt) continue;
-              return { machineId: id, url: e.lastKnownUrl as string };
+              const publicKeyPem = (() => { try { return idMgr.getSigningPublicKeyPem(id); } catch { return null; } })() /* @silent-fallback-ok: an unreadable key means no refusal retry, never a skipped peer */;
+              return { machineId: id, url: e.lastKnownUrl as string, ...(publicKeyPem ? { publicKeyPem } : {}) };
             }
             return null;
           },
-          nextSequence: () => ++handoffSeq,
           logger: (m) => console.log(pc.dim(m)),
         });
 
@@ -7900,20 +7913,19 @@ export async function startServer(options: StartOptions): Promise<void> {
         // exactly-once ledger is active. Broadcasts "this event was answered" to
         // standby peers so a post-handoff redelivery is deduped on the new holder.
         if (seamlessness.exactlyOnceIngress) {
-          let markerSeq = Date.now();
           replyMarkerTransport = new ReplyMarkerTransport({
             selfMachineId,
             signingKeyPem: idMgr.loadSigningKey(),
             peers: () => {
               const reg = idMgr.loadRegistry();
-              const out: { machineId: string; url: string }[] = [];
+              const out: { machineId: string; url: string; publicKeyPem?: string }[] = [];
               for (const [id, e] of Object.entries(reg.machines ?? {})) {
                 if (id === selfMachineId || !e.lastKnownUrl || e.revokedAt) continue;
-                out.push({ machineId: id, url: e.lastKnownUrl as string });
+                const publicKeyPem = (() => { try { return idMgr.getSigningPublicKeyPem(id); } catch { return null; } })() /* @silent-fallback-ok: an unreadable key means no refusal retry, never a skipped peer */;
+                out.push({ machineId: id, url: e.lastKnownUrl as string, ...(publicKeyPem ? { publicKeyPem } : {}) });
               }
               return out;
             },
-            nextSequence: () => ++markerSeq,
             logger: (m) => console.log(pc.dim(m)),
           });
         }
@@ -7948,25 +7960,24 @@ export async function startServer(options: StartOptions): Promise<void> {
           // constructed after the Telegram adapter is up — it needs the content
           // provider). Built here because it needs idMgr (signing key + peer
           // registry). No peers → broadcast is a reachable no-op.
-          let liveTailWireSeq = Date.now();
           liveTailSendTransport = new HttpLiveTailTransport({
             selfMachineId,
             signingKeyPem: idMgr.loadSigningKey(),
             peers: () => {
               const reg = idMgr.loadRegistry();
-              const out: { machineId: string; url: string; encryptionPublicKey: string }[] = [];
+              const out: { machineId: string; url: string; encryptionPublicKey: string; publicKeyPem?: string }[] = [];
               for (const [id, e] of Object.entries(reg.machines ?? {})) {
                 if (id === selfMachineId || !e.lastKnownUrl || e.revokedAt) continue;
                 const pem = idMgr.getEncryptionPublicKeyPem(id);
                 if (!pem) continue; // can't encrypt for a peer whose X25519 key we lack
                 try {
                   const encB64 = createPublicKey(pem).export({ type: 'spki', format: 'der' }).toString('base64');
-                  out.push({ machineId: id, url: e.lastKnownUrl, encryptionPublicKey: encB64 });
+                  const publicKeyPem = (() => { try { return idMgr.getSigningPublicKeyPem(id); } catch { return null; } })() /* @silent-fallback-ok: an unreadable key means no refusal retry, never a skipped peer */;
+                  out.push({ machineId: id, url: e.lastKnownUrl, encryptionPublicKey: encB64, ...(publicKeyPem ? { publicKeyPem } : {}) });
                 } catch { /* skip a peer with an unusable key */ }
               }
               return out;
             },
-            nextSequence: () => ++liveTailWireSeq,
             encryptFor: (content, recipientEncPubB64) => encryptForSync({ content }, recipientEncPubB64),
             reachabilityWindowMs: seamlessness.leaseTtlMs,
             logger: (m) => console.log(pc.dim(m)),
@@ -8046,6 +8057,11 @@ export async function startServer(options: StartOptions): Promise<void> {
       stateDir: config.stateDir,
       callTimeoutMs: config.monitoring?.tmuxResilience?.asyncHotPath?.timeoutMs,
     });
+    // Freeze diagnosis (lease-git-off-event-loop §2.1): dev-gated, read at boot. Server process only,
+    // so CLI commands never record or print. Signal only — see BlockingIntervalLog.
+    configureBlockingIntervalLog({
+      enabled: resolveDevAgentGate((config.monitoring as { blockingDiagnosis?: boolean } | undefined)?.blockingDiagnosis, config),
+    });
     // The late-bound notify sink — set in the §C wiring block once telegram exists. Until
     // then (and on a non-telegram install) it is a no-op, so an early episode is dropped
     // rather than thrown (signal-only).
@@ -8095,7 +8111,9 @@ export async function startServer(options: StartOptions): Promise<void> {
     writeStageCActivationLease(config.stateDir, stageCRecoveryEnabled);
     let stageBOwnerEpochForConversation = (_conversationId: string): number => 0;
     console.log(pc.dim(`  Codex session lifecycle Stage B: ${stageBActivation.reason}`));
+    const modelDefaults = () => effectiveFrameworkModelDefaults(config.sessions?.frameworkDefaultModels);
     const sessionManager = new SessionManager(sessionManagerConfig, state, {
+      frameworkDefaultModels: modelDefaults,
       bindTerminateAuthority: (authority) => { boundTerminateAuthority = authority; },
       tmuxAsyncEnabled: _tmuxAsyncEnabled,
       degradedTmuxGuard,
@@ -8629,7 +8647,7 @@ export async function startServer(options: StartOptions): Promise<void> {
           configTopicFrameworks: () => _topicFrameworks,
           configProfileDefaults: () => topicProfilesCfg?.defaults ?? {},
           configGroupDefaults: () => topicProfilesCfg?.groupDefaults ?? {},
-          frameworkDefaultModels: () => config.sessions?.frameworkDefaultModels ?? {},
+          frameworkDefaultModels: modelDefaults,
           tierEscalationConfig: () =>
             normalizeTierEscalationConfig(
               (config as { models?: { tierEscalation?: unknown } }).models?.tierEscalation,
@@ -9672,14 +9690,60 @@ export async function startServer(options: StartOptions): Promise<void> {
     // so a role change restarts once and this same path builds what the new role needs.
     // Losing authority stops jobs NOW, whatever a restart is waiting on: a throttled restart
     // must never mean jobs running in two places.
-    const bootAwake = coordinator.isAwake;
+    const bootAwake = coordinator.isAwake; // awake-boot-ingress: deferral-wiring
+    // lease-lapse-deferred-role-restart: after a pure self-lapse with no other holder, the demote keeps
+    // its safety effects (standby, read-only, scheduler paused) but the role restart is deferred within
+    // a bounded paused-time budget. Late-bound facts (Telegram topology, event-loop reader) are set
+    // further down in boot; until set, the ingress gate fails toward today's restart.
+    let deferralTelegramTopology: { resolved: boolean; configured: boolean; mode: 'server-polling' | 'send-only' | null; lifelineOwnsPolling: boolean } = { resolved: false, configured: false, mode: null, lifelineOwnsPolling: false };
+    let deferralEventLoopReader: ((sinceMs: number) => import('../core/LeaseLapseRecorder.js').EventLoopWindow) | null = null;
+    const deferralIngressGate = () => evaluateAwakeBootIngress({
+      topologyResolved: deferralTelegramTopology.resolved,
+      telegramConfigured: deferralTelegramTopology.configured,
+      telegramMode: deferralTelegramTopology.mode,
+      lifelineOwnsPolling: deferralTelegramTopology.lifelineOwnsPolling,
+      pollFollowsLeaseLive: resolvePollFollowsLeaseLive(config),
+    });
+    const leaseLapseRecorder = coordinator.enabled ? new LeaseLapseRecorder({
+      filePath: path.join(config.stateDir, 'logs', 'lease-lapse.jsonl'),
+      machineId: () => coordinator.identity?.machineId,
+      readState: () => coordinator.leaseLapseState(),
+      lastTransitionReason: () => coordinator.lastTransitionReason(),
+      eventLoopWindowSince: () => deferralEventLoopReader,
+      renewTimerMaxGapSince: (sinceMono) => coordinator.renewTimerMaxGapSince(sinceMono),
+      media: () => ({ peers: leaseTransport?.peerHealthSnapshot() ?? [], git: deferralGitMediumHealth?.() ?? null }),
+      monoNow: () => coordinator.monotonicNowMs(),
+      log: (m) => console.warn(m),
+    }) : null;
+    if (leaseLapseRecorder) {
+      coordinator.attachHoldingEdgeObserver((holds) => leaseLapseRecorder.onHoldingEdge(holds));
+      coordinator.attachAcquireAttemptObserver((acquired) => leaseLapseRecorder.onAcquireAttempt(acquired));
+    }
+    const roleRestartDeferral = new RoleRestartDeferral({
+      bootAwake, // awake-boot-ingress: deferral-wiring
+      isAwake: () => coordinator.isAwake, // awake-boot-ingress: deferral-wiring
+      // Read at every decision and re-check, so turning the switch off ends a running deferral.
+      enabled: () => config.scheduler.enabled && resolveDevAgentGate(liveConfig.get<boolean | undefined>('multiMachine.deferRoleRestartOnSelfLapse', undefined), config),
+      graceMs: clampDeferredGraceMs(config.multiMachine?.deferredRoleRestartGraceMs),
+      readState: () => coordinator.leaseLapseState(),
+      lastTransitionReason: () => coordinator.lastTransitionReason(),
+      ingressGate: deferralIngressGate,
+      reconcileRoleNow: () => coordinator.reconcileRoleNow(),
+      restartRequestPending: () => roleRestartInFlight || ownRoleRestartPending(config.stateDir),
+      onEvent: (ev) => leaseLapseRecorder?.onDeferral(ev),
+      log: (m) => console.log(pc.yellow(`  ${m}`)),
+    });
+    coordinator.attachDeferredRoleRestartProvider(() => roleRestartDeferral.status());
     // planned-restart-keeps-lead: the request waits (bounded) for the lease renewal; single-flight.
     let roleRestartInFlight = false;
     const reconcileRole = (): void => {
       if (roleRestartInFlight) return;
       try {
-        const nowAwake = coordinator.isAwake;
-        if (nowAwake === bootAwake) {
+        // lease-lapse-deferred-role-restart: while a deferral is active this never falls through to the
+        // request path; 'proceed' means today's path runs unchanged (including after a deferral ends).
+        if (roleRestartDeferral.step() === 'hold') return;
+        const nowAwake = coordinator.isAwake; // awake-boot-ingress: deferral-wiring
+        if (nowAwake === bootAwake) { // awake-boot-ingress: deferral-wiring
           // The role is back to what boot built for: a restart still waiting for it has no purpose.
           if (withdrawRoleRestart({ stateDir: config.stateDir })) {
             console.log(pc.yellow(`  [lease] role is ${coordinator.role} again, as at boot: the waiting role restart is withdrawn`));
@@ -9691,12 +9755,15 @@ export async function startServer(options: StartOptions): Promise<void> {
           // optional self-heal policy and preferred-machine hint do not change
           // which machine currently owns the lease.
           applies: config.scheduler.enabled,
-          bootAwake, nowAwake, lastRestartAtMs: readLastRoleRestart(config.stateDir), nowMs: Date.now(),
+          bootAwake, nowAwake, lastRestartAtMs: readLastRoleRestart(config.stateDir), nowMs: Date.now(), // awake-boot-ingress: deferral-wiring
         });
+        if (decision === 'restart' || decision === 'too-soon') {
+          try { leaseLapseRecorder?.noteRoleRestartDecision(decision); } catch { /* @silent-fallback-ok: evidence only, never delays the restart */ }
+        }
         if (decision === 'restart') {
           console.log(pc.yellow(`  [lease] role is now ${coordinator.role}: restarting once so boot builds what it needs`));
           roleRestartInFlight = true;
-          void requestRoleRestart({ stateDir: config.stateDir, leaseEpoch: coordinator.getLeaseEpoch(), machineId: coordinator.identity?.machineId, stillNeeded: () => coordinator.isAwake !== bootAwake }, nowAwake)
+          void requestRoleRestart({ stateDir: config.stateDir, leaseEpoch: coordinator.getLeaseEpoch(), machineId: coordinator.identity?.machineId, stillNeeded: () => coordinator.isAwake !== bootAwake }, nowAwake) // awake-boot-ingress: deferral-wiring
             .catch((err) => console.warn(`  [lease] role restart request failed: ${err instanceof Error ? err.message : String(err)}`)) // @silent-fallback-ok: logged, and the timer below retries
             .finally(() => { roleRestartInFlight = false; reconcileRole(); });
         }
@@ -9713,9 +9780,9 @@ export async function startServer(options: StartOptions): Promise<void> {
       reconcileRole();
     });
     // A change inside the restart window, or a failed request, is retried until the role matches.
-    setInterval(reconcileRole, 60_000).unref?.();
+    setInterval(() => { reconcileRole(); leaseLapseRecorder?.tick(); }, 60_000).unref?.();
 
-    if (config.scheduler.enabled && coordinator.isAwake) {
+    if (config.scheduler.enabled && coordinator.isAwake) { // awake-boot-ingress: scheduler
       scheduler = new JobScheduler(config.scheduler, sessionManager, state, config.stateDir);
       scheduler.confinedTopicCheck = (topicId) => {
         const confinement = _memoryPrivacyWired.confinement;
@@ -9925,7 +9992,7 @@ export async function startServer(options: StartOptions): Promise<void> {
         telemetryHeartbeat.setCollector(collector);
         console.log(pc.green('  Baseline telemetry collector wired'));
       }
-    } else if (config.scheduler.enabled && !coordinator.isAwake) {
+    } else if (config.scheduler.enabled && !coordinator.isAwake) { // awake-boot-ingress: standby-branch
       console.log(pc.yellow('  Scheduler skipped (standby mode)'));
     }
 
@@ -10081,7 +10148,7 @@ export async function startServer(options: StartOptions): Promise<void> {
     }
     const skipTelegram = options.telegram === false; // --no-telegram sets telegram: false
     // Standby machines use send-only Telegram — they don't poll for messages
-    const isStandbyTelegram = !coordinator.isAwake && telegramConfig != null;
+    const isStandbyTelegram = !coordinator.isAwake && telegramConfig != null; // awake-boot-ingress: telegram-poll
     // Poll-ownership lease (Task 4 / 2026-05-27 silent-stalls postmortem,
     // SELF-PROPAGATION-HARNESS-SPEC.md Part 1): if a lifeline is already polling
     // this bot token (lease present + fresh + token-hash match), the server
@@ -10117,7 +10184,7 @@ export async function startServer(options: StartOptions): Promise<void> {
       const tn = await import('../messaging/TelegramTopicNameReplicationWiring.js');
       const { clampMaxDriftMs } = await import('../core/HybridLogicalClock.js');
       _telegramTopicNames = tn.wireTelegramTopicNamesSafe({
-        enabled: true, stateDir: config.stateDir, chat: String(chat), telegramLead: coordinator.isAwake, adapter, emitter: replicatedRecordEmitter, peerStreams: replicatedPeerStreamReader, ownMachineId: cjOwnMachineId,
+        enabled: true, stateDir: config.stateDir, chat: String(chat), telegramLead: coordinator.isAwake, adapter, emitter: replicatedRecordEmitter, peerStreams: replicatedPeerStreamReader, ownMachineId: cjOwnMachineId, // awake-boot-ingress: topic-name-backfill
         // The wall clock, comparable with Telegram's own message times (an HLC can run ahead by a peer's skew).
         now: () => Date.now(),
         maxFutureMs: clampMaxDriftMs((config.multiMachine?.stateSync as { maxDriftMs?: number } | undefined)?.maxDriftMs),
@@ -10142,9 +10209,15 @@ export async function startServer(options: StartOptions): Promise<void> {
     const telegramTopology = resolveTelegramStartupTopology({
       telegramConfigured: telegramConfig != null,
       skipTelegram,
-      coordinatorAwake: coordinator.isAwake,
+      coordinatorAwake: coordinator.isAwake, // awake-boot-ingress: telegram-poll
       lifelineOwnsPolling: Boolean(lifelineOwnsPolling),
     });
+    deferralTelegramTopology = {
+      resolved: true,
+      configured: telegramConfig != null,
+      mode: telegramTopology?.mode ?? null,
+      lifelineOwnsPolling: Boolean(lifelineOwnsPolling),
+    };
     if (telegramTopology?.mode === 'send-only' && telegramConfig) {
       // Send-only mode: no polling, but sendToTopic() works for session replies
       telegram = new TelegramAdapter(
@@ -10568,7 +10641,7 @@ export async function startServer(options: StartOptions): Promise<void> {
           config: telegramBridgeConfig,
           telegram,
           originService: telegramOriginBoot?.runtime.service,
-          isOwner: () => coordinator.isAwake && coordinator.holdsLease(),
+          isOwner: () => coordinator.isAwake && coordinator.holdsLease(), // awake-boot-ingress: live-role-check
         });
         console.log(pc.dim(
           `  Threadline → Telegram bridge: ${telegramTopology.bridgeOwner ? 'owner-ready' : 'standby-ready'} (default ${telegramBridgeConfig.getSettings().enabled ? 'ENABLED' : 'OFF'})`,
@@ -11157,6 +11230,7 @@ export async function startServer(options: StartOptions): Promise<void> {
             try { recordOperatorStop(alias); } catch { /* @silent-fallback-ok — the stop record is observability */ }
           },
           mediaMaxStoreBytes: () => config.mobilePairing?.native?.media?.maxStoreBytes,
+          attachmentBrowseEnabled: () => config.mobilePairing?.native?.attachmentBrowse?.enabled === true,
           // §4.5.1: voice notes the phone did not transcribe use Telegram's transcriber (same provider).
           // The dispatch waits 60 s; the provider call itself may run longer (a late transcript).
           transcribeVoice: (filePath, mediaType, timeoutMs) => voiceMod.transcribeAudioFileDetailed(filePath, { explicit: voiceMod.configuredVoiceProvider(config), mediaType, timeoutMs: timeoutMs ?? VOICE_TRANSCRIBE_PROVIDER_TIMEOUT_MS }),
@@ -13060,7 +13134,7 @@ export async function startServer(options: StartOptions): Promise<void> {
       reapNoticeDrain.start();
       console.log(pc.green('  ReapNoticeDrain started (always-on durable reap-notice delivery)'));
     }
-    sessionManager.setAwakeChecker(() => !coordinator.enabled || coordinator.isAwake);
+    sessionManager.setAwakeChecker(() => !coordinator.enabled || coordinator.isAwake); // awake-boot-ingress: live-role-check
     // Pressure-tier provider for the evidence fallback (reap-notify R2.1):
     // the SAME shared HostPressureSampler definition the reaper and the
     // resume-queue drainer read — one definition of "pressure", never two.
@@ -15211,7 +15285,7 @@ export async function startServer(options: StartOptions): Promise<void> {
         const activityScanTimer = setInterval(() => {
           // Only the awake machine scans — mirrors the scheduler gating so
           // standby machines in a multi-machine setup don't double-digest.
-          if (coordinator.enabled && !coordinator.isAwake) return;
+          if (coordinator.enabled && !coordinator.isAwake) return; // awake-boot-ingress: live-role-check
           activitySentinel!.scan().then((report) => {
             if (report.digestsCreated > 0) {
               console.log(`[ActivitySentinel] Periodic scan: ${report.digestsCreated} digest(s) across ${report.sessionsScanned} session(s)`);
@@ -15996,6 +16070,9 @@ export async function startServer(options: StartOptions): Promise<void> {
         version: startupVersion,
       });
       feedbackAnomalyDetector = new FeedbackAnomalyDetector();
+      // Every machine retries its own un-forwarded feedback: standbys run no scheduled jobs, so the
+      // feedback-retry job alone left their failed forwards unsent (2026-11-29).
+      feedback.startAutoRetry();
       console.log(pc.green('  Feedback loop enabled (with anomaly detection)'));
     }
     // Set up dispatch system with auto-dispatcher
@@ -17586,7 +17663,7 @@ export async function startServer(options: StartOptions): Promise<void> {
     // reporter never delivered a real PreCompact. Resolved synchronously at
     // receive time against the current incarnation; anything else reports
     // nothing (Triggers 2 and 3 still cover it).
-    const { wireCompactionTrigger1, wirePreCompactionFlush, createHelperAlertDelivery } = await import('../monitoring/hookEventConsumers.js');
+    const { wireCompactionTrigger1, wirePreCompactionFlush, wireMomentumStop, createHelperAlertDelivery } = await import('../monitoring/hookEventConsumers.js');
     wireCompactionTrigger1(hookEventReceiver, {
       report: (name, trigger) => compactionSentinel.report(name, trigger),
       getSessionById: (id) => sessionManager.getSessionById(id),
@@ -21071,15 +21148,17 @@ export async function startServer(options: StartOptions): Promise<void> {
           catch { return null; } // @silent-fallback-ok — no key ⇒ the referee alone
         },
         refereeFor: nsRefereeFor,
+        // A notice that does not go out names why, as a bounded label the watcher logs (CMT-2078).
         sendTelegramNotice: async (topicId, text, inboundMessageId, button) => {
-          if (!nsTelegram) return null;
+          if (!nsTelegram) return { undelivered: 'no-adapter' };
           const r = await sendNeverSilentTelegramNotice(nsTelegram, topicId, text, inboundMessageId, button ? [button] : undefined) as { recorded?: boolean; messageId?: number };
-          return r && r.recorded !== true && typeof r.messageId === 'number' ? String(r.messageId) : null;
+          if (r && r.recorded === true) return { undelivered: 'held-quiet' };
+          return r && typeof r.messageId === 'number' ? String(r.messageId) : { undelivered: 'no-message-id' };
         },
         sendSlackNotice: async (key, text) => {
-          if (!_slackAdapter) return null;
+          if (!_slackAdapter) return { undelivered: 'no-adapter' };
           const ts = await _slackAdapter.sendToChannel(key, text);
-          return ts || null;
+          return ts || { undelivered: 'no-message-id' };
         },
         evidence: (kind, reason, context) => {
           const flat: Record<string, string | number | boolean | null> = {};
@@ -21869,8 +21948,17 @@ export async function startServer(options: StartOptions): Promise<void> {
       services: (extOpsConfig?.services ?? {}) as Record<string, import('../core/ExternalOperationGate.js').ServicePermissions>,
       readOnlyServices: extOpsConfig?.readOnlyServices ?? [],
     }) : undefined;
-    const sentinel = extOpsEnabled && extOpsConfig?.sentinel?.enabled !== false
-      ? new MessageSentinel({ intelligence: sharedIntelligence })
+    const sentinelEnabled = extOpsEnabled && extOpsConfig?.sentinel?.enabled !== false;
+    const judgeEmergencyStop = sentinelEnabled
+      ? (await import('../core/emergencyStopJudge.js')).buildEmergencyStopJudge({
+          stateDir: config.stateDir,
+          forceFileKey: config.secrets?.forceFileKey,
+          luna: sharedIntelligence,
+          provenance: () => _judgmentProvenance,
+        })
+      : undefined;
+    const sentinel = sentinelEnabled
+      ? new MessageSentinel({ intelligence: sharedIntelligence, judgeEmergencyStop })
       : undefined;
     const adaptiveTrust = extOpsEnabled ? new AdaptiveTrust({
       stateDir: config.stateDir,
@@ -21990,26 +22078,31 @@ export async function startServer(options: StartOptions): Promise<void> {
 
     // Wire sentinel into Telegram message flow — intercepts BEFORE session routing.
     // Must be wired AFTER sentinel is created but BEFORE server starts.
-    if (sentinel && telegram) {
-      telegram.onSentinelIntercept = async (text: string, topicId: number, messageKey?: string) => {
+    if (telegram) {
+      if (sentinel) telegram.onSentinelIntercept = async (text: string, topicId: number, messageKey?: string) => {
         // Operator-channel-sacred: route the decision through the single disposition
         // helper so a 'pause' consumes ONLY on a deterministic match — a bare-LLM or
         // capacity-shed 'pause' routes THROUGH (returns null), never consuming the
-        // operator's message. A long-form genuine stop is rescued to a kill.
-        const decision = await sentinel.decideInboundDisposition(text, topicId, messageKey);
+        // operator's message. Exact stop handling is independent of this classifier.
+        const decision = await sentinel.decideInboundDisposition(text, topicId, messageKey, true);
         if (decision.disposition === 'kill') {
           return { category: 'emergency-stop', action: { type: 'kill-session' }, reason: decision.reason };
         }
         if (decision.disposition === 'pause') {
           return { category: 'pause', action: { type: 'pause-session' }, reason: decision.reason };
         }
-        return null; // route-through → normal routing (deliver, don't consume)
+        return null;
       };
       // Durable Inbound Message Queue §3.6: emergency stop reaches custody.
       telegram.onSentinelStopCustody = (topicId: number) => {
-        try { _inboundQueueStop?.(String(topicId)); } catch { /* best-effort */ }
+        _inboundQueueStop?.(String(topicId));
       };
-      telegram.onSentinelKillSession = (sessionName: string) => {
+      telegram.onSentinelSessionIdentity = (sessionName) =>
+        sessionManager.listRunningSessions().find((session) => session.tmuxSession === sessionName)?.id ?? null;
+      telegram.onSentinelSessionStartedAt = (sessionId) => state.getSession(sessionId)?.startedAt;
+      telegram.onSentinelSessionWasKilled = (sessionId) => state.getSession(sessionId)?.status === 'killed';
+      telegram.onSentinelKillSession = (sessionName: string, capturedId?: string | null) => {
+        if (capturedId !== undefined && telegram.onSentinelSessionIdentity?.(sessionName) !== capturedId) return false;
         try { holdSetupForSession(config.stateDir, sessionName, telegram.getTopicForSession(sessionName)); } catch { /* @silent-fallback-ok — the stop itself must never fail over this */ }
         // Save resume UUID before killing so respawn can --resume
         if (_topicResumeMap) {
@@ -22035,7 +22128,7 @@ export async function startServer(options: StartOptions): Promise<void> {
         // returned false silently while every caller reported "killed". Resolve
         // the id via the single shared helper, and make a miss LOUD rather than
         // a quiet false.
-        const killed = sessionManager.killSessionByTmuxName(sessionName);
+        const killed = capturedId ? sessionManager.killSession(capturedId) : sessionManager.killSessionByTmuxName(sessionName);
         if (!killed) {
           console.error(
             `[sentinel] KILL FAILED for "${sessionName}": no running session with that tmux name, ` +
@@ -22185,49 +22278,9 @@ export async function startServer(options: StartOptions): Promise<void> {
     };
     const messageFormatter = new MessageFormatter();
     const tmuxBin = config.sessions.tmuxPath;
-    const tmuxOps: TmuxOperations = {
-      currentSessionGeneration: (name) => sessionManager.listRunningSessions().find((s) => s.tmuxSession === name)?.id ?? null,
-      isSessionGeneration: (tmuxSession, sessionId) =>
-        sessionManager.listRunningSessions().some((s) => s.tmuxSession === tmuxSession && s.id === sessionId),
-      getForegroundProcess(tmuxSession: string): string {
-        try {
-          return execFileSync(tmuxBin, ['list-panes', '-t', `=${tmuxSession}:`, '-F', '#{pane_current_command}'], {
-            encoding: 'utf-8', timeout: 5000,
-          }).trim().split('\n')[0] || 'unknown';
-        } catch { /* @silent-fallback-ok — tmux query, delivery layer handles unknown */ return 'unknown'; }
-      },
-      isSessionAlive(tmuxSession: string): boolean {
-        return sessionManager.isSessionAlive(tmuxSession);
-      },
-      hasActiveHumanInput(_tmuxSession: string): boolean {
-        // Agent sessions don't have human input — safe to inject
-        return false;
-      },
-      sendKeys(tmuxSession: string, text: string): boolean {
-        // D3 (docs/specs/confined-spawn-subscription-reroute.md): no Instar writer types into a confined session.
-        if (sessionManager.isConfinedWriteRefused(tmuxSession)) return false;
-        try {
-          const target = `=${tmuxSession}:`;
-          // Chunked — see src/core/tmuxLiteralSend.ts (`send-keys -l` payload
-          // is one argv element and blows ARG_MAX on large text).
-          // SEC-137: peer-authored text is typed key-by-key here, so a CR, Ctrl-U or ESC inside it would act
-          // as a keystroke (early submit, erased sender tag). Same cleaning as SessionManager.rawInject.
-          for (const chunk of chunkLiteralForTmux(sanitizeTypedText(text))) {
-            execFileSync(tmuxBin, buildLiteralSendArgs(target, chunk), { encoding: 'utf-8', timeout: 5000 });
-          }
-          execFileSync(tmuxBin, ['send-keys', '-t', target, 'Enter'], { encoding: 'utf-8', timeout: 5000 });
-          return true;
-        } catch { /* @silent-fallback-ok — send-keys boolean return */ return false; }
-      },
-      getOutputLineCount(tmuxSession: string): number {
-        try {
-          const output = execFileSync(tmuxBin, ['capture-pane', '-t', `=${tmuxSession}:`, '-p'], {
-            encoding: 'utf-8', timeout: 5000,
-          });
-          return output.split('\n').length;
-        } catch { /* @silent-fallback-ok — capture-pane line count, 0 triggers inline delivery */ return 0; }
-      },
-    };
+    // A codex-cli session is typed into through SessionManager's framework-aware inject (longer wait,
+    // two Enters, stranded-draft marker); every other session keeps the single-Enter literal send.
+    const tmuxOps: TmuxOperations = createMessageDeliveryTmuxOps({ sessionManager, tmuxBin });
     const messageDelivery = new MessageDelivery(messageFormatter, tmuxOps);
     const machineId = coordinator.identity?.machineId ?? os.hostname();
     // Build cross-machine deps if multi-machine is enabled
@@ -25723,6 +25776,19 @@ export async function startServer(options: StartOptions): Promise<void> {
       });
       setActiveClaudeKeyHealth(claudeKeyHealth);
       setClaudeCallOutcomeListener((outcome) => claudeKeyHealth.noteCallOutcome(outcome));
+      // The no-key case: the stored login the server's own checks use stops working (CMT-110). Says so
+      // once per login through the degradation reporter; ClaudeKeyHealth above owns the key case.
+      {
+        const { InternalCallLoginHealth } = await import('../monitoring/InternalCallLoginHealth.js');
+        const { addClaudeCallOutcomeListener } = await import('../core/claudeChildAuth.js');
+        const internalCallLoginHealth = new InternalCallLoginHealth({
+          report: (event) => DegradationReporter.getInstance().report(event),
+          hasConfiguredKey: () => Boolean(configuredClaudeOauthKey()),
+          machineName: os.hostname().replace(/\.local$/, ''),
+          log: (m) => console.log(m),
+        });
+        addClaudeCallOutcomeListener((outcome, context) => internalCallLoginHealth.noteOutcome(outcome, context));
+      }
       sessionManager.prependInteractiveLoginExpiredSink((signal) => claudeKeyHealth.handle(signal));
       void claudeKeyHealth.boot().catch((err) => { /* @silent-fallback-ok: logged, and later signals still reach the monitor */ console.warn(`[ClaudeKeyHealth] boot failed: ${err instanceof Error ? err.message : String(err)}`); });
 
@@ -27805,6 +27871,8 @@ export async function startServer(options: StartOptions): Promise<void> {
     const localVerifyHelperRuntime = (await import('../localVerify/helper/helperWiring.js')).buildHelperRuntime({ liveConfig, stateDir: config.stateDir });
     let localVerifyService: import('../localVerify/LocalVerifyService.js').LocalVerifyService | null = null;
     let localVerifyTimer: NodeJS.Timeout | null = null;
+    // Line Steward (test-machine-version-self-heal): built after Local Verify, whether or not the service was.
+    let _lineSteward: import('../localVerify/lineSteward/wiring.js').LineStewardRuntime | null = null;
     let localVerifyStatus: import('../localVerify/StatusReconciler.js').StatusReconciler | null = null;
     {
       const lvCfg = (config.monitoring as { localVerify?: { enabled?: boolean; operatorGhLogin?: string; postStatuses?: boolean } } | undefined)?.localVerify;
@@ -27834,6 +27902,8 @@ export async function startServer(options: StartOptions): Promise<void> {
         void (item.mode === 'upsert' ? telegram.upsertAttentionItem(row) : telegram.createAttentionItem(row)).catch(() => { /* attention delivery is non-fatal */ });
       };
       // The main-red hold item closes itself when `main` is green again.
+      // test-machine-version-self-heal A1: the first real lane result from a repaired peer closes the loop on its row.
+      lvHooks.onRecord = (r) => { try { if (r.machineId && r.machineId !== lvMachineId) _lineSteward?.steward.noteLaneResult(r.machineId); } catch { /* @silent-fallback-ok — an audit row, never the record path */ } };
       lvHooks.clearSignal = (key, resolution) => {
         try { telegram?.clearAttentionCondition({ id: key }, resolution); } catch { /* @silent-fallback-ok — observability only; the lifecycle still expires the row */ }
       };
@@ -27878,7 +27948,7 @@ export async function startServer(options: StartOptions): Promise<void> {
               stateDir: config.stateDir,
               // Resource-aware placement §4: a full verify is heavy work — skip a peer the
               // pool cannot size, or that is below the floor, busy or unmeasured.
-              peerFit: (machineId) => {
+              peerFit: (machineId, peerEntry) => {
                 // No pool registry at all (pool dark): today's behaviour, no filter.
                 if (!_resourcePoolRegistryRef) return { eligible: true, reason: 'pool-unavailable', score: null };
                 const cap = _resourcePoolRegistryRef.getCapacity(machineId);
@@ -27887,8 +27957,17 @@ export async function startServer(options: StartOptions): Promise<void> {
                 // is out of the line (with a notice), even when its overall verdict is only elevated.
                 const memReason = peerMemoryReason(cap);
                 if (memReason) return { eligible: false, reason: 'memory-pressure', score: null, memoryReason: memReason };
-                const fit = heavyFit(cap, effectivePending(cap, heavyReservations.count(machineId)));
+                // CMT-2085 D2: at this seam only, busy is read from the windowed processor-idle reading first,
+                // falling back to load average at the peer's own busyLoadPerCore (absent = the floor).
+                const pendingHere = effectivePending(cap, heavyReservations.count(machineId));
+                const fit = heavyFit(cap, pendingHere, Date.now(), 0,
+                  { busyRule: 'cpu-first', ...(peerEntry?.busyLoadPerCore !== undefined ? { loadThreshold: peerEntry.busyLoadPerCore } : {}) });
+                const win = cap.loadReport?.cpuIdlePctWindow;
                 return { eligible: fit.eligible, reason: fit.reason, score: fit.loadPerCore,
+                  // CMT-2085 D2b: the reading behind the decision, carried into the audit row so the threshold can be sized from use.
+                  reading: { cpuIdlePctWindow: typeof win === 'number' ? win : null, loadPerCore: fit.loadPerCore,
+                    chargePts: pendingHere * PENDING_HEAVY_PER_CORE * 100, loadThreshold: peerEntry?.busyLoadPerCore ?? HEAVY_WORK_FLOOR.maxLoadPerCore,
+                    verdict: cap.loadVerdict ?? null, signals: cap.loadReport && cap.loadVerdict !== 'unknown' ? loadReportSignals(cap.loadReport) : null },
                   smallPeerHeadroom: fit.profile.reason === 'below-floor' && fit.headroom === 'headroom' };
               },
               authToken: String(config.authToken ?? ''),
@@ -27933,6 +28012,67 @@ export async function startServer(options: StartOptions): Promise<void> {
         } else {
           console.log(pc.dim(`  local-verify enabled in config but inert (${built.reason})`));
         }
+      }
+      // Line Steward (docs/specs/test-machine-version-self-heal.md): runs on every machine that has
+      // `monitoring.localVerify.peer` configured at all or that may hold the lease, outside the
+      // Local Verify service, so a machine whose service was not built still serves its fences and
+      // components and a lead still watches the line. Gated by `selfHeal.enabled` ?? the dev-agent gate.
+      try {
+        const lsw = await import('../localVerify/lineSteward/wiring.js');
+        if (lsw.lineStewardApplies(config as unknown as Record<string, unknown>, lvCfg as never, coordinator.enabled)) {
+          const lsLease = coordinator.enabled ? {
+            holdsLease: () => coordinator.holdsLease(),
+            holderMachineId: () => coordinator.getSyncStatus().leaseHolder ?? null,
+            leaseEpoch: () => coordinator.getSyncStatus().leaseEpoch ?? null,
+          } : null;
+          _lineSteward = lsw.buildLineSteward({
+            stateDir: config.stateDir, machineId: lvMachineId,
+            config: config as unknown as Record<string, unknown>, liveConfig,
+            authToken: String(config.authToken ?? ''), agentId: config.projectName,
+            lease: lsLease,
+            runningVersion: () => ProcessIntegrity.getInstance()?.runningVersion ?? config.version ?? null,
+            installedVersion: () => { try { return getInstarVersion(); } catch { return null; } }, // @silent-fallback-ok — the installed version is advisory in the advert
+            capacityOf: (machineId) => _resourcePoolRegistryRef?.getCapacity(machineId) ?? null,
+            service: () => localVerifyService ? {
+              peersInfo: () => localVerifyService!.peersInfo(), peerStatus: () => localVerifyService!.peerStatus() as unknown as Record<string, unknown>,
+              verifierHeld: () => localVerifyService!.snapshot().verifierHold !== null,
+              drained: () => localVerifyService!.drained(),
+              setStewardPause: (fn) => localVerifyService!.setStewardPause(fn),
+            } : null,
+            // Peer half (test-machine-version-self-heal Part B): the updater seams, this machine's memory hold and the pool's addresses.
+            updater: {
+              requestStewardRestart: (version, opts) => autoUpdater.requestStewardRestart(version, opts),
+              setRestartCommittedListener: (fn) => autoUpdater.setRestartCommittedListener(fn),
+              rollback: async () => { const r = await updateChecker.rollback(); return { ok: r.success, detail: r.message }; },
+            },
+            selfMemoryHold: () => { const p = _machineLoadSampler?.memoryPressure() ?? null; return !!p && p !== 'normal'; },
+            peerUrl: (machineId) => (_resolvePeerUrls?.() ?? []).find((p) => p.machineId === machineId)?.url ?? null,
+            send: (session, subject, body) => messageRouter.send(
+              { agent: config.projectName, session: 'server', machine: lvMachineId },
+              { agent: config.projectName, session, machine: 'local' },
+              'alert', 'high', subject, body,
+            ),
+            attention: (key, detail) => lvHooks.signal?.(key, detail),
+            // The Local Verify audit log (metadata only). /* state-registry: local-verify-audit */
+            audit: (row) => { try { fs.appendFileSync(path.join(config.stateDir, 'logs', 'local-verify.jsonl'), JSON.stringify({ at: new Date().toISOString(), ...row }) + '\n'); } catch { /* @silent-fallback-ok — the audit log is observability; a failed append never stops the steward */ } },
+            meshSignedRead: _meshSignedRead ?? null,
+            poolMachines: () => (_listPoolMachines?.() ?? []).map((m) => m.machineId),
+            applyExact: (version, opts) => autoUpdater.applyExactVersion(version, opts),
+            // The dashboard PIN session verifier lives in AgentServer; the routes bind it at registration.
+          });
+          _lineSteward.start();
+          console.log(pc.green('  line-steward on (test-machine version self-heal, lead half: fences, skew rows, out-of-line alarms)'));
+        }
+      } catch (e) {
+        console.log(pc.red(`  line-steward NOT started: ${(e as Error)?.message ?? e}`));
+        _lineSteward = null;
+        DegradationReporter.getInstance().report({
+          feature: 'line-steward',
+          primary: 'Run the test-machine version self-heal (fences, skew rows, out-of-line alarms, peer repair)',
+          fallback: 'The verify line runs without the steward: no automatic repair or out-of-line alarm on this machine',
+          reason: `line-steward failed to start: ${(e as Error)?.message ?? String(e)}`,
+          impact: 'A test machine that falls out of line is not repaired or reported automatically until the next restart',
+        });
       }
       // The status reconcile loop (§3). Built on any instar source checkout with the
       // agent's GitHub login: the Actions-floor mirror must stay on whenever GitHub
@@ -28080,7 +28220,9 @@ export async function startServer(options: StartOptions): Promise<void> {
             // synchronously) and rewrites the holders file — on a 15 s timer that
             // would inflate the very event-loop lag this report measures.
             spawnCapSaturated: () => { const st = spawnSemMod.getHostSpawnSemaphore().peek(); return st.liveHolders >= st.cap; },
-            testRunnerSaturated: () => testSemMod.getHostTestRunnerSemaphore().status().suite.saturated,
+            // suiteSaturated(), not status(): status() also reads the event ledger (up to
+            // 5 MB, synchronously) and the turn history, which this answer never uses.
+            testRunnerSaturated: () => testSemMod.getHostTestRunnerSemaphore().suiteSaturated(),
             log: (line) => console.log(pc.dim(`  [load-report] ${line}`)),
             // trustworthy-machine-load C1: admission feeds on every verdict and is
             // advertised in the report (late-bound; null until constructed below).
@@ -28332,7 +28474,7 @@ export async function startServer(options: StartOptions): Promise<void> {
                 // WS1.1 capability advertisement (spec invariant 5): a bounded
                 // fixed-size summary, never an inventory. Reported live each
                 // heartbeat so a queue going dark withdraws the capability.
-                seamlessnessFlags: { ws11DeliverReceive: !!_inboundQueue, ws12DrainReceive: !!_drainRunner, appConversationsPool: _appPoolAdvertised(), memoryPrivacyEnforced: _memoryPrivacyEnforced(), dashboardCreateReceive: _sessionPoolStage() !== 'dark' && !!telegram && !!_topicProfileCtxRef?.spawnForTopic, ws44PoolLinks: !!_poolLink, ws44PoolCache: !!_poolPollCache, ws43JournalLease: JOB_LEASE_POOL_AUTHORITY_READY && resolveDevAgentGate(config.multiMachine?.seamlessness?.ws43JournalLease, config) && (config.multiMachine?.seamlessness?.ws43JournalLeaseDryRun ?? !resolveDevAgentGate(undefined, config)) !== true, stateSyncReceive: selfStateSyncReceive(), documentsDecisionRows: true, teamLogComputerRows: true, documentsOrigin: (config.tunnel as { type?: string; hostname?: string } | undefined)?.type === 'named' && (config.tunnel as { hostname?: string } | undefined)?.hostname ? `https://${String((config.tunnel as { hostname?: string }).hostname).toLowerCase()}` : null, undatedActionStateOwnerMachineId: config.evolutionActions?.undatedResurfacer?.stateOwnerMachineId?.trim() || null },
+                seamlessnessFlags: { ws11DeliverReceive: !!_inboundQueue, ws12DrainReceive: !!_drainRunner, appConversationsPool: _appPoolAdvertised(), memoryPrivacyEnforced: _memoryPrivacyEnforced(), dashboardCreateReceive: _sessionPoolStage() !== 'dark' && !!telegram && !!_topicProfileCtxRef?.spawnForTopic, ws44PoolLinks: !!_poolLink, ws44PoolCache: !!_poolPollCache, ws43JournalLease: JOB_LEASE_POOL_AUTHORITY_READY && resolveDevAgentGate(config.multiMachine?.seamlessness?.ws43JournalLease, config) && (config.multiMachine?.seamlessness?.ws43JournalLeaseDryRun ?? !resolveDevAgentGate(undefined, config)) !== true, stateSyncReceive: selfStateSyncReceive(), documentsDecisionRows: true, teamLogComputerRows: true, documentsOrigin: (config.tunnel as { type?: string; hostname?: string } | undefined)?.type === 'named' && (config.tunnel as { hostname?: string } | undefined)?.hostname ? `https://${String((config.tunnel as { hostname?: string }).hostname).toLowerCase()}` : null, undatedActionStateOwnerMachineId: config.evolutionActions?.undatedResurfacer?.stateOwnerMachineId?.trim() || null, conversationGraphImportAuthority: true },
                 // Machine-coherence advert (machine-coherence-guard §3.2).
                 // Emission is UNCONDITIONAL (M3, normative): it ships live with
                 // the code, regardless of the sentinel's dev-gate/enabled/dryRun
@@ -28357,10 +28499,11 @@ export async function startServer(options: StartOptions): Promise<void> {
                           // runtime-demoted machine and defeat the skew alarm.
                           governorClassMode: (controllerId) => _selfActionGovernor?.getClassMode(controllerId) ?? 'observe',
                         },
-                        { instarVersion: ProcessIntegrity.getInstance()?.runningVersion ?? 'unknown', beatSeq: _coherenceBeatSeq++ },
+                        { instarVersion: ProcessIntegrity.getInstance()?.runningVersion ?? 'unknown', beatSeq: _coherenceBeatSeq, verifier: _lineSteward?.advertBlock(_coherenceBeatSeq) ?? null },
                       ),
                     };
                   } catch { return {}; } // @silent-fallback-ok: a builder fault must never kill the liveness beat; self degrades to advert-less (loud via version-class after grace), never a dead heartbeat
+                  finally { _coherenceBeatSeq++; }
                 })(),
                 // Durable Inbound Message Queue §5.1: depth + oldest + tenure +
                 // bounded top-K — the survivor's loss-SUSPECTED item, capped
@@ -29131,10 +29274,11 @@ export async function startServer(options: StartOptions): Promise<void> {
               if (url && isPeerUrlAllowedForCredentials({ url, kind: 'last-known-url' }, (config.multiMachine as { peerUrlAllowlist?: string[] } | undefined)?.peerUrlAllowlist).ok) try {
                 const requestNonce = randomBytes(32).toString('hex');
                 const body = { requestNonce };
-                const headers = machineAuthMod.signRequest(meshSelfId, meshIdMgr.loadSigningKey(), body);
-                const response = await fetch(`${url.replace(/\/+$/, '')}/api/identity/recovery-channel/pull`, {
-                  method: 'POST', headers: { ...headers, 'Content-Type': 'application/json' },
-                  body: JSON.stringify(body), signal: AbortSignal.timeout(5000),
+                const { response } = await machineAuthMod.signedMachineFetch({
+                  url: `${url.replace(/\/+$/, '')}/api/identity/recovery-channel/pull`,
+                  selfMachineId: meshSelfId, signingKeyPem: meshIdMgr.loadSigningKey(),
+                  expectedPeer: { machineId: channelRoot, publicKeyPem: machineAuthMod.peerKeyOrEmpty(() => meshIdMgr.getSigningPublicKeyPem(channelRoot)) },
+                  build: () => ({ body }), attemptTimeoutMs: 5000,
                 });
                 if (!response.ok) return false;
                 const wire = await response.json() as {
@@ -29225,12 +29369,11 @@ export async function startServer(options: StartOptions): Promise<void> {
             dialBack: async (machineId, endpoint) => {
               const reqNonce = machineAuthMod.newReqNonce();
               const body = { reqNonce };
-              const headers = machineAuthMod.signRequest(meshSelfId, meshIdMgr.loadSigningKey(), body);
-              const response = await fetch(`${endpoint.url.replace(/\/+$/, '')}/api/lease/pull`, {
-                method: 'POST',
-                headers: { ...headers, 'Content-Type': 'application/json' },
-                body: JSON.stringify(body),
-                signal: AbortSignal.timeout(10_000),
+              const { response } = await machineAuthMod.signedMachineFetch({
+                url: `${endpoint.url.replace(/\/+$/, '')}/api/lease/pull`,
+                selfMachineId: meshSelfId, signingKeyPem: meshIdMgr.loadSigningKey(),
+                expectedPeer: { machineId, publicKeyPem: machineAuthMod.peerKeyOrEmpty(() => meshIdMgr.getSigningPublicKeyPem(machineId)) },
+                build: () => ({ body }), attemptTimeoutMs: 10_000,
               });
               if (!response.ok) return false;
               const data = await response.json() as { ack?: import('../server/machineAuth.js').LeaseAck; sig?: string };
@@ -31569,6 +31712,8 @@ export async function startServer(options: StartOptions): Promise<void> {
             // native-conversation-any-machine-access §3d: a session's record and this machine's
             // session list over the signed mesh, so no read needs a shared API token.
             'session-transcript-pull': (cmd) => _servePoolReads().transcript(cmd as import('../core/sessionTranscriptPull.js').SessionTranscriptPullCommand),
+            // test-machine-version-self-heal A3: the lead's skew rows and out-of-line episodes for a takeover or a pool view.
+            'line-episodes-pull': (cmd) => _lineSteward ? _lineSteward.pullHandler(cmd as import('../localVerify/lineSteward/lineEpisodesPull.js').LineEpisodesPullCommand) : Promise.resolve({ ok: false as const, reason: 'line-steward-off' as const }),
             'session-live-probe': async (cmd) => {
               const { platform, platformId } = cmd as { platform?: unknown; platformId?: unknown };
               if (typeof platform !== 'string' || typeof platformId !== 'string') return { ok: false, reason: 'malformed' };
@@ -31918,6 +32063,8 @@ export async function startServer(options: StartOptions): Promise<void> {
           };
           ownerRecordWiring.startOwnerRecordSync({
             config: config as never, identity: meshIdMgr, selfMachineId: meshSelfId,
+            // Piece 2d: conversation delivery to a below machine only for a session it actively owns at that epoch.
+            activeOwner: (sk) => { const reg = sessionOwnershipRegistry; const r = reg?.read(sk); return r && reg ? { owner: reg.ownerOf(sk), epoch: r.ownershipEpoch, status: r.status } : { owner: null, epoch: 0, status: null }; },
             send: async (machineId, cmd) => { const url = peerUrl(machineId); if (!url) return { ok: false }; const r = await meshClient.send({ machineId, url }, cmd, 0); return { ok: r.ok, result: r.result }; },
             leaseHolder: () => coordinator.getSyncStatus().leaseHolder ?? null,
             splitBrain: () => coordinator.getSyncStatus().splitBrainState !== 'clear',
@@ -32061,6 +32208,12 @@ export async function startServer(options: StartOptions): Promise<void> {
                 }
                 return [...own, ...peers];
               };
+              const cosLoadMomentumEvidence = () => {
+                try { cosJournal.flush(); } catch { return null; } // @silent-fallback-ok: an unflushed evidence journal is unknown
+                const own = cosJournal.readKindComplete(storeMod.CHIEF_OF_STAFF_RECORD_KIND);
+                if (!own.complete) return null;
+                return own.entries.map((entry) => ({ data: entry.data as Record<string, unknown>, origin: meshSelfId }));
+              };
               const cosEmitter = replicatedRecordEmitter;
               const cosLease = leaseCoordinatorRef;
               const cosPeerStreams = new streamsMod.ReplicatedPeerStreamReader({ stateDir: config.stateDir, registry: replicatedKindRegistry, selfMachineId: meshSelfId, autoRebuild: true });
@@ -32088,6 +32241,7 @@ export async function startServer(options: StartOptions): Promise<void> {
                     return [...own, ...peers];
                   },
                   loadUnionComplete: cosLoadUnionComplete,
+                  loadMomentumEvidence: cosLoadMomentumEvidence,
                 },
                 lease: {
                   currentHolder: () => cosLease.currentHolder(),
@@ -32173,12 +32327,23 @@ export async function startServer(options: StartOptions): Promise<void> {
                     _claimOwnershipForAutonomousSpawn?.(t);
                     return { runId: registeredRun };
                   },
-                  inject: async ({ conversationKey, text, idempotencyKey }) => {
+                  inject: async ({ conversationKey, text, idempotencyKey, beforeInject }) => {
                     const t = topicOf(conversationKey);
                     const name = t === null ? null : telegram?.getSessionForTopic(t) ?? null;
                     if (t === null || !name || !sessionManager.isSessionAlive(name)) throw new Error('no-live-session');
-                    sessionManager.injectTelegramMessage(name, t, `[chief-of-staff automated — not operator words; key ${idempotencyKey}]\n${text}`);
-                    return { injectId: `${name}:${idempotencyKey}` };
+                    // Project Momentum receiver-side dedupe (§5.3): a wake id already delivered, or a second wake for the
+                    // same stop episode within minutes, is dropped here; it counts as delivered (the session has one).
+                    // §5.3, the receiving side: a duplicate wake, or a Momentum wake for a session whose new turn already
+                    // started, is dropped (the check-back then settles it as turn-started); it counts as delivered here.
+                    const { MomentumWakeLedger, gateInject } = await import('../core/MomentumWakeLedger.js');
+                    const g = await gateInject({
+                      text: text ?? '', ledger: new MomentumWakeLedger(config.stateDir),
+                      workState: () => sessionManager.checkSessionWorkState(name),
+                      beforeInject,
+                      inject: () => sessionManager.injectTelegramMessage(name, t, `[chief-of-staff automated — not operator words; key ${idempotencyKey}]\n${text}`),
+                    });
+                    if (g.dropped === 'momentum-observation-changed') throw new Error(g.dropped);
+                    return { injectId: g.dropped ? `${name}:${idempotencyKey}:${g.dropped}` : `${name}:${idempotencyKey}` };
                   },
                   liveSession: (conversationKey) => {
                     const t = topicOf(conversationKey);
@@ -32218,6 +32383,9 @@ export async function startServer(options: StartOptions): Promise<void> {
               try { gh = ghMod.createAuthenticatedGhExec({ stateDir: config.stateDir }) as unknown as import('../core/ChiefOfStaffEvidence.js').GhExec; } catch { /* @silent-fallback-ok: no GitHub runtime ⇒ PR/diff evidence reads as unknown, never as absence */ gh = null; }
               const ownerId = () => telegram?.getOwnerUserId() ?? null;
               const cosDefaultBranch = async (repo: string): Promise<string | null> => { if (!gh) return null; const k = `default-branch:${repo}`; if (!prCache.has(k)) prCache.set(k, gh(['api', `repos/${repo}`, '--jq', '.default_branch']).then((r) => (r.code === 0 ? r.stdout.trim() || null : null)).catch(() => /* @silent-fallback-ok: unknown default branch ⇒ the compare falls back to main and a failure there reads as unknown */ null)); return (await prCache.get(k)) as string | null; };
+              const { buildProjectProgressReader, readProjectEvidencePage, readProgressWithin } = await import('../core/ChiefOfStaffProjectProgress.js');
+              // The normal check and hourly reader use the same evidence vocabulary.
+              const evaluateDoneItem = evMod.buildDoneItemEvaluator({ gh, defaultBranch: cosDefaultBranch, fetchPage: readProjectEvidencePage });
               const gather = evMod.buildGather({
                 now: () => Date.now(), gh, prCache,
                 runState: (t) => { const rec = cosRunStore.getRecord(String(t)); const st = cosRunStore.blockingStateForTopic(String(t)); return rec ? { state: st, remainingSeconds: Math.max(0, Math.floor((Date.parse(rec.endAt) - Date.now()) / 1000)) } : { state: 'none' }; },
@@ -32225,17 +32393,7 @@ export async function startServer(options: StartOptions): Promise<void> {
                 liveSession: (t) => { const name = telegram?.getSessionForTopic(t) ?? null; return name ? sessionManager.isSessionAlive(name) : false; },
                 overdueCommitments: (t) => { try { return commitmentTracker.getActiveByTopicId(t).filter((c) => String((c as { status?: string }).status ?? '') === 'at-risk').length; } catch { /* @silent-fallback-ok: unreadable commitments are an unknown evidence item */ return null; } },
                 topicHistory: (t, limit) => { const rows = telegram?.getTopicHistory(t, limit) ?? null; if (!rows) return null; const o = ownerId(); return rows.slice().reverse().map((r: { timestamp: string; fromUser: boolean; telegramUserId?: number; text?: string }) => ({ at: r.timestamp, fromUser: r.fromUser, fromOwner: r.fromUser && !!o && r.telegramUserId === o, text: String(r.text ?? '').slice(0, 2000) })); },
-                // §1.3 deterministic evaluators: `page <url> contains "<text>"` (linked domain) and `PR owner/repo#N merged` (linked repo).
-                evaluateDoneItem: evMod.buildDoneItemEvaluator({
-                  gh,
-                  defaultBranch: (repo) => cosDefaultBranch(repo),
-                  fetchPage: async (url) => {
-                    const ctl = new AbortController(); const timer = setTimeout(() => ctl.abort(), 10_000);
-                    try { const r = await fetch(url, { signal: ctl.signal }); return (await r.text()).slice(0, 256 * 1024); }
-                    catch { /* @silent-fallback-ok: an unreadable page is an `unknown` done item (P20), never a fail */ return null; }
-                    finally { clearTimeout(timer); }
-                  },
-                }),
+                evaluateDoneItem,
                 probeTimeoutMs: 10_000, tailBoundBytes: loopMod.JUDGE_BUNDLE_BYTES,
                 defaultBranch: cosDefaultBranch,
               });
@@ -32257,11 +32415,40 @@ export async function startServer(options: StartOptions): Promise<void> {
                 if (buttons.length && telegram) { const id = await telegram.sendOfferList(cosTopic, text, buttons); if (id === null) throw new Error('note-with-buttons-failed'); return; }
                 await sendAutomationReply('chief-of-staff', cosTopic, { text, metadata: { provenance: 'automation' } }, cosAuthor());
               };
+              let rosterJournal: import('../core/projectRosterJournal.js').ProjectRosterJournal | null = null;
+              // Renewal checks read the peer key on every status call; cache it briefly (2026-11-29 freeze fix).
+              const cosRenewalKey = storeMod.cachedKeyLookup((m) => meshIdMgr.getSigningPublicKeyPem(m));
+              let progressCursor = 0;
               const loop = new loopMod.ChiefOfStaffLoop({
-                now: () => Date.now(), machineId: meshSelfId, enabled: cosEnabled, holdsLease: () => cosLease.holdsLease(), config: cosCfg,
-                journal: { emit: (recordKey, build) => { const r = cosEmitter.emit(storeMod.CHIEF_OF_STAFF_STORE_KEY, recordKey, build); return { outcome: r.outcome, ...(r.seq !== undefined ? { seq: r.seq } : {}) }; }, loadUnion: () => protocol['d'].journal.loadUnion(), loadUnionComplete: cosLoadUnionComplete, loadUnionCompleteReadOnly: () => cosLoadUnionComplete(false), creationSourceVersion: () => creationPlacementSourceVersion(config.stateDir, cosJournal.streamStatuses().filter(s => s.kind === storeMod.CHIEF_OF_STAFF_RECORD_KIND)), awaitDurable: (seq) => protocol['d'].journal.awaitDurable(seq) },
-                verifyRenewal: (r) => { const m = String(r.machine ?? ''); const pem = meshIdMgr.getSigningPublicKeyPem(m); const canonical = `cos-renewal:${r.renewedAt}:${r.renewedVia}:${r.principal}:${m}`; return pem ? idMod.verify(canonical, String(r.machineSignature ?? ''), pem) : false; },
+                momentumFreshAt: (k) => (_projectMomentumFreshAt ? _projectMomentumFreshAt(k) : null),
+                momentumFacet: (k) => (_projectMomentumFacet ? _projectMomentumFacet(k) : null),
+                momentumOwnedLocally: (key) => {
+                  const topic = topicOf(key);
+                  return topic !== null && sessionOwnershipRegistry?.ownerOf(String(topic)) === meshSelfId;
+                },
+                momentumPacing: (k) => _projectMomentumPacing ? _projectMomentumPacing(k) : liveConfig.get<boolean>('projectMomentum.enabled', false) ? 'unknown' : null,
+                now: () => Date.now(), machineId: meshSelfId, enabled: cosEnabled, holdsLease: () => cosLease.holdsLease(), leaseEpoch: () => cosLease.currentEpoch(), waitCardsDurable: (seq) => (_workBoardRuntime ? _workBoardRuntime.awaitDurable(seq) : Promise.reject(new Error('work-board-not-ready'))), config: cosCfg,
+                journal: { emit: (recordKey, build) => { const r = cosEmitter.emit(storeMod.CHIEF_OF_STAFF_STORE_KEY, recordKey, build); return { outcome: r.outcome, ...(r.seq !== undefined ? { seq: r.seq } : {}) }; }, loadUnion: () => protocol['d'].journal.loadUnion(), loadUnionComplete: cosLoadUnionComplete, loadUnionCompleteReadOnly: () => cosLoadUnionComplete(false), loadMomentumEvidence: cosLoadMomentumEvidence, creationSourceVersion: () => creationPlacementSourceVersion(config.stateDir, cosJournal.streamStatuses().filter(s => s.kind === storeMod.CHIEF_OF_STAFF_RECORD_KIND)), awaitDurable: (seq) => protocol['d'].journal.awaitDurable(seq) },
+                verifyRenewal: (r) => { const m = String(r.machine ?? ''); const pem = cosRenewalKey(m); const canonical = `cos-renewal:${r.renewedAt}:${r.renewedVia}:${r.principal}:${m}`; return pem ? idMod.verify(canonical, String(r.machineSignature ?? ''), pem) : false; },
                 gather, judge, protocol,
+                readProjectProgress: async (projects) => {
+                  const entries = initiativeTracker.list();
+                  const projectProgress = buildProjectProgressReader({
+                    gh, verify: (pr, head, base) => localVerifyService?.getRecord(pr, head, base) ?? null,
+                    verifyAvailable: () => !!localVerifyService && !localVerifyService.isPeerOnly(),
+                    evaluateDoneItem: (item, project, deadline) => evMod.buildDoneItemEvaluator({
+                      gh: gh ? (args) => readProgressWithin(deadline, () => gh!(args), { code: 1, stdout: '', stderr: '' }) : null,
+                      defaultBranch: (repo) => readProgressWithin(deadline, () => cosDefaultBranch(repo), null),
+                      fetchPage: (url) => readProjectEvidencePage(url, deadline),
+                    })(item, project),
+                  });
+                  const results = new Map<string, Awaited<ReturnType<typeof projectProgress>>>();
+                  const offset = progressCursor % Math.max(1, projects.length);
+                  progressCursor++;
+                  const ordered = [...projects.slice(offset), ...projects.slice(0, offset)];
+                  for (const project of ordered) results.set(project.conversationKey, await projectProgress(project, entries));
+                  return results;
+                },
                 mirrorInitiativeStatus: (id, status) => { try { (initiativeTracker as unknown as { update?: (id: string, patch: Record<string, unknown>) => unknown }).update?.(id, { status }); } catch { /* @silent-fallback-ok: the binding is the authority; the mirror retries next tick (§1.2) */ } },
                 sendNote: sendToCos, sendImmediate: sendToCos,
                 // §3 links open on a phone: the public tunnel origin into the console's Chief of Staff page, never localhost.
@@ -32290,7 +32477,7 @@ export async function startServer(options: StartOptions): Promise<void> {
                 }),
                 // Owner pause / resume asks (spec cos-owner-pause-record §3.2): only where the owner's button presses arrive.
                 ...(telegram ? { pauseAsk: {
-                  receivesCallbacks: () => coordinator.isAwake,
+                  receivesCallbacks: () => coordinator.isAwake, // awake-boot-ingress: live-role-check
                   asksEnabled: () => liveConfig.get<boolean | undefined>('chiefOfStaff.ownerPause.asks', undefined) !== false,
                   ownerName: () => { try { return readPairingOwnerName(config.stateDir, config.users, telegram?.getOwnerUserId() ?? config.monitoring?.promptGate?.ownerId) || null; } catch { /* @silent-fallback-ok: an unreadable name records "owner" */ return null; } },
                   conversationName: (conversation: string) => { const n = Number(conversation); return Number.isSafeInteger(n) && n > 0 ? telegram?.getTopicName(n) ?? null : null; },
@@ -32332,6 +32519,22 @@ export async function startServer(options: StartOptions): Promise<void> {
                     return id === null ? null : { chatId: String(tg.getChatId()), messageId: id };
                   },
                 } } : {}),
+                // Project roster daily record (project-roster-shadow-inventory spec): off unless
+                // chiefOfStaff.rosterInventoryJournal, read live. The tick calls it on the holder while not paused.
+                rosterDaily: { due: () => rosterJournal?.due() ?? false, record: () => rosterJournal?.record() },
+                log: (m) => console.log(pc.dim(`  ${m}`)),
+              });
+              const [rosterJournalMod, rosterLocalMod] = await Promise.all([import('../core/projectRosterJournal.js'), import('../core/projectRosterLocal.js')]);
+              rosterJournal = new rosterJournalMod.ProjectRosterJournal({
+                stateDir: config.stateDir,
+                enabled: () => liveConfig.get<boolean | undefined>('chiefOfStaff.rosterInventoryJournal', undefined) === true,
+                machineId: () => meshSelfId ?? null,
+                epoch: () => { try { return cosLease.currentEpoch(); } catch { return null; /* @silent-fallback-ok: an unreadable epoch is recorded as null */ } },
+                read: () => rosterLocalMod.readLocalRosterInventory({
+                  tracker: initiativeTracker as never, loop, selfId: meshSelfId ?? null, holder: meshSelfId ?? null,
+                  epoch: (() => { try { return cosLease.currentEpoch(); } catch { return null; /* @silent-fallback-ok: recorded as null */ } })(), holdsHere: true,
+                  warn: (m, err) => console.warn(`[roster-history] ${m}: ${(err as Error)?.message ?? String(err)}`),
+                }),
                 log: (m) => console.log(pc.dim(`  ${m}`)),
               });
               loop.start();
@@ -33827,6 +34030,10 @@ export async function startServer(options: StartOptions): Promise<void> {
               if (res.ok && res.result && typeof res.result === 'object' && 'accepted' in (res.result as object)) {
                 return res.result as { messageId: string; accepted: 'queued' | 'duplicate' | 'stale-ownership' | 'sender-rejected' | 'not-yet' };
               }
+              // identity-security piece 2d §2c: the fence refuses a forward exactly when the record no longer names that
+              // owner at that epoch, which is what stale-ownership means: the router looks the owner up again, never
+              // marks it suspect.
+              if (res.reason === 'below-minimum-build') return { messageId: env.messageId, accepted: 'stale-ownership' };
               throw new Error(`deliverMessage rejected: ${res.status} ${res.reason ?? ''}`);
             },
             // The placement hop is a deliverMessage at the epoch the CAS just
@@ -36432,6 +36639,8 @@ export async function startServer(options: StartOptions): Promise<void> {
             : undefined,
           logDir: path.join(config.stateDir, 'logs'),
         }, _writeAdmissionOwnershipStore);
+        // lease-lapse-deferred-role-restart §2.3 — the lapse attribution record reads the event-loop window ring.
+        { const waForLapse = writeAdmission; deferralEventLoopReader = (sinceMs) => waForLapse.eventLoopWindowSince(sinceMs); }
         // trustworthy-machine-load B1: the load report reads the SAME event-loop gauge.
         _eventLoopLagReader = () => writeAdmission?.eventLoopStats().p99 ?? null;
         state.attachWriteAdmission(writeAdmission);
@@ -36504,16 +36713,19 @@ export async function startServer(options: StartOptions): Promise<void> {
     // pinned installations reopen here; no external account or public listener is required.
     if(!graphStorageConfig?.witness&&graphStorageConfig?.storage?.enabled!==false){
       try{
-        const [{ConversationGraphDefault},{SecretStore}]=await Promise.all([import('../server/ConversationGraphDefault.js'),import('../core/SecretStore.js')]);
+        const [{ConversationGraphDefault,graphPeerUrlAllowlist},{SecretStore}]=await Promise.all([import('../server/ConversationGraphDefault.js'),import('../core/SecretStore.js')]);
         const identity=coordinator?.managers?.identityManager;
         const fleetMissing=Object.entries({identity,identityStore,leaseCoordinator:leaseCoordinatorRef,writeAdmission,coherenceJournal,replicatedPeerStreamReader,replicatedHlcClock,meshResolver}).filter(([,value])=>!value).map(([name])=>name);
         if(fleetMissing.length&&(identity?identity.hasIdentity():false))console.warn(`  Conversations: this machine cannot share a graph yet; missing ${fleetMissing.join(', ')}.`);
         const fleet=identity&&identityStore&&leaseCoordinatorRef&&writeAdmission&&coherenceJournal&&replicatedPeerStreamReader&&replicatedHlcClock&&meshResolver
           ?{stateDir:config.stateDir,identity,identities:identityStore,leaseCoordinator:leaseCoordinatorRef,writeAdmission,instanceLock:singleInstanceLock,endpointResolver:meshResolver,journal:coherenceJournal,registry:replicatedKindRegistry,peerStreams:replicatedPeerStreamReader,clock:replicatedHlcClock,droppedOrigins:droppedOriginRegistry,conflictStore,scopeVerifier,telegramChatId:String((originTelegramConfig?.config as {chatId?:unknown}|undefined)?.chatId??'')}:undefined;
-        conversationGraphDefault=new ConversationGraphDefault({stateDir:config.stateDir,agentId:graphStorageConfig?.agentId??config.projectName,stagingDiskQuotaBytes:graphStorageConfig?.storage?.stagingDiskQuotaBytes,instanceLock:singleInstanceLock,secrets:new SecretStore({stateDir:config.stateDir,forceFileKey:config.secrets?.forceFileKey}),genesisMembers:()=>config.multiMachine?.conversationGraph?.genesisMembers,scopeVerifier,telegramChatId:String((originTelegramConfig?.config as {chatId?:unknown}|undefined)?.chatId??''),fleet,onRuntime:runtime=>{conversationGraphReplicationRuntime=runtime;graphDelegationManager.publish(runtime);}});
+        conversationGraphDefault=new ConversationGraphDefault({peerUrlAllowlist:()=>graphPeerUrlAllowlist(config),stateDir:config.stateDir,agentId:graphStorageConfig?.agentId??config.projectName,stagingDiskQuotaBytes:graphStorageConfig?.storage?.stagingDiskQuotaBytes,instanceLock:singleInstanceLock,secrets:new SecretStore({stateDir:config.stateDir,forceFileKey:config.secrets?.forceFileKey}),genesisMembers:()=>config.multiMachine?.conversationGraph?.genesisMembers,scopeVerifier,telegramChatId:String((originTelegramConfig?.config as {chatId?:unknown}|undefined)?.chatId??''),fleet,onRuntime:runtime=>{conversationGraphReplicationRuntime=runtime;graphDelegationManager.publish(runtime);}});
         stopGraphDelegationSubscription=conversationGraphDefault.subscribeRuntime(runtime=>graphDelegationManager.publish(runtime));
         await conversationGraphDefault.restore();conversationGraphDefault.start();
-      }catch{DegradationReporter.getInstance().report({feature:'Conversations.ownedDefault',primary:'Restore authenticated owned custody',fallback:'Keep unresolved state for authenticated recovery',reason:'owned-custody-restore-unavailable',impact:'Conversations remains pending; no replacement genesis is inferred',internalOnly:true});}
+      }catch(error){
+        // Name the cause: this catch used to drop it, and 48 boots in a row failed with no way to tell why (2026-11-28).
+        const code=await import('../server/ConversationGraphDefault.js').then(m=>m.restoreFailureCode(error),()=>'unrecognized-error');
+        DegradationReporter.getInstance().report({feature:'Conversations.ownedDefault',primary:'Restore authenticated owned custody',fallback:'Keep unresolved state for authenticated recovery',reason:'owned-custody-restore-unavailable',impact:`Conversations remains pending; no replacement genesis is inferred (cause: ${code})`,internalOnly:true});}
     }
 
     })();
@@ -37034,6 +37246,11 @@ export async function startServer(options: StartOptions): Promise<void> {
     if (process.platform === 'linux' && /microsoft|wsl/i.test(os.release())) {
       let bootstrapStatus: WindowsDesktopBootstrapStatus = { state: 'off' };
       if (config.remoteDesktop?.enabled === true && config.remoteDesktop.frontMachineId) {
+        // A systemd user service starts without WSL_INTEROP, and at WSL boot the
+        // interop socket can appear a few seconds later. Set it for this process
+        // (and so for the installer and every later Windows call) first.
+        // One statement on purpose: this function sits at TypeScript's control-flow size limit.
+        await prepareWslInteropForServer();
         try {
           execFileSync(process.execPath,
             [path.resolve(__dirname, '../../scripts/install-windows-desktop-companion.mjs'), '--enable'],
@@ -37144,7 +37361,7 @@ export async function startServer(options: StartOptions): Promise<void> {
           if (mode === 'register') reg.register(slackUserId, displayName, role as never); else reg.approve(slackUserId, role as never);
         },
         holdsLease: () => (leaseCoordinatorRef ? leaseCoordinatorRef.holdsLease() : true),
-        machineId: _meshSelfId ?? cjOwnMachineId ?? 'self',
+        machineId: coordinator?.identity?.machineId ?? _meshSelfId ?? cjOwnMachineId ?? 'self', // SEC-162: the lease's own id first, so a settings card's machine binding never falls back to a shared placeholder when the mesh step failed
         legacyImport: await (async () => {
           const { configuredMcpServers, operationLogServices } = await import('../core/trustJourney/legacyImport.js');
           const ext = (config as { externalOperations?: { enabled?: boolean; services?: Record<string, unknown>; readOnlyServices?: string[] } }).externalOperations;
@@ -37186,7 +37403,66 @@ export async function startServer(options: StartOptions): Promise<void> {
       _trustJourneyRuntime = null;
     }
 
-    const server = new AgentServer({ config, plannedRestartLeaseAdmission: plannedRestartAdmission, trustAccountPath: _trustJourneyRuntime ?? undefined, getConversationGraphDelegation, conversationGraphDelegationRemoteRuntime:conversationGraphRemoteDelegationRuntime, conversationGraphDelegationRuntime, conversationGraphReplicationRuntime: conversationGraphDefault?undefined:conversationGraphReplicationRuntime ?? undefined, conversationGraphDefault, reachablePeople: _reachablePeople ?? undefined, ecosystemLedger: _ecosystemLedger ?? undefined, recommendedServicesLedger: _recommendedServicesLedger ?? undefined, singleInstanceLock, agentIdentity: _agentIdentityDeps, terminateSessionAuthority: terminateWithAuthority, subscriptionEmailBinding: credentialLocationLedger, subscriptionEmailBarrier, subscriptionIdentityOracle, sessionManager, llmQueue: sharedLlmQueue, state, scheduler, telegram, telegramOrigin: telegramOriginBoot?.runtime, relationships, feedback, feedbackAnomalyDetector, dispatches, updateChecker, autoUpdater, autoDispatcher, quotaTracker, quotaManager, publisher, viewer, jobAnomalySendAutomationReply: sendAutomationReply, mobilePairingAutomationReply: (topicId: number, body: Record<string, unknown>, logicalSendId: string, opts: { headers: Record<string, string>; signal: AbortSignal }) => postOriginAutomationReply({ service: telegramOriginBoot?.runtime.service, port: config.port, authToken: config.authToken ?? '', producerId: 'mobile-pairing-outcome', topicId, body, author: deterministicAutomationAuthor(), logicalSendId, headers: opts.headers, signal: opts.signal }), tunnel, evolution, watchdog, topicMemory, triageNurse, projectMapper, cartographerRoots: cartographerRoots ?? undefined, coherenceGate: scopeVerifier, contextHierarchy, canonicalState, operationGate, sentinel, adaptiveTrust, memoryMonitor, orphanReaper, coherenceMonitor, commitmentTracker, subscriptionPool, accountFollowMePeerViews: async () => { const nickById = new Map((_listPoolMachines?.() ?? []).map((m) => [m.machineId, verifiedEntityName(m.machineId, m.nickname) ?? ''])); let peers = (_resolvePeerUrls?.() ?? []).map((p) => ({ machineId: p.machineId, nickname: nickById.get(p.machineId) ?? '', url: p.url })); if (peers.length === 0) { peers = (_listPoolMachines?.() ?? []).filter((m) => m.machineId !== _meshSelfId && !!m.lastKnownUrl).map((m) => ({ machineId: m.machineId, nickname: verifiedEntityName(m.machineId, m.nickname) ?? '', url: m.lastKnownUrl as string })); } if (peers.length === 0) return []; const { fetchPeerSubscriptionViews } = await import('../core/fetchPeerSubscriptionViews.js'); return fetchPeerSubscriptionViews({ peers: () => peers, fetchImpl: fetch as unknown as Parameters<typeof fetchPeerSubscriptionViews>[0]['fetchImpl'], authToken: config.authToken ?? '' }); }, quotaPoller, quotaAwareScheduler: _quotaAwareScheduler ?? undefined, proactiveSwapMonitor: _proactiveSwapMonitor ?? undefined, usageWallRescue: _usageWallRescue ?? undefined, inUseAccountResolver, enrollmentWizard, accountFollowMeRevocation, credentialRepointing, semanticMemory, activitySentinel, rateLimitSentinel, releaseReadinessSentinel: releaseReadinessSentinel ?? undefined, greenPrAutoMerger: greenPrAutoMerger ?? undefined, localVerify: localVerifyService ?? undefined, localVerifyStatus: localVerifyStatus ?? undefined, localVerifyHelper: localVerifyHelperRuntime, guardLatchStore: guardLatchStore ?? undefined, agentStopSurfacer: agentStopSurfacer ?? undefined, messageRouter, summarySentinel, spawnManager, systemReviewer, capabilityMapper, selfKnowledgeTree, coverageAuditor, topicResumeMap: _topicResumeMap ?? undefined, topicProfile: _topicProfileCtx ?? undefined, sessionRefresh: _sessionRefresh ?? undefined, autonomyManager, trustElevationTracker, autonomousEvolution, coordinator: coordinator.enabled ? coordinator : undefined, meshBindActive: coordinator.managers.identityManager.hasIdentity() && config.multiMachine?.meshTransport?.enabled !== false, localSigningKeyPem, leaseTransport, peerEndpointRecorder, getSelfMeshEndpoints, onLeasePullRequest: () => leaseCoordinatorRef?.currentLease() ?? null, liveTailReceiver, handoffWireTransport, onHandoffBegin, onHandoffInitiate: handoffInitiate, handoffInProgress: handoffSentinelInProgress, messageLedger, currentInboundByTopic, replyMarkerTransport, onReplyMarker: messageLedger ? (marker: unknown) => { const m = marker as { dedupeKey: string; platform: string; replyIdempotencyKey: string; epoch: number; topic?: string | null }; messageLedger!.applyRemoteReplyMarker(m.dedupeKey, { platform: m.platform, replyIdempotencyKey: m.replyIdempotencyKey, epoch: m.epoch, topic: m.topic ?? null }); } : undefined, whatsapp: whatsappAdapter, slack: slackAdapter, imessage: imessageAdapter, conversationRegistry, conversationBindAuth, appConversations: _appConversationService ?? undefined, readMarkers: _readMarkerStore ?? undefined, conversationListPins: _listPinStore ?? undefined, conversationGraphSuggestionDecisions: _suggestionDecisions?.store ?? undefined, readMarkersHlcNowMs: replicatedHlcClock ? (() => replicatedHlcClock!.current().physical) : undefined, slackInboundDispatch: () => _slackInboundDispatch, conversationFollowThrough, whatsappBusinessBackend, messageBridge, hookEventReceiver, worktreeMonitor, subagentTracker, instructionsVerifier, handshakeManager: threadlineHandshake, threadlineRouter, conversationStore, threadLog, threadMessageRecorder, warrantsReplyGate, collaborationSurfacer, peerHomebaseRelay, threadResumeMap, topicLinkageHandler: topicLinkageHandler ?? undefined, threadlineRelayClient, pairingInvites: threadlinePairingInvites, getLastRelayEvent: threadlineGetLastRelayEvent, a2aRelayForward: _a2aRelayForwardCtx ?? undefined, threadlineReplyWaiters, threadlineMcpHttp, ownerApprovedActionStore, ownerApprovedActionPending, memoryPrivacy: _memoryPrivacyWired ?? undefined, listenerManager: listenerManager ?? undefined, a2aDeliveryTracker: a2aDeliveryTracker ?? undefined, requiredAck: _requiredAckService ?? undefined, relayVerdictCounters: threadlineRelayClient ? (() => ({ ...threadlineRelayClient!.relayVerdictCounters, expiredMismatchIgnored: a2aDeliveryTracker?.expiredMismatchIgnored ?? 0 })) : undefined, inboundIdLedger: _inboundIdLedger ?? undefined, inboundIdLedgerDaemonDeferred: () => _inboundIdLedgerDaemonDeferred, responseReviewGate, reviewCanaryBattery, messagingToneGate, outboundDedupGate, telemetryHeartbeat, pasteManager, featureRegistry, discoveryEvaluator, completionEvaluator, unifiedTrust, liveConfig, sharedStateLedger, ledgerSessionRegistry, worktreeManager, oidcEnrolledRepos: parallelDevConfig?.oidcEnrolledRepos, initiativeTracker, projectRoundRunner, projectDriftChecker, machineHeartbeat, machinePoolRegistry, ropeHealthMonitor, writeAdmission: writeAdmission ?? undefined, getInboundQueue: () => _inboundQueue, getMachineCoherence: () => _machineCoherenceSentinel, getSingleMachineFailoverGap: () => _singleMachineFailoverGap, getMissingLoginSession: () => _missingLoginSession, getSessionPoolFailoverRunner: () => _sessionPoolFailoverRunnerDriver?.status() ?? null, sessionPoolPromotionActivation: _sessionPoolPromotionActivation, meshRpcDispatcher, deliverA2aToMachine: _deliverA2aToMachine ?? undefined, workingSetPullCoordinator, workingSetArtifactManager, orchestratorPoller, commitmentReplicaStore, preferenceReplicaStore, replicatedRecordEmitter, replicatedStoreReconciler, conflictStore, rollbackUnmerge, droppedOriginRegistry, preferencesUnionReader, jevMemoryPicker, forwardCommitmentMutate, sessionOwnershipRegistry, sendDrain: _sendDrain ?? undefined, isOwnerUnroutable: (m: string) => _isOwnerUnroutable?.(m) ?? false, claimTopicOwnershipOnSpawn: (topicId: number) => _claimOwnershipForAutonomousSpawn ? _claimOwnershipForAutonomousSpawn(topicId) : 'unwired', topicPinStore: _topicPinStore ?? undefined, topicPinSkewQuarantine: _topicPinSkewQuarantine ?? undefined, topicPinFoldView: _topicPinFoldView ?? undefined, ownershipReconciler: _ownershipReconciler ?? undefined, staleOwnerEngine: _staleOwnerEngine ?? undefined, duplicateReconciler: _duplicateReconciler ?? undefined, ownerDarkLadder: _ownerDarkLadder ?? undefined, spawnAdmission: _spawnAdmission ?? undefined, judgmentProvenance: _judgmentProvenance ?? undefined, leaseHandback: _leaseHandbackCtx ?? undefined, streamTicketStore: _streamTicketStore ?? undefined, poolStreamAllowRemoteInput: (config as { dashboard?: { poolStream?: { allowRemoteInput?: boolean } } }).dashboard?.poolStream?.allowRemoteInput ?? false, poolStreamConnector: _poolStreamConnector ?? undefined, secretSync: _secretSyncHandle ?? undefined, meshSelfId: _meshSelfId ?? undefined, resolveRouterUrl: _resolveRouterUrl ?? undefined, resolvePeerUrls: _resolvePeerUrls ?? undefined, meshSignedRead: _meshSignedRead ?? undefined, transcriptCopies: _transcriptCopies ?? undefined, transcriptCheckpointTick: _transcriptCheckpointTick ?? undefined, recordRopeResult: _recordRopeResult ?? undefined, guardRegistry, listPoolMachines: _listPoolMachines ?? undefined, deliverMandateToMachine: _deliverMandateToMachine ?? undefined, passkeyRevokeOutbox: _passkeyRevokeOutbox ? () => _passkeyRevokeOutbox! : undefined, passkeyPeerOnline: _passkeyPeerOnline, passkeyPoolReader: _passkeyPoolReader ? () => _passkeyPoolReader! : undefined, passkeyProofBrowser: async (profileDir: string) => { const { ChromeCdpReloginBrowser } = await import('../core/ChromeCdpReloginBrowser.js'); return new ChromeCdpReloginBrowser({ userDataDir: profileDir, passkeyMode: true, headless: true, launchTimeoutMs: 30_000, operationTimeoutMs: 20_000 }); }, poolLink: _poolLink ?? undefined, poolPollCache: _poolPollCache ?? undefined, sessionPoolE2EResultStore, proxyCoordinator, topicIntentStore, topicIntentArcCheck, usherSignalStore, intelligence: sharedIntelligence ?? undefined, telegramBridgeConfig, telegramBridge: telegramBridge ?? undefined, threadlineObservability, briefDeps, workingMemory, taskFlowRegistry, threadlineFlowBridge, sessionReaper, agentWorktreeReaper, diskSteward: _diskStewardRoutes, ownedRepos: _ownedRepoRoutes, ownerRecord: ownerRecordWiring.ownerRecordRouteDeps, workBoard: () => _workBoardRuntime, workBoardLate: _workBoardLate, externalHogSentinel, orphanedWorkSentinel, mcpProcessReaper, codexArmSessionSweeper, geminiLoopRunner, sleepController, agentActivityState, reapLog, resumeQueue, resumeDrainer, autonomousLivenessReconciler, chiefOfStaffLoop: _cosLoop ?? undefined, chiefOfStaffProtocol: _cosProtocol ?? undefined, projectAppsRuntime: () => _projectAppsRuntime, projectAppSandbox: () => _projectAppSandbox, projectAppCustom: () => _projectAppCustom, enforcedTerminationStatus: () => enforcedTerminationWatchdog?.guardStatus() ?? null, prHandLease: prHandLease ?? undefined, standDownRegistry: _standDownRegistry ?? undefined, standDownAudit: _standDownAudit ?? undefined, foldHolds: _foldHolds ?? undefined, contextBudgetSentinel: _contextBudgetSentinel ?? undefined, operatorStopRecorder: recordOperatorStop, sleepWakeDetector, unjustifiedStopGate, stopGateDb, stopNotifier, liveTestGate, liveTestGateMode, liveTestRunnerCtx, chunkBuilder: _chunkBuilder ?? undefined, h3Builder: _h3Builder ?? undefined, contextLayers: _contextLayers ?? undefined}); if (_pendingCompactionEvidence) featureEvidence.record('multiMachine.coherenceJournal.replication.compaction', _pendingCompactionEvidence);
+    // Current scoped owner policy is required at admission and final dispatch.
+    // A pool also needs its separate recorded failover-risk decision.
+    const { isPairedThreadlineSendEnabled } = await import('../data/effect-kinds.js');
+    const { buildStandingPeerSend, classifyStandingSender } = await import('../threadline/StandingPeerSend.js');
+    const standingIdentity = new MachineIdentityManager(config.stateDir);
+    const standingSenderMode = (): 'standalone' | 'pool' | 'unknown' => {
+      try {
+        const configuredPool = coordinator.enabled || !!leaseCoordinatorRef || config.multiMachine?.enabled === true;
+        const ownId = standingIdentity.hasIdentity() ? standingIdentity.loadIdentity().machineId : null;
+        return classifyStandingSender(configuredPool, ownId, standingIdentity.getActiveMachines().map((m) => m.machineId));
+      } catch { // @silent-fallback-ok — fixed warning and explicit refusal, no degraded send
+        console.warn('[threadline-paired-send] Refused standing send because machine topology could not be read.');
+        return 'unknown';
+      }
+    };
+    const standingPeerSend = isPairedThreadlineSendEnabled()
+      && unifiedTrust?.trustManager && threadlineRelayClient && _trustJourneyRuntime && commitmentTracker
+      ? buildStandingPeerSend({
+          trustManager: unifiedTrust.trustManager,
+          threadResumeMap,
+          relayClient: threadlineRelayClient,
+          lease: () => leaseCoordinatorRef
+            ? (leaseCoordinatorRef.holdsLease() ? {
+                holder: leaseCoordinatorRef.currentHolder() ?? '',
+                epoch: leaseCoordinatorRef.currentEpoch(),
+              } : null)
+            : config.multiMachine?.enabled === true ? null : { holder: 'local', epoch: 0 },
+          activeGrantId: () => {
+            const mode = standingSenderMode();
+            if (mode === 'unknown' || (mode === 'pool' && !leaseCoordinatorRef)) return null;
+            return _trustJourneyRuntime?.threadlineStandingPolicyRevision?.(mode === 'pool') ?? null;
+          },
+          auditSubmitted: (result) => console.log('[threadline-paired-send]', JSON.stringify(result)),
+        })
+      : undefined;
+    // Project Momentum (docs/specs/project-momentum-registry-additions.md §1 union read, §4.2 wait-check, §5 judge): built
+    // only when the journal runs and the feature is on. The wiring lives in one call (and one closure) so main()'s body
+    // stays within TypeScript's control-flow analysis limit.
+    const _pm = await (await import('../server/projectMomentumRuntime.js')).startProjectMomentumForServer(() => ({
+      journal: coherenceJournal, registry: replicatedKindRegistry, selfMachineId: _meshSelfId ?? 'local',
+      // The S12 version gate's inputs: every pool machine must advertise it (composed and re-read in the helper).
+      s12Pool: { machines: () => (machinePoolRegistry?.getCapacities() ?? []).map((c) => ({ machineId: c.machineId, stateSyncReceive: c.seamlessnessFlags?.stateSyncReceive ?? null })), selfReceive: selfStateSyncReceive },
+      onReady: (pm) => { _projectMomentumFreshAt = pm.freshAt; _projectMomentumApplyWake = pm.applyWakeRequest; _projectMomentumFacet = pm.facet; _projectMomentumPacing = pm.pacing; }, deps: {
+        sessionWorkState: (tmux: string) => sessionManager.checkSessionWorkState(tmux),
+        config, liveConfig, holdsLease: () => (leaseCoordinatorRef ? leaseCoordinatorRef.holdsLease() : true), cosLoop: () => _cosLoop,
+        leaseEpoch: () => leaseCoordinatorRef?.currentEpoch() ?? 0,
+        localVerify: () => localVerifyService, subscriptionPool, commitmentTracker, topicMemory, intelligence: sharedIntelligence,
+        emitter: replicatedRecordEmitter, selfMachineId: _meshSelfId ?? 'local',
+        // A replicated view cannot prove absence while a peer can enroll the project independently.
+        enrollmentAbsenceConfirmed: () => {
+          const machines = _listPoolMachines?.();
+          return machines?.length === 1 && machines[0].machineId === _meshSelfId;
+        },
+        ownerOf: (k) => sessionOwnershipRegistry?.ownerOf(k.replace(/^telegram:/, '')) ?? null, runningSessions: () => sessionManager.listRunningSessions(),
+        subscribeStop: (cb) => wireMomentumStop(hookEventReceiver, cb), cosClaim: (i) => (_cosProtocol ? _cosProtocol.claim(i) as never : Promise.resolve({ outcome: 'disabled', reason: 'chief-of-staff-unavailable' })),
+        checkpointSource: () => _transcriptCheckpointSource,
+        workBoard: () => _workBoardRuntime,
+      },
+    }));
+    const server = new AgentServer({ config, standingPeerSend, projectMomentumUnion: _pm.union, projectMomentumWaitCheck: _pm.waitCheck, projectMomentumJudge: _pm.judge, projectMomentumChecks: _pm.checks, projectMomentumApplyWake: _projectMomentumApplyWake, plannedRestartLeaseAdmission: plannedRestartAdmission, trustAccountPath: _trustJourneyRuntime ?? undefined, getConversationGraphDelegation, conversationGraphDelegationRemoteRuntime:conversationGraphRemoteDelegationRuntime, conversationGraphDelegationRuntime, conversationGraphReplicationRuntime: conversationGraphDefault?undefined:conversationGraphReplicationRuntime ?? undefined, conversationGraphDefault, reachablePeople: _reachablePeople ?? undefined, ecosystemLedger: _ecosystemLedger ?? undefined, recommendedServicesLedger: _recommendedServicesLedger ?? undefined, singleInstanceLock, agentIdentity: _agentIdentityDeps, terminateSessionAuthority: terminateWithAuthority, subscriptionEmailBinding: credentialLocationLedger, subscriptionEmailBarrier, subscriptionIdentityOracle, sessionManager, llmQueue: sharedLlmQueue, state, scheduler, telegram, telegramOrigin: telegramOriginBoot?.runtime, relationships, feedback, feedbackAnomalyDetector, dispatches, updateChecker, autoUpdater, autoDispatcher, quotaTracker, quotaManager, publisher, viewer, jobAnomalySendAutomationReply: sendAutomationReply, mobilePairingAutomationReply: (topicId: number, body: Record<string, unknown>, logicalSendId: string, opts: { headers: Record<string, string>; signal: AbortSignal }) => postOriginAutomationReply({ service: telegramOriginBoot?.runtime.service, port: config.port, authToken: config.authToken ?? '', producerId: 'mobile-pairing-outcome', topicId, body, author: deterministicAutomationAuthor(), logicalSendId, headers: opts.headers, signal: opts.signal }), tunnel, evolution, watchdog, topicMemory, triageNurse, projectMapper, cartographerRoots: cartographerRoots ?? undefined, coherenceGate: scopeVerifier, contextHierarchy, canonicalState, operationGate, sentinel, adaptiveTrust, memoryMonitor, orphanReaper, coherenceMonitor, commitmentTracker, subscriptionPool, accountFollowMePeerViews: async () => { const nickById = new Map((_listPoolMachines?.() ?? []).map((m) => [m.machineId, verifiedEntityName(m.machineId, m.nickname) ?? ''])); let peers = (_resolvePeerUrls?.() ?? []).map((p) => ({ machineId: p.machineId, nickname: nickById.get(p.machineId) ?? '', url: p.url })); if (peers.length === 0) { peers = (_listPoolMachines?.() ?? []).filter((m) => m.machineId !== _meshSelfId && !!m.lastKnownUrl).map((m) => ({ machineId: m.machineId, nickname: verifiedEntityName(m.machineId, m.nickname) ?? '', url: m.lastKnownUrl as string })); } if (peers.length === 0) return []; const { fetchPeerSubscriptionViews } = await import('../core/fetchPeerSubscriptionViews.js'); return fetchPeerSubscriptionViews({ peers: () => peers, fetchImpl: fetch as unknown as Parameters<typeof fetchPeerSubscriptionViews>[0]['fetchImpl'], authToken: config.authToken ?? '' }); }, quotaPoller, quotaAwareScheduler: _quotaAwareScheduler ?? undefined, proactiveSwapMonitor: _proactiveSwapMonitor ?? undefined, usageWallRescue: _usageWallRescue ?? undefined, inUseAccountResolver, enrollmentWizard, accountFollowMeRevocation, credentialRepointing, semanticMemory, activitySentinel, rateLimitSentinel, releaseReadinessSentinel: releaseReadinessSentinel ?? undefined, greenPrAutoMerger: greenPrAutoMerger ?? undefined, localVerify: localVerifyService ?? undefined, lineSteward: _lineSteward?.routeDeps, localVerifyStatus: localVerifyStatus ?? undefined, localVerifyHelper: localVerifyHelperRuntime, guardLatchStore: guardLatchStore ?? undefined, agentStopSurfacer: agentStopSurfacer ?? undefined, messageRouter, summarySentinel, spawnManager, systemReviewer, capabilityMapper, selfKnowledgeTree, coverageAuditor, topicResumeMap: _topicResumeMap ?? undefined, topicProfile: _topicProfileCtx ?? undefined, sessionRefresh: _sessionRefresh ?? undefined, autonomyManager, trustElevationTracker, autonomousEvolution, coordinator: coordinator.enabled ? coordinator : undefined, meshBindActive: coordinator.managers.identityManager.hasIdentity() && config.multiMachine?.meshTransport?.enabled !== false, localSigningKeyPem, leaseTransport, peerEndpointRecorder, getSelfMeshEndpoints, onLeasePullRequest: () => leaseCoordinatorRef?.currentLease() ?? null, liveTailReceiver, handoffWireTransport, onHandoffBegin, onHandoffInitiate: handoffInitiate, handoffInProgress: handoffSentinelInProgress, messageLedger, currentInboundByTopic, replyMarkerTransport, onReplyMarker: messageLedger ? (marker: unknown) => { const m = marker as { dedupeKey: string; platform: string; replyIdempotencyKey: string; epoch: number; topic?: string | null }; messageLedger!.applyRemoteReplyMarker(m.dedupeKey, { platform: m.platform, replyIdempotencyKey: m.replyIdempotencyKey, epoch: m.epoch, topic: m.topic ?? null }); } : undefined, whatsapp: whatsappAdapter, slack: slackAdapter, imessage: imessageAdapter, conversationRegistry, conversationBindAuth, appConversations: _appConversationService ?? undefined, readMarkers: _readMarkerStore ?? undefined, conversationListPins: _listPinStore ?? undefined, conversationGraphSuggestionDecisions: _suggestionDecisions?.store ?? undefined, readMarkersHlcNowMs: replicatedHlcClock ? (() => replicatedHlcClock!.current().physical) : undefined, slackInboundDispatch: () => _slackInboundDispatch, conversationFollowThrough, whatsappBusinessBackend, messageBridge, hookEventReceiver, worktreeMonitor, subagentTracker, instructionsVerifier, handshakeManager: threadlineHandshake, threadlineRouter, conversationStore, threadLog, threadMessageRecorder, warrantsReplyGate, collaborationSurfacer, peerHomebaseRelay, threadResumeMap, topicLinkageHandler: topicLinkageHandler ?? undefined, threadlineRelayClient, pairingInvites: threadlinePairingInvites, getLastRelayEvent: threadlineGetLastRelayEvent, a2aRelayForward: _a2aRelayForwardCtx ?? undefined, threadlineReplyWaiters, threadlineMcpHttp, ownerApprovedActionStore, ownerApprovedActionPending, memoryPrivacy: _memoryPrivacyWired ?? undefined, listenerManager: listenerManager ?? undefined, a2aDeliveryTracker: a2aDeliveryTracker ?? undefined, requiredAck: _requiredAckService ?? undefined, relayVerdictCounters: threadlineRelayClient ? (() => ({ ...threadlineRelayClient!.relayVerdictCounters, expiredMismatchIgnored: a2aDeliveryTracker?.expiredMismatchIgnored ?? 0 })) : undefined, inboundIdLedger: _inboundIdLedger ?? undefined, inboundIdLedgerDaemonDeferred: () => _inboundIdLedgerDaemonDeferred, responseReviewGate, reviewCanaryBattery, messagingToneGate, outboundDedupGate, telemetryHeartbeat, pasteManager, featureRegistry, discoveryEvaluator, completionEvaluator, unifiedTrust, liveConfig, sharedStateLedger, ledgerSessionRegistry, worktreeManager, oidcEnrolledRepos: parallelDevConfig?.oidcEnrolledRepos, initiativeTracker, projectRoundRunner, projectDriftChecker, machineHeartbeat, machinePoolRegistry, ropeHealthMonitor, writeAdmission: writeAdmission ?? undefined, getInboundQueue: () => _inboundQueue, getMachineCoherence: () => _machineCoherenceSentinel, getSingleMachineFailoverGap: () => _singleMachineFailoverGap, getMissingLoginSession: () => _missingLoginSession, getSessionPoolFailoverRunner: () => _sessionPoolFailoverRunnerDriver?.status() ?? null, sessionPoolPromotionActivation: _sessionPoolPromotionActivation, meshRpcDispatcher, deliverA2aToMachine: _deliverA2aToMachine ?? undefined, workingSetPullCoordinator, workingSetArtifactManager, orchestratorPoller, commitmentReplicaStore, preferenceReplicaStore, replicatedRecordEmitter, replicatedStoreReconciler, conflictStore, rollbackUnmerge, droppedOriginRegistry, preferencesUnionReader, jevMemoryPicker, forwardCommitmentMutate, sessionOwnershipRegistry, sendDrain: _sendDrain ?? undefined, isOwnerUnroutable: (m: string) => _isOwnerUnroutable?.(m) ?? false, claimTopicOwnershipOnSpawn: (topicId: number) => _claimOwnershipForAutonomousSpawn ? _claimOwnershipForAutonomousSpawn(topicId) : 'unwired', topicPinStore: _topicPinStore ?? undefined, topicPinSkewQuarantine: _topicPinSkewQuarantine ?? undefined, topicPinFoldView: _topicPinFoldView ?? undefined, ownershipReconciler: _ownershipReconciler ?? undefined, staleOwnerEngine: _staleOwnerEngine ?? undefined, duplicateReconciler: _duplicateReconciler ?? undefined, ownerDarkLadder: _ownerDarkLadder ?? undefined, spawnAdmission: _spawnAdmission ?? undefined, judgmentProvenance: _judgmentProvenance ?? undefined, leaseHandback: _leaseHandbackCtx ?? undefined, streamTicketStore: _streamTicketStore ?? undefined, poolStreamAllowRemoteInput: (config as { dashboard?: { poolStream?: { allowRemoteInput?: boolean } } }).dashboard?.poolStream?.allowRemoteInput ?? false, poolStreamConnector: _poolStreamConnector ?? undefined, secretSync: _secretSyncHandle ?? undefined, meshSelfId: _meshSelfId ?? undefined, resolveRouterUrl: _resolveRouterUrl ?? undefined, resolvePeerUrls: _resolvePeerUrls ?? undefined, meshSignedRead: _meshSignedRead ?? undefined, transcriptCopies: _transcriptCopies ?? undefined, transcriptCheckpointTick: _transcriptCheckpointTick ?? undefined, recordRopeResult: _recordRopeResult ?? undefined, guardRegistry, listPoolMachines: _listPoolMachines ?? undefined, deliverMandateToMachine: _deliverMandateToMachine ?? undefined, passkeyRevokeOutbox: _passkeyRevokeOutbox ? () => _passkeyRevokeOutbox! : undefined, passkeyPeerOnline: _passkeyPeerOnline, passkeyPoolReader: _passkeyPoolReader ? () => _passkeyPoolReader! : undefined, passkeyProofBrowser: async (profileDir: string) => { const { ChromeCdpReloginBrowser } = await import('../core/ChromeCdpReloginBrowser.js'); return new ChromeCdpReloginBrowser({ userDataDir: profileDir, passkeyMode: true, headless: true, launchTimeoutMs: 30_000, operationTimeoutMs: 20_000 }); }, poolLink: _poolLink ?? undefined, poolPollCache: _poolPollCache ?? undefined, sessionPoolE2EResultStore, proxyCoordinator, topicIntentStore, topicIntentArcCheck, usherSignalStore, intelligence: sharedIntelligence ?? undefined, telegramBridgeConfig, telegramBridge: telegramBridge ?? undefined, threadlineObservability, briefDeps, workingMemory, taskFlowRegistry, threadlineFlowBridge, sessionReaper, agentWorktreeReaper, diskSteward: _diskStewardRoutes, ownedRepos: _ownedRepoRoutes, ownerRecord: ownerRecordWiring.ownerRecordRouteDeps, workBoard: () => _workBoardRuntime, workBoardLate: _workBoardLate, externalHogSentinel, orphanedWorkSentinel, mcpProcessReaper, codexArmSessionSweeper, geminiLoopRunner, sleepController, agentActivityState, reapLog, resumeQueue, resumeDrainer, autonomousLivenessReconciler, chiefOfStaffLoop: _cosLoop ?? undefined, chiefOfStaffProtocol: _cosProtocol ?? undefined, projectAppsRuntime: () => _projectAppsRuntime, projectAppSandbox: () => _projectAppSandbox, projectAppCustom: () => _projectAppCustom, enforcedTerminationStatus: () => enforcedTerminationWatchdog?.guardStatus() ?? null, prHandLease: prHandLease ?? undefined, standDownRegistry: _standDownRegistry ?? undefined, standDownAudit: _standDownAudit ?? undefined, foldHolds: _foldHolds ?? undefined, contextBudgetSentinel: _contextBudgetSentinel ?? undefined, operatorStopRecorder: recordOperatorStop, sleepWakeDetector, unjustifiedStopGate, stopGateDb, stopNotifier, liveTestGate, liveTestGateMode, liveTestRunnerCtx, chunkBuilder: _chunkBuilder ?? undefined, h3Builder: _h3Builder ?? undefined, contextLayers: _contextLayers ?? undefined}); if (_pendingCompactionEvidence) featureEvidence.record('multiMachine.coherenceJournal.replication.compaction', _pendingCompactionEvidence);
 
     // ── Context budget Phase 2: the shadow fold runner (docs/specs/context-budget-layered-summaries.md §16 step 3) ──
     // Behind contextBudget.fold.shadow (dev-gated: live on a development agent, dark on the fleet),
@@ -39026,6 +39302,10 @@ export async function startServer(options: StartOptions): Promise<void> {
       scheduler?.stop();
       shutdownStep = 'telegram';
       if (telegram) await telegram.stop();
+      // Accepted messages may still be waiting for their Enter (CMT-2537): give them a bounded
+      // moment to submit. 3 s covers one full Codex submit (1.5 s + 0.3 s) plus its tmux calls.
+      shutdownStep = 'pane-writes';
+      try { await sessionManager.drainPaneWrites(3000); } catch (err) { console.error(`[shutdown] pane-write drain failed: ${err instanceof Error ? err.message : String(err)}`); }
       sessionManager.stopMonitoring();
       stuckInputSentinel.stop();
       // Integrated-Being v1 — flush stats sidecar (coalesces pending writes)

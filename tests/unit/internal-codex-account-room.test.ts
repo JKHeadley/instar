@@ -80,9 +80,10 @@ describe('pickInternalCallAccount', () => {
     expect(pickInternalCallAccount([reserve, { ...soon, lastQuota: {
       ...soon.lastQuota, fiveHour: { utilizationPct: 100, resetsAt: FUTURE },
     } }], 'codex-cli', NOW)?.accountId).toBe('reserve');
+    // Claude internal calls follow the same weekly-reset-first order.
     expect(pickInternalCallAccount([reserve, soon].map(a => ({ ...a,
       framework: 'claude-code', provider: 'anthropic',
-    })) as SubscriptionAccount[], 'claude-code', NOW)?.accountId).toBe('reserve');
+    })) as SubscriptionAccount[], 'claude-code', NOW)?.accountId).toBe('soon');
   });
 
   it('THE POINT: the account with the most room wins, not the first or the ambient', () => {

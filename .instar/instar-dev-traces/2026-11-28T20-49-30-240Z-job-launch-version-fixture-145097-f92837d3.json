@@ -1,0 +1,22 @@
+{
+  "version": 2,
+  "slug": "job-launch-version-fixture-145097",
+  "sessionId": "e894d554-8cae-4606-bba0-244d656f2be7",
+  "timestamp": "2026-11-28T20:49:30.240Z",
+  "artifactPath": "upgrades/side-effects/job-launch-version-fixture-145097.md",
+  "artifactSha256": "96100cfbe77e4e8f6f4a445bcdaf268e6b1a2143764c790f556999e83b351d0c",
+  "coveredFiles": [
+    "src/core/cliVersionReader.ts",
+    "tests/e2e/job-launch-lifecycle.test.ts",
+    "tests/unit/job-launch-version.test.ts",
+    "upgrades/next/job-launch-version-probe-test-budget.md",
+    "upgrades/side-effects/job-launch-version-fixture-145097.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "The default stays at two seconds. A dedicated E2E child opt-in gates a bounded longer probe, verified by a fake-clock unit check.",
+  "eli16Path": "upgrades/side-effects/job-launch-version-fixture-145097.md",
+  "sideEffectsPath": "upgrades/side-effects/job-launch-version-fixture-145097.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

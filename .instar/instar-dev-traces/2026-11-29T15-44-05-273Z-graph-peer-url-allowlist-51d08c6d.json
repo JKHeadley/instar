@@ -1,0 +1,30 @@
+{
+  "version": 2,
+  "slug": "graph-peer-url-allowlist",
+  "sessionId": "74277892-265a-4c23-9207-0b30dce628dc",
+  "timestamp": "2026-11-29T15:44:05.273Z",
+  "artifactPath": "upgrades/side-effects/graph-peer-url-allowlist.md",
+  "artifactSha256": "5d96f158991f8b6105479980277ded7340249400cf6afb2dab7939c1d5a7edc6",
+  "specPath": "docs/specs/graph-peer-url-allowlist.md",
+  "coveredFiles": [
+    "docs/specs/carriers/graph-peer-url-allowlist.json",
+    "docs/specs/graph-peer-url-allowlist.eli16.md",
+    "docs/specs/graph-peer-url-allowlist.md",
+    "docs/specs/reports/graph-peer-url-allowlist-convergence.md",
+    "src/commands/server.ts",
+    "src/server/ConversationGraphDefault.ts",
+    "src/server/ConversationGraphReplicationRuntime.ts",
+    "src/server/GraphOwnerMemberLossPlanning.ts",
+    "tests/e2e/conversation-graph-normal-cli-owned-boot.test.ts",
+    "tests/integration/graph-peer-credential-guard.test.ts",
+    "tests/integration/graph-peer-policy-blocked-planning.test.ts",
+    "tests/unit/graph-peer-url-allowlist-wiring.test.ts",
+    "upgrades/next/graph-peer-url-allowlist.md",
+    "upgrades/side-effects/graph-peer-url-allowlist.md"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "credential egress (bearer over operator-listed https) and member-loss planning floor",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

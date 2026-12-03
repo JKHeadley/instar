@@ -1,0 +1,18 @@
+{
+  "version": 2,
+  "slug": "test-machine-version-self-heal-peer",
+  "sessionId": "f3f2d02c-7855-468d-aefd-49787b274779",
+  "timestamp": "2026-11-29T11:39:39.959Z",
+  "artifactPath": "upgrades/side-effects/test-machine-version-self-heal-peer.md",
+  "artifactSha256": "8a80b614581c0ae044c1796716f7714774513fac7c085478e7e783acfb97dfe1",
+  "specPath": "docs/specs/test-machine-version-self-heal.md",
+  "coveredFiles": [
+    "tests/integration/pool-reads-signed.test.ts",
+    "upgrades/side-effects/test-machine-version-self-heal-peer.md"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "Test expectation fix-up of the Tier-2 peer half (#4102): the signed-read status now lists the lineEpisodes kind; no runtime change",
+  "secondPass": "not-required",
+  "reviewerConcurred": null
+}
