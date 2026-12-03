@@ -1558,6 +1558,12 @@ export interface RouteContext {
   /** UsageWallRescue (usage-wall-rescue) — moves a session at its account's usage
    *  wall to an account with room. Optional; the route reports enabled:false. */
   usageWallRescue?: import('../core/UsageWallRescue.js').UsageWallRescue;
+  /** spec internal-call-pool-login: which login the fold's three calls use, and the readback. */
+  internalCallLogin?: {
+    enabled: () => boolean;
+    namedAccountId: () => string | null;
+    readback: import('../core/internalCallLogin.js').InternalCallLoginReadback;
+  };
   /** InUseAccountResolver — which pool account the agent is currently running on
    *  (for the dashboard "in use" badge). Optional; the route lazily constructs a
    *  default when absent so it never 503s. */
@@ -3204,6 +3210,8 @@ export const OPERATOR_ONLY_SESSION_KEYS: ReadonlyArray<string> = [
   'anthropicApiKey',
   'credentials',
   'retainedClaudeBinary',
+  // spec internal-call-pool-login: names the pool account whose quota the fold's calls spend.
+  'internalCallLoginAccount',
 ];
 
 /** Keys that name JavaScript's object machinery; never valid as config keys (SEC-071). */
@@ -45077,6 +45085,59 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
   // accounts), spawn tagging posture, and the last outcomes — the answer to
   // "why didn't my walled session move?". Read-only. Literal segment registered
   // before GET /subscription-pool/:id.
+  // spec internal-call-pool-login §4: which login the fold's three calls used, per kind and source,
+  // since the window started. Account ids only; never a config home. Literal route before /:id.
+  const internalLoginPeerReads = new Map<string, Promise<{ machine?: Record<string, unknown>; reason?: string }>>();
+  router.get('/subscription-pool/internal-login', async (req, res) => {
+    const answeringMachine = ctx.meshSelfId ? { machineId: ctx.meshSelfId } : {};
+    const local = () => {
+      if (!ctx.internalCallLogin) return { enabled: false as const, reason: 'not-wired' as const, ...answeringMachine };
+      const state = ctx.internalCallLogin.readback.read();
+      return {
+        enabled: ctx.internalCallLogin.enabled(),
+        namedAccountId: ctx.internalCallLogin.namedAccountId(),
+        lockdown: 'always' as const,
+        ...answeringMachine,
+        ...state,
+      };
+    };
+    if (req.query.scope !== 'pool') { res.json(local()); return; }
+    // Pool scope: this machine's view plus each peer's own, read by shape; a peer that does not
+    // answer is listed as unknown, never guessed at.
+    const peers = ctx.resolvePeerUrls?.() ?? [];
+    const machines: Array<Record<string, unknown>> = [{ ...local(), self: true }];
+    const unknown: Array<{ machineId: string; reason: string }> = [];
+    // One in-flight read per peer (spec §4 fixed limit): concurrent pool-scope callers share it.
+    const readPeer = (p: { machineId: string; url: string }) => {
+      const key = p.url.replace(/\/$/, '');
+      const inFlight = internalLoginPeerReads.get(key);
+      if (inFlight) return inFlight;
+      const run = (async (): Promise<{ machine?: Record<string, unknown>; reason?: string }> => {
+        try {
+          const ac = new AbortController();
+          const t = setTimeout(() => ac.abort(), 4_000);
+          const r = await fetch(`${key}/subscription-pool/internal-login`, { headers: { Authorization: `Bearer ${ctx.config.authToken ?? ''}` }, signal: ac.signal }).finally(() => clearTimeout(t));
+          if (r.status === 404) return { reason: 'not-supported' };
+          if (!r.ok) return { reason: `http-${r.status}` };
+          const body = await r.json() as Record<string, unknown>;
+          if (!body || typeof body !== 'object' || typeof body.enabled !== 'boolean') return { reason: 'bad-shape' };
+          const { last, counts, successes, unresolved, windowStart, enabled, namedAccountId, lockdown } = body as Record<string, unknown>;
+          return { machine: { machineId: p.machineId, enabled, namedAccountId: typeof namedAccountId === 'string' ? namedAccountId : null, lockdown, windowStart, last, counts, successes, unresolved } };
+        } catch (e) {
+          return { reason: e instanceof Error && e.name === 'AbortError' ? 'timeout' : 'unreachable' };
+        }
+      })().finally(() => { internalLoginPeerReads.delete(key); });
+      internalLoginPeerReads.set(key, run);
+      return run;
+    };
+    await Promise.all(peers.map(async (p) => {
+      const out = await readPeer(p);
+      if (out.machine) machines.push(out.machine);
+      else unknown.push({ machineId: p.machineId, reason: out.reason ?? 'failed' });
+    }));
+    res.json({ scope: 'pool', ...answeringMachine, machines, unknown });
+  });
+
   router.get('/subscription-pool/wall-rescue', (_req, res) => {
     if (!ctx.usageWallRescue) {
       res.json({ enabled: false });

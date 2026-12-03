@@ -56,6 +56,8 @@ interface Episode {
   openedAt: number;
   reportedAt: number;
   failures: number;
+  /** The narrower impact the last reporter declared, when its calls are the only ones on this login. */
+  impact?: ClaudeCallContext['impact'];
 }
 
 export interface InternalCallLoginState {
@@ -111,9 +113,10 @@ export class InternalCallLoginHealth {
       if (episode) {
         episode.failures++;
         episode.outcome = outcome;
+        if (context?.impact) episode.impact = context.impact;
         if (now - episode.reportedAt < REALERT_AFTER_MS) return;
         episode.reportedAt = now;
-        this.send(home, outcome, true);
+        this.send(home, outcome, true, episode.impact);
         return;
       }
       if (this.episodes.size >= MAX_TRACKED_HOMES) {
@@ -122,9 +125,9 @@ export class InternalCallLoginHealth {
       }
       const last = this.lastReportAt.get(home);
       const recentlyReported = last !== undefined && now - last < MIN_REPORT_GAP_MS;
-      this.episodes.set(home, { outcome, openedAt: now, reportedAt: recentlyReported ? last : now, failures: 1 });
+      this.episodes.set(home, { outcome, openedAt: now, reportedAt: recentlyReported ? last : now, failures: 1, impact: context?.impact });
       if (recentlyReported) return;
-      this.send(home, outcome, false);
+      this.send(home, outcome, false, context?.impact);
     } catch {
       // @silent-fallback-ok: a monitor fault must never break the model call that reported to it.
     }
@@ -137,7 +140,7 @@ export class InternalCallLoginHealth {
     }));
   }
 
-  private send(home: string, outcome: ClaudeCallOutcome, stillOpen: boolean): void {
+  private send(home: string, outcome: ClaudeCallOutcome, stillOpen: boolean, impact?: ClaudeCallContext['impact']): void {
     this.lastReportAt.delete(home);
     this.lastReportAt.set(home, this.now());
     if (this.lastReportAt.size > MAX_TRACKED_HOMES) {
@@ -145,7 +148,15 @@ export class InternalCallLoginHealth {
       if (oldest !== undefined) this.lastReportAt.delete(oldest);
     }
     const who = home === DEFAULT_HOME_LABEL ? home : `the login at ${home}`;
-    this.deps.report({
+    // A scoped report (the fold's one pool account) says what actually stops; the default wording
+    // is for a login every internal call shares.
+    this.deps.report(impact ? {
+      feature: 'InternalCallLogin',
+      primary: `${impact.scope} runs on a working Claude login`,
+      fallback: impact.fallback,
+      reason: `On ${this.deps.machineName}, ${who} ${describe(outcome)}${stillOpen ? ' (still, a day later)' : ''}.`,
+      impact: impact.advice,
+    } : {
       feature: 'InternalCallLogin',
       primary: "The server's own checks run on a working Claude login",
       fallback: 'Each check falls back: the prompt check uses patterns only and the stop check lets every stop through',
