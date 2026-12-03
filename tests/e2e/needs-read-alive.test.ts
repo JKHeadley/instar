@@ -254,3 +254,23 @@ describe('Needs-you in-place action floor — dark runtime', () => {
     expect(next.body.items.map((item: { title: string }) => item.title)).toEqual(['Update Instar on your phone']);
   });
 });
+
+describe('Needs-you read-only replay — production wiring (needs-you-owner-source-adapters §9)', () => {
+  it('is alive with the flag off, bearer only, and leaves the live list ungated', async () => {
+    const { server, config } = await boot();
+    const app = server.getApp();
+    const listener = app.listen(0);
+    closers.push(listener);
+    config.port = (listener.address() as { port: number }).port;
+    const bearer = (q: request.Test) => q.set('Authorization', 'Bearer e2e-token').set('X-Instar-AgentId', 'needs-e2e');
+    expect((await request(app).get('/needs/owner-admission/replay')).status).toBe(401);
+    const r = await bearer(request(app).get('/needs/owner-admission/replay')).expect(200);
+    // Built on the production path whatever the flag says (the provider is wired even with the flag off).
+    expect(r.body).toMatchObject({ replay: true, flagOn: false, principal: 'no-device' });
+    expect(Object.keys(r.body.projections).sort()).toEqual(['today', 'v1', 'v2']);
+    expect(Array.isArray(r.body.rows)).toBe(true);
+    // The live list stays schema 1 and ungated.
+    const live = await bearer(request(app).get('/needs')).set('X-Instar-Needs-Contract', 'in-place-v2').expect(200);
+    expect(live.body.schemaVersion).toBe(1);
+  });
+});
