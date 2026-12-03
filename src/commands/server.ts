@@ -22031,8 +22031,17 @@ export async function startServer(options: StartOptions): Promise<void> {
       readOnlyServices: extOpsConfig?.readOnlyServices ?? [],
     }) : undefined;
     agyWiring.setAgyLateRefs({ extOperationGate: operationGate ?? null });
-    const sentinel = extOpsEnabled && extOpsConfig?.sentinel?.enabled !== false
-      ? new MessageSentinel({ intelligence: sharedIntelligence })
+    const sentinelEnabled = extOpsEnabled && extOpsConfig?.sentinel?.enabled !== false;
+    const judgeEmergencyStop = sentinelEnabled
+      ? (await import('../core/emergencyStopJudge.js')).buildEmergencyStopJudge({
+          stateDir: config.stateDir,
+          forceFileKey: config.secrets?.forceFileKey,
+          luna: sharedIntelligence,
+          provenance: () => _judgmentProvenance,
+        })
+      : undefined;
+    const sentinel = sentinelEnabled
+      ? new MessageSentinel({ intelligence: sharedIntelligence, judgeEmergencyStop })
       : undefined;
     const adaptiveTrust = extOpsEnabled ? new AdaptiveTrust({
       stateDir: config.stateDir,
@@ -22152,26 +22161,31 @@ export async function startServer(options: StartOptions): Promise<void> {
 
     // Wire sentinel into Telegram message flow — intercepts BEFORE session routing.
     // Must be wired AFTER sentinel is created but BEFORE server starts.
-    if (sentinel && telegram) {
-      telegram.onSentinelIntercept = async (text: string, topicId: number, messageKey?: string) => {
+    if (telegram) {
+      if (sentinel) telegram.onSentinelIntercept = async (text: string, topicId: number, messageKey?: string) => {
         // Operator-channel-sacred: route the decision through the single disposition
         // helper so a 'pause' consumes ONLY on a deterministic match — a bare-LLM or
         // capacity-shed 'pause' routes THROUGH (returns null), never consuming the
-        // operator's message. A long-form genuine stop is rescued to a kill.
-        const decision = await sentinel.decideInboundDisposition(text, topicId, messageKey);
+        // operator's message. Exact stop handling is independent of this classifier.
+        const decision = await sentinel.decideInboundDisposition(text, topicId, messageKey, true);
         if (decision.disposition === 'kill') {
           return { category: 'emergency-stop', action: { type: 'kill-session' }, reason: decision.reason };
         }
         if (decision.disposition === 'pause') {
           return { category: 'pause', action: { type: 'pause-session' }, reason: decision.reason };
         }
-        return null; // route-through → normal routing (deliver, don't consume)
+        return null;
       };
       // Durable Inbound Message Queue §3.6: emergency stop reaches custody.
       telegram.onSentinelStopCustody = (topicId: number) => {
-        try { _inboundQueueStop?.(String(topicId)); } catch { /* best-effort */ }
+        _inboundQueueStop?.(String(topicId));
       };
-      telegram.onSentinelKillSession = (sessionName: string) => {
+      telegram.onSentinelSessionIdentity = (sessionName) =>
+        sessionManager.listRunningSessions().find((session) => session.tmuxSession === sessionName)?.id ?? null;
+      telegram.onSentinelSessionStartedAt = (sessionId) => state.getSession(sessionId)?.startedAt;
+      telegram.onSentinelSessionWasKilled = (sessionId) => state.getSession(sessionId)?.status === 'killed';
+      telegram.onSentinelKillSession = (sessionName: string, capturedId?: string | null) => {
+        if (capturedId !== undefined && telegram.onSentinelSessionIdentity?.(sessionName) !== capturedId) return false;
         try { holdSetupForSession(config.stateDir, sessionName, telegram.getTopicForSession(sessionName)); } catch { /* @silent-fallback-ok — the stop itself must never fail over this */ }
         // Save resume UUID before killing so respawn can --resume
         if (_topicResumeMap) {
@@ -22197,7 +22211,7 @@ export async function startServer(options: StartOptions): Promise<void> {
         // returned false silently while every caller reported "killed". Resolve
         // the id via the single shared helper, and make a miss LOUD rather than
         // a quiet false.
-        const killed = sessionManager.killSessionByTmuxName(sessionName);
+        const killed = capturedId ? sessionManager.killSession(capturedId) : sessionManager.killSessionByTmuxName(sessionName);
         if (!killed) {
           console.error(
             `[sentinel] KILL FAILED for "${sessionName}": no running session with that tmux name, ` +
@@ -24145,7 +24159,7 @@ export async function startServer(options: StartOptions): Promise<void> {
                   void collaborationSurfacer.notify({
                     threadId: gateThreadId,
                     title: 'Conversation loop paused',
-                    body: `Stopped auto-replying to a thread with ${senderName} that kept going with no new content (thread ${gateThreadId.slice(0, 8)}). Say "re-engage" in this topic if you want me to pick it back up.`,
+                    body: `Stopped auto-replying to a thread with ${senderName} that kept going with no new content (thread ${gateThreadId.slice(0, 8)}).`,
                     peerName: senderName,
                   }).catch(escErr => console.warn(`[relay] loop-gate hub notice failed: ${escErr instanceof Error ? escErr.message : escErr}`));
                 }
@@ -32500,7 +32514,7 @@ export async function startServer(options: StartOptions): Promise<void> {
                   return topic !== null && sessionOwnershipRegistry?.ownerOf(String(topic)) === meshSelfId;
                 },
                 momentumPacing: (k) => _projectMomentumPacing ? _projectMomentumPacing(k) : liveConfig.get<boolean>('projectMomentum.enabled', false) ? 'unknown' : null,
-                now: () => Date.now(), machineId: meshSelfId, enabled: cosEnabled, holdsLease: () => cosLease.holdsLease(), config: cosCfg,
+                now: () => Date.now(), machineId: meshSelfId, enabled: cosEnabled, holdsLease: () => cosLease.holdsLease(), leaseEpoch: () => cosLease.currentEpoch(), waitCardsDurable: (seq) => (_workBoardRuntime ? _workBoardRuntime.awaitDurable(seq) : Promise.reject(new Error('work-board-not-ready'))), config: cosCfg,
                 journal: { emit: (recordKey, build) => { const r = cosEmitter.emit(storeMod.CHIEF_OF_STAFF_STORE_KEY, recordKey, build); return { outcome: r.outcome, ...(r.seq !== undefined ? { seq: r.seq } : {}) }; }, loadUnion: () => protocol['d'].journal.loadUnion(), loadUnionComplete: cosLoadUnionComplete, loadUnionCompleteReadOnly: () => cosLoadUnionComplete(false), loadMomentumEvidence: cosLoadMomentumEvidence, creationSourceVersion: () => creationPlacementSourceVersion(config.stateDir, cosJournal.streamStatuses().filter(s => s.kind === storeMod.CHIEF_OF_STAFF_RECORD_KIND)), awaitDurable: (seq) => protocol['d'].journal.awaitDurable(seq) },
                 verifyRenewal: (r) => { const m = String(r.machine ?? ''); const pem = cosRenewalKey(m); const canonical = `cos-renewal:${r.renewedAt}:${r.renewedVia}:${r.principal}:${m}`; return pem ? idMod.verify(canonical, String(r.machineSignature ?? ''), pem) : false; },
                 gather, judge, protocol,

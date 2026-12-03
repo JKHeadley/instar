@@ -183,6 +183,21 @@ describe('BurnThrottleRunbook — decision logic', () => {
     expect(sentMessages[0].text).toMatch(/slowed/i);
   });
 
+  // One Decision Card D-027: the notice offered "reply STOP to release it
+  // sooner". Nothing releases a throttle early, and a bare STOP is caught by
+  // MessageSentinel as an emergency stop, so the offer is gone. The automatic
+  // resume it does promise is real (the throttle expires on its own).
+  it('the throttle notice offers no STOP reply and states only the automatic resume', () => {
+    const runbook = makeRunbook({ throttleDurationMs: 30 * 60_000 });
+    runbook.handle(makeBurnEvent({ attributionKey: 'InputDetector::stopless', trigger: 'absolute-share' }));
+    expect(sentMessages).toHaveLength(1);
+    expect(sentMessages[0].text).not.toMatch(/\bSTOP\b/);
+    expect(sentMessages[0].text).not.toMatch(/release it sooner/i);
+    expect(sentMessages[0].text).toMatch(/resume automatically in 30 minutes/);
+    now += 30 * 60_000 + 1;
+    expect(gate.shouldFire('InputDetector::stopless')).toBe(true);
+  });
+
   it('narrates one open and one close per episode, suppressing same-second ticks and the close cooldown', async () => {
     vi.useFakeTimers();
     const runbook = makeRunbook({ throttleDurationMs: 1_000, notificationCooldownMs: 2_000 });
