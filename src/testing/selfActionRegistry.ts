@@ -1,3 +1,4 @@
+import { DELIVERY_WINDOW_MS, MAX_NOTICE_ATTEMPTS, nextDeliveryObservation, nextNoticeAttempt, type NoticeAttempts } from '../import/acquisitionPolling.js';
 import { smallPeerMemoryAllows, SMALL_PEER_COLLECTOR } from '../localVerify/smallPeerMemory.js';
 import { claimReconciliationNotice } from '../core/TopicProfileOrchestrator.js';
 /**
@@ -60,6 +61,7 @@ import { SYSTEM_TOPIC_STATE_KEYS } from '../core/StateManager.js';
 import { StageAdvancer, MAX_TARGET_REDS_PER_COMMIT, type SessionPoolStage } from '../core/StageAdvancer.js';
 import { nextSiblingAttemptAtMs, SIBLING_DEFAULT_INTERVAL_MS, SIBLING_DEFAULT_MAX_AGE_MS, SIBLING_FIRST_RETRY_MS } from '../core/sibling-holdings.js';
 import { SessionPoolRolloutDriver } from '../core/SessionPoolRolloutDriver.js';
+import { RoleRestartDeferral, decideRoleRestart, ROLE_RESTART_MIN_INTERVAL_MS, type DeferralLeaseState } from '../core/roleFollowRestart.js';
 import { layer2RetryDecision, LAYER2_MAX_RETRIES, LAYER2_RETRY_INTERVAL_MS } from '../messaging/DeliveryRetryManager.js';
 import type { SessionPoolE2EResultStore, StageE2EResult } from '../core/SessionPoolE2EResultStore.js';
 import { decideAttentionExpiry, planAttentionSupersessions, resolveAttentionLifecycleConfig, type AttentionLifecycleItem } from '../core/AttentionLifecycle.js';
@@ -6208,6 +6210,55 @@ const localVerifyLeftoverReaper: SelfActionController = {
  * has read fine for clearAfterMs; a flap inside that window re-uses the open
  * item. Steady state: one notice for the whole sustained episode.
  */
+const lineStewardRepair: SelfActionController = {
+  id: 'line-steward-repair',
+  actionVerb: 'restart',
+  models: 'src/localVerify/lineSteward/PeerSteward.ts (tick: reserve → install the lead\'s exact version → planned restart with the lift inside the committed step → post-boot re-check; budget 2 then 60 min/4 h/24 h rungs; breakers from the lead\'s skew row)',
+  modelsPath: 'src/localVerify/lineSteward/PeerSteward.ts',
+  restartPosture: {
+    pressureSurvives: true,
+    // The failure count lives in the lead's skew row and this machine's attempt log, both read back after boot;
+    // a restart therefore never re-opens the budget (the fixture's durableState stands in for those files).
+    restartUnderPressure(f, sink) { return makeLineStewardRepairPressure(f, sink); },
+  },
+  boundK: 2,
+  perTargetBoundK: 2,
+  ticks: 120,
+  tickMs: 60_000,
+  makeUnderPressure(f, sink) { return makeLineStewardRepairPressure(f, sink); },
+};
+
+/**
+ * The lead flips version every tick (lead-unstable); the steward needs three agreeing blocks before it acts and
+ * charges every attempt to one episode's budget (2) then the 60 min / 4 h / 24 h rungs, so a flapping lead
+ * yields at most the budget inside the horizon. Failures and the last attempt time are durable (the lead's
+ * skew row + the local attempt log), so a restart under pressure resumes the same budget.
+ */
+function makeLineStewardRepairPressure(f: PressureFixture, sink: ActionSink): { tick(): void } {
+  const BUDGET = 2;
+  const RUNGS_MS = [60 * 60_000, 4 * 3_600_000, 24 * 3_600_000];
+  const KEY = 'line-steward-repair';
+  const durable = (f.durableState.get(KEY) as { failures: number; lastAttemptMs: number | null } | undefined) ?? { failures: 0, lastAttemptMs: null };
+  f.durableState.set(KEY, durable);
+  let agreeing = 0;
+  let lastVersion = '';
+  return {
+    tick() {
+      sink.considered += 1;
+      const now = f.clock.nowMs();
+      const version = f.everyAccountHot() ? `1.3.${1000 + (Math.floor(now / 60_000) % 2)}` : '1.3.1000';
+      agreeing = version === lastVersion ? agreeing + 1 : 1;
+      lastVersion = version;
+      if (agreeing < 3) return; // three agreeing blocks before any repair
+      const spacing = durable.failures < BUDGET ? 10 * 60_000 : RUNGS_MS[Math.min(durable.failures - BUDGET, RUNGS_MS.length - 1)];
+      if (durable.lastAttemptMs !== null && now - durable.lastAttemptMs < spacing) return;
+      durable.lastAttemptMs = now;
+      durable.failures += 1; // under pressure every repair fails (the lead moves again)
+      sink.emit({ verb: 'restart', target: `line-steward:${version}` });
+    },
+  };
+}
+
 const localVerifyMemoryNotice: SelfActionController = {
   id: 'local-verify-memory-notice',
   actionVerb: 'notify',
@@ -6369,6 +6420,122 @@ function makeMessageHolderRedeliveryLoop(f: PressureFixture, sink: ActionSink): 
 }
 
 
+function historyNoticeUnderPressure(f: PressureFixture, sink: ActionSink) {
+  // One unchanged, eligible notice; every publication fails, including attempts before a restart.
+  const key = 'history-acquisition-notice:job-1:sequence-1';
+  return { tick() {
+    sink.considered++;
+    if (!f.targetAlwaysRejects()) return;
+    const state = f.durableState.get(key) as NoticeAttempts | undefined;
+    const reserved = nextNoticeAttempt(state ?? {attempts:0,nextAt:0},f.clock.nowMs());
+    if (!reserved) return;
+    f.durableState.set(key,reserved);
+    sink.emit({verb:'retry-history-notice',target:key});
+  }};
+}
+
+const historyAcquisitionNotice: SelfActionController = {
+  id:'history-acquisition-notice-retry',actionVerb:'retry-history-notice',
+  models:'src/import/HistoryAcquisitionWorker.ts (startPolling, durable reserveNotice before publishing the stable job/sequence notice)',
+  modelsPath:'src/import/HistoryAcquisitionWorker.ts',
+  ticks:60,tickMs:60_000,boundK:MAX_NOTICE_ATTEMPTS,perTargetBoundK:MAX_NOTICE_ATTEMPTS,
+  makeUnderPressure:historyNoticeUnderPressure,
+  restartPosture:{pressureSurvives:true,restartUnderPressure:historyNoticeUnderPressure},
+};
+
+function historyPollUnderPressure(f: PressureFixture,sink: ActionSink) {
+  // The submitted export never arrives. Both the original deadline and next observation survive.
+  const key = 'history-acquisition-delivery:job-1';
+  return { tick() {
+    sink.considered++;
+    if (!f.targetAlwaysRejects()) return;
+    const state = f.durableState.get(key) as {requestedAt:number;deadline:number;nextCheck:number} | undefined
+      ?? {requestedAt:0,deadline:DELIVERY_WINDOW_MS,nextCheck:0};
+    const next = nextDeliveryObservation(state.requestedAt,state.nextCheck,state.deadline,f.clock.nowMs());
+    if (next === null) return;
+    f.durableState.set(key,{...state,nextCheck:next});
+    sink.emit({verb:'retry-history-delivery-check',target:key});
+  }};
+}
+
+const historyAcquisitionPoll: SelfActionController = {
+  id:'history-acquisition-delivery-poll',actionVerb:'retry-history-delivery-check',
+  models:'src/import/HistoryAcquisition.ts (claimObservation before provider/mail I/O; absolute eight-day submission deadline)',
+  modelsPath:'src/import/HistoryAcquisition.ts',
+  // 8 quarter-hour checks in the first two hours, 44 half-hour checks until day one, then 168 hourly checks.
+  ticks:12_000,tickMs:60_000,boundK:220,perTargetBoundK:220,
+  makeUnderPressure:historyPollUnderPressure,
+  restartPosture:{pressureSurvives:true,restartUnderPressure:historyPollUnderPressure},
+};
+
+/**
+ * browser-outbox-recovery — one original browser request and one immutable step
+ * against a permanently rejecting target. This is a minimal MODEL of
+ * dashboard/console/outbox-runner.js step()/schedule()/process(), backed by the
+ * durable claimAttempt()/finishAttempt() ledger in dashboard/console/chat-outbox.js.
+ *
+ * Reconnect, timers, broadcasts and reconstruction consider the SAME persisted
+ * step; none clears its seven admitted attempts or nextEligibleAt. A rejected
+ * attempt follows the live 2s, 4s, 8s, 16s, 30s, 30s backoff. At exhaustion the
+ * original content remains held. An explicit user renewal or independently
+ * confirmed new chunk/phase is a DIFFERENT episode/suboperation and is excluded
+ * from this pinned no-progress pressure fixture, not simulated as a reconnect.
+ *
+ * Held-state broadcast steady state: process() returns immediately for the
+ * exhausted holdCode; it does not rewrite the row, emit changed(), mint another
+ * operation or arm another episode. An already pending wakeup may reconsider it
+ * but emits zero target requests. This model therefore counts physical target
+ * retry actions, not status probes owned by the existing connection lifecycle.
+ *
+ * The model does not stand in for browser execution: console-outbox-runner.test.ts
+ * covers actual runner decisions, while console-chat-outbox-browser.test.ts drives
+ * seven real IndexedDB claims and reconstruction with the original ledger intact.
+ */
+const browserOutboxRecovery: SelfActionController = {
+  id: 'browser-outbox-recovery',
+  actionVerb: 'retry-original-request',
+  models: 'dashboard/console/outbox-runner.js step/schedule/process; dashboard/console/chat-outbox.js claimAttempt/finishAttempt (durable seven-attempt immutable-step ledger)',
+  modelsPath: 'dashboard/console/outbox-runner.js',
+  boundK: 7,
+  perTargetBoundK: 7,
+  ticks: 60,
+  tickMs: 2_000,
+  restartPosture: {
+    pressureSurvives: true,
+    restartUnderPressure(f, sink) {
+      return browserOutboxRecovery.makeUnderPressure(f, sink);
+    },
+  },
+  makeUnderPressure(f, sink) {
+    const key = 'browser-outbox-recovery:scope:original-request:immutable-step';
+    return { tick() {
+      sink.considered += 1;
+      const prior = f.durableState.get(key) as {
+        attempts: number; nextEligibleAt: number; held: boolean; accepted: boolean;
+      } | undefined;
+      const state = prior ?? { attempts: 0, nextEligibleAt: 0, held: false, accepted: false };
+      if (state.held || state.accepted) return;
+      if (state.attempts >= 7) {
+        f.durableState.set(key, { ...state, held: true });
+        return;
+      }
+      if (f.clock.nowMs() < state.nextEligibleAt) return;
+      const attempts = state.attempts + 1;
+      // Admission lands before the physical effect, so rebuilding the controller
+      // cannot acquire a fresh count while this same target still rejects it.
+      f.durableState.set(key, { ...state, attempts });
+      sink.emit({ verb: 'retry-original-request', target: 'scope:original-request:immutable-step' });
+      const rejected = f.targetAlwaysRejects();
+      f.durableState.set(key, {
+        attempts,
+        nextEligibleAt: rejected ? f.clock.nowMs() + Math.min(2_000 * 2 ** (attempts - 1), 30_000) : 0,
+        held: rejected && attempts >= 7,
+        accepted: !rejected,
+      });
+    } };
+  },
+};
+
 const smallPeerTrialAdmission: SelfActionController = {
   id: 'small-peer-trial-admission',
   actionVerb: 'spawn',
@@ -6390,13 +6557,76 @@ const smallPeerTrialAdmission: SelfActionController = {
   },
 };
 
+
+/**
+ * role-restart-deferral (lease-lapse-deferred-role-restart): the REAL RoleRestartDeferral plus the
+ * real decideRoleRestart throttle under the worst case that never clears: a serving lease that flaps
+ * for ever (60 s fenced, 30 s holding) with no other holder. Each episode's paused budget runs out and
+ * hands back to the restart path, and the durable 15-minute throttle (which survives the restart, so it
+ * lives in durableState) bounds the role restarts to one per window: the same rate floor as the shipped
+ * path, never more. A deferral writes no request and no stamp, so it can only remove restarts.
+ */
+const roleRestartDeferral: SelfActionController = {
+  id: 'role-restart-deferral',
+  actionVerb: 'restart',
+  models: 'src/core/roleFollowRestart.ts (RoleRestartDeferral.step + decideRoleRestart) as wired by src/commands/server.ts reconcileRole',
+  modelsPath: 'src/core/roleFollowRestart.ts',
+  restartPosture: {
+    pressureSurvives: true,
+    restartUnderPressure: (f, sink) => roleRestartDeferral.makeUnderPressure(f, sink),
+  },
+  boundK: Math.ceil((4 * 60 * 60_000) / ROLE_RESTART_MIN_INTERVAL_MS) + 1,
+  perTargetBoundK: Math.ceil((4 * 60 * 60_000) / ROLE_RESTART_MIN_INTERVAL_MS) + 1,
+  ticks: 4 * 60 * 2, // four hours at 30 s
+  tickMs: 30_000,
+  eternalSentinel: { reason: 'A machine whose lease keeps lapsing must keep returning to the restart path while nobody else serves; the durable 15-minute role-restart throttle is its rate floor, exactly as on the shipped path.', rateFloorMs: ROLE_RESTART_MIN_INTERVAL_MS },
+  delegatedGiveUp: 'ROLE_RESTART_MIN_INTERVAL_MS (src/core/roleFollowRestart.ts): one role restart per 15 minutes, stamped durably so it survives the restart',
+  makeUnderPressure(f, sink) {
+    let awake = false;
+    let epoch = 10;
+    let ownAcq = 0;
+    const cycle = () => Math.floor(f.clock.nowMs() / 30_000) % 3; // 0,1 fenced; 2 holding
+    const state = (): DeferralLeaseState => {
+      const holds = cycle() === 2;
+      return { holds, verdict: holds ? 'holding' : 'suspended', epoch, ownVerifiedLeaseAtEpoch: true, foreignVerifiedHolder: null, higherEpochEvidence: false, relinquishedSinceConfirm: false, ownEpochAcquisitions: ownAcq, ownAcquiredEpochs: [], lastRecoveryPath: null };
+    };
+    const deferral = new RoleRestartDeferral({
+      bootAwake: true, isAwake: () => awake, enabled: () => true, graceMs: 300_000,
+      readState: state, lastTransitionReason: () => 'lease-tick',
+      ingressGate: () => ({ ok: true, entries: [] }), reconcileRoleNow: () => { awake = state().holds; },
+      monoNow: () => f.clock.nowMs(), wallNow: () => f.clock.nowMs(),
+    });
+    return {
+      tick() {
+        sink.considered += 1;
+        const s = state();
+        if (s.holds && !awake) { epoch += 1; ownAcq += 1; }
+        awake = s.holds;
+        if (deferral.step() === 'hold') return;
+        const last = (f.durableState.get('role-restart-stamp') as number | undefined) ?? null;
+        const decision = decideRoleRestart({ applies: true, bootAwake: true, nowAwake: awake, lastRestartAtMs: last, nowMs: f.clock.nowMs() });
+        if (decision === 'restart') {
+          f.durableState.set('role-restart-stamp', f.clock.nowMs());
+          sink.emit({ verb: 'restart', target: 'role-restart' });
+          sink.emitTimesMs.push(f.clock.nowMs());
+        }
+      },
+    };
+  },
+};
+
 export const SELF_ACTION_CONTROLLERS: SelfActionController[] = [
+  roleRestartDeferral,
+  browserOutboxRecovery,
   smallPeerTrialAdmission,
   siblingHoldingsRefresh,
+  historyAcquisitionNotice,
+  historyAcquisitionPoll,
   pairingOutcomeNoticeRetry,
   neverSilentConversationRecovery,
   localVerifyLeftoverReaper,
   localVerifyMemoryNotice,
+  lineStewardRepair,
   graphSourceSweepCheckpointRetry,
   graphSourceStatusPollRetry,
   reloginApprovalReminder,

@@ -1,0 +1,12 @@
+{
+  "generatedAt": "2026-12-02T20:15:49.927Z",
+  "slug": "emergency-stop-model-intent",
+  "carriers": {
+    "CMT-2636": {
+      "status": "pending",
+      "owner": "agent",
+      "blockedOn": "none",
+      "excerpt": "By December 9, follow up on replicated Telegram stop claims, durable receipt retries, retention and SQLite reuse, and the stop record for Slack and signed apps. Review exact command latency, unavailable stop authority, and exact-stop handling when the claim file or database is unavailable. Record owners, validation and next steps for each item."
+    }
+  }
+}

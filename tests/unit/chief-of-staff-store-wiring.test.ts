@@ -86,9 +86,13 @@ describe('Chief of Staff store wiring — 4. the store follows the feature switc
   it('server.ts forces stateSync.chiefOfStaff on in the resolved stores map the emitter and the receive advert read', () => {
     const src = read('src/commands/server.ts');
     expect(src).toContain('const _chiefOfStaffStoreOn = chiefOfStaffStoreEnabled(config);');
-    expect(src).toContain('if (_chiefOfStaffStoreOn) s = { ...s, chiefOfStaff: { enabled: true } };');
+    // The stores map is built by resolveFinalStateSyncStores (src/core/resolveStateSyncStores.ts); server.ts hands it the flag.
+    const call = src.slice(src.indexOf('= resolveFinalStateSyncStores({'), src.indexOf('});', src.indexOf('= resolveFinalStateSyncStores({')));
+    expect(call).toContain('_chiefOfStaffStoreOn');
+    const resolver = read('src/core/resolveStateSyncStores.ts');
+    expect(resolver).toContain('if (_chiefOfStaffStoreOn) s = { ...s, chiefOfStaff: { enabled: true } };');
     // The early-return guard must count it too, or an agent with no other stateSync store drops it.
-    expect(src).toMatch(/_staleOwnerReleaseResolved \|\| _chiefOfStaffStoreOn \|\| _stateSyncStoresBase \? s : _stateSyncStoresBase/);
+    expect(resolver).toMatch(/_staleOwnerReleaseResolved \|\| _chiefOfStaffStoreOn \|\| _stateSyncStoresBase \? s : _stateSyncStoresBase/);
     // The emitter reads THIS map (not raw config), so the store is live wherever the feature is.
     const at = src.indexOf('const _stateSyncStoresResolved');
     expect(at).toBeGreaterThan(src.indexOf('const _chiefOfStaffStoreOn'));

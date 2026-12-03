@@ -163,6 +163,7 @@ export async function sendMessageViaHttp(
         // Explicit new-thread intent; relay-send refuses it rather than
         // silently continuing the existing thread.
         ...(params.newThread ? { newThread: true } : {}),
+        ...(params.dispatch === 'standing' ? { dispatch: 'standing' } : {}),
       }),
     });
 

@@ -50,6 +50,13 @@ export interface ProviderCredential {
 /** The neutral per-job / per-topic thinking-mode enum (mirrors THINKING_MODES in topicProfileValidation). */
 export type LaunchThinkingMode = 'off' | 'low' | 'medium' | 'high' | 'max';
 
+/** The per-job advisor model (job-advisor-model): a Claude model tier the executor may consult.
+ *  Mirrors ADVISOR_MODELS in core/frameworkSessionLaunch. */
+export type LaunchAdvisorModel = 'opus' | 'sonnet' | 'haiku' | 'fable';
+
+/** The per-job Code Mode setting (job-code-mode). Mirrors CODE_MODE_SETTINGS in core/jobCodeMode. */
+export type LaunchCodeMode = 'on' | 'off';
+
 /**
  * Launch intent record (docs/specs/job-launch-intent-record.md §2/§4, D5 — FROZEN field names,
  * published through GET /jobs/:slug/history). Defined here, in the dependency-free type module,
@@ -57,24 +64,53 @@ export type LaunchThinkingMode = 'off' | 'low' | 'medium' | 'high' | 'max';
  * `applied` means "sent on this launch" (in the argv, or the env as `NAME=value`), never that the
  * engine honoured it. Every enum is additive-only; readers must tolerate values they don't know.
  */
-export interface LaunchFeature {
-  feature: 'thinkingMode';
-  requestedValue: LaunchThinkingMode;
-  value: string;
-  channel: 'argv' | 'env';
-}
+export type LaunchFeature =
+  | {
+    feature: 'thinkingMode';
+    requestedValue: LaunchThinkingMode;
+    value: string;
+    channel: 'argv' | 'env';
+  }
+  | {
+    /** job-advisor-model: `--advisor <model>` sent to Claude Code. */
+    feature: 'advisorModel';
+    requestedValue: LaunchAdvisorModel;
+    value: string;
+    channel: 'argv';
+  }
+  | {
+    /** job-code-mode: CLAUDE_CODE_EXPERIMENTAL_CODE_MODE=1 in an interactive Claude Code launch. */
+    feature: 'codeMode';
+    requestedValue: LaunchCodeMode;
+    value: string;
+    channel: 'env';
+  };
 /** A requested launch feature that was NOT sent. `requestedValue` is omitted for `invalid`. */
-export interface LaunchDrop {
-  feature: 'thinkingMode';
-  requestedValue?: LaunchThinkingMode;
-  reason: 'not-supported' | 'overridden-by-effort-pin' | 'invalid';
-}
+export type LaunchDrop =
+  | {
+    feature: 'thinkingMode';
+    requestedValue?: LaunchThinkingMode;
+    reason: 'not-supported' | 'overridden-by-effort-pin' | 'invalid';
+  }
+  | {
+    /** job-advisor-model: an engine with no advisor (every framework but Claude Code), or a bad value. */
+    feature: 'advisorModel';
+    requestedValue?: LaunchAdvisorModel;
+    reason: 'not-supported' | 'invalid';
+  }
+  | {
+    /** job-code-mode: `headless-lane` = Code Mode cannot start under `claude -p` (the interactive
+     *  reroute was refused or unavailable); `not-supported` = not Claude Code. */
+    feature: 'codeMode';
+    requestedValue?: LaunchCodeMode;
+    reason: 'not-supported' | 'headless-lane' | 'invalid';
+  };
 /** The run row's / session's launch record. The row's own framework/model are the only copy of those. */
 export interface JobRunLaunch {
   /** Parsed semver (≤64 chars), or 'unknown' until/unless the async probe patches it. */
   cliVersion: string;
   /** The validated requested value only — never raw text. */
-  requested: { thinkingMode?: LaunchThinkingMode };
+  requested: { thinkingMode?: LaunchThinkingMode; advisorModel?: LaunchAdvisorModel; codeMode?: LaunchCodeMode };
   /** ≤8 entries. */
   applied: LaunchFeature[];
   /** ≤8 entries. */
@@ -593,6 +629,12 @@ export interface JobDefinition {
    *  recorded reason. Absent → the engine's default, argv/env unchanged. For agentmd jobs the
    *  manifest value is authority. */
   thinkingMode?: LaunchThinkingMode;
+  /** Per-job advisor model (docs/specs/job-advisor-model.md): Claude Code launches get
+   *  `--advisor <model>`; other engines record it as not supported. Absent → no advisor. */
+  advisorModel?: LaunchAdvisorModel;
+  /** Per-job Code Mode (docs/specs/job-code-mode.md): `on` launches a Claude Code job on the
+   *  interactive job lane with Code Mode switched on; elsewhere it is recorded as not applied. */
+  codeMode?: LaunchCodeMode;
   /** Explicit missed-work handling after a verified lease promotion. Absent means ask. */
   catchUpPolicy?: 'skip' | 'run-once' | 'ask';
   /** Explicit project-relative prerequisites. Never interpreted as commands. */
@@ -1676,6 +1718,8 @@ export interface FeedbackConfig {
   version?: string;
   /** Shared secret for HMAC-SHA256 request signing. Generated during init. */
   sharedSecret?: string;
+  /** A throwaway agent (temp folder, recorded expiry, .instar/test-deploys/) keeps feedback off unless this is true. */
+  allowOnThrowawayAgent?: boolean;
 }
 
 export interface UpdateInfo {
@@ -2610,6 +2654,10 @@ export interface MachineCapacity {
   seamlessnessFlags?: {
     /** document-decisions §6: this build reads the decision row kinds (advertised whatever the documents switch says). */
     documentsDecisionRows?: boolean;
+    /** work-front-doors §3.1: this build verifies Chief of Staff tree import receipts (`cos-tree-import`) in the
+     *  conversation graph. A build capability, advertised whatever the import switch says; the importer runs only
+     *  when every other graph member advertises it (older builds refuse such receipts). */
+    conversationGraphImportAuthority?: boolean;
     /** member-browser-any-computer §5: this build reads the computer-* team-log rows (advertised whatever the switches say). Sticky on peers while unreachable. */
     teamLogComputerRows?: boolean;
     /** member-browser-any-computer §3.6: this machine's own document address (its named tunnel origin), display only. */
@@ -2905,6 +2953,10 @@ export interface MultiMachineConfig {
      * enablement alone does not expose even an opt-in read API. */
     readEnabled?: boolean;
     correctionsEnabled?: boolean;
+    /** work-front-doors §3.1: import Chief of Staff tree placements into the graph (import tier). Absent = live on a
+     *  development agent, off on the fleet; even when on it waits until every graph member runs a build that
+     *  verifies import receipts. */
+    cosTreeImport?: boolean;
     /** Machine ids to sign when the graph is first created. Absent means every paired machine. Has no effect afterwards. */
     genesisMembers?: string[];
     storage?: { enabled: boolean; /** Resource budget only; per-record/proof wire caps remain fixed. Default 32 MiB. */ stagingDiskQuotaBytes?: number };
@@ -3091,6 +3143,15 @@ export interface MultiMachineConfig {
    */
   pollFollowsLease?: { enabled?: boolean; dryRun?: boolean };
   /**
+   * lease-lapse-deferred-role-restart — after a pure self-lapse with no other holder, defer the role
+   * restart within a bounded paused-time budget. Dev-gated: omitted means live on a development
+   * agent and dark on the fleet; an explicit false restores the shipped path byte for byte. Read at
+   * every deferral decision and re-check.
+   */
+  deferRoleRestartOnSelfLapse?: boolean;
+  /** Paused-time budget per lapse episode, ms (default 300000, clamped to [240000, 900000]); read at boot. */
+  deferredRoleRestartGraceMs?: number;
+  /**
    * B1 — explicit operator poll override (LOCAL config floor above the lease
    * intent). 'force-mute' = never poll (Phase-0 telegramPolling:false also maps
    * here); 'force-poll' = always poll. Absent = follow the lease.
@@ -3144,6 +3205,8 @@ export interface MultiMachineConfig {
      */
     plannedRestartLeaseContinuity?: {
       enabled?: boolean;
+      /** Require a fresh authenticated holder confirmation before a planned supervised restart. Off by default. */
+      admissionEnabled?: boolean;
       /** Replaces the measured base of the window (still under the peer-enforced caps). */
       windowMs?: number;
     };
@@ -3876,6 +3939,10 @@ export interface InstarConfig {
    *  owner-tunable at the agent level; per-project values live on the binding. */
   chiefOfStaff?: {
     enabled?: boolean;
+    /** Enables the read-only project binding batch preview. Defaults off. */
+    bindingBatchPreview?: boolean;
+    /** Project roster daily record (docs/specs/project-roster-shadow-inventory.md). Signal only; read live. Defaults off. */
+    rosterInventoryJournal?: boolean;
     displayName?: string;
     tickMinutes?: number;
     defaultCadenceHours?: number;
@@ -4139,6 +4206,15 @@ export interface InstarConfig {
       /** Candidates per readiness model call (default 10); a tick makes several calls up to the authority's maxBatch. */
       readinessChunkSize?: number;
     };
+    /**
+     * Which subscription account serves feedback readiness calls. Without `account`, readiness
+     * follows `triage.accountSelectionMode` (off = the shared provider, as before). With `account`
+     * (a subscription pool account id), readiness runs on exactly that verified account or is
+     * refused with a named reason, never on another account. Read live per readiness call.
+     */
+    readiness?: {
+      account?: string;
+    };
     /** Initiative handoff consumer. Dev-live in simulation until promoted. */
     consumer?: {
       enabled?: boolean;
@@ -4208,7 +4284,7 @@ export interface InstarConfig {
    * Maintenance jobs config (docs/specs/DOORWAY-MODEL-KNOWLEDGE-REGISTRY-SPEC.md §D6).
    * `doorwayScan` tunes the recurring doorway-scan job. NOTE `enabled` is DELIBERATELY
    * omitted from the seeded defaults and default-absent: whether the scan RUNS is governed
-   * by the job-manifest `enabled` flag (seeded false); `maintenance.doorwayScan.enabled` is a
+   * by the job-manifest `enabled` flag (seeded true); `maintenance.doorwayScan.enabled` is a
    * master kill-switch with DENY-WINS semantics (the scan runs iff the job manifest is enabled
    * AND `config.enabled !== false`). A seeded `false` would make `false !== false` false and
    * permanently block the scan even after the job is enabled — the round-2/round-5 bug — so the
@@ -4280,6 +4356,8 @@ export interface InstarConfig {
        * `maxStoreBytes` (default 20 GiB, read live) is the agent-wide admission cap.
        */
       media?: { enabled?: boolean; maxStoreBytes?: number };
+      /** Owner-only local App attachment browse. Requires an explicit opt-in and native media. */
+      attachmentBrowse?: { enabled?: boolean };
       /**
        * Unread counts, read reports and the app badge (docs/specs/mobile-unread-messages.md).
        * `enabled` omitted ⇒ true wherever native conversations are on; `false` turns unread off alone. Read live.
@@ -4305,7 +4383,13 @@ export interface InstarConfig {
      * `native.enabled`. `maxBrowsers` (default 10) pending-or-active per machine; `maxSetupsPerHour`
      * (default 6) per machine.
      */
-    browser?: { enabled?: boolean; maxBrowsers?: number; maxSetupsPerHour?: number };
+    browser?: {
+      enabled?: boolean; maxBrowsers?: number; maxSetupsPerHour?: number;
+      /** Disable new browser outbox network work while retaining logout/cleanup support. */
+      outboxEnabled?: boolean;
+      /** Advance before restoring after a historical downgrade; old entries require local review. */
+      outboxRecoveryGeneration?: string;
+    };
     /**
      * Several routes per agent (docs/specs/mobile-multi-route.md): accept a phone's signature on
      * any of this machine's proven own names (Cloudflare tunnel + Tailscale HTTPS) and serve
@@ -7946,6 +8030,16 @@ export interface MonitoringConfig {
    * fleet). Registered in DEV_GATED_FEATURES.
    */
   selfDeferralGuard?: {
+    enabled?: boolean;
+  };
+  /**
+   * CMT-2204: the UnjustifiedStopGate records the credential-scrubbed stop
+   * reason + recent turns it judged under its provenance row's machine-local
+   * `_contentFull`, plus a content-free prompt sha, so its decisions can be
+   * replayed. `enabled` is OMITTED from ConfigDefaults so resolveDevAgentGate
+   * decides (LIVE on dev, DARK on the fleet). Registered in DEV_GATED_FEATURES.
+   */
+  stopGateReplayInput?: {
     enabled?: boolean;
   };
   /**

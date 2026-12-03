@@ -79,6 +79,14 @@ function restartFlagPath(tmpDir: string): string {
   return path.join(tmpDir, 'state', 'restart-requested.json');
 }
 
+function markInitialFlagTime(tmpDir: string): number {
+  // Fake timers advance the application clock, but file writes use the kernel clock.
+  const flag = restartFlagPath(tmpDir);
+  const earlier = new Date('2000-01-01T00:00:00Z');
+  fs.utimesSync(flag, earlier, earlier);
+  return fs.statSync(flag).mtimeMs;
+}
+
 function callGated(updater: AutoUpdater, version: string, bypassWindow = false): Promise<void> {
   return (updater as unknown as { gatedRestart: (v: string, b?: boolean) => Promise<void> }).gatedRestart(version, bypassWindow);
 }
@@ -130,7 +138,7 @@ describe('AutoUpdater × RestartCascadeDampener integration', () => {
     expect(fs.existsSync(restartFlagPath(tmpDir))).toBe(true);
     const flag1 = JSON.parse(fs.readFileSync(restartFlagPath(tmpDir), 'utf-8'));
     expect(flag1.targetVersion).toBe('1.2.34');
-    const flag1Mtime = fs.statSync(restartFlagPath(tmpDir)).mtimeMs;
+    const flag1Mtime = markInitialFlagTime(tmpDir);
 
     // 5 minutes pass — well within the 15min dampener window.
     vi.setSystemTime(new Date(Date.now() + 5 * 60_000));
@@ -166,7 +174,7 @@ describe('AutoUpdater × RestartCascadeDampener integration', () => {
     updater.setSessionDeps(emptySessionManager(), null);
 
     await callGatedAndAdvance(updater, '1.2.34');
-    const flag1Mtime = fs.statSync(restartFlagPath(tmpDir)).mtimeMs;
+    const flag1Mtime = markInitialFlagTime(tmpDir);
 
     vi.setSystemTime(new Date(Date.now() + 5 * 60_000));
     await callGated(updater, '1.2.36');
@@ -196,7 +204,7 @@ describe('AutoUpdater × RestartCascadeDampener integration', () => {
     updater.setSessionDeps(emptySessionManager(), null);
 
     await callGatedAndAdvance(updater, '1.2.34');
-    const flag1Mtime = fs.statSync(restartFlagPath(tmpDir)).mtimeMs;
+    const flag1Mtime = markInitialFlagTime(tmpDir);
 
     // 20 minutes pass — past the 15min window AND past the 30min same-version
     // cooldown (the version is different).
@@ -251,7 +259,7 @@ describe('AutoUpdater × RestartCascadeDampener integration', () => {
     updater.setSessionDeps(emptySessionManager(), null);
 
     await callGatedAndAdvance(updater, '1.2.34');
-    const flag1Mtime = fs.statSync(restartFlagPath(tmpDir)).mtimeMs;
+    const flag1Mtime = markInitialFlagTime(tmpDir);
 
     vi.setSystemTime(new Date(Date.now() + 60_000));
     await callGatedAndAdvance(updater, '1.2.34');

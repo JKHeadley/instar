@@ -7,6 +7,7 @@
 import { describe, it, expect } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
+import ts from 'typescript';
 import { getInitDefaults } from '../../src/config/ConfigDefaults.js';
 import { LocalLeaseStore } from '../../src/core/LocalLeaseStore.js';
 
@@ -24,7 +25,19 @@ describe('lease takeover wiring in server.ts', () => {
     // A peer's signed pull reaches the holder through this one route, and has to count there.
     const agentServer = fs.readFileSync(path.join(process.cwd(), 'src/server/AgentServer.ts'), 'utf-8');
     expect(agentServer).toMatch(/onLeasePullRequest: \(\) => \{\s*options\.coordinator\?\.noteLeasePeerPull\(\);\s*return options\.onLeasePullRequest\?\.\(\) \?\? null;/);
-    expect(server).toMatch(/new AgentServer\(\{[^\n]*coordinator: coordinator\.enabled/);
+    const source = ts.createSourceFile('server.ts', server, ts.ScriptTarget.Latest, true);
+    function bindsLiveCoordinator(node: ts.Node): boolean {
+      if (ts.isNewExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === 'AgentServer') {
+        const options = node.arguments?.[0];
+        if (!options || !ts.isObjectLiteralExpression(options)) return false;
+        return options.properties.some(property =>
+          ts.isPropertyAssignment(property) && ts.isIdentifier(property.name) &&
+          property.name.text === 'coordinator' &&
+          /^coordinator\.enabled\s*\?\s*coordinator\s*:/.test(property.initializer.getText(source)));
+      }
+      return ts.forEachChild(node, child => bindsLiveCoordinator(child) || undefined) === true;
+    }
+    expect(bindsLiveCoordinator(source)).toBe(true);
   });
   it('the coordinator receives survivorMayHold', () => {
     const start = server.indexOf('new LeaseCoordinator({');
@@ -47,11 +60,19 @@ describe('lease takeover wiring in server.ts', () => {
     expect(server.slice(server.indexOf('const survivorMayHold = '), server.indexOf('const survivorMayHold = ') + 300)).toContain('!acquireHeldBack()');
     expect(server).toMatch(/new LeaseCoordinator\(\{[\s\S]{0,4000}acquireHeldBack,/);
   });
-  it('survivorMayHold needs a non-revoked peer and no named preferred machine', () => {
+  it('survivorMayHold needs a non-revoked peer and no effective preferred machine', () => {
     const start = server.indexOf('const survivorMayHold = ');
-    const block = server.slice(start, start + 300);
-    expect(block).toContain('preferredAwakeMachineId');
-    expect(block).toContain('livePeerIds()');
-    expect(server.slice(server.indexOf('const livePeerIds = '), server.indexOf('const survivorMayHold = '))).toContain('!entry.revokedAt');
+    const preferredStart = server.indexOf('const effectivePreferred = ');
+    expect(preferredStart).toBeGreaterThan(-1);
+    expect(start).toBeGreaterThan(preferredStart);
+    const preferred = server.slice(preferredStart, start);
+    // A configured preference remains authoritative unless its machine is below the build fence.
+    expect(preferred).toContain('config.multiMachine?.leaseSelfHeal?.preferredAwakeMachineId ?? null');
+    expect(preferred).toContain('return p && ownerRecordWiring.ownerRecordIsBelow(p) ? null : p;');
+    const block = server.slice(start, server.indexOf('_noLastingLinkYet = ', start));
+    expect(block).toContain('!effectivePreferred()');
+    expect(block).toContain('livePeerIds().length > 0');
+    expect(block).toContain('!acquireHeldBack()');
+    expect(server.slice(server.indexOf('const livePeerIds = '), preferredStart)).toContain('!entry.revokedAt');
   });
 });

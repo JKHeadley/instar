@@ -39,6 +39,9 @@ describeMaybe('Codex session lifecycle reliability — production AgentServer pa
   let manager: SessionManager;
   let server: AgentServer;
   let tmuxSession = '';
+  /** True while the pane still has a message submit (or queued write) in flight (CMT-2537). */
+  const paneBusy = (): boolean => (manager as unknown as { injectionSequencer(): { isBusy(key: string): boolean } })
+    .injectionSequencer().isBusy(tmuxSession);
   let rolloutPath = '';
   let bootstrapRolloutPath = '';
 
@@ -149,6 +152,8 @@ describeMaybe('Codex session lifecycle reliability — production AgentServer pa
 
     expect(manager.injectInternalControlCommand(tmuxSession, '59199', '/compact')).toBe(true);
     await waitFor(() => manager.captureOutput(tmuxSession, 30)?.includes('RECEIVED:/compact') ?? false, 8_000);
+    // Codex's second Enter lands 0.3 s after the first, on a timer (CMT-2537); let the pane free up.
+    await waitFor(() => !paneBusy(), 5_000);
 
     const after = manager.inboundDeliveryStatus();
     expect('unavailable' in after).toBe(false);
@@ -160,6 +165,9 @@ describeMaybe('Codex session lifecycle reliability — production AgentServer pa
     const before = manager.inboundDeliveryStatus();
     if ('unavailable' in before) throw new Error('Stage B unexpectedly unavailable');
     expect(manager.sendInput(tmuxSession, text)).toBe(true);
+    // The submit (paste, 1.5 s, Enter, 0.3 s, Enter) runs on timers since CMT-2537; the row is
+    // `dispatched` once the pane frees, which is what the observer sweeps below look for.
+    await waitFor(() => !paneBusy(), 8_000);
     const padding = JSON.stringify({
       type: 'turn_context', payload: { type: 'turn_context', padding: 'x'.repeat(700) },
     }) + '\n';

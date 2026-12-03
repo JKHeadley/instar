@@ -1,0 +1,26 @@
+{
+  "version": 2,
+  "slug": "project-momentum-s1-storage",
+  "sessionId": "547d3e5d-77f5-4401-8bf2-98a8852d1a65",
+  "timestamp": "2026-11-28T23:58:34.633Z",
+  "artifactPath": "upgrades/side-effects/project-momentum-s1-storage.md",
+  "artifactSha256": "9e1fd46b8cbd8a6ae14d3179b8270f80c9e03144903e2faa4b573fb06cf8fd62",
+  "specPath": "docs/specs/project-momentum-registry-additions.md",
+  "coveredFiles": [
+    "src/commands/server.ts",
+    "src/core/ProjectMomentumFold.ts",
+    "src/core/ProjectMomentumRecords.ts",
+    "src/core/ProjectMomentumUnion.ts",
+    "src/server/projectMomentumRoutes.ts",
+    "src/server/routes.ts",
+    "tests/integration/project-momentum-routes.test.ts",
+    "tests/unit/ProjectMomentumFold.test.ts",
+    "tests/unit/ProjectMomentumRecords.test.ts",
+    "upgrades/side-effects/project-momentum-s1-storage.md"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "Review fixes to the new replicated journal kind and its read route, dark behind projectMomentum.enabled.",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

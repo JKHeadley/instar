@@ -295,6 +295,24 @@ export interface ConfinementPaths {
   homeDir?: string;
   /** The Node binary confined commands run (defaults to this process's). Its install is re-allowed for reads when it lives under home. */
   nodeExecPath?: string;
+  /**
+   * The machine's pinned test embedding-model cache (see tests/setup/real-embedding-cache.mjs).
+   * Re-allowed for READS only: `vitest related` always runs the real-model global setup, which reads
+   * these files from under the read-denied home. Without it every related-tests gate died in setup with
+   * "no tests" (2026-11-29, the first attempt to reach that gate). Never writable.
+   */
+  testModelCache?: string;
+}
+
+/**
+ * The pinned test embedding-model cache the confined checks may read: the default location from
+ * embeddingCacheRoot() in tests/setup/real-embedding-cache.mjs. A parent INSTAR_TEST_EMBEDDING_CACHE is
+ * deliberately NOT honoured. The path becomes a read grant inside the denied home, and an override
+ * (a parent of home, the agent home, a symlink) could widen it. The executor instead passes this exact
+ * path to every check run as INSTAR_TEST_EMBEDDING_CACHE, so the setup reads only what is granted.
+ */
+export function testModelCacheDir(home: string = os.homedir()): string {
+  return path.join(home, '.cache', 'instar', 'test-embeddings-v1');
 }
 
 /**
@@ -378,9 +396,9 @@ export function buildSandboxRuntimeSettings(p: ConfinementPaths, opts: { network
       // throwaway agents' configs with live bot and auth tokens, Claude scratchpads. The canary's
       // `bash-read-system-temp` / `node-read-system-temp` must-fail probes prove it on every run.
       denyRead: [...new Set([p.homeDir ?? os.homedir(), p.agentHome, p.publishClone, ...credentialReadDenies(p.homeDir), ...systemTempRoots(), ...nodeInstall.map((r) => path.join(r, 'etc', 'npmrc'))])],
-      allowRead: [p.workspace, p.depsCache, p.tmpDir, ...nodeInstall],
+      allowRead: [p.workspace, p.depsCache, p.tmpDir, ...nodeInstall, ...(p.testModelCache ? [p.testModelCache] : [])],
       allowWrite: [p.workspace, p.tmpDir, ...testRunnerSemaphoreFiles(p.testRunnerHoldersFile), ...(opts.extraWrite ?? [])],
-      denyWrite: [workspaceGit, path.join(p.workspace, EVIDENCE_FILE), path.join(p.workspace, PREVIOUS_REVIEW_FILE), path.join(p.workspace, '.claude'), path.join(p.workspace, '.instar'), p.depsCache, p.publishClone, ...systemTempDenies(p.workspace, p.tmpDir)],
+      denyWrite: [workspaceGit, path.join(p.workspace, EVIDENCE_FILE), path.join(p.workspace, PREVIOUS_REVIEW_FILE), path.join(p.workspace, '.claude'), path.join(p.workspace, '.instar'), p.depsCache, p.publishClone, ...(p.testModelCache ? [p.testModelCache] : []), ...systemTempDenies(p.workspace, p.tmpDir)],
     },
     enableWeakerNestedSandbox: false,
     enableWeakerNetworkIsolation: false,
@@ -568,12 +586,33 @@ export function confinedCacheEnv(tmpDir: string): Record<string, string> {
   };
 }
 
-export function confinedEnv(parent: NodeJS.ProcessEnv, extra: Record<string, string>): Record<string, string> {
+/**
+ * The directory holding the running Node binary, by its real path: the one install
+ * `nodeInstallReadAllows` re-opens to reads inside the sandbox. Confined commands must find `node`
+ * and `npm` there first. Otherwise a PATH entry such as /opt/homebrew/bin can resolve `node` through
+ * a symlink into a DIFFERENT install under the read-denied home, and every probe fails with
+ * "node: command not found" (Studio, 2026-11-28: server on runtime node v24, /opt/homebrew/bin/node
+ * linked to runtime v22; the executor's first live start stopped profile-unenforceable).
+ */
+export function confinedNodeBinDir(nodeExecPath: string = process.execPath): string | null {
+  try {
+    return path.dirname(fs.realpathSync(nodeExecPath));
+  } catch { /* @silent-fallback-ok: no real path, keep the inherited PATH unchanged */
+    return null;
+  }
+}
+
+export function confinedEnv(parent: NodeJS.ProcessEnv, extra: Record<string, string>, nodeExecPath: string = process.execPath): Record<string, string> {
   const keep = ['PATH', 'HOME', 'LANG', 'LC_ALL', 'TERM', 'SHELL', 'USER', 'LOGNAME', 'NODE_OPTIONS_SAFE'];
   const out: Record<string, string> = {};
   for (const key of keep) {
     const value = parent[key];
     if (typeof value === 'string' && !isCredentialEnvName(key)) out[key] = value;
+  }
+  const nodeBin = confinedNodeBinDir(nodeExecPath);
+  if (nodeBin) {
+    const rest = (out.PATH ?? '').split(path.delimiter).filter((entry) => entry && entry !== nodeBin);
+    out.PATH = [nodeBin, ...rest].join(path.delimiter);
   }
   for (const [key, value] of Object.entries(extra)) {
     if (isCredentialEnvName(key)) continue;

@@ -1,0 +1,22 @@
+{
+  "version": 2,
+  "slug": "studio-test-runner-false-storm",
+  "sessionId": "ac0d3686-7701-44fe-b2cb-f35ce5304e51",
+  "timestamp": "2026-11-30T23:29:42.052Z",
+  "artifactPath": "upgrades/side-effects/studio-test-runner-false-storm.md",
+  "artifactSha256": "57a236b46e72b2fdbd56fd4e378ab42933828819e9a380c7ec0e3ba8d49e418a",
+  "coveredFiles": [
+    "docs/eli16/studio-test-runner-false-storm.md",
+    "src/core/hostTestRunnerSemaphore.ts",
+    "tests/setup/test-runner-semaphore.globalSetup.ts",
+    "tests/unit/host-test-runner-rendezvous-unwritable.test.ts",
+    "upgrades/side-effects/studio-test-runner-false-storm.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Corrects a narrow misclassification within the existing fallback. A revert fully restores the previous behavior.",
+  "eli16Path": "docs/eli16/studio-test-runner-false-storm.md",
+  "sideEffectsPath": "upgrades/side-effects/studio-test-runner-false-storm.md",
+  "secondPass": "required",
+  "reviewerConcurred": true
+}

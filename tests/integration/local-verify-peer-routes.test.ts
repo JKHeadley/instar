@@ -299,6 +299,22 @@ describe('peer verifier routes (integration, real HTTP)', () => {
     p.svc.shutdown();
   });
 
+  it('deadlineScale (CMT-2085 D1): 2 is accepted and reaches the run child with the scaled deadlines and the same policy hash; 3 is a 400', async () => {
+    const headers = { Authorization: `Bearer ${AUTH}`, 'X-Instar-AgentId': 'echo' };
+    const input = (file: string) => JSON.parse(fs.readFileSync(file, 'utf-8')) as { deadlineScale?: number; deadlines?: { lanes: Record<string, number>; totalActiveMs: number }; policyHash: string };
+    const p = peerService();
+    const url = await listen(appFor(ctx(p.stateDir, p.svc, false)));
+    expect((await request(url).post('/local-verify/peer-run').set(headers).send({ ...runBody(), deadlineScale: 3 })).status).toBe(400);
+    expect(p.children).toHaveLength(0);
+    expect((await request(url).post('/local-verify/peer-run').set(headers).send({ ...runBody(), deadlineScale: 2 })).status).toBe(202);
+    expect(p.children).toHaveLength(1);
+    const child = input(p.children[0]);
+    expect(child.deadlineScale).toBe(2);
+    expect(child.deadlines).toMatchObject({ totalActiveMs: 240 * 60_000, lanes: { unit: 80 * 60_000, integration: 90 * 60_000, e2e: 120 * 60_000 } });
+    expect(child.policyHash).toBe(runBody().policyHash);
+    p.svc.shutdown();
+  });
+
   it('a peer-run request with the import-related fields is accepted over HTTP and reaches the run child; a malformed one is refused whole (spec local-verify-import-related-rerun.md)', async () => {
     const headers = { Authorization: `Bearer ${AUTH}`, 'X-Instar-AgentId': 'echo' };
     const test = { test: 's flaky', at: '2026-10-20T09:00:00.000Z', line: 'Error: main boom', setHash: 'ab'.repeat(32), runLog: 'cd'.repeat(16) + '.log' };
