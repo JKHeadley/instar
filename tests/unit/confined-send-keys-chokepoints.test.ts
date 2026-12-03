@@ -25,7 +25,8 @@ function isDef(line: string): boolean {
   if (member && !KEYWORDS.has(member[1])) return true;
   // 6-space object-literal method DEFINITION `name(args): type {` (the server's tmuxOps); a call
   // such as `withSyncOp(() =>` never ends in `{` after its parameter list.
-  return /^\s{6}(?:async )?[A-Za-z_]\w*\s*\([^()]*\)\s*(?::\s*[^{]+)?\{\s*$/.test(line);
+  const objectMethod = /^\s{6}(?:async )?([A-Za-z_]\w*)\s*\([^()]*\)\s*(?::\s*[^{]+)?\{\s*$/.exec(line);
+  return objectMethod !== null && !KEYWORDS.has(objectMethod[1]);
 }
 
 interface Site { file: string; line: number; text: string; verdict: 'guarded' | 'allowlisted' | 'UNCOVERED' }
@@ -49,6 +50,11 @@ function scan(file: string): Site[] {
 
 describe('every raw tmux send-keys site is guarded for confined sessions or allowlisted by name', () => {
   const sites = FILES.flatMap(scan);
+  it('distinguishes a guarded method from control flow nested inside it', () => {
+    expect(isDef('      if (multiline) {')).toBe(false);
+    expect(isDef('      for (let i = 0; i < 2; i++) {')).toBe(false);
+    expect(isDef('      sendKeys(target: string): boolean {')).toBe(true);
+  });
   it('finds the known writers (the enumeration is not blind)', () => {
     expect(sites.length).toBeGreaterThanOrEqual(12);
     const names = sites.map((s) => `${s.file}:${s.line}`);

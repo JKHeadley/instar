@@ -134,6 +134,7 @@ import { resolveDevAgentGate, resolveStateSyncStores } from '../core/devAgentGat
 import { resolveFinalStateSyncStores } from '../core/resolveStateSyncStores.js';
 import { startBootSlowCallbackAttributor } from '../monitoring/BootSlowCallbackAttributor.js';
 import { installSyncCallRecorder } from '../monitoring/SyncCallRecorder.js';
+import { installStudioServingTrace } from '../monitoring/StudioServingTrace.js';
 import { resolveWriteAdmissionGate } from '../core/writeAdmissionGate.js';
 import { chiefOfStaffInboundVerdict, chiefOfStaffRefusalLine, chiefOfStaffRefusesInbound, makeChiefOfStaffGate, CHIEF_OF_STAFF_NO_OWNER_NOTICE } from '../core/chiefOfStaffOwner.js';
 import { chiefOfStaffStoreEnabled } from '../core/ChiefOfStaffStore.js';
@@ -5195,6 +5196,9 @@ export async function startServer(options: StartOptions): Promise<void> {
   // A13: put back the default engine an Antigravity downgrade repointed (antigravityWiring.ts).
   await agyWiring.restoreAgyDefaultAtBoot(config);
   await agyWiring.armAgySpawnGatesAtBoot(config); // B3: refuse Antigravity spawns until the gates are configured
+  installStudioServingTrace(
+    config.stateDir, process.env.INSTAR_STUDIO_TRACE_BUILD_SHA256, process.env.INSTAR_STUDIO_TRACE_MODULE_SHA256,
+  );
   // Sync-call recorder: names every synchronous child process (execFileSync/spawnSync/execSync)
   // that holds the event loop >= 250 ms — command basename, duration, caller — in
   // logs/sync-calls.jsonl. Installed first so every later subsystem's calls are covered. Signal only.

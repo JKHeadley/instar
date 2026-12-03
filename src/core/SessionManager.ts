@@ -1,4 +1,5 @@
 import type { RoutineCodexPlacementContext } from './routineCodexPlacement.js';
+import { studioTraceBegin, studioTraceEnd, traceStudioSync } from '../monitoring/StudioServingTrace.js';
 import { accountFrameworkMismatch, type AccountFrameworkLookup } from './accountFrameworkMatch.js';
 import { neutralizeTerminalControls, sanitizeTypedText } from './terminalControlBytes.js';
 import { resolveFrameworkModelDefault } from './frameworkModelDefaults.js';
@@ -10748,7 +10749,9 @@ rm()  { "${shimRunner}" rm  "$@"; }
     let eligibleEffects = 0;
     const runningByTmux = new Map(this.state.listSessions({ status: 'running' })
       .map((session) => [session.tmuxSession, session]));
-    for (let delivery of this.inboundDeliveries.dispatchablePrepared(Number.MAX_SAFE_INTEGER)) {
+    const admission = studioTraceBegin('delivery-admission');
+    const prepared = this.tracePreparedDeliveryCandidates(admission);
+    for (let delivery of prepared) {
       if (eligibleEffects >= 4) break;
       const session = runningByTmux.get(delivery.incarnation);
       if (!session || delivery.framework !== 'codex-cli' || !session.claudeSessionId) continue;
@@ -10842,6 +10845,17 @@ rm()  { "${shimRunner}" rm  "$@"; }
   private afterDrainedSubmit(tmuxSession: string, text: string, framework: string, deliveryId: string, conversationId: string): void {
     this.recordStrandedDraftMarker(tmuxSession, text, framework, deliveryId, conversationId);
     this.verifyInjection(tmuxSession, text);
+  }
+
+  private tracePreparedDeliveryCandidates(span: ReturnType<typeof studioTraceBegin>) {
+    try {
+      const prepared = this.inboundDeliveries!.dispatchablePrepared(Number.MAX_SAFE_INTEGER);
+      studioTraceEnd(span, 'ok', prepared.length);
+      return prepared;
+    } catch (error) {
+      studioTraceEnd(span, 'error');
+      throw error;
+    }
   }
 
   private refreshLifecycleCompatibilityProjection(): void {
@@ -11849,32 +11863,41 @@ rm()  { "${shimRunner}" rm  "$@"; }
           console.error(`[SessionManager] Refusing unverifiable Codex injection for ${tmuxSession}: rollout baseline unavailable`);
           return false;
         }
-        delivery = this.inboundDeliveries.prepare({
-        conversationId,
-        incarnation: tmuxSession,
-        framework: 'codex-cli',
-        envelope: text,
-        hmacKey: this.inboundDeliveryHmacKey,
-        ownerMachineId: this.localMachineId(),
-        ownerEpoch: this.ownerEpochForConversation(conversationId),
-        });
-        if (this.inboundDeliveries.hasOtherActiveDispatch(conversationId, delivery.deliveryId)) {
-          // FIFO: custody is already durable, but only the oldest row may own
-          // an unconsumed physical dispatch. The monitor drains this prepared
-          // row after the predecessor reaches a terminal response.
-          this.refreshLifecycleCompatibilityProjection();
-          handedOff(); // custody is the durable journal row now
-          return true;
-        }
-        if (!preRolloutBootstrap && (this.injectionSequencer().isBusy(tmuxSession)
-          || this.hasEarlierDrainablePrepared(delivery))) {
-          // The pane is mid-submit, or an older message of this conversation is still waiting
-          // for the drain (CMT-2537). Custody is durable as a `prepared` row; the prepared-FIFO
-          // drain dispatches rows in order once the pane is free and binds the rollout baseline
-          // at dispatch time. Dispatching this one now could overtake the older one.
-          this.refreshLifecycleCompatibilityProjection();
-          handedOff();
-          return true;
+        const admission = studioTraceBegin('delivery-admission', { characters: text.length });
+        let outcome: 'ok' | 'error' | 'deferred' = 'error';
+        try {
+          delivery = this.inboundDeliveries.prepare({
+            conversationId,
+            incarnation: tmuxSession,
+            framework: 'codex-cli',
+            envelope: text,
+            hmacKey: this.inboundDeliveryHmacKey,
+            ownerMachineId: this.localMachineId(),
+            ownerEpoch: this.ownerEpochForConversation(conversationId),
+          });
+          if (this.inboundDeliveries.hasOtherActiveDispatch(conversationId, delivery.deliveryId)) {
+            // FIFO: custody is already durable, but only the oldest row may own
+            // an unconsumed physical dispatch. The monitor drains this prepared
+            // row after the predecessor reaches a terminal response.
+            this.refreshLifecycleCompatibilityProjection();
+            handedOff(); // custody is the durable journal row now
+            outcome = 'deferred';
+            return true;
+          }
+          if (!preRolloutBootstrap && (this.injectionSequencer().isBusy(tmuxSession)
+            || this.hasEarlierDrainablePrepared(delivery))) {
+            // The pane is mid-submit, or an older message of this conversation is still waiting
+            // for the drain (CMT-2537). Custody is durable as a `prepared` row; the prepared-FIFO
+            // drain dispatches rows in order once the pane is free and binds the rollout baseline
+            // at dispatch time. Dispatching this one now could overtake the older one.
+            this.refreshLifecycleCompatibilityProjection();
+            handedOff();
+            outcome = 'deferred';
+            return true;
+          }
+          outcome = 'ok';
+        } finally {
+          studioTraceEnd(admission, outcome);
         }
         if (!preRolloutBootstrap && !this.inboundDeliveries.bindRolloutBaseline(
           conversationId, delivery.deliveryId, transcriptPath!, rolloutId!, baseline,
@@ -12035,47 +12058,58 @@ rm()  { "${shimRunner}" rm  "$@"; }
     // session takes text from no Instar writer (prompt delivery, control commands, retries).
     if (this.confinedWriteRefused(tmuxSession, 'text')) return;
     text = this.guardConfinedToolsText(tmuxSession, text);
-    const exactTarget = `=${tmuxSession}:`;
-    const postPasteDelayMs = framework === 'codex-cli' ? 1500 : 500;
-    const enterPresses = framework === 'codex-cli' ? 2 : 1;
-    let enterTarget = exactTarget;
-    const pressEnter = (): void => {
-      withSyncOp(() => execFileSync(this.config.tmuxPath, ['send-keys', '-t', enterTarget, 'Enter'], { encoding: 'utf-8', timeout: 5000 }));
-    };
-    // SEC-137: a tab typed key-by-key can trigger completion; send it inside a paste instead.
     const pasted = text.includes('\n') || text.includes('\t');
-    if (pasted) {
-      withSyncOp(() => execFileSync(this.config.tmuxPath, ['send-keys', '-t', exactTarget, '\x1b[200~'], { encoding: 'utf-8', timeout: 5000 }));
-      for (const chunk of chunkLiteralForTmux(text)) {
-        withSyncOp(() => execFileSync(this.config.tmuxPath, buildLiteralSendArgs(exactTarget, chunk), { encoding: 'utf-8', timeout: 10000 }));
+    const span = studioTraceBegin('delivery-effect', { characters: text.length, multiline: pasted });
+    try {
+      const exactTarget = `=${tmuxSession}:`;
+      const postPasteDelayMs = framework === 'codex-cli' ? 1500 : 500;
+      const enterPresses = framework === 'codex-cli' ? 2 : 1;
+      let enterTarget = exactTarget;
+      const pressEnter = (): void => {
+        traceStudioSync('tmux-enter', () => withSyncOp(() => execFileSync(this.config.tmuxPath, ['send-keys', '-t', enterTarget, 'Enter'], { encoding: 'utf-8', timeout: 5000 })));
+      };
+      // SEC-137: a tab typed key-by-key can trigger completion; send it inside a paste instead.
+      if (pasted) {
+        traceStudioSync('tmux-paste-open', () => withSyncOp(() => execFileSync(this.config.tmuxPath, ['send-keys', '-t', exactTarget, '\x1b[200~'], { encoding: 'utf-8', timeout: 5000 })));
+        for (const chunk of chunkLiteralForTmux(text)) {
+          traceStudioSync('tmux-literal', () => withSyncOp(() => execFileSync(this.config.tmuxPath, buildLiteralSendArgs(exactTarget, chunk), { encoding: 'utf-8', timeout: 10000 })));
+        }
+        traceStudioSync('tmux-paste-close', () => withSyncOp(() => execFileSync(this.config.tmuxPath, ['send-keys', '-t', exactTarget, '\x1b[201~'], { encoding: 'utf-8', timeout: 5000 })));
+      } else {
+        for (const chunk of chunkLiteralForTmux(text)) {
+          traceStudioSync('tmux-literal', () => withSyncOp(() => execFileSync(this.config.tmuxPath, buildLiteralSendArgs(exactTarget, chunk), { encoding: 'utf-8', timeout: 10000 })));
+        }
       }
-      withSyncOp(() => execFileSync(this.config.tmuxPath, ['send-keys', '-t', exactTarget, '\x1b[201~'], { encoding: 'utf-8', timeout: 5000 }));
-    } else {
-      for (const chunk of chunkLiteralForTmux(text)) {
-        withSyncOp(() => execFileSync(this.config.tmuxPath, buildLiteralSendArgs(exactTarget, chunk), { encoding: 'utf-8', timeout: 10000 }));
-      }
-    }
-    // A single-line Claude message needs no wait: submit now, exactly as before.
-    if (!pasted && enterPresses === 1) {
-      pressEnter();
-      return;
-    }
-    // A delayed Enter must reach the session that got the paste, never a same-name replacement
-    // created during the wait: target tmux's own session id ($N) when it can be read (CMT-2537).
-    const pastedSessionId = this.tmuxSessionIdOf(tmuxSession);
-    if (pastedSessionId) enterTarget = `${pastedSessionId}:`;
-    // Typed (not pasted) text needs no settle wait, so its first Enter is pressed now, in the
-    // synchronous part: a failure still reaches the caller as false, as before.
-    let firstEnterDone = false;
-    if (!pasted) { pressEnter(); firstEnterDone = true; }
-    return (async () => {
-      if (pasted) await injectionDelay(postPasteDelayMs);
-      for (let i = firstEnterDone ? 1 : 0; i < enterPresses; i++) {
-        if (i > 0) await injectionDelay(300);
-        beforeDelayedKey?.();
+      // A single-line Claude message needs no wait: submit now, exactly as before.
+      if (!pasted && enterPresses === 1) {
         pressEnter();
+        studioTraceEnd(span, 'ok');
+        return;
       }
-    })();
+      // A delayed Enter must reach the session that got the paste, never a same-name replacement
+      // created during the wait: target tmux's own session id ($N) when it can be read (CMT-2537).
+      const sessionProbe = studioTraceBegin('tmux-session-id');
+      const pastedSessionId = this.tmuxSessionIdOf(tmuxSession);
+      studioTraceEnd(sessionProbe, pastedSessionId === null ? 'error' : 'ok');
+      if (pastedSessionId) enterTarget = `${pastedSessionId}:`;
+      // Typed (not pasted) text needs no settle wait, so its first Enter is pressed now, in the
+      // synchronous part: a failure still reaches the caller as false, as before.
+      let firstEnterDone = false;
+      if (!pasted) { pressEnter(); firstEnterDone = true; }
+      const submit = (async () => {
+        if (pasted) await injectionDelay(postPasteDelayMs);
+        for (let i = firstEnterDone ? 1 : 0; i < enterPresses; i++) {
+          if (i > 0) await injectionDelay(300);
+          beforeDelayedKey?.();
+          pressEnter();
+        }
+      })();
+      if (span) void submit.then(() => studioTraceEnd(span, 'ok'), () => studioTraceEnd(span, 'error'));
+      return submit;
+    } catch (error) {
+      studioTraceEnd(span, 'error');
+      throw error;
+    }
   }
 
   /**
