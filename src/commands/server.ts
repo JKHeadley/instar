@@ -37348,6 +37348,18 @@ export async function startServer(options: StartOptions): Promise<void> {
           } as never, config.stateDir);
           if (mode === 'register') reg.register(slackUserId, displayName, role as never); else reg.approve(slackUserId, role as never);
         },
+        // bound-board-policy-approval row 3: the Work Board ports, read when called (the board may start later).
+        // The plain kind only narrows; widening goes through the bound kind's exact list.
+        boardPolicy: {
+          current: () => (_workBoardRuntime?.svc.boundInForce() ? 'bound' : 'every-agent-card'),
+          set: async (policy: string) => {
+            if (policy !== 'every-agent-card' || !_workBoardRuntime) return false;
+            const owner = _workBoardRuntime.svc.ownerKey();
+            if (!owner) return false;
+            return _workBoardRuntime.svc.setPolicy({ kind: 'person', personKey: owner, isOwner: true, proof: 'presence' } as never, policy).ok;
+          },
+        },
+        boardPolicyBound: (await import('../core/trustJourney/boundBoardPolicyPort.js')).createBoundPolicyPort(() => _workBoardRuntime?.svc ?? null),
         holdsLease: () => (leaseCoordinatorRef ? leaseCoordinatorRef.holdsLease() : true),
         machineId: coordinator?.identity?.machineId ?? _meshSelfId ?? cjOwnMachineId ?? 'self', // SEC-162: the lease's own id first, so a settings card's machine binding never falls back to a shared placeholder when the mesh step failed
         legacyImport: await (async () => {
