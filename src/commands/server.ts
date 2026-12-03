@@ -349,6 +349,7 @@ import { ReplyMarkerTransport } from '../core/ReplyMarkerTransport.js';
 import { decryptFromSync, encryptForSync } from '../core/SecretStore.js';
 import { createPrivateKey, createPublicKey, createHash, randomBytes, randomInt } from 'node:crypto';
 import { sign as signEd25519, verify as verifyEd25519 } from '../core/MachineIdentity.js';
+import { createProfileTokenCheckHandler, remoteProfileTokenOperatorBound } from '../core/topicProfileTokenCheck.js';
 import { ProjectMapper } from '../core/ProjectMapper.js';
 import { CartographerRootRegistry } from '../core/CartographerRootRegistry.js';
 import { CapabilityMapper } from '../core/CapabilityMapper.js';
@@ -8730,6 +8731,21 @@ export async function startServer(options: StartOptions): Promise<void> {
             const op = _agentServerRef?.getTopicOperatorStore()?.getOperator(topicKey) ?? null;
             return op ? { platform: op.platform, uid: op.uid } : null;
           },
+          remoteTokenOperatorBound: (topicKey) => remoteProfileTokenOperatorBound({
+            selfMachineId: () => coordinator.identity?.machineId ?? null,
+            store: () => _agentServerRef?.getTopicOperatorStore() ?? null,
+            scope: key => telegram?.getTopicAddress(Number(key)) ?? null,
+            peers: () => (_resolvePeerUrls?.() ?? []).map(p => p.machineId),
+            publicKey: machineId => {
+              const manager = coordinator.managers.identityManager;
+              const entry = manager.loadRegistry().machines[machineId];
+              return entry?.status === 'active' && !entry.revokedAt ? manager.getSigningPublicKeyPem(machineId) : null;
+            },
+            read: (machineId, command, timeoutMs) => _meshSignedRead
+              ? _meshSignedRead(machineId, command, timeoutMs)
+              : Promise.resolve({ ok: false, status: 503, reason: 'mesh-unavailable' }),
+            log: message => console.warn(`[topic-profile] ${message}`),
+          }, topicKey),
           // session-swap-any-conversation §3.4: a token write to an app or Slack conversation.
           tokenMayWrite: (topicKey) => tokenMayWriteConversation(topicKey, {
             app: (key) => {
@@ -31707,6 +31723,12 @@ export async function startServer(options: StartOptions): Promise<void> {
               if (typeof platform !== 'string' || typeof platformId !== 'string') return { ok: false, reason: 'malformed' };
               return _serveLiveCopyProbe ? _serveLiveCopyProbe(platform, platformId) : { ok: false, reason: 'no-duplicate-check' };
             },
+            'topic-profile-token-check': (cmd, sender) => createProfileTokenCheckHandler({
+              selfMachineId: meshSelfId,
+              store: () => _agentServerRef?.getTopicOperatorStore() ?? null,
+              scope: key => telegram?.getTopicAddress(Number(key)) ?? null,
+              sign: canonical => signEd25519(canonical, meshIdMgr.loadSigningKey()),
+            })(cmd as import('../core/topicProfileTokenCheck.js').ProfileTokenCheckCommand, sender),
             'topic-profile-pull': (cmd) => {
               if (!_topicProfileStore) return { ok: false, reason: 'topic-profile disabled' };
               return createTopicProfilePullHandler({
