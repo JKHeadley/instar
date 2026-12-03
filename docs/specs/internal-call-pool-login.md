@@ -7,11 +7,11 @@ parent-principle: "No Silent Degradation to Brittle Fallback"
 eli16-overview: "docs/specs/internal-call-pool-login.eli16.md"
 collaborators: "Engine (alert path, PR #4154), Identity (environment names, login order, isolation), Machine Stewardship (overrides to retire), Layered Summaries (FoldAudit proof)"
 origin: "Chief of Staff decision f613b48d (2026-11-29), option A made a real Instar fix; CMT-2088"
-review-convergence: "2026-12-03T20:29:15.502Z"
+review-convergence: "2026-12-03T20:36:08.199Z"
 review-iterations: 6
-review-completed-at: "2026-12-03T20:29:15.502Z"
+review-completed-at: "2026-12-03T20:36:08.199Z"
 review-report: "docs/specs/reports/internal-call-pool-login-convergence.md"
-related-work-review-sha256: 77f7d569e7d3bd9cf1d86fed2d4b0cccf9396aaf42d57203dec872fc374b1ffb
+related-work-review-sha256: 5558ab1987a31fc085e3c647805af40bc3d3182cdbf73210fe2bd215f39755fe
 cross-model-review: "codex-cli:gpt-6.2-astra (gemini-cli degraded: error all rounds)"
 single-run-completable: true
 frontloaded-decisions: 17

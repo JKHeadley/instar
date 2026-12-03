@@ -1,6 +1,6 @@
 # Convergence report: the server's own Claude calls (internal-call pool login)
 
-Spec: `docs/specs/internal-call-pool-login.md` (v13). Plain version:
+Spec: `docs/specs/internal-call-pool-login.md` (v14). Plain version:
 `docs/specs/internal-call-pool-login.eli16.md`. Reviewed 3 Dec 2026 by echo (Subscription Management).
 
 > **Honest banner.** The review used all six rounds Tier 2 allows. Every round found design issues,
@@ -61,6 +61,23 @@ design: one is a decision the spec had already planned for, the other is clarifi
   - Order step 1 is stated as a subscription token, never a pay-per-use key.
   - §5 now says what Identity's 3 Dec rulings released and what stays held.
   - The work is re-priced at about 22 hours.
+
+**Fresh review of the post-round text (the Chief's point 5, 3 Dec 12:35 PT).** One independent
+reviewer, given no earlier context, read only the changes made after round 6 (07581212c2..8bf7a6a1e1)
+against current main. Verdict: one concern, now fixed in v14 (2b8a2966af).
+- **FR-1 (design, security):** with the new staged default, the fleet's fold calls would still have
+  launched today's way, which loads the home's settings, hooks and `apiKeyHelper`. Fixed: the
+  locked-down launch applies to all three fold calls whatever the switch says; the switch picks only
+  the login.
+- **FR-2 (precision):** decision 4, 4a and the plain version now say the resolver's launch branch is
+  not shipped when isolation can't be proven, rather than "switched off".
+- **FR-3 (precision):** each fold call is marked with its kind (audit, probe, grade), so the readback
+  counts grading apart from probe generation.
+- **FR-4 (precision):** three line references corrected.
+- **FR-5 (precision):** the spec now notes that the key-health listener drops the call context.
+
+Everything else it checked was confirmed against the code: the dev-agent gate, the dev-gated
+feature rules, `noteCallOutcome`, the three call sites, `--model` and the oauth-only injection.
 
 **Hours:** about 22 work hours. PR C can open Fri 4 Dec 12:00 PT if a test lane is free by Fri 08:00
 PT; otherwise Fri 18:00 PT stands.
@@ -128,4 +145,4 @@ above are design judgments with stated fallbacks. The spec has no open questions
 never has to stop and ask. It is ready for the Chief's approval of the text. PR C's build started on the Chief's direction
 approval (18ae6310); it opens Fri 4 Dec 12:00 PT if a test lane is free by Fri 08:00, else 18:00 PT.
 
-related-work-review-sha256: 77f7d569e7d3bd9cf1d86fed2d4b0cccf9396aaf42d57203dec872fc374b1ffb
+related-work-review-sha256: 5558ab1987a31fc085e3c647805af40bc3d3182cdbf73210fe2bd215f39755fe
