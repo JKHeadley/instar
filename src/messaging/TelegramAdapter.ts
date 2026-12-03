@@ -1378,6 +1378,21 @@ export class TelegramAdapter implements MessagingAdapter {
     return this.config.chatId;
   }
 
+  /** Exact wire conversation scope for a profile key; includes secondary issues forums. */
+  getTopicAddress(topicId: number): { chatId: string; threadId: number } | null {
+    if (!Number.isSafeInteger(topicId) || topicId <= 0) return null;
+    try {
+      const wire = toWireParams({ chat_id: this.config.chatId, message_thread_id: topicId }, this.topicSpace());
+      const chatId = typeof wire.chat_id === 'string' || typeof wire.chat_id === 'number' ? String(wire.chat_id) : '';
+      const threadId = wire.message_thread_id ?? 1;
+      if (!/^-?[1-9][0-9]*$/.test(chatId) || !Number.isSafeInteger(threadId) || threadId <= 0) return null;
+      return { chatId, threadId };
+    } catch {
+      // @silent-fallback-ok: an unconfigured issues forum cannot authorize a remote profile check.
+      return null;
+    }
+  }
+
   /** Callback to inject a response into a tmux session. Wired by server.ts. */
   public onPromptResponse: ((sessionName: string, key: string) => boolean) | null = null;
   /**
