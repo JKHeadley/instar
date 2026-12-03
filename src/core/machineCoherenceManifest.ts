@@ -23,6 +23,7 @@
  *     strictly finer-grained than a compound row, never coarser.
  */
 
+import { CODEX_CLI_FRAMEWORK, CODEX_MOVING_MODEL_DEFAULT } from './frameworkFacts.js';
 import { resolveDevAgentGate } from './devAgentGate.js';
 import { SEAMLESSNESS_PROTOCOL_VERSION } from './seamlessnessConfig.js';
 import crypto from 'node:crypto';
@@ -368,8 +369,10 @@ export const MC_VALUE_MAX = 32;
 export const MC_FLAGS_BYTES_MAX = 2048;
 /** the §3.2 alarm marker sub-budget. */
 export const MC_MARKER_BYTES_MAX = 1536;
-/** whole coherenceAdvert block. */
-export const MC_BLOCK_BYTES_MAX = 3584;
+/** the lead's signed `verifier` sub-block (test-machine-version-self-heal, "Advert extension"). */
+export const MC_VERIFIER_BYTES_MAX = 1536;
+/** whole coherenceAdvert block: fixed fields + flags, the alarm marker, and the verifier block. */
+export const MC_BLOCK_BYTES_MAX = 3584 + MC_VERIFIER_BYTES_MAX;
 /** alarm marker rowIdentityHashes clamp (>= any ratchet-passing manifest's row count). */
 export const MC_MARKER_ROWS_MAX = 72;
 /** per-row identity hash length (truncated, hex). */
@@ -499,7 +502,10 @@ export function resolveFlagValue(entry: CoherenceCriticalFlag, view: CoherenceCo
   // machine falls back to the CLI login's own default.
   if (entry.key.startsWith('defaultModel.')) {
     const model = getByPath(cfg, entry.configPath);
-    return typeof model === 'string' && model.trim().length > 0 ? clampValue(model.trim()) : DEFAULT_MODEL_UNSET;
+    if (typeof model === 'string' && model.trim().length > 0) return clampValue(model.trim());
+    return entry.key === `defaultModel.${CODEX_CLI_FRAMEWORK}`
+      ? clampValue(CODEX_MOVING_MODEL_DEFAULT)
+      : DEFAULT_MODEL_UNSET;
   }
 
   // Boolean-fold path (raw / dev-gate / dev-gate+dryRun with an optional dryRun fold).

@@ -3,7 +3,8 @@
  *
  * The Stop hook must approve immediately on a correction continuation
  * (stop_hook_active=true) — never re-block — so a block→continue→block loop can't
- * wedge an autonomous Codex/Claude session. Renders the hook from its
+ * wedge an autonomous Codex/Claude session. Since docs/specs/scope-checkpoint-signal-only.md
+ * the body is a no-op that never blocks at all; these cases pin that. Renders the hook from its
  * PostUpdateMigrator source-of-truth and drives it with stdin payloads.
  */
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
@@ -69,12 +70,14 @@ describe('scope-coherence-checkpoint — re-entry guard (C3) + codex stdout-safe
     expect(r.decision).toBeUndefined();
   });
 
-  it('the generated hook emits NO {decision:"approve"} on stdout but DOES keep the block path (codex Stop-hook contract: empty=allow, block-JSON=block)', () => {
+  it('the generated hook emits NO decision JSON at all: it is the no-op Stop body (docs/specs/scope-checkpoint-signal-only.md §3)', () => {
     const src = fs.readFileSync(hookPath, 'utf-8');
-    // No approve-JSON anywhere — codex rejects it as "invalid stop hook JSON output".
+    // No approve-JSON (codex rejects it as "invalid stop hook JSON output") and no block path:
+    // the scope reminder is now PostToolUse added context, never a Stop block.
     expect(src).not.toContain("decision: 'approve'");
     expect(src).not.toContain('decision: "approve"');
-    // The scope-checkpoint BLOCK path is preserved (codex accepts block decisions).
-    expect(src).toContain("decision: 'block'");
+    expect(src).not.toContain("decision: 'block'");
+    expect(src).not.toContain('decision: "block"');
+    expect(src).toContain(PostUpdateMigrator.SCOPE_CHECKPOINT_NOOP_MARKER);
   });
 });

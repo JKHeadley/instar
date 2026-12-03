@@ -394,6 +394,17 @@ describe('planned restart / accepted peer attempts', () => {
     }
   });
 
+  // CMT-2085 D1: a scaled attempt's entry carries its own holdUntil; the lifeline reader honours it, capped.
+  it('an entry with holdUntil holds to it (a scaled attempt at 100 min), never past 126 min, and an old-shape entry keeps 61 min', () => {
+    const sentAt = NOW - 100 * 60_000;
+    beat({ attempts: [{ attemptId: 'a', pr: 1, sentAt, lastPollOkAt: NOW, holdUntil: sentAt + 126 * 60_000 }] });
+    expect(plannedRestartVerifyState(dir, flag(), NOW)).toMatchObject({ hold: true, holdUntilMs: sentAt + 126 * 60_000 });
+    beat({ attempts: [{ attemptId: 'a', pr: 1, sentAt, lastPollOkAt: NOW, holdUntil: sentAt + 999 * 60_000 }] });
+    expect(plannedRestartVerifyState(dir, flag(), NOW).holdUntilMs).toBe(sentAt + 126 * 60_000);
+    beat({ attempts: [{ attemptId: 'a', pr: 1, sentAt, lastPollOkAt: NOW }] });
+    expect(plannedRestartVerifyState(dir, flag(), NOW).hold).toBe(false);
+  });
+
   it('covers the whole peer run ceiling plus one poll, so the bound cannot drift below real run length', () => {
     expect(PEER_RESTART_HOLD_MS).toBeGreaterThanOrEqual(PEER_LIMITS.maxRunMs + PEER_LIMITS.pollMs);
   });

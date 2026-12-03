@@ -1,3 +1,4 @@
+import { installedSafeMergePath } from './installedSafeMerge.js';
 import { SQL_COMMAND_CONTEXT_CHECK } from './sqlCommandContext.js';
 import { SCOPE_COHERENCE_LIMITS, SCOPE_COHERENCE_RULES, SCOPE_STATE_SUBDIR } from './scopeCoherenceRules.js';
 // Governed by (docs/STANDARDS-REGISTRY.md cites this file as enforcement of):
@@ -82,7 +83,7 @@ import { execFileSync } from 'node:child_process';
 import crypto from 'node:crypto';
 import { registryMirrorPaths } from './standardsRegistryPath.js';
 import { SafeGitExecutor } from './SafeGitExecutor.js';
-import { ensureInstarBashPreToolUseHooks, ensureInstarWildcardPreToolUseHooks, ensureInstarWritePreToolUseHooks, type SettingsMatcherEntry } from './instarSettingsHooks.js';
+import { ensureInstarBashPreToolUseHooks, ensureInstarUserPromptSubmitHooks, ensureInstarWildcardPreToolUseHooks, ensureInstarWritePreToolUseHooks, type SettingsMatcherEntry } from './instarSettingsHooks.js';
 import { resolveAgentHome as resolveAgentHomeForWorktree, ensureWorktreeSpotlightExclusion, ensureClaudeTranscriptSpotlightExclusion, ensureAgentDataSpotlightExclusion } from './InstarWorktreeManager.js';
 import { classifyTccProtectedPath, describeTccProtectedPath } from './TccProtectedPathGuard.js';
 import { fileURLToPath } from 'node:url';
@@ -206,9 +207,7 @@ import { MachineIdentityManager } from './MachineIdentity.js';
 import { SourceTreeGuardError } from './SourceTreeGuard.js';
 import { PlaywrightProfileRegistry } from './PlaywrightProfileRegistry.js';
 import { ensureInteractiveReady } from './ensureInteractiveReady.js';
-import { installCodexHooks } from './installCodexHooks.js';
-import { armCodexHooks, makeTmuxTrustDriver } from './codexHookArm.js';
-import { detectCodexPath, detectTmuxPath, standaloneAgentsDir } from './Config.js';
+import { detectCodexPath, standaloneAgentsDir } from './Config.js';
 import { DegradationReporter } from '../monitoring/DegradationReporter.js';
 import {
   MigratorStepEngine,
@@ -223,6 +222,7 @@ import {
 import { readRegistryHighWater, setRegistryHighWater } from './registryHighWater.js';
 import { ITERATIVE_CONVERGING_AUDIT_SKILL_CONTENT } from '../data/builtinSkillContent.js';
 import { SUBSCRIPTION_SIGNIN_SKILL_CONTENT } from '../data/builtinSkillContent.js';
+import { NORMAL_CHROME_BROWSER_WINDOWS_PICKER_MARKER, NORMAL_CHROME_BROWSER_WINDOWS_PICKER_NOTE } from '../data/builtinSkillContent.js';
 import { NORMAL_CHROME_BROWSER_LINUX_SECTION, NORMAL_CHROME_BROWSER_SKILL_CONTENT, NORMAL_CHROME_BROWSER_SKILL_WINDOWS_APPENDIX, NORMAL_CHROME_BROWSER_WINDOWS_BLANK_PAGE_HEADING, NORMAL_CHROME_BROWSER_WINDOWS_BLANK_PAGE_NOTE, NORMAL_CHROME_BROWSER_PAGE_NOT_RENDERING_ROW, NORMAL_CHROME_BROWSER_PAGE_NOT_RENDERING_ROW_ANCHOR, NORMAL_CHROME_BROWSER_LAUNCH_ROW_ANCHOR, NORMAL_CHROME_BROWSER_LAUNCH_ROW_FLAG_SENTENCE } from '../data/builtinSkillContent.js';
 import { ensureAgentOwnedMemoryAllHomes } from './AgentOwnedMemory.js';
 import { migrateStageBReleaseConfig, verifyBundledStageBReleaseEvidence } from './StageBActivationGate.js';
@@ -2813,6 +2813,28 @@ export function migrateConfigIdleKillVetoBackoffDefault(config: Record<string, u
 }
 
 /**
+ * Line Steward defaults (docs/specs/test-machine-version-self-heal.md, Maturation plan "fleet"):
+ * `monitoring.localVerify.selfHeal` is written once, without `enabled` (the dev-agent gate decides),
+ * and only when the agent has a `monitoring.localVerify` block at all. Never touches `peer`.
+ * Returns true iff the block was written.
+ */
+export function migrateConfigLineStewardDefaults(config: Record<string, unknown>): boolean {
+  const monitoring = config.monitoring as Record<string, unknown> | undefined;
+  if (!monitoring || typeof monitoring !== 'object' || Array.isArray(monitoring)) return false;
+  const lv = monitoring.localVerify as Record<string, unknown> | undefined;
+  if (!lv || typeof lv !== 'object' || Array.isArray(lv)) return false;
+  if (Object.prototype.hasOwnProperty.call(lv, 'selfHeal')) return false;
+  lv.selfHeal = {
+    // enabled OMITTED — resolveDevAgentGate decides (live-on-dev / dark-on-fleet).
+    closeHysteresisMs: 300_000, attemptSpacingMs: 600_000, retryBackoffMs: [3_600_000, 14_400_000, 86_400_000],
+    reminderBackoffMs: [7_200_000, 21_600_000, 86_400_000], maxDailyReminders: 3, flappingEpisodes: 3, flappingWindowMs: 86_400_000,
+    tickMs: 60_000, advertFreshnessBeats: 3, restartHoldMaxMs: 7_200_000, untilHorizonDays: 30, attemptsKept: 20, ringKeep: 50,
+    ringCeiling: 300, ackExpiryMs: 86_400_000, noteMaxChars: 200, attemptBodyMaxBytes: 8192, maxActiveFences: 16, outOfLineAlarmMs: 1_800_000,
+  };
+  return true;
+}
+
+/**
  * Skill-learning sentinel config defaults (docs/specs/skill-learning-sentinel.md
  * §3, frontloaded decision 20). Adds the whole `monitoring.skillLearning` block
  * ONLY when absent — never a partial rewrite of an operator's block. The values
@@ -3410,6 +3432,7 @@ export class PostUpdateMigrator {
     this.migrateNormalChromeBrowserSkill(result);
     this.migrateAccountActionSafetySkill(result);
     this.migrateNormalChromeWindowsBlankPageNote(result);
+    this.migrateNormalChromeWindowsPickerNote(result);
     this.migrateAgentOwnedMemory(result);
     this.migrateTestAsSelfSkill(result);
     this.migrateInstarDevBuildLocationRegrounding(result);
@@ -3457,6 +3480,7 @@ export class PostUpdateMigrator {
     this.migrateMultiMachinePostureReviewDimension(result);
     this.migrateConformanceGateAutoInvoke(result);
     this.migrateFractalEightyTwentyTriage(result);
+    this.migrateChangeClassProducers(result);
     this.migrateApprovalWhereRequired(result);
     this.migrateJudgmentWithinFloorsReviewQuestions(result);
     this.migrateJudgmentProvenanceGitignore(result);
@@ -3472,6 +3496,7 @@ export class PostUpdateMigrator {
     this.migrateStallGateInstallProvenance(result);
     this.migrateFeatureMaturationGate(result);
     this.migrateSpecExperienceReview(result);
+    this.migrateSpecExperienceReview(result, true);
     this.migrateRetireStaleReleaseReadinessEvalFailureAttention(result);
     // LAST: every step above that patches CLAUDE.md has run, so the legacy
     // file is complete before it is split (docs/specs/claude-md-reference-layout.md).
@@ -3481,13 +3506,15 @@ export class PostUpdateMigrator {
   }
 
   /** Deliver the promised experience-fit lens without replacing surrounding skill prose. */
-  private migrateSpecExperienceReview(result: MigrationResult): void {
-    const marker = '<!-- INSTAR:SPEC_EXPERIENCE_REVIEW -->';
+  private migrateSpecExperienceReview(result: MigrationResult, relatedWork = false): void {
+    const marker = relatedWork ? '<!-- INSTAR:SPEC_RELATED_WORK -->' : '<!-- INSTAR:SPEC_EXPERIENCE_REVIEW -->';
+    const endMarker = marker.replace('INSTAR:', '/INSTAR:');
     let block: string;
     try {
       const bundled = fs.readFileSync(path.join(__dirname, '..', '..', 'skills', 'spec-converge', 'SKILL.md'), 'utf8');
-      const blocks = bundled.match(/<!-- INSTAR:SPEC_EXPERIENCE_REVIEW -->[\s\S]*?<!-- \/INSTAR:SPEC_EXPERIENCE_REVIEW -->/g);
-      if (blocks?.length !== 1 || !blocks[0].includes('templates/reviewer-lessons-aware.md') || !blocks[0].includes('needless repeat asks')) {
+      const blocks = bundled.match(new RegExp(`${marker}[\\s\\S]*?${endMarker}`, 'g'));
+      const requiredText = relatedWork ? 'related-work-review-sha256' : 'needless repeat asks';
+      if (blocks?.length !== 1 || !blocks[0].includes(requiredText)) {
         result.errors.push('spec-converge experience review: bundled lens is missing or incomplete');
         return;
       }
@@ -3544,7 +3571,7 @@ export class PostUpdateMigrator {
     }
     for (const skillRoot of ['.instar', '.claude', '.agents']) {
       const file = path.join(this.config.projectDir, skillRoot, 'skills', 'spec-converge', 'SKILL.md');
-      const label = `spec-converge experience review (${skillRoot})`;
+      const label = `spec-converge ${relatedWork ? 'related work' : 'experience review'} (${skillRoot})`;
       try {
         if (!fs.existsSync(file)) continue; // the fresh-install path ships the bundled lens
         if (fs.lstatSync(file).isSymbolicLink() || !fs.realpathSync(file).startsWith(`${root}${path.sep}`)) {
@@ -3558,10 +3585,17 @@ export class PostUpdateMigrator {
           if (skillRoot === '.instar') return;
           continue;
         }
+        const experienceStart = current.split('<!-- INSTAR:SPEC_EXPERIENCE_REVIEW -->').length - 1;
+        const experienceEnd = current.split('<!-- /INSTAR:SPEC_EXPERIENCE_REVIEW -->').length - 1;
+        if (relatedWork && (experienceStart !== experienceEnd || experienceStart > 1)) {
+          result.skipped.push(`${label}: existing experience lens is incomplete — left untouched`);
+          if (skillRoot === '.instar') return;
+          continue;
+        }
         const markers = current.split(marker).length - 1;
         let next = current;
         if (!(markers === 1 && current.includes(block))) {
-          if (markers > 0 || current.includes('<!-- /INSTAR:SPEC_EXPERIENCE_REVIEW -->')) {
+          if (markers > 0 || current.includes(endMarker)) {
             result.skipped.push(`${label}: existing lens differs or is incomplete — left untouched`);
             if (skillRoot === '.instar') return;
             continue;
@@ -3661,6 +3695,21 @@ export class PostUpdateMigrator {
         // Shipped content: an empty prior list would read a changed gate as customized forever.
         alwaysOverwrite: true,
       },
+      ...templateRoots.filter((skillRoot) => skillRoot !== '.claude').flatMap((skillRoot) =>
+        ['scripts/eli16-overview-check.mjs', 'scripts/feature-maturation-plan-gate.mjs', 'src/core/FeatureMaturationPlanGate.mjs'].map((relative) => ({
+          label: `spec-converge writer dependency ${relative} (${skillRoot})`,
+          bundled: path.join(bundledRoot, relative),
+          target: path.join(root, skillRoot, relative),
+          prior: new Set<string>(),
+          alwaysOverwrite: true,
+        }))),
+      ...[...new Set(['.claude', ...templateRoots])].map((skillRoot) => ({
+        label: `spec-converge related-work preflight (${skillRoot})`,
+        bundled: path.join(bundledRoot, 'skills', 'spec-converge', 'scripts', 'related-work-preflight.mjs'),
+        target: path.join(root, skillRoot, 'skills', 'spec-converge', 'scripts', 'related-work-preflight.mjs'),
+        prior: new Set<string>(),
+        alwaysOverwrite: true,
+      })),
       {
         // Round-11 (integration): this entry kept a prior-hash gate while every
         // sibling moved to alwaysOverwrite, so on a live agent home the
@@ -3677,6 +3726,13 @@ export class PostUpdateMigrator {
         prior: priorWriterHashes,
         alwaysOverwrite: true,
       },
+      ...templateRoots.filter((skillRoot) => skillRoot !== '.claude').map((skillRoot) => ({
+        label: `spec-converge tag writer (${skillRoot})`,
+        bundled: path.join(bundledRoot, 'skills', 'spec-converge', 'scripts', 'write-convergence-tag.mjs'),
+        target: path.join(root, skillRoot, 'skills', 'spec-converge', 'scripts', 'write-convergence-tag.mjs'),
+        prior: new Set<string>(),
+        alwaysOverwrite: true,
+      })),
       {
         // Round-11 (integration): BOTH phase-5 scripts statically import
         // `../../../scripts/eli16-overview-check.mjs`, which from the installed
@@ -3815,6 +3871,13 @@ export class PostUpdateMigrator {
         if (skip) { result.skipped.push(`${file.label}: ${skip}`); continue; }
         const target = path.resolve(file.target);
         if (target !== root && !target.startsWith(`${root}${path.sep}`)) throw new Error('target escapes project root');
+        let parent = path.dirname(target);
+        while (!fs.existsSync(parent) && parent !== root) parent = path.dirname(parent);
+        const resolvedRoot = fs.realpathSync(root);
+        const resolvedParent = fs.realpathSync(parent);
+        if (resolvedParent !== resolvedRoot && !resolvedParent.startsWith(`${resolvedRoot}${path.sep}`)) {
+          throw new Error('target parent escapes project root');
+        }
         const bundled = fs.readFileSync(file.bundled);
         const bundledHash = digest(bundled);
         if (!fs.existsSync(target)) {
@@ -4343,6 +4406,43 @@ export class PostUpdateMigrator {
   // version only when the installed copy lacks the capability MARKER and still looks
   // stock (fingerprint guard); a customized file is left untouched and reported.
   // Idempotent: the marker check short-circuits on every later run.
+  // docs/specs/fix-classification.md §9 (Migration Parity, "updating existing skill content"):
+  // the instar-dev SKILL's PR step and the side-effects template now carry the `Change class:`
+  // line. installBuiltinSkills() never overwrites an installed file, so this is the only path to
+  // existing agents. Each file keys on its OWN marker, so a copy carrying an older change's
+  // marker still receives this one. Stock copies (fingerprint guard) are re-copied from the
+  // bundle; customized copies are left untouched and reported. Idempotent.
+  private migrateChangeClassProducers(result: MigrationResult): void {
+    const files: Array<{ rel: string[]; marker: string; fingerprint: string; label: string }> = [
+      { rel: ['skills', 'instar-dev', 'SKILL.md'], marker: '## Change class (every PR that ships something)', fingerprint: '# /instar-dev', label: 'instar-dev SKILL (Change class line)' },
+      { rel: ['skills', 'instar-dev', 'templates', 'side-effects-artifact.md'], marker: '**Change class:**', fingerprint: '## 6. External surfaces', label: 'instar-dev side-effects template (Change class field)' },
+      { rel: ['skills', 'spec-converge', 'SKILL.md'], marker: 'docs/specs/fix-classification.md §10', fingerprint: '# /spec-converge', label: 'spec-converge SKILL (change-class reviewer question)' },
+    ];
+    for (const f of files) {
+      try {
+        const installed = path.join(this.config.projectDir, '.claude', ...f.rel);
+        if (!fs.existsSync(installed)) continue; // fresh installs get the bundled copy
+        const current = fs.readFileSync(installed, 'utf8');
+        if (current.includes(f.marker)) continue; // already updated
+        if (!current.includes(f.fingerprint)) {
+          result.skipped.push(`${f.label}: customized — left untouched`);
+          continue;
+        }
+        const bundled = path.join(__dirname, '..', '..', ...f.rel);
+        if (!fs.existsSync(bundled)) continue;
+        const next = fs.readFileSync(bundled, 'utf8');
+        if (!next.includes(f.marker)) {
+          result.errors.push(`${f.label}: bundled file lacks its marker`);
+          continue;
+        }
+        fs.writeFileSync(installed, next);
+        result.upgraded.push(f.label);
+      } catch (err) {
+        result.errors.push(`${f.label}: ${err instanceof Error ? err.message : String(err)}`);
+      }
+    }
+  }
+
   private migrateMultiMachinePostureReviewDimension(result: MigrationResult): void {
     const MARKER = 'Multi-machine posture';
     const files: Array<{ rel: string[]; fingerprint: string; label: string }> = [
@@ -7535,6 +7635,27 @@ export class PostUpdateMigrator {
     }
   }
 
+  private migrateNormalChromeWindowsPickerNote(result: MigrationResult): void {
+    const file = path.join(this.config.projectDir, '.claude', 'skills', 'normal-chrome-browser', 'SKILL.md');
+    try {
+      if (!fs.existsSync(file)) return;
+      const current = fs.readFileSync(file, 'utf8');
+      if (!current.includes('name: normal-chrome-browser') || current.includes(NORMAL_CHROME_BROWSER_WINDOWS_PICKER_MARKER)) return;
+      const crlf = current.includes('\r\n');
+      const newline = crlf ? '\r\n' : '\n';
+      const note = crlf ? NORMAL_CHROME_BROWSER_WINDOWS_PICKER_NOTE.replace(/\n/g, newline) : NORMAL_CHROME_BROWSER_WINDOWS_PICKER_NOTE;
+      const anchor = `${newline}${newline}**The interactive-desktop bridge (why a WSL agent can reach the desktop at all).**`;
+      const at = current.indexOf(anchor);
+      const next = at >= 0 && at === current.lastIndexOf(anchor)
+        ? current.replace(anchor, () => newline + newline + note + anchor)
+        : current + newline + newline + note + newline;
+      fs.writeFileSync(file, next);
+      result.upgraded.push('skills/normal-chrome-browser/SKILL.md (Windows file picker and secret input)');
+    } catch (err) {
+      result.errors.push(`skills/normal-chrome-browser/SKILL.md picker note: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  }
+
   private migrateNormalChromeBrowserSkill(result: MigrationResult): void {
     const skillFile = path.join(this.config.projectDir, '.claude', 'skills', 'normal-chrome-browser', 'SKILL.md');
     try {
@@ -8842,61 +8963,11 @@ if [[ "$ACTIVE" != "true" ]]; then`;
       result.errors.push(`doorway-scan-guard.js: ${err instanceof Error ? err.message : String(err)}`);
     }
 
-    // Codex enforcement-hook registration (migration parity): existing Codex
-    // agents get the per-project .codex/hooks.json on update. installCodexHooks
-    // otherwise runs only via init's refreshHooksAndSettings — so without this an
-    // existing Codex agent would receive the updated gate SCRIPTS but never the
-    // registration that makes Codex actually fire them. Idempotent; preserves
-    // any user-added Codex hooks. The referenced gate scripts are written above.
+    // Refresh the built-in hook scripts, but leave the project's Codex hook
+    // registration and trust state alone during update. A single group may
+    // contain both Instar and operator registrations.
     if (this.getEnabledFrameworks().includes('codex-cli')) {
-      try {
-        installCodexHooks(this.config.projectDir);
-        result.upgraded.push('.codex/hooks.json (Codex enforcement-hook registration)');
-        // P0 (codex-full-parity): ARM the just-(re)written hooks so Codex actually runs
-        // them — registration alone leaves them untrusted/dark until a human clicks the
-        // trust prompt (which an autonomous agent can't). Atomic with the rewrite (B2):
-        // the hash changed → trust invalidated → re-arm now. Idempotent: armCodexHooks
-        // skips the spawn when the hooks are already trusted (unchanged), so this only
-        // drives Codex when the hook set actually changed. Fail-soft: a failure is logged,
-        // never aborts the migration. Opt-out: config.codex.autoArmHooks === false.
-        let autoArm = true; // default ON; opt-out via config.codex.autoArmHooks === false
-        try {
-          const cfg = JSON.parse(fs.readFileSync(path.join(this.config.stateDir, 'config.json'), 'utf-8')) as { codex?: { autoArmHooks?: boolean } };
-          if (cfg.codex?.autoArmHooks === false) autoArm = false;
-        } catch { /* default ON */ }
-        // Never spawn a real codex TUI under the test runner (armCodexHooks is unit-tested
-        // directly + live-proven; spawning here during vitest would be a slow side-effect).
-        if (process.env.VITEST) autoArm = false;
-        const codexBinary = detectCodexPath();
-        if (autoArm && codexBinary) {
-          try {
-            const outcome = armCodexHooks({
-              projectDir: this.config.projectDir,
-              trustDriver: makeTmuxTrustDriver({
-                tmuxPath: detectTmuxPath() || 'tmux',
-                codexBinary,
-                model: 'gpt-5.2',
-                // The driver reports whether the arm session was created WITH its
-                // self-destruct (or refused) — without a logger that line is dropped
-                // and "is the source fix working?" is unanswerable from the update log.
-                log: (m) => console.warn(m),
-              }),
-            });
-            result.upgraded.push(`.codex hook auto-arm: ${outcome.status}`);
-            if (outcome.status === 'partial') {
-              result.errors.push(`codex hook auto-arm incomplete: untrusted=${outcome.untrusted.join(',')} disabled=${outcome.disabled.join(',')} — guards may not fire until re-armed`);
-            }
-          } catch (armErr) {
-            result.errors.push(`codex hook auto-arm: ${armErr instanceof Error ? armErr.message : String(armErr)}`);
-          }
-        } else if (autoArm && !codexBinary) {
-          // Not an error — expected on hosts/CI without a codex binary. The guards are
-          // registered; they get armed on a host where codex resolves (or on the next update).
-          result.skipped.push('codex hook auto-arm: no codex binary resolved (guards registered, will arm when codex is available)');
-        }
-      } catch (err) {
-        result.errors.push(`codex hooks: ${err instanceof Error ? err.message : String(err)}`);
-      }
+      result.skipped.push('.codex/hooks.json (project registration skipped during update)');
     }
 
     try {
@@ -8941,18 +9012,25 @@ if [[ "$ACTIVE" != "true" ]]; then`;
       result.errors.push(`external-communication-guard.js: ${err instanceof Error ? err.message : String(err)}`);
     }
 
+    // Scope-coherence pair (docs/specs/scope-checkpoint-signal-only.md §4 "Write order on update"):
+    // each script is replaced atomically (temp file beside the target, then rename), the no-op
+    // checkpoint body FIRST, and the new collector only if that replacement succeeded. So a new
+    // collector can never sit next to the old blocking Stop body.
+    let scopeCheckpointReplaced = false;
     try {
-      fs.writeFileSync(path.join(instarHooksDir, 'scope-coherence-collector.js'), this.getScopeCoherenceCollectorHook(), { mode: 0o755 });
-      result.upgraded.push('hooks/instar/scope-coherence-collector.js (implementation depth tracking)');
-    } catch (err) {
-      result.errors.push(`scope-coherence-collector.js: ${err instanceof Error ? err.message : String(err)}`);
-    }
-
-    try {
-      fs.writeFileSync(path.join(instarHooksDir, 'scope-coherence-checkpoint.js'), this.getScopeCoherenceCheckpointHook(), { mode: 0o755 });
+      this.replaceScopeHookAtomic(instarHooksDir, 'scope-coherence-checkpoint.js', this.getScopeCoherenceCheckpointHook());
+      scopeCheckpointReplaced = true;
       result.upgraded.push('hooks/instar/scope-coherence-checkpoint.js (scope zoom-out checkpoint)');
     } catch (err) {
       result.errors.push(`scope-coherence-checkpoint.js: ${err instanceof Error ? err.message : String(err)}`);
+    }
+    if (scopeCheckpointReplaced) {
+      try {
+        this.replaceScopeHookAtomic(instarHooksDir, 'scope-coherence-collector.js', this.getScopeCoherenceCollectorHook());
+        result.upgraded.push('hooks/instar/scope-coherence-collector.js (implementation depth tracking)');
+      } catch (err) {
+        result.errors.push(`scope-coherence-collector.js: ${err instanceof Error ? err.message : String(err)}`);
+      }
     }
 
     try {
@@ -18634,6 +18712,13 @@ An agent created in a temporary folder (\`/tmp\`, \`/private/tmp\`, \`/var/folde
     } catch (err) {
       result.errors.push(`convergence-check.sh: ${err instanceof Error ? err.message : String(err)}`);
     }
+    // fix-classification §2: the shim the instar-dev merge step and the merge-deferral text point at.
+    try {
+      fs.writeFileSync(path.join(instarScriptsDir, 'safe-merge.sh'), this.getSafeMergeShim(), { mode: 0o755 });
+      result.upgraded.push('scripts/safe-merge.sh (runs the installed safe-merge)');
+    } catch (err) {
+      result.errors.push(`safe-merge.sh: ${err instanceof Error ? err.message : String(err)}`);
+    }
 
     // Secret Drop hardened retrieve helper — always overwrite. Security-
     // critical: the raw curl pattern against /secrets/retrieve leaks the
@@ -18950,25 +19035,11 @@ An agent created in a temporary folder (\`/tmp\`, \`/private/tmp\`, \`/var/folde
       }
     }
 
-    // Add UserPromptSubmit hook for Telegram topic context injection
-    if (!hooks.UserPromptSubmit) {
-      hooks.UserPromptSubmit = [];
-    }
-    const userPromptSubmit = hooks.UserPromptSubmit as Array<{ matcher?: string; hooks?: unknown[] }>;
-    const hasTelegramTopicContext = userPromptSubmit.some(e =>
-      (e.hooks as Array<{ command?: string }> | undefined)?.some(h => h.command?.includes('telegram-topic-context')),
-    );
-    if (!hasTelegramTopicContext) {
-      userPromptSubmit.push({
-        matcher: '',
-        hooks: [{
-          type: 'command',
-          command: 'bash "${CLAUDE_PROJECT_DIR}/.instar/hooks/instar/telegram-topic-context.sh"',
-          timeout: 5000,
-        }],
-      });
+    // UserPromptSubmit hooks (telegram-topic-context, model-tier-reconciler): one shared source with
+    // init, so a new agent and an updated agent register the same entries.
+    for (const label of ensureInstarUserPromptSubmitHooks(hooks)) {
       patched = true;
-      result.upgraded.push('.claude/settings.json: added UserPromptSubmit telegram-topic-context hook');
+      result.upgraded.push(`.claude/settings.json: added UserPromptSubmit ${label} hook`);
     }
 
     // Add PreToolUse MCP matcher for external operation gate
@@ -19034,6 +19105,11 @@ An agent created in a temporary folder (\`/tmp\`, \`/private/tmp\`, \`/var/folde
     } else {
       result.skipped.push('.claude/settings.json: PostToolUse working-set recorder already present');
     }
+
+    // Scope collector registrations (docs/specs/scope-checkpoint-signal-only.md §4): add any
+    // missing managed entries and set their timeout to 5 seconds, gated on the installed
+    // checkpoint being the no-op body. Never touches Stop.
+    if (this.reconcileScopeCollectorRegistrations(postToolUseRec, result)) patched = true;
 
     // Clean up legacy PostToolUse session-start (was noisy — fired every tool use)
     if (hooks.PostToolUse) {
@@ -19198,25 +19274,6 @@ An agent created in a temporary folder (\`/tmp\`, \`/private/tmp\`, \`/var/folde
         hooks.PostToolUse = postToolUse;
         patched = true;
         result.upgraded.push('.claude/settings.json: added PostToolUse model-tier-skill-entry hook');
-      }
-    }
-    {
-      const userPromptSubmit = (hooks.UserPromptSubmit || []) as Array<{ matcher?: string; hooks?: Array<{ command?: string; type?: string; timeout?: number }> }>;
-      const hasReconciler = userPromptSubmit.some(e =>
-        e.hooks?.some(h => h.command?.includes('model-tier-reconciler'))
-      );
-      if (!hasReconciler) {
-        userPromptSubmit.push({
-          matcher: '',
-          hooks: [{
-            type: 'command' as never,
-            command: 'node "${CLAUDE_PROJECT_DIR}/.instar/hooks/instar/model-tier-reconciler.js"',
-            timeout: 5000,
-          } as never],
-        });
-        hooks.UserPromptSubmit = userPromptSubmit;
-        patched = true;
-        result.upgraded.push('.claude/settings.json: added UserPromptSubmit model-tier-reconciler hook');
       }
     }
 
@@ -19598,7 +19655,7 @@ An agent created in a temporary folder (\`/tmp\`, \`/private/tmp\`, \`/var/folde
     // when missing. `enabled` is deliberately NOT written: omitted follows the dev-agent gate.
     {
       const cos = (config.chiefOfStaff && typeof config.chiefOfStaff === 'object') ? config.chiefOfStaff as Record<string, unknown> : {};
-      const defaults: Record<string, unknown> = { displayName: 'Chief of Staff', tickMinutes: 15, defaultCadenceHours: 24, maxRunHours: 4, operatorLeaseHours: 72, noteCadenceHours: 24, noteTime: '08:00', maxRestartsWithoutProgress: 3, breakerRestartsPerWeek: 5, immediateMessagesPerDay: 3, judgeDailyCents: 15 };
+      const defaults: Record<string, unknown> = { displayName: 'Chief of Staff', rosterInventoryJournal: false, tickMinutes: 15, defaultCadenceHours: 24, maxRunHours: 4, operatorLeaseHours: 72, noteCadenceHours: 24, noteTime: '08:00', maxRestartsWithoutProgress: 3, breakerRestartsPerWeek: 5, immediateMessagesPerDay: 3, judgeDailyCents: 15 };
       let added = false;
       for (const [k, v] of Object.entries(defaults)) { if (cos[k] === undefined) { cos[k] = v; added = true; } }
       if (added) { config.chiefOfStaff = cos; patched = true; result.upgraded.push('config.json: Chief of Staff defaults added (owner-tunable; enabled follows the dev-agent gate)'); }
@@ -19630,6 +19687,30 @@ An agent created in a temporary folder (\`/tmp\`, \`/private/tmp\`, \`/var/folde
       // `multiMachine.stateSync.workBoard` is NOT written here: the runtime forces the store on with the
       // feature (server.ts, as for the Chief of Staff), so no flag in the file turns replication on, and
       // a migration that touched `multiMachine` would not be a no-op on its second run.
+    }
+
+    // Project Momentum (docs/specs/project-momentum-registry-additions.md §4.2, Numeric defaults): the owner-tunable
+    // starting values, each added only when missing. `enabled` is deliberately NOT written: it stays off until a
+    // person turns it on after the replay passes (§10). The budget is the owner's to raise.
+    {
+      const pm = (config.projectMomentum && typeof config.projectMomentum === 'object' && !Array.isArray(config.projectMomentum)) ? config.projectMomentum as Record<string, unknown> : {};
+      const defaults: Record<string, unknown> = {
+        llm: { maxDailyCents: 300, judgeReservePercent: 40, waitJudgmentMaxCents: 3, doneJudgmentMaxCents: 5, spendBlockCents: 10 },
+        waitCheck: { intervalSeconds: 180, backoffCeilingSeconds: 1800, breakerFailures: 10, unknownAfterCouldNotCheck: 3 },
+        commandChecks: { minIntervalSeconds: 1800 },
+        outage: { consecutiveFailures: 3, probeSeconds: 300, selfJudgeMaxHours: 4 },
+        // S12 §7 (docs/specs/project-momentum-s12-states.md, F1): the repeat-wake floor and its weekly caps (clamped in code).
+        repeatWakeFloorHours: 1, floorWakesPerWeek: 10, fixWakesPerWeek: 14,
+      };
+      let added = false;
+      for (const [k, v] of Object.entries(defaults)) {
+        if (pm[k] === undefined) { pm[k] = v; added = true; continue; }
+        if (v && typeof v === 'object' && pm[k] && typeof pm[k] === 'object' && !Array.isArray(pm[k])) {
+          const cur = pm[k] as Record<string, unknown>;
+          for (const [k2, v2] of Object.entries(v as Record<string, unknown>)) { if (cur[k2] === undefined) { cur[k2] = v2; added = true; } }
+        }
+      }
+      if (added) { config.projectMomentum = pm; patched = true; result.upgraded.push('config.json: Project Momentum starting values added (feature stays off until enabled)'); }
     }
 
     // An already-configured verifier gets the explicit dark diagnosis default;
@@ -20097,6 +20178,10 @@ An agent created in a temporary folder (\`/tmp\`, \`/private/tmp\`, \`/var/folde
       result.upgraded.push('config.json: added monitoring.idleKillVetoBackoff default (cooldownMs:1800000, escalateAfterEpisodes:6; enabled omitted — dev-agent gate decides)');
     } else {
       result.skipped.push('config.json: monitoring.idleKillVetoBackoff already present');
+    }
+    if (migrateConfigLineStewardDefaults(config)) {
+      patched = true;
+      result.upgraded.push('config.json: Line Steward (monitoring.localVerify.selfHeal) defaults added; enabled follows the dev-agent gate');
     }
 
     if (patched) {
@@ -21049,7 +21134,7 @@ An agent created in a temporary folder (\`/tmp\`, \`/private/tmp\`, \`/var/folde
    * Get the content of a named hook template.
    * Used by init.ts to share canonical hook content without duplication.
    */
-  getHookContent(name: 'signin-profile-guard' | 'telegram-origin-guard' | 'session-start' | 'clear-seed' | 'post-compact' | 'pre-compact-steer' | 'mcp-health-autorefresh' | 'compaction-recovery' | 'external-operation-gate' | 'deferral-detector' | 'analysis-paralysis-guard' | 'self-stop-guard' | 'standdown-guard' | 'fold-marker-guard' | 'slopcheck-guard' | 'post-action-reflection' | 'external-communication-guard' | 'scope-coherence-collector' | 'scope-coherence-checkpoint' | 'claim-intercept' | 'claim-intercept-response' | 'telegram-topic-context' | 'response-review' | 'stop-gate-router' | 'attribution-gate' | 'auto-approve-permissions' | 'skill-usage-telemetry' | 'build-stop-hook' | 'model-tier-skill-entry' | 'model-tier-reconciler' | 'completion-claim-observe'): string {
+  getHookContent(name: 'signin-profile-guard' | 'telegram-origin-guard' | 'session-start' | 'clear-seed' | 'post-compact' | 'pre-compact-steer' | 'mcp-health-autorefresh' | 'compaction-recovery' | 'external-operation-gate' | 'deferral-detector' | 'analysis-paralysis-guard' | 'self-stop-guard' | 'standdown-guard' | 'fold-marker-guard' | 'slopcheck-guard' | 'post-action-reflection' | 'external-communication-guard' | 'scope-coherence-collector' | 'scope-coherence-checkpoint' | 'pr-hand-lease-guard' | 'doorway-scan-guard' | 'claim-intercept' | 'claim-intercept-response' | 'telegram-topic-context' | 'response-review' | 'stop-gate-router' | 'attribution-gate' | 'auto-approve-permissions' | 'skill-usage-telemetry' | 'build-stop-hook' | 'model-tier-skill-entry' | 'model-tier-reconciler' | 'completion-claim-observe'): string {
     switch (name) {
       case 'signin-profile-guard': return signinProfileGuardHook();
       case 'telegram-origin-guard': return originToolGuardHook();
@@ -21070,6 +21155,8 @@ An agent created in a temporary folder (\`/tmp\`, \`/private/tmp\`, \`/var/folde
       case 'external-communication-guard': return this.getExternalCommunicationGuardHook();
       case 'scope-coherence-collector': return this.getScopeCoherenceCollectorHook();
       case 'scope-coherence-checkpoint': return this.getScopeCoherenceCheckpointHook();
+      case 'pr-hand-lease-guard': return this.getPrHandLeaseGuardHook();
+      case 'doorway-scan-guard': return this.getDoorwayScanGuardHook();
       case 'claim-intercept': return this.getClaimInterceptHook();
       case 'claim-intercept-response': return this.getClaimInterceptResponseHook();
       case 'telegram-topic-context': return this.getTelegramTopicContextHook();
@@ -21093,6 +21180,25 @@ An agent created in a temporary folder (\`/tmp\`, \`/private/tmp\`, \`/var/folde
   /** Public accessor for convergence-check script content (used by init.ts) */
   getConvergenceCheckPublic(): string {
     return this.getConvergenceCheck();
+  }
+
+  /**
+   * fix-classification §2: `.instar/scripts/safe-merge.sh` runs the INSTALLED safe-merge, never a
+   * working-tree copy (a PR could change its own judge there). Regenerated on every update, so it
+   * follows the installed package.
+   */
+  getSafeMergeShim(safeMergePath: string = installedSafeMergePath()): string {
+    const q = `'${safeMergePath.replace(/'/g, `'\\''`)}'`;
+    return [
+      '#!/bin/bash',
+      '# Generated by instar (docs/specs/fix-classification.md §2): run the INSTALLED safe-merge,',
+      '# never a working-tree copy a PR could change. Rewritten on every update; do not edit.',
+      `SAFE_MERGE=${q}`,
+      'NODE="$(cd "$(dirname "$0")" && pwd)/../bin/node"; [ -x "$NODE" ] || NODE=node',
+      '[ -f "$SAFE_MERGE" ] || { echo "safe-merge.sh: the installed safe-merge is missing at $SAFE_MERGE; update instar" >&2; exit 2; }',
+      'exec "$NODE" "$SAFE_MERGE" "$@"',
+      '',
+    ].join('\n');
   }
 
   /**
@@ -23995,7 +24101,7 @@ process.stdin.on('end', () => {
       checklist.push(
         'MERGE-DEFERRAL DETECTED — you are handing the merge decision back to the operator. For a PR YOU authored, that is never the operator\\'s call.',
         '',
-        '  1. If this is your PR and CI is green, MERGE IT YOURSELF NOW — green CI = mergeable. Use "node scripts/safe-merge.mjs <PR#> --squash --admin" in the instar repo, or "gh pr merge <PR#> --squash" (add --admin if branch protection blocks an otherwise-green PR).',
+        '  1. If this is your PR and CI is green, MERGE IT YOURSELF NOW — green CI = mergeable. Use ".instar/scripts/safe-merge.sh <PR#> --squash --admin" for an instar PR (it runs the installed safe-merge, never a working-tree copy, so the change-class and other merge checks apply), or "gh pr merge <PR#> --squash" for another repository (add --admin if branch protection blocks an otherwise-green PR).',
         '  2. "want me to merge?" / "should I merge?" / "ready to merge?" / "the merge call is yours" for your own green PR is redundant ceremony that stalls delivery. The operator directed (2026-06-09) that merging a self-authored PR must NEVER be a blocker handed back to them.',
         '  3. Having TRACKED the PR (a commitment/issue) does NOT make handing its merge to the operator legitimate — that just launders the deferral.',
         '  4. The ONLY things that stop the merge: CI genuinely RED on this change (fix it + re-run), or it is SOMEONE ELSE\\'s PR (then asking is fine). An unrelated flake is re-run, not escalated.',
@@ -26258,9 +26364,105 @@ echo "[\$(date -Iseconds)] Server restart initiated"
 `;
   }
 
+  /** Marker carried by the no-op checkpoint body. The settings reconciliation reads it from the INSTALLED file. */
+  static readonly SCOPE_CHECKPOINT_NOOP_MARKER = 'scope-checkpoint-signal-only: no-op Stop body';
+  /** instar's canonical collector command, added when no managed entry exists (managed entries are recognised in any form by isScopeCollectorCommand). */
+  static readonly SCOPE_COLLECTOR_COMMAND = 'node "${CLAUDE_PROJECT_DIR}/.instar/hooks/instar/scope-coherence-collector.js"';
+  /** The PostToolUse matchers `init` registers the collector on. */
+  static readonly SCOPE_COLLECTOR_MATCHERS: readonly string[] = ['Edit', 'Write', 'Bash', 'Read', 'Skill'];
+  /** Claude Code reads hook `timeout` in seconds. */
+  static readonly SCOPE_COLLECTOR_TIMEOUT_SECONDS = 5;
+
+  /**
+   * Replace one scope-coherence script atomically: write a temporary file beside the target,
+   * then rename it over the target, so a failed write leaves the old script whole
+   * (docs/specs/scope-checkpoint-signal-only.md §4). Not private: the write-order tests
+   * inject a failure here.
+   */
+  replaceScopeHookAtomic(dir: string, name: string, content: string): void {
+    fs.mkdirSync(dir, { recursive: true });
+    const target = path.join(dir, name);
+    const suffix = '.tmp-' + process.pid + '-' + crypto.randomBytes(6).toString('hex');
+    try {
+      fs.writeFileSync(path.join(dir, name) + suffix, content, { mode: 0o755, flag: 'wx' });
+      fs.renameSync(target + suffix, target);
+    } catch (err) {
+      try { SafeFsExecutor.safeUnlinkSync(target + suffix, { operation: 'PostUpdateMigrator.replaceScopeHookAtomic.temp-cleanup' }); } catch { /* never created, or already renamed */ }
+      throw err;
+    }
+  }
+
+  /**
+   * Whether a hook command runs instar's own scope collector, whatever its quoting or anchoring:
+   * the quoted `"${CLAUDE_PROJECT_DIR}/..."` form, the unquoted anchored form, the bare relative
+   * form, or the legacy flat-layout path (`.instar/hooks/scope-coherence-collector.js`, v0.10.0).
+   * A custom entry pointing at instar's own script counts as managed too.
+   */
+  static isScopeCollectorCommand(command: unknown): boolean {
+    if (typeof command !== 'string') return false;
+    const norm = command.replace(/["']/g, '').replace(/\$\{CLAUDE_PROJECT_DIR\}|\$CLAUDE_PROJECT_DIR/g, '');
+    return /^\s*node\s+(?:\S*\/)?\.instar\/hooks\/(?:instar\/)?scope-coherence-collector\.js(?:\s|$)/.test(norm);
+  }
+
+  /**
+   * Make sure .claude/settings.json carries instar's managed scope collector entry on each
+   * matcher init uses, with a 5-second timeout (docs/specs/scope-checkpoint-signal-only.md §4).
+   * An entry is managed when its command runs instar's own collector script in any form
+   * (isScopeCollectorCommand), nested under a matcher or flat on the matcher entry itself, so an
+   * install on an older command form gets its timeout corrected, never a duplicate entry. Runs only
+   * when the INSTALLED checkpoint is the no-op body (content check, not this run's write result), so
+   * a failed Stop replacement leaves registrations as they were. Never touches Stop, other hooks or
+   * their order. Idempotent. Returns true when it changed anything.
+   */
+  private reconcileScopeCollectorRegistrations(
+    postToolUse: Array<{ matcher?: string; command?: string; timeout?: number; hooks?: Array<{ command?: string; type?: string; timeout?: number }> }>,
+    result: MigrationResult,
+  ): boolean {
+    const cpPath = path.join(this.config.stateDir, 'hooks', 'instar', 'scope-coherence-checkpoint.js');
+    let installed = '';
+    try { installed = fs.readFileSync(cpPath, 'utf-8'); } catch { /* absent */ }
+    if (!installed.includes(PostUpdateMigrator.SCOPE_CHECKPOINT_NOOP_MARKER)) {
+      result.skipped.push('.claude/settings.json: scope collector registrations not reconciled (installed checkpoint is not the no-op body)');
+      return false;
+    }
+    const cmd = PostUpdateMigrator.SCOPE_COLLECTOR_COMMAND;
+    const secs = PostUpdateMigrator.SCOPE_COLLECTOR_TIMEOUT_SECONDS;
+    const isCollector = PostUpdateMigrator.isScopeCollectorCommand;
+    let added = 0;
+    let retimed = 0;
+    for (const matcher of PostUpdateMigrator.SCOPE_COLLECTOR_MATCHERS) {
+      const sameMatcher = postToolUse.filter(e => e && e.matcher === matcher);
+      // Every managed hook under this matcher: nested ones, and flat entries that are the hook themselves.
+      const managed: Array<{ timeout?: number }> = [];
+      for (const e of sameMatcher) {
+        if (isCollector(e.command)) managed.push(e);
+        for (const h of e.hooks || []) if (h && isCollector(h.command)) managed.push(h);
+      }
+      if (managed.length === 0) {
+        let entry = sameMatcher.find(e => Array.isArray(e.hooks));
+        if (!entry) {
+          entry = { matcher, hooks: [] };
+          postToolUse.push(entry);
+        }
+        entry.hooks!.push({ type: 'command', command: cmd, timeout: secs });
+        added++;
+      }
+      for (const h of managed) {
+        if (h.timeout !== secs) { h.timeout = secs; retimed++; }
+      }
+    }
+    if (added === 0 && retimed === 0) {
+      result.skipped.push('.claude/settings.json: scope collector registrations already reconciled');
+      return false;
+    }
+    result.upgraded.push(`.claude/settings.json: scope collector registrations reconciled (${added} added, ${retimed} timeout(s) set to ${secs}s)`);
+    return true;
+  }
+
   private getScopeCoherenceCollectorHook(): string {
+    const port = this.config.port;
     return `#!/usr/bin/env node
-// Scope Coherence Collector — PostToolUse hook, one count per session.
+// Scope Coherence Collector — PostToolUse hook (Claude Code), one count per session.
 // Tracks implementation depth (Edit/Write/Bash) vs scope-checking actions (Read docs).
 // The 232nd Lesson: Implementation depth narrows scope.
 //
@@ -26270,11 +26472,24 @@ echo "[\$(date -Iseconds)] Server restart initiated"
 // created only by the first depth increase, written only when a value changes, and
 // never deleted here (the server sweeps).
 //
+// Signal, not authority (docs/specs/scope-checkpoint-signal-only.md): when a depth
+// increase leaves the session eligible, this hook records the cooldown in
+// <key>.checkpoint.json and prints the scope reminder as PostToolUse added context
+// (hookSpecificOutput.additionalContext). It never blocks. Every other path prints
+// nothing and exits 0.
+//
 // ESM-SAFE: dynamic \`await import(...)\` inside an async IIFE so this runs in
 // both CJS and ESM host package types.
 
 (async () => {
 ${this.scopeCoherenceHookCommon()}
+  const http = await import('node:http');
+  const DEPTH_THRESHOLD = LIMITS.depthThreshold;
+  const COOLDOWN_MS = LIMITS.cooldownMinutes * 60 * 1000;
+  const MIN_AGE_MS = LIMITS.minSessionAgeMinutes * 60 * 1000;
+  const JOB_DEADLINE_MS = 1500;
+  const JOB_MAX_BYTES = 16384;
+
   function isScopeDoc(filePath) {
     if (!filePath) return false;
     const lower = filePath.toLowerCase();
@@ -26345,17 +26560,128 @@ ${this.scopeCoherenceHookCommon()}
     return { state: prev, changed: false };
   }
 
+  // Shared checkpoint-validity rule: the same rule as ScopeCoherenceStore.effectiveCheckpoint
+  // (parity test in tests/unit/scope-coherence-hooks-per-session.test.ts). A checkpoint carrying an epoch counts only while that epoch equals the count file's
+  // current resetAt. One without an epoch (written before this change) keeps the old rule:
+  // void only when lastCheckpointPrompt is strictly earlier than resetAt.
+  function checkpointValidity(cp, resetAt) {
+    const none = { lastPrompt: null, dismissed: 0 };
+    if (!cp || typeof cp !== 'object') return none;
+    const live = { lastPrompt: typeof cp.lastCheckpointPrompt === 'string' ? cp.lastCheckpointPrompt : null,
+      dismissed: Number(cp.checkpointsDismissed) || 0 };
+    if (Object.prototype.hasOwnProperty.call(cp, 'epoch')) {
+      return (cp.epoch == null ? null : cp.epoch) === (resetAt == null ? null : resetAt) ? live : none;
+    }
+    if (resetAt && live.lastPrompt && Date.parse(live.lastPrompt) < Date.parse(resetAt)) return none;
+    return live;
+  }
+  function eligible(state, v, nowMs) {
+    if (!state) return false;
+    if ((state.implementationDepth || 0) < DEPTH_THRESHOLD) return false;
+    if (v.lastPrompt && nowMs - Date.parse(v.lastPrompt) < COOLDOWN_MS) return false;
+    if (state.sessionStart && nowMs - Date.parse(state.sessionStart) < MIN_AGE_MS) return false;
+    return true;
+  }
+  // Test-only interleaving seams, inert unless the test runner (VITEST) is in the environment.
+  function testPauseAt(name) {
+    const ms = process.env.VITEST ? Number(process.env['INSTAR_SCOPE_TEST_PAUSE_' + name + '_MS'] || 0) : 0;
+    return ms > 0 ? new Promise(r => setTimeout(r, ms)) : Promise.resolve();
+  }
+  // Active-job lookup: 1.5 s wall-clock deadline and a 16 KB response cap. Anything else
+  // reads as unavailable, which the reminder states rather than silently omitting.
+  function fetchActiveJob() {
+    return new Promise((resolve) => {
+      let done = false;
+      let req = null;
+      const finish = (v) => { if (done) return; done = true; clearTimeout(timer); try { if (req) req.destroy(); } catch {} resolve(v); };
+      const timer = setTimeout(() => finish({ unavailable: true }), JOB_DEADLINE_MS);
+      try {
+        req = http.get('http://localhost:${port}/context/active-job', (res) => {
+          if (res.statusCode !== 200) { finish({ unavailable: true }); return; }
+          let body = '';
+          let bytes = 0;
+          res.on('data', (chunk) => {
+            bytes += chunk.length;
+            if (bytes > JOB_MAX_BYTES) { finish({ unavailable: true }); return; }
+            body += chunk;
+          });
+          res.on('end', () => { try { finish(JSON.parse(body)); } catch { finish({ unavailable: true }); } });
+          res.on('error', () => finish({ unavailable: true }));
+        });
+        req.on('error', () => finish({ unavailable: true }));
+      } catch { finish({ unavailable: true }); }
+    });
+  }
+  function cutName(d) {
+    const b = String(d).split('/').pop() || '';
+    return b.length > LIMITS.docBasenameChars ? b.slice(0, LIMITS.docBasenameChars) + '\\u2026' : b;
+  }
+  function buildReminder(state, job) {
+    const depth = state.implementationDepth || 0;
+    let jobContext = '';
+    if (job && job.unavailable) {
+      jobContext = '\\n(active job: not available)\\n';
+    } else if (job && job.active && job.job) {
+      jobContext = '\\nYou are running the **' + job.job.name + '** job.\\n' +
+        'Scope: ' + (job.job.description || 'No description') + '\\n' +
+        'Are you still within the job\\'s boundaries?\\n';
+    }
+    const docsRead = state.sessionDocsRead || [];
+    const docsContext = docsRead.length > 0
+      ? '\\nDocs read this session: ' + docsRead.slice(-5).map(cutName).join(', ')
+      : '\\nNo design docs, specs, or proposals have been read since your first edit.';
+    return 'SCOPE COHERENCE CHECK (optional prompt)\\n\\n' +
+      'Your implementation depth is ' + depth + ': edits and qualifying shell commands since your first edit, ' +
+      'with each design-document read taking ' + LIMITS.scopeCheckReduction + ' off.\\n' +
+      'Implementation depth narrows perception.\\n' +
+      jobContext +
+      '\\nIf it helps, step back and re-check your scope:\\n' +
+      '\\n1. WHO AM I? What role am I filling right now?\\n' +
+      '2. WHAT AM I WORKING ON? What\\'s the full scope? Is there a spec or proposal?\\n' +
+      '3. BIG PICTURE — How does this fit into the larger system?\\n' +
+      '4. HIGHER-LEVEL ELEMENTS — What architectural or cross-system aspects am I missing?\\n' +
+      '5. COMPLETENESS — Am I considering all elements, or have I collapsed the scope?\\n' +
+      docsContext +
+      '\\n\\nOptions: read the relevant spec/proposal, confirm scope awareness, or /grounding. ' +
+      'This is a prompt, not a block: if your scope is clear, carry on.';
+  }
+  // Steps 2-5 of the spec's order of work. Returns the reminder text, or null.
+  async function maybeRemind(countFile, cpFile, epoch) {
+    const s2 = readJson(countFile);
+    if (!s2 || (s2.resetAt || null) !== epoch) return null;
+    const v = checkpointValidity(readJson(cpFile), epoch);
+    const nowMs = Date.now();
+    if (!eligible(s2, v, nowMs)) return null;
+    await testPauseAt('PRECHECK');
+    // Never let an old-epoch writer erase a newer epoch's cooldown.
+    const existing = readJson(cpFile);
+    const curReset = (readJson(countFile) || {}).resetAt || null;
+    if (existing && typeof existing === 'object' && Object.prototype.hasOwnProperty.call(existing, 'epoch')
+        && (existing.epoch == null ? null : existing.epoch) === curReset && curReset !== epoch) return null;
+    await testPauseAt('RECORD');
+    try {
+      writeAtomic(cpFile, { lastCheckpointPrompt: new Date(nowMs).toISOString(), epoch: epoch, checkpointsDismissed: v.dismissed });
+    } catch { return null; }
+    const job = await fetchActiveJob();
+    await testPauseAt('LOOKUP');
+    const s3 = readJson(countFile);
+    if (!s3 || (s3.resetAt || null) !== epoch || (s3.implementationDepth || 0) < DEPTH_THRESHOLD) return null;
+    return buildReminder(s3, job);
+  }
+
   let data = '';
   try {
     for await (const chunk of process.stdin) data += chunk;
   } catch { process.exit(0); }
 
+  let reminder = null;
   try {
     const input = JSON.parse(data);
     const id = resolveId(input);
     const dir = id ? machineDir() : null;
     if (id && dir) {
-      const file = scopeFile(dir, keyOf(id), '.json');
+      const key = keyOf(id);
+      const file = scopeFile(dir, key, '.json');
       const prev = readJson(file);
       const r = step(prev, input.tool_name || '', input.tool_input || {}, new Date().toISOString());
       if (r.changed && r.state) {
@@ -26364,11 +26690,24 @@ ${this.scopeCoherenceHookCommon()}
         const cur = readJson(file);
         const prevReset = prev && prev.resetAt ? prev.resetAt : null;
         const curReset = cur && cur.resetAt ? cur.resetAt : null;
-        if (!(curReset && curReset !== prevReset)) writeAtomic(file, r.state);
+        let wrote = false;
+        if (!(curReset && curReset !== prevReset)) {
+          try { writeAtomic(file, r.state); wrote = true; } catch {}
+        }
+        const increased = (r.state.implementationDepth || 0) > ((prev && prev.implementationDepth) || 0);
+        // Headless/job sessions see no change: no reminder (today's exclusion).
+        const headless = !!process.env.INSTAR_SESSION_ID && !process.env.TERM_PROGRAM;
+        if (wrote && increased && !headless) {
+          reminder = await maybeRemind(file, scopeFile(dir, key, '.checkpoint.json'), prevReset);
+        }
       }
     }
   } catch {}
-  process.stdout.write(JSON.stringify({ decision: 'approve' }));
+  if (reminder) {
+    // Exit only once the write has flushed: a large reminder on a macOS pipe could be cut off by an immediate exit.
+    process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: 'PostToolUse', additionalContext: reminder } }), () => process.exit(0));
+    return;
+  }
   process.exit(0);
 })();
 
@@ -26376,141 +26715,20 @@ ${this.scopeCoherenceHookCommon()}
   }
 
   private getScopeCoherenceCheckpointHook(): string {
-    const port = this.config.port;
     return `#!/usr/bin/env node
-// Scope Coherence Checkpoint — Stop hook (Claude Code and Codex; on Codex it is inert, since no collector writes a Codex session's file)
-// The structural zoom-out. Forces agents to step back and check the big picture
-// when they've been deep in implementation without reading design docs.
+// Scope Coherence Checkpoint — Stop hook (Claude Code and Codex).
+// ${PostUpdateMigrator.SCOPE_CHECKPOINT_NOOP_MARKER}
 //
-// The 232nd Lesson: Implementation depth narrows scope.
-// "See code -> wire it -> declare done" vs "read spec -> understand scope -> build right thing"
-//
-// Per session (docs/specs/scope-coherence-per-session.md): reads only this
-// session's count, writes only its own <key>.checkpoint.json, and blocks only
-// after recording the prompt. Cooldowns older than the collector's resetAt are
-// ignored.
-//
-// ESM-SAFE: dynamic \`await import(...)\` inside an async IIFE so this runs in
-// both CJS and ESM host package types.
+// The scope reminder is a signal, not an authority (docs/specs/scope-checkpoint-signal-only.md):
+// it is delivered by the PostToolUse collector as added context and never refuses a Stop.
+// This body stays registered on both Claude Stop and Codex Stop so no registration moves in
+// either direction (Codex's trusted Stop slots stay put). It reads stdin, prints nothing and
+// exits 0, which is the allow shape on both frameworks.
 
 (async () => {
-${this.scopeCoherenceHookCommon()}
-  const http = await import('node:http');
-  const DEPTH_THRESHOLD = LIMITS.depthThreshold;
-  const COOLDOWN_MS = LIMITS.cooldownMinutes * 60 * 1000;
-  const MIN_AGE_MS = LIMITS.minSessionAgeMinutes * 60 * 1000;
-
-  function fetchActiveJob() {
-    return new Promise((resolve) => {
-      const req = http.get('http://localhost:${port}/context/active-job', { timeout: 2000 }, (res) => {
-        let body = '';
-        res.on('data', chunk => body += chunk);
-        res.on('end', () => {
-          try { resolve(JSON.parse(body)); } catch { resolve(null); }
-        });
-      });
-      req.on('error', () => resolve(null));
-      req.on('timeout', () => { req.destroy(); resolve(null); });
-    });
-  }
-
-  let data = '';
-  try {
-    for await (const chunk of process.stdin) data += chunk;
-  } catch { process.exit(0); }
-
-  try {
-    // ALLOW = empty stdout + exit 0. We deliberately do NOT emit
-    // {decision:'approve'} on the allow paths: codex's Stop-hook contract treats
-    // any non-empty stdout that isn't a recognized block decision as invalid
-    // ('hook returned invalid stop hook JSON output'). Claude treats empty ==
-    // approve. Only the BLOCK path writes JSON. Sibling of #604.
-    let _input = {};
-    try { _input = JSON.parse(data); } catch {}
-    if (_input && _input.stop_hook_active) {
-      // Re-entry guard: never re-block a correction continuation. (allow = empty)
-      process.exit(0);
-      return;
-    }
-
-    // Never block headless/job sessions — no human to dismiss the block.
-    // INSTAR_SESSION_ID is set for all server-spawned sessions.
-    if (process.env.INSTAR_SESSION_ID && !process.env.TERM_PROGRAM) {
-      process.exit(0);
-      return;
-    }
-
-    const id = resolveId(_input);
-    const dir = id ? machineDir() : null;
-    if (!id || !dir) { process.exit(0); return; }
-    const key = keyOf(id);
-    const countFile = scopeFile(dir, key, '.json');
-    const cpFile = scopeFile(dir, key, '.checkpoint.json');
-    const state = readJson(countFile);
-    if (!state) { process.exit(0); return; }
-    const cp = readJson(cpFile) || {};
-    // A cooldown recorded before the latest reset no longer applies.
-    const staleCp = state.resetAt && cp.lastCheckpointPrompt
-      && Date.parse(cp.lastCheckpointPrompt) < Date.parse(state.resetAt);
-    const lastPrompt = staleCp ? null : (cp.lastCheckpointPrompt || null);
-    const dismissed = staleCp ? 0 : (Number(cp.checkpointsDismissed) || 0);
-
-    const now = Date.now();
-    const depth = state.implementationDepth || 0;
-    if (depth < DEPTH_THRESHOLD) { process.exit(0); return; }
-    if (lastPrompt && now - new Date(lastPrompt).getTime() < COOLDOWN_MS) { process.exit(0); return; }
-    if (state.sessionStart && now - new Date(state.sessionStart).getTime() < MIN_AGE_MS) { process.exit(0); return; }
-
-    // Fetch active job context from server
-    const jobData = await fetchActiveJob();
-    const docsRead = state.sessionDocsRead || [];
-
-    let jobContext = '';
-    if (jobData && jobData.active && jobData.job) {
-      jobContext = '\\nYou are running the **' + jobData.job.name + '** job.\\n' +
-        'Scope: ' + (jobData.job.description || 'No description') + '\\n' +
-        'Are you still within the job\\'s boundaries?\\n';
-    }
-
-    let docsContext = '';
-    if (docsRead.length > 0) {
-      const recent = docsRead.slice(-5).map(d => String(d).split('/').pop().slice(0, LIMITS.docBasenameChars));
-      docsContext = '\\nDocs read this session: ' + recent.join(', ');
-    } else {
-      docsContext = '\\nNo design docs, specs, or proposals have been read since your first edit.';
-    }
-
-    let escalation = '';
-    if (dismissed >= 3) {
-      escalation = '\\n\\nYou\\'ve dismissed ' + dismissed + ' scope checkpoints. ' +
-        'Dismissing scope checks during deep implementation is how scope collapse happens.';
-    }
-
-    const reason = 'SCOPE COHERENCE CHECK\\n\\n' +
-      'You\\'ve been deep in implementation for ' + depth + ' actions without reading design documents.\\n' +
-      'Implementation depth narrows perception.\\n' +
-      jobContext +
-      '\\nStep back and ask yourself:\\n' +
-      '\\n1. WHO AM I? What role am I filling right now?\\n' +
-      '2. WHAT AM I WORKING ON? What\\'s the full scope? Is there a spec or proposal?\\n' +
-      '3. BIG PICTURE — How does this fit into the larger system?\\n' +
-      '4. HIGHER-LEVEL ELEMENTS — What architectural or cross-system aspects am I missing?\\n' +
-      '5. COMPLETENESS — Am I considering all elements, or have I collapsed the scope?\\n' +
-      docsContext + escalation +
-      '\\n\\nOptions: Read the relevant spec/proposal, confirm scope awareness, or /grounding';
-
-    // Record the prompt BEFORE blocking; a failed write allows (empty stdout).
-    try {
-      writeAtomic(cpFile, { lastCheckpointPrompt: new Date().toISOString(), checkpointsDismissed: dismissed + 1 });
-    } catch { process.exit(0); return; }
-
-    process.stdout.write(JSON.stringify({ decision: 'block', reason: reason }));
-  } catch {
-    // On any error, allow (empty stdout) — never emit approve-JSON (codex-unsafe).
-  }
+  try { for await (const _chunk of process.stdin) { /* drain */ } } catch {}
   process.exit(0);
 })();
-
 `;
   }
 

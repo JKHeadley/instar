@@ -196,7 +196,7 @@ export class ScopeCoherenceStore {
       out.collector = true;
     }
     if (fs.existsSync(checkpoint)) {
-      writeJsonAtomic(checkpoint, { lastCheckpointPrompt: null, checkpointsDismissed: 0 });
+      writeJsonAtomic(checkpoint, { lastCheckpointPrompt: null, checkpointsDismissed: 0, epoch: now });
       out.checkpoint = true;
     }
     return out;
@@ -444,11 +444,23 @@ export class ScopeCoherenceStore {
   }
 }
 
-/** The checkpoint fields, ignoring a cooldown recorded before the collector's `resetAt` (item 1). */
+/**
+ * The checkpoint fields under the shared checkpoint-validity rule
+ * (docs/specs/scope-checkpoint-signal-only.md, Epoch binding; the collector hook carries the
+ * same rule). A checkpoint with an `epoch` counts only while that epoch equals the count
+ * file's current `resetAt`. One without an `epoch` keeps the older rule: void only when
+ * `lastCheckpointPrompt` is strictly earlier than `resetAt` (an equal timestamp counts).
+ */
 export function effectiveCheckpoint(k: CheckpointFileState | null, resetAt: string | null): CheckpointFileState {
-  if (!k) return { lastCheckpointPrompt: null, checkpointsDismissed: 0 };
-  if (resetAt && k.lastCheckpointPrompt && Date.parse(k.lastCheckpointPrompt) < Date.parse(resetAt)) {
-    return { lastCheckpointPrompt: null, checkpointsDismissed: 0 };
+  const none: CheckpointFileState = { lastCheckpointPrompt: null, checkpointsDismissed: 0 };
+  if (!k || typeof k !== 'object') return none;
+  const live: CheckpointFileState = {
+    lastCheckpointPrompt: typeof k.lastCheckpointPrompt === 'string' ? k.lastCheckpointPrompt : null,
+    checkpointsDismissed: Number(k.checkpointsDismissed) || 0,
+  };
+  if (Object.prototype.hasOwnProperty.call(k, 'epoch')) {
+    return (k.epoch ?? null) === (resetAt ?? null) ? live : none;
   }
-  return { lastCheckpointPrompt: k.lastCheckpointPrompt ?? null, checkpointsDismissed: Number(k.checkpointsDismissed) || 0 };
+  if (resetAt && live.lastCheckpointPrompt && Date.parse(live.lastCheckpointPrompt) < Date.parse(resetAt)) return none;
+  return live;
 }

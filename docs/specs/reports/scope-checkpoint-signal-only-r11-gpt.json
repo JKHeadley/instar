@@ -1,0 +1,11 @@
+{
+ "verdict": "serious issues",
+ "findings": [
+  {
+   "severity": "DESIGN",
+   "title": "The graduation recovery path can restore the Stop block",
+   "detail": "Standards conformance promises that a failed graduation never restores the block. The maturation plan still permits a full revert for a session-breaking defect, such as a collector that errors on every tool call. That defect can surface during graduation, and the documented revert reinstalls the blocking body under the existing Stop registrations.",
+   "fix": "Require every graduation recovery to preserve the no-op Stop hook. For a session-breaking collector defect, disable or revert the collector while retaining the no-op Stop body, then verify both installed scripts before resuming graduation."
+  }
+ ]
+}

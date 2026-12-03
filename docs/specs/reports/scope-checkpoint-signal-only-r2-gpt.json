@@ -1,0 +1,78 @@
+{
+ "verdict": "serious issues",
+ "round1": [
+  {
+   "title": "Fresh installs can register hooks whose scripts are missing",
+   "resolved": true,
+   "note": "The design now has installHooks() write both generated scripts using the configured port and removes both parity exemptions. The verification plan still lacks an explicit fresh Codex check and a non-default-port lookup."
+  },
+  {
+   "title": "Upgrade and rollback can leave the reminder unwired",
+   "resolved": false,
+   "note": "Keeping both Stop registrations fixes rollback for installs that already have them. PostUpdateMigrator still writes the collector script without ensuring Claude PostToolUse registrations, so an upgraded install missing those entries can lose the Stop checkpoint and receive no reminder."
+  },
+  {
+   "title": "The cooldown race can survive a reset",
+   "resolved": false,
+   "note": "Requiring a successful count write and moving the lookup after checkpoint recording narrows the race. A reset can still land between the final re-read and the checkpoint rename, and a reset during the lookup can still be followed by stale output. The parallel-call text also understates how many collectors can emit."
+  },
+  {
+   "title": "The active-job lookup moves onto the tool-result path without an elapsed-time bound",
+   "resolved": false,
+   "note": "The lookup now has a 1.5-second wall-clock deadline, a 16 KB cap, and fallback behavior. The spec leaves Claude registrations unchanged, so installClaudeSettings() still specifies timeout: 5000 for the collector and existing entries retain that value."
+  },
+  {
+   "title": "Silent paths retain an undocumented PostToolUse decision",
+   "resolved": true,
+   "note": "The spec requires exit 0 with empty stdout on silent paths and calls for live verification of model-context delivery and attribution of any Stop continuation."
+  },
+  {
+   "title": "The reminder overstates what the counter measures",
+   "resolved": true,
+   "note": "The reminder uses implementation depth and optional wording. The collector tests cover a qualifying increase after a document read and verify the recent-document list."
+  },
+  {
+   "title": "The route reports state eligibility rather than delivery eligibility",
+   "resolved": false,
+   "note": "The documentation distinguishes stored eligibility from delivery and specifies carrying forward effective dismissals. The integration expectation is incorrect because /scope-coherence/check exposes the cooldown through trigger and skipReason. The cooldown timestamp is exposed by the session-detail route."
+  }
+ ],
+ "findings": [
+  {
+   "severity": "DESIGN",
+   "title": "The updater can leave Claude without a reminder",
+   "detail": "PostUpdateMigrator.ts rewrites both scope scripts, while init.ts supplies the Claude collector entries for Edit, Write, Bash, Read, and Skill. An existing agent without those entries gets an inert Stop script and no PostToolUse reminder. Keeping the Stop slot only preserves registrations that already exist.",
+   "fix": "Add an idempotent Claude settings reconciliation on the updater path for missing managed collector entries. Preserve custom entries and Codex Stop slots. Specify and test the upgrade and rollback behavior for a fixture with the old Stop entry and no collector entries."
+  },
+  {
+   "severity": "DESIGN",
+   "title": "A stale collector can publish a cooldown in the new reset epoch",
+   "detail": "The final re-read and atomic rename are separate operations. If reset completes between them, the collector can publish a checkpoint derived from the old depth and dismissals with a timestamp newer than resetAt. That checkpoint can suppress reminders in the new epoch and revive old dismissals. Separately, a reset after checkpoint recording but during the job lookup can still be followed by stale reminder output.",
+   "fix": "Bind checkpoint validity to the reset epoch used for eligibility, with backward-compatible reads, or serialize checkpoint recording with reset. Recheck the epoch after the job lookup before emitting. Add deterministic tests for both reset interleavings."
+  },
+  {
+   "severity": "DESIGN",
+   "title": "The synchronous collector retains an oversized host timeout",
+   "detail": "The request deadline bounds the lookup alone. installClaudeSettings() sets the collector timeout to 5000 seconds and deduplicates existing entries by command, so changing only the default leaves existing registrations unchanged.",
+   "fix": "Set the managed collector timeout to five seconds on fresh init and reconcile previously installed managed entries on upgrade. Verify both paths."
+  },
+  {
+   "severity": "PRECISION",
+   "title": "The route integration test expects a timestamp the route does not return",
+   "detail": "ScopeCoherenceTracker.shouldTriggerCheckpoint() returns trigger, depth, dismissals, and an optional skipReason. routes.ts adds jobContext only when the snapshot is eligible. After a qualifying emission, trigger becomes false, skipReason becomes cooldown, and jobContext is null.",
+   "fix": "Seed an eligible snapshot, run a qualifying collector event, and assert the resulting cooldown response and expected depth. Assert lastCheckpointPrompt separately through GET /scope-coherence?sessionId=."
+  },
+  {
+   "severity": "PRECISION",
+   "title": "The parallel reminder bound is unsupported",
+   "detail": "Every eligible collector that finishes its re-read before any checkpoint write can emit after its own successful rename. The two-collector case leaves one final checkpoint file, but it establishes no per-batch limit on output.",
+   "fix": "Describe the accepted bound as one reminder per racing eligible collector and use a deterministic interleaving to test it. Add coordination if a per-batch cap is required."
+  },
+  {
+   "severity": "PRECISION",
+   "title": "Static install parity does not verify fresh-install wiring",
+   "detail": "migration-parity-hooks.test.ts scans source for literal writes under recognized hook-directory variables. It does not verify generated content, registration targets, or configured-port substitution. The proposed end-to-end case exercises only Claude.",
+   "fix": "Keep the two writes visible to the parity scan and add a pre-migration initialization check for both frameworks. Verify that Claude reaches the configured non-default port and that the registered Codex Stop command resolves to the installed no-op."
+  }
+ ]
+}

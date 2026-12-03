@@ -46,8 +46,9 @@ interface RegisteredHandle {
 const registry = new Map<number, RegisteredHandle>();
 // The "closed set": ids that have already been closed (via closeAllSqlite OR
 // an explicit unregister). Guarantees AT-MOST-ONCE invocation even if both the
-// registry close and an explicit store close target the same handle.
-const closedIds = new Set<number>();
+// registry close and an explicit store close target the same handle. Weak
+// entries let short-lived registrations be collected after retirement.
+let closedHandles = new WeakSet<RegisteredHandle>();
 let nextId = 1;
 
 /**
@@ -57,12 +58,13 @@ let nextId = 1;
  */
 export function registerSqliteHandle(closeFn: SqliteCloseFn): () => void {
   const id = nextId++;
-  registry.set(id, { id, closeFn });
+  const handle = { id, closeFn };
+  registry.set(id, handle);
   return function unregisterSqliteHandle(): void {
     registry.delete(id);
     // An explicit store close means this handle is (about to be) closed — record
     // it so a racing closeAllSqlite never re-invokes a now-stale closeFn.
-    closedIds.add(id);
+    closedHandles.add(handle);
   };
 }
 
@@ -77,8 +79,8 @@ export function closeAllSqlite(): number {
   // Snapshot: a closeFn could (in principle) touch the registry; iterate a copy.
   for (const [id, handle] of Array.from(registry.entries())) {
     registry.delete(id);
-    if (closedIds.has(id)) continue; // already closed — at-most-once
-    closedIds.add(id); // mark BEFORE invoking so a re-entrant call can't double-fire
+    if (closedHandles.has(handle)) continue; // already closed — at-most-once
+    closedHandles.add(handle); // mark BEFORE invoking so a re-entrant call can't double-fire
     try {
       handle.closeFn();
       closed++;
@@ -102,5 +104,5 @@ export function sqliteRegistrySize(): number {
  */
 export function __resetSqliteRegistryForTests(): void {
   registry.clear();
-  closedIds.clear();
+  closedHandles = new WeakSet<RegisteredHandle>();
 }

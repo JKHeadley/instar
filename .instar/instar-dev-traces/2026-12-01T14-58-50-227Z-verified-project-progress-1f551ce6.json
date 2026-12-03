@@ -1,0 +1,20 @@
+{
+  "version": 2,
+  "slug": "verified-project-progress",
+  "sessionId": "e9cdd3e7-8e6a-40e6-884a-0a5498094e12",
+  "timestamp": "2026-12-01T14:58:50.227Z",
+  "artifactPath": "upgrades/side-effects/verified-project-progress.md",
+  "artifactSha256": "d694e057ed61437aace046315f4b6a36a46b114c8a25eb79e67ad19f4becd416",
+  "coveredFiles": [
+    "src/core/ChiefOfStaffLoop.ts",
+    "upgrades/side-effects/verified-project-progress.md",
+    "upgrades/verified-project-progress.eli16.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Restore the unchanged roster block to its position on main. This relocates existing methods without changing behavior or introducing a new decision point.",
+  "eli16Path": "upgrades/verified-project-progress.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/verified-project-progress.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

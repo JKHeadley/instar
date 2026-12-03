@@ -11,7 +11,8 @@
  * GitHub releases API for changelogs.
  */
 
-import { execFile, spawn } from 'node:child_process';
+import { spawn } from 'node:child_process';
+import { runWithDeadline } from './deadlineExec.js';
 import { versionAtLeast } from './poolSignedReads.js';
 import { belowFence, lastVerifiedFenceAt } from './identityBuildFence.js';
 import os from 'node:os';
@@ -22,7 +23,6 @@ import { fileURLToPath } from 'node:url';
 import type { UpdateInfo, UpdateResult } from './types.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-import { PostUpdateMigrator } from './PostUpdateMigrator.js';
 import type { MigratorConfig } from './PostUpdateMigrator.js';
 import { DegradationReporter } from '../monitoring/DegradationReporter.js';
 import { SafeFsExecutor } from './SafeFsExecutor.js';
@@ -176,6 +176,24 @@ export class UpdateChecker {
 
   async applyUpdate(): Promise<UpdateResult> {
     return this.applySelectedUpdate(await this.check());
+  }
+
+  /**
+   * Install EXACTLY one registry release, `instar@<version>` (spec
+   * docs/specs/test-machine-version-self-heal.md B3): never "latest", never a local tarball.
+   * Every normal step stays: the identity build fence (`belowFence`, the real install floor),
+   * `validateCandidate`, the rollback point, migrations and the restart handshake. A downgrade
+   * passes only the fence check here; whether the target is the lead's advertised running
+   * version is the caller's rule (the route and the steward enforce it). `updateAvailable` is
+   * forced true so a version equal to the one on disk still re-installs and restarts (the
+   * running process may be older than the disk).
+   */
+  async installExactVersion(version: string): Promise<UpdateResult> {
+    if (!/^\d+\.\d+\.\d+$/.test(version)) throw new Error('installExactVersion: expected a release version like 1.3.2133');
+    return this.applySelectedUpdate({
+      currentVersion: this.getInstalledVersion(), latestVersion: version,
+      updateAvailable: true, checkedAt: new Date().toISOString(),
+    });
   }
 
   private async applySelectedUpdate(info: UpdateInfo, localTarball?: string): Promise<UpdateResult> {
@@ -334,49 +352,16 @@ export class UpdateChecker {
     let upgradeGuideNote = '';
     if (success && this.migratorConfig) {
       try {
-        // Resolve the newly installed cli.js from the shadow install
-        let cmd = 'instar';
-        let baseArgs: string[] = [];
         const shadowCliJs = path.join(shadowDir, 'node_modules', 'instar', 'dist', 'cli.js');
-        if (fs.existsSync(shadowCliJs)) {
-          // Run the exact installed cli.js with the current Node.js runtime.
-          // Guard: process.execPath can point at a deleted binary when Node was
-          // upgraded while this process was still running (common on Homebrew —
-          // Cellar/node@22/22.22.2/bin/node vanishes after `brew upgrade node`).
-          // Fall back to 'node' on PATH when the resolved execPath is gone.
-          cmd = fs.existsSync(process.execPath) ? process.execPath : 'node';
-          baseArgs = [shadowCliJs];
-        }
-
-        let output: string;
-        try {
-          const args = [...baseArgs, 'migrate'];
-          if (this.migratorConfig.projectDir) args.push('--dir', this.migratorConfig.projectDir);
-          output = await this.execAsync(cmd, args, 30000, 64 * 1024 * 1024);
-        } catch (dirErr) {
-          const dirErrMsg = dirErr instanceof Error ? dirErr.message : String(dirErr);
-          const dirErrStderr = (dirErr as Error & { stderr?: string }).stderr || '';
-          if (dirErrMsg.includes('unknown option') && dirErrMsg.includes('--dir')) {
-            // Old binary — retry without --dir
-            output = await this.execAsync(cmd, [...baseArgs, 'migrate'], 30000, 64 * 1024 * 1024);
-          } else if (dirErrStderr.includes('unknown command')) {
-            // Very old binary without migrate command — skip CLI migration gracefully.
-            // The in-memory migrator still runs as a safety net on server startup.
-            output = JSON.stringify({ upgraded: [], errors: [] });
-          } else {
-            throw dirErr;
-          }
-        }
-        // Guard: old binaries may run a default command (e.g., setup wizard) instead of
-        // recognizing 'migrate', exiting 0 but returning non-JSON text. Treat parse
-        // failures the same as "unknown command" — use the in-memory fallback quietly.
+        // A missing exact CLI is a failed child invocation, never a reason to
+        // invoke an unpinned `instar` from PATH or drop the target directory.
+        const nodeRuntime = fs.existsSync(process.execPath) ? process.execPath : 'node';
+        const projectDir = this.migratorConfig.projectDir;
+        if (!projectDir?.trim()) throw new Error('Missing migration project directory');
+        const output = await this.execAsync(nodeRuntime, [shadowCliJs, 'migrate', '--dir', projectDir], 30000, 64 * 1024 * 1024);
+        // Invalid output also leaves the installed package's startup in charge.
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        let migration: any;
-        try {
-          migration = JSON.parse(output);
-        } catch { // @silent-fallback-ok — old binary returned non-JSON; graceful skip, no degradation
-          migration = { upgraded: [], errors: [] };
-        }
+        const migration: any = JSON.parse(output);
         if (migration.upgraded && migration.upgraded.length > 0) {
           migrationSummary = ` Intelligence download: ${migration.upgraded.length} files upgraded (${migration.upgraded.join(', ')}).`;
         }
@@ -390,39 +375,18 @@ export class UpdateChecker {
             `Read and process the guide at your next session start, or read .instar/state/pending-upgrade-guide.md now.`;
         }
       } catch (err) {
-        const errMsg = err instanceof Error ? err.message : String(err);
-        const errStderr = (err as Error & { stderr?: string }).stderr || '';
-        // If the binary doesn't support the migrate command at all (very old version),
-        // or returned non-JSON output (old binary ran a different default command),
-        // skip silently — the in-memory migrator on server startup handles it.
-        const isNonJsonOutput = errMsg.includes('is not valid JSON') || errMsg.includes('JSON') || errMsg.includes('Unexpected token');
-        const isMissingCommand = errStderr.includes('unknown command') || errMsg.includes('unknown command') || isNonJsonOutput;
-        // Report degradation early (before fallback) for unexpected failures only
-        if (!isMissingCommand) {
-          const detail = errStderr ? ` (stderr: ${errStderr.slice(0, 200)})` : '';
-          DegradationReporter.getInstance().report({
-            feature: 'UpdateChecker.postUpdateMigration',
-            primary: 'Run post-update migrations',
-            fallback: 'Migration skipped — data may not be upgraded',
-            reason: `Why: ${errMsg}${detail}`,
-            impact: 'Agent configuration may be stale after update',
-          });
-        }
-        // Fallback: run in-memory migrator (better than nothing)
-        try {
-          const migrator = new PostUpdateMigrator(this.migratorConfig);
-          const migration = await migrator.migrateAsync();
-          if (migration.upgraded.length > 0) {
-            migrationSummary = ` Intelligence download (fallback): ${migration.upgraded.length} files upgraded (${migration.upgraded.join(', ')}).`;
-          }
-          // Same warnings channel as the primary path above — a migration-surfaced
-          // condition must not vanish just because the fallback migrator ran.
-          if (migration.errors && migration.errors.length > 0) {
-            migrationSummary += ` Migration warnings: ${migration.errors.join('; ')}.`;
-          }
-        } catch (fallbackErr) {
-          migrationSummary = ` Post-update migration failed: ${errMsg}.`;
-        }
+        // The running process may be older than the promoted package. Running
+        // its migrator can undo the new version's preservation guarantees.
+        // The candidate's startup migration uses the last-migrated marker.
+        const reason = err instanceof Error ? err.name : 'Unknown error';
+        DegradationReporter.getInstance().report({
+          feature: 'UpdateChecker.postUpdateMigration',
+          primary: 'Run post-update migrations using the installed package',
+          fallback: 'Defer migration to startup of the installed package',
+          reason,
+          impact: 'Migration has not completed and is pending restart',
+        });
+        migrationSummary = ' Post-update migration was deferred to startup of the installed version.';
       }
     }
 
@@ -446,11 +410,11 @@ export class UpdateChecker {
     const newVersion = installed.version ?? 'unknown';
     if (newVersion !== targetVersion) throw new Error(`Installed version is ${newVersion}, expected ${targetVersion}`);
     const nodeRuntime = this.resolveRuntimeNode();
-    await this.execAsync(nodeRuntime, ['--check', newCliPath], 10000);
-    const startupVersion = await this.execAsync(nodeRuntime, [newCliPath, '--version'], 15000);
+    await this.execAsync(nodeRuntime, ['--check', newCliPath], 10000, undefined, undefined, 'validate: syntax check');
+    const startupVersion = await this.execAsync(nodeRuntime, [newCliPath, '--version'], 15000, undefined, undefined, 'validate: cli --version');
     if (startupVersion !== targetVersion) throw new Error(`CLI startup reported ${startupVersion || 'no version'}, expected ${targetVersion}`);
     const probe = `const {createRequire}=require('node:module'); const Database=createRequire(process.argv[1])('better-sqlite3'); const db=new Database(':memory:'); try { const row=db.prepare('SELECT 1 AS value').get(); if (row.value !== 1) throw new Error('SQLite query returned an unexpected result'); } finally { db.close(); }`;
-    await this.execAsync(nodeRuntime, ['-e', probe, newCliPath], 10000);
+    await this.execAsync(nodeRuntime, ['-e', probe, newCliPath], 10000, undefined, undefined, 'validate: better-sqlite3 load');
     return newVersion;
   }
 
@@ -850,31 +814,18 @@ export class UpdateChecker {
   private npmExec(args: string[], timeoutMs: number): Promise<string> {
     const npm = this.npmForRuntime();
     if (npm.note) console.warn(`[UpdateChecker] ${npm.note}`);
-    return this.execAsync(npm.cmd, [...npm.prefixArgs, ...args], timeoutMs, undefined, npm.env);
+    // The step name is the npm subcommand and its package, e.g. "npm install instar@1.3.2162".
+    return this.execAsync(npm.cmd, [...npm.prefixArgs, ...args], timeoutMs, undefined, npm.env, `npm ${args[0]}${args[1] ? ` ${args[1]}` : ''}`);
   }
 
   /**
-   * Run a command asynchronously, returning trimmed stdout.
+   * Run a command asynchronously, returning trimmed stdout. The time limit is enforced by a separate
+   * watchdog process that stops the command's whole process group (deadlineExec.ts), so it holds even
+   * while this server's event loop is blocked. The error names the step and the limit.
    */
-  private execAsync(cmd: string, args: string[], timeoutMs: number, maxBuffer = 1024 * 1024, env?: NodeJS.ProcessEnv): Promise<string> {
-    return new Promise((resolve, reject) => {
-      const child = execFile(cmd, args, {
-        encoding: 'utf-8',
-        timeout: timeoutMs,
-        maxBuffer,
-        ...(env ? { env } : {}),
-      }, (err, stdout, stderr) => {
-        if (err) {
-          // Attach stderr for richer diagnostics in error handlers
-          (err as Error & { stderr?: string }).stderr = stderr || '';
-          reject(err);
-        } else {
-          resolve((stdout || '').trim());
-        }
-      });
-      // Safety: ensure child doesn't leak if parent is GC'd
-      child.unref?.();
-    });
+  private execAsync(cmd: string, args: string[], timeoutMs: number, maxBuffer = 1024 * 1024, env?: NodeJS.ProcessEnv, label?: string): Promise<string> {
+    const step = label ?? [path.basename(cmd), args[0]].filter(Boolean).join(' ');
+    return runWithDeadline(cmd, args, { timeoutMs, maxBuffer, env, label: step });
   }
 
   /**

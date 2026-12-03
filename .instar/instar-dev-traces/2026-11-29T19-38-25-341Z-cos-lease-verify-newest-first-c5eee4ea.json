@@ -1,0 +1,23 @@
+{
+  "version": 2,
+  "slug": "cos-lease-verify-newest-first",
+  "sessionId": "7aa05388-4869-49b6-9ee6-267f220e6d7a",
+  "timestamp": "2026-11-29T19:38:25.341Z",
+  "artifactPath": "upgrades/side-effects/cos-lease-verify-newest-first.md",
+  "artifactSha256": "49e079991c36ec31a93cea8c1c3d116fc518e9160451a42b67f329a68dbe0861",
+  "coveredFiles": [
+    "docs/specs/cos-lease-verify-newest-first.eli16.md",
+    "src/core/backupSnapshotJob.ts",
+    "src/server/routes.ts",
+    "tests/unit/manual-backup-off-thread.test.ts",
+    "upgrades/next/cos-lease-verify-newest-first.md",
+    "upgrades/side-effects/cos-lease-verify-newest-first.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Small reversible fix: a revert fully undoes it. POST /backups runs its copy in the existing backup worker (already used hourly since 2026-11-13) with single-flight; same snapshot content and manifest. No state, config or interface change.",
+  "eli16Path": "docs/specs/cos-lease-verify-newest-first.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/cos-lease-verify-newest-first.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

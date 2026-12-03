@@ -1,0 +1,23 @@
+{
+ "verdict": "serious issues",
+ "round3": [
+  {
+   "title": "Rollback can reactivate a cooldown invalidated by reset",
+   "resolved": true,
+   "note": "The rollback section explicitly accepts one delayed nudge of up to 30 minutes, consistent with the parent spec, and adds a regression case for that delay."
+  },
+  {
+   "title": "The legacy checkpoint fallback changes the timestamp equality rule",
+   "resolved": false,
+   "note": "The epoch-binding paragraph and test plan preserve equal legacy timestamps, but collector step 2 still requires a timestamp strictly newer than resetAt. Step 2 should refer to the shared epoch and legacy validity rules."
+  }
+ ],
+ "findings": [
+  {
+   "severity": "DESIGN",
+   "title": "A partial upgrade can leave the collector and Stop hook on different versions",
+   "detail": "The spec retains the updater's independent script overwrites. PostUpdateMigrator.migrateHooks catches each write failure and proceeds. If the collector write fails and the Stop rewrite succeeds, the old counting-only collector runs alongside an inert Stop hook, leaving Claude without reminders. If only the Stop rewrite fails, the new collector runs alongside a hook that can still block Stop.",
+   "fix": "Define how the updater handles partial activation of the two scripts. Coordinate the cutover or restore a coherent pair on failure, and verify recovery by injecting a failure into each script write in turn."
+  }
+ ]
+}

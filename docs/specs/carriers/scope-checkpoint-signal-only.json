@@ -1,0 +1,12 @@
+{
+  "generatedAt": "2026-11-29T19:57:19.805Z",
+  "slug": "scope-checkpoint-signal-only",
+  "carriers": {
+    "CMT-2452": {
+      "status": "pending",
+      "owner": "agent",
+      "blockedOn": "none",
+      "excerpt": "Codex scope-coherence counter: capture real Codex hook payloads, handle cmd/command tool names, treat a shell read of a design-document path as a plan read. Until then the Codex checkpoint stays registered but inert (docs/specs/scope-coherence-per-session.md item 4). Owner Project Alignment; review 6 Dec 2026."
+    }
+  }
+}

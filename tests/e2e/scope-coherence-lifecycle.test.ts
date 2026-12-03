@@ -231,12 +231,17 @@ describe('Scope Coherence E2E lifecycle', () => {
       expect(content).toContain("'scope-coherence'");
     });
 
-    it('PostUpdateMigrator generates scope-coherence-checkpoint.js', () => {
+    it('PostUpdateMigrator generates scope-coherence-checkpoint.js as the no-op Stop body, and the reminder lives in the collector', () => {
+      // docs/specs/scope-checkpoint-signal-only.md: the reminder is PostToolUse added context, never a Stop block.
       const content = migrator().getHookContent('scope-coherence-checkpoint');
       expect(content).toContain('Scope Coherence Checkpoint');
-      expect(content).toContain('SCOPE COHERENCE CHECK');
-      expect(content).toContain('active-job');
-      expect(content).toContain('since your first edit');
+      expect(content).toContain(PostUpdateMigrator.SCOPE_CHECKPOINT_NOOP_MARKER);
+      expect(content).not.toContain('SCOPE COHERENCE CHECK');
+      const collector = migrator().getHookContent('scope-coherence-collector');
+      expect(collector).toContain('SCOPE COHERENCE CHECK');
+      expect(collector).toContain('active-job');
+      expect(collector).toContain('since your first edit');
+      expect(collector).toContain('hookSpecificOutput');
     });
 
     it('migrate() installs both hook files and creates the per-session root', () => {

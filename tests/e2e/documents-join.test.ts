@@ -8,6 +8,7 @@
  * its own key, then opens and comments on a document through the real page routes. Forget ends it, and
  * its earlier comment still verifies. On a fleet config the join routes answer 503.
  */
+import { markApproverForTest } from '../../src/server/mobileApprover.js';
 import { describe, it, expect, afterAll } from 'vitest';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -139,7 +140,7 @@ async function world(opts: { privacy?: boolean } = {}) {
   const owner = client(app, ownerId, ownerDev);
   expect((await owner('POST', '/mobile/device/confirm', { code: /is (\d{3}) (\d{3})\./.exec(dms[0]!)!.slice(1).join('') })).body.status).toBe('active');
   const presence = makeDevice();
-  server.mobilePairing!.devices.setPresenceKey(ownerId, presence.publicKey);
+  expect(markApproverForTest(server.mobilePairing!, ownerId, presence.publicKey)).toBe('set');
   const shared = (await owner('POST', '/mobile/conversations', { title: 'Client work', requestId: rid() })).body.conversationKey as string;
   expect(shared).toBeTruthy();
 

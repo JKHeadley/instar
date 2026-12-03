@@ -6210,6 +6210,55 @@ const localVerifyLeftoverReaper: SelfActionController = {
  * has read fine for clearAfterMs; a flap inside that window re-uses the open
  * item. Steady state: one notice for the whole sustained episode.
  */
+const lineStewardRepair: SelfActionController = {
+  id: 'line-steward-repair',
+  actionVerb: 'restart',
+  models: 'src/localVerify/lineSteward/PeerSteward.ts (tick: reserve → install the lead\'s exact version → planned restart with the lift inside the committed step → post-boot re-check; budget 2 then 60 min/4 h/24 h rungs; breakers from the lead\'s skew row)',
+  modelsPath: 'src/localVerify/lineSteward/PeerSteward.ts',
+  restartPosture: {
+    pressureSurvives: true,
+    // The failure count lives in the lead's skew row and this machine's attempt log, both read back after boot;
+    // a restart therefore never re-opens the budget (the fixture's durableState stands in for those files).
+    restartUnderPressure(f, sink) { return makeLineStewardRepairPressure(f, sink); },
+  },
+  boundK: 2,
+  perTargetBoundK: 2,
+  ticks: 120,
+  tickMs: 60_000,
+  makeUnderPressure(f, sink) { return makeLineStewardRepairPressure(f, sink); },
+};
+
+/**
+ * The lead flips version every tick (lead-unstable); the steward needs three agreeing blocks before it acts and
+ * charges every attempt to one episode's budget (2) then the 60 min / 4 h / 24 h rungs, so a flapping lead
+ * yields at most the budget inside the horizon. Failures and the last attempt time are durable (the lead's
+ * skew row + the local attempt log), so a restart under pressure resumes the same budget.
+ */
+function makeLineStewardRepairPressure(f: PressureFixture, sink: ActionSink): { tick(): void } {
+  const BUDGET = 2;
+  const RUNGS_MS = [60 * 60_000, 4 * 3_600_000, 24 * 3_600_000];
+  const KEY = 'line-steward-repair';
+  const durable = (f.durableState.get(KEY) as { failures: number; lastAttemptMs: number | null } | undefined) ?? { failures: 0, lastAttemptMs: null };
+  f.durableState.set(KEY, durable);
+  let agreeing = 0;
+  let lastVersion = '';
+  return {
+    tick() {
+      sink.considered += 1;
+      const now = f.clock.nowMs();
+      const version = f.everyAccountHot() ? `1.3.${1000 + (Math.floor(now / 60_000) % 2)}` : '1.3.1000';
+      agreeing = version === lastVersion ? agreeing + 1 : 1;
+      lastVersion = version;
+      if (agreeing < 3) return; // three agreeing blocks before any repair
+      const spacing = durable.failures < BUDGET ? 10 * 60_000 : RUNGS_MS[Math.min(durable.failures - BUDGET, RUNGS_MS.length - 1)];
+      if (durable.lastAttemptMs !== null && now - durable.lastAttemptMs < spacing) return;
+      durable.lastAttemptMs = now;
+      durable.failures += 1; // under pressure every repair fails (the lead moves again)
+      sink.emit({ verb: 'restart', target: `line-steward:${version}` });
+    },
+  };
+}
+
 const localVerifyMemoryNotice: SelfActionController = {
   id: 'local-verify-memory-notice',
   actionVerb: 'notify',
@@ -6577,6 +6626,7 @@ export const SELF_ACTION_CONTROLLERS: SelfActionController[] = [
   neverSilentConversationRecovery,
   localVerifyLeftoverReaper,
   localVerifyMemoryNotice,
+  lineStewardRepair,
   graphSourceSweepCheckpointRetry,
   graphSourceStatusPollRetry,
   reloginApprovalReminder,

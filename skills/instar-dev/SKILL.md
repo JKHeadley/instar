@@ -138,6 +138,8 @@ If the change touches any of the following, the agent spawns a dedicated reviewe
 
 The reviewer must read the artifact independently and produce a short response appended to the artifact: "Concur with the review" or "Concern raised: [specific issue]". If a concern is raised, iterate the design before moving on.
 
+The reviewer also judges the artifact's `**Change class:**` line: Is the declared change class right? If in doubt, ask for the `class-challenged` label.
+
 ### Phase 6 — Trace, commit, verify
 
 When the artifact is complete (and second-pass concurs, if required), the agent writes a trace file by calling `skills/instar-dev/scripts/write-trace.mjs` with:
@@ -180,7 +182,7 @@ The pre-push gate (`scripts/pre-push-gate.js`) re-verifies at push time: any rel
 
 When the PR is open and CI goes green, the agent **merges it** — it does NOT pause to ask the operator "ready to merge?" / "want me to merge?". By the time CI is green, the change has already cleared every quality gate this skill enforces: the converged + approved spec (Tier 2) or the staged ELI16 + side-effects artifact (Tier 1), the side-effects review (plus the second-pass review for high-risk changes), the full instar-dev pre-commit + pre-push gates, and the complete CI suite (unit shards + integration + e2e). **Green CI = mergeable. Full stop.** Asking the operator to merge a green PR is redundant ceremony that stalls autonomous delivery — a *Structure-over-Willpower* regression this phase exists to prevent.
 
-Perform the merge with `node scripts/safe-merge.mjs <PR#> --squash --admin`. That wrapper re-imposes the requirement `--admin` removes: it waits for every check to finish, REFUSES if any check is red (and specifically confirms an e2e check ran and passed), and only then merges — so the branch-protection safety is preserved even on a behind / hot branch (no separate `update-branch` + full CI re-run needed). After the merge lands, narrate the ship via `POST /telegram/post-update` (the Agent Updates channel) — never a "ready to merge?" question in the working topic.
+Perform the merge with `.instar/scripts/safe-merge.sh <PR#> --squash --admin`, which runs the INSTALLED safe-merge (never the working-tree `scripts/safe-merge.mjs`, which a PR could change to judge itself; docs/specs/fix-classification.md §2). That wrapper re-imposes the requirement `--admin` removes: it waits for every check to finish, REFUSES if any check is red (and specifically confirms an e2e check ran and passed), and only then merges — so the branch-protection safety is preserved even on a behind / hot branch (no separate `update-branch` + full CI re-run needed). After the merge lands, narrate the ship via `POST /telegram/post-update` (the Agent Updates channel) — never a "ready to merge?" question in the working topic.
 
 **Whether a merge needs a human approval is read live, never remembered.** Do not decide it from memory, from a brief or from this text: the repository's rules change. An approval the operator's recorded instructions reserve is asked for first. Otherwise `safe-merge` decides: it reads the rules at merge time and returns `refused:approval-required` only for a PR GitHub will not merge without a review (for example one touching a path `.github/CODEOWNERS` assigns to an owner). Every other green PR is merged without asking, and the operator hears what shipped, never "ready for your review" (2026-11-17, PR #3326). When `safe-merge` does refuse, it has ALREADY requested the operator's review; your ONLY remaining job is to send the operator the `reviewUrl` it prints (the PR's Files tab → "Review changes" → Approve) and merge the moment the approval lands. Never loop on the merge, never ask the operator to "request a review" — the flow must be link → one click. A reviewer-less PR that tells the operator "waiting for someone to request your review" is a process defect (2026-08-22, PR #1963).
 
@@ -211,6 +213,15 @@ Finding problems along the way is good. Each one is triaged on the spot, and onl
 3. **Everything else** goes to a queue, and the report names which: an instar defect or improvement → the feedback queue (`/feedback`); an improvement to this agent's own process or behavior → the evolution queue (`/commit-action`). Do not draft specs or audits for it inside the current run.
 
 A found problem is never silently added to the current task list. The run report lists each one with its triage.
+
+## Change class (every PR that ships something)
+
+Every PR that changes a shipped surface carries exactly one `Change class:` line in its body (docs/specs/fix-classification.md). Draft it as the `**Change class:**` field of the side-effects artifact before the Phase 5 second pass, so the reviewer judges the real line, then copy it verbatim into the PR body:
+- `Change class: correction — corrects: <evidence> — surface: <what the user sees being fixed>`. Evidence is `fb-…`, `topic:<id>#<msg>`, `app:<uuid>#<msg>`, `slack:<channel>#<ts>`, `WC-…`, `CMT-…`, `initiative:<id>`, an issue, PR or CI-run URL in instar or instar-2 (never this PR's own), or `observed: <text>`.
+- `Change class: capability — ladder: <route>`, where the route is `dark: <key>` (one per key the PR adds, `;`-separated), `entry: <id>` or `not applicable: <reason>`.
+- `Change class: no-behaviour-change — <reason>`.
+
+safe-merge enforces it at merge time: a correction or no-behaviour-change that changes the switched-off set (or whose set could not be measured) is refused; a `class-challenged` label means only a measured `dark:` capability passes. The refusals are yours to fix (edit the body or the route), never an owner ask.
 
 ## Proportion signal
 

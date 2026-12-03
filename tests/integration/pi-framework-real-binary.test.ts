@@ -26,7 +26,8 @@ import { buildHeadlessLaunch } from '../../src/core/frameworkSessionLaunch.js';
 import { detectPiPath } from '../../src/core/Config.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 
-const PI_BIN = process.env.PI_TEST_BIN ?? detectPiPath();
+// Opt-in: PI_TEST_BIN=<path>, or RUN_LIVE_CLI_TESTS=1 to use the installed CLI.
+const PI_BIN = process.env.PI_TEST_BIN ?? (process.env.RUN_LIVE_CLI_TESTS === '1' ? detectPiPath() : null);
 const tmuxOk = spawnSync('tmux', ['-V'], { stdio: 'ignore' }).status === 0;
 const FIXTURE_DIR = path.resolve(__dirname, '../fixtures/pi-mock-provider');
 const MOCK_PORT = 18931; // off the fixture default to avoid clashing with a dev-run mock

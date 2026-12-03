@@ -34,6 +34,18 @@ export const PROJECT_STATE_WORDS: Record<ProjectState, string> = {
   unknown: 'Not known yet',
 };
 
+/**
+ * Project Momentum's wait facet as a person reads it (docs/specs/project-momentum-s12-states.md §1). A check that
+ * recorded a facet says `moving`, but the row never calls it progress: these words replace "Moving".
+ */
+export type ProjectWaitFacet = 'all-held' | 'owner' | 'fix-in-progress';
+export const WAIT_FACET_WORDS: Record<ProjectWaitFacet, string> = {
+  'all-held': 'All steps waiting',
+  'fix-in-progress': 'Held: fix in progress',
+  owner: 'Waiting on you',
+};
+const isWaitFacet = (v: unknown): v is ProjectWaitFacet => v === 'all-held' || v === 'owner' || v === 'fix-in-progress';
+
 /** Pinned order: what needs the person first, finished last. */
 const STATE_ORDER: ProjectState[] = ['waiting-on-you', 'stopped-retrying', 'stalled', 'drifting', 'claims-done', 'moving', 'quiet', 'unknown', 'paused', 'done'];
 
@@ -53,6 +65,8 @@ export interface CosProjectRow {
   checkRequested?: boolean;
   // ── project-state-quiet-stalled (optional: an older loop leaves them out, and the row keeps the old "Not known yet") ──
   lastProgressAt?: string | null; lastEvidenceChangeAt?: string | null; lastCheckUnreadable?: boolean; cadenceHours?: number;
+  /** s12 §1 (optional: an older loop leaves it out): the Momentum wait facet the newest check recorded. */
+  lastWaitFacet?: string | null;
 }
 
 /** One done item as the row shows it (§3.1.3). */
@@ -68,6 +82,8 @@ export interface ProjectRow {
   key: string; title: string; goal: string; state: ProjectState; stateWords: string; lastCheckAt: string | null;
   /** For "quiet" and "stalled": the last time anything was seen happening (evidence changed, or progress), ISO. Null otherwise. */
   stateSince: string | null;
+  /** s12 §1: the Momentum wait facet behind a `moving` state ("all steps waiting"), or null. Never progress. */
+  waitFacet: ProjectWaitFacet | null;
   /** Project apps (docs/specs/project-apps.md §3.3): present only when the feature is on. */
   apps?: unknown[]; offers?: unknown[]; answers?: unknown[]; addable?: unknown[];
   /** When paused: the owner's own words and when (shown under the state), and where the tap was made. */
@@ -170,6 +186,8 @@ export function dayWords(iso: string, now: number, timeZone?: string): string {
  */
 export function settleState(r: CosProjectRow, base: ProjectState, items: ProjectDoneItem[], ctx: ProjectsContext): { state: ProjectState; stateWords: string; stateSince: string | null } {
   const since = [r.lastEvidenceChangeAt, r.lastProgressAt].filter((x): x is string => typeof x === 'string' && x.length > 0).sort().pop() ?? null;
+  // s12 §1: a `moving` check that recorded a wait facet is rendered as the facet, never as progress.
+  if (base === 'moving' && isWaitFacet(r.lastWaitFacet)) return { state: base, stateWords: WAIT_FACET_WORDS[r.lastWaitFacet], stateSince: null };
   if (base === 'stalled') return { state: base, stateWords: since ? `Stalled since ${dayWords(since, ctx.now, ctx.timeZone)}` : PROJECT_STATE_WORDS.stalled, stateSince: since };
   if (base !== 'unknown') return { state: base, stateWords: PROJECT_STATE_WORDS[base], stateSince: null };
   // An older loop does not send what settles it: keep the old words rather than guess.
@@ -313,6 +331,7 @@ export function composeProjects(cos: CosProjectRow[] | null | 'failed', board: {
     const cards = byKey.get(r.conversationKey) ?? [];
     return {
       key: r.conversationKey, title: r.title, goal: r.goal, state, stateWords, stateSince, lastCheckAt: r.lastCheckAt,
+      waitFacet: state === 'moving' && isWaitFacet(r.lastWaitFacet) ? r.lastWaitFacet : null,
       paused: state === 'paused' && r.pausedBy ? { at: r.pausedBy.at, quote: r.pausedBy.quote, via: r.pausedBy.messageRef.startsWith(APP_REF) ? 'app' as const : 'telegram' as const } : null,
       why: state === 'unknown' && r.lastNote ? shortNote(r.lastNote) : null,
       // `met` stays the count of passing items: an owner's check is shown in `checkedByYou`, never as a pass.

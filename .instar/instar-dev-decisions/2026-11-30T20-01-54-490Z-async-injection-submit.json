@@ -1,0 +1,159 @@
+{
+  "ts": "2026-11-30T20:01:54.490Z",
+  "slug": "async-injection-submit",
+  "headCommit": "6f631bfb1a0a96203ebf9399a6c721b2db1df5a6",
+  "suggestedTier": 2,
+  "declaredTier": 2,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "new capability: new exported class / subsystem added"
+  ],
+  "belowFloor": false,
+  "files": 7,
+  "loc": 1064,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/server.ts",
+      "src/core/InjectionSequencer.ts",
+      "src/core/SessionManager.ts",
+      "src/core/StuckInputSentinel.ts",
+      "src/core/TrackedPhysicalEffectDispatcher.ts",
+      "src/core/preparedDeliveryOrder.ts",
+      "src/messaging/messageDeliveryTmuxOps.ts"
+    ],
+    "addedLines": 906,
+    "deletedLines": 158
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "At the risk floor: new exported class (InjectionSequencer) on the session-delivery hot path, replacing an implicit global lock; a revert undoes it but a defect would merge or drop user messages, so the full Tier-2 chain ran (converged spec, 6 rounds, Codex each round, fresh reviewer on the exact tree). No Stage-B certified file is changed.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-11-30T19-59-49-006Z-async-injection-submit-b8b55bb5.json",
+      "hash": "dcc7c574c334303bda57b8569e365fa21175f135",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/async-injection-submit.md",
+      "hash": "a6efbc482d43a597cafbabacd06b5e044e6c323f",
+      "stagedHash": "a6efbc482d43a597cafbabacd06b5e044e6c323f"
+    },
+    "spec": {
+      "path": "docs/specs/async-injection-submit.md",
+      "hash": "c64bd6f592e4723b8f5c23ae2b5356a41aad8183",
+      "stagedHash": "c64bd6f592e4723b8f5c23ae2b5356a41aad8183",
+      "staged": true,
+      "convergenceReport": {
+        "path": "docs/specs/reports/async-injection-submit-convergence.md",
+        "stagedHash": "c9b87bb6711710b57e4275c6ce0153d4f1919abc"
+      }
+    },
+    "template": "a33b7e354c2b936bb350305efddc4de1f6e1d658",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 1355
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 1229
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 405
+      },
+      "4. Signal vs authority compliance": {
+        "present": true,
+        "chars": 407
+      },
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 408
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 1306
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 571
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 403
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 168
+      },
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 37
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 41
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 1796
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/commands/server.ts",
+        "added": 13,
+        "deleted": 4,
+        "baseBlob": "6b225879c3aaa5ac903383d5dcdb3ea30a3ff922",
+        "stagedBlob": "382c6a834b33ba8389387c157f0991e0378e6105"
+      },
+      {
+        "path": "src/core/InjectionSequencer.ts",
+        "added": 221,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "47a3c1c21affc1e03a0b8af4f799516cfe17c6e3"
+      },
+      {
+        "path": "src/core/SessionManager.ts",
+        "added": 469,
+        "deleted": 117,
+        "baseBlob": "4ebe8aba89a5f3c008fc25637c99638a4b20eb78",
+        "stagedBlob": "f57a32a479c16de7205a30371a60f2057037f80e"
+      },
+      {
+        "path": "src/core/StuckInputSentinel.ts",
+        "added": 8,
+        "deleted": 0,
+        "baseBlob": "be5c10054d5297118d4861af431a7690aa99e546",
+        "stagedBlob": "5630e2b9fbfa4912ca93594b5fefc42a7360f49c"
+      },
+      {
+        "path": "src/core/TrackedPhysicalEffectDispatcher.ts",
+        "added": 138,
+        "deleted": 27,
+        "baseBlob": "646a4e7782c5f4baa915f1c8bc251af96fa684f8",
+        "stagedBlob": "8160039dcbd3c33ee82164474f2b0fb71dcc4996"
+      },
+      {
+        "path": "src/core/preparedDeliveryOrder.ts",
+        "added": 37,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "9851d811596b178eb2480b43bd38b1d4ac658564"
+      },
+      {
+        "path": "src/messaging/messageDeliveryTmuxOps.ts",
+        "added": 20,
+        "deleted": 10,
+        "baseBlob": "87b4e82a3263dc55b1dccff1441062ff36efef54",
+        "stagedBlob": "6057731e2da9e0c7998fc28b53072cfdce2364e6"
+      }
+    ]
+  }
+}

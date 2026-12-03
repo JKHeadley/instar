@@ -148,9 +148,25 @@ export function principalWords(p) {
 /** `by` from cardJson: { kind: 'person', name, proof } or { kind: 'agent' | 'session' }. */
 export function byWords(by) {
   if (!isObj(by)) return 'someone unknown';
-  if (by.kind === 'person') return `${by.name || 'a person'}${by.proof ? `, proved by ${by.proof === 'phone' ? 'their phone' : 'the console PIN'}` : ''}`;
+  if (by.kind === 'person') {
+    const proof = { phone: 'their phone', 'console PIN': 'the console PIN', 'their own request': 'their own request' }[by.proof];
+    return `${by.name || 'a person'}${typeof proof === 'string' ? `, proved by ${proof}` : ''}`;
+  }
   if (by.kind === 'session') return 'the agent (in the card’s conversation)';
   return 'the agent';
+}
+
+export function approvalWords(card) {
+  if (card.approved && card.approvedBy?.source === 'requester-message') {
+    return `Approved by ${card.approvedBy.by?.name || 'the owner'}’s original request`;
+  }
+  if (card.approved) return card.approvedBy?.by ? `Approved by ${byWords(card.approvedBy.by)}` : 'Approved';
+  if (card.withdrawn) return 'Approval withdrawn';
+  if (card.approvalRequired) return 'Needs your approval';
+  if (card.policy === 'outward-only' && card.outward === false && card.carrier === 'agent') {
+    return 'No approval required under the board’s internal-work policy';
+  }
+  return 'No approval required';
 }
 
 const TAP_WORDS = {
@@ -548,6 +564,12 @@ export function workBoardNeedRows(wb) {
     serverOwned: c.serverOwned === true,
     createdAt: typeof c.createdAt === 'string' ? c.createdAt : '',
     cardId: c.id,
+    // The Chief of Staff wait card's stored wait kind (needs-you-owner-source-adapters §6): `confirm` is not an owner ask.
+    ...(c.serverOwned === true && (c.waitKind === 'confirm' || c.waitKind === 'answer') ? { waitKind: c.waitKind } : {}),
+    // Its open wait episode (data, never shown): one row per card only for the same episode (§6).
+    ...(c.serverOwned === true && typeof c.waitEpisode === 'string' && /^[0-9a-f]{16}$/.test(c.waitEpisode) ? { waitEpisode: c.waitEpisode } : {}),
+    // An open question on the card (data): a wait card with one is never hidden as a confirm (§6).
+    ...(c.question ? { hasQuestion: true } : {}),
     ...(c.ownerAction === false || c.agentInternal === true ? { ownerAction: false } : {}),
   }));
   // Internal policy-blocked work is diagnostic data, never an owner request. Genuine asks are in the waiting lane.

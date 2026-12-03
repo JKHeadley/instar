@@ -105,6 +105,8 @@ interface IntegrationContext {
   server: ThreadlineMCPServer;
   client: Client;
   close: () => Promise<void>;
+  /** The params of the most recent deps.sendMessage call (StandingPeerSend: the dispatch discriminator). */
+  lastSendParams: () => Record<string, unknown> | null;
 }
 
 async function createIntegrationContext(
@@ -135,6 +137,7 @@ async function createIntegrationContext(
   const trustManager = new AgentTrustManager({ stateDir });
 
   let threadCounter = 1;
+  let lastSendParams: Record<string, unknown> | null = null;
 
   const deps: ThreadlineMCPDeps = {
     discovery,
@@ -142,6 +145,7 @@ async function createIntegrationContext(
     trustManager,
     auth,
     sendMessage: async (params) => {
+      lastSendParams = { ...params } as Record<string, unknown>;
       const threadId = params.threadId || `thread-${threadCounter++}`;
       const msgId = messageStore.addMessage(threadId, 'local-agent', params.message);
 
@@ -205,6 +209,7 @@ async function createIntegrationContext(
   ]);
 
   return {
+    lastSendParams: () => lastSendParams,
     stateDir,
     projectDir,
     auth,
@@ -610,5 +615,20 @@ describe('ThreadlineMCP Integration', () => {
       const historyTool = tools.tools.find(t => t.name === 'threadline_history');
       expect(historyTool!.inputSchema.required).toContain('threadId');
     });
+  });
+});
+
+describe('threadline_send carries the standing discriminator (StandingPeerSend)', () => {
+  it('passes dispatch: standing to the send when asked, and nothing otherwise', async () => {
+    const ctx = await createIntegrationContext();
+    try {
+      const fp = '0123456789abcdef0123456789abcdef';
+      await ctx.client.callTool({ name: 'threadline_send', arguments: { agentId: fp, message: 'hello', threadId: 't-fixture', dispatch: 'standing' } });
+      expect(ctx.lastSendParams()).toMatchObject({ targetAgent: fp, dispatch: 'standing' });
+      await ctx.client.callTool({ name: 'threadline_send', arguments: { agentId: fp, message: 'hello' } });
+      expect(ctx.lastSendParams()?.dispatch).toBeUndefined();
+    } finally {
+      await ctx.close();
+    }
   });
 });
