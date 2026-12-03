@@ -1718,6 +1718,8 @@ export interface FeedbackConfig {
   version?: string;
   /** Shared secret for HMAC-SHA256 request signing. Generated during init. */
   sharedSecret?: string;
+  /** A throwaway agent (temp folder, recorded expiry, .instar/test-deploys/) keeps feedback off unless this is true. */
+  allowOnThrowawayAgent?: boolean;
 }
 
 export interface UpdateInfo {
@@ -3939,6 +3941,8 @@ export interface InstarConfig {
     enabled?: boolean;
     /** Enables the read-only project binding batch preview. Defaults off. */
     bindingBatchPreview?: boolean;
+    /** Project roster daily record (docs/specs/project-roster-shadow-inventory.md). Signal only; read live. Defaults off. */
+    rosterInventoryJournal?: boolean;
     displayName?: string;
     tickMinutes?: number;
     defaultCadenceHours?: number;
@@ -4280,7 +4284,7 @@ export interface InstarConfig {
    * Maintenance jobs config (docs/specs/DOORWAY-MODEL-KNOWLEDGE-REGISTRY-SPEC.md §D6).
    * `doorwayScan` tunes the recurring doorway-scan job. NOTE `enabled` is DELIBERATELY
    * omitted from the seeded defaults and default-absent: whether the scan RUNS is governed
-   * by the job-manifest `enabled` flag (seeded false); `maintenance.doorwayScan.enabled` is a
+   * by the job-manifest `enabled` flag (seeded true); `maintenance.doorwayScan.enabled` is a
    * master kill-switch with DENY-WINS semantics (the scan runs iff the job manifest is enabled
    * AND `config.enabled !== false`). A seeded `false` would make `false !== false` false and
    * permanently block the scan even after the job is enabled — the round-2/round-5 bug — so the
@@ -4352,6 +4356,8 @@ export interface InstarConfig {
        * `maxStoreBytes` (default 20 GiB, read live) is the agent-wide admission cap.
        */
       media?: { enabled?: boolean; maxStoreBytes?: number };
+      /** Owner-only local App attachment browse. Requires an explicit opt-in and native media. */
+      attachmentBrowse?: { enabled?: boolean };
       /**
        * Unread counts, read reports and the app badge (docs/specs/mobile-unread-messages.md).
        * `enabled` omitted ⇒ true wherever native conversations are on; `false` turns unread off alone. Read live.

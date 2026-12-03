@@ -1,0 +1,172 @@
+{
+  "ts": "2026-12-02T21:06:43.818Z",
+  "slug": "emergency-stop-model-intent",
+  "headCommit": "8505e09fbc02189d8d37c76ff3e76fad5c973975",
+  "suggestedTier": 2,
+  "declaredTier": 2,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "safety-invariant proximity: src/messaging/TelegramAdapter.ts matches Telegram adapter",
+    "new capability: new exported class / subsystem added"
+  ],
+  "belowFloor": false,
+  "files": 10,
+  "loc": 1149,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/server.ts",
+      "src/core/MessageSentinel.ts",
+      "src/core/emergencyStopJudge.ts",
+      "src/lifeline/MessageQueue.ts",
+      "src/lifeline/TelegramLifeline.ts",
+      "src/messaging/EmergencyStopOutcomeStore.ts",
+      "src/messaging/TelegramAdapter.ts",
+      "src/messaging/shared/emergencyStopUserMessage.ts",
+      "src/monitoring/EmergencyStopDegradationReporter.ts",
+      "src/server/routes.ts"
+    ],
+    "addedLines": 947,
+    "deletedLines": 202
+  },
+  "causalAutopsy": null,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "A verified inbound user request authorizes one synchronous stop of its captured session. Retries consult the saved outcome and never call the stop handler. The receipt path does not run a self-triggered loop.",
+    "prNumber": 4206,
+    "component": "TelegramEmergencyStop"
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Emergency stop acts on a live session and needs independent review of authority and durable local replay.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-02T20-20-41-741Z-emergency-stop-model-intent-67b8087d.json",
+      "hash": "1b6cb1bfc83f74ff03f9c04735f6cd514eae92a0",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/emergency-stop-model-intent.md",
+      "hash": "f1fab5a7aa277227fdfd5fe3cf015f5c31db2633",
+      "stagedHash": "f1fab5a7aa277227fdfd5fe3cf015f5c31db2633"
+    },
+    "spec": {
+      "path": "docs/specs/emergency-stop-model-intent.md",
+      "hash": "9dd77ea6c587f5cb266b737c3c18d24a77805c1e",
+      "stagedHash": "9dd77ea6c587f5cb266b737c3c18d24a77805c1e",
+      "staged": true,
+      "convergenceReport": {
+        "path": "docs/specs/reports/emergency-stop-model-intent-convergence.md",
+        "stagedHash": "67f5705f57eac61ae955fdbf87498b87c9275e9c"
+      }
+    },
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 183
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 237
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 207
+      },
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": {
+        "present": true,
+        "chars": 382
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 211
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 495
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 216
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/commands/server.ts",
+        "added": 13,
+        "deleted": 10,
+        "baseBlob": "45063088b5a1d9940b25620bb74579d6cd1fed03",
+        "stagedBlob": "5e5adbf02d8f57adb9a311fbdd35c574f30e10a2"
+      },
+      {
+        "path": "src/core/MessageSentinel.ts",
+        "added": 100,
+        "deleted": 12,
+        "baseBlob": "7d03c83c35ce9556b3b6dc8918bc30df3bedd3da",
+        "stagedBlob": "14fdd92de6f0cea49219fefe4a2d1f5176e06ff5"
+      },
+      {
+        "path": "src/core/emergencyStopJudge.ts",
+        "added": 17,
+        "deleted": 3,
+        "baseBlob": "4493e0211be26207a808a8f05601faf65488b8f4",
+        "stagedBlob": "a73ba35a6596b77ea16e205ed7fd4d2e6148f1c9"
+      },
+      {
+        "path": "src/lifeline/MessageQueue.ts",
+        "added": 18,
+        "deleted": 4,
+        "baseBlob": "730581201fe9104656ed4c148e460694d43098f4",
+        "stagedBlob": "590b58d9799e3e204955fd0f4afc05ad62680b66"
+      },
+      {
+        "path": "src/lifeline/TelegramLifeline.ts",
+        "added": 26,
+        "deleted": 10,
+        "baseBlob": "731b90980f1cf1e745e4b653f841a4edf31e4eec",
+        "stagedBlob": "efc0e1cc727e7d5bbb9ffb80097cf3478de555ba"
+      },
+      {
+        "path": "src/messaging/EmergencyStopOutcomeStore.ts",
+        "added": 213,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "2f6f13626a4931c7bd063b24a868a19c2b2ba526"
+      },
+      {
+        "path": "src/messaging/TelegramAdapter.ts",
+        "added": 231,
+        "deleted": 68,
+        "baseBlob": "c6861eb211343b5f2583a88da917b8d289cd7910",
+        "stagedBlob": "b4d5fc871c3c90a5b5d572937d88a88e841a4653"
+      },
+      {
+        "path": "src/messaging/shared/emergencyStopUserMessage.ts",
+        "added": 0,
+        "deleted": 2,
+        "baseBlob": "d6381e7a62cde1ed6e8195658a938fa9262e1397",
+        "stagedBlob": "f162cd08fb9dd9ad31221d8e59713fa1bb20aaef"
+      },
+      {
+        "path": "src/monitoring/EmergencyStopDegradationReporter.ts",
+        "added": 21,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "b37cb25fe5183d8701d6aece21e0af66d1fe990a"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 308,
+        "deleted": 93,
+        "baseBlob": "6a3f319ee81fe4fca7eaf90a3ceaddcc3f6a765d",
+        "stagedBlob": "0f35e66823189341710b0ad44452c0c07e48545a"
+      }
+    ]
+  }
+}

@@ -1,0 +1,97 @@
+{
+  "ts": "2026-12-01T23:01:07.092Z",
+  "slug": "project-momentum-s9-replay",
+  "headCommit": "b23a94de391f5c68d0ceb90be9f355059c33e22e",
+  "suggestedTier": 1,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 2,
+  "loc": 16,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/server.ts",
+      "src/monitoring/hookEventConsumers.ts"
+    ],
+    "addedLines": 13,
+    "deletedLines": 3
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Route the existing listener and store registration through their standard wiring patterns. This changes no event authority or data format.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-01T22-59-49-847Z-project-momentum-s9-replay-89d52f16.json",
+      "hash": "8aa280700a31269b9c16206bfbd87e49e91fb172",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/project-momentum-s9-replay.md",
+      "hash": "d2b54759859348680d32af23e3a1a34d215c578a",
+      "stagedHash": "d2b54759859348680d32af23e3a1a34d215c578a"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 515
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 402
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 308
+      },
+      "4. Signal vs authority compliance": {
+        "present": true,
+        "chars": 182
+      },
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": {
+        "present": true,
+        "chars": 649
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 222
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 413
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 258
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 8474
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/commands/server.ts",
+        "added": 5,
+        "deleted": 3,
+        "baseBlob": "5eefd7cd46ee345d74be3ef2f8503b88759ba1fc",
+        "stagedBlob": "0c72f670731616d2e5563165e2b2f32a488edebe"
+      },
+      {
+        "path": "src/monitoring/hookEventConsumers.ts",
+        "added": 8,
+        "deleted": 0,
+        "baseBlob": "c37b71f164fa0db582ea72f659cfcf128427d2f8",
+        "stagedBlob": "1a4aef42fa3becf437e03ed660106f4b7ad73a6e"
+      }
+    ]
+  }
+}

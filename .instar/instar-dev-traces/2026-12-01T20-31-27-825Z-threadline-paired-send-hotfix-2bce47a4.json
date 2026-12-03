@@ -1,0 +1,44 @@
+{
+  "version": 3,
+  "slug": "threadline-paired-send-hotfix",
+  "sessionId": "fe25d1c8-71c3-4f02-9153-a3154ca280b7",
+  "timestamp": "2026-12-01T20:31:27.825Z",
+  "artifactPath": "upgrades/side-effects/threadline-paired-send-hotfix.md",
+  "artifactSha256": "6076b2fbd07fe63f64d92329f913928f80157847a254fdb8772e0c377c82068b",
+  "specPath": "docs/specs/threadline-paired-send-hotfix.md",
+  "coveredFiles": [
+    "docs/specs/reports/threadline-paired-send-hotfix-convergence.md",
+    "docs/specs/threadline-paired-send-hotfix.eli16.md",
+    "docs/specs/threadline-paired-send-hotfix.md",
+    "src/commands/server.ts",
+    "src/core/trustJourney/TrustJourneyRuntime.ts",
+    "src/data/awareness/threadline-paired-send-hotfix.md",
+    "src/data/effect-kinds.ts",
+    "src/server/AgentServer.ts",
+    "src/server/routes.ts",
+    "src/threadline/StandingPeerSend.ts",
+    "src/threadline/ThreadlineMCPServer.ts",
+    "src/threadline/client/ThreadlineClient.ts",
+    "src/threadline/mcp-http-client.ts",
+    "tests/e2e/threadline-verified-pairing-alive.test.ts",
+    "tests/integration/threadline-standing-send-routes.test.ts",
+    "tests/integration/threadline/ThreadlineMCP.test.ts",
+    "tests/integration/trust-governed-effects-routes.test.ts",
+    "tests/unit/threadline-standing-peer-send.test.ts",
+    "tests/unit/trust-journey-corrupt-state.test.ts",
+    "upgrades/next/threadline-paired-send-hotfix.md",
+    "upgrades/side-effects/threadline-paired-send-hotfix.md"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "The change adds an opt-in outbound authority route and a bounded one-use admission store. Existing dispatch and governance remain the boundary.",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "toolchain": {
+    "convergence": {
+      "reportPath": "docs/specs/reports/threadline-paired-send-hotfix-convergence.md",
+      "iterations": 3,
+      "verified": true
+    }
+  }
+}

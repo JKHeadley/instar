@@ -33,6 +33,8 @@ const CHAT_SENDERS: Record<string, (c: ThreadlineClient, fp: string) => unknown>
   sendAuto: (c, fp) => c.sendAuto(fp, 'hi'),
   sendAutoWithThread: (c, fp) => c.sendAutoWithThread(fp, 'hi'),
 };
+/** Chat senders whose caller already validated the pin and explicit thread. */
+const PINNED_CHAT_SENDERS = new Set(['sendOrdinaryToPinned']);
 const NOT_CHAT: Record<string, string> = {
   sendAck: 'typed ack: a delivery receipt, stays plaintext by design',
   sendKindedAck: 'typed ack: a receipt, encrypted to a pinned peer; never chat (a2a-required-acknowledgment D1)',
@@ -68,7 +70,7 @@ describe('no plaintext chat to an enforce-mode invite peer, by any public send m
 
   it('every send* method on the prototype is classified', () => {
     const names = Object.getOwnPropertyNames(ThreadlineClient.prototype).filter((n) => /^send/.test(n));
-    const unclassified = names.filter((n) => !(n in CHAT_SENDERS) && !(n in NOT_CHAT) && !PRIVATE.has(n));
+    const unclassified = names.filter((n) => !(n in CHAT_SENDERS) && !PINNED_CHAT_SENDERS.has(n) && !(n in NOT_CHAT) && !PRIVATE.has(n));
     expect(unclassified).toEqual([]);
     // Control: the enumeration actually sees the methods (a broken filter would pass vacuously).
     expect(names).toEqual(expect.arrayContaining(['send', 'sendPlaintext', 'sendAuto', 'sendAck']));
@@ -83,6 +85,24 @@ describe('no plaintext chat to an enforce-mode invite peer, by any public send m
       expect(encrypted[encrypted.length - 1].pk.equals(peer.key), name).toBe(true);
     }
     expect(wire.filter((e) => isPlaintext(e) && plaintextType(e) === 'chat')).toEqual([]);
+  });
+
+  it('standing chat encrypts to the explicit pin and thread without resolving a directory key', () => {
+    client.setEncryptToResolver(() => { throw new Error('a standing send must use its supplied pin'); });
+    const result = client.sendOrdinaryToPinned(peer.fp, peer.key.toString('hex'), 'standing message', 'thread-explicit');
+    expect(result.threadId).toBe('thread-explicit');
+    expect(encrypted).toHaveLength(1);
+    expect(encrypted[0].pk.equals(peer.key)).toBe(true);
+    expect(wire).toHaveLength(1);
+    expect(isPlaintext(wire[0])).toBe(false);
+    expect(wire[0].threadId).toBe('thread-explicit');
+  });
+
+  it('standing chat refuses a changed key or an absent explicit thread before sending', () => {
+    expect(() => client.sendOrdinaryToPinned(peer.fp, keyFor().key.toString('hex'), 'hi', 'thread-explicit')).toThrow('Pinned identity key');
+    expect(() => client.sendOrdinaryToPinned(peer.fp, peer.key.toString('hex'), 'hi', '')).toThrow('explicit thread');
+    expect(encrypted).toEqual([]);
+    expect(wire).toEqual([]);
   });
 
   it('a redrive-style sendPlaintext nudge becomes an encrypted nudge (content and thread kept)', () => {
