@@ -1,0 +1,108 @@
+{
+  "ts": "2026-12-02T05:13:17.064Z",
+  "slug": "linux-same-tick-config-review",
+  "headCommit": "b9148305e42a8b5a64ca85c20dfab833263e837c",
+  "suggestedTier": 1,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 2,
+  "loc": 36,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/core/CoherenceGate.ts",
+      "src/scheduler/JobScheduler.ts"
+    ],
+    "addedLines": 23,
+    "deletedLines": 13
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Two reversible runtime cache and retry corrections. Same-tick growth triggers existing review, confers no new authority, and can reset only once per retry chain.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-02T05-12-47-922Z-linux-same-tick-config-review-f6669d07.json",
+      "hash": "0529ed24757a39ed387f4ec9c2170df2d653d2d0",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/linux-same-tick-config-review.md",
+      "hash": "760a9433b5f5f11d787ab0974025846f5ace83e5",
+      "stagedHash": "760a9433b5f5f11d787ab0974025846f5ace83e5"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 132
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 190
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 121
+      },
+      "4. Signal vs authority compliance": {
+        "present": true,
+        "chars": 166
+      },
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 119
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 215
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 106
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 104
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 100
+      },
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 82
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 107
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 214
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/core/CoherenceGate.ts",
+        "added": 17,
+        "deleted": 7,
+        "baseBlob": "9a85a44c32d1550b844b95c037fc2303b209eafe",
+        "stagedBlob": "1a16169c11cfa8448f10b37c6fc8b272a78f39f8"
+      },
+      {
+        "path": "src/scheduler/JobScheduler.ts",
+        "added": 6,
+        "deleted": 6,
+        "baseBlob": "2c20cc52b2c2568605272fba66a64195faa59bca",
+        "stagedBlob": "930d3452727897196c79a843ca1025f8d4111e42"
+      }
+    ]
+  }
+}

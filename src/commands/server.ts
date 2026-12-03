@@ -1489,6 +1489,9 @@ let _transcriptCopyIngest: ((sender: string, entries: Array<{ data: Record<strin
 /** Project Momentum: the transcript checkpoint source (for stop-record references) and the freshness getter the Chief of Staff gate reads. */
 let _transcriptCheckpointSource: { state(sessionId: string): { seq: number; toOffset: number } | null } | null = null;
 let _projectMomentumFreshAt: ((key: string) => number | null) | null = null;
+/** Project Momentum S12 (docs/specs/project-momentum-s12-states.md §1, §7): the wait facet and the repeat-wake floor the Chief of Staff loop reads. */
+let _projectMomentumFacet: ((key: string) => import('../core/ChiefOfStaffLoop.js').MomentumFacetInput | null) | null = null;
+let _projectMomentumPacing: ((key: string) => import('../core/ChiefOfStaffLoop.js').MomentumEnrollment) | null = null;
 let _projectMomentumApplyWake: ((key: string, plan: import('../core/MomentumStopgapBridge.js').WakeRequestPlan) => { outcome: string }) | undefined;
 // Unread (mobile-unread-messages §3.3): the read-marker store and, once the server is up, its service.
 let _readMarkerStore: import('../core/ConversationReadMarkers.js').ConversationReadMarkerStore | null = null;
@@ -6861,6 +6864,9 @@ export async function startServer(options: StartOptions): Promise<void> {
         // kind we'd silently drop (the named skew-failure mode).
         if (stores?.[store]?.enabled === true) out[store] = true;
       }
+      // Project Momentum S12's version gate (PROJECT_MOMENTUM_S12_CAPABILITY): this build validates every S12 record type,
+      // so it advertises it whenever it receives the Momentum kind at all.
+      if (out.projectMomentum === true) out.projectMomentumS12 = true;
       return out;
     };
 
@@ -21942,8 +21948,17 @@ export async function startServer(options: StartOptions): Promise<void> {
       services: (extOpsConfig?.services ?? {}) as Record<string, import('../core/ExternalOperationGate.js').ServicePermissions>,
       readOnlyServices: extOpsConfig?.readOnlyServices ?? [],
     }) : undefined;
-    const sentinel = extOpsEnabled && extOpsConfig?.sentinel?.enabled !== false
-      ? new MessageSentinel({ intelligence: sharedIntelligence })
+    const sentinelEnabled = extOpsEnabled && extOpsConfig?.sentinel?.enabled !== false;
+    const judgeEmergencyStop = sentinelEnabled
+      ? (await import('../core/emergencyStopJudge.js')).buildEmergencyStopJudge({
+          stateDir: config.stateDir,
+          forceFileKey: config.secrets?.forceFileKey,
+          luna: sharedIntelligence,
+          provenance: () => _judgmentProvenance,
+        })
+      : undefined;
+    const sentinel = sentinelEnabled
+      ? new MessageSentinel({ intelligence: sharedIntelligence, judgeEmergencyStop })
       : undefined;
     const adaptiveTrust = extOpsEnabled ? new AdaptiveTrust({
       stateDir: config.stateDir,
@@ -22063,26 +22078,31 @@ export async function startServer(options: StartOptions): Promise<void> {
 
     // Wire sentinel into Telegram message flow — intercepts BEFORE session routing.
     // Must be wired AFTER sentinel is created but BEFORE server starts.
-    if (sentinel && telegram) {
-      telegram.onSentinelIntercept = async (text: string, topicId: number, messageKey?: string) => {
+    if (telegram) {
+      if (sentinel) telegram.onSentinelIntercept = async (text: string, topicId: number, messageKey?: string) => {
         // Operator-channel-sacred: route the decision through the single disposition
         // helper so a 'pause' consumes ONLY on a deterministic match — a bare-LLM or
         // capacity-shed 'pause' routes THROUGH (returns null), never consuming the
-        // operator's message. A long-form genuine stop is rescued to a kill.
-        const decision = await sentinel.decideInboundDisposition(text, topicId, messageKey);
+        // operator's message. Exact stop handling is independent of this classifier.
+        const decision = await sentinel.decideInboundDisposition(text, topicId, messageKey, true);
         if (decision.disposition === 'kill') {
           return { category: 'emergency-stop', action: { type: 'kill-session' }, reason: decision.reason };
         }
         if (decision.disposition === 'pause') {
           return { category: 'pause', action: { type: 'pause-session' }, reason: decision.reason };
         }
-        return null; // route-through → normal routing (deliver, don't consume)
+        return null;
       };
       // Durable Inbound Message Queue §3.6: emergency stop reaches custody.
       telegram.onSentinelStopCustody = (topicId: number) => {
-        try { _inboundQueueStop?.(String(topicId)); } catch { /* best-effort */ }
+        _inboundQueueStop?.(String(topicId));
       };
-      telegram.onSentinelKillSession = (sessionName: string) => {
+      telegram.onSentinelSessionIdentity = (sessionName) =>
+        sessionManager.listRunningSessions().find((session) => session.tmuxSession === sessionName)?.id ?? null;
+      telegram.onSentinelSessionStartedAt = (sessionId) => state.getSession(sessionId)?.startedAt;
+      telegram.onSentinelSessionWasKilled = (sessionId) => state.getSession(sessionId)?.status === 'killed';
+      telegram.onSentinelKillSession = (sessionName: string, capturedId?: string | null) => {
+        if (capturedId !== undefined && telegram.onSentinelSessionIdentity?.(sessionName) !== capturedId) return false;
         try { holdSetupForSession(config.stateDir, sessionName, telegram.getTopicForSession(sessionName)); } catch { /* @silent-fallback-ok — the stop itself must never fail over this */ }
         // Save resume UUID before killing so respawn can --resume
         if (_topicResumeMap) {
@@ -22108,7 +22128,7 @@ export async function startServer(options: StartOptions): Promise<void> {
         // returned false silently while every caller reported "killed". Resolve
         // the id via the single shared helper, and make a miss LOUD rather than
         // a quiet false.
-        const killed = sessionManager.killSessionByTmuxName(sessionName);
+        const killed = capturedId ? sessionManager.killSession(capturedId) : sessionManager.killSessionByTmuxName(sessionName);
         if (!killed) {
           console.error(
             `[sentinel] KILL FAILED for "${sessionName}": no running session with that tmux name, ` +
@@ -32176,6 +32196,12 @@ export async function startServer(options: StartOptions): Promise<void> {
                 }
                 return [...own, ...peers];
               };
+              const cosLoadMomentumEvidence = () => {
+                try { cosJournal.flush(); } catch { return null; } // @silent-fallback-ok: an unflushed evidence journal is unknown
+                const own = cosJournal.readKindComplete(storeMod.CHIEF_OF_STAFF_RECORD_KIND);
+                if (!own.complete) return null;
+                return own.entries.map((entry) => ({ data: entry.data as Record<string, unknown>, origin: meshSelfId }));
+              };
               const cosEmitter = replicatedRecordEmitter;
               const cosLease = leaseCoordinatorRef;
               const cosPeerStreams = new streamsMod.ReplicatedPeerStreamReader({ stateDir: config.stateDir, registry: replicatedKindRegistry, selfMachineId: meshSelfId, autoRebuild: true });
@@ -32203,6 +32229,7 @@ export async function startServer(options: StartOptions): Promise<void> {
                     return [...own, ...peers];
                   },
                   loadUnionComplete: cosLoadUnionComplete,
+                  loadMomentumEvidence: cosLoadMomentumEvidence,
                 },
                 lease: {
                   currentHolder: () => cosLease.currentHolder(),
@@ -32288,7 +32315,7 @@ export async function startServer(options: StartOptions): Promise<void> {
                     _claimOwnershipForAutonomousSpawn?.(t);
                     return { runId: registeredRun };
                   },
-                  inject: async ({ conversationKey, text, idempotencyKey }) => {
+                  inject: async ({ conversationKey, text, idempotencyKey, beforeInject }) => {
                     const t = topicOf(conversationKey);
                     const name = t === null ? null : telegram?.getSessionForTopic(t) ?? null;
                     if (t === null || !name || !sessionManager.isSessionAlive(name)) throw new Error('no-live-session');
@@ -32300,8 +32327,10 @@ export async function startServer(options: StartOptions): Promise<void> {
                     const g = await gateInject({
                       text: text ?? '', ledger: new MomentumWakeLedger(config.stateDir),
                       workState: () => sessionManager.checkSessionWorkState(name),
+                      beforeInject,
                       inject: () => sessionManager.injectTelegramMessage(name, t, `[chief-of-staff automated — not operator words; key ${idempotencyKey}]\n${text}`),
                     });
+                    if (g.dropped === 'momentum-observation-changed') throw new Error(g.dropped);
                     return { injectId: g.dropped ? `${name}:${idempotencyKey}:${g.dropped}` : `${name}:${idempotencyKey}` };
                   },
                   liveSession: (conversationKey) => {
@@ -32380,8 +32409,14 @@ export async function startServer(options: StartOptions): Promise<void> {
               let progressCursor = 0;
               const loop = new loopMod.ChiefOfStaffLoop({
                 momentumFreshAt: (k) => (_projectMomentumFreshAt ? _projectMomentumFreshAt(k) : null),
-                now: () => Date.now(), machineId: meshSelfId, enabled: cosEnabled, holdsLease: () => cosLease.holdsLease(), config: cosCfg,
-                journal: { emit: (recordKey, build) => { const r = cosEmitter.emit(storeMod.CHIEF_OF_STAFF_STORE_KEY, recordKey, build); return { outcome: r.outcome, ...(r.seq !== undefined ? { seq: r.seq } : {}) }; }, loadUnion: () => protocol['d'].journal.loadUnion(), loadUnionComplete: cosLoadUnionComplete, loadUnionCompleteReadOnly: () => cosLoadUnionComplete(false), creationSourceVersion: () => creationPlacementSourceVersion(config.stateDir, cosJournal.streamStatuses().filter(s => s.kind === storeMod.CHIEF_OF_STAFF_RECORD_KIND)), awaitDurable: (seq) => protocol['d'].journal.awaitDurable(seq) },
+                momentumFacet: (k) => (_projectMomentumFacet ? _projectMomentumFacet(k) : null),
+                momentumOwnedLocally: (key) => {
+                  const topic = topicOf(key);
+                  return topic !== null && sessionOwnershipRegistry?.ownerOf(String(topic)) === meshSelfId;
+                },
+                momentumPacing: (k) => _projectMomentumPacing ? _projectMomentumPacing(k) : liveConfig.get<boolean>('projectMomentum.enabled', false) ? 'unknown' : null,
+                now: () => Date.now(), machineId: meshSelfId, enabled: cosEnabled, holdsLease: () => cosLease.holdsLease(), leaseEpoch: () => cosLease.currentEpoch(), waitCardsDurable: (seq) => (_workBoardRuntime ? _workBoardRuntime.awaitDurable(seq) : Promise.reject(new Error('work-board-not-ready'))), config: cosCfg,
+                journal: { emit: (recordKey, build) => { const r = cosEmitter.emit(storeMod.CHIEF_OF_STAFF_STORE_KEY, recordKey, build); return { outcome: r.outcome, ...(r.seq !== undefined ? { seq: r.seq } : {}) }; }, loadUnion: () => protocol['d'].journal.loadUnion(), loadUnionComplete: cosLoadUnionComplete, loadUnionCompleteReadOnly: () => cosLoadUnionComplete(false), loadMomentumEvidence: cosLoadMomentumEvidence, creationSourceVersion: () => creationPlacementSourceVersion(config.stateDir, cosJournal.streamStatuses().filter(s => s.kind === storeMod.CHIEF_OF_STAFF_RECORD_KIND)), awaitDurable: (seq) => protocol['d'].journal.awaitDurable(seq) },
                 verifyRenewal: (r) => { const m = String(r.machine ?? ''); const pem = cosRenewalKey(m); const canonical = `cos-renewal:${r.renewedAt}:${r.renewedVia}:${r.principal}:${m}`; return pem ? idMod.verify(canonical, String(r.machineSignature ?? ''), pem) : false; },
                 gather, judge, protocol,
                 readProjectProgress: async (projects) => {
@@ -37396,12 +37431,20 @@ export async function startServer(options: StartOptions): Promise<void> {
     // stays within TypeScript's control-flow analysis limit.
     const _pm = await (await import('../server/projectMomentumRuntime.js')).startProjectMomentumForServer(() => ({
       journal: coherenceJournal, registry: replicatedKindRegistry, selfMachineId: _meshSelfId ?? 'local',
-      onReady: (pm) => { _projectMomentumFreshAt = pm.freshAt; _projectMomentumApplyWake = pm.applyWakeRequest; }, deps: {
+      // The S12 version gate's inputs: every pool machine must advertise it (composed and re-read in the helper).
+      s12Pool: { machines: () => (machinePoolRegistry?.getCapacities() ?? []).map((c) => ({ machineId: c.machineId, stateSyncReceive: c.seamlessnessFlags?.stateSyncReceive ?? null })), selfReceive: selfStateSyncReceive },
+      onReady: (pm) => { _projectMomentumFreshAt = pm.freshAt; _projectMomentumApplyWake = pm.applyWakeRequest; _projectMomentumFacet = pm.facet; _projectMomentumPacing = pm.pacing; }, deps: {
         sessionWorkState: (tmux: string) => sessionManager.checkSessionWorkState(tmux),
         config, liveConfig, holdsLease: () => (leaseCoordinatorRef ? leaseCoordinatorRef.holdsLease() : true), cosLoop: () => _cosLoop,
+        leaseEpoch: () => leaseCoordinatorRef?.currentEpoch() ?? 0,
         localVerify: () => localVerifyService, subscriptionPool, commitmentTracker, topicMemory, intelligence: sharedIntelligence,
         emitter: replicatedRecordEmitter, selfMachineId: _meshSelfId ?? 'local',
-        ownerOf: (k) => sessionOwnershipRegistry?.ownerOf(k) ?? null, runningSessions: () => sessionManager.listRunningSessions(),
+        // A replicated view cannot prove absence while a peer can enroll the project independently.
+        enrollmentAbsenceConfirmed: () => {
+          const machines = _listPoolMachines?.();
+          return machines?.length === 1 && machines[0].machineId === _meshSelfId;
+        },
+        ownerOf: (k) => sessionOwnershipRegistry?.ownerOf(k.replace(/^telegram:/, '')) ?? null, runningSessions: () => sessionManager.listRunningSessions(),
         subscribeStop: (cb) => wireMomentumStop(hookEventReceiver, cb), cosClaim: (i) => (_cosProtocol ? _cosProtocol.claim(i) as never : Promise.resolve({ outcome: 'disabled', reason: 'chief-of-staff-unavailable' })),
         checkpointSource: () => _transcriptCheckpointSource,
         workBoard: () => _workBoardRuntime,

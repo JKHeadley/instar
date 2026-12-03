@@ -21,6 +21,15 @@ export interface QueuedMessage {
   fromUsername?: string;
   fromFirstName: string;
   timestamp: string;
+  /** Original Telegram coordinates and anti-spoof markers, retained for stop admission. */
+  stopOrigin?: {
+    chatId: number;
+    chatType?: string;
+    forwarded: boolean;
+    viaBot: boolean;
+    senderIsBot: boolean;
+    senderChatId?: number;
+  };
   /** Why the initial delivery was queued. Missing means a legacy queue entry. */
   queueReason?: QueueReason;
   voiceFile?: string;
@@ -40,6 +49,10 @@ export interface QueuedMessage {
    * when a key was removed, so the server can send the team-member notice when it delivers it.
    */
   credentialRemovedKinds?: string[];
+}
+
+export function queuedMessageIdentity(message: QueuedMessage): string {
+  return message.stopOrigin ? `${message.stopOrigin.chatId}:${message.id}` : message.id;
 }
 
 /** Max delivered-ids remembered (bounded so the guard can't grow without limit). */
@@ -78,8 +91,9 @@ export class MessageQueue {
     // (docs/specs/a2a-pairing-invite-link.md §6.1). The sender forwards it again later.
     if (typeof msg.text === 'string' && (msg.text.includes(INVITE_PREFIX)
       || isEphemeralCredentialCommand(msg.text))) return false;
-    if (this.deliveredIds.has(msg.id)) return false;       // already handled — never re-queue
-    if (this.queue.some(m => m.id === msg.id)) return false; // already queued — no duplicate copy
+    const identity = queuedMessageIdentity(msg);
+    if (this.deliveredIds.has(identity)) return false;       // already handled — never re-queue
+    if (this.queue.some(m => queuedMessageIdentity(m) === identity)) return false; // already queued — no duplicate copy
     // SEC-164 §3.5 (the lifeline rule): the raw text never reaches the queue file. The entry holds
     // exactly the text the server would have written, plus the kinds removed so the notice can follow.
     let enabled = false;
@@ -143,7 +157,7 @@ export class MessageQueue {
    */
   remove(id: string): boolean {
     const before = this.queue.length;
-    this.queue = this.queue.filter(m => m.id !== id);
+    this.queue = this.queue.filter(m => queuedMessageIdentity(m) !== id);
     if (this.queue.length !== before) {
       this.save();
       return true;
@@ -160,7 +174,7 @@ export class MessageQueue {
     id: string,
     counters: { replayFailures: number; transientReplayFailures: number },
   ): void {
-    const msg = this.queue.find(m => m.id === id);
+    const msg = this.queue.find(m => queuedMessageIdentity(m) === id);
     if (!msg) return;
     msg.replayFailures = counters.replayFailures;
     msg.transientReplayFailures = counters.transientReplayFailures;
