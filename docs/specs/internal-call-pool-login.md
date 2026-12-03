@@ -2,7 +2,7 @@
 title: "The server's own Claude calls — prompt transport, environment, and a pool-managed login"
 slug: "internal-call-pool-login"
 author: "echo (Subscription Management)"
-status: "draft v10 (rounds 1-5 folded; under /spec-converge round 6)"
+status: "converged v11 (six rounds; round-6 findings folded)"
 parent-principle: "No Silent Degradation to Brittle Fallback"
 eli16-overview: "docs/specs/internal-call-pool-login.eli16.md"
 collaborators: "Engine (alert path, PR #4154), Identity (environment names, login order, isolation), Machine Stewardship (overrides to retire), Layered Summaries (FoldAudit proof)"
@@ -271,6 +271,11 @@ only, keep named approved proxy routing."
   reviewed change.
 - **Pick cost:** an in-memory read of the pool list per FoldAudit call (a few dozen a day per
   machine); no shadow placement row; no cache.
+- **Dev-gated entry:** PR C adds a `DEV_GATED_FEATURES` entry (src/core/devGatedFeatures.ts:28-45;
+  checked by scripts/lint-dev-agent-dark-gate.js) for configPath `sessions.internalCallLogin.enabled`,
+  justification: the quota is already spent today on the default login, only billed to an unmanaged
+  account, so the gate adds no new cost. The default stays inline, never an `enabled: false` literal
+  in ConfigDefaults; the "unprovable isolation, off everywhere" branch is an inline explicit false.
 - **Staged default (maturation path):** the switch's inline default is true on development agents
   through the existing `resolveDevAgentGate(flag, config)` (an explicit setting wins; unset means on for development agents, off on the fleet). A follow-up one-line PR flips the fleet default once the
   readback shows model-answered FoldAudit successes from pool sources on at least two development
@@ -360,10 +365,13 @@ an approved inherited fallback (above).
   it closes when any account qualifies again, and a restart during an episode allows one repeat. This
   keeps today's loudness: a pool-only agent's FoldAudit failure is never quiet.
 - **Failures are dispatched by credential source:** a failure on the configured oauth-token (step 1)
-  goes to `ClaudeKeyHealth.handle` as the approved cloud-key design assigns it (cloud-key-internal-calls,
-  Part 2), never to the pool; no pool account is cooled or re-read for it. Only `named` and `pool`
+  reaches `ClaudeKeyHealth.noteCallOutcome` (ClaudeKeyHealth.ts:211) through the existing
+  `reportClaudeCallOutcome` listener (server.ts:25752), as the approved cloud-key design assigns it
+  (cloud-key-internal-calls, Part 2); no new wiring. It never goes to the pool; no pool account is
+  cooled or re-read for it. Only `named` and `pool`
   sources take the §3 pool path.
-- **The provider's own report:** on resolver-chosen calls the provider skips its unconditional
+- **The provider's own report:** on resolver-chosen calls whose source is `named` or `pool` (never
+  `key`, whose failures must reach `ClaudeKeyHealth`) the provider skips its unconditional
   auth-failure report (ClaudeCliIntelligenceProvider.ts:187) and leaves reporting to the resolver as
   above; successes are still reported `ok`, so episodes close.
 - The default-login path and every call still on the inherited login keep #4154's behaviour
@@ -439,8 +447,9 @@ dedicated fixture identity and keychain is preferred. No real-keychain access fr
   room; two limits then a quota reset with unchanged credentials make it eligible again; it never
   triggers exclusion or #4154.
 - Unit (lock): a healthy account on a locked Mac launches and succeeds (the lock never gates).
-- Unit (source dispatch): a rejected configured oauth-token with a healthy pool account present goes
-  to `ClaudeKeyHealth`; the pool account stays eligible and is not re-read.
+- Unit (source dispatch): a `rejected` (and a `no-auth`) configured oauth-token with a healthy pool
+  account present still calls `ClaudeKeyHealth.noteCallOutcome` (`expired` is ignored there by
+  design, ClaudeKeyHealth.ts:212-213); the pool account stays eligible and is not re-read.
 - Unit (stalled poller): with a read that never completes, the no-account notice fires after two
   poller intervals, once per episode.
 - Unit (staged default): unset, the switch resolves on for a development agent and off otherwise through `resolveDevAgentGate`; an empty settings file
