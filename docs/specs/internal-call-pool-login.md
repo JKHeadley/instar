@@ -333,7 +333,7 @@ only, keep named approved proxy routing."
   account, so the gate adds no new cost. The default stays inline, never an `enabled: false` literal
   in ConfigDefaults; in the "unprovable isolation" case the launch branch is not shipped at all (above).
 - **Staged default (maturation path):** the switch's inline default is true on development agents
-  through the existing `resolveDevAgentGate(flag, config)` (an explicit setting wins; unset means on for development agents, off on the fleet). A follow-up one-line PR flips the fleet default once the
+  through the existing `resolveDevAgentGate(flag, config)` (an explicit setting wins; unset means on for development agents, off on the fleet). A follow-up one-line PR flips the fleet default once the <!-- tracked: CMT-2109 -->
   readback shows model-answered successes for each of the three fold calls from pool sources on at
   least two development machines over 48 h with no unresolved auth failure (the graduation criterion
   in the maturation plan); that PR is due Wed 9 Dec with the widening spec
@@ -368,7 +368,7 @@ an approved inherited fallback (above).
   component (PromptGate first), `oneShotCompletion`, `ProjectRoundExecution`, the context-budget
   sentinel suite, `PipeSessionSpawner`, `TelegramLifeline`, `agenticSessionHeadless`.
 - `claude-spawn-auth-class.test.ts` is extended, and a lint fails CI on a new `claude -p` launch
-  that neither takes a resolver nor carries `// internal-login: deferred(CMT-<id>)` naming an open
+  that neither takes a resolver nor carries `// internal-login: deferred(CMT-<id>)` naming an open <!-- tracked: CMT-2109 -->
   commitment; today's sites cite CMT-2109.
 
 ### 3. When a pool login fails (PR C)
@@ -555,7 +555,7 @@ C's tests use fixture homes only.
 - Real-CLI build gate (fixture identity and keychain only, §5): the hook/env/apiKeyHelper/plugin/
   CLAUDE.md fixture of §2.2.
 - Wiring: the tier-pinned FoldAudit call takes the resolver; the launch lint passes on the current
-  tree with `deferred(CMT-2109)` markers.
+  tree with `deferred(CMT-2109)` markers. <!-- tracked: CMT-2109 -->
 
 ### 7. Real-CLI checks (30 Nov 00:2x PT, CLI 2.1.332, Laptop, 14 small calls with harmless text)
 - argv vs stdin with evaluate's flags: plain and "/"-leading prompts answer the same. A prompt
@@ -592,7 +592,7 @@ this resolver and readback. Direct credential probes (cloud-key-internal-calls' 
 | Decision point | Classification | Basis |
 |---|---|---|
 | Never-inherited environment names, on every internal call this spec routes and under every switch (the one named exemption: the existing, untouched `agenticSessionHeadless` path until Tue 9 Dec 2026, Identity f72d6f36) | invariant | basis: external-constraint; evidence: Identity 8990d553 names them; a stray credential variable changes which account or provider is billed |
-| No metered key on FoldAudit's child (env and settings both closed, §2.2); no inherited key in any internal-call child's environment (§1B) | invariant | basis: external-constraint; evidence: Justin's rule (message 152316, as relayed by the Chief 6b64664f) and Identity 8990d553. `agenticSessionHeadless`'s environment read (anthropic-headless/config.ts:54) and settings-borne keys (`env`, `apiKeyHelper`) on non-FoldAudit launches are deferred to the widening step (CMT-2109), which must close them before moving any call |
+| No metered key on FoldAudit's child (env and settings both closed, §2.2); no inherited key in any internal-call child's environment (§1B) | invariant | basis: external-constraint; evidence: Justin's rule (message 152316, as relayed by the Chief 6b64664f) and Identity 8990d553. `agenticSessionHeadless`'s environment read (anthropic-headless/config.ts:54) and settings-borne keys (`env`, `apiKeyHelper`) on non-FoldAudit launches are deferred to the widening step (CMT-2109) <!-- tracked: CMT-2109 -->, which must close them before moving any call |
 | Shared breaker: a breaker opened by rate limits on the inherited login also refuses FoldAudit | judgment-candidate | floor: fail closed, the fold aborts as today; arbiter: the widening step (CMT-2109), which scopes breaker state per login |
 | No eligible account → child not started | invariant | basis: irreversible-consequence; evidence: a started child spends an unapproved login's quota under its identity, which cannot be undone |
 | FoldAudit loads no setting sources and no hooks | invariant | basis: irreversible-consequence; evidence: a pool home's hook would run on conversation text, and its `apiKeyHelper` or `env` could change who is billed; neither can be taken back |
