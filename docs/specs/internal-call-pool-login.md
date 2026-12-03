@@ -2,7 +2,7 @@
 title: "The server's own Claude calls — prompt transport, environment, and a pool-managed login"
 slug: "internal-call-pool-login"
 author: "echo (Subscription Management)"
-status: "draft v9 (rounds 1-5 folded; under /spec-converge)"
+status: "draft v9 (rounds 1-5 folded; converging)"
 parent-principle: "No Silent Degradation to Brittle Fallback"
 eli16-overview: "docs/specs/internal-call-pool-login.eli16.md"
 collaborators: "Engine (alert path, PR #4154), Identity (environment names, login order, isolation), Machine Stewardship (overrides to retire), Layered Summaries (FoldAudit proof)"
@@ -306,7 +306,10 @@ an approved inherited fallback (above).
 - **Steer first (in memory):** a FoldAudit call on a resolver-chosen account that comes back
   `no-auth`, `expired` or `rejected` puts that account in the resolver's cooldown for one poller
   interval (the poller's configured interval, default 15 min). A usage limit instead holds the
-  account until its retry-after passes or a fresh pool reading shows room, whichever comes first; it
+  account until its retry-after passes (the limited window's `resetsAt` in the account snapshot,
+  SubscriptionPool.ts:102-109; the CLI's own text gives a clock time the breaker's parser cannot
+  read) or a fresh pool reading shows room (`measuredAt`, SubscriptionPool.ts:118, later than the
+  start of the hold), whichever comes first; it
   never counts toward the exhausted case below and never reaches #4154 (which has no usage-limit
   outcome). The failing call is
   not retried; that fold aborts as today and the next call picks the next eligible account. Calls
@@ -335,13 +338,16 @@ an approved inherited fallback (above).
   - reports once through `reportClaudeCallOutcome` with that config home and a FoldAudit-scoped
     impact field on `ClaudeCallContext`, so #4154's notice says "the fold check on one pool account"
     rather than "the server's safety checks are not running";
-  - excludes that account until its pool status or stored-credential fingerprint changes (an
-    event, not a timer), so it is not picked again and again. The exclusion is in memory; a restart
+  - excludes that account until its pool status or stored-credential fingerprint changes, so it is
+    not picked again and again. Neither emits an event: the resolver records
+    `QuotaPoller.lastCredentialFingerprint(id)` (QuotaPoller.ts:1266) and the pool status when it
+    excludes, and compares them at each pick. The exclusion is in memory; a restart
     allows at most one more failure and report, which #4154's once-per-episode rule absorbs. A changed
     status or fingerprint only makes the account eligible again; the next real call is the proof, and
     if it fails the same bounded cycle repeats.
 - **No usable account for a sustained time:** when no account qualifies (reasons other than
-  `mac-locked`) and still none qualifies after the poller's next completed cycle, the resolver raises
+  `mac-locked`) and still none qualifies once every account's `measuredAt` has advanced past the episode's start (there
+  is no cycle-complete hook), the resolver raises
   one DegradationReporter notice for the episode (dedupe key `internal-call-no-eligible-account`).
   DegradationReporter has no episodes of its own, so the resolver holds the episode state in memory;
   it closes when any account qualifies again, and a restart during an episode allows one repeat. This
