@@ -2,11 +2,21 @@
 title: "The server's own Claude calls — prompt transport, environment, and a pool-managed login"
 slug: "internal-call-pool-login"
 author: "echo (Subscription Management)"
-status: "converged v12 (six rounds, Tier 2 cap; round-6 findings folded)"
+status: "converged v13 (six rounds, Tier 2 cap; Chief 18ae6310 and Identity a8b33425 folded)"
 parent-principle: "No Silent Degradation to Brittle Fallback"
 eli16-overview: "docs/specs/internal-call-pool-login.eli16.md"
 collaborators: "Engine (alert path, PR #4154), Identity (environment names, login order, isolation), Machine Stewardship (overrides to retire), Layered Summaries (FoldAudit proof)"
 origin: "Chief of Staff decision f613b48d (2026-11-29), option A made a real Instar fix; CMT-2088"
+review-convergence: "2026-12-03T20:29:15.502Z"
+review-iterations: 6
+review-completed-at: "2026-12-03T20:29:15.502Z"
+review-report: "docs/specs/reports/internal-call-pool-login-convergence.md"
+related-work-review-sha256: 77f7d569e7d3bd9cf1d86fed2d4b0cccf9396aaf42d57203dec872fc374b1ffb
+cross-model-review: "codex-cli:gpt-6.2-astra (gemini-cli degraded: error all rounds)"
+single-run-completable: true
+frontloaded-decisions: 17
+cheap-to-change-tags: 0
+contested-then-cleared: 3
 ---
 
 # The server's own Claude calls
@@ -39,11 +49,11 @@ Measured 2026-11-29:
 pointing at a pool home (M5, Laptop, Mama). It sits outside Instar's config, a new machine doesn't
 get it, and it doesn't follow the pool when that account fills up or signs out.
 
-**What PR C does and does not fix.** PR C moves FoldAudit onto the pool (Identity chose
-FoldAudit-only first). PromptGate, the fold's two probe calls (FoldProbe generation and grading)
-and every other internal call stay on the inherited login until the widening step (§8, CMT-2109).
-So on a pool-only agent a fold now passes its audit but can still stop at the probe step: Finding B
-is fixed for the audit only. Until then the stopgap stays, and #4154
+**What PR C does and does not fix.** PR C moves the fold's three calls onto the pool: FoldAudit,
+FoldProbe question generation and FoldGrade grading (Identity chose the fold first, 8990d553, and
+included both probe calls, a8b33425, relayed by the Chief 311ea018). A whole fold therefore runs on a
+pool-only agent, and Finding B is fixed. PromptGate and every other internal call stay on the
+inherited login until the widening step (§8, CMT-2109). Until then the stopgap stays, and #4154
 makes a dead inherited login loud rather than silent.
 
 ## Parent standards
@@ -54,11 +64,15 @@ makes a dead inherited login loud rather than silent.
   each call.
 - **Structure > Willpower:** the stopgap is a per-machine hand edit; the resolver and a CI lint
   replace remembering it (§2.3).
-- **Subscription only:** Instar never calls the Anthropic API itself (path-constraints Rule 2), and
-  Justin's rule, as relayed by the Chief (6b64664f, citing his message 152316 of 30 Nov), is that paid
-  API tokens are never spent on a local machine without his written approval. His own wording could
-  not be retrieved here (the history search could not reach the Studio on 3 Dec); the rule only
-  restricts, so it is applied as relayed.
+- **Subscription only (the product rule):** Instar never calls the Anthropic API itself
+  (path-constraints Rule 2), and an internal call spends a pay-per-use key only with the owner's
+  written, retrievable approval for that use on that machine. Echo's instance is Justin's message
+  152316 of 30 Nov (relayed by the Chief 6b64664f; his own wording could not be retrieved on 3 Dec
+  because the Studio search failed). This spec builds no approved-key path. An agent with only a
+  pay-per-use key and no subscription login gets a clear refusal, never a silent failure: the fold's
+  calls do not start, the fold aborts `no-judge: metered-key-not-approved`, and the readback shows that
+  reason. Identity is asked (via the Chief) to confirm this reading and the expanded AWS and Google
+  names in §1B.
   The CLI would still use an API key from its environment or settings; §1B and §2.2 close those.
 - **Self-Heal Before Notify:** a dead pool home goes to the pool's own re-read and relogin first
   (§3).
@@ -103,8 +117,12 @@ Both launch paths: `ClaudeCliIntelligenceProvider.evaluate` (both branches) and 
 - **One positive allowlist** for both `evaluate` branches: `PATH`, `HOME`, `USER`, `LOGNAME`,
   `SHELL`, `LANG`, `TERM`, `TMPDIR`, `TZ`, `NODE_EXTRA_CA_CERTS`, `SSL_CERT_FILE`, `SSL_CERT_DIR`,
   `CLAUDE_CONFIG_DIR`, `XDG_CONFIG_HOME`, `XDG_CACHE_HOME`, `XDG_DATA_HOME`, the `LC_` prefix, and
-  the proxy names below. This is today's hardened set (ClaudeCliIntelligenceProvider.ts:51-56)
-  minus its `ANTHROPIC_` prefix.
+  the proxy names below (`HTTP_PROXY`, `HTTPS_PROXY`, `NO_PROXY` and their lowercase forms, only where
+  the server's environment sets them). **Everything else is dropped.** This is today's hardened set
+  (ClaudeCliIntelligenceProvider.ts:51-56) minus its `ANTHROPIC_` prefix. The model and tier survive:
+  the launch passes them as `--model` (ClaudeCliIntelligenceProvider.ts:97, 137), not through the
+  environment; an operator's ambient `ANTHROPIC_MODEL` or alias-mapping variables are dropped, so the
+  CLI's built-in alias mapping applies, which is what a fresh login uses.
 - **Dropping the `ANTHROPIC_` prefix reverses a recorded property**: the hardened path kept it to
   preserve an operator's own `ANTHROPIC_BASE_URL` gateway set in the environment. Identity 8990d553
   decides it: the base URL is stripped from the inherited environment. A base URL the operator
@@ -179,20 +197,18 @@ eligibility and explicitly approved inherited fallback that cannot bypass quota/
 Anthropic credentials/base URL and alternate provider flags/credentials; inject selected values
 only, keep named approved proxy routing."
 
-- **Which calls:** FoldAudit only. The marker is a module-private `Symbol()` (never `Symbol.for`),
+- **Which calls:** the fold's three calls: FoldAudit (foldAudit.ts:102), FoldProbe question
+  generation (foldProbe.ts:289) and FoldGrade grading (foldGrade.ts:139). Identity a8b33425: "Include
+  FoldAudit, FoldProbe question generation and FoldGrade grading in PR C. All three must use the same
+  pinned, subscription-only launch with tools and hooks disabled, no setting sources, and the agreed
+  environment stripping." Throughout this spec, "FoldAudit's launch" means all three. The marker is a module-private `Symbol()` (never `Symbol.for`),
   set as an enumerable own property of the options, so the router's option spreads carry it
-  (IntelligenceRouter.ts:1201, 1238). The audit call sets it at its own call site (foldAudit.ts:102), because
+  (IntelligenceRouter.ts:1201, 1238). Each of the three call sites sets it itself, because
   `foldPinnedIntelligence` (foldWiringHelpers.ts:86-95) wraps the audit and both probe calls alike
   and cannot tell them apart.
-- **Probe calls (open to Identity, frontloaded):** the fold's probe calls (foldProbe.ts:289,
-  foldGrade.ts:139) use the same wrapper and carry the same text. Asked of Identity (via the Chief) on
-  3 Dec: does FoldAudit-only include them? A yes counts when Identity's message ID (relayed like
-  8990d553) is cited here before PR C opens and it arrived by Fri 4 Dec 09:00 PT. On a yes: the two
-  call sites set the same marker and get the same launch; the marker lint's allowed files add
-  foldProbe.ts and foldGrade.ts; §2.3, the readback sites, the marker test and the Problem statement
-  name them. Otherwise PR C is audit-only and they lead the widening step. Not
+- **Not
   `attribution.component`, which any caller can write. A lint fails CI if the symbol is imported
-  anywhere except the fold-audit wiring and `ClaudeCliIntelligenceProvider`.
+  anywhere except foldAudit.ts, foldProbe.ts, foldGrade.ts and `ClaudeCliIntelligenceProvider`.
 - **Breaker:** the breaker admits a call (`acquire()`, CircuitBreakingIntelligenceProvider.ts:260)
   before the provider runs, and any non-rate-limit error then closes a half-open breaker
   (`onResolved()`, line 392). PR C adds a state-neutral `release()` to `LlmCircuitBreaker`; the
@@ -233,7 +249,8 @@ only, keep named approved proxy routing."
   explicit `true` included, can start a resolver-managed child; FoldAudit keeps today's login, nothing
   that works today stops, and the finding is owned by echo in the widening spec (CMT-2109, Wed 9 Dec).
 - **Order:**
-  1. a configured subscription oauth-token that `applyClaudeChildAuth` will actually inject (its
+  1. a configured subscription oauth-token (a subscription login, never a pay-per-use key; the fold's
+     launch never applies a pay-per-use key) that `applyClaudeChildAuth` will actually inject (its
      own switch, `sessions.claudeChildAuth.enabled`, on), with the configured base URL; with that
      switch off this step is skipped, so a default login can never answer while the readback says
      `key`;
@@ -258,7 +275,8 @@ only, keep named approved proxy routing."
   spawn. `auditHandoff` checks `instanceof NoEligibleLoginError` before its catch-all `invalid`
   (foldAudit.ts:104) and maps it to `{status:'no-judge', reason}` and the shadow runner records the
   fold `aborted` with `no-judge: <reason>`; the fixed reasons (`no-usable-account`, `mac-locked`,
-  `all-cooling-down`, `home-settings-unsafe`) are on the codes-only allowlist so they survive `foldShadowLog.codesOnly`. The
+  `all-cooling-down`, `home-settings-unsafe`, `metered-key-not-approved`; the last when no
+  subscription login exists and a pay-per-use key is configured or inherited) are on the codes-only allowlist so they survive `foldShadowLog.codesOnly`. The
   fold is stopped, never passed unaudited. This is not sent through `reportClaudeCallOutcome`, whose
   `configHome: null` means "the default login" and would raise a false alarm. The alarm gating keys
   on the resolver's per-call result, not on `configHome`.
@@ -302,7 +320,7 @@ keeps the stopgaps load-bearing; plain calls everywhere at once (CoS f2c3575f ch
 an approved inherited fallback (above).
 
 #### 2.3 Coverage
-- **In PR C:** FoldAudit's `claude -p` launch, including the tier-pinned call through
+- **In PR C:** the fold's three `claude -p` launches (audit, probe generation, grading), including the tier-pinned call through
   `foldWiringHelpers.ts:89` (pinnedFramework, 'fast'). The proof runs that exact call through the
   router (Layered Summaries 05644ca1, 537bc337).
 - **Unchanged by PR C:** FoldAudit served by the router's interactive pool provider. It already runs
@@ -423,10 +441,13 @@ an approved inherited fallback (above).
   removes the override at the next planned restart: Laptop, then M5, then Mama, each verified before
   the next.
 
-### 5. Proof and isolation (held)
-Identity (30 Nov 01:22): no option approved until isolation and behaviour are demonstrated; a
-dedicated fixture identity and keychain is preferred. No real-keychain access from a private HOME
-(Identity 5a5d76b0). PR C's tests use fixture homes only.
+### 5. Proof and isolation
+Identity (30 Nov 01:22) held every option until isolation and behaviour are demonstrated. Identity's
+3 Dec rulings (8990d553, a8b33425) released: the fold's three calls on the locked-down,
+subscription-only pool launch, on condition that PR C's real-CLI isolation gate (§2.2) passes; if it
+does not, the launch branch does not ship. Still held: any metered key, any inherited fallback, real
+keychain access from a private HOME (Identity 5a5d76b0), and every call beyond the fold's three. PR
+C's tests use fixture homes only.
 
 ### 6. Tests (in addition to 1A)
 - Unit (resolver): each step on both sides of its boundary; named account absent, not local
@@ -458,6 +479,10 @@ dedicated fixture identity and keychain is preferred. No real-keychain access fr
   design, ClaudeKeyHealth.ts:212-213); the pool account stays eligible and is not re-read.
 - Unit (stalled poller): with a read that never completes, the no-account notice fires after two
   poller intervals, once per episode.
+- E2E (fold on a pool-only agent, Identity a8b33425): a complete fold runs its audit, probe
+  generation and grading on pool accounts; with no eligible account all three refuse and the fold
+  aborts `no-judge`; with only a pay-per-use key it aborts `no-judge: metered-key-not-approved`.
+- Unit (marker): the symbol is set at all three call sites and nowhere else.
 - Unit (failed isolation): with the launch branch absent and an explicit `true`, no resolver-managed
   child starts.
 - Unit (stalled read): a stalled read across cooldown expiry and two failed calls never declares
@@ -537,30 +562,19 @@ this resolver and readback. Direct credential probes (cloud-key-internal-calls' 
 | Fleet default for the pool login | judgment-candidate | floor: off on the fleet, on for development agents; flips only on readback evidence (pool-sourced model-answered successes on two dev machines over 48 h, or equivalent evidence the reviewer accepts; no unresolved per-account auth failure); arbiter: the widening PR's review |
 | Stopgap retirement | judgment-candidate | floor: every inventoried site resolver-managed, a model-answered success from a managed source since widening, no unresolved auth failure; arbiter: Stewardship, 24 h as guidance |
 
+## Fixed limits
+
 fixed-limits:
-- Cooldown length = the poller's configured interval (default 15 min): reuses an existing value; a
-  shorter one would re-hit a login the poller has not re-read, a longer one only delays recovery.
-- Re-read debounce and the breaker after six failures: the poller's existing values, unchanged.
-- No retry of the failing FoldAudit call on another account: one failed call costs one aborted fold,
-  which is today's safe outcome and keeps each fold's spend bounded; the next fold picks another
-  account. A bounded swap is left to the widening step, where gating calls need it.
-- "Below 100% on every window" (walled): the provider's own wall, not ours.
-- 24 h observation for retirement: guidance to the arbiter, not a cap.
-- One in-flight request per peer in the `?scope=pool` fan-out: concurrent callers share an answer
-  that cannot differ within one request; a second request would only add peer load.
-- Lock states that suppress repair and notices: `locked` and `screensaver-or-display-sleep`, from
-  CoS eed2f5e2 ("never mark a locked Mac"); calls are not gated, so `unknown` costs nothing.
-- Sustained no-usable-account: "after the poller's next completed cycle" reuses the poller's own
-  cadence, so a reading that was merely stale at boot gets its refresh first.
-- Repeat-failure alarm on the second failure after the cooldown with no pool mark: one failure can
-  be a transient the pool's own probe resolves; the second, after the pool had its interval to act,
-  means self-heal did not catch it.
-- Old argv-limit size for the signal-only log line: the platform's `ARG_MAX` read at boot, a
-  measurement, not a cap.
-- Verdicts: every entry above clears. The cooldown, debounce, breaker and walled threshold reuse
-  existing values; the 24 h window and size logging are guidance and measurement, not caps. The
-  no-retry limit is a judgment-candidate (floor: one aborted fold; arbiter: the widening step); the
-  counterexample it accepts is a fold a second healthy account would have audited.
+- Cooldown length = the poller's configured interval (default 15 min) — judgment-candidate; floor: skip the account until the poller has had one interval to re-read it; arbiter: the pool's state (a confirmed repair ends it early). Counterexample rejected: a shorter cooldown re-hits a login the poller has not re-read. Verdict: clears.
+- Re-read debounce and breaker after six failures — invariant; basis: external-constraint; evidence: the poller's existing values (QuotaPoller.ts:1330), unchanged by this spec. Verdict: clears.
+- No retry of a failing fold call on another account — judgment-candidate; floor: one aborted fold, today's safe outcome; arbiter: the widening step. Counterexample accepted: a fold a second healthy account would have served. Verdict: clears.
+- "Below 100% on every window" (walled) — invariant; basis: external-constraint; evidence: the provider's own usage wall. Verdict: clears.
+- 24 h observation before retiring the stopgap — judgment-candidate; floor: no unresolved per-account auth failure; arbiter: Stewardship, 24 h as guidance only. Verdict: clears.
+- One in-flight request per peer in the `?scope=pool` fan-out — invariant; basis: enumerable-domain; evidence: one answer per peer per request cannot differ, so a second request only adds load. Verdict: clears.
+- Lock states that suppress repair and notices (`locked`, `screensaver-or-display-sleep`) — invariant; basis: external-constraint; evidence: CoS eed2f5e2 ("never mark a locked Mac"); calls are not gated, so `unknown` costs nothing. Verdict: clears.
+- Sustained no-usable-account trigger (every reading refreshed, or two poller intervals) — judgment-candidate; floor: once per episode, `mac-locked` excluded; arbiter: DegradationReporter. Counterexample rejected: a reading merely stale at boot. Verdict: clears.
+- Repeat-failure alarm (a fresh attempt after the cooldown and a completed read, no pool mark) — judgment-candidate; floor: never on one failure; arbiter: #4154's once-per-episode rule. Verdict: clears.
+- Argv-size log line (the platform's `ARG_MAX` read at boot) — invariant; basis: external-constraint; evidence: the OS limit, a measurement not a cap. Verdict: clears.
 
 ## Frontloaded Decisions
 
@@ -580,7 +594,7 @@ fixed-limits:
    repeat failure the pool did not confirm goes to #4154 and excludes the account; PR C builds the
    lock reader where the dev gate leaves it absent.
 8. Marker: a private `Symbol()` set at the audit call site.
-9. Probe calls: included only on Identity's yes by Fri 4 Dec 09:00 PT; otherwise the widening step.
+9. Probe calls: included (Identity a8b33425 via the Chief 311ea018, 3 Dec).
 9a. Breaker: a state-neutral `release()` for the two resolver errors; accepted reverse case: a
     breaker opened by inherited-login rate limits fails closed for FoldAudit until the widening step.
 10. `oneShotCompletion` stops reading `ANTHROPIC_API_KEY` from the environment; no caller other than
@@ -697,14 +711,35 @@ fixed-limits:
 }
 ```
 
+## Maturation plan
+
+PR C's pool login is a dev-gated feature (`sessions.internalCallLogin.enabled` through
+`resolveDevAgentGate`, with a `DEV_GATED_FEATURES` entry). PRs A and B are on-by-default corrections.
+
+- **test-agent-live:** PR C's whole-fold E2E (audit, probe generation, grading) runs on a throwaway
+  pool-only agent under test-as-self with fixture homes, including refusal when no account is eligible
+  and the `metered-key-not-approved` case, before the PR opens.
+- **dev-agent-live:** on from the release that carries PR C on development agents (unset switch
+  resolves on); echo watches the readback on the Laptop and the Studio.
+- **fleet:** a one-line PR flips the fleet default, due with the widening spec Wed 9 Dec 2026 (CMT-2109),
+  only once the graduation criterion holds.
+- **graduation criterion:** pool-sourced, model-answered successes for each of the three fold calls on
+  at least two development machines over 48 h, and no unresolved per-account auth failure in the
+  readback store (or equivalent evidence the widening PR's reviewer accepts). A zero count is not a pass.
+- **dark-window:** at most 14 days on the fleet after PR C's release; if the criterion is not met by
+  then, the reason and a new date go on CMT-2109.
+- **ladder:** sessions.internalCallLogin.enabled (dev-gated: test agent, then dev agents, then fleet, CMT-2109)
+
 ## Open questions
 
 *(none)*
 
 ## Dates
-- Work time: PR C about 2 working days (resolver, locked-down FoldAudit launch, readback route and
-  fan-out, re-read wiring, three test tiers); PR B about half a day more (allowlist, oneShotCompletion
-  caller list).
-- PR C: Fri 4 Dec 2026 18:00 PT, provided the Chief approves this spec by Fri 09:00 PT; each hour
-  later moves it an hour. PR B: Mon 7 Dec 12:00 PT (CMT-2111).
+- Work time, PR C as it now stands (the fold's three calls only): about 22 work hours. Resolver and
+  eligibility 4; locked-down launch and real-CLI isolation gate 4; failure path, source dispatch and
+  breaker release 4; readback route and peer fan-out 3; lock reader and dev-gated entry 1; the two
+  probe call sites (marker, lint, whole-fold E2E) 2; tests across three tiers 4. PR B about half a day
+  more (allowlist, oneShotCompletion caller list).
+- PR C: Fri 4 Dec 2026 12:00 PT if nothing waits; that needs a test lane by Fri 08:00 PT (the Laptop
+  lanes are closed today). Without one, Fri 18:00 PT stands. PR B: Mon 7 Dec 12:00 PT (CMT-2111).
 - PR A: §1A. Widening spec: Wed 9 Dec 18:00 PT (§8).
