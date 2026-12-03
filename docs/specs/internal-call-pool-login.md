@@ -2,7 +2,7 @@
 title: "The server's own Claude calls — prompt transport, environment, and a pool-managed login"
 slug: "internal-call-pool-login"
 author: "echo (Subscription Management)"
-status: "draft v7 (rounds 1-4 folded; under /spec-converge)"
+status: "draft v8 (rounds 1-4 folded; under /spec-converge)"
 parent-principle: "No Silent Degradation to Brittle Fallback"
 eli16-overview: "docs/specs/internal-call-pool-login.eli16.md"
 collaborators: "Engine (alert path, PR #4154), Identity (environment names, login order, isolation), Machine Stewardship (overrides to retire), Layered Summaries (FoldAudit proof)"
@@ -15,6 +15,11 @@ Code read on main 586714b5f (29 Nov), 71a3820434 (2 Dec) and eea5933c45 (3 Dec).
 Real-CLI checks: §7. Identity's decisions (6fbd4044, 8990d553) are folded in.
 
 ## Problem statement
+
+*In plain terms:* when a long conversation is folded into a summary, a check called FoldAudit asks
+Claude whether the summary kept what mattered; if the check cannot run, the fold is set aside. That
+check, and the server's other small Claude calls, sign in with a login nobody looks after. This spec
+gives FoldAudit a looked-after pool login first, and tightens how all such calls are launched.
 
 The server makes its own Claude calls (gates, classifiers, watchdogs, summarizers, FoldAudit).
 Most run `claude -p` with the server's environment, so they use whatever login the server process
@@ -50,7 +55,10 @@ makes a dead inherited login loud rather than silent.
 - **Structure > Willpower:** the stopgap is a per-machine hand edit; the resolver and a CI lint
   replace remembering it (§2.3).
 - **Subscription only:** Instar never calls the Anthropic API itself (path-constraints Rule 2), and
-  Justin's rule is no paid tokens on a local machine without his written approval (message 152316).
+  Justin's rule, as relayed by the Chief (6b64664f, citing his message 152316 of 30 Nov), is that paid
+  API tokens are never spent on a local machine without his written approval. His own wording could
+  not be retrieved here (the history search could not reach the Studio on 3 Dec); the rule only
+  restricts, so it is applied as relayed.
   The CLI would still use an API key from its environment or settings; §1B and §2.2 close those.
 - **Self-Heal Before Notify:** a dead pool home goes to the pool's own re-read and relogin first
   (§3).
@@ -295,8 +303,11 @@ an approved inherited fallback (above).
 
 ### 3. When a pool login fails (PR C)
 - **Steer first (in memory):** a FoldAudit call on a resolver-chosen account that comes back
-  `no-auth`, `expired`, `rejected` or usage-limited puts that account in the resolver's cooldown
-  for one poller interval (the poller's configured interval, default 15 min). The failing call is
+  `no-auth`, `expired` or `rejected` puts that account in the resolver's cooldown for one poller
+  interval (the poller's configured interval, default 15 min). A usage limit instead holds the
+  account until its retry-after passes or a fresh pool reading shows room, whichever comes first; it
+  never counts toward the exhausted case below and never reaches #4154 (which has no usage-limit
+  outcome). The failing call is
   not retried; that fold aborts as today and the next call picks the next eligible account. Calls
   already running on that account when the first failure lands may also fail; their repair requests
   coalesce into the same re-read. The cooldown ends early when the pool confirms a repair (the
@@ -317,15 +328,17 @@ an approved inherited fallback (above).
     non-dev agent. While it reads `locked` or `screensaver-or-display-sleep`, failures still
     cool the account but are not routed for repair and raise no notice (CoS eed2f5e2: never mark a
     locked Mac). `unknown` and `not-applicable` count as unlocked. Calls are not gated on the lock.
-- **Exhausted self-heal:** if a fresh attempt launched after the cooldown ended fails again on the
-  same account and the pool did not mark it (late failures from calls launched before or during the
+- **Exhausted self-heal (auth failures only):** if a fresh attempt launched after the cooldown ended
+  fails again with an auth failure on the same account and the pool did not mark it (late failures from calls launched before or during the
   cooldown never count) (the CLI refuses a login the poller reads as fine), the resolver:
   - reports once through `reportClaudeCallOutcome` with that config home and a FoldAudit-scoped
     impact field on `ClaudeCallContext`, so #4154's notice says "the fold check on one pool account"
     rather than "the server's safety checks are not running";
   - excludes that account until its pool status or stored-credential fingerprint changes (an
     event, not a timer), so it is not picked again and again. The exclusion is in memory; a restart
-    allows at most one more failure and report, which #4154's once-per-episode rule absorbs.
+    allows at most one more failure and report, which #4154's once-per-episode rule absorbs. A changed
+    status or fingerprint only makes the account eligible again; the next real call is the proof, and
+    if it fails the same bounded cycle repeats.
 - **No usable account for a sustained time:** when no account qualifies (reasons other than
   `mac-locked`) and still none qualifies after the poller's next completed cycle, the resolver raises
   one DegradationReporter notice for the episode (dedupe key `internal-call-no-eligible-account`).
@@ -404,7 +417,11 @@ dedicated fixture identity and keychain is preferred. No real-keychain access fr
   call keeps the inherited `CLAUDE_CONFIG_DIR`; proxy names pass only when already set;
   `oneShotCompletion` never forwards a parent `ANTHROPIC_API_KEY`; the configured-token branch with
   `sessions.claudeChildAuth.enabled` off.
-- Unit (§3): each of `no-auth`, `expired`, `rejected` and usage-limited cools the account and
+- Unit (§3, usage limit): a usage limit holds the account until retry-after or a fresh reading with
+  room; two limits then a quota reset with unchanged credentials make it eligible again; it never
+  triggers exclusion or #4154.
+- Unit (lock): a healthy account on a locked Mac launches and succeeds (the lock never gates).
+- Unit (§3): each of `no-auth`, `expired` and `rejected` cools the account and
   requests one poller re-read (never `observeCliLoginExpired`); with the fresh-login probe off or
   inconclusive nothing is marked; a second call during the cooldown picks another account; N simultaneous failures
   cause one re-read; nothing is marked without the poller; the first failure makes zero `report()`
@@ -462,11 +479,12 @@ this resolver and readback.
 | Decision point | Classification | Basis |
 |---|---|---|
 | Never-inherited environment names, on every internal call and under every switch | invariant | basis: external-constraint; evidence: Identity 8990d553 names them; a stray credential variable changes which account or provider is billed |
-| No metered key on any internal-call child | invariant | basis: external-constraint; evidence: Justin's message 152316 and Identity 8990d553 |
+| No metered key on FoldAudit's child (env and settings both closed, §2.2); no inherited key in any internal-call child's environment (§1B) | invariant | basis: external-constraint; evidence: Justin's rule (message 152316, as relayed by the Chief 6b64664f) and Identity 8990d553. Settings-borne keys (`env`, `apiKeyHelper`) on non-FoldAudit launches are deferred to the widening step (CMT-2109), which must close them before moving any call |
+| Shared breaker: a breaker opened by inherited-login failures also refuses FoldAudit | judgment-candidate | floor: fail closed, the fold aborts as today; arbiter: the widening step (CMT-2109), which scopes breaker state per login |
 | No eligible account → child not started | invariant | basis: irreversible-consequence; evidence: a started child spends an unapproved login's quota under its identity, which cannot be undone |
 | FoldAudit loads no setting sources and no hooks | invariant | basis: irreversible-consequence; evidence: a pool home's hook would run on conversation text, and its `apiKeyHelper` or `env` could change who is billed; neither can be taken back |
 | Account eligibility | judgment-candidate | floor: active, locally executable, no drift, `readingValid`, not walled, not cooling down or excluded (`mac-locked` is a reason label only, never a gate); arbiter: `pickInternalCallAccount`'s room ranking; fallback ends at "none, child not started" |
-| Cooldown after an auth or usage-limit failure | judgment-candidate | floor: skip that account for one poller interval, steering only; arbiter: the pool's state (a confirmed repair ends it early) |
+| Cooldown after an auth failure; hold after a usage limit | judgment-candidate | floor: auth → skip for one poller interval; usage limit → until retry-after or a fresh reading with room; steering only; arbiter: the pool's state (a confirmed repair ends it early) |
 | Exclusion after exhausted self-heal | judgment-candidate | floor: out until its pool status or stored-credential fingerprint changes; arbiter: the pool's own state |
 | Sustained no-usable-account notice | judgment-candidate | floor: none eligible after one more completed poller cycle, `mac-locked` excluded, once per episode; arbiter: DegradationReporter |
 | Failed pool login → needs-reauth | judgment-candidate | floor: request the poller's re-read, never a direct mark and never the inconclusive-marking observer; arbiter: the poller |
@@ -477,6 +495,9 @@ fixed-limits:
 - Cooldown length = the poller's configured interval (default 15 min): reuses an existing value; a
   shorter one would re-hit a login the poller has not re-read, a longer one only delays recovery.
 - Re-read debounce and the breaker after six failures: the poller's existing values, unchanged.
+- No retry of the failing FoldAudit call on another account: one failed call costs one aborted fold,
+  which is today's safe outcome and keeps each fold's spend bounded; the next fold picks another
+  account. A bounded swap is left to the widening step, where gating calls need it.
 - "Below 100% on every window" (walled): the provider's own wall, not ours.
 - 24 h observation for retirement: guidance to the arbiter, not a cap.
 - One in-flight request per peer in the `?scope=pool` fan-out: concurrent callers share an answer
