@@ -11,7 +11,7 @@ review-convergence: "2026-12-03T22:23:58.245Z"
 review-iterations: 6
 review-completed-at: "2026-12-03T22:23:58.245Z"
 review-report: "docs/specs/reports/internal-call-pool-login-convergence.md"
-related-work-review-sha256: 727488e48d96ac95fbbcad6737a7413372a58384ce6da66997dc478167e2d80e
+related-work-review-sha256: 1934992f803303110ef0ec91b6e8fff6eec27a26c0435169bb824b63159a3235
 cross-model-review: "codex-cli:gpt-6.2-astra (gemini-cli degraded: error all rounds)"
 single-run-completable: true
 frontloaded-decisions: 18
@@ -619,9 +619,9 @@ fixed-limits:
 - Repeat-failure alarm (a fresh attempt after the cooldown and a completed read, no pool mark) — judgment-candidate; floor: never on one failure; arbiter: #4154's once-per-episode rule. Verdict: clears.
 - Argv-size log line (the platform's `ARG_MAX` read at boot) — invariant; basis: external-constraint; evidence: the OS limit, a measurement not a cap. Verdict: clears.
 
-## Deferral carriers
+## Carrier commitments
 
-The work this spec names as deferred is carried by commitments in the registry (ledger: `docs/specs/carriers/internal-call-pool-login.json`, generated from the registry, never hand-written):
+The later steps this spec names (the widening step and PR B) are carried by commitments in the registry (ledger: `docs/specs/carriers/internal-call-pool-login.json`, generated from the registry, never hand-written):
 
 > **CMT-2109** — "Widening spec to the Chief by Wed 9 Dec 2026 18:00 PT" (the widening step, §8: PromptGate first, then the rest of the §2.3 inventory; the fleet-default flip PR; the agenticSessionHeadless exemption's end)
 >
