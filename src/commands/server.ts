@@ -24062,7 +24062,7 @@ export async function startServer(options: StartOptions): Promise<void> {
                   void collaborationSurfacer.notify({
                     threadId: gateThreadId,
                     title: 'Conversation loop paused',
-                    body: `Stopped auto-replying to a thread with ${senderName} that kept going with no new content (thread ${gateThreadId.slice(0, 8)}). Say "re-engage" in this topic if you want me to pick it back up.`,
+                    body: `Stopped auto-replying to a thread with ${senderName} that kept going with no new content (thread ${gateThreadId.slice(0, 8)}).`,
                     peerName: senderName,
                   }).catch(escErr => console.warn(`[relay] loop-gate hub notice failed: ${escErr instanceof Error ? escErr.message : escErr}`));
                 }

@@ -1,0 +1,28 @@
+{
+  "version": 2,
+  "slug": "one-decision-card-dead-reply-offers",
+  "sessionId": "6e454829-e70d-42ea-99de-444bc2890c69",
+  "timestamp": "2026-12-03T03:13:03.807Z",
+  "artifactPath": "upgrades/side-effects/one-decision-card-dead-reply-offers.md",
+  "artifactSha256": "abb591be27383425092e9cb74f9f31182948bed1a3b15986a07ddfb01ac5d6a4",
+  "coveredFiles": [
+    "docs/specs/one-decision-card-dead-reply-offers.eli16.md",
+    "src/commands/server.ts",
+    "src/monitoring/PresenceProxy.ts",
+    "tests/unit/one-decision-card-dead-reply-offers.test.ts",
+    "upgrades/next/one-decision-card-dead-reply-offers.md",
+    "upgrades/side-effects/one-decision-card-dead-reply-offers.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Wording-only correction of two dead reply offers; no PostUpdateMigrator change; a revert fully undoes it",
+  "eli16Path": "docs/specs/one-decision-card-dead-reply-offers.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/one-decision-card-dead-reply-offers.md",
+  "secondPass": "not-required",
+  "reviewerConcurred": null,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No self-triggered action added or modified: two notice strings change wording only"
+  }
+}
