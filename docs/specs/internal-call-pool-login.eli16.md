@@ -22,6 +22,8 @@ Besides the conversations people see, the agent's server makes many small Claude
 
 **What this does not fix yet:** the message-checking gate (PromptGate), which caused most of the failures on the M5, and every other background call still use the machine's own login. So do the two follow-up questions a fold asks after the check, unless the security session says by Friday morning that they count as part of the same check. Until then, a fold on an agent with only pool accounts can pass the check and still stop at the next step. The hand-made workaround stays in place for them. That second step has its own plan, due Wednesday 9 December. Until then, a dead machine login is at least announced instead of silent. One more limit until then: if the machine's own login hits its rate limit, the server pauses all these calls for a while, and that pause also sets the fold check aside.
 
+**Rolled out in steps.** It turns on first for development agents. Other agents keep today's login until the status page shows it working on two development machines for two days; a one-line change then turns it on for everyone. If the safety test before shipping can't prove the locked-down launch holds, it ships switched off everywhere instead.
+
 ## What changes for people
 Nothing to do. Internal calls use a little of the pool accounts' allowance; the volume is small next to normal conversations, and the pool already keeps calls off full accounts.
 

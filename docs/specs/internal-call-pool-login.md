@@ -2,7 +2,7 @@
 title: "The server's own Claude calls — prompt transport, environment, and a pool-managed login"
 slug: "internal-call-pool-login"
 author: "echo (Subscription Management)"
-status: "draft v9 (rounds 1-5 folded; converging)"
+status: "draft v10 (rounds 1-5 folded; under /spec-converge round 6)"
 parent-principle: "No Silent Degradation to Brittle Fallback"
 eli16-overview: "docs/specs/internal-call-pool-login.eli16.md"
 collaborators: "Engine (alert path, PR #4154), Identity (environment names, login order, isolation), Machine Stewardship (overrides to retire), Layered Summaries (FoldAudit proof)"
@@ -224,11 +224,12 @@ only, keep named approved proxy routing."
   marker or change the billed identity, an enabled plugin, and a CLAUDE.md with a canary line. Each input (hook, `env`, `apiKeyHelper`, plugin,
   CLAUDE.md) is tested on its own, each beside a positive control that proves the canary would show
   if loaded. PR C ships only if the call succeeds on the fixture's own login and every canary is
-  absent. If an input still loads, the resolver refuses homes that carry that input
-  (`home-settings-unsafe`, detected from the file's presence, not only settings keys), and that
-  refusal must pass the same gate. If an input can be neither isolated nor reliably detected, PR C still
-  ships, and the resolver refuses every home (`home-settings-unsafe`): FoldAudit aborts loudly through
-  the sustained no-account notice, no worse than today, and the finding goes to the widening spec.
+  absent. If an input still loads, the resolver refuses homes that actually carry that input
+  (`home-settings-unsafe`): a non-empty value for that settings key (hooks, `env`, `apiKeyHelper`,
+  enabled plugins), or a non-empty CLAUDE.md; an empty settings file disqualifies nothing. That refusal
+  must pass the same gate. If an input can be neither isolated nor reliably detected, PR C ships with
+  `sessions.internalCallLogin.enabled` defaulting to false everywhere: FoldAudit keeps today's login,
+  nothing that works today stops, and the finding goes to the widening spec.
 - **Order:**
   1. a configured subscription oauth-token that `applyClaudeChildAuth` will actually inject (its
      own switch, `sessions.claudeChildAuth.enabled`, on), with the configured base URL; with that
@@ -270,7 +271,12 @@ only, keep named approved proxy routing."
   reviewed change.
 - **Pick cost:** an in-memory read of the pool list per FoldAudit call (a few dozen a day per
   machine); no shadow placement row; no cache.
-- **Rollback lever:** `sessions.internalCallLogin.enabled` (inline default true, read per call;
+- **Staged default (maturation path):** the switch's inline default is true on development agents
+  through the existing `resolveDevAgentGate(flag, config)` (an explicit setting wins; unset means on for development agents, off on the fleet). A follow-up one-line PR flips the fleet default once the
+  readback shows model-answered FoldAudit successes from pool sources on at least two development
+  machines over 48 h with no unresolved auth failure; that PR is due Wed 9 Dec with the widening spec
+  (CMT-2109).
+- **Rollback lever:** `sessions.internalCallLogin.enabled` (inline default per the staged default, read per call;
   `sessions` is already PATCH-able). Off returns FoldAudit to today's login choice; its environment
   stays stripped of the never-inherited names. The named account chooses which account pays, so it is
   its own top-level key, `sessions.internalCallLoginAccount`, added to `OPERATOR_ONLY_SESSION_KEYS`
@@ -347,11 +353,16 @@ an approved inherited fallback (above).
     if it fails the same bounded cycle repeats.
 - **No usable account for a sustained time:** when no account qualifies (reasons other than
   `mac-locked`) and still none qualifies once every account's `measuredAt` has advanced past the episode's start (there
-  is no cycle-complete hook), the resolver raises
+  is no cycle-complete hook), or two poller intervals have elapsed since the episode began, whichever
+  comes first (so a stalled poller cannot keep it silent), the resolver raises
   one DegradationReporter notice for the episode (dedupe key `internal-call-no-eligible-account`).
   DegradationReporter has no episodes of its own, so the resolver holds the episode state in memory;
   it closes when any account qualifies again, and a restart during an episode allows one repeat. This
   keeps today's loudness: a pool-only agent's FoldAudit failure is never quiet.
+- **Failures are dispatched by credential source:** a failure on the configured oauth-token (step 1)
+  goes to `ClaudeKeyHealth.handle` as the approved cloud-key design assigns it (cloud-key-internal-calls,
+  Part 2), never to the pool; no pool account is cooled or re-read for it. Only `named` and `pool`
+  sources take the §3 pool path.
 - **The provider's own report:** on resolver-chosen calls the provider skips its unconditional
   auth-failure report (ClaudeCliIntelligenceProvider.ts:187) and leaves reporting to the resolver as
   above; successes are still reported `ok`, so episodes close.
@@ -428,6 +439,12 @@ dedicated fixture identity and keychain is preferred. No real-keychain access fr
   room; two limits then a quota reset with unchanged credentials make it eligible again; it never
   triggers exclusion or #4154.
 - Unit (lock): a healthy account on a locked Mac launches and succeeds (the lock never gates).
+- Unit (source dispatch): a rejected configured oauth-token with a healthy pool account present goes
+  to `ClaudeKeyHealth`; the pool account stays eligible and is not re-read.
+- Unit (stalled poller): with a read that never completes, the no-account notice fires after two
+  poller intervals, once per episode.
+- Unit (staged default): unset, the switch resolves on for a development agent and off otherwise through `resolveDevAgentGate`; an empty settings file
+  never triggers `home-settings-unsafe`.
 - Unit (§3): each of `no-auth`, `expired` and `rejected` cools the account and
   requests one poller re-read (never `observeCliLoginExpired`); with the fresh-login probe off or
   inconclusive nothing is marked; a second call during the cooldown picks another account; N simultaneous failures
@@ -493,9 +510,10 @@ this resolver and readback.
 | Account eligibility | judgment-candidate | floor: active, locally executable, no drift, `readingValid`, not walled, not cooling down or excluded (`mac-locked` is a reason label only, never a gate); arbiter: `pickInternalCallAccount`'s room ranking; fallback ends at "none, child not started" |
 | Cooldown after an auth failure; hold after a usage limit | judgment-candidate | floor: auth → skip for one poller interval; usage limit → until retry-after or a fresh reading with room; steering only; arbiter: the pool's state (a confirmed repair ends it early) |
 | Exclusion after exhausted self-heal | judgment-candidate | floor: out until its pool status or stored-credential fingerprint changes; arbiter: the pool's own state |
-| Sustained no-usable-account notice | judgment-candidate | floor: none eligible after one more completed poller cycle, `mac-locked` excluded, once per episode; arbiter: DegradationReporter |
+| Sustained no-usable-account notice | judgment-candidate | floor: none eligible after every reading refreshed or two poller intervals, whichever first, `mac-locked` excluded, once per episode; arbiter: DegradationReporter |
 | Failed pool login → needs-reauth | judgment-candidate | floor: request the poller's re-read, never a direct mark and never the inconclusive-marking observer; arbiter: the poller |
 | Notice after a repeat failure the pool did not confirm | judgment-candidate | floor: second failure after the cooldown, no pool mark; arbiter: #4154's once-per-episode rule |
+| Fleet default for the pool login | judgment-candidate | floor: off on the fleet, on for development agents; flips only on readback evidence (pool-sourced model-answered successes on two dev machines over 48 h, no unresolved auth failure); arbiter: the widening PR's review |
 | Stopgap retirement | judgment-candidate | floor: every inventoried site resolver-managed, a model-answered success from a managed source since widening, no unresolved auth failure; arbiter: Stewardship, 24 h as guidance |
 
 fixed-limits:
@@ -529,9 +547,11 @@ fixed-limits:
    names: Identity 6fbd4044 and 8990d553.
 2. No inherited fallback (§2.2).
 3. Picker: `pickInternalCallAccount` with a Claude-only eligibility wrapper; Codex unchanged.
+4a. Staged default: on for development agents, off on the fleet until readback evidence; if
+    isolation can't be proven, off everywhere.
 4. FoldAudit launches locked down: no tools, strict MCP, scratch folder, no setting sources, hooks
    disabled; if the real-CLI gate shows the CLI loads them anyway, refuse such homes
-   (`home-settings-unsafe`); if an input can't be isolated or detected, refuse every home.
+   (`home-settings-unsafe`); if an input can't be isolated or detected, ship with the switch off everywhere.
 5. PR C builds FoldAudit's environment itself; it does not wait for PR B or depend on its switch.
 6. No eligible account: typed error, no child, fold aborted `no-judge: <reason>`, no #4154 report.
 7. Failed pool login: a usage limit holds the account until retry-after or a fresh reading with
