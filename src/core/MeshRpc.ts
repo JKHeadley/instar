@@ -28,6 +28,7 @@ export type MachineId = string;
 import { meshFenceRefusesFrom } from './meshVerbFenceClass.js';
 
 export type MeshCommand =
+  | import('./topicProfileTokenCheck.js').ProfileTokenCheckCommand
   | { type: 'notification-preference'; intent: import('../messaging/NotificationPreferences.js').NotificationPreferenceIntent }
   | import('../messaging/telegram-origin/OriginMesh.js').OriginMeshCommand
   | { type: 'place'; session: string; machine: MachineId }
@@ -725,6 +726,7 @@ export function checkCommandRBAC(command: MeshCommand, sender: MachineId, deps: 
     case 'working-set-pull':
     case 'app-media-pull':
     case 'topic-profile-pull':
+    case 'topic-profile-token-check':
     case 'session-transcript-pull':
     case 'line-episodes-pull':
     case 'topic-history-pull':

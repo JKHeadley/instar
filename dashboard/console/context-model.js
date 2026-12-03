@@ -39,7 +39,7 @@ export function agoWords(ms, now) {
   return `${Math.floor(h / 24)} days ago`;
 }
 
-const ENGINE_WORDS = { 'claude-code': 'Claude Code', codex: 'Codex', 'gemini-cli': 'Gemini', 'grok-build': 'Grok' };
+const ENGINE_WORDS = { 'claude-code': 'Claude Code', codex: 'Codex', 'gemini-cli': 'Gemini', 'grok-build': 'Grok', 'antigravity-cli': 'Antigravity' };
 export const engineWord = (e) => ENGINE_WORDS[e] || 'Another AI app';
 
 /** A topic's display name, never its routing id. */

@@ -1,4 +1,4 @@
-import { CODEX_CLI_FRAMEWORK } from './frameworkFacts.js';
+import { CLAUDE_CODE_FRAMEWORK, CODEX_CLI_FRAMEWORK } from './frameworkFacts.js';
 /**
  * QuotaAwareScheduler — P1.3 of the Subscription & Auth Standard.
  *
@@ -31,6 +31,26 @@ import type {
 } from './SubscriptionPool.js';
 import { isLocallyExecutable, requiresOwnerRelogin } from './SubscriptionPool.js';
 import { rankAccounts, windowAwareBindingPct, windowNow, isValidState, compareWeeklyReset, singleFramework } from './windowAwareChoice.js';
+import {
+  AGY_POOL_FRAMEWORK,
+  placeAntigravityWork,
+  type AntigravityQuotaGate,
+} from '../providers/adapters/antigravity-cli/quotaFailover.js';
+import type { AntigravityLane } from '../providers/adapters/antigravity-cli/admission.js';
+
+/** Where a piece of Antigravity work runs after the quota check (antigravity parity). */
+export interface AntigravityPlacementResult {
+  /** The framework the work runs on: antigravity-cli, or the Claude/Codex fallback. */
+  framework: SubscriptionFramework;
+  /** The pool account to run under, or null for that framework's default login. */
+  account: SubscriptionAccount | null;
+  /** True when the work was moved off Antigravity. */
+  failedOver: boolean;
+  /** Why each Antigravity account was passed over (empty when one was used). */
+  reasons: Array<{ accountId: string; reason: string }>;
+  /** The quota reservation written for an Antigravity run; pass to gate.finish() when it ends. */
+  reservationId?: string;
+}
 
 /** The binding window for swap decisions: the 7-day window is the scarce one. */
 export interface SelectionOptions {
@@ -301,13 +321,17 @@ export type RefreshFn = (opts: {
   callerClass?: 'proactive-swap' | 'reactive-swap' | 'interactive-refresh';
   /** Final synchronous consistency check after refresh work gates and before any kill. */
   beforeKill?: () => boolean;
-}) => Promise<boolean | { ok: boolean; code?: string }>;
+}) => Promise<boolean | { ok: boolean; code?: string; /** Round 2: the account the respawn actually runs on (a gated re-place may differ). */ accountId?: string }>;
 
 export interface SwapResult {
   swapped: boolean;
   /** The account swapped TO (null when no eligible alternate existed). */
   toAccountId: string | null;
   reason: string;
+  /** Round 2: the respawn was placed on another account than requested (toAccountId is the one used). */
+  replaced?: true;
+  /** Round 2: with `replaced`, the account the swap asked for. */
+  requestedAccountId?: string;
 }
 
 /**
@@ -356,7 +380,31 @@ export interface QuotaAwareSchedulerConfig {
     pollIntervalMs?: () => number;
   };
   logger?: { log: (m: string) => void; warn: (m: string) => void };
+  /**
+   * Round 2: would the Antigravity gates admit a session on this account right now (spawn
+   * gates + a dry-run quota-gate peek, no reservation)? An Antigravity swap target the gate
+   * would not admit (never read, closed, under the floor, walled) is skipped; absent, no
+   * Antigravity swap happens at all (the gates are not wired yet — never an ungated pick).
+   */
+  agyTargetAdmitted?: (account: SubscriptionAccount, nowMs: number) => boolean;
 }
+
+/* @self-action-controller: agy-swap-target-screening */
+/**
+ * Pure (self-action brake): the accounts an Antigravity swap may select — non-Antigravity rows,
+ * the exhausted source row (ranked out by the selector), and Antigravity rows the gates admit.
+ * An admission check that throws is a refusal.
+ */
+export function agySwapSelectable<A extends { id: string; framework?: string }>(accounts: readonly A[], exhaustedAccountId: string, admitted: (a: A) => boolean): A[] {
+  return accounts.filter((a) => {
+    if (a.framework !== AGY_POOL_FRAMEWORK || a.id === exhaustedAccountId) return true;
+    try { return admitted(a) === true; } catch { return false; } // @silent-fallback-ok — an unanswerable admission check is a refusal
+  });
+}
+/** Round 2: an Antigravity swap is refused while no admission check is wired. */
+export const AGY_SWAP_GATES_NOT_READY = 'antigravity-gates-not-ready';
+/** Round 2: the chosen Antigravity target is one the gates would not admit. */
+export const AGY_SWAP_TARGET_NOT_ADMITTED = 'agy-target-not-admitted';
 
 export class QuotaAwareScheduler {
   private readonly cfg: QuotaAwareSchedulerConfig;
@@ -384,6 +432,45 @@ export class QuotaAwareScheduler {
       framework,
       ...this.windowAwareOpts(),
     });
+  }
+
+  /**
+   * Place Antigravity work quota-aware (antigravity parity): an admitted
+   * `antigravity-cli` account when one has room (admission.ts: Gemini group at or
+   * above 20 % five-hour and 25 % weekly remaining, no local wall), else fail over to
+   * the first fallback framework with a placeable account, else that framework's
+   * default login. Framework-safe: an Antigravity account is never returned for a
+   * fallback framework, and the fallback uses the same framework-filtered
+   * placement as every other session.
+   */
+  placeAntigravityOrFallback(args: {
+    nowMs: number;
+    lane: AntigravityLane;
+    gate: AntigravityQuotaGate;
+    fallbackOrder?: readonly SubscriptionFramework[];
+    /** The run's model (a Claude/GPT model draws on the claude-gpt group). */
+    model?: string | null;
+    /** The run's deadline (job/review timeout); a session defaults to five hours. */
+    deadlineMs?: number;
+  }): AntigravityPlacementResult {
+    const accounts = this.cfg.listAccounts();
+    const agy = placeAntigravityWork(accounts, { lane: args.lane, nowMs: args.nowMs, gate: args.gate, model: args.model, deadlineMs: args.deadlineMs });
+    if (agy.kind === 'antigravity') {
+      return { framework: AGY_POOL_FRAMEWORK, account: agy.account, failedOver: false, reasons: [], reservationId: agy.reservationId };
+    }
+    const fallback: readonly SubscriptionFramework[] = args.fallbackOrder ?? [CLAUDE_CODE_FRAMEWORK, CODEX_CLI_FRAMEWORK];
+    const order: SubscriptionFramework[] = fallback.filter((f) => f !== AGY_POOL_FRAMEWORK);
+    const summary = agy.reasons.map((r) => `${r.accountId}=${r.reason}`).join(', ');
+    for (const framework of order) {
+      const account = this.placeNewSession(args.nowMs, framework);
+      if (account) {
+        this.cfg.logger?.log(`[QuotaAwareScheduler] antigravity ${args.lane} work failed over to ${framework} (${account.id}): ${summary}`);
+        return { framework, account, failedOver: true, reasons: agy.reasons };
+      }
+    }
+    const framework = order[0] ?? CLAUDE_CODE_FRAMEWORK;
+    this.cfg.logger?.log(`[QuotaAwareScheduler] antigravity ${args.lane} work failed over to ${framework} (default login): ${summary}`);
+    return { framework, account: null, failedOver: true, reasons: agy.reasons };
   }
 
   /** The window-aware selection options when the switch is on, else nothing (today's rule). */
@@ -455,6 +542,14 @@ export class QuotaAwareScheduler {
       );
       return { swapped: false, toAccountId: null, reason: 'source-framework-unknown' };
     }
+    // Round 2: an Antigravity swap only ever lands on an account the gates would admit.
+    const isAgy = framework === AGY_POOL_FRAMEWORK;
+    if (isAgy && !this.cfg.agyTargetAdmitted) {
+      return { swapped: false, toAccountId: null, reason: AGY_SWAP_GATES_NOT_READY };
+    }
+    // Reactive selection ranks by quota only: hide the Antigravity rows the gates would refuse.
+    const agyAdmits = (a: SubscriptionAccount): boolean => agySwapSelectable([a], '', (x) => this.cfg.agyTargetAdmitted!(x, nowMs)).length === 1;
+    const selectable = isAgy ? agySwapSelectable(accounts, exhaustedAccountId, (a) => this.cfg.agyTargetAdmitted!(a, nowMs)) : accounts;
 
     let next: SubscriptionAccount | null;
     if (isRepair) {
@@ -524,7 +619,7 @@ export class QuotaAwareScheduler {
     } else {
       // ── Reactive semantics — byte-identical to v1.3.722 (I6) ──
       next = selectAccount(
-        accounts,
+        selectable,
         { softThresholdPct: this.cfg.softThresholdPct, nowMs, framework, ...this.windowAwareOpts() },
         exhaustedAccountId,
       );
@@ -537,8 +632,11 @@ export class QuotaAwareScheduler {
       }
     }
 
+    if (isAgy && next.framework === AGY_POOL_FRAMEWORK && !agyAdmits(next)) {
+      return { swapped: false, toAccountId: next.id, reason: AGY_SWAP_TARGET_NOT_ADMITTED };
+    }
     if (isManual && !args.manualBalanceSourceCurrent?.()) return { swapped: false, toAccountId: next.id, reason: 'manual-balance-source-changed' };
-    let refreshOutcome: boolean | { ok: boolean; code?: string };
+    let refreshOutcome: boolean | { ok: boolean; code?: string; accountId?: string };
     try {
       refreshOutcome = await this.cfg.refreshFn({
         sessionName,
@@ -585,17 +683,20 @@ export class QuotaAwareScheduler {
       }
       return { swapped: false, toAccountId: next.id, reason: code ?? 'refresh-failed' };
     }
+    // Round 2: report the account the respawn actually runs on (a gated re-place may differ).
+    const actualId = typeof refreshOutcome === 'object' && refreshOutcome.accountId ? refreshOutcome.accountId : next.id;
+    const replaced = actualId !== next.id;
     this.cfg.logger?.log(
-      `[QuotaAwareScheduler] ${sessionName}: resumed on ${next.id} (was ${exhaustedAccountId}) — conversation preserved via --resume`,
+      `[QuotaAwareScheduler] ${sessionName}: resumed on ${actualId}${replaced ? ` (asked for ${next.id}; the gates placed it on ${actualId})` : ''} (was ${exhaustedAccountId}) — conversation preserved via --resume`,
     );
     if (!isProactive && !isManual && !isRepair) {
       this.cfg.antiThrash?.onReactiveExecuted?.({
         session: sessionName,
         from: exhaustedAccountId,
-        to: next.id,
+        to: actualId,
         nowMs,
       });
     }
-    return { swapped: true, toAccountId: next.id, reason: 'swapped-and-resumed' };
+    return { swapped: true, toAccountId: actualId, reason: 'swapped-and-resumed', ...(replaced ? { replaced: true as const, requestedAccountId: next.id } : {}) };
   }
 }

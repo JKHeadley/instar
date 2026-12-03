@@ -282,7 +282,12 @@ export const TONE_OPTIONS_PRESENTED = ['PASS', 'BLOCK'] as const;
  * (breaker open) inside `review()`; `budget-timeout` is the slow stall raced
  * out at the outbound route seam (the DOCUMENTED 2026-06-08 production failure).
  */
-export type DegradeReason = 'provider-error' | 'budget-timeout';
+/**
+ * 'no-provider' (round-10 D107): the agent has no LLM door for this gate at all
+ * (an Antigravity-only agent with no other engine and no free key), a permanent
+ * state rather than an outage, so the floor runs with its own reason.
+ */
+export type DegradeReason = 'provider-error' | 'budget-timeout' | 'no-provider';
 
 /**
  * The pure, synchronous deterministic leak floor used on the degraded path
@@ -522,22 +527,10 @@ export function buildDegradedToneResult(
   reason: DegradeReason,
   advisoryMigration = false,
 ): ToneReviewResult {
-  const leak = detectDeterministicLeak(text);
-  if (leak) {
-    return {
-      pass: false,
-      rule: leak.rule,
-      issue: `Outbound tone review degraded to the deterministic floor (${reason}) and caught a leak (${leak.kind}).`,
-      suggestion: 'Held on the deterministic floor; revise to remove the leaked artifact, then retry.',
-      latencyMs,
-      failedClosed: true,
-      degradedToDeterministic: true,
-      // The disposition follows the RULE, not the path that reached it: a file
-      // path is the same opinion whether the judge or the floor named it. The
-      // credential guard runs BEFORE this floor and is unaffected.
-      ...(resolveRuleDisposition(leak.rule, advisoryMigration) === 'advisory' ? { advisory: true } : {}),
-    };
-  }
+  // Precedence (Identity review, 2026-12-02): the hard self-stop floor runs BEFORE the leak
+  // floor. A leak verdict can be an advisory nudge (acknowledgeable); returning it first let a
+  // message carrying BOTH a leak and a self-stop be sent with an advisory acknowledgement.
+  // A hard rule always wins over a nudge. (The credential wall runs earlier, at the route.)
   // ux-is-the-product-hardening §2.1 — the behavioral self-stop guard (B15/B18)
   // requires the LLM judge, so it vanishes on this degraded path. The
   // deterministic self-stop floor backstops exactly that gap: HOLD (fail-CLOSED
@@ -557,9 +550,27 @@ export function buildDegradedToneResult(
       latencyMs,
       failedClosed: true,
       degradedToDeterministic: true,
+      degradeReason: reason,
       ...(resolveRuleDisposition('B15_CONTEXT_DEATH_STOP', advisoryMigration) === 'advisory'
         ? { advisory: true }
         : {}),
+    };
+  }
+  const leak = detectDeterministicLeak(text);
+  if (leak) {
+    return {
+      pass: false,
+      rule: leak.rule,
+      issue: `Outbound tone review degraded to the deterministic floor (${reason}) and caught a leak (${leak.kind}).`,
+      suggestion: 'Held on the deterministic floor; revise to remove the leaked artifact, then retry.',
+      latencyMs,
+      failedClosed: true,
+      degradedToDeterministic: true,
+      degradeReason: reason,
+      // The disposition follows the RULE, not the path that reached it: a file
+      // path is the same opinion whether the judge or the floor named it. The
+      // credential guard runs BEFORE this floor and is unaffected.
+      ...(resolveRuleDisposition(leak.rule, advisoryMigration) === 'advisory' ? { advisory: true } : {}),
     };
   }
   return {
@@ -569,6 +580,29 @@ export function buildDegradedToneResult(
     suggestion: '',
     latencyMs,
     degradedToDeterministic: true,
+    degradeReason: reason,
+  };
+}
+
+/**
+ * Precedence on the provider-present path (Identity review, 2026-12-02): the judge cites ONE
+ * rule. When that rule is an advisory nudge (e.g. B1) but the message also carries the
+ * deterministic self-stop shape, the acknowledgeable nudge must not stand in for the hard
+ * B15 block. Only an advisory verdict is upgraded; a pass, or an already-blocking verdict,
+ * is returned unchanged.
+ */
+export function hardSelfStopOverAdvisory(result: ToneReviewResult, text: string, advisoryMigration: boolean): ToneReviewResult {
+  if (result.pass || result.advisory !== true) return result;
+  if (resolveRuleDisposition('B15_CONTEXT_DEATH_STOP', advisoryMigration) === 'advisory') return result;
+  let selfStop: ReturnType<typeof detectSelfStopShape>;
+  try { selfStop = detectSelfStopShape(text); } catch { return result; } // @silent-fallback-ok — the judge's verdict stands
+  if (!selfStop.detected) return result;
+  return {
+    pass: false,
+    rule: 'B15_CONTEXT_DEATH_STOP',
+    issue: `The message also carries a self-stop shape (action "${selfStop.actionMatch}" + self-protective reason "${selfStop.reasonMatch}"); that hard rule outranks the ${result.rule} nudge.`,
+    suggestion: 'Drop the pause/defer framing and continue, or restate an explicit legitimate-stop reason; then also fix the other issue.',
+    latencyMs: result.latencyMs,
   };
 }
 
@@ -678,6 +712,12 @@ export interface ToneReviewResult {
    * evidence instead of an unattached log line.
    */
   decisionRef?: string;
+  /**
+   * Which degraded path produced this verdict (set only on the deterministic
+   * floor). 'no-provider' (round-10 D107) marks the permanent provider-less
+   * gate, whose nudges must stay nudges (routes.ts).
+   */
+  degradeReason?: DegradeReason;
   /**
    * Set by the route seam when an ADVISORY verdict was withdrawn back to a
    * BLOCK because its reaction could not have been recorded (no correlation id,
@@ -989,6 +1029,27 @@ export interface AttributionSourcesSignal {
   markers: Array<{ raw: string; outcome: string; strength?: string; dateMatches?: boolean | null; quoteInRecord?: boolean | null; eligible?: boolean }>;
 }
 
+/**
+ * Who wrote the text this review sends to the model (antigravity round-7 D30). The draft is
+ * the agent's own outbound text. The recent context counts only when the caller vouched for it
+ * (`recentAuthorship`); with no user rows the prompt holds only the agent's text. Anything
+ * else is unknown (undefined).
+ */
+export function toneReviewAuthorship(context: Pick<ToneReviewContext, 'recentMessages' | 'recentAuthorship' | 'turnOutsideContent'>, draft?: string): 'owner' | 'agent' | 'owner-and-agent' | undefined {
+  // D75: a draft quoting other text (a quote block) is not owner-side text.
+  if (typeof draft === 'string' && /^\s*>/m.test(draft)) return undefined;
+  // P15: a reply drafted in a turn that brought in third-party or tool-fetched
+  // content goes to the floor. Only a code-attested clean turn ('none') passes;
+  // absent or 'unknown' is treated as 'present'.
+  if (typeof draft === 'string' && context.turnOutsideContent !== 'none') return undefined;
+  const rows = Array.isArray(context.recentMessages) ? context.recentMessages : [];
+  if (rows.some((m) => /^\s*>/m.test(m.text ?? ''))) return undefined;
+  const anyUser = rows.some((m) => m.role === 'user');
+  if (!anyUser) return 'agent';
+  if (context.recentAuthorship === 'owner' || context.recentAuthorship === 'owner-and-agent') return 'owner-and-agent';
+  return undefined;
+}
+
 export interface ToneReviewContextMessage {
   role: 'user' | 'agent';
   text: string;
@@ -1209,6 +1270,20 @@ export interface ToneReviewContext {
   liveArtefactSignals?: boolean;
   /** Recent conversation history for context-aware judgment (last ~6 messages). */
   recentMessages?: ToneReviewContextMessage[];
+  /**
+   * Who wrote `recentMessages` (antigravity round-7 D30), computed by the CALLER from the
+   * stored rows (authorshipOfRows): set only when every user row is the verified owner's own
+   * words. The draft under review is the agent's own text. Absent with any user row present
+   * = unknown author, so the review's `attribution.authorship` stays unset.
+   */
+  recentAuthorship?: 'owner' | 'agent' | 'owner-and-agent';
+  /**
+   * Round-9 P15: whether the turn that produced the draft brought in outside
+   * content (textAuthorship.turnOutsideContentFromToolNames), set by server code
+   * from the sending session's own transcript, never by the session's claim.
+   * Absent = unknown = the draft is not owner-side text.
+   */
+  turnOutsideContent?: 'none' | 'present' | 'unknown';
   /** Structured signals from upstream detectors. See ToneReviewSignals. */
   signals?: ToneReviewSignals;
   /**
@@ -1357,6 +1432,19 @@ export interface ToneGateConfig {
    * `true` is the fleet flip.
    */
   advisoryMigration?: boolean;
+  /**
+   * Round-10 D107: this gate is built around the provider-less stand-in (D95).
+   * The floor then runs on its own `no-provider` path, regardless of
+   * failClosedMode ('tiered' included) and failClosedOnExhaustion, with the
+   * advisory migration ON: leak rules (B2, B5, B20, ...) are nudges with a
+   * recorded override; the self-stop family (B15) keeps blocking; the
+   * credential guard runs before the gate and is unchanged. Basis: delivery
+   * outranks gate strictness (Justin 2026-09-17) and the state is permanent,
+   * so a hold would never clear. The stand-in must be reached THROUGH the
+   * IntelligenceRouter so the decision's correlation id (decisionRef) is
+   * minted and the override is recorded.
+   */
+  noProvider?: boolean;
 }
 
 /**
@@ -1487,6 +1575,7 @@ export class MessagingToneGate {
     // downgraded to background. Proactive operator sends (no synchronousReply) and
     // external recipients stay background.
     const interactiveLane = context.recipientClass === 'operator' && context.synchronousReply === true;
+    const authorship = toneReviewAuthorship(context, text);
     const opts = {
       model: 'fast' as const,
       maxTokens: 200,
@@ -1496,6 +1585,8 @@ export class MessagingToneGate {
         component: 'MessagingToneGate',
         gating: true,
         ...(interactiveLane ? { lane: 'interactive' as const } : {}),
+        // D30: the draft is the agent's own; the context's authors come from the caller.
+        ...(authorship ? { authorship } : {}),
       }, // attribution for /metrics/features + F5 lane
       // LLM-Decision Quality Meter §5.1.4/§5.6 Layer-B enrollment (decision
       // point `messaging-tone-gate`, volumeClass budget:500, content-bearing —
@@ -1567,13 +1658,17 @@ export class MessagingToneGate {
           advisoryMigration,
         );
       }
-      if (interp.kind === 'ok') return withRef(interp.result);
+      if (interp.kind === 'ok') return withRef(hardSelfStopOverAdvisory(interp.result, text, advisoryMigration));
       // Still a discipline failure after one re-prompt → no usable verdict
       // (availability). Tier for the operator channel; else FAIL-CLOSED (hold).
       if (tierDeliver) return withRef(this.operatorChannelDeliver(start));
       dryRunHold('unparseable-after-retry');
       return withRef(this.failClosed(start, interp.reason));
     } catch (err) {
+      // Round-10 D107: no provider at all — its own path, ahead of every outage disposition.
+      if (cfg.noProvider === true) {
+        return withRef(buildDegradedToneResult(text, Date.now() - start, 'no-provider', true));
+      }
       // Fork-bomb P3 (forkbomb-prevention-simple §D-DISPOSITION): a capacity shed
       // (host spawn cap saturated) HOLDS — UNLESS tiered-operator, where DELIVERY
       // spawns nothing (the message is already composed), so the fork-bomb floor

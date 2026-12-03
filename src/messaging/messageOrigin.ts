@@ -4,10 +4,12 @@
 // independent: nothing here decides whether a message is sent.
 import type { OriginDisplaySettings, OriginEvidence, OriginEvidenceStatus, TelegramOriginProducer } from './telegram-origin/types.js';
 import { DEFAULT_ORIGIN_DISPLAY } from './telegram-origin/OriginPresentation.js';
+import { ANTIGRAVITY_CLI_FRAMEWORK } from '../core/frameworkFacts.js';
 
 /** Friendly names for the harnesses ("doors") Instar launches. */
 export const HARNESS_NAMES: Readonly<Record<string, string>> = Object.freeze({
   'codex-cli': 'Codex', 'claude-code': 'Claude Code', 'gemini-cli': 'Gemini', 'pi-cli': 'Pi', 'grok-build': 'Grok',
+  [ANTIGRAVITY_CLI_FRAMEWORK]: 'Antigravity',
 });
 
 /** The origin of one agent message on a platform without the Telegram origin store (spec §1). */
