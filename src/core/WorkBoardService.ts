@@ -535,8 +535,9 @@ export class WorkBoardService {
     let fenced: string | null = null;
     const inner = buildRecord(recordType, cardId, fields, key);
     const r = this.deps.emit(key, (hlc, origin, observed) => {
-      // @silent-fallback-ok: a fence that throws appends nothing and the write is refused by name (the safe side).
-      if (fence) { try { fenced = fence(); } catch { fenced = 'fence-unreadable'; } if (fenced) return null; }
+      // A fence that throws appends nothing and the write is refused by name (the safe side). The marker sits inside the
+      // catch so the no-silent-fallbacks scanner, which reads from the catch line down, sees it.
+      if (fence) { try { fenced = fence(); } catch { /* @silent-fallback-ok: fail-closed, refused as fence-unreadable */ fenced = 'fence-unreadable'; } if (fenced) return null; }
       built = inner(hlc, origin, observed); return built;
     });
     const fenceReason = fenced as string | null;
