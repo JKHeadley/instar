@@ -344,7 +344,8 @@ describe('TRUSTED_REVIEWER_FRAMEWORKS (no spec egress to untrusted endpoints)', 
     // the line this list actually draws.
     // gemini-api (gemini-payg-metered-lane §2) is the metered DOOR, trusted because its
     // host is a code constant and reviews travel only through the local server route.
-    expect(TRUSTED_REVIEWER_FRAMEWORKS).toEqual(['codex-cli', 'gemini-cli', 'claude-code', 'grok-build', 'gemini-api']);
+    // antigravity-cli (antigravity-ai-pro-lane §4.1): Google's first-party CLI on the owner's AI Pro login.
+    expect(TRUSTED_REVIEWER_FRAMEWORKS).toEqual(['codex-cli', 'gemini-cli', 'claude-code', 'grok-build', 'gemini-api', 'antigravity-cli']);
     expect(isTrustedReviewerFramework('codex-cli')).toBe(true);
     expect(isTrustedReviewerFramework('gemini-cli')).toBe(true);
     expect(isTrustedReviewerFramework('claude-code')).toBe(true);
@@ -371,7 +372,8 @@ describe('geminiReviewer registry entry', () => {
     // out of the ACTIVE set on the fleet.
     // gemini-api (gemini-payg §2) is last and active only where the agent's door is
     // configured, so the fleet's active set is unchanged.
-    expect(SUPPORTED_REVIEWER_FRAMEWORKS.map((f) => f.id)).toEqual(['codex-cli', 'gemini-cli', 'grok-build', 'claude-code', 'gemini-api']);
+    // antigravity-cli is last (first-match order unchanged); FAMILY_DOOR_ORDER puts it first in the gemini family.
+    expect(SUPPORTED_REVIEWER_FRAMEWORKS.map((f) => f.id)).toEqual(['codex-cli', 'gemini-cli', 'grok-build', 'claude-code', 'gemini-api', 'antigravity-cli']);
   });
 
   it('ok: stub provider returns a structured review → status ok, gemini flag', async () => {

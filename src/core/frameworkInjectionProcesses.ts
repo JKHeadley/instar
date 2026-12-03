@@ -19,6 +19,7 @@
  */
 
 import type { IntelligenceFramework } from './intelligenceProviderFactory.js';
+import { ANTIGRAVITY_CLI_FRAMEWORK } from './frameworkFacts.js';
 
 /**
  * Shell process names that are always safe injection targets. NOT framework-
@@ -47,6 +48,9 @@ export const FRAMEWORK_INJECTION_PROCESS_NAMES: Record<IntelligenceFramework, re
   // grok's TUI binary is `grok` (Rust; ~/.grok/bin/grok). Probed 1.0.4: the
   // pane reports the binary name directly (no node shim).
   'grok-build': ['grok'],
+  // agy is a bash wrapper that `exec`s the cask's `antigravity` binary, so the
+  // pane reports `antigravity`; `agy` covers a direct-wrapper pane.
+  [ANTIGRAVITY_CLI_FRAMEWORK]: ['antigravity', 'agy'],
 };
 
 /** Union of every framework's interactive process names (deduped). */

@@ -1,0 +1,18 @@
+{
+  "version": 2,
+  "slug": "project-roster-history",
+  "sessionId": "9d8b2bc0-9a1a-4df5-ba98-2422da8d003f",
+  "timestamp": "2026-12-01T19:06:59.113Z",
+  "artifactPath": "upgrades/side-effects/project-roster-history.md",
+  "artifactSha256": "f0ebe504e30bed788a00e6f5d1a86557ca172c97ce530cfcdf517ee25b0e4ad7",
+  "coveredFiles": [
+    "src/core/projectRosterJournal.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Comment and formatting only; the snapshot still counts unreadable files and emits the optional warning.",
+  "eli16Path": "docs/specs/project-roster-shadow-inventory.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/project-roster-history.md",
+  "secondPass": "not-required",
+  "reviewerConcurred": true
+}

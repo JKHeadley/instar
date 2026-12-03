@@ -1,0 +1,125 @@
+{
+  "ts": "2026-12-02T23:37:36.663Z",
+  "slug": "antigravity-cli-framework",
+  "headCommit": "8f729df137285b05d715aedd20f687a41a12d563",
+  "suggestedTier": 2,
+  "declaredTier": 2,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 3,
+  "loc": 187,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/setup-wizard/agyPreWizard.ts",
+      "src/providers/adapters/antigravity-cli/agyServerWiring.ts",
+      "src/providers/adapters/antigravity-cli/googleCodeFlow.ts"
+    ],
+    "addedLines": 167,
+    "deletedLines": 20
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Sign-in browser step for the agy framework: answers Google's account chooser once, only for the exact shown recorded email, fail-closed; one shared module used by both existing ports; no new routes, config or persisted state.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-02T22-54-50-765Z-antigravity-cli-framework-82978ddf.json",
+      "hash": "ba89c070d566c5d5f1703c3681c13bd9d507fa69",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/antigravity-cli-framework.md",
+      "hash": "d9355c8fde9b7cdd3a23f3b2f6ad90b6b07af7d8",
+      "stagedHash": "d9355c8fde9b7cdd3a23f3b2f6ad90b6b07af7d8"
+    },
+    "spec": {
+      "path": "docs/specs/antigravity-ai-pro-lane.md",
+      "hash": "32c9e07fa3be730366dbdf3514bd95aaab2b60b9",
+      "stagedHash": "32c9e07fa3be730366dbdf3514bd95aaab2b60b9",
+      "staged": false,
+      "convergenceReport": {
+        "path": "docs/specs/reports/antigravity-ai-pro-lane-convergence.md",
+        "stagedHash": "f8cb7315f37feb7bd042aff92d0f0e2e07cbbcce"
+      }
+    },
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 2262
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 1842
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 485
+      },
+      "4. Signal vs authority compliance": {
+        "present": true,
+        "chars": 840
+      },
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 355
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 3751
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 1482
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 13723
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 1453
+      },
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 230
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 1710
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 3486
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/commands/setup-wizard/agyPreWizard.ts",
+        "added": 15,
+        "deleted": 11,
+        "baseBlob": "961cc2ab3f8527ef8082c41d0601ca731be48d00",
+        "stagedBlob": "9646195b441a365a1759b5f997b8881bc234ff56"
+      },
+      {
+        "path": "src/providers/adapters/antigravity-cli/agyServerWiring.ts",
+        "added": 16,
+        "deleted": 9,
+        "baseBlob": "498c3cabf195048325f94c134bccdc05cc506f7a",
+        "stagedBlob": "128e2e58f1626fa21eda4784828d383a02f88084"
+      },
+      {
+        "path": "src/providers/adapters/antigravity-cli/googleCodeFlow.ts",
+        "added": 136,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "7ce7b00691260f9f71e1560e54734507fb6ab9d7"
+      }
+    ]
+  }
+}

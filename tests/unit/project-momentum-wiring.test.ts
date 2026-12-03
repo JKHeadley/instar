@@ -1,0 +1,258 @@
+/**
+ * Wiring-integrity tests for Project Momentum step 1, slice S1 (docs/specs/project-momentum-registry-additions.md §1).
+ * A part whose wiring is silently dropped passes its own unit tests but fails here.
+ */
+import { describe, it, expect } from 'vitest';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { ReplicatedKindRegistry } from '../../src/core/ReplicatedRecordEnvelope.js';
+import { JOURNAL_KINDS, DEFAULT_RETENTION } from '../../src/core/CoherenceJournal.js';
+import { RECONCILER_ALLOWLIST } from '../../src/core/ReplicatedStoreReconcilerWiring.js';
+import { PROJECT_MOMENTUM_KIND_REGISTRATION, PROJECT_MOMENTUM_RECORD_KIND, PROJECT_MOMENTUM_STORE_KEY, PROJECT_MOMENTUM_S12_CAPABILITY } from '../../src/core/ProjectMomentumRecords.js';
+import { projectMomentumJournalFiles } from '../../src/core/BackupManager.js';
+import { createMomentumUnionReader } from '../../src/core/ProjectMomentumUnion.js';
+import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
+
+const ROOT = path.join(__dirname, '..', '..');
+const read = (p: string) => fs.readFileSync(path.join(ROOT, p), 'utf-8');
+
+describe('Project Momentum wiring — SOURCE', () => {
+  it('CoherenceJournal carries the kind in every per-kind table with never-delete retention', () => {
+    expect(JOURNAL_KINDS).toContain(PROJECT_MOMENTUM_RECORD_KIND);
+    expect(DEFAULT_RETENTION[PROJECT_MOMENTUM_RECORD_KIND as keyof typeof DEFAULT_RETENTION]).toEqual({ maxFileBytes: 8 * 1024 * 1024, rotateKeep: 0 });
+    expect((read('src/core/CoherenceJournal.ts').match(/'project-momentum-record'/g) ?? []).length).toBeGreaterThanOrEqual(8);
+  });
+
+  it('server.ts registers the kind, gates the store on the feature switch and hands the union reader to the server', () => {
+    const src = read('src/commands/server.ts');
+    expect(src).toContain("const { PROJECT_MOMENTUM_KIND_REGISTRATION } = await import('../core/ProjectMomentumRecords.js');");
+    expect(src).toContain('replicatedKindRegistry.register(PROJECT_MOMENTUM_KIND_REGISTRATION);');
+    expect(src).toContain("withProjectMomentumStore(_stateSyncStoresResolvedBeforeMomentum, _projectMomentumOn)");
+    expect(read('src/server/projectMomentumRuntime.ts')).toContain('if (!on) return resolved;');
+    expect(src).toContain('projectMomentumUnion: _pm.union');
+  });
+
+  it('the applier flag path, the reconciler allowlist and the routes name the store', () => {
+    expect(read('src/core/JournalSyncApplier.ts')).toContain("'project-momentum-record': 'multiMachine.stateSync.projectMomentum'");
+    expect(RECONCILER_ALLOWLIST[PROJECT_MOMENTUM_STORE_KEY]).toMatch(/ProjectMomentumRecords/);
+    const routes = read('src/server/routes.ts');
+    expect(routes).toContain('mountProjectMomentumRoutes(router, {');
+    expect(routes).toContain('enabled: () => projectMomentumEnabled(ctx.config)');
+    expect(read('src/server/AgentServer.ts')).toContain('projectMomentumUnion: options.projectMomentumUnion ?? null');
+  });
+
+  it('the config migration carries the starting values and never writes enabled', () => {
+    const src = read('src/core/PostUpdateMigrator.ts');
+    expect(src).toContain("config.json: Project Momentum starting values added");
+    expect(src).toContain('maxDailyCents: 300');
+    const block = src.slice(src.indexOf('// Project Momentum (docs/specs/project-momentum-registry-additions.md §4.2'), src.indexOf("Project Momentum starting values added"));
+    expect(block).not.toMatch(/enabled\s*:/);
+  });
+});
+
+describe('Project Momentum S12a wiring — SOURCE (docs/specs/project-momentum-s12-states.md)', () => {
+  it('server.ts hands the Chief of Staff loop the facet and the pacing, and starts the runtime with the version gate', () => {
+    const src = read('src/commands/server.ts');
+    expect(src).toContain('momentumFacet: (k) => (_projectMomentumFacet ? _projectMomentumFacet(k) : null),');
+    expect(src).toContain("momentumPacing: (k) => _projectMomentumPacing ? _projectMomentumPacing(k) : liveConfig.get<boolean>('projectMomentum.enabled', false) ? 'unknown' : null,");
+    // The runtime starts in the helper (main() stays within TS2563); its onReady hands back the facet and the pacing.
+    expect(src).toContain('_projectMomentumFacet = pm.facet; _projectMomentumPacing = pm.pacing;');
+    // The version gate's inputs: every pool machine's advertised receive flags and this machine's own.
+    expect(src).toContain('s12Pool: { machines: () => (machinePoolRegistry?.getCapacities() ?? []).map(');
+    expect(src).toContain('selfReceive: selfStateSyncReceive },');
+    const rt = read('src/server/projectMomentumRuntime.ts');
+    expect(rt).toContain('? () => s12GateOpenFor(pool.machines(), { machineId: a.selfMachineId, advertises: pool.selfReceive()[PROJECT_MOMENTUM_S12_CAPABILITY] === true })');
+    expect(rt).toContain('const rt = await startProjectMomentumRuntime(union, { ...a.deps, s12GateOpen, localJudgmentUnion });');
+    expect(rt).toContain('a.onReady?.({ freshAt: rt.freshAt, applyWakeRequest: rt.applyWakeRequest, facet: rt.facet, pacing: rt.pacing });');
+    // The advert uses the capability's literal name; it must match the constant every gate reads.
+    expect(src).toContain(`if (out.projectMomentum === true) out.${PROJECT_MOMENTUM_S12_CAPABILITY} = true;`);
+  });
+  it('the runtime gates the probe writes and passes the Chief of Staff seams into capture', () => {
+    const src = read('src/server/projectMomentumRuntime.ts');
+    expect(src).toContain('writeProbe: _pmRecords.gatedMomentumWrite(() => d.s12GateOpen?.() === true,');
+    expect(src).toContain('recordLinkedProgress: (k, c, scope) =>');
+    expect(src).toContain('cosActivity: (k) =>');
+    expect(src).toContain('return { waitCheck, judge, checks, freshAt: cap.freshAt, applyWakeRequest: cap.applyWakeRequest, facet, pacing };');
+  });
+  it('every fold of a project\'s pacing in the loop goes through the one CheckStateConfig helper', () => {
+    const src = read('src/core/ChiefOfStaffLoop.ts');
+    const folds = (src.match(/foldProjectCheckState\(/g) ?? []).length;
+    // 10: Needs-you's currentWait (#4178) is the tenth fold; it also goes through stateCfg, checked on the next line.
+    expect(folds).toBe(10);
+    expect((src.match(/foldProjectCheckState\([^;]*this\.stateCfg\(cfg, /g) ?? []).length).toBe(folds);
+  });
+  it('the config migration carries the new pacing keys (clamped in code)', () => {
+    const src = read('src/core/PostUpdateMigrator.ts');
+    expect(src).toContain('repeatWakeFloorHours: 1, floorWakesPerWeek: 10, fixWakesPerWeek: 14');
+  });
+});
+
+describe('Project Momentum wiring — FUNCTIONAL', () => {
+  it('the kind registry accepts the registration', () => {
+    const reg = new ReplicatedKindRegistry();
+    expect(() => reg.register(PROJECT_MOMENTUM_KIND_REGISTRATION)).not.toThrow();
+  });
+
+  it('backup lists every momentum journal file and nothing else', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pm-backup-'));
+    const j = path.join(dir, 'state', 'coherence-journal');
+    fs.mkdirSync(j, { recursive: true });
+    for (const n of ['m1.project-momentum-record.jsonl', 'm1.project-momentum-record.17000.jsonl', 'm1.work-card-record.jsonl']) fs.writeFileSync(path.join(j, n), '');
+    expect(projectMomentumJournalFiles(dir)).toEqual(['state/coherence-journal/m1.project-momentum-record.17000.jsonl', 'state/coherence-journal/m1.project-momentum-record.jsonl']);
+    SafeFsExecutor.safeRmSync(dir, { recursive: true, force: true, operation: 'tests/unit/project-momentum-wiring.test.ts' });
+  });
+
+  it('the union reader reports an incomplete own read and a failed read, never an empty success', () => {
+    const peers = { peerStreamsReadComplete: () => true, loadAllOriginRecords: () => new Map() };
+    const incomplete = createMomentumUnionReader({ journal: { flush: () => {}, readKindComplete: () => ({ complete: false, entries: [] }) }, peers, selfMachineId: 'm1' })();
+    expect(incomplete).toMatchObject({ complete: false, reason: 'own-journal-incomplete' });
+    const failed = createMomentumUnionReader({ journal: { flush: () => {}, readKindComplete: () => { throw new Error('disk'); } }, peers, selfMachineId: 'm1' })();
+    expect(failed).toMatchObject({ complete: false, reason: 'read-failed' });
+    const peerGap = createMomentumUnionReader({ journal: { flush: () => {}, readKindComplete: () => ({ complete: true, entries: [] }) }, peers: { ...peers, peerStreamsReadComplete: () => false }, selfMachineId: 'm1' })();
+    expect(peerGap).toMatchObject({ complete: false, reason: 'peer-stream-incomplete' });
+  });
+
+  it('the union reader merges own and peer records with their envelope fields', () => {
+    const own = { data: { recordType: 'milestone-node', origin: 'm1', recordKey: 'k1' } };
+    const peerRec = { origin: 'm2', data: { recordType: 'momentum-wait' }, envelope: { recordKey: 'k2', hlc: { physical: 2, logical: 0, node: 'm2' }, op: 'put' } };
+    const r = createMomentumUnionReader({
+      journal: { flush: () => {}, readKindComplete: () => ({ complete: true, entries: [own] }) },
+      peers: { peerStreamsReadComplete: () => true, loadAllOriginRecords: () => new Map([['m2', [peerRec]]]) },
+      selfMachineId: 'm1',
+    })();
+    expect(r.complete).toBe(true);
+    expect(r.entries.map((e) => e.origin)).toEqual(['m1', 'm2']);
+    expect(r.entries[1].data.recordKey).toBe('k2');
+  });
+});
+
+describe('Project Momentum wiring — S2 write routes', () => {
+  it('routes.ts mounts the write routes with real credential verification, the resolver lookups and the emitter', () => {
+    const src = read('src/server/routes.ts');
+    expect(src).toContain('mountProjectMomentumWriteRoutes(router, {');
+    expect(src).toContain('ctx.conversationBindAuth.verify(token)');
+    expect(src).toContain('ctx.sessionManager.listRunningSessions().find((x) => x.tmuxSession === tmux)');
+    expect(src).toContain("return d && d.platform === 'app' ? d.key : null;");
+    expect(src).toContain('ctx.conversationRegistry?.resolve(id)');
+    expect(src).toContain('projectEdges: (key) =>');
+    expect(src).toContain('ctx.chiefOfStaffLoop.bindingSummary(key)');
+    expect(src).toContain('ctx.replicatedRecordEmitter.emit(store, recordKey, build)');
+  });
+  it('the Chief of Staff loop exposes a binding summary from a complete read that refuses an unconfirmed binding', () => {
+    const src = read('src/core/ChiefOfStaffLoop.ts');
+    expect(src).toContain('if (!bs || !bs.confirmed) return null;');
+    expect(src).toContain("if (!union) throw new Error('chief-of-staff union could not be read completely');");
+  });
+  it('the write domain registry names the momentum writes', () => {
+    expect(read('src/core/WriteDomainRegistry.ts')).toContain('project-momentum-record kind for POST /work/projects/:key/momentum/{nodes,waits}');
+  });
+});
+
+describe('Project Momentum wiring — S3 wait-check service', () => {
+  it('server.ts builds the runtime only with the union reader and passes both services to the server', () => {
+    const src = read('src/commands/server.ts');
+    expect(src).toContain("startProjectMomentumForServer(() => ({");
+    const rt = read('src/server/projectMomentumRuntime.ts');
+    expect(rt).toContain('if (!a.journal || !projectMomentumEnabled(a.deps.config)) return { freshAt: null, applyWakeRequest: undefined };');
+    expect(rt).toContain('const rt = await startProjectMomentumRuntime(union, { ...a.deps, s12GateOpen, localJudgmentUnion });');
+    expect(src).toContain('holdsLease: () => (leaseCoordinatorRef ? leaseCoordinatorRef.holdsLease() : true), cosLoop: () => _cosLoop');
+    expect(src).toContain('projectMomentumWaitCheck: _pm.waitCheck, projectMomentumJudge: _pm.judge');
+  });
+  it('the runtime runs both services on Momentum’s own LlmQueue and spend ledger, and starts them', () => {
+    const src = read('src/server/projectMomentumRuntime.ts');
+    expect(src).toContain("component: 'momentum-wait-check'");
+    expect(src).toContain("component: 'momentum-judge'");
+    expect(src).toContain('new _PmLlmQueue({ maxConcurrent: 2, interactiveReservePct: 0,');
+    expect(src).toContain('waitCheck.start();');
+    expect(src).toContain('judge.start();');
+    expect(src).toContain('holdsLease: () => (d.holdsLease())');
+    // Read live, so turning the feature off stops the checks without a restart.
+    expect(src).toContain("enabled: () => d.liveConfig.get<boolean>('projectMomentum.enabled', false) === true,");
+    // Cost is booked at the estimate: the provider reports tokens, never a cost of 0.
+    expect(src).toContain('onUsage: (u) => reportUsage({ inputTokens: u.inputTokens ?? 0, outputTokens: u.outputTokens ?? 0 })');
+    expect(src).not.toMatch(/costCents: u\.costCents/);
+    // No utilisation figure is unknown, never room.
+    expect(src).toContain('room: room.usedPct === null ? null : !room.walled');
+    // Fenced spend blocks, written as momentum-spend records under the agent-wide key, passed to both services.
+    expect(src).toContain("type: 'momentum-spend', writerRole: 'server', conversationKey: _pmRecords.MOMENTUM_SPEND_KEY");
+    expect(src.match(/spend: _pmSpend,/g)!.length).toBe(2);
+    // The judge writes as `judge`, except its own agent-wide state records.
+    expect(src).toContain("writerRole: r.type === 'momentum-state' ? 'server' : 'judge'");
+    // The outage survives a restart: it is seeded from the newest persisted state.
+    expect(src).toContain('latestOutageSnapshot(r0.entries)');
+  });
+  it('routes expose the wait-check status', () => {
+    expect(read('src/server/routes.ts')).toContain('waitCheckStatus: () => ctx.projectMomentumWaitCheck?.getStatus() ?? null');
+    expect(read('src/server/AgentServer.ts')).toContain('projectMomentumWaitCheck: options.projectMomentumWaitCheck ?? null');
+    expect(read('src/server/AgentServer.ts')).toContain('projectMomentumJudge: options.projectMomentumJudge ?? null');
+    // Self-judged verdicts are planned against the live judge's outage recorder.
+    // …from the persisted, replicated outage state, never one machine's in-memory copy (a former lease holder can't act on a stale outage).
+    expect(read('src/server/routes.ts')).toContain('const outage = new MomentumOutageRecorder(undefined, snap ?? undefined);');
+    expect(read('src/server/routes.ts')).not.toContain('ctx.projectMomentumJudge!.outage');
+  });
+});
+
+describe('Project Momentum wiring — S5 typed checks', () => {
+  it('the runtime builds and starts the check service; server.ts passes ownership and sessions', () => {
+    const rt = read('src/server/projectMomentumRuntime.ts');
+    expect(rt).toContain("await import('./projectMomentumChecksRuntime.js')");
+    expect(rt).toContain('checks.start();');
+    expect(rt).toContain("type: 'check-result', writerRole, conversationKey: key");
+    const srv = read('src/commands/server.ts');
+    expect(srv).toContain("ownerOf: (k) => sessionOwnershipRegistry?.ownerOf(k.replace(/^telegram:/, '')) ?? null, runningSessions: () => sessionManager.listRunningSessions(),");
+    expect(srv).toContain('projectMomentumChecks: _pm.checks');
+  });
+  it('the checks runtime always sandboxes, resolves real paths, and asks for a test slot for every run', () => {
+    const c = read('src/server/projectMomentumChecksRuntime.ts');
+    // Every check runs sandboxed, whatever the framework: there is no unsandboxed path at all.
+    expect(c).toContain('if (!sandbox.available().ok) return null;');
+    expect(c).not.toContain('runCapped(');
+    // Binaries come only from the tree's own node_modules; paths are checked against their real paths.
+    expect(c).toContain("real(path.join(root, 'node_modules', '.bin', tool))");
+    expect(c).toContain('fs.realpathSync(p)');
+    expect(c).toContain('getHostTestRunnerSemaphore()');
+    expect(c).toContain('scrubOutputText(s)');
+    expect(c).toContain("{ mode: 0o600 }");
+  });
+  it('routes wire the session check request and the env allowlist', () => {
+    const r = read('src/server/routes.ts');
+    expect(r).toContain("if (!read.complete || !foldProjectMomentum(k, read.entries).nodes.some((n) => n.nodeId === nodeId)) return false;");
+    expect(r).toContain('setEnvAllowlist: ctx.projectMomentumChecks ? (k, names) => writeEnvAllowlist(ctx.config.stateDir, k, names) : undefined,');
+  });
+
+  it('S6/S7: the runtime starts capture with the Stop hook, the Chief of Staff claim, the read-only Codex rollout lookup and the stopgap apply', () => {
+    const rt = read('src/server/projectMomentumRuntime.ts');
+    expect(rt).toContain('const cap = buildCaptureRuntime({');
+    // The production default for Codex capture is the read-only lookup (no certified-store change).
+    expect(rt).toContain('latestRolloutPath: d.codexRolloutFor ?? ((lookup) =>');
+    expect(rt).toContain('new MomentumRolloutLookup(d.config.stateDir)');
+    expect(rt).toContain('applyWakeRequest: cap.applyWakeRequest');
+    const s = read('src/commands/server.ts');
+    expect(s).toContain('subscribeStop: (cb) => wireMomentumStop(hookEventReceiver, cb)');
+    expect(s).toContain('onReady: (pm) => { _projectMomentumFreshAt = pm.freshAt; _projectMomentumApplyWake = pm.applyWakeRequest; _projectMomentumFacet = pm.facet; _projectMomentumPacing = pm.pacing; }');
+    expect(s).toContain('projectMomentumApplyWake: _projectMomentumApplyWake');
+    // The Chief of Staff inject executor runs the shared receiving-side gate (dedupe + mid-turn drop), the real one.
+    expect(s).toContain('const { MomentumWakeLedger, gateInject } = await import(\'../core/MomentumWakeLedger.js\');');
+    expect(s).toContain('workState: () => sessionManager.checkSessionWorkState(name),');
+    expect(read('src/server/routes.ts')).toContain('mountProjectMomentumStopgapRoutes(router, {');
+    // The owner pause reaches the stopgap route from the Chief of Staff loop (unavailable = paused).
+    expect(read('src/server/routes.ts')).toContain("isOwnerPaused: (key) => { if (!ctx.chiefOfStaffLoop) throw new Error('chief-of-staff-unavailable'); return ctx.chiefOfStaffLoop.isOwnerPaused(key); },");
+    // The read-only lookup never opens the store for writing.
+    expect(read('src/core/MomentumRolloutLookup.ts')).toContain('{ readonly: true, fileMustExist: true }');
+  });
+
+  it('S8: the runtime starts the daily suggestion service under its own component; server.ts passes the Work Board; routes read the register and the purpose review', () => {
+    const rt = read('src/server/projectMomentumRuntime.ts');
+    expect(rt).toContain('const suggestions = new MomentumPrioritySuggestionService({');
+    expect(rt).toContain("decisionPoint: DP_MOMENTUM_PRIORITY_SUGGESTION");
+    expect(rt).toContain("component: 'momentum-priority', estimatedInputTokens: 6_000");
+    expect(rt).toContain('...priorityCardOps(() => d.workBoard?.()?.svc ?? null),');
+    expect(read('src/commands/server.ts')).toContain('workBoard: () => _workBoardRuntime,');
+    const r = read('src/server/routes.ts');
+    expect(r).toContain('const reg = ctx.chiefOfStaffLoop!.priorityRegister();');
+    expect(r).toContain('purposeReview: () => readPurposeReview(');
+    expect(read('src/core/ChiefOfStaffLoop.ts')).toContain("(COS_RECORD_TYPES as ReadonlyArray<string>).includes('project-priority')");
+  });
+});
+

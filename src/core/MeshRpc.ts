@@ -25,7 +25,10 @@
 
 export type MachineId = string;
 
+import { meshFenceRefusesFrom } from './meshVerbFenceClass.js';
+
 export type MeshCommand =
+  | import('./topicProfileTokenCheck.js').ProfileTokenCheckCommand
   | { type: 'notification-preference'; intent: import('../messaging/NotificationPreferences.js').NotificationPreferenceIntent }
   | import('../messaging/telegram-origin/OriginMesh.js').OriginMeshCommand
   | { type: 'place'; session: string; machine: MachineId }
@@ -723,6 +726,7 @@ export function checkCommandRBAC(command: MeshCommand, sender: MachineId, deps: 
     case 'working-set-pull':
     case 'app-media-pull':
     case 'topic-profile-pull':
+    case 'topic-profile-token-check':
     case 'session-transcript-pull':
     case 'line-episodes-pull':
     case 'topic-history-pull':
@@ -852,7 +856,7 @@ export interface MeshRpcDispatcherDeps {
 
 export type DispatchResult =
   | { ok: true; result: unknown }
-  | { ok: false; reason: VerifyReason | RbacReason | 'no-handler'; status: number };
+  | { ok: false; reason: VerifyReason | RbacReason | 'no-handler' | 'below-minimum-build'; status: number };
 
 /** HTTP status for each rejection reason — auth failures 401/403, freshness 409, unimplemented 501. */
 function statusForReason(reason: string): number {
@@ -905,6 +909,13 @@ export class MeshRpcDispatcher {
       this.d.onReject?.(env, authorized.reason);
       this.d.logger?.(`[mesh-rpc] rejected ${env.command?.type} from ${env.sender}: ${authorized.reason}`);
       return { ok: false, reason: authorized.reason, status: statusForReason(authorized.reason) };
+    }
+    // identity-security piece 2d §2b: an authority verb from a machine below the minimum build is refused.
+    const fenced = meshFenceRefusesFrom(env.sender, env.command);
+    if (fenced) {
+      this.d.onReject?.(env, fenced);
+      this.d.logger?.(`[mesh-rpc] rejected ${env.command?.type} from ${env.sender}: ${fenced}`);
+      return { ok: false, reason: 'below-minimum-build', status: 409 };
     }
     // Accepted — burn the nonce so an immediate replay is caught.
     this.d.recordNonce(env.sender, env.nonce);

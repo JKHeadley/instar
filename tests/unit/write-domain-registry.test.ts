@@ -190,6 +190,34 @@ describe('wave-1 route entries (§3.5)', () => {
     }
   });
 
+  it('Antigravity quota reads, the agent-wide reserve and credit holds stay admissible on every machine, standby included', () => {
+    const read = reg.entryForRoute('POST', '/subscription-pool/antigravity/quota/read');
+    expect(read?.domain).toBe('machine-local');
+    expect(read?.story?.logical).toBe('pool-scope-read-merge');
+    expect(read?.story?.fileLevel).toBe('git-sync-excluded');
+    const reserve = reg.entryForRoute('POST', '/subscription-pool/antigravity/reserve');
+    expect(reserve?.domain).toBe('machine-local');
+    expect(reserve?.story?.logical).toBe('ws2x-replicated');
+    expect(reserve?.story?.fileLevel).toBe('git-sync-excluded');
+    for (const p of ['/subscription-pool/antigravity/credit-verification/hold', '/subscription-pool/antigravity/credit-verification/release']) {
+      const e = reg.entryForRoute('POST', p);
+      expect(e?.domain, p).toBe('machine-local');
+      expect(e?.story?.logical, p).toBe('per-machine-path');
+      expect(e?.story?.onSharedGitSyncedPath, p).toBe(false);
+    }
+    // The wall notice starts the peer pull, which persists (readings and the reserve merge),
+    // so it is registered machine-local with the same peer-merge story as the reading route.
+    const wall = reg.entryForRoute('POST', '/subscription-pool/antigravity/quota/wall-notice');
+    expect(wall?.domain).toBe('machine-local');
+    expect(wall?.story?.logical).toBe('pool-scope-read-merge');
+    expect(wall?.story?.fileLevel).toBe('git-sync-excluded');
+    expect(reg.refusedClassifications.length).toBe(0);
+  });
+
+  it('the internal Gemini tier re-check keeps the single (lease-holder) writer', () => {
+    expect(reg.entryForRoute('POST', '/internal-gemini/verify-tier')?.domain).toBe('cluster-shared');
+  });
+
   it('W32 liveness and preparation mutations stay with the local owning executor', () => {
     for (const path of [
       '/window-run-liveness/register',

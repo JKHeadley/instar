@@ -11,6 +11,10 @@ import { mayBeLocalArrival } from '../core/requestArrival.js';
 import { INSTAR_MACHINE_HEADER } from '../core/BootClaimHold.js';
 import { projectTitlesByTopic, topicDisplayName } from './conversationFallbackTitle.js';
 import { orgDecisionJournal } from '../core/OrgActionCheck.js';
+import { isApproverRevokeNonce, takeApproverRevokeTap } from './mobileApproverRevoke.js';
+import { setOwnerRecordApproverHooks } from '../core/ownerRecordWiring.js';
+import { approverClaimLive, declineApproverClaimTap, isApproverClaimNonce, unvouchedOwnerDevices } from './mobileApproverClaim.js';
+import { approverPresenceKey, ensureApproverMigration, setKeptDevicesNotice, mayApprove, mergeRetiredKeys, readApproverState, retiredKeyHashes, tightenApproverCutoff, verifyApproverPresence } from './mobileApprover.js';
 import { bootReadiness } from './BootReadiness.js';
 import { ownerTreeProjectMembership } from '../core/ownerTreeProjectMembership.js';
 import { cardPlacementsFromBoard, projectSuggestionSources } from '../core/workFrontDoorsGraph.js';
@@ -377,7 +381,7 @@ import { evaluateCorrectionInstanceFix } from '../monitoring/CorrectionInstanceF
 import { BenchmarkDivergenceAnalyzer } from '../monitoring/BenchmarkDivergenceAnalyzer.js';
 import { isPeerUrlAllowedForCredentials , type PeerEndpointKind } from './peerUrlGuard.js';
 import { RoutingPriceAuthority } from '../core/routingPriceAuthority.js';
-import { MeteredSpendLedger } from '../core/MeteredSpendLedger.js';
+import { MeteredSpendLedger, setActiveMeteredSpendLedger } from '../core/MeteredSpendLedger.js';
 import { RoutingSpendCapsStore } from '../core/RoutingSpendCapsStore.js';
 import { MeteredSpendGate } from '../core/MeteredSpendGate.js';
 import { RenderedPlanStore } from '../core/RenderedPlanStore.js';
@@ -470,7 +474,7 @@ import { LlmRateGate } from '../monitoring/LlmRateGate.js';
 import { DegradationReporter } from '../monitoring/DegradationReporter.js';
 import { PlatformMediaForSession, getPlatformMediaForSession, setPlatformMediaForSession } from '../core/platformMediaForSession.js';
 import { telegramDownloadDirs } from './forwardedInboundMedia.js';
-import { CapabilityRegistryReceiver } from '../core/CapabilityRegistry.js';
+import { CapabilityRegistryReceiver, setActiveCapabilityRegistryReceiver } from '../core/CapabilityRegistry.js';
 import { sendMentorVisibleEcho, type MentorVisibleEchoOptions } from '../core/MentorVisibleEcho.js';
 import { registerBurnDetectionSubscriber } from '../monitoring/BurnDetectionSubscriber.js';
 import { NativeModuleHealer } from '../memory/NativeModuleHealer.js';
@@ -1475,6 +1479,7 @@ export class AgentServer {
     sentinel?: import('../core/MessageSentinel.js').MessageSentinel;
     adaptiveTrust?: import('../core/AdaptiveTrust.js').AdaptiveTrust;
     trustAccountPath?: import('../core/trustJourney/TrustJourneyRuntime.js').TrustAccountPathRuntime;
+    standingPeerSend?: import('../threadline/StandingPeerSend.js').StandingPeerSendContext;
     memoryMonitor?: import('../monitoring/MemoryPressureMonitor.js').MemoryPressureMonitor;
     orphanReaper?: import('../monitoring/OrphanProcessReaper.js').OrphanProcessReaper;
     coherenceMonitor?: import('../monitoring/CoherenceMonitor.js').CoherenceMonitor;
@@ -1996,6 +2001,15 @@ export class AgentServer {
     diskSteward?: () => import('./diskStewardRoutes.js').DiskStewardRouteDeps | null;
     /** Owned-repository registry (docs/specs/no-data-loss-on-machine-death.md §1.7): GET /repos. */
     ownedRepos?: () => import('./ownedRepoRoutes.js').OwnedRepoRouteDeps | null;
+    /** Project Momentum complete union read (docs/specs/project-momentum-registry-additions.md §1); absent ⇒ the read route answers incomplete. */
+    projectMomentumUnion?: () => import('../core/ProjectMomentumUnion.js').MomentumUnionRead;
+    /** Project Momentum wait-check service (spec §4.2); absent while the feature is off. */
+    projectMomentumWaitCheck?: import('../core/MomentumWaitCheckService.js').MomentumWaitCheckService;
+    /** Project Momentum judge (spec §5); absent while the feature is off. */
+    projectMomentumJudge?: import('../core/MomentumJudgeService.js').MomentumJudgeService;
+    /** Project Momentum typed checks (spec §5.2); absent while the feature is off. */
+    projectMomentumChecks?: import('../core/MomentumCheckService.js').MomentumCheckService;
+    projectMomentumApplyWake?: (key: string, plan: import('../core/MomentumStopgapBridge.js').WakeRequestPlan) => { outcome: string };
     /** identity-security piece 2b: the owner record on this machine (GET /owner-record). */
     ownerRecord?: () => import('./ownerRecordRoutes.js').OwnerRecordRouteDeps | null;
     /** Work Board (docs/specs/work-board-asks.md): the runtime (null while off) and the seams it reads late. */
@@ -2766,6 +2780,38 @@ export class AgentServer {
       });
       svc.sameNetwork = listener;
     }
+    // identity-security piece 3a §5 and §3: keep the devices that approve today (mobile-approver-mark §3.6, once),
+    // and tell the owner-record sync about unvouched devices and a live first-approver claim.
+    {
+      const mp = this.mobilePairing;
+      try {
+        setKeptDevicesNotice((svc, kept) => {
+          const names = kept.map((id) => { const d = svc.devices.get(id); return `${d?.label ?? d?.deviceName ?? 'A device'} (${d?.fingerprint ?? id})`; }).join(', ');
+          const text = `These devices could approve changes before this update and still can: ${names}. If you don't recognise one, remove it from your devices.`;
+          void options.telegram?.createAttentionItem({ id: 'approver:kept-devices', title: 'Devices that can approve changes', summary: text, description: text, priority: 'NORMAL', category: 'security', sourceContext: 'mobile-approver' } as Parameters<NonNullable<typeof options.telegram>['createAttentionItem']>[0]).catch(() => {
+            // @silent-fallback-ok — the list is also on the devices page; the migration itself is done
+          });
+        });
+        ensureApproverMigration(mp);
+      } catch (err) {
+        DegradationReporter.getInstance().report({ feature: 'MobileApprover.migration', primary: 'keep the devices that approved before this update', fallback: 'no kept devices on this computer until the next start', reason: err instanceof Error ? err.message : String(err), impact: 'A device that approved before may be refused until the next restart.' });
+      }
+      setOwnerRecordApproverHooks({
+        approverFacts: () => ({ unvouched: unvouchedOwnerDevices(mp).length, migratedAt: readApproverState(mp.deps.stateDir).migration?.at ?? null, retired: retiredKeyHashes(mp.deps.stateDir) }),
+        peerRetired: (hashes) => { try { mergeRetiredKeys(mp.deps.stateDir, hashes); } catch (err) { DegradationReporter.getInstance().report({ feature: 'MobileApprover.retired', primary: 'stop accepting approval keys another computer retired', fallback: 'this computer keeps its own retired list', reason: err instanceof Error ? err.message : String(err), impact: 'A device removed on another computer may still approve here.' }); } },
+        claimLive: () => approverClaimLive(),
+        peerMigrations: (earliest, allAnswered) => {
+          const { dropped } = tightenApproverCutoff(mp, earliest, allAnswered);
+          if (dropped.length === 0) return;
+          // mobile-approver-mark §3.6: a mark removed by an earlier cutoff is announced (it only ever shrinks, so this is bounded).
+          const names = dropped.map((id) => { const d = mp.devices.get(id); return `${d?.label ?? d?.deviceName ?? 'A device'} (${d?.fingerprint ?? id})`; }).join(', ');
+          const text = `These devices can no longer approve changes, because they were set up after another of your computers updated: ${names}. Set them up again with a device that can approve.`;
+          void options.telegram?.createAttentionItem({ id: `approver:kept-dropped:${dropped.sort().join(',').slice(0, 80)}`, title: 'Devices that can no longer approve', summary: text, description: text, priority: 'NORMAL', category: 'security', sourceContext: 'mobile-approver' } as Parameters<NonNullable<typeof options.telegram>['createAttentionItem']>[0]).catch(() => {
+            // @silent-fallback-ok — the devices page shows who can approve; the removal itself is done
+          });
+        },
+      });
+    }
     // The published organization pack, read by joined agents' update checks (org-pack-and-join §B).
     mountPublicOrgPackRoutes(this.app, options.config.stateDir);
     // Console sign-in from an owner phone: the public, single-use ticket redeem (mobile-console-device-signin §3.3).
@@ -2820,7 +2866,7 @@ export class AgentServer {
         // Android (docs/specs/mobile-android-app.md §2.3): the Firebase service-account key, read before each send.
         fcmKey: () => pushKeys.get('fcm_service_account_json'),
         // An approval notice reaches an Android phone only when it can approve: active owner phone with a presence key.
-        canApprove: (deviceId) => { const d = mp.devices.get(deviceId); return !!d?.presenceKey && activeOwnerPhone(mp, deviceId); },
+        canApprove: (deviceId) => mayApprove(mp, deviceId), // identity-security piece 3a: the one approver reader
         fanOut: (t) => fanOutPushTrigger(mp.pushPoolCtx, t),
         reportDegradation: (what, err) => DegradationReporter.getInstance().report({
           feature: what, primary: 'send a push notification to a paired phone', fallback: "no push for this event; the item is still in the app and the agent's other channels",
@@ -2834,10 +2880,24 @@ export class AgentServer {
         // The tap's wording follows the device's kind (dashboard-conversations-browser-device §4.7),
         // read before the nonce is consumed.
         chat.mobileDeclineHandler = (nonce) => {
+          // identity-security piece 3a §3: "This wasn't me" on a first-approver code ends that claim.
+          if (isApproverClaimNonce(nonce)) return { result: 'declined' as const, text: declineApproverClaimTap(nonce).text };
+          // identity-security piece 3a §6: Decline on "remove an approving device" keeps it.
+          if (isApproverRevokeNonce(nonce)) { const t = takeApproverRevokeTap(mp, nonce, false, () => false); return { result: 'declined' as const, text: t.text }; }
           const client = mp.nonceClient(nonce);
           return { result: mp.declineByNonce(nonce), client };
         };
         chat.mobileApproveHandler = (nonce) => {
+          // identity-security piece 3a §6: Approve on "remove an approving device" removes it (ledger row first).
+          if (isApproverRevokeNonce(nonce)) {
+            const t = takeApproverRevokeTap(mp, nonce, true, (id) => {
+              const at = new Date().toISOString();
+              const d = mp.devices.get(id);
+              if (d && d.status !== 'revoked') { try { mp.keyLedger?.recordRevocation(d, at); } catch (err) { DegradationReporter.getInstance().report({ feature: 'MobilePairing.keyLedger', primary: 'record the revocation for every machine', fallback: 'boot reconciliation backfills it', reason: err instanceof Error ? err.message : String(err), impact: 'Other computers learn of the removal at their next start.' }); } }
+              return mp.devices.revoke(id, at);
+            });
+            return { outcome: 'other' as const, text: t.text };
+          }
           const client = mp.nonceClient(nonce);
           const outcome = mp.approveByNonce(nonce);
           return outcome === 'approved' ? { outcome, text: '', client }
@@ -3744,6 +3804,7 @@ export class AgentServer {
                 }
               },
             });
+            setActiveMeteredSpendLedger(this.meteredSpendLedger);
             this.routingSpendCapsStore = new RoutingSpendCapsStore({
               stateDir: options.config.stateDir,
               // The RESERVED cap-gate probe door is a known keyRef/door so the
@@ -3842,6 +3903,7 @@ export class AgentServer {
             // and no metered admission is possible anywhere.
             console.error('[instar] routing-spend MONEY layer init FAILED (fail-closed — money routes 503):', err);
             this.meteredSpendLedger = null;
+            setActiveMeteredSpendLedger(null);
             this.routingSpendCapsStore = null;
             this.meteredSpendGate = null;
             this.spendPlanStore = null;
@@ -6865,7 +6927,7 @@ export class AgentServer {
       windowLifecycleNow: options.windowLifecycleNow,
       windowRunLivenessAuthority,
       windowRunCadenceExecutor,
-      capabilityRegistry: new CapabilityRegistryReceiver(),
+      capabilityRegistry: (() => { const r = new CapabilityRegistryReceiver(); setActiveCapabilityRegistryReceiver(r); return r; })(),
       config: options.config,
       sessionManager: options.sessionManager,
       terminateSessionAuthority: options.terminateSessionAuthority,
@@ -6909,6 +6971,7 @@ export class AgentServer {
       sentinel: options.sentinel ?? null,
       adaptiveTrust: options.adaptiveTrust ?? null,
       trustAccountPath: options.trustAccountPath ?? null,
+      standingPeerSend: options.standingPeerSend ?? null,
       memoryMonitor: options.memoryMonitor ?? null,
       orphanReaper: options.orphanReaper ?? null,
       coherenceMonitor: options.coherenceMonitor ?? null,
@@ -7285,6 +7348,11 @@ export class AgentServer {
       agentWorktreeReaper: options.agentWorktreeReaper ?? null,
       diskSteward: options.diskSteward ?? null,
       ownedRepos: options.ownedRepos ?? null,
+      projectMomentumUnion: options.projectMomentumUnion ?? null,
+      projectMomentumWaitCheck: options.projectMomentumWaitCheck ?? null,
+      projectMomentumJudge: options.projectMomentumJudge ?? null,
+      projectMomentumChecks: options.projectMomentumChecks ?? null,
+      projectMomentumApplyWake: options.projectMomentumApplyWake ?? null,
       ownerRecord: options.ownerRecord ?? null,
       workBoard: options.workBoard ?? null,
       workBoardLate: options.workBoardLate ?? null,
@@ -7566,6 +7634,7 @@ export class AgentServer {
               try { options.operatorStopRecorder?.(alias); } catch { /* @silent-fallback-ok — the stop record is observability */ }
             },
             mediaMaxStoreBytes: () => options.config.mobilePairing?.native?.media?.maxStoreBytes,
+            attachmentBrowseEnabled: () => options.config.mobilePairing?.native?.attachmentBrowse?.enabled === true,
             // §4.5.1: voice notes the phone did not transcribe use Telegram's transcriber (same provider).
             // The dispatch waits 60 s; the provider call itself may run longer (a late transcript).
             transcribeVoice: (filePath, mediaType, timeoutMs) => transcribeAudioFileDetailed(filePath, { explicit: configuredVoiceProvider(options.config), channel: 'app', mediaType, timeoutMs: timeoutMs ?? VOICE_TRANSCRIBE_PROVIDER_TIMEOUT_MS }),
@@ -11601,7 +11670,8 @@ export class AgentServer {
     const mayWrite = !(client === 'browser' && approvedVia === 'dashboard-pin') && scope !== 'documents-read' && !guest;
     // SEC-088 interim: only this machine's own, matching, active owner-phone enrollment yields the
     // Face ID key a decision row is re-checked with; replicated activation never does.
-    const localPresenceKey = local && localKey && deviceKeyHashOf(localKey) === keyHash && local.presenceKey && activeOwnerPhone(svc, deviceId) ? local.presenceKey : undefined;
+    const approverKey = local && localKey && deviceKeyHashOf(localKey) === keyHash ? approverPresenceKey(svc, deviceId) : null; // piece 3a
+    const localPresenceKey = approverKey ?? undefined;
     return { status: 'ok', publicKey, role, personKey, client, mayWrite, approvedVia, ...(localPresenceKey ? { localPresenceKey } : {}) };
   }
 
@@ -11700,7 +11770,8 @@ export class AgentServer {
     if (!svc) return null;
     return documentDecisionRootOf({
       device: (id) => svc.devices.get(id),
-      activeOwnerPhone: (id) => activeOwnerPhone(svc, id),
+      // piece 3a: only an approving device decides on a document.
+      activeOwnerPhone: (id) => activeOwnerPhone(svc, id) && mayApprove(svc, id),
       agentHasTelegramOwner: () => this.documentAgentHasTelegramOwner(),
     }, deviceId);
   }
@@ -11960,9 +12031,8 @@ export class AgentServer {
       stableOrigin: () => this.mobilePairing?.pairingOrigin()?.origin ?? configuredStableOrigin((options.config as { tunnel?: { type?: string; hostname?: string } }).tunnel) ?? null,
       ownerPresence: (req: import('express').Request, deviceId: string) => {
         const svc = this.mobilePairing;
-        if (!svc || !activeOwnerPhone(svc, deviceId)) return null;
-        const key = svc.devices.get(deviceId)?.presenceKey;
-        return key ? { presenceKey: key, host: signedHost(req, svc, deviceId) } : null;
+        if (!svc || !approverPresenceKey(svc, deviceId)) return null; // piece 3a
+        return { host: signedHost(req, svc, deviceId), verify: (message: string, sig: unknown) => verifyApproverPresence(svc, deviceId, message, sig) };
       },
       assetsDir: path.join(this.resolveDashboardDir(), 'docs'),
       personName: (personKey: string) => this.mobilePairing?.teamLog()?.state().people.get(personKey)?.name ?? null,

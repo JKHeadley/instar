@@ -136,6 +136,29 @@ describe('cross-machine relay (PR-B)', () => {
     expect(onB!.delivery.deliveryPending).toBe(false);
   });
 
+  it('a signed relay ack marks the sender copy relayedTo; an archived id is still a duplicate on the receiver', async () => {
+    const res = await routerA.send({ agent: 'echo', session: 'echo-lead', machine: A }, { agent: 'echo', session: 'echo-worker', machine: B }, 'handoff', 'medium', 'S', 'Body');
+    await until(async () => (await storeA.get(res.messageId))?.delivery.phase === 'received');
+    expect((await storeA.get(res.messageId))!.delivery.relayedTo?.machine).toBe(B);
+    await until(async () => (await storeB.get(res.messageId))?.delivery.phase === 'delivered');
+    const env = (await storeB.get(res.messageId))!;
+    await storeB.archiveEnded(res.messageId, 'TTL reached after delivery');
+    expect(await storeB.get(res.messageId)).toBeNull();
+    expect(await routerB.relayFromMachine(structuredClone(env), A)).toEqual({ outcome: 'duplicate' });
+    expect((await routerB.getMessage(res.messageId))!.delivery.phase).toBe('delivered');
+  });
+
+  it('a failure notice for a sender copy already archived as relayed moves it to dead-letter and tells the sender', async () => {
+    const res = await routerA.send({ agent: 'echo', session: 'echo-lead', machine: A }, { agent: 'echo', session: 'echo-worker', machine: B }, 'handoff', 'medium', 'S', 'Body');
+    await until(async () => (await storeA.get(res.messageId))?.delivery.phase === 'received');
+    await storeA.archiveEnded(res.messageId, 'TTL reached after a signed relay ack');
+    const notice = { message: { id: 'n1', type: 'delivery-notice', body: JSON.stringify({ aboutMessageId: res.messageId, reason: 'session gone' }) } } as any;
+    await (routerA as any).applyRemoteNotice(notice, B);
+    expect(await storeA.isArchived(res.messageId)).toBe(false);
+    expect(fs.existsSync(path.join(dirA, 'dead-letter', `${res.messageId}.json`))).toBe(true);
+    expect(failuresA.length).toBe(1);
+  });
+
   it('a stopped role on the receiver fails there and the origin envelope becomes failed via a signed notice', async () => {
     const res = await routerA.send({ agent: 'echo', session: 'echo-lead', machine: A }, { agent: 'echo', session: 'echo-gone', machine: B }, 'handoff', 'medium', 'S', 'Body');
     await until(async () => (await storeA.get(res.messageId))?.delivery.phase === 'failed');

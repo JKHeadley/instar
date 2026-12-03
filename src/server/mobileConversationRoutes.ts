@@ -33,6 +33,9 @@ import { maskInbound, sessionRemovedKeyNote } from '../messaging/inboundCredenti
 import { credentialScrubEnabledReader } from '../core/outputCredentialScrub.js';
 import { storageErrorResponse } from '../core/storageMachineName.js';
 import { mobileOwnerDeviceAdmission } from './mobileOwnerDeviceAdmission.js';
+import { AppAttachmentOpenToken } from '../core/AppAttachmentOpenToken.js';
+import { registerMobileAttachmentBrowseRoute } from './mobileAttachmentBrowseRoutes.js';
+import { registerMobileAttachmentContentRoute } from './mobileAttachmentContentRoute.js';
 import { DEFAULT_ORIGIN_DISPLAY } from '../messaging/telegram-origin/OriginPresentation.js';
 import type { OriginDisplaySettings } from '../messaging/telegram-origin/types.js';
 import { deviceOriginRow, validateDeviceOriginRow, type DeviceOriginRow } from '../messaging/messageOrigin.js';
@@ -41,13 +44,13 @@ import { deviceKeyOf } from '../core/MobileDeviceKeys.js';
 import { Router, type Request, type Response } from 'express';
 import type { InstarConfig } from '../core/types.js';
 import type { MobilePairingService } from './mobilePairingRoutes.js';
-import { deviceAdmittedAt, deviceAdmittedHost, deviceMayUse, devicePersonOf, isMobileChatEnabled, personOfReaderKey } from './mobilePairingRoutes.js';
+import { deviceAdmittedAt, deviceAdmittedHost, deviceMayUse, devicePersonOf, isMobileChatEnabled, isMobileMediaEnabled, personOfReaderKey } from './mobilePairingRoutes.js';
 import { conversationOwnerFor, validConversationOwner, type ConversationOwner } from '../core/MobilePeople.js';
 import type { AppConversationService } from '../core/AppConversationService.js';
 import { transcriptForDelivery } from '../core/AppConversationService.js';
 import { requestIdAgeOk, requestIdTime, type ChatLookup } from '../core/MobileChatRequests.js';
 import {
-  cleanConversationTitle, derivedEventId, isAppConversationKey, newAppConversationKey, removeAuthorityTokens,
+  canonicalConversationKey, cleanConversationTitle, derivedEventId, isAppConversationKey, newAppConversationKey, removeAuthorityTokens,
 } from '../core/appConversationText.js';
 import { isOwnerPerson } from '../core/MobilePeople.js';
 import { messagePreview, type BrowsedMessage, type DeviceSignedOrigin, type MachineReceipt, type MediaMessageEvent, type MessageEvent } from '../core/AppConversationStore.js';
@@ -218,15 +221,17 @@ function strictIso(v: unknown): string | undefined {
 const POOL_TIMEOUT_MS = 5000;
 const MAX_POOL_LIST_BYTES = 512 * 1024;
 const MAX_POOL_BROWSE_BYTES = 2 * 1024 * 1024;
-type PoolReadCtx = Pick<RouteContext, 'resolvePeerUrls' | 'recordRopeResult'> & { config: InstarConfig };
+type PoolReadCtx = Pick<RouteContext, 'resolvePeerUrls' | 'recordRopeResult' | 'listPoolMachines'> & { config: InstarConfig };
 
 /** GET a peer's own (non-pool) read with the agent's Bearer token. A 404 is "nothing there", not a failure. */
 async function fetchPeers<T>(
   ctx: PoolReadCtx, pathFor: string, maxBytes: number, take: (body: Record<string, unknown>, machineId: string) => T,
-): Promise<{ results: T[]; failed: Array<{ machineId: string; reason: string }> }> {
+): Promise<{ results: T[]; failed: Array<{ machineId: string; reason: string }>; answered: Set<string>; allAnswered: boolean }> {
   const results: T[] = [];
   const failed: Array<{ machineId: string; reason: string }> = [];
-  const peers = (ctx.resolvePeerUrls?.() ?? []).slice(0, 16);
+  const answered = new Set<string>();
+  const knownPeers = ctx.resolvePeerUrls?.() ?? [];
+  const peers = knownPeers.slice(0, 16);
   const allow = (ctx.config.multiMachine as { peerUrlAllowlist?: string[] } | undefined)?.peerUrlAllowlist;
   await Promise.all(peers.map(async (p) => {
     if (!isPeerUrlAllowedForCredentials({ url: p.url, kind: p.kind }, allow).ok) { failed.push({ machineId: p.machineId, reason: 'peer-url-refused' }); return; }
@@ -239,11 +244,12 @@ async function fetchPeers<T>(
       const text = await r.text();
       if (Buffer.byteLength(text) > maxBytes) { failed.push({ machineId: p.machineId, reason: 'too-large' }); return; }
       results.push(take(JSON.parse(text) as Record<string, unknown>, p.machineId));
+      answered.add(p.machineId);
     } catch (err) { // @silent-fallback-ok — a dark peer is a visible pool.failed row naming the machine
       failed.push({ machineId: p.machineId, reason: err instanceof Error && err.name === 'TimeoutError' ? 'deadline' : 'unreachable' });
     }
   }));
-  return { results, failed };
+  return { results, failed, answered, allAnswered: knownPeers.every((p) => answered.has(p.machineId)) };
 }
 
 export interface MobileConversationRouteDeps {
@@ -808,7 +814,7 @@ export function createMobileConversationRouter(deps: MobileConversationRouteDeps
     if (req.query.scope !== 'pool' || person?.role === 'team') {
       const m = mergeConversationPages([local], limit);
       const rows = withTree(withFields(visible(m.rows), false));
-      res.json({ ownerProjectionVersion: 1, conversations: rows, nextCursor: m.nextCursor, ...pinnedOut(rows), ...listPinsOut(rows, []), ...ownerNote, ...totals(rows, beyondLocal(m.rows, m.nextCursor !== null)) });
+      res.json({ ownerProjectionVersion: 1, conversations: rows, nextCursor: m.nextCursor, listCoverageComplete: !local.partial, ...pinnedOut(rows), ...listPinsOut(rows, []), ...ownerNote, ...totals(rows, beyondLocal(m.rows, m.nextCursor !== null)) });
       return;
     }
     // Pool read (§4.8): every answering machine's own page after the same cursor, merged on the
@@ -822,14 +828,14 @@ export function createMobileConversationRouter(deps: MobileConversationRouteDeps
         if (body.ownerProjectionVersion === 1) {
           if (body.unreadBeyondPage === true) peerBeyond = true;
         } else if (body.unreadBeyondPage === true) unreadProjectionIncomplete = true;
-        return {
-          rows: (Array.isArray(body.conversations) ? body.conversations.slice(0, limit) : [])
-            .map((r) => sanitizePeerConversation(r, machineId))
-            .filter((r): r is ConversationListRow => r !== null && isAfterListCursor(r, parseListCursor(cursor))),
-          more: typeof body.nextCursor === 'string' && body.nextCursor.length > 0,
-        };
+        const raw = Array.isArray(body.conversations) ? body.conversations : null;
+        const sanitized = (raw ?? []).slice(0, limit).map((r) => sanitizePeerConversation(r, machineId));
+        const rows = sanitized.filter((r): r is ConversationListRow => r !== null && isAfterListCursor(r, parseListCursor(cursor)));
+        const more = typeof body.nextCursor === 'string' && body.nextCursor.length > 0;
+        return { rows, more, complete: body.ownerProjectionVersion === 1 && body.listCoverageComplete === true && raw !== null
+          && raw.length === rows.length && (body.nextCursor === null || more) };
       })
-      : { results: [], failed: [] };
+      : { results: [], failed: [], answered: new Set<string>(), allAnswered: true };
     // A peer's Slack rows are never listed: a Slack conversation id is local to the machine that
     // minted it, and the Slack routes on this machine look ids up here, so a peer row could name a
     // different conversation that shares the number (and would otherwise collapse onto this
@@ -848,7 +854,10 @@ export function createMobileConversationRouter(deps: MobileConversationRouteDeps
       beyond = visible(all.slice(limit)).some((r) => r.hasUnread === true || (r.machine === self || r.platform === 'app' ? !!unread.rowFields(reader, r)?.hasUnread : false));
     }
     const treeRows = withTree(rows);
-    res.json({ ownerProjectionVersion: 1, conversations: treeRows, ...pinnedOut(rows), ...listPinsOut(treeRows, peerPages.flatMap((p) => p.rows)), nextCursor: m.nextCursor, ...ownerNote, pool: { failed: peers.failed }, ...(unreadProjectionIncomplete ? { unreadProjectionIncomplete: true } : {}), ...totals(rows, beyond) });
+    // The URL resolver can omit registered computers that have no usable endpoint.
+    const registeredComputersCovered = deps.pool?.listPoolMachines?.().every((p) => p.machineId === self || peers.answered.has(p.machineId)) ?? true;
+    const listCoverageComplete = !local.partial && peers.allAnswered && registeredComputersCovered && peers.results.every((p) => p.complete);
+    res.json({ ownerProjectionVersion: 1, conversations: treeRows, ...pinnedOut(rows), ...listPinsOut(treeRows, peerPages.flatMap((p) => p.rows)), nextCursor: m.nextCursor, listCoverageComplete, ...ownerNote, pool: { failed: peers.failed }, ...(unreadProjectionIncomplete ? { unreadProjectionIncomplete: true } : {}), ...totals(rows, beyond) });
     } catch (error) {
       if (error instanceof Error && error.message === 'work-card-visibility-unavailable') {
         res.status(503).json({ error: 'work-card-visibility-unavailable', detail: 'Work card visibility is not ready. Try this read again.' });
@@ -1124,10 +1133,14 @@ export function createMobileConversationRouter(deps: MobileConversationRouteDeps
     };
 
     const memoryPersonId = sender && sender.role !== 'owner' ? sender.userId : null;
+    // Wave 3 (D47 parity): the authenticated device's person is the owner ⇒ an Antigravity
+    // session for this message may take the owner session lane. An unbound or unknown device
+    // (no resolved person), a team member or an MSP user is not confirmed.
+    const ownerConfirmed = !!sender && isOwnerPerson(sender);
     // A team member's stop ends their own conversation only, here or on the machine that owns it.
     const stopScope = sender?.role === 'team' ? 'conversation' : undefined;
     const router = s.poolRouter();
-    const forwardOf = (urgent?: AppUrgent) => buildAppForward({ event: msg, seed, ownerName: sender?.name ?? null, memoryPersonId, ...(urgent ? { urgent } : {}), ...(stopScope ? { stopScope } : {}) });
+    const forwardOf = (urgent?: AppUrgent) => buildAppForward({ event: msg, seed, ownerName: sender?.name ?? null, memoryPersonId, ...(ownerConfirmed ? { ownerConfirmed: true as const } : {}), ...(urgent ? { urgent } : {}), ...(stopScope ? { stopScope } : {}) });
     const envelope = { via: 'mobile-device' as const, deviceId, eventId };
     const recordKey = `app:${key}`;
     /** A stop or pause goes to the conversation's current owner (app-conversations-in-the-pool §2.4). True: it ran here. */
@@ -1244,7 +1257,7 @@ export function createMobileConversationRouter(deps: MobileConversationRouteDeps
     let originVerdict: OriginVerdict = 'unknown';
     try {
       const credTeam = credRemovedKinds.length > 0 && (sender?.role === 'owner' || sender?.role === 'team' || !sender);
-      const r = await dispatchStoredAppMessage(s, { key, alias, title: conv.title ?? 'Untitled', event: msg, ownerName: sender?.name ?? s.ownerName(), memoryPersonId,
+      const r = await dispatchStoredAppMessage(s, { key, alias, title: conv.title ?? 'Untitled', event: msg, ownerName: sender?.name ?? s.ownerName(), memoryPersonId, ...(ownerConfirmed ? { ownerConfirmed: true } : {}),
         ...(credRemovedKinds.length > 0 ? { sessionNote: sessionRemovedKeyNote(credTeam && !!deps.credentialNotice) } : {}) });
       // SEC-164 §4.5: the person who pasted the key gets one fixed notice in the same conversation.
       if (credTeam && deps.credentialNotice) {
@@ -1274,6 +1287,20 @@ export function createMobileConversationRouter(deps: MobileConversationRouteDeps
     if (!svc!.liveConversation(key)) { res.status(404).json({ error: 'unknown-conversation' }); return; }
     res.json(getAppPoolMoves()?.placement(key) ?? { conversationRef: `app:${key}`, moved: false, bringBack: { can: false } });
   });
+
+  const attachmentOpenTokens = new AppAttachmentOpenToken();
+  const attachmentContext = (req: Request, key: string) => {
+    if (!deps.mediaEnabled || !isMobileMediaEnabled(deps.config) || !svc?.media
+      || deps.config.mobilePairing?.native?.attachmentBrowse?.enabled !== true || !svc.liveConversation(key)) return {};
+    const owner = mobileOwnerDeviceAdmission(deps.pairing, req);
+    if (!owner) return {};
+    return { attachmentContext: attachmentOpenTokens.contextFor({
+      deviceId: owner.deviceId, deviceKeyHash: owner.identity.keyHash,
+      personId: owner.identity.userId, canonicalConversationKey: canonicalConversationKey(key),
+    }) };
+  };
+  registerMobileAttachmentBrowseRoute(router, deps, attachmentOpenTokens);
+  registerMobileAttachmentContentRoute(router, deps, attachmentOpenTokens);
 
   // ── Browse ──
   router.get('/mobile/chat/app/:key/messages', async (req: Request, res: Response) => {
@@ -1305,7 +1332,7 @@ export function createMobileConversationRouter(deps: MobileConversationRouteDeps
     const readUpTo = unreadReader && unreadOn() ? { readUpTo: unreadOn()!.readUpTo(unreadReader, `app:${key.toLowerCase()}`) } : {};
     // Pinned messages (conversation-pinned-messages) ride on every history answer, so a poll sees new pins.
     const pins = pinsOn() && live ? { pins: pinRowsFor(svc!.store, key, (id) => deps.pairing.mayReadMessageId(reader, key, id)) } : {};
-    if (!pool) { res.json({ conversationKey: key, messages: rows, nextBefore: page.nextBefore, ...readUpTo, ...pins }); return; }
+    if (!pool) { res.json({ conversationKey: key, messages: rows, nextBefore: page.nextBefore, ...readUpTo, ...pins, ...attachmentContext(req, key) }); return; }
     // Pool read (§4.5/§4.8): each machine's page before the same boundary, merged by eventId
     // (this machine's row wins). A row only a peer holds is not yet replicated here, so this
     // machine cannot check it: `originVerified: "unknown"`, never the peer's verdict. Never
@@ -1398,6 +1425,7 @@ export function createMobileConversationRouter(deps: MobileConversationRouteDeps
         };
       }),
       cursor: page.cursor,
+      ...attachmentContext(req, key),
     });
   });
 

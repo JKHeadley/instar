@@ -14,6 +14,7 @@
  * Part of Phase 5 (distributed coordination).
  */
 
+import { isBelowFence } from './meshVerbFenceClass.js';
 import { EventEmitter } from 'node:events';
 import { classifyCadenceLiveness } from './cadenceLiveness.js';
 import fs from 'node:fs';
@@ -434,7 +435,17 @@ export class MultiMachineCoordinator extends EventEmitter {
     const pref = this.config.multiMachine?.leaseSelfHeal?.preferredAwakeMachineId;
     if (!pref || !this._identity || !this.leaseCoordinator) return false; // F4 off / no identity
     if (pref === this._identity.machineId) return false;                   // WE are preferred → never defer
+    if (isBelowFence(pref)) return false;                                  // identity-security 2d: a below captain is no preference
     return this.preferredIsHealthy(pref);
+  }
+
+  /**
+   * Read-only: is `machineId` the holder of an unexpired, unreleased lease? Null when there is no lease
+   * coordinator, so a caller can tell "expired" from "cannot tell" (project-roster-shadow-inventory spec).
+   */
+  isLeaseHolderLive(machineId: string): boolean | null {
+    if (!this.leaseCoordinator) return null;
+    try { return this.leaseCoordinator.isHolderHealthy(machineId); } catch { return null; /* @silent-fallback-ok: null means cannot tell */ }
   }
 
   /** F4 — the single shared health predicate: is the preferred machine a live holder? */
@@ -1255,6 +1266,7 @@ export class MultiMachineCoordinator extends EventEmitter {
       const lease = this.leaseCoordinator.currentLease();
       if (!this.leaseRenewSkipLogged && lease && !lease.released && lease.holder === this._identity?.machineId) {
         this.leaseRenewSkipLogged = true;
+        this.leaseCoordinator.notePostRestartRenewalSkipped?.(lease);
         console.log(`[MultiMachine] lease renew skipped: still the named holder at epoch ${lease.epoch}, but the lease lapsed (last confirmed renewal ${this.leaseCoordinator.msSinceConfirmedRenewal()}ms ago, TTL ${this.leaseCoordinator.ttlMs}ms)`);
       }
       return;

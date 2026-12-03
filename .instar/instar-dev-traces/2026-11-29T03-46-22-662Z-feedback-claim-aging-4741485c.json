@@ -1,0 +1,24 @@
+{
+  "version": 2,
+  "slug": "feedback-claim-aging",
+  "sessionId": "e45492ce-e22d-4f78-85a4-a864a45e9da6",
+  "timestamp": "2026-11-29T03:46:22.662Z",
+  "artifactPath": "upgrades/side-effects/feedback-claim-aging.md",
+  "artifactSha256": "b7f40ba4aaadbf0bde7aa063be0a13a22fd8374f01ef8e3ffd7c665f0c88f3a9",
+  "coveredFiles": [
+    "docs/eli16/feedback-claim-aging.eli16.md",
+    "docs/specs/feedback-factory-operating-drain.md",
+    "src/feedback-factory/drain/FeedbackDrainService.ts",
+    "src/feedback-factory/drain/FeedbackDrainStore.ts",
+    "tests/unit/feedback-drain-store.test.ts",
+    "upgrades/next/feedback-claim-aging.md",
+    "upgrades/side-effects/feedback-claim-aging.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Claim order gains a one-in-four aged claim for work queued over 24h (CMT-2388); scheduling order only, approved batch and preview contract preserved; a revert fully undoes it.",
+  "eli16Path": "docs/eli16/feedback-claim-aging.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/feedback-claim-aging.md",
+  "secondPass": "not-required",
+  "reviewerConcurred": null
+}

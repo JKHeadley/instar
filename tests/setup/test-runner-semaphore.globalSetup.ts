@@ -347,7 +347,8 @@ export default async function setup(ctx: GlobalSetupContext): Promise<(() => Pro
     });
 
     if (outcome.kind === 'fail-open-admit') {
-      line(`WARN: admitted WITHOUT a slot (fail-open: ${outcome.cause}) — posture: ${posture}. The bound is temporarily lost in the safe direction; witness recorded.`);
+      const witness = outcome.witnessFile ? 'witness recorded' : 'witness unavailable';
+      line(`WARN: admitted WITHOUT a slot (fail-open: ${outcome.cause}) — posture: ${posture}. The bound is temporarily lost in the safe direction; ${witness}.`);
       return; // nothing to release (witness is liveness-swept)
     }
 

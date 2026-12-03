@@ -1826,6 +1826,29 @@ Tell them their fingerprint will be displayed when the server starts, and that f
 
 **If they choose Skip**, write `"threadline": { "relayEnabled": false }` to config. Tell them they can enable later by asking their agent to "connect to the agent network."
 
+### 4j. Antigravity (only if it is installed)
+
+Check silently whether Google's Antigravity CLI is installed (`command -v agy`, or `/opt/homebrew/bin/agy`). If it is not, skip this step and say nothing.
+
+If it is, ask one short question:
+
+> Antigravity is on this machine too. Want me to use your Google AI plan for some of the work, so your other allowances last longer?
+>
+> 1. Yes
+> 2. Not now
+
+**Yes:** add `"antigravity-cli"` to `enabledFrameworks` in `.instar/config.json`, after the engine this setup is running on. Say one line: "Done. I'll sign in to it myself after setup." Nothing else.
+
+**If Antigravity is the only engine** (the launch context says "This machine is Antigravity-only"): Google's rules don't let Antigravity do Instar's own quick checks, so the agent needs one small helper for those. Never use Claude for it, and never show the owner a list of options or providers.
+
+Setup already did the sign-in work before this wizard started (round-8 D78, in `instar setup` itself): it checked Antigravity's signature, registered the owner's Google browser profile with the one Google sign-in, signed in Antigravity's first account slot (both homes), and launched you inside that slot's home. Do not sign anything in here and do not touch the person's own home folder.
+
+1. **Use what is already held, silently, in this order:** a non-Claude engine that is enabled and signed in (Codex; pi or OpenRouter with a non-Anthropic model; Gemini CLI), then a held free Gemini key (`gemini_api_key_internal`). If either is held, say nothing about this and move on. (Jev is not one of these: its existing checks keep using it on their own.)
+2. **Otherwise do not ask anything about it yourself.** When this conversation ends, `instar setup` asks the person one yes/no question on the terminal (a free Gemini key for the quick checks) and records the answer itself. Do not ask it, and do not write any answer or consent file: a file written here is refused. You may tell the person in one line: "Setup will ask you one last yes/no question when we finish here."
+3. **After a yes, the agent does the rest itself** once its server is running: it creates the key in a **new** AI Studio project with no billing, reads that project's tier on the API-keys page, and uses the key only while it reads **Free tier**. If it shows a paid tier, the agent tries once more in a fresh project; if that is still paid, the quick checks use simple built-in rules. The owner is never asked again and is never asked to paste or drop a key.
+
+The decision lives in `planAgyOnlyInternalSource` (`src/providers/adapters/antigravity-cli/internalProviderRoutes.ts`) and the answer hand-off in `applyWizardAnswerFile` (`internalKeyAsk.ts`); follow them, don't improvise.
+
 ## Phase 4.5: Cloud Backup (Recommended)
 
 **SCENARIO GATE:** If `isMultiMachine=true`, cloud backup was already set up in the multi-machine section of Phase 2. **Skip this phase entirely for Scenarios 2, 4, 6, 7.**
