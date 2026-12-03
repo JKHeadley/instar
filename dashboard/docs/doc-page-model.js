@@ -270,6 +270,23 @@ export function anchorNote(state, c, page) {
 
 /** Comments a Send would cover: mine, open, not yet sent. */
 export const unsentMine = (page) => (page && page.comments ? page.comments.filter((c) => c.mine && !c.resolved && !c.sent) : []);
+/** Read the saved request receipt for this exact comment snapshot. */
+export function commentSendRetry(raw, keys) {
+  if (raw === null) return { batch: null, unreadable: false };
+  let saved;
+  try { saved = JSON.parse(raw); }
+  catch { return { batch: null, unreadable: true }; }
+  const valid = saved && typeof saved.keys === 'string' && typeof saved.messageSent === 'boolean'
+    && typeof saved.batchId === 'string' && /^\d{13}-[a-f0-9-]{36}$/.test(saved.batchId);
+  return { batch: valid && saved.keys === keys ? saved : null, unreadable: !valid };
+}
+
+/** Only unsent comments count in the send bar. Sent threads remain open for discussion. */
+export function commentSendStatus(page) {
+  const count = unsentMine(page).length;
+  const sent = count === 0 && Boolean(page?.comments?.some(comment => comment.mine && comment.sent));
+  return { count, sent, words: count === 1 ? '1 new comment' : `${count} new comments` };
+}
 export const openCount = (page) => (page && page.comments ? page.comments.filter((c) => !c.resolved).length : 0);
 export const openWords = (n) => (n === 1 ? '1 open comment' : `${n} open comments`);
 

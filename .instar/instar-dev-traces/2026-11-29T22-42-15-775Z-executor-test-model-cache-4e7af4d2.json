@@ -1,0 +1,24 @@
+{
+  "version": 2,
+  "slug": "executor-test-model-cache",
+  "sessionId": "e45492ce-e22d-4f78-85a4-a864a45e9da6",
+  "timestamp": "2026-11-29T22:42:15.775Z",
+  "artifactPath": "upgrades/side-effects/executor-test-model-cache.md",
+  "artifactSha256": "4df1b0dadea329d2c75dc1a2b28f3c6c6a56cfc73fa50c459d990ef1ac39a00c",
+  "coveredFiles": [
+    "docs/eli16/executor-test-model-cache.eli16.md",
+    "src/feedback-factory/execute/FeedbackExecutorService.ts",
+    "src/feedback-factory/execute/executePolicy.ts",
+    "tests/unit/feedback-factory/execute-service.test.ts",
+    "tests/unit/feedback-factory/execute-units.test.ts",
+    "upgrades/next/executor-test-model-cache.md",
+    "upgrades/side-effects/executor-test-model-cache.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Adds one read-only path (the pinned test-model cache) to the fixer's check sandbox; a revert undoes it, no state.",
+  "eli16Path": "docs/eli16/executor-test-model-cache.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/executor-test-model-cache.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

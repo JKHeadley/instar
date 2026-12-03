@@ -1,0 +1,97 @@
+{
+  "ts": "2026-12-03T04:19:10.561Z",
+  "slug": "needs-you-ratchet-after-main-merge",
+  "headCommit": "945ae2f2be04f7229cbdddb11071de18b8b382a7",
+  "suggestedTier": 1,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 1,
+  "loc": 5,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/core/WorkBoardService.ts"
+    ],
+    "addedLines": 3,
+    "deletedLines": 2
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "One comment moved inside a catch and one test constant; no behavior change; a revert fully undoes it",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-03T04-11-11-431Z-needs-you-ratchet-after-main-merge-a32f62be.json",
+      "hash": "b419be7eefd332c669bc628d187b75d902ebbbf0",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/needs-you-ratchet-after-main-merge.md",
+      "hash": "1e914819eadb2fdfcf9ed27ed575c344e2780ce4",
+      "stagedHash": "1e914819eadb2fdfcf9ed27ed575c344e2780ce4"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 45
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 127
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 240
+      },
+      "4. Signal vs authority compliance": {
+        "present": true,
+        "chars": 77
+      },
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": {
+        "present": true,
+        "chars": 87
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 5
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 33
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 47
+      },
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 33
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 16
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 81
+      }
+    },
+    "secondPassStatus": "not-required",
+    "perFileLines": [
+      {
+        "path": "src/core/WorkBoardService.ts",
+        "added": 3,
+        "deleted": 2,
+        "baseBlob": "65c6620cb10b1cc294bb3397daa3699b8a9625df",
+        "stagedBlob": "0b155cce6baa05951cf78a1098c5516e27bf58a8"
+      }
+    ]
+  }
+}

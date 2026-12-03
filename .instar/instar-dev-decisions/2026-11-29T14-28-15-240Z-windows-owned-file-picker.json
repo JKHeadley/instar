@@ -1,0 +1,144 @@
+{
+  "ts": "2026-11-29T14:28:15.240Z",
+  "slug": "windows-owned-file-picker",
+  "headCommit": "7fe01c988fbb8644f2b7fa6ce6a3dac0a2bccd28",
+  "suggestedTier": 2,
+  "declaredTier": 2,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "irreversibility: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator",
+    "migration / fleet-rollout surface: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator (fleet migration machinery)"
+  ],
+  "belowFloor": false,
+  "files": 5,
+  "loc": 551,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "scripts/blocking-decision-surfaces-baseline.json",
+      "src/core/PostUpdateMigrator.ts",
+      "src/data/builtinSkillContent.ts",
+      "src/templates/scripts/browser/native-drive.ps1",
+      "src/templates/scripts/browser/ndrive.sh"
+    ],
+    "addedLines": 502,
+    "deletedLines": 49
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "blocked",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "The change handles secret input and adds a guarded Windows file-disclosure operation. The update path also refreshes a managed skill.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-11-29T14-27-06-410Z-windows-owned-file-picker-b7612301.json",
+      "hash": "1bb9e831dafafcafcdee07ff15d4f6edee955887",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/windows-owned-file-picker.md",
+      "hash": "18e2d66a47c4dc482f762fc338f7ff7bbcbcaffb",
+      "stagedHash": "18e2d66a47c4dc482f762fc338f7ff7bbcbcaffb"
+    },
+    "spec": {
+      "path": "docs/specs/windows-owned-file-picker.md",
+      "hash": "d635ea6f38f1b96b15e221c266f59805b29223fa",
+      "stagedHash": "d635ea6f38f1b96b15e221c266f59805b29223fa",
+      "staged": true,
+      "convergenceReport": {
+        "path": "docs/specs/reports/windows-owned-file-picker-convergence.md",
+        "stagedHash": "f0a03f20559ea987765d3ef6c4c6bc952ed32197"
+      }
+    },
+    "template": "a33b7e354c2b936bb350305efddc4de1f6e1d658",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 215
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 420
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 317
+      },
+      "4. Signal vs authority compliance": {
+        "present": true,
+        "chars": 240
+      },
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 180
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 237
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 169
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 218
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 201
+      },
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 96
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 35
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 333
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "scripts/blocking-decision-surfaces-baseline.json",
+        "added": 4,
+        "deleted": 4,
+        "baseBlob": "bf7ea8a81a026bfa21debb96372958ca6736f1e2",
+        "stagedBlob": "59ffc5b19bb48ff28e4b4b4e433c6e453185f129"
+      },
+      {
+        "path": "src/core/PostUpdateMigrator.ts",
+        "added": 16,
+        "deleted": 0,
+        "baseBlob": "17f615a4246e32e3eedae38f296a05608b14498a",
+        "stagedBlob": "c01ce59aca89b416299b9f4f8e6dcfd24f66d7c5"
+      },
+      {
+        "path": "src/data/builtinSkillContent.ts",
+        "added": 8,
+        "deleted": 0,
+        "baseBlob": "1b9380c956cdf41e7f05875c501e416546cc604f",
+        "stagedBlob": "8b5ba5ad1a1834fb8f1b5d982f021da07ff445a4"
+      },
+      {
+        "path": "src/templates/scripts/browser/native-drive.ps1",
+        "added": 335,
+        "deleted": 13,
+        "baseBlob": "8e1a91a46809089c409b4988460892eea0974a01",
+        "stagedBlob": "8d0be66b5326afdfc43939edb349df6622dfd4a9"
+      },
+      {
+        "path": "src/templates/scripts/browser/ndrive.sh",
+        "added": 139,
+        "deleted": 32,
+        "baseBlob": "5c02b4959ce3110248fa2ba7ef05820a312ed04c",
+        "stagedBlob": "deec3fee316f5546e73079acccccd44f90fffc1f"
+      }
+    ]
+  }
+}

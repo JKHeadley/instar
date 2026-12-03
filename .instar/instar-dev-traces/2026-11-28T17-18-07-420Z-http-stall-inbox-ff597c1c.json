@@ -1,0 +1,33 @@
+{
+  "version": 3,
+  "slug": "http-stall-inbox",
+  "sessionId": "4e9c6ad3-af44-403b-b53d-0957d7e3aa57",
+  "timestamp": "2026-11-28T17:18:07.420Z",
+  "artifactPath": "upgrades/side-effects/http-stall-inbox.md",
+  "artifactSha256": "d17ab2d2e3da3540c75a48091603d68d28f99a90a9485484bb4de9f8f53fdbe0",
+  "coveredFiles": [
+    "src/core/PostUpdateMigrator.ts",
+    "src/messaging/MessageStore.ts",
+    "src/scaffold/templates.ts",
+    "src/server/AgentServer.ts",
+    "src/server/routes.ts",
+    "tests/e2e/messaging-multi-agent.test.ts",
+    "tests/unit/message-store.test.ts",
+    "upgrades/eli16/http-stall-inbox.md",
+    "upgrades/side-effects/http-stall-inbox.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "The inbox keeps its existing storage and read semantics, while an opt-in health field exposes bounded process-local timing. Both changes are reversible without data migration.",
+  "eli16Path": "upgrades/eli16/http-stall-inbox.md",
+  "sideEffectsPath": "upgrades/side-effects/http-stall-inbox.md",
+  "secondPass": "not-required",
+  "reviewerConcurred": null,
+  "toolchain": {
+    "buildSkill": {
+      "name": "build",
+      "version": null,
+      "verified": false
+    }
+  }
+}

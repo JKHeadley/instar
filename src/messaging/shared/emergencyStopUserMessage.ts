@@ -35,6 +35,7 @@ export function emergencyStopOutcome(sessionName: string | null | undefined, kil
   return killed === true ? 'killed' : 'kill-failed';
 }
 
-export function emergencyStopUserMessage(sessionName: string | null | undefined, killed: boolean): string {
-  return EMERGENCY_STOP_USER_MESSAGES[emergencyStopOutcome(sessionName, killed)];
+export function emergencyStopUserMessage(sessionName: string | null | undefined, killed: boolean, originalMessage?: string): string {
+  const outcome = EMERGENCY_STOP_USER_MESSAGES[emergencyStopOutcome(sessionName, killed)];
+  return originalMessage === undefined ? outcome : `${outcome}\n\nYour message:\n${originalMessage}`;
 }

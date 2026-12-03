@@ -57,6 +57,8 @@ const state = {
   lastPostedSelection: '',
   pendingBridge: new Map(),
   pendingBatch: null,
+  sendingComments: false,
+  sentPrimaryRow: null,
   readySent: false,
   reopenTried: false,
   computerEndsAt: null, // a joined computer's end, from the session answer (member-browser-any-computer §3.1 step 8)
@@ -1009,16 +1011,20 @@ async function askPhone(btn, verdict) {
 // ── Send (computer browser) ────────────────────────────────────────────────────────────────────
 
 function renderBar(page) {
-  const n = M.openCount(page);
+  const { sent, words } = M.commentSendStatus(page);
   const bar = el('div', { cls: 'bar', attrs: { role: 'region', 'aria-label': 'Send comments' } });
-  bar.appendChild(el('span', { cls: 'count', text: M.openWords(n) }));
-  const label = `Send comments to ${page.agentName || 'the agent'}`;
+  bar.appendChild(el('span', { cls: 'count', text: words }));
+  const label = state.sendingComments && !sent ? 'Sending…' : sent ? 'Sent ✓' : `Send comments to ${page.agentName || 'the agent'}`;
   const send = button(label, () => sendComments(send), 'btn primary');
   const ok = canWrite() && M.canSend(page);
-  send.disabled = !ok;
-  if (M.primaryRemoved(page) || !page.primary.sendPath) send.title = 'This document\'s conversation was removed';
-  else if (!ok && M.unsentMine(page).length === 0) send.title = 'Nothing new to send';
+  send.disabled = state.sendingComments || !ok;
+  if (M.primaryRemoved(page) || !page.primary.sendPath) send.title = 'This document’s conversation was removed';
   bar.appendChild(send);
+  if (sent && !M.primaryRemoved(page)) {
+    const currentDestination = state.sentPrimaryRow === page.primary.primaryRow && page.primary.name;
+    const destination = currentDestination ? `the ${page.primary.name} conversation` : 'the original conversation';
+    bar.appendChild(el('span', { cls: 'count send-destination', text: `Sent to ${destination}.`, attrs: { role: 'status' } }));
+  }
   return bar;
 }
 
@@ -1026,20 +1032,31 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 async function sendComments(btn) {
   const page = state.page;
-  if (!state.device || !M.canSend(page)) return;
+  if (state.sendingComments || !state.device || !M.canSend(page)) return;
+  state.sendingComments = true;
+  btn.disabled = true;
+  btn.textContent = 'Sending…';
   const { bd, rec, privateKey, clock } = state.device;
   const covered = M.unsentMine(page);
-  const keys = M.commentKeysJson(M.myOpenKeys(page));
-  // A retry of an unfinished Send reuses its batch, so the chat route's requestId makes the
-  // message a no-op and only the `send` row is written again (§3.8).
-  if (!state.pendingBatch || state.pendingBatch.keys !== keys) state.pendingBatch = { batchId: bd.newRequestId(clock.now()), keys, messageSent: false };
-  const { batchId } = state.pendingBatch;
-  const messageRequestId = M.messageRequestIdFor(batchId);
   const latest = (page.versions || [])[page.versions.length - 1];
   const text = M.sendMessage({ count: covered.length, title: page.title, label: latest ? latest.label : page.version.label, origin: location.origin, id: DOC_ID });
-  btn.disabled = true;
   notice('Sending…', 'info');
   try {
+    const storageKey = `instar-doc-send:${DOC_ID}:${rec.deviceId}`;
+    const commentSnapshot = covered.map(c => JSON.stringify([c.key, c.body, c.edited])).sort();
+    const keys = await bd.sha256Hex(JSON.stringify([page.primary.primaryRow, commentSnapshot]));
+    const retry = M.commentSendRetry(storageGet(storageKey), keys);
+    if (retry.unreadable) {
+      storageDel(storageKey);
+      notice('This browser could not read the previous send. Check the original conversation before sending again.');
+      return;
+    }
+    if (!state.pendingBatch || state.pendingBatch.keys !== keys) {
+      state.pendingBatch = retry.batch || { batchId: bd.newRequestId(clock.now()), keys, messageSent: false };
+    }
+    const { batchId } = state.pendingBatch;
+    const messageRequestId = M.messageRequestIdFor(batchId);
+    storageSet(storageKey, JSON.stringify(state.pendingBatch));
     if (!state.pendingBatch.messageSent) {
       const path = page.primary.sendPath;
       const body = JSON.stringify({ text, requestId: messageRequestId });
@@ -1055,6 +1072,7 @@ async function sendComments(btn) {
         return;
       }
       state.pendingBatch.messageSent = true;
+      storageSet(storageKey, JSON.stringify(state.pendingBatch));
     }
     // The signed set is all my open comments; if it changed meanwhile (409 comments-changed),
     // re-read the page and sign the new set once more. The message itself is not re-sent.
@@ -1070,16 +1088,27 @@ async function sendComments(btn) {
       else if (after) { state.pendingBatch = null; await load(state.versionId); notice('New comments arrived while sending. Tap Send again to include them.'); return; }
     }
     if (w.ok) {
-      state.pendingBatch = null;
-      notice(`Sent to ${page.agentName}.`, 'ok');
+      state.sentPrimaryRow = page.primary.primaryRow;
+      const sentKeys = new Set(covered.map(comment => comment.key));
+      if (state.page === page) {
+        state.page = { ...page, comments: page.comments.map(comment => sentKeys.has(comment.key) ? { ...comment, sent: true } : comment) };
+        render();
+      }
       await load(state.versionId);
-      notice(`Sent to ${page.agentName}.`, 'ok');
       return;
     }
     if (w.data && w.data.error === 'document-moved') { state.pendingBatch = null; await load(state.versionId); notice(M.errorWords(409, w.data, errCtx())); return; }
     notice(`Your message reached ${page.agentName}, but the comments couldn't be marked as sent. ${M.errorWords(w.status, w.data, errCtx())}`);
+  } catch {
+    notice('Could not confirm the send. Try again to check the same comment batch.');
   } finally {
-    btn.disabled = !(canWrite() && M.canSend(state.page));
+    state.sendingComments = false;
+    const current = main.querySelector('.bar .btn.primary');
+    if (current) {
+      const canSend = canWrite() && M.canSend(state.page);
+      current.disabled = !canSend;
+      if (current.textContent === 'Sending…') current.textContent = `Send comments to ${state.page.agentName || 'the agent'}`;
+    }
   }
 }
 

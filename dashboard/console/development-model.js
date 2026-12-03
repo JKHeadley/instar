@@ -369,10 +369,20 @@ const EXECUTOR_WORDS = {
   'publish-fork-unset': 'waiting: no fork is set to publish fixes from, so no new attempts start', 'not-canonical-owner': 'runs on another machine', 'not-checked-yet': 'not checked yet',
 };
 
+/** A fix whose pull request is open and whose current head did not fail its independent review (a failed one is closed and reworked by the fix worker after its grace period, so it is not offered for approval). */
+const openFix = (i) => !!i && (i.executionState === 'pr-open' || i.executionState === 'spec-pr-open') && i.reviewFailed !== true;
+const githubLink = (l) => typeof l === 'string' && /^https:\/\/github\.com\//.test(l);
+
+/** Open fixes whose GitHub link is not known yet (the fix worker has not read the repository since a restart): "could not check", never "nothing waiting". */
+export function fixesWithoutLink(queue) {
+  const items = queue && Array.isArray(queue.items) ? queue.items : [];
+  return items.filter((i) => openFix(i) && !githubLink(i.prLink));
+}
+
 /** Fixes whose pull request waits for the operator's GitHub approval (same rule as the legacy headline). */
 export function fixesAwaitingReview(queue) {
   const items = queue && Array.isArray(queue.items) ? queue.items : [];
-  return items.filter((i) => (i.executionState === 'pr-open' || i.executionState === 'spec-pr-open') && typeof i.prLink === 'string' && /^https:\/\/github\.com\//.test(i.prLink));
+  return items.filter((i) => openFix(i) && githubLink(i.prLink));
 }
 
 /** Where an authority stands, in plain words (an authority "generation" is said as such, never "version"). */
@@ -483,7 +493,7 @@ export function progressLine(drain, readiness, now = Date.now()) {
 /** One queue item as a row (severity as a coloured word, state in words). */
 export function queueRow(item) {
   const sev = String(item.severity || 'unrated');
-  const state = EXEC_WORDS[item.executionState] || '';
+  const state = item.reviewFailed === true && (item.executionState === 'pr-open' || item.executionState === 'spec-pr-open') ? 'did not pass its review' : EXEC_WORDS[item.executionState] || '';
   return {
     key: `q:${item.initiativeId || item.rank}`, main: String(item.title || item.clusterId || 'A feedback item').slice(0, 140),
     sub: [`${item.rank}`, sev, state].filter(Boolean).join(' · '), end: item.priority ? `P${item.priority}` : '', tone: SEVERITY_TONE[sev.toLowerCase()] || null,
@@ -514,7 +524,17 @@ export function buildFeedback(res = {}, now = Date.now()) {
     failed.push('consumerPromotion');
     todoFeeds.push('consumerPromotion');
   }
+  // An open fix whose GitHub link is not known yet cannot be offered for approval: say "can't tell", never "nothing".
+  const unlinked = states.queue === 'ok' ? fixesWithoutLink(res.queue.data).length : 0;
+  if (unlinked) {
+    states.fixLinks = 'failed';
+    names.fixLinks = `the GitHub ${unlinked === 1 ? 'link of an open fix' : `links of ${unlinked} open fixes`}`;
+    failed.push('fixLinks');
+    todoFeeds.push('fixLinks');
+  }
   const todos = operatorTodos(res);
+  // `openPrs` is a store count with no per-item review data; fixes whose review failed are taken out using the queue's items.
+  const failedReview = states.queue === 'ok' ? ((res.queue.data && res.queue.data.items) || []).filter((i) => i && (i.executionState === 'pr-open' || i.executionState === 'spec-pr-open') && i.reviewFailed === true).length : 0;
   const progress = progressLine(res.drain, res.readiness, now);
   const summary = states.triageSummary === 'ok' ? (res.triageSummary.data || {}) : null;
   const exec = states.execute === 'ok' ? (res.execute.data || {}) : null;
@@ -525,7 +545,7 @@ export function buildFeedback(res = {}, now = Date.now()) {
   const tiles = [
     // warning-path: row
     { key: 'needs', label: 'Needs you', n: failed.some((k) => todoFeeds.includes(k)) && !todos.length ? 'Can’t tell' : todos.length, tone: todos.length ? 'attn' : failed.length ? 'unknown' : null },
-    { key: 'fixing', label: 'Being fixed', n: exec ? (Number(exec.live) || 0) + (Number(exec.openPrs) || 0) : states.execute === 'off' ? 'off' : 'Can’t tell', tone: exec ? null : states.execute === 'off' ? 'off' : 'unknown', reason: exec ? `${plural(Number(exec.live) || 0, 'attempt')} running, ${plural(Number(exec.openPrs) || 0, 'fix', 'fixes')} waiting for review` : states.execute === 'off' ? 'the fix worker is off on this agent' : reasonOf(res.execute) },
+    { key: 'fixing', label: 'Being fixed', n: exec ? (Number(exec.live) || 0) + (Number(exec.openPrs) || 0) : states.execute === 'off' ? 'off' : 'Can’t tell', tone: exec ? null : states.execute === 'off' ? 'off' : 'unknown', reason: exec ? `${plural(Number(exec.live) || 0, 'attempt')} running, ${plural(Math.max(0, (Number(exec.openPrs) || 0) - failedReview), 'fix', 'fixes')} waiting for review${failedReview ? `, ${plural(failedReview, 'fix', 'fixes')} that did not pass review` : ''}` : states.execute === 'off' ? 'the fix worker is off on this agent' : reasonOf(res.execute) },
     { key: 'sorting', label: 'Waiting to sort', n: waiting === null ? (states.triageSummary === 'off' ? 'off' : 'Can’t tell') : waiting, tone: waiting === null ? (states.triageSummary === 'off' ? 'off' : 'unknown') : null, reason: waiting === null ? (states.triageSummary === 'off' ? 'triage is off on this agent' : reasonOf(res.triageSummary)) : null },
     { key: 'progress', label: 'Progress', n: progress.n, tone: progress.tone === 'ok' ? null : progress.tone, reason: progress.text },
   ];
@@ -537,7 +557,8 @@ export function buildFeedback(res = {}, now = Date.now()) {
   } else if (failed.some((k) => todoFeeds.includes(k))) {
     state = 'cant-tell';
     const k = failed.find((x) => todoFeeds.includes(x));
-    headline = `I can’t tell whether feedback needs you: ${names[k]} didn’t answer (${reasonOf(res[k])}).`; tone = 'muted';
+    headline = k === 'fixLinks' ? `I can’t tell whether feedback needs you: ${names[k]} ${unlinked === 1 ? 'is' : 'are'} not known yet (${unlinked === 1 ? 'it appears' : 'they appear'} once the fix worker reads its repository again).`
+      : `I can’t tell whether feedback needs you: ${names[k]} didn’t answer (${reasonOf(res[k])}).`; tone = 'muted';
     if (todos.length) sub = `${plural(todos.length, 'thing')} that ${todos.length === 1 ? 'does' : 'do'} need you ${todos.length === 1 ? 'is' : 'are'} shown, from the reads that answered.`;
   } else if (todos.length) {
     headline = todos[0].sentence; tone = 'attn';
@@ -547,7 +568,7 @@ export function buildFeedback(res = {}, now = Date.now()) {
     headline = 'Nothing needs you.';
     const bits = [];
     if (counts) bits.push(`${plural(counts.work || 0, 'item')} picked to work on`, `${waiting} waiting to be sorted`);
-    if (exec) bits.push(`${plural(Number(exec.openPrs) || 0, 'fix', 'fixes')} waiting for GitHub approval`);
+    if (exec) bits.push(`${plural(Math.max(0, (Number(exec.openPrs) || 0) - failedReview), 'fix', 'fixes')} waiting for GitHub approval`);
     sub = bits.length ? `Feedback is being sorted and fixed on its own: ${bits.join(', ')}.` : states.readiness === 'ok' && res.readiness.data && res.readiness.data.status === 'none' && (res.readiness.data.blockers || []).length ? `Feedback sorting can’t be set up on this machine yet: ${res.readiness.data.blockers[0]}` : 'Incoming feedback is being sorted on its own.';
   }
 

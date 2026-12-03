@@ -184,7 +184,10 @@ describe('signed pool reads between machines with different tokens', () => {
     expect((h.body.messages as Array<Record<string, unknown>>).find((m) => m.machine === SERVER)).toMatchObject({ eventId: 'ev-5', messageId: 5, provenance: { source: 'telegram' } });
 
     const status = await a.get('/pool/signed-reads');
-    expect(status.body.signedCapable).toEqual({ [SERVER]: { transcript: true, list: false, historyPool: true } });
+    // lineEpisodes (the line steward's signed read, docs/specs/test-machine-version-self-heal.md) is a
+    // signed-read kind too; this file's stand-in server does not advertise its verb, so it reads false.
+    // It is never a bearer-fallback kind, so bearerFallbackNeededBy below is unchanged.
+    expect(status.body.signedCapable).toEqual({ [SERVER]: { transcript: true, list: false, historyPool: true, lineEpisodes: false } });
     expect(status.body.bearerFallbackNeededBy).toEqual([{ machineId: SERVER, kinds: ['list'] }]);
     expect((status.body.counts as { bearerReads: number }).bearerReads).toBe(0);
   });
@@ -255,7 +258,7 @@ describe('signed pool reads between machines with different tokens', () => {
     // The default-shape answer did not echo `shape: 'pool'`, so the pool read went by bearer (and was refused).
     expect((h.body.pool as { failed: Array<{ error: string }> }).failed[0].error).toBe('HTTP 401');
     const status = await a.get('/pool/signed-reads');
-    expect(status.body.signedCapable).toEqual({ [SERVER]: { transcript: false, list: false, historyPool: false } });
+    expect(status.body.signedCapable).toEqual({ [SERVER]: { transcript: false, list: false, historyPool: false, lineEpisodes: false } });
     expect(status.body.bearerFallbackNeededBy).toEqual([{ machineId: SERVER, kinds: ['transcript', 'list', 'historyPool'] }]);
   });
 
@@ -272,7 +275,7 @@ describe('signed pool reads between machines with different tokens', () => {
     await a.get(`/telegram/topics/${TOPIC}/messages?scope=pool&limit=50`);
     await a.get(`/sessions/echo-remote/transcript?machineId=${SERVER}`);
     const status = await a.get('/pool/signed-reads');
-    expect((status.body.signedCapable as Record<string, Record<string, boolean>>)[SERVER]).toEqual({ transcript: false, list: false, historyPool: true });
+    expect((status.body.signedCapable as Record<string, Record<string, boolean>>)[SERVER]).toEqual({ transcript: false, list: false, historyPool: true, lineEpisodes: false });
     expect(status.body.bearerFallbackNeededBy).toEqual([{ machineId: SERVER, kinds: ['transcript', 'list'] }]);
   });
 

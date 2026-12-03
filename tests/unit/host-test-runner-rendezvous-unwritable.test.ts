@@ -127,6 +127,20 @@ describe('rendezvous unwritable → fail open immediately', () => {
     expect(res.kind).toBe('fail-open-admit');
   });
 
+  it.skipIf(isRoot)('does not count an existing read-only witness directory as occupied slots', async () => {
+    const paths = writablePaths();
+    fs.mkdirSync(paths.witnessDir, { mode: 0o500 });
+    madeDirs.push(paths.witnessDir);
+    fs.chmodSync(paths.baseDir, 0o500);
+    const { sem, sleeps } = clockSem(paths);
+
+    const result = await sem.acquire({ lane: 'targeted', runClass: 'background', budgetMs: 60_000 });
+
+    expect(result).toEqual({ kind: 'fail-open-admit', cause: 'rendezvous-unwritable', witnessFile: null });
+    expect(sleeps).toEqual([]);
+    expect(fs.readdirSync(paths.witnessDir)).toEqual([]);
+  });
+
   it('a WRITABLE rendezvous is unaffected — it acquires normally', async () => {
     // The other side of the boundary: the fast-fail must not fire on a healthy path.
     const { sem, sleeps } = clockSem(writablePaths());

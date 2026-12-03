@@ -382,9 +382,37 @@ describe('CoherenceGate', () => {
   });
 
   describe('conversation advancement detection', () => {
+    it('starts a fresh review when a transcript grows inside the same timestamp tick', async () => {
+      const transcriptPath = path.join(tmpDir, 'same-tick.jsonl');
+      fs.writeFileSync(transcriptPath, '{"type":"message"}\n');
+      fs.utimesSync(transcriptPath, 946684800, 946684800);
+      const intel = makeMockIntelligence({ pass: false, severity: 'block', issue: 'Issue', suggestion: 'Fix' });
+      const gate = createGate({
+        maxRetries: 2,
+        channels: { telegram: { skipGate: true, failOpen: false, queueOnFailure: false, queueTimeoutMs: 0 } },
+      }, intel);
+      const request = {
+        message: 'Bad message', sessionId: 'same-tick',
+        context: { channel: 'telegram', isExternalFacing: true, transcriptPath },
+      };
+      expect((await gate.evaluate({ ...request, stopHookActive: false })).pass).toBe(false);
+      fs.appendFileSync(transcriptPath, '{"type":"user_message"}\n');
+      fs.utimesSync(transcriptPath, 946684800, 946684800);
+      const calls = intel.evaluate.mock.calls.length;
+      const result = await gate.evaluate({ ...request, stopHookActive: true });
+      expect(result).toMatchObject({ pass: false, retryCount: 0, _outcome: 'block' });
+      expect(intel.evaluate.mock.calls.length).toBeGreaterThan(calls);
+      fs.appendFileSync(transcriptPath, '{"type":"message"}\n');
+      fs.utimesSync(transcriptPath, 946684800, 946684800);
+      const next = await gate.evaluate({ ...request, stopHookActive: true });
+      expect(next).toMatchObject({ pass: false, retryCount: 1, _outcome: 'block' });
+    });
+
     it('abandons stale revision when transcript advances', async () => {
       const transcriptPath = path.join(tmpDir, 'transcript.jsonl');
       fs.writeFileSync(transcriptPath, '{"type":"message"}\n');
+
+      fs.utimesSync(transcriptPath, 946684800, 946684800);
 
       const intel = makeMockIntelligence([
         { needsReview: true, reason: 'Has claims' },
@@ -402,9 +430,6 @@ describe('CoherenceGate', () => {
 
       // Simulate user sending new message (advance transcript)
       fs.appendFileSync(transcriptPath, '{"type":"user_message"}\n');
-
-      // Tiny delay to ensure mtime changes
-      await new Promise(r => setTimeout(r, 50));
 
       // Second: retry but transcript has advanced
       const result = await gate.evaluate({

@@ -13,10 +13,10 @@
  *   3. It is triggered over HTTP and spawned in a REAL tmux session running a mock claude binary.
  *   4. Its run row carries `launch.applied` thinkingMode low on argv, and the spawned process
  *      really received `--effort low`.
- *   5. The start row reads cliVersion 'unknown' (the retainer cannot read the mock's version: the
- *      mock answers `--version` only outside the project dir, after 0.2 s); the async probe, run from
- *      a neutral temp cwd, then lands 2.1.322, and the row before and after differs ONLY in
- *      launch.cliVersion.
+ *   5. The mock answers `--version` only outside the project. The async version probe runs
+ *      from a neutral temp directory and records 2.1.322. If the first observation catches the
+ *      row before the patch, the two observations differ only in launch.cliVersion and any
+ *      completion fields written in the meantime.
  *   6. The scheduler's memory gate is still live on this boot: with the limit moved below the
  *      host's reading, a trigger is refused with reason memory-pressure and starts nothing.
  *
@@ -44,6 +44,7 @@ import { fileURLToPath } from 'node:url';
 import { detectTmuxPath } from '../../src/core/Config.js';
 import { MachineIdentityManager } from '../../src/core/MachineIdentity.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
+import { routeEngineClisToFixtures, type FixtureEngineClis } from '../helpers/fixtureEngineClis.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const CLI = path.join(ROOT, 'dist', 'cli.js');
@@ -80,6 +81,9 @@ describeMaybe('E2E: job launch record lifecycle (real CLI boot)', () => {
   let temporary: string;
   let project: string;
   let argvLog: string;
+  let paneClaude: string;
+  let clis: FixtureEngineClis | undefined;
+  let childEnv: NodeJS.ProcessEnv = {};
   let child: ChildProcess | undefined;
   let output = '';
   let base = '';
@@ -107,23 +111,25 @@ describeMaybe('E2E: job launch record lifecycle (real CLI boot)', () => {
     // Mock claude: answers --version like the real CLI, logs every launch argv, then stays up
     // (so no completion row lands while the version patch is being compared).
     argvLog = path.join(temporary, 'mock-claude-argv.log');
+    paneClaude = path.join(temporary, 'pane-claude.txt');
     const claudePath = path.join(temporary, 'bin', 'claude');
     fs.mkdirSync(path.dirname(claudePath), { recursive: true });
     fs.writeFileSync(claudePath, `#!/bin/bash
 if [ "$1" = "--version" ]; then
-  # Only the launch-version probe (contract: run from a neutral temp cwd, never the agent's
-  # project) gets an answer, and only after a short delay. Every --version asked from the project
-  # dir (the server's own cwd: ClaudeBinaryRetainer's sync read, boot checks) fails, so the
-  # retainer holds a null version and the start row must read 'unknown' until the async patch.
-  case "$(pwd -P)" in "$(cd ${JSON.stringify(project)} && pwd -P)"*) exit 1 ;; esac
-  # 0.2 s, not 1 s: the product kills this probe at 2 s (CLI_VERSION_PROBE_TIMEOUT_MS) and then
-  # keeps 'unknown' by design. A 1 s answer left a 1 s margin for bash start-up, which a verify
-  # machine under load used up (six runs on 2026-11-15), so the row stayed 'unknown' and the
-  # "version lands" test failed on a correct product. The delay only has to make the answer
-  # asynchronous; the start-row ordering is proved deterministically in the unit tier.
-  sleep 0.2
-  echo "2.1.322 (Claude Code)"; exit 0
+  # The project-side retainer gets no version. The neutral async probe gets an immediate
+  # answer from a Bash builtin so no extra processes consume its two-second budget.
+  cd -P . || exit 1
+  case "$PWD/" in ${JSON.stringify(fs.realpathSync(project) + '/')}*) exit 1 ;; esac
+  printf '%s\\n' '2.1.322 (Claude Code)'
+  exit 0
 fi
+# A built-in job of the throwaway agent (the boot-time health check, commitment detection, ...)
+# is not under test: it exits at once and is not logged, so it neither holds one of the two job
+# slots for two minutes (it did: the trigger below answered 'queued', #4106 on 2026-11-29 and
+# another PR on 2026-11-27, three tests failing together) nor adds a second --effort to the log.
+case "\${INSTAR_JOB_SLUG:-}" in ''|${JSON.stringify(SLUG)}|${JSON.stringify(GUARD_SLUG)}) ;; *) exit 0 ;; esac
+# What the job's own tmux pane resolves (a one-shot call started by the server is not in a pane).
+if [ -n "\${TMUX:-}" ] && [ "\${INSTAR_JOB_SLUG:-}" = ${JSON.stringify(SLUG)} ]; then { command -v claude; command -v security; } > ${JSON.stringify(paneClaude)}; fi
 printf '%s\\n' "--launch--" "$@" >> ${JSON.stringify(argvLog)}
 echo "Mock Claude session started"
 sleep 120
@@ -152,7 +158,7 @@ sleep 120
       secrets: { forceFileKey: true }, developmentAgent: false,
       threadline: { relayEnabled: false, spawn: { drainEnabled: false } },
       scheduler: { enabled: true, maxParallelJobs: 2, jobsFile: path.join(stateDir, 'jobs.json'), allowOnThrowawayAgent: true }, // a temp-dir agent is a throwaway; the scheduler refuses jobs there without this
-      messaging: [], tunnel: { enabled: false }, updates: { autoApply: false }, feedback: { enabled: false }, telemetry: { enabled: false },
+      memoryPrivacy: { enabled: false }, messaging: [], tunnel: { enabled: false }, updates: { autoApply: false }, feedback: { enabled: false }, telemetry: { enabled: false },
       sessions: { framework: 'claude-code', tmuxPath, claudePath, frameworkBinaryPaths: { 'claude-code': claudePath }, maxSessions: 2, completionPatterns: ['Session ended'] },
       enabledFrameworks: ['claude-code'],
       multiMachine: { meshTransport: { enabled: false, tailscaleEnabled: false } },
@@ -168,8 +174,16 @@ sleep 120
 
     const env: NodeJS.ProcessEnv = {};
     for (const k of ['PATH', 'HOME', 'TMPDIR', 'LANG', 'LC_ALL', 'SHELL', 'USER', 'LOGNAME', 'TERM']) if (process.env[k] !== undefined) env[k] = process.env[k];
+    env.INSTAR_TEST_JOB_LAUNCH_VERSION_PROBE_SCALE = '5';
     env.INSTAR_TEST_REGISTRY_DIR = path.join(temporary, 'registry');
     env.npm_config_cache = path.join(temporary, 'npm-cache');
+    // The child is a test process too: mark it, and give it its own HOME.
+    env.VITEST = 'true';
+    env.HOME = path.join(temporary, 'home');
+    fs.mkdirSync(env.HOME, { recursive: true });
+    // No real engine CLI from the server or its panes, whichever way the code looks one up.
+    clis = routeEngineClisToFixtures(env, temporary);
+    childEnv = env;
     child = spawn(process.execPath, [CLI, 'server', 'start', '--foreground', '--no-telegram', '--dir', project], { cwd: project, env, stdio: ['ignore', 'pipe', 'pipe'] });
     child.stdout!.on('data', (c) => { output += String(c); });
     child.stderr!.on('data', (c) => { output += String(c); });
@@ -187,12 +201,9 @@ sleep 120
       for (let i = 0; i < 60 && child.exitCode === null; i++) await pause(100);
       if (child.exitCode === null) child.kill('SIGKILL');
     }
-    try {
-      const sessions = execFileSync(tmuxPath!, ['list-sessions', '-F', '#{session_name}'], { encoding: 'utf-8' }).trim();
-      for (const s of sessions.split('\n').filter(Boolean)) {
-        if (s.includes(SLUG)) { try { execFileSync(tmuxPath!, ['kill-session', '-t', `=${s}`]); } catch { /* gone */ } }
-      }
-    } catch { /* no tmux server */ }
+    // By socket, so it can never reach the machine's own tmux server.
+    if (clis) { try { execFileSync(tmuxPath!, ['-S', clis.tmuxSocket, 'kill-server'], { env: childEnv, stdio: 'ignore', timeout: 10_000 }); } catch { /* no tmux server */ } }
+    if (clis) SafeFsExecutor.safeRmSync(clis.tmuxDir, { recursive: true, force: true, operation: 'tests/e2e/job-launch-lifecycle.test.ts:cleanup-tmux' });
     if (temporary) SafeFsExecutor.safeRmSync(temporary, { recursive: true, force: true, operation: 'tests/e2e/job-launch-lifecycle.test.ts:cleanup' });
   }, 30_000);
 
@@ -222,8 +233,12 @@ sleep 120
   it('trigger → the run row carries launch.applied low', async () => {
     const trig = await api(`/jobs/${SLUG}/trigger`, { reason: 'e2e-job-launch' });
     expect(trig.status, `trigger refused: ${JSON.stringify(trig.data)}\n${output.slice(-3000)}`).toBe(200);
-    expect(trig.data.result).toBe('triggered');
-    const runs = await until(async () => { const r = await history(); return r && r.length > 0 ? r : undefined; }, 15_000);
+    // 'queued' is a correct answer too: a built-in job may be launching on this fresh boot and hold
+    // a slot for a moment. The mock above ends built-in jobs at once; the session monitor (5 s tick,
+    // sessions younger than 15 s skipped) then completes each one and runs the queue, one job per
+    // pass in priority order, so the run row still has to appear within the 90 s budget.
+    expect(['triggered', 'queued'], `unexpected trigger result: ${JSON.stringify(trig.data)}`).toContain(trig.data.result);
+    const runs = await until(async () => { const r = await history(); return r && r.length > 0 ? r : undefined; }, trig.data.result === 'queued' ? 90_000 : 15_000);
     expect(runs, `no run row appeared:\n${output.slice(-3000)}`).toBeDefined();
     firstRow = structuredClone(runs![0]);
     expect(firstRow.framework).toBe('claude-code');
@@ -234,15 +249,30 @@ sleep 120
     expect(firstRow.launch!.requested).toEqual({ thinkingMode: 'low' });
     expect(firstRow.launch!.applied).toEqual([{ feature: 'thinkingMode', requestedValue: 'low', value: 'low', channel: 'argv' }]);
     expect(firstRow.launch!.dropped).toEqual([]);
-  }, 30_000);
+  }, 110_000);
 
   it('the spawned process really received --effort low', async () => {
-    const seen = await until(async () => (fs.existsSync(argvLog) && fs.readFileSync(argvLog, 'utf-8').includes('--launch--') ? true : undefined), 15_000);
-    expect(seen, 'mock claude was never launched').toBe(true);
-    const argv = fs.readFileSync(argvLog, 'utf-8').split('\n');
+    // Wait for the launch that carries the flag, not for the first launch line. On a loaded
+    // verifier (main 70780484, 2026-11-28 16:52 PST) the log already held a `--launch--` block
+    // with no `--effort` when this read happened, so the assertion saw `[]`. The server's own
+    // headless one-shot calls spawn the same configured binary with `-p <prompt> --model …` and
+    // no `--effort` (anthropic-headless oneShotCompletion.ts / agenticSessionHeadless.ts, resolved
+    // through frameworkBinaryPaths['claude-code']), and the mock logs every invocation whose $1 is
+    // not --version, so such a block can land before the job's own argv (where `--effort` is
+    // argv[2], one printf write). The flag still has to appear within the budget; when it does not,
+    // the whole argv log is in the failure message so the extra launch is named, not guessed at.
+    const readArgv = () => (fs.existsSync(argvLog) ? fs.readFileSync(argvLog, 'utf-8') : '');
+    const seen = await until(async () => (readArgv().includes('--effort') ? true : undefined), 15_000);
+    const log = readArgv();
+    expect(seen, `mock claude was never launched with --effort; argv log:\n${log}`).toBe(true);
+    const argv = log.split('\n');
     const at = argv.flatMap((a, i) => (a === '--effort' ? [i] : []));
-    expect(at, 'mock claude was not launched with exactly one --effort').toHaveLength(1);
-    expect(argv[at[0] + 1]).toBe('low');
+    expect(at, `mock claude was not launched with exactly one --effort; argv log:\n${log}`).toHaveLength(1);
+    expect(argv[at[0] + 1], `--effort carried the wrong level; argv log:\n${log}`).toBe('low');
+    // Written by the mock before its argv line, from the job's own pane: the pane resolves the
+    // stand-ins, not this machine's CLI or keychain tool.
+    expect(fs.existsSync(paneClaude), 'the job did not run in a tmux pane').toBe(true);
+    expect(fs.readFileSync(paneClaude, 'utf-8')).toBe(`${clis!.standIn('claude')}\n${clis!.standIn('security')}\n`);
   }, 20_000);
 
   it('the CLI version lands on the row; the row differs from before ONLY in launch.cliVersion', async () => {
@@ -250,13 +280,13 @@ sleep 120
     const patched = await until(async () => {
       const r = (await history())?.[0];
       return r?.launch?.cliVersion === '2.1.322' ? r : undefined;
-    }, 15_000);
+    }, 20_000);
     expect(patched, 'no cliVersion 2.1.322 on the launch record').toBeDefined();
     // Whole-row check: apart from launch.cliVersion (and completion fields, which the scheduler may have
     // written meanwhile), the patched row equals the first observed row.
     const strip = (r: Row) => { const { result, completedAt, durationSeconds, outputSummary, error, ...rest } = r as Record<string, unknown>; void result; void completedAt; void durationSeconds; void outputSummary; void error; return rest; };
     expect(strip(patched as Row)).toEqual(strip({ ...firstRow!, launch: { ...firstRow!.launch!, cliVersion: '2.1.322' } } as Row));
-  }, 20_000);
+  }, 25_000);
 
   // The other side of the boundary, on the same production boot: the pin above must not have
   // removed the gate. Last in the file, and the gate stays closed to the end: the scheduler books
@@ -280,7 +310,7 @@ sleep 120
     // machine another call lands in that log (2026-11-16, PR 3227: two launch lines, neither the
     // guard job's), which failed this test on a correct product.
     let sessions = '';
-    try { sessions = execFileSync(tmuxPath!, ['list-sessions', '-F', '#{session_name}'], { encoding: 'utf-8' }); } catch { /* no tmux server: no session either */ }
+    try { sessions = execFileSync(tmuxPath!, ['-S', clis!.tmuxSocket, 'list-sessions', '-F', '#{session_name}'], { encoding: 'utf-8', env: childEnv }); } catch { /* no tmux server: no session either */ }
     expect(sessions.split('\n').filter((name) => name.includes(GUARD_SLUG)), 'a refused job must not start a session').toEqual([]);
   }, 30_000);
 });
