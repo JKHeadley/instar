@@ -82,7 +82,7 @@ import { execFileSync } from 'node:child_process';
 import crypto from 'node:crypto';
 import { registryMirrorPaths } from './standardsRegistryPath.js';
 import { SafeGitExecutor } from './SafeGitExecutor.js';
-import { ensureInstarBashPreToolUseHooks, ensureInstarWildcardPreToolUseHooks, ensureInstarWritePreToolUseHooks, type SettingsMatcherEntry } from './instarSettingsHooks.js';
+import { ensureInstarBashPreToolUseHooks, ensureInstarUserPromptSubmitHooks, ensureInstarWildcardPreToolUseHooks, ensureInstarWritePreToolUseHooks, type SettingsMatcherEntry } from './instarSettingsHooks.js';
 import { resolveAgentHome as resolveAgentHomeForWorktree, ensureWorktreeSpotlightExclusion, ensureClaudeTranscriptSpotlightExclusion, ensureAgentDataSpotlightExclusion } from './InstarWorktreeManager.js';
 import { classifyTccProtectedPath, describeTccProtectedPath } from './TccProtectedPathGuard.js';
 import { fileURLToPath } from 'node:url';
@@ -206,9 +206,7 @@ import { MachineIdentityManager } from './MachineIdentity.js';
 import { SourceTreeGuardError } from './SourceTreeGuard.js';
 import { PlaywrightProfileRegistry } from './PlaywrightProfileRegistry.js';
 import { ensureInteractiveReady } from './ensureInteractiveReady.js';
-import { installCodexHooks } from './installCodexHooks.js';
-import { armCodexHooks, makeTmuxTrustDriver } from './codexHookArm.js';
-import { detectCodexPath, detectTmuxPath, standaloneAgentsDir } from './Config.js';
+import { detectCodexPath, standaloneAgentsDir } from './Config.js';
 import { DegradationReporter } from '../monitoring/DegradationReporter.js';
 import {
   MigratorStepEngine,
@@ -8903,61 +8901,11 @@ if [[ "$ACTIVE" != "true" ]]; then`;
       result.errors.push(`doorway-scan-guard.js: ${err instanceof Error ? err.message : String(err)}`);
     }
 
-    // Codex enforcement-hook registration (migration parity): existing Codex
-    // agents get the per-project .codex/hooks.json on update. installCodexHooks
-    // otherwise runs only via init's refreshHooksAndSettings — so without this an
-    // existing Codex agent would receive the updated gate SCRIPTS but never the
-    // registration that makes Codex actually fire them. Idempotent; preserves
-    // any user-added Codex hooks. The referenced gate scripts are written above.
+    // Refresh the built-in hook scripts, but leave the project's Codex hook
+    // registration and trust state alone during update. A single group may
+    // contain both Instar and operator registrations.
     if (this.getEnabledFrameworks().includes('codex-cli')) {
-      try {
-        installCodexHooks(this.config.projectDir);
-        result.upgraded.push('.codex/hooks.json (Codex enforcement-hook registration)');
-        // P0 (codex-full-parity): ARM the just-(re)written hooks so Codex actually runs
-        // them — registration alone leaves them untrusted/dark until a human clicks the
-        // trust prompt (which an autonomous agent can't). Atomic with the rewrite (B2):
-        // the hash changed → trust invalidated → re-arm now. Idempotent: armCodexHooks
-        // skips the spawn when the hooks are already trusted (unchanged), so this only
-        // drives Codex when the hook set actually changed. Fail-soft: a failure is logged,
-        // never aborts the migration. Opt-out: config.codex.autoArmHooks === false.
-        let autoArm = true; // default ON; opt-out via config.codex.autoArmHooks === false
-        try {
-          const cfg = JSON.parse(fs.readFileSync(path.join(this.config.stateDir, 'config.json'), 'utf-8')) as { codex?: { autoArmHooks?: boolean } };
-          if (cfg.codex?.autoArmHooks === false) autoArm = false;
-        } catch { /* default ON */ }
-        // Never spawn a real codex TUI under the test runner (armCodexHooks is unit-tested
-        // directly + live-proven; spawning here during vitest would be a slow side-effect).
-        if (process.env.VITEST) autoArm = false;
-        const codexBinary = detectCodexPath();
-        if (autoArm && codexBinary) {
-          try {
-            const outcome = armCodexHooks({
-              projectDir: this.config.projectDir,
-              trustDriver: makeTmuxTrustDriver({
-                tmuxPath: detectTmuxPath() || 'tmux',
-                codexBinary,
-                model: 'gpt-5.2',
-                // The driver reports whether the arm session was created WITH its
-                // self-destruct (or refused) — without a logger that line is dropped
-                // and "is the source fix working?" is unanswerable from the update log.
-                log: (m) => console.warn(m),
-              }),
-            });
-            result.upgraded.push(`.codex hook auto-arm: ${outcome.status}`);
-            if (outcome.status === 'partial') {
-              result.errors.push(`codex hook auto-arm incomplete: untrusted=${outcome.untrusted.join(',')} disabled=${outcome.disabled.join(',')} — guards may not fire until re-armed`);
-            }
-          } catch (armErr) {
-            result.errors.push(`codex hook auto-arm: ${armErr instanceof Error ? armErr.message : String(armErr)}`);
-          }
-        } else if (autoArm && !codexBinary) {
-          // Not an error — expected on hosts/CI without a codex binary. The guards are
-          // registered; they get armed on a host where codex resolves (or on the next update).
-          result.skipped.push('codex hook auto-arm: no codex binary resolved (guards registered, will arm when codex is available)');
-        }
-      } catch (err) {
-        result.errors.push(`codex hooks: ${err instanceof Error ? err.message : String(err)}`);
-      }
+      result.skipped.push('.codex/hooks.json (project registration skipped during update)');
     }
 
     try {
@@ -19018,25 +18966,11 @@ An agent created in a temporary folder (\`/tmp\`, \`/private/tmp\`, \`/var/folde
       }
     }
 
-    // Add UserPromptSubmit hook for Telegram topic context injection
-    if (!hooks.UserPromptSubmit) {
-      hooks.UserPromptSubmit = [];
-    }
-    const userPromptSubmit = hooks.UserPromptSubmit as Array<{ matcher?: string; hooks?: unknown[] }>;
-    const hasTelegramTopicContext = userPromptSubmit.some(e =>
-      (e.hooks as Array<{ command?: string }> | undefined)?.some(h => h.command?.includes('telegram-topic-context')),
-    );
-    if (!hasTelegramTopicContext) {
-      userPromptSubmit.push({
-        matcher: '',
-        hooks: [{
-          type: 'command',
-          command: 'bash "${CLAUDE_PROJECT_DIR}/.instar/hooks/instar/telegram-topic-context.sh"',
-          timeout: 5000,
-        }],
-      });
+    // UserPromptSubmit hooks (telegram-topic-context, model-tier-reconciler): one shared source with
+    // init, so a new agent and an updated agent register the same entries.
+    for (const label of ensureInstarUserPromptSubmitHooks(hooks)) {
       patched = true;
-      result.upgraded.push('.claude/settings.json: added UserPromptSubmit telegram-topic-context hook');
+      result.upgraded.push(`.claude/settings.json: added UserPromptSubmit ${label} hook`);
     }
 
     // Add PreToolUse MCP matcher for external operation gate
@@ -19266,25 +19200,6 @@ An agent created in a temporary folder (\`/tmp\`, \`/private/tmp\`, \`/var/folde
         hooks.PostToolUse = postToolUse;
         patched = true;
         result.upgraded.push('.claude/settings.json: added PostToolUse model-tier-skill-entry hook');
-      }
-    }
-    {
-      const userPromptSubmit = (hooks.UserPromptSubmit || []) as Array<{ matcher?: string; hooks?: Array<{ command?: string; type?: string; timeout?: number }> }>;
-      const hasReconciler = userPromptSubmit.some(e =>
-        e.hooks?.some(h => h.command?.includes('model-tier-reconciler'))
-      );
-      if (!hasReconciler) {
-        userPromptSubmit.push({
-          matcher: '',
-          hooks: [{
-            type: 'command' as never,
-            command: 'node "${CLAUDE_PROJECT_DIR}/.instar/hooks/instar/model-tier-reconciler.js"',
-            timeout: 5000,
-          } as never],
-        });
-        hooks.UserPromptSubmit = userPromptSubmit;
-        patched = true;
-        result.upgraded.push('.claude/settings.json: added UserPromptSubmit model-tier-reconciler hook');
       }
     }
 
@@ -19666,7 +19581,7 @@ An agent created in a temporary folder (\`/tmp\`, \`/private/tmp\`, \`/var/folde
     // when missing. `enabled` is deliberately NOT written: omitted follows the dev-agent gate.
     {
       const cos = (config.chiefOfStaff && typeof config.chiefOfStaff === 'object') ? config.chiefOfStaff as Record<string, unknown> : {};
-      const defaults: Record<string, unknown> = { displayName: 'Chief of Staff', tickMinutes: 15, defaultCadenceHours: 24, maxRunHours: 4, operatorLeaseHours: 72, noteCadenceHours: 24, noteTime: '08:00', maxRestartsWithoutProgress: 3, breakerRestartsPerWeek: 5, immediateMessagesPerDay: 3, judgeDailyCents: 15 };
+      const defaults: Record<string, unknown> = { displayName: 'Chief of Staff', rosterInventoryJournal: false, tickMinutes: 15, defaultCadenceHours: 24, maxRunHours: 4, operatorLeaseHours: 72, noteCadenceHours: 24, noteTime: '08:00', maxRestartsWithoutProgress: 3, breakerRestartsPerWeek: 5, immediateMessagesPerDay: 3, judgeDailyCents: 15 };
       let added = false;
       for (const [k, v] of Object.entries(defaults)) { if (cos[k] === undefined) { cos[k] = v; added = true; } }
       if (added) { config.chiefOfStaff = cos; patched = true; result.upgraded.push('config.json: Chief of Staff defaults added (owner-tunable; enabled follows the dev-agent gate)'); }
@@ -19698,6 +19613,30 @@ An agent created in a temporary folder (\`/tmp\`, \`/private/tmp\`, \`/var/folde
       // `multiMachine.stateSync.workBoard` is NOT written here: the runtime forces the store on with the
       // feature (server.ts, as for the Chief of Staff), so no flag in the file turns replication on, and
       // a migration that touched `multiMachine` would not be a no-op on its second run.
+    }
+
+    // Project Momentum (docs/specs/project-momentum-registry-additions.md §4.2, Numeric defaults): the owner-tunable
+    // starting values, each added only when missing. `enabled` is deliberately NOT written: it stays off until a
+    // person turns it on after the replay passes (§10). The budget is the owner's to raise.
+    {
+      const pm = (config.projectMomentum && typeof config.projectMomentum === 'object' && !Array.isArray(config.projectMomentum)) ? config.projectMomentum as Record<string, unknown> : {};
+      const defaults: Record<string, unknown> = {
+        llm: { maxDailyCents: 300, judgeReservePercent: 40, waitJudgmentMaxCents: 3, doneJudgmentMaxCents: 5, spendBlockCents: 10 },
+        waitCheck: { intervalSeconds: 180, backoffCeilingSeconds: 1800, breakerFailures: 10, unknownAfterCouldNotCheck: 3 },
+        commandChecks: { minIntervalSeconds: 1800 },
+        outage: { consecutiveFailures: 3, probeSeconds: 300, selfJudgeMaxHours: 4 },
+        // S12 §7 (docs/specs/project-momentum-s12-states.md, F1): the repeat-wake floor and its weekly caps (clamped in code).
+        repeatWakeFloorHours: 1, floorWakesPerWeek: 10, fixWakesPerWeek: 14,
+      };
+      let added = false;
+      for (const [k, v] of Object.entries(defaults)) {
+        if (pm[k] === undefined) { pm[k] = v; added = true; continue; }
+        if (v && typeof v === 'object' && pm[k] && typeof pm[k] === 'object' && !Array.isArray(pm[k])) {
+          const cur = pm[k] as Record<string, unknown>;
+          for (const [k2, v2] of Object.entries(v as Record<string, unknown>)) { if (cur[k2] === undefined) { cur[k2] = v2; added = true; } }
+        }
+      }
+      if (added) { config.projectMomentum = pm; patched = true; result.upgraded.push('config.json: Project Momentum starting values added (feature stays off until enabled)'); }
     }
 
     // An already-configured verifier gets the explicit dark diagnosis default;

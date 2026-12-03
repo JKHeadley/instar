@@ -57,8 +57,8 @@ const TMUX = '/usr/bin/tmux';
 const MULTI_LINE = '[From echo/instar-server]\nPlease pick up the review of the delivery change.';
 const SINGLE_LINE = 'Please pick up the review of the delivery change now.';
 
-/** The tmux mutations only (the framework read is a query, not a keystroke). */
-const keystrokes = () => calls.filter((c) => !(c[0] === TMUX && c[1] === 'show-environment'));
+/** The tmux mutations only (the framework read and the session-id read are queries, not keystrokes). */
+const keystrokes = () => calls.filter((c) => !(c[0] === TMUX && (c[1] === 'show-environment' || c[1] === 'display-message')));
 
 describe('MessageDelivery tmux send — framework-aware submit', () => {
   let tmpDir: string;
@@ -87,33 +87,48 @@ describe('MessageDelivery tmux send — framework-aware submit', () => {
     SafeFsExecutor.safeRmSync(tmpDir, { recursive: true, force: true, operation: 'tests/unit/message-delivery-codex-submit.test.ts' });
   });
 
-  it('codex-cli multi-line message: bracketed paste, 1.5 s wait, two Enters, stranded-draft marker', () => {
+  it('codex-cli multi-line message: bracketed paste, awaited 1.5 s wait, two Enters 0.3 s apart, stranded-draft marker', async () => {
     frameworks.set('codex-a', 'codex-cli');
     const ops = createMessageDeliveryTmuxOps({ sessionManager: manager, tmuxBin: TMUX });
     expect(ops.sendKeys('codex-a', MULTI_LINE)).toBe(true);
 
     const t = '=codex-a:';
-    expect(keystrokes()).toEqual([
+    const paste = [
       [TMUX, 'send-keys', '-t', t, '\x1b[200~'],
       [TMUX, ...buildLiteralSendArgs(t, MULTI_LINE)],
       [TMUX, 'send-keys', '-t', t, '\x1b[201~'],
-      ['/bin/sleep', '1.5'],
+    ];
+    // The paste is synchronous; the submit waits on a timer, not on the thread (CMT-2537).
+    expect(keystrokes()).toEqual(paste);
+    await vi.advanceTimersByTimeAsync(1499);
+    expect(keystrokes()).toEqual(paste);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(keystrokes()).toEqual([...paste, [TMUX, 'send-keys', '-t', t, 'Enter']]);
+    await vi.advanceTimersByTimeAsync(299);
+    expect(keystrokes()).toHaveLength(4);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(keystrokes()).toEqual([
+      ...paste,
       [TMUX, 'send-keys', '-t', t, 'Enter'],
-      ['/bin/sleep', '0.3'],
       [TMUX, 'send-keys', '-t', t, 'Enter'],
     ]);
+    expect(calls.some((c) => c[0] === '/bin/sleep')).toBe(false);
     const marker = manager.getStrandedDraftMarker('codex-a');
     expect(marker?.framework).toBe('codex-cli');
     expect(marker?.marker).toBe(SessionManager.extractInjectionMarker(MULTI_LINE));
   });
 
-  it('codex-cli single-line message: two Enters and the stranded-draft marker', () => {
+  it('codex-cli single-line message: two Enters and the stranded-draft marker', async () => {
     frameworks.set('codex-b', 'codex-cli');
     const ops = createMessageDeliveryTmuxOps({ sessionManager: manager, tmuxBin: TMUX });
     expect(ops.sendKeys('codex-b', SINGLE_LINE)).toBe(true);
-
-    const enters = keystrokes().filter((c) => c[c.length - 1] === 'Enter');
-    expect(enters).toHaveLength(2);
+    const enters = () => keystrokes().filter((c) => c[c.length - 1] === 'Enter');
+    // Typed (not pasted): the first Enter is synchronous, so its failure still returns false.
+    expect(enters()).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(299);
+    expect(enters()).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(enters()).toHaveLength(2);
     expect(manager.getStrandedDraftMarker('codex-b')?.framework).toBe('codex-cli');
   });
 

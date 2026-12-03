@@ -1,0 +1,31 @@
+{
+  "version": 2,
+  "slug": "async-injection-submit",
+  "sessionId": "129330fb-fcad-4f19-8415-59ec69a5078f",
+  "timestamp": "2026-12-01T08:13:04.832Z",
+  "artifactPath": "upgrades/side-effects/async-injection-submit.md",
+  "artifactSha256": "f39f451dcf228f0f3ebeb1dc69a7def77d9c0f54ae2fe28b99353a23bd621f8c",
+  "specPath": "docs/specs/async-injection-submit.md",
+  "coveredFiles": [
+    "src/commands/server.ts",
+    "src/core/InjectionSequencer.ts",
+    "src/core/SessionManager.ts",
+    "src/core/StuckInputSentinel.ts",
+    "src/core/TrackedPhysicalEffectDispatcher.ts",
+    "src/core/preparedDeliveryOrder.ts",
+    "src/messaging/messageDeliveryTmuxOps.ts",
+    "tests/e2e/codex-session-lifecycle-reliability.test.ts",
+    "tests/unit/InjectionSequencer.test.ts",
+    "tests/unit/SessionManager-injection.test.ts",
+    "tests/unit/TrackedPhysicalEffectDispatcher-staged.test.ts",
+    "tests/unit/message-delivery-codex-submit.test.ts",
+    "tests/unit/preparedDeliveryOrder.test.ts",
+    "tests/unit/session-inject-async-submit.test.ts",
+    "tests/unit/session-injection-verify.test.ts",
+    "tests/unit/session-manager-pending-inject-wiring.test.ts",
+    "tests/unit/session-multishot-recovery.test.ts"
+  ],
+  "phase": "complete",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

@@ -11,7 +11,16 @@ describe('durable file memo',()=>{
  it('flushes again after new bytes',()=>{const f=path.join(dir,'b');fs.writeFileSync(f,'x');rememberDurable(f,durableStamp(f));fs.writeFileSync(f,'yy');expect(isDurablyUnchanged(f)).toBe(false);});
  it('flushes again when replaced by rename, even with the same bytes',()=>{const f=path.join(dir,'c'),g=path.join(dir,'c2');fs.writeFileSync(f,'x');rememberDurable(f,durableStamp(f));fs.writeFileSync(g,'x');fs.renameSync(g,f);expect(isDurablyUnchanged(f)).toBe(false);});
  it('never remembers a write that raced the flush',()=>{const f=path.join(dir,'e');fs.writeFileSync(f,'x');const stamp=durableStamp(f);fs.writeFileSync(f,'raced');rememberDurable(f,stamp);expect(isDurablyUnchanged(f)).toBe(false);});
- it('flushes a directory again after a new entry',()=>{const d=path.join(dir,'sub');fs.mkdirSync(d);rememberDurable(d,durableStamp(d));expect(isDurablyUnchanged(d)).toBe(true);fs.writeFileSync(path.join(d,'n'),'x');expect(isDurablyUnchanged(d)).toBe(false);});
+ it('invalidates a directory memo when a new entry changes its timestamp', () => {
+   const directory = path.join(dir, 'sub');
+   fs.mkdirSync(directory);
+   // Filesystems can coalesce consecutive writes into the same timestamp tick.
+   fs.utimesSync(directory, 946684800, 946684800);
+   rememberDurable(directory, durableStamp(directory));
+   expect(isDurablyUnchanged(directory)).toBe(true);
+   fs.writeFileSync(path.join(directory, 'n'), 'x');
+   expect(isDurablyUnchanged(directory)).toBe(false);
+ });
  it('does not credit a replacement made after the descriptor opened',()=>{const f=path.join(dir,'f'),g=path.join(dir,'f2');fs.writeFileSync(f,'old');const fd=fs.openSync(f,'r');fs.writeFileSync(g,'new');fs.renameSync(g,f);flushDescriptorOnce(f,fd);fs.closeSync(fd);expect(isDurablyUnchanged(f)).toBe(false);});
  it('credits the file a descriptor really flushed',()=>{const f=path.join(dir,'h');fs.writeFileSync(f,'x');const fd=fs.openSync(f,'r');flushDescriptorOnce(f,fd);fs.closeSync(fd);expect(isDurablyUnchanged(f)).toBe(true);});
  it('flushes on a publish even when the stamp looks unchanged, because two changes can share a timestamp tick',()=>{const d=path.join(dir,'tick');fs.mkdirSync(d);const fd=fs.openSync(d,'r'),flush=vi.spyOn(fs,'fsyncSync');try{flushDescriptorOnce(d,fd);expect(flush).toHaveBeenCalledTimes(1);flushDescriptorOnce(d,fd);expect(flush).toHaveBeenCalledTimes(1);flushDescriptorOnce(d,fd,true);expect(flush).toHaveBeenCalledTimes(2);}finally{flush.mockRestore();fs.closeSync(fd);}});

@@ -1,0 +1,12 @@
+{
+  "generatedAt": "2026-11-30T19:54:36.671Z",
+  "slug": "async-injection-submit",
+  "carriers": {
+    "CMT-2539": {
+      "status": "pending",
+      "owner": "agent",
+      "blockedOn": "none",
+      "excerpt": "Add a tests/integration Stage B test: message A dispatching on a Codex pane, B arrives while the pane is busy (left prepared), C arrives before the drain runs; drive monitor ticks and assert physical delivery and journal order A, B, C. Blocked only on the integration test line reopening (closed by the Chief on 2026-11-30). Unit coverage of hasEarlierPrepared exists in tests/unit/InboundDeliverySto"
+    }
+  }
+}
