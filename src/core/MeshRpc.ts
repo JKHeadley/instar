@@ -28,6 +28,7 @@ export type MachineId = string;
 import { meshFenceRefusesFrom } from './meshVerbFenceClass.js';
 
 export type MeshCommand =
+  | import('../intentAlignment/SourceKeyExchange.js').IntentSourceKeyCommand
   | { type: 'notification-preference'; intent: import('../messaging/NotificationPreferences.js').NotificationPreferenceIntent }
   | import('../messaging/telegram-origin/OriginMesh.js').OriginMeshCommand
   | { type: 'place'; session: string; machine: MachineId }
@@ -724,6 +725,8 @@ export function checkCommandRBAC(command: MeshCommand, sender: MachineId, deps: 
     case 'journal-sync':
     case 'working-set-pull':
     case 'app-media-pull':
+    // intent-source-key (user-intent-alignment §2): moves a per-source key sealed to the asker's identity key.
+    case 'intent-source-key':
     case 'topic-profile-pull':
     case 'session-transcript-pull':
     case 'line-episodes-pull':

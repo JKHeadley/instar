@@ -1,0 +1,130 @@
+/**
+ * User Intent Alignment: record validation, sealed words and the local ledger store
+ * (docs/specs/user-intent-alignment.md §2).
+ */
+import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { validateIntentRecord, recordKeyOf, isCoverageOnly, intentRequestStoreSchema, INTENT_REQUEST_STORE, INTENT_RECEIPT_STORE } from '../../src/intentAlignment/IntentRecords.js';
+import { seal, unseal, keyedTextHash, sourceKeyId, SourceKeyStore, newSourceKey } from '../../src/intentAlignment/SealedQuotes.js';
+import { IntentStore } from '../../src/intentAlignment/IntentStore.js';
+import type { ReceiptRecord } from '../../src/intentAlignment/types.js';
+import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
+
+let dir: string;
+beforeEach(() => { dir = fs.mkdtempSync(path.join(os.tmpdir(), 'uia-rec-')); });
+afterEach(() => { SafeFsExecutor.safeRmSync(dir, { recursive: true, force: true, operation: 'tests/unit/intent-alignment-records.test.ts' }); });
+
+function receipt(over: Partial<ReceiptRecord> = {}): ReceiptRecord {
+  return {
+    t: 'receipt', sourceKey: 'telegram:default:telegram_42:7', provider: 'telegram', conversationKey: 'telegram:42', nativeId: '7',
+    at: '2026-12-02T10:00:00.000Z', aliases: [], identity: 'verified', requester: 'owner-1', role: 'owner', textHash: 'a'.repeat(64),
+    status: 'pending', attempts: 0, rejudged: false, asks: [], confined: false, backfill: false, identityPasses: 0, ...over,
+  };
+}
+
+describe('validateIntentRecord', () => {
+  it('accepts a well-formed receipt and rejects malformed ones', () => {
+    expect(validateIntentRecord(receipt())).not.toBeNull();
+    expect(validateIntentRecord({ ...receipt(), t: 'nope' })).toBeNull();
+    expect(validateIntentRecord({ ...receipt(), at: 'yesterday' })).toBeNull();
+    expect(validateIntentRecord({ ...receipt(), asks: [{ kind: 'not-a-kind' }] })).toBeNull();
+    expect(validateIntentRecord({ ...receipt(), sealedText: { iv: 'x', ct: '!!', tag: 'y' } })).toBeNull();
+  });
+
+  it('keys each record by its kind and identity', () => {
+    expect(recordKeyOf(receipt())).toMatch(/^rc-/);
+    expect(recordKeyOf({ t: 'tombstone', sourceKey: 'telegram:default:telegram_42:7', at: '2026-12-02T10:00:00.000Z' })).toMatch(/^tb-/);
+  });
+
+  it('a receipt with no request or promise is coverage-only; one that makes a request is not', () => {
+    expect(isCoverageOnly({ ...receipt(), status: 'judged', asks: [{ kind: 'conversation' }] })).toBe(true);
+    expect(isCoverageOnly({ ...receipt(), status: 'judged', asks: [{ kind: 'new-request', requestId: 'ir-abc' }] })).toBe(false);
+  });
+
+  it('the store schema refuses a record whose key does not match its content', () => {
+    const rec = receipt();
+    const ok = intentRequestStoreSchema.validate({ rec, recordKey: recordKeyOf(rec) }, {} as never);
+    const bad = intentRequestStoreSchema.validate({ rec, recordKey: 'rc-somethingelse' }, {} as never);
+    const forgedCursor = { t: 'cursor', machineId: 'm1', log: 'telegram', fileId: '1:2:3', offset: 0, lastMessageId: null, coveredFrom: null, updatedAt: '2026-12-02T10:00:00.000Z' } as const;
+    expect(intentRequestStoreSchema.validate({ rec: forgedCursor, recordKey: recordKeyOf(forgedCursor as never), origin: 'm2' }, {} as never)).toBeNull();
+    expect(ok).not.toBeNull();
+    expect(bad).toBeNull();
+  });
+});
+
+describe('sealed words', () => {
+  it('round-trips under the right key and reads null under a wrong one', () => {
+    const k = newSourceKey();
+    const blob = seal(k, { quotes: ['please fix the sync'] });
+    expect(unseal(k, blob)).toEqual({ quotes: ['please fix the sync'] });
+    expect(unseal(newSourceKey(), blob)).toBeNull();
+  });
+
+  it('the text hash is keyed: same text under different keys does not link', () => {
+    expect(keyedTextHash(newSourceKey(), 'x')).not.toBe(keyedTextHash(newSourceKey(), 'x'));
+  });
+
+  it('a revoked key is destroyed, never served and never re-created or accepted', () => {
+    const ks = new SourceKeyStore(dir);
+    const sk = 'telegram:default:telegram_42:7';
+    const k = ks.getOrCreate(sk)!;
+    expect(ks.get(sk)?.equals(k)).toBe(true);
+    ks.revoke(sk);
+    expect(ks.get(sk)).toBeNull();
+    expect(ks.getOrCreate(sk)).toBeNull();
+    expect(ks.put(sk, newSourceKey())).toBe(false);
+    expect(ks.putById(sourceKeyId(sk), newSourceKey())).toBe(false);
+    expect(fs.existsSync(path.join(dir, SourceKeyStore.folderName(), `${sourceKeyId(sk)}.key`))).toBe(false);
+    // A fresh store instance (restart) still honours the revoke.
+    expect(new SourceKeyStore(dir).getOrCreate(sk)).toBeNull();
+  });
+
+  it('refuses malformed wire ids', () => {
+    const ks = new SourceKeyStore(dir);
+    expect(ks.getById('../../etc/passwd')).toBeNull();
+    expect(ks.putById('../x', newSourceKey())).toBe(false);
+  });
+});
+
+describe('IntentStore', () => {
+  it('persists own records, survives a restart, keeps latest per key and emits to the journal', () => {
+    const emitted: Array<[string, string]> = [];
+    const s = new IntentStore({ stateDir: dir, machineId: 'm1', emit: (store, key) => { emitted.push([store, key]); return { outcome: 'emitted' }; } });
+    expect(s.put(receipt())).toBe(true);
+    expect(s.put(receipt({ status: 'judged', asks: [{ kind: 'new-request', requestId: 'ir-1', projectTag: null, dueAt: null, priorityWeight: 0 }] }))).toBe(true);
+    expect(s.put({ ...receipt(), at: 'bad' } as never)).toBe(false);
+    expect(emitted.map((e) => e[0])).toEqual([INTENT_REQUEST_STORE, INTENT_REQUEST_STORE]);
+    const again = new IntentStore({ stateDir: dir, machineId: 'm1' });
+    const f = again.fold(false);
+    expect(f.receipts).toHaveLength(1);
+    expect(f.requests.get('ir-1')?.requester).toBe('owner-1');
+  });
+
+  it('coverage-only receipts go to the coverage log and the receipt store', () => {
+    const emitted: string[] = [];
+    const s = new IntentStore({ stateDir: dir, machineId: 'm1', emit: (store) => { emitted.push(store); return { outcome: 'emitted' }; } });
+    s.put(receipt({ status: 'judged', asks: [{ kind: 'conversation' }] as never }));
+    expect(emitted).toEqual([INTENT_RECEIPT_STORE]);
+    expect(fs.existsSync(path.join(dir, 'state', 'intent-alignment', 'coverage.jsonl'))).toBe(true);
+  });
+
+  it('unions peer records and ignores invalid or own-origin replicas', () => {
+    const peer = receipt({ sourceKey: 'telegram:default:telegram_9:1', conversationKey: 'telegram:9', nativeId: '1', status: 'judged', asks: [{ kind: 'new-request', requestId: 'ir-peer', projectTag: null, dueAt: null, priorityWeight: 0 }] });
+    const s = new IntentStore({ stateDir: dir, machineId: 'm1', loadReplicas: (store) => store === INTENT_REQUEST_STORE ? [
+      { origin: 'm2', data: { rec: peer }, hlcPhysical: 1 },
+      { origin: 'm2', data: { rec: { t: 'garbage' } }, hlcPhysical: 2 },
+    ] : [] });
+    expect(s.fold(true).requests.has('ir-peer')).toBe(true);
+  });
+
+  it('skips a torn line from a crash and counts it', () => {
+    const s = new IntentStore({ stateDir: dir, machineId: 'm1' });
+    s.put(receipt());
+    fs.appendFileSync(path.join(dir, 'state', 'intent-alignment', 'ledger.jsonl'), '{"k":"rc-torn","at":1,"rec":{');
+    const again = new IntentStore({ stateDir: dir, machineId: 'm1' });
+    expect(again.fold(false).receipts).toHaveLength(1);
+    expect(again.stats.invalidLines).toBe(1);
+  });
+});
