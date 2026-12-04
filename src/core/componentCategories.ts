@@ -87,6 +87,7 @@ export const COMPONENT_CATEGORY: Readonly<Record<string, ComponentCategory>> = {
   FeedbackReadinessArbiter: 'gate',
   FeedbackTriageArbiter: 'gate',
   EcosystemIdeaReview: 'reflector',
+  MeetingTranscriptFreshRead: 'reflector', // meeting-transcript skill §3: tool-less fresh reader over a transcript; advisory findings the agent disposes of
   MachineWedgeJudge: 'sentinel', // machine self-maintenance Part E: dry-run wedge proposal over structured probe readings
   FeedbackTriageSecondOpinion: 'gate',
   'subscription-relogin-supervisor': 'gate', // closed-action validator over provider browser state

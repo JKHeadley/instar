@@ -40,10 +40,25 @@ import {
 import { boundedHead, BOUNDED_INPUT_MIN_CHARS } from './boundedInput.js';
 import {
   decideGeminiCapacityPolicy,
+  parseGeminiRetryAfterMs,
   getGeminiCapacityGate,
   recordGeminiCapacityDeferral,
   type GeminiCapacityPolicyConfig,
 } from '../providers/adapters/gemini-cli/observability/geminiCapacityPolicy.js';
+import {
+  buildGeminiToolFreeArgv,
+  createGeminiToolFreeScratch,
+  geminiSupportsToolFree,
+  type GeminiToolFreeProbeDeps,
+} from './geminiToolFreeProfile.js';
+
+/** Thrown before any spawn when a tool-free call (`noLocalTools`) cannot be enforced on this machine. */
+export class GeminiToolFreeUnavailableError extends Error {
+  constructor(readonly reason: string, detail?: string) {
+    super(`Gemini tool-free mode unavailable: ${reason}${detail ? ` (${detail})` : ''}`);
+    this.name = 'GeminiToolFreeUnavailableError';
+  }
+}
 
 const DEFAULT_TIMEOUT_MS = 30_000;
 
@@ -70,22 +85,43 @@ export interface GeminiCliIntelligenceProviderOptions {
   /** Optional override for the captured-output byte cap (per stream). */
   maxOutputBytes?: number;
   capacityPolicy?: GeminiCapacityPolicyConfig;
+  /** Test seam for the tool-free support probe. */
+  toolFreeProbe?: GeminiToolFreeProbeDeps;
 }
 
 export class GeminiCliIntelligenceProvider implements IntelligenceProvider {
   private readonly geminiPath: string;
   private readonly maxOutputBytes: number | undefined;
   private readonly capacityPolicy: GeminiCapacityPolicyConfig | undefined;
+  private readonly toolFreeProbe: GeminiToolFreeProbeDeps | undefined;
 
   constructor(options: GeminiCliIntelligenceProviderOptions) {
     this.geminiPath = options.geminiPath;
     this.maxOutputBytes = options.maxOutputBytes;
     this.capacityPolicy = options.capacityPolicy;
+    this.toolFreeProbe = options.toolFreeProbe;
     // options.workingDirectory is intentionally not stored — one-shot judgment
     // calls carry their full context in the prompt and don't read cwd content.
   }
 
+  /**
+   * `noLocalTools: true` runs the call tool-free (geminiToolFreeProfile.ts): a deny-all admin policy, no extensions,
+   * no MCP servers, the prompt on stdin from an empty scratch folder. When this machine cannot enforce that, the call
+   * throws GeminiToolFreeUnavailableError BEFORE anything is spawned; it never falls back to the ordinary one-shot.
+   */
   async evaluate(prompt: string, options?: IntelligenceOptions): Promise<string> {
+    if (options?.noLocalTools !== true) return this.run(prompt, options, null);
+    const support = await geminiSupportsToolFree(this.geminiPath, this.toolFreeProbe);
+    if (!support.ok) throw new GeminiToolFreeUnavailableError(support.reason, support.detail);
+    const scratch = createGeminiToolFreeScratch();
+    try {
+      return await this.run(prompt, options, scratch);
+    } finally {
+      scratch.cleanup();
+    }
+  }
+
+  private async run(prompt: string, options: IntelligenceOptions | undefined, toolFree: { dir: string; policyPath: string } | null): Promise<string> {
     const model = resolveCliModelFlag(options?.model);
     let currentModel = model;
     const gate = getGeminiCapacityGate();
@@ -103,7 +139,7 @@ export class GeminiCliIntelligenceProvider implements IntelligenceProvider {
     let attempt = 0;
     // eslint-disable-next-line no-constant-condition
     while (true) {
-    const args = buildGeminiOneShotArgv(currentModel, prompt);
+    const args = toolFree ? buildGeminiToolFreeArgv(currentModel, toolFree.policyPath) : buildGeminiOneShotArgv(currentModel, prompt);
     // Observable Intelligence: surface the model actually being run this attempt
     // (currentModel can change across capacity-retries) so the funnel records the
     // provider/model that produced the result.
@@ -111,6 +147,7 @@ export class GeminiCliIntelligenceProvider implements IntelligenceProvider {
     const result = await spawnGeminiAndWait(this.geminiPath, args, {
       timeoutMs: options?.timeoutMs ?? DEFAULT_TIMEOUT_MS,
       env: childEnv,
+      ...(toolFree ? { cwd: toolFree.dir, stdin: prompt } : {}),
       ...(this.maxOutputBytes !== undefined ? { maxOutputBytes: this.maxOutputBytes } : {}),
     }).catch((err: Error & { stderr?: string }) => {
       // Generous stderr slice so the circuit breaker's rate-limit classifier
@@ -137,6 +174,15 @@ export class GeminiCliIntelligenceProvider implements IntelligenceProvider {
         model: currentModel,
         config: this.capacityPolicy,
       });
+      if (capacity.action === 'retry' && capacity.retryAfterMs !== undefined && options?.strictModelPin === true) {
+        // One model attempt per call: a strict pin never sleeps and retries or swaps model here; the caller decides.
+        // The hint is Gemini's own reset time. A model-switch decision's short pause is not a wait for THIS model,
+        // so without a parsed reset time a switch carries no hint at all.
+        const parsed = parseGeminiRetryAfterMs(`${message}\n${result.stderr ?? ''}`);
+        const hintMs = parsed ?? (capacity.model === currentModel ? capacity.retryAfterMs : undefined);
+        const hint = hintMs !== undefined ? `; retry after ${Math.ceil(hintMs / 1000)}s` : '';
+        throw new Error(`Gemini capacity refused (strict pin, no retry)${hint} — ${message}`);
+      }
       if (capacity.action === 'retry' && capacity.retryAfterMs !== undefined) {
         currentModel = capacity.model;
         attempt += 1;

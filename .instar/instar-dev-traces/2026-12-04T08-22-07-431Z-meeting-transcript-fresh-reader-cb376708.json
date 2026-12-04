@@ -1,0 +1,40 @@
+{
+  "version": 3,
+  "slug": "meeting-transcript-fresh-reader",
+  "sessionId": "ef05ad1b-111b-4a6b-a054-06528f879741",
+  "timestamp": "2026-12-04T08:22:07.431Z",
+  "artifactPath": "upgrades/side-effects/meeting-transcript-fresh-reader.md",
+  "artifactSha256": "6cb886f93b3db66b51c9bc4fa87c188447927dc98f13dc280d40757aad659878",
+  "specPath": "docs/specs/meeting-transcript-analysis-skill.md",
+  "coveredFiles": [
+    "docs/LLM-ROUTING-REGISTRY.md",
+    "docs/specs/meeting-transcript-analysis-skill.eli16.md",
+    "docs/specs/meeting-transcript-analysis-skill.md",
+    "docs/specs/reports/meeting-transcript-analysis-skill-convergence.md",
+    "src/core/GeminiCliIntelligenceProvider.ts",
+    "src/core/MeetingTranscriptFreshReader.ts",
+    "src/core/componentCategories.ts",
+    "src/core/geminiToolFreeProfile.ts",
+    "src/core/types.ts",
+    "src/data/llmBenchCoverage.ts",
+    "src/data/provenanceCoverage.ts",
+    "src/providers/adapters/gemini-cli/transport/geminiSpawn.ts",
+    "tests/unit/gemini-tool-free-profile.test.ts",
+    "tests/unit/llm-bench-coverage-ratchet.test.ts",
+    "tests/unit/meeting-transcript-fresh-reader.test.ts",
+    "tests/unit/provenance-coverage-ratchet.test.ts",
+    "upgrades/side-effects/meeting-transcript-fresh-reader.md"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "Security-sensitive: hardens LLM calls that read untrusted meeting transcripts (tool-free Gemini mode, Codex exec-json, Claude reviewer hardening); additive library with no caller yet, revert-only rollback.",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "toolchain": {
+    "buildSkill": {
+      "name": "instar-dev",
+      "version": "370389ce13f1",
+      "verified": true
+    }
+  }
+}

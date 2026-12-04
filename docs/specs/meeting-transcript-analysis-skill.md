@@ -8,6 +8,7 @@ review-convergence: "2026-11-27T22:33:43.732Z"
 review-iterations: 6
 review-completed-at: "2026-11-27T22:33:43.732Z"
 review-report: "docs/specs/reports/meeting-transcript-analysis-skill-convergence.md"
+related-work-review-sha256: c6f3d73d17d6359041d781a65e4d659a7186d483810b61bc2e7edba3d036694b
 approved: true
 approved-by: "echo, agent approval inside the project Justin started [source: telegram 141385/145787 2026-11-19]; whole-text constitution check 2026-11-29 10/10/10, degraded false, fit; Chief of Staff hold lifted 2026-11-29 (message 6d02b84f)"
 ---
@@ -69,7 +70,7 @@ The simplest route is the agent reading with clear instructions. Kept beyond tha
   - A sources call carries a clause batch, its entries and the read items, and asks about unlinked asks and linked clauses that misstate an item.
   - A round covers every slice-and-batch pair.
   - The fixed question asks for anything missing, misattributed, misquoted or overstated, with lines, quotes, a label and a field. Item-changing covers an action, owner, ask, decision, priority, referent, deadline, or any condition or firmness that changes whether or when an action happens ("will" versus "might"); unsure means item-changing. The phrase list (agent name, "I'll", "we'll", "let me", "can you", "please", "we need", extendable) must be checked.
-- Reply: `{code, findings[{id, label, field, lines, quote, clause?, text}], checked}`. Claude constrains it by `jsonSchema`; on Codex the route validates it. Every finding counts as item-changing until disposed; no label exempts one. It is `bad-reply` if unparsable, missing the code, or its `checked` ranges do not cover the window; parsed findings still need dispositions. Ids become `<seq>:<id>`. A reader may answer `needLines: [[a,b]]` when a referent lies outside its slice; the route then runs a follow-up call on the slice plus those lines, so no verdict rests on unseen context.
+- Reply: `{code, findings[{id, label, field, lines, quote, clause?, text}], checked}`. Claude constrains it by `jsonSchema`; on Codex the route validates it. Every finding counts as item-changing until disposed; no label exempts one. It is `bad-reply` if unparsable, missing the code, or its `checked` ranges do not cover the window; parsed findings still need dispositions. Ids become `<seq>:<id>`. A reader may answer `needLines: [[a,b]]` when a referent lies outside its slice; the route then runs one more call on the slice plus those lines, so no verdict rests on unseen context.
 - Connection, built with `buildIntelligenceProvider({framework})` (spawn cap and breaker), never the general router. Hardened engines only: Claude `reviewerHardening{model: resolveClaudeReviewerModel, noTools, jsonSchema}` when `claudeSupportsReviewerHardening()`; Codex `noLocalTools` on exec-json. The build adds the same no-tools contract to Gemini CLI and instar-native, so all four engines ship hardened; an engine whose hardening fails the injection test on a machine is not used there. The family differing from the agent's session comes first. Otherwise 503 `no-hardened-reader`, naming the engine.
 - Time: the provider timeout is set per call by the agent from the window's size, recorded. A call counts as failed only when the server records its provider call ending (timeout, exit or error); after a restart the server writes `abandoned` lines for calls it had not finished, so no wait is open-ended and no fixed grace cuts off a live call.
 - Concurrency: calls take a background-lane spawn slot. With the host's interactive reserve on, parallelism is the agent's call. With it off, the route acquires its slot first and keeps it only if at least one other slot is still free afterwards (the outbound gate's), else releases it and waits.
@@ -164,6 +165,123 @@ Unit tests cover each check mode on passing and failing fixtures, including ever
 - The phrase list is English.
 - The handoff's credential scan sees credential shapes, not other client content.
 - The server's record does not stop a deliberately dishonest agent editing files.
+
+## Related work
+
+```related-work-json
+{
+  "observedAt": "2026-12-04T08:10:03Z",
+  "paths": [
+    "src/core/MeetingTranscriptFreshReader.ts",
+    "src/core/geminiToolFreeProfile.ts",
+    "src/core/GeminiCliIntelligenceProvider.ts",
+    "src/providers/adapters/gemini-cli/transport/geminiSpawn.ts",
+    "src/core/componentCategories.ts"
+  ],
+  "keywords": [
+    "meeting",
+    "transcript",
+    "tool-free",
+    "fresh reader"
+  ],
+  "semanticScope": "Reading an untrusted meeting transcript with tool-less model calls, and the server-owned route, journal and finish around it.",
+  "mergedLookbackHours": 72,
+  "sources": {
+    "open-projects": {
+      "coverage": "partial",
+      "locator": "evidence:local-projects-api",
+      "evidence": "Read GET /projects and GET /initiatives on the Studio (two of each, none about meetings or transcripts). The work itself runs as the Jobs and Projects session's transcript-skill project, which assigned the fresh-reader slice (Chief assignment d23e3518).",
+      "matchCount": 1,
+      "matches": [
+        {
+          "ref": "Jobs and Projects transcript-skill build (worktree meeting-transcript-skill-build)",
+          "decision": "extend",
+          "reason": "This is the project this design document drives. The fresh-reader slice is one of its parts, and the route, journal and finish stay with that build."
+        }
+      ],
+      "limit": "The projects API lists only registered native projects; session-owned work is known from the assignment, not from a registry row."
+    },
+    "open-specs": {
+      "coverage": "checked",
+      "locator": "repo:docs/specs",
+      "evidence": "Ran dev:claim-check with the paths and keywords above over docs/specs and read the heads of the specs that match on meaning rather than on the word transcript alone.",
+      "matchCount": 4,
+      "matches": [
+        {
+          "ref": "meeting-transcript-analysis-skill.eli16",
+          "decision": "reuse",
+          "reason": "The plain-language companion of this document, kept in step with it."
+        },
+        {
+          "ref": "ladder-entry-meetingTranscript",
+          "decision": "reuse",
+          "reason": "The maturation-ladder entry for this capability; it tracks the same project and changes nothing here."
+        },
+        {
+          "ref": "sec175-codex-tool-free-profile",
+          "decision": "reuse",
+          "reason": "The Codex no-local-tools profile the fresh reader selects for Codex. The Gemini tool-free mode follows the same idea for Gemini."
+        },
+        {
+          "ref": "nature-axis-routing-fd5b-injection-exposure",
+          "decision": "reuse",
+          "reason": "The injection-exposure attribution the fresh-reader call sets on every request."
+        }
+      ]
+    },
+    "open-prs": {
+      "coverage": "partial",
+      "locator": "https://github.com/JKHeadley/instar/pulls",
+      "evidence": "dev:claim-check path overlap plus open-PR title and body searches for meeting, transcript, tool-free and gemini. Path overlap is only the shared componentCategories map (#4225, #4220, #4179, #4099, #4095, #4091, #4087, #4068), each adding its own key. Title searches found #4110, #3993 and #2915.",
+      "matchCount": 3,
+      "matches": [
+        {
+          "ref": "#2915",
+          "decision": "set-aside",
+          "reason": "A held Gemini spec-reviewer fix (also --skip-trust). It is a different caller and stays independent; nothing here depends on it."
+        },
+        {
+          "ref": "#4110",
+          "decision": "set-aside",
+          "reason": "Context-budget capture from session transcripts, not meeting transcripts."
+        },
+        {
+          "ref": "#3993",
+          "decision": "set-aside",
+          "reason": "A context-budget benchmark with confined capture; no shared code or behaviour."
+        }
+      ],
+      "limit": "Search covers the named terms and at most 20 results per query. The componentCategories overlap is append-only keys, so it is not listed as a match."
+    },
+    "recently-merged-prs": {
+      "coverage": "checked",
+      "locator": "repo:src/core/GeminiCliIntelligenceProvider.ts",
+      "evidence": "Read origin/main history for the last 72 hours on the Gemini provider, the Gemini adapter, the provider factory and the cross-model reviewer, and searched merged subjects for meeting, transcript, tool-free and gemini.",
+      "matchCount": 2,
+      "matches": [
+        {
+          "ref": "#4209",
+          "decision": "set-aside",
+          "reason": "Adds the Antigravity framework; it touches the provider factory but not the Gemini CLI path the tool-free mode changes."
+        },
+        {
+          "ref": "#4001",
+          "decision": "set-aside",
+          "reason": "Token-ledger session-transcript reads, unrelated to meeting transcripts."
+        }
+      ]
+    },
+    "project-registry": {
+      "coverage": "partial",
+      "locator": "evidence:local-project-map-api",
+      "evidence": "Read GET /project-map?format=compact on the Studio and searched it for meeting and transcript.",
+      "matchCount": 0,
+      "matches": [],
+      "limit": "The project map lists repositories and worktrees, not features; the transcript build worktree is covered under open-projects."
+    }
+  }
+}
+```
 
 ## Open questions
 

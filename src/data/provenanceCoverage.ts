@@ -506,6 +506,14 @@ export const PROVENANCE_COVERAGE: ReadonlyArray<ProvenanceCoverageEntry> = [
       'Names why a conversation that owes an answer went silent, from scrubbed screen text and structured login and pool facts. It decides nothing alone: a deterministic table behind floors decides, the person is told either way, and every verdict is logged per incident (logs/never-silent.jsonl) for the held-out measurement that gates actions.',
   },
   {
+    decisionPoint: 'meeting-transcript-fresh-read',
+    component: 'MeetingTranscriptFreshRead',
+    status: 'pending:backlog:decision-quality-enrolment',
+    contentClass: 'content-bearing',
+    reason:
+      'A tool-less fresh reader lists items a meeting read may have missed or misstated. It decides nothing alone: every finding counts as item-changing until the agent disposes of it from the transcript, and each call is recorded with its prompt and reply hashes in the run\'s private rounds file.',
+  },
+  {
     decisionPoint: 'ecosystem-idea-review',
     component: 'EcosystemIdeaReview',
     status: 'pending:backlog:decision-quality-enrolment',

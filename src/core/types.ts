@@ -1303,7 +1303,7 @@ export interface IntelligenceOptions {
    * field (they are already hardened by their own scratch/stdin/env allowlist).
    */
   reviewerHardening?: { model: string; jsonSchema?: string; noTools?: boolean };
-  /** Codex: run with its local tools disabled, for a call whose prompt holds outside text. */
+  /** Codex and Gemini CLI: run with local tools disabled, for a call whose prompt holds outside text. Gemini refuses (throws before spawning) when it cannot enforce it. */
   noLocalTools?: boolean;
   /** Audited decisions require one CLI model attempt per durable call row. */
   strictModelPin?: boolean;

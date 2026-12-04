@@ -1,0 +1,167 @@
+{
+  "ts": "2026-12-04T08:24:50.254Z",
+  "slug": "meeting-transcript-fresh-reader",
+  "headCommit": "7308c10316eea1589de6663723416837519520d4",
+  "suggestedTier": 2,
+  "declaredTier": 2,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "new capability: new exported class / subsystem added"
+  ],
+  "belowFloor": false,
+  "files": 8,
+  "loc": 609,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/core/GeminiCliIntelligenceProvider.ts",
+      "src/core/MeetingTranscriptFreshReader.ts",
+      "src/core/componentCategories.ts",
+      "src/core/geminiToolFreeProfile.ts",
+      "src/core/types.ts",
+      "src/data/llmBenchCoverage.ts",
+      "src/data/provenanceCoverage.ts",
+      "src/providers/adapters/gemini-cli/transport/geminiSpawn.ts"
+    ],
+    "addedLines": 605,
+    "deletedLines": 4
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Security-sensitive: hardens LLM calls that read untrusted meeting transcripts (tool-free Gemini mode, Codex exec-json, Claude reviewer hardening); additive library with no caller yet, revert-only rollback.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-04T08-22-07-431Z-meeting-transcript-fresh-reader-cb376708.json",
+      "hash": "72d5c873e8de593be5fb7c916b6fea6b8d447c68",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/meeting-transcript-fresh-reader.md",
+      "hash": "51d6183f77924a78453426e8084f735fd0cb5bce",
+      "stagedHash": "51d6183f77924a78453426e8084f735fd0cb5bce"
+    },
+    "spec": {
+      "path": "docs/specs/meeting-transcript-analysis-skill.md",
+      "hash": "c041603198818773bbf53de9786867870e9a9b59",
+      "stagedHash": "c041603198818773bbf53de9786867870e9a9b59",
+      "staged": true,
+      "convergenceReport": {
+        "path": "docs/specs/reports/meeting-transcript-analysis-skill-convergence.md",
+        "stagedHash": "cb7473ec39c0ba5d01b56a6521febb43d846e103"
+      }
+    },
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 463
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 705
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 314
+      },
+      "4. Signal vs authority compliance": {
+        "present": true,
+        "chars": 358
+      },
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 115
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 568
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 150
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 296
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 306
+      },
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 28
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 18
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 1509
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/core/GeminiCliIntelligenceProvider.ts",
+        "added": 47,
+        "deleted": 1,
+        "baseBlob": "062f7013294ad7d68cb698f115a738570bdadd6e",
+        "stagedBlob": "62961c24a50e96550ddfc6ec3f0d0256d56046f0"
+      },
+      {
+        "path": "src/core/MeetingTranscriptFreshReader.ts",
+        "added": 374,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "ead5c6c4d3ea7705d46b00a25ef48f69ec5f325d"
+      },
+      {
+        "path": "src/core/componentCategories.ts",
+        "added": 1,
+        "deleted": 0,
+        "baseBlob": "8aba5ed8fe1686b972937de4779158c6fb8426cb",
+        "stagedBlob": "2874d0d34b04d8ecdcae2b30e30edc710093afbd"
+      },
+      {
+        "path": "src/core/geminiToolFreeProfile.ts",
+        "added": 160,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "d4ffd5394133d7dd8cb44b142a8496e32e193911"
+      },
+      {
+        "path": "src/core/types.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "a044fde58717ca540f09cfb0dfaacf694c53030f",
+        "stagedBlob": "42060d6a5a8ecbd649b644933a5d3f2ded88b5ee"
+      },
+      {
+        "path": "src/data/llmBenchCoverage.ts",
+        "added": 5,
+        "deleted": 0,
+        "baseBlob": "c73d7055fba18430e0dd8a05e5a49a5053087611",
+        "stagedBlob": "70d225e2e2a551f8ec10893c01f5db47c1b3fd48"
+      },
+      {
+        "path": "src/data/provenanceCoverage.ts",
+        "added": 8,
+        "deleted": 0,
+        "baseBlob": "65f1f487e0ae67f5e0906050f15bc29c9747f144",
+        "stagedBlob": "ac90bbc79ab4138a5ff1b6d20be558e55876a0c0"
+      },
+      {
+        "path": "src/providers/adapters/gemini-cli/transport/geminiSpawn.ts",
+        "added": 9,
+        "deleted": 2,
+        "baseBlob": "e81b8ff7dfb7c49bced3deba060ace33c01f8a16",
+        "stagedBlob": "d45deb684bbcadf39d71245462c17a75abfa3114"
+      }
+    ]
+  }
+}

@@ -159,6 +159,10 @@ export interface SpawnGeminiOptions {
   signal?: AbortSignal;
   /** Hard cap on captured stdout/stderr bytes (each stream). */
   maxOutputBytes?: number;
+  /** Working directory for the child (a neutral scratch folder for tool-free calls). Absent = inherit. */
+  cwd?: string;
+  /** Text written to the child's stdin before it is closed (keeps a prompt out of ps-visible argv). */
+  stdin?: string;
 }
 
 /**
@@ -182,6 +186,7 @@ export async function spawnGeminiAndWait(
     const child = spawn(binary, args, {
       env: options.env,
       stdio: ['pipe', 'pipe', 'pipe'],
+      ...(options.cwd ? { cwd: options.cwd } : {}),
     });
 
     const stdoutChunks: Buffer[] = [];
@@ -274,7 +279,9 @@ export async function spawnGeminiAndWait(
       resolve({ exitCode: code, stdout, stderr, truncated });
     });
 
-    // Close stdin immediately so Gemini doesn't wait for input.
-    child.stdin.end();
+    // Close stdin immediately so Gemini doesn't wait for input (after writing the prompt, when one is given).
+    child.stdin.on('error', () => { /* @silent-fallback-ok: a child that exits before reading stdin surfaces through 'close' */ });
+    if (options.stdin !== undefined) child.stdin.end(options.stdin, 'utf-8');
+    else child.stdin.end();
   });
 }

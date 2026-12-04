@@ -73,6 +73,9 @@ const PENDING_BASELINE = [
   // project-momentum §2 (S8, 2026-11-28): the daily priority suggestions; graded by the owner's own verdict on each suggestion
   // (priority-suggestion-verdict records) until a bench battery lands. A suggestion never sets a priority. Off by default.
   'momentum-priority',
+  // meeting-transcript-analysis-skill §3 (2026-12-03): the tool-less fresh reader; graded by the finish checks and the live fixture
+  // rung (approved real-format fixture across two machines) until a bench battery lands. Ships dark behind the meeting gate.
+  'MeetingTranscriptFreshRead',
   'ConversationSilenceJudge', // never-silent-conversation §3.7: its benchmark IS the held-out pane corpus that gates its actions (tracked CMT-1781); actions ship off until then
 ].sort();
 

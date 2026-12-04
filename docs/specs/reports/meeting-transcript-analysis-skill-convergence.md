@@ -1,5 +1,7 @@
 # Convergence Report — Meeting-transcript analysis as a built-in skill
 
+related-work-review-sha256: c6f3d73d17d6359041d781a65e4d659a7186d483810b61bc2e7edba3d036694b
+
 ## Cross-model review: codex-cli:gpt-6.2-astra
 
 A real GPT-tier external pass ran through the agent's Codex CLI in all six rounds, and every one returned a result. A clean-door second read through `claude -p` (claude-fable-5-2) also ran in all six rounds. It is a same-family read, booked separately (`clean-door-anthropic-review: claude-code:claude-fable-5-2`), and it is not counted as cross-model. Gemini was not installed.
