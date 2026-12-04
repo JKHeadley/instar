@@ -16,6 +16,7 @@
  * waiting in place before lane 2/3, returns `requeue` — never an attempt.
  */
 
+import { describeFailureSafely } from '../core/safeErrorDetail.js';
 import crypto from 'node:crypto';
 import path from 'node:path';
 import { FailureEvidence, FAILURE_EVIDENCE_FILE } from './failureEvidence.js';
@@ -1679,7 +1680,7 @@ export async function runVerify(input: VerifyRunInput, seams: OrchestratorSeams)
       cwd: treeDir, env, deadlineMs: evalMs, onPid: (pid) => ourPids.add(pid),
     });
     if (r.deadlineKilled) return { ok: false, reason: 'timeout', retryable: true };
-    if (r.status !== 0) return { ok: false, reason: `exit ${r.status ?? r.signal}: ${String(r.stderr).slice(-200)}`, retryable: true };
+    if (r.status !== 0) return { ok: false, reason: `evaluation failed: ${describeFailureSafely({ status: r.status, signal: r.signal })}`, retryable: true };
     const keys = parseUniverseOutput(r.stdout);
     return keys ? { ok: true, keys } : { ok: false, reason: 'unparseable output', retryable: true };
   }
@@ -1709,7 +1710,7 @@ export async function runVerify(input: VerifyRunInput, seams: OrchestratorSeams)
       if (install.status !== 0) return failed(install.deadlineKilled ? 'main install timed out' : 'main install failed');
       return await withOneRetry(() => evaluateUniverse(mainDir, mainEnv), 'main', seams.log);
     } catch (e) {
-      return failed(e instanceof Error ? e.message.slice(0, 200) : 'base measurement failed');
+      return failed(`base measurement failed: ${describeFailureSafely(e)}`);
     } finally {
       if (measurementWorktree) await cleanMeasurementWorktree();
     }
@@ -1722,7 +1723,7 @@ export async function runVerify(input: VerifyRunInput, seams: OrchestratorSeams)
       measurementWorktree = null;
     } catch (e) {
       // Keep the path for a second cleanup attempt after the verifier reaps leftovers.
-      seams.log({ event: 'switched-off-base-cleanup-failed', detail: e instanceof Error ? e.message : String(e) });
+      seams.log({ event: 'switched-off-base-cleanup-failed', detail: describeFailureSafely(e) });
     }
   }
 

@@ -26,6 +26,7 @@
  */
 
 import type { AccountQuotaSnapshot } from '../../../core/SubscriptionPool.js';
+import { describeFailureSafely } from '../../../core/safeErrorDetail.js';
 import {
   antigravityReadingToSnapshot,
   parseRefreshPhrase,
@@ -192,7 +193,7 @@ export async function readAgyCliUsage(input: {
     const prev = process.umask(0o077);
     try { fs.mkdirSync(cwd, { recursive: true, mode: 0o700 }); } finally { process.umask(prev); }
   } catch (err) {
-    return { ok: false, reason: 'launch-failed', detail: err instanceof Error ? err.message.slice(0, 120) : 'mkdir' };
+    return { ok: false, reason: 'launch-failed', detail: `mkdir: ${describeFailureSafely(err)}` };
   }
   let realCwd = cwd;
   try { realCwd = fs.realpathSync(cwd); } catch { /* @silent-fallback-ok — the given path is trusted instead */ }
@@ -203,7 +204,7 @@ export async function readAgyCliUsage(input: {
     try {
       await input.ports.start(name, [input.bin, '--settings', settings], env, cwd);
     } catch (err) {
-      return { ok: false, reason: 'launch-failed', detail: err instanceof Error ? err.message.slice(0, 120) : 'start' };
+      return { ok: false, reason: 'launch-failed', detail: `start: ${describeFailureSafely(err)}` };
     }
     await sleep(USAGE_SETTLE_MS);
     await input.ports.sendKeys(name, ['/usage', 'Enter']);

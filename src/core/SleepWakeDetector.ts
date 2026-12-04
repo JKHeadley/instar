@@ -277,7 +277,11 @@ export class SleepWakeDetector extends EventEmitter {
           featureEvidence.record('monitoring.blockingDiagnosis', { kind: 'fired', reason: 'gap-diagnosed', context: { gapMs: Math.round(blockingSnapshot.windowMs), callers: blockingSnapshot.totals.length } });
         } catch (err) {
           // @silent-fallback-ok — the diagnosis is a log line; a failure here must never touch the verdict.
-          featureEvidence.record('monitoring.blockingDiagnosis', { kind: 'error', reason: 'diagnosis-failed', context: { message: err instanceof Error ? err.message.slice(0, 120) : 'unknown' } });
+          featureEvidence.record('monitoring.blockingDiagnosis', {
+            kind: 'error',
+            reason: 'diagnosis-failed',
+            context: { message: err instanceof Error ? err.message.slice(0, 120) : 'unknown' },
+          });
         }
       }
 

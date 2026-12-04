@@ -41,6 +41,7 @@ import { ensureAgySlotFolder, ensureSlotBackupExclusion, type BackupExclusionOut
 import { provisionalGoogleProfileId, provisionalGoogleProfileDir } from './agyPreWizard.js';
 import { validateAgentName } from '../../core/AgentRegistry.js';
 import { SafeFsExecutor } from '../../core/SafeFsExecutor.js';
+import { describeFailureSafely } from '../../core/safeErrorDetail.js';
 
 export interface SlotHandoverPorts {
   /** Point the pool row (configHome) at the new folder. */
@@ -164,6 +165,6 @@ export async function handOverProvisionalSlot(
     }
     return { ok: true, slotDir: toSlot, profileDir: profileMoves ? toProfile : null, exclusion, manifestOk, identity };
   } catch (err) {
-    return { ok: false, reason: 'after-step-failed', message: `The sign-in moved, but a follow-up check failed: ${err instanceof Error ? err.message : String(err)}` };
+    return { ok: false, reason: 'after-step-failed', message: `The sign-in moved, but a follow-up check failed: ${describeFailureSafely(err)}` };
   }
 }
