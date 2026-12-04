@@ -60,4 +60,6 @@ The focused tests exercise guarded Git checkout and cleanup after both success a
 
 ## Second-pass review
 
+**Reviewer:** Echo Identity and Security Levels
+
 Identity and Security Levels independently reconstructed source tree `095826ce1eebbd358420806b7283430ffde210cb` from the pinned base and patch, inspected the five-file change, and concurred with the declaration above. Studio Turns independently reproduced the same tree and reported 167 orchestrator tests and seven comparison tests passed on the Mini. The first run with the installed verifier will record baseline elapsed time, maximum observed disk usage, and checkout cleanup.
