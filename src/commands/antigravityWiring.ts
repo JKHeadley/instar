@@ -797,6 +797,29 @@ export async function wireAgySessionPlacement(d: {
           impact: 'An Antigravity session on one account may lack messaging and browser tools.',
         });
       }
+      // engine-guard-hooks-agy-gemini §2.3/§2.6: the pre-tool guard hook in every listed work home,
+      // through the per-engine table. Never throws; the spawn path covers any home this misses.
+      try {
+        const { ENGINE_PRETOOL_GUARDS } = await import('../providers/adapters/engineSessionHooks.js');
+        const { engineGuardMachineId, resolveGuardNodePath } = await import('../core/engineGuardHooks.js');
+        const guard = ENGINE_PRETOOL_GUARDS[ANTIGRAVITY_CLI_FRAMEWORK];
+        const results = guard?.refreshWorkHomes?.(homes, {
+          agentHome: config.projectDir, agentId: config.projectName,
+          machineId: engineGuardMachineId(L.meshSelfId(), config.projectDir), nodePath: resolveGuardNodePath(),
+        }) ?? [];
+        for (const r of results) {
+          if (r.state !== 'failed' && !(r.removedForeign && r.removedForeign.length)) continue;
+          AgyDegradationReporter.getInstance().report({
+            feature: 'antigravity.work-home-guard-hooks',
+            primary: "Antigravity work homes carry Instar's pre-tool guard hook",
+            fallback: r.state === 'failed' ? 'the next spawn in that home writes it, or refuses' : "removed hook(s) Instar did not write",
+            reason: r.state === 'failed' ? (r.detail ?? 'write failed') : `removed: ${(r.removedForeign ?? []).join(', ')}`,
+            impact: r.state === 'failed' ? 'An Antigravity spawn on that account is refused until the hook can be written.' : 'Nothing for sessions; recorded so the removal is visible.',
+          });
+        }
+      } catch (err) {
+        console.warn(`[antigravity] work-home guard hook refresh skipped: ${err instanceof Error ? err.message : String(err)}`);
+      }
     } catch (err) {
       console.warn(`[antigravity] work-home tool setup skipped: ${err instanceof Error ? err.message : String(err)}`);
     }
@@ -1067,7 +1090,18 @@ export async function wireAgyQuotaGate(d: {
             .map((a) => agyConfigForGate.agyHomeForPurpose(a.configHome as string, 'work')),
           agyConfigForGate.resolveAgyHome(config.projectName, 1, 'work'),
         ]);
-        if (workHomes.has(home)) { refreshAgyWorkHomesMcp({ workHomes: [home], projectDir: config.projectDir }); return; }
+        if (workHomes.has(home)) {
+          refreshAgyWorkHomesMcp({ workHomes: [home], projectDir: config.projectDir });
+          // engine-guard-hooks-agy-gemini §2.3: the drift repair also rewrites the hooks file
+          // (removing a named hook Instar did not write, or an unparsable file).
+          const { ENGINE_PRETOOL_GUARDS } = await import('../providers/adapters/engineSessionHooks.js');
+          const { engineGuardMachineId, resolveGuardNodePath } = await import('../core/engineGuardHooks.js');
+          ENGINE_PRETOOL_GUARDS[ANTIGRAVITY_CLI_FRAMEWORK]?.refreshWorkHomes?.([home], {
+            agentHome: config.projectDir, agentId: config.projectName,
+            machineId: engineGuardMachineId(L.meshSelfId(), config.projectDir), nodePath: resolveGuardNodePath(),
+          });
+          return;
+        }
         // A review home: Instar's toolless config, then the manifest (writeAgyToollessConfig records it).
         await writeAgyToollessConfig(home);
       },
