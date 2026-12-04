@@ -861,7 +861,7 @@ import {
   downgradeRefusals,
   resolveRefuseDowngradeMode,
 } from '../threadline/refuseDowngrade.js';
-import { isRelayChainLoop } from '../messaging/MessageRouter.js';
+import { assertMessageDestinationMachine, isRelayChainLoop } from '../messaging/MessageRouter.js';
 import { buildResentNotice, isValidMessageId } from '../threadline/InboundIdLedger.js';
 import { recordDuplicateAck, projectInboundRow } from '../threadline/inboundIdLedgerWiring.js';
 import { ScopeCoherenceTracker } from '../core/ScopeCoherenceTracker.js';
@@ -47073,14 +47073,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
         res.status(400).json({ error: 'Missing required fields: from, to, type, priority, subject, body' });
         return;
       }
-      // A missing to.machine used to fall through the router's peer check (an undefined machine is
-      // "not local, not *, not me") and fail with a misleading 'receiving session generation not
-      // proved' or 'target machine undefined is not known'. It is NOT defaulted to local: that could
-      // quietly redirect a message meant for a peer. The sender names the machine.
-      if (typeof to.machine !== 'string' || to.machine.trim() === '') {
-        res.status(400).json({ error: 'to.machine is required: use "local" for this machine, "*" for any, or a machine id' });
-        return;
-      }
+      assertMessageDestinationMachine(to.machine);
       // messages-reach-renamed-sessions §C: only the router creates delivery notices.
       if (type === 'delivery-notice') {
         res.status(400).json({ error: 'type "delivery-notice" is created by the server only' });
