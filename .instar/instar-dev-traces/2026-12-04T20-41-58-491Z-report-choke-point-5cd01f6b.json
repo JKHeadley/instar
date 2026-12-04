@@ -1,0 +1,33 @@
+{
+  "version": 3,
+  "slug": "report-choke-point",
+  "sessionId": "unknown",
+  "timestamp": "2026-12-04T20:41:58.491Z",
+  "artifactPath": "upgrades/side-effects/report-choke-point.md",
+  "artifactSha256": "a057d7234b0073d70b67c74c407c5f1ecc19096aa8b5eb7c1ddca6829c8a6424",
+  "coveredFiles": [
+    "docs/eli16/report-choke-point.eli16.md",
+    "src/commands/setup-wizard/agySlotHandover.ts",
+    "tests/unit/agy-slot-handover.test.ts",
+    "upgrades/side-effects/report-choke-point.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "This reversible diagnostic correction keeps the setup and validation decisions unchanged.",
+  "eli16Path": "docs/eli16/report-choke-point.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/report-choke-point.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "toolchain": {
+    "buildSkill": {
+      "name": "instar-dev",
+      "version": "370389ce13f1",
+      "verified": true
+    }
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "The patch keeps the original handover checks and failure reason. It changes only the text returned for known results and adds no self-triggered action."
+  }
+}

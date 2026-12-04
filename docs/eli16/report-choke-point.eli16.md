@@ -11,3 +11,5 @@ What already existed: the reporter, a shared password-and-key cleaner, and a sep
 What it does not do: it does not change reports already sent or stored, and an error that repeats a prompt without saying "Command failed:" is only limited by the 300-character cap. Undoing it is a one-line revert.
 
 As newer work was combined with the privacy filter, the scanner found more places where raw error details could still enter a reason field. The verification repair changes those fields to report short facts like a failure class or exit code. It keeps the original limit on allowed raw-error sites. The six focused test files passed, including the two checks that previously blocked the change.
+
+The Antigravity sign-in handover names the step that failed after moving the sign-in. It distinguishes a backup exclusion failure, an account mismatch, and a sign-in it could not verify. Those reasons use fixed text so they can help with repair without carrying the account address or text returned by the backup tool.

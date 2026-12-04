@@ -145,13 +145,20 @@ export async function handOverProvisionalSlot(
   if (profileMoves) rename(fromProfile, toProfile);
   try { SafeFsExecutor.safeRmdirSync(path.join(root, input.provisionalAgentId), { operation: 'setup-wizard/agySlotHandover:remove-empty-provisional-dir' }); } catch { /* @silent-fallback-ok — other files may remain */ }
 
+  const afterStepFailed = (detail: string): SlotHandoverResult => ({
+    ok: false,
+    reason: 'after-step-failed',
+    message: `The sign-in moved, but a follow-up check failed: ${detail}`,
+  });
   try {
     await ports.updatePoolRow({ from: fromSlot, to: toSlot, provisionalAgentId: input.provisionalAgentId, realAgentId: input.realAgentId });
     ensureAgySlotFolder(toSlot);
     const mode = fs.statSync(toSlot).mode & 0o777;
-    if (mode !== 0o700) throw new Error(`the slot folder is ${mode.toString(8)}, not 700`);
+    if (mode !== 0o700) return afterStepFailed(`The slot folder has mode ${mode.toString(8)}. It requires mode 700.`);
     const exclusion = await (ports.ensureExcluded ?? ((d: string) => ensureSlotBackupExclusion(d)))(toSlot);
-    if (exclusion.state === 'failed') throw new Error(exclusion.detail);
+    if (exclusion.state === 'failed') {
+      return afterStepFailed('Time Machine could not exclude the Antigravity slot from backups.');
+    }
     const manifestOk = await ports.recheckManifest(path.join(toSlot, 'toolless'));
     if (!manifestOk) log('  The review home\'s file list changed during the move; it is queued for repair before any review runs.');
     let identity: 'match' | 'not-probed' = 'not-probed';
@@ -159,12 +166,16 @@ export async function handOverProvisionalSlot(
       for (const home of [path.join(toSlot, 'tools'), path.join(toSlot, 'toolless')]) {
         if (!fs.existsSync(home)) continue;
         const v = await ports.verifyIdentity(home, input.googleAccount ?? null);
-        if (v !== 'match') throw new Error(`Antigravity in ${path.basename(home)} did not confirm it is signed in as ${input.googleAccount ?? 'the setup account'} after the move (${v})`);
+        if (v !== 'match') {
+          return afterStepFailed(v === 'mismatch'
+            ? 'Antigravity reported a sign-in account mismatch.'
+            : 'The Antigravity sign-in is unverified.');
+        }
       }
       identity = 'match';
     }
     return { ok: true, slotDir: toSlot, profileDir: profileMoves ? toProfile : null, exclusion, manifestOk, identity };
   } catch (err) {
-    return { ok: false, reason: 'after-step-failed', message: `The sign-in moved, but a follow-up check failed: ${describeFailureSafely(err)}` };
+    return afterStepFailed(describeFailureSafely(err));
   }
 }

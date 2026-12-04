@@ -92,3 +92,9 @@ A fresh independent static review concurred on source tree `fe28672e`. The M5 th
 The tested tree a59d5bda on main 75609dcd preserves the exact guarded base evaluation before pull-request checkout and install, the cleanup and retry paths, and the unmeasurable verdict on failure. The revised verifier carries structured failure details into reports and retry diagnostics. The three changed SessionManager report reasons are structured, and the held-conversation key stays in local deduplication. The existing direct deferred-pane console diagnostic remains separate from the report fixes.
 
 Identity and a fresh independent reviewer concurred on that exact source, and two focused Mini turns passed all 242 tests across six files. Main advanced to 41df458a with the pending-inject read fix. It changes no files in this patch. A combined-tree scan found zero new baseline entries. Canonical verification must run against the publication head and its current base.
+
+## Antigravity handover follow-up
+
+The first shared run on 22b32531 found two unit failures after the original cleanup collapsed known handover outcomes into a generic description. The handover now returns a fixed diagnosis for a backup exclusion failure, an account mismatch, and an unverified sign-in. The slot permission response keeps the numeric mode. Unknown exceptions still use structured failure details. The same checks run in the same order, return the same failure reason code, and stop at the same point. The backup command output and account address stay out of the message.
+
+Identity reviewed exact source and tests in tree 4e17bdcf. The Mini passed all 10 handover and five raw-error scan tests on that tree. The shared rerun must verify the published correction.
