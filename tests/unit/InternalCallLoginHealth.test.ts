@@ -136,3 +136,18 @@ describe('InternalCallLoginHealth', () => {
     expect(src).toContain("reportClaudeCallOutcome('ok', callContext)");
   });
 });
+
+describe('a scoped report (the fold on one pool account)', () => {
+  it('says what actually stops instead of "the server\'s safety checks are not running"', () => {
+    const { h, reports } = rig();
+    const impact = { scope: 'The fold check on pool account acct-a', fallback: 'Fold calls skip account acct-a until it changes', advice: 'Re-sign acct-a in.' };
+    h.noteOutcome('rejected', { configHome: '/pool/acct-a', source: 'internal-call', impact });
+    expect(reports).toHaveLength(1);
+    expect(reports[0].primary).toBe('The fold check on pool account acct-a runs on a working Claude login');
+    expect(reports[0].fallback).toBe(impact.fallback);
+    expect(reports[0].impact).toBe(impact.advice);
+    expect(reports[0].reason).toContain('On mac, the login at /pool/acct-a');
+    expect(reports[0].reason).not.toContain('Every internal check call');
+    expect(JSON.stringify(reports[0])).not.toContain("safety checks are not running");
+  });
+});
