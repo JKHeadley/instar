@@ -136,3 +136,10 @@ Agent awareness: no `src/data/awareness/` entry. Nothing in this release is reac
 ## Class-Closure Declaration (display-only mirror)
 
 No agent-authored-artifact defect — not applicable. This change fixes no prompt, hook, config, skill or standards text, and adds no self-triggered controller (no loop, monitor, sentinel, reaper, scheduler, retry or recovery path): it adds a parser value, a replicated kind and a pure reader. The unbounded-self-action class carries a negative not-applicable declaration in the trace host.
+
+## CI fixes after the push
+
+Two pull-request checks failed on the pushed commit; this second commit fixes both and changes no code.
+
+- **Secret Scan:** gitleaks' generic-api-key rule read four test-only values in `tests/fixtures/level1-endorsement-vectors.json` as keys: two `presenceKey` values (public P-256 keys made for the vectors) and their two `presenceKeyHash` values. None is a secret: a public key and its hash are meant to be shared, and no private key is in the fixture. Each exact value is added to `.gitleaks.toml` with `scripts/lint-gitleaks-allowlist-exact.mjs --entry`, the only form the scan accepts; no path, file or rule exception. A local gitleaks run over the pushed commit range then finds nothing.
+- **Docs Coverage:** the new `Level1EndorsementReplicatedStore` class had no mention in the site docs, which took class coverage from 55% to 54% under its 55% floor. One bullet in `site/src/content/docs/architecture/work-board.md` now says what the new proof kinds are, that nothing writes them yet, and where the endorsement is stored and verified. The check passes again at 55%.
