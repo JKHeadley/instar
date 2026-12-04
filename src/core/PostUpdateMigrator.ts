@@ -1,5 +1,6 @@
 import { installedSafeMergePath } from './installedSafeMerge.js';
 import { SQL_COMMAND_CONTEXT_CHECK } from './sqlCommandContext.js';
+import { ANTIGRAVITY_CLI_FRAMEWORK, type AntigravityCliFramework } from './frameworkFacts.js';
 // Governed by (docs/STANDARDS-REGISTRY.md cites this file as enforcement of):
 //   *Avoid TCC-Protected Directories — No Agent State Under ~/Documents on macOS*
 //   *Maturation Path — Test Agent → Development Agent → Fleet*
@@ -3273,7 +3274,7 @@ export class PostUpdateMigrator {
    * the parity-renderings backfill and the legacy `.claude/`-specific
    * steps consult this.
    */
-  private getEnabledFrameworks(): ReadonlyArray<'claude-code' | 'codex-cli' | 'gemini-cli' | 'grok-build'> {
+  private getEnabledFrameworks(): ReadonlyArray<'claude-code' | 'codex-cli' | 'gemini-cli' | 'grok-build' | AntigravityCliFramework> {
     try {
       const configPath = path.join(this.config.stateDir, 'config.json');
       const config = JSON.parse(fs.readFileSync(configPath, 'utf-8')) as {
@@ -3301,8 +3302,12 @@ export class PostUpdateMigrator {
           // filter admits — the previous signature still advertised 'pi-cli',
           // three lines below a comment calling that shape "a silent no-op
           // wearing a green type".
-          (f): f is 'claude-code' | 'codex-cli' | 'gemini-cli' | 'grok-build' =>
-            f === 'claude-code' || f === 'codex-cli' || f === 'gemini-cli' || f === 'grok-build',
+          // antigravity-cli is admitted so an Antigravity-only agent is not
+          // treated as ['claude-code'] (which scaffolds `.claude/` artifacts
+          // agy never reads — the gemini scaffold-leak shape).
+          (f): f is 'claude-code' | 'codex-cli' | 'gemini-cli' | 'grok-build' | AntigravityCliFramework =>
+            f === 'claude-code' || f === 'codex-cli' || f === 'gemini-cli' || f === 'grok-build'
+            || f === ANTIGRAVITY_CLI_FRAMEWORK,
         );
         if (filtered.length > 0) return filtered;
       }

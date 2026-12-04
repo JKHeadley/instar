@@ -57,6 +57,8 @@ import {
 import type { IntelligenceFramework } from './intelligenceProviderFactory.js';
 import { FRAMEWORK_DISPLAY_NAMES, CLAUDE_CODE_FRAMEWORK } from './frameworkFacts.js';
 import { CROSS_TOPIC_FIELDS } from './topicCreationProvenance.js';
+import { ANTIGRAVITY_CLI_FRAMEWORK } from './frameworkFacts.js';
+import { ensureAgyModelPinnable } from '../providers/adapters/antigravity-cli/models.js';
 
 // ── locally-defined shared types (noted in the build report) ────────────────
 
@@ -227,6 +229,26 @@ export class TopicProfileWriteSurface {
 
     // ── §10.2 closed-enum clamp (every field, before persist) ──────────────
     const resolved = this.deps.resolver.resolve(topicKey);
+    // round-6 D15: an Antigravity model pin missing from the agy model snapshot gets
+    // ONE fresh `agy models` probe before validation; it is refused only when the
+    // fresh list still lacks it (plain reason). Free: a model-list call, no quota.
+    const agyFramework = typeof req.patch.framework === 'string' && req.patch.framework !== ''
+      ? req.patch.framework
+      : resolved.framework;
+    if (agyFramework === ANTIGRAVITY_CLI_FRAMEWORK && typeof req.patch.model === 'string' && req.patch.model !== '') {
+      const pin = await ensureAgyModelPinnable(req.patch.model);
+      if (!pin.ok) {
+        this.deps.audit({
+          type: 'write', outcome: 'refused', reason: `validation:${pin.failure}`, field: 'model',
+          topic: topicKey, principal: updatedBy, origin: req.origin,
+        });
+        return {
+          ok: false,
+          reply: `Can't apply that: ${pin.reason}. The profile is unchanged.`,
+          refusal: { reason: 'validation' },
+        };
+      }
+    }
     const validated = validateProfileFields(req.patch, resolved.framework);
     if (!validated.ok) {
       this.deps.audit({

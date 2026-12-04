@@ -610,7 +610,9 @@ a.btn-quiet.btn-inline { color: var(--text); }
 .acct-bar > span { display: block; height: 100%; background: var(--quota-use-fill); border-radius: 999px; }
 .acct-bar.attn > span { background: var(--attn); } .acct-bar.bad > span { background: var(--bad); }
 .acct-line { grid-column: 1 / -1; font-size: 13px; color: var(--text-muted); }
-.acct-wins { grid-column: 1 / -1; display: grid; grid-template-columns: 104px minmax(60px, 1fr) 3.2em 250px; gap: 6px 10px; align-items: center; font-size: 13px; }
+/* One label width for every account's rows, so all bars line up (the longest label is
+   "Claude & GPT · 5-hour"); the percent column fits the word "unknown". */
+.acct-wins { grid-column: 1 / -1; display: grid; grid-template-columns: 11.5em minmax(60px, 1fr) 4.6em 250px; gap: 6px 10px; align-items: center; font-size: 13px; }
 .acct-win { display: contents; }
 .acct-win .acct-bar { grid-column: auto; height: 5px; }
 .acct-win-label { color: var(--text-muted); font-weight: 600; }
@@ -618,9 +620,19 @@ a.btn-quiet.btn-inline { color: var(--text); }
 .acct-win-pct.attn { color: var(--attn); } .acct-win-pct.bad { color: var(--bad); }
 .acct-win-reset { color: var(--text-muted); }
 .acct-win.rolled .acct-win-pct, .acct-win.rolled .acct-win-label { color: var(--text-muted); font-weight: 500; }
+/* Model-group rows (Antigravity: "Claude & GPT · weekly"): a wider label column that never wraps,
+   and room for the word "unknown", which is muted, not a bold number. */
+.acct-groups-wins .acct-win-label { white-space: nowrap; }
+.acct-win.unknown .acct-win-pct { color: var(--text-muted); font-weight: 500; }
+.acct-bar-slot { display: block; height: 5px; }
+.acct-line.acct-attention { color: var(--text); }
 @media (max-width: 560px) {
   .acct-wins { grid-template-columns: 92px minmax(40px, 1fr) 3.2em; row-gap: 2px; }
   .acct-win-reset { grid-column: 2 / -1; font-size: 12px; margin-bottom: 4px; }
+  /* Phone: each group's label sits on its own line above its bar. */
+  .acct-groups-wins { grid-template-columns: minmax(40px, 1fr) 4.6em; }
+  .acct-groups-wins .acct-win-label { grid-column: 1 / -1; margin-top: 6px; }
+  .acct-groups-wins .acct-win-reset { grid-column: 1 / -1; }
 }
 .chips { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 6px; }
 .mchip { font-size: 12px; padding: 3px 9px; border-radius: 999px; border: 1px solid var(--hairline); color: var(--text-muted); }

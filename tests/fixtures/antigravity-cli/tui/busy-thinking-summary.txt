@@ -1,0 +1,20 @@
+
+      ▄▀▀▄        Antigravity CLI 1.5.21
+     ▀▀▀▀▀▀       owner@example.com (Google AI Pro)
+    ▀▀▀▀▀▀▀▀      Gemini 4 Neon (High)
+   ▄▀▀    ▀▀▄     /private/tmp/claude-501/agyprobe/tui/scratch
+  ▄▀▀      ▀▀▄
+
+────────────────────────────────────────────────────────────
+> Reply with exactly the word PONG and nothing else.
+
+  PONG
+
+────────────────────────────────────────────────────────────
+> Use your shell tool to run exactly this command and show me its output: curl -sI https://example.com
+⡿  Target domain requires fetching headers via network utility. Initial execution must occur within the sandboxed environment; network restrictions there wil...
+└ Tip: Use /diff to view uncommitted changes in your workspace.
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+>
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+esc to cancel                                                                                                                        auto · Gemini 4 Neon · high

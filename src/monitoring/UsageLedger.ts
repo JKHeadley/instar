@@ -28,13 +28,13 @@ import { transcriptObservationId, type TranscriptBatch, type TranscriptCheckpoin
 import { registerSqliteHandle } from '../core/SqliteRegistry.js';
 import { NativeModuleHealer } from '../memory/NativeModuleHealer.js';
 import { SafeFsExecutor } from '../core/SafeFsExecutor.js';
-import { CLAUDE_CODE_FRAMEWORK, CODEX_CLI_FRAMEWORK } from '../core/frameworkFacts.js';
+import { CLAUDE_CODE_FRAMEWORK, CODEX_CLI_FRAMEWORK, ANTIGRAVITY_CLI_FRAMEWORK, type AntigravityCliFramework } from '../core/frameworkFacts.js';
 import type { ServedAccountResolver, ServedAttribution, ServedBasis } from './servedAccount.js';
 
 export type UsageSource =
   | 'claude-transcript' | 'codex-rollout' | 'intelligence-call'
   | 'pi-session' | 'grok-session' | 'gemini-session';
-export type UsageFramework = 'claude-code' | 'codex-cli' | 'pi-cli' | 'grok-build' | 'gemini-cli' | 'api';
+export type UsageFramework = 'claude-code' | 'codex-cli' | 'pi-cli' | 'grok-build' | 'gemini-cli' | AntigravityCliFramework | 'api';
 export type SessionKind = 'interactive' | 'job' | 'internal' | 'subagent';
 export type ScopeBasis = 'spawn-record' | 'cwd';
 /** counted: contributes to totals. held: dedupe pair, other side counted. copied-history: predates its file, unresolved. replay: re-read before a checkpoint, detail only. */
@@ -392,6 +392,12 @@ function tokenTotal(p: TokenParts): number {
 /** Map a provider's framework id to the ledger's framework vocabulary. */
 export function normalizeFramework(f: string | null | undefined): UsageFramework {
   const v = (f ?? '').toLowerCase();
+  // Antigravity runs Gemini models, so it is checked BEFORE the 'gemini' arm;
+  // its usage is its own subscription, never gemini-cli's.
+  if (v.includes('antigravity') || v === 'agy') return ANTIGRAVITY_CLI_FRAMEWORK;
+  // The internal Gemini API door (GeminiInternalProvider) is a direct API call,
+  // not the Gemini CLI subscription: checked before the 'gemini' arm.
+  if (v === 'gemini-api-internal') return 'api';
   if (v.includes('claude') || v.includes('anthropic')) return 'claude-code';
   if (v.includes('codex') || v.includes('openai')) return 'codex-cli';
   if (v.includes('gemini')) return 'gemini-cli';

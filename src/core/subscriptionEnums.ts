@@ -32,6 +32,12 @@ export const SUBSCRIPTION_FRAMEWORKS = [
   'gemini-cli',
   'pi-cli',
   'grok-build',
+  // Google's Antigravity CLI (`agy`) on a consumer Google AI plan
+  // (docs/specs/antigravity-ai-pro-lane.md). A full framework at parity with
+  // claude-code / codex-cli; N accounts may sit in the pool. An older release
+  // that does not know this value skips (and keeps) such a row instead of
+  // rejecting the pool file (SubscriptionPool.forwardCompatibleRowNote).
+  'antigravity-cli',
 ] as const;
 
 /** Account lifecycle status. */
@@ -53,6 +59,13 @@ export const SUBSCRIPTION_QUOTA_SOURCES = [
   // release without this value rejects a replicated projection carrying it
   // until that peer updates (stale view, never a wrong value).
   'codex-app-server',
+  // The hourly read of Antigravity's own "Models & Usage" settings page in the
+  // operator's signed-in browser profile (antigravity-ai-pro-lane §6.2). Same
+  // mixed-version note as codex-app-server.
+  'antigravity-usage-page',
+  // A reading the agent took from agy's own `/usage` panel (spec §6.4/§6.5): counts as
+  // a reading exactly like the page. Same mixed-version note.
+  'antigravity-cli-usage',
 ] as const;
 
 export type SubscriptionProviderValue = (typeof SUBSCRIPTION_PROVIDERS)[number];

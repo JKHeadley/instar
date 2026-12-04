@@ -368,7 +368,7 @@ import {
 } from '../core/PasskeyCellHealth.js';
 import { runPasskeyColdProof } from '../core/PasskeyColdProof.js';
 import { WorkQueueRegistry } from '../core/WorkQueue.js';
-import { CapabilityRegistryReceiver, CapabilityRegistryWriter, classifyProjection, readDoorwaySources, type CapabilityProjection } from '../core/CapabilityRegistry.js';
+import { CapabilityRegistryReceiver, CapabilityRegistryWriter, agyFrameworkCapabilityEntries, classifyProjection, readDoorwaySources, type CapabilityProjection } from '../core/CapabilityRegistry.js';
 import { candidateIdForRoutingKey } from '../core/conversationIdentity.js';
 import { verifyConversationBind } from '../core/conversationBindGate.js';
 import { derivedEventId } from '../core/appConversationText.js';
@@ -930,7 +930,7 @@ import { parseKnownRows, filterKnownRows } from './changeFeed.js';
 import { INITIATIVE_UPDATE_FIELDS } from '../core/InitiativeTracker.js';
 import { telegramTopicRef, topicRef } from '../messaging/shared/topicRef.js';
 import { peerFingerprintOfPlace } from '../users/peerPlaceAdmission.js';
-import { CODEX_CLI_FRAMEWORK } from '../core/frameworkFacts.js';
+import { CODEX_CLI_FRAMEWORK, ANTIGRAVITY_CLI_FRAMEWORK } from '../core/frameworkFacts.js';
 import { SUBSCRIPTION_FRAMEWORKS } from '../core/subscriptionEnums.js';
 import { effectiveFrameworkModelDefaults } from '../core/frameworkModelDefaults.js';
 import { resolveFrameworkBinaryPath } from '../core/frameworkSessionLaunch.js';
@@ -1548,6 +1548,8 @@ export interface RouteContext {
   accountFollowMePeerViews?: () => Promise<import('../core/accountFollowMeDepth.js').MachinePoolView[]>;
   /** QuotaPoller (P1.2) — per-account live quota reader. Null until wired. */
   quotaPoller: import('../core/QuotaPoller.js').QuotaPoller | null;
+  /** The hourly Antigravity usage-page reader (antigravity parity). Absent ⇒ the one server.ts registered, if any. */
+  antigravityQuotaReader?: import('../providers/adapters/antigravity-cli/quotaReader.js').AntigravityQuotaReader | null;
   /** QuotaAwareScheduler (P1.3) — account selection + swap-and-resume guarantee. */
   quotaAwareScheduler: import('../core/QuotaAwareScheduler.js').QuotaAwareScheduler | null;
   /** Local, identity-partitioned forecasts; absent/off refuses explicit manual balance. */
@@ -2592,6 +2594,16 @@ export const SUBSCRIPTION_POOL_WRITE_CAPABILITIES: Readonly<Record<string, Subsc
     'POST /subscription-pool/poll': 'readOnlyOrNonIdentity',
     'POST /subscription-pool/proactive-swap/check': 'readOnlyOrNonIdentity',
     'POST /subscription-pool/swap': 'readOnlyOrNonIdentity',
+    // Writes only a quota reading (never an identity field) — the same class as /poll.
+    'POST /subscription-pool/antigravity/quota/read': 'readOnlyOrNonIdentity',
+    // A peer's best-effort "I set a wall" notice (D37): triggers a pull, writes nothing.
+    'POST /subscription-pool/antigravity/quota/wall-notice': 'readOnlyOrNonIdentity',
+    // D66: the agent-wide Antigravity reserve (two percentages + a reason); no identity field.
+    'POST /subscription-pool/antigravity/reserve': 'readOnlyOrNonIdentity',
+    // D120: a peer holding this agent's account for ONE credit verification run asks this
+    // machine to refuse other launches on the account until the hold ends (no identity field).
+    'POST /subscription-pool/antigravity/credit-verification/hold': 'readOnlyOrNonIdentity',
+    'POST /subscription-pool/antigravity/credit-verification/release': 'readOnlyOrNonIdentity',
   });
 
 // Validation patterns for route parameters
@@ -3220,6 +3232,18 @@ export function findReservedObjectKey(value: unknown, prefix = ''): string | nul
   return null;
 }
 
+/** D60: this machine's internal-Gemini day count (Pacific), served to peers. Set by server.ts. */
+let internalGeminiDayCountSource: (() => { day: string; count: number }) | null = null;
+export function setInternalGeminiDayCountSource(fn: (() => { day: string; count: number }) | null): void {
+  internalGeminiDayCountSource = fn;
+}
+
+/** A9: the internal Gemini key's free-tier check (AiStudioTierVerifier). Set by server.ts. */
+let internalGeminiTierSource: { verify: (trigger: 'repair') => Promise<unknown>; last: () => unknown } | null = null;
+export function setInternalGeminiTierSource(src: typeof internalGeminiTierSource): void {
+  internalGeminiTierSource = src;
+}
+
 export function createRoutes(ctx: RouteContext): Router {
   const creationProvenance = new TopicCreationProvenanceStore(ctx.config.stateDir);
   /** identity-security-creation-provenance v5: one refusal notice per (A, B, reason) per 10 minutes. */
@@ -3745,7 +3769,7 @@ export function createRoutes(ctx: RouteContext): Router {
       } };
     } });
 
-  router.get('/capability-registry', (_req, res) => {
+  router.get('/capability-registry', async (_req, res) => {
     const cfg = (ctx.config as InstarConfig & { capabilityRegistry?: { enabled?: boolean } }).capabilityRegistry;
     if (!resolveDevAgentGate(cfg?.enabled, ctx.config)) return res.status(503).json({ code: 'capability-registry-dark' });
     if (!ctx.capabilityRegistry) return res.status(503).json({ code: 'capability-registry-unavailable' });
@@ -3764,6 +3788,22 @@ export function createRoutes(ctx: RouteContext): Router {
           impact: 'The read route omits local doorway evidence until a projection or receiver snapshot is available.',
         });
       }
+    }
+    // D82: this machine's Antigravity readiness (enabled, and which accounts' work homes are
+    // signed in — an existence check only, emails hashed), the D115 divisor's registry source.
+    if (projection) {
+      try {
+        const { AGY_POOL_FRAMEWORK } = await import('../providers/adapters/antigravity-cli/quotaFailover.js');
+        const { agyHomeForPurpose, agyHomeIsSignedIn } = await import('../providers/adapters/antigravity-cli/config.js');
+        const enabled = (ctx.config.enabledFrameworks ?? []).includes(AGY_POOL_FRAMEWORK);
+        const signedInEmails = enabled
+          ? (ctx.subscriptionPool?.list() ?? [])
+            .filter((a) => a.framework === AGY_POOL_FRAMEWORK && typeof a.configHome === 'string' && a.configHome && a.email && agyHomeIsSignedIn(agyHomeForPurpose(a.configHome, 'work')))
+            .map((a) => a.email as string)
+          : [];
+        const agyEntries = agyFrameworkCapabilityEntries({ machineId: projection.machineId, enabled, signedInEmails, observedAt: new Date().toISOString() });
+        projection = { ...projection, entries: [...projection.entries.filter((e) => e.capabilityKind !== 'framework'), ...agyEntries] };
+      } catch { /* @silent-fallback-ok — readiness rows are advisory; the doorway rows still serve */ }
     }
     const fallbackRows = ctx.capabilityRegistry.snapshot();
     const scanState = projection?.scanState ?? (fallbackRows.length ? 'observed' : 'never-observed');
@@ -5714,7 +5754,33 @@ export function createRoutes(ctx: RouteContext): Router {
 
       // Recent conversation — used by both the authority and the dedup detector.
       let recentMessages: import('../core/MessagingToneGate.js').ToneReviewContextMessage[] | undefined;
+      // D30 (antigravity round 7): who wrote the recent context, from the stored rows only.
+      let recentAuthorship: import('../core/textAuthorship.js').TextAuthorship | undefined;
       let recentOutbound: Array<{ text: string; timestamp: number }> = [];
+      // A17 (P15): did the SENDING session's current turn bring in outside content? Read from
+      // its own transcript (the tools it used since the last inbound message), never from the
+      // request's metadata. Unknown keeps the internal Gemini door closed for this review.
+      let turnOutsideContent: import('../core/textAuthorship.js').TurnOutsideContent = 'unknown';
+      if (options.topicId) {
+        try {
+          const sessionName = ctx.telegram?.getSessionForTopic?.(options.topicId) ?? null;
+          const session = sessionName ? ctx.sessionManager.listRunningSessions().find((s) => s.tmuxSession === sessionName) : undefined;
+          const { CLAUDE_CODE_FRAMEWORK: claudeFw } = await import('../core/frameworkFacts.js');
+          const file = session && (session.framework ?? claudeFw) === claudeFw ? findSessionTranscript(session, ctx) : null;
+          if (file) {
+            const fd = fs.openSync(file, 'r');
+            try {
+              const size = fs.fstatSync(fd).size;
+              // Bounded: the tail only (a turn longer than this reads as unknown, the safe side).
+              const len = Math.min(size, 256 * 1024);
+              const buf = Buffer.alloc(len);
+              fs.readSync(fd, buf, 0, len, size - len);
+              const { toolNamesSinceLastUserTurn, turnOutsideContentFromToolNames } = await import('../core/textAuthorship.js');
+              turnOutsideContent = turnOutsideContentFromToolNames(toolNamesSinceLastUserTurn(buf.toString('utf8')));
+            } finally { fs.closeSync(fd); }
+          }
+        } catch { turnOutsideContent = 'unknown'; /* @silent-fallback-ok — no attestation: the floor reviews it */ }
+      }
       if (options.topicId && ctx.topicMemory) {
         try {
           const rows = ctx.topicMemory.getRecentMessages(options.topicId, 10);
@@ -5722,6 +5788,10 @@ export function createRoutes(ctx: RouteContext): Router {
             role: m.fromUser ? ('user' as const) : ('agent' as const),
             text: m.text,
           }));
+          try {
+            const { authorshipOfRows } = await import('../core/textAuthorship.js');
+            recentAuthorship = authorshipOfRows(rows, ctx.telegram?.getLearningOwner?.());
+          } catch { recentAuthorship = undefined; /* @silent-fallback-ok — unknown author keeps the internal Gemini door closed */ }
           recentOutbound = rows
             .filter((m) => !m.fromUser && m.text)
             .map((m) => ({ text: m.text, timestamp: new Date(m.timestamp).getTime() }));
@@ -5889,6 +5959,8 @@ export function createRoutes(ctx: RouteContext): Router {
         ctx.messagingToneGate!.review(text, {
           channel,
           recentMessages,
+          ...(recentAuthorship ? { recentAuthorship } : {}),
+          turnOutsideContent,
           signals,
           targetStyle: ctx.config.messagingStyle,
           messageKind: options.messageKind,
@@ -6125,8 +6197,14 @@ export function createRoutes(ctx: RouteContext): Router {
         // demoting it here would silently harden a shipped, working behaviour
         // on every install where the quality seam is dark. That would be a
         // regression introduced by a safety check, which is its own bug class.
+        // A21 (D107): a provider-less agent's gate is PERMANENTLY on its floor, so demoting its
+        // nudge here would be a hold that never clears (message lost). Its nudge stays a nudge;
+        // an override with its reason is still recorded in the local decision log
+        // (logToneGateDecision below), the evidence that exists on such an agent.
+        const noProviderFloor = (result as { degradeReason?: string }).degradeReason === 'no-provider';
         if (
           result.advisory === true &&
+          !noProviderFloor &&
           RULE_DISPOSITIONS[result.rule] !== 'advisory' &&
           (!result.decisionRef || !decisionQualityRecordingLive())
         ) {
@@ -14886,7 +14964,14 @@ export function createRoutes(ctx: RouteContext): Router {
           const bound = await agentSessionPlacement.boundAnswer(name);
           if (bound) { res.status(bound.status).json(bound.body); return; }
           const blocker = travelBlocker(req.body ?? {}, req.headers as Record<string, unknown>);
-          const decide = () => decideAgentSessionPlacement({ capacities: ctx.machinePoolRegistry!.getCapacities(), selfMachineId: ctx.meshSelfId ?? null, workWeight: weight });
+          // Antigravity D59: work pinned to antigravity-cli prefers machines where it is enabled and signed in.
+          const agyReady = (framework ?? effectiveSpawnFramework) === ANTIGRAVITY_CLI_FRAMEWORK
+            ? (await import('../providers/adapters/antigravity-cli/peerReadings.js')).agyMachineReadiness({
+              selfMachineId: ctx.meshSelfId ?? null,
+              selfEnabled: (ctx.config.enabledFrameworks ?? []).includes(ANTIGRAVITY_CLI_FRAMEWORK),
+            })
+            : null;
+          const decide = () => decideAgentSessionPlacement({ capacities: ctx.machinePoolRegistry!.getCapacities(), selfMachineId: ctx.meshSelfId ?? null, workWeight: weight, frameworkReady: agyReady });
           const runningHere = resolveActiveSessionTmux(ctx.state.listSessions(), name) !== null;
           if (placement !== 'auto' || blocker || runningHere) {
             const d = decide();
@@ -25979,6 +26064,9 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
     }
     // Push trigger (§4.7) — the hook point; increment 3 sends the push.
     app.onAgentReplyAppended(key, messageId);
+    // D106 / wave 3: a delivered agent reply answers the app conversation; only now are its
+    // Antigravity-held messages deleted (server notices go through other paths and never do).
+    try { ctx.sessionManager.noteAgyConversationAnswered({ appConversationKey: key }); } catch { /* @silent-fallback-ok — kept; a later lift re-replays */ }
     res.json({ ok: true, conversationKey: key, eventId, messageId });
   });
 
@@ -45044,6 +45132,224 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
     }
   });
 
+  // ── Antigravity quota (antigravity parity; round-6 D3/D6) ─────────────────────
+  // Registered BEFORE `/subscription-pool/:id/quota` so `antigravity` is never read as an id.
+  // GET: every antigravity-cli account with its latest page reading (per model group,
+  // "unknown" kept as unknown), the last read outcome, what each lane's admission says
+  // right now, and — per model group — THIS machine's own active wall {untilMs, setAtMs}
+  // and the sum of its outstanding reservations. Other machines holding the same account
+  // read this view every 10 minutes (matched by framework + email) and take the later
+  // wall and the peers' reservations into their own admission (D3). `holdsProfile` says
+  // whether this machine holds the account's browser profile (one reader per account, D6).
+  router.get('/subscription-pool/antigravity/quota', async (_req, res) => {
+    if (!ctx.subscriptionPool) {
+      res.status(404).json({ error: 'SubscriptionPool not configured' });
+      return;
+    }
+    if (!subscriptionPoolReadable()) {
+      res.status(503).json(subscriptionPoolFailureBody());
+      return;
+    }
+    const { getActiveAntigravityQuotaReader } = await import('../providers/adapters/antigravity-cli/quotaReader.js');
+    const { antigravityQuotaGate, AGY_POOL_FRAMEWORK } = await import('../providers/adapters/antigravity-cli/quotaFailover.js');
+    const { activeAgyCliSnapshots, agyLocalBalanceReadAtMs } = await import('../providers/adapters/antigravity-cli/agyServerWiring.js');
+    // P23: adjacent run intervals are merged before they are served.
+    const agyRunIntervals = await import('../providers/adapters/antigravity-cli/runIntervals.js');
+    const reader = ctx.antigravityQuotaReader ?? getActiveAntigravityQuotaReader();
+    const gate = antigravityQuotaGate();
+    const nowMs = Date.now();
+    const last = new Map((reader?.lastResults() ?? []).map((r) => [r.accountId, r]));
+    const { agyHomeForPurpose, agyTokenPath } = await import('../providers/adapters/antigravity-cli/config.js');
+    const { agyIdentityState } = await import('../providers/adapters/antigravity-cli/admission.js');
+    // Each home's state for the Accounts row: signed in (token file EXISTS — never read,
+    // Google terms clause 6) and the identity check's verdict.
+    const homeState = (configHome: string | undefined, purpose: 'review' | 'work', email: string | undefined) => {
+      if (!configHome) return { state: 'no-home' as const };
+      try {
+        const home = agyHomeForPurpose(configHome, purpose);
+        if (!fs.existsSync(agyTokenPath(home))) return { state: 'not-signed-in' as const };
+        const id = agyIdentityState(home, email ?? null, nowMs);
+        return { state: id.state };
+      } catch {
+        return { state: 'unknown' as const }; // @silent-fallback-ok — the row says unknown, never signed in
+      }
+    };
+    const accounts = ctx.subscriptionPool.list().filter((a) => a.framework === AGY_POOL_FRAMEWORK).map((a) => {
+      const r = last.get(a.id);
+      const published = gate.publishedState(a, nowMs);
+      const refusal = gate.lastRefusal(a.id);
+      return {
+        accountId: a.id,
+        email: a.email,
+        framework: a.framework,
+        status: a.status,
+        snapshot: a.lastQuota ?? null,
+        holdsProfile: reader ? reader.holdsProfile(a) : false,
+        lastRead: r ? (r.ok ? { ok: true, at: r.measuredAt } : { ok: false, at: r.at, reason: r.reason }) : null,
+        wallUntil: (() => { const w = gate.wallUntil(a.id, nowMs); return w === null ? null : new Date(w).toISOString(); })(),
+        groups: published,
+        homes: { review: homeState(a.configHome, 'review', a.email), work: homeState(a.configHome, 'work', a.email) },
+        lastRefusal: refusal ? { at: new Date(refusal.atMs).toISOString(), lane: refusal.lane, reason: refusal.reason } : null,
+        // D64/D81/D105: this machine's agent runs on the account (live, and ended back to the
+        // oldest holder's last balance read, ≤ 7 days), so a peer can tell whether a credit
+        // drop overlapped agent work anywhere. D98: the span this machine's run history is
+        // complete for (a peer judging a drop outside it counts the gap as overlapped).
+        historyCompleteFrom: gate.historyCompleteFromMs(a.id, nowMs),
+        historyCompleteThrough: nowMs,
+        // D105: when this machine last read the account's credit balance (null = never).
+        lastBalanceReadAt: (() => { const t = agyLocalBalanceReadAtMs(a); return t === null ? null : new Date(t).toISOString(); })(),
+        recentRuns: agyRunIntervals.mergeAgyRunIntervals(gate.recentRuns(a.id, nowMs)).map((r) => ({ start: r.fromMs, ...(r.toMs !== null ? { end: r.toMs } : {}), lane: r.lane })),
+        // D63: the latest CLI /usage reading this machine took (identity-stamped), so every
+        // machine can clear a suspect page reading, not only the elected reader.
+        cliSnapshot: (() => { try { return activeAgyCliSnapshots()?.get(a.id) ?? null; } catch { return null; /* @silent-fallback-ok — none */ } })(),
+        admission: {
+          session: gate.peek(a, 'session', nowMs, { dryRun: true }),
+          job: gate.peek(a, 'job', nowMs, { dryRun: true }),
+          reviewer: gate.peek(a, 'reviewer', nowMs, { dryRun: true }),
+        },
+      };
+    });
+    // D66: the agent-wide reserve record (peers merge it). D67: this machine's own canary
+    // records (proxied on read; a peer imports a usable pass under helper C's rules).
+    const { activeAgyAgentReserveStore } = await import('../providers/adapters/antigravity-cli/agentReserve.js');
+    let canaryRecords: unknown[] = [];
+    try {
+      const { canaryRecordsForRoute } = await import('../providers/adapters/antigravity-cli/reviewCanary.js');
+      const { agyMachineStateDir } = await import('../providers/adapters/antigravity-cli/admission.js');
+      const agentId = (ctx.config as { projectName?: string }).projectName;
+      if (agentId) canaryRecords = canaryRecordsForRoute(agyMachineStateDir(agentId)).filter((r) => Date.parse(r.expiresAt) > nowMs);
+    } catch { canaryRecords = []; /* @silent-fallback-ok — no records: peers run their own canary */ }
+    // D117: this machine's AI-credit override verification records, per agy code-signature
+    // hash (proxied on read; a peer imports them only from a verified pool member, P24).
+    let creditVerification: unknown = null;
+    try {
+      const { agyCreditVerificationForRoute, agyMachineStateDir } = await import('../providers/adapters/antigravity-cli/admission.js');
+      const agentId = (ctx.config as { projectName?: string }).projectName;
+      if (agentId) creditVerification = agyCreditVerificationForRoute(agyMachineStateDir(agentId));
+    } catch { creditVerification = null; /* @silent-fallback-ok — peers keep their own records */ }
+    let creditGrantShare: unknown = null;
+    try {
+      const { readCreditGrantShare } = await import('../providers/adapters/antigravity-cli/creditVerification.js');
+      creditGrantShare = readCreditGrantShare(ctx.config.stateDir, Date.now());
+    } catch { creditGrantShare = null; /* @silent-fallback-ok — peers keep their own view */ }
+    res.json({
+      machineId: ctx.meshSelfId ?? null,
+      readerRunning: reader !== null,
+      thresholds: gate.thresholds(),
+      agentReserve: activeAgyAgentReserveStore()?.current() ?? null,
+      canaryRecords,
+      creditVerification,
+      // Should-fix 3: this machine's grant runs + today's discretionary spend, for peers.
+      creditGrantShare,
+      accounts,
+    });
+  });
+
+  // POST: read every antigravity-cli account's usage page now (the same pass the hourly timer runs).
+  router.post('/subscription-pool/antigravity/quota/read', enforceSubscriptionPoolWriteCapability('POST /subscription-pool/antigravity/quota/read'), async (_req, res) => {
+    const { getActiveAntigravityQuotaReader } = await import('../providers/adapters/antigravity-cli/quotaReader.js');
+    const reader = ctx.antigravityQuotaReader ?? getActiveAntigravityQuotaReader();
+    if (!reader) {
+      res.status(503).json({ error: 'The Antigravity quota reader is not running on this machine', code: 'antigravity-reader-off' });
+      return;
+    }
+    try {
+      // D36: joins a read in flight; a reading under 10 minutes old is returned, not re-read.
+      const results = await reader.readOnDemand();
+      res.json({
+        results: results.map((r) => r.ok
+          ? { accountId: r.accountId, ok: true, measuredAt: r.measuredAt }
+          : { accountId: r.accountId, ok: false, reason: r.reason, at: r.at }),
+      });
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? operatorError(err, res.app?.locals?.stateDir) : 'read failed' });
+    }
+  });
+
+  // D60: the internal Gemini door's count for today (Pacific), proxied on read by peers.
+  // A9: the last free-tier check of the internal Gemini key, and an on-demand re-check
+  // (the verifier throttles and runs only on the lease holder).
+  router.get('/internal-gemini/tier', (_req, res) => {
+    if (!internalGeminiTierSource) { res.status(503).json({ code: 'internal-gemini-off' }); return; }
+    res.json({ last: internalGeminiTierSource.last() ?? null });
+  });
+  router.post('/internal-gemini/verify-tier', async (_req, res) => {
+    if (!internalGeminiTierSource) { res.status(503).json({ code: 'internal-gemini-off' }); return; }
+    try { res.json({ result: await internalGeminiTierSource.verify('repair') }); }
+    catch (err) { res.status(500).json({ code: 'internal-gemini-tier-check-failed', detail: operatorError(err, res.app?.locals?.stateDir) }); }
+  });
+
+  router.get('/internal-gemini/day-count', (_req, res) => {
+    if (!internalGeminiDayCountSource) { res.status(503).json({ code: 'internal-gemini-off' }); return; }
+    try { res.json(internalGeminiDayCountSource()); } catch { res.status(503).json({ code: 'internal-gemini-unreadable' }); }
+  });
+
+  // D66: set the ONE agent-wide Antigravity reserve, with a reason (logged). Peers adopt it
+  // on their next pull (higher generation wins; a same-generation conflict keeps the stricter).
+  router.post('/subscription-pool/antigravity/reserve', enforceSubscriptionPoolWriteCapability('POST /subscription-pool/antigravity/reserve'), async (req, res) => {
+    const { activeAgyAgentReserveStore } = await import('../providers/adapters/antigravity-cli/agentReserve.js');
+    const store = activeAgyAgentReserveStore();
+    if (!store) { res.status(503).json({ error: 'Antigravity is not enabled on this machine', code: 'antigravity-off' }); return; }
+    const b = (req.body && typeof req.body === 'object' ? req.body : {}) as { minFiveHourPct?: unknown; minWeeklyPct?: unknown; reason?: unknown; reviewerModels?: unknown };
+    if (b.reviewerModels !== undefined && b.reviewerModels !== null && !(Array.isArray(b.reviewerModels) && b.reviewerModels.every((m) => typeof m === 'string'))) {
+      res.status(400).json({ error: 'reviewerModels must be a list of model names', code: 'bad-reviewer-models' }); return;
+    }
+    if (typeof b.reason !== 'string' || !b.reason.trim()) { res.status(400).json({ error: 'A reason is required', code: 'reason-required' }); return; }
+    if (typeof b.minFiveHourPct !== 'number' || typeof b.minWeeklyPct !== 'number' || !Number.isFinite(b.minFiveHourPct) || !Number.isFinite(b.minWeeklyPct)) {
+      res.status(400).json({ error: 'Two percentages are required', code: 'bad-reserve' }); return;
+    }
+    try {
+      res.json({ reserve: store.set({
+        minFiveHourPct: b.minFiveHourPct, minWeeklyPct: b.minWeeklyPct, reason: b.reason,
+        ...(b.reviewerModels !== undefined ? { reviewerModels: b.reviewerModels as string[] | null } : {}),
+      }) });
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? operatorError(err, res.app?.locals?.stateDir) : 'not saved' });
+    }
+  });
+
+  // D37: a peer set a wall on (framework, email). If this machine holds that account it pulls
+  // the peers' state at once (best effort; the 10-minute pull is the floor). The pull it starts
+  // can persist (peer readings, and the reserve merge through agyReserveStore.mergePeer), so the
+  // route is classified machine-local in the write-domain registry.
+  router.post('/subscription-pool/antigravity/quota/wall-notice', enforceSubscriptionPoolWriteCapability('POST /subscription-pool/antigravity/quota/wall-notice'), async (req, res) => {
+    const { activeAntigravityPeerReadings } = await import('../providers/adapters/antigravity-cli/peerReadings.js');
+    const { AGY_POOL_FRAMEWORK } = await import('../providers/adapters/antigravity-cli/quotaFailover.js');
+    const peers = activeAntigravityPeerReadings();
+    const body = (req.body && typeof req.body === 'object' ? req.body : {}) as { framework?: unknown; email?: unknown };
+    const pulled = peers ? peers.onWallNotice(body.framework, body.email, (email) =>
+      (ctx.subscriptionPool?.list() ?? []).some((a) => a.framework === AGY_POOL_FRAMEWORK && (a.email ?? '').trim().toLowerCase() === email)) : false;
+    res.json({ pulled });
+  });
+
+  // D122: hold / release this machine's copy of an account for another machine's credit
+  // verification run (helper C's holder handlers: the hold is written under the RUN's hold
+  // id, durable, capped at 30 minutes; the answer carries this machine's live runs).
+  const agyCreditHoldHandlers = async () => {
+    const { makeAgyCreditHoldHandlers } = await import('../providers/adapters/antigravity-cli/creditVerificationHoldRoute.js');
+    const { antigravityQuotaGate } = await import('../providers/adapters/antigravity-cli/quotaFailover.js');
+    return makeAgyCreditHoldHandlers({
+      accounts: () => ctx.subscriptionPool?.list() ?? [],
+      // Should-fix 2: gate reservations plus live Antigravity sessions/jobs on the account.
+      liveRuns: ({ id }) => {
+        let sessions = 0;
+        try {
+          sessions = ctx.sessionManager.listRunningSessions()
+            .filter((s) => (s as { framework?: string }).framework === ANTIGRAVITY_CLI_FRAMEWORK && s.subscriptionAccountId === id).length;
+        } catch { sessions = 1; /* @silent-fallback-ok — unreadable sessions count as busy */ }
+        return antigravityQuotaGate().liveRunCount(id, Date.now()) + sessions;
+      },
+    });
+  };
+  router.post('/subscription-pool/antigravity/credit-verification/hold', enforceSubscriptionPoolWriteCapability('POST /subscription-pool/antigravity/credit-verification/hold'), async (req, res) => {
+    const r = (await agyCreditHoldHandlers()).hold(req.body);
+    res.status(r.status).json(r.body);
+  });
+  router.post('/subscription-pool/antigravity/credit-verification/release', enforceSubscriptionPoolWriteCapability('POST /subscription-pool/antigravity/credit-verification/release'), async (req, res) => {
+    const r = (await agyCreditHoldHandlers()).release(req.body);
+    res.status(r.status).json(r.body);
+  });
+
   router.get('/subscription-pool/:id', (req, res) => {
     if (!ctx.subscriptionPool) {
       res.status(404).json({ error: 'SubscriptionPool not configured' });
@@ -45439,7 +45745,17 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
     // codex-cli, `~/.claude` for claude-code), so a codex credential written under a
     // `.claude-followme-*` home is invisible to the CLI that needs it.
     const safeAccountId = accountId.replace(/[^a-z0-9-]/gi, '-');
-    const configHome = path.join(os.homedir(), `${followMeConfigHomePrefix(target.framework)}${safeAccountId}`);
+    let configHome = path.join(os.homedir(), `${followMeConfigHomePrefix(target.framework)}${safeAccountId}`);
+    // Antigravity (spec §3.3/§10): a fresh agy sign-in in its own 0700, backup-excluded slot
+    // folder (`<slot>/toolless` is the agy HOME). Never a credential copy.
+    const { agyFollowMeEnrolmentPlan } = await import('../providers/adapters/antigravity-cli/followMe.js');
+    const agyPlan = agyFollowMeEnrolmentPlan(target.framework, accountId, os.homedir());
+    if (agyPlan) {
+      const { ensureAgySlotFolder, ensureSlotBackupExclusion } = await import('../providers/adapters/antigravity-cli/slotFolder.js');
+      ensureAgySlotFolder(agyPlan.slotFolder);
+      void ensureSlotBackupExclusion(agyPlan.slotFolder).catch(() => undefined);
+      configHome = agyPlan.configHome;
+    }
 
     // WS5.2 R6b — this IS the remote/cloud (follow-me) enrollment path, so use the
     // remote-aware kind selection (device-code single-code flow where supported) and
@@ -46241,8 +46557,10 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
     }
     const { followMeConfigHomePrefix } = await import('../core/resolveFollowMeEnrollTarget.js');
     const peerIds = new Set(peerViews.flatMap((v) => v.accounts.map((r) => r.accountId)));
+    const { agyFollowMeEnrolmentPlan: agyPlanFor } = await import('../providers/adapters/antigravity-cli/followMe.js');
     const taken = (id: string): boolean => !!ready.subscriptionPool.get(id) || !!ready.enrollmentWizard.getById(id) || peerIds.has(id)
-      || fs.existsSync(path.join(os.homedir(), `${followMeConfigHomePrefix(framework)}${id}`));
+      || fs.existsSync(path.join(os.homedir(), `${followMeConfigHomePrefix(framework)}${id}`))
+      || fs.existsSync(agyPlanFor(framework, id, os.homedir())?.slotFolder ?? path.join(os.homedir(), `${followMeConfigHomePrefix(framework)}${id}`));
     const accountId = deriveNewAccountId(input.kind, input.nickname, email.display, taken, () => randomBytes(2).toString('hex'));
     if (!accountId) return { status: 409, body: { error: 'Could not pick a free name for this account. Try again with a different nickname.', code: 'account-id-unavailable', retryable: true } };
     try {

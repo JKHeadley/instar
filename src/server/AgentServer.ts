@@ -381,7 +381,7 @@ import { evaluateCorrectionInstanceFix } from '../monitoring/CorrectionInstanceF
 import { BenchmarkDivergenceAnalyzer } from '../monitoring/BenchmarkDivergenceAnalyzer.js';
 import { isPeerUrlAllowedForCredentials , type PeerEndpointKind } from './peerUrlGuard.js';
 import { RoutingPriceAuthority } from '../core/routingPriceAuthority.js';
-import { MeteredSpendLedger } from '../core/MeteredSpendLedger.js';
+import { MeteredSpendLedger, setActiveMeteredSpendLedger } from '../core/MeteredSpendLedger.js';
 import { RoutingSpendCapsStore } from '../core/RoutingSpendCapsStore.js';
 import { MeteredSpendGate } from '../core/MeteredSpendGate.js';
 import { RenderedPlanStore } from '../core/RenderedPlanStore.js';
@@ -474,7 +474,7 @@ import { LlmRateGate } from '../monitoring/LlmRateGate.js';
 import { DegradationReporter } from '../monitoring/DegradationReporter.js';
 import { PlatformMediaForSession, getPlatformMediaForSession, setPlatformMediaForSession } from '../core/platformMediaForSession.js';
 import { telegramDownloadDirs } from './forwardedInboundMedia.js';
-import { CapabilityRegistryReceiver } from '../core/CapabilityRegistry.js';
+import { CapabilityRegistryReceiver, setActiveCapabilityRegistryReceiver } from '../core/CapabilityRegistry.js';
 import { sendMentorVisibleEcho, type MentorVisibleEchoOptions } from '../core/MentorVisibleEcho.js';
 import { registerBurnDetectionSubscriber } from '../monitoring/BurnDetectionSubscriber.js';
 import { NativeModuleHealer } from '../memory/NativeModuleHealer.js';
@@ -3801,6 +3801,7 @@ export class AgentServer {
                 }
               },
             });
+            setActiveMeteredSpendLedger(this.meteredSpendLedger);
             this.routingSpendCapsStore = new RoutingSpendCapsStore({
               stateDir: options.config.stateDir,
               // The RESERVED cap-gate probe door is a known keyRef/door so the
@@ -3899,6 +3900,7 @@ export class AgentServer {
             // and no metered admission is possible anywhere.
             console.error('[instar] routing-spend MONEY layer init FAILED (fail-closed — money routes 503):', err);
             this.meteredSpendLedger = null;
+            setActiveMeteredSpendLedger(null);
             this.routingSpendCapsStore = null;
             this.meteredSpendGate = null;
             this.spendPlanStore = null;
@@ -6922,7 +6924,7 @@ export class AgentServer {
       windowLifecycleNow: options.windowLifecycleNow,
       windowRunLivenessAuthority,
       windowRunCadenceExecutor,
-      capabilityRegistry: new CapabilityRegistryReceiver(),
+      capabilityRegistry: (() => { const r = new CapabilityRegistryReceiver(); setActiveCapabilityRegistryReceiver(r); return r; })(),
       config: options.config,
       sessionManager: options.sessionManager,
       terminateSessionAuthority: options.terminateSessionAuthority,

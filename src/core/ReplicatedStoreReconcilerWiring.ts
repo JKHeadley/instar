@@ -78,6 +78,7 @@ export const RECONCILER_ALLOWLIST: Readonly<Record<string, string>> = Object.fre
   intentReceipts: 'written only by the server User Intent Alignment store (IntentStore) for coverage-only intake receipts on the accepting machine; no CLI path; rotate after the coverage retention window by design',
   ownedRepo: 'written only by the server owned-repository registry tick (OwnedRepoRegistry, docs/specs/no-data-loss-on-machine-death.md §1); no CLI path; latest record per (machine, repository), re-emitted on any change',
   telegramTopicNames: 'written only by the server Telegram adapter hook and peer ingest (TelegramTopicNameStore, docs/specs/topic-name-replication.md); no CLI path; immutable name rows keyed by event id, carried once per machine, drained with backoff',
+  antigravitySettings: 'written only by the server Antigravity reserve route and the one-time config seed (AgyAgentReserveStore, antigravity-ai-pro-lane D114); no CLI path; one agent-wide record, newest generation wins',
   projectMomentum: 'written only by the server Project Momentum routes and its wait-check service (ProjectMomentumRecords, docs/specs/project-momentum-registry-additions.md §1); no CLI path; immutable event records plus a fenced current-state record',
   sessionTranscripts: 'written only by the server transcript checkpoint tick and peer ingest (transcriptCheckpoints.ts, docs/specs/native-conversation-any-machine-access.md §3f); no CLI path; dark by default',
 });
