@@ -6,7 +6,7 @@
  * that reproduces the measured agy 1.5.21 shapes (tests/helpers/fakeAgy.ts).
  */
 
-import { describe, it, expect, afterAll, afterEach, vi } from 'vitest';
+import { describe, it, expect, beforeAll, afterAll, afterEach, vi } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -25,6 +25,7 @@ import {
   type CrossModelDetectionResult,
 } from '../../src/core/crossModelReviewer.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
+import { getHostSpawnSemaphore, _resetHostSpawnSemaphoreForTest } from '../../src/core/hostSpawnSemaphore.js';
 import { makeSignedInAgyHome, setFakeAgyControl, writeFakeAgy } from '../helpers/fakeAgy.js';
 import { AntigravityQuotaGate, quotaStatePathForHome } from '../../src/providers/adapters/antigravity-cli/quotaFailover.js';
 import type { SubscriptionAccount } from '../../src/core/SubscriptionPool.js';
@@ -39,7 +40,24 @@ import {
 } from '../../src/providers/adapters/antigravity-cli/admission.js';
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-reviewer-test-'));
-afterAll(() => SafeFsExecutor.safeRmSync(root, { recursive: true, force: true, operation: 'agy-reviewer-test-cleanup' }));
+const slotHome = path.join(root, 'spawn-cap-home');
+
+beforeAll(() => {
+  // Keep the real semaphore and its behavior, using a private holders file.
+  const homedir = vi.spyOn(os, 'homedir').mockReturnValue(slotHome);
+  try {
+    _resetHostSpawnSemaphoreForTest();
+    expect(getHostSpawnSemaphore().status().holdersPath)
+      .toBe(path.join(slotHome, '.instar', 'host-spawn-holders.json'));
+  } finally {
+    homedir.mockRestore();
+  }
+});
+
+afterAll(() => {
+  _resetHostSpawnSemaphoreForTest();
+  SafeFsExecutor.safeRmSync(root, { recursive: true, force: true, operation: 'agy-reviewer-test-cleanup' });
+});
 const bin = writeFakeAgy(root);
 /**
  * D74: review runs carry no INSTAR_* variables, so the stand-in agy is steered by
