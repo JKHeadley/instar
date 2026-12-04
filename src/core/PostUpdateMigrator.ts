@@ -1,4 +1,5 @@
 import { installedSafeMergePath } from './installedSafeMerge.js';
+import { EXACT_READ_TOOL_NAMES } from '../data/effect-kinds.js';
 import { SQL_COMMAND_CONTEXT_CHECK } from './sqlCommandContext.js';
 import { ANTIGRAVITY_CLI_FRAMEWORK, type AntigravityCliFramework } from './frameworkFacts.js';
 // Governed by (docs/STANDARDS-REGISTRY.md cites this file as enforcement of):
@@ -25448,6 +25449,7 @@ process.stdin.on('end', async () => {
   try {
     const input = JSON.parse(data);
     const toolName = input.tool_name || '';
+    const exactReadToolNames = new Set(${JSON.stringify([...EXACT_READ_TOOL_NAMES])});
 
     // Only intercept MCP tools (external service calls)
     if (!toolName.startsWith('mcp__')) {
@@ -25525,7 +25527,11 @@ process.stdin.on('end', async () => {
     const writePrefix = /^(send|create|post|write|add|insert|new|compose|publish)/;
     const modifyPrefix = /^(update|modify|edit|patch|rename|move|change|set|toggle|enable|disable)/;
     let mutability = 'modify';
-    if (deletePrefix.test(action) || deletePrefix.test(mutationName)) {
+    if (exactReadToolNames.has(toolName)) {
+      // Generated from EXACT_READ_TOOL_NAMES (src/data/effect-kinds.ts) and checked first, in the
+      // same order as deriveEffect: exact raw names only.
+      mutability = 'read';
+    } else if (deletePrefix.test(action) || deletePrefix.test(mutationName)) {
       mutability = 'delete';
     } else if (writePrefix.test(action) || writePrefix.test(mutationName)) {
       mutability = 'write';
