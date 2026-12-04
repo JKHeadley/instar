@@ -1,0 +1,135 @@
+{
+  "ts": "2026-11-29T00:16:50.924Z",
+  "slug": "project-momentum-s2-writes",
+  "headCommit": "63accb4bc0d8b4f7b700b3eabfe30c403fbc27e4",
+  "suggestedTier": 2,
+  "declaredTier": 2,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "new capability: new route (router.<verb>() added"
+  ],
+  "belowFloor": false,
+  "files": 5,
+  "loc": 226,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/core/ChiefOfStaffLoop.ts",
+      "src/core/ProjectMomentumSessionBinding.ts",
+      "src/core/WriteDomainRegistry.ts",
+      "src/server/projectMomentumWriteRoutes.ts",
+      "src/server/routes.ts"
+    ],
+    "addedLines": 225,
+    "deletedLines": 1
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Authentication on a new write path (session bind token), dark behind projectMomentum.enabled.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-11-29T00-12-49-312Z-project-momentum-s2-writes-1f0e470b.json",
+      "hash": "704d82ff120c93195d0fadcd78a538686444817a",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/project-momentum-s2-writes.md",
+      "hash": "6ba05a60c13e340b0ce5789c63771abf5c672d19",
+      "stagedHash": "6ba05a60c13e340b0ce5789c63771abf5c672d19"
+    },
+    "spec": {
+      "path": "docs/specs/project-momentum-registry-additions.md",
+      "hash": "803201f69250ede66cbdf33bcd0c49fe2a3da8c9",
+      "stagedHash": "803201f69250ede66cbdf33bcd0c49fe2a3da8c9",
+      "staged": true,
+      "convergenceReport": {
+        "path": "docs/specs/reports/project-momentum-registry-additions-convergence.md",
+        "stagedHash": "ed4a2ab93a4b220d9b484dc64aa0911a3bdd46da"
+      }
+    },
+    "template": "a33b7e354c2b936bb350305efddc4de1f6e1d658",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 449
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 1051
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 346
+      },
+      "4. Signal vs authority compliance": {
+        "present": true,
+        "chars": 325
+      },
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 11
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 518
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 151
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 262
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 146
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 1660
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/core/ChiefOfStaffLoop.ts",
+        "added": 11,
+        "deleted": 0,
+        "baseBlob": "735a476795e03b86a940c6528e0a35fb409a326c",
+        "stagedBlob": "0c6c07ba5801549ca64ef1b8af0e7efd2adb82c0"
+      },
+      {
+        "path": "src/core/ProjectMomentumSessionBinding.ts",
+        "added": 51,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "544624e3612f795df026aa75cc597c52723ebbf1"
+      },
+      {
+        "path": "src/core/WriteDomainRegistry.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "45918c02098d6398a24ead77fcce6b71293f4842",
+        "stagedBlob": "bdcfcc865f4f8ae97b4d17e36797aa8ac9edc471"
+      },
+      {
+        "path": "src/server/projectMomentumWriteRoutes.ts",
+        "added": 129,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "92b2afa9597e33479327b7f921130160d36fc371"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 33,
+        "deleted": 0,
+        "baseBlob": "e958aff138b9b9d118265f4390a374dcb1f96f85",
+        "stagedBlob": "b4e9ee40ecc1a5a62408c2796613f7009841c66b"
+      }
+    ]
+  }
+}

@@ -107,7 +107,7 @@ describe('buildTopicProfileOptions (§3.1)', () => {
 
   it('inventory = enabledFrameworks ∩ supported (all supported when unset)', () => {
     const r = makeResolver(makeStore(), {});
-    expect(opts(r).doors.map(d => d.framework)).toEqual(['claude-code', 'codex-cli', 'gemini-cli', 'pi-cli', 'grok-build']);
+    expect(opts(r).doors.map(d => d.framework)).toEqual(['claude-code', 'codex-cli', 'gemini-cli', 'pi-cli', 'grok-build', 'antigravity-cli']);
     const narrowed = opts(r, { enabledFrameworks: () => ['codex-cli', 'claude-code', 'not-a-door'] });
     expect(narrowed.doors.map(d => d.framework)).toEqual(['claude-code', 'codex-cli']);
   });

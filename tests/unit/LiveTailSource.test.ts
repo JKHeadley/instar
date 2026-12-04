@@ -412,3 +412,76 @@ describe('server-boot wiring: stale-standby signal (source-shape pin)', () => {
     expect(block).toContain("feature: 'LiveTail.standbyFreshness'");
   });
 });
+
+describe('LiveTailSource — one pass at a time (guard 4)', () => {
+  function gated(content: Record<string, string>) {
+    let release!: () => void;
+    let gate = new Promise<void>((r) => { release = r; });
+    let inFlight = 0; let maxInFlight = 0;
+    const sent: Array<{ topic: string; seq: number }> = [];
+    const broadcast = async (f: { topic: string; seq: number }) => {
+      inFlight++; maxInFlight = Math.max(maxInFlight, inFlight);
+      await gate;
+      sent.push({ topic: f.topic, seq: f.seq });
+      inFlight--;
+      return true;
+    };
+    const src = makeSource(content, broadcast);
+    return { src, sent, max: () => maxInFlight, open: () => { release(); gate = Promise.resolve(); } };
+  }
+
+  it('a cadence tick that finds a pass running is skipped, not stacked', async () => {
+    const h = gated({ a: 'one', b: 'two' });
+    const first = h.src.pushTick();
+    // The pass is now blocked on its first send; two more ticks fire meanwhile.
+    expect(await h.src.pushTick()).toBe(0);
+    expect(await h.src.pushTick()).toBe(0);
+    expect(h.src.skippedTickCount()).toBe(2);
+    h.open();
+    expect(await first).toBe(2);
+    expect(h.max()).toBe(1);
+    expect(h.sent).toEqual([{ topic: 'a', seq: 1 }, { topic: 'b', seq: 1 }]);
+    // Once the pass is over, the next tick runs normally.
+    expect(await h.src.pushTick()).toBe(0); // nothing new
+    expect(h.src.skippedTickCount()).toBe(2);
+  });
+
+  it('a forced handoff pass waits for the running pass, then runs; never two at once, sequences intact', async () => {
+    const content: Record<string, string> = { a: 'one' };
+    const h = gated(content);
+    const tick = h.src.pushTick();
+    content.a = 'one two';
+    const handoff = h.src.flushAll({ force: true });
+    h.open();
+    await tick;
+    const outcomes = await handoff;
+    expect(h.max()).toBe(1);
+    expect(h.sent).toEqual([{ topic: 'a', seq: 1 }, { topic: 'a', seq: 2 }]);
+    expect(outcomes[0]).toMatchObject({ topic: 'a', seq: 2 });
+  });
+
+  it('a FORCED tick (the handoff path) is never skipped: it waits, then sends its final copy', async () => {
+    const content: Record<string, string> = { a: 'one' };
+    const h = gated(content);
+    const tick = h.src.pushTick();
+    content.a = 'one two';
+    const forced = h.src.pushTick({ force: true });
+    h.open();
+    await tick;
+    expect(await forced).toBe(1);
+    expect(h.max()).toBe(1);
+    expect(h.sent).toEqual([{ topic: 'a', seq: 1 }, { topic: 'a', seq: 2 }]);
+    expect(h.src.skippedTickCount()).toBe(0);
+  });
+
+  it('a pass that throws clears the guard, so the next tick runs', async () => {
+    const src = new LiveTailSource({
+      getTopicContent: () => { throw new Error('history unreadable'); },
+      activeTopics: () => ['a'],
+      transport: { broadcast: async () => true },
+    });
+    await expect(src.pushTick()).rejects.toThrow('history unreadable');
+    await expect(src.pushTick()).rejects.toThrow('history unreadable');
+    expect(src.skippedTickCount()).toBe(0);
+  });
+});

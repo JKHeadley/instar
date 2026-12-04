@@ -1,0 +1,116 @@
+{
+  "ts": "2026-12-03T06:54:55.112Z",
+  "slug": "needs-you-replay-route",
+  "headCommit": "278b097de93c997ad360a035e1b582e62b2d2457",
+  "suggestedTier": 2,
+  "declaredTier": 2,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "new capability: new route (router.<verb>() added"
+  ],
+  "belowFloor": false,
+  "files": 2,
+  "loc": 215,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/server/needsRoutes.ts",
+      "src/server/routes.ts"
+    ],
+    "addedLines": 201,
+    "deletedLines": 14
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Adds a bearer-only read-only replay route on the owner-admission gate's code path, built from the converged spec's section 9; it gates nothing.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-03T06-52-59-586Z-needs-you-replay-route-c4ce278b.json",
+      "hash": "612f74e57a445fe4f87c5fc2610aa9ce2a739954",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/needs-you-replay-route.md",
+      "hash": "1380c41aff669e0e4a7596021f275fcbc3132b12",
+      "stagedHash": "1380c41aff669e0e4a7596021f275fcbc3132b12"
+    },
+    "spec": {
+      "path": "docs/specs/needs-you-owner-source-adapters.md",
+      "hash": "573166cdfa0adfaba263fb36dc20bcc317f239b4",
+      "stagedHash": "573166cdfa0adfaba263fb36dc20bcc317f239b4",
+      "staged": false,
+      "convergenceReport": {
+        "path": "docs/specs/reports/needs-you-owner-source-adapters-convergence.md",
+        "stagedHash": "76ff91c90e57720bb3e74b7a06a0b1f649c1ec99"
+      }
+    },
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 161
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 165
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 228
+      },
+      "4. Signal vs authority compliance": {
+        "present": true,
+        "chars": 127
+      },
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": {
+        "present": true,
+        "chars": 333
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 78
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 251
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 70
+      },
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 126
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 97
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 796
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/server/needsRoutes.ts",
+        "added": 196,
+        "deleted": 12,
+        "baseBlob": "4a51449069f818a57bfd938730b7095be5b55149",
+        "stagedBlob": "2a8d532aaf0fa509c15904324f01640383589d76"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 5,
+        "deleted": 2,
+        "baseBlob": "148c6ebcac185006dc2f65de93e90e0ed27daab0",
+        "stagedBlob": "3a78119a59b6980d7e88865bd2285dbc154275dd"
+      }
+    ]
+  }
+}

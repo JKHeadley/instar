@@ -73,6 +73,7 @@ describe('bias-to-action wiring-integrity', () => {
       message: {
         message_id: Math.floor(Math.random() * 1e6),
         from: { id: OPERATOR_UID, first_name: 'Op', username: 'op' },
+        chat: { id: -100123, type: 'supergroup' },
         date: Math.floor(Date.now() / 1000),
         message_thread_id: TOPIC,
         text: 'you have my preapproval',

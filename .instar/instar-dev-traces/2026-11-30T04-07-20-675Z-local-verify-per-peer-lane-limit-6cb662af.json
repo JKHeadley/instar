@@ -1,0 +1,27 @@
+{
+  "version": 2,
+  "slug": "local-verify-per-peer-lane-limit",
+  "sessionId": "unknown",
+  "timestamp": "2026-11-30T04:07:20.675Z",
+  "artifactPath": "upgrades/side-effects/local-verify-per-peer-lane-limit.md",
+  "artifactSha256": "33dd72d3ddfc7d94cfd22ee91ab535043f524bc3c9bdf51cd3c30763e2172900",
+  "specPath": "docs/specs/local-verify-per-peer-lane-limit.md",
+  "coveredFiles": [
+    "docs/specs/local-verify-per-peer-lane-limit.eli16.md",
+    "docs/specs/local-verify-per-peer-lane-limit.md",
+    "docs/specs/verify-peer-takes-work-when-busy.eli16.md",
+    "src/commands/server.ts",
+    "src/core/machineLoadReport.ts",
+    "src/localVerify/LocalVerifyService.ts",
+    "src/localVerify/peer.ts",
+    "tests/unit/local-verify-peer-deadline-scale.test.ts",
+    "tests/unit/localVerify/peerVerifier.test.ts",
+    "tests/unit/localVerify/peerWorksThroughRestart.test.ts",
+    "upgrades/side-effects/local-verify-per-peer-lane-limit.md"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "Changes which verify offers go ahead and how long a peer attempt is held (decision points on the shared test line); converged spec with codex cross-model read; reversible by removing deadlineScale from a peer entry or reverting",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

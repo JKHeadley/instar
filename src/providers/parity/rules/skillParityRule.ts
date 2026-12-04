@@ -45,6 +45,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import yaml from 'js-yaml';
 import type { IntelligenceFramework } from '../../../core/intelligenceProviderFactory.js';
+import { ANTIGRAVITY_CLI_FRAMEWORK } from '../../../core/frameworkFacts.js';
 import type {
   ParityRule,
   ParityMismatch,
@@ -686,6 +687,8 @@ const FRAMEWORK_RENDERERS: Record<IntelligenceFramework, FrameworkRenderer> = {
   // the same Phase E track as pi's). Keeps the compiler-forced Record total
   // without overclaiming a grok-native rendering.
   'grok-build': codexCliRenderer,
+  // antigravity-cli: same non-Claude shared-layout rationale as gemini/pi/grok.
+  [ANTIGRAVITY_CLI_FRAMEWORK]: codexCliRenderer,
 };
 
 // ─── The exported ParityRule ───────────────────────────────────────────

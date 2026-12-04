@@ -12,6 +12,7 @@
 import type { DecisionProvenanceBlock } from './decisionQualityTypes.js';
 import type { AnomalyDecl } from '../scheduler/jobScriptProtocol.js';
 import type { IntelligenceFramework } from './intelligenceProviderFactory.js';
+import type { AntigravityCliFramework } from './frameworkFacts.js';
 
 // ── Provider Credentials ────────────────────────────────────────────
 
@@ -146,7 +147,7 @@ export interface Session {
   /** The AI framework/engine powering this session. Carried so the dashboard
    *  renders engine-aware (a Codex session must not display as a Claude one).
    *  Populated at spawn from the resolved framework; undefined on legacy records. */
-  framework?: 'claude-code' | 'codex-cli' | 'gemini-cli' | 'pi-cli' | 'grok-build';
+  framework?: 'claude-code' | 'codex-cli' | 'gemini-cli' | 'pi-cli' | 'grok-build' | AntigravityCliFramework;
   /** EVO-008: the tool list this session was CONFINED to (no bypass flag; dontAsk +
    *  --tools). Set by SessionManager only after the final launch argv passed the whole
    *  confinement contract on a Claude lane; unset on every other launch and on old records. */
@@ -344,7 +345,7 @@ export interface SessionManagerConfig {
    * without re-running detection. Missing keys mean that framework
    * isn't installed.
    */
-  frameworkBinaryPaths?: { 'claude-code'?: string; 'codex-cli'?: string; 'gemini-cli'?: string; 'pi-cli'?: string; 'grok-build'?: string };
+  frameworkBinaryPaths?: { 'claude-code'?: string; 'codex-cli'?: string; 'gemini-cli'?: string; 'pi-cli'?: string; 'grok-build'?: string } & Partial<Record<AntigravityCliFramework, string>>;
   /**
    * Per-framework default model override. Lets the agent's
    * `instar.config.json` choose a specific Codex / Claude model id
@@ -353,7 +354,7 @@ export interface SessionManagerConfig {
    * raw model ids. Missing keys fall back to each builder's hardcoded
    * subscription-safe default.
    */
-  frameworkDefaultModels?: { 'claude-code'?: string; 'codex-cli'?: string; 'gemini-cli'?: string; 'pi-cli'?: string; 'grok-build'?: string };
+  frameworkDefaultModels?: { 'claude-code'?: string; 'codex-cli'?: string; 'gemini-cli'?: string; 'pi-cli'?: string; 'grok-build'?: string } & Partial<Record<AntigravityCliFramework, string>>;
   /**
    * grok-build interactive step-3 opt-in (grok-build spec §7): DISTINCT
    * from enabledFrameworks (the reviewer/registration lever) so a
@@ -368,7 +369,7 @@ export interface SessionManagerConfig {
    * slice because SessionManager's grok interactive gate reads it here —
    * the slice is all SessionManager receives).
    */
-  enabledFrameworks?: ('claude-code' | 'codex-cli' | 'gemini-cli' | 'pi-cli' | 'grok-build')[];
+  enabledFrameworks?: ('claude-code' | 'codex-cli' | 'gemini-cli' | 'pi-cli' | 'grok-build' | AntigravityCliFramework)[];
   /**
    * pi-cli only (PI-HARNESS-INTEGRATION-SPEC §4.3): explicit opt-in for
    * Anthropic-routed pi model patterns. Sourced from `.instar/config.json`
@@ -414,7 +415,7 @@ export interface SessionManagerConfig {
    * EVERY path — scheduled jobs AND user messages. Before this
    * field existed, spawnInteractiveSession hardcoded 'claude-code',
    * so messaging a Codex-only agent spawned a Claude session. */
-  framework?: 'claude-code' | 'codex-cli' | 'gemini-cli' | 'pi-cli' | 'grok-build';
+  framework?: 'claude-code' | 'codex-cli' | 'gemini-cli' | 'pi-cli' | 'grok-build' | AntigravityCliFramework;
   /**
    * Dynamic MCP Lifecycle (DYNAMIC-MCP-LIFECYCLE-SPEC). When enabled, a
    * claude-code interactive session launches with a lean MCP subset
@@ -1409,6 +1410,15 @@ export interface IntelligenceOptions {
      */
     lane?: 'interactive' | 'background';
     /**
+     * WHO WROTE THE TEXT (antigravity round-7 D30). Set ONLY by callsite CODE, and only when
+     * every byte of people's or model text in the prompt was written by the verified owner
+     * ('owner'), by this agent itself — its own drafts and its own summaries ('agent') — or by
+     * both ('owner-and-agent'). Text from anyone else (members, third parties, peer agents,
+     * inbound email, web or page content, terminal/tool output) means the field is left unset.
+     * Read by the internal Gemini door, which accepts only such text. Omitted = unknown author.
+     */
+    authorship?: 'owner' | 'agent' | 'owner-and-agent';
+    /**
      * Job-cost attribution (docs/specs/job-cost-reduction.md §9.1): set ONLY by a
      * call made FOR a scheduled job (anomaly narrator, triage referee, backup check,
      * supervision pass). Recorded on the feature-metrics row so GET /jobs/cost can
@@ -1718,6 +1728,8 @@ export interface FeedbackConfig {
   version?: string;
   /** Shared secret for HMAC-SHA256 request signing. Generated during init. */
   sharedSecret?: string;
+  /** A throwaway agent (temp folder, recorded expiry, .instar/test-deploys/) keeps feedback off unless this is true. */
+  allowOnThrowawayAgent?: boolean;
 }
 
 export interface UpdateInfo {
@@ -2652,6 +2664,10 @@ export interface MachineCapacity {
   seamlessnessFlags?: {
     /** document-decisions §6: this build reads the decision row kinds (advertised whatever the documents switch says). */
     documentsDecisionRows?: boolean;
+    /** work-front-doors §3.1: this build verifies Chief of Staff tree import receipts (`cos-tree-import`) in the
+     *  conversation graph. A build capability, advertised whatever the import switch says; the importer runs only
+     *  when every other graph member advertises it (older builds refuse such receipts). */
+    conversationGraphImportAuthority?: boolean;
     /** member-browser-any-computer §5: this build reads the computer-* team-log rows (advertised whatever the switches say). Sticky on peers while unreachable. */
     teamLogComputerRows?: boolean;
     /** member-browser-any-computer §3.6: this machine's own document address (its named tunnel origin), display only. */
@@ -2947,6 +2963,10 @@ export interface MultiMachineConfig {
      * enablement alone does not expose even an opt-in read API. */
     readEnabled?: boolean;
     correctionsEnabled?: boolean;
+    /** work-front-doors §3.1: import Chief of Staff tree placements into the graph (import tier). Absent = live on a
+     *  development agent, off on the fleet; even when on it waits until every graph member runs a build that
+     *  verifies import receipts. */
+    cosTreeImport?: boolean;
     /** Machine ids to sign when the graph is first created. Absent means every paired machine. Has no effect afterwards. */
     genesisMembers?: string[];
     storage?: { enabled: boolean; /** Resource budget only; per-record/proof wire caps remain fixed. Default 32 MiB. */ stagingDiskQuotaBytes?: number };
@@ -3132,6 +3152,15 @@ export interface MultiMachineConfig {
    * live flip is gated on the Phase-4 two-host proof + B2/B5 live).
    */
   pollFollowsLease?: { enabled?: boolean; dryRun?: boolean };
+  /**
+   * lease-lapse-deferred-role-restart — after a pure self-lapse with no other holder, defer the role
+   * restart within a bounded paused-time budget. Dev-gated: omitted means live on a development
+   * agent and dark on the fleet; an explicit false restores the shipped path byte for byte. Read at
+   * every deferral decision and re-check.
+   */
+  deferRoleRestartOnSelfLapse?: boolean;
+  /** Paused-time budget per lapse episode, ms (default 300000, clamped to [240000, 900000]); read at boot. */
+  deferredRoleRestartGraceMs?: number;
   /**
    * B1 — explicit operator poll override (LOCAL config floor above the lease
    * intent). 'force-mute' = never poll (Phase-0 telegramPolling:false also maps
@@ -3922,6 +3951,8 @@ export interface InstarConfig {
     enabled?: boolean;
     /** Enables the read-only project binding batch preview. Defaults off. */
     bindingBatchPreview?: boolean;
+    /** Project roster daily record (docs/specs/project-roster-shadow-inventory.md). Signal only; read live. Defaults off. */
+    rosterInventoryJournal?: boolean;
     displayName?: string;
     tickMinutes?: number;
     defaultCadenceHours?: number;
@@ -4263,7 +4294,7 @@ export interface InstarConfig {
    * Maintenance jobs config (docs/specs/DOORWAY-MODEL-KNOWLEDGE-REGISTRY-SPEC.md §D6).
    * `doorwayScan` tunes the recurring doorway-scan job. NOTE `enabled` is DELIBERATELY
    * omitted from the seeded defaults and default-absent: whether the scan RUNS is governed
-   * by the job-manifest `enabled` flag (seeded false); `maintenance.doorwayScan.enabled` is a
+   * by the job-manifest `enabled` flag (seeded true); `maintenance.doorwayScan.enabled` is a
    * master kill-switch with DENY-WINS semantics (the scan runs iff the job manifest is enabled
    * AND `config.enabled !== false`). A seeded `false` would make `false !== false` false and
    * permanently block the scan even after the job is enabled — the round-2/round-5 bug — so the
@@ -4335,6 +4366,8 @@ export interface InstarConfig {
        * `maxStoreBytes` (default 20 GiB, read live) is the agent-wide admission cap.
        */
       media?: { enabled?: boolean; maxStoreBytes?: number };
+      /** Owner-only local App attachment browse. Requires an explicit opt-in and native media. */
+      attachmentBrowse?: { enabled?: boolean };
       /**
        * Unread counts, read reports and the app badge (docs/specs/mobile-unread-messages.md).
        * `enabled` omitted ⇒ true wherever native conversations are on; `false` turns unread off alone. Read live.
@@ -4524,7 +4557,7 @@ export interface InstarConfig {
    * Lets you flip a single topic to Codex without changing the whole
    * agent's framework.
    */
-  topicFrameworks?: Record<string, 'claude-code' | 'codex-cli' | 'gemini-cli' | 'pi-cli' | 'grok-build'>;
+  topicFrameworks?: Record<string, 'claude-code' | 'codex-cli' | 'gemini-cli' | 'pi-cli' | 'grok-build' | AntigravityCliFramework>;
   /**
    * Topic Profile — per-topic model / thinking-mode / framework pins
    * (docs/specs/TOPIC-PROFILE-SPEC.md §12.5). The conversational surface
@@ -4559,7 +4592,7 @@ export interface InstarConfig {
      */
     defaults?: Record<string, { model?: string; thinkingMode?: string; effort?: string }>;
     /** Config-owned defaults for the Telegram issues group; operator pins still win. */
-    groupDefaults?: { issues?: { framework?: 'claude-code' | 'codex-cli' | 'gemini-cli' | 'pi-cli' | 'grok-build'; model?: string } };
+    groupDefaults?: { issues?: { framework?: 'claude-code' | 'codex-cli' | 'gemini-cli' | 'pi-cli' | 'grok-build' | AntigravityCliFramework; model?: string } };
   };
   /**
    * Playwright Profile Registry (docs/specs/playwright-profile-registry.md).
@@ -5163,7 +5196,7 @@ export interface InstarConfig {
    * `enabledFrameworks`; this is the persisted, operator-settable
    * source of truth the migrator reads.)
    */
-  enabledFrameworks?: ('claude-code' | 'codex-cli' | 'gemini-cli' | 'pi-cli' | 'grok-build')[];
+  enabledFrameworks?: ('claude-code' | 'codex-cli' | 'gemini-cli' | 'pi-cli' | 'grok-build' | AntigravityCliFramework)[];
   /** Job scheduler config */
   scheduler: JobSchedulerConfig;
   /**
@@ -8352,6 +8385,8 @@ export interface MonitoringConfig {
     enabled?: boolean;
     dryRun?: boolean;
     generalObservation?: boolean;
+    /** CMT-2205: share of turns observed while dryRun (0..1, default 0.25); ignored once dryRun is off. */
+    generalObservationSampleRate?: number;
     maxAuditBytes?: number;
     maxCorpusBytes?: number;
     maxQueued?: number;

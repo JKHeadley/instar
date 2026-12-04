@@ -44,6 +44,7 @@ import { fileURLToPath } from 'node:url';
 import { detectTmuxPath } from '../../src/core/Config.js';
 import { MachineIdentityManager } from '../../src/core/MachineIdentity.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
+import { routeEngineClisToFixtures, type FixtureEngineClis } from '../helpers/fixtureEngineClis.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const CLI = path.join(ROOT, 'dist', 'cli.js');
@@ -80,6 +81,9 @@ describeMaybe('E2E: job launch record lifecycle (real CLI boot)', () => {
   let temporary: string;
   let project: string;
   let argvLog: string;
+  let paneClaude: string;
+  let clis: FixtureEngineClis | undefined;
+  let childEnv: NodeJS.ProcessEnv = {};
   let child: ChildProcess | undefined;
   let output = '';
   let base = '';
@@ -107,6 +111,7 @@ describeMaybe('E2E: job launch record lifecycle (real CLI boot)', () => {
     // Mock claude: answers --version like the real CLI, logs every launch argv, then stays up
     // (so no completion row lands while the version patch is being compared).
     argvLog = path.join(temporary, 'mock-claude-argv.log');
+    paneClaude = path.join(temporary, 'pane-claude.txt');
     const claudePath = path.join(temporary, 'bin', 'claude');
     fs.mkdirSync(path.dirname(claudePath), { recursive: true });
     fs.writeFileSync(claudePath, `#!/bin/bash
@@ -123,6 +128,8 @@ fi
 # slots for two minutes (it did: the trigger below answered 'queued', #4106 on 2026-11-29 and
 # another PR on 2026-11-27, three tests failing together) nor adds a second --effort to the log.
 case "\${INSTAR_JOB_SLUG:-}" in ''|${JSON.stringify(SLUG)}|${JSON.stringify(GUARD_SLUG)}) ;; *) exit 0 ;; esac
+# What the job's own tmux pane resolves (a one-shot call started by the server is not in a pane).
+if [ -n "\${TMUX:-}" ] && [ "\${INSTAR_JOB_SLUG:-}" = ${JSON.stringify(SLUG)} ]; then { command -v claude; command -v security; } > ${JSON.stringify(paneClaude)}; fi
 printf '%s\\n' "--launch--" "$@" >> ${JSON.stringify(argvLog)}
 echo "Mock Claude session started"
 sleep 120
@@ -151,7 +158,7 @@ sleep 120
       secrets: { forceFileKey: true }, developmentAgent: false,
       threadline: { relayEnabled: false, spawn: { drainEnabled: false } },
       scheduler: { enabled: true, maxParallelJobs: 2, jobsFile: path.join(stateDir, 'jobs.json'), allowOnThrowawayAgent: true }, // a temp-dir agent is a throwaway; the scheduler refuses jobs there without this
-      messaging: [], tunnel: { enabled: false }, updates: { autoApply: false }, feedback: { enabled: false }, telemetry: { enabled: false },
+      memoryPrivacy: { enabled: false }, messaging: [], tunnel: { enabled: false }, updates: { autoApply: false }, feedback: { enabled: false }, telemetry: { enabled: false },
       sessions: { framework: 'claude-code', tmuxPath, claudePath, frameworkBinaryPaths: { 'claude-code': claudePath }, maxSessions: 2, completionPatterns: ['Session ended'] },
       enabledFrameworks: ['claude-code'],
       multiMachine: { meshTransport: { enabled: false, tailscaleEnabled: false } },
@@ -170,6 +177,13 @@ sleep 120
     env.INSTAR_TEST_JOB_LAUNCH_VERSION_PROBE_SCALE = '5';
     env.INSTAR_TEST_REGISTRY_DIR = path.join(temporary, 'registry');
     env.npm_config_cache = path.join(temporary, 'npm-cache');
+    // The child is a test process too: mark it, and give it its own HOME.
+    env.VITEST = 'true';
+    env.HOME = path.join(temporary, 'home');
+    fs.mkdirSync(env.HOME, { recursive: true });
+    // No real engine CLI from the server or its panes, whichever way the code looks one up.
+    clis = routeEngineClisToFixtures(env, temporary);
+    childEnv = env;
     child = spawn(process.execPath, [CLI, 'server', 'start', '--foreground', '--no-telegram', '--dir', project], { cwd: project, env, stdio: ['ignore', 'pipe', 'pipe'] });
     child.stdout!.on('data', (c) => { output += String(c); });
     child.stderr!.on('data', (c) => { output += String(c); });
@@ -187,12 +201,9 @@ sleep 120
       for (let i = 0; i < 60 && child.exitCode === null; i++) await pause(100);
       if (child.exitCode === null) child.kill('SIGKILL');
     }
-    try {
-      const sessions = execFileSync(tmuxPath!, ['list-sessions', '-F', '#{session_name}'], { encoding: 'utf-8' }).trim();
-      for (const s of sessions.split('\n').filter(Boolean)) {
-        if (s.includes(SLUG)) { try { execFileSync(tmuxPath!, ['kill-session', '-t', `=${s}`]); } catch { /* gone */ } }
-      }
-    } catch { /* no tmux server */ }
+    // By socket, so it can never reach the machine's own tmux server.
+    if (clis) { try { execFileSync(tmuxPath!, ['-S', clis.tmuxSocket, 'kill-server'], { env: childEnv, stdio: 'ignore', timeout: 10_000 }); } catch { /* no tmux server */ } }
+    if (clis) SafeFsExecutor.safeRmSync(clis.tmuxDir, { recursive: true, force: true, operation: 'tests/e2e/job-launch-lifecycle.test.ts:cleanup-tmux' });
     if (temporary) SafeFsExecutor.safeRmSync(temporary, { recursive: true, force: true, operation: 'tests/e2e/job-launch-lifecycle.test.ts:cleanup' });
   }, 30_000);
 
@@ -258,6 +269,10 @@ sleep 120
     const at = argv.flatMap((a, i) => (a === '--effort' ? [i] : []));
     expect(at, `mock claude was not launched with exactly one --effort; argv log:\n${log}`).toHaveLength(1);
     expect(argv[at[0] + 1], `--effort carried the wrong level; argv log:\n${log}`).toBe('low');
+    // Written by the mock before its argv line, from the job's own pane: the pane resolves the
+    // stand-ins, not this machine's CLI or keychain tool.
+    expect(fs.existsSync(paneClaude), 'the job did not run in a tmux pane').toBe(true);
+    expect(fs.readFileSync(paneClaude, 'utf-8')).toBe(`${clis!.standIn('claude')}\n${clis!.standIn('security')}\n`);
   }, 20_000);
 
   it('the CLI version lands on the row; the row differs from before ONLY in launch.cliVersion', async () => {
@@ -295,7 +310,7 @@ sleep 120
     // machine another call lands in that log (2026-11-16, PR 3227: two launch lines, neither the
     // guard job's), which failed this test on a correct product.
     let sessions = '';
-    try { sessions = execFileSync(tmuxPath!, ['list-sessions', '-F', '#{session_name}'], { encoding: 'utf-8' }); } catch { /* no tmux server: no session either */ }
+    try { sessions = execFileSync(tmuxPath!, ['-S', clis!.tmuxSocket, 'list-sessions', '-F', '#{session_name}'], { encoding: 'utf-8', env: childEnv }); } catch { /* no tmux server: no session either */ }
     expect(sessions.split('\n').filter((name) => name.includes(GUARD_SLUG)), 'a refused job must not start a session').toEqual([]);
   }, 30_000);
 });
