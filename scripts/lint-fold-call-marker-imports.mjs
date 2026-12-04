@@ -8,10 +8,16 @@
  * `markFoldCall` routes a Claude call through the pool-login resolver and the locked-down launch
  * (no tools, no setting sources, hooks off). The marker is a module-private Symbol, so a caller
  * cannot forge it by name; this lint closes the other door, importing the function itself. Exactly
- * these files may import `markFoldCall` or read `foldCallKind`/`isFoldCall`:
+ * these five files may import `markFoldCall` or read `foldCallKind`/`isFoldCall`:
  *
  *   - src/monitoring/foldAudit.ts, foldProbe.ts, foldGrade.ts  — the three call sites
  *   - src/core/ClaudeCliIntelligenceProvider.ts                 — reads the marker to launch
+ *   - src/core/internalCallLogin.ts                             — defines them
+ *
+ * The check is per file, not per line, so every import shape is caught: a multi-line import, a
+ * dynamic `await import(...)` destructure, a namespace import (`import * as x` then `x.markFoldCall`)
+ * and a re-export. A file is flagged when it references the internalCallLogin module in any of
+ * those ways AND names a marker identifier anywhere; each naming line is reported.
  *
  * Any other import under src/ or scripts/ is a widening the spec reserves for its own step (§8),
  * and must come with a spec change, not a code change. Tests are exempt. A line carrying the
@@ -34,7 +40,9 @@ export const ALLOWED_IMPORTERS = new Set([
   path.join('src', 'core', 'internalCallLogin.ts'),
 ]);
 
-const MARKER_IMPORT = /import\s*(?:type\s*)?\{[^}]*\b(?:markFoldCall|foldCallKind|isFoldCall)\b[^}]*\}\s*from\s*['"][^'"]*internalCallLogin(?:\.js)?['"]/;
+// Any static import, re-export, dynamic import() or require() of the internalCallLogin module.
+const MODULE_REF = /(?:\bfrom\s*|\bimport\s*\(\s*|\brequire\s*\(\s*)['"][^'"]*internalCallLogin(?:\.[cm]?[jt]s)?['"]/;
+const MARKER_NAME = /\b(?:markFoldCall|foldCallKind|isFoldCall)\b/;
 const DEFERRED = /\/\/\s*internal-login:\s*deferred\(CMT-[A-Za-z0-9-]+\)/;
 
 function walk(dir, out = []) {
@@ -52,14 +60,19 @@ function walk(dir, out = []) {
   return out;
 }
 
-/** Pure, for tests: the offending import lines in one file's text. */
+/**
+ * Pure, for tests: the offending lines in one file's text. A file that references the
+ * internalCallLogin module and names a marker identifier is flagged at each naming line; a naming
+ * line carrying the deferred marker is a tracked exception.
+ */
 export function scanText(relPath, text) {
   if (ALLOWED_IMPORTERS.has(relPath)) return [];
+  if (!MODULE_REF.test(text)) return [];
   const hits = [];
   const lines = text.split('\n');
   for (let i = 0; i < lines.length; i += 1) {
     const line = lines[i];
-    if (MARKER_IMPORT.test(line) && !DEFERRED.test(line)) hits.push({ line: i + 1, text: line.trim().slice(0, 160) });
+    if (MARKER_NAME.test(line) && !DEFERRED.test(line)) hits.push({ line: i + 1, text: line.trim().slice(0, 160) });
   }
   return hits;
 }

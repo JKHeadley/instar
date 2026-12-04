@@ -133,6 +133,8 @@ Concerns raised on the first pass, and how each was resolved before the trace:
 - A refusal before any child was recorded as an LLM `error` row for the fold feature. **Fixed:** recorded as `shed` before `release()`; an account-scoped usage limit (a child ran) stays `error`. Unit test added.
 - Minors: one in-flight pool-scope read per peer and the spec's `not-supported` label added (integration test added); the ladder plan now states the spec's graduation rule. `router-pool` stays a typed readback source the widening (§8) will write; recorded, not changed.
 
+**Tooling review (Chief-routed, 21:19 3 Dec):** **Reviewer:** echo-gemini-support, read-only on head 221c44d6e9 (21:22 3 Dec). **Concur** on the real-CLI gate test and its skip (it skips only when no `claude` program is found; a present but broken program runs and fails; positive controls stop a vacuous pass). **Concern** on the marker lint: it checked one line at a time, so a multi-line import, a dynamic `await import()` destructure, a namespace import and a re-export got past it. **Fixed:** the lint is now per file: a file that references the internalCallLogin module in any of those ways and names `markFoldCall`, `foldCallKind` or `isFoldCall` is flagged at each naming line, keeping the tracked deferred exception; a new unit test covers all four shapes plus the clean cases, and the tree stays clean. The header nit (five allowed files, not four) is fixed. Sent back to the reviewer to re-read.
+
 ---
 
 ## Evidence pointers
