@@ -9,7 +9,7 @@
  * test per the Testing Integrity Spec.
  */
 
-import { describe, it, expect, beforeAll, afterAll } from 'vitest';
+import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -39,6 +39,7 @@ describe('E2E: Messaging lifecycle', () => {
     // ── Phase 1: Simulate project initialization ──────────
     projectDir = fs.mkdtempSync(path.join(os.tmpdir(), 'instar-msg-e2e-'));
     stateDir = path.join(projectDir, '.instar');
+    vi.stubEnv('INSTAR_TEST_REGISTRY_DIR', path.join(projectDir, 'registry'));
 
     // Create directory structure (what init creates)
     const dirs = [
@@ -111,9 +112,13 @@ describe('E2E: Messaging lifecycle', () => {
   });
 
   afterAll(async () => {
-    await server.stop();
-    await messageStore.destroy();
-    SafeFsExecutor.safeRmSync(projectDir, { recursive: true, force: true, operation: 'tests/e2e/messaging-lifecycle.test.ts:116' });
+    try {
+      await server.stop();
+      await messageStore.destroy();
+      SafeFsExecutor.safeRmSync(projectDir, { recursive: true, force: true, operation: 'messaging-lifecycle:fixture-cleanup' });
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 
   // ── Phase 1 Tests: "Feature is alive" ──────────────────────────
@@ -124,7 +129,7 @@ describe('E2E: Messaging lifecycle', () => {
       .set('Authorization', `Bearer ${AUTH_TOKEN}`)
       .send({
         from: { agent: 'e2e-agent', session: 'test', machine: 'e2e-machine' },
-        to: { agent: 'other', session: 'best', machine: 'local' },
+        to: { agent: 'e2e-agent', session: 'best', machine: 'local' },
         type: 'info',
         priority: 'low',
         subject: 'E2E alive test',
@@ -152,12 +157,14 @@ describe('E2E: Messaging lifecycle', () => {
       .set('Authorization', `Bearer ${AUTH_TOKEN}`)
       .send({
         from: { agent: 'e2e-agent', session: 'test', machine: 'e2e-machine' },
-        to: { agent: 'other', session: 'best', machine: 'local' },
+        to: { agent: 'e2e-agent', session: 'best', machine: 'local' },
         type: 'query',
         priority: 'medium',
         subject: 'E2E ack test',
         body: 'Testing ack lifecycle',
       });
+
+    expect(sendRes.status).toBe(201);
 
     // Simulate delivery
     await messageStore.updateDelivery(sendRes.body.messageId, {
@@ -262,7 +269,7 @@ describe('E2E: Messaging lifecycle', () => {
       .set('Authorization', `Bearer ${AUTH_TOKEN}`)
       .send({
         from: { agent: 'e2e-agent', session: 'wiring', machine: 'e2e-machine' },
-        to: { agent: 'other', session: 'best', machine: 'local' },
+        to: { agent: 'e2e-agent', session: 'best', machine: 'local' },
         type: 'wellness',
         priority: 'low',
         subject: 'Wiring check',
@@ -279,12 +286,14 @@ describe('E2E: Messaging lifecycle', () => {
       .set('Authorization', `Bearer ${AUTH_TOKEN}`)
       .send({
         from: { agent: 'e2e-agent', session: 'disk', machine: 'e2e-machine' },
-        to: { agent: 'other', session: 'best', machine: 'local' },
+        to: { agent: 'e2e-agent', session: 'best', machine: 'local' },
         type: 'info',
         priority: 'low',
         subject: 'Disk persistence test',
         body: 'Verifying file on disk',
       });
+
+    expect(sendRes.status).toBe(201);
 
     const filePath = path.join(
       stateDir, 'messages', 'store', `${sendRes.body.messageId}.json`,
