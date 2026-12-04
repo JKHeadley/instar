@@ -15,7 +15,7 @@ A real GPT 6.2 Astra review ran in all six rounds through the agent's Codex logi
 
 ## ELI10 Overview
 
-Project Momentum already notices when a project stops moving. This part checks something harder: whether a busy project is moving toward what its owner actually asked for. On 28 Nov two of Echo's projects were busy all day and still drifted, mostly doing errands for other projects that never shipped, and Justin had to spot it himself.
+Project Momentum already notices when a project stops moving. This part checks something harder: whether a busy project is moving toward what its owner actually asked for. On 28 Nov two of Echo's projects were busy all day and still drifted, mostly doing errands for other projects that never shipped, and the owner had to spot it themselves.
 
 Today only Echo has this check, as a set of private scripts. This slice builds it into the Instar server for every agent. Each evening it compares every project's work against the owner's own words, quoted exactly. It asks two questions: what did the project finish, and where did its time go. Three short checks during the day catch drift sooner. It tells whoever asked for the side work, not just the drifting project, but only when the message really asked for that work.
 
@@ -35,8 +35,8 @@ The evening results feed Momentum's priority suggestions through the same files 
 
 ## Experience fit
 
-- **Goal and source.** On 26 Nov the owner called Project Alignment "a fundamental role that all Instar agents could benefit from" and asked for a daily review ("It needs to be daily at least", 149884). On 27 Nov he asked for the re-grounding check "every few hours" (150685), and on 28 and 29 Nov for "robust infrastructure that keeps all projects aligned" (150818, 151429).
-- **Ordinary journey.** At 21:00 the review reads every eligible project's purpose record, shipped work and direction evidence. It writes a verdict per project and publishes one folder that Momentum reads. In dispatch mode it sends a fixed-template brief to a drifting or not-started project, and to whoever asked for the side work. The owner gets one informational document. Cards reach him only for proposed closes, merges and changes to plans he approved.
+- **Goal and source.** On 26 Nov the owner called Project Alignment "a fundamental role that all Instar agents could benefit from" and asked for a daily review ("It needs to be daily at least", 149884). On 27 Nov they asked for the re-grounding check "every few hours" (150685), and on 28 and 29 Nov for "robust infrastructure that keeps all projects aligned" (150818, 151429).
+- **Ordinary journey.** At 21:00 the review reads every eligible project's purpose record, shipped work and direction evidence. It writes a verdict per project and publishes one folder that Momentum reads. In dispatch mode it sends a fixed-template brief to a drifting or not-started project, and to whoever asked for the side work. The owner gets one informational document. Cards reach them only for proposed closes, merges and changes to plans they approved.
 - **Contrasting cases checked.**
   - A busy day of errands that never shipped: `drifted`, not "nothing delivered".
   - A late on-purpose ship after a morning of errands: `partly`.

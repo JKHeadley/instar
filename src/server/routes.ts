@@ -23980,7 +23980,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
       // waiting-on-you-links §2: the link to the message just sent, so a later reminder can carry it.
       const messageLink = askTelegramLink(topicId, sendResult?.messageId);
       // S11 §5: the server stamps purposeReplyOf on the stored record of this outgoing reply (metadata only; after the send).
-      stampPurposeReply('telegram-reply', `telegram:${topicId}`, ctx.telegram?.getSessionForTopic(topicId) ?? null, sendResult?.messageId, req.body?.purposeReplyOf ?? metadata?.purposeReplyOf);
+      stampPurposeReply('telegram-reply', `telegram:${topicId}`, ctx.telegram?.getSessionForTopic?.(topicId) ?? null, sendResult?.messageId, req.body?.purposeReplyOf ?? metadata?.purposeReplyOf);
       res.json({ ok: true, topicId, messageId: sendResult?.messageId, destinationStoreConfirmed, ...(messageLink ? { messageLink } : {}) });
     } catch (err) {
       // The send failed → release the in-flight reservation so the legitimate

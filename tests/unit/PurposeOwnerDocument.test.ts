@@ -18,14 +18,14 @@ function result(key: string, verdict: string, over: Partial<PurposeProjectResult
   };
 }
 const titles: Record<string, string> = { [A]: 'Scaling the Test Line', [B]: 'Private Work' };
-const base = { ownersFor: () => ['justin'], mayRead: (_o: string, acc: unknown) => (acc as { kind?: string }).kind === 'all-bearers', titleOf: (k: string) => titles[k] ?? null };
+const base = { ownersFor: () => ['owner-1'], mayRead: (_o: string, acc: unknown) => (acc as { kind?: string }).kind === 'all-bearers', titleOf: (k: string) => titles[k] ?? null };
 
 describe('S11 owner document (§10)', () => {
   it('S11 case 47: a report never includes a project its reader has no share for, nor anything from a source they cannot read', () => {
-    const doc = buildOwnerDocument({ ...base, owner: 'teammate', ownersFor: (k) => (k === A ? ['justin', 'teammate'] : ['justin']), slot, results: [result(A, 'aligned'), result(B, 'drifted')], entries: [], slotVerdicts: [] })!;
+    const doc = buildOwnerDocument({ ...base, owner: 'teammate', ownersFor: (k) => (k === A ? ['owner-1', 'teammate'] : ['owner-1']), slot, results: [result(A, 'aligned'), result(B, 'drifted')], entries: [], slotVerdicts: [] })!;
     expect(doc.markdown).toContain('Scaling the Test Line');
     expect(doc.markdown).not.toContain('Private Work');
-    const hidden = buildOwnerDocument({ ...base, owner: 'justin', slot, results: [result(B, 'drifted', {}, PRIVATE)], entries: [], slotVerdicts: [] });
+    const hidden = buildOwnerDocument({ ...base, owner: 'owner-1', slot, results: [result(B, 'drifted', {}, PRIVATE)], entries: [], slotVerdicts: [] });
     expect(hidden).toBeNull(); // no placeholder, no date, no count
   });
 
@@ -47,21 +47,21 @@ describe('S11 owner document (§10)', () => {
     const cut = rec('momentum-state', 'momentum:agent', { kind: 'cutover', mode: 'builtin', at: '2026-12-01T00:00:00Z', lastDailySlot: 'daily-20261130' });
     published.length = 0;
     await ext.afterSlot!({ ...ctx, entries: [cut] }, slot, [result(A, 'aligned')]);
-    expect(published[0].owner).toBe('justin');
+    expect(published[0].owner).toBe('owner-1');
     expect(notices[0]).toMatch(/purpose review is ready: 1 project on purpose, 0 drifting/);
     expect(pairedRunActive([cut])).toBe(false);
   });
 
   it('S11 case 11 (document half): a day where every project is couldn\'t-check says so and that yesterday is still read', () => {
     const v = { conversationKey: A, slotId: slot.slotId, verdict: 'couldnt-check', access: OPEN };
-    const doc = buildOwnerDocument({ ...base, owner: 'justin', slot, results: [], entries: [], slotVerdicts: [v] })!;
+    const doc = buildOwnerDocument({ ...base, owner: 'owner-1', slot, results: [], entries: [], slotVerdicts: [v] })!;
     expect(doc.markdown).toContain('could not judge any project');
     expect(doc.markdown).toContain('more than 36 hours old');
   });
 
   it('S11 case 35 (document half): a routed requester finding names the Chief of Staff', () => {
     const items = [{ ref: 'm1', kind: 'in-progress' as const, source: 'message' as const, class: 'side-quest' as const, requestedBy: 'chief-of-staff' }];
-    const doc = buildOwnerDocument({ ...base, owner: 'justin', slot, results: [result(A, 'drifted', { items, held: ['drifted'] })], entries: [], slotVerdicts: [] })!;
+    const doc = buildOwnerDocument({ ...base, owner: 'owner-1', slot, results: [result(A, 'drifted', { items, held: ['drifted'] })], entries: [], slotVerdicts: [] })!;
     expect(doc.markdown).toContain('Requests from the Chief of Staff pulled this project off its purpose');
   });
 
@@ -74,7 +74,7 @@ describe('S11 owner document (§10)', () => {
     const prev = rec('purpose-verdict', A, { conversationKey: A, slotId: 'daily-20261128', verdict: 'aligned', items: [], access: OPEN });
     const r = result(A, 'drifted', { items: [{ ref: 'm', kind: 'in-progress', source: 'message', class: 'side-quest' }] });
     (r.evidence.coverage as { unattributed: number[] }).unattributed = [4120];
-    const md = buildOwnerDocument({ ...base, owner: 'justin', slot, results: [r], entries: [prev], slotVerdicts: [] })!.markdown;
+    const md = buildOwnerDocument({ ...base, owner: 'owner-1', slot, results: [r], entries: [prev], slotVerdicts: [] })!.markdown;
     expect(md).toContain('This is worse than yesterday.');
     expect(md).toContain('1 merged change in this period could not be credited to any project.');
   });
@@ -90,7 +90,7 @@ describe('S11 owner document (§10)', () => {
       { ref: 'm2', kind: 'in-progress' as const, source: 'message' as const, class: 'side-quest' as const, requestedBy: 'chief-of-staff' },
     ];
     const prev = rec('purpose-verdict', A, { conversationKey: A, slotId: 'daily-20261128', verdict: 'aligned', items: [], access: OPEN });
-    const doc = (held: string[]) => buildOwnerDocument({ ...base, owner: 'justin', slot, results: [result(A, 'partly', { items, held })], entries: [prev], slotVerdicts: [] })!.markdown;
+    const doc = (held: string[]) => buildOwnerDocument({ ...base, owner: 'owner-1', slot, results: [result(A, 'partly', { items, held })], entries: [prev], slotVerdicts: [] })!.markdown;
     const unknown = doc(['drifted-unconfirmed', 'partly', 'commitments-unknown']);
     expect(unknown).not.toContain('pulled this project off its purpose');
     expect(unknown).not.toContain('This is worse than yesterday.');

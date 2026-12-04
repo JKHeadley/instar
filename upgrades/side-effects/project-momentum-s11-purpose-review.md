@@ -1,5 +1,15 @@
 # Side-Effects Review — Project Momentum slice S11 (the daily purpose review, built in for every agent)
 
+## December 4 repair addendum
+
+The replacement pull request adds a narrow correction to the Telegram reply route: a successful send now tolerates an adapter that does not implement the optional topic-session lookup. The old call could throw after delivery and return HTTP 500, which invited a duplicate retry. The repair changes only the lookup to an optional method call; when the method is absent, the purpose metadata stamp receives `null` and the reply still returns success. The Mini reproduced the original failure twice and passed the corrected integration file three times. Its full four-file patch passed the reply tests (3/3) and owner-document unit tests (8/8) on the Mini at 03:04 PT.
+
+**Over-block:** None identified; the route adds no refusal. **Under-block:** Other optional metadata lookups may still fail if they call absent methods; this repair covers the observed Telegram path only. **Layer and authority:** The route remains responsible for accepting a delivered reply, while the purpose-review stamp is advisory metadata. This keeps a missing optional lookup from gaining authority over delivery. **Interactions:** No new storage, migration, or multi-machine message is added. **Rollback:** If the lookup affects an adapter unexpectedly, replace it with another guarded form that preserves a successful reply response; revert the fix only alongside an alternate repair, because a bare revert restores the observed HTTP 500. The public ELI16 and convergence report replace owner-identifying words, and the corresponding test fixture uses a generic owner id. Two architecture pages and the CLI reference explain the shipped components. The local Docs Coverage check measured 55% class coverage against a 55% floor and 60% command coverage against a 60% floor; the merged tree must still be checked before publication.
+
+The December 4 independent reviewer concurred with the four-file runtime, fixture, and privacy repair. A separate read found and resolved three documentation wording issues and one rollback wording issue, then concurred with the documentation and this addendum.
+
+**Change class:** `Change class: capability — ladder: entry: projectMomentum.purposeReview`. The pull request introduces the daily purpose review behind its dark rollout flag. This follow-up changes one runtime line plus documentation and a fixture; the approved design had six review rounds, and this repair has one independent code review and one focused Mini run on the complete fix so far.
+
 **Version / slug:** `project-momentum-s11-purpose-review`
 **Date:** `2026-11-29`
 **Author:** `echo (Project Momentum session)`
