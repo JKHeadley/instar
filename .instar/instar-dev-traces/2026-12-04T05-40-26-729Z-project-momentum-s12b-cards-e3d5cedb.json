@@ -1,0 +1,20 @@
+{
+  "version": 2,
+  "slug": "project-momentum-s12b-cards",
+  "sessionId": "5d88aeb1-52e1-4fdc-bbb7-2fae7bf080ca",
+  "timestamp": "2026-12-04T05:40:26.729Z",
+  "artifactPath": "upgrades/side-effects/project-momentum-s12b-cards.md",
+  "artifactSha256": "766082efc07de5e53dcb59163015016dc3307426b0548209c513fd534c204c14",
+  "specPath": "docs/specs/project-momentum-s12-states.md",
+  "coveredFiles": [
+    "site/src/content/docs/architecture/project-momentum.md",
+    "site/src/content/docs/features/project-momentum-wait-states.md",
+    "src/core/MomentumWaitStates.ts",
+    "upgrades/side-effects/project-momentum-s12b-cards.md"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "Preserve the owner-wait slice review tier for its documentation and audit-scope correction.",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

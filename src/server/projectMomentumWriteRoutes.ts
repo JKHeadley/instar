@@ -20,7 +20,7 @@ import crypto from 'node:crypto';
 import type { Request, Response, Router } from 'express';
 import {
   validateNodeRevision,
-  validateWait,
+  validateSessionWait,
   momentumRecordKey,
   buildMomentumRecordData,
   MomentumValidationError,
@@ -46,6 +46,8 @@ export interface ProjectMomentumWriteDeps {
   /** Store the project's environment allowlist (variable names only), machine-local, mode 0600. */
   setEnvAllowlist?: (conversationKey: string, names: string[]) => void;
   now?: () => number;
+  /** The S12b version gate (every pool machine advertises `stateSync.projectMomentumS12b`); a session's `resource` evidence needs it. Absent: closed. */
+  s12GateOpen?: () => boolean;
 }
 
 const MAX_BODY_BYTES = 32 * 1024;
@@ -143,7 +145,8 @@ export function mountProjectMomentumWriteRoutes(router: Router, deps: ProjectMom
         body = n as unknown as Record<string, unknown>;
         recordKey = momentumRecordKey('milestone-node', bound.conversationKey, [n.nodeId, crypto.randomUUID()]);
       } else {
-        const w = validateWait(withKey);
+        // s12 §3: `resource` evidence only while every pool machine is on the S12b build (absent gate: closed).
+        const w = validateSessionWait(withKey, { s12GateOpen: () => deps.s12GateOpen?.() === true });
         body = w as unknown as Record<string, unknown>;
         recordKey = momentumRecordKey('momentum-wait', bound.conversationKey, [w.waitId, crypto.randomUUID()]);
       }
