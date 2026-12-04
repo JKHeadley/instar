@@ -11,6 +11,7 @@ review-convergence: "2026-11-22T10:30:29.208Z"
 review-iterations: 1
 review-completed-at: "2026-11-22T10:30:29.208Z"
 review-report: "docs/specs/reports/approval-request-delivery-convergence.md"
+related-work-review-sha256: 449c5f826560ce8f09f84cbdc5f26187d3fc85cf82ce553209fafed513a44947
 cross-model-review: "codex-cli:gpt-6.2-astra"
 single-run-completable: true
 frontloaded-decisions: 9
@@ -112,6 +113,172 @@ HTTP integration uses the real local operations route with real trust store/runt
 - **dark-window:** No new dark flag or timed waiting window. Build stays draft through required verification; no live deployment claim from build tests.
 
 - **ladder:** not applicable: existing always-on trust approval path, no new flag
+
+## Amendment, 3 December 2026: rebuilt on current main
+
+Chief of Staff 97f33cbd (2026-12-03 06:01) asked for two additions to this pull request: undeliverable requests neither count nor hold a place, and each request records the session that raised it. Main had moved since the build (#3660 app-first delivery, #3700 namespaced reads, #3979 connector approvals, #4027 exact lookup reads), so the branch is merged with main and this section records what changed.
+
+- **Exact read contract: superseded by main.** Main's verb rules (#3700) classify `mcp__codex_apps__github__fetch_pr` and `mcp__codex_apps__github_fetch_pr` as reads, and `create_pr`, `delete_pr`, `fetch__pr`, `fetch_pr_delete` as modifications (checked by evaluating main's `deriveEffect` on 2026-12-03). The raw-name table entry, `exactReadToolNames`, the generated-hook read fast path and the fallback read list are dropped; the fallback keeps main's empty list. With the server unreachable, the hook therefore refuses this read like any other call; the write refusal is unchanged. The flattened single-underscore name is a read on main, not a collision; the collision example in the tests is `github__fetch_pr_delete`.
+- **Undeliverable requests neither count nor hold a place.** On main a device-route request counted as delivered by rule (`adapter === 'device'`), so on a machine whose app delivery is in setup (a paired phone that has not turned approvals on) requests no device could show filled the three-request allowance for a week (observed on the Studio, 30 Nov to 3 Dec). Now a device request counts toward the allowance only while an accepted device can show it, and it never takes one of the chat requests' undelivered places. Device requests nothing can show yet have their own bound of the same size (three), so they are never unlimited; the next one is refused with the setup step named. Duplicate raises of the same change still fold into one request, and each request expires as before.
+- **The recheck applies at the gate only.** `proposeForAdmission` (used by the operations gate's ask) rechecks the actual current surfaces; `propose` keeps main's answers for its other callers (the app setup flow, `POST /trust/requests`, the board-policy ask). At the gate, a request in setup state is therefore a plain refusal that keeps main's setup instruction as its reason, not a wait: the owner cannot approve it until they turn approvals on. The request stays saved and appears in the app once they do. A device answer is claimed only for a device-route request.
+- **The raising session is recorded.** The operations route passes the session name its caller sent to `admit`, which passes it to `propose`. After the request record is durable, the service writes a separate `request-origin` record `{ requestId, raisedBy, at }`. It is a separate record type, never a field on the request, because a reader treats a record carrying an unknown field as absent for permission (store reader rule): a field would make every new request invisible to an older machine in the same pool. An older reader ignores the unknown record type, as it does `request-carrier`. `raisedBy` is a label the calling session supplied, never proof of who asked, and it gates nothing. A failed origin write is logged and changes nothing about the request or its delivery. The store answers `requestOrigin(requestId)` for whoever needs it; no surface changes in this pull request.
+- **Unchanged:** the presentation rule (only a live request with a current actual approval surface is a wait), the refusal trace, the dispatch-not-recorded refusal, the owner-identity checks, the guarded sends, and the rule that the route output carries no request id or code.
+
+| Decision | Classification and basis | Choice |
+|---|---|---|
+| Where the raising session is stored | invariant; basis: irreversible-consequence; evidence: the store reader rule makes a record with an unknown field absent for permission on older builds | Separate `request-origin` record; the request record is unchanged |
+| Raising session as authority | invariant; basis: enumerable-domain; evidence: the session name is caller-supplied | Label only; gates nothing |
+
+## Related work
+
+```related-work-json
+{
+  "observedAt": "2026-12-04T06:29:34Z",
+  "paths": [
+    "src/core/trustJourney/AccountPathService.ts",
+    "src/core/trustJourney/approvalPresentation.ts",
+    "src/core/trustJourney/TrustJourneyRuntime.ts",
+    "src/core/trustJourney/TrustJourneyStore.ts",
+    "src/core/PostUpdateMigrator.ts",
+    "src/server/routes.ts"
+  ],
+  "keywords": [
+    "approval",
+    "approval-request",
+    "delivery",
+    "trust-journey",
+    "AccountPathService"
+  ],
+  "semanticScope": "Where an agent's approval request is delivered to the owner, how open requests are counted against the per-session allowance, and what a waiting session is told.",
+  "mergedLookbackHours": 72,
+  "sources": {
+    "open-projects": {
+      "coverage": "checked",
+      "evidence": "Native project registry (GET /projects, 2 entries) and the One Decision Card project file read 2026-12-04 06:30Z; this change is that project's Tier 1 row 2.",
+      "locator": "evidence:.instar/state/handoffs/card-standard-audit/PROJECT.md",
+      "matchCount": 1,
+      "matches": [
+        {
+          "ref": "One Decision Card project, Tier 1 row 2 (asks that never reach the owner are repaired)",
+          "decision": "extend",
+          "reason": "This pull request is the delivery repair that row names; it is built and tracked inside that project."
+        }
+      ]
+    },
+    "open-specs": {
+      "coverage": "checked",
+      "evidence": "git grep over docs/specs at main 967c0f10 for approval-request, approval request delivery, undelivered approval and AccountPathService.",
+      "locator": "repo:docs/specs",
+      "matchCount": 4,
+      "matches": [
+        {
+          "ref": "repo:docs/specs/app-first-owner-approvals.md",
+          "decision": "reuse",
+          "reason": "Defines the app-first approval surface; this change reuses it as the place a request counts as deliverable and adds no second surface."
+        },
+        {
+          "ref": "repo:docs/specs/app-trust-approval.md",
+          "decision": "reuse",
+          "reason": "Defines the trust-journey approval flow whose request counting this change corrects; its records and routes are reused unchanged."
+        },
+        {
+          "ref": "repo:docs/specs/agent-work-cards-default.md",
+          "decision": "set-aside",
+          "reason": "Covers which Work Board cards start by themselves, not how an approval request reaches the owner."
+        },
+        {
+          "ref": "repo:docs/specs/parallel-activity-coherence.md",
+          "decision": "set-aside",
+          "reason": "Mentions approvals only as parallel activity to report; it does not deliver or count requests."
+        }
+      ]
+    },
+    "open-prs": {
+      "coverage": "checked",
+      "evidence": "gh pr list --state open --limit 400 by title (approval) and by changed files under src/core/trustJourney; read 2026-12-04 06:30Z.",
+      "locator": "https://github.com/JKHeadley/instar/pulls",
+      "matchCount": 8,
+      "matches": [
+        {
+          "ref": "https://github.com/JKHeadley/instar/pull/4224",
+          "decision": "set-aside",
+          "reason": "Same project; binds a board-policy trust request to the cards shown. It touches the same trust-journey files but not delivery or counting; whichever merges second rebases."
+        },
+        {
+          "ref": "https://github.com/JKHeadley/instar/pull/3879",
+          "decision": "set-aside",
+          "reason": "Phone-only first approver enrollment (dark). It creates the approver phone this change treats as a delivery surface, but changes no counting; independent merge, second rebases."
+        },
+        {
+          "ref": "https://github.com/JKHeadley/instar/pull/3615",
+          "decision": "set-aside",
+          "reason": "SEC-163 adds an owner approval for public exposure through the existing request path; no overlap with deliverability or the allowance; second to merge rebases."
+        },
+        {
+          "ref": "https://github.com/JKHeadley/instar/pull/4198",
+          "decision": "set-aside",
+          "reason": "Keeps pairing approvals through relay interruptions; pairing, not trust-request delivery."
+        },
+        {
+          "ref": "https://github.com/JKHeadley/instar/pull/3809",
+          "decision": "set-aside",
+          "reason": "Signed owner approval slips for the Work Board (dark); a separate approval record, not request delivery."
+        },
+        {
+          "ref": "https://github.com/JKHeadley/instar/pull/4191",
+          "decision": "set-aside",
+          "reason": "Restores conversation groups after a sync reset; touches the trust store only for that, not approvals."
+        },
+        {
+          "ref": "https://github.com/JKHeadley/instar/pull/3869",
+          "decision": "set-aside",
+          "reason": "Needs-you owner admission default; reads asks for display, does not deliver or count them."
+        },
+        {
+          "ref": "https://github.com/JKHeadley/instar/pull/3413",
+          "decision": "set-aside",
+          "reason": "On hold for the owner; holder trusts only grants it wrote. Different layer (grant provenance), no delivery change."
+        }
+      ]
+    },
+    "recently-merged-prs": {
+      "coverage": "checked",
+      "evidence": "gh pr list --state merged --search merged:>=2026-12-01 --limit 200, filtered by trustJourney files or 'approv' in the title; read 2026-12-04 06:30Z.",
+      "locator": "https://github.com/JKHeadley/instar/pulls?q=is%3Amerged",
+      "matchCount": 4,
+      "matches": [
+        {
+          "ref": "https://github.com/JKHeadley/instar/pull/4211",
+          "decision": "set-aside",
+          "reason": "Delivers the machine-restart approval in the Chief of Staff conversation; a different ask, already on main and unaffected."
+        },
+        {
+          "ref": "https://github.com/JKHeadley/instar/pull/4193",
+          "decision": "set-aside",
+          "reason": "Dashboard shows only actionable feedback approvals; display filter, no request delivery."
+        },
+        {
+          "ref": "https://github.com/JKHeadley/instar/pull/3827",
+          "decision": "set-aside",
+          "reason": "Shows each Work Board card's approval source; display only."
+        },
+        {
+          "ref": "https://github.com/JKHeadley/instar/pull/3453",
+          "decision": "set-aside",
+          "reason": "Piece 3a decides which phone may become an approver; this change only reads existing device acceptance records (AccountPathService.approvingDevices) and leaves that rule untouched."
+        }
+      ]
+    },
+    "project-registry": {
+      "coverage": "checked",
+      "evidence": "GET /initiatives (2 entries) read 2026-12-04 06:30Z; neither concerns approval delivery.",
+      "locator": "evidence:local-api/initiatives",
+      "matchCount": 0,
+      "matches": []
+    }
+  }
+}
+```
 
 ## Open questions
 

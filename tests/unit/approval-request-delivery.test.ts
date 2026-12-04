@@ -2,10 +2,10 @@ import { describe, it, expect, vi, afterEach } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { deriveEffect, exactReadToolNames } from '../../src/data/effect-kinds.js';
-import { AccountPathService } from '../../src/core/trustJourney/AccountPathService.js';
+import { deriveEffect } from '../../src/data/effect-kinds.js';
+import { AccountPathService, MAX_OPEN_REQUESTS } from '../../src/core/trustJourney/AccountPathService.js';
 import { LocalFileTrustSink, TrustJourneyStore } from '../../src/core/trustJourney/TrustJourneyStore.js';
-import { approvalPresentation, isActionableApproval, traceApprovalRefusal } from '../../src/core/trustJourney/approvalPresentation.js';
+import { approvalPresentation, isActionableApproval, traceApprovalRefusal, REFUSAL_TRACE_MAX_BYTES } from '../../src/core/trustJourney/approvalPresentation.js';
 import { acceptanceStatement } from '../../src/core/trustJourney/accountPath.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 const dirs: string[] = [];
@@ -23,15 +23,15 @@ function rig() {
   return { dir, store, svc, change, send, sent, reply, accept, owner: (v: string) => { owner = v; } };
 }
 describe('local approval evidence', () => {
-  it('only the exact observed connector name gains the read contract', () => {
+  it('the observed connector read stays a read under main\'s verb rules (#3700); look-alike mutations stay governed', () => {
     expect(deriveEffect('mcp__codex_apps__github__fetch_pr', { repository: 'public' })?.operation).toBe('read');
-    expect(exactReadToolNames()).toContain('mcp__codex_apps__github__fetch_pr');
-    for (const name of ['mcp__codex_apps__github_fetch_pr', 'mcp__codex_apps__github__fetch__pr', 'mcp__codex_apps__github__create_pr', 'mcp__codex_apps__github__delete_pr', 'mcp__codex_apps__github__fetch_pr_delete']) expect(deriveEffect(name, {})?.operation).not.toBe('read');
+    expect(deriveEffect('mcp__codex_apps__github_fetch_pr', {})?.operation).toBe('read');
+    for (const name of ['mcp__codex_apps__github__fetch__pr', 'mcp__codex_apps__github__create_pr', 'mcp__codex_apps__github__delete_pr', 'mcp__codex_apps__github__fetch_pr_delete']) expect(deriveEffect(name, {})?.operation).not.toBe('read');
     expect(deriveEffect('mcp__playwright__browser_type', { element: 'Password' })?.operation).toBe('sign-in');
   });
   it('records before accepted-chat delivery and returns a real anchored wait', async () => {
     const r = rig(); await r.accept();
-    const ask = await r.svc.propose(r.change);
+    const ask = await r.svc.proposeForAdmission(r.change);
     expect(ask.status).toBe('sent');
     expect(r.store.openRequests()[0].cardMessageId).toBe('1');
     const wire = approvalPresentation(ask);
@@ -40,57 +40,104 @@ describe('local approval evidence', () => {
     expect(JSON.stringify(wire)).not.toContain(r.store.openRequests()[0].requestId);
   });
   it('withdrawal during asynchronous device lookup never returns a stale wait', async () => {
-    const r = rig(); await r.accept(); await r.svc.propose(r.change);
+    const r = rig(); await r.accept(); await r.svc.proposeForAdmission(r.change);
     const id = r.store.openRequests()[0].requestId;
     let lookups = 0;
     vi.spyOn(r.svc as never, 'approvingDevices' as never).mockImplementation(async () => {
-      if (++lookups === 2) await r.store.write('request-status', { requestId: id, status: 'withdrawn' });
+      if (++lookups === 1) await r.store.write('request-status', { requestId: id, status: 'withdrawn' });
       return [];
     });
-    expect(approvalPresentation(await r.svc.propose(r.change)).action).toBe('block');
+    expect(approvalPresentation(await r.svc.proposeForAdmission(r.change)).action).toBe('block');
   });
   it('initial persistence failure asks nobody and never reports waiting', async () => {
     const r = rig(); await r.accept(); vi.spyOn(r.store, 'write').mockResolvedValue({ ok: false } as never);
-    const ask = await r.svc.propose(r.change); expect(ask.status).toBe('not-recorded'); expect(r.send).not.toHaveBeenCalled(); expect(approvalPresentation(ask).action).toBe('block');
+    const ask = await r.svc.proposeForAdmission(r.change); expect(ask.status).toBe('not-recorded'); expect(r.send).not.toHaveBeenCalled(); expect(approvalPresentation(ask).action).toBe('block');
   });
   it('a physical card acknowledgement with failed anchor persistence remains unconfirmed and never resends', async () => {
     const r = rig(); await r.accept();
     const original = r.store.write.bind(r.store);
     vi.spyOn(r.store, 'write').mockImplementation((type, fields, key) => key?.endsWith(':card')
       ? Promise.resolve({ ok: false, recordKey: key }) : original(type, fields, key));
-    const first = approvalPresentation(await r.svc.propose(r.change));
+    const first = approvalPresentation(await r.svc.proposeForAdmission(r.change));
     expect(first.action).toBe('block'); expect(first.approval.status).toBe('unconfirmed');
     expect(r.store.openRequests()).toHaveLength(1); expect(r.store.openRequests()[0].cardMessageId).toBe('');
-    expect(approvalPresentation(await r.svc.propose(r.change)).action).toBe('block'); expect(r.send).toHaveBeenCalledTimes(1);
+    expect(approvalPresentation(await r.svc.proposeForAdmission(r.change)).action).toBe('block'); expect(r.send).toHaveBeenCalledTimes(1);
   });
   it('a throwing sender and its anchorless duplicate stay unconfirmed without a resend', async () => {
     const r = rig(); await r.accept(); r.send.mockRejectedValue(new Error('network lost'));
-    expect(approvalPresentation(await r.svc.propose(r.change)).action).toBe('block');
-    expect(approvalPresentation(await r.svc.propose(r.change)).approval.status).toBe('unconfirmed'); expect(r.send).toHaveBeenCalledTimes(1);
+    expect(approvalPresentation(await r.svc.proposeForAdmission(r.change)).action).toBe('block');
+    expect(approvalPresentation(await r.svc.proposeForAdmission(r.change)).approval.status).toBe('unconfirmed'); expect(r.send).toHaveBeenCalledTimes(1);
   });
   it('an unbound legacy prerequisite marker never makes an undelivered duplicate actionable', async () => {
     const r = rig(); r.send.mockRejectedValue(new Error('lost'));
-    await r.svc.propose(r.change);
+    await r.svc.proposeForAdmission(r.change);
     await r.store.write('acceptance-sent', { principal: 'owner', adapter: 'telegram', statementMessageId: 'old' });
-    expect(approvalPresentation(await r.svc.propose(r.change)).action).toBe('block');
+    expect(approvalPresentation(await r.svc.proposeForAdmission(r.change)).action).toBe('block');
   });
   it('actual current-owner acceptance replaces a former account record', async () => {
     const r = rig(); await r.accept(); r.owner('456');
     expect(await r.accept()).toBe('acceptance-recorded'); expect(r.store.acceptance('owner', 'telegram')?.accountId).toBe('456');
-    expect((await r.svc.propose(r.change)).status).toBe('sent');
+    expect((await r.svc.proposeForAdmission(r.change)).status).toBe('sent');
   });
   it('failed acceptance persistence does not acknowledge success', async () => {
     const r = rig(); vi.spyOn(r.store, 'write').mockResolvedValue({ ok: false } as never);
     expect(await r.accept()).not.toBe('acceptance-recorded'); expect(r.reply.mock.calls.flat().join(' ')).not.toContain('Recorded.');
   });
   it('missing or withdrawn acceptance cannot make an old card an actionable wait', async () => {
-    const r = rig(); await r.accept(); await r.svc.propose(r.change); await r.svc.withdrawAcceptance('owner', 'telegram');
-    expect(approvalPresentation(await r.svc.propose(r.change)).action).toBe('block');
+    const r = rig(); await r.accept(); await r.svc.proposeForAdmission(r.change); await r.svc.withdrawAcceptance('owner', 'telegram');
+    expect(approvalPresentation(await r.svc.proposeForAdmission(r.change)).action).toBe('block');
   });
   it.each([undefined, {}, { version: 0, status: 'sent', surface: 'direct-chat' }, { version: 1, status: 'sent', surface: 'accepted-device' }, { version: 1, status: 'unconfirmed', surface: 'direct-chat' }])('unsupported evidence refuses: %j', (a) => expect(isActionableApproval(a)).toBe(false));
   it('writes actual local refusal evidence and reports storage failure', () => {
     const r = rig(); expect(traceApprovalRefusal(r.dir, { status: 'not-opened', machine: 'test', disposition: 'local' })).toBe(true);
     expect(JSON.parse(fs.readFileSync(path.join(r.dir, 'logs/approval-refusals.jsonl'), 'utf8')).status).toBe('not-opened');
     const bad = path.join(r.dir, 'file'); fs.writeFileSync(bad, 'x'); expect(traceApprovalRefusal(bad, { status: 'unconfirmed', machine: 'test', disposition: 'local' })).toBe(false);
+  });
+
+  it('the refusal trace is bounded: past the limit the file moves to .1 and a new one starts', () => {
+    const r = rig(); const file = path.join(r.dir, 'logs/approval-refusals.jsonl');
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, 'x'.repeat(REFUSAL_TRACE_MAX_BYTES));
+    expect(traceApprovalRefusal(r.dir, { status: 'not-opened', machine: 'test', disposition: 'local' })).toBe(true);
+    expect(fs.statSync(file + '.1').size).toBe(REFUSAL_TRACE_MAX_BYTES);
+    expect(JSON.parse(fs.readFileSync(file, 'utf8')).status).toBe('not-opened');
+  });
+  it('a device request no accepted device can show neither counts toward nor holds an open place (Chief 97f33cbd addition 1)', async () => {
+    const r = rig();
+    // A paired phone that has not turned approvals on: app delivery is in "setup", so requests go to the device route.
+    const phone = { deviceId: 'phone', name: 'phone', active: true, keyFingerprint: 'PHON-0000-0000-0000', presenceKeyHash: 'h', deviceKind: 'phone', localInstall: true, firstPairing: true };
+    r.svc.bindDevices({ get: (id: string) => (id === 'phone' ? phone : null), list: () => [phone], enabled: () => true } as never);
+    for (let i = 0; i < MAX_OPEN_REQUESTS; i++) {
+      const ask = await r.svc.propose({ ...r.change, service: `setup${i}` });
+      expect(ask).toMatchObject({ status: 'awaiting-acceptance', via: 'device' });
+    }
+    expect(r.store.openRequests()).toHaveLength(MAX_OPEN_REQUESTS);
+    // They have their own bound, so setup-state requests are never unlimited.
+    expect((await r.svc.propose({ ...r.change, service: 'setup-over' })).status).toBe('too-many-undelivered');
+    expect(r.store.openRequests()).toHaveLength(MAX_OPEN_REQUESTS);
+    // At the gate a setup-state request is not a wait: nothing can approve it yet.
+    const gate = await r.svc.proposeForAdmission({ ...r.change, service: 'setup0' });
+    expect(approvalPresentation(gate).action).toBe('block');
+  });
+  it('records the raising session as its own record, never as a request field; the first raiser stands (Chief 97f33cbd addition 2)', async () => {
+    const r = rig(); await r.accept();
+    const ask = await r.svc.proposeForAdmission(r.change, 'owner', { raisedBy: 'echo-build-one' });
+    expect(ask.status).toBe('sent');
+    const id = r.store.openRequests()[0].requestId;
+    expect(r.store.requestOrigin(id)?.raisedBy).toBe('echo-build-one');
+    const lines = fs.readFileSync(path.join(r.dir, 'trust.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+    const rows = lines.map((l) => l.data ?? l);
+    expect(rows.filter((x) => x.recordType === 'request').every((x) => !('raisedBy' in x))).toBe(true);
+    expect(rows.filter((x) => x.recordType === 'request-origin')).toHaveLength(1);
+    await r.svc.proposeForAdmission(r.change, 'owner', { raisedBy: 'echo-other' });
+    expect(r.store.requestOrigin(id)?.raisedBy).toBe('echo-build-one');
+  });
+  it('a failed origin write changes nothing about the request or its delivery', async () => {
+    const r = rig(); await r.accept();
+    const original = r.store.write.bind(r.store);
+    vi.spyOn(r.store, 'write').mockImplementation((type, fields, key) => type === 'request-origin' ? Promise.resolve({ ok: false, recordKey: key }) : original(type, fields, key));
+    const ask = await r.svc.proposeForAdmission(r.change, 'owner', { raisedBy: 'echo-build-one' });
+    expect(ask.status).toBe('sent'); expect(approvalPresentation(ask).action).toBe('ask');
+    expect(r.store.requestOrigin(r.store.openRequests()[0].requestId)).toBeNull();
   });
 });

@@ -42,6 +42,12 @@ Asking sessions receive versioned actionable approval evidence or a plain local 
 
 Agent proposes, operator approves: the server constructs the exact change card and only an actual authenticated owner receipt or accepted-device proof authorizes it. The operator never authors authority JSON. Current-owner acceptance is a real exact authenticated receipt, never inferred from config. Existing phone-completable chat/app actions remain the primary approval surfaces; no new approval page or layout is added. Human-facing refusal sentences lead with the actual delivery result and omit internal identifiers. The existing approve code is actionable support on the card, not a UUID headline. No destructive button or markup changes are made, so phone-width layout remains the existing card/app renderer; this review does not claim a new screenshot-based UI validation.
 
+## 6c. Delight the user
+
+`approvalPresentation.ts` is named like a screen file, but it draws nothing a person sees. It builds the short result that the operations gate hands back to the asking agent session (ask or block, a fixed status, a one-line reason), and its only change in this pull request bounds the refusal trace file at 1 MiB with one `.1` copy. The owner's approval card, the Instar app's "Changes to approve" screen, the Telegram card and every dashboard page keep their current layout and wording.
+
+- Screenshots: no visible change — the file only shapes the asking agent's gate result and caps the refusal log's size; no screen, card or page a person sees is drawn or reworded by this change.
+
 ## 7. Multi-machine posture
 
 Existing request/acceptance records remain unified via trust-journey committed replication. No machine-local permission state is introduced. Per Chief827882b3, the repair guarantees only local handling/delivery; successor, remote forwarding and shared-prerequisite recovery remain recorded beside trust source-head gap7196f945. No credential copying, URL generation or distributed guarantee is added.
@@ -49,6 +55,19 @@ Existing request/acceptance records remain unified via trust-journey committed r
 ## 8. Rollback cost
 
 Normal release revert restores old read misclassification and misleading waits. No grant migration/deletion or custody schema needs reversal. AccountId is already a known reader field. Older hooks/servers do not provide new output corroboration. Verify actual updated installs before making availability claims.
+
+## Amendment, 3 December 2026 (rebuilt on current main)
+
+The branch is merged with main 79f16491, and the Chief of Staff's two additions (97f33cbd) are built. Answers to the eight questions for what changed:
+
+- **Over-block:** at the gate, a request on a machine whose app approvals are still in setup is now refused (with the setup instruction) rather than reported as waiting; the request is still saved. With the server unreachable, the hook now refuses the GitHub pull-request read like any other call, because the offline read list is gone (main keeps it empty and classifies reads on the server through its verb rules, #3700). With the server up, every form of `fetch_pr` is a read and opens no request.
+- **Under-block:** none added. The raising session is a label and gates nothing; a missing or failed origin record changes no decision.
+- **Level of abstraction:** read classification stays where main put it, the server's verb rules. The origin is stored in the trust journal next to the request, as its own record type.
+- **Signal versus authority:** `raisedBy` is caller-supplied evidence only. It is never consulted by admission, delivery, caps or approval.
+- **Interactions:** a device-route request now counts toward the three-request allowance only while an accepted device can show it, and never takes a chat undelivered place; setup-state device requests have their own bound of three, and a unit test proves the fourth is refused. The device lookup is read once before the flush and passed into `sendCard`, so the reservation check and the reservation run with no await between them (no duplicate card on a repeated acceptance). The presentation recheck runs only on the gate's `proposeForAdmission`; `propose` keeps main's answers for the app setup flow, `POST /trust/requests` and the board-policy ask. At the gate a setup-state request is a plain refusal that keeps main's setup instruction as its reason. A device answer is claimed only for a device-route request. Main's integration tests that expected a wait for an unreachable owner were updated to the refusal. The route output still carries no request id or code.
+- **External surfaces:** a new trust record type, `request-origin`. Older readers ignore an unknown record type (as with `request-carrier`). It is not a field on the request record, because the reader rule treats a record with an unknown field as absent for permission, which would hide every new request from an older machine in the same pool.
+- **Multi-machine posture:** unified, through the existing replicated trust journal. First record per request wins, so a duplicate raise from another session or machine never overwrites it.
+- **Rollback:** revert the merge commit's additions; `request-origin` records left behind are ignored by any build without the case.
 
 ## Verification
 
@@ -69,3 +88,10 @@ The independent code review concurred after the request-status recheck correctio
 ## Evidence pointers
 
 Final focused result: .instar/recovery/n78/n78-local-final-result.json (runtime evidence, not a shipped source file). Actual test files: tests/unit/approval-request-delivery.test.ts, tests/integration/trust-governed-effects-routes.test.ts, tests/e2e/approval-request-delivery-lifecycle.test.ts. Earlier failure stdout retained privately under .instar/recovery/n78. Startup report/teardown proof: .instar/recovery/n78/startup/. Normal full verification must bind the eventual pushed head.
+
+## Review follow-up (2026-12-03, before the first push)
+
+A fresh reviewer concurred on the earlier tree with three minor notes; two are fixed here:
+- The refusal trace is now bounded as the spec says: past 1 MiB, `logs/approval-refusals.jsonl` moves to `.1` (one older copy is kept) and a new file starts. Unit test added.
+- Only refusals are traced, as the spec says ("before local approval refusal returns"). A real wait (`ask` with an actionable approval) no longer writes the trace, so a failed trace write can no longer turn a real wait into a refusal. The two tests that read the trace after a wait now accept an absent file and still check that no approval code appears.
+- Not changed: the hook embeds `isActionableApproval.toString()`. Only an istanbul coverage build would alter that text; this repository uses vitest's default v8 coverage, which leaves it intact.

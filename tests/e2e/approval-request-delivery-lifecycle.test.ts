@@ -46,7 +46,8 @@ it('uses actual startup, HTTP route, Telegram gate and authenticated receipt wit
   const count = sent.length; expect(await telegram.sendOwnerDirect('Ordinary report')).toBeNull(); expect(sent).toHaveLength(count);
   expect(await telegram.onTrustAccountPathReceipt!(receipt('approve '+req.code, 'receipt-approve', req.cardMessageId))).toBe('approved');
   expect((await evaluate('mcp__codex_apps__github__create_pr')).body.trust.verdict).toBe('proceed-once');
-  expect(fs.readFileSync(path.join(stateDir, 'logs/approval-refusals.jsonl'), 'utf8')).not.toContain(req.code);
+  // Real waits are not refusals: this run only waited and approved, so no refusal trace was written at all.
+  expect(fs.existsSync(path.join(stateDir, 'logs/approval-refusals.jsonl'))).toBe(false);
 });
 
 async function hookFixture(respond: (req: http.IncomingMessage, res: http.ServerResponse) => void) {
@@ -73,7 +74,8 @@ describe('installed approval hook', () => {
     const run = await hookFixture((_q, s) => { s.writeHead(200, { 'Content-Type': 'application/json' }); s.write('{'); });
     const r = await run(); expect(r.code).toBe(2); expect(r.elapsed).toBeLessThan(EXTERNAL_OPERATION_GATE_TIMEOUT_MS); expect(r.stderr).toContain('BLOCKED');
   }, 15000);
-  it('exact verified read works offline while a protected write remains refused', async () => {
-    const run = await hookFixture((_q, s) => { s.destroy(); }); expect((await run('mcp__codex_apps__github__fetch_pr')).code).toBe(0); expect((await run()).code).toBe(2);
+  it('a protected write remains refused while the server is unreachable', async () => {
+    // Read classification lives on the server (main's verb rules, #3700); the hook has no offline read list.
+    const run = await hookFixture((_q, s) => { s.destroy(); }); expect((await run()).code).toBe(2);
   });
 });
