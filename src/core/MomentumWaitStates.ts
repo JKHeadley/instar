@@ -274,7 +274,11 @@ function judgeBasis(entries: ReadonlyArray<MomentumUnionEntry>, key: string, w: 
   return before[before.length - 1] ?? null;
 }
 
-/** Fold one project's wait states (§1, §4, §5). `view` is that project's `foldProjectMomentum` at the same `now`. */
+/**
+ * Fold one project's wait states (§1, §4, §5) using its momentum view at the same `now`.
+ * An owner wait contributes only when the caller opts in and the standing judgment
+ * confirms it. A self-judged keep carries forward the prior judge's confirmation.
+ */
 export function computeWaitStates(view: ProjectMomentumView, entries: ReadonlyArray<MomentumUnionEntry>, now: number, limits: WaitStateLimits = WAIT_STATE_LIMITS, options: { confirmedOwnerWaits?: boolean } = {}): ProjectWaitStates {
   const key = view.conversationKey;
   const raws = rawRevisions(entries, key);

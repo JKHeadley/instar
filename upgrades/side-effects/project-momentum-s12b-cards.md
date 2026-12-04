@@ -145,3 +145,7 @@ Reviewer: an independent code-review subagent with no author context. It only re
 Concur: second-pass reviewer, 2026-11-29 09:18 PT.
 
 Booked test record: Studio run through with-heavy-turn.sh, 09:14:51 to 09:15:40. tsc clean. Unit 626/626 across 24 files, including no-silent-fallbacks, feature-ladders-coverage and momentumDegradationReporter. Integration 25/25. E2e 9/9.
+
+## Hosted checks correction
+
+The merge-forward changed `MomentumWaitStates.ts` outside the paths named in the original decision audit. This correction documents its existing owner-wait behavior in the module and public docs. It changes no executable logic, settings, or runtime state. The standard commit hook writes a fresh decision audit for the staged source path. Before publication, run the full pull request audit coverage check and the documentation coverage check at the existing floor.
