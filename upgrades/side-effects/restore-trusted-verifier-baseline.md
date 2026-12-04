@@ -10,6 +10,8 @@
 
 Local Verify now measures the pinned main branch before any pull request commands start. It creates a guarded detached checkout, installs main’s dependencies, reads the switched-off feature list, and cleans up the checkout. The result stays in verifier memory. A missing or failed measurement leaves the pull request’s comparison unmeasurable. This is a protected verifier repair using the existing classification authority and canonical test run.
 
+The same pull request isolates the slot counter used by two Antigravity unit-test fixtures. Each fixture uses a private temporary path and releases its scratch state. The application still uses its normal capacity counter. The fixture changes add no production behavior or feature flag.
+
 ## Decision-point inventory
 
 - The verifier supplies the measured added and removed feature keys, or an unmeasurable result. Safe-merge still decides whether the declared change class, evidence, and challenge state permit the merge.
@@ -56,10 +58,12 @@ The existing fix-classification spec owns the switched-off set comparison and th
 
 ## Verification
 
-The focused tests exercise guarded Git checkout and cleanup after both success and an interrupted result. They check that baseline measurement and cleanup finish before the pull request install, and that a failed baseline leaves a passing test result unmeasurable. The protected canonical verification and the subsequent #4231 run supply release evidence.
+The focused tests exercise guarded Git checkout and cleanup after both success and an interrupted result. They check that baseline measurement and cleanup finish before the pull request install, and that a failed baseline leaves a passing test result unmeasurable. The two Antigravity fixture files passed four focused Mini runs on their independently reviewed tree. The combined source tree also requires a focused Mini run and protected canonical verification. The subsequent #4231 run supplies release evidence.
 
 ## Second-pass review
 
 **Reviewer:** Echo Identity and Security Levels
 
 Identity and Security Levels independently reconstructed source tree `095826ce1eebbd358420806b7283430ffde210cb` from the pinned base and patch, inspected the five-file change, and concurred with the declaration above. Studio Turns independently reproduced the same tree and reported 167 orchestrator tests and seven comparison tests passed on the Mini. The first run with the installed verifier will record baseline elapsed time, maximum observed disk usage, and checkout cleanup.
+
+Identity and Security Levels also independently reviewed the Antigravity isolation in source tree `485c252ffff137ff720c09643f00abedeb02a4ca`, and reconstructed the combined code and test tree `b6b69a3660e19ce57ca71e23df4fb29049731368`. The combined trace covers both verifier runtime paths, both verifier test files, and both Antigravity test files.

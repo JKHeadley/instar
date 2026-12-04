@@ -4,16 +4,33 @@
  * stdin, real env — only the binary is a stand-in, so no allowance is spent.
  */
 
-import { describe, it, expect, beforeEach, afterAll } from 'vitest';
+import { describe, it, expect, beforeAll, beforeEach, afterAll, vi } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { parseAgySelectedModel, runAgyOneShot } from '../../src/providers/adapters/antigravity-cli/transport/agyOneShot.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
+import { getHostSpawnSemaphore, _resetHostSpawnSemaphoreForTest } from '../../src/core/hostSpawnSemaphore.js';
 import { makeSignedInAgyHome, setFakeAgyControl, writeFakeAgy } from '../helpers/fakeAgy.js';
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-oneshot-test-'));
-afterAll(() => SafeFsExecutor.safeRmSync(root, { recursive: true, force: true, operation: 'agy-oneshot-test-cleanup' }));
+const slotHome = path.join(root, 'spawn-cap-home');
+let restoreHome: (() => void) | undefined;
+
+beforeAll(() => {
+  // Exercise the real spawn cap without competing with the machine's live sessions.
+  const homedir = vi.spyOn(os, 'homedir').mockReturnValue(slotHome);
+  restoreHome = () => homedir.mockRestore();
+  _resetHostSpawnSemaphoreForTest();
+  expect(getHostSpawnSemaphore().status().holdersPath)
+    .toBe(path.join(slotHome, '.instar', 'host-spawn-holders.json'));
+});
+
+afterAll(() => {
+  restoreHome?.();
+  _resetHostSpawnSemaphoreForTest();
+  SafeFsExecutor.safeRmSync(root, { recursive: true, force: true, operation: 'agy-oneshot-test-cleanup' });
+});
 const bin = writeFakeAgy(root);
 const home = makeSignedInAgyHome(root);
 const cwd = path.join(root, 'work');
