@@ -3217,22 +3217,47 @@ export class AgentServer {
     // Capture the routes under investigation before their first filesystem call.
     // Fixed route keys keep request data, path parameters and credentials out.
     const stallRoutes = new Set([
-      'GET /sessions', 'GET /chief-of-staff', 'GET /needs', 'GET /docs',
+      'GET /sessions', 'GET /chief-of-staff', 'GET /needs', 'GET /mobile/needs', 'GET /docs',
       'GET /messages/inbox', 'GET /messages/dead-letter', 'GET /conversations',
       'POST /review/evaluate',
     ]);
-    const requestStarts = new RingBuffer<{
+    // Per-server markers travel only over this server's loopback. The diagnostic
+    // reports only the fixed route name and never uses the marker for authorization.
+    const needsOriginTokens = { needs: randomUUID(), 'mobile-needs': randomUUID() };
+    const needsOriginHeader = 'X-Instar-Internal-Needs-Origin';
+    const chiefOfStaffOrigin = (req: Request): keyof typeof needsOriginTokens | 'unattributed' => {
+      if (!mayBeLocalArrival(req) || !isLoopbackPeer(req.socket.remoteAddress)) return 'unattributed';
+      const marker = req.get(needsOriginHeader);
+      if (marker === needsOriginTokens.needs) return 'needs';
+      return marker === needsOriginTokens['mobile-needs'] ? 'mobile-needs' : 'unattributed';
+    };
+    type RequestTiming = {
       id: number; route: string; startedMs: number; pool: boolean;
-    }>(128);
+      finishedMs?: number; outcome?: 'finished' | 'closed'; status?: number;
+      origin?: ReturnType<typeof chiefOfStaffOrigin>;
+    };
+    const requestStarts = new RingBuffer<RequestTiming>(128);
     let requestSequence = 0;
-    this.app.use((req, _res, next) => {
+    this.app.use((req, res, next) => {
       const route = `${req.method} ${req.path.toLowerCase().replace(/\/$/, '')}`;
       if (stallRoutes.has(route)) {
-        requestStarts.push({
+        const entry: RequestTiming = {
           id: ++requestSequence,
           route,
           startedMs: performance.now(),
           pool: route === 'GET /sessions' && req.query.scope === 'pool',
+          ...(route === 'GET /chief-of-staff' ? { origin: chiefOfStaffOrigin(req) } : {}),
+        };
+        requestStarts.push(entry);
+        res.once('finish', () => {
+          entry.finishedMs = performance.now();
+          entry.outcome = 'finished';
+          entry.status = res.statusCode;
+        });
+        res.once('close', () => {
+          if (entry.finishedMs !== undefined) return;
+          entry.finishedMs = performance.now();
+          entry.outcome = 'closed';
         });
       }
       next();
@@ -6925,6 +6950,7 @@ export class AgentServer {
         { ...cadenceRaw, enabled: true },
       ) : null);
     const routeCtx: import('./routes.js').RouteContext = {
+      needsChiefOfStaffHeaders: (origin) => ({ [needsOriginHeader]: needsOriginTokens[origin] }),
       requestStartSnapshot: () => ({ timeOriginMs: performance.timeOrigin, entries: requestStarts.toArray() }),
       plannedRestartLeaseAdmission: options.plannedRestartLeaseAdmission,
       windowLifecycleNow: options.windowLifecycleNow,
