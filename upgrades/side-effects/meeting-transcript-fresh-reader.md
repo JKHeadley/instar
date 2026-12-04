@@ -19,6 +19,8 @@ Adds the fresh-reader slice of `docs/specs/meeting-transcript-analysis-skill.md`
 
 It does not touch the route, the journal or the finish code.
 
+The release note is `upgrades/next/meeting-transcript-fresh-reader.md` (patch). It tells the user nothing changes for them yet and names the one behaviour change for existing callers: Gemini under a strict model pin no longer retries.
+
 ## Decision-point inventory
 
 - **Hardened-or-refuse, per engine:** a fail-closed floor. Either the call runs with tools structurally off, or no call is made. This is a security floor, not a judgment.
