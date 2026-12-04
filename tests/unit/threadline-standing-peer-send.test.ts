@@ -10,6 +10,7 @@ import {
   STANDING_ADMISSION_TTL_MS, STANDING_ADMISSION_MAX, type StandingDispatchDeps,
 } from '../../src/threadline/StandingPeerSend.js';
 import type { AgentTrustProfile } from '../../src/threadline/AgentTrustManager.js';
+import { TrustProfilesUnavailableError } from '../../src/threadline/AgentTrustManager.js';
 import { computeFingerprint } from '../../src/threadline/client/MessageEncryptor.js';
 
 const PUB = 'ab'.repeat(32);
@@ -128,6 +129,17 @@ describe('the two seams with a fake per-peer grant', () => {
   const tool = 'mcp__threadline__threadline_send';
   const input = { agentId: FP, message: 'hello', threadId: 't1', dispatch: 'standing' };
   const body = { targetAgent: FP, message: 'hello', threadId: 't1', waitForReply: false, timeoutSeconds: 120, originSessionName: 'echo-x', dispatch: 'standing' };
+
+  it('unavailable trust refuses admission and dispatch without a send or fallback', () => {
+    const d = deps();
+    expect(standingGateBranch(tool, input, d)).toMatchObject({ handled: true, action: 'proceed' });
+    const admissionsBefore = d.admissions.size();
+    d.profileOf = () => { throw new TrustProfilesUnavailableError('/fixture/trust-profiles.json', 'invalid-json'); };
+    expect(standingGateBranch(tool, input, d)).toEqual({ handled: true, action: 'refuse', reason: 'trust-profiles-unavailable' });
+    expect(standingRelaySendBranch(body, d)).toEqual({ handled: true, result: { outcome: 'refused', reason: 'trust-profiles-unavailable' } });
+    expect(d.admissions.size()).toBe(admissionsBefore);
+    expect(d.sends).toHaveLength(0);
+  });
 
   it('an admitted send reaches only the pinned key, once; a replay through the route branch is refused, never falls through', () => {
     const d = deps();

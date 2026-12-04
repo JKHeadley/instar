@@ -63,7 +63,9 @@ async function harness(storageTimeouts: { requestTimeoutMs?: number; stallTimeou
 
 describe('Telegram reply path across an origin worker stall', () => {
   it('delivers a queued reply even when a newer message exists in its topic (native-conversation-base §3a, causal rule)', async () => {
-    const h = await harness();
+    // This tests causal replay policy, not storage deadlines. Use the same bounded
+    // loaded-machine worker budget as the replacement-policy case below.
+    const h = await harness({ requestTimeoutMs: 2000, stallTimeoutMs: 5000 });
     h.runtime.service.options.authorize = async () => false;
     const held = await h.reply('Status written before the conversation moved on.');
     expect(held.status).toBe(409);
