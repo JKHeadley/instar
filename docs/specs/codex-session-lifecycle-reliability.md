@@ -4,19 +4,20 @@ slug: "codex-session-lifecycle-reliability"
 author: "echo"
 created: "2026-08-27"
 status: "draft"
-approved: true
-approved-by: "Echo reaffirms the existing converged compatibility contract after Scaling independently reviewed the exact December 3 repair and the Chief authorized it."
-related-work-review-sha256: 425c0e3eb406d3496f68ce59862c894d1781c7c8d090200fda2449bebe6663ea
 parent-principle: "Verify the State, Not Its Symbol"
 eli16-overview: "codex-session-lifecycle-reliability.eli16.md"
 lessons-engaged: "P1,P2,P3,P4,P5,P7,P10,P14,P17,P18,P19,P20,P21,P22,P23,P24,L5,L6,L7,L8,L9,L10,L14"
-review-convergence: "2026-08-28T16:39:52.621Z"
-review-iterations: 12
-review-completed-at: "2026-08-28T16:39:52.621Z"
-review-report: ".instar/tmp/codex-session-reliability/docs/specs/reports/codex-session-lifecycle-reliability-convergence.md"
-cross-model-review: "codex-cli:gpt-5.5"
+review-convergence: "2026-12-04T16:15:10.802Z"
+review-iterations: 6
+review-completed-at: "2026-12-04T16:15:10.802Z"
+approved: true
+approved-by: "Echo (Scaling the Test Line), after reviewing the December 4 amendment report and the exact R5 source concurrence."
+approved-date: "2026-12-04"
+review-report: "docs/specs/reports/codex-session-lifecycle-reliability-convergence.md"
+related-work-review-sha256: 9467e9466fa623fced4bae24c1b6c1c6892e968f50703fd945a173fec58992e7
+cross-model-review: "codex-cli:gpt-6.2-astra"
 single-run-completable: true
-frontloaded-decisions: 12
+frontloaded-decisions: 14
 cheap-to-change-tags: 0
 contested-then-cleared: 0
 ---
@@ -231,11 +232,13 @@ No subsystem infers another subsystem's state from silence alone.
 
 | Decision | Classification | Justification / floor and authority |
 |---|---|---|
-| Exclude a confirmed framework-owned host from command killing | `invariant` | Safety floor on a destructive action; exact ownership plus recorded Codex framework. False uncertainty resolves to no destructive action until contextual judgment is available. |
-| Decide whether the composer cleared | `invariant` | HMAC-correlated marker disappearance is only a presentation transition. |
-| Decide whether Codex consumed/responded | `invariant` | Requires monotonic generation-bound transcript evidence newer than the persisted baseline. |
-| Decide whether to refresh/replay after exhaustion | `invariant` | Composite `RecoveryActuationAuthority`: deterministic non-overridable floors cover operator stop, target-session activity, ownership/epoch, incarnation, FIFO sequencing lease, replay identity, episode, and breaker; mandatory Tier-1 validation may veto but cannot authorize around a floor. It emits the sole one-use typed capability or denial. |
+| Exclude a confirmed framework-owned host from command killing | `invariant` | Safety floor on a destructive action; exact ownership plus recorded Codex framework. False uncertainty resolves to no destructive action until contextual judgment is available.  basis: irreversible-consequence; evidence: terminating a framework-owned helper can kill the active session; executable and process incarnation identify the protected helper. |
+| Decide whether the composer cleared | `invariant` | HMAC-correlated marker disappearance is only a presentation transition.  basis: enumerable-domain; evidence: a generation-correlated composer marker either remains in the complete bounded buffer or is absent. |
+| Decide whether Codex consumed/responded | `invariant` | Requires monotonic generation-bound transcript evidence newer than the persisted baseline.  basis: enumerable-domain; evidence: the same generation-bound transcript either contains the required task and delivery evidence past baseline or remains unknown. |
+| Decide whether to refresh/replay after exhaustion | `invariant` | Composite `RecoveryActuationAuthority`: deterministic non-overridable floors cover operator stop, target-session activity, ownership/epoch, incarnation, FIFO sequencing lease, replay identity, episode, and breaker; mandatory Tier-1 validation may veto but cannot authorize around a floor. It emits the sole one-use typed capability or denial.  basis: irreversible-consequence; evidence: a replay can send a duplicate or superseded user message; the typed capability is the sole actuation boundary. |
 | Decide whether completed work should continue | `judgment-candidate` | Existing explicit task ledger/autonomous-run obligation is the floor; existing continuation/reconciler authority remains unchanged. No new decision logic. |
+| Signal that this session has a competing pending inject | `invariant` | Only a valid and replayable record at the store's canonical filename with the exact embedded session contributes to this signal. The existing pane-readiness gate determines whether fallback can deliver.  basis: enumerable-domain; evidence: the durable record either matches the requested canonical session and replay flags or supplies no competing-delivery signal. |
+| Reuse already verified compatibility bytes | `invariant` | Exact desired bytes plus unchanged directory revision under the store's atomic writer contract, or a matching verified per-file stamp. The ledger remains authoritative for eligibility.  basis: enumerable-domain; evidence: the desired serialized record either matches prior readback within the documented filesystem metadata boundary or requires another check. |
 
 ## Self-heal and loop brakes
 
@@ -382,6 +385,7 @@ diagnostics and future changes have one named owner:
 - **fleet:** Stage A ships immediately; Stage B publication/migration occurs only after the verified RC artifact and activates at restart on machines whose schema, FULL durability, and physical-lock provider pass. Stage C remains opt-in dark.
 - **graduation criterion:** Stage B requires the signed RC thresholds above. Stage C requires at least 24 hours and 50 observe-only deliveries, zero false exhaustion/duplicate/stale-owner effects, successful transfer dry-run, and one separately approved effective-once canary.
 - **dark-window:** Stage B stays dark from candidate install through the full two-hour/50-delivery RC gate; Stage C stays dark indefinitely until its separate graduation criterion and explicit canary approval are met.
+- **ladder:** not applicable: this correction has no new enable flag and follows the normal verified release.
 
 ## Acceptance criteria
 
@@ -416,99 +420,160 @@ diagnostics and future changes have one named owner:
 
 Host protection can be reverted only by a forward hotfix because a raw rollback reopens a destructive known failure. Recovery actuation can be disabled immediately while observation and delivery-ID tombstones remain. SQLite tables are additive/versioned but are **not** safely ignorable by a legacy injector: downgrade is permitted only to a compatibility-projector version, or after the status endpoint proves zero live records and tombstone TTL expiry. Schema rollback never deletes evidence; corruption/version uncertainty disables actuation and preserves the DB for repair.
 
+## Pending-inject disk access during delivery and compaction
+
+A session can begin with a saved user message that the server has yet to
+type. When a conversation compacts, the fallback briefing waits for an idle
+prompt and lets the saved user message go first. The earlier check listed
+all pending files for every wait cycle even though it needed one session.
+The Studio directory contained about 2,900 records during the incident.
+
+The compaction idle gate checks the pending initial inject for the affected
+session using its canonical filename. The file must parse as a pending
+record, name that exact session, and be eligible for replay. Missing or
+invalid files and suppressed records leave the existing pane-readiness
+gate in force. Startup recovery continues to enumerate saved records.
+
+An older compatible server reads pending-inject files on startup. The newer
+server writes a delivery tombstone to tell that reader to skip replaying a
+delivery already covered by the ledger. The downgrade floor records how
+much live compatibility evidence remains, protecting against an unsafe switch
+to a version that predates this representation.
+
+The compatibility projector retains file identity, size and nanosecond
+change and modification times with each verified tombstone. If the
+directory's revision changes without changing its identity, the projector
+compares file metadata and rereads bytes only where it needs fresh proof.
+The projector retains the directory revision observed at the beginning of
+the pass. Ordinary record and clear operations invalidate only their own
+file evidence and leave the saved revision unchanged. This lets the next
+pass reconcile any concurrent namespace edit. Projected tombstone files
+are published by atomic replacement, even when an ordinary record's
+normalized filename collides with a tombstone by spelling or ASCII case.
+Cleanup removes files by unlink. These operations update the directory namespace. The fast path
+assumes the filesystem reports a distinguishable revision for those edits.
+When two edits report the same timestamp pair, the next distinguishable
+revision or process start rechecks the file. External in-place edits and
+hard links also fall outside the store's writer contract. A later revision change or process start can expose
+the changed bytes. A different directory
+identity or unavailable directory metadata requires fresh verification.
+Directory identity is the device and inode. The revision is its change and
+modification timestamps as reported by the filesystem. This retains the
+existing cache's local-filesystem change detection boundary. The timestamps
+are metadata hints about bytes previously verified by the projector. A known
+failed write, directory exchange, or mismatched file stamp never reuses
+the unverified evidence.
+
+Normal session startup paths and the synthetic compaction path use their
+existing names. Delivery tombstones use the projector's reserved prefix.
+The synthetic alias fixtures exercise the cache defensively. Deliberately
+assigning a real session to a reserved tombstone name is outside the
+production callers' reserved names. Atomic writes preserve whole-file reads
+and last-write precedence, so each filename still holds one complete record. A missing, unreadable or invalid tombstone follows the
+existing repair and retry path. A new write enters the cache only after
+readback. The projector opens the file without following links, verifies
+its regular-file identity and size on that descriptor, compares exact bytes,
+then reads the descriptor's metadata again. The cache pairs the bytes with
+that same file's stamp. An atomic pathname replacement between these steps
+will be inspected on the next observed directory revision. The ledger remains
+responsible for eligibility, and the existing
+downgrade floor and startup retention rules still apply.
+
+The focused tests count canonical file opens and directory enumerations
+with unrelated tombstones present, exercise pending replay flags and
+malformed records, and prove the ready pane waits for a competing initial
+inject. Recovery fixtures retain startup enumeration. Projection fixtures
+cover directory identity changes, known unchanged paths, atomic mixed-writer
+replacements, and name normalization collisions.
+
 ## Related work
 
 ```related-work-json
 {
-  "observedAt": "2026-12-04T06:18:00Z",
+  "observedAt": "2026-12-04T15:48:23Z",
   "paths": [
     "src/core/PendingInjectStore.ts",
-    "src/core/SessionManager.ts"
+    "src/monitoring/compactionFallbackStore.ts"
   ],
   "keywords": [
-    "compatibility projector",
     "pending inject",
+    "compaction fallback",
     "tombstone",
     "downgrade floor"
   ],
-  "semanticScope": "Repeated synchronous rewrites in the existing Codex delivery compatibility projector",
+  "semanticScope": "Avoid synchronous full-directory reads when matching an initial inject for one session or refreshing unchanged compatibility evidence.",
   "mergedLookbackHours": 72,
   "sources": {
     "open-projects": {
       "coverage": "partial",
-      "evidence": "Read the active Studio native project registry. The incident is already being coordinated with Machine Stewardship and the test-line owner.",
-      "locator": "evidence:studio-stalls/chief-finding-tombstone-rewrite-2205",
-      "limit": "Search scoped to project titles and incident handoffs.",
-      "matchCount": 1,
-      "matches": [
-        {
-          "ref": "evidence:studio-stalls/chief-finding-tombstone-rewrite-2205",
-          "decision": "reuse",
-          "reason": "Use the existing incident and its measured write counts."
-        }
-      ]
+      "evidence": "Read the native projects catalog and the incident handoff. No project title matched the exact keywords.",
+      "locator": "evidence:studio-stalls/second-cause-ruling-0732",
+      "limit": "Title search across the 31 native projects. The active incident uses a handoff rather than a catalog row.",
+      "matchCount": 0,
+      "matches": []
     },
     "open-specs": {
-      "coverage": "checked",
-      "evidence": "Searched the pinned main tree for compatibility projector and pending-inject tombstones.",
+      "coverage": "partial",
+      "evidence": "Read the compaction fallback section and the signed lifecycle compatibility projector design.",
       "locator": "repo:docs/specs/codex-session-lifecycle-reliability.md",
-      "matchCount": 1,
+      "limit": "Scanned exact code paths and related titles. This was a focused incident search.",
+      "matchCount": 2,
       "matches": [
         {
-          "ref": "repo:docs/specs/codex-session-lifecycle-reliability.md",
+          "ref": "repo:docs/specs/context-budget-layered-summaries.md",
           "decision": "reuse",
-          "reason": "It already defines the immutable tombstones, their eligibility and the downgrade floor."
+          "reason": "Retains the compaction readiness and startup recovery contract."
+        },
+        {
+          "ref": "repo:docs/specs/codex-session-lifecycle-reliability.md",
+          "decision": "extend",
+          "reason": "Refines file readback for existing compatibility projection while retaining its floor and eligible ledger window."
         }
       ]
     },
     "open-prs": {
       "coverage": "partial",
-      "evidence": "GitHub open PR search for tombstone and projection returned no results.",
+      "evidence": "Separate repository-scoped searches for tombstone, pending inject and compaction fallback returned no open PR results.",
       "locator": "https://github.com/JKHeadley/instar/pulls",
-      "limit": "Keyword match only. The normal pre-commit overlap check runs separately.",
+      "limit": "Keyword results only. Staged overlap requires a separate normal precheck.",
       "matchCount": 0,
       "matches": []
     },
     "recently-merged-prs": {
       "coverage": "partial",
-      "evidence": "Checked the last 72 hours by keyword and read the incident branches already included in the live source.",
+      "evidence": "Searched recent merges by term and checked public main. Read the actual protected base and inherited capture boundaries.",
       "locator": "https://github.com/JKHeadley/instar/pulls?q=is%3Amerged",
-      "limit": "Keyword match with identified incident commits. This is not a full path scan of every merged diff.",
-      "matchCount": 4,
+      "limit": "Keyword searches and known exact incident commits, without a path scan of every merge.",
+      "matchCount": 3,
       "matches": [
         {
-          "ref": "https://github.com/JKHeadley/instar/pull/4122",
-          "decision": "reuse",
-          "reason": "Provides a separate blocking-interval recorder. No change to its instrumentation."
-        },
-        {
-          "ref": "https://github.com/JKHeadley/instar/pull/4159",
-          "decision": "reuse",
-          "reason": "Its synchronous child-call recorder helped distinguish child calls from the filesystem path."
-        },
-        {
-          "ref": "https://github.com/JKHeadley/instar/pull/4174",
-          "decision": "set-aside",
-          "reason": "Its awaited submit delays are already serving. This repair changes projection writes."
+          "ref": "https://github.com/JKHeadley/instar/pull/4231",
+          "decision": "extend",
+          "reason": "Supplies the cached verified tombstone bytes and the existing downgrade floor."
         },
         {
           "ref": "https://github.com/JKHeadley/instar/pull/4228",
           "decision": "reuse",
-          "reason": "The serving trace is the existing private observation route for the next signed build."
+          "reason": "Supplies the signed serving trace, which is a separate tool for the remaining incident."
+        },
+        {
+          "ref": "https://github.com/JKHeadley/instar/pull/4122",
+          "decision": "set-aside",
+          "reason": "Keeps existing blocking-interval instrumentation and does not change the pending-inject lookup."
         }
       ]
     },
     "project-registry": {
       "coverage": "partial",
-      "evidence": "Read the native project catalog and the existing Studio incident record. The repair is explicitly assigned in the latter.",
-      "locator": "evidence:studio-stalls/chief-finding-tombstone-rewrite-2205",
-      "limit": "The incident is the task record for this narrowly scoped change.",
+      "evidence": "Read the current compact project map and the Chief of Staff incident assignment.",
+      "locator": "evidence:studio-stalls/second-cause-ruling-0732",
+      "limit": "The compact map contained no matching title. The incident is the owning work record.",
       "matchCount": 1,
       "matches": [
         {
-          "ref": "evidence:studio-stalls/chief-finding-tombstone-rewrite-2205",
+          "ref": "evidence:studio-stalls/second-cause-ruling-0732",
           "decision": "extend",
-          "reason": "Deliver the confirmed repair in the existing incident."
+          "reason": "Records the exact lookup and file-revalidation scope, independent review and booked test route."
         }
       ]
     }

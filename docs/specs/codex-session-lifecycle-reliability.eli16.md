@@ -17,3 +17,5 @@ The practical outcome is that “Codex stalled” becomes diagnosable: framework
 ## Keeping the safety records without rewriting them
 
 For each message, the server can leave a small record that tells an older version not to send it again. On a busy machine the same records were being written thousands of times even when nothing had changed. The server now checks the ones already on disk and reuses the copies it can verify. It still repairs missing records, retries failed writes, and keeps the existing protection against an unsafe rollback.
+
+During compaction recovery, the server checks the pending message for the one session it is helping. When the folder changes, the server checks the file details and rereads delivery records that may have changed. This reduces work on busy machines while keeping the checks that prevent a duplicate message.

@@ -78,6 +78,135 @@ describe('PendingInjectStore', () => {
       .toMatchObject({ schemaVersion: 1, liveEvidence: 3 });
   });
 
+  it('rereads only changed tombstone bytes after another store changes the directory', () => {
+    const entries = [
+      { conversationId: 'telegram:1', deliveryId: 'unchanged', createdAt: 1000 },
+      { conversationId: 'telegram:2', deliveryId: 'changed', createdAt: 2000 },
+    ];
+    store.projectLifecycleCompatibility(entries);
+    const changed = path.join(tmp, 'pending-injects', '__delivery_tombstone__-changed.json');
+    const original = fs.readFileSync(changed, 'utf8');
+    new PendingInjectStore(tmp).record({ tmuxSession: 'unrelated', initialMessage: 'fixture' });
+    const opens = vi.spyOn(fs, 'openSync');
+    const openedTombstones = () => opens.mock.calls
+      .map(([file]) => String(file))
+      .filter((file) => file.includes('__delivery_tombstone__-') && file.endsWith('.json'));
+
+    store.projectLifecycleCompatibility(entries);
+    expect(openedTombstones()).toEqual([]);
+
+    const replacement = original.replace('"tombstone": true', '"tombstone": 1234');
+    expect(Buffer.byteLength(replacement)).toBe(Buffer.byteLength(original));
+    SafeFsExecutor.atomicWriteFileSync(changed, replacement, { operation: 'test:change-tombstone' });
+    opens.mockClear();
+
+    store.projectLifecycleCompatibility(entries);
+    expect(openedTombstones()).toEqual([changed, changed]);
+    expect(fs.readFileSync(changed, 'utf8')).toEqual(original);
+  });
+
+  it('reconciles a concurrent replacement even when the same pass repaired another file', () => {
+    const entries = [
+      { conversationId: 'telegram:1', deliveryId: 'first', createdAt: 1000 },
+      { conversationId: 'telegram:2', deliveryId: 'second', createdAt: 2000 },
+    ];
+    store.projectLifecycleCompatibility(entries);
+    store.projectLifecycleCompatibility(entries);
+    const pending = path.join(tmp, 'pending-injects');
+    const first = path.join(pending, '__delivery_tombstone__-first.json');
+    const second = path.join(pending, '__delivery_tombstone__-second.json');
+    const original = fs.readFileSync(first, 'utf8');
+    const change = original.replace('"tombstone": true', '"tombstone": 1234');
+    SafeFsExecutor.safeUnlinkSync(second, { operation: 'test:remove-second-tombstone' });
+    const atomicWrite = SafeFsExecutor.atomicWriteFileSync;
+    vi.spyOn(SafeFsExecutor, 'atomicWriteFileSync').mockImplementationOnce((target, data, options) => {
+      expect(target).toBe(second);
+      atomicWrite(target, data, options);
+      atomicWrite(first, change, { operation: 'test:replace-first-tombstone' });
+    });
+
+    store.projectLifecycleCompatibility(entries);
+    expect(fs.readFileSync(first, 'utf8')).toEqual(change);
+    store.projectLifecycleCompatibility(entries);
+    expect(fs.readFileSync(first, 'utf8')).toEqual(original);
+  });
+
+  it.each(['record', 'clear'])('reconciles a concurrent tombstone replacement during an unrelated %s', (operation) => {
+    const rows = [{ conversationId: 'telegram:1', deliveryId: 'verified', createdAt: 1000 }];
+    store.record({ tmuxSession: 'unrelated', initialMessage: 'fixture' });
+    store.projectLifecycleCompatibility(rows);
+    store.projectLifecycleCompatibility(rows);
+    const file = path.join(tmp, 'pending-injects', '__delivery_tombstone__-verified.json');
+    const original = fs.readFileSync(file, 'utf8');
+    const replace = () => SafeFsExecutor.atomicWriteFileSync(
+      file, original.replace('"tombstone": true', '"tombstone": 1234'), { operation: 'test:replace-verified-tombstone' },
+    );
+    if (operation === 'record') {
+      const write = fs.writeFileSync;
+      vi.spyOn(fs, 'writeFileSync').mockImplementationOnce((target, data, options) => {
+        write(target, data, options);
+        replace();
+      });
+      store.record({ tmuxSession: 'unrelated', initialMessage: 'new fixture' });
+    } else {
+      const unlink = SafeFsExecutor.safeUnlinkSync;
+      vi.spyOn(SafeFsExecutor, 'safeUnlinkSync').mockImplementationOnce((target, options) => {
+        unlink(target, options);
+        replace();
+      });
+      store.clear('unrelated');
+    }
+
+    expect(fs.readFileSync(file, 'utf8')).not.toEqual(original);
+    store.projectLifecycleCompatibility(rows);
+    expect(fs.readFileSync(file, 'utf8')).toEqual(original);
+  });
+
+  it.each([
+    ['??delivery_tombstone??-reserved', '__delivery_tombstone__-reserved.json'],
+    ['??DELIVERY_TOMBSTONE??-reserved', '__DELIVERY_TOMBSTONE__-reserved.json'],
+  ])('uses atomic replacement for an alternate spelling of the tombstone prefix: %s', (name, filename) => {
+    const row = { conversationId: 'telegram:1', deliveryId: 'reserved', createdAt: 1000 };
+    store.projectLifecycleCompatibility([row]);
+    store.projectLifecycleCompatibility([row]);
+    const pending = path.join(tmp, 'pending-injects');
+    const file = path.join(pending, '__delivery_tombstone__-reserved.json');
+    const alternate = path.join(pending, filename);
+    const original = fs.readFileSync(file, 'utf8');
+    const inode = fs.lstatSync(file, { bigint: true }).ino;
+    const sharesFile = fs.existsSync(alternate);
+    const writes = vi.spyOn(SafeFsExecutor, 'atomicWriteFileSync');
+
+    new PendingInjectStore(tmp).record({ tmuxSession: name, initialMessage: 'fixture' });
+    expect(writes).toHaveBeenCalledWith(alternate, expect.any(String), {
+      operation: 'PendingInjectStore.recordTombstonePath', mode: 0o600,
+    });
+    if (sharesFile) {
+      expect(fs.lstatSync(file, { bigint: true }).ino).not.toBe(inode);
+      expect(fs.readFileSync(file, 'utf8')).not.toEqual(original);
+    }
+
+    store.projectLifecycleCompatibility([row]);
+    expect(fs.readFileSync(file, 'utf8')).toEqual(original);
+  });
+
+  it('only recognizes the exact replayable record and skips malformed or suppressed records', () => {
+    store.record({ tmuxSession: 'session/one', initialMessage: 'fixture' });
+    store.record({ tmuxSession: 'fold', initialMessage: 'fixture', doNotReplay: true });
+    store.record({ tmuxSession: 'tombstone', initialMessage: '', tombstone: true });
+    const pending = path.join(tmp, 'pending-injects');
+    fs.writeFileSync(path.join(pending, 'invalid.json'), '{"tmuxSession":"invalid"}');
+    fs.mkdirSync(path.join(pending, 'directory.json'));
+    store.record({ tmuxSession: 'symlink', initialMessage: 'fixture' });
+    fs.renameSync(path.join(pending, 'symlink.json'), path.join(tmp, 'symlink-source'));
+    fs.symlinkSync(path.join(tmp, 'symlink-source'), path.join(pending, 'symlink.json'));
+
+    expect(store.hasReplayablePendingInject('session/one')).toBe(true);
+    for (const session of ['session*one', 'missing', 'invalid', 'fold', 'tombstone', 'directory', 'symlink']) {
+      expect(store.hasReplayablePendingInject(session), session).toBe(false);
+    }
+  });
+
   it('repairs a cleared tombstone and missing floor even when the count is unchanged', () => {
     const row = { conversationId: 'telegram:1', deliveryId: 'same', createdAt: 1000 };
     const floor = path.join(tmp, 'codex-lifecycle-downgrade-floor.json');
