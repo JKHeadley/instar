@@ -70,6 +70,10 @@ if (typeof document !== 'undefined') {
   else {
     const open = document.getElementById('open');
     if (open) open.setAttribute('href', appLink(parsed));
+    // An app build that does not know card links yet shows its invalid-link screen for them,
+    // so a card link also offers the agent's home in the app (telegram-card-approval-buttons §2).
+    const home = document.getElementById('open-home');
+    if (home && parsed.target === 'card') { home.setAttribute('href', appLink({ id: parsed.id, target: 'home', ref: null, comment: null })); home.hidden = false; const note = document.getElementById('open-home-note'); if (note) note.hidden = false; }
     const what = document.getElementById('what');
     if (what) what.textContent = parsed.target === 'card' ? 'a work card' : parsed.target === 'doc' ? 'a document' : parsed.target === 'conversation' ? 'a conversation' : 'an agent';
     const copy = document.getElementById('copy');

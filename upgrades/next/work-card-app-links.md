@@ -8,7 +8,7 @@ Work Card details on the dashboard can create a link that opens the same card in
 
 ## What to Tell Your User
 
-Open a card on your Work Board, choose **Open in Instar**, then select **Continue in Instar**. If you have a version of the app that supports Work Card links, it opens the card there. You can also keep working from the card in your browser.
+Open a card on your Work Board, choose **Open in Instar**, then select **Continue in Instar**. If you have a version of the app that supports Work Card links, it opens the card there. You can also keep working from the card in your browser. If your app is older and does not open card links yet, the link page also has **Open the app**, which opens your agent in the app.
 
 ## Summary of New Capabilities
 

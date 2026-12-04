@@ -5,5 +5,5 @@ Optional and off by default: with `agentLinks.enabled: true` in the config (read
 
 - A link only opens a page. It grants no access: the person needs their own pairing, and the agent still checks access when the page opens.
 - instar.sh stores nothing and never sees which agent or page: that part sits after the `#`. Anyone holding the link (and the chat app that carries it) can read its agent and page ids. A `comment` key also shows who wrote that comment, so add it only when it is needed.
-- A browser without the app gets a page with an "Open in Instar" button; nothing redirects.
+- A browser without the app gets a page with an "Open in Instar" button; nothing redirects. A card link's page also has "Open the app", which opens the agent's home, for app builds that do not open card links yet.
 - `warning: split-identity` in the answer means some of my machines hold a different identity, so the link won't open through phones paired only to those machines.

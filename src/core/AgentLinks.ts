@@ -4,7 +4,7 @@
  * A link names the agent by its canonical id (SHA-256 over its Ed25519 public key) and a page,
  * never a machine or an address:
  *
- *   https://instar.sh/a#v=1&i=<64 hex>&t=home|doc|conversation[&r=<ref>][&c=<comment key>]
+ *   https://instar.sh/a#v=1&i=<64 hex>&t=home|doc|conversation|card[&r=<ref>][&c=<comment key>]
  *
  * This module holds the pure parts: the v1 grammar (one parser, shared accept/reject vectors with
  * the site's `a.js` and the app), the link builder, the strict identity read the identity route
