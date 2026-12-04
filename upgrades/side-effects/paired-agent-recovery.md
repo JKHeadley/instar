@@ -95,3 +95,19 @@ Platform boundary: a runtime without a nonzero O_NOFOLLOW flag refuses this stor
 Independent source/test reviewer CONCURred exact4ea937d7. Supported Windows agent hosting is Linux underWSL2, not nativeWindowsNode, per docs/runbooks/windows-wsl2-agent-host.md and GUIDED-SETUP-SPEC. Final documentation-only changes may reuse the runtime receipt only after proving no runtime/test/fixture/config/executable delta, under Identity99e70d02 and Studio07795966.
 
 Identity61b9d7ff admits tested runtime and the docs-only packet for normal release processing, conditional on final exact packet concurrence, booked typecheck and normal gates. This does not authorize an unbooked commit/push or direct merge. The spec approval names Identity; no worker self-approval is substituted.
+
+
+## Second-pass review
+
+**Reviewer:** /root/pairing_exact_tree_review, with trust-source adjudication by /root/pairing_external_security_adjudication.
+
+The independent reviews concurred with the unchanged trust-source corrections, exact packet and the two integration-fixture correction semantics. The latest canonical red remains visible: two integration failures, E2E zero failures and unit stopped early with incomplete counters. The MCP fixture must prove unavailable-before-explicit-reload rather than cached authority; the causal-reply fixture retains every authorization/delivery assertion with the existing bounded policy-test worker budget. Exact follow-up concurrence and booked execution remain required before publishing. A current full-PR trace binds this artifact hash and covers the audit, source and tests; older stale hashes are not substituted for current evidence.
+
+
+## December 4 Publication Continuation
+
+Earlier statements above describing zero publication attempts and pending typecheck are historical snapshots. Published head `6b9de03dfca36be7b08585d429ae620b10e7a0b5` exists on PR #4226. Studio no-emit typechecking and its normal publication hooks passed. The complete verification remains red: two integration failures, a completed lifecycle lane with zero failures, and an incomplete unit lane stopped early.
+
+Reviewer session `/root/pairing_exact_tree_review` concurred with the two fixture corrections at exact tree `ba371b295783441ae20003691445b0fa906dd390`; both whole integration files subsequently passed 11 tests with zero failures on the Mini. Those corrections change the stale cached-authority assertion and a bounded policy-test persistence budget; trust runtime and credential authority remain unchanged. The December 4 documentation refresh names the actual reviewer and whole-file evidence, preserves partial red, and replaces the person's name in the earlier report with a role label. No new runtime, migration, external operation or authority surface is introduced by that refresh.
+
+Fresh independent review, trace/artifact binding, current-main merge proof, separate coordinator admission for precheck and commit, reviewed remote publication, and complete exact-new-head verification are still required. No merge, deployment, recovered historical pairing, or successful production reconnection is claimed.
