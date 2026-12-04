@@ -187,6 +187,8 @@ export function buildNeeds(res, now = Date.now(), names = {}) {
     const stale = !g.items.some(neverStale) && now - g.last > STALE_DAYS * DAY;
     return {
       key: groupKey(top), stale, last: g.last, prio: PRIORITY[top.priority] ?? 9,
+      // The lead attention item's own id: an app opens its attention panel on it (needs-you-owner-source-adapters appendix).
+      ...(typeof top.id === 'string' && top.id ? { askId: top.id } : {}),
       main: top.title || top.summary || 'Untitled item',
       // The machine only when the title does not already start with it; the
       // priority word is the queue's bookkeeping, not something to act on.
@@ -638,7 +640,7 @@ export function headline(allCards) {
   const otherAttn = attention.length;
   const loading = list.filter((c) => c.state === 'loading').length;
   // Never announce a count, or "all quiet", before both counting cards answered.
-  if (loading === list.length || (cards.needs && cards.needs.state === 'loading' && !Number.isFinite(cards.needs.count)) || (cards.promised && cards.promised.state === 'loading' && !(cards.needs && cards.needs.surfacedCount > 0)) || (cards.needs && cards.needs.surfacedPending && !(cards.needs.count > 0))) return { text: 'Checking in…', tone: 'muted' };
+  if (loading === list.length || (cards.needs && cards.needs.state === 'loading' && !Number.isFinite(cards.needs.count)) || (cards.promised && cards.promised.state === 'loading' && !(cards.needs && (cards.needs.authoritative || cards.needs.surfacedCount > 0))) || (cards.needs && cards.needs.surfacedPending && !(cards.needs.count > 0))) return { text: 'Checking in…', tone: 'muted' };
   // A known action survives incomplete coverage. Coverage belongs under agent
   // status, not in the sentence describing the action.
   const count = cards.needs && cards.needs.combined ? known(cards.needs) : known(cards.needs) + known(cards.promised);
@@ -654,7 +656,7 @@ export function headline(allCards) {
     const title = withContext ? withContext[1] : action;
     const context = withContext ? `${withContext[2].replace(/,\s*/g, ' · ')}.` : null;
     // warning-path: inline
-    return { text: title || 'Open what needs your attention', tone: 'attn',
+    return { text: title || (cards.needs?.authoritative ? `${plural(count, 'request')} ${count === 1 ? 'needs' : 'need'} your attention` : 'Open what needs your attention'), tone: 'attn',
       sub: [context, first?.action ? 'Tap to review and respond.' : null,
         count > 1 ? `${count - 1 === 1 ? 'One more thing needs' : `${count - 1} more things need`} you.` : null].filter(Boolean).join(' '),
       action: first?.action || null };

@@ -1,0 +1,25 @@
+{
+  "version": 2,
+  "slug": "feedback-canary-base-refs-native-abi",
+  "sessionId": "e45492ce-e22d-4f78-85a4-a864a45e9da6",
+  "timestamp": "2026-11-29T06:28:31.628Z",
+  "artifactPath": "upgrades/side-effects/feedback-canary-base-refs-native-abi.md",
+  "artifactSha256": "ea3b2ac723c939fd2c60d835830f9e726010095fe0b07c7df172d7dc9efbe3c6",
+  "coveredFiles": [
+    "docs/eli16/feedback-canary-base-refs-native-abi.eli16.md",
+    "src/core/SafeGitExecutor.ts",
+    "src/feedback-factory/execute/depsCache.ts",
+    "src/feedback-factory/execute/executorPorts.ts",
+    "tests/unit/feedback-factory/execute-attempt-git.test.ts",
+    "tests/unit/feedback-factory/execute-units.test.ts",
+    "upgrades/next/feedback-canary-base-refs-native-abi.md",
+    "upgrades/side-effects/feedback-canary-base-refs-native-abi.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Executor canary: attempt clones pin main at the base (narrow update-ref carve-out) and native binaries must load under the server node; a revert fully undoes it.",
+  "eli16Path": "docs/eli16/feedback-canary-base-refs-native-abi.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/feedback-canary-base-refs-native-abi.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

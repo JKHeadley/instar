@@ -25,6 +25,7 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
+import type { AntigravityCliFramework } from './frameworkFacts.js';
 
 export type LoginFlowKind = 'device-code' | 'url-code-paste';
 export type LoginProvider = 'openai' | 'anthropic' | 'github-copilot' | 'google' | 'xai';
@@ -44,7 +45,7 @@ export interface PendingLogin {
   /** Operator-facing label / intended account nickname. */
   label: string;
   provider: LoginProvider;
-  framework: 'claude-code' | 'codex-cli' | 'gemini-cli' | 'pi-cli' | 'grok-build';
+  framework: 'claude-code' | 'codex-cli' | 'gemini-cli' | 'pi-cli' | 'grok-build' | AntigravityCliFramework;
   kind: LoginFlowKind;
   /** The new account's CLAUDE_CONFIG_DIR (a filesystem path, never a secret) —
    *  recorded so an auto-reissue re-drives the login under the SAME slot. */

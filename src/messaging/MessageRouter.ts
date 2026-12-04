@@ -25,6 +25,7 @@
  *       → No: queue to outbound directory for git-sync fallback
  */
 
+import { maskInbound } from './inboundCredentialMask.js';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -47,14 +48,15 @@ import type {
 } from './types.js';
 import { DEFAULT_TTL, VALID_TRANSITIONS, CLOCK_SKEW_TOLERANCE, THREAD_STALE_MINUTES, machineRelayBody, GENERATION_RELAY_MACHINE_PATH, RELAY_MACHINE_PATH } from './types.js';
 import { CrossMachineRelayQueue, type RelayPassOutcome } from './CrossMachineRelayQueue.js';
-import type { MessageStore } from './MessageStore.js';
+import { MessageStore } from './MessageStore.js';
 import { beginDeliveryAttempt, ownsDeliveryAttempt, type DeliveryAttemptClaim, type MessageDelivery } from './MessageDelivery.js';
 import { getAgentToken, computeDropHmac } from './AgentTokenManager.js';
 import { listAgents } from '../core/AgentRegistry.js';
 import type { AgentRegistryEntry } from '../core/types.js';
 import type { MachineIdentityManager } from '../core/MachineIdentity.js';
 import { sign, verify } from '../core/MachineIdentity.js';
-import { signRequest } from '../server/machineAuth.js';
+import { signedMachineFetch, peerKeyOrEmpty } from '../server/machineAuth.js';
+import { DegradationReporter } from '../monitoring/DegradationReporter.js';
 import type { NonceStore } from '../core/NonceStore.js';
 import type { SecurityLog } from '../core/SecurityLog.js';
 import { localRouteSignatureCounters, logSafe, type LocalEnvelopeSigner } from '../threadline/localEnvelopeSignature.js';
@@ -104,6 +106,11 @@ export interface MessageRouterConfig {
    * the router). Absent ⇒ cross-machine session messages fail with no address.
    */
   peerAddresses?: (machineId: string) => string[];
+  /**
+   * SEC-164 part 1 §3.5: read live for each send; when true, live keys in the subject and body are
+   * masked before the envelope is saved, signed or delivered. Absent ⇒ off (tests and embedders).
+   */
+  credentialScrubEnabled?: () => boolean;
 }
 
 /** What the target's server said to a same-machine relay POST. */
@@ -162,7 +169,6 @@ export class MessageRouter implements IMessageRouter {
   private readonly config: MessageRouterConfig;
   private readonly crossMachine: CrossMachineDeps | null;
   /** Monotonic sequence counter for Machine-HMAC outgoing requests */
-  private machineSequence: number = 0;
   /** Optional summary sentinel for intelligent routing */
   private summarySentinel: import('./SessionSummarySentinel.js').SessionSummarySentinel | null = null;
 
@@ -190,7 +196,7 @@ export class MessageRouter implements IMessageRouter {
           env.transport.age = Number.isFinite(created) ? Math.max(0, Date.now() - created) : 0;
           this.signEnvelope(env);
         },
-        signRequestHeaders: (body) => signRequest(config.localMachine, cm.signingKeyPem, body, this.machineSequence++) as unknown as Record<string, string>,
+        signingKeyPem: cm.signingKeyPem,
         peerPublicKey: (m) => cm.identityManager.getSigningPublicKeyPem(m) ?? null,
         onOutcome: (env, outcome) => this.onRelayOutcome(env, outcome),
         log: (line) => console.warn(line),
@@ -232,7 +238,8 @@ export class MessageRouter implements IMessageRouter {
     const current = await this.store.get(env.message.id).catch(() => null);
     if (current && current.delivery.phase !== 'relaying') return;
     if (outcome.kind === 'received') {
-      await this.setPhase(env, 'received', `relayed to machine ${env.message.to.machine} via ${outcome.via} (signed ack)`);
+      await this.setPhase(env, 'received', `relayed to machine ${env.message.to.machine} via ${outcome.via} (signed ack)`,
+        { relayedTo: { machine: env.message.to.machine, via: outcome.via, at: new Date().toISOString() } });
       return;
     }
     const reason = outcome.kind === 'refused' ? `refused on ${env.message.to.machine}: ${outcome.code}` : outcome.reason;
@@ -302,7 +309,9 @@ export class MessageRouter implements IMessageRouter {
     const ttlMs = (m.ttlMinutes ?? DEFAULT_TTL[m.type] ?? 30) * 60_000;
     const rawAge = typeof envelope.transport.age === 'number' ? envelope.transport.age : null;
     if (rawAge !== null && rawAge > ttlMs) return { outcome: 'refused', code: 'expired' };
-    if (await this.store.exists(m.id) || (await this.store.isDeadLettered?.(m.id))) return { outcome: 'duplicate' };
+    // An archived id (delivered, or relayed with a signed ack, then expired) is a duplicate too:
+    // archiving must never let a late resend of the same id be delivered a second time.
+    if (await this.store.exists(m.id) || (await this.store.isDeadLettered?.(m.id)) || (await this.store.isArchived?.(m.id))) return { outcome: 'duplicate' };
 
     // A delivery notice about a message this machine sent: apply it, never type it.
     if (m.type === 'delivery-notice') {
@@ -364,11 +373,20 @@ export class MessageRouter implements IMessageRouter {
       if (typeof parsed.aboutMessageId === 'string') about = parsed.aboutMessageId;
       if (typeof parsed.reason === 'string') reason = parsed.reason.slice(0, 500);
     } catch { return; } // @silent-fallback-ok: an unparseable notice names nothing; there is nothing to apply
-    const orig = about ? await this.store.get(about).catch(() => null) : null;
+    let orig = about ? await this.store.get(about).catch(() => null) : null;
+    // A copy archived as relayed can still be told it failed: the notice and the expiry can race.
+    let archived = false;
+    if (!orig && about && this.store.getArchived) { orig = await this.store.getArchived(about).catch(() => null); archived = !!orig; }
     if (!orig) return;
     if (orig.message.to.machine !== signer || orig.message.from.machine !== this.config.localMachine) return;
     if (orig.delivery.phase !== 'relaying' && orig.delivery.phase !== 'received') return;
     const why = `refused on ${signer}: ${reason}`;
+    if (archived) {
+      if (await this.store.deadLetterArchived?.(orig.message.id, why)) {
+        try { this.config.onDeliveryFailure?.(orig, why); } catch { /* @silent-fallback-ok: notice is best-effort */ }
+      }
+      return;
+    }
     await this.setPhase(orig, 'failed', why);
     try { this.config.onDeliveryFailure?.(orig, why); } catch { /* @silent-fallback-ok: notice is best-effort */ }
   }
@@ -429,6 +447,14 @@ export class MessageRouter implements IMessageRouter {
     generationBudgetMs = 5_000,
     generationBinding = false,
   ): Promise<SendResult> {
+    // SEC-164 §3.5: mask live keys before the envelope is saved or signed. A queued envelope is never
+    // rewritten; only a new send is masked. Never throws: a failed check sends the text unchanged.
+    if (this.config.credentialScrubEnabled) {
+      let enabled = false;
+      try { enabled = this.config.credentialScrubEnabled(); } catch { enabled = false; } // @silent-fallback-ok — unreadable switch is off
+      subject = maskInbound(subject, { enabled }).text;
+      body = maskInbound(body, { enabled }).text;
+    }
     // Intelligent routing: resolve session: "best" to actual session.
     // Pass `from.session` as an exclusion so the sender's own session is
     // never selected as the target — otherwise a self-to-self match would
@@ -477,6 +503,11 @@ export class MessageRouter implements IMessageRouter {
 
     // Auto-create thread for query and request types
     let threadId = options?.threadId;
+    // SEC-127: refuse an unsafe thread id before anything is stored, so a send never
+    // ends half-done (message saved as sent, thread write refused, never routed).
+    if (threadId !== undefined && !MessageStore.isSafeFileId(threadId)) {
+      throw new Error('unsafe thread id: a thread id must be a plain name (no folder separators)');
+    }
     if (!threadId && (type === 'query' || type === 'request')) {
       threadId = crypto.randomUUID();
     }
@@ -527,7 +558,7 @@ export class MessageRouter implements IMessageRouter {
       await this.setPhase(envelope, 'failed', reason);
       this.recordGenerationEvidence('held', 'proof-unavailable', messageId);
       this.reportTerminalFailure(envelope, reason);
-      return { messageId, threadId, phase: 'failed' };
+      return { messageId, threadId, phase: 'failed', delivered: false, failureReason: reason, notice: 'The message was not sent because the receiving session could not be verified.' };
     }
 
     // Route the message based on target
@@ -551,11 +582,20 @@ export class MessageRouter implements IMessageRouter {
     }
     // Broadcast ('*') and an unresolved 'best' stay saved locally as before.
 
-    return {
+    const result: SendResult = {
       messageId,
       threadId,
       phase: (await this.store.get(messageId))?.delivery.phase ?? 'failed',
     };
+    if (!isLocalMachine) {
+      result.delivered = ['received', 'delivered', 'read'].includes(envelope.delivery.phase);
+      if (envelope.delivery.phase === 'failed') {
+        result.failureReason = envelope.delivery.failureReason ?? 'cross-machine delivery failed';
+        result.notice = this.lastFailureNotice.get(messageId) ?? `The message was not delivered: ${result.failureReason}.`;
+        this.lastFailureNotice.delete(messageId);
+      }
+    }
+    return result;
   }
 
   async acknowledge(messageId: string, sessionId: string): Promise<void> {
@@ -666,7 +706,9 @@ export class MessageRouter implements IMessageRouter {
   }
 
   async getMessage(messageId: string): Promise<MessageEnvelope | null> {
-    return this.store.get(messageId);
+    // An expired message whose life ended normally is archived, not gone: a session checking what
+    // happened to a message still finds it (and its phase) here.
+    return (await this.store.get(messageId)) ?? (await this.store.getArchived?.(messageId) ?? null);
   }
 
   async getInbox(agentName: string, filter?: MessageFilter): Promise<MessageEnvelope[]> {
@@ -1251,21 +1293,23 @@ export class MessageRouter implements IMessageRouter {
 
     // Verify target machine is paired and active
     if (!identityManager.isMachineActive(targetMachine)) {
-      if (envelope.message.type !== 'delivery-notice' && envelope.message.to.agent === this.config.localAgent) {
-        // (falls through to the existing failed write below; the sender is told after it)
-        queueMicrotask(() => this.reportTerminalFailure(envelope, `target machine ${targetMachine} not active or unknown`));
+      const standing = this.registryStanding(targetMachine);
+      if (standing === 'revoked') {
+        // A revoked machine is removed from this agent on purpose: no fallback.
+        await this.failCrossMachine(
+          envelope,
+          targetMachine,
+          `target machine ${targetMachine} was removed (revoked) from this agent's machines`,
+          `The message was not delivered: that machine was removed from this agent's machines, so nothing will be sent to it.`,
+        );
+        return;
       }
-      const now = new Date().toISOString();
-      envelope.delivery = {
-        ...envelope.delivery,
-        phase: 'failed',
-        transitions: [
-          ...envelope.delivery.transitions,
-          { from: envelope.delivery.phase, to: 'failed', at: now, reason: `target machine ${targetMachine} not active or unknown` },
-        ],
-        failureReason: `target machine ${targetMachine} not active or unknown`,
-      };
-      await this.store.updateDelivery(envelope.message.id, envelope.delivery);
+      await this.failCrossMachine(
+        envelope,
+        targetMachine,
+        `target machine ${targetMachine} is not known to this machine (not in its machine registry)`,
+        `The message was not delivered: this machine does not know the target machine, so it had no way to reach it. The target may need to be paired with this machine again.`,
+      );
       return;
     }
 
@@ -1398,6 +1442,78 @@ export class MessageRouter implements IMessageRouter {
     return { valid: true };
   }
 
+  /** Per-send side channel for the honest SendResult (bounded, consumed by send()). */
+  private readonly lastFailureNotice = new Map<string, string>();
+  /** Notice dedup: target machine → last DegradationReporter report (ms). */
+  private readonly failureReportedAt = new Map<string, number>();
+  private static readonly FAILURE_REPORT_WINDOW_MS = 30 * 60_000;
+  private static readonly MAX_TRACKED = 200;
+
+  private rememberBounded(map: Map<string, string>, key: string, value: string): void {
+    map.set(key, value);
+    while (map.size > MessageRouter.MAX_TRACKED) {
+      const oldest = map.keys().next().value;
+      if (oldest === undefined) break;
+      map.delete(oldest);
+    }
+  }
+
+  /** 'revoked' | 'unknown' standing of a machine this registry does not list as active. */
+  private registryStanding(machineId: string): 'revoked' | 'unknown' {
+    try {
+      const registry = this.crossMachine?.identityManager.loadRegistry();
+      const entry = registry?.machines?.[machineId];
+      if (entry && (entry.status === 'revoked' || entry.revokedAt)) return 'revoked';
+    } catch {
+      // @silent-fallback-ok — an unreadable registry reads as unknown; both
+      // outcomes fail the send, only the wording of the reason differs.
+    }
+    return 'unknown';
+  }
+
+  /** Terminal cross-machine failure: record it, keep the notice for send(), raise ONE deduped signal per target. */
+  private async failCrossMachine(envelope: MessageEnvelope, targetMachine: string, reason: string, notice: string): Promise<void> {
+    const now = new Date().toISOString();
+    envelope.delivery = {
+      ...envelope.delivery,
+      phase: 'failed',
+      transitions: [
+        ...envelope.delivery.transitions,
+        { from: envelope.delivery.phase, to: 'failed', at: now, reason },
+      ],
+      failureReason: reason,
+    };
+    await this.store.updateDelivery(envelope.message.id, envelope.delivery);
+    // §C/§D.6 (main's cross-machine phase 1): a same-agent message that ends here is also
+    // reported to its sender — the local notifier, or a signed notice back to the machine it
+    // came from. Told after the failed write, same order as the other terminal failures.
+    if (envelope.message.type !== 'delivery-notice' && envelope.message.to.agent === this.config.localAgent) {
+      this.reportTerminalFailure(envelope, reason);
+    }
+    this.rememberBounded(this.lastFailureNotice, envelope.message.id, notice);
+    const nowMs = Date.now();
+    const last = this.failureReportedAt.get(targetMachine) ?? 0;
+    if (nowMs - last < MessageRouter.FAILURE_REPORT_WINDOW_MS) return;
+    this.failureReportedAt.set(targetMachine, nowMs);
+    while (this.failureReportedAt.size > MessageRouter.MAX_TRACKED) {
+      const oldest = this.failureReportedAt.keys().next().value;
+      if (oldest === undefined) break;
+      this.failureReportedAt.delete(oldest);
+    }
+    try {
+      DegradationReporter.getInstance().report({
+        feature: 'MessageRouter.crossMachineDelivery',
+        primary: `Deliver a message from ${this.config.localMachine} to machine ${targetMachine}`,
+        fallback: 'Return the failure to the sender (HTTP 502 with a notice); nothing was queued',
+        reason,
+        impact: 'A cross-machine message was not delivered; the sending session was told',
+      });
+    } catch {
+      // @silent-fallback-ok — the failure is already recorded on the envelope and
+      // returned to the caller; the operator signal is best-effort.
+    }
+  }
+
   /**
    * Relay an envelope to a remote machine via HTTP.
    * Uses Machine-HMAC (5-header scheme) for transport auth.
@@ -1407,25 +1523,19 @@ export class MessageRouter implements IMessageRouter {
     if (!this.crossMachine) return false;
 
     try {
-      const sequence = this.machineSequence++;
-      const requestBody = machineRelayBody(envelope);
-      const machineHeaders = signRequest(
-        this.config.localMachine,
-        this.crossMachine.signingKeyPem,
-        requestBody,
-        sequence,
-      );
-
-      const url = `${targetUrl}${envelope.message.to.sessionGenerationRequired ? GENERATION_RELAY_MACHINE_PATH : RELAY_MACHINE_PATH}`;
-      const response = await fetch(url, {
-        method: 'POST',
-        ...(envelope.message.to.sessionGenerationRequired ? { redirect: 'manual' as const } : {}),
-        headers: {
-          'Content-Type': 'application/json',
-          ...machineHeaders,
-        },
-        body: JSON.stringify(requestBody),
-        signal: AbortSignal.timeout(10_000), // Cross-machine gets longer timeout
+      const relayPath = envelope.message.to.sessionGenerationRequired ? GENERATION_RELAY_MACHINE_PATH : RELAY_MACHINE_PATH;
+      const url = targetUrl.replace(/\/+$/, '') + relayPath;
+      const target = envelope.message.to.machine;
+      // anti-replay-sender-retry: signed by the shared helper, which retries once on a
+      // signed sequence refusal. With no known peer key nothing can verify, so no retry.
+      const { response } = await signedMachineFetch({
+        url,
+        selfMachineId: this.config.localMachine,
+        signingKeyPem: this.crossMachine.signingKeyPem,
+        expectedPeer: { machineId: target, publicKeyPem: peerKeyOrEmpty(() => this.crossMachine!.identityManager.getSigningPublicKeyPem(target)) },
+        build: () => ({ body: machineRelayBody(envelope) }),
+        init: envelope.message.to.sessionGenerationRequired ? { redirect: 'manual' } : {},
+        attemptTimeoutMs: 10_000, // Cross-machine gets longer timeout
       });
 
       return response.ok;

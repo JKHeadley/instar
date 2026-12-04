@@ -1,3 +1,4 @@
+import { emergencyStopDegradationReporter } from '../monitoring/EmergencyStopDegradationReporter.js';
 import { categoryForAttention } from './notificationCategories.js';
 import { notificationStamper, responseNotificationStamper, withNotificationEnvelope } from './notificationStampers.js';
 const stampNotification = notificationStamper('src/messaging/TelegramAdapter.ts');
@@ -26,8 +27,10 @@ import { recordTelegramEditRejection, takeTelegramEditRejection } from './Telegr
 
 import fs from 'node:fs';
 import { verifiedChannelIdentity, nameIdsInText } from './shared/channelIdentity.js';
+import { LogLineCounter } from './shared/LogLineCounter.js';
 import { assertTelegramPayloadVisible, InvisiblePayloadRefusedError } from './invisible-payload.js';
 import { telegramFetch } from './telegram-egress.js';
+import { withOriginBotAuthoredText } from './telegram-origin/OriginBotEgress.js';
 import { multipartFileName, multipartMediaType, telegramGroupTypes, telegramKindFor, telegramMethodFor, type TelegramMediaKind } from './telegramMedia.js';
 import path from 'node:path';
 import type { MessagingAdapter, Message, OutgoingMessage, UserChannel, IntelligenceProvider, IngressPosition } from '../core/types.js';
@@ -37,7 +40,8 @@ import { NotificationBatcher, NotificationTier } from './NotificationBatcher.js'
 import type { ContentValidationConfig } from './TopicContentValidator.js';
 import { validateTopicContent, getTopicPurpose, classifyContent } from './TopicContentValidator.js';
 import { SHARED_INFRA_FLAGS } from './shared/FeatureFlags.js';
-import { emergencyStopUserMessage } from './shared/emergencyStopUserMessage.js';
+import { EmergencyStopOutcomeStore, EmergencyStopClaim, isFreshTelegramStop, stopAuthorityUnavailable, telegramStopKey, telegramStopTargetsSession, unverifiedStopReceipt } from './EmergencyStopOutcomeStore.js';
+import { isExactStopMessage, resolveTelegramStopCommand } from '../core/MessageSentinel.js';
 import { MessageLogger, type LogEntry as SharedLogEntry } from './shared/MessageLogger.js';
 import type { MessageProvenance } from './shared/MessageProvenance.js';
 import { SessionChannelRegistry } from './shared/SessionChannelRegistry.js';
@@ -70,6 +74,8 @@ import { admitItemToHub, attentionPriorityRank, recordHeldHubPost, resolveHubFil
 import { topicRef } from './shared/topicRef.js';
 import { composeInboundPayload, escapeTypedPathTags, historyTextFor, toWireMedia, type InboundMediaLocal } from '../core/inboundMedia.js';
 import { displayName as mediaDisplayName } from '../core/appMediaTypes.js';
+import { approveTapResult, declineTapResult } from './ownerChatTap.js';
+import { learningOwnerId } from '../core/ownerWords.js';
 import {
   attentionConditionKeyOf, classifyAttentionLifecycle, decideAttentionExpiry, isOpenAttentionStatus, mayReopenInPlace,
   planAttentionSupersessions, resolveAttentionLifecycleConfig,
@@ -679,6 +685,8 @@ export class TelegramAdapter implements MessagingAdapter {
   private topicToPurpose: Map<number, string> = new Map();
   private registryPath: string;
   private messageLogPath: string;
+  /** Rotation check without rereading the log per append (LogLineCounter, 2026-11-27 stall). */
+  private logLineCounter!: LogLineCounter;
   /** Durable append-seam dedupe, seeded from the bounded JSONL on first use. */
   private loggedMessageKeys = new Set<string>();
   private messageLogDedupeSeeded = false;
@@ -1063,8 +1071,12 @@ export class TelegramAdapter implements MessagingAdapter {
     reason?: string;
   } | null>) | null = null;
 
+  onSentinelSessionIdentity?: (sessionName: string) => string | null;
+  onSentinelSessionStartedAt?: (sessionId: string) => string | undefined;
+  onSentinelSessionWasKilled?: (sessionId: string) => boolean;
+
   // Session kill/pause callbacks — used by sentinel to take immediate action
-  public onSentinelKillSession: ((sessionName: string) => boolean) | null = null;
+  public onSentinelKillSession: ((sessionName: string, sessionId?: string | null) => boolean) | null = null;
   /** Durable Inbound Message Queue §3.6: settle a stopped topic's queued
    *  custody (terminal operator-stop + PIS cleanup + loss report). Wired by
    *  the server when the queue engine is live; null = no queue, no-op. */
@@ -1321,20 +1333,17 @@ export class TelegramAdapter implements MessagingAdapter {
       return 'refused';
     }
     const r = this.mobileApproveHandler ? this.mobileApproveHandler(m[1]!) : { outcome: 'ended' as const, text: 'This pairing has already ended.' };
-    const browser = r.client === 'browser';
-    await this.answerCallback(t.callbackQueryId, r.outcome === 'approved' ? (browser ? 'Approved. That browser is set up.' : 'Approved. That phone is paired.') : r.text);
-    if (r.outcome === 'approved') {
-      // The code stays in the message: a shipped app's code box only submits a complete-looking code,
-      // and once the phone is active any such code finishes it. Only the buttons go.
-      if (typeof t.messageId === 'number') await this.apiCall('editMessageReplyMarkup', { chat_id: owner, message_id: t.messageId, reply_markup: { inline_keyboard: [] } }).catch(() => {
+    // The visible result is shared with the throwaway stand-in owner chat (src/messaging/ownerChatTap.ts).
+    const shown = approveTapResult(r);
+    await this.answerCallback(t.callbackQueryId, shown.toast);
+    if (shown.approved) {
+      if (shown.removeButtons && typeof t.messageId === 'number') await this.apiCall('editMessageReplyMarkup', { chat_id: owner, message_id: t.messageId, reply_markup: { inline_keyboard: [] } }).catch(() => {
         // @silent-fallback-ok — tidying only: the old buttons answer "already ended"
       });
       // A validated owner tap and consumed pairing nonce establish this reply; scope its
       // capability to the existing owner-DM funnel without altering any topic's waiting state.
-      await withNotificationEnvelope(verifiedReplyEnvelope('verified-mobile-approval'), () => this.sendToOwnerDM(browser
-        ? 'Approved. That browser can now use your conversations with this agent. If the dashboard still shows a code box, type the code above to finish. You can remove the browser any time on the Phones page.'
-        : 'Approved. That phone is paired with this agent. If the app still shows a code box, type the code above to finish. You can remove the phone any time on the Phones page.',
-      ));
+      const confirmation = shown.confirmation ?? '';
+      await withNotificationEnvelope(verifiedReplyEnvelope('verified-mobile-approval'), () => this.sendToOwnerDM(confirmation));
       return 'approved';
     }
     return r.outcome === 'ended' ? 'unknown' : 'held';
@@ -1357,16 +1366,10 @@ export class TelegramAdapter implements MessagingAdapter {
       return 'refused';
     }
     const raw = this.mobileDeclineHandler ? this.mobileDeclineHandler(m[1]!) : 'unknown';
-    const r = typeof raw === 'string' ? raw : raw.result;
-    const browser = typeof raw !== 'string' && raw.client === 'browser';
-    // dashboard-conversations-browser-device §4.1: a Decline that loses to an approval already under
-    // way is answered "already approved", never as declined.
-    const toast = r === 'declined' ? (browser ? 'Declined. That browser will not be set up.' : 'Declined. That phone will not be paired.')
-      : r === 'already-approved' ? "Already approved — remove it on the Phones page if this wasn't you."
-      : 'This pairing has already ended.';
-    await this.answerCallback(t.callbackQueryId, toast);
-    if (r === 'declined') await this.closeOwnerPairingMessage(owner, t.messageId, browser ? 'Declined. That browser was not set up.' : 'Declined. That phone was not paired.');
-    return r === 'declined' ? 'declined' : 'unknown';
+    const shown = declineTapResult(raw);
+    await this.answerCallback(t.callbackQueryId, shown.toast);
+    if (shown.replaceText) await this.closeOwnerPairingMessage(owner, t.messageId, shown.replaceText);
+    return shown.declined ? 'declined' : 'unknown';
   }
 
   /** The small toast answering a button tap. Best-effort. */
@@ -1379,6 +1382,21 @@ export class TelegramAdapter implements MessagingAdapter {
   /** The forum chat this agent lives in. */
   getChatId(): string {
     return this.config.chatId;
+  }
+
+  /** Exact wire conversation scope for a profile key; includes secondary issues forums. */
+  getTopicAddress(topicId: number): { chatId: string; threadId: number } | null {
+    if (!Number.isSafeInteger(topicId) || topicId <= 0) return null;
+    try {
+      const wire = toWireParams({ chat_id: this.config.chatId, message_thread_id: topicId }, this.topicSpace());
+      const chatId = typeof wire.chat_id === 'string' || typeof wire.chat_id === 'number' ? String(wire.chat_id) : '';
+      const threadId = wire.message_thread_id ?? 1;
+      if (!/^-?[1-9][0-9]*$/.test(chatId) || !Number.isSafeInteger(threadId) || threadId <= 0) return null;
+      return { chatId, threadId };
+    } catch {
+      // @silent-fallback-ok: an unconfigured issues forum cannot authorize a remote profile check.
+      return null;
+    }
   }
 
   /** Callback to inject a response into a tmux session. Wired by server.ts. */
@@ -1414,14 +1432,28 @@ export class TelegramAdapter implements MessagingAdapter {
    * cost of repeated history reads to O(limit) instead of a full synchronous
    * re-read of the (up to 75k-line) message log per call. Holds the most recent
    * TAIL_CACHE_LIMIT entries per topic, which covers every production caller
-   * (live-tail + handoff hash use 500, respawn history far less). Log rotation
+   * (window-lifecycle routes and notifier checks use 1,000, live-tail + handoff hash 500). Log rotation
    * is irrelevant to it — rotation only drops OLD lines, and the cache only
    * holds the newest.
    */
   private topicTailCache = new Map<number, LogEntry[]>();
+  /** Unregistered topics whose tail is still cached, oldest first; bounded by UNREGISTERED_TAIL_LIMIT. */
+  private unregisteredTails = new Set<number>();
+  private static readonly UNREGISTERED_TAIL_LIMIT = 64;
   /** One-time batch seed done (all live topics seeded in a single file pass). */
   private tailCacheSeeded = false;
-  private static readonly TAIL_CACHE_LIMIT = 500;
+  /**
+   * Newest logged entry per topic, built once in the background (latestTopicEntries) so the
+   * conversation list's previews never scan the log on the request path (2026-11-27 Laptop stall:
+   * GET /mobile/conversations scanned the whole 30 MB log once per cold topic). null until built.
+   */
+  private latestEntryIndex: Map<number, LogEntry> | null = null;
+  /** Entries logged while the index was being built; applied over it when the build finishes. */
+  private latestEntryPending: Map<number, LogEntry> | null = null;
+  private latestEntryBuild: Promise<void> | null = null;
+  // 1,000: the window-lifecycle routes and the AgentServer notifier checks ask for 1,000 entries; at
+  // 500 those requests bypassed the cache and read the whole log on every call (2026-11-27 stall).
+  private static readonly TAIL_CACHE_LIMIT = 1_000;
 
   // Shared infrastructure modules (Phase 1 extraction)
   private sharedLogger: MessageLogger | null = null;
@@ -1747,6 +1779,9 @@ export class TelegramAdapter implements MessagingAdapter {
   }
 
   async start(): Promise<void> {
+    // Build the list-preview index in the background right away, so the first conversation list
+    // after a start rarely finds it missing (it yields between 1 MB chunks).
+    setImmediate(() => { void this.buildLatestEntryIndex(); });
     if (this.polling) return;
     // HARDENED (v1.3.270 incident): without a usable bot token (empty/normalized
     // placeholder), getUpdates 404s forever — a zombie poll loop that looks alive
@@ -2578,6 +2613,12 @@ export class TelegramAdapter implements MessagingAdapter {
     this.callbackApproverResolver = resolve;
   }
 
+  matchesStopSource(chatId: number, topicId: number): boolean {
+    const { mainChatId, issuesChatId } = this.topicSpace();
+    const expected = isIssuesTopicId(topicId) ? issuesChatId : mainChatId;
+    return expected !== undefined && expected !== '' && String(chatId) === String(expected);
+  }
+
   /**
    * The VERIFIED owner: the configured owner id, else the one verified operator (the same answer
    * authority-bearing buttons use). Undefined means no owner is known — never "anybody".
@@ -2585,6 +2626,14 @@ export class TelegramAdapter implements MessagingAdapter {
    */
   getVerifiedOwner(): number | undefined {
     return this.getCallbackApprover();
+  }
+
+  /**
+   * Whose words may teach the agent preferences (SEC-105): the verified owner, else the one allowed
+   * sender of a single-person agent. Undefined means nobody's words teach.
+   */
+  getLearningOwner(): number | undefined {
+    return learningOwnerId(this.getVerifiedOwner(), this.config.authorizedUserIds);
   }
 
   /** Whether every owner source is wired: a configured owner, or the verified-operator lookup. */
@@ -2644,6 +2693,11 @@ export class TelegramAdapter implements MessagingAdapter {
    * Telegram message id when Telegram accepted it, else null.
    */
   private botIdentityCache: { at: number; value: { name: string; username: string | null } | null } | null = null;
+
+  getCachedBotUsername(): string | null {
+    return this.botIdentityCache?.value?.username ?? null;
+  }
+
   /**
    * The bot's own display name and username (getMe), cached for an hour. Only for wording, such as the
    * dashboard naming the private chat an approval message arrives in ("Echo Agent"), so a missed message
@@ -2724,11 +2778,19 @@ export class TelegramAdapter implements MessagingAdapter {
   public onHubPost: ((t: { kind: 'item' | 'notice'; itemId?: string; dedupeKey: string; priority?: string }) => void) | null = null;
 
   /** Mobile device keys: the owner's Decline tap on a pairing code. Wired by AgentServer. */
-  public mobileDeclineHandler: ((nonce: string) => 'declined' | 'unknown' | 'already-approved' | { result: 'declined' | 'unknown' | 'already-approved'; client?: 'phone' | 'browser' }) | null = null;
+  public mobileDeclineHandler: ((nonce: string) => 'declined' | 'unknown' | 'already-approved' | { result: 'declined' | 'unknown' | 'already-approved'; client?: 'phone' | 'browser'; text?: string }) | null = null;
   /** Approve instead of a code (mobile-pairing-approve §3.2): the owner's Approve tap. Wired by AgentServer. */
   public mobileApproveHandler: ((nonce: string) => { outcome: 'approved' | 'ended' | 'other'; text: string; client?: 'phone' | 'browser' }) | null = null;
   /** Mobile device keys: void a pending pairing whose code appears in inbound text. Wired by AgentServer. */
   public mobileInboundScan: ((text: string) => string[]) | null = null;
+  /**
+   * SEC-164 part 1 §3.5: masks a live key in a message read here (no lifeline poll owner) before the
+   * trust-account receipt, the unknown-user path, the log or the session see it. Returns the text to
+   * use; null or a throw leaves the message unchanged (the operator channel fails toward delivery).
+   */
+  public inboundCredentialMasker: ((input: {
+    text: string; topicId: number; messageId: number; fromId: number | undefined; notFromThePerson: boolean;
+  }) => string | null) | null = null;
   /**
    * Pinned messages (docs/specs/conversation-pinned-messages.md): an authorized person pinned a
    * message in a topic. Telegram sends no update for an unpin, so only pins are handed over.
@@ -2779,11 +2841,6 @@ export class TelegramAdapter implements MessagingAdapter {
    * threaded reply to one message there. Returns null on any failure, including a reply target the
    * platform refuses, so a caller that needs the thread never falls back to an unthreaded send.
    */
-  /** Trusted account-path asks use the existing visible, bounded owner-decision lane. */
-  async sendOwnerApproval(text: string, replyToMessageId?: number): Promise<SendResult | null> {
-    return withNotificationEnvelope(OWNER_DECISION_ENVELOPE, () => this.sendToOwnerDM(text, replyToMessageId));
-  }
-
   async sendOwnerDirect(text: string, replyToMessageId?: number): Promise<SendResult | null> {
     return this.sendToOwnerDM(text, replyToMessageId);
   }
@@ -3516,6 +3573,7 @@ export class TelegramAdapter implements MessagingAdapter {
   // ── Topic-Session Registry ─────────────────────────────────
 
   registerTopicSession(topicId: number, sessionName: string, topicName?: string): void {
+    this.unregisteredTails.delete(topicId);
     this.topicToSession.set(topicId, sessionName);
     this.sessionToTopic.set(sessionName, topicId);
     // A generated topic-N string is a lookup failure, never a topic title.
@@ -3536,13 +3594,23 @@ export class TelegramAdapter implements MessagingAdapter {
     const sessionName = this.topicToSession.get(topicId);
     this.topicToSession.delete(topicId);
     if (sessionName) this.sessionToTopic.delete(sessionName);
-    // Reclaim the topic's tail cache — a long-lived server churning through
-    // many topics must not retain ≤500 entries per topic-ever-seen forever
-    // (second-pass reviewer finding). A later read simply re-seeds via the
-    // lazy per-topic path. The version COUNTER is deliberately kept: it is
-    // ~8 bytes, and resetting it on a re-registered topic could collide with
-    // a LiveTailSource.lastSeenVersion snapshot and silently gate a real change.
-    this.topicTailCache.delete(topicId);
+    // Tail cache retention: the tails of the UNREGISTERED_TAIL_LIMIT (64) most recently
+    // unregistered topics are kept, so register/unregister churn on a topic does not force a fresh
+    // log scan each time (2026-11-27 stall review). Beyond that bound the oldest unregistered tail
+    // is reclaimed, so a long-lived server churning through many topics does not keep up to
+    // TAIL_CACHE_LIMIT entries for every topic it has ever seen; a later read re-seeds it via the
+    // lazy per-topic path. The version COUNTER is deliberately kept: it is ~8 bytes, and resetting it
+    // on a re-registered topic could collide with a LiveTailSource.lastSeenVersion snapshot and
+    // silently gate a real change.
+    if (this.topicTailCache.has(topicId)) {
+      this.unregisteredTails.delete(topicId);
+      this.unregisteredTails.add(topicId);
+      while (this.unregisteredTails.size > TelegramAdapter.UNREGISTERED_TAIL_LIMIT) {
+        const oldest = this.unregisteredTails.values().next().value as number;
+        this.unregisteredTails.delete(oldest);
+        if (!this.topicToSession.has(oldest)) this.topicTailCache.delete(oldest);
+      }
+    }
     this.saveRegistry();
   }
 
@@ -3669,6 +3737,25 @@ export class TelegramAdapter implements MessagingAdapter {
           console.error(`[telegram] topicRenamedHandler threw for ${numericTopicId}:`, err);
         }
       }
+    }
+  }
+
+  /**
+   * A message sent into a forum topic comes back replying to that topic's creation message, which
+   * carries the topic's name. Learning it here (only when no name is known; a rename still wins)
+   * lets a machine that lost its names, as after a rebuild, name its conversations again the next
+   * time it speaks in them, instead of showing "Conversation name unavailable". No extra request.
+   */
+  private learnTopicNameFromSent(result: unknown): void {
+    try {
+      const m = result as { chat?: { id?: number | string }; message_thread_id?: number; is_topic_message?: boolean; reply_to_message?: { forum_topic_created?: { name?: unknown } } } | null;
+      const name = m?.reply_to_message?.forum_topic_created?.name;
+      if (!m || m.is_topic_message !== true || typeof name !== 'string' || typeof m.message_thread_id !== 'number') return;
+      const topicId = inboundTopicId(m.chat?.id ?? this.config.chatId, m.message_thread_id, this.topicSpace());
+      if (typeof topicId === 'number' && !this.getTopicName(topicId)) this.captureTopicName(topicId, name, false);
+    } catch (err) {
+      // @silent-fallback-ok: a display name is optional; the send itself already succeeded
+      console.warn('[telegram] could not read the topic name from a sent message:', err instanceof Error ? err.message : err);
     }
   }
 
@@ -4339,6 +4426,7 @@ export class TelegramAdapter implements MessagingAdapter {
   private async transcribeVoice(filePath: string): Promise<string> {
     return transcribeAudioFile(filePath, {
       explicit: this.config.voiceProvider,
+      channel: 'telegram',
       mediaType: 'audio/ogg',
       timeoutMs: 60_000,
       log: (note) => console.log(`[telegram] ${note}`),
@@ -4800,6 +4888,84 @@ export class TelegramAdapter implements MessagingAdapter {
   }
 
   /**
+   * The newest logged entry for each topic, for list previews, without touching the log on the
+   * request path. A topic in the tail cache answers from it; otherwise from the background index.
+   * `undefined` = not known yet (the index is still building; it is started here if needed), `null`
+   * = the log holds no entry for that topic.
+   */
+  latestTopicEntries(topicIds: readonly number[]): Map<number, LogEntry | null | undefined> {
+    const out = new Map<number, LogEntry | null | undefined>();
+    let needIndex = false;
+    for (const id of topicIds) {
+      const tail = this.topicTailCache.get(id);
+      if (tail && tail.length) { out.set(id, tail[tail.length - 1]!); continue; }
+      if (this.latestEntryIndex) { out.set(id, this.latestEntryIndex.get(id) ?? null); continue; }
+      out.set(id, undefined);
+      needIndex = true;
+    }
+    if (needIndex) void this.buildLatestEntryIndex();
+    return out;
+  }
+
+  /**
+   * Build the per-topic newest-entry index with async 1 MB reads, yielding between chunks so the
+   * event loop keeps serving requests. One build per process; a failed build is retried on the
+   * next request. Appends during the build go to `latestEntryPending` and win over the file.
+   */
+  buildLatestEntryIndex(): Promise<void> {
+    if (this.latestEntryIndex) return Promise.resolve();
+    if (this.latestEntryBuild) return this.latestEntryBuild;
+    this.latestEntryPending = new Map();
+    const run = async () => {
+      const built = new Map<number, LogEntry>();
+      let handle: fs.promises.FileHandle | null = null;
+      try {
+        handle = await fs.promises.open(this.messageLogPath, 'r');
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err;
+      }
+      if (handle) {
+        try {
+          const size = (await handle.stat()).size;
+          const CHUNK = 1024 * 1024;
+          const buf = Buffer.alloc(CHUNK);
+          let carry = Buffer.alloc(0);
+          for (let pos = 0; pos < size; pos += CHUNK) {
+            const { bytesRead } = await handle.read(buf, 0, Math.min(CHUNK, size - pos), pos);
+            if (bytesRead <= 0) break;
+            const joined = Buffer.concat([carry, buf.subarray(0, bytesRead)]);
+            const nl = joined.lastIndexOf(0x0a);
+            const complete = nl < 0 ? Buffer.alloc(0) : joined.subarray(0, nl);
+            carry = Buffer.from(nl < 0 ? joined : joined.subarray(nl + 1));
+            for (const line of complete.toString('utf-8').split('\n')) this.indexLogLine(built, line);
+            await new Promise<void>((resolve) => setImmediate(resolve));
+          }
+          if (carry.length) this.indexLogLine(built, carry.toString('utf-8'));
+        } finally {
+          await handle.close().catch(() => { /* @silent-fallback-ok: closing a read-only handle */ });
+        }
+      }
+      for (const [id, entry] of this.latestEntryPending ?? []) built.set(id, entry);
+      this.latestEntryIndex = built;
+      this.latestEntryPending = null;
+    };
+    this.latestEntryBuild = run().catch((err) => {
+      console.error(`[telegram] latest-entry index build failed: ${err}`);
+      this.latestEntryPending = null;
+    }).finally(() => { this.latestEntryBuild = null; });
+    return this.latestEntryBuild;
+  }
+
+  private indexLogLine(index: Map<number, LogEntry>, line: string): void {
+    if (!line) return;
+    try {
+      const entry: LogEntry = JSON.parse(line);
+      const topicId = entry.topicId ?? (entry as unknown as { channelId?: number }).channelId;
+      if (typeof topicId === 'number') index.set(topicId, entry);
+    } catch { /* @silent-fallback-ok — a malformed log line is skipped, as every log reader here does */ }
+  }
+
+  /**
    * Get recent messages for a topic (for thread history on respawn, the live-tail
    * streamer, and the handoff hash).
    *
@@ -4837,7 +5003,7 @@ export class TelegramAdapter implements MessagingAdapter {
       this.topicTailCache.set(topicId, seeded);
       return this.authorshipJoin.join(seeded.slice(-limit));
     }
-    // Oversized request (no production caller) — direct scan, leave the cache's
+    // Oversized request (over 1,000; no production caller) — direct scan, leave the cache's
     // "most recent TAIL_CACHE_LIMIT entries" invariant untouched.
     return this.authorshipJoin.join(this.scanLogForTopic(topicId, limit));
   }
@@ -5062,24 +5228,61 @@ export class TelegramAdapter implements MessagingAdapter {
   private scanLogForTopic(topicId: number, limit: number): LogEntry[] {
     if (!fs.existsSync(this.messageLogPath)) return [];
 
-    // Read the file to find matching entries.
-    // Log rotation caps at 75,000 lines, so this is bounded.
-    const content = fs.readFileSync(this.messageLogPath, 'utf-8');
-    const lines = content.split('\n').filter(Boolean);
-
-    // Scan from end to find matching entries (most recent first).
+    // Read backwards in 1 MB chunks and stop once `limit` entries are found
+    // (the getTopicHistoryBefore pattern). The previous whole-file
+    // readFileSync + split + parse of a log that can exceed 100 MB was the
+    // measured event-loop stall on an idle Laptop (2026-11-27, 1.3.2084:
+    // scanLogForTopic + readFileSync ~56% of self-time). The scan now stops as
+    // soon as it has `limit` entries. The tail-cache seed asks for
+    // TAIL_CACHE_LIMIT (1,000), so a quiet topic with fewer entries still reads
+    // and parses the whole log once per process, in 1 MB pieces, and is then
+    // served from the cache.
     // Lines written via the shared MessageLogger carry `channelId` instead of
     // `topicId` (same compat dance as MessageLogger.search) — accept both so the
     // scan (and the tail-cache seed built from it) sees every writer's entries.
     const matching: LogEntry[] = [];
-    for (let i = lines.length - 1; i >= 0 && matching.length < limit; i--) {
-      try {
-        const entry: LogEntry = JSON.parse(lines[i]);
-        const entryTopicId = entry.topicId ?? (entry as unknown as { channelId?: number }).channelId;
-        if (entryTopicId === topicId) {
-          matching.unshift(entry); // Maintain chronological order
+    const CHUNK = 1024 * 1024;
+    let fd: number;
+    try { fd = fs.openSync(this.messageLogPath, 'r'); } catch (err) {
+      // A log removed between the exists check and open reads as empty, as the existsSync guard
+      // does. Any other open failure (EMFILE, EACCES) throws, as the old readFileSync did, so the
+      // caller does not cache an empty history for a topic that has one.
+      if ((err as NodeJS.ErrnoException).code === 'ENOENT') return []; // @silent-fallback-ok: a missing log is an empty history
+      throw err;
+    }
+    try {
+      let pos = fs.fstatSync(fd).size;
+      // The partial first line of each chunk is kept as bytes and joined to the
+      // previous chunk before decoding, so a character split across chunks survives.
+      let carry = Buffer.alloc(0);
+      while (pos > 0 && matching.length < limit) {
+        const size = Math.min(CHUNK, pos);
+        pos -= size;
+        const read = Buffer.alloc(size);
+        // A short read means the log shrank under us (another writer rotated or truncated it in
+        // place); stop with the entries already found rather than decode the missing bytes.
+        if (fs.readSync(fd, read, 0, size, pos) < size) break;
+        let buf = Buffer.concat([read, carry]);
+        if (pos > 0) {
+          const nl = buf.indexOf(0x0a);
+          if (nl < 0) { carry = buf; continue; }
+          carry = buf.subarray(0, nl);
+          buf = buf.subarray(nl + 1);
+        } else {
+          carry = Buffer.alloc(0);
         }
-      } catch { /* skip malformed */ }
+        const lines = buf.toString('utf-8').split('\n');
+        for (let i = lines.length - 1; i >= 0 && matching.length < limit; i--) {
+          if (!lines[i]) continue;
+          try {
+            const entry: LogEntry = JSON.parse(lines[i]);
+            const entryTopicId = entry.topicId ?? (entry as unknown as { channelId?: number }).channelId;
+            if (entryTopicId === topicId) matching.unshift(entry); // Maintain chronological order
+          } catch { /* skip malformed */ }
+        }
+      }
+    } finally {
+      try { fs.closeSync(fd); } catch { /* @silent-fallback-ok: closing a read-only handle */ }
     }
 
     return matching;
@@ -5227,6 +5430,8 @@ export class TelegramAdapter implements MessagingAdapter {
   private rememberLoggedEntry(entry: LogEntry, dedupeKey: string): void {
     this.loggedMessageKeys.add(dedupeKey);
     if (typeof entry.topicId !== 'number') return;
+    if (this.latestEntryIndex) this.latestEntryIndex.set(entry.topicId, entry);
+    else if (this.latestEntryPending) this.latestEntryPending.set(entry.topicId, entry);
     this.topicContentVersion.set(entry.topicId, (this.topicContentVersion.get(entry.topicId) ?? 0) + 1);
     const tail = this.topicTailCache.get(entry.topicId);
     if (tail) {
@@ -5244,7 +5449,13 @@ export class TelegramAdapter implements MessagingAdapter {
       // Only check rotation when file exceeds ~20MB
       if (stat.size < 20 * 1024 * 1024) return;
 
-      const content = fs.readFileSync(this.messageLogPath, 'utf-8');
+      // A newline count below the limit cannot hide more than 100,000 non-empty lines (N newlines
+      // are at most N + 1 lines), so only then is the whole log read and decides exactly, as before.
+      this.logLineCounter ??= new LogLineCounter(this.messageLogPath);
+      if (this.logLineCounter.newlines(stat) < 100_000) return;
+
+      const raw = fs.readFileSync(this.messageLogPath);
+      const content = raw.toString('utf-8');
       const lines = content.split('\n').filter(Boolean);
       if (lines.length > 100_000) {
         const kept = lines.slice(-75_000);
@@ -5257,9 +5468,16 @@ export class TelegramAdapter implements MessagingAdapter {
           throw rotateErr;
         }
         console.log(`[telegram] Rotated message log: ${lines.length} -> ${kept.length} lines`);
+        const rotated = fs.statSync(this.messageLogPath);
+        this.logLineCounter.adopt(kept.length, rotated.size, rotated.ino);
+      } else {
+        // The newline count overstated non-empty lines (blank lines): adopt the exact count from
+        // this read, so later appends again only count their own bytes.
+        this.logLineCounter.adopt(lines.length, raw.length, stat.ino); // bytes on disk, not the decoded length
       }
     } catch {
       // @silent-fallback-ok — log rotation non-critical
+      this.logLineCounter?.reset();
     }
   }
 
@@ -6665,6 +6883,23 @@ export class TelegramAdapter implements MessagingAdapter {
     normalizeInboundThread(msg, this.topicSpace());
     // Mobile device keys (§2.2): a live phone-pairing code in a conversation voids that pairing first.
     for (const t of [msg.text, (msg as { caption?: string }).caption]) if (typeof t === 'string' && t) this.mobileInboundScan?.(t);
+    // SEC-164 §3.5: mask live keys in the text and the caption before anything below keeps them.
+    if (this.inboundCredentialMasker) {
+      const raw = msg as unknown as Record<string, unknown>;
+      const notFromThePerson = !!(raw.forward_origin || raw.forward_from || raw.forward_date || raw.sender_chat || raw.via_bot)
+        || (msg.from as { is_bot?: boolean } | undefined)?.is_bot === true;
+      for (const field of ['text', 'caption'] as const) {
+        const value = raw[field];
+        if (typeof value !== 'string' || !value) continue;
+        try {
+          const masked = this.inboundCredentialMasker({
+            text: value, topicId: msg.message_thread_id ?? GENERAL_TOPIC_ID, messageId: msg.message_id,
+            fromId: msg.from?.id, notFromThePerson,
+          });
+          if (typeof masked === 'string') raw[field] = masked;
+        } catch { /* @silent-fallback-ok — the masker reports its own failures; delivery continues */ }
+      }
+    }
 
     // Trust-journey decision 5: a text message in a sender's own private chat with the bot, read here
     // from Telegram's own getUpdates, is offered to the account path as a platform receipt. Anything
@@ -6803,6 +7038,9 @@ export class TelegramAdapter implements MessagingAdapter {
         username: msg.from.username,
         firstName: msg.from.first_name,
         messageThreadId: numericTopicId,
+        // Native platform receipt only; quoted text never establishes a reply target.
+        ...(Number.isSafeInteger(msg.reply_to_message?.message_id) && Number(msg.reply_to_message?.message_id) > 0
+          ? { replyToMessageId: msg.reply_to_message!.message_id } : {}),
         // A new poller sends `media` on every message (empty here), so a receiver can tell it from an old one.
         media: [],
         // TOPIC-PROFILE-SPEC §10.1 round-5: forwarded content never matches
@@ -6859,73 +7097,228 @@ export class TelegramAdapter implements MessagingAdapter {
     // Sentinel intercept — fires BEFORE routing to detect emergency stop/pause.
     // This runs in the server process, separate from the session, so it can
     // kill/pause the session even when the session is mid-tool-call.
-    if (this.onSentinelIntercept) {
+    const stopSender = msg as unknown as Record<string, unknown>;
+    const couldStop = !msg.from.is_bot && !isForwarded && !stopSender.sender_chat && !stopSender.via_bot;
+    const stopOwner = this.getVerifiedOwner();
+    if (couldStop && this.matchesStopSource(msg.chat.id, numericTopicId) && (stopOwner === undefined || msg.from.id === stopOwner)) {
+      let consumed = false;
+      let store: EmergencyStopOutcomeStore | undefined;
+      const sendReceipt = (reply: string) => withNotificationEnvelope(stampResponse(),
+        () => this.sendToTopic(numericTopicId, reply));
+      const reportFailure = (error: unknown) => emergencyStopDegradationReporter.report({
+        feature: 'telegram-stop.receipt',
+        primary: 'Deliver the stop receipt in Telegram',
+        fallback: 'Keep the original stop record for delivery on retry',
+        reason: 'Telegram did not accept the stop receipt.',
+        impact: 'The operator may not see the outcome until Telegram retries.',
+        internalOnly: true,
+      }, error);
       try {
-        const classification = await this.onSentinelIntercept(text, numericTopicId, `telegram:${numericTopicId}:${msg.message_id}`);
-        if (classification && (classification.category === 'emergency-stop' || classification.category === 'pause')) {
-          const sessionName = this.topicToSession.get(numericTopicId);
-          if (classification.category === 'emergency-stop' && sessionName) {
-            console.log(`[sentinel] Emergency stop for session "${sessionName}" in topic ${numericTopicId}`);
-            // W26 lane 1 — the conversational stop path must not swallow a
-            // failed kill either. Default false: no kill has happened yet, and
-            // an unset outcome must never read as success (a missing kill
-            // handler means nothing was killed).
-            let killed = false;
-            if (this.onSentinelKillSession) {
-              killed = this.onSentinelKillSession(sessionName) === true;
-            }
-            if (!killed) {
-              // The record below is preserved regardless, but a kill that did
-              // not land is logged as a failure, never as silence that reads
-              // like success.
-              console.error(
-                `[sentinel] KILL FAILED for session "${sessionName}" in topic ${numericTopicId} — ` +
-                'the session was NOT killed. Stop custody and the run record still proceed.',
-              );
-            }
-            // Durable Inbound Message Queue §3.6: the stop reaches custody —
-            // queued rows for this topic settle terminal (operator-stop),
-            // loss-reported, PIS records cleared. Without this the drain would
-            // re-inject pre-stop work after the operator said stop.
-            try { this.onSentinelStopCustody?.(numericTopicId); } catch { /* best-effort */ }
-            // Also clear this topic's autonomous job so it doesn't zombie-resume
-            // when a fresh session spawns. (Multi-session: per-topic state file.)
-            try {
-              if (stopAutonomousTopic(this.stateDir, String(numericTopicId), this.coherenceJournalSeam)) {
-                console.log(`[sentinel] Cleared autonomous job for topic ${numericTopicId}`);
-              }
-            } catch { /* best-effort */ }
-            // Never include raw sentinel reasons in user-facing messages.
-            // Log the full reason server-side, show only clean messages to users.
-            if (classification.reason) {
-              console.log(`[sentinel] Stop reason: ${classification.reason}`);
-            }
-            // The text a PERSON reads is keyed on the kill OUTCOME — it used to
-            // say "Session terminated." for a kill that failed (W26 lane 1).
-            await withNotificationEnvelope(stampResponse(), async () => this.sendToTopic(numericTopicId, emergencyStopUserMessage(sessionName, killed))).catch(() => {});
-          } else if (classification.category === 'pause' && sessionName) {
-            console.log(`[sentinel] Pause for session "${sessionName}" in topic ${numericTopicId}`);
-            if (this.onSentinelPauseSession) {
-              this.onSentinelPauseSession(sessionName);
-            }
-            // Never include raw sentinel reasons in user-facing messages.
-            if (classification.reason) {
-              console.log(`[sentinel] Pause reason: ${classification.reason}`);
-            }
-            await withNotificationEnvelope(stampResponse(), async () => this.sendToTopic(numericTopicId,
-              `Session paused.\n\nSend a message to resume.`
-            )).catch(() => {});
-          } else if (!sessionName) {
-            // No active session — just acknowledge the stop/pause signal
-            await withNotificationEnvelope(stampResponse(), async () => this.sendToTopic(numericTopicId,
-              `No active session to ${classification.category === 'emergency-stop' ? 'stop' : 'pause'}.`
-            )).catch(() => {});
+        const command = await resolveTelegramStopCommand(text, () => this.botIdentity(), this.getCachedBotUsername());
+        const commandText = command.kind === 'message' ? command.text : null;
+        const botIdentityUnavailable = command.kind === 'bot-identity-unavailable';
+        const exact = commandText !== null && isExactStopMessage(commandText);
+        if (stopOwner === undefined) {
+          if (exact || botIdentityUnavailable) {
+            console.warn('[sentinel] Exact stop refused because the verified operator is unavailable');
+            await sendReceipt(stopAuthorityUnavailable()).catch(reportFailure);
+            return;
           }
-          return; // Don't route to session — sentinel handled it
+        } else {
+          const key = telegramStopKey(msg.chat.id, numericTopicId, msg.message_id);
+          const stopClaim = new EmergencyStopClaim(this.stateDir, key);
+          const wasKilled = (id: string) => this.onSentinelSessionWasKilled?.(id) === true;
+          const acknowledgeClaim = async () => {
+            let record: ReturnType<EmergencyStopClaim['get']>;
+            try { record = stopClaim.get(); }
+            catch (error) { consumed = true; throw error; }
+            if (!record || record.outcome === 'route-through') return false;
+            consumed = true;
+            const recovered = stopClaim.recover(record, wasKilled);
+            await stopClaim.acknowledge(recovered, sendReceipt, !store).catch(reportFailure);
+            return true;
+          };
+          let existing: ReturnType<EmergencyStopOutcomeStore['get']>;
+          try {
+            store = new EmergencyStopOutcomeStore(this.stateDir);
+            existing = store.get(key);
+          } catch (error) {
+            emergencyStopDegradationReporter.report({
+              feature: 'telegram-stop.store',
+              primary: 'Read and save the stop record',
+              fallback: 'Use the durable claim for a known stop or verified exact command',
+              reason: 'The stop database could not be opened or read.',
+              impact: 'Conversational stops cannot claim new authority while the database is unavailable.',
+              internalOnly: true,
+            }, error);
+            try { store?.close(); } catch (closeError) { emergencyStopDegradationReporter.report({
+              feature: 'telegram-stop.store-close',
+              primary: 'Close the stop database cleanly',
+              fallback: 'Keep the existing stop result',
+              reason: 'The stop database did not close cleanly.',
+              impact: 'The existing stop result remains available.',
+              internalOnly: true,
+            }, closeError); }
+            store = undefined;
+          }
+          const acknowledge = async (record: NonNullable<ReturnType<EmergencyStopOutcomeStore['get']>>) => {
+            consumed = true;
+            if (await acknowledgeClaim()) return;
+            const recovered = store!.recover(record, wasKilled);
+            await store!.acknowledge(recovered, sendReceipt).catch(reportFailure);
+          };
+          if (existing && existing.outcome !== 'route-through') {
+            await acknowledge(existing);
+            return;
+          }
+          if (!existing && await acknowledgeClaim()) return;
+          const sessionName = this.topicToSession.get(numericTopicId);
+          const sessionId = sessionName ? this.onSentinelSessionIdentity?.(sessionName) ?? null : null;
+          const classification = existing ? null
+            : exact || botIdentityUnavailable ? { category: 'emergency-stop', reason: 'Exact emergency command' }
+            : store && commandText !== null ? await this.onSentinelIntercept?.(commandText, numericTopicId, key) : null;
+          if (classification?.category === 'emergency-stop') {
+            consumed = true;
+            const reservation = { key, topicId: numericTopicId, messageId: String(msg.message_id),
+              original: text, sessionName: sessionName ?? null, sessionId,
+              judge: classification.reason ?? 'sentinel', startedAt: Date.now() };
+            if (!stopClaim.reserve(reservation)) {
+              const record = store?.get(key);
+              if (record) await acknowledge(record);
+              else if (!await acknowledgeClaim()) await sendReceipt(unverifiedStopReceipt(text)).catch(reportFailure);
+              return;
+            }
+            let reserved = true;
+            try {
+              if (store) reserved = store.reserve(reservation);
+            } catch (error) {
+              if (!exact && !botIdentityUnavailable) throw error;
+              emergencyStopDegradationReporter.report({
+                feature: 'telegram-stop.reserve',
+                primary: 'Reserve the stop in the database',
+                fallback: 'Use the exclusive local claim for the verified exact command',
+                reason: 'The stop database could not save the reservation.',
+                impact: 'The exact command can still act. The outcome is available through the local claim.',
+                internalOnly: true,
+              }, error);
+              try { store?.close(); } catch (closeError) { emergencyStopDegradationReporter.report({
+                feature: 'telegram-stop.store-close',
+                primary: 'Close the stop database cleanly',
+                fallback: 'Keep the existing stop result',
+                reason: 'The stop database did not close cleanly.',
+                impact: 'The existing stop result remains available.',
+                internalOnly: true,
+              }, closeError); }
+              store = undefined;
+            }
+            if (!reserved && store) {
+              const record = store.get(key);
+              if (record?.outcome !== 'route-through') {
+                if (record) await acknowledge(record);
+                return;
+              }
+              stopClaim.finish(reservation, 'route-through');
+              consumed = false;
+            } else {
+              const sentAt = msg.date * 1000;
+              const activeStartedAt = sessionId && this.onSentinelSessionStartedAt
+                ? Date.parse(this.onSentinelSessionStartedAt(sessionId) ?? '') : null;
+              const refused = botIdentityUnavailable ? 'bot-identity-unavailable'
+                : !isFreshTelegramStop(sentAt) ? 'stale'
+                  : activeStartedAt !== null && !telegramStopTargetsSession(activeStartedAt, sentAt) ? 'replacement' : null;
+              if (refused) {
+                stopClaim.finish(reservation, refused);
+                store?.finish(key, refused, Date.now());
+                const record = store?.get(key);
+                if (record) await acknowledge(record);
+                else await acknowledgeClaim();
+                return;
+              }
+              const sameSession = sessionName === this.topicToSession.get(numericTopicId)
+                && (!sessionName || !this.onSentinelSessionIdentity || (sessionId !== null && this.onSentinelSessionIdentity(sessionName) === sessionId));
+              let killed = false;
+              if (sameSession && sessionName && this.onSentinelKillSession) {
+                try { killed = this.onSentinelKillSession(sessionName, sessionId) === true; }
+                catch (error) { emergencyStopDegradationReporter.report({
+                  feature: 'telegram-stop.execution',
+                  primary: 'Stop the captured session',
+                  fallback: 'Retain the original request and report the failed stop',
+                  reason: 'The session stop handler failed.',
+                  impact: 'The current session may still be running.',
+                  internalOnly: true,
+                }, error); }
+              }
+              const boundAfterStop = this.topicToSession.get(numericTopicId);
+              const generationAfterStop = boundAfterStop ? this.onSentinelSessionIdentity?.(boundAfterStop) : null;
+              let custodyKnown = sameSession && (boundAfterStop === undefined ||
+                (boundAfterStop === sessionName && (!generationAfterStop || generationAfterStop === sessionId)));
+              if (custodyKnown) {
+                try { this.onSentinelStopCustody?.(numericTopicId); }
+                catch (error) { custodyKnown = false; emergencyStopDegradationReporter.report({
+                  feature: 'telegram-stop.queue-cleanup',
+                  primary: 'Clear queued work for the stopped session',
+                  fallback: 'Report that queued work could not be verified',
+                  reason: 'The queued-work stop handler failed.',
+                  impact: 'Previously queued work may remain.',
+                  internalOnly: true,
+                }, error); }
+                try { stopAutonomousTopic(this.stateDir, String(numericTopicId), this.coherenceJournalSeam); }
+                catch (error) { custodyKnown = false; emergencyStopDegradationReporter.report({
+                  feature: 'telegram-stop.autonomous-work',
+                  primary: 'Clear the stopped session’s autonomous work',
+                  fallback: 'Retain the known stop outcome and report cleanup uncertainty',
+                  reason: 'The autonomous-work stop handler failed.',
+                  impact: 'Autonomous work may still be recorded as active.',
+                  internalOnly: true,
+                }, error); }
+              }
+              const outcome = !sameSession ? 'unknown'
+                : killed ? (custodyKnown ? 'stopped' : 'stopped-custody-unknown')
+                  : sessionName ? 'not-stopped' : 'no-session';
+              stopClaim.finish(reservation, outcome);
+              store?.finish(key, outcome, Date.now());
+              const record = store?.get(key);
+              if (record) await acknowledge(record);
+              else await acknowledgeClaim();
+              return;
+            }
+          }
+          if (classification?.category === 'pause') {
+            if (sessionName) this.onSentinelPauseSession?.(sessionName);
+            await sendReceipt(sessionName ? 'Session paused.\n\nSend a message to resume.' : 'No active session to pause.').catch(reportFailure);
+            return;
+          }
+          if (!existing && store && !store.reserve({ key, topicId: numericTopicId, messageId: String(msg.message_id),
+            original: '', sessionName: null, sessionId: null, judge: 'route-through', startedAt: Date.now() }, true)) {
+            const winner = store.get(key);
+            if (winner && winner.outcome !== 'route-through') {
+              await acknowledge(winner);
+              return;
+            }
+          }
         }
-      } catch (err) {
-        console.error(`[sentinel] Intercept error: ${err}`);
-        // On sentinel error, fall through to normal routing (fail-open for message delivery)
+      } catch (error) {
+        emergencyStopDegradationReporter.report({
+          feature: 'telegram-stop.handler',
+          primary: 'Finish the emergency-stop handler',
+          fallback: 'Keep reserved stops terminal and report uncertainty. Other messages retain normal delivery.',
+          reason: 'The stop handler failed.',
+          impact: 'A stop request may need a new exact command.',
+          internalOnly: true,
+        }, error);
+        if (consumed) {
+          await sendReceipt(unverifiedStopReceipt(text)).catch(reportFailure);
+          return;
+        }
+      } finally {
+        try { store?.close(); } catch (error) { emergencyStopDegradationReporter.report({
+          feature: 'telegram-stop.store-close',
+          primary: 'Close the stop database cleanly',
+          fallback: 'Keep the existing stop result',
+          reason: 'The stop database did not close cleanly.',
+          impact: 'The existing stop result remains available.',
+          internalOnly: true,
+        }, error); }
       }
     }
 
@@ -7018,6 +7411,17 @@ export class TelegramAdapter implements MessagingAdapter {
     }
     try {
       if (transcript === null) throw transcribeError ?? new Error('no transcript');
+      // SEC-164 §3.5: a voice transcript is masked at the same point as its channel's text.
+      if (this.inboundCredentialMasker) {
+        const raw = msg as unknown as Record<string, unknown>;
+        try {
+          const masked = this.inboundCredentialMasker({
+            text: transcript, topicId, messageId: msg.message_id, fromId: msg.from?.id,
+            notFromThePerson: !!(raw.forward_origin || raw.forward_from || raw.forward_date || raw.sender_chat || raw.via_bot),
+          });
+          if (typeof masked === 'string') transcript = masked;
+        } catch { /* @silent-fallback-ok — the masker reports its own failures; delivery continues */ }
+      }
       console.log(`[telegram] Transcribed voice (${voice.duration}s): "${transcript.slice(0, 80)}"`);
 
       // Create a message with the transcription
@@ -7921,12 +8325,12 @@ export class TelegramAdapter implements MessagingAdapter {
     // Long polling uses 30s timeout in params — give extra headroom
     const timeoutMs = method === 'getUpdates' ? 60_000 : 15_000;
     // Origin review/storage/capacity must finish before this request's clock starts.
-    const response = await telegramFetch(url, {
+    const response = await withOriginBotAuthoredText(this.config.token, params.text, () => telegramFetch(url, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(sendParams.outgoingParams),
       networkTimeoutMs: timeoutMs,
-    });
+    }));
 
     if (!response.ok) {
       // Handle 429 Too Many Requests — respect Telegram's retry_after
@@ -7985,6 +8389,7 @@ export class TelegramAdapter implements MessagingAdapter {
     }
 
     if (data.result && typeof data.result === 'object' && (data.result as QuietReceipt).recorded === true) throw new QuietRecordedError(data.result as QuietReceipt);
+    if (method === 'sendMessage') this.learnTopicNameFromSent(data.result);
     return data.result;
   }
 }

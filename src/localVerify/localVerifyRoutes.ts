@@ -2,7 +2,24 @@
  * HTTP surface for local-verify (spec docs/specs/local-verify-merge-authority.md §2).
  *
  *   POST /local-verify          body { "pr": <positive integer> } and nothing else
- *   GET  /local-verify          queue, in-flight run and record count
+ *   GET  /local-verify          queue, in-flight run and record count; `borrowed` = the borrowed
+ *                               mode and, per helper and lane, the state, each evidence item's
+ *                               progress, the last verify's share and how much the helper
+ *                               finished (docs/specs/local-verify-borrowed-slices-count.md, G)
+ *   GET  /local-verify/borrowed          the same `borrowed` summary on any run machine (a peer's
+ *                                        practice record lives on the peer; not lease-gated)
+ *   POST /local-verify/borrowed/decision { helper, lane, reason, sevenDayException?, by? }: record the
+ *                                        decision to count; refused (409) when the admission rule does not hold
+ *   POST /local-verify/borrowed/dry-run  { helper, lanes?, action?, by? }: record a dry-run request
+ *                                        (the dry-run task, borrowedDryRun.ts, consumes it)
+ *   POST /local-verify/helper-here       the paired helper's signed "I am here"
+ *   POST /local-verify/borrowed-proxy    LOOPBACK ONLY, authenticated by a running verify's attempt
+ *                                        token (header X-Instar-Attempt-Token) in place of the Bearer
+ *                                        credential: the verify child's way to its helper. The commits,
+ *                                        the lanes' states and the helper come from the server's record
+ *                                        of that verify, never from the request
+ *   POST /local-verify/peer-baseline     the coordinator's baseline results, stored by a peer
+ *   POST /local-verify/peer-main-red     the coordinator's red `main` (head and failed files), for a peer's counted helper passes
  *   GET  /local-verify/record   ?pr=&head=&base=  the record for one key, or 404
  *   POST /local-verify/peer-run     a coordinator hands this machine one PR verify (Part D of
  *                                   docs/specs/local-verify-capacity.md); refused on the lease holder
@@ -33,6 +50,19 @@ import { parsePeerRunRequest } from './peer.js';
 import { parseDiagnosisPeerRequest } from './failedFileDiagnosisPeer.js';
 import { ATTEMPT_ID_RE } from './record.js';
 import type { StatusReconciler } from './StatusReconciler.js';
+import type { BorrowedRouteFacts } from './mainRunObserver.js';
+import { arrivalOf } from '../core/requestArrival.js';
+import { routeRefusal } from './helper/admission.js';
+import { liftPeerDrain, parsePeerDrainBody, setPeerDrain } from './peerDrain.js';
+
+/** The loopback proxy's path and token header (the auth middleware lets exactly this method and path through to the route's own checks). */
+export const BORROWED_PROXY_PATH = '/local-verify/borrowed-proxy';
+export const BORROWED_PROXY_TOKEN_HEADER = 'x-instar-attempt-token';
+
+/** What the borrowed routes may know about how a request arrived. */
+export function borrowedRouteFacts(req: Request): BorrowedRouteFacts {
+  return { cfConnectingIp: req.headers['cf-connecting-ip'], forwardedFor: req.headers['x-forwarded-for'], remoteAddress: req.socket?.remoteAddress };
+}
 
 export interface LocalVerifyRouteDeps {
   service: () => LocalVerifyService | null;
@@ -51,6 +81,8 @@ export interface LocalVerifyRouteDeps {
    * merge-side hold is unavailable; the queue hold still applies.
    */
   applyMergeHold?: (pr: number, reason: string) => Promise<{ ok: boolean; status?: number; detail?: string }>;
+  /** docs/specs/local-verify-peer-drain.md: whether this machine's borrowed-helper role is running or holding a slice (absent ⇒ false). */
+  helperBusy?: () => boolean;
 }
 
 const MACHINE_ID_RE = /^[A-Za-z0-9_.:-]{1,64}$/;
@@ -187,7 +219,8 @@ export function registerLocalVerifyRoutes(router: Router, deps: LocalVerifyRoute
   router.get('/local-verify', (_req: Request, res: Response) => {
     const svc = gate(res);
     if (!svc) return;
-    res.json({ ...svc.snapshot(), diagnosis: svc.diagnosisSummary() });
+    // borrowed: the borrowed-helper shadow (mode, helpers, last shadow summaries, learned lists); null when not wired.
+    res.json({ ...svc.snapshot(), diagnosis: svc.diagnosisSummary(), borrowed: svc.borrowedInfo() });
   });
 
   // ---- operator queue controls (spec local-verify-queue-controls.md) ----
@@ -360,6 +393,24 @@ export function registerLocalVerifyRoutes(router: Router, deps: LocalVerifyRoute
     res.json(svc.peerStatus());
   });
 
+  router.get('/local-verify/trial-receipts', (req: Request, res: Response) => {
+    const svc = peerGate(res);
+    if (!svc) return;
+    const id = req.query.coordinator;
+    if (typeof id !== 'string' || !id || id.length > 200) { res.status(400).json({ error: 'invalid coordinator' }); return; }
+    const ids = typeof req.query.ids === 'string' ? req.query.ids.split(',') : [];
+    if (!ids.length || ids.length > 8 || !ids.every(attempt => ATTEMPT_ID_RE.test(attempt))) {
+      res.status(400).json({ error: 'invalid attempt IDs' }); return;
+    }
+    res.json(svc.trialReceiptsFor(id, ids));
+  });
+  router.post('/local-verify/trial-receipts/ack', (req: Request, res: Response) => {
+    const svc = peerGate(res);
+    if (!svc) return;
+    const ok = svc.acknowledgeTrialReceipt(req.body);
+    res.status(ok ? 200 : 409).json({ok});
+  });
+
   router.get('/local-verify/peer-result', (req: Request, res: Response) => {
     const svc = peerGate(res);
     if (!svc) return;
@@ -371,6 +422,63 @@ export function registerLocalVerifyRoutes(router: Router, deps: LocalVerifyRoute
     res.json(svc.peerResult(id));
   });
 
+  router.post('/local-verify/peer-trial-lease', (req: Request, res: Response) => {
+    const svc = peerGate(res);
+    if (!svc) return;
+    const b = req.body;
+    if (!b || !ATTEMPT_ID_RE.test(b.attemptId) || typeof b.coordinatorMachineId !== 'string'
+      || !Number.isSafeInteger(b.leaseEpoch) || (b.nonce !== undefined && !ATTEMPT_ID_RE.test(b.nonce))) {
+      res.status(400).json({ reason: 'invalid-request' }); return;
+    }
+    const nonce = svc.trialLease(b.attemptId, b.coordinatorMachineId, b.leaseEpoch, b.nonce);
+    res.status(nonce ? 200 : 409).json({ nonce });
+  });
+
+  // docs/specs/local-verify-peer-drain.md D3: the machine owner drains THIS machine (no new work; what it
+  // holds finishes). Bearer-gated like every peer route, refused through the tunnel or the same-network
+  // listener (it can stop a machine taking work), allowed over loopback for a same-machine agent. Works
+  // whether or not the peer role is on.
+  router.post('/local-verify/peer-drain', (req: Request, res: Response) => {
+    const svc = deps.service();
+    if (!svc) { res.status(503).json({ error: 'local-verify-unavailable' }); return; }
+    if (routeRefusal({ arrival: arrivalOf(req), cfConnectingIp: req.headers['cf-connecting-ip'], listenerAddress: req.socket?.localAddress }, { allowLoopback: true })) {
+      res.status(403).json({ error: 'peer-drain-not-through-tunnel' }); return;
+    }
+    const now = Date.now();
+    const parsed = parsePeerDrainBody(req.body, now);
+    if (!parsed.ok) { res.status(400).json({ error: parsed.error }); return; }
+    try {
+      if (parsed.input.lift === true) {
+        const had = liftPeerDrain(svc.stateDirForDrain());
+        if (had) svc.notePeerDrainLifted();
+        svc.auditDrain({ event: 'peer-drain-lifted', had });
+      } else {
+        const rec = setPeerDrain(svc.stateDirForDrain(), parsed.input, now);
+        svc.auditDrain({ event: 'peer-drain-set', until: rec.until, setBy: rec.setBy, reasonChars: rec.reason.length });
+      }
+    } catch (e) {
+      res.status(500).json({ error: 'peer-drain-write-failed', detail: e instanceof Error ? e.message.slice(0, 200) : String(e).slice(0, 200) }); return;
+    }
+    res.json(drainAnswer(svc));
+  });
+
+  router.get('/local-verify/peer-drain', (_req: Request, res: Response) => {
+    const svc = deps.service();
+    if (!svc) { res.status(503).json({ error: 'local-verify-unavailable' }); return; }
+    res.json(drainAnswer(svc));
+  });
+
+  function drainAnswer(svc: LocalVerifyService) {
+    const st = svc.peerDrainStatus();
+    const helper = (() => { try { return deps.helperBusy?.() === true; } catch { return false; } })(); // @silent-fallback-ok: an unreadable helper reads as not busy here; the helper refuses new slices by itself while drained
+    const busyReasons = helper ? [...st.busyReasons, 'helper-slice'] : st.busyReasons;
+    return {
+      ...st, busyReasons, localBusy: busyReasons.length > 0,
+      windowOpen: !!st.draining && st.holdsRun === null && busyReasons.length === 0,
+      ...(st.isLeaseHolder ? { note: 'This machine holds the coordinator lease: a drain stops work offered to it as a peer, not its own local runs.' } : {}),
+    };
+  }
+
   router.post('/local-verify/peer-cancel', (req: Request, res: Response) => {
     const svc = peerGate(res);
     if (!svc) return;
@@ -380,6 +488,78 @@ export function registerLocalVerifyRoutes(router: Router, deps: LocalVerifyRoute
       return;
     }
     res.json(svc.peerCancel(id));
+  });
+
+  // ---- borrowed helpers, run-machine side (docs/specs/local-verify-borrowed-slices-count.md, F). ----
+  // The practice record lives on the helper's PAIRING run machine, which may be a peer, so these
+  // are served like the peer routes: by any machine whose service is built, lease holder or not.
+  // Each answers 404 while the borrowed setting is absent (the seam itself says so).
+  const notFound = (res: Response) => { res.status(404).json({ error: 'not found' }); };
+
+  router.get('/local-verify/borrowed', (_req: Request, res: Response) => {
+    const svc = peerGate(res);
+    if (!svc) return;
+    res.json({ borrowed: svc.borrowedInfo() });
+  });
+
+  router.post('/local-verify/borrowed/decision', (req: Request, res: Response) => {
+    const svc = peerGate(res);
+    if (!svc) return;
+    const seam = svc.borrowedRunSeam();
+    if (!seam) { notFound(res); return; }
+    try { const a = seam.decide(req.body); res.status(a.status).json(a.body); }
+    catch (e) { res.status(500).json({ ok: false, code: 'borrowed-error', detail: String(e instanceof Error ? e.message : e).slice(0, 200) }); }
+  });
+
+  router.post('/local-verify/borrowed/dry-run', (req: Request, res: Response) => {
+    const svc = peerGate(res);
+    if (!svc) return;
+    const seam = svc.borrowedRunSeam();
+    if (!seam) { notFound(res); return; }
+    try { const a = seam.dryRun(req.body); res.status(a.status).json(a.body); }
+    catch (e) { res.status(500).json({ ok: false, code: 'borrowed-error', detail: String(e instanceof Error ? e.message : e).slice(0, 200) }); }
+  });
+
+  router.post('/local-verify/helper-here', (req: Request, res: Response) => {
+    const svc = peerGate(res);
+    if (!svc) return;
+    const seam = svc.borrowedRunSeam();
+    if (!seam) { notFound(res); return; }
+    try { const a = seam.helperHere(req.body, borrowedRouteFacts(req)); res.status(a.status).json(a.body); }
+    catch (e) { res.status(500).json({ ok: false, reason: 'borrowed-error', detail: String(e instanceof Error ? e.message : e).slice(0, 200) }); }
+  });
+
+  // The verify child's way to its helper. NOT behind the Bearer credential (the child holds none):
+  // the route answers only on loopback, refuses anything that came through the tunnel or another
+  // forwarder, and requires the attempt token of a verify that is running right now. Any failure
+  // past those checks reads as "no helper answer": the child then runs the files itself.
+  router.post(BORROWED_PROXY_PATH, async (req: Request, res: Response) => {
+    const svc = deps.service();
+    const seam = svc ? svc.borrowedRunSeam() : null;
+    if (!svc || !seam) { notFound(res); return; }
+    const token = req.headers[BORROWED_PROXY_TOKEN_HEADER];
+    try {
+      const a = await seam.proxy(typeof token === 'string' ? token : undefined, req.body, borrowedRouteFacts(req));
+      res.status(a.status).json(a.body);
+    } catch {
+      res.status(200).json({ ok: false, reason: 'no-helper-answer' }); // @silent-fallback-ok: the proxy can never hold or break a lane; the child runs the files itself
+    }
+  });
+
+  router.post('/local-verify/peer-baseline', (req: Request, res: Response) => {
+    const svc = peerGate(res);
+    if (!svc) return;
+    const ctx = leaseCtx();
+    const a = svc.peerBaseline(req.body, { holdsLease: ctx.holdsLease, holderMachineId: ctx.holderMachineId });
+    res.status(a.status).json(a.body);
+  });
+
+  router.post('/local-verify/peer-main-red', (req: Request, res: Response) => {
+    const svc = peerGate(res);
+    if (!svc) return;
+    const ctx = leaseCtx();
+    const a = svc.peerMainRed(req.body, { holdsLease: ctx.holdsLease, holderMachineId: ctx.holderMachineId });
+    res.status(a.status).json(a.body);
   });
 
   router.get('/local-verify/peer-diagnosis-status', (_req: Request, res: Response) => {

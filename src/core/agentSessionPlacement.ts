@@ -142,14 +142,41 @@ export function decideAgentSessionPlacement(o: {
   workWeight: WorkWeight;
   nowMs?: number;
   executor?: PlacementExecutor;
+  /**
+   * Antigravity D59: work pinned to a framework prefers machines where that framework is
+   * enabled and signed in. `frameworkReady(machineId)` → true / false / null (unknown).
+   * A peer known NOT ready never receives the work; when this machine is known not ready
+   * and a ready peer has room, the work goes there even if this machine has room.
+   */
+  frameworkReady?: ((machineId: string) => boolean | null) | null;
 }): AgentPlacementDecision {
   const nowMs = o.nowMs ?? Date.now();
   const selfRow = o.selfMachineId ? o.capacities.find((c) => c.machineId === o.selfMachineId) : undefined;
   const self = selfLoadState(selfRow, nowMs);
   const others = o.capacities.filter((c) => c.machineId !== o.selfMachineId);
-  const peers = others.map((m) => ({ machineId: m.machineId, nickname: m.nickname ?? null, ...peerRoom(m, o.workWeight, nowMs) }));
+  const ready = (id: string): boolean | null => {
+    if (!o.frameworkReady) return null;
+    try { return o.frameworkReady(id); } catch { return null; /* @silent-fallback-ok — unknown readiness never excludes */ }
+  };
+  const peers = others.map((m) => {
+    const room = peerRoom(m, o.workWeight, nowMs);
+    return ready(m.machineId) === false
+      ? { machineId: m.machineId, nickname: m.nickname ?? null, eligible: false, reason: 'framework-not-ready' }
+      : { machineId: m.machineId, nickname: m.nickname ?? null, ...room };
+  });
   const base = { self, peers, target: null, targetNickname: null };
   if (!o.selfMachineId || others.length === 0) return { ...base, reason: 'no-pool' };
+  if (o.selfMachineId && ready(o.selfMachineId) === false) {
+    const readyPeers = others.filter((m) => ready(m.machineId) === true && peers.find((p) => p.machineId === m.machineId)?.eligible);
+    if (readyPeers.length > 0) {
+      const exec = o.executor ?? agentSessionExecutor();
+      const d = exec.decide({ sessionKey: 'agent-session-placement', topicMetadata: {}, machineRegistry: readyPeers, reason: 'new', workWeight: o.workWeight });
+      if (d.outcome === 'placed' && d.chosenMachine) {
+        const chosen = readyPeers.find((m) => m.machineId === d.chosenMachine);
+        return { ...base, target: d.chosenMachine, targetNickname: chosen?.nickname ?? null, reason: 'framework-prefers-peer' };
+      }
+    }
+  }
   if (self.state === 'room') return { ...base, reason: 'self-has-room' };
   if (self.state === 'unknown') return { ...base, reason: 'self-load-unknown' };
   const eligible = others.filter((m) => peers.find((p) => p.machineId === m.machineId)?.eligible);

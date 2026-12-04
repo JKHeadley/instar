@@ -10,6 +10,8 @@ import path from 'node:path';
 import type { QueueReason } from './queueDeliveryNotice.js';
 import { INVITE_PREFIX } from '../threadline/PairingInvite.js';
 import { isEphemeralCredentialCommand } from './ephemeralCredentialCommand.js';
+import { maskInbound } from '../messaging/inboundCredentialMask.js';
+import { credentialScrubEnabledReader } from '../core/outputCredentialScrub.js';
 
 export interface QueuedMessage {
   id: string;
@@ -19,6 +21,15 @@ export interface QueuedMessage {
   fromUsername?: string;
   fromFirstName: string;
   timestamp: string;
+  /** Original Telegram coordinates and anti-spoof markers, retained for stop admission. */
+  stopOrigin?: {
+    chatId: number;
+    chatType?: string;
+    forwarded: boolean;
+    viaBot: boolean;
+    senderIsBot: boolean;
+    senderChatId?: number;
+  };
   /** Why the initial delivery was queued. Missing means a legacy queue entry. */
   queueReason?: QueueReason;
   voiceFile?: string;
@@ -33,6 +44,15 @@ export interface QueuedMessage {
   replayFailures?: number;
   /** Strikes from transient capacity/availability failures (timeout/5xx/down). */
   transientReplayFailures?: number;
+  /**
+   * SEC-164 §3.5: the kinds of key removed before this entry was written, never the values. Set only
+   * when a key was removed, so the server can send the team-member notice when it delivers it.
+   */
+  credentialRemovedKinds?: string[];
+}
+
+export function queuedMessageIdentity(message: QueuedMessage): string {
+  return message.stopOrigin ? `${message.stopOrigin.chatId}:${message.id}` : message.id;
 }
 
 /** Max delivered-ids remembered (bounded so the guard can't grow without limit). */
@@ -50,8 +70,12 @@ export class MessageQueue {
    */
   private deliveredIds = new Set<string>();
 
-  constructor(stateDir: string) {
+  /** Read fresh for every queued message: the lifeline loads its settings only once at start. */
+  private readonly credentialScrubOn: () => boolean;
+
+  constructor(stateDir: string, opts?: { credentialScrubEnabled?: () => boolean }) {
     this.queuePath = path.join(stateDir, 'lifeline-queue.json');
+    this.credentialScrubOn = opts?.credentialScrubEnabled ?? credentialScrubEnabledReader(path.join(stateDir, '..'));
     this.load();
   }
 
@@ -67,8 +91,19 @@ export class MessageQueue {
     // (docs/specs/a2a-pairing-invite-link.md §6.1). The sender forwards it again later.
     if (typeof msg.text === 'string' && (msg.text.includes(INVITE_PREFIX)
       || isEphemeralCredentialCommand(msg.text))) return false;
-    if (this.deliveredIds.has(msg.id)) return false;       // already handled — never re-queue
-    if (this.queue.some(m => m.id === msg.id)) return false; // already queued — no duplicate copy
+    const identity = queuedMessageIdentity(msg);
+    if (this.deliveredIds.has(identity)) return false;       // already handled — never re-queue
+    if (this.queue.some(m => queuedMessageIdentity(m) === identity)) return false; // already queued — no duplicate copy
+    // SEC-164 §3.5 (the lifeline rule): the raw text never reaches the queue file. The entry holds
+    // exactly the text the server would have written, plus the kinds removed so the notice can follow.
+    let enabled = false;
+    try { enabled = this.credentialScrubOn(); } catch { enabled = false; } // @silent-fallback-ok — unreadable switch is off, as before
+    if (enabled && typeof msg.text === 'string' && msg.text) {
+      const r = maskInbound(msg.text, { enabled });
+      if (r.outcome === 'masked' || r.outcome === 'fallback') {
+        msg = { ...msg, text: r.text, credentialRemovedKinds: [...new Set([...(msg.credentialRemovedKinds ?? []), ...r.kinds])] };
+      }
+    }
     this.queue.push(msg);
     this.save();
     return true;
@@ -122,7 +157,7 @@ export class MessageQueue {
    */
   remove(id: string): boolean {
     const before = this.queue.length;
-    this.queue = this.queue.filter(m => m.id !== id);
+    this.queue = this.queue.filter(m => queuedMessageIdentity(m) !== id);
     if (this.queue.length !== before) {
       this.save();
       return true;
@@ -139,7 +174,7 @@ export class MessageQueue {
     id: string,
     counters: { replayFailures: number; transientReplayFailures: number },
   ): void {
-    const msg = this.queue.find(m => m.id === id);
+    const msg = this.queue.find(m => queuedMessageIdentity(m) === id);
     if (!msg) return;
     msg.replayFailures = counters.replayFailures;
     msg.transientReplayFailures = counters.transientReplayFailures;

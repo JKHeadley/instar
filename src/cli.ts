@@ -648,6 +648,16 @@ removeAdapterCmd
 
 // ── Worktree (parallel-dev isolation) ────────────────────────────
 
+program.command('design:inspect')
+  .description('Read manual design policy signals from two committed Git trees (no merge authority)')
+  .requiredOption('--base <ref>', 'Explicit trusted base commit or ref')
+  .option('--head <ref>', 'Candidate commit or ref', 'HEAD')
+  .option('--repo <path>', 'Git repository to read', '.')
+  .action(async (options) => {
+    const { runDesignPolicyInspection } = await import('./commands/designInspect.js');
+    process.exitCode = await runDesignPolicyInspection(options);
+  });
+
 const worktreeCmd = program
   .command('worktree')
   .description(
@@ -786,6 +796,40 @@ backupCmd
   .action(async (id, opts) => {
     const { restoreBackup } = await import('./commands/backup.js');
     return restoreBackup(id, opts);
+  });
+
+// ── Borrowed-machine helper (local-verify-borrowed-unit-slices) ──
+
+const helperCmd = program
+  .command('helper')
+  .description('Owner controls for this machine\'s borrowed-machine test helper (pause, resume, uninstall)');
+
+helperCmd
+  .command('pause')
+  .description('Pause the helper: it refuses new work and stops current work')
+  .option('-d, --dir <path>', 'Project directory')
+  .action(async (opts) => {
+    const { helperPause } = await import('./commands/helper.js');
+    return helperPause(opts, true);
+  });
+
+helperCmd
+  .command('resume')
+  .description('Resume the helper: it accepts new work again')
+  .option('-d, --dir <path>', 'Project directory')
+  .action(async (opts) => {
+    const { helperPause } = await import('./commands/helper.js');
+    return helperPause(opts, false);
+  });
+
+helperCmd
+  .command('uninstall')
+  .description('Remove the helper sandbox, its learned list and its setting (needs --yes)')
+  .option('-d, --dir <path>', 'Project directory')
+  .option('--yes', 'Actually remove (without it, only lists what would be removed)')
+  .action(async (opts) => {
+    const { helperUninstall } = await import('./commands/helper.js');
+    return helperUninstall(opts);
   });
 
 // ── Git State ────────────────────────────────────────────────────
@@ -2897,7 +2941,7 @@ program
 
 program
   .command('dev:profile-node [pid]')
-  .description("CPU-profile a running node process (via SIGUSR1 + the inspector) and print its hottest JS functions — sees the JS frames macOS `sample` can't")
+  .description("CPU-profile a running node process (via SIGUSR1 + the inspector) and print its hottest JS functions — sees the JS frames macOS `sample` can't. WARNING: it can CRASH a live agent server (V8's profiler samples with SIGPROF, which crashed a server running onnxruntime; see BootSlowCallbackAttributor), and it leaves a loopback inspector port open until that process restarts, which any local account can attach to. Never run it on a live server; use logs/sync-calls.jsonl or the boot slow-callback log instead.")
   .option('--duration <sec>', 'Sampling duration in seconds (default 5)', (v) => parseInt(v, 10))
   .option('--top <n>', 'Number of hot frames to print (default 15)', (v) => parseInt(v, 10))
   .action(async (pid: string | undefined, opts: { duration?: number; top?: number }) => {

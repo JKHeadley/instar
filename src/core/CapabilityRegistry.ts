@@ -3,6 +3,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { readDoorwayRegistry, scanStatePath } from './DoorwayRegistryReader.js';
 import { DegradationReporter } from '../monitoring/DegradationReporter.js';
+import { ANTIGRAVITY_CLI_FRAMEWORK } from './frameworkFacts.js';
 
 export const CAPABILITY_REGISTRY_SCHEMA_VERSION = 1;
 export const MAX_ENTRIES_PER_MACHINE = 200;
@@ -12,7 +13,9 @@ export const MAX_MACHINE_EPOCH = 9_999_999_999;
 export const MAX_PROJECTION_SEQ = 9_999_999_999;
 export const MAX_SCAN_STAMP_SECS = 9_999_999_999;
 
-export const CAPABILITY_KINDS = ['model'] as const;
+/** `framework` (antigravity-ai-pro-lane D82): a machine's per-engine readiness (enabled, and which
+ *  accounts' work homes are signed in). A receiver skips an entry of a kind it does not know. */
+export const CAPABILITY_KINDS = ['model', 'framework'] as const;
 export const PROBE_OUTCOMES = ['positive', 'negative', 'unknown'] as const;
 export const SCAN_STATES = ['observed', 'never-observed', 'source-unavailable'] as const;
 export const SOURCES = ['local-doorways'] as const;
@@ -38,7 +41,7 @@ export type CapabilityRegistryFailureReason = (typeof CAPABILITY_REGISTRY_FAILUR
 
 export interface CapabilityEvidence { doorwayScanAt?: string; manifestVerifiedAt?: string }
 export interface CapabilityEntry {
-  capabilityId: string; capabilityKind: 'model'; doorwayId: string; machineId: string;
+  capabilityId: string; capabilityKind: (typeof CAPABILITY_KINDS)[number]; doorwayId: string; machineId: string;
   probeOutcome: ProbeOutcome; endpointRef: string; observedAt: string; receivedAt: string;
   source: 'local-doorways'; sourceDetail: SourceDetail;
   evidenceClass: (typeof EVIDENCE_CLASSES)[number]; evidence: CapabilityEvidence;
@@ -70,12 +73,16 @@ export function canonicalCapabilityId(doorwayId: unknown, modelId: unknown): str
   return `models:${d}/${m}`;
 }
 
-function validateEntry(raw: unknown, machineId: string): CapabilityEntry {
+function validateEntry(raw: unknown, machineId: string): CapabilityEntry | null {
   if (!raw || typeof raw !== 'object') throw new Error('entry-invalid');
   const r = raw as Record<string, unknown>;
   if (r.machineId !== machineId) throw new Error('origin-mismatch');
+  // Forward compatibility (D82): an entry of a kind this release does not know is skipped,
+  // never a reason to refuse the machine's whole projection.
+  if (typeof r.capabilityKind === 'string' && !(CAPABILITY_KINDS as readonly string[]).includes(r.capabilityKind)) return null;
   const capabilityId = str(r.capabilityId, 'capabilityId');
-  if (!/^models:[a-z0-9._-]+\/[a-z0-9._-]+$/.test(capabilityId)) throw new Error('capability-id-invalid');
+  const idRe = r.capabilityKind === 'framework' ? /^frameworks:[a-z0-9._-]+\/[a-z0-9._-]+$/ : /^models:[a-z0-9._-]+\/[a-z0-9._-]+$/;
+  if (!idRe.test(capabilityId)) throw new Error('capability-id-invalid');
   const doorwayId = str(r.doorwayId, 'doorwayId').toLowerCase();
   const endpointRef = str(r.endpointRef, 'endpointRef');
   if (!new RegExp(`^mesh://${escapeRegExp(machineId)}/doorways$`).test(endpointRef)) throw new Error('endpoint-ref-invalid');
@@ -103,7 +110,7 @@ export function validateProjection(raw: unknown): CapabilityProjection {
     scanStampSecs: int(r.scanStampSecs, MAX_SCAN_STAMP_SECS, 'scanStampSecs'),
     scanState: oneOf(r.scanState, SCAN_STATES, 'scanState'),
     truncated: typeof r.truncated === 'boolean' ? r.truncated : (() => { throw new Error('truncated-invalid'); })(),
-    entries: r.entries.map(e => validateEntry(e, machineId)),
+    entries: r.entries.map(e => validateEntry(e, machineId)).filter((e): e is CapabilityEntry => e !== null),
   };
   return p;
 }
@@ -485,4 +492,71 @@ export function readLocalCapabilityInventory(projectDir: string, stateDir: strin
   const source = readDoorwaySources(projectDir, stateDir, new Date(now).toISOString(), machineId);
   return validateProjection({ schemaVersion: CAPABILITY_REGISTRY_SCHEMA_VERSION, machineId, machineEpoch: 0,
     projectionSeq: 0, ...source, truncated: false });
+}
+
+// ─── D82: Antigravity readiness per machine (the D115 share divisor) ───────────────────
+
+/** The capability id for "this account's Antigravity work home is signed in here" (the email is hashed). */
+export function agySignedInCapabilityId(email: string): string {
+  const h = crypto.createHash('sha256').update(email.trim().toLowerCase()).digest('hex').slice(0, 16);
+  return `frameworks:${ANTIGRAVITY_CLI_FRAMEWORK}/signed-in.${h}`;
+}
+export const AGY_ENABLED_CAPABILITY_ID = `frameworks:${ANTIGRAVITY_CLI_FRAMEWORK}/enabled`;
+
+/**
+ * This machine's Antigravity readiness entries: whether antigravity-cli is enabled, and one
+ * positive entry per account whose WORK home is signed in. Entries carry no email (hashed).
+ */
+export function agyFrameworkCapabilityEntries(input: { machineId: string; enabled: boolean; signedInEmails: readonly string[]; observedAt: string }): CapabilityEntry[] {
+  const common = {
+    capabilityKind: 'framework' as const, doorwayId: ANTIGRAVITY_CLI_FRAMEWORK, machineId: input.machineId,
+    endpointRef: `mesh://${input.machineId}/doorways`, observedAt: input.observedAt, receivedAt: input.observedAt,
+    source: 'local-doorways' as const, sourceDetail: 'pool-observation' as const, evidenceClass: 'probe-answered' as const, evidence: {},
+  };
+  const out: CapabilityEntry[] = [{ ...common, capabilityId: AGY_ENABLED_CAPABILITY_ID, probeOutcome: input.enabled ? 'positive' : 'negative' }];
+  if (input.enabled) {
+    const seen = new Set<string>();
+    for (const email of input.signedInEmails) {
+      if (!email || !email.includes('@')) continue;
+      const id = agySignedInCapabilityId(email);
+      if (seen.has(id)) continue;
+      seen.add(id);
+      out.push({ ...common, capabilityId: id, probeOutcome: 'positive' });
+    }
+  }
+  return out;
+}
+
+/**
+ * D82: the machines whose registry rows say antigravity-cli is enabled AND this account's work
+ * home is signed in, both `available` (fresh). Null when no row carries Antigravity readiness
+ * at all (the registry does not answer; the caller keeps its interim count). The gate takes the
+ * LARGER of this and its interim count, so this can only shrink a machine's share, never widen it.
+ */
+export function agyReadyMachinesFromRows(rows: readonly CapabilityRegistryPoolRow[], email: string): string[] | null {
+  const signedId = agySignedInCapabilityId(email);
+  const enabled = new Set<string>();
+  const signed = new Set<string>();
+  let answered = false;
+  for (const r of rows) {
+    if (r.kind !== 'capability' || r.entry.capabilityKind !== 'framework') continue;
+    if (r.entry.capabilityId === AGY_ENABLED_CAPABILITY_ID) {
+      answered = true;
+      if (r.status === 'available') enabled.add(r.machineId);
+    } else if (r.entry.capabilityId === signedId && r.status === 'available') {
+      signed.add(r.machineId);
+    }
+  }
+  if (!answered) return null;
+  return [...enabled].filter((m) => signed.has(m)).sort();
+}
+
+let activeReceiver: CapabilityRegistryReceiver | null = null;
+/** The server's receiver (set by AgentServer), for boot-time consumers built before it (the Antigravity gate's D82 divisor). */
+export function setActiveCapabilityRegistryReceiver(r: CapabilityRegistryReceiver | null): void { activeReceiver = r; }
+export function activeCapabilityRegistryReceiver(): CapabilityRegistryReceiver | null { return activeReceiver; }
+
+/** D82 wiring helper: read the receiver's pool rows for `machineIds` (advisory, divisor only). */
+export function agyReadyMachinesFromReceiver(receiver: Pick<CapabilityRegistryReceiver, 'classifyPool'>, machineIds: string[], email: string, now = Date.now()): string[] | null {
+  return agyReadyMachinesFromRows(receiver.classifyPool(machineIds, now), email);
 }

@@ -28,6 +28,7 @@
  */
 
 import { WebSocketServer, WebSocket } from 'ws';
+import { isBelowFence } from '../core/meshVerbFenceClass.js';
 import type { Server as HttpServer, IncomingMessage } from 'node:http';
 import { createHash, timingSafeEqual } from 'node:crypto';
 import fs from 'node:fs';
@@ -151,7 +152,9 @@ export class WebSocketManager {
     this.selfMachineId = options.selfMachineId;
     this.resolveSessionPlatform = options.resolveSessionPlatform;
     if (options.desktopMeshBroker && options.selfMachineId && options.desktopMeshSigningKeyPem) {
-      this.desktopMeshRelay = new DesktopMeshStreamRelay(options.selfMachineId, options.desktopMeshSigningKeyPem);
+      const broker = options.desktopMeshBroker;
+      this.desktopMeshRelay = new DesktopMeshStreamRelay(options.selfMachineId, options.desktopMeshSigningKeyPem,
+        machineId => broker.peerSigningKey(machineId));
     }
     if (options.instarDir) {
       this.registryPath = path.join(options.instarDir, 'topic-session-registry.json');
@@ -182,7 +185,7 @@ export class WebSocketManager {
           }
           const remote = options.desktopMeshBroker.consumeTicket(ticket);
           if (remote && this.desktopMeshRelay) {
-            this.desktopMeshRelay.handleUpgrade(request, socket, head, remote.requestId, ticket, remote.url);
+            this.desktopMeshRelay.handleUpgrade(request, socket, head, remote.requestId, ticket, remote.url, remote.machineId);
             return;
           }
         }
@@ -193,14 +196,16 @@ export class WebSocketManager {
           const machineRequest = request as IncomingMessage & { body: object; machineAuth?: MachineAuthContext; desktopRelayMachineId?: string };
           machineRequest.body = {};
           let accepted = false;
-          const refusal = { status: (_code: number) => refusal, json: (_body: unknown) => refusal };
+          // SEC-147: a signed binding-mismatch rejection rides the 403 as a header,
+          // which the ws client reads through 'unexpected-response'.
+          const refusal = upgradeRefusalCollector();
           machineAuthMiddleware(options.desktopPeerAuth)(
             machineRequest as unknown as ExpressRequest,
             refusal as unknown as ExpressResponse,
             () => { accepted = true; },
           );
           if (!accepted || !machineRequest.machineAuth) {
-            socket.write('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n'); socket.destroy(); return;
+            socket.write(refusal.forbiddenResponse()); socket.destroy(); return;
           }
           machineRequest.desktopRelayMachineId = machineRequest.machineAuth.machineId;
         }
@@ -424,6 +429,11 @@ export class WebSocketManager {
   /** Relay an input/key frame to the serving machine; the answer for its id
    *  goes back to this client alone. Not sent → `peer-stream-lost` with the id. */
   private relayWrite(client: ClientState, machineId: string, session: string, frame: Record<string, unknown>, id: string | undefined): void {
+    // identity-security piece 2d §2b: no remote input to a session on a machine below the minimum build. Viewing stays allowed.
+    if (isBelowFence(machineId)) {
+      this.send(client.ws, { type: 'error', code: 'below-minimum-build', session, ...(id ? { clientInputId: id } : {}), message: 'That computer runs an older version of Instar, so typing into its sessions is paused until it is updated.' });
+      return;
+    }
     const pendingKey = id ? `${machineId}::${session}::${id}` : null;
     if (pendingKey) {
       // A repeat of an id still waiting (a retry before the first answer) waits for its own answer too.
@@ -932,4 +942,24 @@ export class WebSocketManager {
     this.clients.clear();
     this.wss.close();
   }
+}
+
+/**
+ * A stand-in response for running the machine-auth middleware on a raw upgrade
+ * request. It keeps any header the middleware sets (SEC-147: a signed
+ * binding-mismatch rejection) so the 403 written to the socket carries it, and
+ * drops a header whose name or value could split the response.
+ */
+export function upgradeRefusalCollector() {
+  const headers: string[] = [];
+  const refusal = {
+    status: (_code: number) => refusal,
+    json: (_body: unknown) => refusal,
+    setHeader: (name: string, value: string) => {
+      if (/^[A-Za-z0-9-]+$/.test(name) && !/[\r\n]/.test(String(value))) headers.push(`${name}: ${value}\r\n`);
+      return refusal;
+    },
+    forbiddenResponse: () => `HTTP/1.1 403 Forbidden\r\n${headers.join('')}Connection: close\r\n\r\n`,
+  };
+  return refusal;
 }

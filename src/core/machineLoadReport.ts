@@ -41,6 +41,12 @@ export interface MachineLoadReport {
   loadPerCore: number | null;
   /** CPU idle %, measured from `os.cpus()` deltas between samples (null on the first sample). */
   cpuIdlePct: number | null;
+  /**
+   * The lowest `cpuIdlePct` of the last VERDICT_WINDOW samples (spec
+   * local-verify-per-peer-lane-limit.md D2), so one quiet 15 s window cannot make a busy
+   * machine look free. Omitted when fewer than 2 samples carry a reading; omitted by older code.
+   */
+  cpuIdlePctWindow?: number;
   /** Available memory % (free + inactive + purgeable on macOS; MemAvailable on Linux). */
   memAvailablePct: number | null;
   /** The OS's own memory-pressure level; null when unreadable. */
@@ -102,6 +108,12 @@ export const LOAD_SAMPLE_INTERVAL_MS = 15_000;
 export const LOAD_BOOT_GRACE_MS = 2 * 60_000;
 /** Verdict window: a row matches when ≥2 of the last 3 samples meet it (B2). */
 export const VERDICT_WINDOW = 3;
+
+/** The minimum non-null `cpuIdlePct` over the window, when at least 2 samples carry one. */
+export function windowedIdle(samples: ReadonlyArray<{ cpuIdlePct: number | null }>): { cpuIdlePctWindow?: number } {
+  const vals = samples.slice(-VERDICT_WINDOW).map((s) => s.cpuIdlePct).filter((v): v is number => typeof v === 'number' && Number.isFinite(v));
+  return vals.length >= 2 ? { cpuIdlePctWindow: Math.min(...vals) } : {};
+}
 export const VERDICT_QUORUM = 2;
 
 export const LOAD_THRESHOLDS = {
@@ -206,6 +218,24 @@ const PAIR_SIGNALS: Array<(s: LoadSample) => boolean> = [
   (s) => s.eventLoopLagP99Ms !== null && s.eventLoopLagP99Ms > LOAD_THRESHOLDS.saturatedLagMs,
   memoryPairSignal,
 ];
+const PAIR_SIGNAL_NAMES = ['cpu-idle-low', 'load-high', 'loop-lag-high', 'memory-short'] as const;
+
+/**
+ * The saturated-row signals ONE report's latest sample shows, by name, for audit rows only: the verdict needs
+ * two of the last three samples, which a report does not carry, so this never decides anything (CMT-2085).
+ */
+export function loadReportSignals(r: MachineLoadReport): string[] {
+  const swapPct = typeof r.swapUsedBytes === 'number' && typeof r.totalMemBytes === 'number' && r.totalMemBytes > 0
+    ? (r.swapUsedBytes / r.totalMemBytes) * 100 : null;
+  const s: LoadSample = {
+    atMs: 0, loadPerCore: r.loadPerCore, cpuIdlePct: r.cpuIdlePct, memAvailablePct: r.memAvailablePct,
+    memPressureNative: r.memPressureNative, eventLoopLagP99Ms: r.eventLoopLagP99Ms,
+    sessionsActive: r.sessionsActive, sessionsMax: r.sessionsMax, swapUsedPctOfRam: swapPct, swapActive: r.swapActive ?? null,
+  };
+  const names: string[] = PAIR_SIGNAL_NAMES.filter((_, i) => PAIR_SIGNALS[i]!(s));
+  if (s.sessionsActive !== null && s.sessionsMax !== null && s.sessionsMax > 0 && s.sessionsActive >= s.sessionsMax - 1) names.push('sessions-full');
+  return names;
+}
 
 /**
  * Derive the verdict from the last samples (oldest first). Rows top to bottom:
@@ -271,6 +301,8 @@ export function clampLoadReport(raw: unknown): MachineLoadReport | null {
     totalMemBytes: numOrNull(r.totalMemBytes, 1, Number.MAX_SAFE_INTEGER),
     loadPerCore: numOrNull(r.loadPerCore, 0, 10_000),
     cpuIdlePct: numOrNull(r.cpuIdlePct, 0, 100),
+    // Windowed idle (only when the sender carries it: an older report clamps byte-identical).
+    ...(r.cpuIdlePctWindow !== undefined && numOrNull(r.cpuIdlePctWindow, 0, 100) !== null ? { cpuIdlePctWindow: numOrNull(r.cpuIdlePctWindow, 0, 100) as number } : {}),
     memAvailablePct: numOrNull(r.memAvailablePct, 0, 100),
     memPressureNative: typeof r.memPressureNative === 'string' && PRESSURES.has(r.memPressureNative) ? (r.memPressureNative as NativeMemoryPressure) : null,
     // Swap (only when the sender carries it: a report from older code clamps byte-identical).
@@ -567,6 +599,7 @@ export class MachineLoadSampler {
         totalMemBytes: totalMem,
         loadPerCore,
         cpuIdlePct: sample.cpuIdlePct,
+        ...windowedIdle(this.samples),
         memAvailablePct: sample.memAvailablePct,
         memPressureNative,
         swapUsedBytes,

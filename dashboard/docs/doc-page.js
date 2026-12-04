@@ -57,8 +57,11 @@ const state = {
   lastPostedSelection: '',
   pendingBridge: new Map(),
   pendingBatch: null,
+  sendingComments: false,
+  sentPrimaryRow: null,
   readySent: false,
   reopenTried: false,
+  computerEndsAt: null, // a joined computer's end, from the session answer (member-browser-any-computer §3.1 step 8)
   sheet: null,
   compareOpen: false,
   appOps: null, // what the app said it can do (document-decisions §3.3); null until it says
@@ -173,7 +176,9 @@ const docsRead = (machineId) => docsTx('readonly', (s, set) => { const r = s.get
 const docsWrite = (rec) => docsTx('readwrite', (s) => { s.put(rec); });
 
 const keyOf = (rec) => (rec ? ((rec.keyPair && rec.keyPair.privateKey) || rec.privateKey || null) : null);
-const activeFor = (recs, host) => (recs || []).find((r) => r && r.deviceId && String(r.host || '').toLowerCase() === host && r.status === 'active' && keyOf(r));
+// The newest active record for this address: a key linked or joined later replaces an older one that may have been removed.
+const activeFor = (recs, host) => (recs || []).filter((r) => r && r.deviceId && String(r.host || '').toLowerCase() === host && r.status === 'active' && keyOf(r))
+  .sort((a, b) => String(b.linkedAt || b.createdAt || '').localeCompare(String(a.linkedAt || a.createdAt || '')))[0];
 
 /**
  * The key this page signs with: an active console record for this address first, else an active
@@ -228,10 +233,56 @@ async function browserOpen() {
     }
     break;
   }
-  if (r.ok) return true;
+  if (r.ok) { state.computerEndsAt = (r.data && r.data.computerEndsAt) || null; return true; }
+  // A refused key stays stored (it may be refused for a passing reason, e.g. the browser switch off);
+  // a key linked or joined afterwards takes its machine's slot and is the newest, so it is the one used.
   if (r.status === 401) { state.device = null; showNoKey(); return false; }
   showMessage(M.errorWords(r.status, r.data, errCtx()), { tone: 'bad' });
   return false;
+}
+
+// ── a member's own computer: its end date and Forget (member-browser-any-computer §3.1, §3.3.5) ──
+
+/** Only on a computer using a documents key (not the owner's console key, not in the app). */
+function renderComputerFooter() {
+  const dev = state.device;
+  if (IN_APP || !dev || dev.source !== 'docs' || !dev.rec || !dev.rec.deviceId) return null;
+  const items = [];
+  const line = M.computerEndLine(state.computerEndsAt, dev.rec.ownerName);
+  if (line) items.push(el('p', { cls: 'note', text: line }));
+  else if (state.computerEndsAt) {
+    const day = new Date(state.computerEndsAt).toLocaleDateString([], { day: 'numeric', month: 'short', year: 'numeric' });
+    items.push(el('p', { cls: 'scope', text: `This computer can open documents until ${day}.` }));
+  }
+  items.push(button('Forget this computer', () => { void forgetThisComputer(); }, 'link-btn'));
+  return el('footer', { cls: 'computer-footer' }, items);
+}
+
+async function forgetThisComputer() {
+  const dev = state.device;
+  if (!dev || !window.confirm('Forget this computer? It will stop opening documents, and its unsent comments here are cleared.')) return;
+  const timeMs = String(Date.now());
+  let sig;
+  try { sig = await dev.bd.signText(dev.privateKey, M.joinForgetString({ deviceId: dev.rec.deviceId, host: location.host, timeMs })); } catch { notice('This computer could not be forgotten. Try again.'); return; }
+  const r = await fetchJson('/docs/_link/forget-self', { method: 'POST', headers: { 'X-Instar-Request': '1', 'Content-Type': 'application/json' }, body: JSON.stringify({ deviceId: dev.rec.deviceId, timeMs, sig }) });
+  if (!r.ok && r.status !== 404) { notice(M.errorWords(r.status, r.data, errCtx())); return; }
+  // Clear this computer's own state: the key, and every unsent comment draft (a shared computer's next person starts clean).
+  try { await docsTx('readwrite', (st) => { st.delete(String(dev.rec.machineId)); }); } catch { /* storage unavailable */ }
+  try { for (let i = window.localStorage.length - 1; i >= 0; i--) { const k = window.localStorage.key(i); if (k && k.startsWith(M.DRAFT_PREFIX)) window.localStorage.removeItem(k); } } catch { /* storage unavailable */ }
+  state.device = null;
+  showMessage('This computer was forgotten. It can no longer open documents.', { tone: 'info' });
+}
+
+/** On a computer with no key for this address: the agent's other addresses, display only (§3.6). */
+async function otherAddresses() {
+  const r = await fetchJson('/docs/_join/addresses', {});
+  const here = location.origin.toLowerCase();
+  const list = r.ok && r.data && Array.isArray(r.data.addresses) ? r.data.addresses.filter((a) => typeof a === 'string' && a.toLowerCase() !== here) : [];
+  if (!list.length) return null;
+  return el('p', { cls: 'scope' }, [
+    'Set up this computer on another of this agent\'s addresses? Open the document there: ',
+    ...list.flatMap((a, i) => [i ? ' · ' : '', el('a', { text: new URL(a).host, attrs: { href: `${a}/docs/${DOC_ID}`, rel: 'noopener' } })]),
+  ]);
 }
 
 // ── linking this computer to the member's phone (§3.6a) ────────────────────────────────────────
@@ -382,6 +433,8 @@ async function startLink(run) {
       ]),
     ]),
   ]);
+  // A computer set up on another of the agent's addresses has its key there (§3.6): a way back.
+  otherAddresses().then((p) => { if (p && run === linkRun) main.querySelector('.link-computer')?.appendChild(p); }).catch(() => { /* display only */ });
   pollLink(bd, rec, deadline, run, status, code);
 }
 
@@ -520,6 +573,8 @@ function render() {
     children.push(el('p', { cls: 'hint', text: isWide() ? 'Select text to comment. Press C with a selection to open the comment box.' : 'Select text to comment.' }));
   }
   children.push(el('div', { cls: 'layout' }, [article, threads]));
+  const computer = renderComputerFooter();
+  if (computer) children.push(computer);
   if (!IN_APP) children.push(renderBar(page));
   main.replaceChildren(...children);
   main.classList.toggle('in-app', IN_APP);
@@ -721,7 +776,8 @@ function threadCard(c, { inSheet = false } = {}) {
 
   const actions = el('div', { cls: 'actions' });
   const err = el('p', { cls: 'error', attrs: { role: 'alert' } });
-  if (!inSheet && page.version && Number.isInteger(c.start) && c.anchorState !== 'orphaned' && !c.resolved) {
+  const firstVisible = page.blocks?.[0];
+  if (!inSheet && page.version && firstVisible && Number.isInteger(c.start) && c.end > firstVisible.start && c.anchorState !== 'orphaned' && !c.resolved) {
     actions.appendChild(button('Show passage', () => showPassage(c.key), 'link-btn'));
   }
   // Not placed on this version: open the version it was made on, where it sits as highlighted.
@@ -955,16 +1011,20 @@ async function askPhone(btn, verdict) {
 // ── Send (computer browser) ────────────────────────────────────────────────────────────────────
 
 function renderBar(page) {
-  const n = M.openCount(page);
+  const { sent, words } = M.commentSendStatus(page);
   const bar = el('div', { cls: 'bar', attrs: { role: 'region', 'aria-label': 'Send comments' } });
-  bar.appendChild(el('span', { cls: 'count', text: M.openWords(n) }));
-  const label = `Send comments to ${page.agentName || 'the agent'}`;
+  bar.appendChild(el('span', { cls: 'count', text: words }));
+  const label = state.sendingComments && !sent ? 'Sending…' : sent ? 'Sent ✓' : `Send comments to ${page.agentName || 'the agent'}`;
   const send = button(label, () => sendComments(send), 'btn primary');
   const ok = canWrite() && M.canSend(page);
-  send.disabled = !ok;
-  if (M.primaryRemoved(page) || !page.primary.sendPath) send.title = 'This document\'s conversation was removed';
-  else if (!ok && M.unsentMine(page).length === 0) send.title = 'Nothing new to send';
+  send.disabled = state.sendingComments || !ok;
+  if (M.primaryRemoved(page) || !page.primary.sendPath) send.title = 'This document’s conversation was removed';
   bar.appendChild(send);
+  if (sent && !M.primaryRemoved(page)) {
+    const currentDestination = state.sentPrimaryRow === page.primary.primaryRow && page.primary.name;
+    const destination = currentDestination ? `the ${page.primary.name} conversation` : 'the original conversation';
+    bar.appendChild(el('span', { cls: 'count send-destination', text: `Sent to ${destination}.`, attrs: { role: 'status' } }));
+  }
   return bar;
 }
 
@@ -972,20 +1032,31 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 async function sendComments(btn) {
   const page = state.page;
-  if (!state.device || !M.canSend(page)) return;
+  if (state.sendingComments || !state.device || !M.canSend(page)) return;
+  state.sendingComments = true;
+  btn.disabled = true;
+  btn.textContent = 'Sending…';
   const { bd, rec, privateKey, clock } = state.device;
   const covered = M.unsentMine(page);
-  const keys = M.commentKeysJson(M.myOpenKeys(page));
-  // A retry of an unfinished Send reuses its batch, so the chat route's requestId makes the
-  // message a no-op and only the `send` row is written again (§3.8).
-  if (!state.pendingBatch || state.pendingBatch.keys !== keys) state.pendingBatch = { batchId: bd.newRequestId(clock.now()), keys, messageSent: false };
-  const { batchId } = state.pendingBatch;
-  const messageRequestId = M.messageRequestIdFor(batchId);
   const latest = (page.versions || [])[page.versions.length - 1];
   const text = M.sendMessage({ count: covered.length, title: page.title, label: latest ? latest.label : page.version.label, origin: location.origin, id: DOC_ID });
-  btn.disabled = true;
   notice('Sending…', 'info');
   try {
+    const storageKey = `instar-doc-send:${DOC_ID}:${rec.deviceId}`;
+    const commentSnapshot = covered.map(c => JSON.stringify([c.key, c.body, c.edited])).sort();
+    const keys = await bd.sha256Hex(JSON.stringify([page.primary.primaryRow, commentSnapshot]));
+    const retry = M.commentSendRetry(storageGet(storageKey), keys);
+    if (retry.unreadable) {
+      storageDel(storageKey);
+      notice('This browser could not read the previous send. Check the original conversation before sending again.');
+      return;
+    }
+    if (!state.pendingBatch || state.pendingBatch.keys !== keys) {
+      state.pendingBatch = retry.batch || { batchId: bd.newRequestId(clock.now()), keys, messageSent: false };
+    }
+    const { batchId } = state.pendingBatch;
+    const messageRequestId = M.messageRequestIdFor(batchId);
+    storageSet(storageKey, JSON.stringify(state.pendingBatch));
     if (!state.pendingBatch.messageSent) {
       const path = page.primary.sendPath;
       const body = JSON.stringify({ text, requestId: messageRequestId });
@@ -1001,6 +1072,7 @@ async function sendComments(btn) {
         return;
       }
       state.pendingBatch.messageSent = true;
+      storageSet(storageKey, JSON.stringify(state.pendingBatch));
     }
     // The signed set is all my open comments; if it changed meanwhile (409 comments-changed),
     // re-read the page and sign the new set once more. The message itself is not re-sent.
@@ -1016,16 +1088,27 @@ async function sendComments(btn) {
       else if (after) { state.pendingBatch = null; await load(state.versionId); notice('New comments arrived while sending. Tap Send again to include them.'); return; }
     }
     if (w.ok) {
-      state.pendingBatch = null;
-      notice(`Sent to ${page.agentName}.`, 'ok');
+      state.sentPrimaryRow = page.primary.primaryRow;
+      const sentKeys = new Set(covered.map(comment => comment.key));
+      if (state.page === page) {
+        state.page = { ...page, comments: page.comments.map(comment => sentKeys.has(comment.key) ? { ...comment, sent: true } : comment) };
+        render();
+      }
       await load(state.versionId);
-      notice(`Sent to ${page.agentName}.`, 'ok');
       return;
     }
     if (w.data && w.data.error === 'document-moved') { state.pendingBatch = null; await load(state.versionId); notice(M.errorWords(409, w.data, errCtx())); return; }
     notice(`Your message reached ${page.agentName}, but the comments couldn't be marked as sent. ${M.errorWords(w.status, w.data, errCtx())}`);
+  } catch {
+    notice('Could not confirm the send. Try again to check the same comment batch.');
   } finally {
-    btn.disabled = !(canWrite() && M.canSend(state.page));
+    state.sendingComments = false;
+    const current = main.querySelector('.bar .btn.primary');
+    if (current) {
+      const canSend = canWrite() && M.canSend(state.page);
+      current.disabled = !canSend;
+      if (current.textContent === 'Sending…') current.textContent = `Send comments to ${state.page.agentName || 'the agent'}`;
+    }
   }
 }
 

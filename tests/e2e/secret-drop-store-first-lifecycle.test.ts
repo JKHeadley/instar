@@ -23,6 +23,7 @@ import { AgentServer } from '../../src/server/AgentServer.js';
 import { StateManager } from '../../src/core/StateManager.js';
 import type { InstarConfig } from '../../src/core/types.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
+import { SecretStore } from '../../src/core/SecretStore.js';
 
 function createMockSessionManager() {
   return { listRunningSessions: () => [], getSession: () => null };
@@ -47,14 +48,15 @@ describe('Secret Drop store-first E2E lifecycle (survives a real server restart)
     } as InstarConfig;
   }
 
-  async function bootServer(): Promise<{ server: AgentServer; app: express.Express }> {
+  async function bootServer(): Promise<{ server: AgentServer; app: express.Express; config: InstarConfig }> {
+    const config = makeConfig();
     const server = new AgentServer({
-      config: makeConfig(),
+      config,
       sessionManager: createMockSessionManager() as never,
       state: new StateManager(stateDir),
     });
     await server.start();
-    return { server, app: server.getApp() };
+    return { server, app: server.getApp(), config };
   }
 
   beforeAll(() => {
@@ -123,6 +125,52 @@ describe('Secret Drop store-first E2E lifecycle (survives a real server restart)
       await second.server.stop();
     }
   }, 60_000); // two real AgentServer boots + stops
+
+  it('SEC-157: a real server start removes a stored copy past its age limit, and it is never retrievable', async () => {
+    const store = new SecretStore({ stateDir, forceFileKey: true });
+    store.set('secretDrops.stale-e2e-token-1', { label: 'Old', receivedAt: new Date(Date.now() - 30 * 60 * 60 * 1000).toISOString(), fields: ['k'], values: { k: 'stale-e2e' } });
+    store.set('secretDrops.fresh-e2e-token-1', { label: 'New', receivedAt: new Date().toISOString(), fields: ['k'], values: { k: 'fresh-e2e' } });
+    const { server, app } = await bootServer();
+    try {
+      expect(store.get('secretDrops.stale-e2e-token-1')).toBeUndefined();
+      expect((await request(app).post('/secrets/retrieve/stale-e2e-token-1').set(auth())).status).toBe(404);
+      const fresh = await request(app).post('/secrets/retrieve/fresh-e2e-token-1').set(auth());
+      expect(fresh.status).toBe(200);
+      expect(fresh.body.values).toEqual({ k: 'fresh-e2e' });
+    } finally {
+      await server.stop();
+    }
+  }, 60_000);
+
+  it('consume while persistence is off cannot resurrect after re-enabling and restart', async () => {
+    const first = await bootServer();
+    let token: string;
+    try {
+      const created = await request(first.app).post('/secrets/request').set(auth())
+        .send({ label: 'Toggle Regression', fields: [{ name: 'code', label: 'Code' }] });
+      expect(created.status).toBe(201);
+      token = created.body.token as string;
+      const form = await request(first.app).get(`/secrets/drop/${token}`);
+      const csrf = /name="_csrf" value="([^"]+)"/.exec(form.text)?.[1];
+      expect(csrf).toBeTruthy();
+      await request(first.app).post(`/secrets/drop/${token}`).send({ _csrf: csrf, code: 'dummy-lifecycle-code' }).expect(200);
+      first.config.secrets!.persistDrops = false;
+      const consumed = await request(first.app).post(`/secrets/retrieve/${token}?consume=true`).set(auth());
+      expect(consumed.status).toBe(200);
+      expect(consumed.body.consumed).toBe(true);
+      expect(consumed.body.values).toEqual({ code: 'dummy-lifecycle-code' });
+    } finally {
+      await first.server.stop();
+    }
+    // A fresh production runtime restores the default persistence-on policy.
+    const second = await bootServer();
+    try {
+      const retrieved = await request(second.app).post(`/secrets/retrieve/${token!}`).set(auth());
+      expect(retrieved.status).toBe(404);
+    } finally {
+      await second.server.stop();
+    }
+  }, 60_000);
 
   it('the retrieve route requires Bearer auth', async () => {
     const { server, app } = await bootServer();

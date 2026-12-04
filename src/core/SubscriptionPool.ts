@@ -49,7 +49,8 @@ import path from 'node:path';
 import type { ComponentHealth } from './types.js';
 import type { SubscriptionAccountMetaReplicationEmitter } from './SubscriptionAccountMetaReplicatedStore.js';
 import type { IdentityOracle } from './CredentialLocationLedger.js';
-import { frameworkHasNoUsageSurface } from './frameworkFacts.js';
+import { CODEX_CLI_FRAMEWORK, frameworkHasNoUsageSurface } from './frameworkFacts.js';
+import { compareWeeklyReset } from './windowAwareChoice.js';
 import {
   SubscriptionPoolAuthorityReadError,
   SubscriptionPoolAuthorityStore,
@@ -69,7 +70,14 @@ import {
  */
 export type SubscriptionProvider = SubscriptionProviderValue;
 
-/** Framework client that drives the account. */
+/**
+ * Framework client that drives a pool account. Every framework, `antigravity-cli`
+ * included (antigravity parity, 2026-12-01): N Antigravity accounts sit in the pool
+ * exactly like Claude/Codex accounts. Downgrade safety no longer depends on keeping a
+ * framework out of the pool — the authority SKIPS (and preserves) a well-formed row
+ * whose framework a release does not know, instead of rejecting the whole file
+ * (`forwardCompatibleRowNote` below, `ParseAccountsAuthorityOptions`).
+ */
 export type SubscriptionFramework = SubscriptionFrameworkValue;
 
 /**
@@ -86,6 +94,17 @@ export type SubscriptionAccountStatus = SubscriptionStatusValue;
  * Live per-account quota reading (decision C: hybrid read). Populated by the
  * QuotaPoller in P1.2 — in P1.1 it is just carried metadata (optional).
  */
+/** The three quota windows a snapshot can carry. */
+export type QuotaWindowKey = 'fiveHour' | 'sevenDay' | 'fable';
+
+/**
+ * quota-pacing step 2: how the poller got a window whose `resetsAt` is empty.
+ * `idle-live` = a fresh authenticated read (Claude usage endpoint, or
+ * `codex-app-server`) reported no window running; `rolled-history` = the empty
+ * reset came from rollout history or a degraded fallback.
+ */
+export type QuotaWindowBasis = 'idle-live' | 'rolled-history';
+
 export interface AccountQuotaSnapshot {
   fiveHour?: { utilizationPct: number; resetsAt: string };
   sevenDay?: { utilizationPct: number; resetsAt: string };
@@ -124,6 +143,36 @@ export interface AccountQuotaSnapshot {
    * Stripped from the replicated account projection.
    */
   fableUnknown?: boolean;
+  /**
+   * quota-pacing step 2 (additive, local only — stripped from the replicated projection):
+   * how each window with an empty `resetsAt` was obtained (docs/specs/quota-pacing-account-choice.md §1).
+   */
+  windowBasis?: Partial<Record<QuotaWindowKey, QuotaWindowBasis>>;
+  /** quota-pacing step 2 (local only): the original reset time the poller blanked to `''`. */
+  resetsAtBeforeRewrite?: Partial<Record<QuotaWindowKey, string>>;
+  /**
+   * quota-pacing step 2 (local only): the windows the provider's own response listed, written
+   * only when the poller parsed that list. A window missing from it is not offered.
+   */
+  windowsListed?: QuotaWindowKey[];
+  /**
+   * antigravity-ai-pro-lane §6.3 (additive): per-model-group windows for a plan that
+   * meters model groups separately (Antigravity: `gemini` and `claude-gpt`). The
+   * top-level fiveHour/sevenDay carry the primary group only when known; this field
+   * carries the full reading, including windows the page could not be read for.
+   */
+  groups?: Partial<Record<QuotaGroupKey, QuotaGroupReading>>;
+}
+
+/** A model group on a plan that meters groups separately (antigravity-ai-pro-lane §6.3). */
+export type QuotaGroupKey = 'gemini' | 'claude-gpt';
+
+/** One window of a group: a known reading, or explicitly unknown (never 0 or 100). */
+export type QuotaGroupWindow = { utilizationPct: number; resetsAt?: string } | { unknown: true };
+
+export interface QuotaGroupReading {
+  fiveHour?: QuotaGroupWindow;
+  sevenDay?: QuotaGroupWindow;
 }
 
 export interface SubscriptionAccount {
@@ -346,7 +395,8 @@ function orderByRoom(accounts: SubscriptionAccount[], nowMs: number): Subscripti
  * Internal calls used to run only on the machine's ambient login, so when that one login
  * hit its weekly wall every background check failed until it reset, while other enrolled
  * accounts of the same framework sat with room (Mama PC, 2026-11-06 20:49 PST). This picks
- * the account with the MOST room among those with a fresh reading that says it has some.
+ * an eligible account with room. Codex uses the soonest fresh weekly reset first,
+ * preserving room order for tied or unknown deadlines. Other frameworks use most room.
  *
  * Deliberately conservative: only `active` accounts with a local login and no identity
  * drift, only a live reading below 100% on every window. No such account ⇒ null ⇒ the
@@ -365,7 +415,10 @@ export function pickInternalCallAccount(
     const room = accountRoom(a, nowMs);
     return !room.walled && room.usedPct !== null;
   });
-  const best = orderByRoom(candidates, nowMs)[0];
+  // Apply deadline preference only after eligibility; it cannot revive a full account.
+  const ordered = orderByRoom(candidates, nowMs);
+  ordered.sort((a, b) => compareWeeklyReset(a, b, nowMs));
+  const best = ordered[0];
   return best ? { accountId: best.id, configHome: best.configHome } : null;
 }
 
@@ -552,6 +605,29 @@ function isIsoTimestamp(value: unknown): value is string {
 const ID_RE = /^[a-z0-9-]+$/;
 const PROVIDERS: readonly SubscriptionProvider[] = SUBSCRIPTION_PROVIDERS;
 const FRAMEWORKS: readonly SubscriptionFramework[] = SUBSCRIPTION_FRAMEWORKS;
+const FORWARD_FRAMEWORK_RE = /^[a-z0-9][a-z0-9-]{0,63}$/;
+
+/**
+ * The forward-compatible row test (Echo's decision 2026-12-01, antigravity parity):
+ * a row that is well-formed in every field EXCEPT that its framework (and possibly
+ * its provider, which a new framework may bring) is unknown to this release. Such a
+ * row is skipped with a logged note and preserved on disk; anything else malformed
+ * still rejects the whole file. Returns the note, or null when the row is not a
+ * forward-compatible row.
+ */
+export function forwardCompatibleRowNote(value: unknown): string | null {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+  const a = value as Record<string, unknown>;
+  if (typeof a.framework !== 'string' || !FORWARD_FRAMEWORK_RE.test(a.framework)) return null;
+  if ((FRAMEWORKS as readonly string[]).includes(a.framework)) return null; // known framework: a real fault
+  if (typeof a.id !== 'string' || !ID_RE.test(a.id)) return null;
+  if (typeof a.nickname !== 'string' || a.nickname.trim().length === 0) return null;
+  if (typeof a.provider !== 'string' || !FORWARD_FRAMEWORK_RE.test(a.provider)) return null;
+  if (typeof a.configHome !== 'string' || a.configHome.trim().length === 0) return null;
+  if (!STATUSES.includes(a.status as SubscriptionAccountStatus)) return null;
+  if (typeof a.enrolledAt !== 'string') return null;
+  return `framework '${a.framework}' is not known to this release; row kept on disk, not used`;
+}
 const STATUSES: readonly SubscriptionAccountStatus[] = SUBSCRIPTION_STATUSES;
 const VERIFIED_EMAIL_COMMIT = Symbol('verified-email-commit');
 const VERIFIED_ACCOUNT_ADD = Symbol('verified-account-add');
@@ -599,6 +675,27 @@ export class ValidationError extends Error {
   }
 }
 
+/**
+ * An add refused by the injected new-framework admission check (e.g. the first
+ * antigravity-cli row while a live pool machine runs a release that would reject the
+ * whole pool file). A ValidationError, so every enrolment route answers it as a plain
+ * 4xx; `code` names the check and `message` is the plain sentence shown to the owner.
+ */
+export class SubscriptionPoolAdmissionError extends ValidationError {
+  constructor(readonly code: string, message: string, readonly detail: Record<string, unknown> = {}) {
+    super(message);
+  }
+}
+
+/**
+ * Asked before an account of `framework` is added; `existingOfFramework` counts the rows
+ * of that framework already in the pool. Returns null to allow, or a refusal.
+ */
+export type NewFrameworkAdmission = (
+  framework: SubscriptionFramework,
+  existingOfFramework: number,
+) => { code: string; message: string; detail?: Record<string, unknown> } | null;
+
 export class SubscriptionPool {
   private storePath: string;
   private store: SubscriptionPoolStore;
@@ -621,6 +718,14 @@ export class SubscriptionPool {
    * login location, never a token.
    */
   private metaReplication: SubscriptionAccountMetaReplicationEmitter | null = null;
+  /**
+   * Rows a NEWER release wrote whose framework this release does not know. Never used
+   * for anything here; written back unchanged on every persist so an upgrade finds them.
+   */
+  private skippedRows: unknown[] = [];
+  /** The injected admission check for a framework's rows (server wiring; none in tests by default). */
+  private newFrameworkAdmission: NewFrameworkAdmission | null = null;
+  private readonly loggedSkips = new Set<string>();
 
   constructor(config: SubscriptionPoolConfig) {
     this.storePath = path.join(config.stateDir, 'subscription-pool.json');
@@ -630,6 +735,7 @@ export class SubscriptionPool {
         config.stateDir,
         config.machineId,
         (value): value is StoredSubscriptionAccount => this.isStoredAccount(value),
+        forwardCompatibleRowNote,
       );
     }
     this.store = this.load();
@@ -651,6 +757,94 @@ export class SubscriptionPool {
   getLastMutationResult(): SubscriptionPoolMutationResult {
     return { ...this.lastMutationResult };
   }
+
+  /**
+   * Install (or clear) the check asked before a row of a framework is added. Injected so
+   * this file gains no import (it is a Stage-B closure member).
+   */
+  setNewFrameworkAdmission(check: NewFrameworkAdmission | null): void {
+    this.newFrameworkAdmission = check;
+  }
+
+  /** The admission check's answer for adding one more row of `framework` (null = allowed). */
+  newFrameworkRefusal(framework: SubscriptionFramework): ReturnType<NewFrameworkAdmission> {
+    if (!this.newFrameworkAdmission) return null;
+    const existing = this.store.accounts.filter((a) => a.framework === framework).length;
+    return this.newFrameworkAdmission(framework, existing);
+  }
+
+  /**
+   * Move every row of `framework` out of the pool into `file` (a JSON file kept beside
+   * the pool, never deleted), so an OLDER release that cannot read such a row can load
+   * the pool. The file is written FIRST (merged with anything already held, by id), and
+   * only then are the rows removed. No replication delete is emitted: the rows still
+   * exist, they are only set aside on this machine. Used before a downgrade
+   * (antigravity-ai-pro-lane §6.3); restoreHeldRows puts them back.
+   */
+  holdRowsOfFramework(framework: string, file: string): { held: number } {
+    this.assertAvailable();
+    const rows = this.store.accounts.filter((a) => a.framework === framework);
+    if (rows.length === 0) return { held: 0 };
+    let prior: StoredSubscriptionAccount[] = [];
+    try {
+      const raw = JSON.parse(fs.readFileSync(file, 'utf8')) as { rows?: unknown; restoredAt?: unknown };
+      if (Array.isArray(raw.rows) && raw.restoredAt == null) prior = raw.rows.filter((r) => this.isStoredAccount(r)) as StoredSubscriptionAccount[];
+    } catch { /* @silent-fallback-ok — no held file yet (or an unreadable one, replaced below by a complete one) */ }
+    const ids = new Set(rows.map((r) => r.id));
+    const held = { version: 1, framework, heldAt: new Date().toISOString(), restoredAt: null, rows: [...prior.filter((r) => !ids.has(r.id)), ...rows] };
+    fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
+    const tmp = `${file}.${process.pid}.tmp`;
+    fs.writeFileSync(tmp, JSON.stringify(held, null, 2) + '\n', { mode: 0o600 });
+    fs.renameSync(tmp, file);
+    const next = this.cloneStore();
+    next.accounts = next.accounts.filter((a) => a.framework !== framework);
+    this.persist(next);
+    this.publish(next);
+    return { held: rows.length };
+  }
+
+  /**
+   * Put back the rows a downgrade set aside (holdRowsOfFramework). A row whose id is
+   * already in the pool is left as the pool has it. The file is kept and marked
+   * restored (never deleted), so a later boot does not re-add an account removed since.
+   */
+  restoreHeldRows(file: string): { restored: number } {
+    let raw: { rows?: unknown; restoredAt?: unknown } & Record<string, unknown>;
+    try {
+      raw = JSON.parse(fs.readFileSync(file, 'utf8'));
+    } catch {
+      return { restored: 0 }; // @silent-fallback-ok — nothing held
+    }
+    if (raw.restoredAt != null || !Array.isArray(raw.rows)) return { restored: 0 };
+    this.assertAvailable(true);
+    const present = new Set(this.store.accounts.map((a) => a.id));
+    const rows = (raw.rows as unknown[]).filter((r): r is StoredSubscriptionAccount =>
+      this.isStoredAccount(r) && !present.has((r as StoredSubscriptionAccount).id));
+    if (rows.length > 0) {
+      const next = this.cloneStore();
+      next.accounts.push(...rows.map((r) => structuredClone(r)));
+      this.persist(next);
+      this.publish(next);
+    }
+    const tmp = `${file}.${process.pid}.tmp`;
+    fs.writeFileSync(tmp, JSON.stringify({ ...raw, restoredAt: new Date().toISOString() }, null, 2) + '\n', { mode: 0o600 });
+    fs.renameSync(tmp, file);
+    return { restored: rows.length };
+  }
+
+  /** The forward-compatible rows this release skipped (id + framework), for diagnostics. */
+  getSkippedRows(): Array<{ id: string; framework: string }> {
+    return this.skippedRows.map((row) => {
+      const r = row as { id?: unknown; framework?: unknown };
+      return { id: String(r.id), framework: String(r.framework) };
+    });
+  }
+
+  private logSkip = (id: string, note: string): void => {
+    if (this.loggedSkips.has(id)) return;
+    this.loggedSkips.add(id);
+    console.warn(`[SubscriptionPool] skipped account ${id}: ${note}`);
+  };
 
   /** Inject the follow-me meta emitter (server.ts, gated behind accountFollowMe). */
   setMetaReplicationEmitter(emitter: SubscriptionAccountMetaReplicationEmitter | null): void {
@@ -698,11 +892,17 @@ export class SubscriptionPool {
     }
     if (!fs.existsSync(this.storePath)) return { status: 'no-legacy' };
     const captured = readAuthorityFileBounded(this.storePath);
-    const accounts = parseAccountsAuthority<StoredSubscriptionAccount>(captured, (value): value is StoredSubscriptionAccount => this.isStoredAccount(value));
+    const legacySkipped: unknown[] = [];
+    const accounts = parseAccountsAuthority<StoredSubscriptionAccount>(captured, (value): value is StoredSubscriptionAccount => this.isStoredAccount(value), {
+      skipRow: forwardCompatibleRowNote, skipped: legacySkipped, onSkip: this.logSkip,
+    });
     const kept = accounts.filter((a) => homeExists(a.configHome));
     const dropped = accounts.filter((a) => !homeExists(a.configHome)).map((a) => ({ id: a.id, configHome: a.configHome }));
-    const root: SubscriptionPoolStore = { version: 1, accounts: kept, lastModified: new Date().toISOString() };
+    // A forward-compatible row follows the same this-machine rule and stays on disk.
+    const keptSkipped = legacySkipped.filter((row) => homeExists(String((row as { configHome: string }).configHome)));
+    const root = { version: 1, accounts: [...kept, ...keptSkipped], lastModified: new Date().toISOString() };
     const snapshot = this.authorityStore.migrateLegacy(root, { removeLegacy: opts.removeLegacy });
+    this.skippedRows = keptSkipped;
     this.authorityGeneration = snapshot.generation;
     this.pendingMaintenance = null;
     this.publish({ version: 1, accounts: snapshot.accounts, lastModified: root.lastModified });
@@ -791,7 +991,7 @@ export class SubscriptionPool {
     if (!ID_RE.test(id)) {
       throw new ValidationError('id must match ^[a-z0-9-]+$');
     }
-    if (this.store.accounts.some((a) => a.id === id)) {
+    if (this.store.accounts.some((a) => a.id === id) || this.getSkippedRows().some((r) => r.id === id)) {
       throw new ValidationError(`account ${id} already exists`);
     }
     const nickname = (input.nickname ?? '').trim();
@@ -801,6 +1001,10 @@ export class SubscriptionPool {
     }
     if (!FRAMEWORKS.includes(input.framework)) {
       throw new ValidationError(`framework must be one of: ${FRAMEWORKS.join(', ')}`);
+    }
+    const admissionRefusal = this.newFrameworkRefusal(input.framework);
+    if (admissionRefusal) {
+      throw new SubscriptionPoolAdmissionError(admissionRefusal.code, admissionRefusal.message, admissionRefusal.detail ?? {});
     }
     const configHome = (input.configHome ?? '').trim();
     if (!configHome) throw new ValidationError('configHome is required');
@@ -1015,6 +1219,7 @@ export class SubscriptionPool {
       try {
         const snapshot = this.authorityStore.loadSteadyState();
         if (snapshot) {
+          this.skippedRows = this.authorityStore.readSkippedRows(this.logSkip);
           this.authorityGeneration = snapshot.generation;
           this.pendingMaintenance = snapshot.cleanupPending ? 'rollback-cleanup-pending' : null;
           this.availability = {
@@ -1042,7 +1247,11 @@ export class SubscriptionPool {
     }
     try {
       const captured = readAuthorityFileBounded(this.storePath);
-      const accounts = parseAccountsAuthority<StoredSubscriptionAccount>(captured, (value): value is StoredSubscriptionAccount => this.isStoredAccount(value));
+      const skipped: unknown[] = [];
+      const accounts = parseAccountsAuthority<StoredSubscriptionAccount>(captured, (value): value is StoredSubscriptionAccount => this.isStoredAccount(value), {
+        skipRow: forwardCompatibleRowNote, skipped, onSkip: this.logSkip,
+      });
+      this.skippedRows = skipped;
       for (const account of accounts) {
         if (typeof account.version !== 'number') account.version = 1;
       }
@@ -1089,6 +1298,10 @@ export class SubscriptionPool {
 
   private persist(next: SubscriptionPoolStore): void {
     next.lastModified = new Date().toISOString();
+    // Forward-compatible rows ride along unchanged (never in `next`, never in memory).
+    const onDisk = this.skippedRows.length
+      ? { ...next, accounts: [...next.accounts, ...this.skippedRows] }
+      : next;
     // The per-machine authority is the store once it exists (a published
     // generation was loaded), even while a legacy file is still on disk — a
     // legacy copy shared through the agent home's git repo is left in place by
@@ -1096,8 +1309,8 @@ export class SubscriptionPool {
     // homes and diverge from what load() reads (instar#2122).
     if (this.authorityStore && (this.authorityGeneration !== null || !fs.existsSync(this.storePath))) {
       const snapshot = this.authorityGeneration
-        ? this.authorityStore.update(this.authorityGeneration, next)
-        : this.authorityStore.create(next);
+        ? this.authorityStore.update(this.authorityGeneration, onDisk)
+        : this.authorityStore.create(onDisk);
       this.authorityGeneration = snapshot.generation;
       this.pendingMaintenance = snapshot.cleanupPending ? 'rollback-cleanup-pending' : null;
       this.lastMutationResult = { committed: true, cleanupPending: snapshot.cleanupPending };
@@ -1106,7 +1319,7 @@ export class SubscriptionPool {
     const dir = path.dirname(this.storePath);
     fs.mkdirSync(dir, { recursive: true });
     const tmpPath = `${this.storePath}.${process.pid}.tmp`;
-    fs.writeFileSync(tmpPath, JSON.stringify(next, null, 2) + '\n');
+    fs.writeFileSync(tmpPath, JSON.stringify(onDisk, null, 2) + '\n');
     fs.renameSync(tmpPath, this.storePath);
     this.lastMutationResult = { committed: true, cleanupPending: false };
   }

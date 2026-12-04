@@ -40,7 +40,8 @@ describe('Work Board wiring — 1. SOURCE assertions', () => {
     const src = read('src/commands/server.ts');
     expect(src).toContain("await import('../core/WorkCardStore.js')");
     expect(src).toContain('replicatedKindRegistry.register(WORK_CARD_KIND_REGISTRATION)');
-    expect(src).toContain('if (_workBoardOn) s = { ...s, workBoard: { enabled: true } };');
+    expect(read('src/core/resolveStateSyncStores.ts')).toContain('if (_workBoardOn) s = { ...s, workBoard: { enabled: true } };');
+    expect(src.slice(src.indexOf('= resolveFinalStateSyncStores({'), src.indexOf('});', src.indexOf('= resolveFinalStateSyncStores({')))).toContain('_workBoardOn');
     expect(src).toContain('new WorkBoardRuntime({');
     expect(src).toContain('workBoard: () => _workBoardRuntime');
     expect(src).toContain("if (kind === 'work-card-record') _workBoardRuntime?.onCommitted(entries, null);");
@@ -194,7 +195,7 @@ describe('Work Board wiring — 2. FUNCTIONAL', () => {
     expect(validateAppEvent({ ...base, role: 'agent' })).not.toBeNull();
   });
 
-  it('archived-card conversations leave the list before paging, and everything shows when the card store cannot be read', () => {
+  it('archived-card conversations leave the list before paging, and an unreadable classification is an honest failed read', () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wb-list-'));
     try {
       const store = new AppConversationStore({ stateDir: dir, machineId: () => 'm1' } as never);
@@ -208,7 +209,7 @@ describe('Work Board wiring — 2. FUNCTIONAL', () => {
       expect(page2.conversations.map((c) => c.canonicalKey)).toEqual([`app:${keys[0]}`]);
       expect(page2.nextCursor).toBeNull();
       store.hiddenConversationKeys = () => { throw new Error('card store unreadable'); };
-      expect(store.listConversations({ limit: 10 }).conversations).toHaveLength(5);
+      expect(() => store.listConversations({ limit: 10 })).toThrow('work-card-visibility-unavailable');
     } finally { SafeFsExecutor.safeRmSync(dir, { recursive: true, force: true, operation: 'tests/unit/work-board-wiring.test.ts' }); }
   });
 

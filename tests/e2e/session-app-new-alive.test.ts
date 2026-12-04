@@ -33,6 +33,7 @@ import { TopicProfileResolver } from '../../src/core/TopicProfileResolver.js';
 import { TopicProfileWriteSurface } from '../../src/core/topicProfileWriteSurface.js';
 import { ProfileConfirmSlots } from '../../src/core/topicProfileIngress.js';
 import { createAppSessionStarter } from '../../src/core/appInboundDispatch.js';
+import { markApproverForTest } from '../../src/server/mobileApprover.js';
 const HOST = 'echo-app-new-e2e.example.dev';
 const PIN = '424242';
 const servers: AgentServer[] = [];
@@ -156,6 +157,7 @@ describe('a New session with its own app conversation — production wiring', ()
       return raw ? r.send(raw.toString()) : r;
     };
     expect((await signed('POST', '/mobile/device/confirm', { code })).body.status).toBe('active');
+    markApproverForTest(server.mobilePairing!, deviceId, presence.publicKey); // piece 3a: the route stores a key only for an approver
     expect((await signed('POST', '/mobile/device/presence-key', { publicKey: presence.publicKey, proof: presence.sign(presenceEnrollMessage(deviceId, HOST, presence.publicKey)) })).status).toBe(200);
 
     const act = async (issue: Record<string, unknown>, route: string, body: Record<string, unknown>) => {
@@ -177,6 +179,15 @@ describe('a New session with its own app conversation — production wiring', ()
     expect(convs.status, JSON.stringify(convs.body)).toBe(200);
     const row = (convs.body.conversations as Array<{ id: string; platform: string; title: string }>).find((c) => c.platform === 'app' && c.title === 'Plans');
     expect(row, JSON.stringify(convs.body)).toBeTruthy();
+
+    // The production session-create path records historical provenance even with Chief placement unavailable.
+    const recorded = server.appConversations!.store.getCreationRecord(row!.id);
+    expect(recorded?.creationContext?.source.kind).toBe('session');
+    expect(recorded?.creationContext?.source.requestId).toBeTruthy();
+    expect(Object.hasOwn(recorded!.creationContext!, 'parentConversationKey')).toBe(false);
+    const preview = await signed('GET', '/mobile/conversations/parent-preview');
+    expect(preview.status, JSON.stringify(preview.body)).toBe(200);
+    expect(preview.body).toMatchObject({ dryRun: true, canApply: false });
 
     // The session is real and registered on it: the session list names this conversation as its own.
     const list = await bearer(request(app).get('/sessions'));

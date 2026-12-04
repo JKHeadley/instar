@@ -22,14 +22,14 @@ import type { ResolvedPerson } from '../core/MobilePeople.js';
 import { checkBlob, type Blob } from '../documents/blobs.js';
 import { verifyDocpage, type DocpageOp } from '../documents/docpageAuth.js';
 import { latestVersion } from '../documents/fold.js';
-import { renderTree } from '../documents/render.js';
+import { renderPageTree } from '../documents/render.js';
 import { DocError, type Caller } from '../documents/service.js';
 import { isUuid, type Actor, type SignedOrigin } from '../documents/rows.js';
 import { isDocumentsEnabled, resolveCaller, type DocumentRouteDeps } from './documentRoutes.js';
 import type { Principal } from '../documents/access.js';
 import { canonicalJson } from '../documents/chain.js';
 import { ActionChallengeStore, permissionPresenceMessage } from './mobilePermissionsRoutes.js';
-import { verifyPresenceSignature } from './mobileConsoleTicket.js';
+import { approverSigRefusal } from './mobileApprover.js';
 import { arrivedOverLocalTls } from '../core/desktopTransport.js';
 import { ownLoopbackHost } from './documentLinkRoutes.js';
 import { deviceKeyHashOf } from '../core/AppRecordSignatures.js';
@@ -71,6 +71,13 @@ export interface DocPageDeps extends DocumentRouteDeps {
   device: (deviceId: string) => { person: ResolvedPerson | null; client: 'phone' | 'browser'; publicKey: string | null; approvedVia: string | null; scope?: 'documents' | 'documents-read' | null } | null;
   /** Is this Host one of this machine's own names? */
   isOwnHost: (host: string) => boolean;
+  /**
+   * A device's signed page request just verified (member-browser-any-computer §3.5): its home renews a
+   * joined computer that is being used. Never throws into the route; signal only.
+   */
+  deviceUsed?: (deviceId: string) => void;
+  /** The joined computer's current end, for the page's menu line (§3.1 step 8); null for anything else. */
+  computerEndsAt?: (deviceId: string) => string | null;
   /** This machine's stable origin for document links, or null (no named tunnel). */
   stableOrigin: () => string | null;
   /** Where the page's static files live (dashboard/docs). */
@@ -83,7 +90,8 @@ export interface DocPageDeps extends DocumentRouteDeps {
   /** Was this primary conversation removed? (§3.7: the page says so and Send is disabled with that reason) */
   conversationRemoved?: (ref: string) => boolean;
   /** The owner's active phone behind this device-signed request: its presence (Face ID) key and signed Host. */
-  ownerPresence?: (req: Request, deviceId: string) => { presenceKey: string; host: string } | null;
+  /** identity-security piece 3a: the approving device's host, and a check of its presence signature through the one approver reader. */
+  ownerPresence?: (req: Request, deviceId: string) => { host: string; verify: (message: string, sig: unknown) => import('./mobileApprover.js').ApproverSigOutcome } | null;
   agentName?: () => string;
   ownerName?: () => string | null;
   /**
@@ -262,7 +270,7 @@ export function createDocumentPageRoutes(deps: DocPageDeps): Router {
   const moveChallenges = new ActionChallengeStore();
   const moveLine = (docId: string, primary: string, docDeps: unknown): string =>
     `docs-primary-set ${docId} ${primary} ${crypto.createHash('sha256').update(canonicalJson(docDeps ?? {})).digest('hex')}`;
-  const moveGate = (req: Request, res: Response): { deviceId: string; presenceKey: string; host: string; caller: Caller } | null => {
+  const moveGate = (req: Request, res: Response): { deviceId: string; host: string; verify: (message: string, sig: unknown) => import('./mobileApprover.js').ApproverSigOutcome; caller: Caller } | null => {
     if (off(res)) return null;
     res.setHeader('Cache-Control', 'no-store');
     const deviceId = (req as Request & { instarPrincipal?: { kind: string; deviceId?: string } }).instarPrincipal?.deviceId;
@@ -304,7 +312,7 @@ export function createDocumentPageRoutes(deps: DocPageDeps): Router {
     const body = req.body as { challenge?: unknown; presenceSig?: unknown };
     const line = moveLine(id, b.primary, b.docDeps);
     if (!moveChallenges.consume(body.challenge, g.deviceId, g.host, line)) { res.status(401).json({ error: 'challenge-invalid' }); return; }
-    if (!verifyPresenceSignature(g.presenceKey, permissionPresenceMessage(g.deviceId, g.host, String(body.challenge), line), body.presenceSig)) { res.status(401).json({ error: 'presence-invalid' }); return; }
+    { const v = g.verify(permissionPresenceMessage(g.deviceId, g.host, String(body.challenge), line), body.presenceSig); if (v !== 'ok') { const r = approverSigRefusal(v, 'presence-invalid'); res.status(r.status).json(r.body); return; } }
     // The row carries the phone's whole device-signed request (body: conversation, history, Face ID
     // challenge), so every machine verifies the move against the phone's replicated key (§3.2).
     const raw = (req as Request & { rawBody?: Buffer }).rawBody;
@@ -331,7 +339,7 @@ export function createDocumentPageRoutes(deps: DocPageDeps): Router {
     if (!(b.supersedes === null || b.supersedes === undefined || (typeof b.supersedes === 'string' && /^[^#\s]{1,200}#\d{1,15}$/.test(b.supersedes)))) return null;
     return { askId: b.askId as string, onVersion: b.onVersion as string, verdict: b.verdict, questionHash: b.questionHash, noteHash: b.noteHash, supersedes: (b.supersedes as string | null | undefined) ?? null };
   };
-  const decideGate = (req: Request, res: Response): { deviceId: string; presenceKey: string; host: string; caller: Caller; proof: 'telegram' | 'pin' } | null => {
+  const decideGate = (req: Request, res: Response): { deviceId: string; host: string; verify: (message: string, sig: unknown) => import('./mobileApprover.js').ApproverSigOutcome; caller: Caller; proof: 'telegram' | 'pin' } | null => {
     const g = moveGate(req, res);
     if (!g) return null;
     const proof = deps.decisionRoot?.(g.deviceId) ?? null;
@@ -400,7 +408,7 @@ export function createDocumentPageRoutes(deps: DocPageDeps): Router {
     const body = req.body as { challenge?: unknown; presenceSig?: unknown };
     const line = decideLine(id, b);
     if (!decideChallenges.consume(body.challenge, g.deviceId, g.host, line)) { res.status(401).json({ error: 'challenge-invalid' }); return; }
-    if (!verifyPresenceSignature(g.presenceKey, permissionPresenceMessage(g.deviceId, g.host, String(body.challenge), line), body.presenceSig)) { res.status(401).json({ error: 'presence-invalid' }); return; }
+    { const v = g.verify(permissionPresenceMessage(g.deviceId, g.host, String(body.challenge), line), body.presenceSig); if (v !== 'ok') { const r = approverSigRefusal(v, 'presence-invalid'); res.status(r.status).json(r.body); return; } }
     // The row carries the phone's whole device-signed request, so every machine re-verifies it (§3.2).
     const raw = (req as Request & { rawBody?: Buffer }).rawBody;
     const deviceKey = deps.device(g.deviceId)?.publicKey ?? null;
@@ -476,7 +484,8 @@ export function createDocumentPageRoutes(deps: DocPageDeps): Router {
     if (!v.ok) { res.status(401).json({ error: 'doc-session-expired' }); return; }
     if (!sessionAllowed(v.deviceId)) { res.status(429).json({ error: 'too-many-requests' }); return; }
     mintCookie(res, v.deviceId, id, !!loopbackOrigin(req));
-    res.json({ ok: true });
+    const endsAt = deps.computerEndsAt?.(v.deviceId) ?? null;
+    res.json({ ok: true, ...(endsAt ? { computerEndsAt: endsAt } : {}) });
   });
 
   /** Verify a docpage-signed request from its headers; resolves the device's key itself. */
@@ -504,6 +513,7 @@ export function createDocumentPageRoutes(deps: DocPageDeps): Router {
     const ownHost = (h: string): boolean => local ? h === host : (deps.isOwnHost(h) || (loopbackOk && h === host));
     const v = verifyDocpage({ deviceId, host, docId, op, requestId, timeMs, payload, sigB64url: sig }, d.publicKey, ownHost, seen);
     if (!v.ok) return { ok: false, reason: v.reason };
+    try { deps.deviceUsed?.(deviceId); } catch { /* @silent-fallback-ok — a renew is best-effort; the request itself already verified */ }
     return {
       ok: true, deviceId, op: v.op, payload: v.payload,
       signedOrigin: { keyHash: deviceKeyHashOf(d.publicKey), deviceId, domain: 'instar-docpage-v1', payloadB64, host, timeMs, sig, requestId },
@@ -523,7 +533,7 @@ export function createDocumentPageRoutes(deps: DocPageDeps): Router {
       const versionId = typeof req.query.version === 'string' ? req.query.version : undefined;
       const d = svc.read(id, c, versionId);
       const latest = latestVersion(d.state);
-      const blocks = d.version && d.markdown !== null ? renderTree(d.markdown, d.version.projectionVersion) : [];
+      const blocks = d.version && d.markdown !== null ? renderPageTree(d.markdown, d.version.projectionVersion) : [];
       const sent = svc.sentKeys(id, c);
       const meKey = c.principal.kind === 'person' ? c.principal.personKey : 'owner';
       const nameOf = (author: string): string => author === meKey ? 'You' : author === 'owner' ? (deps.ownerName?.() ?? 'Owner') : author.startsWith('agent.') ? (deps.agentName?.() ?? 'Echo') : (deps.personName?.(author) ?? author);

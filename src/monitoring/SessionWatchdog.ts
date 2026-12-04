@@ -184,7 +184,7 @@ export interface InterventionEvent {
 
 export interface ProtectedWaitEvidence {
   protected: boolean;
-  reason?: 'safe-merge-wait' | 'github-run-watch' | 'bounded-wait-output' | 'test-runner' | 'test-runner-ancestor' | 'timed-sleep';
+  reason?: 'safe-merge-wait' | 'github-run-watch' | 'bounded-wait-output' | 'test-runner' | 'test-runner-ancestor' | 'timed-sleep' | 'poll-loop-sleep';
   /**
    * True when the wall-clock floor had already expired and protection was held
    * open only because the subtree's CPU time was still advancing. Surfaced so
@@ -402,6 +402,26 @@ export function classifyTestRunnerCommand(
   return null;
 }
 
+// Git starts its HTTPS helper before it invokes pre-push. The hook and helper
+// are siblings, so looking below the idle helper alone misses the active work.
+function isGitHttpsTransport(command: string): boolean {
+  return /^(?:\S*\/)?(?:git\s+remote-https|git-remote-https)(?:\s|$)/.test(command.trim());
+}
+
+function prePushHookForTransport(rows: readonly ChildProcessInfo[], transport: ChildProcessInfo): ChildProcessInfo | undefined {
+  if (!isGitHttpsTransport(transport.command)) return undefined;
+  let parent = rows.find(row => row.pid === transport.parentPid);
+  // Some Git installs dispatch the dashed executable through "git remote-https".
+  if (parent && isGitHttpsTransport(parent.command)) {
+    const pushPid = parent.parentPid;
+    parent = rows.find(row => row.pid === pushPid);
+  }
+  if (!parent || !/^(?:\S*\/)?git\s+(?:(?:-C|-c)\s+\S+\s+)*push(?:\s|$)/.test(parent.command.trim())) return undefined;
+  const pushPid = parent.pid;
+  return rows.find(row => row.parentPid === pushPid &&
+    /^(?:(?:\S*\/)?(?:sh|bash|dash|zsh)\s+(?:-[aefux]+\s+)?)?(?:\S*\/)?pre-push(?:\s|$)/.test(row.command.trim()));
+}
+
 /** Commands of every process below `rootPid` in an already-captured snapshot. */
 function descendantCommands(rows: readonly ChildProcessInfo[], rootPid: number): string[] {
   const below = new Set([rootPid]);
@@ -515,12 +535,31 @@ export function timedSleepDurationMs(command: string): number | null {
 
 const TIMED_SLEEP_SLACK_MS = 60_000;
 
+/**
+ * A poll loop or Monitor watch script is a long-lived shell that runs a quick check and then a timed
+ * `sleep`, over and over, printing only on a change. The stuck candidate is the shell, never its short
+ * sleep, so the timed-sleep rule above cannot see it, and the judge reads a quiet, minutes-old loop as
+ * stuck (2026-11-27: four watches stopped on the M5, four heavy-turn waits on the Studio). The shell is
+ * protected while a timed sleep is running below it, or was seen below it within this window: the loop
+ * spends a few seconds in its check between sleeps, and one poll may land there. A loop that stops
+ * sleeping (it hangs inside its check) loses the protection after this window, and the two-hour
+ * protected-wait bound still applies to every loop.
+ */
+export const POLL_LOOP_SLEEP_RECENT_MS = 5 * 60_000;
+
+/** True when one of the commands below the candidate is a timed `sleep` (the definition above). */
+export function hasTimedSleepDescendant(descendantCommands: readonly string[]): boolean {
+  return descendantCommands.some((command) => timedSleepDurationMs(command) !== null);
+}
+
 export function classifyProtectedWait(
   command: string,
   recentOutput = '',
   elapsedMs = 0,
   descendantCommands: readonly string[] = [],
   progress: TestRunnerProgress = 'unknown',
+  /** Milliseconds since a timed sleep was last observed below this process; undefined if never. */
+  timedSleepSeenMsAgo?: number,
 ): ProtectedWaitEvidence {
   const testRunner = classifyTestRunnerProtection(command, elapsedMs, descendantCommands, progress);
   if (testRunner) return testRunner;
@@ -529,6 +568,10 @@ export function classifyProtectedWait(
   if (elapsedMs > MAX_PROTECTED_WAIT_MS) return { protected: false };
   const sleepMs = timedSleepDurationMs(command);
   if (sleepMs !== null && elapsedMs <= sleepMs + TIMED_SLEEP_SLACK_MS) return { protected: true, reason: 'timed-sleep' };
+  if (hasTimedSleepDescendant(descendantCommands)
+    || (timedSleepSeenMsAgo !== undefined && timedSleepSeenMsAgo >= 0 && timedSleepSeenMsAgo <= POLL_LOOP_SLEEP_RECENT_MS)) {
+    return { protected: true, reason: 'poll-loop-sleep' };
+  }
   const normalized = command.toLowerCase();
   const argv = normalized.trim().split(/\s+/);
   const executableIndex = /(?:^|\/)node(?:\.exe)?$/.test(argv[0] ?? '') ? 1 : 0;
@@ -682,6 +725,8 @@ export class SessionWatchdog extends EventEmitter {
    * by being picked first on every poll. Cleared when the process exits.
    */
   private undecidedPids = new Set<number>();
+  /** PID -> when a timed sleep was last seen below it (poll-loop evidence; pruned when the PID exits). */
+  private timedSleepSeenAt = new Map<number, number>();
   /**
    * CPU-time samples for test-runner subtrees. Only consulted once a run is
    * past its wall-clock floor, so an ordinary suite never touches it.
@@ -912,7 +957,13 @@ export class SessionWatchdog extends EventEmitter {
     // alone but NOT pruned, so its other children are still checked: a test run
     // cannot hide an unrelated stuck command, even under a shared parent.
     const protectedSubtrees = new Set<number>();
+    const pushWaits = this.activePushWaits(children);
+    const observedAt = Date.now();
     for (const c of children) {
+      if (hasTimedSleepDescendant(descendantCommands(children, c.pid))) this.timedSleepSeenAt.set(c.pid, observedAt);
+    }
+    for (const c of children) {
+      if (pushWaits.has(c.pid)) continue;
       if (protectedSubtrees.has(c.parentPid)) { protectedSubtrees.add(c.pid); continue; }
       const infrastructure = classifyFrameworkInfrastructureProcess(c.command, framework);
       if (infrastructure.protected) {
@@ -960,6 +1011,17 @@ export class SessionWatchdog extends EventEmitter {
           if (testRun.reason === 'test-runner') protectedSubtrees.add(c.pid);
           continue;
         }
+        // A sleeping poll loop is skipped HERE, in selection, so the search goes on to its siblings:
+        // returning on it later would let an older protected loop hide a younger stuck command in the
+        // same session for up to the 2 h bound. Its own children are still checked (a check hung inside
+        // the loop is a separate, older-than-threshold child and is judged as before).
+        const seenAt = this.timedSleepSeenAt.get(c.pid);
+        const pollLoop = classifyProtectedWait(c.command, '', c.elapsedMs, descendantCommands(children, c.pid), 'unknown',
+          seenAt !== undefined ? observedAt - seenAt : undefined);
+        if (pollLoop.protected && pollLoop.reason === 'poll-loop-sleep') {
+          console.log(`[Watchdog] "${tmuxSession}": protected wait (poll-loop-sleep) — refusing to interrupt`);
+          continue;
+        }
         stuckChild = c; break;
       }
     }
@@ -986,6 +1048,7 @@ export class SessionWatchdog extends EventEmitter {
       const protectedWait = classifyProtectedWait(
         stuckChild.command, recentOutput, stuckChild.elapsedMs, descendantCommands(children, stuckChild.pid),
         this.observeTestRunnerProgress(children, stuckChild),
+        this.timedSleepSeenAt.has(stuckChild.pid) ? Date.now() - this.timedSleepSeenAt.get(stuckChild.pid)! : undefined,
       );
       if (protectedWait.protected) {
         const why = protectedWait.extendedByProgress
@@ -1034,6 +1097,8 @@ export class SessionWatchdog extends EventEmitter {
         return;
       }
 
+      if (await this.liveTransportWait(tmuxSession, stuckChild)) return;
+
       // Decided here, where the live descendant snapshot is still in hand: an
       // ancestor of a test runner (a shell wrapper, a `git push` running a
       // pre-push tier) cannot be recognised from its own argv later on.
@@ -1079,6 +1144,9 @@ export class SessionWatchdog extends EventEmitter {
     }
     for (const pid of this.undecidedPids) {
       if (!this.isProcessAlive(pid)) this.undecidedPids.delete(pid);
+    }
+    for (const pid of this.timedSleepSeenAt.keys()) {
+      if (!this.isProcessAlive(pid)) this.timedSleepSeenAt.delete(pid);
     }
 
     // Post-compaction idle detection — catch sessions that compacted and are
@@ -1277,6 +1345,11 @@ export class SessionWatchdog extends EventEmitter {
     if (!this.isProcessAlive(state.stuckChildPid)) {
       console.log(`[Watchdog] "${tmuxSession}": stuck process ${state.stuckChildPid} died — recovered`);
       this.emit('recovery', tmuxSession, state.level);
+      this.escalationState.delete(tmuxSession);
+      return;
+    }
+
+    if (await this.liveTransportWait(tmuxSession, { pid: state.stuckChildPid, command: state.stuckCommand })) {
       this.escalationState.delete(tmuxSession);
       return;
     }
@@ -1626,6 +1699,39 @@ export class SessionWatchdog extends EventEmitter {
     candidate: ChildProcessInfo,
   ): TestRunnerProgress {
     return this.testRunnerProgress.observe(candidate.pid, subtreeCpuMs(children, candidate.pid));
+  }
+
+  private activePushWaits(rows: readonly ChildProcessInfo[]): Set<number> {
+    const waiting = new Set<number>();
+    const hookSubtrees = new Set<number>();
+    const samples = new Map<number, TestRunnerProgress>();
+    for (const row of rows) {
+      if (row.elapsedMs > MAX_TEST_RUNNER_ABSOLUTE_MS) continue;
+      const hook = prePushHookForTransport(rows, row);
+      if (!hook) continue;
+      const progress = samples.get(hook.pid) ?? this.observeTestRunnerProgress(rows, hook);
+      samples.set(hook.pid, progress);
+      if (progress !== 'baseline' && progress !== 'progressed') continue;
+      hookSubtrees.add(hook.pid);
+      waiting.add(row.pid);
+      waiting.add(row.parentPid);
+      waiting.add(hook.parentPid);
+    }
+    // Process snapshots are breadth-first. Protect only the hook's children,
+    // so another command under the same push is still evaluated independently.
+    for (const row of rows) {
+      if (hookSubtrees.has(row.parentPid)) hookSubtrees.add(row.pid);
+      if (hookSubtrees.has(row.pid)) waiting.add(row.pid);
+    }
+    return waiting;
+  }
+
+  private async liveTransportWait(session: string, target: Pick<ChildProcessInfo, 'pid' | 'command'>): Promise<boolean> {
+    const root = await this.getClaudePid(session);
+    if (!root) return false;
+    const rows = await this.getChildProcesses(root);
+    return rows.some(row => row.pid === target.pid && row.command === target.command)
+      && this.activePushWaits(rows).has(target.pid);
   }
 
   private async getChildProcesses(pid: number): Promise<ChildProcessInfo[]> {

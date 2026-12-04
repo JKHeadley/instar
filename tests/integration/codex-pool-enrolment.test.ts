@@ -184,6 +184,7 @@ describe('enrolment gate — the route must not disagree with the identity layer
   it('the gate admits every pair the identity layer covers', () => {
     expect(isIdentityVerifiableSlot('anthropic', 'claude-code')).toBe(true);
     expect(isIdentityVerifiableSlot('openai', 'codex-cli')).toBe(true);
+    expect(isIdentityVerifiableSlot('google', 'antigravity-cli')).toBe(true);
   });
 
   it('CONTROL: it still refuses a pair no oracle can answer for', () => {
@@ -203,8 +204,13 @@ describe('enrolment gate — the route must not disagree with the identity layer
       const codexHome = writeCodexHome(root, 'codex', 'someone@example.com', 'acct-consistency');
       const anthropicHome = path.join(root, 'anthropic');
       fs.mkdirSync(anthropicHome, { recursive: true });
+      // An Antigravity home is recognised by its login file's EXISTENCE (never read).
+      const agyHome = path.join(root, 'agy');
+      fs.mkdirSync(path.join(agyHome, '.gemini', 'antigravity-cli'), { recursive: true });
+      fs.writeFileSync(path.join(agyHome, '.gemini', 'antigravity-cli', 'antigravity-oauth-token'), '');
 
       let anthropicAsked = false;
+      let agyAsked = false;
       const oracle = new CompositeCredentialIdentityOracle({
         anthropic: {
           async resolveSlotTenant(): Promise<IdentityOracleResult> {
@@ -212,15 +218,17 @@ describe('enrolment gate — the route must not disagree with the identity layer
             return { email: 'anthropic@example.com' };
           },
         },
+        probeAgy: async () => { agyAsked = true; return { email: 'agy@example.com', authMethod: 'consumer' }; },
       });
 
       for (const pair of IDENTITY_VERIFIABLE_SLOTS) {
-        const slot = pair.framework === 'codex-cli' ? codexHome : anthropicHome;
+        const slot = pair.framework === 'codex-cli' ? codexHome : pair.framework === 'antigravity-cli' ? agyHome : anthropicHome;
         const res = await oracle.resolveSlotTenant(slot);
         expect(res.unavailable, `${pair.provider}/${pair.framework} is advertised but unanswerable`).toBeFalsy();
         expect(res.email).toBeTruthy();
       }
       expect(anthropicAsked, 'the anthropic pair should still route to the anthropic oracle').toBe(true);
+      expect(agyAsked, 'the antigravity pair should route to the agy identity probe').toBe(true);
     } finally {
       SafeFsExecutor.safeRmSync(root, {
         recursive: true,

@@ -91,6 +91,42 @@ function cleanText(v: unknown, { required }: { required: boolean }): string | nu
   return clamped;
 }
 
+const QUOTA_GROUP_KEYS = ['gemini', 'claude-gpt'];
+
+/**
+ * Validate `groups` (antigravity-ai-pro-lane §6.3) strictly: closed group keys,
+ * closed window keys, each window either `{utilizationPct (0–100), resetsAt?}` or
+ * exactly `{unknown: true}`. null ⇒ reject the whole record.
+ */
+function validateQuotaGroups(v: unknown): Record<string, unknown> | null {
+  if (typeof v !== 'object' || v === null || Array.isArray(v)) return null;
+  const out: Record<string, unknown> = {};
+  for (const [gk, gv] of Object.entries(v as Record<string, unknown>)) {
+    if (!QUOTA_GROUP_KEYS.includes(gk)) return null;
+    if (typeof gv !== 'object' || gv === null || Array.isArray(gv)) return null;
+    const group: Record<string, unknown> = {};
+    for (const [wk, wv] of Object.entries(gv as Record<string, unknown>)) {
+      if (wk !== 'fiveHour' && wk !== 'sevenDay') return null;
+      if (typeof wv !== 'object' || wv === null || Array.isArray(wv)) return null;
+      const w = wv as Record<string, unknown>;
+      const keys = Object.keys(w);
+      if (keys.length === 1 && w.unknown === true) {
+        group[wk] = { unknown: true };
+        continue;
+      }
+      for (const k of keys) if (k !== 'utilizationPct' && k !== 'resetsAt') return null;
+      if (typeof w.utilizationPct !== 'number' || !Number.isFinite(w.utilizationPct)) return null;
+      if (w.utilizationPct < 0 || w.utilizationPct > 100) return null;
+      if (w.resetsAt !== undefined && !isIso8601(w.resetsAt)) return null;
+      group[wk] = w.resetsAt !== undefined
+        ? { utilizationPct: w.utilizationPct, resetsAt: w.resetsAt }
+        : { utilizationPct: w.utilizationPct };
+    }
+    out[gk] = group;
+  }
+  return out;
+}
+
 /** Validate the optional AccountQuotaSnapshot projection strictly. undefined ⇒ absent; null ⇒ reject. */
 function validateQuota(v: unknown): Record<string, unknown> | null | undefined {
   if (v === undefined) return undefined;
@@ -98,7 +134,7 @@ function validateQuota(v: unknown): Record<string, unknown> | null | undefined {
   if (typeof v !== 'object' || Array.isArray(v)) return null;
   const q = v as Record<string, unknown>;
   const out: Record<string, unknown> = {};
-  const knownQuota = ['fiveHour', 'sevenDay', 'fable', 'perModel', 'extraUsage', 'source', 'measuredAt', 'noQuotaWindow'];
+  const knownQuota = ['fiveHour', 'sevenDay', 'fable', 'perModel', 'extraUsage', 'source', 'measuredAt', 'noQuotaWindow', 'groups'];
   for (const k of Object.keys(q)) if (!knownQuota.includes(k)) return null; // extra key → reject
 
   for (const win of ['fiveHour', 'sevenDay', 'fable'] as const) {
@@ -137,6 +173,11 @@ function validateQuota(v: unknown): Record<string, unknown> | null | undefined {
   if (q.measuredAt !== undefined) {
     if (!isIso8601(q.measuredAt)) return null;
     out.measuredAt = q.measuredAt;
+  }
+  if (q.groups !== undefined) {
+    const groups = validateQuotaGroups(q.groups);
+    if (groups === null) return null;
+    out.groups = groups;
   }
   if (q.noQuotaWindow !== undefined) {
     // Display-only marker ("the account answered but reports no usage window").
@@ -250,9 +291,16 @@ export function projectAccountToMeta(account: {
   };
   if (typeof account.email === 'string' && account.email.length > 0) out.email = account.email;
   if (account.lastQuota && typeof account.lastQuota === 'object') {
-    // quota-pacing's two local telemetry flags never cross machines: a peer's strict quota
+    // quota-pacing's local telemetry fields (step 1 and step 2) never cross machines: a peer's strict quota
     // validator rejects unknown keys, so the projection stays exactly what it was.
-    const { measuredAtSynthesized: _synth, fableUnknown: _fableUnknown, ...quota } = account.lastQuota as Record<string, unknown>;
+    const {
+      measuredAtSynthesized: _synth,
+      fableUnknown: _fableUnknown,
+      windowBasis: _basis,
+      resetsAtBeforeRewrite: _before,
+      windowsListed: _listed,
+      ...quota
+    } = account.lastQuota as Record<string, unknown>;
     out.quota = quota;
   }
   return out;

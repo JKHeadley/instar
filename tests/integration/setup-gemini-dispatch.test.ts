@@ -24,8 +24,13 @@ describe('setup.ts routes gemini-cli to the hybrid driver', () => {
     expect(source).toMatch(/geminiPath:\s*geminiPath!/);
   });
 
-  it('keeps the Claude setup skill path Claude-only', () => {
-    expect(source).toMatch(/framework\s*===\s*'claude-code'\s*&&\s*!fs\.existsSync\(skillPath\)/);
+  it('keeps the setup skill path to the skill-backed frameworks only (Claude Code, Antigravity)', () => {
+    // Antigravity runs the SAME setup-wizard skill in one agy session (agy-driver.ts),
+    // so the skill-existence check covers exactly claude-code and antigravity-cli.
+    // The hybrid drivers (codex-cli, gemini-cli) own the wizard in code and must not
+    // depend on the skill.
+    expect(source).toMatch(/if\s*\(\s*\(framework\s*===\s*'claude-code'\s*\|\|\s*framework\s*===\s*ANTIGRAVITY_CLI_FRAMEWORK\)\s*&&\s*!fs\.existsSync\(skillPath\)\)/);
+    expect(source).not.toMatch(/framework\s*===\s*(?:'(?:gemini|codex)-cli'|(?:GEMINI|CODEX)_CLI_FRAMEWORK)[^\n]*!fs\.existsSync\(skillPath\)/);
     expect(source).not.toMatch(/framework\s*===\s*'gemini-cli'[\s\S]{0,500}setup-wizard\/SKILL\.md/);
     expect(source).not.toMatch(/Read \$\{wizardSkillPath\} and follow its instructions/);
   });

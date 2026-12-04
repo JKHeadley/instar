@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { DrainConflictError, FeedbackDrainStore, sameSqliteFileIdentity, type FeedbackDrainCrashPoint } from '../../src/feedback-factory/drain/FeedbackDrainStore.js';
+import { AGED_CLAIM_AFTER_MS, DrainConflictError, FeedbackDrainStore, isAgedClaimSlot, sameSqliteFileIdentity, type FeedbackDrainCrashPoint } from '../../src/feedback-factory/drain/FeedbackDrainStore.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 
 const KEY = 'k'.repeat(32);
@@ -135,6 +135,105 @@ describe('FeedbackDrainStore', () => {
 
     expect(store.claimNext({ consumerId: 'test', ownerAuthorityEpoch: 7, leaseMs: 1_000 })?.clusterId)
       .toBe('oldest');
+  });
+
+  describe('claim order: highest priority, then most reported, then oldest (2026-11-27)', () => {
+    let sharedAuth: ReturnType<typeof authority> | undefined;
+    beforeEach(() => { sharedAuth = undefined; });
+    const enqueueWork = (clusterId: string, priority: string, reportCount: number, firstSeenAt: number) => {
+      const auth = (sharedAuth ??= authority());
+      store.ensureReadiness(clusterId, now);
+      store.approveReady({ clusterId, approvalKey: `approval-${clusterId}`, authorityId: auth.authorityId,
+        authorityGeneration: auth.generation, evidenceHash: `evidence-${clusterId}`, ...APPROVAL_BINDING });
+      store.enqueue({ clusterId, title: clusterId, summary: 'order', priority, reportCount,
+        firstSeenAt, lastSeenAt: firstSeenAt + 1, authorityRef: 'decision-1', evidenceRef: `evidence-${clusterId}` });
+    };
+    const claimAll = () => {
+      const order: string[] = [];
+      for (let i = 0; i < 10; i++) {
+        const w = store.claimNext({ consumerId: 'test', ownerAuthorityEpoch: 7, leaseMs: 1_000 });
+        if (!w) break;
+        order.push(w.clusterId);
+      }
+      return order;
+    };
+
+    it('claims high priority before older normal work, and more-reported before fewer within a priority', () => {
+      enqueueWork('old-normal-1-report', 'normal', 1, 1);
+      enqueueWork('newer-high-7-reports', 'high', 7, 5);
+      enqueueWork('newest-high-1768-reports', 'high', 1768, 9);
+      enqueueWork('normal-3-reports', 'normal', 3, 3);
+      expect(claimAll()).toEqual(['newest-high-1768-reports', 'newer-high-7-reports', 'normal-3-reports', 'old-normal-1-report']);
+    });
+
+    it('the promotion preview lists work in exactly the order it will be claimed', () => {
+      enqueueWork('a-normal', 'normal', 1, 1);
+      enqueueWork('b-high', 'high', 9, 4);
+      enqueueWork('c-high', 'high', 40, 6);
+      enqueueWork('d-normal', 'normal', 2, 2);
+      const preview = store.claimableWork(10).map((w) => w.clusterId);
+      expect(preview).toEqual(['c-high', 'b-high', 'd-normal', 'a-normal']);
+      expect(claimAll()).toEqual(preview);
+    });
+
+    it('treats priority case-insensitively', () => {
+      enqueueWork('upper-high', 'HIGH', 5, 8);
+      enqueueWork('lower-normal', 'normal', 50, 1);
+      expect(claimAll()[0]).toBe('upper-high');
+    });
+
+    describe('aging: one claim in four goes to work queued for over a day (CMT-2388)', () => {
+      // A consumer run passes the reserved slot exactly as FeedbackDrainService does.
+      const claimRun = (n: number) => {
+        const order: string[] = [];
+        for (let i = 0; i < n; i++) {
+          const w = store.claimNext({ consumerId: 'test', ownerAuthorityEpoch: 7, leaseMs: 1_000, agedSlot: isAgedClaimSlot(order.length) });
+          if (!w) break;
+          order.push(w.clusterId);
+        }
+        return order;
+      };
+      const enqueueOldNormalThenFreshHigh = () => {
+        enqueueWork('old-normal-a', 'normal', 1, 1);
+        now += 1;
+        enqueueWork('old-normal-b', 'normal', 1, 2);
+        now += AGED_CLAIM_AFTER_MS + 1;
+        for (const [i, reports] of [60, 50, 40, 30, 20, 10].entries()) enqueueWork(`fresh-high-${i + 1}`, 'high', reports, now + i);
+      };
+
+      it('old low-ranked work drains in the reserved slot while fresh high work keeps the rest of the run', () => {
+        enqueueOldNormalThenFreshHigh();
+        expect(claimRun(8)).toEqual(['fresh-high-1', 'fresh-high-2', 'fresh-high-3', 'old-normal-a',
+          'fresh-high-4', 'fresh-high-5', 'fresh-high-6', 'old-normal-b']);
+      });
+
+      it('without the reserved slot the same work waits behind every high item (the bound this adds)', () => {
+        enqueueOldNormalThenFreshHigh();
+        expect(claimAll().slice(-2)).toEqual(['old-normal-a', 'old-normal-b']);
+      });
+
+      it('work queued less than a day ago does not take the reserved slot; it stays ranked', () => {
+        enqueueWork('recent-normal', 'normal', 1, 1);
+        now += AGED_CLAIM_AFTER_MS - 1;
+        for (const [i, reports] of [40, 30, 20, 10].entries()) enqueueWork(`high-${i + 1}`, 'high', reports, now + i);
+        expect(claimRun(5)).toEqual(['high-1', 'high-2', 'high-3', 'high-4', 'recent-normal']);
+      });
+
+      it('an approved batch ignores the reserved slot and keeps its ranked order', () => {
+        enqueueOldNormalThenFreshHigh();
+        const approvedOnly = store.claimableWork(50).filter((w) => w.clusterId.startsWith('fresh-high-')).map((w) => w.workId);
+        const first = store.claimNext({ consumerId: 'test', ownerAuthorityEpoch: 7, leaseMs: 1_000, onlyWorkIds: approvedOnly, agedSlot: true });
+        expect(first!.clusterId).toBe('fresh-high-1');
+      });
+
+      it('the promotion preview lists work in exactly the order a consumer run claims it, aging included', () => {
+        enqueueOldNormalThenFreshHigh();
+        const preview = store.claimableWork(10).map((w) => w.clusterId);
+        expect(preview).toEqual(['fresh-high-1', 'fresh-high-2', 'fresh-high-3', 'old-normal-a',
+          'fresh-high-4', 'fresh-high-5', 'fresh-high-6', 'old-normal-b']);
+        expect(claimRun(10)).toEqual(preview);
+      });
+    });
   });
 
   it('persists bounded agent-request replay protection instead of relying on process memory', () => {

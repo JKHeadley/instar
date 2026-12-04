@@ -1,4 +1,11 @@
+import { recordMobileChatServingRefusal } from './mobileChatServingAudit.js';
 import { telegramTopicKnown } from '../messaging/telegramTopicKnown.js';
+import { approverClaimDeviceId, dropApproverClaimFor, mountApproverClaimRoutes } from './mobileApproverClaim.js';
+import { askOwnerToRevokeApprover, isLastOwnerKey } from './mobileApproverRevoke.js';
+import { mountApproverGrantRoutes } from './mobileApproverGrant.js';
+import { mayApprove } from './mobileApprover.js';
+import { maskInbound } from '../messaging/inboundCredentialMask.js';
+import { credentialScrubEnabledReader } from '../core/outputCredentialScrub.js';
 import { PairingOutcomeWatches, type SendResult as OutcomeSendResult, type OperationResult as OutcomeOperationResult } from '../core/PairingOutcomeWatches.js';
 import type { AccessStamp } from '../core/TeamAccessMerge.js';
 import type { TeamAccessPuller } from '../core/TeamAccessSync.js';
@@ -46,6 +53,7 @@ import {
 } from '../core/MobilePairing.js';
 import type { InstarConfig } from '../core/types.js';
 import { featureEvidence } from '../monitoring/FeatureEvidenceLog.js';
+import { parseNonce, proofTranscript, readLinkIdentity, signProof } from '../core/AgentLinks.js';
 import {
   ConfirmationCodes, DeviceRegistry, displayCode, type ApprovedVia, type CodeFormat, ReplayGuard, parseDevicePublicKey, verifyDeviceRequest,
   type DeviceRecord, type DeviceStatus, admittedAtComputer, deviceKeyOf, isBrowserDevice, keyHashOf,
@@ -80,7 +88,7 @@ import {
   checkSignedFiles, claimMediaUploads, mediaRecordTooLarge, mirrorMediaToTelegram, preflightMediaAttachments, publishMediaMessage, signedFileHashParts,
   type SignedAttachment, type TelegramMediaMirrorTarget,
 } from './mobileMediaSend.js';
-import { isExactStopMessage } from '../core/MessageSentinel.js';
+import { exactStopPhrases, isExactStopMessage } from '../core/MessageSentinel.js';
 import type { AppAttachment } from '../core/appMediaTypes.js';
 import type { MediaMessageEvent, MessageEvent } from '../core/AppConversationStore.js';
 import { UserManager } from '../users/UserManager.js';
@@ -131,6 +139,8 @@ export interface MobilePairingDeps {
   telegramOwnerPresent?: () => boolean;
   /** Whether this machine holds the serving lease (single machine: true). */
   holdsLease?: () => boolean;
+  /** Read-only lease diagnosis sampled after an app chat preflight refusal. */
+  leaseFreshness?: () => unknown;
   /** Raise one attention item (pairing paused by wrong codes). */
   raiseAttention?: (title: string, body: string) => void;
   reportDegradation?: (what: string, err: unknown) => void;
@@ -150,6 +160,8 @@ export interface MobilePairingDeps {
    * stamps on its events (`meshSelfId ?? coordinator id ?? 'local'`). Absent ⇒ `selfMachineId`.
    */
   peopleMachineId?: () => string;
+  /** Permanent agent links (docs/specs/permanent-agent-links.md): `agentLinks.enabled`, read live per request. Absent ⇒ off. */
+  agentLinksEnabled?: () => boolean;
   /** This agent's own identity key, for vouching for its owner's phones (mobile-pairing-introducer §3.2). */
   readIdentity?: () => { publicKey: Buffer; privateKey: Buffer } | null;
   /**
@@ -658,8 +670,14 @@ export class MobilePairingService {
     const origin = `https://${chosen.host}`;
     const m = this.codes.mint(codeTtlMs(this.deps.config.mobilePairing), cleanText(label), this.deps.config.authToken ?? '', { host: chosen.host, kind: chosen.kind }, { userId: personKey, role: 'team' });
     if (!m.ok) return { ok: false, status: 429, error: m.reason };
-    return { ok: true, link: buildPairLink(origin, m.code, this.deps.config.projectName), expiresAt: new Date(m.expiresAt).toISOString() };
+    const link = buildPairLink(origin, m.code, this.deps.config.projectName);
+    // member-browser-any-computer §3.1 step 2: the pair page offers "Use this computer instead" only
+    // when this agent can take computers (documents and the browser switch both on).
+    return { ok: true, link: this.computersCanJoin?.() ? `${link}&j=1` : link, expiresAt: new Date(m.expiresAt).toISOString() };
   }
+
+  /** Set by the server: can a member's computer join from a team invite here? (§3.1 step 2) */
+  computersCanJoin: (() => boolean) | null = null;
 
   /**
    * A conversation a team person creates is theirs, and confined from its first moment: its audience
@@ -850,6 +868,10 @@ export class MobilePairingService {
   }
 
   holdsLease(): boolean { return this.deps.holdsLease?.() ?? true; }
+
+  recordChatServingRefusal(): void {
+    recordMobileChatServingRefusal({ readFreshness: this.deps.leaseFreshness });
+  }
 
   /**
    * The ONE request-id store for every app mutation on this machine (Telegram chat route and the
@@ -1118,7 +1140,7 @@ export class MobilePairingService {
 
   /** An owner phone able to answer on this machine right now: active, owner, presence key on file. */
   ownerPhoneCanApprove(): boolean {
-    return this.devices.list().some((d) => !!d.presenceKey && activeOwnerPhone(this, d.id));
+    return this.devices.list().some((d) => mayApprove(this, d.id)); // identity-security piece 3a
   }
 
   /** What a waiting phone is told (spec §3.5); nothing when the feature is off. */
@@ -1536,6 +1558,65 @@ export function mountPublicMobilePairingRoutes(app: Application, svc: MobilePair
 }
 
 /**
+ * The redeem steps every route that takes a pairing code shares (member-browser-any-computer §3.3.1):
+ * the request arrived over this agent's own secure address, on a host a link can be redeemed on.
+ * Checked before the code is touched, so a stray request never burns a real link.
+ */
+export function redeemArrival(svc: MobilePairingService, req: Request):
+  { ok: true; reqHost: string; eligible: NonNullable<ReturnType<MobilePairingService['redeemHostEligible']>> } | { ok: false; status: number; body: Record<string, unknown> } {
+  // Identity A4: the same-network listener serves only phone setups made at the agent's own
+  // computer; its Host header is never read, so a join never redeems there.
+  if (arrivalOf(req) === 'same-network') {
+    featureEvidence.recordAtMostEvery('mobilePairing', 'redeem|not-secure-address', 60_000, { kind: 'held', reason: 'redeem refused: same-network arrival on a shared redeem route' });
+    return { ok: false, status: 403, body: { error: 'Pairing only works over this agent\'s secure address.' } };
+  }
+  const reqHost = normalizeRequestHost(req.headers.host);
+  const eligible = svc.redeemHostEligible(reqHost);
+  if (!arrivedOverLocalTls(req.secure, req.socket.remoteAddress, req.headers['x-forwarded-proto']) || !eligible || !reqHost) {
+    featureEvidence.recordAtMostEvery('mobilePairing', 'redeem|not-secure-address', 60_000, { kind: 'held', reason: 'redeem refused: not-secure-address' });
+    return { ok: false, status: 403, body: { error: 'Pairing only works over this agent\'s secure address.' } };
+  }
+  return { ok: true, reqHost, eligible };
+}
+
+/**
+ * Take a pairing code: the pause check, take-and-delete (synchronous, before any async work), the
+ * failure count, the second-key reuse signal, the bound-origin and bound-key checks. Shared by the
+ * phone redeem and the computer join (member-browser-any-computer §3.3.1).
+ */
+export function takePairingCode(
+  svc: MobilePairingService, code: unknown, publicKey: string, token: string, reqHost: string,
+  eligible: NonNullable<ReturnType<MobilePairingService['redeemHostEligible']>>,
+): { ok: true; r: Extract<ReturnType<PairingCodeStore['redeem']>, { ok: true }> } | { ok: false; status: number; body: Record<string, unknown> } {
+  if (svc.devices.pairingPaused()) { featureEvidence.recordAtMostEvery('mobilePairing', 'redeem|pairing-paused', 60_000, { kind: 'held', reason: 'redeem refused: pairing-paused' }); return { ok: false, status: 429, body: { error: 'pairing-paused' } }; }
+  const r = svc.codes.redeem(code, token);
+  if (!r.ok) {
+    // mobile-pairing-approve §4: the same link from a second key proves it got out.
+    svc.noteLinkReused(code, publicKey);
+    featureEvidence.recordAtMostEvery('mobilePairing', `redeem|${r.reason}`, 60_000, { kind: 'held', reason: `redeem refused: ${r.reason}` });
+    if (r.reason === 'too-many-attempts') return { ok: false, status: 429, body: { error: 'too-many-attempts' } };
+    return { ok: false, status: 403, body: { error: 'That link has expired or was already used.' } };
+  }
+  // Pairing outcome notice §3.2: a device used the link (same synchronous block as the take).
+  svc.outcomes?.markTaken(r.watchId);
+  // §3.2 step 3: an honest device sends to the link's own origin. A code with no bound origin
+  // (minted before this change, in this process) keeps the old rule: the eligible host.
+  if (r.bound && (r.bound.host !== reqHost || r.bound.kind !== eligible.kind)) {
+    featureEvidence.recordAtMostEvery('mobilePairing', 'redeem|wrong-origin', 60_000, { kind: 'held', reason: 'redeem refused: wrong-origin' });
+    svc.outcomes?.markOutcome(r.watchId, 'ended');
+    return { ok: false, status: 403, body: { error: 'That link has expired or was already used.' } };
+  }
+  // mac-qr-pairing §4: a code minted for one computer registers only that computer's key. The
+  // code is already taken, so a copied link is spent; the real computer scans a fresh QR.
+  if (r.boundKey && r.boundKey !== publicKey) {
+    featureEvidence.record('mobilePairing', { kind: 'held', reason: 'redeem refused: wrong-device', context: { routeKind: eligible.kind } });
+    svc.outcomes?.markOutcome(r.watchId, 'ended');
+    return { ok: false, status: 400, body: { error: 'wrong-device', detail: 'This pairing code was made for a different computer. Scan a new code.' } };
+  }
+  return { ok: true, r };
+}
+
+/**
  * The owner's private approval message, delivered within 10 s or not at all (shared by phone
  * redeem and browser setup). Resolves to the Telegram message id, or null when not delivered.
  */
@@ -1559,7 +1640,17 @@ export function createMobilePairingRouter(svc: MobilePairingService, deps: Mobil
   mountBrowserDeviceRoutes(router, svc, {
     verifyOperatorSession: (token) => poolCtx?.verifyDashboardOperatorSession?.(token) === true,
     telegramConfigured: () => !!poolCtx?.telegram,
+    attachmentBrowseAvailable: () => svc.nativeOn && !!poolCtx?.appConversations?.media
+      && isMobileMediaEnabled(deps.config) && deps.config.mobilePairing?.native?.attachmentBrowse?.enabled === true,
     approvalChat: async () => (poolCtx?.telegram?.botIdentity ? poolCtx.telegram.botIdentity() : null),
+    outboxWiring: () => {
+      const app = poolCtx?.appConversations;
+      // This is the same initialized native service/request store used by the mounted
+      // conversation/media routes, not merely a configured feature flag.
+      const text = svc.nativeOn && !!app?.store && !!app?.deps.requests
+        && app.deps.requests === svc.chatRequests();
+      return { text, media: text && !!app?.media };
+    },
   });
 
   router.post('/mobile/pairing-codes', async (req: Request, res: Response) => {
@@ -1639,12 +1730,14 @@ export function createMobilePairingRouter(svc: MobilePairingService, deps: Mobil
       res.json({ devices: own ? [publicDeviceView(own, machine, svc)] : [] });
       return;
     }
-    const local = svc.devices.list().map((d) => publicDeviceView(d, machine, svc));
+    const showBuild = principalOf(req).kind === 'token' || devicePersonOf(req)?.role === 'owner';
+    const local = svc.devices.list().map((d) => publicDeviceView(d, machine, svc, showBuild));
     // Pairing outcome notice §3.6: this machine's recent link outcomes, owner callers only.
     const outcomes = svc.outcomes ? { pairingOutcomes: svc.outcomes.outcomes() } : {};
     if (req.query.scope !== 'pool' || !poolCtx) { res.json({ devices: local, ...outcomes }); return; }
     const pool = await fetchPoolDevices(poolCtx);
-    const devices = [...local, ...pool.rows].sort((a, b) => String(b.pairedAt).localeCompare(String(a.pairedAt)));
+    const peers = showBuild ? pool.rows : pool.rows.map(({ appBuild: _appBuild, ...row }) => row);
+    const devices = [...local, ...peers].sort((a, b) => String(b.pairedAt).localeCompare(String(a.pairedAt)));
     res.json({ devices, pool: { failed: pool.failed }, ...outcomes });
   });
 
@@ -1668,7 +1761,10 @@ export function createMobilePairingRouter(svc: MobilePairingService, deps: Mobil
     if (!operatorOnly(req, res)) return;
     // A waiting phone may now be told "tap Approve on the pairing page" (mobile-pairing-introducer §3.4).
     svc.notePairingPageSeen();
-    const approvals = svc.dashboardApprovals().map(({ device, code, expiresAt }) => ({
+    // A team device's code (a member's phone or computer) anchors that person's device: it is shown
+    // only on the owner's phone, in People (GET /mobile/team/invites/:personKey), never to a PIN
+    // session, because the agent itself can read the PIN (member-browser-any-computer §3.3.7).
+    const approvals = svc.dashboardApprovals().filter(({ device }) => device.role !== 'team').map(({ device, code, expiresAt }) => ({
       deviceId: device.id, deviceName: device.deviceName, label: device.label, fingerprint: device.fingerprint ?? null, ...personFields(device, svc),
       // Display form for both formats (mobile-pairing-word-code §3.4): `KITE-4172` or `123 456`.
       code: displayCode(code), codeFormat: /^\d{6}$/.test(code) ? 'digits' : 'word', pairedAt: device.pairedAt, expiresAt: new Date(expiresAt).toISOString(),
@@ -1699,6 +1795,8 @@ export function createMobilePairingRouter(svc: MobilePairingService, deps: Mobil
     if (!operatorOnly(req, res)) return;
     const id = String(req.params.id);
     if (!svc.isDashboardPending(id)) { res.status(404).json({ error: 'not-pending' }); return; }
+    // Never a member's waiting device: the PIN session can neither see nor decline it (§3.3.7).
+    if (svc.devices.get(id)?.role === 'team') { res.status(404).json({ error: 'not-pending' }); return; }
     svc.confirm.drop(id);
     svc.dropDashboardCode(id);
     let outcome: string = 'declined';
@@ -1729,6 +1827,30 @@ export function createMobilePairingRouter(svc: MobilePairingService, deps: Mobil
     res.json({ machineId, version: 0, routes });
   });
 
+  // Permanent agent links (docs/specs/permanent-agent-links.md §2a; device-signed, active only, every
+  // person role). Proves this agent holds the key its link id names, bound to this device, the host the
+  // device signed for, and the app's own nonce. Never mints, repairs or rewrites an identity. Fixed
+  // check order: off → nonce → verified host → identity → sign.
+  router.get('/mobile/agent-link/identity', (req: Request, res: Response) => {
+    res.setHeader('Cache-Control', 'no-store');
+    if (!svc.enabled()) { json503(res); return; }
+    const p = principalOf(req);
+    if (p.kind !== 'device') { res.status(403).json({ error: 'device-signature-required' }); return; }
+    const evidence = (outcome: string, kind: 'fired' | 'held' | 'error'): void => {
+      featureEvidence.recordAtMostEvery('agentLinks', `identity|${outcome}|${p.deviceId}`, 60_000, { kind, reason: `agent-link identity: ${outcome}`, context: { outcome } });
+    };
+    if (!(deps.agentLinksEnabled?.() ?? false)) { evidence('off', 'held'); res.status(404).json({ error: 'agent-links-off' }); return; }
+    const nonce = parseNonce(req.query.nonce);
+    if (!nonce) { evidence('bad-nonce', 'held'); res.status(400).json({ error: 'bad-nonce' }); return; }
+    const host = String((req as unknown as { instarDeviceHost?: unknown }).instarDeviceHost ?? '');
+    if (!host) { evidence('no-verified-host', 'error'); res.status(409).json({ error: 'no-verified-host' }); return; }
+    const id = readLinkIdentity(deps.stateDir);
+    if (!id.ok) { evidence(id.error, 'error'); res.status(409).json({ error: id.error }); return; }
+    const proof = signProof(id.privateKey, proofTranscript(id.canonicalId, p.deviceId, host, nonce));
+    evidence('served', 'fired');
+    res.json({ v: 1, canonicalId: id.canonicalId, publicKey: id.publicKey.toString('base64'), proof: proof.toString('base64') });
+  });
+
   // Device's own status (device-signed; any non-revoked status).
   router.get('/mobile/device', (req: Request, res: Response) => {
     if (!svc.enabled()) { json503(res); return; }
@@ -1738,6 +1860,7 @@ export function createMobilePairingRouter(svc: MobilePairingService, deps: Mobil
     if (!d) { res.status(404).json({ error: 'unknown-device' }); return; }
     res.json({
       status: d.status, deviceName: d.deviceName, approvedAt: d.approvedAt ?? null,
+      ...(d.status === 'active' && devicePersonOf(req)?.role === 'owner' && d.appBuild ? { appBuild: d.appBuild } : {}),
       // A pending dashboard-path phone (§4.4) tells the operator where the code is.
       ...(d.status === 'pending' && svc.isDashboardPending(d.id) ? { approval: d.role === 'team' ? 'inviter' : 'dashboard' } : {}),
       // Approve instead of a code (mobile-pairing-approve §3.5): this route is the waiting phone's status poll.
@@ -1750,6 +1873,9 @@ export function createMobilePairingRouter(svc: MobilePairingService, deps: Mobil
       // People and roles §3.1: whose phone this is (`unassigned` when the person was removed).
       person: personView(svc.personOfDevice(d)),
       ...standingView(svc, d),
+      // The canonical exact stop set the server admits stops by (web-chat-durable-outbox): an approved phone
+      // holds a saved exact stop for a new Send instead of replaying it. The same list the browser status carries.
+      ...(d.status === 'active' ? { stopPhrases: exactStopPhrases() } : {}),
     });
   });
 
@@ -1850,6 +1976,9 @@ export function createMobilePairingRouter(svc: MobilePairingService, deps: Mobil
     if (p.kind !== 'device') { res.status(403).json({ error: 'device-signature-required' }); return; }
     const d = svc.devices.get(p.deviceId);
     if (!d) { res.status(404).json({ error: 'unknown-device' }); return; }
+    // A member's computer that joined from a team invite confirms only on its own page's route,
+    // before any code is read or attempt counted (member-browser-any-computer §3.3.2).
+    if (d.joinedVia === 'team-invite') { res.status(409).json({ error: 'use-join-page', detail: 'Finish setting up this computer on its own page.' }); return; }
     if (d.status === 'active') { res.json({ status: 'active' }); return; }
     if (d.status !== 'pending') { res.status(409).json({ error: d.status }); return; }
     // Identity A4: a phone set up at the computer is let in only by the number typed there.
@@ -1933,6 +2062,10 @@ export function createMobilePairingRouter(svc: MobilePairingService, deps: Mobil
 
   // Console sign-in from an owner phone (docs/specs/mobile-console-device-signin.md).
   mountConsoleTicketDeviceRoutes(router, svc);
+  // identity-security piece 3a §3: the first approving device, by a code from the owner's private chat.
+  mountApproverClaimRoutes(router, svc);
+  // §4: giving the right to another device, signed by an approving device.
+  mountApproverGrantRoutes(router, svc);
 
   // Approve a waiting phone from an owner phone, with Face ID (mobile-pairing-approve §3.4).
   mountPairingApprovalDeviceRoutes(router, svc);
@@ -1965,6 +2098,21 @@ export function createMobilePairingRouter(svc: MobilePairingService, deps: Mobil
         return;
       }
     }
+    // identity-security piece 3a §6: a device that can approve is removed only with the owner's yes in the
+    // private chat (a device removing itself excepted). The last one can't be removed until recovery exists.
+    if (requestedBy !== id && mayApprove(svc, id)) {
+      if (isLastOwnerKey(svc, id)) { res.status(409).json({ error: 'last-approver', detail: 'This is the only device that can approve changes. Add another one first: removing it would leave nothing able to approve.' }); return; }
+      const ask = await askOwnerToRevokeApprover(svc, id);
+      if (ask.kind === 'sent') { res.status(202).json({ pending: 'pending-owner-confirm', detail: 'This device approves changes, so the owner confirms removing it in their private chat. It keeps working until then.' }); return; }
+      if (ask.kind === 'no-private-chat') { res.status(409).json({ error: 'approver-signature-required', detail: 'This device approves changes. Remove it from another device that can approve.' }); return; }
+      res.status(503).json({ error: 'owner-notice-unavailable', detail: 'The confirmation could not be sent to the owner\'s private chat. Try again.' });
+      return;
+    }
+    // §3.3: a device that can't approve can't remove a device with a live first-approver claim.
+    if (requestedBy !== null && requestedBy !== id && approverClaimDeviceId() === id && !mayApprove(svc, requestedBy)) {
+      res.status(409).json({ error: 'approver-claim-live', detail: 'That device is being set up to approve right now.' });
+      return;
+    }
     let held: boolean;
     const revokedAt = new Date().toISOString();
     const existing = svc.keyLedger ? svc.devices.get(id) : null;
@@ -1983,6 +2131,7 @@ export function createMobilePairingRouter(svc: MobilePairingService, deps: Mobil
       res.status(500).json(storageErrorResponse({ error: 'Could not record the revocation. Try again.' }, svc.deps.stateDir));
       return;
     }
+    if (held) dropApproverClaimFor(id); // piece 3a: a revoked device's claim is dropped
     if (held) { svc.confirm.drop(id); featureEvidence.record('mobilePairing', { kind: 'fired', reason: 'revoked here', context: { deviceId: id, by: p.kind, heldHere: true, ...(requestedBy && requestedBy !== id ? { requestedBy } : {}) } }); res.json({ revoked: true, machine: deps.selfMachineId ?? null }); return; }
     if (p.kind === 'device' || !poolCtx) { res.status(404).json({ error: 'unknown-device' }); return; }
     const r = await forwardRevoke(poolCtx, id);
@@ -2022,6 +2171,8 @@ export function createMobilePairingRouter(svc: MobilePairingService, deps: Mobil
         ? { token: b.token, provider, notifyTokenHash: b.notifyTokenHash, revision }
         : { token: b.token, provider, environment: b.environment as 'sandbox' | 'production', notifyTokenHash: b.notifyTokenHash, revision };
     }
+    // Build is optional display metadata. An out-of-contract value cannot break push registration.
+    if (typeof b.appBuild === 'string' && /^[0-9]{1,12}(?:\.[0-9]{1,12}){0,2}$/.test(b.appBuild)) reg.appBuild = b.appBuild;
     let r: ReturnType<typeof svc.devices.setPush>;
     try { r = svc.devices.setPush(p.deviceId, reg); } catch (err) {
       deps.reportDegradation?.('MobilePush.registryWrite', err);
@@ -2199,7 +2350,11 @@ export function createMobilePairingRouter(svc: MobilePairingService, deps: Mobil
     // answer authority-bearing buttons use). An agent set up without ownerUserId still has an owner.
     const ownerId = tg?.getVerifiedOwner?.() ?? tg?.getOwnerUserId?.();
     if (!tg || !ingest || !ownerId) { res.status(503).json({ error: 'chat-unavailable', detail: 'This agent has no Telegram owner to speak as.' }); return; }
-    if (!svc.holdsLease()) { res.status(409).json({ error: 'not-serving', detail: 'Messages aren\'t being received right now. Try again shortly or use Telegram.' }); return; }
+    if (!svc.holdsLease()) {
+      svc.recordChatServingRefusal();
+      res.status(409).json({ error: 'not-serving', detail: 'Messages aren\'t being received right now. Try again shortly or use Telegram.' });
+      return;
+    }
     const t = Date.now();
     const recent = (chatRate.get(p.deviceId) ?? []).filter((x) => t - x < 60_000);
     if (recent.length >= 20) { chatRate.set(p.deviceId, recent); res.status(429).json({ error: 'too-many-requests' }); return; }
@@ -2214,10 +2369,15 @@ export function createMobilePairingRouter(svc: MobilePairingService, deps: Mobil
     let delivered = text;
     let removedKinds: string[] = [];
     let credentialShaped = false;
+    let appCredKinds: string[] = [];
     if (svc.nativeOn) {
-      const removed = removeAuthorityTokens(text);
+      // SEC-164 §3.5: live keys are masked first (superseding the earlier flag-only rule for storage,
+      // Chief of Staff d2060363); their kinds join the signed redaction attestation.
+      const credMasked = maskInbound(text, { enabled: appCredentialScrubOn(deps.config) });
+      const removed = removeAuthorityTokens(credMasked.text);
       delivered = removed.text;
-      removedKinds = removed.kinds;
+      appCredKinds = credMasked.outcome === 'masked' || credMasked.outcome === 'fallback' ? credMasked.kinds : [];
+      removedKinds = [...removed.kinds, ...appCredKinds];
       credentialShaped = detectOutboundCredential(text).detected;
     } else {
       if (PairingInviteTelegram.carriesInvite(text) || /^\/desktop(?:\s|$)/i.test(text)) { res.status(422).json({ error: 'not-from-the-app' }); return; }
@@ -2255,7 +2415,7 @@ export function createMobilePairingRouter(svc: MobilePairingService, deps: Mobil
       for (const k of resent.origin?.redaction?.kinds ?? []) if (!removedKinds.includes(k)) removedKinds = [...removedKinds, k];
       credentialShaped = detectOutboundCredential([text, ...signedFiles!.map((a) => a.transcript ?? '')].join('\n')).detected;
     } else if (signedFiles && app) {
-      const pre = preflightMediaAttachments(app, { deviceId: p.deviceId, conversationRef: storeKey, messageId: storeMessageId, files: signedFiles, scanInbound: (x) => svc.scanInbound(x) });
+      const pre = preflightMediaAttachments(app, { deviceId: p.deviceId, conversationRef: storeKey, messageId: storeMessageId, files: signedFiles, scanInbound: (x) => svc.scanInbound(x), maskCredentials: appCredentialScrubOn(deps.config) });
       if (!pre.ok) { res.status(pre.status).json(pre.body); return; }
       uploadIds = pre.uploadIds;
       stored = pre.stored;
@@ -2342,6 +2502,8 @@ export function createMobilePairingRouter(svc: MobilePairingService, deps: Mobil
       body: {
         topicId, text: delivered, media, messageId: 2 ** 52 + crypto.randomInt(0, 2 ** 47), timestamp: new Date(t).toISOString(),
         ...(sender.role === 'owner' ? { fromUserId: ownerId } : {}), fromFirstName: senderName, forwarded: false,
+        // SEC-164 §4.5: the text was masked above, so the inbound core is told, and sends the notice.
+        ...(appCredKinds.length > 0 ? { credentialRemovedKinds: appCredKinds } : {}),
       },
     };
     try {
@@ -2463,7 +2625,7 @@ export function personFields(d: DeviceRecord, svc: MobilePairingService): Record
   return { role: p.role, personName: p.ok ? p.name : null, ...(p.ok ? {} : { unassigned: true }) };
 }
 
-function publicDeviceView(d: DeviceRecord, machine: string | null, svc?: MobilePairingService): Record<string, unknown> {
+function publicDeviceView(d: DeviceRecord, machine: string | null, svc?: MobilePairingService, showBuild = false): Record<string, unknown> {
   // A ledger revocation row wins for a browser at once, everywhere (dashboard-conversations-browser-device §4.6).
   let status: DeviceRecord['status'] = d.status;
   if (isBrowserDevice(d) && status !== 'revoked' && svc?.keyLedger && d.browserPublicKey) {
@@ -2472,8 +2634,11 @@ function publicDeviceView(d: DeviceRecord, machine: string | null, svc?: MobileP
   const showFingerprint = status === 'active' || status === 'revoked';
   return {
     id: d.id, deviceName: d.deviceName, label: d.label, pairedAt: d.pairedAt, status, ...(svc ? personFields(d, svc) : {}),
+    deviceKind: d.deviceKind ?? (isBrowserDevice(d) || d.localBinding ? 'computer' : 'phone'),
+    ...(isBrowserDevice(d) && (d.scope === 'documents' || d.scope === 'documents-read') ? { linkedForDocuments: true } : {}),
     ...(isBrowserDevice(d) ? { client: 'browser', lastSeenAt: d.lastSeenAt ?? null, ...(svc && !svc.browserOn() ? { switchedOff: true } : {}) } : {}),
     ...(showFingerprint && d.fingerprint ? { fingerprint: d.fingerprint } : {}),
+    ...(showBuild && status === 'active' && d.appBuild ? { appBuild: d.appBuild } : {}),
     ...(d.approvedAt ? { approvedAt: d.approvedAt } : {}), ...(d.revokedAt ? { revokedAt: d.revokedAt } : {}),
     // The app enrolled on that machine's own computer: not an owner phone for another machine's first-phone rule.
     ...(d.localBinding ? { localInstall: true } : {}),
@@ -2528,6 +2693,7 @@ const BROWSER_ROUTES: ReadonlyArray<[string, string]> = [
   ['POST', /^\/mobile\/device\/confirm$/.source],
   ['POST', /^\/mobile\/devices\/[^/]+\/revoke$/.source],
   ['GET', /^\/mobile\/conversations$/.source],
+  ['GET', /^\/mobile\/conversations\/parent-preview$/.source],
   // Keyword search over conversations (conversation-search): the same visibility as the list.
   ['GET', /^\/mobile\/conversations\/search$/.source],
   // Reading in the dashboard clears the count the phone sees (dashboard-read-markers): the same per-person marker.
@@ -2540,6 +2706,8 @@ const BROWSER_ROUTES: ReadonlyArray<[string, string]> = [
   ['POST', new RegExp(`^/mobile/chat/app/${APP_CONVERSATION_KEY_PATTERN}$`).source],
   ['GET', new RegExp(`^/mobile/chat/app/${APP_CONVERSATION_KEY_PATTERN}/messages$`).source],
   ['GET', new RegExp(`^/mobile/chat/app/${APP_CONVERSATION_KEY_PATTERN}/events$`).source],
+  ['GET', new RegExp(`^/mobile/chat/app/${APP_CONVERSATION_KEY_PATTERN}/attachments$`).source],
+  ['GET', new RegExp(`^/mobile/chat/app/${APP_CONVERSATION_KEY_PATTERN}/attachments/[0-9a-f]{64}/content$`).source],
   ['GET', /^\/telegram\/topics$/.source],
   ['GET', /^\/topic\/list$/.source],
   ['GET', /^\/telegram\/topics\/[^/]+\/messages$/.source],
@@ -2567,6 +2735,7 @@ const BROWSER_ROUTES: ReadonlyArray<[string, string]> = [
 const TEAM_ROUTE_TIERS: ReadonlyArray<[string, RegExp, Tier]> = [
   ['GET', /^\/health$/, 'guest'],
   ['GET', /^\/mobile\/routes$/, 'guest'],
+  ['GET', /^\/mobile\/agent-link\/identity$/, 'guest'],
   ['GET', /^\/mobile\/device$/, 'guest'],
   ['POST', /^\/mobile\/device\/confirm$/, 'guest'],
   ['POST', /^\/mobile\/device\/push$/, 'guest'],
@@ -2639,7 +2808,7 @@ export function teamConversationTarget(method: string, pathNorm: string): { ref:
   if (m) return { ref: `slack:${m[1]}`, op: method === 'POST' ? 'send' : 'read' };
   m = /^\/mobile\/chat\/slack\/(-?\d+)$/.exec(pathNorm);
   if (m && method === 'POST') return { ref: `slack:${m[1]}`, op: 'send' };
-  m = new RegExp(`^/mobile/chat/app/(${UUID})(/messages|/events|/pins|/preview/.+)?$`).exec(pathNorm);
+  m = new RegExp(`^/mobile/chat/app/(${UUID})(/messages|/events|/pins|/attachments(?:/[0-9a-f]{64}/content)?|/preview/.+)?$`).exec(pathNorm);
   if (m) return { ref: m[1], op: method === 'POST' && (!m[2] || m[2] === '/pins') ? 'send' : 'read' };
   m = new RegExp(`^/mobile/conversations/(${UUID})$`).exec(pathNorm);
   if (m) return { ref: m[1], op: method === 'DELETE' ? 'delete' : 'rename' };
@@ -2685,6 +2854,8 @@ export const DEVICE_ALLOWLIST: DeviceRule[] = (() => {
     { method: 'GET', re: /^\/mobile\/conversation-graph\/roots$/, statuses: active, body: 'none', ownerOnly: true, ownBucket: 30, bucket: 'conversation-graph-reads' },
     { method: 'GET', re: /^\/mobile\/conversation-graph\/nodes\/[a-z0-9_-]{1,2048}$/, statuses: active, body: 'none', ownerOnly: true, ownBucket: 30, bucket: 'conversation-graph-reads' },
     { method: 'GET', re: /^\/mobile\/conversation-graph\/nodes\/[a-z0-9_-]{1,2048}\/destinations$/, statuses: active, body: 'none', ownerOnly: true, ownBucket: 30, bucket: 'conversation-graph-reads' },
+    // The phone tree (work-front-doors stage 2; hierarchy v3 §7.4): owner only, like roots and nodes. A member keeps the flat list.
+    { method: 'GET', re: /^\/mobile\/conversation-graph\/tree$/, statuses: active, body: 'none', ownerOnly: true, ownBucket: 30, bucket: 'conversation-graph-reads' },
     { method: 'GET', re: /^\/mobile\/conversation-graph\/(pending|changes\/[a-z0-9_.:%-]{8,480})$/, statuses: active, body: 'none', ownerOnly: true, ownBucket: 30, bucket: 'conversation-graph-reads' },
     { method: 'POST', re: /^\/mobile\/conversation-graph\/forget-header\/(discover|ensure)$/, statuses: active, body: 'json', ownerOnly: true, ownBucket: 20, bucket: 'conversation-graph-changes' },
     { method: 'GET', re: /^\/mobile\/conversation-graph\/erasures\/[A-Za-z0-9_-]{8,160}$/, statuses: active, ownerOnly: true, ownBucket: 20, bucket: 'conversation-graph-changes' },
@@ -2707,6 +2878,8 @@ export const DEVICE_ALLOWLIST: DeviceRule[] = (() => {
     { method: 'GET', re: /^\/telegram\/topics\/[^/]+\/messages$/, statuses: active },
     { method: 'GET', re: /^\/mobile\/devices$/, statuses: active },
     { method: 'GET', re: /^\/mobile\/routes$/, statuses: active },
+    // Permanent agent links §2a: the identity proof, at pairing and on each routes refresh.
+    { method: 'GET', re: /^\/mobile\/agent-link\/identity$/, statuses: active, body: 'none' },
     { method: 'GET', re: /^\/mobile\/device$/, statuses: new Set(['pending', 'active', 'declined', 'expired']), unassignedOk: true },
     { method: 'POST', re: /^\/mobile\/device\/confirm$/, statuses: new Set(['pending', 'active']), unassignedOk: true },
     // Identity A4: the waiting phone signs its own activation, carrying the hash it pinned.
@@ -2717,7 +2890,7 @@ export const DEVICE_ALLOWLIST: DeviceRule[] = (() => {
     { method: 'GET', re: /^\/mobile\/conversations$/, statuses: active, conversationRef: true },
     // Imported Claude/ChatGPT history (import-from-claude-chatgpt §B.3, §D): the owner's app only, never a
     // browser device or a team member. Kept on this machine; the routes read raw for the owner.
-    { method: 'GET', re: /^\/mobile\/imported-history\/(conversations|projects)$/, statuses: active, body: 'none', ownerOnly: true, ownBucket: 60, bucket: 'imported-reads' },
+    { method: 'GET', re: /^\/mobile\/imported-history\/(conversations|projects|capabilities)$/, statuses: active, body: 'none', ownerOnly: true, ownBucket: 60, bucket: 'imported-reads' },
     { method: 'GET', re: /^\/mobile\/imported-history\/conversations\/imported(:|%3a)(claude|chatgpt)(:|%3a)[a-z0-9_.:%-]{1,240}$/, statuses: active, body: 'none', ownerOnly: true, ownBucket: 60, bucket: 'imported-reads' },
     { method: 'GET', re: /^\/mobile\/imported-history\/search$/, statuses: active, body: 'none', ownerOnly: true, ownBucket: 30, bucket: 'imported-reads' },
     { method: 'POST', re: /^\/mobile\/imported-history\/(preview|apply|facts)$/, statuses: active, body: 'json', ownerOnly: true, ownBucket: 6, bucket: 'imported-import' },
@@ -2745,6 +2918,8 @@ export const DEVICE_ALLOWLIST: DeviceRule[] = (() => {
     { method: 'POST', re: /^\/mobile\/docs\/[0-9a-f-]{36}\/decision\/delivered$/, statuses: active, body: 'json', ownerOnly: true, ownBucket: 30, bucket: 'doc-open' },
     // Keyword search over conversations (conversation-search): `ref=` names one; its own bucket, so typing never uses up the read allowance.
     { method: 'GET', re: /^\/mobile\/conversations\/search$/, statuses: active, body: 'none', conversationRef: true, ownBucket: 30, bucket: 'conversation-search' },
+    // Parent preview is read-only owner evidence, independent of graph release readiness.
+    { method: 'GET', re: /^\/mobile\/conversations\/parent-preview$/, statuses: active, body: 'none', ownerOnly: true },
     { method: 'POST', re: /^\/mobile\/conversations$/, statuses: active },
     // Read reports (mobile-unread-messages §3.5): their own bucket, so they never draw on the shared
     // read allowance the emergency stop relies on. GET /mobile/conversations/read-markers is Bearer only.
@@ -2756,6 +2931,8 @@ export const DEVICE_ALLOWLIST: DeviceRule[] = (() => {
     { method: 'POST', re: new RegExp(`^/mobile/chat/app/${UUID}$`), statuses: active, sendRoute: true, conversationRef: true },
     { method: 'GET', re: new RegExp(`^/mobile/chat/app/${UUID}/messages$`), statuses: active, conversationRef: true },
     { method: 'GET', re: new RegExp(`^/mobile/chat/app/${UUID}/events$`), statuses: active, conversationRef: true },
+    { method: 'GET', re: new RegExp(`^/mobile/chat/app/${UUID}/attachments$`), statuses: active, body: 'none', conversationRef: true, ownerOnly: true },
+    { method: 'GET', re: new RegExp(`^/mobile/chat/app/${UUID}/attachments/[0-9a-f]{64}/content$`), statuses: active, body: 'none', conversationRef: true, ownerOnly: true, ownBucket: 120, bucket: 'media-read' },
     // "Open session": which session drives a conversation on this machine, plus a dashboard link. Read-only.
     { method: 'GET', re: /^\/mobile\/conversations\/session$/, statuses: active, body: 'none', conversationRef: true },
     { method: 'GET', re: /^\/mobile\/conversations\/[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\/placement$/, statuses: active, body: 'none', conversationRef: true },
@@ -2786,6 +2963,8 @@ export const DEVICE_ALLOWLIST: DeviceRule[] = (() => {
     { method: 'POST', re: /^\/mobile\/team\/invites$/, statuses: active, body: 'json', ownerOnly: true, ownBucket: 12, bucket: 'team-writes' },
     { method: 'POST', re: /^\/mobile\/team\/grants$/, statuses: active, body: 'json', ownerOnly: true, ownBucket: 12, bucket: 'team-writes' },
     { method: 'POST', re: /^\/mobile\/team\/people\/[^/]{1,128}$/, statuses: active, body: 'json', ownerOnly: true, ownBucket: 12, bucket: 'team-writes' },
+    // member-browser-any-computer §3.3.6: the owner's phone removes a member's computer from People.
+    { method: 'POST', re: /^\/mobile\/team\/people\/[^/]{1,128}\/computers\/[^/]{1,128}\/forget$/, statuses: active, body: 'json', ownerOnly: true, ownBucket: 12, bucket: 'team-writes' },
     { method: 'POST', re: /^\/mobile\/team\/(off|restore|memory-privacy|origin-gone|switches\/turn-on)$/, statuses: active, body: 'json', ownerOnly: true, ownBucket: 12, bucket: 'permission-actions' },
     // People and roles §3.5: the owner's grant switches (owner phones only, checked in the route).
     { method: 'GET', re: /^\/mobile\/people$/, statuses: active },
@@ -2805,6 +2984,13 @@ export const DEVICE_ALLOWLIST: DeviceRule[] = (() => {
     { method: 'POST', re: /^\/mobile\/pairing-codes$/, statuses: active, body: 'json', ownerOnly: true, ownBucket: 6, bucket: 'pairing-mint' },
     { method: 'POST', re: new RegExp(`^/mobile/pairing-requests/${UUID}/(challenge|approve|decline)$`), statuses: active, body: 'json', ownerOnly: true, ownBucket: 12, bucket: 'pairing-approve' },
     { method: 'POST', re: /^\/mobile\/device\/presence-key$/, statuses: active, body: 'json' },
+    // identity-security piece 3a §3: the first approver's claim, code and signature (owner devices; three a day).
+    { method: 'POST', re: /^\/mobile\/approver\/first(\/confirm|\/sign)?$/, statuses: active, body: 'json', ownerOnly: true, ownBucket: 12, bucket: 'approver-first' },
+    { method: 'POST', re: /^\/mobile\/approver\/(request|lookup|grant\/draft|grant\/sign|revoke\/draft|revoke\/sign)$/, statuses: active, body: 'json', ownerOnly: true, ownBucket: 12, bucket: 'approver-grant' },
+    { method: 'POST', re: new RegExp(`^/mobile/approver/requests/${UUID}/decline$`), statuses: active, body: 'json', ownerOnly: true, ownBucket: 12, bucket: 'approver-grant' },
+    { method: 'DELETE', re: /^\/mobile\/approver\/request$/, statuses: active, body: 'none', ownerOnly: true, ownBucket: 12, bucket: 'approver-grant' },
+    { method: 'GET', re: /^\/mobile\/approver\/requests$/, statuses: active, body: 'none', ownerOnly: true, ownBucket: 30, bucket: 'approver-grant-read' },
+    { method: 'GET', re: /^\/mobile\/approvers$/, statuses: active, body: 'none', ownerOnly: true, ownBucket: 30, bucket: 'approver-grant-read' },
     // Add a new agent from a phone you already use (mobile-pairing-introducer §3.2-3.3). The
     // introducer routes re-check owner, local TLS and the switch; the waiting phone hands in its own.
     { method: 'GET', re: /^\/mobile\/introducer$/, statuses: active, body: 'none', ownerOnly: true, ownBucket: 30, bucket: 'introducer-read' },
@@ -3288,4 +3474,14 @@ export function deviceAdmittedAt(req: Request): number | null {
 /** Private-view links carry a token-derived signature; a device never receives one. */
 export function stripViewSignatures<T>(value: T): T {
   return JSON.parse(JSON.stringify(value).replace(/([?&]sig=)[0-9a-fA-F]{16,}/g, '$1removed')) as T;
+}
+
+/** SEC-164: `security.credentialScrub.enabled`, read live from the settings file; unreadable is off. */
+const appCredentialScrubReaders = new Map<string, () => boolean>();
+function appCredentialScrubOn(config: { projectDir?: string } | null | undefined): boolean {
+  const dir = config?.projectDir;
+  if (!dir) return false;
+  let reader = appCredentialScrubReaders.get(dir);
+  if (!reader) { reader = credentialScrubEnabledReader(dir); appCredentialScrubReaders.set(dir, reader); }
+  try { return reader(); } catch { return false; } // @silent-fallback-ok — an unreadable switch is off, as before
 }

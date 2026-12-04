@@ -42,6 +42,13 @@ export interface AppDispatchInput {
   /** Memory privacy: the phone's person, `null` for the owner's own phone. */
   memoryPersonId?: string | null;
   /**
+   * Wave 3 (D47 parity): the SERVER confirmed this message came from the owner's own paired
+   * device (the authenticated device's person is the owner). Only then does an Antigravity
+   * session take the owner session lane and its reserve. Absent/false (a team member, an MSP
+   * user, an unknown or unbound device, a system brief) ⇒ the job lane.
+   */
+  ownerConfirmed?: boolean;
+  /**
    * Work Board §6: a brief the infrastructure wrote, not a person. The tag says so
    * (`system:<source>` in place of `from <owner>`), a spawn it makes is admitted as `automatic`
    * (never the slot kept for a person), and a stuck session is left alone, not replaced.
@@ -52,9 +59,18 @@ export interface AppDispatchInput {
 
 export type AppDispatchOutcome = 'delivered' | 'refused';
 /** The structured result (Work Board §6): how the message reached a session, or why it did not. */
-export type AppDispatchResult = { outcome: 'injected' } | { outcome: 'spawned' } | { outcome: 'refused'; reason: string };
-/** Existing callers read `injected` and `spawned` as delivered. */
+export type AppDispatchResult = { outcome: 'injected' } | { outcome: 'spawned' } | { outcome: 'held'; reason: string } | { outcome: 'refused'; reason: string };
+/**
+ * Existing callers read `injected` and `spawned` as delivered. `held` (wave 3) is delivered too:
+ * every Antigravity account is walled and SessionManager took the message into custody (held
+ * durably, one wait notice sent, replayed when the wall lifts), so it must not be retried.
+ */
 export function dispatchResultToOutcome(r: AppDispatchResult): AppDispatchOutcome { return r.outcome === 'refused' ? 'refused' : 'delivered'; }
+
+/** SessionManager's AgyCapacityWaitError (checked by shape, so this module needs no adapter import). */
+export function heldThroughAgyWall(err: unknown): boolean {
+  return !!err && typeof err === 'object' && (err as { agyAccountsWalled?: unknown }).agyAccountsWalled === true;
+}
 export type AppInboundDispatch = ((input: AppDispatchInput) => Promise<AppDispatchOutcome>) & { detailed?: (input: AppDispatchInput) => Promise<AppDispatchResult> };
 
 /** The SessionManager slice the dispatch needs. */
@@ -63,7 +79,7 @@ export interface AppDispatchSessions {
   waitForClaudeReady?(tmuxSession: string, timeoutMs?: number): Promise<boolean>;
   injectMessage(tmuxSession: string, text: string, opts?: { conversationId?: string }): boolean;
   killSession?(sessionId: string): boolean;
-  spawnInteractiveSession(initialMessage?: string, name?: string, options?: { memoryPlaceKey?: string; bootstrapConversationIds?: number[]; framework?: string; defaultModel?: string; thinkingMode?: string; effort?: string; triggeredBy?: string; admissionKind?: 'automatic' | 'operator' }): Promise<string>;
+  spawnInteractiveSession(initialMessage?: string, name?: string, options?: { memoryPlaceKey?: string; bootstrapConversationIds?: number[]; framework?: string; defaultModel?: string; thinkingMode?: string; effort?: string; triggeredBy?: string; admissionKind?: 'automatic' | 'operator'; agyOwnerInbound?: boolean }): Promise<string>;
 }
 
 export interface AppDispatchAdmission {
@@ -299,7 +315,23 @@ export function createAppInboundDispatch(deps: AppInboundDispatchDeps): AppInbou
         }
       }
       const engine = engineOptions(deps, input.conversationKey);
-      const name = await deps.sessions.spawnInteractiveSession(bootstrap, undefined, { bootstrapConversationIds: [input.alias], memoryPlaceKey: `app:${input.conversationKey}`, ...engine, ...(system ? { admissionKind: 'automatic' as const, triggeredBy: `system:${system}` } : {}) });
+      let name: string;
+      try {
+        name = await deps.sessions.spawnInteractiveSession(bootstrap, undefined, {
+          bootstrapConversationIds: [input.alias], memoryPlaceKey: `app:${input.conversationKey}`, ...engine,
+          ...(system ? { admissionKind: 'automatic' as const, triggeredBy: `system:${system}` } : {}),
+          // Wave 3: the owner's own device, confirmed by the server ⇒ the owner session lane (D47).
+          ...(!system && input.ownerConfirmed === true && !input.memoryPersonId ? { agyOwnerInbound: true } : {}),
+        });
+      } catch (err) {
+        // Wave 3: the conversation's message was held through an Antigravity wall (a system
+        // brief is not held: its own controller retries it, so it still fails as before).
+        if (!system && heldThroughAgyWall(err)) {
+          log(`[app→session] app conversation ${input.alias} held: every Antigravity account is walled; it starts when one resets`);
+          return { outcome: 'held', reason: 'every Antigravity account is at its limit; the message is kept and answered when one resets' };
+        }
+        throw err;
+      }
       if (!name) return { outcome: 'refused', reason: 'no session could be started' };
       deps.channels.register(channelKey, name, input.title);
       reportSpawned(deps, input.conversationKey, name, engine);

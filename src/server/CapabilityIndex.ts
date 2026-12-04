@@ -29,6 +29,7 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { SafeGitExecutor } from '../core/SafeGitExecutor.js';
 import { resolveDevAgentGate } from '../core/devAgentGate.js';
+import { getInternalIntelligenceState } from '../core/internalProviderGap.js';
 import { browserCapability } from '../core/linuxBrowserProvision.js';
 import { activeAutonomousJobs, DEFAULT_MAX_CONCURRENT_AUTONOMOUS } from '../core/AutonomousSessions.js';
 import type { SecretDrop } from './SecretDrop.js';
@@ -65,6 +66,12 @@ export const CAPABILITY_INDEX: readonly CapabilityEntry[] = [
     build: () => ({ configured: true, endpoints: ['GET /channels'] }),
   },
   {
+    key: 'internalIntelligence',
+    prefixes: [],
+    description: 'What powers the agent\'s own quick background checks (tone gate, sentinels, classifiers, summaries), separate from the engine that runs conversations. `available: false` means those checks run on simple rules. An Antigravity-only agent can never use Antigravity here (Google terms), so `nextStep` is the ONE plan: `use-silently` means use the held routes and say nothing; `ask-once` names one route to set up yourself (check /playwright-profiles first: with the owner\'s Google profile the ask is the one-tap Approve sentence), and only a step that truly needs the owner gets `nextStep.ownerSentence` with its one `tap`. Use Jev (typesafe_api_key) whenever held. `gap.routes` is the full list, for you only, never for the owner.',
+    build: () => getInternalIntelligenceState() ?? { available: null, source: 'not resolved yet' },
+  },
+  {
     key: 'memoryPrivacy',
     prefixes: ['/memory-privacy'],
     description: 'Whether memory is kept per person and per place on this agent, who the owner is, and whether the sandbox runs here.',
@@ -74,7 +81,7 @@ export const CAPABILITY_INDEX: readonly CapabilityEntry[] = [
     key: 'teamPeople',
     prefixes: ['/team'],
     description: 'Who can reach this agent, how, and what each person can see. The owner\'s phone gives access; the agent can only take it away.',
-    build: () => ({ configured: true, endpoints: ['GET /team/people', 'GET /team/people?scope=pool', 'POST /team/people/:personKey/lower', 'POST /team/proposals', 'GET /mobile/team/requests', 'GET /mobile/team/people', 'GET /mobile/team/context', 'GET /mobile/team/activity', 'POST /mobile/team/invites', 'POST /mobile/team/grants', 'POST /mobile/team/off', 'POST /mobile/team/restore', 'POST /mobile/team/memory-privacy', 'POST /mobile/team/switches/turn-on'] }),
+    build: () => ({ configured: true, endpoints: ['GET /team/people', 'GET /team/people?scope=pool', 'POST /team/people/:personKey/lower', 'GET /team/computers', 'POST /team/computer-limits', 'POST /team/people/:personKey/computers/:deviceId/forget', 'POST /team/proposals', 'GET /mobile/team/requests', 'GET /mobile/team/people', 'GET /mobile/team/context', 'GET /mobile/team/activity', 'POST /mobile/team/invites', 'POST /mobile/team/grants', 'POST /mobile/team/off', 'POST /mobile/team/restore', 'POST /mobile/team/memory-privacy', 'POST /mobile/team/switches/turn-on'] }),
   },
   {
     key: 'chiefOfStaff',
@@ -162,6 +169,8 @@ export const CAPABILITY_INDEX: readonly CapabilityEntry[] = [
         'DELETE /subscription-pool/:id',
         'POST /subscription-pool/poll',
         'GET /subscription-pool/:id/quota',
+        'GET /subscription-pool/antigravity/quota',
+        'POST /subscription-pool/antigravity/quota/read',
         'POST /subscription-pool/swap',
         'GET /subscription-pool/proactive-swap',
         'POST /subscription-pool/proactive-swap/check',
@@ -173,6 +182,19 @@ export const CAPABILITY_INDEX: readonly CapabilityEntry[] = [
         'GET /subscription-pool/follow-me/completion',
         'GET /subscription-pool/follow-me/enroll/:id/completion',
       ],
+    }),
+  },
+  // E2E-PAIRING: EXEMPT — capability classification metadata only; the internal Gemini routes
+  // are covered by the antigravity-ai-pro-lane unit, integration and e2e tests.
+  {
+    key: 'internalGemini',
+    prefixes: ['/internal-gemini'],
+    description: 'The light internal model route for quick decisions when the agent holds no Codex or Gemini CLI login for internal calls (antigravity-ai-pro-lane): a free-tier Gemini API key. GET /internal-gemini/tier reads the last free-tier check of that key (a still-paid key is never used); POST /internal-gemini/verify-tier re-checks it on demand; GET /internal-gemini/day-count is today\'s call count (Pacific), read pool-wide by peers. All three answer 503 internal-gemini-off when the route is not set up.',
+    build: () => ({
+      // Which door serves internal calls right now (null until resolved); the routes themselves
+      // answer 503 internal-gemini-off when the Gemini route is not set up.
+      internalCallsServedBy: getInternalIntelligenceState()?.servedBy ?? null,
+      endpoints: ['GET /internal-gemini/tier', 'POST /internal-gemini/verify-tier', 'GET /internal-gemini/day-count'],
     }),
   },
   {
@@ -324,7 +346,7 @@ export const CAPABILITY_INDEX: readonly CapabilityEntry[] = [
   {
     key: 'documents',
     prefixes: ['/docs'],
-    description: 'Instar Documents (docs/specs/instar-document-viewer.md) — commentable documents that live in a conversation: create (POST /docs), read (GET /docs/:id/data), list a conversation\'s documents (GET /docs?conversation=…), read the comments with their quotes (GET /docs/:id/comments), reply under one (POST /docs/:id/comments/:key/replies), revise (POST /docs/:id/versions), compare versions, links between documents and conversations (GET|POST /docs/:id/links) and the link graph (GET /docs/graph?from=<ref>&depth=1|2), the session-start list (GET /docs/session-context), and the document page people comment on (GET /docs/:id, writes signed by their own device; the owner moves a document with Face ID), and decisions (docs/specs/document-decisions.md): ask the owner with POST /docs/:id/decision-ask (or decision:{question} on create/revise), withdraw with POST /docs/:id/decision-ask/close, read the owner-signed answer with GET /docs/:id/decision, list what waits on the owner with GET /docs/decisions/waiting; the owner answers on their phone with Face ID. A document is visible to exactly its conversation\'s audience. Dev-gated (documents.enabled); 503 documents-off when dark.',
+    description: 'Instar Documents (docs/specs/instar-document-viewer.md) — commentable documents that live in a conversation: create (POST /docs), read (GET /docs/:id/data), list a conversation\'s documents (GET /docs?conversation=…), read the comments with their quotes (GET /docs/:id/comments), reply under one (POST /docs/:id/comments/:key/replies), revise (POST /docs/:id/versions), compare versions, links between documents and conversations (GET|POST /docs/:id/links) and the link graph (GET /docs/graph?from=<ref>&depth=1|2), the session-start list (GET /docs/session-context), and the document page people comment on (GET /docs/:id, writes signed by their own device; the owner moves a document with Face ID), and decisions (docs/specs/document-decisions.md): ask the owner with POST /docs/:id/decision-ask (or decision:{question} on create/revise), withdraw with POST /docs/:id/decision-ask/close, read the owner-signed answer with GET /docs/:id/decision, list what waits on the owner with GET /docs/decisions/waiting; the owner answers on their phone with Face ID. A team member without the app joins a computer from the owner\'s team invite (docs/specs/member-browser-any-computer.md): GET /docs/_join, POST /docs/_join/redeem, POST /docs/_join/confirm (the code shown on the owner\'s phone), POST /docs/_link/forget-self, GET /docs/_join/addresses; the agent lists computers with GET /team/computers, sets limits with POST /team/computer-limits and removes one with POST /team/people/:personKey/computers/:deviceId/forget; the owner\'s phone sees them in GET /mobile/team/people rows (computers) and removes one with POST /mobile/team/people/:personKey/computers/:deviceId/forget. A document is visible to exactly its conversation\'s audience. Dev-gated (documents.enabled); 503 documents-off when dark.',
     build: () => ({
       configured: true,
       endpoints: ['POST /docs', 'GET /docs', 'GET /docs/:id/data', 'GET /docs/:id/versions', 'POST /docs/:id/versions', 'GET /docs/:id/compare', 'GET /docs/:id/comments', 'POST /docs/:id/comments/:key/replies', 'GET /docs/:id/links', 'POST /docs/:id/links', 'GET /docs/session-context', 'GET /docs/health', 'GET /mobile/docs', 'GET /mobile/docs/:id/summary', 'POST /docs/:id/decision-ask', 'POST /docs/:id/decision-ask/close', 'GET /docs/:id/decision', 'GET /docs/decisions/waiting', 'GET /mobile/docs/:id/decision', 'POST /mobile/docs/:id/decision/challenge', 'POST /mobile/docs/:id/decision', 'POST /mobile/docs/:id/decision/delivered'],
@@ -360,16 +382,16 @@ export const CAPABILITY_INDEX: readonly CapabilityEntry[] = [
   {
     key: 'quotaPacing',
     prefixes: ['/quota-pacing'],
-    description: 'Quota pacing (docs/specs/quota-pacing-forecast.md) — a forecast, not an instruction: where each subscription account\'s weekly (and Claude Fable) window lands at its reset (central forecast plus a range from the slowest to the fastest recent pace) and whether each provider\'s group of accounts keeps weekly room for the next 7 days (runs-dry / tight / sustainable / cannot-tell, with account verdicts used-up / will-hit-limit / will-leave-unused / on-track / unknown). GET /quota-pacing merges every machine (?scope=local is this machine only; ?account=ID&history=1 returns this machine\'s rows). Lead with the pool ("9 of 14 accounts have room"), never one account\'s number; never hold, shed or add work because of it. Dev-gated (subscriptionPool.pacing.enabled); 503 quota-pacing-off when off. When asked "will an account\'s quota expire unused?" or "will Claude or Codex run out this week?" → read this, don\'t guess.',
+    description: 'Quota pacing (docs/specs/quota-pacing-forecast.md) — a forecast, not an instruction: where each subscription account\'s weekly (and Claude Fable) window lands at its reset (central forecast plus a range from the slowest to the fastest recent pace) and whether each provider\'s group of accounts keeps weekly room for the next 7 days (runs-dry / tight / sustainable / cannot-tell, with account verdicts used-up / will-hit-limit / will-leave-unused / on-track / unknown). GET /quota-pacing merges every machine (?scope=local is this machine only; ?account=ID&history=1 returns this machine\'s rows). Lead with the pool ("9 of 14 accounts have room"), never one account\'s number; never hold, shed or add work because of it. Dev-gated (subscriptionPool.pacing.enabled); 503 quota-pacing-off when off. When asked "will an account\'s quota expire unused?" or "will Claude or Codex run out this week?" → read this, don\'t guess. GET /quota-pacing/account-choice (docs/specs/quota-pacing-account-choice.md, dev-gated subscriptionPool.pacing.windowAwareChoice, 503 window-aware-choice-off when off) is the shadow evidence for window-aware account choice: one row per spawn placement with the account picked, what the old rule would have picked and why; default is a per-machine per-day summary, ?scope=local or ?machine=ID pages raw rows (limit ≤ 500, cursor). When asked "why did this session land on that account?" → read it.',
     build: () => ({
       configured: true,
-      endpoints: ['GET /quota-pacing'],
+      endpoints: ['GET /quota-pacing', 'GET /quota-pacing/account-choice'],
     }),
   },
   {
     key: 'recommendedServices',
     prefixes: ['/recommended-services'],
-    description: 'Recommended outside services (docs/specs/recommended-services.md) — the catalog (benefit, what leaves the machine, cost, account, backup and its status, whether it is available) and the saved yes or no for each service, replicated across machines where machine sync is on (the route reports `replicating`). Tailscale, Jev, Bitwarden and GitHub private backup are available on every agent: a yes is given on the dashboard confirm page (`/dashboard/service-yes?service=<id>`, PIN), which starts a setup session that owns the whole job; a no can also switch a working service off here (`shutdown: authorized`). The first list (the agent offering first) is behind `recommendedServices.offers.enabled`: one Telegram message, once per service, after a delivered first result, with a No button per row and a Yes button only for an address service when there is no address; the route reports `offersLive`, what offers wait for (`migrationComplete`, `firstResult`) and `offered` / `inUse` per row. An agent created before the offer shipped stays out of the first list until `recommendedServices.offers.existingAgents` is on (rollout step 5); then its owner is admitted at the next tick, once, for good. A no needs the dashboard PIN or the No button under the list.',
+    description: 'Recommended outside services (docs/specs/recommended-services.md) — the catalog (benefit, what leaves the machine, cost, account, backup and its status, whether it is available) and the saved yes or no for each service, replicated across machines where machine sync is on (the route reports `replicating`). Tailscale, Jev, Bitwarden and GitHub private backup are available on every agent: a yes is given on the dashboard confirm page (`/dashboard/service-yes?service=<id>`, PIN), which starts a setup session that owns the whole job; a no can also switch a working service off here (`shutdown: authorized`). The first list (the agent offering first) is behind `recommendedServices.offers.enabled`: one Telegram message, once per service, after a delivered first result, with a No button per row and a Yes button only for an address service when there is no address; the route reports `offersLive`, what offers wait for (`migrationComplete`, `firstResult`) and `offered` / `inUse` per row. An agent created before the offer shipped stays out of the first list until `recommendedServices.offers.existingAgents` is on (rollout step 5); then its owner is admitted at the next tick, once, for good. Rollout step 4: with `recommendedServices.reoffers.enabled` (off by default), a no (or an unanswered offer) is asked about once more only after a real problem the service fixes (today: a voice note nothing can transcribe, or a secret the config points at that is missing at start), one a day at most, 90/180/360-day cool-offs, never changing the choice. A no needs the dashboard PIN or the No button under the list.',
     build: () => ({
       configured: true,
       endpoints: ['GET /recommended-services', 'POST /recommended-services/:id/no', 'GET /recommended-services/:id/confirm', 'POST /recommended-services/:id/confirm', 'POST /recommended-services/:id/verify'],
@@ -460,6 +482,15 @@ export const CAPABILITY_INDEX: readonly CapabilityEntry[] = [
     build: () => ({
       configured: true,
       endpoints: ['GET /machine-maintenance', 'GET /machine-maintenance/lock-state'],
+    }),
+  },
+  {
+    key: 'ownedRepos',
+    prefixes: ['/repos'],
+    description: 'Owned-repository registry (docs/specs/no-data-loss-on-machine-death.md increment 1), READ-ONLY: every repository this agent creates or works in on this machine (its home, repositories registered at birth through SafeGitExecutor init/clone, repositories sessions worked in, and a budgeted scan of the home, project-map roots and declared roots that asks git for untracked and ignored folders instead of walking the disk), with class (owned / candidate), remotes (host and account only, never a URL), single-copy work (commits and branches no off-machine remote has, with the oldest age) and uncommitted work. GET /repos is this machine; GET /repos?scope=pool reads every machine live (5 s), else from its replicated owned-repo records, else names it unknown. `defects` are the loud items: a repository with no remote, or unpushed work, older than the 24 h grace window (1 h when the disk is below its warn line), one per machine per kind; they reach the Needs-you list and the Repositories page (#/capacity/repos). Nothing here fetches, pushes or creates a remote (homing is increment 2). 503 when off (noDataLoss.repos.enabled, development-agent gated). When asked "is anything on this machine only here?", "do all my repositories have a remote?" or "what unpushed work is there?" read this, never guess.',
+    build: () => ({
+      configured: true,
+      endpoints: ['GET /repos', 'GET /repos?scope=pool'],
     }),
   },
   {
@@ -554,11 +585,18 @@ export const CAPABILITY_INDEX: readonly CapabilityEntry[] = [
     }),
   },
   {
+    key: 'mobileConversationTree',
+    // Under the '/mobile' prefix the mobilePairing entry already claims, so no new top-level prefix.
+    prefixes: [],
+    description: 'The phone tree of Conversations (docs/specs/work-front-doors.md stage 2; conversation-effort-hierarchy-v3 §7.4): GET /mobile/conversation-graph/tree (owner phone, device-signed) returns the owner\'s root groups with their conversations and nested groups in one read: each node has ref, routeRef (for GET /mobile/conversation-graph/nodes/:ref), title, kind, role (effort, front-door, worker), source (platform and conversation id, to open its history), frontDoor, visibleChildCount, children and childrenComplete (false when cut at 4 levels, 20 children a node or 400 nodes a response: open the node for the rest), proposed card conversations, and project {title, conversationKey} when the group holds a project the Chief of Staff tracks (projects: known|unknown says whether projects could be read). The Chief of Staff conversation comes first as root; nextCursor pages more root groups. Owner only, like the other hierarchy reads: a member or guest phone gets 403 hierarchy-owner-only and keeps the flat GET /mobile/conversations list; 503 conversation-graph-off while Conversations is off or not ready.',
+    build: () => ({ configured: true, endpoints: ['GET /mobile/conversation-graph/tree (owner phone)', 'GET /mobile/conversation-graph/roots (owner phone)', 'GET /mobile/conversation-graph/nodes/:ref (owner phone)'] }),
+  },
+  {
     key: 'mobileCapacityScreens',
     // The routes live under the '/mobile' prefix already claimed by the mobilePairing entry, so this
     // awareness entry claims no new top-level prefix (the empty-prefix precedent above).
     prefixes: [],
-    description: 'Native Accounts, What thinking costs and Resource usage screens for the Instar iPhone app (docs/specs/mobile-native-capacity-screens.md): GET /mobile/accounts (subscription accounts across the machines that answer: signed in or needing sign-in per machine, usage windows with reset times), GET /mobile/spend?window=today|week|month (recorded pay-per-use cost across machines with its basis, this machine\'s paid-route limits, conversation token totals), GET /mobile/resources (CPU and memory for the agent, its server and sessions on this machine). Read-only trimmed summaries for an owner phone (device-signed, ownerOnly) or the bearer token; an MSP phone gets 403 owner-phone-required. POST /mobile/accounts/sign-in/start {accountId, machineId, challenge, presenceSig} starts a fresh sign-in for one account on one machine with a Face ID presence signature in place of the dashboard PIN (owner phone only; challenge action account-sign-in, target <accountId>@<machineId>; docs/specs/account-sign-in-face-id.md); it runs start-cell\'s own core and answers the same body. POST /mobile/accounts/add {provider: claude|codex, nickname?, email, challenge, presenceSig} (challenge action account-add, target the kind) adds a Claude or Codex account and starts its sign-in on this machine, answering start-cell\'s body; the account joins the pool only when the sign-in completes with that email, and no credential is ever accepted (docs/specs/account-add-face-id.md).',
+    description: 'Native Accounts, What thinking costs and Resource usage screens for the Instar iPhone app (docs/specs/mobile-native-capacity-screens.md): GET /mobile/accounts (subscription accounts across the machines that answer: signed in or needing sign-in per machine, opaque machine grouping keys for present slots, usage windows with reset times), GET /mobile/spend?window=today|week|month (recorded pay-per-use cost across machines with its basis, this machine\'s paid-route limits, conversation token totals), GET /mobile/resources (CPU and memory for the agent, its server and sessions on this machine). Read-only trimmed summaries for an owner phone (device-signed, ownerOnly) or the bearer token; an MSP phone gets 403 owner-phone-required. POST /mobile/accounts/sign-in/start {accountId, machineId, challenge, presenceSig} starts a fresh sign-in for one account on one machine with a Face ID presence signature in place of the dashboard PIN (owner phone only; challenge action account-sign-in, target <accountId>@<machineId>; docs/specs/account-sign-in-face-id.md); it runs start-cell\'s own core and answers the same body. POST /mobile/accounts/add {provider: claude|codex, nickname?, email, challenge, presenceSig} (challenge action account-add, target the kind) adds a Claude or Codex account and starts its sign-in on this machine, answering start-cell\'s body; the account joins the pool only when the sign-in completes with that email, and no credential is ever accepted (docs/specs/account-add-face-id.md).',
     build: () => ({
       configured: true,
       endpoints: ['GET /mobile/accounts', 'GET /mobile/spend', 'GET /mobile/resources', 'POST /mobile/accounts/sign-in/start', 'POST /mobile/accounts/add'],
@@ -571,6 +609,16 @@ export const CAPABILITY_INDEX: readonly CapabilityEntry[] = [
     build: () => ({
       configured: true,
       endpoints: ['GET /usage/summary', 'GET /usage/tree', 'GET /usage/series', 'GET /usage/top', 'GET /usage/coverage', 'GET /usage/events', 'GET /usage/rollup', 'GET /mobile/usage'],
+    }),
+  },
+  {
+    key: 'usageServedAccount',
+    // Under the '/usage' prefix already claimed by unifiedUsageLedger.
+    prefixes: [],
+    description: 'Spend by served account (docs/specs/quota-pacing-spend-by-account.md, quota pacing step 3) — each usage-ledger row records the account that ACTUALLY served it: the transcript folder (config home) gives the slot, and the credential ledger (verified before the row) or the recorded identity checks (at the row\'s time) give the login, each row carrying its basis; the session\'s tag is kept beside it. Registry First: "which account did this week\'s work come from / which sessions ran on a different account than they were tagged with / how much work is 1% of an account\'s week?" → GET /usage/accounts (spend per login pool-wide, unidentified spend apart), GET /usage/account-mismatches?limit=&cursor= (tagged vs served, paged, confirmed vs unconfirmed), GET /usage/accounts/size?account= (cost per point over closed cycles: a workload-dependent lower bound, or cannot-tell with the reason). Read-only; bearer only. Dev-gated (usage.ledger.servedAccount): 503 served-account-off when dark.',
+    build: () => ({
+      configured: true,
+      endpoints: ['GET /usage/accounts', 'GET /usage/accounts/size', 'GET /usage/accounts/spend', 'GET /usage/account-mismatches'],
     }),
   },
   {
@@ -1478,7 +1526,7 @@ export const CAPABILITY_INDEX: readonly CapabilityEntry[] = [
     build: ({ ctx }) => ({
       enabled: !!ctx.feedbackTriage,
       endpoints: [
-        'GET /feedback-factory/triage/queue — work items in rank order { rank, initiativeId, title, summary, severity, priority, executionState, prLink }',
+        'GET /feedback-factory/triage/queue — work items in rank order { rank, initiativeId, title, summary, severity, priority, executionState, prLink, reviewFailed }; prLink null on an open fix = link not known yet (could not check), reviewFailed true = its review failed, not waiting for approval',
         'GET /feedback-factory/triage/summary — counts by disposition/reason, authority state, last tick, self-heal/quota/brake state, floors fired today, rule-default agreement, calls used, ignoreLiveRecommended',
         'POST /feedback-factory/triage/tick — owner-only, single-flight, rate-limited; 202 { runId } (409 naming the owner elsewhere)',
         'GET /feedback-factory/triage/authority/proposal — the server-computed triage authority the operator approves with the dashboard PIN',

@@ -39,7 +39,7 @@ export function agoWords(ms, now) {
   return `${Math.floor(h / 24)} days ago`;
 }
 
-const ENGINE_WORDS = { 'claude-code': 'Claude Code', codex: 'Codex', 'gemini-cli': 'Gemini', 'grok-build': 'Grok' };
+const ENGINE_WORDS = { 'claude-code': 'Claude Code', codex: 'Codex', 'gemini-cli': 'Gemini', 'grok-build': 'Grok', 'antigravity-cli': 'Antigravity' };
 export const engineWord = (e) => ENGINE_WORDS[e] || 'Another AI app';
 
 /** A topic's display name, never its routing id. */
@@ -137,6 +137,7 @@ export function listNeeds(d, names = {}, now = Date.now()) {
   for (const [machine, apps] of byMachine) {
     out.push({
       key: `canary:${machine}`,
+      requiresUserAction: false,
       title: 'Recovery after a long conversation is compressed is not working on this machine',
       detail: `Affected: ${[...new Set(apps)].join(', ')}. A conversation that gets compressed may lose what we were working on. I will not shorten any context on this machine until it works again.`,
       ask: 'Recovery after a conversation is compressed is not working',
