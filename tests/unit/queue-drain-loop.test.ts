@@ -457,6 +457,45 @@ describe('holds (§3.2/§4)', () => {
   });
 });
 
+describe('durable Telegram reply verdict in queue delivery', () => {
+  const metadata = { sourceChatId: -10042, topicId: 42, receiptMessageId: 601 };
+  const message = {
+    sessionKey: '42', messageId: 'tg-601', payload: 'Please clarify',
+    senderEnvelope: { userId: 42, telegramReplyAdmission: { ...metadata, replyTo: { messageId: '600' } } },
+  };
+
+  it('sees a narrowed verdict after claim while handing off the same body once', async () => {
+    expect(loop.enqueueLive(message, 'ownership-contention').result).toBe('queued');
+    deps.dispatchResults.set(message.messageId, async handover => {
+      loop.narrowTelegramReplyAdmission(42, 601, message.payload, 42, { ...metadata, replyTo: null });
+      expect(handover.readSenderEnvelope?.()).toEqual({
+        userId: 42, telegramReplyAdmission: { ...metadata, replyTo: null },
+      });
+      expect(handover.commitReceipt()).toBe(true);
+      return { kind: 'local-delivered' };
+    });
+    await loop.runDrainPass('test');
+    expect(deps.dispatchCalls).toHaveLength(1);
+    expect(deps.dispatchCalls[0].payload).toBe(message.payload);
+    expect(store.getRowByCanonicalId(message.sessionKey, message.messageId)?.state).toBe('delivered');
+  });
+
+  it('uses the reconciled verdict on forced replacement', async () => {
+    deps.qcfg.maxAttempts = 1;
+    expect(loop.enqueueLive(message, 'ownership-contention').result).toBe('queued');
+    deps.dispatchResults.set(message.messageId, { kind: 'un-routable', reason: 'transferring' });
+    await loop.runDrainPass('test');
+    deps.reconcileTelegramReply = () => ({ ...metadata, replyTo: null });
+    advance(deps.qcfg.maxBackoffMs + 1000);
+    await loop.runDrainPass('test');
+    expect(deps.forceReplaceCalls).toHaveLength(1);
+    expect(deps.forceReplaceCalls[0]).toMatchObject({
+      sessionKey: message.sessionKey, messageId: message.messageId, payload: message.payload,
+      senderEnvelope: { userId: 42, telegramReplyAdmission: { ...metadata, replyTo: null } },
+    });
+  });
+});
+
 describe('maxAttempts → final forced re-place (§3.3)', () => {
   it('forced re-place succeeds → delivered; bypass counted', async () => {
     const seq = enqueue('s', 'm');

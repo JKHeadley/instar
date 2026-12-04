@@ -1100,7 +1100,15 @@ export interface UserContextBlock {
 
 // ── Messaging ───────────────────────────────────────────────────────
 
+/** An inbound message's native reply target, scoped to its conversation. */
+export interface MessageReplyReference {
+  messageId: string;
+  /** Bounded native context when supplied by an authenticated source. */
+  preview?: { author?: string; text: string };
+}
+
 export interface Message {
+  replyTo?: MessageReplyReference;
   /** Unique message ID */
   id: string;
   /** User who sent the message */

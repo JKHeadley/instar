@@ -11,6 +11,10 @@ import { ALWAYS_AVAILABLE_REFUSAL, daemonRunsAgent } from '../core/alwaysAvailab
 import { boundedHead, boundedTail, BOUNDED_INPUT_MIN_CHARS } from '../core/boundedInput.js';
 import { inlineIMessageAttachments, type IMessageAttachmentRef } from '../messaging/imessage/inlineAttachments.js';
 import { messageTypeOf, toWireMedia, parseInboundMediaField, escapeTypedPathTags, type InboundMediaLocal, type InboundMediaRef } from '../core/inboundMedia.js';
+import {
+  formatTelegramReplyContext, readTelegramReplyAdmission, resolveTelegramReplyReplay,
+  type TelegramReplyAdmission,
+} from '../messaging/telegramReplyReference.js';
 import { PlatformMediaForSession, buildTelegramSessionText, setPlatformMediaForSession } from '../core/platformMediaForSession.js';
 import { currentRecoveryStatus } from '../recovery/RecoveryRuntime.js';
 import { buildContextLayers, contextLayersEnabled, CONTEXT_LAYERS_FEATURE_ID, type LayerEmitter } from '../monitoring/contextLayers/contextLayersBoot.js';
@@ -462,7 +466,7 @@ import { createUnifiedTrustSystem, type UnifiedTrustSystem } from '../threadline
 import type { PipelineMessage } from '../types/pipeline.js';
 import { toPipeline, toInjection, toLogEntry, formatHistoryLine, buildInjectionTag } from '../types/pipeline.js';
 import { sanitizeSenderName } from '../utils/sanitize.js';
-import type { Message, IntelligenceProvider, UserProfile, InstarConfig } from '../core/types.js';
+import type { Message, MessageReplyReference, IntelligenceProvider, UserProfile, InstarConfig } from '../core/types.js';
 import { UserManager } from '../users/UserManager.js';
 import { loadTestIdentityKey } from '../users/testIdentityMarkers.js';
 import { formatUserContextForSession, hasUserContext } from '../users/UserContextBuilder.js';
@@ -597,17 +601,32 @@ function mobileEnvelope(msg: { metadata?: Record<string, unknown> }): { via?: 'm
  * and rewrites it from the classifier) — never from content or a queue row.
  */
 export function telegramSenderEnvelope(
-  msg: { metadata?: Record<string, unknown> },
+  msg: Pick<Message, 'metadata'>,
   pipeline: { sender: { firstName?: string } },
   telegramUserId: number | undefined,
 ): import('../core/SessionRouter.js').InboundSenderEnvelope {
+  const telegramReplyAdmission = msg.metadata?.telegramReplyAdmission as TelegramReplyAdmission | undefined;
   const label = typeof msg.metadata?.signedByAgent === 'string' ? msg.metadata.signedByAgent : undefined;
   return {
     userId: telegramUserId || undefined,
     firstName: pipeline.sender.firstName,
+    ...(telegramReplyAdmission ? { telegramReplyAdmission } : {}),
     ...mobileEnvelope(msg),
     ...(label ? { signedByAgent: label } : {}),
   };
+}
+
+function forwardedTelegramReply(
+  command: { session: string; messageId: string; senderEnvelope?: import('../core/SessionRouter.js').InboundSenderEnvelope | null },
+  telegram: TelegramAdapter,
+): { admission: TelegramReplyAdmission; eventId: string | number; userId?: string | number } | undefined {
+  const nativeId = /^(?:tg-)?([1-9]\d*)$/.exec(command.messageId)?.[1];
+  const carried = command.senderEnvelope?.telegramReplyAdmission;
+  if (!nativeId || !carried || carried.receiptMessageId !== Number(nativeId)) return undefined;
+  const admission = readTelegramReplyAdmission(
+    carried, Number(command.session), (chat, topic) => telegram.matchesStopSource(chat, topic), telegram.replyPreviewCredentials?.(),
+  );
+  return admission ? { admission, eventId: admission.updateId ?? nativeId, userId: command.senderEnvelope?.userId } : undefined;
 }
 
 export function shouldInterceptFixCommand(
@@ -1756,6 +1775,7 @@ export async function spawnSessionForTopic(
      *  first message the way the inject path's tag does. Set only from a carried envelope label
      *  (`framingLabel`), never from content. Unset = every line byte-identical to before. */
     firstMessageLabel?: { signedByAgent: string; senderName?: string };
+    firstMessageReplyTo?: MessageReplyReference;
     /** SEC-106 decision 7: a respawn's recovery text, kept outside the labelled message. Read only
      *  when `firstMessageLabel` frames the message (otherwise respawn joins them as before). */
     recoveryPreamble?: string;
@@ -2028,7 +2048,10 @@ export async function spawnSessionForTopic(
   // can exceed tmux send-keys limits. Write to a temp file and inject a reference,
   // same pattern as injectTelegramMessage's FILE_THRESHOLD.
   const BOOTSTRAP_FILE_THRESHOLD = 500;
+  const bootstrapReply = hasLatestMessage ? spawnOpts?.firstMessageReplyTo : undefined;
   if (bootstrapMessage !== undefined && bootstrapMessage.length > BOOTSTRAP_FILE_THRESHOLD) {
+    const context = bootstrapReply ? formatTelegramReplyContext(bootstrapReply) : '';
+    if (context) bootstrapMessage += `\n\n${context}`;
     const bootstrapFilename = `bootstrap-${topicId}-${Date.now()}-${Math.random().toString(36).slice(2, 10)}.txt`;
     const bootstrapFilepath = path.join(tmpDir, bootstrapFilename);
     fs.writeFileSync(bootstrapFilepath, bootstrapMessage);
@@ -2037,6 +2060,9 @@ export async function spawnSessionForTopic(
     bootstrapMessage = firstLabel
       ? `[IMPORTANT: Read ${bootstrapFilepath} — it contains your full session context, conversation history, and the latest message, written by agent ${firstLabel.agent} (signed). You MUST read this file before responding.]`
       : `[IMPORTANT: Read ${bootstrapFilepath} — it contains your full session context, conversation history, and the user's latest message. You MUST read this file before responding.]`;
+  } else if (bootstrapReply && bootstrapMessage !== undefined) {
+    const context = formatTelegramReplyContext(bootstrapReply, BOOTSTRAP_FILE_THRESHOLD - bootstrapMessage.length - 2);
+    if (context) bootstrapMessage += `\n\n${context}`;
   }
 
   // Telegram-relay instruction MUST be inline (not hidden behind a file
@@ -2233,7 +2259,8 @@ async function respawnSessionForTopic(
   recoveryPrompt?: string,
   options?: { silent?: boolean; quietAfterRespawn?: boolean; configHome?: string; accountId?: string; awaitInitialInjection?: boolean;
     /** SEC-106 decision 7: threaded explicitly to spawnSessionForTopic. */
-    firstMessageLabel?: { signedByAgent: string; senderName?: string } },
+    firstMessageLabel?: { signedByAgent: string; senderName?: string };
+    firstMessageReplyTo?: MessageReplyReference },
 ): Promise<void> {
   console.log(`[telegram→session] Session "${targetSession}" needs respawn for topic ${topicId}`);
 
@@ -2296,9 +2323,10 @@ async function respawnSessionForTopic(
     userProfile,
     undefined,
     (options?.configHome || options?.accountId) ? { configHome: options?.configHome, accountId: options?.accountId } : undefined,
-    (options?.awaitInitialInjection || labelled)
+    (options?.awaitInitialInjection || labelled || options?.firstMessageReplyTo)
       ? {
         ...(options?.awaitInitialInjection ? { awaitInitialInjection: true } : {}),
+        ...(options?.firstMessageReplyTo ? { firstMessageReplyTo: options.firstMessageReplyTo } : {}),
         ...(labelled ? { firstMessageLabel: options!.firstMessageLabel, ...(recoveryPrompt ? { recoveryPreamble: recoveryPrompt } : {}) } : {}),
       }
       : undefined,
@@ -3323,9 +3351,12 @@ export function wireTelegramRouting(
     }
     // SEC-106 path C (live path, session dead or missing): the spawned/respawned session's first
     // message is framed with the same label, counted once per framing.
-    const liveFirstMessageLabel = (): { firstMessageLabel?: { signedByAgent: string; senderName?: string } } => {
+    const liveFirstMessageOptions = () => {
       const label = framingLabel(signedLabelSource, 'C', { topicId, messageId: inboundMessageId ?? undefined });
-      return label ? { firstMessageLabel: { signedByAgent: label, ...(pipeline.sender.firstName ? { senderName: pipeline.sender.firstName } : {}) } } : {};
+      return {
+        ...(label ? { firstMessageLabel: { signedByAgent: label, ...(pipeline.sender.firstName ? { senderName: pipeline.sender.firstName } : {}) } } : {}),
+        ...(msg.replyTo ? { firstMessageReplyTo: msg.replyTo } : {}),
+      };
     };
     if (signedByAgent) {
       console.log(`[telegram] topic ${topicId} message ${inboundMessageId ?? '?'} is agent-signed by "${signedByAgent}" — labelled for the session; operator auto-bind skipped`);
@@ -3789,6 +3820,7 @@ export function wireTelegramRouting(
           // metadata, never from `content` — content cannot forge it.
           {
             reDelivered: msg.metadata?.replay === true,
+            ...(msg.replyTo ? { replyTo: msg.replyTo } : {}),
             signedByAgent: framingLabel(signedLabelSource, isReplay ? 'F' : 'live', { topicId, messageId: inboundMessageId ?? undefined }),
           },
         );
@@ -3853,7 +3885,7 @@ export function wireTelegramRouting(
           if (_topicResumeMap) {
             _topicResumeMap.remove(topicId);
           }
-          sessionTextFor().then((sessionText) => respawnSessionForTopic(sessionManager, telegram, targetSession, topicId, sessionText, topicMemory, resolvedUser ?? undefined, undefined, { quietAfterRespawn: true, ...liveFirstMessageLabel() }))
+          sessionTextFor().then((sessionText) => respawnSessionForTopic(sessionManager, telegram, targetSession, topicId, sessionText, topicMemory, resolvedUser ?? undefined, undefined, { quietAfterRespawn: true, ...liveFirstMessageOptions() }))
             .then(() => confirmLocalSessionPoolClaim())
             .catch(err => {
               console.error(`[telegram→session] Context exhaustion respawn failed:`, err);
@@ -3884,7 +3916,7 @@ export function wireTelegramRouting(
               impact: 'The notice may be held or uncertain; no replacement send is authorized',
             });
           });
-          sessionTextFor().then((sessionText) => respawnSessionForTopic(sessionManager, telegram, targetSession, topicId, sessionText, topicMemory, resolvedUser ?? undefined, undefined, { quietAfterRespawn: true, ...liveFirstMessageLabel() }))
+          sessionTextFor().then((sessionText) => respawnSessionForTopic(sessionManager, telegram, targetSession, topicId, sessionText, topicMemory, resolvedUser ?? undefined, undefined, { quietAfterRespawn: true, ...liveFirstMessageOptions() }))
             .then(() => confirmLocalSessionPoolClaim())
             .catch(async (err) => {
               if (await agyWiring.agyHeldInCapacityWait(err, `[telegram→session] ${topicRef(topicId)}`)) return;
@@ -3975,7 +4007,7 @@ export function wireTelegramRouting(
           } catch { movedContext = INCOMPLETE_TOPIC_HISTORY_WARNING; }
         }
         return spawnSessionForTopic(sessionManager, telegram, spawnName, topicId, await sessionTextFor(), topicMemory, resolvedUser ?? undefined, movedContext,
-          undefined, (() => { const o = liveFirstMessageLabel(); return o.firstMessageLabel ? o : undefined; })());
+          undefined, liveFirstMessageOptions());
       })().then((newSessionName) => {
         telegram.registerTopicSession(topicId, newSessionName, spawnName);
         confirmLocalSessionPoolClaim();
@@ -4106,7 +4138,8 @@ export function wireTelegramRouting(
       ...(drainRoutingOnly ? { routingOnly: true } : {}),
       topicMetadata: (dmsg.topicMetadata as import('../core/PlacementExecutor.js').TopicPlacement | undefined)
         ?? (_pinPlacementMetadata ? _pinPlacementMetadata(dmsg.sessionKey) : _topicPinStore?.asTopicMetadata(dmsg.sessionKey)), // U4.1 §2D
-      senderEnvelope: dmsg.senderEnvelope,
+      senderEnvelope: handover.readSenderEnvelope ? handover.readSenderEnvelope() : dmsg.senderEnvelope,
+      ...(dmsg.readTelegramReplyAdmission ? { readTelegramReplyAdmission: dmsg.readTelegramReplyAdmission } : {}),
     });
     // silent-loss-refusal-conservation §2.A — forwardToOwner no longer masquerades
     // a refusal as `forwarded`; it returns the first-class terminal `rejected`.
@@ -4126,6 +4159,13 @@ export function wireTelegramRouting(
 
     // Local delivery ('handled-locally' / self 'owner-dead-replaced').
     const sender = dmsg.senderEnvelope ?? undefined;
+    const readDrainReply = () => {
+      const retained = handover.readSenderEnvelope ? handover.readSenderEnvelope() : sender;
+      return readTelegramReplyAdmission(
+        retained?.telegramReplyAdmission, topicId, (chat, destination) => telegram.matchesStopSource(chat, destination),
+        telegram.replyPreviewCredentials?.(),
+      )?.replyTo ?? undefined;
+    };
     const senderFirstName = sender?.firstName ?? 'User';
     const senderUserId = typeof sender?.userId === 'number' ? sender.userId : Number(sender?.userId ?? 0) || 0;
     const resolvedUser = senderUserId && userManager ? userManager.resolveFromTelegramUserId(senderUserId) : null;
@@ -4140,6 +4180,7 @@ export function wireTelegramRouting(
       // native-conversation-base §3c item 4: the file lines are resolved before the receipt, with no
       // network wait, so receipt-then-inject stays adjacent.
       const drainSessionText = await buildTelegramSessionText(topicId, dmsg.payload, dmsg.media ?? null, dmsg.messageId);
+      const drainReply = readDrainReply();
       if (!handover.commitReceipt()) return { kind: 'handover-refused' };
       if (handover.stopRecheck()) return { kind: 'stopped-before-inject' };
       try {
@@ -4147,7 +4188,10 @@ export function wireTelegramRouting(
           targetSession, topicId, drainSessionText, verifiedTopicName ?? 'Conversation name unavailable', senderFirstName, senderUserId,
           Number(dmsg.messageId.replace(/^\D*/, '')) || undefined,
           // SEC-106 path A: the ingress-time label carried in the queue envelope.
-          (() => { const l = framingLabel(sender, 'A', { topicId, messageId: dmsg.messageId }); return l ? { signedByAgent: l } : undefined; })(),
+          {
+            signedByAgent: framingLabel(sender, 'A', { topicId, messageId: dmsg.messageId }),
+            ...(drainReply ? { replyTo: drainReply } : {}),
+          },
         );
         if (injected === false) {
           return { kind: 'local-delivered', injectError: 'inject-returned-false' };
@@ -4185,6 +4229,7 @@ export function wireTelegramRouting(
     // §3c: the bootstrap carries the file lines built here, once, before the receipt; the
     // pending-inject ledger stores this output, whose paths are local to this machine.
     const drainSpawnText = await buildTelegramSessionText(topicId, dmsg.payload, dmsg.media ?? null, dmsg.messageId);
+    const drainReply = readDrainReply();
     if (spawningTopics.has(topicId)) return { kind: 'un-routable', reason: 'spawn-in-progress' };
     if (!handover.commitReceipt()) return { kind: 'handover-refused' };
     if (handover.stopRecheck()) return { kind: 'stopped-before-inject' };
@@ -4192,15 +4237,19 @@ export function wireTelegramRouting(
     // SEC-106 path B: the queued envelope's label frames the spawned session's first message.
     const drainLabel = framingLabel(sender, 'B', { topicId, messageId: dmsg.messageId });
     const drainFirstLabel = drainLabel ? { signedByAgent: drainLabel, ...(sender?.firstName ? { senderName: sender.firstName } : {}) } : undefined;
+    const drainFirstMessageOptions = {
+      ...(drainFirstLabel ? { firstMessageLabel: drainFirstLabel } : {}),
+      ...(drainReply ? { firstMessageReplyTo: drainReply } : {}),
+    };
     try {
       if (targetSession) {
         // Dead session — respawn, AWAITED through the spawn+inject (the PIS
         // record is written inside, AFTER our receipt — the round-7 order pin).
         await respawnSessionForTopic(sessionManager, telegram, targetSession, topicId, drainSpawnText, topicMemory, resolvedUser ?? undefined,
-          undefined, drainFirstLabel ? { firstMessageLabel: drainFirstLabel } : undefined);
+          undefined, drainFirstMessageOptions);
       } else {
         const newSessionName = await spawnSessionForTopic(sessionManager, telegram, topicName, topicId, drainSpawnText, topicMemory, resolvedUser ?? undefined,
-          undefined, undefined, drainFirstLabel ? { firstMessageLabel: drainFirstLabel } : undefined);
+          undefined, undefined, drainFirstMessageOptions);
         telegram.registerTopicSession(topicId, newSessionName, topicName);
       }
       return { kind: 'local-delivered' };
@@ -15125,7 +15174,9 @@ export async function startServer(options: StartOptions): Promise<void> {
             ...(selfIngressSecret ? { [LIFELINE_SECRET_HEADER]: selfIngressSecret } : {}),
             [LIFELINE_INGRESS_CALLER_HEADER]: LIFELINE_INGRESS_CALLER_SERVER_SELF,
           },
-          body: JSON.stringify({ topicId: info.topicId, text: info.text, fromFirstName: 'User' }),
+          body: JSON.stringify({
+            topicId: info.topicId, text: info.text, fromFirstName: 'User',
+          }),
         }).then(async (res) => {
           if (res.ok) {
             console.log(`[injectionDropped] Respawn successful for topic ${info.topicId}`);
@@ -30930,7 +30981,26 @@ export async function startServer(options: StartOptions): Promise<void> {
           // redeliveries), and a deliverMessage only arrives from a router peer — but we
           // double-gate on stage!=='dark' to be safe. Fire-and-forget: the durable receipt
           // is already recorded + ACKed before this runs.
-          beforeReceipt:(cmd,_sender,envelope)=>{if(cmd.payload&&typeof cmd.payload==='object'&&'graphDelegationRequest' in cmd.payload){if(!conversationGraphRemoteDelegationRuntime)throw new Error('graph-remote-spawn-unavailable');const request=(cmd.payload as Record<string,unknown>).graphDelegationRequest as import('../core/ConversationGraphDelegationRemote.js').RemoteGraphDelegationRequest;if(request?.workerRef?.platform==='telegram'&&['place','person','none'].includes(sessionManager.memoryAudienceKind?.({telegramTopicId:request.workerRef.topicId})??'open'))throw new Error('graph-remote-spawn-memory-scope-refused');conversationGraphRemoteDelegationRuntime.beforeReceipt(envelope);}},
+          beforeReceipt: (cmd, _sender, envelope) => {
+            if (messageLedger && telegram && typeof cmd.payload === 'string') {
+              const reply = forwardedTelegramReply(cmd, telegram);
+              if (reply) {
+                const key = dedupeKeyFor('telegram', Number(cmd.session), reply.eventId);
+                try {
+                  // A duplicate receipt may still narrow optional context.
+                  // Keep its existing body and leave delivery deduplication alone.
+                  if (messageLedger.get(key)) {
+                    messageLedger.record(key, {
+                      platform: 'telegram', topic: cmd.session, input: cmd.payload,
+                      sender: { userId: reply.userId, telegramReplyAdmission: reply.admission },
+                    });
+                  }
+                } catch (err) {
+                  console.warn(`[telegram-owner] could not narrow reply context for a repeated receipt: ${err instanceof Error ? err.name : 'error'}`);
+                }
+              }
+            }
+            if(cmd.payload&&typeof cmd.payload==='object'&&'graphDelegationRequest' in cmd.payload){if(!conversationGraphRemoteDelegationRuntime)throw new Error('graph-remote-spawn-unavailable');const request=(cmd.payload as Record<string,unknown>).graphDelegationRequest as import('../core/ConversationGraphDelegationRemote.js').RemoteGraphDelegationRequest;if(request?.workerRef?.platform==='telegram'&&['place','person','none'].includes(sessionManager.memoryAudienceKind?.({telegramTopicId:request.workerRef.topicId})??'open'))throw new Error('graph-remote-spawn-memory-scope-refused');conversationGraphRemoteDelegationRuntime.beforeReceipt(envelope);}},
           onAccepted: (cmd, sender, originalEnvelope) => {
             // app-conversations-in-the-pool §2.4: runs synchronously before the acknowledgement.
             if (cmd.session.startsWith('app:')) {
@@ -31050,7 +31120,6 @@ export async function startServer(options: StartOptions): Promise<void> {
             // file lines are built here, on the machine that serves it. A forward from an older
             // poller has no `media` at all and is resolved by its own platform message id.
             const fwdMedia = parseInboundMediaField((cmd as { media?: unknown }).media);
-            const sessionTextP = (): Promise<string> => buildTelegramSessionText(topicId, text ?? '', fwdMedia, cmd.messageId);
             // This machine judges a team person for itself: it may know of a removal the sender did not.
             const teamSender = (cmd as { senderEnvelope?: { personKey?: string } }).senderEnvelope?.personKey;
             if (teamSender && !_teamMayDeliver?.(teamSender, `telegram:${topicId}`)) {
@@ -31061,14 +31130,40 @@ export async function startServer(options: StartOptions): Promise<void> {
             // agent label. One helper frames all three D sites (inject, spawn, dashboard-start waiter)
             // the way the receiving machine's live path would have.
             const fwdEnvelope = (cmd as { senderEnvelope?: import('../core/SessionRouter.js').InboundSenderEnvelope | null }).senderEnvelope ?? null;
+            const fwdReceipt = forwardedTelegramReply(cmd, tg);
+            const fwdReplyAdmission = fwdReceipt?.admission;
+            const ledgerEventId = fwdReceipt?.eventId ?? (/^\d+$/.test(cmd.messageId) ? cmd.messageId : undefined);
+            const readForwardedReply = () => {
+              if (!fwdReplyAdmission || !messageLedger || ledgerEventId === undefined) return fwdReplyAdmission?.replyTo ?? undefined;
+              const key = dedupeKeyFor('telegram', topicId, ledgerEventId);
+              try {
+                const row = messageLedger.get(key);
+                const retained = row?.topic === String(topicId) && row.inputSnapshot === (text ?? '')
+                    && row.senderEnvelope?.userId === fwdEnvelope?.userId
+                  ? readTelegramReplyAdmission(
+                    row.senderEnvelope?.telegramReplyAdmission, topicId,
+                    (chat, destination) => tg.matchesStopSource(chat, destination), tg.replyPreviewCredentials?.(),
+                  )
+                  : undefined;
+                return retained ? resolveTelegramReplyReplay(fwdReplyAdmission, retained)?.replyTo ?? undefined : undefined;
+              } catch {
+                // @silent-fallback-ok: the delivery proceeds without a preview or unproved target.
+                return undefined;
+              }
+            };
+            const sessionTextP = (): Promise<string> => buildTelegramSessionText(topicId, text ?? '', fwdMedia, cmd.messageId);
             const fwdSenderName = typeof fwdEnvelope?.firstName === 'string' ? fwdEnvelope.firstName : undefined;
             const fwdSenderUid = typeof fwdEnvelope?.userId === 'number' ? fwdEnvelope.userId : (Number(fwdEnvelope?.userId ?? 0) || undefined);
             const fwdLabelFor = (): string | undefined => framingLabel(fwdEnvelope, 'D', { topicId, messageId: cmd.messageId });
             const injectForwarded = (session: string, sessionText: string): boolean => {
               const label = fwdLabelFor();
+              const fwdReply = readForwardedReply();
               return sessionManager.injectTelegramMessage(
                 session, topicId, sessionText, tg.getTopicName?.(topicId) ?? undefined, fwdSenderName, fwdSenderUid,
-                undefined, label ? { signedByAgent: label } : undefined,
+                undefined, {
+                  ...(label ? { signedByAgent: label } : {}),
+                  ...(fwdReply ? { replyTo: fwdReply } : {}),
+                },
               );
             };
             // bug #13: a moved session ALREADY running on this machine must receive
@@ -31082,16 +31177,18 @@ export async function startServer(options: StartOptions): Promise<void> {
             // The receiver owns the reply, so claim the original inbound key here.
             // Its outbound commit then broadcasts a marker back to the router's
             // ledger, which otherwise stays processing forever.
-            if (messageLedger && currentInboundByTopic && /^\d+$/.test(cmd.messageId)) {
-              const key = dedupeKeyFor('telegram', topicId, cmd.messageId);
+            if (messageLedger && currentInboundByTopic && ledgerEventId !== undefined) {
+              const key = dedupeKeyFor('telegram', topicId, ledgerEventId);
               if (messageLedger.claimForwardedInbound(key, String(topicId), text ?? '', 0, fwdEnvelope ? {
                 ...(fwdEnvelope.userId !== undefined ? { userId: fwdEnvelope.userId } : {}),
                 ...(fwdEnvelope.username !== undefined ? { username: fwdEnvelope.username } : {}),
                 ...(fwdEnvelope.firstName !== undefined ? { firstName: fwdEnvelope.firstName } : {}),
+                ...(fwdReplyAdmission ? { telegramReplyAdmission: fwdReplyAdmission } : {}),
                 ...(fwdEnvelope.signedByAgent !== undefined ? { signedByAgent: fwdEnvelope.signedByAgent } : {}),
               } : null)) {
                 currentInboundByTopic.set(String(topicId), key);
               }
+
             }
             const existing = tg.getSessionForTopic(topicId);
             if (existing && sessionManager.isSessionAlive(existing)) {
@@ -31129,8 +31226,13 @@ export async function startServer(options: StartOptions): Promise<void> {
               void (async (): Promise<string> => {
                 const movedContext = await pullMovedTopicContext(tg, topicId);
                 const label = text ? fwdLabelFor() : undefined;
-                return spawnSessionForTopic(sessionManager, tg, spawnName, topicId, text ? await sessionTextP() : text, undefined, undefined, movedContext,
-                  undefined, label ? { firstMessageLabel: { signedByAgent: label, ...(fwdSenderName ? { senderName: fwdSenderName } : {}) } } : undefined);
+                const sessionText = text ? await sessionTextP() : text;
+                const fwdReply = readForwardedReply();
+                return spawnSessionForTopic(sessionManager, tg, spawnName, topicId, sessionText, undefined, undefined, movedContext,
+                  undefined, {
+                    ...(label ? { firstMessageLabel: { signedByAgent: label, ...(fwdSenderName ? { senderName: fwdSenderName } : {}) } } : {}),
+                    ...(fwdReply ? { firstMessageReplyTo: fwdReply } : {}),
+                  });
               })()
                 .then((name) => {
                   tg.registerTopicSession(topicId, name, spawnName);
@@ -34333,6 +34435,23 @@ export async function startServer(options: StartOptions): Promise<void> {
                   isStopped: (sk) => stoppedTopics.has(sk),
                   // App rows reach the app tail whether or not Telegram wired the local tail.
                   dispatchInbound: (msg, handover) => dispatchQueuedInbound(msg, handover, { app: _appDrainDeliver, local: _drainLocalDeliver }),
+                  reconcileTelegramReply: (queued, sender) => {
+                    const reply = sender.telegramReplyAdmission;
+                    if (!reply || !messageLedger || !telegram) return reply;
+                    const topic = Number(queued.session_key);
+                    const receipt = forwardedTelegramReply({
+                      session: queued.session_key, messageId: queued.message_id, senderEnvelope: sender,
+                    }, telegram);
+                    if (!receipt) return undefined;
+                    const row = messageLedger.get(dedupeKeyFor('telegram', topic, receipt.eventId));
+                    if (!row) return receipt.admission;
+                    if (row.inputSnapshot !== queued.payload || row.senderEnvelope?.userId !== sender.userId) return undefined;
+                    const retained = readTelegramReplyAdmission(
+                      row.senderEnvelope?.telegramReplyAdmission, topic,
+                      (chat, destination) => telegram!.matchesStopSource(chat, destination), telegram.replyPreviewCredentials?.(),
+                    );
+                    return retained ? resolveTelegramReplyReplay(receipt.admission, retained) : undefined;
+                  },
                   forceReplace: async (msg) => {
                     // At stage 'dark' no forced cross-machine re-place (CMT-1117):
                     // false ⇒ attempts-exhausted + the loss notice, never a
@@ -34350,6 +34469,7 @@ export async function startServer(options: StartOptions): Promise<void> {
                       payload: msg.payload,
                       ...(routingOnlyAtDark ? { routingOnly: true } : {}),
                       senderEnvelope: msg.senderEnvelope,
+                      ...(msg.readTelegramReplyAdmission ? { readTelegramReplyAdmission: msg.readTelegramReplyAdmission } : {}),
                       topicMetadata: msg.topicMetadata as import('../core/PlacementExecutor.js').TopicPlacement | undefined,
                     });
                   },
@@ -38812,6 +38932,10 @@ export async function startServer(options: StartOptions): Promise<void> {
         sender: import('../messaging/MessageProcessingLedger.js').SenderEnvelope | null,
       ): void => {
         inboundMap.set(topicId, dedupeKey); // so the eventual reply commits THIS entry
+        const replayReply = readTelegramReplyAdmission(
+          sender?.telegramReplyAdmission, Number(topicId), (chat, destination) => telegram!.matchesStopSource(chat, destination),
+          telegram!.replyPreviewCredentials?.(),
+        );
         // Preserve the original sender so the replay routes as the real user, not
         // "from Unknown" (Know Your Principal). messageToPipeline reads these
         // metadata fields to build the [telegram:N "topic" from NAME] prefix.
@@ -38819,12 +38943,14 @@ export async function startServer(options: StartOptions): Promise<void> {
           id: `replay-${dedupeKey}`,
           userId: sender?.userId != null ? String(sender.userId) : 'unknown',
           content: replayText,
+          ...(replayReply?.replyTo ? { replyTo: replayReply.replyTo } : {}),
           channel: { type: 'telegram', identifier: topicId },
           receivedAt: new Date().toISOString(),
           metadata: {
             messageThreadId: Number(topicId),
             viaLifeline: true,
             replay: true,
+            ...(replayReply ? { telegramReplyAdmission: replayReply } : {}),
             ...(sender?.userId != null ? { telegramUserId: Number(sender.userId) } : {}),
             ...(sender?.firstName ? { firstName: sender.firstName } : {}),
             ...(sender?.username ? { username: sender.username } : {}),

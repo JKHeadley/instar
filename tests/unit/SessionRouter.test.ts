@@ -9,6 +9,7 @@ import { describe, it, expect, vi } from 'vitest';
 import { SessionRouter, isRemotelyHandled, type SessionRouterDeps, type OwnershipView, type DeliverAck, type InboundMessage, type RouteOutcome } from '../../src/core/SessionRouter.js';
 import { PlacementExecutor } from '../../src/core/PlacementExecutor.js';
 import type { MachineCapacity } from '../../src/core/types.js';
+import type { TelegramReplyAdmission } from '../../src/messaging/telegramReplyReference.js';
 
 const SELF = 'm_self';
 function cap(id: string, over: Partial<MachineCapacity> = {}): MachineCapacity {
@@ -86,6 +87,36 @@ describe('SessionRouter.dispatch (§L4)', () => {
     expect(deps.markOwnerSuspect).toHaveBeenCalledWith('m_remote');
     expect(out.action).toBe('owner-dead-replaced');
     expect(out.acked).toBe(true); // re-placed onto a live machine
+  });
+
+  it('refreshes reply admission after peer backoff and keeps a known denial if the next read fails', async () => {
+    const admitted: TelegramReplyAdmission = {
+      sourceChatId: -10042, topicId: 42, receiptMessageId: 601,
+      replyTo: { messageId: '600', preview: { text: 'Earlier message' } },
+    };
+    let current: TelegramReplyAdmission | undefined = admitted;
+    const deliver = vi.fn<SessionRouterDeps['deliverMessage']>()
+      .mockRejectedValueOnce(new Error('fixture lost acknowledgment'))
+      .mockRejectedValueOnce(new Error('fixture lost acknowledgment again'))
+      .mockResolvedValueOnce({ messageId: 'tg-601', accepted: 'queued' });
+    const { router } = makeRouter({
+      resolveOwnership: () => ({ owner: 'm_remote', epoch: 1, status: 'active' }),
+      deliverMessage: deliver,
+      sleep: async () => { current = current?.replyTo ? { ...admitted, replyTo: null } : undefined; },
+    });
+    const out = await router.route(msg({
+      sessionKey: '42', messageId: 'tg-601', payload: 'Please clarify',
+      senderEnvelope: { userId: 42, telegramReplyAdmission: admitted },
+      readTelegramReplyAdmission: () => current,
+    }));
+    expect(out).toMatchObject({ action: 'forwarded', acked: true });
+    expect(deliver.mock.calls.map(([, attempt]) => ({
+      messageId: attempt.messageId, payload: attempt.payload, senderEnvelope: attempt.senderEnvelope,
+    }))).toEqual([
+      { messageId: 'tg-601', payload: 'Please clarify', senderEnvelope: { userId: 42, telegramReplyAdmission: admitted } },
+      { messageId: 'tg-601', payload: 'Please clarify', senderEnvelope: { userId: 42, telegramReplyAdmission: { ...admitted, replyTo: null } } },
+      { messageId: 'tg-601', payload: 'Please clarify', senderEnvelope: { userId: 42, telegramReplyAdmission: { ...admitted, replyTo: null } } },
+    ]);
   });
 
   it('stale-ownership for the SAME owner with an advanced epoch re-forwards at the new epoch (#7)', async () => {

@@ -1,0 +1,52 @@
+{
+  "version": 3,
+  "slug": "telegram-native-reply-context",
+  "sessionId": "753a055f-ff7d-42b6-b8ab-8508fd61c7a4",
+  "timestamp": "2026-12-04T08:58:22.704Z",
+  "artifactPath": "upgrades/side-effects/telegram-native-reply-context.md",
+  "artifactSha256": "cb52b4cdc84807251cf39670524b672541dea20cd31c678433b9e6472b868c75",
+  "specPath": "docs/specs/telegram-native-reply-context.md",
+  "coveredFiles": [
+    "docs/specs/reports/telegram-native-reply-context-convergence.md",
+    "docs/specs/telegram-native-reply-context.eli16.md",
+    "docs/specs/telegram-native-reply-context.md",
+    "src/commands/server.ts",
+    "src/core/PendingInboundStore.ts",
+    "src/core/QueueDrainLoop.ts",
+    "src/core/SessionManager.ts",
+    "src/core/SessionRouter.ts",
+    "src/core/types.ts",
+    "src/data/awareness/telegram-native-reply-context.md",
+    "src/lifeline/MessageQueue.ts",
+    "src/lifeline/TelegramLifeline.ts",
+    "src/messaging/MessageProcessingLedger.ts",
+    "src/messaging/TelegramAdapter.ts",
+    "src/messaging/shared/MessageLogger.ts",
+    "src/messaging/telegramReplyReference.ts",
+    "src/server/routes.ts",
+    "tests/e2e/telegram-native-reply-ingress-lifecycle.test.ts",
+    "tests/e2e/telegram-native-reply-wire-replay.test.ts",
+    "tests/fixtures/telegram/native-reply-schema-replay.json",
+    "tests/integration/telegram-internal-routes-lifeline-secret.test.ts",
+    "tests/unit/MessageProcessingLedger.test.ts",
+    "tests/unit/SessionRouter.test.ts",
+    "tests/unit/pending-inbound-store.test.ts",
+    "tests/unit/queue-drain-loop.test.ts",
+    "tests/unit/session-telegram-inject.test.ts",
+    "tests/unit/telegram-reply-reference.test.ts",
+    "upgrades/next/telegram-native-reply-context.md",
+    "upgrades/side-effects/telegram-native-reply-context.md"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "Telegram ingress, credential screening and durable replay change.",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "toolchain": {
+    "convergence": {
+      "reportPath": "docs/specs/reports/telegram-native-reply-context-convergence.md",
+      "iterations": null,
+      "verified": true
+    }
+  }
+}

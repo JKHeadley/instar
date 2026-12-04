@@ -109,6 +109,27 @@ describe('enqueue tri-state', () => {
     expect(out).toMatchObject({ result: 'already-queued', existingState: 'queued' });
   });
 
+  it('keeps a native reply denial in the same queued receipt without changing the message', () => {
+    const first = input({
+      sessionKey: '42', messageId: 'tg-9010',
+      senderEnvelope: { userId: 42, telegramReplyAdmission: {
+        sourceChatId: -10042, topicId: 42, receiptMessageId: 9010,
+        replyTo: { messageId: '600', preview: { text: 'Earlier message' } },
+      } },
+    });
+    const initial = store.enqueue(first, BOUNDS);
+    const denied = { ...first, senderEnvelope: { userId: 42, telegramReplyAdmission: {
+      sourceChatId: -10042, topicId: 42, receiptMessageId: 9010, replyTo: null,
+    } } };
+    store.narrowTelegramReplyAdmission('42', 'tg-9010', first.payload, 42, denied.senderEnvelope.telegramReplyAdmission);
+    expect(store.enqueue(first, BOUNDS)).toEqual({ result: 'already-queued', existingState: 'queued' });
+    expect(store.enqueue(denied, BOUNDS)).toEqual({ result: 'already-queued', existingState: 'queued' });
+    const retained = store.getRowByCanonicalId('42', 'tg-9010')!;
+    expect(retained.payload).toBe(first.payload);
+    expect(JSON.parse(retained.sender_envelope!)).toEqual(denied.senderEnvelope);
+    expect(initial).toMatchObject({ result: 'queued', seq: retained.enqueue_seq });
+  });
+
   it('already-queued for a delivered row (correct dedupe)', () => {
     const q = store.enqueue(input({ messageId: 'a' }), BOUNDS);
     const seq = (q as { seq: number }).seq;

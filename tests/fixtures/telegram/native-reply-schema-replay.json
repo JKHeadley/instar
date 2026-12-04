@@ -1,0 +1,37 @@
+{
+  "update_id": 42001,
+  "message": {
+    "message_id": 368,
+    "message_thread_id": 4242,
+    "is_topic_message": true,
+    "from": {
+      "id": 701,
+      "is_bot": false,
+      "first_name": "Fixture Sender"
+    },
+    "chat": {
+      "id": -1004242000,
+      "type": "supergroup",
+      "is_forum": true
+    },
+    "date": 1796324600,
+    "text": "Fixture reply.",
+    "reply_to_message": {
+      "message_id": 358,
+      "message_thread_id": 4242,
+      "is_topic_message": true,
+      "from": {
+        "id": 702,
+        "is_bot": true,
+        "first_name": "Fixture Author"
+      },
+      "chat": {
+        "id": -1004242000,
+        "type": "supergroup",
+        "is_forum": true
+      },
+      "date": 1796324590,
+      "text": "Fixture original message."
+    }
+  }
+}

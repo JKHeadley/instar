@@ -48,6 +48,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import pc from 'picocolors';
+import { mergeConfigWithSecrets } from '../core/SecretMigrator.js';
 import { loadConfig, ensureStateDir, detectTmuxPath, getInstarVersion, readClaudeChildAuthEnabled, readConfiguredAnthropicKey } from '../core/Config.js';
 import { claudeAuthShellPrefix, configureClaudeChildAuth, removeClaudeAuthEnvFile, writeClaudeAuthEnvFile } from '../core/claudeChildAuth.js';
 import { registerAgent, unregisterAgent, startHeartbeat } from '../core/AgentRegistry.js';
@@ -113,6 +114,8 @@ import { recordFormatFallbackPlainRetry } from '../messaging/telegramFormatMetri
 import { assertTelegramPayloadVisible, InvisiblePayloadRefusedError } from '../messaging/invisible-payload.js';
 import { telegramFetch } from '../messaging/telegram-egress.js';
 import { withOriginBotAuthoredText } from '../messaging/telegram-origin/OriginBotEgress.js';
+import { nativeTelegramReplyReference } from '../messaging/telegramReplyReference.js';
+import { OwnCredentialMatcher } from '../messaging/outbound-credential-guard.js';
 import { inboundTopicId, normalizeInboundThread, toWireParams } from '../messaging/telegramTopicSpace.js';
 import { formatLocalTimestamp } from '../utils/localTime.js';
 import { INVITE_PREFIX } from '../threadline/PairingInvite.js';
@@ -160,7 +163,7 @@ interface TelegramUpdate {
     forum_topic_edited?: { name?: string };
     /** A service message: someone pinned this message (conversation-pinned-messages). */
     pinned_message?: { message_id?: number };
-    reply_to_message?: { message_id?: number; forum_topic_created?: { name?: string } };
+    reply_to_message?: Parameters<typeof nativeTelegramReplyReference>[0] & { forum_topic_created?: { name?: string } };
     photo?: Array<{ file_id: string; file_size?: number; width: number; height: number }>;
     document?: {
       file_id: string;
@@ -1526,6 +1529,7 @@ export class TelegramLifeline {
         fromUsername: msg.from.username,
         fromFirstName: msg.from.first_name,
         timestamp: new Date(msg.date * 1000).toISOString(),
+        ...this.captureQueuedReply(topicId, msg),
         stopOrigin,
         queueReason: 'healthy-forward-failed',
       });
@@ -1545,6 +1549,7 @@ export class TelegramLifeline {
       fromUsername: msg.from.username,
       fromFirstName: msg.from.first_name,
       timestamp: new Date(msg.date * 1000).toISOString(),
+      ...this.captureQueuedReply(topicId, msg),
       stopOrigin,
       queueReason: 'server-unhealthy',
     });
@@ -1603,6 +1608,7 @@ export class TelegramLifeline {
       fromUsername: msg.from.username,
       fromFirstName: msg.from.first_name,
       timestamp: new Date(msg.date * 1000).toISOString(),
+      ...this.captureQueuedReply(topicId, msg),
       photoPath,
       queueReason: serverWasHealthy ? 'healthy-forward-failed' : 'server-unhealthy',
     });
@@ -1611,6 +1617,31 @@ export class TelegramLifeline {
       const reason = serverWasHealthy ? 'healthy-forward-failed' : 'server-unhealthy';
       const delayedNotice = buildQueueAcknowledgement(reason, 'photo');
       await this.sendFixedNotice(topicId, delayedNotice ?? buildQueuedNotice('photo', this.queue.length, false));
+    }
+  }
+
+  private captureQueuedReply(topicId: number, msg: NonNullable<TelegramUpdate['message']>): Pick<QueuedMessage, 'replyTo' | 'replySourceChatId' | 'updateId'> {
+    const replyTo = nativeTelegramReplyReference(msg.reply_to_message, msg.chat.id, topicId, {
+      mainChatId: this.config.chatId, issuesChatId: this.config.issuesChatId,
+    }, () => this.currentReplyPreviewCredentials());
+    const updateId = lifelineUpdateIds.get(msg);
+    return { replyTo: replyTo ?? null, replySourceChatId: msg.chat.id, ...(updateId === undefined ? {} : { updateId }) };
+  }
+
+  private currentReplyPreviewCredentials(): OwnCredentialMatcher | undefined {
+    try {
+      const config = JSON.parse(fs.readFileSync(path.join(this.projectConfig.stateDir, 'config.json'), 'utf8'));
+      const current = mergeConfigWithSecrets(config, this.projectConfig.stateDir) as Pick<
+        typeof this.projectConfig, 'messaging' | 'authToken' | 'tunnel'
+      >;
+      const telegram = current.messaging.find(item => item.type === 'telegram')?.config as { token?: string } | undefined;
+      const slack = current.messaging.find(item => item.type === 'slack')?.config as { botToken?: string; appToken?: string } | undefined;
+      const values = [current.authToken, telegram?.token, slack?.botToken, slack?.appToken, (current.tunnel as { token?: string } | undefined)?.token];
+      if (!values.every(value => value == null || typeof value === 'string')) return undefined;
+      return new OwnCredentialMatcher([this.projectConfig.authToken, this.config.token, ...values]);
+    } catch {
+      // @silent-fallback-ok: stale or unreadable credential inventory permits only the native target ID.
+      return undefined;
     }
   }
 
@@ -1714,6 +1745,7 @@ export class TelegramLifeline {
       fromUsername: msg.from.username,
       fromFirstName: msg.from.first_name,
       timestamp: new Date(msg.date * 1000).toISOString(),
+      ...this.captureQueuedReply(topicId, msg),
       documentPath,
       documentName: doc.file_name,
       queueReason: serverWasHealthy ? 'healthy-forward-failed' : 'server-unhealthy',
@@ -2016,6 +2048,7 @@ export class TelegramLifeline {
     /** SEC-164 §3.5: a queued entry's removed-key kinds (never values), so the server sends the notice. */
     credentialRemovedKinds?: string[],
     queuedOrigin?: QueuedMessage['stopOrigin'] | null,
+    queuedReply?: QueuedMessage['replyTo'],
   ): Promise<ForwardOutcome> {
     // a2a spoof-defense fields (MENTOR-LIVE-READINESS-SPEC §Recipient side). The
     // server's /internal/telegram-forward handler passes these to
@@ -2046,7 +2079,10 @@ export class TelegramLifeline {
     // lifeline-owned-polling agents. An older server ignores the extra field;
     // an older lifeline omits it → only the explicit "ratify"-token confirmation
     // binds (the safe, stricter direction).
-    const replyToMessageId = (rawMsg as { reply_to_message?: { message_id?: number } }).reply_to_message?.message_id;
+    const replyTo = queuedOrigin !== undefined ? queuedReply : this.captureQueuedReply(topicId, rawMsg).replyTo;
+    // The legacy field is used by confirmation handlers. Queued previews are
+    // display-only and must never establish an approval on replay.
+    const replyToMessageId = rawMsg.reply_to_message?.message_id;
 
     const buildBody = (includeVersion: boolean): string =>
       JSON.stringify({
@@ -2066,6 +2102,7 @@ export class TelegramLifeline {
         timestamp: new Date(rawMsg.date * 1000).toISOString(),
         senderIsBot,
         ...(typeof replyToMessageId === 'number' ? { replyToMessageId } : {}),
+        ...(replyTo !== undefined ? { replyTo } : {}),
         // A message in a topic replies to the topic's creation message, which
         // carries the topic's name: pass it on so the server can name the topic.
         ...(typeof (rawMsg as TelegramUpdate['message'])?.reply_to_message?.forum_topic_created?.name === 'string'
@@ -2517,18 +2554,22 @@ export class TelegramLifeline {
       if (this.versionSkewActive) break;
 
       const replayAck: ForwardAck = {};
-      const outcome = await this.forwardToServerClassified(msg.topicId, msg.text, {
+      const replayMessage = {
         message_id: parseInt(msg.id.replace('tg-', ''), 10) || 0,
         from: {
           id: msg.fromUserId,
           first_name: msg.fromFirstName,
           username: msg.fromUsername,
         },
-        chat: { id: parseInt(this.config.chatId, 10) },
+        chat: { id: msg.replySourceChatId ?? parseInt(this.config.chatId, 10) },
         message_thread_id: msg.topicId,
         text: msg.text,
         date: Math.floor(new Date(msg.timestamp).getTime() / 1000),
-      }, replayAck, undefined, msg.credentialRemovedKinds, msg.stopOrigin ?? null);
+      };
+      if (msg.updateId !== undefined && Number.isSafeInteger(msg.updateId)) lifelineUpdateIds.set(replayMessage, msg.updateId);
+      const outcome = await this.forwardToServerClassified(
+        msg.topicId, msg.text, replayMessage, replayAck, undefined, msg.credentialRemovedKinds, msg.stopOrigin ?? null, msg.replyTo,
+      );
 
       const decision = decideReplay(outcome, {
         poisonFailures: msg.replayFailures ?? 0,

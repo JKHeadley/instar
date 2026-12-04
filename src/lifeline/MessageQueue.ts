@@ -7,6 +7,7 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
+import type { MessageReplyReference } from '../core/types.js';
 import type { QueueReason } from './queueDeliveryNotice.js';
 import { INVITE_PREFIX } from '../threadline/PairingInvite.js';
 import { isEphemeralCredentialCommand } from './ephemeralCredentialCommand.js';
@@ -21,6 +22,9 @@ export interface QueuedMessage {
   fromUsername?: string;
   fromFirstName: string;
   timestamp: string;
+  replyTo?: MessageReplyReference | null;
+  updateId?: number;
+  replySourceChatId?: number;
   /** Original Telegram coordinates and anti-spoof markers, retained for stop admission. */
   stopOrigin?: {
     chatId: number;

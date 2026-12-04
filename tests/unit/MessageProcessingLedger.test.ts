@@ -129,6 +129,32 @@ describe('MessageProcessingLedger', () => {
     expect(ledger.get('upd-s')!.senderEnvelope).toEqual({ userId: 7812716706, username: 'justin', firstName: 'Justin' });
   });
 
+  it('keeps the native reply reference on the reclaimed sender envelope', () => {
+    ledger = MessageProcessingLedger.openMemory();
+    const sender = { userId: 42, telegramReplyAdmission: { sourceChatId: -10043, topicId: 43, replyTo: { messageId: '600' } } };
+    ledger.record('tg-reply', { platform: 'telegram', topic: '43', input: 'approved', sender });
+    ledger.beginProcessing('tg-reply', 1);
+    const startedAt = Date.parse(ledger.get('tg-reply')!.processingStartedAt!);
+    const [reclaimed] = ledger.reclaimStuck(60_000, startedAt + 61_000);
+    expect(reclaimed.senderEnvelope).toEqual(sender);
+    expect(reclaimed.inputSnapshot).toBe('approved');
+  });
+
+  it('persists an authenticated denial from a duplicate and never widens it again', () => {
+    ledger = MessageProcessingLedger.openMemory();
+    const admission = { sourceChatId: -10043, topicId: 43, replyTo: { messageId: '600', preview: { text: 'Original' } } };
+    const sender = { userId: 42, signedByAgent: 'fixture', telegramReplyAdmission: admission };
+    const event = { platform: 'telegram', topic: '43', input: 'Please clarify', sender };
+    ledger.record('tg-reply', event);
+    ledger.record('tg-reply', {
+      ...event, sender: { userId: 42, telegramReplyAdmission: { ...admission, replyTo: null } },
+    });
+    ledger.record('tg-reply', event);
+    expect(ledger.get('tg-reply')?.senderEnvelope).toEqual({
+      ...sender, telegramReplyAdmission: { ...admission, replyTo: null },
+    });
+  });
+
   it('sender envelope is null when none was captured', () => {
     ledger = MessageProcessingLedger.openMemory();
     ledger.record('upd-ns', { platform: 'telegram', topic: '13481', input: 'hi' });

@@ -33,7 +33,7 @@ import { telegramFetch } from './telegram-egress.js';
 import { withOriginBotAuthoredText } from './telegram-origin/OriginBotEgress.js';
 import { multipartFileName, multipartMediaType, telegramGroupTypes, telegramKindFor, telegramMethodFor, type TelegramMediaKind } from './telegramMedia.js';
 import path from 'node:path';
-import type { MessagingAdapter, Message, OutgoingMessage, UserChannel, IntelligenceProvider, IngressPosition } from '../core/types.js';
+import type { MessagingAdapter, Message, OutgoingMessage, UserChannel, IntelligenceProvider, IngressPosition, MessageReplyReference } from '../core/types.js';
 import { DegradationReporter } from '../monitoring/DegradationReporter.js';
 import { resolveApprovalOwner } from '../threadline/PairingInviteTelegram.js';
 import { NotificationBatcher, NotificationTier } from './NotificationBatcher.js';
@@ -69,6 +69,8 @@ import { buildStallAlertDecisionContext } from './shared/StallAlertDecisionConte
 import { DP_TELEGRAM_STALL_CONFIRM } from '../data/provenanceCoverage.js';
 import { AspAuthorshipJoin, type MessageAuthorship } from '../core/AspAuthorshipJoin.js';
 import { INVITE_PREFIX } from '../threadline/PairingInvite.js';
+import { nativeTelegramReplyReference } from './telegramReplyReference.js';
+import type { OwnCredentialMatcher } from './outbound-credential-guard.js';
 import { normalizeInboundThread, inboundTopicId, toWireParams, isIssuesTopicId, ISSUES_TOPIC_OFFSET } from './telegramTopicSpace.js';
 import { admitItemToHub, attentionPriorityRank, recordHeldHubPost, resolveHubFilterMode, type AttentionHubFilterMode } from './attentionHubPolicy.js';
 import { topicRef } from './shared/topicRef.js';
@@ -291,7 +293,7 @@ interface TelegramUpdate {
     message_thread_id?: number;
     text?: string;
     date: number;
-    reply_to_message?: {
+    reply_to_message?: Parameters<typeof nativeTelegramReplyReference>[0] & {
       message_id: number;
       forum_topic_created?: { name: string };
     };
@@ -335,6 +337,7 @@ interface TelegramUpdate {
 }
 
 interface LogEntry {
+  replyTo?: MessageReplyReference;
   messageId: number;
   topicId: number | null;
   text: string;
@@ -1931,6 +1934,7 @@ export class TelegramAdapter implements MessagingAdapter {
    * didn't receive it.
    */
   logInboundMessage(entry: {
+    replyTo?: MessageReplyReference;
     messageId: number;
     topicId: number;
     text: string;
@@ -1957,6 +1961,7 @@ export class TelegramAdapter implements MessagingAdapter {
     if (entry.telegramUserId && this.isAuthorized(entry.telegramUserId)) this.selectivity?.observeInbound(entry.topicId, entry.messageId, entry.telegramUserId === this.getOwnerUserId() && entry.forwarded === false, Date.parse(entry.timestamp));
     this.appendToLog({
       messageId: entry.messageId,
+      ...(entry.replyTo ? { replyTo: { messageId: entry.replyTo.messageId } } : {}),
       topicId: entry.topicId,
       text: entry.text,
       fromUser: true,
@@ -2783,6 +2788,7 @@ export class TelegramAdapter implements MessagingAdapter {
   public mobileApproveHandler: ((nonce: string) => { outcome: 'approved' | 'ended' | 'other'; text: string; client?: 'phone' | 'browser' }) | null = null;
   /** Mobile device keys: void a pending pairing whose code appears in inbound text. Wired by AgentServer. */
   public mobileInboundScan: ((text: string) => string[]) | null = null;
+  public replyPreviewCredentials: (() => OwnCredentialMatcher | undefined) | null = null;
   /**
    * SEC-164 part 1 §3.5: masks a live key in a message read here (no lifeline poll owner) before the
    * trust-account receipt, the unknown-user path, the log or the session see it. Returns the text to
@@ -5307,6 +5313,7 @@ export class TelegramAdapter implements MessagingAdapter {
       const persisted = this.sharedLogger.append({
         messageId: entry.messageId,
         channelId: entry.topicId,
+        ...(entry.replyTo ? { replyTo: entry.replyTo } : {}),
         text: entry.text,
         fromUser: entry.fromUser,
         timestamp: entry.timestamp,
@@ -6981,21 +6988,25 @@ export class TelegramAdapter implements MessagingAdapter {
       return;
     }
 
+    const replyTo = msg.reply_to_message ? nativeTelegramReplyReference(
+      msg.reply_to_message, msg.chat.id, numericTopicId, this.topicSpace(), this.replyPreviewCredentials ?? undefined,
+    ) : undefined;
+
     // Handle voice messages
     if (msg.voice) {
-      await this.handleVoiceMessage(msg, numericTopicId);
+      await this.handleVoiceMessage(msg, numericTopicId, replyTo);
       return;
     }
 
     // Handle photo messages
     if (msg.photo && msg.photo.length > 0) {
-      await this.handlePhotoMessage(msg, numericTopicId);
+      await this.handlePhotoMessage(msg, numericTopicId, replyTo);
       return;
     }
 
     // Handle document/file messages
     if (msg.document) {
-      await this.handleDocumentMessage(msg, numericTopicId);
+      await this.handleDocumentMessage(msg, numericTopicId, replyTo);
       return;
     }
 
@@ -7028,6 +7039,7 @@ export class TelegramAdapter implements MessagingAdapter {
     }
 
     const message: Message = {
+      ...(replyTo ? { replyTo } : {}),
       id: `tg-${msg.message_id}`,
       userId: msg.from.id.toString(),
       content: text,
@@ -7038,6 +7050,7 @@ export class TelegramAdapter implements MessagingAdapter {
         username: msg.from.username,
         firstName: msg.from.first_name,
         messageThreadId: numericTopicId,
+        telegramReplyAdmission: { sourceChatId: msg.chat.id, topicId: numericTopicId, receiptMessageId: msg.message_id, replyTo: replyTo ?? null },
         // Native platform receipt only; quoted text never establishes a reply target.
         ...(Number.isSafeInteger(msg.reply_to_message?.message_id) && Number(msg.reply_to_message?.message_id) > 0
           ? { replyToMessageId: msg.reply_to_message!.message_id } : {}),
@@ -7065,6 +7078,7 @@ export class TelegramAdapter implements MessagingAdapter {
     // Log the message (including sender identity for multi-user topics)
     this.appendToLog({
       messageId: msg.message_id,
+      ...(replyTo ? { replyTo: { messageId: replyTo.messageId } } : {}),
       topicId: numericTopicId,
       text,
       fromUser: true,
@@ -7376,6 +7390,7 @@ export class TelegramAdapter implements MessagingAdapter {
   private async handleVoiceMessage(
     msg: NonNullable<TelegramUpdate['message']>,
     topicId: number,
+    replyTo?: MessageReplyReference,
   ): Promise<void> {
     const voice = msg.voice!;
 
@@ -7429,6 +7444,7 @@ export class TelegramAdapter implements MessagingAdapter {
       // voice file itself is deleted below; the session reads the transcript, as before.
       const safeTranscript = escapeTypedPathTags(transcript);
       const message: Message = {
+        ...(replyTo ? { replyTo } : {}),
         id: `tg-${msg.message_id}`,
         userId: msg.from.id.toString(),
         content: `[voice] ${safeTranscript}`,
@@ -7439,6 +7455,7 @@ export class TelegramAdapter implements MessagingAdapter {
           username: msg.from.username,
           firstName: msg.from.first_name,
           messageThreadId: topicId,
+          telegramReplyAdmission: { sourceChatId: msg.chat.id, topicId, receiptMessageId: msg.message_id, replyTo: replyTo ?? null },
           voiceFile: filepath,
           voiceDuration: voice.duration,
           media: [],
@@ -7448,6 +7465,7 @@ export class TelegramAdapter implements MessagingAdapter {
       // Log it (including sender identity for multi-user topics)
       this.appendToLog({
         messageId: msg.message_id,
+        ...(replyTo ? { replyTo: { messageId: replyTo.messageId } } : {}),
         topicId,
         text: `[voice] ${safeTranscript}`,
         fromUser: true,
@@ -7488,6 +7506,7 @@ export class TelegramAdapter implements MessagingAdapter {
       console.warn(`[telegram] Voice transcription failed: ${err instanceof Error ? err.message : String(err)}`);
       const content = `[voice] (transcription unavailable: ${escapeTypedPathTags(reason)})`;
       const message: Message = {
+        ...(replyTo ? { replyTo } : {}),
         id: `tg-${msg.message_id}`,
         userId: msg.from.id.toString(),
         content,
@@ -7498,6 +7517,7 @@ export class TelegramAdapter implements MessagingAdapter {
           username: msg.from.username,
           firstName: msg.from.first_name,
           messageThreadId: topicId,
+          telegramReplyAdmission: { sourceChatId: msg.chat.id, topicId, receiptMessageId: msg.message_id, replyTo: replyTo ?? null },
           voiceDuration: voice.duration,
           transcriptionFailed: true,
           media: [],
@@ -7506,6 +7526,7 @@ export class TelegramAdapter implements MessagingAdapter {
       try {
         this.appendToLog({
           messageId: msg.message_id,
+          ...(replyTo ? { replyTo: { messageId: replyTo.messageId } } : {}),
           topicId,
           text: content,
           fromUser: true,
@@ -7539,6 +7560,7 @@ export class TelegramAdapter implements MessagingAdapter {
   private async handlePhotoMessage(
     msg: NonNullable<TelegramUpdate['message']>,
     topicId: number,
+    replyTo?: MessageReplyReference,
   ): Promise<void> {
     const photos = msg.photo!;
     // Get highest resolution (last in array)
@@ -7564,6 +7586,7 @@ export class TelegramAdapter implements MessagingAdapter {
       const content = composeInboundPayload(caption, toWireMedia(media));
 
       const message: Message = {
+        ...(replyTo ? { replyTo } : {}),
         id: `tg-${msg.message_id}`,
         userId: msg.from.id.toString(),
         content,
@@ -7574,6 +7597,7 @@ export class TelegramAdapter implements MessagingAdapter {
           username: msg.from.username,
           firstName: msg.from.first_name,
           messageThreadId: topicId,
+          telegramReplyAdmission: { sourceChatId: msg.chat.id, topicId, receiptMessageId: msg.message_id, replyTo: replyTo ?? null },
           photoPath: filepath,
           media,
         },
@@ -7582,6 +7606,7 @@ export class TelegramAdapter implements MessagingAdapter {
       // Log it (including sender identity for multi-user topics). Never a path (§3c item 3).
       this.appendToLog({
         messageId: msg.message_id,
+        ...(replyTo ? { replyTo: { messageId: replyTo.messageId } } : {}),
         topicId,
         text: historyTextFor(caption, media),
         fromUser: true,
@@ -7620,6 +7645,7 @@ export class TelegramAdapter implements MessagingAdapter {
   private async handleDocumentMessage(
     msg: NonNullable<TelegramUpdate['message']>,
     topicId: number,
+    replyTo?: MessageReplyReference,
   ): Promise<void> {
     const doc = msg.document!;
     const caption = msg.caption || '';
@@ -7641,6 +7667,7 @@ export class TelegramAdapter implements MessagingAdapter {
       const content = composeInboundPayload(caption, toWireMedia(media));
 
       const message: Message = {
+        ...(replyTo ? { replyTo } : {}),
         id: `tg-${msg.message_id}`,
         userId: msg.from.id.toString(),
         content,
@@ -7651,6 +7678,7 @@ export class TelegramAdapter implements MessagingAdapter {
           username: msg.from.username,
           firstName: msg.from.first_name,
           messageThreadId: topicId,
+          telegramReplyAdmission: { sourceChatId: msg.chat.id, topicId, receiptMessageId: msg.message_id, replyTo: replyTo ?? null },
           documentPath: filepath,
           documentName: doc.file_name,
           documentMimeType: doc.mime_type,
@@ -7661,6 +7689,7 @@ export class TelegramAdapter implements MessagingAdapter {
       // Log it. Never a path (§3c item 3).
       this.appendToLog({
         messageId: msg.message_id,
+        ...(replyTo ? { replyTo: { messageId: replyTo.messageId } } : {}),
         topicId,
         text: historyTextFor(caption, media),
         fromUser: true,

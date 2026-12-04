@@ -24,6 +24,7 @@
  * `nowIso`/`monoMs` so the policy layer owns time.
  */
 
+import { resolveTelegramReplyReplay, type TelegramReplyAdmission } from '../messaging/telegramReplyReference.js';
 import Database from 'better-sqlite3';
 import type { Database as BetterSqliteDatabase } from 'better-sqlite3';
 import { registerSqliteHandle } from './SqliteRegistry.js';
@@ -43,6 +44,8 @@ const NON_TERMINAL: InboundEntryState[] = ['queued', 'claimed'];
 const TERMINAL: InboundEntryState[] = ['delivered', 'expired', 'dropped-overflow'];
 
 export interface SenderEnvelope {
+  /** Scope and verdict observed at authenticated Telegram ingress. */
+  telegramReplyAdmission?: TelegramReplyAdmission;
   userId?: string | number;
   username?: string;
   firstName?: string;
@@ -364,11 +367,15 @@ export class PendingInboundStore {
 
     const tx = this.#db.transaction((): EnqueueOutcome => {
       const existing = this.#db
-        .prepare('SELECT state FROM entries WHERE session_key = ? AND message_id = ?')
-        .get(input.sessionKey, input.messageId) as { state: InboundEntryState } | undefined;
+        .prepare('SELECT state, payload, sender_envelope FROM entries WHERE session_key = ? AND message_id = ?')
+        .get(input.sessionKey, input.messageId) as Pick<PendingInboundRow, 'state' | 'payload' | 'sender_envelope'> | undefined;
       if (existing) {
         if (existing.state === 'expired' || existing.state === 'dropped-overflow') {
           return { result: 'refused', reason: `prior-instance-terminal:${existing.state}` };
+        }
+        const admission = input.senderEnvelope?.telegramReplyAdmission;
+        if (admission && input.senderEnvelope) {
+          this.updateTelegramReplyAdmission(input.sessionKey, input.messageId, input.payload, input.senderEnvelope.userId, admission, existing);
         }
         return { result: 'already-queued', existingState: existing.state };
       }
@@ -464,7 +471,35 @@ export class PendingInboundStore {
       return { result: 'queued', seq: Number(res.lastInsertRowid), evicted };
     });
 
-    return tx() as EnqueueOutcome;
+    return tx.immediate() as EnqueueOutcome;
+  }
+
+  /** Apply a verified replay verdict even when the ingress ledger dedupes before routing. */
+  narrowTelegramReplyAdmission(
+    sessionKey: string, messageId: string, payload: string, userId: SenderEnvelope['userId'], admission: TelegramReplyAdmission,
+  ): void {
+    this.#db.transaction(() => {
+      const row = this.getRowByCanonicalId(sessionKey, messageId);
+      if (row) this.updateTelegramReplyAdmission(sessionKey, messageId, payload, userId, admission, row);
+    }).immediate();
+  }
+
+  private updateTelegramReplyAdmission(
+    sessionKey: string, messageId: string, payload: string, userId: SenderEnvelope['userId'], incoming: TelegramReplyAdmission,
+    row: Pick<PendingInboundRow, 'state' | 'payload' | 'sender_envelope'>,
+  ): void {
+    if (String(incoming.topicId) !== sessionKey || !row.sender_envelope
+        || !NON_TERMINAL.includes(row.state) || row.payload !== payload) return;
+    let retained: SenderEnvelope;
+    try { retained = JSON.parse(row.sender_envelope) as SenderEnvelope; }
+    catch { return; } // @silent-fallback-ok: preserve existing custody; drain handles an unreadable record.
+    if (!retained || retained.userId !== userId) return;
+    const prior = retained.telegramReplyAdmission;
+    const narrowed = prior ? resolveTelegramReplyReplay(incoming, prior) : incoming.replyTo === null ? incoming : undefined;
+    if (narrowed && JSON.stringify(narrowed) !== JSON.stringify(prior)) {
+      this.#db.prepare('UPDATE entries SET sender_envelope = ? WHERE session_key = ? AND message_id = ?')
+        .run(JSON.stringify({ ...retained, telegramReplyAdmission: narrowed }), sessionKey, messageId);
+    }
   }
 
   // ── Reads ────────────────────────────────────────────────────────────
