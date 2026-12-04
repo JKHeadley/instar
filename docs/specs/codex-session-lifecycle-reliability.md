@@ -5,6 +5,8 @@ author: "echo"
 created: "2026-08-27"
 status: "draft"
 approved: true
+approved-by: "Echo reaffirms the existing converged compatibility contract after Scaling independently reviewed the exact December 3 repair and the Chief authorized it."
+related-work-review-sha256: 425c0e3eb406d3496f68ce59862c894d1781c7c8d090200fda2449bebe6663ea
 parent-principle: "Verify the State, Not Its Symbol"
 eli16-overview: "codex-session-lifecycle-reliability.eli16.md"
 lessons-engaged: "P1,P2,P3,P4,P5,P7,P10,P14,P17,P18,P19,P20,P21,P22,P23,P24,L5,L6,L7,L8,L9,L10,L14"
@@ -413,3 +415,103 @@ diagnostics and future changes have one named owner:
 ## Rollback
 
 Host protection can be reverted only by a forward hotfix because a raw rollback reopens a destructive known failure. Recovery actuation can be disabled immediately while observation and delivery-ID tombstones remain. SQLite tables are additive/versioned but are **not** safely ignorable by a legacy injector: downgrade is permitted only to a compatibility-projector version, or after the status endpoint proves zero live records and tombstone TTL expiry. Schema rollback never deletes evidence; corruption/version uncertainty disables actuation and preserves the DB for repair.
+
+## Related work
+
+```related-work-json
+{
+  "observedAt": "2026-12-04T06:18:00Z",
+  "paths": [
+    "src/core/PendingInjectStore.ts",
+    "src/core/SessionManager.ts"
+  ],
+  "keywords": [
+    "compatibility projector",
+    "pending inject",
+    "tombstone",
+    "downgrade floor"
+  ],
+  "semanticScope": "Repeated synchronous rewrites in the existing Codex delivery compatibility projector",
+  "mergedLookbackHours": 72,
+  "sources": {
+    "open-projects": {
+      "coverage": "partial",
+      "evidence": "Read the active Studio native project registry. The incident is already being coordinated with Machine Stewardship and the test-line owner.",
+      "locator": "evidence:studio-stalls/chief-finding-tombstone-rewrite-2205",
+      "limit": "Search scoped to project titles and incident handoffs.",
+      "matchCount": 1,
+      "matches": [
+        {
+          "ref": "evidence:studio-stalls/chief-finding-tombstone-rewrite-2205",
+          "decision": "reuse",
+          "reason": "Use the existing incident and its measured write counts."
+        }
+      ]
+    },
+    "open-specs": {
+      "coverage": "checked",
+      "evidence": "Searched the pinned main tree for compatibility projector and pending-inject tombstones.",
+      "locator": "repo:docs/specs/codex-session-lifecycle-reliability.md",
+      "matchCount": 1,
+      "matches": [
+        {
+          "ref": "repo:docs/specs/codex-session-lifecycle-reliability.md",
+          "decision": "reuse",
+          "reason": "It already defines the immutable tombstones, their eligibility and the downgrade floor."
+        }
+      ]
+    },
+    "open-prs": {
+      "coverage": "partial",
+      "evidence": "GitHub open PR search for tombstone and projection returned no results.",
+      "locator": "https://github.com/JKHeadley/instar/pulls",
+      "limit": "Keyword match only. The normal pre-commit overlap check runs separately.",
+      "matchCount": 0,
+      "matches": []
+    },
+    "recently-merged-prs": {
+      "coverage": "partial",
+      "evidence": "Checked the last 72 hours by keyword and read the incident branches already included in the live source.",
+      "locator": "https://github.com/JKHeadley/instar/pulls?q=is%3Amerged",
+      "limit": "Keyword match with identified incident commits. This is not a full path scan of every merged diff.",
+      "matchCount": 4,
+      "matches": [
+        {
+          "ref": "https://github.com/JKHeadley/instar/pull/4122",
+          "decision": "reuse",
+          "reason": "Provides a separate blocking-interval recorder. No change to its instrumentation."
+        },
+        {
+          "ref": "https://github.com/JKHeadley/instar/pull/4159",
+          "decision": "reuse",
+          "reason": "Its synchronous child-call recorder helped distinguish child calls from the filesystem path."
+        },
+        {
+          "ref": "https://github.com/JKHeadley/instar/pull/4174",
+          "decision": "set-aside",
+          "reason": "Its awaited submit delays are already serving. This repair changes projection writes."
+        },
+        {
+          "ref": "https://github.com/JKHeadley/instar/pull/4228",
+          "decision": "reuse",
+          "reason": "The serving trace is the existing private observation route for the next signed build."
+        }
+      ]
+    },
+    "project-registry": {
+      "coverage": "partial",
+      "evidence": "Read the native project catalog and the existing Studio incident record. The repair is explicitly assigned in the latter.",
+      "locator": "evidence:studio-stalls/chief-finding-tombstone-rewrite-2205",
+      "limit": "The incident is the task record for this narrowly scoped change.",
+      "matchCount": 1,
+      "matches": [
+        {
+          "ref": "evidence:studio-stalls/chief-finding-tombstone-rewrite-2205",
+          "decision": "extend",
+          "reason": "Deliver the confirmed repair in the existing incident."
+        }
+      ]
+    }
+  }
+}
+```

@@ -68,11 +68,19 @@ export function compactionFallbackKey(tmuxSession: string): string {
   return `__compaction_fallback__-${tmuxSession}`;
 }
 
+type CompatibilityTombstone = { conversationId: string; deliveryId: string; createdAt: number };
+type ProjectionDirectoryStamp = { identity: string; revision: string };
+
 export class PendingInjectStore {
   private dir: string;
+  private downgradeFloorPath: string;
+  private projectedTombstones = new Map<string, string>();
+  private projectionDirectoryStamp: ProjectionDirectoryStamp | undefined;
+  private projectedFloorCount: number | undefined;
 
   constructor(stateDir: string) {
     this.dir = path.join(stateDir, 'pending-injects');
+    this.downgradeFloorPath = path.join(stateDir, 'codex-lifecycle-downgrade-floor.json');
   }
 
   /** Key → filename. tmux session names are already shell-safe, but clamp anyway. */
@@ -84,6 +92,9 @@ export class PendingInjectStore {
   /** Write (or overwrite) the pending record for a session. Never throws —
    *  a failed durability write must not block the spawn itself. */
   record(entry: Omit<PendingInjectRecord, 'createdAt'> & { createdAt?: string }): void {
+    const file = this.fileFor(entry.tmuxSession);
+    const before = this.projectedTombstones.size ? this.directoryStamp() : undefined;
+    this.projectedTombstones.delete(file);
     try {
       fs.mkdirSync(this.dir, { recursive: true });
       const full: PendingInjectRecord = {
@@ -99,24 +110,137 @@ export class PendingInjectStore {
         ...(entry.compactionFallback ? { compactionFallback: { ...entry.compactionFallback } } : {}),
         ...(entry.fold ? { fold: { ...entry.fold } } : {}),
       };
-      fs.writeFileSync(this.fileFor(entry.tmuxSession), JSON.stringify(full, null, 2));
+      fs.writeFileSync(file, JSON.stringify(full, null, 2));
     } catch (err) {
       // @silent-fallback-ok a durable-ledger write must NEVER break the spawn it
       // is protecting — warn with context and continue; a missed record only
       // means this one inject isn't restart-recoverable (the pre-fix behavior).
       console.warn(`[PendingInjectStore] record failed for "${entry.tmuxSession}" (non-fatal): ${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      this.noteLocalDirectoryMutation(before);
     }
   }
 
-  projectTombstone(entry: { conversationId: string; deliveryId: string; createdAt: number }): void {
-    this.record({
-      tmuxSession: `__delivery_tombstone__-${entry.deliveryId}`,
-      initialMessage: '',
-      createdAt: new Date(entry.createdAt).toISOString(),
-      deliveryId: entry.deliveryId,
-      tombstone: true,
-      doNotReplay: true,
-    });
+  projectTombstone(entry: CompatibilityTombstone): void {
+    this.projectTombstones([entry]);
+  }
+
+  /** Project the live ledger for both active delivery and the dark-start downgrade path. */
+  projectLifecycleCompatibility(entries: readonly CompatibilityTombstone[], options?: { strictFloor?: boolean }): void {
+    const count = entries.length;
+    try {
+      const exists = fs.existsSync(this.downgradeFloorPath);
+      if (exists && this.projectedFloorCount === undefined) {
+        this.projectedFloorCount = this.readFloorCount();
+      }
+      if (count > 0 && (count !== this.projectedFloorCount || !exists)) {
+        const contents = JSON.stringify({ schemaVersion: 1, liveEvidence: count, projectedAt: Date.now() });
+        SafeFsExecutor.atomicWriteFileSync(this.downgradeFloorPath, contents, {
+          operation: 'PendingInjectStore.projectLifecycleFloor', mode: 0o600,
+        });
+        if (!this.hasExactBytes(this.downgradeFloorPath, contents)) throw new Error('Incomplete downgrade floor write');
+      } else if (count === 0 && exists) {
+        SafeFsExecutor.safeUnlinkSync(this.downgradeFloorPath, {
+          operation: 'PendingInjectStore.clearLifecycleFloor',
+        });
+      }
+      this.projectedFloorCount = count;
+    } catch (error) {
+      if (count > 0 && options?.strictFloor) throw error;
+      console.error(`[PendingInjectStore] Lifecycle downgrade-floor refresh failed: ${error instanceof Error ? error.message : String(error)}`);
+    } finally {
+      this.projectTombstones(entries);
+    }
+  }
+
+  private readFloorCount(): number | undefined {
+    try {
+      const floor = JSON.parse(fs.readFileSync(this.downgradeFloorPath, 'utf8'));
+      if (floor.schemaVersion === 1 && Number.isSafeInteger(floor.liveEvidence) && floor.liveEvidence > 0
+        && Number.isSafeInteger(floor.projectedAt)) {
+        return floor.liveEvidence;
+      }
+    } catch {
+      // @silent-fallback-ok: rebuild an unreadable fence from current evidence and report write errors.
+    }
+    return undefined;
+  }
+
+  private projectTombstones(entries: readonly CompatibilityTombstone[]): void {
+    const stamp = this.directoryStamp();
+    if (!stamp || stamp.revision !== this.projectionDirectoryStamp?.revision
+      || stamp.identity !== this.projectionDirectoryStamp?.identity) this.projectedTombstones.clear();
+    const desired = new Map<string, string>();
+    for (const { deliveryId, createdAt } of entries) {
+      const tmuxSession = `__delivery_tombstone__-${deliveryId}`;
+      // Preserve the last row's bytes when different IDs normalize to the same old filename.
+      desired.set(this.fileFor(tmuxSession), JSON.stringify({
+        tmuxSession, initialMessage: '', createdAt: new Date(createdAt).toISOString(),
+        deliveryId, tombstone: true, doNotReplay: true,
+      }, null, 2));
+    }
+    const verified = new Map<string, string>();
+    for (const [file, contents] of desired) {
+      if (this.projectedTombstones.get(file) === contents || this.persistTombstone(file, contents)) {
+        verified.set(file, contents);
+      }
+    }
+    // Bound the cache to the current ledger window. A failed write stays unverified.
+    const after = this.directoryStamp();
+    this.projectedTombstones = after && (!stamp || stamp.identity === after.identity) ? verified : new Map();
+    this.projectionDirectoryStamp = after;
+  }
+
+  private directoryStamp(): ProjectionDirectoryStamp | undefined {
+    try {
+      const { dev, ino, ctimeNs, mtimeNs } = fs.statSync(this.dir, { bigint: true });
+      return { identity: `${dev}:${ino}`, revision: `${ctimeNs}:${mtimeNs}` };
+    } catch {
+      // @silent-fallback-ok: an unknown directory stamp invalidates the cache and forces verification.
+      return undefined;
+    }
+  }
+
+  private noteLocalDirectoryMutation(before: ProjectionDirectoryStamp | undefined): void {
+    // An ordinary pending inject does not invalidate unrelated, verified tombstones.
+    const cached = this.projectionDirectoryStamp;
+    if (before && cached && before.identity === cached.identity && before.revision === cached.revision) {
+      const after = this.directoryStamp();
+      if (after?.identity !== before.identity) this.projectedTombstones.clear();
+      this.projectionDirectoryStamp = after;
+    }
+  }
+
+  private hasExactBytes(file: string, contents: string): boolean {
+    let fd: number | undefined;
+    try {
+      fd = fs.openSync(file, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK);
+      const info = fs.fstatSync(fd);
+      return info.isFile() && info.size === Buffer.byteLength(contents) && fs.readFileSync(fd, 'utf8') === contents;
+    } catch {
+      // @silent-fallback-ok: failed readback never caches evidence, and any failed repair is reported.
+      return false;
+    } finally {
+      if (fd !== undefined) {
+        try { fs.closeSync(fd); } catch { /* @silent-fallback-ok: this read-only descriptor cannot change persisted bytes. */ }
+      }
+    }
+  }
+
+  private persistTombstone(file: string, contents: string): boolean {
+    // Confirm bytes rather than mistaking a partial file for durable evidence.
+    if (this.hasExactBytes(file, contents)) return true;
+    try {
+      SafeFsExecutor.atomicWriteFileSync(file, contents, {
+        operation: 'PendingInjectStore.projectTombstone', mode: 0o600,
+      });
+      if (!this.hasExactBytes(file, contents)) throw new Error('Incomplete tombstone write');
+      return true;
+    } catch (error) {
+      // @silent-fallback-ok: the warning reports the failure and the next refresh retries the uncached record.
+      console.warn(`[PendingInjectStore] Tombstone projection failed (will retry): ${error instanceof Error ? error.message : String(error)}`);
+      return false;
+    }
   }
 
   /** Exact bootstrap-custody proof for the pre-rollout Codex path. */
@@ -133,8 +257,11 @@ export class PendingInjectStore {
 
   /** Remove the record after a verified inject. Never throws. */
   clear(tmuxSession: string): void {
+    const file = this.fileFor(tmuxSession);
+    const before = this.projectedTombstones.size ? this.directoryStamp() : undefined;
+    this.projectedTombstones.delete(file);
     try {
-      SafeFsExecutor.safeUnlinkSync(this.fileFor(tmuxSession), {
+      SafeFsExecutor.safeUnlinkSync(file, {
         operation: 'PendingInjectStore.clear',
       });
     } catch (err) {
@@ -144,6 +271,8 @@ export class PendingInjectStore {
         // boot sweep, so we report rather than throw into the inject path.
         console.warn(`[PendingInjectStore] clear failed for "${tmuxSession}" (non-fatal): ${err instanceof Error ? err.message : String(err)}`);
       }
+    } finally {
+      this.noteLocalDirectoryMutation(before);
     }
   }
 
