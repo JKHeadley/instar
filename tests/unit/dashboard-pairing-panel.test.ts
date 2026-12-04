@@ -53,13 +53,23 @@ describe('pairing card — rendering', () => {
     expect(html).toContain(`data-finish="${IID}"`);
     expect(html).toContain('Not them');
     expect(html).not.toContain('aa'.repeat(16));
-    expect(pendingCount({ invites: [usedInvite], pendingAccepts: [pendingAccept] })).toBe(2);
+    expect(pendingCount({ invites: [usedInvite], pendingAccepts: [pendingAccept] }, NOW)).toBe(2);
+  });
+
+  it('an invite past its finish window (expiry + 24 h) asks for nothing: the other side can no longer receive a Finish', () => {
+    const stale = { ...usedInvite, exp: later(-24 * 60 - 1) };
+    const edge = { ...usedInvite, iid: 'ee'.repeat(16), exp: later(-24 * 60) };
+    expect(finishPrompts([stale], NOW)).toEqual([]);
+    expect(finishPrompts([edge], NOW).map((i: any) => i.iid)).toEqual([edge.iid]);
+    expect(finishPrompts([{ ...usedInvite, exp: 'not a time' }], NOW)).toHaveLength(1);
+    expect(pendingCount({ invites: [stale], pendingAccepts: [] }, NOW)).toBe(0);
+    expect(renderPending({ invites: [stale], pendingAccepts: [] }, NOW)).not.toContain(IID);
   });
 
   it('a decided or leaked invite asks for nothing; a leak shows an alarm', () => {
-    expect(finishPrompts([{ ...usedInvite, decision: 'finished' }])).toEqual([]);
+    expect(finishPrompts([{ ...usedInvite, decision: 'finished' }], NOW)).toEqual([]);
     const leaked = { ...usedInvite, secondAccept: { fp: 'f'.repeat(32), agent: 'Mallory', owner: '', at: later(2) } };
-    expect(finishPrompts([leaked])).toEqual([]);
+    expect(finishPrompts([leaked], NOW)).toEqual([]);
     expect(renderPending({ invites: [leaked], pendingAccepts: [] }, NOW)).toMatch(/your invite got out[\s\S]*Mallory/);
   });
 
