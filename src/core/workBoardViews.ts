@@ -83,10 +83,15 @@ function principalJson(p: unknown, name: (k: string) => string): unknown {
   return p;
 }
 
-function byJson(b: unknown, name: (k: string) => string): unknown {
+/** The approval-source words for a stored proof (docs/specs/level1-everyday-answers.md §3 "Record"). */
+const PROOF_WORDS: Readonly<Record<string, string>> = {
+  presence: 'phone', message: 'their own request', device: 'your phone (one tap)', telegram: 'a Telegram button',
+};
+
+export function byJson(b: unknown, name: (k: string) => string): unknown {
   const x = b as { kind?: string; personKey?: string; proof?: string } | null;
   if (!x) return null;
-  if (x.kind === 'person' && x.personKey) return { kind: 'person', personKey: x.personKey, name: name(x.personKey), proof: x.proof === 'presence' ? 'phone' : x.proof === 'message' ? 'their own request' : 'console PIN' };
+  if (x.kind === 'person' && x.personKey) return { kind: 'person', personKey: x.personKey, name: name(x.personKey), proof: (x.proof !== undefined && Object.prototype.hasOwnProperty.call(PROOF_WORDS, x.proof) ? PROOF_WORDS[x.proof] : 'console PIN') };
   return { kind: x.kind };
 }
 

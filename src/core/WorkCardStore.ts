@@ -169,7 +169,16 @@ export function vQuestionWriter(v: unknown): QuestionWriter | null {
  * `isOwner` on a person write is stamped by the SERVER from the team record (agent-work-cards-default §3
  * "Gate-only fields"), never accepted from a body; absent on records older than this field.
  */
-export type By = { kind: 'person'; personKey: string; proof: 'pin' | 'presence'; isOwner?: boolean } | { kind: 'agent' } | { kind: 'system' };
+export type By = { kind: 'person'; personKey: string; proof: ByProof; isOwner?: boolean } | { kind: 'agent' } | { kind: 'system' };
+/**
+ * How a person's write was proven. `device` (the approver phone's pairing key, one tap) and `telegram` (a signed
+ * Telegram tap) are READ here a release before anything writes them (docs/specs/level1-everyday-answers.md,
+ * Multi-machine posture rule 1: an older reader rejects an unknown proof and stalls the stream). Nothing grants
+ * authority from them: approval validity does not read `proof`, and every check that needs Face ID asks for
+ * `presence` by name (ProjectAppCustomFold, the internal-key ask).
+ */
+export type ByProof = 'pin' | 'presence' | 'device' | 'telegram';
+export const BY_PROOFS: ReadonlyArray<ByProof> = ['pin', 'presence', 'device', 'telegram'];
 /** Who asked for a gate-written card, read from the durable message row (§3); gate-only. */
 export interface CardRequester { personKey: string; isOwner: boolean }
 /** Why a gate-written card's pickup is held (§3 "Pickup hold"). */
@@ -250,8 +259,8 @@ function vBy(v: unknown): By | null {
   const b = v as Record<string, unknown>;
   if (b.kind === 'agent') return { kind: 'agent' };
   if (b.kind === 'system') return { kind: 'system' };
-  if (b.kind === 'person' && typeof b.personKey === 'string' && PERSON_KEY_RE.test(b.personKey) && (b.proof === 'pin' || b.proof === 'presence')) {
-    return { kind: 'person', personKey: b.personKey, proof: b.proof, ...(typeof b.isOwner === 'boolean' ? { isOwner: b.isOwner } : {}) };
+  if (b.kind === 'person' && typeof b.personKey === 'string' && PERSON_KEY_RE.test(b.personKey) && typeof b.proof === 'string' && (BY_PROOFS as ReadonlyArray<string>).includes(b.proof)) {
+    return { kind: 'person', personKey: b.personKey, proof: b.proof as ByProof, ...(typeof b.isOwner === 'boolean' ? { isOwner: b.isOwner } : {}) };
   }
   return null;
 }
