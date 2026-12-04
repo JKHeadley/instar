@@ -56,5 +56,12 @@ A plain revert runs no cleanup, so rollback is a roll-forward in two releases:
 2. **Release N+2:** stop setting the launch variables. Keep the stub adapter file until every session launched before N+2 has ended or been respawned; delete it in a later release. <!-- tracked: CMT-2710 -->
 No data migration; no agent state repair beyond those steps.
 
+## Follow-on (2026-12-04, after the pre-push rule tests)
+The push of the first commit was refused by two repository rule tests. This follow-on commit:
+- **Exit backstop (behaviour change).** When the adapter is exiting without a verdict, it writes a deny. If that write itself fails, the catch used to swallow the error. It now sets exit code 2, so Gemini's hook command (`|| exit 2`) blocks the call. On Antigravity a missing answer stays the engine-decides residual under 2 (Under-block), to be recorded by the live proof. This narrows under-block and adds no over-block: it runs only when no verdict was written.
+- **Catch tags (no behaviour change).** The adapter's other seven new catch blocks each carry an in-brace `@silent-fallback-ok` naming what they end in (a deny follows, the verdict is unaffected, or the call is refused), so the silent-fallback rule test stays at its baseline.
+- **Spec.** The maturation plan's ladder line gives its reason in the `not applicable: <reason>` form the ladder rule test reads. The convergence stamp was rewritten by the spec-converge tool, and the author approval was re-applied.
+Tests on the M5 for this tree: the four pre-push rule files 291/291 and the adapter unit test 37/37.
+
 ## Class-Closure Declaration (display-only mirror)
 `defectClass: unbounded-self-action`, `closure: n/a`. Not applicable. No self-triggered action: the writes run at spawn, boot and drift repair, each idempotent, and the signal reader only reports.

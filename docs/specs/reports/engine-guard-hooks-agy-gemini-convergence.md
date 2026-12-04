@@ -6,7 +6,7 @@
 **Iterations:** 9
 **Final-round design findings:** 1 in round 9 (adversarial; codex marked 3 as design, of which 2 repeat items settled by scope in rounds 7-8 and 1 is a wording contradiction; see Convergence Verdict)
 
-related-work-review-sha256: 5c7a50c9e71c2f847282a5a31b03b3d0b76609bf302ae68dc927db20c2ca04e1
+related-work-review-sha256: c3ef6af176f1fbd0291f297aaacd6fa60e3bbdf57234aec6f9916c388e08d4b0
 
 ## Cross-model review: codex-cli:gpt-6.2-astra
 
@@ -386,3 +386,7 @@ Recommendation: the approver decides whether to run an eighth round on the fixed
 ## Post-convergence mechanical edit
 
 After tagging, Echo added the frozen carrier excerpt for CMT-2710 at the end of section 6, with its generated ledger at docs/specs/carriers/engine-guard-hooks-agy-gemini.json. The commit gate requires both for the spec's tracked markers. No design text changed. The related-work digest above was refreshed for that edit, the convergence tag was re-written with the same values, and the approval was re-applied.
+
+## Post-convergence mechanical edit 2 (Echo, 2026-12-04 14:05 PT)
+
+The repository's pre-push rule test `feature-ladders-coverage` requires a spec with no ladder to give its reason in the form `not applicable: <reason>`. The maturation plan's ladder line read only "not applicable.", so Echo gave it a short form of the reason the spec already states for the change class (the owner's 2026-12-01 no-phasing rule and section 5's rollback), within the 160-character field limit of the maturation-plan gate. No design text changed; the digest above is that of the edited body. In the same follow-on commit, the adapter's eight fail-closed catch blocks were tagged for the silent-fallback rule test, and the exit backstop now exits non-zero when it cannot write its deny, so Gemini's hook wrapper blocks the call (a reviewer found that catch only swallowed the error). A fresh reviewer checked the follow-on as a delta.

@@ -25,7 +25,7 @@ Secondary changes:
 
 **Prevents the check from silently doing nothing.** Before merge, a throwaway test agent on each engine proves that a destructive command is refused, an outside action the server refuses is blocked, an action waiting for the person's approval does not reach the outside world until they approve, and a harmless command still runs. Every engine fact not yet proven is marked as unproven in the spec, with a decided result for each way the test can come out.
 
-**Prevents a broken translator from waving calls through.** Every failure inside the translator ends in an explicit "deny", it always answers before the engine's own time limit, and on Gemini even a translator that cannot start counts as a "deny".
+**Prevents a broken translator from waving calls through.** Every failure inside the translator ends in an explicit "deny", it always answers before the engine's own time limit, and on Gemini even a translator that cannot start counts as a "deny". If the translator cannot even write its "deny" as it exits, it exits with an error code, which Gemini also treats as a "deny".
 
 **Prevents damage to the person's own setup.** Instar never edits the person's own or machine-wide Gemini settings, and keeps everything else in the folder settings file it writes. It records which folders it wrote, so the rollback release can take its check back out of each one.
 

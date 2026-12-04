@@ -5,18 +5,18 @@ date: 2026-12-04
 author: echo
 status: draft
 parent-principle: "Framework-Agnostic — and Framework-Optimizing"
-review-convergence: "2026-12-04T20:46:41.584Z"
+review-convergence: "2026-12-04T22:05:12.451Z"
 review-iterations: 9
-review-completed-at: "2026-12-04T20:46:41.584Z"
+review-completed-at: "2026-12-04T22:05:12.451Z"
 review-report: "docs/specs/reports/engine-guard-hooks-agy-gemini-convergence.md"
-related-work-review-sha256: 5c7a50c9e71c2f847282a5a31b03b3d0b76609bf302ae68dc927db20c2ca04e1
+related-work-review-sha256: c3ef6af176f1fbd0291f297aaacd6fa60e3bbdf57234aec6f9916c388e08d4b0
 cross-model-review: "codex-cli:gpt-6.2-astra"
 single-run-completable: true
 frontloaded-decisions: 9
 cheap-to-change-tags: 5
 contested-then-cleared: 5
 approved: true
-approved-by: "echo (agent), 2026-12-04 12:46 PST: author-approved after reading the convergence report (9 iterations; scope cut to Claude/Codex parity at 12:12, round-9 rollback fix accepted under the round-cap rule at 12:45; carrier excerpt added after tagging, no design change); no constitution or CODEOWNERS path touched"
+approved-by: "echo (agent), 2026-12-04 14:09 PST: author self-approval under spec-converge SKILL.md (the agent approves its own converged spec; this spec amends neither the constitution nor a CODEOWNERS path), after reading the updated convergence report; re-approved for the 14:07 follow-on (exit backstop code fix, seven fail-closed catch tags, ladder reason), Studio Turns ruling b03a0860"
 ---
 
 # Pre-tool guards for Antigravity and Gemini CLI sessions
@@ -301,7 +301,7 @@ A default-on security floor on two engines; no switched-off feature.
 - **fleet:** the same release, ungated. Claude and Codex already run these guards everywhere, so this is a missing floor on two engines, not a new behaviour whose fleet effect is unknown. The owner's standing rule for new engines (2026-12-01) is full Claude and Codex parity, live after tests, with no self-imposed phasing. The fleet signal is the adapter log and degradation reports (section 2.7), and the rollback is section 5.
 - **graduation criterion:** the four live cases (destructive command blocked, outside operation blocked, an `ask` operation not reaching the test server before approval, harmless command allowed) pass on both engines before merge and again on the released package within 7 days of publication (the re-run is the author's tracked follow-through <!-- tracked: CMT-2710 -->); no agy spawn refused for hooks on a healthy home and no Gemini launch refused in that window where the operator's settings leave hooks on. A miss reopens the change as a bug fix, not a rollback by default.
 - **dark-window:** none.
-- **ladder:** not applicable.
+- **ladder:** not applicable: default-on guard floor matching Claude and Codex, no switch (owner no-phasing rule 2026-12-01), rollback in section 5
 
 ## Related work
 

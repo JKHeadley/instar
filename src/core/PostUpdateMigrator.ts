@@ -25880,8 +25880,8 @@ function blockReason(kind) {
 
 function killGroup(child) {
   if (!child || !child.pid) return;
-  try { process.kill(-child.pid, 'SIGKILL'); } catch (e) {
-    try { child.kill('SIGKILL'); } catch (e2) { /* already gone */ }
+  try { process.kill(-child.pid, 'SIGKILL'); } catch (e) { /* @silent-fallback-ok — falls to killing the child alone on the next line; the verdict is decided by decode(), which denies a timed-out guard */
+    try { child.kill('SIGKILL'); } catch (e2) { /* @silent-fallback-ok — the child has already exited; the verdict is unaffected (a timeout is a deny) */ }
   }
 }
 
@@ -25940,7 +25940,7 @@ function finish(decision, reasonClass, reasonText, guidance) {
   killGroup(state.child);
   var logged = appendLog(decision, reasonClass);
   if (!logged && decision === 'deny') {
-    try { process.stderr.write('instar pre-tool guard blocked a call: ' + reasonClass + '\n'); } catch (e) { /* nothing */ }
+    try { process.stderr.write('instar pre-tool guard blocked a call: ' + reasonClass + '\n'); } catch (e) { /* @silent-fallback-ok — only the stderr note is lost; the deny verdict is still written on the next line */ }
   }
   writeVerdict(decision, decision === 'deny' ? shorten(reasonText || blockReason(reasonClass)) : '', guidance ? shorten(guidance) : '');
 }
@@ -25994,7 +25994,7 @@ function readConfiguredAgyServers() {
     var parsed = JSON.parse(text);
     var servers = parsed && parsed.mcpServers;
     return servers && typeof servers === 'object' && !Array.isArray(servers) ? Object.keys(servers) : [];
-  } catch (e) {
+  } catch (e) { // @silent-fallback-ok — an unreadable server list is empty, so every server-shaped call is refused as unconfigured-server
     return [];
   }
 }
@@ -26117,7 +26117,7 @@ function runChild(label, cmd, args, opts, budgetMs) {
     var child;
     try {
       child = mods.cp.spawn(cmd, args, { cwd: opts.cwd, env: opts.env, detached: true, stdio: ['pipe', 'pipe', 'pipe'] });
-    } catch (e) {
+    } catch (e) { // @silent-fallback-ok — reported as spawnError: for a guard, decode() turns it into a deny (adapter-error:guard-start); for the token helper it means no token, and the gate then decides
       resolve({ spawnError: true, ms: Date.now() - started });
       return;
     }
@@ -26176,7 +26176,7 @@ function decode(guardKind, r) {
     return { decision: 'deny', reasonClass: 'adapter-error:guard-output-undecodable' };
   }
   var parsed = null;
-  try { parsed = JSON.parse(trimmed); } catch (e) { parsed = null; }
+  try { parsed = JSON.parse(trimmed); } catch (e) { parsed = null; /* @silent-fallback-ok — unparseable gate output denies below (adapter-error:guard-output-undecodable) */ }
   if (parsed && parsed.decision === 'approve' && typeof parsed.additionalContext === 'string') {
     var ctx = parsed.additionalContext;
     for (var i = 0; i < GATE_OPENINGS.length; i++) {
@@ -26226,7 +26226,10 @@ process.on('exit', function () {
   var text = JSON.stringify({ decision: 'deny', reason: blockReason('exited-without-verdict') }) + '\n';
   try {
     if (mods.fs) mods.fs.writeSync(1, text); else process.stdout.write(text);
-  } catch (e) { /* nothing more can be done at exit */ }
+  } catch (e) {
+    // @silent-fallback-ok — the deny could not be written, so exit non-zero: Gemini's hook wrapper (|| exit 2) then blocks the call; on Antigravity a missing answer is the engine-decides residual the spec names (under-block)
+    process.exitCode = 2;
+  }
 });
 
 async function main() {
@@ -26246,7 +26249,7 @@ async function main() {
 
   var text = await readStdin();
   var payload = null;
-  try { payload = text === null ? null : JSON.parse(text); } catch (e) { payload = null; }
+  try { payload = text === null ? null : JSON.parse(text); } catch (e) { payload = null; /* @silent-fallback-ok — bad input fails closed on the next lines (failClosed bad-input) */ }
   if (!payload || typeof payload !== 'object') {
     state.projectDir = projectDirFor();
     failClosed('bad-input');
