@@ -1,0 +1,96 @@
+{
+  "ts": "2026-12-04T16:49:10.029Z",
+  "slug": "antigravity-parity-batch3",
+  "headCommit": "967c0f10ec9358711edc2a861c1ea23e2fb219dc",
+  "suggestedTier": 2,
+  "declaredTier": 2,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "new capability: new config key added"
+  ],
+  "belowFloor": false,
+  "files": 4,
+  "loc": 438,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "scripts/framework-name-ratchet-baseline.json",
+      "src/commands/reflect.ts",
+      "src/commands/route.ts",
+      "src/core/internalCommandProvider.ts"
+    ],
+    "addedLines": 388,
+    "deletedLines": 50
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "The reflect and route commands use the server internal-call engine chain through one new module, under a converged Tier 2 spec; unit-tested, no new route or config.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-04T16-47-43-365Z-antigravity-parity-batch3-4d49e502.json",
+      "hash": "3e63f918b91420d095a4d0f04343f1f4a9c6a42f",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/antigravity-parity-batch3.md",
+      "hash": "dcd5ddf9ccf5ab454b74440a52d6e9688b84b8da",
+      "stagedHash": "dcd5ddf9ccf5ab454b74440a52d6e9688b84b8da"
+    },
+    "spec": {
+      "path": "docs/specs/antigravity-parity-batch3.md",
+      "hash": "d08e15d2b76741adcc3f87ecb3a737f7ff4ec6eb",
+      "stagedHash": "d08e15d2b76741adcc3f87ecb3a737f7ff4ec6eb",
+      "staged": true,
+      "convergenceReport": {
+        "path": "docs/specs/reports/antigravity-parity-batch3-convergence.md",
+        "stagedHash": "8eb773909deb25af5ece453e4fef9b54f2edce5a"
+      }
+    },
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing"
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "scripts/framework-name-ratchet-baseline.json",
+        "added": 2,
+        "deleted": 2,
+        "baseBlob": "e6ab62f83e7ae5a0068e93cb26b32cf4f5123170",
+        "stagedBlob": "7efdf2b4240090308c76624d56a9964608bfeb74"
+      },
+      {
+        "path": "src/commands/reflect.ts",
+        "added": 54,
+        "deleted": 36,
+        "baseBlob": "78a8b04951a202a9d0d2dfdef97152dece3efcb8",
+        "stagedBlob": "2c75ba2c160588a44118fd088c3d5a6c3e1fec95"
+      },
+      {
+        "path": "src/commands/route.ts",
+        "added": 43,
+        "deleted": 12,
+        "baseBlob": "b33d66b59e40d8fe339f519045b57fa62396dc37",
+        "stagedBlob": "3aeb07ae2a5c0c1a0a46ea30a5528454f251ed8c"
+      },
+      {
+        "path": "src/core/internalCommandProvider.ts",
+        "added": 289,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "bcffa95d38c8f21da47bad755bc2dcd01e8d43fc"
+      }
+    ]
+  }
+}
