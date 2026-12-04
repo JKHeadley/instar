@@ -1,0 +1,18 @@
+{
+  "version": 2,
+  "slug": "agy-effects",
+  "sessionId": "unknown",
+  "timestamp": "2026-12-04T05:17:22.779Z",
+  "artifactPath": ".instar/local/agy-evidence/agy-effects.md",
+  "artifactSha256": "d7b4a395287f4d7fe70bf599861ced856c19260ea59891375d46ba1bb70c9d2e",
+  "coveredFiles": [
+    "tests/unit/antigravity-oneshot.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One test-only fixture change isolates an existing real semaphore from production holders.",
+  "eli16Path": ".instar/local/agy-evidence/agy-overview.md",
+  "sideEffectsPath": ".instar/local/agy-evidence/agy-effects.md",
+  "secondPass": "not-required",
+  "reviewerConcurred": true
+}
