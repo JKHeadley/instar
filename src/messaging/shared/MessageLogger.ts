@@ -11,8 +11,10 @@ import path from 'node:path';
 import { SafeFsExecutor } from '../../core/SafeFsExecutor.js';
 import { LogLineCounter } from './LogLineCounter.js';
 import type { MessageProvenance } from './MessageProvenance.js';
+import type { MessageReplyReference } from '../../core/types.js';
 
 export interface LogEntry {
+  replyTo?: MessageReplyReference;
   messageId: number | string;
   /** Channel identifier (topic ID for Telegram, chat JID for WhatsApp, etc.) */
   channelId: number | string | null;
@@ -42,6 +44,7 @@ export interface LogEntry {
 
 /** Legacy Telegram-specific log entry shape for backward compatibility */
 export interface TelegramLogEntry {
+  replyTo?: MessageReplyReference;
   messageId: number;
   topicId: number | null;
   text: string;

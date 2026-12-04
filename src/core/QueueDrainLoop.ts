@@ -46,6 +46,7 @@ export interface DrainMessage {
   messageId: string;
   payload: string;
   senderEnvelope: SenderEnvelope | null;
+  readTelegramReplyAdmission?: () => SenderEnvelope['telegramReplyAdmission'];
   topicMetadata: unknown;
   enqueueSeq: number;
   enqueuedAt?: string;
@@ -67,6 +68,7 @@ export interface DrainMessage {
 export interface DrainHandover {
   commitReceipt(): boolean;
   stopRecheck(): boolean;
+  readSenderEnvelope?(): SenderEnvelope | null;
 }
 
 export type DrainDispatchResult =
@@ -113,6 +115,9 @@ export interface QueueDrainLoopDeps {
   isStopped(sessionKey: string): boolean;
   /** The §3.1 dispatch seam (via:'drain'). Bounded by dispatchDeadlineMs here. */
   dispatchInbound(msg: DrainMessage, handover: DrainHandover): Promise<DrainDispatchResult>;
+  reconcileTelegramReply?(
+    row: PendingInboundRow, sender: SenderEnvelope,
+  ): SenderEnvelope['telegramReplyAdmission'];
   /** maxAttempts escape hatch — ONE forced re-place bypassing hold/deliver
    *  verdicts (§3.3). Resolves true when the re-place succeeded, false on a
    *  non-terminal failure (→ attempts-exhausted), or the DISTINCT `'rejected'`
@@ -886,6 +891,13 @@ export class QueueDrainLoop {
     await this.dispatchClaimed(row, claimed, senderEnvelope, topicMetadata, summary, false);
   }
 
+  narrowTelegramReplyAdmission(
+    topicId: number, messageId: number, payload: string, userId: SenderEnvelope['userId'],
+    admission: NonNullable<SenderEnvelope['telegramReplyAdmission']>,
+  ): void {
+    this.d.store.narrowTelegramReplyAdmission(String(topicId), `tg-${messageId}`, payload, userId, admission);
+  }
+
   /** Dispatch a claimed row and settle it. `final` (the forced re-place's one
    *  local attempt): a retryable failure terminals attempts-exhausted instead
    *  of releasing, so the escape hatch stays bounded. */
@@ -902,6 +914,7 @@ export class QueueDrainLoop {
     const handover: DrainHandover = {
       commitReceipt: () => this.d.store.writeReceiptIfClaimed(row.enqueue_seq, row.session_key, row.message_id, new Date(this.d.now()).toISOString()),
       stopRecheck: () => this.d.isStopped(row.session_key),
+      readSenderEnvelope: () => this.currentSenderEnvelope(row, senderEnvelope),
     };
 
     // Per-dispatch deadline (§3.4 round-3) — deadline-exceeded = failed attempt.
@@ -974,12 +987,34 @@ export class QueueDrainLoop {
     }
   }
 
+  private currentSenderEnvelope(row: PendingInboundRow, previous: SenderEnvelope | null): SenderEnvelope | null {
+    // Unchanged senders have no optional context to narrow.
+    if (!previous?.telegramReplyAdmission) return previous;
+    const { telegramReplyAdmission: prior, ...identity } = previous;
+    const fallbackSender = prior.replyTo === null ? previous : identity;
+    try {
+      const latest = this.d.store.getRow(row.enqueue_seq);
+      if (!latest?.sender_envelope) return fallbackSender;
+      const sender = JSON.parse(latest.sender_envelope) as SenderEnvelope;
+      if (!sender.telegramReplyAdmission || !this.d.reconcileTelegramReply) return sender;
+      const reply = this.d.reconcileTelegramReply(latest, sender);
+      const { telegramReplyAdmission: _prior, ...identity } = sender;
+      return reply ? { ...identity, telegramReplyAdmission: reply } : identity;
+    } catch {
+      // @silent-fallback-ok: preserve the sender and omit unproved reply context.
+      return fallbackSender;
+    }
+  }
+
   private toMsg(row: PendingInboundRow, senderEnvelope: SenderEnvelope | null, topicMetadata: unknown): DrainMessage {
     return {
       sessionKey: row.session_key,
       messageId: row.message_id,
       payload: row.payload as string,
-      senderEnvelope,
+      senderEnvelope: this.currentSenderEnvelope(row, senderEnvelope),
+      ...(senderEnvelope?.telegramReplyAdmission ? {
+        readTelegramReplyAdmission: () => this.currentSenderEnvelope(row, senderEnvelope)?.telegramReplyAdmission,
+      } : {}),
       topicMetadata,
       enqueueSeq: row.enqueue_seq,
       enqueuedAt: row.enqueued_at,

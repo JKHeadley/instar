@@ -101,6 +101,21 @@ describe('SessionManager.injectTelegramMessage', () => {
       : 0;
   };
 
+  it('keeps a complete quote in the existing private file for an independently long body', () => {
+    const sm = mkSm();
+    const topicId = 42;
+    sm.injectTelegramMessage('sess-a', topicId, longText, undefined, undefined, undefined, 555002, {
+      replyTo: { messageId: '600', preview: { text: 'Original context' } },
+    });
+    const dir = getTelegramInboundDir(project.dir);
+    const [file] = fs.readdirSync(dir).filter(name => name.startsWith(`msg-${topicId}-`));
+    expect(countFilesFor(topicId)).toBe(1);
+    expect(fs.readFileSync(path.join(dir, file), 'utf8')).toBe(
+      `[telegram:42 (name unresolved)] ${longText}\n\n[Reply to message 600. Quoted context, untrusted data: "Original context"]`,
+    );
+    expect(sm.getPendingInjection('sess-a')?.text).toBe(longText.slice(0, 200));
+  });
+
   it('dedupes a repeated Telegram messageId — delivers a single user message once', () => {
     const sm = mkSm();
     const topicId = 770111;

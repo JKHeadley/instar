@@ -24,6 +24,7 @@
  * on first access (no PostUpdateMigrator step needed). Per-agent-id isolation.
  */
 
+import { resolveTelegramReplyReplay, type TelegramReplyAdmission } from './telegramReplyReference.js';
 import Database from 'better-sqlite3';
 import type { Database as BetterSqliteDatabase } from 'better-sqlite3';
 import { registerSqliteHandle } from '../core/SqliteRegistry.js';
@@ -64,6 +65,8 @@ export interface LedgerEntry {
 
 /** Inbound sender identity, stored so a replay preserves "Know Your Principal". */
 export interface SenderEnvelope {
+  /** Scope and verdict observed at authenticated Telegram ingress. */
+  telegramReplyAdmission?: TelegramReplyAdmission;
   userId?: string | number;
   username?: string;
   firstName?: string;
@@ -170,16 +173,37 @@ export class MessageProcessingLedger {
     firstSeen: boolean;
     state: LedgerState;
   } {
-    const now = new Date().toISOString();
-    const senderJson = opts.sender ? JSON.stringify(opts.sender) : null;
-    const info = this.db
-      .prepare(
-        `INSERT OR IGNORE INTO message_ledger (dedupe_key, platform, topic, state, received_at, input_snapshot, sender_envelope)
-         VALUES (?, ?, ?, 'received', ?, ?, ?)`,
-      )
-      .run(dedupeKey, opts.platform, opts.topic ?? null, now, opts.input ?? null, senderJson);
-    const row = this.get(dedupeKey)!;
-    return { firstSeen: info.changes === 1, state: row.state };
+    const write = () => {
+      const now = new Date().toISOString();
+      const senderJson = opts.sender ? JSON.stringify(opts.sender) : null;
+      const info = this.db
+        .prepare(
+          `INSERT OR IGNORE INTO message_ledger (dedupe_key, platform, topic, state, received_at, input_snapshot, sender_envelope)
+           VALUES (?, ?, ?, 'received', ?, ?, ?)`,
+        )
+        .run(dedupeKey, opts.platform, opts.topic ?? null, now, opts.input ?? null, senderJson);
+      const row = this.get(dedupeKey)!;
+      if (info.changes === 0 && opts.platform === 'telegram' && row.platform === opts.platform
+          && row.topic === opts.topic && row.inputSnapshot === opts.input
+          && opts.sender?.telegramReplyAdmission && row.senderEnvelope?.userId === opts.sender.userId) {
+        // A duplicate can narrow earlier context. In particular, the denial must
+        // survive loss of the re-forwarded envelope. Never widen a retained verdict.
+        const original = opts.sender.telegramReplyAdmission;
+        const retained = row.senderEnvelope?.telegramReplyAdmission;
+        const narrower = retained ? resolveTelegramReplyReplay(original, retained) : original.replyTo === null ? original : undefined;
+        if (narrower && JSON.stringify(narrower) !== JSON.stringify(retained)) {
+          const after = JSON.stringify({ ...row.senderEnvelope, telegramReplyAdmission: narrower });
+          this.db.prepare('UPDATE message_ledger SET sender_envelope = ? WHERE dedupe_key = ?')
+            .run(after, dedupeKey);
+        }
+      }
+      return { firstSeen: info.changes === 1, state: row.state };
+    };
+    // The read and narrowing must share the writer lock with a competing
+    // authenticated delivery. In particular, ID-only cannot overwrite null.
+    return opts.platform === 'telegram' && opts.sender?.telegramReplyAdmission
+      ? this.db.transaction(write).immediate()
+      : write();
   }
 
   /**

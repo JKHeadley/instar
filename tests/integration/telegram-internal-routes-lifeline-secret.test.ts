@@ -15,7 +15,7 @@
  *   - callbacks: the same tap delivered twice has one effect, also across a
  *     server restart, also when the first delivery was refused.
  */
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import express from 'express';
 import request from 'supertest';
 import fs from 'node:fs';
@@ -23,6 +23,7 @@ import path from 'node:path';
 import os from 'node:os';
 import { createRoutes } from '../../src/server/routes.js';
 import type { RouteContext } from '../../src/server/routes.js';
+import { ProfileProposalRequests } from '../../src/core/ProfileProposalRequests.js';
 import { ProcessIntegrity } from '../../src/core/ProcessIntegrity.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 import {
@@ -34,15 +35,17 @@ import {
 import { LIFELINE_INGRESS_STATE_RELPATH } from '../../src/server/LifelineIngressGuard.js';
 import { readLifelineRestartSignal } from '../../src/core/version-skew.js';
 import { MessageProcessingLedger } from '../../src/messaging/MessageProcessingLedger.js';
+import { dedupeKeyFor } from '../../src/messaging/ingressDedup.js';
+import { formatTelegramReplyContext, type TelegramReplyAdmission } from '../../src/messaging/telegramReplyReference.js';
 
 const AUTH_TOKEN = 'test-auth-token-lifeline-secret';
 const SERVER_VERSION = '1.3.500';
 const OPERATOR_ID = 777001;
 
 interface Effects {
-  topicMessages: Array<{ fromUserId: unknown; text: string; userId?: unknown; firstName?: unknown; username?: unknown; senderUnverified?: unknown; replyToMessageId?: unknown }>;
-  inboundLog: Array<{ telegramUserId?: unknown; fromUser?: unknown }>;
-  a2aHook: Array<{ senderIsBot?: unknown; senderBotId?: unknown }>;
+  topicMessages: Array<{ fromUserId: unknown; text: string; userId?: unknown; firstName?: unknown; username?: unknown; senderUnverified?: unknown; replyToMessageId?: unknown; replyTo?: import('../../src/core/types.js').MessageReplyReference }>;
+  inboundLog: Array<{ telegramUserId?: unknown; fromUser?: unknown; replyTo?: unknown }>;
+  a2aHook: Array<{ text?: string; senderIsBot?: unknown; senderBotId?: unknown }>;
   inboundLogged: number;
   authorizedSenderChecks: unknown[];
   operatorBinds: Array<{ topicId: number; uid: string }>;
@@ -65,14 +68,15 @@ function makeContext(stateDir: string, effects: Effects, extra: Record<string, u
     state: { getJobState: () => null, getSession: () => null, queryEvents: () => [] } as never,
     scheduler: null,
     telegram: {
-      onTopicMessage: (m: { content: string; userId?: unknown; metadata?: Record<string, unknown> }) => {
+      onTopicMessage: (m: { content: string; userId?: unknown; metadata?: Record<string, unknown>; replyTo?: import('../../src/core/types.js').MessageReplyReference }) => {
         effects.topicMessages.push({
           fromUserId: m.metadata?.telegramUserId, text: m.content, userId: m.userId,
-          firstName: m.metadata?.firstName, username: m.metadata?.username, senderUnverified: m.metadata?.senderUnverified, replyToMessageId: m.metadata?.replyToMessageId,
+          firstName: m.metadata?.firstName, username: m.metadata?.username, senderUnverified: m.metadata?.senderUnverified, replyToMessageId: m.metadata?.replyToMessageId, ...(m.replyTo ? { replyTo: m.replyTo } : {}),
         });
       },
       logInboundMessage: (row: { telegramUserId?: unknown; fromUser?: unknown }) => { effects.inboundLogged++; effects.inboundLog.push(row); },
-      dispatchAgentMessageHook: async (a: { senderIsBot?: unknown; senderBotId?: unknown }) => { effects.a2aHook.push(a); return false; },
+      dispatchAgentMessageHook: async (a: { text?: string; senderIsBot?: unknown; senderBotId?: unknown }) => { effects.a2aHook.push(a); return false; },
+      matchesStopSource: (chatId: number, topicId: number) => chatId === -1004242 && topicId === 4242,
       isAuthorizedSender: (id: unknown) => { effects.authorizedSenderChecks.push(id); return true; },
       handleForwardedCallback: async (q: { id: string; data: string; from: { id: unknown } }) => {
         effects.callbacks.push({ id: q.id, data: q.data, fromId: q.from.id });
@@ -137,19 +141,111 @@ describe('internal Telegram routes — lifeline ingress secret', () => {
     return r.send({ callbackQueryId: opts.id ?? 'cbq-1', data: 'approve:abc', fromUserId: OPERATOR_ID, messageId: 55, chatId: -100 });
   };
 
-  it('carries a native reply ID only from the verified lifeline, never from a bearer-only assertion', async () => {
+  it('carries a native reply ID and preview only on an authenticated same-group forward', async () => {
     const app = boot();
-    const post = (verified: boolean, messageId: number, replyToMessageId: unknown) => {
+    const replyTo = { messageId: '9000', preview: { author: 'Luna', text: 'Listing draft' } };
+    const post = (verified: boolean, messageId: number, replyToMessageId: unknown, sourceChatId = -1004242, displayReply: unknown = replyTo) => {
       let req = request(app).post('/internal/telegram-forward').set('Authorization', `Bearer ${AUTH_TOKEN}`);
       if (verified) req = req.set(LIFELINE_SECRET_HEADER, secret());
-      return req.send({ topicId: 4242, text: 'yes', fromUserId: OPERATOR_ID, messageId, replyToMessageId, lifelineVersion: SERVER_VERSION });
+      return req.send({
+        topicId: 4242, text: 'yes', fromUserId: OPERATOR_ID, messageId, replyToMessageId, replyTo: displayReply,
+        sourceChatId, lifelineVersion: SERVER_VERSION,
+      });
     };
     expect((await post(true, 9010, 9000)).status).toBe(200);
     expect(effects.topicMessages.at(-1)?.replyToMessageId).toBe(9000);
-    expect((await post(false, 9011, 9000)).status).toBe(200);
+    expect(effects.topicMessages.at(-1)).toMatchObject({ text: 'yes', replyTo });
+    expect(effects.inboundLog.at(-1)?.replyTo).toEqual({ messageId: '9000' });
+
+    expect((await post(true, 9011, 9000, -1009999)).status).toBe(200);
+    expect(effects.topicMessages.at(-1)?.replyTo).toBeUndefined();
+    expect((await post(false, 9012, 9000)).status).toBe(200);
     expect(effects.topicMessages.at(-1)?.replyToMessageId).toBeUndefined();
-    expect((await post(true, 9012, '9000')).status).toBe(200);
+    expect(effects.topicMessages.at(-1)?.replyTo).toBeUndefined();
+    expect(effects.inboundLog.at(-1)?.replyTo).toBeUndefined();
+    expect((await post(true, 9013, '9000', -1004242, null)).status).toBe(200);
+    expect(effects.topicMessages.at(-1)?.replyTo).toBeUndefined();
+    expect(effects.inboundLog.at(-1)?.replyTo).toBeUndefined();
+    expect((await post(true, 9014, undefined)).status).toBe(200);
+    expect(effects.topicMessages.at(-1)?.replyTo).toEqual(replyTo);
     expect(effects.topicMessages.at(-1)?.replyToMessageId).toBeUndefined();
+    expect((await post(true, 9015, 4242, -1004242, { messageId: '4242' })).status).toBe(200);
+    expect(effects.topicMessages.at(-1)?.replyTo).toBeUndefined();
+    expect((await post(true, 9016, 9000, -1004242, { messageId: 9000 })).status).toBe(200);
+    expect(effects.topicMessages.at(-1)).toMatchObject({ text: 'yes' });
+    expect(effects.topicMessages.at(-1)?.replyTo).toBeUndefined();
+  });
+
+  it('uses the original delivery path for a dropped injection without a bound receipt', async () => {
+    const app = boot();
+    const replyTo = { messageId: '9000', preview: { author: 'Luna', text: '/stop' } };
+    const res = await request(app).post('/internal/telegram-forward')
+      .set('Authorization', `Bearer ${AUTH_TOKEN}`)
+      .set(LIFELINE_SECRET_HEADER, secret())
+      .set(LIFELINE_INGRESS_CALLER_HEADER, LIFELINE_INGRESS_CALLER_SERVER_SELF)
+      .send({ topicId: 4242, text: 'Please clarify', recoveredReplyTo: replyTo });
+    expect(res.status).toBe(200);
+    expect(effects.topicMessages.at(-1)).toMatchObject({ text: 'Please clarify' });
+    expect(effects.topicMessages.at(-1)?.replyTo).toBeUndefined();
+    expect(effects.topicMessages.at(-1)?.replyToMessageId).toBeUndefined();
+  });
+
+  const priorReply = { messageId: '9000', preview: { author: 'Luna', text: 'yes' } };
+  const priorAdmission: TelegramReplyAdmission = { sourceChatId: -1004242, topicId: 4242, replyTo: priorReply };
+  it.each([
+    { name: 'verified denial beats the retained preview', verdict: { replyTo: null }, retained: priorAdmission, expected: '' },
+    { name: 'verified ID-only beats the retained preview', verdict: { replyTo: { messageId: '9000' } }, retained: priorAdmission, expected: '[Reply to message 9000. Preview unavailable.]' },
+    { name: 'legacy forward cannot expand a retained positive verdict', verdict: {}, retained: priorAdmission, expected: '' },
+    { name: 'legacy confirmation target alone is not admitted', verdict: {}, retained: undefined, expected: '' },
+    { name: 'a durable denial survives loss of the original envelope', verdict: {}, retained: { ...priorAdmission, replyTo: null }, expected: '' },
+  ])('delivers exactly once on replay: $name', async ({ verdict, retained, expected }) => {
+    const ledger = MessageProcessingLedger.openMemory();
+    const messageId = 9017;
+    const current = 'What does this mean?';
+    const key = dedupeKeyFor('telegram', 4242, messageId);
+    try {
+      ledger.record(key, {
+        platform: 'telegram', topic: '4242', input: current,
+        sender: { userId: OPERATOR_ID, ...(retained ? { telegramReplyAdmission: retained } : {}) },
+      });
+      const ctx = makeContext(stateDir, effects);
+      ctx.messageLedger = ledger;
+      ctx.currentInboundByTopic = new Map();
+      const proposals = new ProfileProposalRequests();
+      const proposal = proposals.begin('4242', '4242', { framework: 'codex-cli' }, 'Switch framework?', 'epoch-1');
+      if (!proposal.ok) throw new Error(proposal.reason);
+      proposals.complete('4242', proposal.request.id, proposal.attemptId, 9000);
+      const apply = vi.fn(async () => ({ ok: true as const, reply: 'Saved' }));
+      const telegram = ctx.telegram!;
+      const capture = telegram.onTopicMessage!;
+      telegram.onTopicMessage = async message => {
+        await proposals.reply('4242', {
+          text: message.content, messageId,
+          replyTo: Number(message.metadata?.replyToMessageId), forwarded: message.metadata?.forwarded === true,
+        }, apply);
+        await capture(message);
+      };
+      const app = express();
+      app.use(express.json());
+      app.use(createRoutes(ctx));
+      const send = () => request(app).post('/internal/telegram-forward')
+        .set('Authorization', `Bearer ${AUTH_TOKEN}`).set(LIFELINE_SECRET_HEADER, secret()).send({
+          topicId: 4242, sourceChatId: -1004242, text: current, fromUserId: OPERATOR_ID,
+          messageId, replyToMessageId: 9000, lifelineVersion: SERVER_VERSION, ...verdict,
+        });
+      expect((await send()).body).toMatchObject({ ok: true, forwarded: true });
+      expect((await send()).body).toMatchObject({ ok: true, deduped: true });
+      expect(effects.topicMessages).toHaveLength(1);
+      const [delivered] = effects.topicMessages;
+      expect(delivered.text).toBe(current);
+      expect(effects.a2aHook.map(event => event.text)).toEqual([current]);
+      expect(apply).not.toHaveBeenCalled();
+      expect(proposals.get('4242', proposal.request.id)).not.toBeNull();
+      expect(delivered.replyTo ? formatTelegramReplyContext(delivered.replyTo) : '').toBe(expected);
+      expect(ledger.get(key)?.state).toBe('processing');
+    } finally {
+      ledger.close();
+    }
   });
 
   describe('observe (fleet default)', () => {

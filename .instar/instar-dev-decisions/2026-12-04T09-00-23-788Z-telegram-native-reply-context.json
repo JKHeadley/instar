@@ -1,0 +1,177 @@
+{
+  "ts": "2026-12-04T09:00:23.788Z",
+  "slug": "telegram-native-reply-context",
+  "headCommit": "967c0f10ec9358711edc2a861c1ea23e2fb219dc",
+  "suggestedTier": 2,
+  "declaredTier": 2,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "safety-invariant proximity: src/messaging/TelegramAdapter.ts matches Telegram adapter",
+    "new capability: new config key added"
+  ],
+  "belowFloor": false,
+  "files": 14,
+  "loc": 728,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/server.ts",
+      "src/core/PendingInboundStore.ts",
+      "src/core/QueueDrainLoop.ts",
+      "src/core/SessionManager.ts",
+      "src/core/SessionRouter.ts",
+      "src/core/types.ts",
+      "src/data/awareness/telegram-native-reply-context.md",
+      "src/lifeline/MessageQueue.ts",
+      "src/lifeline/TelegramLifeline.ts",
+      "src/messaging/MessageProcessingLedger.ts",
+      "src/messaging/TelegramAdapter.ts",
+      "src/messaging/shared/MessageLogger.ts",
+      "src/messaging/telegramReplyReference.ts",
+      "src/server/routes.ts"
+    ],
+    "addedLines": 672,
+    "deletedLines": 56
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Telegram ingress, credential screening and durable replay change.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-04T08-58-22-704Z-telegram-native-reply-context-67760a37.json",
+      "hash": "5d6cea033fa27da38a56735f5600e4eaaaad83da",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/telegram-native-reply-context.md",
+      "hash": "36eeb1e40ac5c5ead51cf50c02ea76d4306a0b03",
+      "stagedHash": "36eeb1e40ac5c5ead51cf50c02ea76d4306a0b03"
+    },
+    "spec": {
+      "path": "docs/specs/telegram-native-reply-context.md",
+      "hash": "cf79c677c00f95e540bcba863751f51eb0701b3a",
+      "stagedHash": "cf79c677c00f95e540bcba863751f51eb0701b3a",
+      "staged": true,
+      "convergenceReport": {
+        "path": "docs/specs/reports/telegram-native-reply-context-convergence.md",
+        "stagedHash": "5b229d2f92c49f2c17202dac53a83dcff6077aa9"
+      }
+    },
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing"
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/commands/server.ts",
+        "added": 147,
+        "deleted": 21,
+        "baseBlob": "1954373eaa49d83601256be61083f5a96a17a13e",
+        "stagedBlob": "9fa3d8ad77141916b3626cd6042090445d12a63b"
+      },
+      {
+        "path": "src/core/PendingInboundStore.ts",
+        "added": 38,
+        "deleted": 3,
+        "baseBlob": "eae6c3a3c87e98ce9f9badf9750e9e850c9188c8",
+        "stagedBlob": "7ac314d3968f513df149bb4dd48dc18e28d14186"
+      },
+      {
+        "path": "src/core/QueueDrainLoop.ts",
+        "added": 36,
+        "deleted": 1,
+        "baseBlob": "45901448018dc94818bd96840d6ebed36544e2f0",
+        "stagedBlob": "496f58d57446d0dacc3ec458429a5e7e3213ddd5"
+      },
+      {
+        "path": "src/core/SessionManager.ts",
+        "added": 13,
+        "deleted": 7,
+        "baseBlob": "d6bcdf36a8abc135bfe3a1f9b85146dad4cae9da",
+        "stagedBlob": "6197ff36b4efebbd48544132f9af097bae8e84a4"
+      },
+      {
+        "path": "src/core/SessionRouter.ts",
+        "added": 41,
+        "deleted": 2,
+        "baseBlob": "0db512fb438f60f2e5cef71e0a708154e2f3c8ea",
+        "stagedBlob": "e970169018d74c845847ab5ce993c9ad2b07390e"
+      },
+      {
+        "path": "src/core/types.ts",
+        "added": 8,
+        "deleted": 0,
+        "baseBlob": "a044fde58717ca540f09cfb0dfaacf694c53030f",
+        "stagedBlob": "72c4cefec13bf2d1c5a38c234f4519b34e533614"
+      },
+      {
+        "path": "src/data/awareness/telegram-native-reply-context.md",
+        "added": 5,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "7c512fad897b3a8a469a83a1b1b6c04304a1695e"
+      },
+      {
+        "path": "src/lifeline/MessageQueue.ts",
+        "added": 4,
+        "deleted": 0,
+        "baseBlob": "590b58d9799e3e204955fd0f4afc05ad62680b66",
+        "stagedBlob": "682fce6b8769172c5af163d3ffdb282f34f9f5e4"
+      },
+      {
+        "path": "src/lifeline/TelegramLifeline.ts",
+        "added": 46,
+        "deleted": 5,
+        "baseBlob": "efc0e1cc727e7d5bbb9ffb80097cf3478de555ba",
+        "stagedBlob": "e5473791809b4cc21d48c232daf6fafd1b528a81"
+      },
+      {
+        "path": "src/messaging/MessageProcessingLedger.ts",
+        "added": 34,
+        "deleted": 10,
+        "baseBlob": "277920b525acc88ad8eb5e9de3953762382a3aad",
+        "stagedBlob": "2ca0104d76664e3a44df76d8285dbf0a08d53a7e"
+      },
+      {
+        "path": "src/messaging/TelegramAdapter.ts",
+        "added": 34,
+        "deleted": 5,
+        "baseBlob": "462fe444fe996c8d93f0423afb471a6d9c232796",
+        "stagedBlob": "9b900de60d2a260e726787b042d1041a66eecde2"
+      },
+      {
+        "path": "src/messaging/shared/MessageLogger.ts",
+        "added": 3,
+        "deleted": 0,
+        "baseBlob": "7f53798663221b996e87d2bb334f143884d2dc12",
+        "stagedBlob": "ab685504449da9f9d0a727a4bfcc416170d20a1a"
+      },
+      {
+        "path": "src/messaging/telegramReplyReference.ts",
+        "added": 180,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "729310482c2347a1a191a10006ce8d0fccef3e00"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 83,
+        "deleted": 2,
+        "baseBlob": "54e131dea15dfc28a099e0b9da80c0a62cf54932",
+        "stagedBlob": "90ecdb1b02a0c255990202cc5f4fd34d7c9f3e37"
+      }
+    ]
+  }
+}

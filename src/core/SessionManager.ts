@@ -117,7 +117,8 @@ import type { InputDetector } from '../monitoring/PromptGate.js';
 import { toPaneTailLines, type PermissionPromptAutoResolver, RESOLVER_PREGATE_RE } from '../monitoring/PermissionPromptAutoResolver.js';
 
 const execFileAsync = promisify(execFile);
-import type { Session, SessionManagerConfig, SessionStatus, ModelTier } from './types.js';
+import type { Session, SessionManagerConfig, SessionStatus, ModelTier, MessageReplyReference } from './types.js';
+import { formatTelegramReplyContext, TELEGRAM_INLINE_INPUT_LIMIT } from '../messaging/telegramReplyReference.js';
 import type { IntelligenceFramework } from './intelligenceProviderFactory.js';
 import {
   resolveBaselineServers,
@@ -11239,6 +11240,7 @@ rm()  { "${shimRunner}" rm  "$@"; }
        * name the signing agent and the account that carried the message.
        */
       signedByAgent?: string;
+      replyTo?: MessageReplyReference;
     },
   ): boolean {
     // Structural dedup at the delivery chokepoint: a given Telegram messageId
@@ -11272,8 +11274,6 @@ rm()  { "${shimRunner}" rm  "$@"; }
     // Track this injection for response verification.
     // If the session dies before the agent replies, the monitor loop will detect it.
     this.pendingInjections.set(tmuxSession, { topicId, injectedAt: Date.now(), text: text.slice(0, 200) });
-
-    const FILE_THRESHOLD = 500;
 
     // Transform [image:path] tags into explicit read instructions.
     // Claude Code can natively view images via the Read tool, but only
@@ -11309,8 +11309,12 @@ rm()  { "${shimRunner}" rm  "$@"; }
     const topicTag = buildInjectionTag(topicId, safeTopic, safeName, telegramUserId, opts?.reDelivered, opts?.signedByAgent);
     const taggedText = `${topicTag} ${transformed}`;
 
-    if (taggedText.length <= FILE_THRESHOLD) {
-      return this.injectMessage(tmuxSession, taggedText) !== false;
+    const replyTo = opts?.replyTo;
+    if (taggedText.length <= TELEGRAM_INLINE_INPUT_LIMIT) {
+      const context = replyTo
+        ? formatTelegramReplyContext(replyTo, TELEGRAM_INLINE_INPUT_LIMIT - taggedText.length - 2)
+        : '';
+      return this.injectMessage(tmuxSession, context ? `${taggedText}\n\n${context}` : taggedText) !== false;
     }
 
     // Write full message to a project-local inbound file readable by sandboxed agents.
@@ -11318,7 +11322,8 @@ rm()  { "${shimRunner}" rm  "$@"; }
     const tmpDir = ensurePrivateDir(getTelegramInboundDir(this.config.projectDir));
     const filename = `msg-${topicId}-${Date.now()}-${randomUUID().slice(0, 8)}.txt`;
     const filepath = path.join(tmpDir, filename);
-    fs.writeFileSync(filepath, taggedText);
+    const context = replyTo ? formatTelegramReplyContext(replyTo) : '';
+    fs.writeFileSync(filepath, context ? `${taggedText}\n\n${context}` : taggedText);
     this.registerMemoryInboundFile(`telegram:${topicId}`, filepath);
 
     // The session sees ONLY this line until it opens the file, so the marker has
@@ -11327,7 +11332,8 @@ rm()  { "${shimRunner}" rm  "$@"; }
     // falsy flag returns `[telegram:N]`, byte-identical to the previous literal.
     const refTag = buildInjectionTag(topicId, safeTopic, undefined, undefined, opts?.reDelivered, opts?.signedByAgent);
     const ref = `${refTag} [Long message saved to ${filepath} — read it to see the full message]`;
-    return this.injectMessage(tmuxSession, ref) !== false;
+    const targetNote = context && replyTo ? `[Reply to message ${replyTo.messageId}.]` : '';
+    return this.injectMessage(tmuxSession, targetNote ? `${ref} ${targetNote}` : ref) !== false;
   }
 
   /**

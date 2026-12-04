@@ -25,6 +25,10 @@ import { PAIRING_OUTCOME_PRODUCER } from '../core/PairingOutcomeText.js';
 import { recoveryPoolHealth } from '../recovery/RecoveryPoolHealth.js';
 import { normalizeForwardedInbound, telegramDownloadDirs } from './forwardedInboundMedia.js';
 import { historyTextFor } from '../core/inboundMedia.js';
+import {
+  formatTelegramReplyContext, TELEGRAM_INLINE_INPUT_LIMIT, isTelegramReplyTopicRoot, readTelegramReplyAdmission, resolveTelegramReplyReplay, telegramReplyFromWire,
+  type TelegramReplyAdmission,
+} from '../messaging/telegramReplyReference.js';
 import { buildTelegramSessionText } from '../core/platformMediaForSession.js';
 import { FollowMeCompletionWatcher, type FollowMeCompletionSnapshot } from '../core/FollowMeCompletionWatcher.js';
 import { recordPostCompact } from '../monitoring/PostCompactStore.js';
@@ -32369,6 +32373,17 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
   // The agent's own configured keys, matched by exact value (only a hash and a short prefix are kept).
   // Rebuilt at most once a minute, so a changed token is the one matched.
   let ownKeys: { at: number; matcher: OwnCredentialMatcher } | null = null;
+  // Reply context is optional and must fail closed if the live credential
+  // inventory cannot be read. Do not reuse the current-message mask's cache.
+  const replyPreviewCredentials = (): OwnCredentialMatcher | undefined => {
+    try {
+      const liveToken = ctx.liveConfig?.get<string | undefined>('authToken', undefined);
+      const tg = ctx.config.messaging?.find(m => m.type === 'telegram')?.config as { token?: string } | undefined;
+      const sl = ctx.config.messaging?.find(m => m.type === 'slack')?.config as { botToken?: string; appToken?: string } | undefined;
+      const values = [ctx.config.authToken, liveToken, tg?.token, sl?.botToken, sl?.appToken, (ctx.config.tunnel as { token?: string } | undefined)?.token];
+      return values.every(value => value == null || typeof value === 'string') ? new OwnCredentialMatcher(values) : undefined;
+    } catch { return undefined; } // @silent-fallback-ok: the reply ID can still travel without a quote.
+  };
   const ownCredentials = (): OwnCredentialMatcher => {
     const now = Date.now();
     if (ownKeys && now - ownKeys.at < 60_000) return ownKeys.matcher;
@@ -32468,6 +32483,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
   };
   // The server's own polling path (no lifeline poll owner) masks through the same object.
   if (ctx.telegram) {
+    ctx.telegram.replyPreviewCredentials = replyPreviewCredentials;
     ctx.telegram.inboundCredentialMasker = ({ text: inText, topicId, messageId, fromId, notFromThePerson }) => {
       const r = inboundCredentialNotice.mask(inText, { channel: 'telegram', senderId: null });
       if (!r.removed) return null;
@@ -33287,6 +33303,24 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
     // authenticated sender. Downstream already treats "no sender id" as "no
     // first-party identity".
     const senderUntrusted = !ingressDecision.senderTrusted;
+    const replySourceChatId = req.body.sourceChatId;
+    const matchesReplySource = (chat: number, topic: number): boolean =>
+      ctx.telegram?.matchesStopSource?.(chat, topic) === true;
+    const verifiedReplySource = !trust && ingressDecision.verified && !senderUntrusted
+      && req.headers[LIFELINE_INGRESS_CALLER_HEADER] !== LIFELINE_INGRESS_CALLER_SERVER_SELF
+      && Number.isSafeInteger(replySourceChatId) && matchesReplySource(replySourceChatId, Number(topicId));
+    let telegramReplyAdmission: TelegramReplyAdmission | undefined;
+    if (verifiedReplySource && Object.hasOwn(req.body, 'replyTo')) {
+      const replyTo = telegramReplyFromWire(req.body.replyTo, replyPreviewCredentials());
+      telegramReplyAdmission = {
+        sourceChatId: replySourceChatId,
+        topicId: Number(topicId),
+        ...(typeof messageId === 'number' && Number.isSafeInteger(messageId) ? { receiptMessageId: messageId } : {}),
+        ...(Number.isSafeInteger(req.body.updateId) ? { updateId: req.body.updateId as number } : {}),
+        replyTo: replyTo && !isTelegramReplyTopicRoot(replyTo.messageId, Number(topicId)) ? replyTo : null,
+      };
+    }
+    let replyTo = telegramReplyAdmission?.replyTo ?? undefined;
     if (senderUntrusted) {
       fromUserId = undefined;
       fromUsername = undefined;
@@ -33545,8 +33579,24 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
     // Only log if we have a real Telegram messageId — re-deliveries from
     // injectionDropped don't have one and the original was already logged.
     if (ctx.telegram && messageId) {
+      let historyReply = replyTo;
+      if (historyReply && ctx.messageLedger && verifiedReplySource) {
+        try {
+          const key = dedupeKeyFor('telegram', topicId, req.body.updateId ?? messageId);
+          const row = ctx.messageLedger.get(key);
+          if (row) {
+            const retained = row.inputSnapshot === text && row.senderEnvelope?.userId === fromUserId
+              ? readTelegramReplyAdmission(row.senderEnvelope?.telegramReplyAdmission, Number(topicId), matchesReplySource)
+              : undefined;
+            historyReply = retained ? resolveTelegramReplyReplay(telegramReplyAdmission, retained)?.replyTo ?? undefined : undefined;
+          }
+        } catch {
+          historyReply = undefined; // @silent-fallback-ok — log the current body without an unproved target.
+        }
+      }
       ctx.telegram.logInboundMessage({
         messageId,
+        ...(historyReply ? { replyTo: { messageId: historyReply.messageId } } : {}),
         topicId,
         // §3c: history carries `[photo]` / `[file: <name>]` and the caption, never a path.
         text: fwdMedia.media.length > 0 ? historyTextFor(fwdMedia.personText, fwdMedia.media) : text,
@@ -33977,6 +34027,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
             userId: fromUserId,
             username: fromUsername,
             firstName: fromFirstName,
+            ...(telegramReplyAdmission ? { telegramReplyAdmission } : {}),
             // SEC-106 decision 2c: the label is written in the SAME call that creates the row.
             ...((): { signedByAgent?: string } => { const l = readLifelineClassifier(); return l ? { signedByAgent: l } : {}; })(),
           },
@@ -33984,6 +34035,17 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
           maxProcessingMs: ctx.config.multiMachine?.maxProcessingMs ?? 5 * 60_000,
         });
         if (decision.action === 'drop') {
+          if (telegramReplyAdmission && Number.isSafeInteger(messageId)) {
+            try {
+              const routedBody = credMask?.removed ? inboundCredentialNotice.sessionText(text, credMask) : text;
+              ctx.getInboundQueue?.()?.narrowTelegramReplyAdmission(
+                Number(topicId), Number(messageId), routedBody, fromUserId, telegramReplyAdmission,
+              );
+            } catch (err) {
+              // @silent-fallback-ok: warn without quote content and keep the ledger's stricter admission.
+              console.warn(`[telegram-forward] could not narrow reply context in pending delivery: ${err instanceof Error ? err.name : 'error'}`);
+            }
+          }
           console.log(`[telegram-forward] exactly-once: dropped duplicate (${decision.reason}) ${dedupeKey}`);
           res.json({ ok: true, deduped: true, reason: decision.reason });
           return;
@@ -33996,9 +34058,20 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
         // and never for an app message.
         if (!trust) {
           const row = ctx.messageLedger.get(dedupeKey);
+          if (row && row.inputSnapshot !== text) {
+            telegramReplyAdmission = undefined;
+            replyTo = undefined;
+          }
           if (row && row.inputSnapshot === text) {
             const carried = labelFromEnvelope(row.senderEnvelope);
             if (carried) ledgerLabel = carried;
+            if (verifiedReplySource && telegramReplyAdmission && row.senderEnvelope?.userId === fromUserId) {
+              const retainedReply = readTelegramReplyAdmission(
+                row.senderEnvelope?.telegramReplyAdmission, Number(topicId), matchesReplySource, replyPreviewCredentials(),
+              );
+              telegramReplyAdmission = resolveTelegramReplyReplay(telegramReplyAdmission, retainedReply);
+              replyTo = telegramReplyAdmission?.replyTo ?? undefined;
+            }
           }
         }
       } catch (err) {
@@ -34095,11 +34168,13 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
         content: credMask?.removed ? inboundCredentialNotice.sessionText(text, credMask) : text,
         channel: { type: 'telegram', identifier: String(topicId) },
         receivedAt: new Date().toISOString(),
+        ...(replyTo ? { replyTo } : {}),
         metadata: {
           telegramUserId: fromUserId,
           username: fromUsername,
           firstName: fromFirstName,
           messageThreadId: topicId,
+          ...(telegramReplyAdmission ? { telegramReplyAdmission } : {}),
           viaLifeline: !trust,
           // Only the verified lifeline's native platform receipt can identify a confirmation.
           ...(!trust && ingressDecision.verified && !senderUntrusted
@@ -34192,7 +34267,11 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
         injectedTopicName = await resolveTopicNameAcrossPool(topicId) ?? (verifiedTopicName(topicId, injectedTopicName) ? injectedTopicName : undefined);
         console.log(`[telegram-forward] Injecting into ${targetSession}: "${text.slice(0, 80)}"`);
         const fallbackSessionText = await buildTelegramSessionText(Number(topicId), text, fwdMedia.media, messageId);
-        const injected = ctx.sessionManager.injectTelegramMessage(targetSession, topicId, fallbackSessionText, injectedTopicName, fromFirstName, fromUserId, typeof messageId === 'number' ? messageId : undefined);
+        const injected = ctx.sessionManager.injectTelegramMessage(
+          targetSession, topicId, fallbackSessionText, injectedTopicName, fromFirstName, fromUserId,
+          typeof messageId === 'number' ? messageId : undefined,
+          replyTo ? { replyTo } : undefined,
+        );
 
         if (injected === false) {
           // Injection failed — save message under stateDir (not /tmp) to avoid world-readable exposure
@@ -34308,7 +34387,9 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
         const { buildTelegramRelayBlock } = await import('../messaging/shared/telegramRelayPrompt.js');
         const relayBlock = buildTelegramRelayBlock({ topicId, framework: 'claude-code' });
         const bootstrapSessionText = await buildTelegramSessionText(Number(topicId), text, fwdMedia.media, messageId);
-        const bootstrapMessage = `[telegram:${topicId}] ${bootstrapSessionText} (Thread history at ${ctxPath} — read it before responding.)\n\n${relayBlock}`;
+        const framedText = `[telegram:${topicId}] ${bootstrapSessionText}`;
+        const replyContext = replyTo ? formatTelegramReplyContext(replyTo, TELEGRAM_INLINE_INPUT_LIMIT - framedText.length - 2) : '';
+        const bootstrapMessage = `${framedText}${replyContext ? `\n\n${replyContext}` : ''} (Thread history at ${ctxPath} — read it before responding.)\n\n${relayBlock}`;
 
         // Check for a resume UUID from a previously-killed session.
         // TopicResumeMap is authoritative — skip LLM validation for this source.

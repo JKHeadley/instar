@@ -18,6 +18,7 @@
  * timeout (it throws on timeout) — the router owns the retry/backoff/fallback loop.
  */
 
+import { resolveTelegramReplyReplay, type TelegramReplyAdmission } from '../messaging/telegramReplyReference.js';
 import { toWireMedia, type InboundMediaLocal } from './inboundMedia.js';
 import type { PlacementDecision, PlacementExecutor, TopicPlacement } from './PlacementExecutor.js';
 import type { MachineCapacity } from './types.js';
@@ -50,6 +51,8 @@ export interface DeliverAck {
  *  persisted with queued custody so a later delivery still knows its real
  *  sender; carried on the mesh envelope for drained forwards. */
 export interface InboundSenderEnvelope {
+  /** Scope and verdict observed at authenticated Telegram ingress. */
+  telegramReplyAdmission?: TelegramReplyAdmission;
   userId?: string | number;
   username?: string;
   firstName?: string;
@@ -83,6 +86,8 @@ export interface InboundMessage {
   media?: ReadonlyArray<InboundMediaLocal>;
   topicMetadata?: TopicPlacement;
   senderEnvelope?: InboundSenderEnvelope | null;
+  /** In-process only. A durable queue can narrow reply context during peer backoff. */
+  readTelegramReplyAdmission?: () => TelegramReplyAdmission | undefined;
   /** A pool stepped down to dark: reach a peer that owns this conversation, never place one.
    *  Anything that would place stays on this machine instead. */
   routingOnly?: boolean;
@@ -313,6 +318,7 @@ export class SessionRouter {
 
   /** Dispatch an inbound message; serialized per-session (in-order, one-in-flight). */
   route(msg: InboundMessage): Promise<RouteOutcome> {
+    msg = this.retainReplyForRoute(msg);
     // A stop or pause never waits behind this conversation's in-flight forwards. A stop also ends
     // every forward already under way: nothing sent before it runs after it.
     if (msg.appUrgent && isAppOwnershipKey(msg.sessionKey)) {
@@ -358,6 +364,7 @@ export class SessionRouter {
    * (acked outcome that isn't another queued/blocked verdict).
    */
   async forceReplace(msg: InboundMessage): Promise<boolean | 'rejected' | 'local'> {
+    msg = this.retainReplyForRoute(msg);
     // app-conversations-in-the-pool §2.2: nothing in the pool places an app conversation. Its queue
     // entry runs out at the queue's limits and the phone is told in words.
     if (isAppOwnershipKey(msg.sessionKey)) return false;
@@ -645,12 +652,43 @@ export class SessionRouter {
     }
   }
 
+  private retainReplyForRoute(msg: InboundMessage): InboundMessage {
+    const read = msg.readTelegramReplyAdmission;
+    if (!read) return msg;
+    let retained = msg.senderEnvelope?.telegramReplyAdmission;
+    return {
+      ...msg,
+      readTelegramReplyAdmission: () => {
+        try {
+          const current = read();
+          if (current) {
+            retained = resolveTelegramReplyReplay(current, retained);
+            return retained;
+          }
+        } catch { /* @silent-fallback-ok: retain a known denial even when optional custody is unavailable. */ }
+        return retained?.replyTo === null ? retained : undefined;
+      },
+    };
+  }
+
+  private senderAtAttempt(msg: InboundMessage): InboundSenderEnvelope | null {
+    if (!msg.senderEnvelope || !msg.readTelegramReplyAdmission) return msg.senderEnvelope ?? null;
+    const { telegramReplyAdmission: _previous, ...sender } = msg.senderEnvelope;
+    try {
+      const admission = msg.readTelegramReplyAdmission();
+      return admission ? { ...sender, telegramReplyAdmission: admission } : sender;
+    } catch {
+      // @silent-fallback-ok: an unavailable optional verdict cannot delay the current message.
+      return sender;
+    }
+  }
+
   private async forwardToOwner(msg: InboundMessage, owner: string, epoch: number, reResolveDepth: number): Promise<RouteOutcome> {
     for (let attempt = 0; attempt <= this.cfg.deliverMessageMaxRetries; attempt++) {
       // Read per attempt: the seq is idempotent per message, and a row stored after the first try still rides the retry.
       const row = this.carriedRow(msg);
       try {
-        const ack = await this.deps.deliverMessage(owner, { sessionKey: msg.sessionKey, messageId: msg.messageId, payload: msg.payload, ownershipEpoch: epoch, senderEnvelope: msg.senderEnvelope ?? null, ...(row != null ? { row } : {}), ...(msg.media ? { media: toWireMedia(msg.media) } : {}) });
+        const ack = await this.deps.deliverMessage(owner, { sessionKey: msg.sessionKey, messageId: msg.messageId, payload: msg.payload, ownershipEpoch: epoch, senderEnvelope: this.senderAtAttempt(msg), ...(row != null ? { row } : {}), ...(msg.media ? { media: toWireMedia(msg.media) } : {}) });
         // ANY ack (queued/duplicate/stale) proves the peer answered — close its
         // suspect window before interpreting the ack.
         this.deps.onOwnerResponsive?.(owner);
@@ -852,7 +890,8 @@ export class SessionRouter {
     for (let attempt = 0; attempt <= this.cfg.deliverMessageMaxRetries; attempt++) {
       const row = this.carriedRow(msg);
       try {
-        const ack = row != null ? await this.deps.spawnOnMachine(target, msg, epoch, row) : await this.deps.spawnOnMachine(target, msg, epoch);
+        const current = msg.readTelegramReplyAdmission ? { ...msg, senderEnvelope: this.senderAtAttempt(msg) } : msg;
+        const ack = row != null ? await this.deps.spawnOnMachine(target, current, epoch, row) : await this.deps.spawnOnMachine(target, current, epoch);
         return ack.accepted;
       } catch (err) {
         this.deps.log?.(`spawn attempt ${attempt} on ${target} failed: ${String((err as Error)?.message ?? err)}`);
