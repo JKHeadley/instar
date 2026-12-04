@@ -11,7 +11,7 @@ review-convergence: "2026-12-03T22:23:58.245Z"
 review-iterations: 6
 review-completed-at: "2026-12-03T22:23:58.245Z"
 review-report: "docs/specs/reports/internal-call-pool-login-convergence.md"
-related-work-review-sha256: 1934992f803303110ef0ec91b6e8fff6eec27a26c0435169bb824b63159a3235
+related-work-review-sha256: 8ec533600c9fd213986c405c52b5f88a64fa888db5e3ae8442af3333a70e49a4
 cross-model-review: "codex-cli:gpt-6.2-astra (gemini-cli degraded: error all rounds)"
 single-run-completable: true
 frontloaded-decisions: 18
@@ -69,7 +69,7 @@ makes a dead inherited login loud rather than silent.
 - **Subscription only (the product rule):** Instar never calls the Anthropic API itself
   (path-constraints Rule 2), and an internal call spends a pay-per-use key only with the owner's
   written, retrievable approval covering metered use for this workload on the intended machine.
-  Justin's message 152316 of 30 Nov (relayed by the Chief 6b64664f) establishes that requirement for
+  The owner's message 152316 of 30 Nov (relayed by the Chief 6b64664f) establishes that requirement for
   Echo; it is the requirement, never itself a usage grant (Identity e98ca495). His own wording could
   not be retrieved on 3 Dec because the Studio search failed. This spec builds no approved-key path:
   for the fold's three calls, keys and inherited fallback stay disabled. An agent with only a
@@ -320,7 +320,7 @@ only, keep named approved proxy routing."
   the Anthropic API itself; the `claude` CLI would still use an API key it finds in its environment,
   so the closure is the environment: PR C's FoldAudit environment drops `ANTHROPIC_API_KEY` and the
   other never-inherited names itself (not waiting for PR B), no setting source can add one back, `applyClaudeChildAuth` passes only an oauth-token, and §1B closes
-  `oneShotCompletion`'s environment read. Using a metered key needs Justin's retrievable, written
+  `oneShotCompletion`'s environment read. Using a metered key needs the owner's retrievable, written
   approval covering local API charges for FoldAudit and the machine; a configured key, an opt-in
   flag or a general work approval is not enough (Identity 8990d553). None exists, so nothing here
   adds a key path. If one is ever given, its message ID is cited here and enabling it is a separate,
@@ -592,7 +592,7 @@ this resolver and readback. Direct credential probes (cloud-key-internal-calls' 
 | Decision point | Classification | Basis |
 |---|---|---|
 | Never-inherited environment names, on every internal call this spec routes and under every switch (the one named exemption: the existing, untouched `agenticSessionHeadless` path until Tue 9 Dec 2026, Identity f72d6f36) | invariant | basis: external-constraint; evidence: Identity 8990d553 names them; a stray credential variable changes which account or provider is billed |
-| No metered key on FoldAudit's child (env and settings both closed, §2.2); no inherited key in any internal-call child's environment (§1B) | invariant | basis: external-constraint; evidence: Justin's rule (message 152316, as relayed by the Chief 6b64664f) and Identity 8990d553. `agenticSessionHeadless`'s environment read (anthropic-headless/config.ts:54) and settings-borne keys (`env`, `apiKeyHelper`) on non-FoldAudit launches are deferred to the widening step (CMT-2109) <!-- tracked: CMT-2109 -->, which must close them before moving any call |
+| No metered key on FoldAudit's child (env and settings both closed, §2.2); no inherited key in any internal-call child's environment (§1B) | invariant | basis: external-constraint; evidence: the owner's rule (message 152316, as relayed by the Chief 6b64664f) and Identity 8990d553. `agenticSessionHeadless`'s environment read (anthropic-headless/config.ts:54) and settings-borne keys (`env`, `apiKeyHelper`) on non-FoldAudit launches are deferred to the widening step (CMT-2109) <!-- tracked: CMT-2109 -->, which must close them before moving any call |
 | Shared breaker: a breaker opened by rate limits on the inherited login also refuses FoldAudit | judgment-candidate | floor: fail closed, the fold aborts as today; arbiter: the widening step (CMT-2109), which scopes breaker state per login |
 | No eligible account → child not started | invariant | basis: irreversible-consequence; evidence: a started child spends an unapproved login's quota under its identity, which cannot be undone |
 | FoldAudit loads no setting sources and no hooks | invariant | basis: irreversible-consequence; evidence: a pool home's hook would run on conversation text, and its `apiKeyHelper` or `env` could change who is billed; neither can be taken back |
