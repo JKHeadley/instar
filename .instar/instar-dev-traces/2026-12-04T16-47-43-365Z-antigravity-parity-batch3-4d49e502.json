@@ -1,0 +1,28 @@
+{
+  "version": 3,
+  "slug": "antigravity-parity-batch3",
+  "sessionId": "unknown",
+  "timestamp": "2026-12-04T16:47:43.365Z",
+  "artifactPath": "upgrades/side-effects/antigravity-parity-batch3.md",
+  "artifactSha256": "088fd4786cd0fc295a614d5da3bb8b3205a8a353ac3872ee72a24eaa5bbc9d3b",
+  "specPath": "docs/specs/antigravity-parity-batch3.md",
+  "coveredFiles": [
+    "scripts/framework-name-ratchet-baseline.json",
+    "src/commands/reflect.ts",
+    "src/commands/route.ts",
+    "src/core/internalCommandProvider.ts",
+    "tests/unit/internalCommandProvider.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "The reflect and route commands use the server internal-call engine chain through one new module, under a converged Tier 2 spec; unit-tested, no new route or config.",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "toolchain": {
+    "convergence": {
+      "reportPath": "docs/specs/reports/antigravity-parity-batch3-convergence.md",
+      "iterations": 6,
+      "verified": true
+    }
+  }
+}
