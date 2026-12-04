@@ -38,6 +38,11 @@ describe('lint-fold-call-marker-imports', () => {
     expect(scanText(OTHER, "export { foldCallKind } from './internalCallLogin.js';\n")).toHaveLength(1);
   });
 
+  it('flags a wildcard re-export of the module (a barrel)', () => {
+    expect(scanText(OTHER, "export * from '../core/internalCallLogin.js';\n")).toHaveLength(1);
+    expect(scanText(OTHER, "export * as icl from '../core/internalCallLogin.js';\n")).toHaveLength(1);
+  });
+
   it('does not flag a file that imports other names from the module', () => {
     const text = "import { resolveInternalCallLogin } from '../core/internalCallLogin.js';\nresolveInternalCallLogin();\n";
     expect(scanText(OTHER, text)).toEqual([]);

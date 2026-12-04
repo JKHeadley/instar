@@ -1,0 +1,109 @@
+{
+  "ts": "2026-12-04T05:21:11.577Z",
+  "slug": "internal-call-pool-login",
+  "headCommit": "7bc7d6ee48738edba872cc2aeb972e4de2a3db86",
+  "suggestedTier": 1,
+  "declaredTier": 2,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 1,
+  "loc": 8,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "scripts/lint-fold-call-marker-imports.mjs"
+    ],
+    "addedLines": 6,
+    "deletedLines": 2
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Closes the tooling reviewer's non-blocking residual (echo-gemini-support re-read 21:21, concur): the marker lint also flags a wildcard export-star barrel of the module. Lint-only.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-04T05-20-45-802Z-internal-call-pool-login-b10b4fa9.json",
+      "hash": "e77adc88ca7c4ac6a68bbd4da5d165a056e9b3ca",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/internal-call-pool-login.md",
+      "hash": "c40bf1a8bf60786531b04c56f0cf247cdb2408d1",
+      "stagedHash": "c40bf1a8bf60786531b04c56f0cf247cdb2408d1"
+    },
+    "spec": {
+      "path": "docs/specs/internal-call-pool-login.md",
+      "hash": "9eb7bfd819b73f60ced5c59fe4ad6aa47ca81c51",
+      "stagedHash": "9eb7bfd819b73f60ced5c59fe4ad6aa47ca81c51",
+      "staged": false,
+      "convergenceReport": {
+        "path": "docs/specs/reports/internal-call-pool-login-convergence.md",
+        "stagedHash": "e29a178811a0465be7eb61838a57c9574346eaee"
+      }
+    },
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 1359
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 1378
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 561
+      },
+      "4. Signal vs authority compliance": {
+        "present": true,
+        "chars": 745
+      },
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 447
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 2292
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 1135
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 1003
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 734
+      },
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 161
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 56
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 3904
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "scripts/lint-fold-call-marker-imports.mjs",
+        "added": 6,
+        "deleted": 2,
+        "baseBlob": "3359b525edf4b0d7133835fc5d85b8e834629264",
+        "stagedBlob": "f7ef81ffdbab3e1bfe3d5086472aa41bf367b39f"
+      }
+    ]
+  }
+}

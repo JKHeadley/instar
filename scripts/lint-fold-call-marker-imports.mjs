@@ -17,7 +17,9 @@
  * The check is per file, not per line, so every import shape is caught: a multi-line import, a
  * dynamic `await import(...)` destructure, a namespace import (`import * as x` then `x.markFoldCall`)
  * and a re-export. A file is flagged when it references the internalCallLogin module in any of
- * those ways AND names a marker identifier anywhere; each naming line is reported.
+ * those ways AND names a marker identifier anywhere; each naming line is reported. A wildcard
+ * re-export (`export * from` the module) is flagged by itself, since it would hand the marker to
+ * files that never name the module.
  *
  * Any other import under src/ or scripts/ is a widening the spec reserves for its own step (§8),
  * and must come with a spec change, not a code change. Tests are exempt. A line carrying the
@@ -43,6 +45,8 @@ export const ALLOWED_IMPORTERS = new Set([
 // Any static import, re-export, dynamic import() or require() of the internalCallLogin module.
 const MODULE_REF = /(?:\bfrom\s*|\bimport\s*\(\s*|\brequire\s*\(\s*)['"][^'"]*internalCallLogin(?:\.[cm]?[jt]s)?['"]/;
 const MARKER_NAME = /\b(?:markFoldCall|foldCallKind|isFoldCall)\b/;
+// A wildcard re-export would let another file import the marker without naming this module.
+const STAR_REEXPORT = /\bexport\s*\*\s*(?:as\s+\w+\s*)?from\s*['"][^'"]*internalCallLogin(?:\.[cm]?[jt]s)?['"]/;
 const DEFERRED = /\/\/\s*internal-login:\s*deferred\(CMT-[A-Za-z0-9-]+\)/;
 
 function walk(dir, out = []) {
@@ -72,7 +76,7 @@ export function scanText(relPath, text) {
   const lines = text.split('\n');
   for (let i = 0; i < lines.length; i += 1) {
     const line = lines[i];
-    if (MARKER_NAME.test(line) && !DEFERRED.test(line)) hits.push({ line: i + 1, text: line.trim().slice(0, 160) });
+    if ((MARKER_NAME.test(line) || STAR_REEXPORT.test(line)) && !DEFERRED.test(line)) hits.push({ line: i + 1, text: line.trim().slice(0, 160) });
   }
   return hits;
 }
