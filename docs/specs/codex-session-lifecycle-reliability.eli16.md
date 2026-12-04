@@ -13,3 +13,7 @@ Machine transfer is also part of the implementation rather than an assumed capab
 Normal completion stays normal. A Codex turn that finished and has no explicit unfinished obligation should remain idle. A turn with an explicit checklist or autonomous-run obligation can use the continuation systems that already exist. Silence by itself never grants permission to press keys, kill a process, or restart a session.
 
 The practical outcome is that “Codex stalled” becomes diagnosable: framework helper protected, command actively running, inbound awaiting acceptance, recovery exhausted, older inbound superseded, turn normally complete, or session dead. Each state has one owner and one bounded recovery path. The release ships protection and observation first. Automatic restart/replay stays off until at least 24 hours and 50 observed deliveries are clean, followed by one explicit canary.
+
+## Keeping the safety records without rewriting them
+
+For each message, the server can leave a small record that tells an older version not to send it again. On a busy machine the same records were being written thousands of times even when nothing had changed. The server now checks the ones already on disk and reuses the copies it can verify. It still repairs missing records, retries failed writes, and keeps the existing protection against an unsafe rollback.

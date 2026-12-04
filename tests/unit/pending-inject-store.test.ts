@@ -17,7 +17,10 @@ import {
   sweepPendingInjects,
   type PendingInjectRecord,
 } from '../../src/core/PendingInjectStore.js';
+import { InboundDeliveryStore } from '../../src/core/InboundDeliveryStore.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
+import { SessionManager } from '../../src/core/SessionManager.js';
+import { StateManager } from '../../src/core/StateManager.js';
 
 describe('PendingInjectStore', () => {
   let tmp: string;
@@ -45,7 +48,172 @@ describe('PendingInjectStore', () => {
   });
 
   afterEach(() => {
+    vi.restoreAllMocks();
     SafeFsExecutor.safeRmSync(tmp, { recursive: true, force: true, operation: 'tests/unit/pending-inject-store.test.ts:afterEach' });
+  });
+
+  it('writes a lifecycle projection once and reuses verified bytes across refreshes and restart', () => {
+    const entries = [
+      { conversationId: 'telegram:1', deliveryId: 'first', createdAt: 1000 },
+      { conversationId: 'telegram:2', deliveryId: 'second', createdAt: 2000 },
+    ];
+    const writes = vi.spyOn(SafeFsExecutor, 'atomicWriteFileSync');
+    store.projectLifecycleCompatibility(entries);
+    expect(writes).toHaveBeenCalledTimes(3);
+    const records = store.list().records;
+    expect(records.map((record) => record.deliveryId).sort()).toEqual(['first', 'second']);
+    expect(records.every((record) => record.doNotReplay)).toBe(true);
+    writes.mockClear();
+    const opens = vi.spyOn(fs, 'openSync');
+    store.record({ tmuxSession: 'separate-bootstrap', initialMessage: 'fixture' });
+    store.clear('separate-bootstrap');
+    store.projectLifecycleCompatibility(entries);
+    expect(opens.mock.calls.filter(([file]) => String(file).includes('__delivery_tombstone__-'))).toHaveLength(0);
+    new PendingInjectStore(tmp).projectLifecycleCompatibility(entries);
+    expect(writes).not.toHaveBeenCalled();
+
+    store.projectLifecycleCompatibility([...entries, { ...entries[0], deliveryId: 'third' }]);
+    expect(writes).toHaveBeenCalledTimes(2);
+    expect(JSON.parse(fs.readFileSync(path.join(tmp, 'codex-lifecycle-downgrade-floor.json'), 'utf8')))
+      .toMatchObject({ schemaVersion: 1, liveEvidence: 3 });
+  });
+
+  it('repairs a cleared tombstone and missing floor even when the count is unchanged', () => {
+    const row = { conversationId: 'telegram:1', deliveryId: 'same', createdAt: 1000 };
+    const floor = path.join(tmp, 'codex-lifecycle-downgrade-floor.json');
+    const writes = vi.spyOn(SafeFsExecutor, 'atomicWriteFileSync');
+    store.projectLifecycleCompatibility([row]);
+    store.clear('__delivery_tombstone__-same');
+    SafeFsExecutor.safeUnlinkSync(floor, { operation: 'tests/unit/pending-inject-store.test:remove-floor' });
+
+    writes.mockClear();
+    store.projectLifecycleCompatibility([row]);
+    expect(writes).toHaveBeenCalledTimes(2);
+    expect(store.list().records[0]).toMatchObject({ deliveryId: 'same', tombstone: true, doNotReplay: true });
+    store.projectLifecycleCompatibility([]);
+    expect(fs.existsSync(floor)).toBe(false);
+    expect(store.list().records).toHaveLength(1);
+  });
+
+  it('repairs evidence when the pending directory changes identity during an unrelated write', () => {
+    const row = { conversationId: 'telegram:1', deliveryId: 'before-exchange', createdAt: 1000 };
+    store.projectLifecycleCompatibility([row]);
+    const pending = path.join(tmp, 'pending-injects');
+    const write = fs.writeFileSync;
+    vi.spyOn(fs, 'writeFileSync').mockImplementationOnce((file, data, opts) => {
+      fs.renameSync(pending, path.join(tmp, 'parked-pending-injects'));
+      fs.mkdirSync(pending);
+      return write(file, data, opts);
+    });
+    store.record({ tmuxSession: 'unrelated-bootstrap', initialMessage: 'fixture' });
+    expect(store.list().records.map((record) => record.tmuxSession)).toEqual(['unrelated-bootstrap']);
+
+    store.projectLifecycleCompatibility([row]);
+    expect(store.list().records.find((record) => record.deliveryId === row.deliveryId))
+      .toMatchObject({ tombstone: true, doNotReplay: true });
+  });
+
+  it('keeps the downgrade floor and retries a failed rewrite of corrupt evidence', () => {
+    const row = { conversationId: 'telegram:1', deliveryId: 'retry', createdAt: 1000 };
+    const file = path.join(tmp, 'pending-injects', '__delivery_tombstone__-retry.json');
+    const floor = path.join(tmp, 'codex-lifecycle-downgrade-floor.json');
+    fs.mkdirSync(path.dirname(file));
+    fs.writeFileSync(file, '{"partial":');
+    const realWrite = SafeFsExecutor.atomicWriteFileSync;
+    let failed = false;
+    const writes = vi.spyOn(SafeFsExecutor, 'atomicWriteFileSync').mockImplementation((target, data, options) => {
+      if (target === file && !failed) {
+        failed = true;
+        throw new Error('simulated disk write failure');
+      }
+      return realWrite.call(SafeFsExecutor, target, data, options);
+    });
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+
+    store.projectLifecycleCompatibility([row]);
+    expect(fs.existsSync(floor)).toBe(true);
+    expect(store.list().corrupt).toContain(path.basename(file));
+    writes.mockClear();
+    store.projectLifecycleCompatibility([row]);
+    expect(writes).toHaveBeenCalledTimes(1);
+    expect(store.list().records[0]).toMatchObject({ deliveryId: 'retry', doNotReplay: true });
+    writes.mockClear();
+    store.projectLifecycleCompatibility([row]);
+    expect(writes).not.toHaveBeenCalled();
+  });
+
+  it('does not cache a truncated write even when the writer returned successfully', () => {
+    const row = { conversationId: 'telegram:1', deliveryId: 'short-write', createdAt: 1000 };
+    const file = path.join(tmp, 'pending-injects', '__delivery_tombstone__-short-write.json');
+    const realWrite = SafeFsExecutor.atomicWriteFileSync;
+    let truncated = false;
+    const writes = vi.spyOn(SafeFsExecutor, 'atomicWriteFileSync').mockImplementation((target, data, options) => {
+      if (target === file && !truncated) {
+        truncated = true;
+        return realWrite.call(SafeFsExecutor, target, '{"partial":', options);
+      }
+      return realWrite.call(SafeFsExecutor, target, data, options);
+    });
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+
+    store.projectLifecycleCompatibility([row]);
+    expect(store.list().corrupt).toContain(path.basename(file));
+    writes.mockClear();
+    store.projectLifecycleCompatibility([row]);
+    expect(writes).toHaveBeenCalledTimes(1);
+    expect(store.list().records[0]).toMatchObject({ deliveryId: 'short-write', doNotReplay: true });
+  });
+
+  it.each([true, false])('projects evidence on floor failure while keeping real startup dark, active request %s', (active) => {
+    const state = new StateManager(tmp);
+    const ledger = InboundDeliveryStore.open(tmp);
+    try {
+      ledger.prepare({
+        conversationId: '59199', deliveryId: 'fixture', incarnation: 'test-tmux',
+        framework: 'codex-cli', envelope: 'fixture', hmacKey: 'fixture',
+        ownerMachineId: 'test', ownerEpoch: 1,
+      });
+      const realWrite = SafeFsExecutor.atomicWriteFileSync;
+      vi.spyOn(SafeFsExecutor, 'atomicWriteFileSync').mockImplementation((target, data, options) => {
+        if (target.endsWith('codex-lifecycle-downgrade-floor.json')) throw new Error('simulated floor write failure');
+        return realWrite.call(SafeFsExecutor, target, data, options);
+      });
+      vi.spyOn(console, 'error').mockImplementation(() => {});
+      const manager = new SessionManager({
+        tmuxPath: '/usr/bin/tmux', claudePath: '/usr/local/bin/claude', projectDir: tmp,
+        maxSessions: 2, protectedSessions: [], completionPatterns: [], framework: 'codex-cli',
+      }, state, {
+        stageBActivation: {
+          configured: active, pendingActivation: false, active, artifactDigest: null,
+          reason: active ? 'candidate-canary' : 'explicitly-disabled',
+        },
+        openInboundDeliveryStoreForTesting: () => ledger,
+      });
+
+      expect(manager.inboundDeliveryStatus()).toMatchObject({
+        unavailable: true,
+        activation: { active: false, reason: active ? 'startup-schema-failed' : 'explicitly-disabled' },
+      });
+      expect(fs.existsSync(path.join(tmp, 'state', 'codex-lifecycle-downgrade-floor.json'))).toBe(false);
+      expect(new PendingInjectStore(path.join(tmp, 'state')).list().records)
+        .toEqual([expect.objectContaining({ deliveryId: 'fixture', doNotReplay: true })]);
+    } finally {
+      ledger.close();
+    }
+  });
+
+  it('caches the last projection for a normalized filename collision', () => {
+    const entries = [
+      { conversationId: 'telegram:1', deliveryId: 'same/key', createdAt: 1000 },
+      { conversationId: 'telegram:2', deliveryId: 'same-key', createdAt: 2000 },
+      { conversationId: 'telegram:3', deliveryId: 'same_key', createdAt: 3000 },
+    ];
+    const writes = vi.spyOn(SafeFsExecutor, 'atomicWriteFileSync');
+    store.projectLifecycleCompatibility(entries);
+    expect(store.list().records.map((record) => record.deliveryId).sort()).toEqual(['same-key', 'same_key']);
+    writes.mockClear();
+    store.projectLifecycleCompatibility(entries);
+    expect(writes).not.toHaveBeenCalled();
   });
 
   it('round-trips a record through record/list/clear', () => {
