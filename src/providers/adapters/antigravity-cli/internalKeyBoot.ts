@@ -56,6 +56,7 @@ import type { BrowserProfileMutex, ProfileRegistryLike } from './quotaReader.js'
 import { resolveAntigravityProfile } from './quotaReader.js';
 import type { InternalIntelligenceState } from '../../../core/internalProviderGap.js';
 import type { MaybeOwnerWords } from '../../../core/ownerWords.js';
+import { describeFailureSafely } from '../../../core/safeErrorDetail.js';
 
 // ── A12: the verified owner ───────────────────────────────────────────────────
 
@@ -186,7 +187,7 @@ export class AiStudioKeyCreator {
         key = t ? fullKeysIn(t).find((k) => !before.has(k)) ?? null : null;
       }
       if (!key) return { ok: false, reason: 'no-key-shown' };
-      try { this.d.storeKey(key); } catch (err) { return { ok: false, reason: 'store-failed', detail: err instanceof Error ? err.message : String(err) }; }
+      try { this.d.storeKey(key); } catch (err) { return { ok: false, reason: 'store-failed', detail: describeFailureSafely(err) }; }
       // The keys list names the new key's project (masked key tail + project id).
       let projectId: string | null = null;
       for (let i = 0; i < 5 && !projectId; i++) {

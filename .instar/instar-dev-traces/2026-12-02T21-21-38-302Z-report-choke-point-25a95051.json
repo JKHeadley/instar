@@ -1,0 +1,51 @@
+{
+  "version": 3,
+  "slug": "report-choke-point",
+  "sessionId": "unknown",
+  "timestamp": "2026-12-02T21:21:38.302Z",
+  "artifactPath": "upgrades/side-effects/report-choke-point.md",
+  "artifactSha256": "0b9c0a0576227a30aebcda0dfcefab125b381a36db8ac92aa203af4d2d0abf28",
+  "coveredFiles": [
+    "docs/eli16/report-choke-point.eli16.md",
+    "src/core/MomentumCaptureService.ts",
+    "src/core/MomentumCommandRunner.ts",
+    "src/core/MomentumEvidenceReaders.ts",
+    "src/core/MomentumPrioritySuggestionService.ts",
+    "src/core/MomentumSpendLedger.ts",
+    "src/core/MomentumWaitCheck.ts",
+    "src/core/SessionManager.ts",
+    "src/core/SleepWakeDetector.ts",
+    "src/localVerify/changeClassProjector.ts",
+    "src/localVerify/orchestrator.ts",
+    "src/localVerify/switchedOffSet.ts",
+    "src/monitoring/scrubReportText.ts",
+    "src/server/AgentServer.ts",
+    "upgrades/side-effects/report-choke-point.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Targeted verification repair for the open report privacy fix. It preserves the scanner cap and decision flow while replacing raw failure text with existing structured descriptions.",
+  "eli16Path": "docs/eli16/report-choke-point.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/report-choke-point.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "toolchain": {
+    "buildSkill": {
+      "name": "instar-dev",
+      "version": "370389ce13f1",
+      "verified": true
+    },
+    "reviewSkills": [
+      {
+        "name": "systematic-debugging",
+        "outcome": "passed",
+        "verified": false
+      },
+      {
+        "name": "independent-source-review",
+        "outcome": "passed",
+        "verified": false
+      }
+    ]
+  }
+}

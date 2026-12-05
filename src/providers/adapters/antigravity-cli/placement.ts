@@ -21,6 +21,7 @@
 
 import type { SubscriptionAccount } from '../../../core/SubscriptionPool.js';
 import { isLocallyExecutable } from '../../../core/SubscriptionPool.js';
+import { describeFailureSafely } from '../../../core/safeErrorDetail.js';
 import type { AntigravityLane, AntigravityQuotaGroup, AgyWorkOrigin, AgyChosenIdentity } from './admission.js';
 import { runAgySpawnGates } from './admission.js';
 import { AGY_POOL_FRAMEWORK, type AntigravityQuotaGate, placeAntigravityWork } from './quotaFailover.js';
@@ -246,7 +247,7 @@ export async function confirmAgyChosenPlacement<D extends { kind: string }>(inpu
     if (!c) return d;
     let r: AgyChosenIdentity;
     try { r = await input.confirm({ accountId: c.accountId, configHome: c.configHome }); } catch (err) {
-      r = { ok: false, reason: 'antigravity-identity-unverified', detail: err instanceof Error ? err.message : 'identity check failed' };
+      r = { ok: false, reason: 'antigravity-identity-unverified', detail: describeFailureSafely(err) };
     }
     if (r.ok) return d;
     if (c.accountId && c.reservationId) {

@@ -21,6 +21,7 @@
  *   tests run is couldn't-check (`no-tests-ran`), never a pass.
  * - The artifact is hashed from its real path inside the tree. Output is scrubbed of credentials and clamped.
  */
+import { describeFailureSafely } from './safeErrorDetail.js';
 import crypto from 'node:crypto';
 import { momentumDegradationReporter } from './momentumDegradationReporter.js';
 import { planCommandCheck, buildCheckEnv, classifyFailure, readTestCount, type PlannedCommand } from './MomentumCommandPolicy.js';
@@ -138,7 +139,7 @@ export class MomentumCommandRunner {
     try {
       exec = await this.d.withTestSlot(plan.lane, Math.max(1, plan.testFiles.length), () => this.d.execute(bin, plan, env, COMMAND_TIMEOUT_MS)) as CommandExecution | null | undefined;
     } catch (err) {
-      momentumDegradationReporter.report({ feature: 'ProjectMomentum.checks.runner', primary: 'Run the command check in the sandbox test slot', fallback: 'Record the check as could-not-check (runner-error)', reason: `command runner threw: ${err instanceof Error ? err.message : String(err)}`, impact: 'This command check gives no pass or fail this time; it counts as could-not-check and is retried after the run floor.' });
+      momentumDegradationReporter.report({ feature: 'ProjectMomentum.checks.runner', primary: 'Run the command check in the sandbox test slot', fallback: 'Record the check as could-not-check (runner-error)', reason: `command runner threw: ${describeFailureSafely(err)}`, impact: 'This command check gives no pass or fail this time; it counts as could-not-check and is retried after the run floor.' });
       exec = undefined;
     }
     if (exec === undefined) return this.couldNot(node, 'runner-error');

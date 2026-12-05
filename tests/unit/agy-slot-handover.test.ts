@@ -109,10 +109,12 @@ describe('D87 — provisional slot hand-over', () => {
 
   it('a failed Time Machine exclusion is reported, not passed silently', async () => {
     const s = setup();
-    s.ports.ensureExcluded.mockResolvedValueOnce({ state: 'failed', detail: 'tmutil refused' } as never);
+    const privateDetail = 'tmutil refused SYNTHETIC_PRIVATE_PATH';
+    s.ports.ensureExcluded.mockResolvedValueOnce({ state: 'failed', detail: privateDetail } as never);
     const r = await handOverProvisionalSlot({ provisionalAgentId: s.prov, realAgentId: 'luna', stateDir: s.stateDir }, s.ports);
     expect(r).toMatchObject({ ok: false, reason: 'after-step-failed' });
-    expect((r as { message: string }).message).toMatch(/tmutil refused/);
+    expect((r as { message: string }).message).toContain('Time Machine could not exclude the Antigravity slot from backups.');
+    expect((r as { message: string }).message).not.toContain('SYNTHETIC_PRIVATE_PATH');
   });
 
   it('a manifest drift after the move is surfaced for repair', async () => {
@@ -140,6 +142,7 @@ describe('D87 — provisional slot hand-over', () => {
       const r = await handOverProvisionalSlot({ provisionalAgentId: s.prov, realAgentId: 'luna', stateDir: s.stateDir, googleAccount: 'owner@example.com' }, { ...s.ports, verifyIdentity: async () => v });
       expect(r).toMatchObject({ ok: false, reason: 'after-step-failed' });
       expect((r as { message: string }).message).toMatch(new RegExp(v));
+      expect((r as { message: string }).message).not.toContain('owner@example.com');
     }
   });
 

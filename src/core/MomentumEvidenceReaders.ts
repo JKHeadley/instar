@@ -75,7 +75,8 @@ export function createEvidenceReaders(s: EvidenceReaderSeams): Partial<Record<De
         const headAuthor = login ? login.replace(/[^A-Za-z0-9_.\[\]-]/g, '').slice(0, 60) : email ? email.toLowerCase().slice(0, 254) : '';
         return { ok: true, state: state.toLowerCase(), fingerprint: `${state}:${j.headRefOid ?? ''}`, terminal: state !== 'OPEN', headAuthor };
       } catch (e) {
-        return { ok: false, reason: (e as Error).message === 'timeout' ? 'timeout' : 'unparseable' };
+        const reason = (e as Error).message === 'timeout' ? 'timeout' : 'unparseable';
+        return { ok: false, reason };
       }
     },
     'ci-run': async (ref) => {
@@ -89,7 +90,8 @@ export function createEvidenceReaders(s: EvidenceReaderSeams): Partial<Record<De
         const state = j.status === 'completed' ? `completed:${j.conclusion ?? 'none'}` : j.status;
         return { ok: true, state, fingerprint: state, terminal: j.status === 'completed' };
       } catch (e) {
-        return { ok: false, reason: (e as Error).message === 'timeout' ? 'timeout' : 'unparseable' };
+        const reason = (e as Error).message === 'timeout' ? 'timeout' : 'unparseable';
+        return { ok: false, reason };
       }
     },
     'queue-booking': async (ref) => bookingReading(ref, s),
