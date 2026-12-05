@@ -17,6 +17,7 @@
  */
 
 import type { TopicProfile } from './TopicProfileStore.js';
+import { ANTIGRAVITY_CLI_FRAMEWORK } from './frameworkFacts.js';
 
 export type SwapMethod = 'in-flight' | 'resume' | 'continuation' | 'none';
 export type ExpectedLoss = 'none' | 'recent-only';
@@ -40,6 +41,12 @@ export interface ProfileSessionState {
   claudeResumeReady: boolean;
   /** A fence-validated codex rollout-id is captured for this topic (§7). */
   codexRolloutCaptured: boolean;
+  /**
+   * Antigravity: the topic's own agy store holds a conversation id (recorded or in
+   * its run log), which the next spawn resumes with `--conversation=<id>`. Optional:
+   * absent reads as false (callers without an Antigravity store).
+   */
+  agyConversationKnown?: boolean;
   /**
    * §14 runtime canary: a durable recent-confirmation marker (TTL) shows the
    * FABLE in-flight swap actually confirming. No recent confirmation ⇒ the
@@ -217,8 +224,23 @@ export function classifyProfileChange(
     });
   }
 
+  if (newFramework === ANTIGRAVITY_CLI_FRAMEWORK && session.agyConversationKnown) {
+    // The spawn resumes the topic's own agy conversation from its store, with the new
+    // launch flags. A resume agy cannot make (conversation file gone) is caught at
+    // spawn and disclosed there as a fresh start, so none-loss is the honest promise.
+    return killGuards({
+      ...base,
+      requiresRespawn: true,
+      swapMethod: 'resume',
+      expectedLoss: 'none',
+      reason: 'antigravity change with a known conversation — kill + agy --conversation <id>',
+      refuseOrConfirm: false,
+      freshRespawn: false,
+    });
+  }
+
   if (newFramework !== 'claude-code') {
-    // gemini/pi: no resume verification surface wired — honest CONTINUATION.
+    // gemini/pi (and Antigravity with no known conversation): no verified resume — honest CONTINUATION.
     return killGuards({
       ...base,
       requiresRespawn: true,
