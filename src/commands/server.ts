@@ -1,4 +1,5 @@
 import { publishRestartRequestFileAsync } from '../core/restartRequestFile.js';
+import { slackScopedInbound } from '../core/slackInboundDispatch.js';
 import { creationPlacementSourceVersion } from '../core/CreationPlacementSnapshot.js';
 import { readPeerMessageGeneration } from '../messaging/peerMessageTarget.js';
 import { resolveStallReconfirm } from '../core/StallReconfirm.js';
@@ -776,6 +777,8 @@ async function handleFixCommand(topicId: number, text: string, deps: FixCommandD
 
 interface StartOptions {
   foreground?: boolean;
+  /** Explicit one-use owner provisioning; ordinary starts never establish custody. */
+  provisionCodexSingleHost?: string;
   dir?: string;
   /** When false, skip Telegram polling (used when lifeline owns the Telegram connection).
    *  Commander maps --no-telegram to telegram: false. */
@@ -1736,6 +1739,7 @@ export async function spawnSessionForTopic(
    *  resume-queue drainer passes a queue entry's recorded cwd so interrupted
    *  worktree work resumes in ITS tree). Omitted = module project dir. */
   spawnOpts?: {
+    scopedInbound?: import('../core/types.js').ScopedInboundMessage;
     cwd?: string;
     awaitInitialInjection?: boolean;
     /** dashboard-door-model-controls §3.3 step 4 — a dashboard-created topic
@@ -2123,6 +2127,7 @@ export async function spawnSessionForTopic(
   const profileEffort = resolvedProfile?.effort;
 
   const newSessionName = await sessionManager.spawnInteractiveSession(bootstrapMessage, sessionName, {
+    scopedInbound: spawnOpts?.scopedInbound,
     // The Chief of Staff executor spawns inside withConversationLock (not re-entrant): tell the spawn the lock is held.
     ...(spawnOpts?.unlocked ? { conversationLockHeld: true } : {}),
     shapedForAudience,
@@ -2232,6 +2237,7 @@ async function respawnSessionForTopic(
   userProfile?: UserProfile,
   recoveryPrompt?: string,
   options?: { silent?: boolean; quietAfterRespawn?: boolean; configHome?: string; accountId?: string; awaitInitialInjection?: boolean;
+    scopedInbound?: import('../core/types.js').ScopedInboundMessage;
     /** SEC-106 decision 7: threaded explicitly to spawnSessionForTopic. */
     firstMessageLabel?: { signedByAgent: string; senderName?: string } },
 ): Promise<void> {
@@ -2296,8 +2302,9 @@ async function respawnSessionForTopic(
     userProfile,
     undefined,
     (options?.configHome || options?.accountId) ? { configHome: options?.configHome, accountId: options?.accountId } : undefined,
-    (options?.awaitInitialInjection || labelled)
+    (options?.awaitInitialInjection || labelled || options?.scopedInbound)
       ? {
+        ...(options?.scopedInbound ? { scopedInbound: options.scopedInbound } : {}),
         ...(options?.awaitInitialInjection ? { awaitInitialInjection: true } : {}),
         ...(labelled ? { firstMessageLabel: options!.firstMessageLabel, ...(recoveryPrompt ? { recoveryPreamble: recoveryPrompt } : {}) } : {}),
       }
@@ -3323,9 +3330,14 @@ export function wireTelegramRouting(
     }
     // SEC-106 path C (live path, session dead or missing): the spawned/respawned session's first
     // message is framed with the same label, counted once per framing.
-    const liveFirstMessageLabel = (): { firstMessageLabel?: { signedByAgent: string; senderName?: string } } => {
+    const liveScopedInbound = (): import('../core/types.js').ScopedInboundMessage => ({
+      platform: 'telegram', conversationKey: String(topicId), messageId: msg.id, body: msg.content,
+      senderEnvelope: telegramSenderEnvelope(msg, pipeline, telegramUserId),
+    });
+    const liveFirstMessageLabel = (): { firstMessageLabel?: { signedByAgent: string; senderName?: string }; scopedInbound: import('../core/types.js').ScopedInboundMessage } => {
       const label = framingLabel(signedLabelSource, 'C', { topicId, messageId: inboundMessageId ?? undefined });
-      return label ? { firstMessageLabel: { signedByAgent: label, ...(pipeline.sender.firstName ? { senderName: pipeline.sender.firstName } : {}) } } : {};
+      return { scopedInbound: liveScopedInbound(),
+        ...(label ? { firstMessageLabel: { signedByAgent: label, ...(pipeline.sender.firstName ? { senderName: pipeline.sender.firstName } : {}) } } : {}) };
     };
     if (signedByAgent) {
       console.log(`[telegram] topic ${topicId} message ${inboundMessageId ?? '?'} is agent-signed by "${signedByAgent}" — labelled for the session; operator auto-bind skipped`);
@@ -3791,6 +3803,7 @@ export function wireTelegramRouting(
             reDelivered: msg.metadata?.replay === true,
             signedByAgent: framingLabel(signedLabelSource, isReplay ? 'F' : 'live', { topicId, messageId: inboundMessageId ?? undefined }),
           },
+          liveScopedInbound(),
         );
         if (injected === false) {
           console.error(`[telegram→session] Injection FAILED for topic ${topicId} into ${targetSession}; not sending delivery confirmation`);
@@ -3975,7 +3988,7 @@ export function wireTelegramRouting(
           } catch { movedContext = INCOMPLETE_TOPIC_HISTORY_WARNING; }
         }
         return spawnSessionForTopic(sessionManager, telegram, spawnName, topicId, await sessionTextFor(), topicMemory, resolvedUser ?? undefined, movedContext,
-          undefined, (() => { const o = liveFirstMessageLabel(); return o.firstMessageLabel ? o : undefined; })());
+          undefined, liveFirstMessageLabel());
       })().then((newSessionName) => {
         telegram.registerTopicSession(topicId, newSessionName, spawnName);
         confirmLocalSessionPoolClaim();
@@ -4128,6 +4141,10 @@ export function wireTelegramRouting(
     const sender = dmsg.senderEnvelope ?? undefined;
     const senderFirstName = sender?.firstName ?? 'User';
     const senderUserId = typeof sender?.userId === 'number' ? sender.userId : Number(sender?.userId ?? 0) || 0;
+    const drainScopedInbound: import('../core/types.js').ScopedInboundMessage = {
+      platform: 'telegram', conversationKey: String(topicId), messageId: dmsg.messageId,
+      body: dmsg.payload, senderEnvelope: dmsg.senderEnvelope,
+    };
     const resolvedUser = senderUserId && userManager ? userManager.resolveFromTelegramUserId(senderUserId) : null;
     const targetSession = telegram.getSessionForTopic(topicId);
     const verifiedTopicName = telegram.getTopicName(topicId);
@@ -4148,6 +4165,7 @@ export function wireTelegramRouting(
           Number(dmsg.messageId.replace(/^\D*/, '')) || undefined,
           // SEC-106 path A: the ingress-time label carried in the queue envelope.
           (() => { const l = framingLabel(sender, 'A', { topicId, messageId: dmsg.messageId }); return l ? { signedByAgent: l } : undefined; })(),
+          drainScopedInbound,
         );
         if (injected === false) {
           return { kind: 'local-delivered', injectError: 'inject-returned-false' };
@@ -4197,10 +4215,10 @@ export function wireTelegramRouting(
         // Dead session — respawn, AWAITED through the spawn+inject (the PIS
         // record is written inside, AFTER our receipt — the round-7 order pin).
         await respawnSessionForTopic(sessionManager, telegram, targetSession, topicId, drainSpawnText, topicMemory, resolvedUser ?? undefined,
-          undefined, drainFirstLabel ? { firstMessageLabel: drainFirstLabel } : undefined);
+          undefined, { scopedInbound: drainScopedInbound, ...(drainFirstLabel ? { firstMessageLabel: drainFirstLabel } : {}) });
       } else {
         const newSessionName = await spawnSessionForTopic(sessionManager, telegram, topicName, topicId, drainSpawnText, topicMemory, resolvedUser ?? undefined,
-          undefined, undefined, drainFirstLabel ? { firstMessageLabel: drainFirstLabel } : undefined);
+          undefined, undefined, { scopedInbound: drainScopedInbound, ...(drainFirstLabel ? { firstMessageLabel: drainFirstLabel } : {}) });
         telegram.registerTopicSession(topicId, newSessionName, topicName);
       }
       return { kind: 'local-delivered' };
@@ -4336,6 +4354,10 @@ function wireWhatsAppRouting(
     if (!jid) return;
 
     const { text, senderName } = whatsAppInboundText(msg); // SEC-149
+    const scopedInbound: import('../core/types.js').ScopedInboundMessage = {
+      platform: 'whatsapp', conversationKey: jid, messageId: msg.id, body: msg.content,
+      senderEnvelope: { userId: msg.userId, ...(typeof msg.metadata?.senderName === 'string' ? { firstName: msg.metadata.senderName } : {}) },
+    };
 
     const memoryPlaceKey = `whatsapp:${jid}`;
     if (!(await whatsappMemoryCheck(whatsapp, jid, msg.metadata))) return;
@@ -4347,7 +4369,7 @@ function wireWhatsAppRouting(
       // Session exists — check if alive
       if (sessionManager.isSessionAlive(targetSession)) {
         console.log(`[whatsapp→session] Injecting into ${targetSession}: "${text.slice(0, 80)}"`);
-        sessionManager.injectWhatsAppMessage(targetSession, jid, text, senderName);
+        sessionManager.injectWhatsAppMessage(targetSession, jid, text, senderName, scopedInbound);
       } else {
         // Session died — respawn
         console.log(`[whatsapp→session] Session "${targetSession}" died, respawning...`);
@@ -4355,7 +4377,7 @@ function wireWhatsAppRouting(
           const replyInstruction = `(IMPORTANT: Relay all responses back via: cat <<'EOF' | .instar/scripts/whatsapp-reply.sh ${jid}\nYour response\nEOF)`;
           const bootstrap = `[whatsapp:${jid}] ${text} ${replyInstruction}`;
           const sessionName = `wa-${jid.split('@')[0].slice(-6)}`;
-          const newSession = await sessionManager.spawnInteractiveSession(bootstrap, sessionName, { memoryPlaceKey });
+          const newSession = await sessionManager.spawnInteractiveSession(bootstrap, sessionName, { memoryPlaceKey, scopedInbound });
           whatsapp.registerSession(jid, newSession);
           console.log(`[whatsapp→session] Respawned "${newSession}" for ${jid}`);
         } catch (err) { // @silent-fallback-ok — matches Telegram respawn pattern
@@ -4369,7 +4391,7 @@ function wireWhatsAppRouting(
         const replyInstruction = `(IMPORTANT: Relay all responses back via: cat <<'EOF' | .instar/scripts/whatsapp-reply.sh ${jid}\nYour response\nEOF)`;
         const bootstrap = `[whatsapp:${jid}${senderName ? ` from ${senderName}` : ''}] ${text} ${replyInstruction}`;
         const sessionName = `wa-${jid.split('@')[0].slice(-6)}`;
-        const newSession = await sessionManager.spawnInteractiveSession(bootstrap, sessionName, { memoryPlaceKey });
+        const newSession = await sessionManager.spawnInteractiveSession(bootstrap, sessionName, { memoryPlaceKey, scopedInbound });
         whatsapp.registerSession(jid, newSession);
         console.log(`[whatsapp→session] Spawned "${newSession}" for ${jid}`);
       } catch (err) { // @silent-fallback-ok — matches Telegram auto-spawn pattern
@@ -5192,6 +5214,9 @@ function setupServerLog(stateDir: string): void {
 }
 
 export async function startServer(options: StartOptions): Promise<void> {
+  if (options.provisionCodexSingleHost !== undefined && options.foreground !== true) {
+    throw new Error('Single-host custody provisioning requires an explicit foreground server start.');
+  }
   const config = loadConfig(options.dir);
   // A13: put back the default engine an Antigravity downgrade repointed (antigravityWiring.ts).
   await agyWiring.restoreAgyDefaultAtBoot(config);
@@ -5530,6 +5555,19 @@ export async function startServer(options: StartOptions): Promise<void> {
     }
     installReleaseHandlers(singleInstanceLock);
     bootReadiness().mark('instance-lock');
+    const { readCodexSingleHostCustodySnapshot, readCodexSingleHostBootDisposition, sealCodexSingleHostCustody } = await import('../core/codexSingleHostCustody.js');
+    const singleHostCustodyInput = { stateDir: config.stateDir, config, instanceLock: singleInstanceLock };
+    if (options.provisionCodexSingleHost !== undefined) {
+      if (lockResult.overridden || config.memoryPrivacy?.codexSingleHostCustody?.requestId !== options.provisionCodexSingleHost) {
+        throw new Error('Single-host custody provisioning does not match the owner request or real instance lock.');
+      }
+      const { PendingInboundStore: SingleHostInboundInventory } = await import('../core/PendingInboundStore.js');
+      sealCodexSingleHostCustody({ ...singleHostCustodyInput,
+        priorCustodyInventory: () => SingleHostInboundInventory.inspectScopedCustodyHistory(config.stateDir) });
+    }
+    // A normal boot only observes an existing generation; absence never mints another one.
+    const singleHostCustodySnapshot = () => readCodexSingleHostCustodySnapshot(singleHostCustodyInput);
+    const singleHostCustodyDisposition = () => readCodexSingleHostBootDisposition(singleHostCustodyInput);
 
     // ── Boot health beacon (topic 21816 root cause #1 — Liveness Before Load) ──
     // The heavy boot below (TopicMemory/SemanticMemory load + session reconcile)
@@ -5973,6 +6011,8 @@ export async function startServer(options: StartOptions): Promise<void> {
     // If standby, StateManager becomes read-only and processing is gated.
     const coordinator = new MultiMachineCoordinator(state, {
       stateDir: config.stateDir,
+      singleHostCustodySnapshot,
+      singleHostCustodyDisposition,
       multiMachine: config.multiMachine,
       developmentAgent: (config as { developmentAgent?: boolean }).developmentAgent,
       // U4.4 — the hand-back reconciler's observation rides the existing lease
@@ -7316,9 +7356,10 @@ export async function startServer(options: StartOptions): Promise<void> {
         if (leaseGitRef) {
           const gs = leaseGitRef;
           leaseStore = new GitLeaseStore({
+            stateDir: config.stateDir,
             machineId: selfMachineId,
             loadRegistry: () => idMgr.loadRegistry(),
-            saveRegistry: (r) => idMgr.saveRegistry(r),
+            saveRegistry: (r, token) => idMgr.saveRegistry(r, token),
             registryAbsPath: idMgr.registryPath,
             pullRebase: () => withBlockingLabel('lease.store', () => gs.pullRebase()),
             commitAndPush: (msg, paths) => withBlockingLabel('lease.store', () => gs.commitAndPush(msg, paths)),
@@ -7329,6 +7370,7 @@ export async function startServer(options: StartOptions): Promise<void> {
           });
         } else {
           leaseStore = new LocalLeaseStore({
+            stateDir: config.stateDir,
             filePath: path.join(config.stateDir, 'lease-local.json'),
             logger: (m) => console.log(pc.dim(m)),
           });
@@ -8196,12 +8238,24 @@ export async function startServer(options: StartOptions): Promise<void> {
     // Memory privacy (docs/specs/memory-privacy.md): straight after the session manager
     // and before any adapter starts, so no message or session comes ahead of it.
     const { wireMemoryPrivacy } = await import('../users/wireMemoryPrivacy.js');
+    const { privateRpcMemoryStrategy } = await import('../providers/adapters/privateMemoryStrategy.js');
+    let memoryPrivacyCodexHomesReady = false;
+    let scopedRuntimeRecoveryReady = false;
+    const standaloneCustodyReady=()=>singleHostCustodySnapshot()!==null;
     const _memoryWiring = wireMemoryPrivacy({
       projectDir: config.projectDir,
       stateDir: config.stateDir,
       projectName: config.projectName,
       framework: () => sessionManagerConfig.framework ?? 'claude-code',
       claudePath: sessionManagerConfig.frameworkBinaryPaths?.['claude-code'] ?? sessionManagerConfig.claudePath,
+      codexPath: resolveFrameworkBinaryPath({
+        framework: privateRpcMemoryStrategy.framework, frameworkBinaryPaths: sessionManagerConfig.frameworkBinaryPaths,
+        claudePath: sessionManagerConfig.claudePath, configuredFramework: sessionManagerConfig.framework,
+      }),
+      codexHomes: () => config.subscriptionPool?.pinSessionsToPool && !memoryPrivacyCodexHomesReady
+        ? [] : sessionManager.memoryPrivacyCodexHomes(),
+      codexCustodyReady: () => scopedRuntimeRecoveryReady && standaloneCustodyReady(),
+      codexCustodySnapshot: singleHostCustodySnapshot,
       linkFor: (urlPath) => _memoryLinkFor?.(urlPath) ?? null,
       memoryPrivacy: () => (config as { memoryPrivacy?: import('../users/MemoryPrivacy.js').MemoryPrivacyConfig }).memoryPrivacy,
       messaging: () => (config.messaging ?? []) as Array<{ type: string; config?: Record<string, unknown> }>,
@@ -8216,6 +8270,113 @@ export async function startServer(options: StartOptions): Promise<void> {
     const _memoryPrivacyWired = _memoryWiring.privacy;
     // app-conversations-in-the-pool §2.5: memory privacy is on and its sandbox is ready on this machine.
     _memoryPrivacyEnforced = () => _memoryWiring.privacy.enabled && _memoryWiring.sandboxReady();
+    const scopedPlace = (platform: string, key: string): import('../users/MemoryPrivacy.js').SessionPlaceInput | null => {
+      if (platform === 'telegram') return /^[1-9][0-9]*$/.test(key) ? {telegramTopicId:Number(key)} : null;
+      if (platform === 'slack') return {slackChannelId:key};
+      if (platform === 'app' || platform === 'whatsapp') return {memoryPlaceKey:`${platform}:${key}`};
+      return null; // A peer envelope must supply its independently verified place binding.
+    };
+    const conversationCustodyAuthority = (platform: string, key: string): import('../core/ScopedRuntimeCustody.js').ScopedRuntimeAuthority | null => {
+      if (state.readOnly || !scopedPlace(platform,key)) return null;
+      if (coordinator.enabled && config.multiMachine?.sessionPool?.enabled) {
+        const owner=_ownershipReadForDrain?.(platform==='app'?`app:${key}`:key);
+        return owner?.status==='active' && owner.ownerMachineId===stageBMachineId
+          ? {machineId:stageBMachineId,epoch:owner.ownershipEpoch} : null;
+      }
+      return !coordinator.enabled || coordinator.holdsLease()
+        ? {machineId:stageBMachineId,epoch:coordinator.getLeaseEpoch()} : null;
+    };
+    const scopedAuthority = (platform: string, key: string) => {
+      const snapshot = singleHostCustodySnapshot(), authority = conversationCustodyAuthority(platform,key);
+      return snapshot && authority && snapshot.machineId === authority.machineId
+        ? { ...authority, generation: snapshot.generation } : null;
+    };
+    const intentAuthority = (platform: string, key: string) => platform==='app'
+      && _appConversationService?.mayReply(key) ? conversationCustodyAuthority(platform,key) : null;
+    const scopedAudience = (platform: string, key: string): string | null => {
+      const place=scopedPlace(platform,key);
+      return place ? sessionManager.memoryAudienceKey(place) : null;
+    };
+    const scopedNotice = async (platform:string,key:string,words:string,noticeId:string):Promise<string|null> => {
+      if(!scopedAuthority(platform,key)) return null;
+      if(platform==='app') {
+        const service=_appConversationService;
+        if(!service || !service.mayReply(key)) return null;
+        const {derivedEventId}=await import('../core/appConversationText.js');
+        if(!scopedAuthority(platform,key) || !service.mayReply(key)) return null;
+        const eventId=derivedEventId('scoped-notice',key,noticeId);
+        service.store.append({eventId,kind:'message',messageId:eventId,conversationKey:key,role:'agent',
+          text:`Instar notice: ${words}`,at:new Date().toISOString(),machineId:stageBMachineId});
+        service.onAgentReplyAppended(key,eventId);
+        return eventId;
+      }
+      if(platform==='telegram' && telegram) {
+        const {sendNeverSilentTelegramNotice}=await import('../messaging/telegram-origin/OriginDeterministicSend.js');
+        if(!scopedAuthority(platform,key)) return null;
+        const result=await sendNeverSilentTelegramNotice(telegram,Number(key),words,noticeId) as {messageId?:number;recorded?:boolean};
+        return result?.recorded!==true && typeof result?.messageId==='number'?String(result.messageId):null;
+      }
+      if(platform==='slack' && _slackAdapter) return await _slackAdapter.sendToChannel(key,words) || null;
+      return null; // Unavailable adapters never produce a fabricated notice receipt.
+    };
+    const {wireScopedRuntimeCustody}=await import('../server/scopedRuntimeCustodyWiring.js');
+    const {derivedEventId:scopedNoticeEventId}=await import('../core/appConversationText.js');
+    let scopedRuntimeCustody:ReturnType<typeof wireScopedRuntimeCustody>|null=null;
+    try {
+    scopedRuntimeCustody=wireScopedRuntimeCustody({
+      stateDir:config.stateDir,agentId:config.projectName,machineId:stageBMachineId,
+      enabled:()=>_memoryWiring.privacy.enabled && standaloneCustodyReady(),
+      authority:scopedAuthority,intentAuthority,audience:scopedAudience,sessionById:(id)=>state.getSession(id),
+      prepareEmptyRuntime:async(row,{mayCreate})=>{
+        const place=scopedPlace(row.data.platform,row.data.conversationKey);
+        if(!place || !scopedAuthority(row.data.platform,row.data.conversationKey)
+          || scopedAudience(row.data.platform,row.data.conversationKey)!==row.data.audienceKey) return null;
+        const existing=state.listSessions({status:'running'}).find((s)=>s.memoryRuntime==='codex-rpc-v1'
+          && s.memoryAudience===row.data.audienceKey
+          && (row.data.platform==='telegram'?s.memoryPlaceInput?.telegramTopicId===Number(row.data.conversationKey)
+            :row.data.platform==='slack'?s.memoryPlaceInput?.slackChannelId===row.data.conversationKey
+              :s.memoryPlaceInput?.memoryPlaceKey===`app:${row.data.conversationKey}`));
+        if(existing) return existing;
+        // The canonical PIS row durably spends its one automatic start before
+        // this callback. Later recovery passes may only attach an existing runtime.
+        if(!mayCreate) return null;
+        const alias=row.data.platform==='app'?_conversationRegistryRef?.appAliasFor(row.data.conversationKey):undefined;
+        if(row.data.platform==='app' && alias==null) return null;
+        const name=await sessionManager.spawnInteractiveSession(undefined,`scoped-recovery-${createHash('sha256').update(row.sessionKey).digest('hex').slice(0,16)}`,
+          {...place,framework:privateRpcMemoryStrategy.framework,...(alias!=null?{bootstrapConversationIds:[alias]}:{}),triggeredBy:'scoped-custody-recovery',admissionKind:'automatic'});
+        if(!(await sessionManager.waitForClaudeReady(name,90_000))) return null;
+        return state.listSessions({status:'running'}).find((s)=>s.tmuxSession===name)??null;
+      },
+      sendNotice:(row,words,id)=>scopedNotice(row.data.platform,row.data.conversationKey,words,id),
+      sendIntentNotice:async(platform,key,id,stillCurrent)=>{
+        const service=_appConversationService;
+        const authority=intentAuthority(platform,key);
+        if(!service || !authority || !stillCurrent()) return null;
+        const eventId=scopedNoticeEventId('scoped-intent-notice',key,id);
+        // No await between the exact durable-claim/owner check and append.
+        // This path can publish only this fixed metadata notice, never a body.
+        const current=intentAuthority(platform,key);
+        if(!stillCurrent() || !current || current.machineId!==authority.machineId
+          || current.epoch!==authority.epoch || !service.mayReply(key)) return null;
+        service.store.append({eventId,kind:'message',messageId:eventId,conversationKey:key,role:'agent',
+          text:'Instar notice: An earlier handoff has an unknown outcome. It remains recorded here and will not be resent automatically. No resolution is confirmed.',
+          at:new Date().toISOString(),machineId:stageBMachineId});
+        service.onAgentReplyAppended(key,eventId);
+        return eventId;
+      },
+      publishTerminal:async(row,status,receiptId)=>{
+        if(!scopedAuthority(row.data.platform,row.data.conversationKey)) return false;
+        if(row.data.platform==='app') {
+          if(!_appConversationService) return false;
+          _appConversationService.settleScopedRuntimeOutcome(row.data.conversationKey,row.messageId,
+            status==='answered'?'delivered':status==='permission-revoked'?'refused':'unknown',receiptId);
+        }
+        return true;
+      },
+    });
+    } catch {
+      console.warn('[memory-privacy] canonical scoped custody is unavailable; Codex member admission remains closed');
+    }
     sessionManager.conversationResumeDropper = (ref) => {
       if (ref.startsWith('telegram:')) _topicResumeMap?.remove(Number(ref.slice('telegram:'.length)));
     };
@@ -11545,7 +11706,7 @@ export async function startServer(options: StartOptions): Promise<void> {
                   // A system brief is never held (its own controller retries it); a 'held' here is
                   // reported as refused so the Work Board retries rather than counting it delivered.
                   if (out.outcome === 'held') return { outcome: 'refused' as const, reason: out.reason };
-                  if (out.outcome !== 'refused') featureEvidence.record('workBoard.asks', { kind: 'fired', reason: `pickup-${out.outcome}` });
+                  if (out.outcome === 'injected' || out.outcome === 'spawned') featureEvidence.record('workBoard.asks', { kind: 'fired', reason: `pickup-${out.outcome}` });
                   return out;
                 },
                 injectLive: (alias, line) => wbInjectLive(alias, line),
@@ -12193,6 +12354,7 @@ export async function startServer(options: StartOptions): Promise<void> {
           const messageTs = message.metadata?.ts as string | undefined;
           const threadTs = message.metadata?.threadTs as string | undefined;
           const routingKey = slackAdapter!.resolveRoutingKey(channelId, threadTs, messageTs);
+          const scopedInbound = slackScopedInbound(message, routingKey);
           const isThreadSession = slackAdapter!.isThreadRoutingKey(routingKey);
           // The thread_ts to thread replies under (only when this is a thread session).
           const replyThreadTs = isThreadSession ? threadTs : undefined;
@@ -12369,14 +12531,14 @@ export async function startServer(options: StartOptions): Promise<void> {
           // Large bootstrap messages: write to file with INLINE context included
           const FILE_THRESHOLD = 500;
           let bootstrapMessage: string;
-          if (fullMessage.length > FILE_THRESHOLD) {
+          if (fullMessage.length > FILE_THRESHOLD && !_memoryPrivacyWired.enabled) {
             // Write full message + inline context to the file so agent gets everything in one read
             const fullContent = `${fullMessage}\n\n${contextData}`;
             const msgFilePath = writePrivateInboundFile(_projectDir, `slack-msg-${channelId}`, fullContent);
             sessionManager.registerMemoryInboundFile(`slack:${channelId}`, msgFilePath);
             bootstrapMessage = `${prefix} [Long message saved to ${msgFilePath} — read it to see the full message and thread history]`;
           } else {
-            bootstrapMessage = fullMessage;
+            bootstrapMessage = _memoryPrivacyWired.enabled ? `${prefix} ${transformedContent}` : fullMessage;
           }
 
           // Check for existing session bound to this channel/thread (routing key)
@@ -12414,9 +12576,14 @@ export async function startServer(options: StartOptions): Promise<void> {
               } else {
                 // Session is ready — inject via SessionManager (handles idle timer reset + bracketed paste)
                 try {
-                  sessionManager.injectMessage(existingSession, bootstrapMessage, {
+                  const injected = sessionManager.injectMessage(existingSession, bootstrapMessage, {
                     conversationId: conversationId === null ? undefined : String(conversationId),
+                    scopedInbound,
                   });
+                  if (!injected) {
+                    _slackRetryableRefusals.set(message, 'the message could not be accepted by the scoped session');
+                    return 'refused';
+                  }
                   // Track for stall detection
                   slackAdapter!.trackMessageInjection(channelId, existingSession, message.content);
                   // Delivery confirmation via reaction only (no text message — the ✅ reaction is sufficient)
@@ -12535,6 +12702,7 @@ export async function startServer(options: StartOptions): Promise<void> {
                 resumeSessionId,
                 slackChannelId: channelId,
                 slackThreadTs: replyThreadTs,
+                scopedInbound,
                 // durable-conversation-identity §7: scope this session's bind
                 // token to the minted conversation it may open durable state on.
                 ...(conversationId !== null ? { bootstrapConversationIds: [conversationId] } : {}),
@@ -21134,7 +21302,7 @@ export async function startServer(options: StartOptions): Promise<void> {
         }
 
         console.log(pc.green('  Presence Proxy enabled (🔭 [Standby])'));
-      } catch (err) {
+      } catch (err) { /* @silent-fallback-ok: initialization failure is logged without starting the proxy. */
         console.error(`[PresenceProxy] Failed to initialize:`, err);
       }
     }
@@ -21142,6 +21310,7 @@ export async function startServer(options: StartOptions): Promise<void> {
     // ── Never-Silent Conversation (docs/specs/never-silent-conversation.md) ──────────
     // Every inbound conversation message ends in a reply or a plain Instar notice. Dev-gated;
     // the actions that change anything (swap, engine move) are separately switched and off.
+    let stopNeverSilent: (() => Promise<void>) | null = null;
     try {
       const nsCfg = () => {
         const raw = liveConfig.get<Record<string, unknown> | undefined>('monitoring.neverSilent',
@@ -21181,6 +21350,16 @@ export async function startServer(options: StartOptions): Promise<void> {
         stateDir: config.stateDir,
         logsDir: path.join(config.stateDir, '..', 'logs'),
         config: nsCfg,
+        ...(scopedRuntimeCustody ? {scopedCustody:{
+          // Keep the existing cadence alive even before the first ordinary
+          // handoff intent appears while private memory is disabled.
+          enabled:()=>true,
+          classify:(platform:import('../monitoring/neverSilent/NeverSilentStore.js').ConversationPlatform,key:string,messageId?:string)=>scopedRuntimeCustody!.custody.classify(platform,key,messageId),
+          runDue:(options:{limit:number;signal:AbortSignal})=>scopedRuntimeCustody!.custody.runDue(options),
+        }}:{}),
+        sessionForConversation:(platform,key)=>state.listSessions({status:'running'}).find((s)=>
+          platform==='app'?s.memoryPlaceInput?.memoryPlaceKey===`app:${key}`
+            :platform==='whatsapp'?s.memoryPlaceInput?.memoryPlaceKey===`whatsapp:${key}`:false)?.tmuxSession??null,
         sessionForTelegramTopic: (topicId) => nsTelegram?.getSessionForTopic(topicId) ?? null,
         sessionForSlackChannel: (key) => _slackAdapter?.getSessionForChannel(key) ?? null,
         // fb-faa9d074-e09: a message waiting in this machine's inbound queue for the machine that
@@ -21322,6 +21501,12 @@ export async function startServer(options: StartOptions): Promise<void> {
         };
       }
       neverSilent.start();
+      stopNeverSilent=()=>neverSilent.stop();
+      if(scopedRuntimeCustody) {
+        sessionManager.setScopedRuntimeCustody(scopedRuntimeCustody.custody,(input)=>scopedAuthority(input.platform,input.conversationKey)?.epoch??null);
+        scopedRuntimeRecoveryReady=true;
+        await _memoryWiring.reassess();
+      }
       if (nsCfg().enabled) console.log(pc.green('  Never-silent conversations: on (actions ' + (nsCfg().actions ? 'on' : 'off') + ')'));
     } catch (err) {
       console.warn(`[never-silent] not started: ${err instanceof Error ? err.message : String(err)}`);
@@ -26361,6 +26546,8 @@ export async function startServer(options: StartOptions): Promise<void> {
       sessionManager.setCodexAccountHomesResolver(() => subscriptionPool.list()
           .filter((a) => a.framework === CODEX_CLI_FRAMEWORK && typeof a.configHome === 'string' && a.configHome.length > 0)
         .map((a) => a.configHome));
+      memoryPrivacyCodexHomesReady = true;
+      await _memoryWiring.reassess();
 
       // ProactiveSwapMonitor (Subscription & Auth Standard P1.3 — the PRE-LIMIT
       // half). Moves a session OFF an account BEFORE it walls, at a lag-aware
@@ -31063,12 +31250,16 @@ export async function startServer(options: StartOptions): Promise<void> {
             const fwdEnvelope = (cmd as { senderEnvelope?: import('../core/SessionRouter.js').InboundSenderEnvelope | null }).senderEnvelope ?? null;
             const fwdSenderName = typeof fwdEnvelope?.firstName === 'string' ? fwdEnvelope.firstName : undefined;
             const fwdSenderUid = typeof fwdEnvelope?.userId === 'number' ? fwdEnvelope.userId : (Number(fwdEnvelope?.userId ?? 0) || undefined);
+            const forwardedScopedInbound: import('../core/types.js').ScopedInboundMessage | undefined = text !== undefined
+              ? { platform: 'telegram', conversationKey: String(topicId), messageId: cmd.messageId, body: text, senderEnvelope: fwdEnvelope }
+              : undefined;
             const fwdLabelFor = (): string | undefined => framingLabel(fwdEnvelope, 'D', { topicId, messageId: cmd.messageId });
             const injectForwarded = (session: string, sessionText: string): boolean => {
               const label = fwdLabelFor();
               return sessionManager.injectTelegramMessage(
                 session, topicId, sessionText, tg.getTopicName?.(topicId) ?? undefined, fwdSenderName, fwdSenderUid,
                 undefined, label ? { signedByAgent: label } : undefined,
+                forwardedScopedInbound,
               );
             };
             // bug #13: a moved session ALREADY running on this machine must receive
@@ -31130,7 +31321,7 @@ export async function startServer(options: StartOptions): Promise<void> {
                 const movedContext = await pullMovedTopicContext(tg, topicId);
                 const label = text ? fwdLabelFor() : undefined;
                 return spawnSessionForTopic(sessionManager, tg, spawnName, topicId, text ? await sessionTextP() : text, undefined, undefined, movedContext,
-                  undefined, label ? { firstMessageLabel: { signedByAgent: label, ...(fwdSenderName ? { senderName: fwdSenderName } : {}) } } : undefined);
+                  undefined, { scopedInbound: forwardedScopedInbound, ...(label ? { firstMessageLabel: { signedByAgent: label, ...(fwdSenderName ? { senderName: fwdSenderName } : {}) } } : {}) });
               })()
                 .then((name) => {
                   tg.registerTopicSession(topicId, name, spawnName);
@@ -39306,6 +39497,10 @@ export async function startServer(options: StartOptions): Promise<void> {
       });
       shutdownStep = 'feature-rollout';
       await rolloutStop;
+      shutdownStep = 'scoped-inbound-custody';
+      scopedRuntimeRecoveryReady=false;
+      await stopNeverSilent?.();
+      scopedRuntimeCustody?.close();
       shutdownStep = 'telegram-origin';
       try { await telegramOriginBoot?.close(); }
       catch (error) { console.error('[telegram-origin] shutdown cleanup incomplete', error); }

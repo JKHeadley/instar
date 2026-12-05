@@ -1683,6 +1683,7 @@ serverCmd
   .command('start [name]')
   .description('Start the agent server (optional: standalone agent name)')
   .option('--foreground', 'Run in foreground (default: background via tmux)')
+  .option('--provision-codex-single-host <request-id>', 'Seal an explicitly configured single-host member deployment on this foreground start')
   .option('--no-telegram', 'Skip Telegram polling (use when lifeline manages Telegram)')
   .option('-d, --dir <path>', 'Project directory')
   .action(async (name, opts) => {

@@ -66,6 +66,8 @@ export interface DrainMessage {
  */
 export interface DrainHandover {
   commitReceipt(): boolean;
+  /** Typed pre-effect app handoff marker; a crash cannot turn it into model delivery. */
+  commitScopedHandoffIntent?(): boolean;
   stopRecheck(): boolean;
 }
 
@@ -74,7 +76,9 @@ export type DrainDispatchResult =
   | { kind: 'remote-delivered' }
   /** Local tail completed through the receipt; `injectError` carries a caught
    *  inject failure AFTER the receipt (→ delivered_unconfirmed, §3.4). */
-  | { kind: 'local-delivered'; injectError?: string }
+  | { kind: 'local-delivered'; injectError?: string; verifiedNonScoped?: true }
+  /** Parent transport custody handed to the canonical scoped child; no model-delivery claim. */
+  | { kind: 'scoped-custody'; seq: number; custody: { kind: 'recorded-here'; machineId: string } }
   /** commitReceipt() returned false — a stop transitioned the row mid-flight. */
   | { kind: 'handover-refused' }
   /** stopRecheck() fired after the receipt — inject skipped (orphaned receipt
@@ -775,6 +779,26 @@ export class QueueDrainLoop {
     const nowIso = new Date(nowMs).toISOString();
     const q = this.d.qcfg;
 
+    // A pre-effect app handoff from a previous attempt is not proof of model delivery.
+    // Reconcile its exact local child before any TTL/retry/forced placement can act.
+    if (this.d.store.hasReceipt(row.session_key, row.message_id, 'scoped-intent')) {
+      if (!this.d.store.claim(row.enqueue_seq, nowIso)) return;
+      const child = row.session_key.startsWith('app:')
+        ? this.d.store.findScopedRuntime('app', row.session_key.slice(4), row.message_id) : null;
+      if (child && this.d.store.transferLegacyToScoped(row.enqueue_seq, child.seq, this.d.selfMachineId, nowIso)) {
+        this.mirrorRemove(row.session_key);
+      } else if (!this.d.store.hasReceipt(row.session_key, row.message_id, 'scoped-intent') || !this.d.store.getRow(row.enqueue_seq)) {
+        return;
+      } else {
+        const intent = this.d.store.getReceipt(row.session_key, row.message_id, 'scoped-intent');
+        if (!intent?.reported) {
+          this.d.reportPossiblyNotInjected([this.lossItem(row, 'scoped-handoff-outcome-unknown')]);
+          this.d.store.markReceiptReported(row.session_key, row.message_id, 'scoped-intent');
+        }
+      }
+      return;
+    }
+
     // Tenure clamp (§3.5): an entry dispatched under a DIFFERENT tenure takes
     // the staleCustodyTtlMs clamp. Same clamp post-reboot (boot_session_id
     // mismatch — monotonic deadlines unreconstructable, wall governs, §6).
@@ -901,6 +925,7 @@ export class QueueDrainLoop {
     // The §3.4 handover contract, bound to THIS row.
     const handover: DrainHandover = {
       commitReceipt: () => this.d.store.writeReceiptIfClaimed(row.enqueue_seq, row.session_key, row.message_id, new Date(this.d.now()).toISOString()),
+      commitScopedHandoffIntent: () => this.d.store.writeScopedHandoffIntentIfClaimed(row.enqueue_seq, row.session_key, row.message_id, new Date(this.d.now()).toISOString()),
       stopRecheck: () => this.d.isStopped(row.session_key),
     };
 
@@ -917,6 +942,20 @@ export class QueueDrainLoop {
 
     const settleIso = new Date(this.d.now()).toISOString();
     switch (result.kind) {
+      case 'scoped-custody': {
+        // The store atomically checks local child identity before clearing the parent payload.
+        // A remote receipt is not a locally proved child and cannot retire this custody.
+        if (result.custody.kind === 'recorded-here'
+          && result.custody.machineId === this.d.selfMachineId
+          && this.d.store.transferLegacyToScoped(row.enqueue_seq, result.seq, result.custody.machineId, settleIso)) {
+          this.mirrorRemove(row.session_key);
+          this.d.log(`[inbound-queue] custody transferred to scoped child ${result.seq} for ${row.session_key}`);
+        } else {
+          // Keep the parent; reconciliation, not blind redispatch, owns an unproved transfer.
+          this.d.log(`[inbound-queue] scoped child custody could not be proved for ${row.session_key}`);
+        }
+        break;
+      }
       case 'remote-delivered':
         this.d.store.transition(row.enqueue_seq, 'claimed', 'delivered', { nowIso: settleIso });
         this.mirrorRemove(row.session_key);
@@ -926,6 +965,14 @@ export class QueueDrainLoop {
         // `delivered` derives from receipt-write success on local paths (§3.1).
         // A redispatch that finds an existing receipt settles without injecting
         // — also this arm (the dep returns local-delivered on receipt-found).
+        // A scoped handoff intent is retired only by a verified, error-free,
+        // non-scoped delivery; otherwise the claimed parent and its body stay
+        // for the existing ambiguity cadence and nothing counts as delivered.
+        if (this.d.store.hasReceipt(row.session_key, row.message_id, 'scoped-intent')
+          && (result.verifiedNonScoped !== true || result.injectError !== undefined
+            || !this.d.store.confirmNonScopedHandoffIfClaimed(row.enqueue_seq, row.session_key, row.message_id, settleIso))) {
+          break;
+        }
         const unconfirmed = result.injectError !== undefined;
         this.d.store.transition(row.enqueue_seq, 'claimed', 'delivered', { nowIso: settleIso, deliveredUnconfirmed: unconfirmed });
         this.mirrorRemove(row.session_key);

@@ -66,7 +66,7 @@ const UNAVAILABLE = (reason: NonNullable<CodexSlotIdentity['reason']>): CodexSlo
 });
 
 /** OpenAI namespaces its non-standard claims under this key in the id_token. */
-const OPENAI_AUTH_CLAIM = 'https://api.openai.com/auth';
+export const OPENAI_AUTH_CLAIM = 'https://api.openai.com/auth';
 
 /**
  * Decode a JWT payload segment. Returns null on anything unexpected rather than

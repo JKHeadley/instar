@@ -1,0 +1,27 @@
+{
+  "version": 2,
+  "slug": "codex-private-memory",
+  "sessionId": "987744af-f8d0-4c36-83be-bf0c41250a45",
+  "timestamp": "2026-12-02T18:09:14.228Z",
+  "artifactPath": "upgrades/side-effects/codex-private-memory.md",
+  "artifactSha256": "3b5ad154763ae9c4571c71ff0a67150cbe19452229f0f37d0d8aec2b8cc39607",
+  "specPath": "docs/specs/codex-memory-privacy.md",
+  "coveredFiles": [
+    "src/commands/server.ts",
+    "src/core/PendingInboundStore.ts",
+    "src/core/ScopedRuntimeCustody.ts",
+    "src/core/SessionManager.ts",
+    "src/core/codexMemoryRuntime.ts",
+    "src/core/codexMemorySessionPolicy.ts",
+    "src/core/codexSingleHostCustody.ts",
+    "src/core/restartRequestSignal.ts",
+    "src/server/scopedAppReplyAuthority.ts",
+    "tests/unit/feature-delivery-completeness.test.ts",
+    "upgrades/side-effects/codex-private-memory.md"
+  ],
+  "phase": "complete",
+  "tier": 3,
+  "tierReasoning": "Privacy and custody follow-up preserves existing refusal and recovery while making verification failures visible. Independent Engine review concurred on the exact source and side-effects update. Full rule gate and Linux proof remain required.",
+  "secondPass": "not-required",
+  "reviewerConcurred": true
+}

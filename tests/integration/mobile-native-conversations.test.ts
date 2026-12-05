@@ -21,7 +21,7 @@ import { createMobileConversationRouter } from '../../src/server/mobileConversat
 import { AppConversationService } from '../../src/core/AppConversationService.js';
 import { ConversationRegistry } from '../../src/core/ConversationRegistry.js';
 import { createConversationBindAuth } from '../../src/core/conversationBindToken.js';
-import type { AppDispatchInput } from '../../src/core/appInboundDispatch.js';
+import type { AppDispatchInput, AppInboundDispatch } from '../../src/core/appInboundDispatch.js';
 import { canonicalString } from '../../src/core/MobileDeviceKeys.js';
 import { makeDevice } from '../helpers/mobileDevice.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
@@ -38,7 +38,7 @@ afterAll(() => {
   for (const d of dirs) SafeFsExecutor.safeRmSync(d, { recursive: true, force: true, operation: 'tests/integration/mobile-native-conversations.test.ts' });
 });
 
-interface Opts { lease?: { held: boolean }; holdsLease?: () => boolean; recording?: { on: boolean }; dispatchThrows?: boolean; nativeOff?: boolean; dispatchDelayMs?: number }
+interface Opts { lease?: { held: boolean }; holdsLease?: () => boolean; recording?: { on: boolean }; dispatchThrows?: boolean; nativeOff?: boolean; dispatchDelayMs?: number; pendingCustody?: boolean }
 
 function setup(opts: Opts = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mnative-'));
@@ -68,7 +68,13 @@ function setup(opts: Opts = {}) {
     stateDir: dir, machineId: () => 'm1', registry, requests, holdsLease, ownerName: () => 'Justin',
     killSession: (n) => { killed.push(n); return true; },
     onEmergencyStop: (alias) => { stopEffects.push(alias); },
-    dispatch: () => async (input) => {
+    dispatch: () => opts.pendingCustody ? Object.assign(
+      (async () => 'pending' as const) as AppInboundDispatch,
+      { detailed: async (input: AppDispatchInput) => {
+        dispatched.push(input);
+        return { outcome: 'pending' as const, seq: 7, receiptId: 'scoped-custody:7', custody: { kind: 'recorded-here' as const, machineId: 'm1' } };
+      } },
+    ) : async (input) => {
       if (opts.dispatchDelayMs) await new Promise((r) => setTimeout(r, opts.dispatchDelayMs));
       if (opts.dispatchThrows) throw new Error('spawn exploded');
       dispatched.push(input);
@@ -368,5 +374,25 @@ describe('durable browser outbox — original stop age', () => {
     expect(fresh.status).toBe(200);
     expect(fresh.body.outcome).toBe('sentinel-kill');
     expect(e.killed).toEqual(['sess-app', 'sess-later']);
+  });
+});
+
+
+describe('native scoped app pending receipts', () => {
+  it('returns and replays truthful pending, then replaces it with the verified terminal outcome', async () => {
+    const e = setup({ pendingCustody: true }); const key = await create(e); const id = rid();
+    const send = () => signed(e, 'POST', `/mobile/chat/app/${key}`, { text: 'private words', requestId: id });
+    const first = await send();
+    expect(first.status).toBe(202);
+    expect(first.body).toMatchObject({ outcome: 'waiting', deliveryState: 'pending', receiptId: 'scoped-custody:7', custody: { kind: 'recorded-here', machineId: 'm1' } });
+    expect(first.body.detail).toContain('may be lost');
+    expect(e.svc.store.deliveryState(first.body.messageId)).toBe('pending');
+    expect((await send()).status).toBe(202);
+    expect(e.dispatched).toHaveLength(1);
+    e.svc.settleScopedRuntimeOutcome(key, first.body.messageId, 'delivered', 'native-and-channel-verified');
+    const final = await send();
+    expect(final.status).toBe(200);
+    expect(final.body).toMatchObject({ outcome: 'delivered', deliveryState: 'delivered', receiptId: 'native-and-channel-verified' });
+    expect(e.dispatched).toHaveLength(1);
   });
 });

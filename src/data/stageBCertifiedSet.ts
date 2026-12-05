@@ -57,11 +57,11 @@ export const STAGE_B_CERTIFIED_SET = {
     },
     {
       "file": "src/core/IdentityStore.ts",
-      "reason": "Reached through team access on the mobile pairing service (team-roles-and-access step 2a). It is identity, phone or access-record code that runs only when a phone connects, not code the Stage-B canary exercises."
+      "reason": "Identity and topology authority reached through mobile Team access and the storageMachineName diagnostic label. The certified Stage-B diagnostic path reads identity and registry metadata only; private-RPC topology admission and identity-writer fences are outside this canary and require their own evidence."
     },
     {
       "file": "src/core/MachineIdentity.ts",
-      "reason": "Reached through team access on the mobile pairing service (team-roles-and-access step 2a). It is identity, phone or access-record code that runs only when a phone connects, not code the Stage-B canary exercises."
+      "reason": "Identity and topology authority reached through mobile Team access and the storageMachineName diagnostic label. The certified Stage-B diagnostic path reads identity and registry metadata only; private-RPC topology admission and identity-writer fences are outside this canary and require their own evidence."
     },
     {
       "file": "src/core/MobileDeviceKeys.ts",
@@ -622,6 +622,22 @@ export const STAGE_B_CERTIFIED_SET = {
     {
       "file": "src/core/subscriptionEnums.ts",
       "reason": "Subscription provider, framework and account-status enum definitions reached through the excluded account pool. Constants and type vocabulary only; no Stage-B composer, observation, receipt or recovery logic."
+    },
+    {
+      "file": "src/core/codexSingleHostCustody.ts",
+      "reason": "Reached through already-excluded MachineIdentity and IdentityStore. The Stage-B diagnostic path storageMachineName only reads identity and registry metadata; it does not invoke sealing or topology-writer exclusion. Private-RPC admission has separate tests and is not certified by this Stage-B evidence."
+    },
+    {
+      "file": "src/core/FencedLease.ts",
+      "reason": "Reached through codexSingleHostCustody for canonical local-lease validation during sealed-topology admission, outside the Stage-B diagnostic identity reads. It is not the unchanged Stage-B physical delivery-effect lock or attempt-ownership path."
+    },
+    {
+      "file": "src/core/SingleInstanceLock.ts",
+      "reason": "Reached through codexSingleHostCustody to verify genuine server-instance authority during explicit sealed provisioning. Importing the module acquires no lock; the certified Stage-B diagnostic path does not invoke provisioning or instance-lock checks."
+    },
+    {
+      "file": "src/core/hostTestRunnerSemaphore.ts",
+      "reason": "Reached through SingleInstanceLock for PID fingerprint helpers. Module import starts no semaphore, process probe or test runner; the Stage-B diagnostic identity path does not invoke those helpers."
     }
   ],
   "fingerprint": "f1aacb47b41db1f9385f30b67cd53dfe1febac2ea1e555dbd61f5002ac55512f",
@@ -635,7 +651,7 @@ export const STAGE_B_CERTIFIED_SET = {
     "src/core/SessionRecoveryConsumer.ts": "6a00ca4993d188f1c95eaa7d156795804f00f7e10e600ea12fa2e8cd40423268",
     "src/core/StageBStartupReadiness.ts": "92275608368d44abc98802f9a445acc6419fd57bddb8c2e4935f32961d401183"
   },
-  "boundAt": "2026-11-23",
+  "boundAt": "2026-12-02",
   "boundBy": "echo (fresh exact-candidate certification, topic 59199, 2026-09-04)",
   "note": "Fresh binding after the first candidate correctly failed closed on three busy-session false-unknown outcomes. Candidate cfe468dc5 then passed 50/50 deliveries over 7,213,141 ms, the full required case matrix, 30/30 responsiveness samples, and zero forbidden outcomes; its signed evidence digest is bound here. On 2026-10-27 the unrelated shared script protocol was classified as excluded; certified hashes and signed evidence are unchanged. On 2026-11-07, storageMachineName and channelIdentity were classified as diagnostic-only exclusions; certified hashes and signed evidence remain unchanged. On 2026-11-17, codexCapabilities (Codex CLI model probe, newly reached through the excluded Codex provider) was classified as an exclusion; certified hashes and signed evidence remain unchanged. On 2026-11-23, the routine Sol quota/account/config dependency closure (13 modules, reached through erased shared-type imports) was explicitly classified outside the Stage-B inbound-delivery subject under Chief directive 5ed1e0b9. The seven certified hashes, fingerprint and signed artifact remain unchanged; no fresh canary result is claimed."
 } as const;

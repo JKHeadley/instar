@@ -1,6 +1,7 @@
 import { DELIVERY_WINDOW_MS, MAX_NOTICE_ATTEMPTS, nextDeliveryObservation, nextNoticeAttempt, type NoticeAttempts } from '../import/acquisitionPolling.js';
 import { smallPeerMemoryAllows, SMALL_PEER_COLLECTOR } from '../localVerify/smallPeerMemory.js';
 import { claimReconciliationNotice } from '../core/TopicProfileOrchestrator.js';
+import { scopedRuntimePreparationMayCreate } from '../core/PendingInboundStore.js';
 /**
  * selfActionRegistry.ts — the self-action controller registry (Part D1 of
  * docs/specs/self-action-convergence.md). This is the single list the
@@ -6621,6 +6622,30 @@ const roleRestartDeferral: SelfActionController = {
   },
 };
 
+/** Mirrors the real PIS durable-before-effect transition for one canonical input.
+ * Constant startup failure never authorizes another automatic runtime creation;
+ * subsequent consumer passes can only inspect and attach an existing runtime. */
+function scopedRuntimePreparationUnderPressure(f: PressureFixture, sink: ActionSink): { tick(): void } {
+  return { tick() {
+    sink.considered += 1;
+    const key='scoped-runtime-preparation:canonical-original';
+    const preparationStarted=f.durableState.get(key) as true | undefined;
+    if(!scopedRuntimePreparationMayCreate({binding:null,preparationStarted})) return;
+    // Production commits this marker with FULL-sync SQLite before invoking the
+    // runtime callback. Reconstruction receives only this durable state.
+    f.durableState.set(key,true);
+    sink.emit({verb:'spawn-scoped-runtime',target:'canonical-original'});
+  } };
+}
+const scopedRuntimePreparation: SelfActionController = {
+  id:'scoped-runtime-preparation',actionVerb:'spawn-scoped-runtime',
+  models:'src/core/ScopedRuntimeCustody.ts (real scopedRuntimePreparationMayCreate + PIS durable preparation marker + lookup-only server callback)',
+  modelsPath:'src/core/ScopedRuntimeCustody.ts',
+  restartPosture:{pressureSurvives:true,restartUnderPressure:scopedRuntimePreparationUnderPressure},
+  boundK:1,perTargetBoundK:1,ticks:400,tickMs:15_000,
+  makeUnderPressure:scopedRuntimePreparationUnderPressure,
+};
+
 // ── Antigravity (agy) self-triggered controllers ───────────────────────────
 
 /**
@@ -6896,6 +6921,7 @@ const agySwapTargetScreening: SelfActionController = {
 };
 
 export const SELF_ACTION_CONTROLLERS: SelfActionController[] = [
+  scopedRuntimePreparation,
   roleRestartDeferral,
   browserOutboxRecovery,
   smallPeerTrialAdmission,

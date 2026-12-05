@@ -33,6 +33,7 @@
  */
 
 import fs from 'node:fs';
+import { withCodexSingleHostTopologyMutation } from './codexSingleHostCustody.js';
 import path from 'node:path';
 import os from 'node:os';
 import { SecretStore } from './SecretStore.js';
@@ -119,9 +120,13 @@ export function writeConfigAtomic<T>(
   }
   const outcome = mutate(cfg);
   if (outcome.error) return outcome;
-  const tmp = `${configPath}.tmp.${process.pid}.${Date.now()}`;
-  fs.writeFileSync(tmp, JSON.stringify(cfg, null, 2) + '\n');
-  fs.renameSync(tmp, configPath);
+  withCodexSingleHostTopologyMutation(path.dirname(configPath), 'config', cfg, () => {
+    const tmp = `${configPath}.tmp.${process.pid}.${Date.now()}`;
+    fs.writeFileSync(tmp, JSON.stringify(cfg, null, 2) + '\n');
+    fs.renameSync(tmp, configPath);
+    const file=fs.openSync(configPath,'r');try{fs.fsyncSync(file);}finally{fs.closeSync(file);}
+    const dir=fs.openSync(path.dirname(configPath),'r');try{fs.fsyncSync(dir);}finally{fs.closeSync(dir);}
+  });
   return outcome;
 }
 

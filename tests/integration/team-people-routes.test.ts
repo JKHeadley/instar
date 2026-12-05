@@ -14,7 +14,9 @@ import type { InstarConfig } from '../../src/core/types.js';
 
 const token = 'team-people-agent-token';
 
-function boot(dir: string, people?: ReachablePeople) {
+function boot(dir: string, people?: ReachablePeople, memoryStatus?: () => {
+  enabled: boolean; multiPerson: boolean; ownerUserId: string | null; sandboxReady: boolean; blocker: string | null; fix: string | null;
+}) {
   const stateDir = path.join(dir, '.instar');
   fs.mkdirSync(path.join(stateDir, 'state', 'sessions'), { recursive: true });
   fs.mkdirSync(path.join(stateDir, 'logs'), { recursive: true });
@@ -28,7 +30,7 @@ function boot(dir: string, people?: ReachablePeople) {
     config, state: new StateManager(stateDir), reachablePeople: people,
     sessionManager: {
       listRunningSessions: () => [], getSession: () => null,
-      memoryPrivacyStatus: () => ({ enabled: false, multiPerson: false, ownerUserId: null, sandboxReady: false, blocker: null, fix: null }),
+      memoryPrivacyStatus: memoryStatus ?? (() => ({ enabled: false, multiPerson: false, ownerUserId: null, sandboxReady: false, blocker: null, fix: null })),
       memoryAudienceKind: () => 'open',
     } as never,
   }).getApp();
@@ -78,6 +80,28 @@ describe('GET /team/people', () => {
     const res = await request(app).get('/team/people?scope=pool').set('Authorization', `Bearer ${token}`);
     expect(res.status).toBe(200);
     expect(res.body.pool).toEqual({ complete: true, failed: [] });
+  });
+
+  it('keeps the team privacy switch off when privacy is enabled but effective-framework confinement is unproven', async () => {
+    const state = { enabled: true, multiPerson: true, ownerUserId: 'owner', sandboxReady: false, blocker: 'codex-sandbox', fix: 'The Codex confinement probe must pass.' };
+    const effective = boot(fs.mkdtempSync(path.join(dir, 'codex-unproven-')), people, () => state);
+    const status = await request(effective).get('/memory-privacy').set('Authorization', `Bearer ${token}`);
+    expect(status.body).toMatchObject({ enabled: true, sandboxReady: false, blocker: 'codex-sandbox' });
+    const summary = await request(effective).get('/team/people').set('Authorization', `Bearer ${token}`);
+    expect(summary.status).toBe(200);
+    expect(summary.body.privacyOn).toBe(true);
+    expect(summary.body.teamSwitches).toEqual(expect.arrayContaining([expect.objectContaining({ setting: 'memory-privacy', on: false })]));
+  });
+
+  it('clears the team privacy switch only when effective-framework confinement is ready', async () => {
+    const effective = boot(fs.mkdtempSync(path.join(dir, 'codex-ready-')), people, () => ({
+      enabled: true, multiPerson: true, ownerUserId: 'owner', sandboxReady: true, blocker: null, fix: null,
+    }));
+    const status = await request(effective).get('/memory-privacy').set('Authorization', `Bearer ${token}`);
+    expect(status.body.sandboxReady).toBe(true);
+    const summary = await request(effective).get('/team/people').set('Authorization', `Bearer ${token}`);
+    expect(summary.status).toBe(200);
+    expect(summary.body.teamSwitches.map((line: { setting: string }) => line.setting)).not.toContain('memory-privacy');
   });
 
   it('says unavailable, not empty, when the tracker is not wired', async () => {

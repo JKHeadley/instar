@@ -21,6 +21,7 @@ import type { SessionChannelRegistry } from '../messaging/shared/SessionChannelR
 import type { AppConversationStore, BrowsedMessage } from './AppConversationStore.js';
 import { cleanConversationTitle } from './appConversationText.js';
 import { historyLine } from './appMediaTypes.js';
+import type { ScopedInboundMessage } from './types.js';
 
 export interface AppDispatchInput {
   conversationKey: string;
@@ -29,6 +30,8 @@ export interface AppDispatchInput {
   /** The text as delivered (authority tokens already removed). */
   text: string;
   messageId: string;
+  /** Original persisted text before media/session shaping; canonical custody preserves it exactly. */
+  canonicalBody?: string;
   ownerName: string;
   /** The origin verdict; increment 1 always passes 'unknown' (never 'verified'). */
   originVerdict: 'verified' | 'redacted' | 'failed' | 'unknown' | 'none';
@@ -57,15 +60,21 @@ export interface AppDispatchInput {
   systemSource?: 'work-board';
 }
 
-export type AppDispatchOutcome = 'delivered' | 'refused';
+export type AppDispatchOutcome = 'delivered' | 'refused' | 'pending';
+export interface AppPendingDispatchResult {
+  outcome: 'pending';
+  seq: number;
+  receiptId: string;
+  custody: { kind: 'recorded-here'; machineId: string };
+}
 /** The structured result (Work Board §6): how the message reached a session, or why it did not. */
-export type AppDispatchResult = { outcome: 'injected' } | { outcome: 'spawned' } | { outcome: 'held'; reason: string } | { outcome: 'refused'; reason: string };
+export type AppDispatchResult = { outcome: 'injected' } | { outcome: 'spawned' } | { outcome: 'held'; reason: string } | AppPendingDispatchResult | { outcome: 'refused'; reason: string };
 /**
  * Existing callers read `injected` and `spawned` as delivered. `held` (wave 3) is delivered too:
  * every Antigravity account is walled and SessionManager took the message into custody (held
  * durably, one wait notice sent, replayed when the wall lifts), so it must not be retried.
  */
-export function dispatchResultToOutcome(r: AppDispatchResult): AppDispatchOutcome { return r.outcome === 'refused' ? 'refused' : 'delivered'; }
+export function dispatchResultToOutcome(r: AppDispatchResult): AppDispatchOutcome { return r.outcome === 'pending' ? 'pending' : r.outcome === 'refused' ? 'refused' : 'delivered'; }
 
 /** SessionManager's AgyCapacityWaitError (checked by shape, so this module needs no adapter import). */
 export function heldThroughAgyWall(err: unknown): boolean {
@@ -76,10 +85,14 @@ export type AppInboundDispatch = ((input: AppDispatchInput) => Promise<AppDispat
 /** The SessionManager slice the dispatch needs. */
 export interface AppDispatchSessions {
   listRunningSessions(): Array<{ id: string; tmuxSession: string }>;
+  /** Read the actual canonical child custody after dispatch; never infer it from a session name. */
+  scopedCustodyReceipt?(platform: ScopedInboundMessage['platform'], conversationKey: string, messageId: string): {
+    seq: number; status: 'pending' | 'answered'; custody: { kind: 'recorded-here'; machineId: string };
+  } | null;
   waitForClaudeReady?(tmuxSession: string, timeoutMs?: number): Promise<boolean>;
-  injectMessage(tmuxSession: string, text: string, opts?: { conversationId?: string }): boolean;
+  injectMessage(tmuxSession: string, text: string, opts?: { conversationId?: string; scopedInbound?: ScopedInboundMessage }): boolean;
   killSession?(sessionId: string): boolean;
-  spawnInteractiveSession(initialMessage?: string, name?: string, options?: { memoryPlaceKey?: string; bootstrapConversationIds?: number[]; framework?: string; defaultModel?: string; thinkingMode?: string; effort?: string; triggeredBy?: string; admissionKind?: 'automatic' | 'operator'; agyOwnerInbound?: boolean }): Promise<string>;
+  spawnInteractiveSession(initialMessage?: string, name?: string, options?: { memoryPlaceKey?: string; bootstrapConversationIds?: number[]; framework?: string; defaultModel?: string; thinkingMode?: string; effort?: string; triggeredBy?: string; admissionKind?: 'automatic' | 'operator'; scopedInbound?: ScopedInboundMessage; agyOwnerInbound?: boolean }): Promise<string>;
 }
 
 export interface AppDispatchAdmission {
@@ -253,8 +266,18 @@ function writeContext(deps: AppInboundDispatchDeps, input: Pick<AppDispatchInput
 
 export function createAppInboundDispatch(deps: AppInboundDispatchDeps): AppInboundDispatch {
   const log = deps.log ?? (() => undefined);
+  const accepted = (input: AppDispatchInput, outcome: 'injected' | 'spawned'): AppDispatchResult => {
+    const receipt = deps.sessions.scopedCustodyReceipt?.('app', input.conversationKey, input.messageId);
+    return receipt?.status === 'pending'
+      ? { outcome: 'pending', seq: receipt.seq, receiptId: `scoped-custody:${receipt.seq}`, custody: receipt.custody }
+      : { outcome };
+  };
   const detailed = async (input: AppDispatchInput): Promise<AppDispatchResult> => {
     const system = input.origin === 'system' ? (input.systemSource ?? 'work-board') : undefined;
+    const scopedInbound: ScopedInboundMessage | undefined = system ? undefined : {
+      platform: 'app', conversationKey: input.conversationKey, messageId: input.messageId, body: input.canonicalBody ?? input.text,
+      senderEnvelope: { via: 'mobile-device', ...(input.memoryPersonId ? { personKey: input.memoryPersonId } : {}) },
+    };
     if (deps.memoryInbound && !(await deps.memoryInbound(input))) {
       log('[app→session] refused: this conversation needs private memory, which is not available here');
       return { outcome: 'refused', reason: 'private memory is not available for this conversation here' };
@@ -280,8 +303,8 @@ export function createAppInboundDispatch(deps: AppInboundDispatchDeps): AppInbou
       if (alive) {
         const ready = deps.sessions.waitForClaudeReady ? await deps.sessions.waitForClaudeReady(existing, deps.readyTimeoutMs ?? 15_000) : true;
         if (ready) {
-          const ok = deps.sessions.injectMessage(existing, bootstrap, { conversationId: String(input.alias) });
-          if (ok) { log(`[app→session] injected into ${existing}`); return { outcome: 'injected' }; }
+          const ok = deps.sessions.injectMessage(existing, bootstrap, { conversationId: String(input.alias), scopedInbound });
+          if (ok) { log(`[app→session] injected into ${existing}`); return accepted(input, 'injected'); }
         }
         // A system brief never replaces a session a person may be using; it is retried by its own controller.
         if (system) return { outcome: 'refused', reason: 'the session is busy or did not take the message' };
@@ -309,16 +332,16 @@ export function createAppInboundDispatch(deps: AppInboundDispatchDeps): AppInbou
       const started = liveSession(deps, input.alias);
       if (started) {
         const ready = deps.sessions.waitForClaudeReady ? await deps.sessions.waitForClaudeReady(started, deps.readyTimeoutMs ?? 15_000) : true;
-        if (ready && deps.sessions.injectMessage(started, bootstrap, { conversationId: String(input.alias) })) {
+        if (ready && deps.sessions.injectMessage(started, bootstrap, { conversationId: String(input.alias), scopedInbound })) {
           log(`[app→session] injected into ${started} (started while this message waited)`);
-          return { outcome: 'injected' };
+          return accepted(input, 'injected');
         }
       }
       const engine = engineOptions(deps, input.conversationKey);
       let name: string;
       try {
         name = await deps.sessions.spawnInteractiveSession(bootstrap, undefined, {
-          bootstrapConversationIds: [input.alias], memoryPlaceKey: `app:${input.conversationKey}`, ...engine,
+          bootstrapConversationIds: [input.alias], memoryPlaceKey: `app:${input.conversationKey}`, scopedInbound, ...engine,
           ...(system ? { admissionKind: 'automatic' as const, triggeredBy: `system:${system}` } : {}),
           // Wave 3: the owner's own device, confirmed by the server ⇒ the owner session lane (D47).
           ...(!system && input.ownerConfirmed === true && !input.memoryPersonId ? { agyOwnerInbound: true } : {}),
@@ -336,7 +359,7 @@ export function createAppInboundDispatch(deps: AppInboundDispatchDeps): AppInbou
       deps.channels.register(channelKey, name, input.title);
       reportSpawned(deps, input.conversationKey, name, engine);
       log(`[app→session] spawned ${name} for app conversation ${input.alias}`);
-      return { outcome: 'spawned' };
+      return accepted(input, 'spawned');
     });
   };
   const dispatch = (async (input: AppDispatchInput) => dispatchResultToOutcome(await detailed(input))) as AppInboundDispatch;

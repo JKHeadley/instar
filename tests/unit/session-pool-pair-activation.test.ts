@@ -7,6 +7,7 @@ import {
   POOL_ACTIVATION_KEYS, activatedAtPairing, applyPairActivationKeys, decidePairActivation, finishInviterPairActivation,
 } from '../../src/core/sessionPoolPairActivation.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
+import { CODEX_SINGLE_HOST_PIN } from '../../src/core/codexSingleHostCustody.js';
 import { DegradationReporter } from '../../src/monitoring/DegradationReporter.js';
 import { applyDefaults, getMigrationDefaults } from '../../src/config/ConfigDefaults.js';
 import { openTelegramHandover, sealTelegramHandover, TELEGRAM_HANDOVER_TTL_MS } from '../../src/core/telegramPairHandover.js';
@@ -160,6 +161,45 @@ describe('telegram handover', () => {
 });
 
 describe('a pairing whose activation fails', () => {
+  it('refuses a symlinked state root without writing through its target or degrading the refusal', () => {
+    const dir=fs.mkdtempSync(path.join(os.tmpdir(),'pair-act-link-'));
+    const target=path.join(dir,'real-state'), alias=path.join(dir,'state-link');
+    fs.mkdirSync(target);fs.writeFileSync(path.join(target,'config.json'),'{}');
+    fs.symlinkSync(target,alias,process.platform==='win32'?'junction':'dir');
+    const report=vi.spyOn(DegradationReporter.getInstance(),'report').mockImplementation(()=>undefined as never);
+    try {
+      expect(()=>finishInviterPairActivation({stateDir:alias,decision:{activate:true,reason:'first-pairing'} as never,
+        telegram:null,pairingSessionId:'code-1',joinerMachineId:'m_joiner',joinerEncryptionPublicKey:'k',now:new Date(NOW)}))
+        .toThrow('codex-single-host-authority-unavailable');
+      expect(fs.readdirSync(target)).toEqual(['config.json']);
+      expect(fs.readFileSync(path.join(target,'config.json'),'utf8')).toBe('{}');
+      expect(report).not.toHaveBeenCalled();
+    } finally {
+      vi.restoreAllMocks();
+      SafeFsExecutor.safeRmSync(dir,{recursive:true,force:true,operation:'tests/unit/session-pool-pair-activation.test.ts:symlink-cleanup'});
+    }
+  });
+  it('propagates incomplete custody authority rather than reporting ordinary activation failure', () => {
+    const stateDir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'pair-act-pin-')));
+    fs.mkdirSync(path.join(stateDir, 'state'), { mode: 0o700 });
+    const pin = path.join(stateDir, CODEX_SINGLE_HOST_PIN);
+    fs.writeFileSync(pin, '{}', { mode: 0o600 });
+    const report = vi.spyOn(DegradationReporter.getInstance(), 'report').mockImplementation(() => undefined as never);
+    try {
+      expect(() => finishInviterPairActivation({ stateDir,
+        decision: { activate: true, reason: 'first-pairing' }, telegram: null,
+        pairingSessionId: 'synthetic', joinerMachineId: 'm_joiner', joinerEncryptionPublicKey: 'synthetic', now: new Date(NOW),
+      })).toThrow('codex-single-host-authority-unavailable');
+      expect(report).not.toHaveBeenCalled();
+      expect(fs.readFileSync(pin, 'utf8')).toBe('{}');
+      expect(fs.existsSync(path.join(stateDir, 'state', 'pool-pair-activation.json'))).toBe(false);
+      expect(fs.existsSync(path.join(stateDir, 'config.json'))).toBe(false);
+    } finally {
+      vi.restoreAllMocks();
+      SafeFsExecutor.safeRmSync(stateDir, { recursive: true, force: true, operation: 'session-pool-pair-activation.incomplete-pin-fixture' });
+    }
+  });
+
   it('still completes, and reports that sharing did not turn on', () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pair-act-'));
     const stateDir = path.join(dir, 'a-file');
@@ -172,6 +212,8 @@ describe('a pairing whose activation fails', () => {
         pairingSessionId: 'code-1', joinerMachineId: 'm_joiner', joinerEncryptionPublicKey: 'k', now: new Date(NOW),
       });
       expect(out).toEqual({ response: {}, restart: false });
+      expect(fs.lstatSync(stateDir).isFile()).toBe(true);
+      expect(fs.readFileSync(stateDir, 'utf8')).toBe('not a directory');
       expect(report).toHaveBeenCalledWith(expect.objectContaining({ feature: 'sessionPool.pairActivation' }));
     } finally {
       vi.restoreAllMocks();

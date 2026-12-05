@@ -7,7 +7,7 @@
  */
 import { describe, it, expect } from 'vitest';
 import type { HlcTimestamp } from '../../src/core/HybridLogicalClock.js';
-import { WorkBoardService, resolveWorkBoardSettings, type WorkPrincipal } from '../../src/core/WorkBoardService.js';
+import { WorkBoardService, resolveWorkBoardSettings, plainParkReason, transcriptLineFor, type WorkPrincipal } from '../../src/core/WorkBoardService.js';
 import { WorkBoardPickupController, type DeliverOutcome } from '../../src/core/WorkBoardPickupController.js';
 import { workCardRecordStoreSchema, type UnionEntry } from '../../src/core/WorkCardStore.js';
 
@@ -53,6 +53,28 @@ function approve(t: ReturnType<typeof rig>, id: string) {
 }
 
 describe('pickups', () => {
+  it('retains a canonical pending pickup through rebuild, ownership changes and retry without claiming delivery', async () => {
+    const pending = { outcome: 'pending' as const, seq: 27, receiptId: 'scoped-custody:27', custody: { kind: 'recorded-here' as const, machineId: 'm_a' } };
+    const t = rig({ deliver: () => pending });
+    const c = t.svc.createCard(OWNER, card); if (!c.ok) throw new Error('c');
+    await t.ctl.tick();
+    expect(t.ctl.stats.delivered).toBe(0);
+    expect(t.ctl.stats.refused).toBe(0);
+    expect(t.notes).toEqual([]);
+    const parked = t.svc.view(c.cardId)!.pickups.find((p) => p.status === 'parked')!;
+    expect(parked.parkKind).toBe('decision');
+    expect(parked.closedReason).toContain('scoped-custody:27');
+    expect(plainParkReason(parked.closedReason!)).not.toContain('scoped-custody:27');
+    expect(transcriptLineFor('dispatched', { outcome: 'parked', reason: parked.closedReason }, { name: () => 'Justin', when: (s) => s })).toContain('recorded and waiting');
+    t.svc.rebuild();
+    t.ctl.onOwnershipChange(); await t.ctl.tick();
+    expect(t.svc.tap(OWNER, c.cardId, { action: 'retry', retryOf: parked.parkId! }).ok).toBe(true);
+    await t.ctl.tick(); await t.ctl.tick();
+    expect(t.delivered).toHaveLength(1);
+    expect(t.ctl.stats.attempts).toBe(1);
+    expect(t.ctl.stats.delivered).toBe(0);
+  });
+
   it('an approved card is handed over exactly once, with a pointer brief and a ledger note', async () => {
     const t = rig();
     const c = t.svc.createCard(AGENT, card); if (!c.ok) throw new Error('c');

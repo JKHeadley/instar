@@ -48,7 +48,7 @@ const RENEW_MS=15_000;
  * Failed confirmation permanently fences this composition, never grants an ACK.
  */
 function confirmedLocalLeaseStore(filePath:string,identity:MachineIdentity,signingKey:string):LeaseStore&{fence():void} {
- const local=new LocalLeaseStore({filePath});let failed=false;
+ const local=new LocalLeaseStore({filePath,stateDir:path.dirname(path.dirname(filePath))});let failed=false;
  const readDisk=():LeaseRecord|null=>{
   let stat:fs.Stats;try{stat=fs.lstatSync(filePath);}catch(error){if((error as NodeJS.ErrnoException).code==='ENOENT')return null;throw error;}
   if(!stat.isFile()||stat.isSymbolicLink()||stat.size>65536)throw new Error('graph-standalone-lease-invalid');

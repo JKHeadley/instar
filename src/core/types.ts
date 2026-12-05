@@ -177,6 +177,10 @@ export interface Session {
   memoryScopeDir?: string;
   /** Memory privacy: the launch settings file, removed at session end. */
   memorySettingsPath?: string;
+  /** Dedicated, policy-verified structured Codex member ingress; never a TUI. */
+  memoryRuntime?: 'codex-rpc-v1';
+  /** Immutable sealed single-host authority accepted when this native scope started. */
+  memoryCustodyGeneration?: string;
   /** Memory privacy: what the place was computed from, so a recheck uses the same inputs. */
   memoryPlaceInput?: import('../users/MemoryPrivacy.js').SessionPlaceInput;
   /** Why the session ended. Set by the single-writer terminateSession() path
@@ -283,6 +287,33 @@ export interface Session {
 export type SessionStatus = 'starting' | 'running' | 'completed' | 'failed' | 'killed';
 
 export type ModelTier = 'opus' | 'sonnet' | 'haiku';
+
+export interface SenderEnvelope {
+  userId?: string | number;
+  username?: string;
+  firstName?: string;
+  /** Set when the message was typed in the native app (mobile-operator-chat). */
+  via?: 'mobile-device';
+  deviceId?: string;
+  eventId?: string;
+  /** A team phone's person, so the machine that delivers can judge them itself (team-roles-and-access §3.6). */
+  personKey?: string;
+  /**
+   * The signing agent's id when the classifier verified this message as agent-signed at ingress
+   * (SEC-106). Written only by the ingress envelope helper or a paired peer's mesh store; read only
+   * through `labelFromEnvelope`. Framing only: it never grants or binds anything.
+   */
+  signedByAgent?: string;
+}
+
+/** Original authenticated ingress identity, separate from a shaped bootstrap. */
+export interface ScopedInboundMessage {
+  platform: 'telegram' | 'slack' | 'app' | 'whatsapp' | 'threadline';
+  conversationKey: string;
+  messageId: string;
+  body: string;
+  senderEnvelope?: SenderEnvelope | null;
+}
 
 export interface SessionManagerConfig {
   /** Actual agent state directory; inbound attachments may live outside projectDir/.instar. */

@@ -1,0 +1,165 @@
+{
+  "ts": "2026-12-02T18:13:15.392Z",
+  "slug": "codex-private-memory",
+  "headCommit": "613c034deaf22aee0bf3d756e03f76e9c81842f5",
+  "suggestedTier": 2,
+  "declaredTier": 3,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 9,
+  "loc": 49,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/server.ts",
+      "src/core/PendingInboundStore.ts",
+      "src/core/ScopedRuntimeCustody.ts",
+      "src/core/SessionManager.ts",
+      "src/core/codexMemoryRuntime.ts",
+      "src/core/codexMemorySessionPolicy.ts",
+      "src/core/codexSingleHostCustody.ts",
+      "src/core/restartRequestSignal.ts",
+      "src/server/scopedAppReplyAuthority.ts"
+    ],
+    "addedLines": 28,
+    "deletedLines": 21
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Privacy and custody follow-up preserves existing refusal and recovery while making verification failures visible. Independent Engine review concurred on the exact source and side-effects update. Full rule gate and Linux proof remain required.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-02T18-09-14-228Z-codex-private-memory-410d918a.json",
+      "hash": "643c730867412e7b3b256d460bc6adfa954b237a",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/codex-private-memory.md",
+      "hash": "ced92625ec19c0df552e6838248c408695fa1d25",
+      "stagedHash": "ced92625ec19c0df552e6838248c408695fa1d25"
+    },
+    "spec": {
+      "path": "docs/specs/codex-memory-privacy.md",
+      "hash": "4c8126b9284944bd1b13b58c2beb4c2a367b8fef",
+      "stagedHash": "4c8126b9284944bd1b13b58c2beb4c2a367b8fef",
+      "staged": false,
+      "convergenceReport": {
+        "path": "docs/specs/reports/codex-memory-privacy-convergence.md",
+        "stagedHash": "09e66878277996a6eda52d5d9f1aebb1993b084b"
+      }
+    },
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 1323
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 583
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 660
+      },
+      "4. Signal vs authority compliance": {
+        "present": true,
+        "chars": 500
+      },
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 454
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 1218
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 794
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 953
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 785
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 1187
+      }
+    },
+    "secondPassStatus": "not-required",
+    "perFileLines": [
+      {
+        "path": "src/commands/server.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "de2c94967db8c72b594ee82dc6329d34e7379a69",
+        "stagedBlob": "3988fd026ce253740bffe382830288824a38f05b"
+      },
+      {
+        "path": "src/core/PendingInboundStore.ts",
+        "added": 2,
+        "deleted": 2,
+        "baseBlob": "9cf75dee82533314374308b044e77a2b4fff8ad4",
+        "stagedBlob": "52724b0d1344646649302afe65afb29314efcd06"
+      },
+      {
+        "path": "src/core/ScopedRuntimeCustody.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "0e861b68f09607e39ab918b6c86a8f3099a51028",
+        "stagedBlob": "3e6b68c4fa86b71a67119d4acb03a8ef1f133fe2"
+      },
+      {
+        "path": "src/core/SessionManager.ts",
+        "added": 3,
+        "deleted": 2,
+        "baseBlob": "d66a6bb35bdd54ce2deded45b5702b3a70dac607",
+        "stagedBlob": "dec054c850f66de7a9a663c9a66261c1fa016b9c"
+      },
+      {
+        "path": "src/core/codexMemoryRuntime.ts",
+        "added": 2,
+        "deleted": 2,
+        "baseBlob": "f232dcebf33abe666f894597a50cae856c662c3a",
+        "stagedBlob": "54b1ddc48438f99580921b95aef4864dfdb09bdb"
+      },
+      {
+        "path": "src/core/codexMemorySessionPolicy.ts",
+        "added": 12,
+        "deleted": 9,
+        "baseBlob": "12f5f92894e9e5c3f59b90b51a083a4bd5686a4a",
+        "stagedBlob": "38ebe1196f8967c04c6e53a32f7206c6626f3871"
+      },
+      {
+        "path": "src/core/codexSingleHostCustody.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "1075364dec7df02d61c5a869b86b63c897df11ef",
+        "stagedBlob": "8e6fa7ccd34ab5267b162db1c861794eba852b3c"
+      },
+      {
+        "path": "src/core/restartRequestSignal.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "5408f72451e8b9e8eab6e98029b4b6abe03dac72",
+        "stagedBlob": "11e7c4fc073b230731b8b74af1ed6d7331d871bc"
+      },
+      {
+        "path": "src/server/scopedAppReplyAuthority.ts",
+        "added": 5,
+        "deleted": 2,
+        "baseBlob": "38d6ce1fbce673712a191f98f03ec4ab0d620830",
+        "stagedBlob": "9ad80caa12dc6cb18b064809722da29a9aec01db"
+      }
+    ]
+  }
+}

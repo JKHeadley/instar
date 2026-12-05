@@ -1,4 +1,5 @@
 import {GraphSourceCapacityLedger,type GraphSourceCapacityPolicy} from '../core/GraphSourceCapacityLedger.js';
+import {reserveCodexSingleHostGraphActivation} from '../core/codexSingleHostCustody.js';
 import {isPeerUrlAllowedForCredentials} from './peerUrlGuard.js';
 import {assertGraphLocalPath,ensureGraphLocalDirectory} from '../core/GraphLocalFiles.js';
 import {GraphNativeMemberLossProgress} from '../core/GraphNativeMemberLossStore.js';
@@ -193,6 +194,7 @@ export class ConversationGraphReplicationRuntime {
   if(!options.configuration)return null;
   const config=options.configuration;const local=options.identity.loadIdentity();
   if(!config.peerBearerToken||!options.instanceLock.revalidate()||!verifyMembershipEpoch(config.membership,config.ownerPublicKey)||config.membership.agentId!==config.agentId)throw new Error('graph-runtime-invalid-configuration');
+   reserveCodexSingleHostGraphActivation(options.stateDir);
   const authority=options.custodyAuthority;if(authority!==undefined&&(!(authority instanceof GraphCustodyProfileAuthority)||authority.stateRoot!==realpathSync(options.stateDir)||authority.agentId!==config.agentId||!sameKey(authority.ownerPublicKey,config.ownerPublicKey)||canonicalHash(authority.currentMembership())!==canonicalHash(config.membership)))throw new Error('graph-runtime-cold-custody-authority-mismatch');
   // Genesis has no activation to import. Later cold roles must install the
   // exact already-activated class before any historical source is loaded.

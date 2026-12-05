@@ -20,6 +20,11 @@ import type { MemoryPrivacyRecovery } from '../users/MemoryPrivacyRecovery.js';
 import { isCredentialEnvName, CLAUDE_CONFINED_PERMISSION_ARGS } from './credentialEnvNames.js';
 import { featureEvidence } from '../monitoring/FeatureEvidenceLog.js';
 import { applyMemorySessionLaunch, buildMemorySessionSettings, memorySessionInboundRoots, moveInboundFilesIntoScope, prepareSessionCurlHome } from './memorySessionPolicy.js';
+import { applyCodexMemorySessionLaunch, buildCodexMemorySessionConfig } from './codexMemorySessionPolicy.js';
+import { prepareCodexMemoryHome, buildCodexMemoryEnvironment, syncCodexMemoryDirectories } from './codexMemorySessionHome.js';
+import { codexMemoryRuntimeReady, readCodexMemoryPrivateJson } from './codexMemoryRuntime.js';
+import { privateMemoryStrategyFor } from '../providers/adapters/privateMemoryStrategy.js';
+import type { ScopedRuntimeCustody } from './ScopedRuntimeCustody.js';
 import { audienceKey, type MemoryPrivacy, type SessionPlaceInput } from '../users/MemoryPrivacy.js';
 import { isScopedAudience, memoryScopeEnvValue, type MemoryAudience, type MemoryPlace } from '../users/MemoryAudience.js';
 import { execFileSync, execFile } from 'node:child_process';
@@ -117,7 +122,7 @@ import type { InputDetector } from '../monitoring/PromptGate.js';
 import { toPaneTailLines, type PermissionPromptAutoResolver, RESOLVER_PREGATE_RE } from '../monitoring/PermissionPromptAutoResolver.js';
 
 const execFileAsync = promisify(execFile);
-import type { Session, SessionManagerConfig, SessionStatus, ModelTier } from './types.js';
+import type { Session, SessionManagerConfig, SessionStatus, ModelTier, ScopedInboundMessage } from './types.js';
 import type { IntelligenceFramework } from './intelligenceProviderFactory.js';
 import {
   resolveBaselineServers,
@@ -872,6 +877,7 @@ interface MemorySessionPlan {
   dropResume: boolean;
   scopeDir: string | null;
   settingsPath: string | null;
+  memoryDir?: string;
 }
 
 /** A session that must run inside the boundary cannot, here. Never run it unprotected. */
@@ -882,15 +888,24 @@ export class MemoryPrivacyUnavailableError extends Error {
   }
 }
 
+/** Only the explicit scoped RPC lane may use its private structured ingress. */
+export function codexMemoryRuntimeHomeForSession(session: Pick<Session, 'framework' | 'memoryScopeDir' | 'memorySettingsPath' | 'memoryRuntime'> | null | undefined): string | null {
+  if (!session || privateMemoryStrategyFor(session.framework ?? '')?.launchMode !== 'private-rpc' || session.memoryRuntime !== 'codex-rpc-v1'
+    || !session.memoryScopeDir || !session.memorySettingsPath || !path.isAbsolute(session.memorySettingsPath)) return null;
+  const home = path.dirname(session.memorySettingsPath);
+  return path.basename(session.memorySettingsPath) === 'config.toml'
+    && path.dirname(home) === path.join(path.dirname(session.memoryScopeDir), '.settings')
+    && path.basename(home).startsWith('codex-memory-') ? home : null;
+}
+
 /**
  * A session another agent's message started without a place of its own (a cold or drained
  * A2A spawn, or a warm A2A worker). It has owner reach (memory-privacy-agent-places §3).
  */
 /** The scoped-session predicate, from the wiring and the configured framework only. */
-export function scopedSessionsReadyFor(wiring: { sandboxReady(): boolean } | null | undefined, configFramework: string | undefined): boolean {
-  if (!wiring?.sandboxReady()) return false;
+export function scopedSessionsReadyFor(wiring: { sandboxReady(framework?: string): boolean } | null | undefined, configFramework: string | undefined): boolean {
   const framework = resolveInteractiveFramework({ perCall: undefined, configFramework: configFramework as never, envFramework: frameworkFromEnv() });
-  return framework === 'claude-code';
+  return !!privateMemoryStrategyFor(framework) && !!wiring?.sandboxReady(framework);
 }
 
 export function isUnplacedPeerOriginSession(session: Pick<Session, 'triggeredBy' | 'tmuxSession' | 'name' | 'memoryScopeDir'>): boolean {
@@ -1296,6 +1311,8 @@ export class SessionManager extends EventEmitter {
   /** Every Codex account home the pool knows. A Codex conversation relaunched under one
    *  account's home is looked for in these (and the default home) first. Unset → default home only. */
   private codexAccountHomesResolver?: () => string[];
+  private scopedRuntimeCustody?: ScopedRuntimeCustody;
+  private scopedRuntimeEpoch?: (input: ScopedInboundMessage) => number | null;
   /**
    * Quota-aware placement for an antigravity-cli headless JOB (antigravity parity,
    * Helper 4's placeAntigravityWork): an admitted pool account's home, or a
@@ -1346,7 +1363,9 @@ export class SessionManager extends EventEmitter {
     /** The whole Telegram group's place key, or null when there is no group. */
     telegramGroupKey: () => string | null;
     /** True when the boot probe proved the OS sandbox starts here. */
-    sandboxReady: () => boolean;
+    sandboxReady: (framework?: string) => boolean;
+    /** Exact immutable local authority proved independently of framework confinement. */
+    codexCustodySnapshot?: () => { machineId: string; generation: string } | null;
     /** Why scoped sessions cannot run, and the plain fix. Null when they can. */
     blocker?: () => string | null;
     fix?: () => string | null;
@@ -2109,6 +2128,15 @@ rm()  { "${shimRunner}" rm  "$@"; }
     this.memoryPrivacyWiring = wiring;
   }
 
+  setScopedRuntimeCustody(custody: ScopedRuntimeCustody, epoch: (input: ScopedInboundMessage) => number | null): void {
+    this.scopedRuntimeCustody = custody;
+    this.scopedRuntimeEpoch = epoch;
+  }
+
+  scopedCustodyReceipt(platform: ScopedInboundMessage['platform'], conversationKey: string, messageId: string): ReturnType<ScopedRuntimeCustody['receiptFor']> {
+    return this.scopedRuntimeCustody?.receiptFor(platform, conversationKey, messageId) ?? null;
+  }
+
   /**
    * The audience for a session about to start, and everything that follows from
    * it. Computed here for every interactive spawn, so a caller that passes no
@@ -2130,11 +2158,34 @@ rm()  { "${shimRunner}" rm  "$@"; }
     console.log(`[memory-privacy] session=${tmuxSession} place=${place.kind} audience=${audience.kind}`);
     const dropResume = wiring.privacy.audienceChanged(placeKey, audience);
     if (!isScopedAudience(audience)) return { audience, placeKey, dropResume, scopeDir: null, settingsPath: null };
-    if (framework !== 'claude-code' || !wiring.sandboxReady()) {
+    const memoryStrategy = privateMemoryStrategyFor(framework);
+    if (!memoryStrategy || !wiring.sandboxReady(framework)) {
       throw new MemoryPrivacyUnavailableError(framework);
     }
     const scopeDir = wiring.privacy.ensureScopeDir(audience, tmuxSession);
     if (!scopeDir) throw new Error('memory-session-launch-missing: no scope folder for a scoped audience');
+    if (memoryStrategy.launchMode === 'private-rpc') {
+      // Notes belong to the audience; reply/input queues belong to this session.
+      // Two private conversations for one person must never share a broker.
+      // Input and delivery evidence must outlive reboot and host temp cleanup.
+      // Each session still has a separate work directory; its private sibling
+      // harness/ledgers live under durable agent state, never the audience notes.
+      const sessionsRoot = path.join(this.config.stateDir ?? path.join(this.config.projectDir, '.instar'), 'state', 'codex-memory-sessions');
+      fs.mkdirSync(sessionsRoot, { recursive: true, mode: 0o700 });
+      const sessionsStat = fs.lstatSync(sessionsRoot);
+      if (!sessionsStat.isDirectory() || sessionsStat.isSymbolicLink() || (sessionsStat.mode & 0o077) !== 0
+        || (process.getuid && sessionsStat.uid !== process.getuid())) throw new MemoryPrivacyUnavailableError(framework);
+      const runRoot = fs.mkdtempSync(path.join(fs.realpathSync(sessionsRoot), 'session-'));
+      fs.chmodSync(runRoot, 0o700);
+      const workDir = path.join(runRoot, 'work');
+      fs.mkdirSync(workDir, { mode: 0o700 });
+      const settingsDir = path.join(runRoot, '.settings');
+      fs.mkdirSync(settingsDir, { mode: 0o700 });
+      syncCodexMemoryDirectories([workDir, settingsDir, runRoot, sessionsRoot, path.dirname(sessionsRoot), path.dirname(path.dirname(sessionsRoot))]);
+      const settingsPath = path.join(settingsDir, `${tmuxSession}.json`);
+      fs.writeFileSync(settingsPath, buildCodexMemorySessionConfig(workDir, [], scopeDir), { mode: 0o600 });
+      return { audience, placeKey, dropResume: true, scopeDir: workDir, settingsPath, memoryDir: scopeDir };
+    }
     const settingsDir = path.join(path.dirname(scopeDir), '.settings');
     fs.mkdirSync(settingsDir, { recursive: true, mode: 0o700 });
     const settingsPath = path.join(settingsDir, `${tmuxSession}.json`);
@@ -2354,6 +2405,12 @@ rm()  { "${shimRunner}" rm  "$@"; }
     return wiring.privacy.audienceFor(wiring.privacy.placeFor(input, wiring.telegramGroupKey())).kind;
   }
 
+  memoryAudienceKey(input: SessionPlaceInput): string | null {
+    const wiring = this.memoryPrivacyWiring;
+    return wiring?.privacy.enabled
+      ? audienceKey(wiring.privacy.audienceFor(wiring.privacy.placeFor(input, wiring.telegramGroupKey()))) : null;
+  }
+
   /** Sessions whose output may feed agent-wide digests: never one inside the boundary. */
   sessionsForAgentDigests(): Session[] {
     return this.listRunningSessions().filter((s) => this.feedsAgentDigests(s));
@@ -2365,7 +2422,7 @@ rm()  { "${shimRunner}" rm  "$@"; }
   }
 
   /** What the status route reports. No people's names beyond the owner's id. */
-  memoryPrivacyStatus(): { enabled: boolean; multiPerson: boolean; ownerUserId: string | null; sandboxReady: boolean; blocker: string | null; fix: string | null; agentSessions: AgentSessionsStatus } {
+  memoryPrivacyStatus(): { enabled: boolean; multiPerson: boolean; ownerUserId: string | null; sandboxReady: boolean; blocker: string | null; fix: string | null; agentSessions: AgentSessionsStatus; custody?: ReturnType<ScopedRuntimeCustody['summary']> } {
     const wiring = this.memoryPrivacyWiring;
     if (!wiring) return { enabled: false, multiPerson: false, ownerUserId: null, sandboxReady: false, blocker: null, fix: null, agentSessions: 'owner-reach' };
     return {
@@ -2375,6 +2432,7 @@ rm()  { "${shimRunner}" rm  "$@"; }
       sandboxReady: wiring.sandboxReady(),
       blocker: wiring.blocker?.() ?? null,
       fix: wiring.fix?.() ?? null,
+      ...(this.scopedRuntimeCustody ? { custody: this.scopedRuntimeCustody.summary() } : {}),
       // Self-contained on purpose: reads only the wiring and config (callers borrow this method).
       agentSessions: agentSessionsStatus({
         multiPerson: Boolean(wiring.privacy.enabled && wiring.privacy.isMultiPerson()),
@@ -2407,8 +2465,19 @@ rm()  { "${shimRunner}" rm  "$@"; }
    * A scoped session can start here: the interactive framework is claude-code and the
    * sandbox works. The same predicate gates another agent's place (memory-privacy-agent-places §1).
    */
-  scopedSessionsReady(): boolean {
-    return scopedSessionsReadyFor(this.memoryPrivacyWiring, this.config.framework);
+  scopedSessionsReady(framework?: string): boolean {
+    return scopedSessionsReadyFor(this.memoryPrivacyWiring, framework ?? this.config.framework);
+  }
+
+  /** A live native scope cannot inherit a newer or missing topology authority. */
+  scopedSessionCustodyCurrent(session: Session): boolean {
+    if (!this.scopedSessionsReady(session.framework)) return false;
+    if (privateMemoryStrategyFor(session.framework ?? '')?.launchMode !== 'private-rpc') return true;
+    try {
+      const snapshot = this.memoryPrivacyWiring?.codexCustodySnapshot?.();
+      return !!snapshot && /^[a-f0-9]{64}$/.test(snapshot.generation)
+        && session.memoryCustodyGeneration === snapshot.generation;
+    } catch { /* @silent-fallback-ok: fixed warning and explicit refusal. */ console.warn('[memory-privacy] Could not revalidate scoped session custody'); return false; }
   }
 
   memoryPrivacyRecovery(): MemoryPrivacyRecovery | null {
@@ -2436,8 +2505,32 @@ rm()  { "${shimRunner}" rm  "$@"; }
     }
     privacy?.revokeSessionTokens(session.id);
     const op = 'SessionManager.releaseMemorySession';
-    if (session.memorySettingsPath) SafeFsExecutor.safeRmSync(session.memorySettingsPath, { force: true, operation: op });
-    if (session.memoryAudience === 'none') SafeFsExecutor.safeRmSync(session.memoryScopeDir, { recursive: true, force: true, operation: op });
+    let retainedPendingInput = false;
+    if (session.memorySettingsPath) {
+      const harness = path.dirname(session.memorySettingsPath);
+      const expectedParent = path.join(path.dirname(session.memoryScopeDir), '.settings');
+      if (path.basename(session.memorySettingsPath) === 'config.toml'
+        && path.dirname(harness) === expectedParent && path.basename(harness).startsWith('codex-memory-')) {
+        try {
+          retainedPendingInput = fs.readdirSync(path.join(harness, 'inbound')).some((name) => name.endsWith('.json'));
+        } catch (error) {
+          retainedPendingInput = (error as NodeJS.ErrnoException).code !== 'ENOENT';
+        }
+        // Termination revokes authority and removes the staged access login.
+        // Keep immutable native events even when input completed: an unknown
+        // channel reply may still need them for reconciliation. Evidence cleanup
+        // is a separate explicit operation after custody is resolved.
+        SafeFsExecutor.safeRmSync(path.join(harness, 'auth.json'), { force: true, operation: op });
+        if (retainedPendingInput) {
+          featureEvidence.record('memoryPrivacy', { kind: 'error', reason: 'pending scoped input retained for explicit recovery', context: { sessionId: session.id } });
+        }
+      } else {
+        SafeFsExecutor.safeRmSync(session.memorySettingsPath, { force: true, operation: op });
+      }
+    }
+    const codexEvidence = session.memorySettingsPath && path.basename(session.memorySettingsPath) === 'config.toml'
+      && path.basename(path.dirname(session.memorySettingsPath)).startsWith('codex-memory-');
+    if (session.memoryAudience === 'none' && !retainedPendingInput && !codexEvidence) SafeFsExecutor.safeRmSync(session.memoryScopeDir, { recursive: true, force: true, operation: op });
   }
 
   setSpawnAccountResolver(resolver: (ctx?: SpawnPlacementContext) => { configHome: string; accountId: string } | null): void {
@@ -3174,6 +3267,12 @@ rm()  { "${shimRunner}" rm  "$@"; }
 
   setCodexAccountHomesResolver(resolver: () => string[]): void {
     this.codexAccountHomesResolver = resolver;
+  }
+
+  /** Registered allowed homes, never an unrelated default when a pool is present. */
+  memoryPrivacyCodexHomes(): string[] {
+    const registered = this.codexAccountHomesResolver?.();
+    return registered !== undefined ? [...new Set(registered)] : [process.env.CODEX_HOME ?? path.join(os.homedir(), '.codex')];
   }
 
   /**
@@ -9556,7 +9655,7 @@ rm()  { "${shimRunner}" rm  "$@"; }
     return this.withConversationLock(ref, () => this.spawnInteractiveSessionUnlocked(...args));
   }
 
-  async spawnInteractiveSessionUnlocked(initialMessage?: string, name?: string, options?: { conversationLockHeld?: boolean; shapedForAudience?: string; reshapeForAudience?: (kind: string, message: string) => string; telegramTopicId?: number; slackChannelId?: string; slackThreadTs?: string; resumeSessionId?: string; framework?: IntelligenceFramework; codexLocalProvider?: 'ollama' | 'lmstudio'; defaultModel?: string; /** D47: the server confirmed this is the owner's bound topic session, started/resumed by an inbound OWNER message (only then lane 'session'). */ agyOwnerInbound?: boolean; /** D106: this spawn replays held messages (a re-wall keeps them held, never re-holds). */ agyReplay?: boolean;
+  async spawnInteractiveSessionUnlocked(initialMessage?: string, name?: string, options?: { scopedInbound?: ScopedInboundMessage; conversationLockHeld?: boolean; shapedForAudience?: string; reshapeForAudience?: (kind: string, message: string) => string; telegramTopicId?: number; slackChannelId?: string; slackThreadTs?: string; resumeSessionId?: string; framework?: IntelligenceFramework; codexLocalProvider?: 'ollama' | 'lmstudio'; defaultModel?: string; /** D47: the server confirmed this is the owner's bound topic session, started/resumed by an inbound OWNER message (only then lane 'session'). */ agyOwnerInbound?: boolean; /** D106: this spawn replays held messages (a re-wall keeps them held, never re-holds). */ agyReplay?: boolean;
     /** durable-conversation-identity §7: the authenticated bootstrap
      *  conversation ids this session may open durable state on (a Slack spawn
      *  passes its minted conversation id). Falls back to [telegramTopicId]. */
@@ -9647,6 +9746,9 @@ rm()  { "${shimRunner}" rm  "$@"; }
         telegramTopicId: options?.telegramTopicId, slackChannelId: options?.slackChannelId,
         memoryPlaceKey: options?.memoryPlaceKey, memoryPlace: options?.memoryPlace,
       }, wiring.telegramGroupKey()));
+      if (initialMessage && options?.reshapeForAudience && options.shapedForAudience !== undefined && options.shapedForAudience !== audience.kind) {
+        initialMessage = options.reshapeForAudience(audience.kind, initialMessage);
+      }
       const known = this.listRunningSessions().some((s) => s.tmuxSession === tmuxSession);
       if ((!known && isScopedAudience(audience)) || !(await this.retireSessionUnlessAudience(tmuxSession, audienceKey(audience)))) {
         throw new MemoryPrivacyUnavailableError('a session that could not be ended');
@@ -9659,22 +9761,20 @@ rm()  { "${shimRunner}" rm  "$@"; }
       if (initialMessage) {
         const conversationId = options?.bootstrapConversationIds?.[0];
         if (options?.awaitInitialInjection) {
-          await this.injectBootstrap(tmuxSession, initialMessage, conversationId, { wait: true });
+          await this.injectBootstrap(tmuxSession, initialMessage, conversationId, { wait: true, scopedInbound: options.scopedInbound });
         } else {
           this.injectMessage(tmuxSession, initialMessage, {
             firstParty: { source: 'session-bootstrap' },
             conversationId: conversationId === undefined ? undefined : String(conversationId),
+            scopedInbound: options?.scopedInbound,
           });
         }
       }
       return tmuxSession;
     }
 
-    let effectiveInitialMessage = this.withBuildContextRestoreNote(
-      tmuxSession,
-      initialMessage,
-      options?.resumeSessionId,
-    );
+    // Resolve the actual audience before reading any wider restore context.
+    let effectiveInitialMessage = initialMessage;
 
     // User-initiated sessions bypass the maxSessions limit entirely.
     // The user should NEVER be blocked from interacting with their agent
@@ -9701,6 +9801,7 @@ rm()  { "${shimRunner}" rm  "$@"; }
     // Every refusal after acquiring admission, including account selection or
     // resume placement before tmux exists, must give the recovery slot back.
     let interactiveTmuxCreated = false;
+    let codexRunRootToClean: string | undefined;
     try {
     // Generate session ID before tmux spawn so we can pass it as env var
     const interactiveSessionId = this.generateId();
@@ -9868,6 +9969,14 @@ rm()  { "${shimRunner}" rm  "$@"; }
       memoryPlaceKey: options?.memoryPlaceKey,
       memoryPlace: options?.memoryPlace,
     });
+    const memoryLaunchMode = privateMemoryStrategyFor(framework)?.launchMode;
+    if (memoryLaunchMode === 'private-rpc' && memoryPlan?.memoryDir && memoryPlan.scopeDir) codexRunRootToClean = path.dirname(memoryPlan.scopeDir);
+    const memoryCustody = memoryLaunchMode === 'private-rpc' && memoryPlan?.scopeDir
+      ? this.memoryPrivacyWiring?.codexCustodySnapshot?.() : null;
+    if (memoryLaunchMode === 'private-rpc' && memoryPlan?.scopeDir
+      && (!memoryCustody || !/^[a-f0-9]{64}$/.test(memoryCustody.generation))) {
+      throw new MemoryPrivacyUnavailableError(framework);
+    }
     // A caller that shaped its message for one audience gets it reshaped if a grant changed that.
     const actualAudience = memoryPlan?.audience.kind ?? 'open';
     if (initialMessage && options?.reshapeForAudience && options.shapedForAudience !== undefined && options.shapedForAudience !== actualAudience) {
@@ -9876,6 +9985,9 @@ rm()  { "${shimRunner}" rm  "$@"; }
     if (memoryPlan?.dropResume && options?.resumeSessionId) {
       options = { ...options, resumeSessionId: undefined };
     }
+    effectiveInitialMessage = memoryPlan && isScopedAudience(memoryPlan.audience)
+      ? initialMessage
+      : this.withBuildContextRestoreNote(tmuxSession, initialMessage, options?.resumeSessionId);
 
     // Shared impersonation fence (spec §2.0) — see resolveFrameworkBinaryPath.
     const configuredBinaryPath = resolveFrameworkBinaryPath({
@@ -9889,6 +10001,11 @@ rm()  { "${shimRunner}" rm  "$@"; }
     }
     // CMT-798: launch claude-code from its retained per-version copy.
     const binaryPath = this.resolveLaunchBinary(framework, configuredBinaryPath);
+    if (memoryLaunchMode === 'private-rpc' && memoryPlan?.scopeDir) {
+      // The runtime verifies its actual staged policy, account and executable
+      // before admission. Never run a wider transcript or pre-policy client.
+      options = { ...options, resumeSessionId: undefined, awaitInitialInjection: true };
+    }
     // Per-call defaultModel override (used by /local-model to set Codex's
     // local model id) wins over config defaults. Config defaults survive
     // for cloud-Codex topics that haven't been customized.
@@ -10195,18 +10312,71 @@ rm()  { "${shimRunner}" rm  "$@"; }
     // at a "trust this folder?" dialog and never answer. Record the agent's own launch folder first,
     // through the engine's own seeder (adapter table). Under vitest the default home is skipped: it is
     // the operator's real home.
+    const memoryScoped = Boolean(memoryPlan?.scopeDir && memoryPlan.settingsPath);
+    let codexMemoryHome: string | undefined;
+    if (memoryScoped && memoryLaunchMode === 'private-rpc') {
+      const currentCustody = this.memoryPrivacyWiring?.codexCustodySnapshot?.();
+      if (!currentCustody || currentCustody.machineId !== memoryCustody?.machineId
+        || currentCustody.generation !== memoryCustody?.generation) throw new MemoryPrivacyUnavailableError(framework);
+      const prepared = prepareCodexMemoryHome({
+        scopeDir: memoryPlan!.scopeDir!,
+        sourceHome: effectiveConfigHome ?? defaultCodexHome,
+        replyScripts: [],
+        memoryDir: memoryPlan!.memoryDir,
+      });
+      codexMemoryHome = prepared.homeDir;
+      // The marker contains no credential and is replaced by the actual private
+      // harness configuration path for lifecycle cleanup after termination.
+      SafeFsExecutor.safeRmSync(memoryPlan!.settingsPath!, { force: true, operation: 'SessionManager.codexMemoryPolicyMarker' });
+      memoryPlan!.settingsPath = path.join(codexMemoryHome, 'config.toml');
+      launchSpec.envOverrides.CODEX_HOME = codexMemoryHome;
+      applyCodexMemorySessionLaunch(launchSpec.argv, codexMemoryHome, memoryPlan!.scopeDir!);
+      const conversationId = options?.bootstrapConversationIds?.[0] ?? options?.telegramTopicId;
+      const placeKey = memoryPlan!.placeKey ?? '';
+      let replyPath: string;
+      if (placeKey.startsWith('agent:')) replyPath = '/threadline/session-reply';
+      else if (placeKey.startsWith('app:') && typeof conversationId === 'number' && conversationId < 0) replyPath = '/app/session-reply';
+      else if (options?.telegramTopicId !== undefined) replyPath = `/telegram/reply/${options.telegramTopicId}`;
+      else if (options?.slackChannelId && typeof conversationId === 'number') replyPath = '/slack/session-reply';
+      else if (/^whatsapp:\+?[0-9]+(?:@s\.whatsapp\.net)?$/.test(placeKey)) replyPath = `/whatsapp/send/${encodeURIComponent(placeKey.slice('whatsapp:'.length))}`;
+      else throw new MemoryPrivacyUnavailableError(framework);
+      // The destination is set by the trusted session plan, never by a queue
+      // file or model-supplied URL. Bind authority remains in the private home.
+      const bindFlags = typeof conversationId === 'number'
+        ? this.bindTokenEnvFlags(tmuxSession, [conversationId]) : [];
+      const bindToken = bindFlags.find((flag) => flag.startsWith('INSTAR_BIND_TOKEN='))?.slice('INSTAR_BIND_TOKEN='.length);
+      const ledgerRoot = path.join(this.config.stateDir ?? path.join(this.config.projectDir, '.instar'), 'state', 'codex-memory-deliveries');
+      fs.mkdirSync(ledgerRoot, { recursive: true, mode: 0o700 });
+      const ledgerStat = fs.lstatSync(ledgerRoot);
+      if (!ledgerStat.isDirectory() || ledgerStat.isSymbolicLink() || (ledgerStat.mode & 0o077) !== 0
+        || (process.getuid && ledgerStat.uid !== process.getuid())) throw new MemoryPrivacyUnavailableError(framework);
+      syncCodexMemoryDirectories([ledgerRoot, path.dirname(ledgerRoot), path.dirname(path.dirname(ledgerRoot))]);
+      fs.writeFileSync(path.join(codexMemoryHome, 'reply-target.json'), JSON.stringify({
+        path: replyPath, conversationId, bindToken, agentId: this.config.projectName,
+        ledgerRoot: fs.realpathSync(ledgerRoot), audienceKey: audienceKey(memoryPlan!.audience),
+      }), { mode: 0o600, flag: 'wx' });
+      const targetFd = fs.openSync(path.join(codexMemoryHome, 'reply-target.json'), fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW);
+      try { fs.fsyncSync(targetFd); } finally { fs.closeSync(targetFd); }
+      syncCodexMemoryDirectories([codexMemoryHome]);
+      const modelAt = launchSpec.argv.indexOf('--model');
+      const scopedModel = modelAt >= 0 ? launchSpec.argv[modelAt + 1] : undefined;
+      launchSpec.argv.splice(0, launchSpec.argv.length,
+        process.execPath, fileURLToPath(new URL('./codexMemoryRuntime.js', import.meta.url)),
+        '--binary', binaryPath, '--home', codexMemoryHome, '--scope', memoryPlan!.scopeDir!,
+        ...(memoryPlan!.memoryDir ? ['--memory-dir', memoryPlan!.memoryDir] : []),
+        ...(scopedModel ? ['--model', scopedModel] : []));
+    }
     const trustSeeder = PROJECT_TRUST_SEEDERS[framework];
     if (trustSeeder) {
-      const seeded = trustSeeder(launchSpec.envOverrides, options?.cwd ?? this.config.projectDir, { allowDefaultHome: !process.env.VITEST });
+      const seeded = trustSeeder(launchSpec.envOverrides, codexMemoryHome ? memoryPlan!.scopeDir! : options?.cwd ?? this.config.projectDir, { allowDefaultHome: !process.env.VITEST });
       if (seeded.result.patched) console.log(`[SessionManager] ${framework}: trusted the launch folder in ${seeded.home}`);
       else if (seeded.result.reason !== 'already-recorded' && seeded.result.reason !== 'no-home') {
         console.warn(`[SessionManager] ${framework}: could not record folder trust in ${seeded.home} — ${seeded.result.reason}`);
       }
     }
-    const memoryScoped = Boolean(memoryPlan?.scopeDir && memoryPlan.settingsPath);
-    if (memoryScoped) {
+    if (memoryScoped && memoryLaunchMode === 'project-settings') {
       applyMemorySessionLaunch(launchSpec.argv, memoryPlan!.settingsPath!, memoryPlan!.scopeDir!);
-    } else {
+    } else if (!memoryScoped) {
       this.linkAgentOwnedMemory(framework, launchSpec.envOverrides, options?.cwd ?? this.config.projectDir);
     }
     const memoryToken = memoryScoped
@@ -10214,7 +10384,7 @@ rm()  { "${shimRunner}" rm  "$@"; }
       : null;
     const memoryScopeEnv = memoryPlan ? memoryScopeEnvValue(memoryPlan.audience) : null;
     // Linux: the sandboxed shell reaches the agent server only through the sandbox proxy.
-    const memoryCurlHome = memoryScoped ? prepareSessionCurlHome(memoryPlan!.scopeDir!) : null;
+    const memoryCurlHome = memoryScoped && memoryLaunchMode === 'project-settings' ? prepareSessionCurlHome(memoryPlan!.scopeDir!) : null;
 
     // Spawn the framework CLI in tmux — no bash -c shell intermediary.
     // Uses tmux -e flags to set/unset env vars directly, matching spawnSession pattern.
@@ -10223,7 +10393,7 @@ rm()  { "${shimRunner}" rm  "$@"; }
       const tmuxArgs = [
         'new-session', '-d',
         '-s', tmuxSession,
-        '-c', options?.cwd ?? this.config.projectDir,
+        '-c', codexMemoryHome ? memoryPlan!.scopeDir! : options?.cwd ?? this.config.projectDir,
         '-x', '200', '-y', '50',
         // Opt-in: raise Claude Code's own retry count so it rides out transient
         // throttle/overload longer before surfacing to the RateLimitSentinel.
@@ -10231,12 +10401,12 @@ rm()  { "${shimRunner}" rm  "$@"; }
           ? ['-e', `CLAUDE_CODE_MAX_RETRIES=${this.config.claudeCodeMaxRetries}`]
           : []),
         '-e', `INSTAR_SESSION_ID=${interactiveSessionId}`,
-        ...await this.originTokenEnvFlags({
+        ...(codexMemoryHome ? [] : await this.originTokenEnvFlags({
           sessionId: interactiveSessionId, harnessId: framework, projectDir: options?.cwd ?? this.config.projectDir,
           configuredModel: resolveInteractiveLaunchModel(framework, launchDefaultModel, options?.codexLocalProvider),
           nativeSessionId: options?.resumeSessionId ?? (framework === 'claude-code' ? options?.sessionId : undefined),
           configHome: this.originConfigHome(framework, launchSpec.envOverrides),
-        }), // Expose instar session ID to hook events
+        })), // No owner-reach origin credential in a scoped session.
         '-e', `INSTAR_SESSION_NAME=${tmuxSession}`, // Threadline binding: attributes a relay-send to its origin session
         ...this.telemetryIdentityEnvFlags(options?.telegramTopicId), // skill-learning slice 0: INSTAR_MACHINE_ID / INSTAR_TOPIC_ID
         '-e', `INSTAR_SERVER_URL=http://localhost:${this.config.port}`,
@@ -10262,11 +10432,11 @@ rm()  { "${shimRunner}" rm  "$@"; }
         // durable-conversation-identity §7: per-session bind token scoping
         // durable-state opens to this spawn's bootstrap conversation set
         // (Telegram topic, or the Slack dispatch's minted conversation id).
-        ...this.bindTokenEnvFlags(
+        ...(codexMemoryHome ? [] : this.bindTokenEnvFlags(
           tmuxSession,
           options?.bootstrapConversationIds ??
             (typeof options?.telegramTopicId === 'number' ? [options.telegramTopicId] : []),
-        ),
+        )),
         ...(memoryScoped ? [] : this.ghTokenEnvFlags()), // P3b: per-agent vault GitHub token (empty when no vault token)
         // Framework-specific env additions/clears (e.g., CLAUDECODE=)
         ...Object.entries(launchSpec.envOverrides).flatMap(([k, v]) => ['-e', `${k}=${v}`]),
@@ -10328,7 +10498,26 @@ rm()  { "${shimRunner}" rm  "$@"; }
         }
       }
 
-      tmuxArgs.push(...launchSpec.argv);
+      if (codexMemoryHome) {
+        const scopedEnvironment = buildCodexMemoryEnvironment({
+          homeDir: codexMemoryHome, scopeDir: memoryPlan!.scopeDir!,
+          sessionId: interactiveSessionId, sessionName: tmuxSession,
+          projectName: this.config.projectName, port: this.config.port ?? 4040,
+          authToken: memoryToken!, memoryScope: memoryScopeEnv!,
+          memoryDir: memoryPlan!.memoryDir,
+          conversationId: options?.bootstrapConversationIds?.[0] ?? options?.telegramTopicId,
+        });
+        // tmux's own ambient environment is never the Codex process environment.
+        // Do not even retain provider or owner credentials in this pane's tmux
+        // environment; env -i also removes the tmux server's inherited values.
+        for (let at = tmuxArgs.length - 2; at >= 0; at--) {
+          if (tmuxArgs[at] === '-e') tmuxArgs.splice(at, 2);
+        }
+        tmuxArgs.push('-e', 'INSTAR_FRAMEWORK=codex-cli', '-e', `CODEX_HOME=${codexMemoryHome}`);
+        tmuxArgs.push('/usr/bin/env', '-i', ...Object.entries(scopedEnvironment).map(([key, value]) => `${key}=${value}`), ...launchSpec.argv);
+      } else {
+        tmuxArgs.push(...launchSpec.argv);
+      }
 
       if (options?.resumeSessionId) {
         console.log(`[SessionManager] Resuming session: ${options.resumeSessionId} (framework: ${framework})`);
@@ -10336,6 +10525,11 @@ rm()  { "${shimRunner}" rm  "$@"; }
         console.log(`[SessionManager] Spawning interactive session "${tmuxSession}" (framework: ${framework})`);
       }
 
+      if (codexMemoryHome) {
+        const current = this.memoryPrivacyWiring?.codexCustodySnapshot?.();
+        if (!current || current.machineId !== memoryCustody?.machineId
+          || current.generation !== memoryCustody?.generation) throw new MemoryPrivacyUnavailableError(framework);
+      }
       this.runBoundedNewSession(tmuxArgs, tmuxSession, interactiveSessionId);
       interactiveTmuxCreated = true;
       this.retainFailedExitStatus(tmuxSession);
@@ -10401,6 +10595,8 @@ rm()  { "${shimRunner}" rm  "$@"; }
       ...(interactiveCredentialSource ? { credentialSource: interactiveCredentialSource } : {}),
       ...(memoryPlan ? { memoryAudience: audienceKey(memoryPlan.audience) } : {}),
       ...(memoryPlan?.scopeDir ? { memoryScopeDir: memoryPlan.scopeDir, memorySettingsPath: memoryPlan.settingsPath ?? undefined } : {}),
+      ...(codexMemoryHome ? { memoryRuntime: 'codex-rpc-v1' as const } : {}),
+      ...(codexMemoryHome && memoryCustody ? { memoryCustodyGeneration: memoryCustody.generation } : {}),
       ...(memoryPlan ? { memoryPlaceInput: {
         telegramTopicId: options?.telegramTopicId, slackChannelId: options?.slackChannelId,
         memoryPlaceKey: options?.memoryPlaceKey, memoryPlace: options?.memoryPlace,
@@ -10411,7 +10607,7 @@ rm()  { "${shimRunner}" rm  "$@"; }
       maxDurationMinutes: this.effectiveMaxDurationMinutes,
       // R2.8/L13: record the spawn cwd so a resume-queue entry can revive
       // this session in ITS tree (worktree round-trip).
-      cwd: options?.cwd ?? this.config.projectDir,
+      cwd: codexMemoryHome ? memoryPlan!.scopeDir! : options?.cwd ?? this.config.projectDir,
       ...interactiveTransportTag,
     };
     this.state.saveSession(session);
@@ -10440,7 +10636,7 @@ rm()  { "${shimRunner}" rm  "$@"; }
         // Only a genuinely fresh Codex spawn may use the narrow offset-zero
         // bootstrap lane. Resume/recovery records and records written by old
         // binaries remain fail-closed even if session state is incomplete.
-        freshPreRolloutBootstrap: framework === 'codex-cli' && !options?.resumeSessionId,
+        freshPreRolloutBootstrap: framework === CODEX_CLI_FRAMEWORK && !codexMemoryHome && !options?.resumeSessionId,
       });
       const injection = this.handleReadyAndInject(tmuxSession, name, effectiveInitialMessage, readyTimeout,
         framework === CODEX_CLI_FRAMEWORK && pinnedAccount && options?.resumeSessionId
@@ -10455,7 +10651,10 @@ rm()  { "${shimRunner}" rm  "$@"; }
 
     return tmuxSession;
     } catch (err) {
-      if (!interactiveTmuxCreated) this.releaseAdmissionFor(tmuxSession);
+      if (!interactiveTmuxCreated) {
+        this.releaseAdmissionFor(tmuxSession);
+        if (codexRunRootToClean) SafeFsExecutor.safeRmSync(codexRunRootToClean, { recursive: true, force: true, operation: 'SessionManager.failedCodexMemorySpawn' });
+      }
       throw err;
     }
   }
@@ -10464,12 +10663,13 @@ rm()  { "${shimRunner}" rm  "$@"; }
     tmuxSession: string,
     initialMessage: string,
     conversationId: number | undefined,
-    options: { wait: boolean; onHandedOff?: () => void },
+    options: { wait: boolean; onHandedOff?: () => void; scopedInbound?: ScopedInboundMessage },
   ): Promise<void> {
     let handedOff = false;
     const accepted = this.injectMessage(tmuxSession, initialMessage, {
       firstParty: { source: 'session-bootstrap' },
       conversationId: conversationId === undefined ? undefined : String(conversationId),
+      scopedInbound: options.scopedInbound,
       onHandedOff: () => {
         handedOff = true;
         options.onHandedOff?.();
@@ -10503,6 +10703,7 @@ rm()  { "${shimRunner}" rm  "$@"; }
     initialMessage: string,
     readyTimeout: number,
     options?: {
+      scopedInbound?: ScopedInboundMessage;
       telegramTopicId?: number; slackChannelId?: string; slackThreadTs?: string; resumeSessionId?: string; bootstrapConversationIds?: number[]; awaitInitialInjection?: boolean;
       // Carried into the single fresh-spawn retry so it relaunches the same session shape (spec §3.2).
       framework?: IntelligenceFramework; cwd?: string; defaultModel?: string; thinkingMode?: import('./topicProfileValidation.js').ThinkingMode; effort?: import('./topicProfileValidation.js').EffortLevel; configHome?: string; subscriptionAccountId?: string;
@@ -10522,7 +10723,7 @@ rm()  { "${shimRunner}" rm  "$@"; }
       // own boot template as a suspected prompt injection (audit F7).
       await this.injectBootstrap(tmuxSession, initialMessage,
         options?.bootstrapConversationIds?.[0] ?? options?.telegramTopicId,
-        { wait: options?.awaitInitialInjection === true, onHandedOff: () => this.pendingInjects.clear(tmuxSession) });
+        { wait: options?.awaitInitialInjection === true, scopedInbound: options?.scopedInbound, onHandedOff: () => this.pendingInjects.clear(tmuxSession) });
       console.log(`[SessionManager] Injected initial message into "${tmuxSession}" (${initialMessage.length} chars${stabilizationMs ? ', after stabilization delay' : ''})`);
       return;
     }
@@ -10598,6 +10799,7 @@ rm()  { "${shimRunner}" rm  "$@"; }
           slackChannelId: options.slackChannelId,
           slackThreadTs: options.slackThreadTs,
           bootstrapConversationIds: options.bootstrapConversationIds,
+          scopedInbound: options.scopedInbound,
           awaitInitialInjection: true,
           // Relaunch the same session shape; a caller-pinned login is kept, a
           // pool-resolved one is chosen again by the resolver (spec §3.2).
@@ -10670,7 +10872,7 @@ rm()  { "${shimRunner}" rm  "$@"; }
       // Same instar-composed bootstrap as the ready path above — first-party (F7).
       await this.injectBootstrap(tmuxSession, initialMessage,
         options?.bootstrapConversationIds?.[0] ?? options?.telegramTopicId,
-        { wait: options?.awaitInitialInjection === true, onHandedOff: () => this.pendingInjects.clear(tmuxSession) });
+        { wait: options?.awaitInitialInjection === true, scopedInbound: options?.scopedInbound, onHandedOff: () => this.pendingInjects.clear(tmuxSession) });
       return;
     }
 
@@ -10710,6 +10912,8 @@ rm()  { "${shimRunner}" rm  "$@"; }
     const result = await sweepPendingInjects(this.pendingInjects, {
       sessionAlive: (tmux) => this.tmuxSessionExists(tmux),
       redeliver: async (record) => {
+        const session = this.state.listSessions({ status: 'running' }).find((s) => s.tmuxSession === record.tmuxSession);
+        if (session?.memoryRuntime === 'codex-rpc-v1') throw new Error('canonical scoped custody owns restart reconciliation');
         console.log(`[SessionManager] Recovering orphaned pending inject for "${record.tmuxSession}" (queued ${record.createdAt})`);
         // Reuse the normal readiness machinery; no resume options — the target
         // session is already running, we only need ready + inject. The inject
@@ -11240,6 +11444,7 @@ rm()  { "${shimRunner}" rm  "$@"; }
        */
       signedByAgent?: string;
     },
+    scopedInboundSource?: ScopedInboundMessage,
   ): boolean {
     // Structural dedup at the delivery chokepoint: a given Telegram messageId
     // must reach a session at most once. Upstream paths can over-forward the SAME
@@ -11308,6 +11513,12 @@ rm()  { "${shimRunner}" rm  "$@"; }
     // Format: [telegram:42 "Agent Updates" from Justin (uid:12345)]
     const topicTag = buildInjectionTag(topicId, safeTopic, safeName, telegramUserId, opts?.reDelivered, opts?.signedByAgent);
     const taggedText = `${topicTag} ${transformed}`;
+    if (this.state.listSessions({status:'running'}).some((s)=>s.tmuxSession===tmuxSession && s.memoryRuntime==='codex-rpc-v1')) {
+      const scopedInbound:ScopedInboundMessage|undefined=scopedInboundSource ?? (typeof messageId==='number' && messageId>0
+        ? {platform:'telegram',conversationKey:String(topicId),messageId:`tg-${messageId}`,body:text,
+          senderEnvelope:{...(telegramUserId!=null?{userId:telegramUserId}:{}),...(opts?.signedByAgent?{signedByAgent:opts.signedByAgent}:{})}} : undefined);
+      return this.injectMessage(tmuxSession,taggedText,{conversationId:String(topicId),scopedInbound});
+    }
 
     if (taggedText.length <= FILE_THRESHOLD) {
       return this.injectMessage(tmuxSession, taggedText) !== false;
@@ -11353,24 +11564,26 @@ rm()  { "${shimRunner}" rm  "$@"; }
    * Inject a WhatsApp message into a tmux session.
    * Tags with [whatsapp:JID] and handles long messages via temp files.
    */
-  injectWhatsAppMessage(tmuxSession: string, jid: string, text: string, senderName?: string): void {
+  injectWhatsAppMessage(tmuxSession: string, jid: string, text: string, senderName?: string, scopedInbound?: ScopedInboundMessage): boolean {
     const FILE_THRESHOLD = 500;
 
     // Build tag: [whatsapp:12345678901@s.whatsapp.net from Justin]
     const nameTag = senderName ? ` from ${senderName.replace(/[\[\]]/g, '')}` : '';
     const tag = `[whatsapp:${jid}${nameTag}]`;
     const taggedText = `${tag} ${text}`;
+    if (this.state.listSessions({status:'running'}).some((s)=>s.tmuxSession===tmuxSession && s.memoryRuntime==='codex-rpc-v1')) {
+      return this.injectMessage(tmuxSession,taggedText,{conversationId:jid,scopedInbound});
+    }
 
     if (taggedText.length <= FILE_THRESHOLD) {
-      this.injectMessage(tmuxSession, taggedText);
-      return;
+      return this.injectMessage(tmuxSession, taggedText);
     }
 
     // SEC-138: the agent's own inbound folder, owner-only, never a fixed shared /tmp folder.
     const filepath = writePrivateInboundFile(this.config.projectDir, `wa-${jid.split('@')[0]}`, taggedText);
 
     const ref = `${tag} [Long message saved to ${filepath} — read it to see the full message]`;
-    this.injectMessage(tmuxSession, ref);
+    return this.injectMessage(tmuxSession, ref);
   }
 
   /**
@@ -11469,6 +11682,7 @@ rm()  { "${shimRunner}" rm  "$@"; }
       firstParty?: { source: string };
       /** Canonical durable delivery-ledger conversation key. */
       conversationId?: string;
+      scopedInbound?: ScopedInboundMessage;
       /** Runs once the message has left the caller's hands for good: it was SUBMITTED (Enter
        *  landed, not merely pasted), or it was durably handed to the delivery journal, which
        *  delivers it from there. The bootstrap clears its pending-inject record here (CMT-2537). */
@@ -11491,7 +11705,7 @@ rm()  { "${shimRunner}" rm  "$@"; }
           });
         } catch { /* logging must never block a bootstrap injection */ }
       }
-      return this.rawInject(tmuxSession, text, opts.conversationId, opts.onHandedOff);
+      return this.rawInject(tmuxSession, text, opts.conversationId, opts.onHandedOff, opts.scopedInbound);
     }
 
     // ── Input Guard: Layer 1 + 1.5 (deterministic, synchronous) ──
@@ -11588,7 +11802,7 @@ rm()  { "${shimRunner}" rm  "$@"; }
     }
 
     // ── Normal injection (verified provenance or no InputGuard) ──
-    return this.rawInject(tmuxSession, text, opts?.conversationId, opts?.onHandedOff);
+    return this.rawInject(tmuxSession, text, opts?.conversationId, opts?.onHandedOff, opts?.scopedInbound);
   }
 
   /**
@@ -11762,7 +11976,8 @@ rm()  { "${shimRunner}" rm  "$@"; }
    * Raw tmux send-keys injection. No validation — just sends text to the session.
    * Used by injectMessage after provenance checks pass.
    */
-  private rawInject(tmuxSession: string, text: string, authoritativeConversationId?: string, onHandedOff?: () => void): boolean {
+  private rawInject(tmuxSession: string, text: string, authoritativeConversationId?: string, onHandedOff?: () => void, scopedInbound?: ScopedInboundMessage): boolean {
+    const structuredMessage = text;
     if (this.confinedWriteRefused(tmuxSession, 'text')) return false;
     // Shutting down (CMT-2537): refuse before anything is journaled, so the sender keeps sole
     // custody and a retry after restart can never race a journal row delivering the same text.
@@ -11796,6 +12011,25 @@ rm()  { "${shimRunner}" rm  "$@"; }
     if (match) {
       this.clearIdleClock(match);
       this.idleKillBackoff?.reset(match.id); // new input arriving → re-evaluate fresh, not a zombie
+    }
+
+    if (match?.memoryRuntime === 'codex-rpc-v1') {
+      const homeDir = codexMemoryRuntimeHomeForSession(match);
+      if (!homeDir || !scopedInbound || !this.scopedRuntimeCustody || !match.memoryAudience) return false;
+      try {
+        if (!this.scopedSessionCustodyCurrent(match)) return false;
+        if (!codexMemoryRuntimeReady({ homeDir, sessionId: match.id })) return false;
+        const native = readCodexMemoryPrivateJson(path.join(homeDir, 'runtime-state.json'), 8192) as { runtimeId?: unknown };
+        const ownerEpoch = this.scopedRuntimeEpoch?.(scopedInbound);
+        if (typeof native.runtimeId !== 'string' || ownerEpoch == null) return false;
+        this.scopedRuntimeCustody.acceptAndSubmit({ ...scopedInbound, submissionText: structuredMessage,
+          audienceKey: match.memoryAudience, sessionId: match.id, runtimeId: native.runtimeId, ownerEpoch });
+        onHandedOff?.(); // FULL-sync canonical intake custody, not native acceptance or delivery
+        return true;
+      } catch { /* @silent-fallback-ok: log the failure; the existing queue retains custody. */
+        console.warn('[memory-privacy] Could not hand off input to the scoped Codex runtime');
+        return false; // caller/pending bootstrap retains custody
+      }
     }
 
     // Framework-specific submit semantics. Claude Code's readline buffers
@@ -12567,7 +12801,12 @@ rm()  { "${shimRunner}" rm  "$@"; }
         console.error(`[SessionManager] Session "${tmuxSession}" exited during startup (dead pane)`);
         return false;
       }
-      if (this.detectClaudePrompt(tmuxSession)) {
+      const scopedSession = this.state.listSessions({ status: 'running' }).find((session) => session.tmuxSession === tmuxSession);
+      const runtimeHome = codexMemoryRuntimeHomeForSession(scopedSession);
+      const ready = scopedSession?.memoryRuntime === 'codex-rpc-v1'
+        ? !!runtimeHome && codexMemoryRuntimeReady({ homeDir: runtimeHome, sessionId: scopedSession.id })
+        : this.detectClaudePrompt(tmuxSession);
+      if (ready) {
         console.log(`[SessionManager] Session ready in "${tmuxSession}" after ${Date.now() - start}ms`);
         // The positive signal the start-failure tracker resets on: this machine
         // has just demonstrated it CAN start a session, so any standing

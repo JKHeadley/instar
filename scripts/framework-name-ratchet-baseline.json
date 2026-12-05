@@ -1,5 +1,5 @@
 {
-  "total": 1109,
+  "total": 1101,
   "perFile": {
     "src/cli.ts": 1,
     "src/commands/init.ts": 35,
@@ -43,7 +43,7 @@
     "src/core/PreCompactionFlush.ts": 8,
     "src/core/QuotaPoller.ts": 7,
     "src/core/ResumeValidator.ts": 6,
-    "src/core/SessionManager.ts": 103,
+    "src/core/SessionManager.ts": 100,
     "src/core/SessionRefresh.ts": 1,
     "src/core/StuckInputSentinel.ts": 2,
     "src/core/SubscriptionPool.ts": 1,
@@ -137,7 +137,7 @@
     "src/scheduler/JobScheduler.ts": 3,
     "src/scheduler/MentorOnboardingRunner.ts": 1,
     "src/scheduler/jobTranscriptEvidence.ts": 4,
-    "src/server/AgentServer.ts": 5,
+    "src/server/AgentServer.ts": 4,
     "src/server/mobileCapacityRoutes.ts": 11,
     "src/server/originDisplayPreferences.ts": 1,
     "src/server/promptContextRoutes.ts": 2,
@@ -146,8 +146,6 @@
     "src/threadline/AgentDiscovery.ts": 2,
     "src/threadline/PipeSessionSpawner.ts": 4,
     "src/threadline/ThreadResumeMap.ts": 7,
-    "src/threadline/ThreadlineMcpHttpService.ts": 3,
-    "src/users/MemoryInboundTracker.ts": 2,
-    "src/users/wireMemoryPrivacy.ts": 2
+    "src/threadline/ThreadlineMcpHttpService.ts": 3
   }
 }

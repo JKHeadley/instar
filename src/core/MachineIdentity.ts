@@ -1,3 +1,4 @@
+import { withCodexSingleHostTopologyMutation, type CodexSingleHostTopologyToken, type CodexSingleHostMutation } from './codexSingleHostCustody.js';
 /**
  * Machine identity management for multi-machine coordination.
  *
@@ -152,12 +153,25 @@ export function isRegistryEntryActive(entry: { status?: string; revokedAt?: stri
 }
 
 export class MachineIdentityManager {
+  private topologyToken?: CodexSingleHostTopologyToken;
+  private topologyMutation<T>(operation: CodexSingleHostMutation, prospective: unknown, effect: () => T,
+    nested?: CodexSingleHostTopologyToken): T {
+    const requested = fs.lstatSync(this.requestedInstarDir);
+    if (!requested.isDirectory() || requested.isSymbolicLink()
+      || fs.realpathSync(this.requestedInstarDir) !== this.instarDir) throw new Error('machine-identity-state-root-unavailable');
+    return withCodexSingleHostTopologyMutation(this.instarDir, operation, prospective, token => {
+      const previous = this.topologyToken; this.topologyToken = token;
+      try { return effect(); } finally { this.topologyToken = previous; }
+    }, nested ?? this.topologyToken);
+  }
   private instarDir: string;
+  private readonly requestedInstarDir: string;
   /** This machine's own friendly name (macOS ComputerName / Linux pretty hostname). Injectable for tests. */
   private detectFriendlyName: () => string | null;
 
   constructor(instarDir: string, options: { detectFriendlyName?: () => string | null } = {}) {
-    this.instarDir = instarDir;
+    this.requestedInstarDir = instarDir;
+    this.instarDir = fs.existsSync(instarDir) ? fs.realpathSync(instarDir) : instarDir;
     this.detectFriendlyName = options.detectFriendlyName ?? (() => detectFriendlyMachineName());
   }
 
@@ -214,117 +228,132 @@ export class MachineIdentityManager {
     force?: boolean;
     role?: MachineRole;
   }): Promise<MachineIdentity> {
-    if (this.hasIdentity() && !options?.force) {
-      throw new Error(ERRORS.IDENTITY_EXISTS);
-    }
+    // A fresh root has no authority yet; all key/identity/registry effects remain locked.
+    if (!fs.existsSync(this.instarDir)) fs.mkdirSync(this.instarDir, { mode: 0o700 });
+    this.instarDir = fs.realpathSync(this.instarDir);
+    return this.topologyMutation('local-identity', undefined, () => {
+      if (this.hasIdentity() && !options?.force) {
+        throw new Error(ERRORS.IDENTITY_EXISTS);
+      }
 
-    // Ensure directories exist
-    fs.mkdirSync(this.machineDir, { recursive: true });
-    fs.mkdirSync(this.machinesDir, { recursive: true });
+      // Ensure directories exist
+      fs.mkdirSync(this.machineDir, { recursive: true });
+      fs.mkdirSync(this.machinesDir, { recursive: true });
 
-    // Generate keys
-    const signing = generateSigningKeyPair();
-    const encryption = generateEncryptionKeyPair();
-    const machineId = generateMachineId();
+      // Generate keys
+      const signing = generateSigningKeyPair();
+      const encryption = generateEncryptionKeyPair();
+      const machineId = generateMachineId();
 
-    // Build identity
-    const identity: MachineIdentity = {
-      machineId,
-      signingPublicKey: pemToBase64(signing.publicKey),
-      encryptionPublicKey: pemToBase64(encryption.publicKey),
-      name: options?.name ?? detectMachineName(),
-      platform: detectPlatform(),
-      createdAt: new Date().toISOString(),
-      capabilities: detectCapabilities(),
-      keyEpoch: 0,
-      recoveryEpoch: 0,
-    };
+      // Build identity
+      const identity: MachineIdentity = {
+        machineId,
+        signingPublicKey: pemToBase64(signing.publicKey),
+        encryptionPublicKey: pemToBase64(encryption.publicKey),
+        name: options?.name ?? detectMachineName(),
+        platform: detectPlatform(),
+        createdAt: new Date().toISOString(),
+        capabilities: detectCapabilities(),
+        keyEpoch: 0,
+        recoveryEpoch: 0,
+      };
 
-    // Write private keys with restricted permissions
-    this.writeSecureFile(this.signingKeyPath, signing.privateKey);
-    this.writeSecureFile(this.encryptionKeyPath, encryption.privateKey);
+      // Write private keys with restricted permissions
+      this.writeSecureFile(this.signingKeyPath, signing.privateKey);
+      this.writeSecureFile(this.encryptionKeyPath, encryption.privateKey);
 
-    // Write identity through the same serialized authority as every peer-key
-    // mutation. Bootstrap is the only local genesis path; later rotations must
-    // exact-increment through IdentityStore.
-    new IdentityStore({ stateDir: this.instarDir }).apply({
-      identity,
-      scope: 'local',
-      actor: 'self-bootstrap',
-      path: 'bootstrap',
+      // Write identity through the same serialized authority as every peer-key
+      // mutation. Bootstrap is the only local genesis path; later rotations must
+      // exact-increment through IdentityStore.
+      new IdentityStore({ stateDir: this.instarDir, topologyToken: this.topologyToken }).apply({
+        identity,
+        scope: 'local',
+        actor: 'self-bootstrap',
+        path: 'bootstrap',
+      });
+
+      // Self-register in the machine registry
+      const role = options?.role ?? 'awake';
+      this.registerMachine(identity, role);
+
+      return identity;
+
     });
-
-    // Self-register in the machine registry
-    const role = options?.role ?? 'awake';
-    this.registerMachine(identity, role);
-
-    return identity;
   }
 
   /** Attach the first recovery trust root to this existing local principal.
    * Pairing is an explicit operator ceremony, so it is permitted to establish
    * (but never replace) the root. Replacement remains operator-only. */
   establishLocalRecoveryKey(material: { recoveryPublicKey: string; recoveryEpoch: number }): MachineIdentity {
-    const current = this.loadIdentity();
-    if (current.recoveryPublicKey) {
-      if (current.recoveryPublicKey !== material.recoveryPublicKey || current.recoveryEpoch !== material.recoveryEpoch) {
-        throw new Error('A different machine recovery root is already established');
+    return this.topologyMutation('local-identity', undefined, () => {
+      const current = this.loadIdentity();
+      if (current.recoveryPublicKey) {
+        if (current.recoveryPublicKey !== material.recoveryPublicKey || current.recoveryEpoch !== material.recoveryEpoch) {
+          throw new Error('A different machine recovery root is already established');
+        }
+        return current;
       }
-      return current;
-    }
-    const next: MachineIdentity = {
-      ...current,
-      recoveryPublicKey: material.recoveryPublicKey,
-      recoveryEpoch: material.recoveryEpoch,
-      recoveryAnchorProvenance: 'first-hand',
-    };
-    return new IdentityStore({ stateDir: this.instarDir }).apply({
-      identity: next,
-      scope: 'local',
-      actor: 'pairing-trust',
-      path: 'recovery-establishment',
-      acceptedBy: current.machineId,
-      corroboration: ['local-keychain', 'operator-pairing'],
+      const next: MachineIdentity = {
+        ...current,
+        recoveryPublicKey: material.recoveryPublicKey,
+        recoveryEpoch: material.recoveryEpoch,
+        recoveryAnchorProvenance: 'first-hand',
+      };
+      return new IdentityStore({ stateDir: this.instarDir, topologyToken: this.topologyToken }).apply({
+        identity: next,
+        scope: 'local',
+        actor: 'pairing-trust',
+        path: 'recovery-establishment',
+        acceptedBy: current.machineId,
+        corroboration: ['local-keychain', 'operator-pairing'],
+      });
+
     });
   }
 
   rotateLocalRecoveryKey(material: { recoveryPublicKey: string; recoveryEpoch: number }): MachineIdentity {
-    const current = this.loadIdentity();
-    if (!current.recoveryPublicKey) throw new Error('Cannot rotate a recovery root before first establishment');
-    if (material.recoveryEpoch !== (current.recoveryEpoch ?? 0) + 1) {
-      throw new Error('Recovery-key rotation must advance recoveryEpoch exactly once');
-    }
-    const next: MachineIdentity = {
-      ...current,
-      recoveryPublicKey: material.recoveryPublicKey,
-      recoveryEpoch: material.recoveryEpoch,
-      recoveryAnchorProvenance: 'first-hand',
-    };
-    return new IdentityStore({ stateDir: this.instarDir }).apply({
-      identity: next,
-      scope: 'local',
-      actor: 'operator',
-      path: 'recovery-rotation',
-      acceptedBy: current.machineId,
-      corroboration: ['dashboard-pin', 'local-keychain'],
+    return this.topologyMutation('local-identity', undefined, () => {
+      const current = this.loadIdentity();
+      if (!current.recoveryPublicKey) throw new Error('Cannot rotate a recovery root before first establishment');
+      if (material.recoveryEpoch !== (current.recoveryEpoch ?? 0) + 1) {
+        throw new Error('Recovery-key rotation must advance recoveryEpoch exactly once');
+      }
+      const next: MachineIdentity = {
+        ...current,
+        recoveryPublicKey: material.recoveryPublicKey,
+        recoveryEpoch: material.recoveryEpoch,
+        recoveryAnchorProvenance: 'first-hand',
+      };
+      return new IdentityStore({ stateDir: this.instarDir, topologyToken: this.topologyToken }).apply({
+        identity: next,
+        scope: 'local',
+        actor: 'operator',
+        path: 'recovery-rotation',
+        acceptedBy: current.machineId,
+        corroboration: ['dashboard-pin', 'local-keychain'],
+      });
+
     });
   }
 
   /** Replace local signing/encryption keys while preserving the machine
    * principal and recovery root. Used only after escrow proves continuity. */
   rotateLocalKeys(reason: string): MachineIdentity {
-    const current = this.loadIdentity();
-    const signing = generateSigningKeyPair();
-    const encryption = generateEncryptionKeyPair();
-    const next: MachineIdentity = {
-      ...current,
-      signingPublicKey: pemToBase64(signing.publicKey),
-      encryptionPublicKey: pemToBase64(encryption.publicKey),
-      keyEpoch: (current.keyEpoch ?? 0) + 1,
-      keysRotatedAt: new Date().toISOString(),
-      keysRotatedReason: reason.slice(0, 160),
-    };
-    return this.commitLocalKeyRotation(next, signing.privateKey, encryption.privateKey, current.machineId);
+    return this.topologyMutation('local-identity', undefined, () => {
+      const current = this.loadIdentity();
+      const signing = generateSigningKeyPair();
+      const encryption = generateEncryptionKeyPair();
+      const next: MachineIdentity = {
+        ...current,
+        signingPublicKey: pemToBase64(signing.publicKey),
+        encryptionPublicKey: pemToBase64(encryption.publicKey),
+        keyEpoch: (current.keyEpoch ?? 0) + 1,
+        keysRotatedAt: new Date().toISOString(),
+        keysRotatedReason: reason.slice(0, 160),
+      };
+      return this.commitLocalKeyRotation(next, signing.privateKey, encryption.privateKey, current.machineId);
+
+    });
   }
 
   /** Pairing-code-authorized repair for a revoked same-principal join. The
@@ -332,59 +361,65 @@ export class MachineIdentityManager {
    * advance exactly one generation, so peers can reject tombstoned material
    * without forcing the operator to invent a new machine. */
   prepareFreshPairingIdentity(material: { recoveryPublicKey: string; recoveryEpoch: number }): MachineIdentity {
-    const current = this.loadIdentity();
-    if (material.recoveryEpoch !== (current.recoveryEpoch ?? 0) + 1) {
-      throw new Error('Fresh pairing recovery key must advance recoveryEpoch exactly once');
-    }
-    const signing = generateSigningKeyPair();
-    const encryption = generateEncryptionKeyPair();
-    const next: MachineIdentity = {
-      ...current,
-      signingPublicKey: pemToBase64(signing.publicKey),
-      encryptionPublicKey: pemToBase64(encryption.publicKey),
-      keyEpoch: (current.keyEpoch ?? 0) + 1,
-      recoveryPublicKey: material.recoveryPublicKey,
-      recoveryEpoch: material.recoveryEpoch,
-      recoveryAnchorProvenance: 'first-hand',
-      keysRotatedAt: new Date().toISOString(),
-      keysRotatedReason: 'operator pairing: revoked principal fresh-key repair',
-    };
-    return this.commitLocalKeyRotation(next, signing.privateKey, encryption.privateKey, current.machineId, undefined, 'fresh-pair');
+    return this.topologyMutation('local-identity', undefined, () => {
+      const current = this.loadIdentity();
+      if (material.recoveryEpoch !== (current.recoveryEpoch ?? 0) + 1) {
+        throw new Error('Fresh pairing recovery key must advance recoveryEpoch exactly once');
+      }
+      const signing = generateSigningKeyPair();
+      const encryption = generateEncryptionKeyPair();
+      const next: MachineIdentity = {
+        ...current,
+        signingPublicKey: pemToBase64(signing.publicKey),
+        encryptionPublicKey: pemToBase64(encryption.publicKey),
+        keyEpoch: (current.keyEpoch ?? 0) + 1,
+        recoveryPublicKey: material.recoveryPublicKey,
+        recoveryEpoch: material.recoveryEpoch,
+        recoveryAnchorProvenance: 'first-hand',
+        keysRotatedAt: new Date().toISOString(),
+        keysRotatedReason: 'operator pairing: revoked principal fresh-key repair',
+      };
+      return this.commitLocalKeyRotation(next, signing.privateKey, encryption.privateKey, current.machineId, undefined, 'fresh-pair');
+
+    });
   }
 
   /** Rebuild `.instar/machine/**` from an escrowed public snapshot after that
    * entire directory was lost. The durable epoch store supplies stored+1. */
   recoverLocalIdentity(snapshot: Partial<MachineIdentity>, reason: string): MachineIdentity {
-    if (!snapshot.machineId || !snapshot.name || !snapshot.platform || !snapshot.createdAt || !snapshot.capabilities) {
-      throw new Error('Recovery identity snapshot is incomplete');
-    }
-    const epochs = new IdentityStore({ stateDir: this.instarDir }).getEpoch(snapshot.machineId);
-    const signing = generateSigningKeyPair();
-    const encryption = generateEncryptionKeyPair();
-    const next: MachineIdentity = {
-      machineId: snapshot.machineId,
-      signingPublicKey: pemToBase64(signing.publicKey),
-      encryptionPublicKey: pemToBase64(encryption.publicKey),
-      name: snapshot.name,
-      platform: snapshot.platform,
-      createdAt: snapshot.createdAt,
-      capabilities: snapshot.capabilities,
-      keyEpoch: epochs.keyEpoch + 1,
-      recoveryPublicKey: snapshot.recoveryPublicKey,
-      recoveryEpoch: snapshot.recoveryEpoch ?? epochs.recoveryEpoch,
-      recoveryAnchorProvenance: snapshot.recoveryAnchorProvenance,
-      keysRotatedAt: new Date().toISOString(),
-      keysRotatedReason: reason.slice(0, 160),
-    };
-    const accepted = this.commitLocalKeyRotation(
-      next,
-      signing.privateKey,
-      encryption.privateKey,
-      snapshot.machineId,
-      snapshot.signingPublicKey,
-    );
-    this.ensureSelfRegistered(accepted, 'standby');
-    return accepted;
+    return this.topologyMutation('local-identity', undefined, () => {
+      if (!snapshot.machineId || !snapshot.name || !snapshot.platform || !snapshot.createdAt || !snapshot.capabilities) {
+        throw new Error('Recovery identity snapshot is incomplete');
+      }
+      const epochs = new IdentityStore({ stateDir: this.instarDir, topologyToken: this.topologyToken }).getEpoch(snapshot.machineId);
+      const signing = generateSigningKeyPair();
+      const encryption = generateEncryptionKeyPair();
+      const next: MachineIdentity = {
+        machineId: snapshot.machineId,
+        signingPublicKey: pemToBase64(signing.publicKey),
+        encryptionPublicKey: pemToBase64(encryption.publicKey),
+        name: snapshot.name,
+        platform: snapshot.platform,
+        createdAt: snapshot.createdAt,
+        capabilities: snapshot.capabilities,
+        keyEpoch: epochs.keyEpoch + 1,
+        recoveryPublicKey: snapshot.recoveryPublicKey,
+        recoveryEpoch: snapshot.recoveryEpoch ?? epochs.recoveryEpoch,
+        recoveryAnchorProvenance: snapshot.recoveryAnchorProvenance,
+        keysRotatedAt: new Date().toISOString(),
+        keysRotatedReason: reason.slice(0, 160),
+      };
+      const accepted = this.commitLocalKeyRotation(
+        next,
+        signing.privateKey,
+        encryption.privateKey,
+        snapshot.machineId,
+        snapshot.signingPublicKey,
+      );
+      this.ensureSelfRegistered(accepted, 'standby');
+      return accepted;
+
+    });
   }
 
   private commitLocalKeyRotation(
@@ -395,46 +430,49 @@ export class MachineIdentityManager {
     previousSigningPublicKey?: string,
     mode: 'recovery' | 'fresh-pair' = 'recovery',
   ): MachineIdentity {
-    fs.mkdirSync(this.machineDir, { recursive: true });
-    const transactionId = crypto.randomUUID();
-    const replacements = [
-      { targetPath: this.signingKeyPath, content: signingPrivateKey },
-      { targetPath: this.encryptionKeyPath, content: encryptionPrivateKey },
-    ].map(({ targetPath, content }) => {
-      const stagedPath = `${targetPath}.stage.${transactionId}`;
-      const backupPath = fs.existsSync(targetPath) ? `${targetPath}.backup.${transactionId}` : undefined;
-      this.writeSecureFile(stagedPath, content);
-      if (backupPath) this.writeSecureFile(backupPath, fs.readFileSync(targetPath, 'utf8'));
-      return { targetPath, stagedPath, backupPath };
-    });
-    const store = new IdentityStore({ stateDir: this.instarDir });
-    try {
-      return store.apply({
-        identity: next,
-        scope: 'local',
-        actor: mode === 'fresh-pair' ? 'pairing-trust' : 'self-bootstrap',
-        path: mode === 'fresh-pair' ? 'pair' : 'signing-rotation',
-        acceptedBy,
-        corroboration: mode === 'fresh-pair'
-          ? ['local-keychain', 'operator-pairing', 'fresh-revoked-principal']
-          : ['local-recovery-escrow'],
-        previousSigningPublicKey,
-        privateKeyReplacements: replacements,
-        freshPairingReplacement: mode === 'fresh-pair',
+    return this.topologyMutation('local-identity', undefined, () => {
+      fs.mkdirSync(this.machineDir, { recursive: true });
+      const transactionId = crypto.randomUUID();
+      const replacements = [
+        { targetPath: this.signingKeyPath, content: signingPrivateKey },
+        { targetPath: this.encryptionKeyPath, content: encryptionPrivateKey },
+      ].map(({ targetPath, content }) => {
+        const stagedPath = `${targetPath}.stage.${transactionId}`;
+        const backupPath = fs.existsSync(targetPath) ? `${targetPath}.backup.${transactionId}` : undefined;
+        this.writeSecureFile(stagedPath, content);
+        if (backupPath) this.writeSecureFile(backupPath, fs.readFileSync(targetPath, 'utf8'));
+        return { targetPath, stagedPath, backupPath };
       });
-    } catch (err) {
-      // Once the authority journal exists these stage files are its durable
-      // recovery inputs. Before that point they are safe scratch and must not
-      // accumulate after a validation refusal.
-      if (!fs.existsSync(store.transactionPath)) {
-        for (const replacement of replacements) {
-          for (const candidate of [replacement.stagedPath, replacement.backupPath].filter(Boolean) as string[]) {
-            if (fs.existsSync(candidate)) SafeFsExecutor.safeUnlinkSync(candidate, { operation: 'MachineIdentity.localKeyStageCleanup' });
+      const store = new IdentityStore({ stateDir: this.instarDir, topologyToken: this.topologyToken });
+      try {
+        return store.apply({
+          identity: next,
+          scope: 'local',
+          actor: mode === 'fresh-pair' ? 'pairing-trust' : 'self-bootstrap',
+          path: mode === 'fresh-pair' ? 'pair' : 'signing-rotation',
+          acceptedBy,
+          corroboration: mode === 'fresh-pair'
+            ? ['local-keychain', 'operator-pairing', 'fresh-revoked-principal']
+            : ['local-recovery-escrow'],
+          previousSigningPublicKey,
+          privateKeyReplacements: replacements,
+          freshPairingReplacement: mode === 'fresh-pair',
+        });
+      } catch (err) {
+        // Once the authority journal exists these stage files are its durable
+        // recovery inputs. Before that point they are safe scratch and must not
+        // accumulate after a validation refusal.
+        if (!fs.existsSync(store.transactionPath)) {
+          for (const replacement of replacements) {
+            for (const candidate of [replacement.stagedPath, replacement.backupPath].filter(Boolean) as string[]) {
+              if (fs.existsSync(candidate)) SafeFsExecutor.safeUnlinkSync(candidate, { operation: 'MachineIdentity.localKeyStageCleanup' });
+            }
           }
         }
+        throw err;
       }
-      throw err;
-    }
+
+    });
   }
 
   /**
@@ -515,9 +553,12 @@ export class MachineIdentityManager {
   /**
    * Save the machine registry to disk.
    */
-  saveRegistry(registry: MachineRegistry): void {
-    fs.mkdirSync(this.machinesDir, { recursive: true });
-    this.atomicWrite(this.registryPath, JSON.stringify(registry, null, 2));
+  saveRegistry(registry: MachineRegistry, topologyToken?: CodexSingleHostTopologyToken): void {
+    return this.topologyMutation('registry', registry, () => {
+      fs.mkdirSync(this.machinesDir, { recursive: true });
+      this.atomicWrite(this.registryPath, JSON.stringify(registry, null, 2));
+
+    }, topologyToken);
   }
 
   /**
@@ -825,22 +866,34 @@ export class MachineIdentityManager {
    * Does NOT handle external secret rotation — caller must do that.
    */
   revokeMachine(machineId: string, revokedBy: string, reason: string): void {
-    new IdentityStore({ stateDir: this.instarDir }).revoke(machineId, revokedBy, reason);
+    new IdentityStore({ stateDir: this.instarDir, topologyToken: this.topologyToken }).revoke(machineId, revokedBy, reason);
   }
 
   /**
    * Remove this machine's identity and keys (for `instar leave`).
    */
   removeLocalIdentity(): void {
-    if (this.hasIdentity()) {
-      const identity = this.loadIdentity();
-      new IdentityStore({ stateDir: this.instarDir }).retainCurrentSigningKeyHistory(identity.machineId);
+    // A positively absent root has no files to remove and must not be recreated.
+    // Permission errors and dangling/symbolic roots still reach the refusal path.
+    try {
+      const root=fs.lstatSync(this.requestedInstarDir);
+      if (!root.isDirectory() || root.isSymbolicLink()) throw new Error('machine-identity-state-root-unavailable');
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return;
+      throw error;
     }
-    for (const file of [this.identityPath, this.signingKeyPath, this.encryptionKeyPath]) {
-      if (fs.existsSync(file)) {
-        SafeFsExecutor.safeUnlinkSync(file, { operation: 'src/core/MachineIdentity.ts:389' });
+    return this.topologyMutation('local-identity', undefined, () => {
+      if (this.hasIdentity()) {
+        const identity = this.loadIdentity();
+        new IdentityStore({ stateDir: this.instarDir, topologyToken: this.topologyToken }).retainCurrentSigningKeyHistory(identity.machineId);
       }
-    }
+      for (const file of [this.identityPath, this.signingKeyPath, this.encryptionKeyPath]) {
+        if (fs.existsSync(file)) {
+          SafeFsExecutor.safeUnlinkSync(file, { operation: 'src/core/MachineIdentity.ts:389' });
+        }
+      }
+
+    });
   }
 
   /**
@@ -892,14 +945,17 @@ export class MachineIdentityManager {
       clearRevocation?: boolean;
     } = {},
   ): void {
-    new IdentityStore({ stateDir: this.instarDir }).apply({
-      identity,
-      scope: 'remote',
-      actor: mutation.actor ?? 'pairing-trust',
-      path: mutation.path ?? 'pair',
-      acceptedBy: mutation.acceptedBy,
-      corroboration: mutation.corroboration,
-      clearRevocation: mutation.clearRevocation,
+    return this.topologyMutation('peer-identity', undefined, () => {
+      new IdentityStore({ stateDir: this.instarDir, topologyToken: this.topologyToken }).apply({
+        identity,
+        scope: 'remote',
+        actor: mutation.actor ?? 'pairing-trust',
+        path: mutation.path ?? 'pair',
+        acceptedBy: mutation.acceptedBy,
+        corroboration: mutation.corroboration,
+        clearRevocation: mutation.clearRevocation,
+      });
+
     });
   }
 
@@ -966,17 +1022,26 @@ export class MachineIdentityManager {
     fs.mkdirSync(dir, { recursive: true });
     // Write to temp file then rename (atomic)
     const tmpPath = `${filePath}.tmp.${process.pid}`;
-    fs.writeFileSync(tmpPath, content, { mode: KEY_FILE_MODE });
+    const fd = fs.openSync(tmpPath, 'w', KEY_FILE_MODE);
+    try { fs.writeFileSync(fd, content); fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
     fs.renameSync(tmpPath, filePath);
+    this.syncAuthorityParent(filePath);
   }
 
   /**
    * Atomic write: write to temp file then rename.
    */
+  private syncAuthorityParent(filePath: string): void {
+    const fd = fs.openSync(path.dirname(filePath), fs.constants.O_RDONLY | fs.constants.O_DIRECTORY);
+    try { fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
+  }
+
   private atomicWrite(filePath: string, content: string): void {
     const tmpPath = `${filePath}.tmp.${process.pid}`;
-    fs.writeFileSync(tmpPath, content);
+    const fd = fs.openSync(tmpPath, 'w', KEY_FILE_MODE);
+    try { fs.writeFileSync(fd, content); fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
     fs.renameSync(tmpPath, filePath);
+    this.syncAuthorityParent(filePath);
   }
 }
 

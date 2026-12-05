@@ -281,3 +281,29 @@ describe('quarantine (§5.3 fail-open)', () => {
     expect(fs.existsSync(old)).toBe(false);
   });
 });
+
+
+describe('scoped handoff pre-effect intent crash boundary',()=>{
+  it.each([true,false])('retains parent and vetoes generic delivery/replay when queue run=%s',(run)=>{
+    const store=seedStore();
+    const out=store.enqueue({sessionKey:'app:room-one',messageId:'original-message',payload:JSON.stringify({kind:'app-forward',seed:'fixture',
+      event:{kind:'message',conversationKey:'room-one',messageId:'original-message',text:'original'}}),reason:'fixture',tenure:null,
+      nowIso:new Date(nowMs).toISOString(),monoMs:null,bootSessionId:null},
+      {maxPerSession:10,maxTotal:20,hardMaxTotal:20,maxPayloadBytes:65536});
+    if(out.result!=='queued')throw new Error('fixture enqueue failed');
+    store.claim(out.seq,new Date(nowMs).toISOString());
+    expect(store.writeScopedHandoffIntentIfClaimed(out.seq,'app:room-one','original-message',new Date(nowMs).toISOString())).toBe(true);
+    // Even an older generic receipt cannot bypass the typed scoped intent.
+    store.writeReceiptIfClaimed(out.seq,'app:room-one','original-message',new Date(nowMs).toISOString());
+    store.close();
+    const deps=makeDeps({queueWillRun:run?{run:true}:{run:false,gateReason:'feature-disabled'}});
+    const result=runInboundQueueBootSweep(deps);
+    expect(result.settledDelivered).toBe(0);expect(result.gateExpired).toBe(0);expect(result.recoveredToQueued).toBe(0);
+    expect(deps.pisCleared).toContain('app:room-one');
+    expect(deps.pni.flat().some((item)=>item.messageId==='original-message')).toBe(true);
+    const reopened=result.store??seedStore();
+    expect(reopened.getRow(out.seq)).toMatchObject({state:'claimed'});
+    expect(JSON.parse(reopened.getRow(out.seq)!.payload!).event.text).toBe('original');
+    reopened.close();
+  });
+});

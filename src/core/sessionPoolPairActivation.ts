@@ -1,3 +1,4 @@
+import { withCodexSingleHostTopologyMutation, withCodexSingleHostTopologyMutationAsync, CodexSingleHostCustodyError, type CodexSingleHostTopologyToken } from './codexSingleHostCustody.js';
 /**
  * Turning sharing on at an agent's first pairing
  * (docs/specs/session-pool-activation-at-pairing.md).
@@ -8,7 +9,7 @@
  */
 import { publishRestartRequestFile } from './restartRequestFile.js';
 import { DegradationReporter } from '../monitoring/DegradationReporter.js';
-import { announceRestartRequested } from './restartRequestSignal.js';
+import { announceRestartRequestedToSettlement } from './restartRequestSignal.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import { migrateSecrets } from './SecretMigrator.js';
@@ -115,10 +116,16 @@ export function applyPairActivationKeys(fileConfig: Json, nowIso: string, role: 
 }
 
 /** Temp file and rename, so a crash mid-write cannot leave a half-written config. */
-export function writeConfigAtomic(configPath: string, config: Json): void {
-  const temp = `${configPath}.pair-activation.tmp`;
-  fs.writeFileSync(temp, `${JSON.stringify(config, null, 2)}\n`, { mode: 0o600 });
-  fs.renameSync(temp, configPath);
+export function writeConfigAtomic(configPath: string, config: Json, topologyToken?: CodexSingleHostTopologyToken): void {
+  return withCodexSingleHostTopologyMutation(fs.realpathSync(path.dirname(configPath)), 'config', config, () => {
+    const temp = `${configPath}.pair-activation.tmp`;
+    const fd = fs.openSync(temp, 'w', 0o600);
+    try { fs.writeFileSync(fd, `${JSON.stringify(config, null, 2)}\n`); fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
+    fs.renameSync(temp, configPath);
+    const parent = fs.openSync(path.dirname(configPath), fs.constants.O_RDONLY | fs.constants.O_DIRECTORY);
+    try { fs.fsyncSync(parent); } finally { fs.closeSync(parent); }
+
+  }, topologyToken);
 }
 
 const decisionPath = (stateDir: string) => path.join(stateDir, 'state', 'pool-pair-activation.json');
@@ -167,6 +174,18 @@ export function decideInviterPairActivation(input: {
   }
 }
 
+function reportPairActivationFailure(err: unknown): { response: InviterPairResponse; restart: boolean } {
+  console.warn('[pair] sharing was not turned on:', err);
+  DegradationReporter.getInstance().report({
+    feature: 'sessionPool.pairActivation',
+    primary: 'Turn sharing on at the first pairing',
+    fallback: 'The pairing completes and sharing stays off',
+    reason: `Activation failed: ${err instanceof Error ? err.message : String(err)}`,
+    impact: 'The new machine is paired but conversations stay on the first machine until sharing is turned on',
+  });
+  return { response: {}, restart: false };
+}
+
 /**
  * Called after the joiner is stored. On a first pairing it writes the keys; a re-pair only
  * sends the handover again. Returns what to add to the response and whether to restart.
@@ -180,44 +199,52 @@ export function finishInviterPairActivation(input: {
   joinerEncryptionPublicKey: string;
   now: Date;
 }): { response: InviterPairResponse; restart: boolean } {
-  const { stateDir, decision, telegram, now } = input;
-  const nowIso = now.toISOString();
-  try {
-    recordPairDecision(stateDir, decision, nowIso);
-    if (!decision.activate) {
-      console.log(`[pair] sharing stays off: ${decision.reason}`);
-      return { response: {}, restart: false };
-    }
-    const first = decision.reason === 'first-pairing';
-    if (first) {
-      const configPath = path.join(stateDir, 'config.json');
-      writeConfigAtomic(configPath, applyPairActivationKeys(JSON.parse(fs.readFileSync(configPath, 'utf-8')), nowIso, 'inviter', input.joinerMachineId));
-    }
-    const telegramHandover = telegram ? sealTelegramHandover({
-      ...telegram,
-      pairingSessionId: input.pairingSessionId,
-      joinerMachineId: input.joinerMachineId,
-      joinerEncryptionPublicKey: input.joinerEncryptionPublicKey,
-      now,
-    }) : undefined;
-    return {
-      response: {
-        sessionPoolActivation: { version: PAIR_ACTIVATION_VERSION, role: roleForJoiner(stateDir) },
-        ...(telegramHandover ? { telegramHandover } : {}),
-      },
-      restart: first,
-    };
-  } catch (err) {
-    console.warn('[pair] sharing was not turned on:', err);
-    DegradationReporter.getInstance().report({
-      feature: 'sessionPool.pairActivation',
-      primary: 'Turn sharing on at the first pairing',
-      fallback: 'The pairing completes and sharing stays off',
-      reason: `Activation failed: ${err instanceof Error ? err.message : String(err)}`,
-      impact: 'The new machine is paired but conversations stay on the first machine until sharing is turned on',
-    });
-    return { response: {}, restart: false };
+  // An owned regular file cannot contain a seal or admit any activation effect.
+  // Preserve the ordinary sharing-off report for this known path conflict only;
+  // absent, unreadable, symlinked or malformed authority is not guessed unsealed.
+  const root = fs.lstatSync(input.stateDir);
+  if (root.isFile() && !root.isSymbolicLink() && typeof process.getuid === 'function'
+    && root.uid === process.getuid() && root.nlink === 1) {
+    return reportPairActivationFailure(new Error('The state directory path is an existing regular file'));
   }
+  if (!root.isDirectory() || root.isSymbolicLink()) throw new CodexSingleHostCustodyError();
+  const stateDir = fs.realpathSync(input.stateDir), pinnedRoot = fs.lstatSync(stateDir);
+  if (!pinnedRoot.isDirectory() || pinnedRoot.isSymbolicLink()
+    || pinnedRoot.dev !== root.dev || pinnedRoot.ino !== root.ino) throw new CodexSingleHostCustodyError();
+  return withCodexSingleHostTopologyMutation<ReturnType<typeof finishInviterPairActivation>>(stateDir, 'pool', undefined, topologyToken => {
+    const { decision, telegram, now } = input;
+    const nowIso = now.toISOString();
+    try {
+      recordPairDecision(stateDir, decision, nowIso);
+      if (!decision.activate) {
+        console.log(`[pair] sharing stays off: ${decision.reason}`);
+        return { response: {}, restart: false };
+      }
+      const first = decision.reason === 'first-pairing';
+      if (first) {
+        const configPath = path.join(stateDir, 'config.json');
+        writeConfigAtomic(configPath, applyPairActivationKeys(JSON.parse(fs.readFileSync(configPath, 'utf-8')), nowIso, 'inviter', input.joinerMachineId), topologyToken);
+      }
+      const telegramHandover = telegram ? sealTelegramHandover({
+        ...telegram,
+        pairingSessionId: input.pairingSessionId,
+        joinerMachineId: input.joinerMachineId,
+        joinerEncryptionPublicKey: input.joinerEncryptionPublicKey,
+        now,
+      }) : undefined;
+      return {
+        response: {
+          sessionPoolActivation: { version: PAIR_ACTIVATION_VERSION, role: roleForJoiner(stateDir) },
+          ...(telegramHandover ? { telegramHandover } : {}),
+        },
+        restart: first,
+      };
+    } catch (err) {
+      if (err instanceof CodexSingleHostCustodyError) throw err;
+      return reportPairActivationFailure(err);
+    }
+
+  });
 }
 
 /** The other side of this machine's own role, so a pair never holds two joiners. */
@@ -227,20 +254,24 @@ function roleForJoiner(stateDir: string): PairRole {
 }
 
 /** The inviter reads activation at boot, so it restarts once the joiner has its answer. */
-export function requestPairActivationRestart(stateDir: string, now: Date): void {
-  // planned-restart-keeps-lead §1 step 1: the holder's window renewal is signed and persisted before
-  // this returns (its broadcast completes in the background); the file is published at once.
-  void announceRestartRequested({ requestedBy: 'session-pool-activation', reason: 'sharing turned on at the first pairing', requestedAt: now.toISOString() });
-  const flagPath = path.join(stateDir, 'state', 'restart-requested.json');
-  fs.mkdirSync(path.dirname(flagPath), { recursive: true });
-  publishRestartRequestFile(flagPath, JSON.stringify({
-    requestedAt: now.toISOString(),
-    requestedBy: 'session-pool-activation',
-    reason: 'sharing turned on at the first pairing',
-    plannedRestart: true,
-    expiresAt: new Date(now.getTime() + 60 * 60_000).toISOString(),
-    pid: process.pid,
-  }, null, 2));
+export async function requestPairActivationRestart(stateDir: string, now: Date): Promise<void> {
+  return withCodexSingleHostTopologyMutationAsync(fs.realpathSync(stateDir), 'pool', undefined, async () => {
+    // planned-restart-keeps-lead §1 step 1: the holder's window renewal is signed and persisted before
+    // this returns. Keep the topology exclusion until the subscriber actually settles,
+    // even when the legacy announcement deadline would already have elapsed.
+    await announceRestartRequestedToSettlement({ requestedBy: 'session-pool-activation', reason: 'sharing turned on at the first pairing', requestedAt: now.toISOString() });
+    const flagPath = path.join(stateDir, 'state', 'restart-requested.json');
+    fs.mkdirSync(path.dirname(flagPath), { recursive: true });
+    publishRestartRequestFile(flagPath, JSON.stringify({
+      requestedAt: now.toISOString(),
+      requestedBy: 'session-pool-activation',
+      reason: 'sharing turned on at the first pairing',
+      plannedRestart: true,
+      expiresAt: new Date(now.getTime() + 60 * 60_000).toISOString(),
+      pid: process.pid,
+    }, null, 2));
+
+  });
 }
 
 function fillMissingPeople(entry: Json, people: TelegramHandoverPeople): boolean {
@@ -279,48 +310,51 @@ export function applyJoinerPairActivation(input: {
   /** An existing Telegram entry could not be checked against the handover. */
   peopleUnchecked?: boolean;
 } {
-  const { configPath, stateDir, response, now } = input;
-  if (response.sessionPoolActivation?.version !== PAIR_ACTIVATION_VERSION) return { activated: false, telegram: 'not-offered' };
-  // Pairing again only resends the token: anything the owner changed here since stands.
-  const onDisk = JSON.parse(fs.readFileSync(configPath, 'utf-8')) as Json;
-  const config = activatedAtPairing(onDisk) ? onDisk : applyPairActivationKeys(
-    onDisk,
-    now.toISOString(),
-    response.sessionPoolActivation?.role === 'inviter' ? 'inviter' : 'joiner',
-    input.inviterMachineId ?? '',
-  );
-  let telegram: 'written' | 'not-offered' | 'kept-existing' | TelegramHandoverRefusal | 'no-key' = 'not-offered';
-  let peopleFilled = false;
-  let peopleUnchecked = false;
-  if (response.telegramHandover) {
-    const messaging = Array.isArray(config.messaging) ? config.messaging as Json[] : [];
-    const existing = messaging.find((m) => m?.type === 'telegram');
-    if (!input.encryptionPrivateKeyPem) {
-      telegram = existing ? 'kept-existing' : 'no-key';
-      peopleUnchecked = !!existing;
-    } else {
-      const opened = openTelegramHandover({
-        sealed: response.telegramHandover,
-        expected: input.binding,
-        encryptionPrivateKeyPem: input.encryptionPrivateKeyPem,
-        now,
-      });
-      if (existing) {
-        telegram = 'kept-existing';
-        // Pairing again is how a machine joined without these gets them. Its own list stands.
-        const own = at(existing, 'config') as Json | undefined;
-        if (opened.ok && own) peopleFilled = fillMissingPeople(own, opened);
-        else peopleUnchecked = true;
-      } else if (opened.ok) {
-        const entry: Json = { token: opened.botToken, chatId: opened.chatId, pollIntervalMs: 2000, stallTimeoutMinutes: 5 };
-        fillMissingPeople(entry, opened);
-        config.messaging = [...messaging, { type: 'telegram', enabled: true, config: entry }];
-        telegram = 'written';
-      } else telegram = opened.refusal;
+  return withCodexSingleHostTopologyMutation<ReturnType<typeof applyJoinerPairActivation>>(fs.realpathSync(input.stateDir), 'pool', undefined, topologyToken => {
+    const { configPath, stateDir, response, now } = input;
+    if (response.sessionPoolActivation?.version !== PAIR_ACTIVATION_VERSION) return { activated: false, telegram: 'not-offered' };
+    // Pairing again only resends the token: anything the owner changed here since stands.
+    const onDisk = JSON.parse(fs.readFileSync(configPath, 'utf-8')) as Json;
+    const config = activatedAtPairing(onDisk) ? onDisk : applyPairActivationKeys(
+      onDisk,
+      now.toISOString(),
+      response.sessionPoolActivation?.role === 'inviter' ? 'inviter' : 'joiner',
+      input.inviterMachineId ?? '',
+    );
+    let telegram: 'written' | 'not-offered' | 'kept-existing' | TelegramHandoverRefusal | 'no-key' = 'not-offered';
+    let peopleFilled = false;
+    let peopleUnchecked = false;
+    if (response.telegramHandover) {
+      const messaging = Array.isArray(config.messaging) ? config.messaging as Json[] : [];
+      const existing = messaging.find((m) => m?.type === 'telegram');
+      if (!input.encryptionPrivateKeyPem) {
+        telegram = existing ? 'kept-existing' : 'no-key';
+        peopleUnchecked = !!existing;
+      } else {
+        const opened = openTelegramHandover({
+          sealed: response.telegramHandover,
+          expected: input.binding,
+          encryptionPrivateKeyPem: input.encryptionPrivateKeyPem,
+          now,
+        });
+        if (existing) {
+          telegram = 'kept-existing';
+          // Pairing again is how a machine joined without these gets them. Its own list stands.
+          const own = at(existing, 'config') as Json | undefined;
+          if (opened.ok && own) peopleFilled = fillMissingPeople(own, opened);
+          else peopleUnchecked = true;
+        } else if (opened.ok) {
+          const entry: Json = { token: opened.botToken, chatId: opened.chatId, pollIntervalMs: 2000, stallTimeoutMinutes: 5 };
+          fillMissingPeople(entry, opened);
+          config.messaging = [...messaging, { type: 'telegram', enabled: true, config: entry }];
+          telegram = 'written';
+        } else telegram = opened.refusal;
+      }
     }
-  }
-  writeConfigAtomic(configPath, config);
-  // Moves the literal token into the encrypted store straight away.
-  if (telegram === 'written') migrateSecrets(configPath, stateDir);
-  return { activated: true, telegram, peopleFilled, peopleUnchecked };
+    writeConfigAtomic(configPath, config, topologyToken);
+    // Moves the literal token into the encrypted store straight away.
+    if (telegram === 'written') migrateSecrets(configPath, stateDir);
+    return { activated: true, telegram, peopleFilled, peopleUnchecked };
+
+  });
 }

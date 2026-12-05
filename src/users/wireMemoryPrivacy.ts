@@ -9,11 +9,8 @@ import path from 'node:path';
 import type { UserProfile } from '../core/types.js';
 import type { SessionManager } from '../core/SessionManager.js';
 import { DegradationReporter } from '../monitoring/DegradationReporter.js';
-import { writeConfigAtomic } from '../core/BootSelfKnowledge.js';
-import {
-  claudeMeetsFloor, findClaudeAtFloor, installBwrapProfile, installSandboxPackages, knownClaudePaths,
-  memorySandboxWorks, readClaudeVersion, type MemorySandboxBlocker,
-} from '../core/memorySandboxProbe.js';
+import type { MemorySandboxBlocker } from '../core/memorySandboxProbe.js';
+import { privateMemoryStrategyFor, PRIVATE_MEMORY_CLAUDE_FLOOR, type PrivateMemoryStrategyContext } from '../providers/adapters/privateMemoryStrategy.js';
 import { MemoryInboundTracker } from './MemoryInboundTracker.js';
 import { memoryFixText, MemoryPrivacyRecovery, type RecoveryFacts } from './MemoryPrivacyRecovery.js';
 import { MemoryPrivacy, type MemoryPrivacyConfig, type ReachableLists } from './MemoryPrivacy.js';
@@ -21,7 +18,7 @@ import { ReachablePeople, type PhoneFact } from './ReachablePeople.js';
 import { TeamConfinement } from './TeamConfinement.js';
 
 /** The oldest Claude Code these session settings were verified on. */
-export const MEMORY_PRIVACY_CLAUDE_FLOOR = '2.1.316';
+export const MEMORY_PRIVACY_CLAUDE_FLOOR = PRIVATE_MEMORY_CLAUDE_FLOOR;
 
 const BASELINE_WAIT_MS = 2 * 60_000;
 
@@ -42,8 +39,19 @@ export interface WireMemoryPrivacyInput {
   slackBotUserId?: () => string | null;
   slackChannelForSession?: (sessionName: string) => string | null;
   claudePath?: string;
+  /** The same resolved Codex binary used by the session launcher. */
+  codexPath?: string;
+  /** Registered selected-account homes. An empty configured pool never falls back to a default account. */
+  codexHomes?: () => readonly string[];
+  /** Production admission also requires the operated canonical recovery owner. */
+  codexCustodyReady?: () => boolean;
+  /** Current sealed local authority, captured by the actual native launch. */
+  codexCustodySnapshot?: () => { machineId: string; generation: string } | null;
   instarRoot?: string;
+  /** Claude-only test seam; this never certifies another framework. */
   probe?: () => Promise<boolean>;
+  /** Test seam for the real Codex confinement probe, separate from Claude's probe. */
+  codexProbe?: () => Promise<boolean>;
   /** Other places to look for a Claude binary at the floor. Defaults to the usual ones. */
   claudeCandidates?: string[];
   /** The address of a path on this server, for the owner's link. */
@@ -61,13 +69,31 @@ function readJson<T>(file: string, fallback: T): T {
   }
 }
 
+/** Filesystem identity of the executable that a successful native probe measured. */
+function binaryIdentity(binaryPath: string | undefined): string | null {
+  if (!binaryPath) return null;
+  const candidates = path.isAbsolute(binaryPath) || binaryPath.includes(path.sep)
+    ? [path.resolve(binaryPath)]
+    : (process.env.PATH ?? '').split(path.delimiter).filter(Boolean).map((dir) => path.resolve(dir, binaryPath));
+  for (const candidate of candidates) {
+    try {
+      fs.accessSync(candidate, fs.constants.X_OK);
+      const real = fs.realpathSync(candidate);
+      const stat = fs.statSync(real);
+      if (stat.isFile()) return JSON.stringify([real, stat.dev, stat.ino, stat.size, stat.mtimeMs, stat.ctimeMs]);
+    } catch { /* @silent-fallback-ok — an absent/unreadable candidate cannot certify readiness. */ }
+  }
+  return null;
+}
+
 export function wireMemoryPrivacy(input: WireMemoryPrivacyInput): {
   privacy: MemoryPrivacy;
   tracker: MemoryInboundTracker;
   users: () => UserProfile[];
   ready: Promise<void>;
+  reassess: () => Promise<void>;
   recovery: MemoryPrivacyRecovery;
-  sandboxReady: () => boolean;
+  sandboxReady: (framework?: string) => boolean;
   reachablePeople: ReachablePeople;
 } {
   const users = (): UserProfile[] => readJson(path.join(input.stateDir, 'users.json'), input.initialUsers ?? []);
@@ -130,17 +156,41 @@ export function wireMemoryPrivacy(input: WireMemoryPrivacyInput): {
   const confinement = new TeamConfinement(input.stateDir);
   privacy.confinement = confinement;
 
-  let sandboxReady = false;
+  let sandboxProof: { framework: string; binaryPath: string | undefined; binaryIdentity: string | null; testProbe: boolean } | null = null;
   let claudePath = input.claudePath;
   let blockerFacts: RecoveryFacts | null = null;
+  let assessedFramework: string | null = null;
+  const strategyContext=():PrivateMemoryStrategyContext=>({...input,claudePath});
+  const binaryFor=(framework:string):string|undefined=>privateMemoryStrategyFor(framework)?.binary(strategyContext());
+  // A successful probe is evidence for exactly the framework and binary assessed. A
+  // runtime framework change or a topic override cannot borrow another engine's proof.
+  const sandboxReady = (framework = input.framework()): boolean =>
+    !!privateMemoryStrategyFor(framework)
+    // Recovery/topology eligibility is live admission, not a cached probe.
+    && !!privateMemoryStrategyFor(framework)?.admissionReady(strategyContext())
+    && sandboxProof?.framework === framework
+    && sandboxProof.binaryPath === binaryFor(framework)
+    && (sandboxProof.testProbe || (sandboxProof.binaryIdentity !== null
+      && sandboxProof.binaryIdentity === binaryIdentity(binaryFor(framework))));
+  const currentFacts = (): RecoveryFacts | null => {
+    const framework = input.framework();
+    if (assessedFramework === null) return blockerFacts;
+    if (assessedFramework === framework && (!sandboxProof || sandboxReady(framework))) return blockerFacts;
+    if (sandboxReady(framework)) return null;
+    return {
+      framework, platform: process.platform, floor: MEMORY_PRIVACY_CLAUDE_FLOOR,
+      blocker: privateMemoryStrategyFor(framework)?.unverifiedBlocker(strategyContext()) ?? 'framework-unsupported',
+    };
+  };
   input.sessionManager.setMemoryPrivacy({
     privacy,
     confinement,
     telegramGroupKey: () => telegramKey(),
     slackChannelForSession: input.slackChannelForSession,
-    sandboxReady: () => sandboxReady,
-    blocker: () => blockerFacts?.blocker ?? null,
-    fix: () => (blockerFacts ? memoryFixText(blockerFacts) : null),
+    sandboxReady,
+    codexCustodySnapshot: input.codexCustodySnapshot,
+    blocker: () => currentFacts()?.blocker ?? null,
+    fix: () => { const facts = currentFacts(); return facts ? memoryFixText(facts) : null; },
     recovery: () => recovery,
     replyScripts: () => REPLY_SCRIPTS.map((s) => path.join(input.projectDir, '.instar', 'scripts', s)),
   });
@@ -149,52 +199,43 @@ export function wireMemoryPrivacy(input: WireMemoryPrivacyInput): {
   // Slack may never connect (bad token), and the baseline must not wait forever.
   setTimeout(() => privacy.establishBaseline({ force: true }), BASELINE_WAIT_MS).unref();
 
-  const findBlocker = async (): Promise<MemorySandboxBlocker | null> => {
-    if (input.probe) return (await input.probe()) ? null : 'sandbox';
-    if (!(await memorySandboxWorks())) return 'sandbox';
-    if (await claudeMeetsFloor(claudePath, MEMORY_PRIVACY_CLAUDE_FLOOR)) return null;
-    return (await readClaudeVersion(claudePath)) ? 'claude-too-old' : 'claude-missing';
+  const findBlocker=async(framework:string):Promise<MemorySandboxBlocker|null>=>{
+    const strategy=privateMemoryStrategyFor(framework);
+    return strategy?strategy.probe(strategyContext()):'framework-unsupported';
   };
 
   const assess = async (): Promise<void> => {
-    let blocker = await findBlocker();
-    if (blocker === 'sandbox' && process.platform === 'linux' && !input.probe) {
-      await installSandboxPackages();
-      await installBwrapProfile();
-      blocker = await findBlocker();
+    sandboxProof = null;
+    const framework = input.framework();
+    const binaryPath = binaryFor(framework);
+    const strategy=privateMemoryStrategyFor(framework);
+    const testProbe=strategy?.usesTestProbe(strategyContext())??false;
+    const measuredIdentity = testProbe ? null : binaryIdentity(binaryPath);
+    let blocker = await findBlocker(framework);
+    if(strategy && await strategy.repairSandbox(blocker,strategyContext())) blocker=await findBlocker(framework);
+    assessedFramework = framework;
+    // Config can change while a probe runs. Do not publish its result for a later
+    // choice of framework or binary.
+    if (blocker === null && input.framework() === framework && binaryFor(framework) === binaryPath
+      && (testProbe || (measuredIdentity !== null && measuredIdentity === binaryIdentity(binaryPath)))) {
+      sandboxProof = { framework, binaryPath, binaryIdentity: measuredIdentity, testProbe };
     }
-    sandboxReady = blocker === null;
-    if (blocker === null) { blockerFacts = null; return; }
-    const elsewhere = (input.claudeCandidates ?? knownClaudePaths(os.homedir())).filter((p) => p !== claudePath);
-    blockerFacts = {
-      blocker,
-      platform: process.platform,
-      floor: MEMORY_PRIVACY_CLAUDE_FLOOR,
-      haveVersion: await readClaudeVersion(claudePath),
-      candidate: blocker === 'sandbox' ? null : await findClaudeAtFloor(elsewhere, MEMORY_PRIVACY_CLAUDE_FLOOR),
-    };
+    if (blocker === null && sandboxProof) { blockerFacts = null; return; }
+    if(blocker===null)blocker=strategy?.unverifiedBlocker(strategyContext())??'framework-unsupported';
+    blockerFacts=strategy?await strategy.recoveryFacts(blocker,strategyContext())
+      :{blocker,framework,platform:process.platform,floor:''};
   };
 
   const recovery = new MemoryPrivacyRecovery({
-    facts: () => blockerFacts,
+    facts: currentFacts,
     linkFor: (urlPath) => input.linkFor?.(urlPath) ?? null,
-    repair: async () => {
-      const chosen = blockerFacts?.candidate;
-      // Measured again here: the binary may have changed since boot.
-      if (!chosen || !(await claudeMeetsFloor(chosen, MEMORY_PRIVACY_CLAUDE_FLOOR))) {
-        await assess();
-        return false;
-      }
-      writeConfigAtomic(path.join(input.projectDir, '.instar', 'config.json'), (cfg) => {
-        const sessions = (cfg.sessions ??= {}) as { claudePath?: string; frameworkBinaryPaths?: Record<string, string> };
-        sessions.claudePath = chosen;
-        if (sessions.frameworkBinaryPaths?.['claude-code']) sessions.frameworkBinaryPaths['claude-code'] = chosen;
-        return { value: chosen };
-      });
-      claudePath = chosen;
-      input.sessionManager.setClaudeBinary(chosen);
-      await assess();
-      return sandboxReady;
+    repair:async()=>{
+      const strategy=privateMemoryStrategyFor(input.framework());
+      if(!strategy){await assess();return false;}
+      return strategy.repairCandidate({...strategyContext(),projectDir:input.projectDir,candidate:blockerFacts?.candidate,
+        currentFramework:input.framework,assessedFramework:()=>assessedFramework,
+        selectBinary:(chosen)=>{claudePath=chosen;input.sessionManager.setClaudeBinary(chosen);},
+        reassess:assess,sandboxReady:()=>sandboxReady()});
     },
   });
 
@@ -202,7 +243,7 @@ export function wireMemoryPrivacy(input: WireMemoryPrivacyInput): {
     privacy,
     retireSessions: () => input.sessionManager.retireSessionsForAudienceChange(),
     retireSessionUnlessAudience: (name, audience) => input.sessionManager.retireSessionUnlessAudience(name, audience),
-    sandboxReady: () => sandboxReady,
+    sandboxReady,
     framework: input.framework,
     recovery,
     onSender: (senderKey) => {
@@ -227,5 +268,5 @@ export function wireMemoryPrivacy(input: WireMemoryPrivacyInput): {
     });
   });
 
-  return { privacy, tracker, users, ready, recovery, reachablePeople, sandboxReady: () => sandboxReady };
+  return { privacy, tracker, users, ready, reassess: async () => { if (privacy.enabled) await assess(); }, recovery, reachablePeople, sandboxReady };
 }

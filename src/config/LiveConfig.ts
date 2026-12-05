@@ -33,6 +33,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import {publishDashboardPinGenerationHead,assertDashboardPinGenerationBinding} from '../core/DashboardPinGeneration.js';
 import {SafeFsExecutor} from '../core/SafeFsExecutor.js';
+import {withCodexSingleHostTopologyMutation,CodexSingleHostCustodyError} from '../core/codexSingleHostCustody.js';
 import { assertStageWriteAuthorized } from './stageWriteGuard.js';
 
 export interface ConfigChange {
@@ -172,18 +173,21 @@ export class LiveConfig extends EventEmitter {
       const dir = path.dirname(this.configPath);
       if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
       const tmpPath = `${this.configPath}.${process.pid}.${crypto.randomUUID()}.tmp`;
-      try {
+      withCodexSingleHostTopologyMutation(this.stateDir,'config',current,()=>{try {
         fs.writeFileSync(tmpPath, JSON.stringify(current, null, 2) + '\n');
         fs.renameSync(tmpPath, this.configPath);
+        const file=fs.openSync(this.configPath,'r');try{fs.fsyncSync(file);}finally{fs.closeSync(file);}
+        const parent=fs.openSync(dir,'r');try{fs.fsyncSync(parent);}finally{fs.closeSync(parent);}
       } finally {
         if(fs.existsSync(tmpPath))SafeFsExecutor.safeUnlinkSync(tmpPath,{operation:'live-config:publication-scratch'});
-      }
+      }});
       this.hasObservedConfig = true;
       const stat = fs.statSync(this.configPath);
       this.cache = current;
       this.lastMtime = stat.mtimeMs;
       this.lastReadAt = Date.now();
     } catch (err) {
+      if(err instanceof CodexSingleHostCustodyError)throw err;
       console.error(`[LiveConfig] Failed to write config:`, err);
     }
   }
@@ -228,8 +232,9 @@ export class LiveConfig extends EventEmitter {
       const generation=crypto.randomUUID();
       // Revoke the previous generation independently of whole-config writers.
       // Any failure after this point quarantines a mismatching config pair.
-      publishDashboardPinGenerationHead(this.stateDir,generation);
       const next={...current,dashboardPin:value,dashboardPinGeneration:generation};
+      withCodexSingleHostTopologyMutation(this.stateDir,'config',next,()=>{
+      publishDashboardPinGenerationHead(this.stateDir,generation);
       const bytes=JSON.stringify(next,null,2)+'\n';
       temporary=`${this.configPath}.${process.pid}.${crypto.randomUUID()}.tmp`;
       const fd=fs.openSync(temporary,'wx',0o600);
@@ -240,6 +245,7 @@ export class LiveConfig extends EventEmitter {
       if(fs.readFileSync(this.configPath,'utf8')!==bytes)throw new Error('dashboard-pin-config-outcome-uncertain');
       const stat=fs.statSync(this.configPath);
       this.hasObservedConfig=true;this.cache=JSON.parse(bytes);this.lastMtime=stat.mtimeMs;this.lastReadAt=Date.now();
+      });
     } catch(error) {
       this.cache=previousCache;this.lastMtime=previousMtime;this.lastReadAt=previousReadAt;
       throw error;

@@ -1,3 +1,4 @@
+import {withCodexSingleHostTopologyMutation} from './codexSingleHostCustody.js';
 /** First-use custody publication, pinned by every installed member before genesis.
  * A native lease serializes bootstrap; its holder still needs actual owner admission.
  * This store never rotates a root or treats a missing database as a new installation.
@@ -85,6 +86,9 @@ export class GraphCustodyBootstrapStore {
   catch(error){if((error as NodeJS.ErrnoException).code==='ENOENT')return null;throw error;}
  }
  private persist(name:string,value:unknown,exclusive=false):void{
+  withCodexSingleHostTopologyMutation(this.stateRoot,'graph',null,()=>this.persistUnderTopologyLock(name,value,exclusive));
+ }
+ private persistUnderTopologyLock(name:string,value:unknown,exclusive=false):void{
   if(!exclusive&&isDurablyUnchanged(this.file(name))&&canonicalJson(this.read(name))===canonicalJson(value))return;
   ensureGraphLocalDirectory(this.stateRoot,this.directory);
   const dirStat=fs.lstatSync(this.directory);if(!dirStat.isDirectory()||dirStat.isSymbolicLink())throw new Error('graph-bootstrap-directory-invalid');

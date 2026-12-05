@@ -141,3 +141,23 @@ describe('production wiring (src/commands/server.ts)', () => {
     expect(src.indexOf('const appSvc = new AppConversationService({')).toBeLessThan(src.indexOf('const slackInboundDispatch = async ('));
   });
 });
+
+
+describe('scoped native terminal settlement', () => {
+  it('replaces the cached pending request only after the canonical consumer settles it', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'appsvc-scoped-')); dirs.push(dir);
+    const now = Date.now(); const { svc, requests, registry } = boot(dir, { now: () => now });
+    const requestId = rid(now); const messageId = derivedEventId('msg', `${DEV}\u0000${requestId}`);
+    svc.applyCreate(DEV, rid(now - 1), KEY, 'Private conversation');
+    requests.reserve(DEV, requestId, 'original-hash', 0, { op: 'send', conversationKey: KEY, messageId });
+    svc.store.append({ eventId: 'scoped-original', kind: 'message', conversationKey: KEY, messageId, role: 'operator', text: 'Retain these exact words', at: new Date(now).toISOString(), machineId: 'm1' });
+    requests.finish(DEV, requestId, { status: 202, body: { outcome: 'waiting', deliveryState: 'pending', eventId: 'scoped-original', receiptId: 'scoped-custody:9', detail: 'Still waiting' } });
+    expect(svc.store.deliveryState(messageId)).toBe('pending');
+    svc.settleScopedRuntimeOutcome(KEY, messageId, 'delivered', 'verified-channel-receipt');
+    expect(svc.store.deliveryState(messageId)).toBe('delivered');
+    expect(requests.lookup(DEV, requestId, 'original-hash')).toMatchObject({ kind: 'done', status: 200, body: { outcome: 'delivered', deliveryState: 'delivered', eventId: 'scoped-original', receiptId: 'verified-channel-receipt' } });
+    expect(requests.get(DEV, requestId)?.result?.body.detail).toBeUndefined();
+    expect(() => svc.settleScopedRuntimeOutcome('another-conversation', messageId, 'delivered', 'wrong-target')).toThrow('message-unavailable');
+    await registry.close(); svc.store.close();
+  });
+});

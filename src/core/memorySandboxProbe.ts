@@ -53,7 +53,8 @@ export function installBwrapProfile(): Promise<boolean> {
 }
 
 /** Why scoped sessions cannot run here. Null means they can. */
-export type MemorySandboxBlocker = 'sandbox' | 'claude-missing' | 'claude-too-old';
+export type MemorySandboxBlocker = 'sandbox' | 'claude-missing' | 'claude-too-old'
+  | 'codex-sandbox' | 'codex-custody' | 'framework-unsupported';
 
 /** The version a Claude binary reports, or null when it will not run. */
 export function readClaudeVersion(claudePath: string | undefined): Promise<string | null> {

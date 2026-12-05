@@ -1,0 +1,594 @@
+{
+  "ts": "2026-12-02T15:38:19.332Z",
+  "slug": "codex-private-memory",
+  "headCommit": "83a81b27800c73c2b8c7bcae117e7b76e99202c5",
+  "suggestedTier": 2,
+  "declaredTier": 3,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "irreversibility: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator",
+    "migration / fleet-rollout surface: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator (fleet migration machinery)",
+    "new capability: new exported class / subsystem added",
+    "new capability: new config key added"
+  ],
+  "belowFloor": false,
+  "files": 61,
+  "loc": 6394,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "scripts/framework-name-ratchet-baseline.json",
+      "src/cli.ts",
+      "src/commands/machine.ts",
+      "src/commands/server.ts",
+      "src/config/LiveConfig.ts",
+      "src/core/AppConversationService.ts",
+      "src/core/BootSelfKnowledge.ts",
+      "src/core/GitLeaseStore.ts",
+      "src/core/GraphCustodyBootstrap.ts",
+      "src/core/GraphCustodyProfileAuthority.ts",
+      "src/core/IdentityStore.ts",
+      "src/core/LocalLeaseStore.ts",
+      "src/core/MachineIdentity.ts",
+      "src/core/MultiMachineCoordinator.ts",
+      "src/core/PairingSessionStore.ts",
+      "src/core/PendingInboundStore.ts",
+      "src/core/PostUpdateMigrator.ts",
+      "src/core/QueueDrainLoop.ts",
+      "src/core/ScopedRuntimeCustody.ts",
+      "src/core/SessionManager.ts",
+      "src/core/WorkBoardPickupController.ts",
+      "src/core/WorkBoardService.ts",
+      "src/core/appConversationPool.ts",
+      "src/core/appForwardPayload.ts",
+      "src/core/appInboundDispatch.ts",
+      "src/core/codexMemoryAccountPolicy.ts",
+      "src/core/codexMemoryReplyBroker.ts",
+      "src/core/codexMemoryRuntime.ts",
+      "src/core/codexMemorySessionHome.ts",
+      "src/core/codexMemorySessionPolicy.ts",
+      "src/core/codexSingleHostCustody.ts",
+      "src/core/inboundQueueBootSweep.ts",
+      "src/core/memorySandboxProbe.ts",
+      "src/core/restartRequestSignal.ts",
+      "src/core/sessionPoolPairActivation.ts",
+      "src/core/slackInboundDispatch.ts",
+      "src/core/types.ts",
+      "src/data/awareness/codex-private-memory.md",
+      "src/data/stageBCertifiedSet.ts",
+      "src/monitoring/neverSilent/NeverSilentStore.ts",
+      "src/monitoring/neverSilent/NeverSilentWatcher.ts",
+      "src/monitoring/neverSilent/neverSilentWiring.ts",
+      "src/providers/adapters/openai-codex/codexSlotIdentity.ts",
+      "src/providers/adapters/openai-codex/control/memoryAccountPolicy.ts",
+      "src/providers/adapters/privateMemoryStrategy.ts",
+      "src/scaffold/templates.ts",
+      "src/server/AgentServer.ts",
+      "src/server/ConversationGraphDefault.ts",
+      "src/server/ConversationGraphReplicationRuntime.ts",
+      "src/server/ConversationGraphStandalone.ts",
+      "src/server/machineRoutes.ts",
+      "src/server/middleware.ts",
+      "src/server/mobileConversationRoutes.ts",
+      "src/server/routes.ts",
+      "src/server/scopedAppReplyAuthority.ts",
+      "src/server/scopedRuntimeCustodyWiring.ts",
+      "src/testing/selfActionRegistry.ts",
+      "src/users/MemoryInboundTracker.ts",
+      "src/users/MemoryPrivacy.ts",
+      "src/users/MemoryPrivacyRecovery.ts",
+      "src/users/wireMemoryPrivacy.ts"
+    ],
+    "addedLines": 5622,
+    "deletedLines": 772
+  },
+  "causalAutopsy": null,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "guard",
+    "guardEvidence": {
+      "enforcementType": "ratchet",
+      "citation": "tests/unit/self-action-convergence.test.ts",
+      "howCaught": "The real durable-before-effect PendingInboundStore preparation marker spends one automatic creation attempt per canonical input across restart. Later recovery is lookup-only. The shared ratchet calls the production preparation predicate; real-store and lifecycle regressions preserve custody and prevent ambiguous replay."
+    }
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Changes privacy, startup authority and durable delivery boundaries. Independent source, guard and artifact review converged; focused unit, signed HTTP and operated lifecycle evidence passes. Native serving, full required checks and member release evidence remain required.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-02T15-36-11-887Z-codex-private-memory-8903d253.json",
+      "hash": "f63bcc3b425f3c9fa0abbd524be33a8967e6e23b",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/codex-private-memory.md",
+      "hash": "fd99635bd956d0a6b04613a5221bdfc853a79d49",
+      "stagedHash": "fd99635bd956d0a6b04613a5221bdfc853a79d49"
+    },
+    "spec": {
+      "path": "docs/specs/codex-memory-privacy.md",
+      "hash": "4c8126b9284944bd1b13b58c2beb4c2a367b8fef",
+      "stagedHash": "4c8126b9284944bd1b13b58c2beb4c2a367b8fef",
+      "staged": true,
+      "convergenceReport": {
+        "path": "docs/specs/reports/codex-memory-privacy-convergence.md",
+        "stagedHash": "09e66878277996a6eda52d5d9f1aebb1993b084b"
+      }
+    },
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 1323
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 583
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 660
+      },
+      "4. Signal vs authority compliance": {
+        "present": true,
+        "chars": 500
+      },
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 454
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 1218
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 794
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 953
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 785
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 1187
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "scripts/framework-name-ratchet-baseline.json",
+        "added": 4,
+        "deleted": 6,
+        "baseBlob": "b6ee2f65c5b696538cccd95301108ecd94ce7a3e",
+        "stagedBlob": "f2ef84ce588d10ec5057f6bf44a7d6662768cd60"
+      },
+      {
+        "path": "src/cli.ts",
+        "added": 1,
+        "deleted": 0,
+        "baseBlob": "72917c3c31ab2ce42b81155a6166dfe561eddafc",
+        "stagedBlob": "cf19ad106ce2f9f81795f7d6813206cc59977b86"
+      },
+      {
+        "path": "src/commands/machine.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "3c7df99c84c39db71ac1b74f605eabfadecaff6b",
+        "stagedBlob": "7f8bf002ece6d5583acbb09389042bd55ee57358"
+      },
+      {
+        "path": "src/commands/server.ts",
+        "added": 210,
+        "deleted": 15,
+        "baseBlob": "a8290eb9a56462b83422dc66ea68163e1d20c8ed",
+        "stagedBlob": "de2c94967db8c72b594ee82dc6329d34e7379a69"
+      },
+      {
+        "path": "src/config/LiveConfig.ts",
+        "added": 9,
+        "deleted": 3,
+        "baseBlob": "6682e9f8a012b365d30d0d44601a62d496fd55e5",
+        "stagedBlob": "7ee22b46d786f0e6a29dc6fe047e957318cb38de"
+      },
+      {
+        "path": "src/core/AppConversationService.ts",
+        "added": 19,
+        "deleted": 0,
+        "baseBlob": "5e94c636666d0da5a1b62095250e0fc1353b794e",
+        "stagedBlob": "d42228996c30ac9d1d8a0f42e3138a7f1397fdbc"
+      },
+      {
+        "path": "src/core/BootSelfKnowledge.ts",
+        "added": 8,
+        "deleted": 3,
+        "baseBlob": "6730772e046d160aa1014ee2792c11c69bc34ee8",
+        "stagedBlob": "82def16b29d3a19e06eda211b0b5e087c8f1fa75"
+      },
+      {
+        "path": "src/core/GitLeaseStore.ts",
+        "added": 25,
+        "deleted": 4,
+        "baseBlob": "31ec1af6288249e52dea08e6c304e43d092acddf",
+        "stagedBlob": "0d665b868ac412e1f1971168fdd2472fe00488fd"
+      },
+      {
+        "path": "src/core/GraphCustodyBootstrap.ts",
+        "added": 4,
+        "deleted": 0,
+        "baseBlob": "feff1c22fb131dcc2ffabeba3a176898faaae6c5",
+        "stagedBlob": "314361f890cd7f77e2e40c2782fd0987439edd76"
+      },
+      {
+        "path": "src/core/GraphCustodyProfileAuthority.ts",
+        "added": 3,
+        "deleted": 1,
+        "baseBlob": "d3b10316262cd1bdc328dc5b72618566b59f35cf",
+        "stagedBlob": "0eb5cea76cac91899033d3b25c8ad4c7cfb9e8b8"
+      },
+      {
+        "path": "src/core/IdentityStore.ts",
+        "added": 205,
+        "deleted": 174,
+        "baseBlob": "9a66562206856bf9511226012378d3e25ac19850",
+        "stagedBlob": "609922b4d97354ae43d495dae5d9b44a659f4be9"
+      },
+      {
+        "path": "src/core/LocalLeaseStore.ts",
+        "added": 19,
+        "deleted": 3,
+        "baseBlob": "81bcef46229f18d88acf1a13e15e34863be945e7",
+        "stagedBlob": "abfb000f2db0858ca0e9f56e1fdc1d367117935b"
+      },
+      {
+        "path": "src/core/MachineIdentity.ts",
+        "added": 261,
+        "deleted": 196,
+        "baseBlob": "c6758e6dad2cd80ad4ebc12538333a3613b90c63",
+        "stagedBlob": "96bc575a2a0fab643c58c95c83e7037fce879cf0"
+      },
+      {
+        "path": "src/core/MultiMachineCoordinator.ts",
+        "added": 21,
+        "deleted": 0,
+        "baseBlob": "64c86c1a8c904402d01a926c81f8f2b803919248",
+        "stagedBlob": "4525fb0993435f359ef0fbdf34b3605c5e95b3ec"
+      },
+      {
+        "path": "src/core/PairingSessionStore.ts",
+        "added": 20,
+        "deleted": 12,
+        "baseBlob": "5eadb015a34e66cab2d095841ee3859a4e9ea2a0",
+        "stagedBlob": "dd28107a6b0f3ce0bb33d3db29e36649a69d2140"
+      },
+      {
+        "path": "src/core/PendingInboundStore.ts",
+        "added": 399,
+        "deleted": 61,
+        "baseBlob": "eae6c3a3c87e98ce9f9badf9750e9e850c9188c8",
+        "stagedBlob": "9cf75dee82533314374308b044e77a2b4fff8ad4"
+      },
+      {
+        "path": "src/core/PostUpdateMigrator.ts",
+        "added": 9,
+        "deleted": 0,
+        "baseBlob": "02f06f49ad057575af5b01efb14b5ff4fb103333",
+        "stagedBlob": "baa857eec871bfa5ea938098037b872c52d828b7"
+      },
+      {
+        "path": "src/core/QueueDrainLoop.ts",
+        "added": 48,
+        "deleted": 1,
+        "baseBlob": "45901448018dc94818bd96840d6ebed36544e2f0",
+        "stagedBlob": "5a6341e3a8d57d99a5afe4bcbb5982d787d129c5"
+      },
+      {
+        "path": "src/core/ScopedRuntimeCustody.ts",
+        "added": 257,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "0e861b68f09607e39ab918b6c86a8f3099a51028"
+      },
+      {
+        "path": "src/core/SessionManager.ts",
+        "added": 281,
+        "deleted": 43,
+        "baseBlob": "b7d0c8eef3a685ab95b51bb50f9d44b11077c1d5",
+        "stagedBlob": "d66a6bb35bdd54ce2deded45b5702b3a70dac607"
+      },
+      {
+        "path": "src/core/WorkBoardPickupController.ts",
+        "added": 16,
+        "deleted": 2,
+        "baseBlob": "ae9b3d9347d5d66cf1cc09abb57e7b5221950397",
+        "stagedBlob": "5e2d57fac2cca8024ccc0466f28c10ac89da4a52"
+      },
+      {
+        "path": "src/core/WorkBoardService.ts",
+        "added": 2,
+        "deleted": 0,
+        "baseBlob": "7f9c1eb98444f3880798aec848e4cddd390be0c7",
+        "stagedBlob": "6c314f7989224e6ba6cbc5e42f8caf39feed268f"
+      },
+      {
+        "path": "src/core/appConversationPool.ts",
+        "added": 23,
+        "deleted": 43,
+        "baseBlob": "d890e54167bbcca563c22c1bb1d31e4a558ca6f2",
+        "stagedBlob": "63c618ac3f08f01f4df6906f7c9f45985aec7125"
+      },
+      {
+        "path": "src/core/appForwardPayload.ts",
+        "added": 47,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "36954daefdb02bc6160d300dc3f503a77cf4af88"
+      },
+      {
+        "path": "src/core/appInboundDispatch.ts",
+        "added": 34,
+        "deleted": 11,
+        "baseBlob": "27898fc00447c5b629d643b886198e040be38c13",
+        "stagedBlob": "462eeebb8c112190a054cf29c63ac29568081a47"
+      },
+      {
+        "path": "src/core/codexMemoryAccountPolicy.ts",
+        "added": 2,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "9e305754466d30f481fa161669b95945f293db81"
+      },
+      {
+        "path": "src/core/codexMemoryReplyBroker.ts",
+        "added": 315,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "b41a6ef6b1b75e2509a8c2c0c1c3d9dfdbb1cca5"
+      },
+      {
+        "path": "src/core/codexMemoryRuntime.ts",
+        "added": 1128,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "f232dcebf33abe666f894597a50cae856c662c3a"
+      },
+      {
+        "path": "src/core/codexMemorySessionHome.ts",
+        "added": 272,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "a89d513ce4d1adfc6c29357b14372510f775418d"
+      },
+      {
+        "path": "src/core/codexMemorySessionPolicy.ts",
+        "added": 513,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "12f5f92894e9e5c3f59b90b51a083a4bd5686a4a"
+      },
+      {
+        "path": "src/core/codexSingleHostCustody.ts",
+        "added": 396,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "1075364dec7df02d61c5a869b86b63c897df11ef"
+      },
+      {
+        "path": "src/core/inboundQueueBootSweep.ts",
+        "added": 17,
+        "deleted": 0,
+        "baseBlob": "01efc76292684b6d22ac2428a5458f99843931a4",
+        "stagedBlob": "fea5778384237a445b5163900c43d30dcb4a03f8"
+      },
+      {
+        "path": "src/core/memorySandboxProbe.ts",
+        "added": 2,
+        "deleted": 1,
+        "baseBlob": "12254b413dd3cbee77a4dbdb4d408a1a137d6090",
+        "stagedBlob": "637945c7c8fa136d4ccb7ed5d51c523fe7c45f3c"
+      },
+      {
+        "path": "src/core/restartRequestSignal.ts",
+        "added": 32,
+        "deleted": 10,
+        "baseBlob": "3d6e96252e255449ac4bc20feaf485657e2335e0",
+        "stagedBlob": "5408f72451e8b9e8eab6e98029b4b6abe03dac72"
+      },
+      {
+        "path": "src/core/sessionPoolPairActivation.ts",
+        "added": 133,
+        "deleted": 99,
+        "baseBlob": "17fcecb042769126e1e96a1b420251a7225f7d33",
+        "stagedBlob": "c51375b82cb2696082d6546cf0455dcb4e3731c6"
+      },
+      {
+        "path": "src/core/slackInboundDispatch.ts",
+        "added": 10,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "7bf7b94add2889f644f9b8456d2e89c0d94d143c"
+      },
+      {
+        "path": "src/core/types.ts",
+        "added": 31,
+        "deleted": 0,
+        "baseBlob": "20c1410bfcab4d526ca0026fb07323792c47fd79",
+        "stagedBlob": "f07e17599613636ddbe9847073bdded7d1ea2557"
+      },
+      {
+        "path": "src/data/awareness/codex-private-memory.md",
+        "added": 10,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "8bbae61a7ba95bf4f23ec3c886e82153c18c7b02"
+      },
+      {
+        "path": "src/data/stageBCertifiedSet.ts",
+        "added": 19,
+        "deleted": 3,
+        "baseBlob": "1d59095dfb693ff3ce092d5977dc824e8f795ead",
+        "stagedBlob": "f597537bfb91b9e57d3c6b543eb60006df360650"
+      },
+      {
+        "path": "src/monitoring/neverSilent/NeverSilentStore.ts",
+        "added": 23,
+        "deleted": 3,
+        "baseBlob": "90eaeea5206090f950ccc499f356989597636317",
+        "stagedBlob": "e717152a77380e9594b3515c709bfae81c2bf73b"
+      },
+      {
+        "path": "src/monitoring/neverSilent/NeverSilentWatcher.ts",
+        "added": 100,
+        "deleted": 5,
+        "baseBlob": "72704fcab73109f15d178819d2d9ecd5b71b9ccb",
+        "stagedBlob": "6a9d4cd848a7f642be8310f6799ef7d849bc7c25"
+      },
+      {
+        "path": "src/monitoring/neverSilent/neverSilentWiring.ts",
+        "added": 47,
+        "deleted": 10,
+        "baseBlob": "f9104c43557ed44c310be2e6b0b865c4503e9d78",
+        "stagedBlob": "a1ee8f7fd621fc8f7609fd99e2d0635d6509a949"
+      },
+      {
+        "path": "src/providers/adapters/openai-codex/codexSlotIdentity.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "8f35953b87b8bffe72948e89c679b9ac79158af4",
+        "stagedBlob": "3b281a081f21375cc570da2bf9bb11127364474f"
+      },
+      {
+        "path": "src/providers/adapters/openai-codex/control/memoryAccountPolicy.ts",
+        "added": 179,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "ba0e142312d1720ccb8aa78ab5f8d7d33780c1bb"
+      },
+      {
+        "path": "src/providers/adapters/privateMemoryStrategy.ts",
+        "added": 103,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "50d95fd5f19aec186260c13b3ae638d48cad5d6f"
+      },
+      {
+        "path": "src/scaffold/templates.ts",
+        "added": 1,
+        "deleted": 0,
+        "baseBlob": "5fe3e29f3cb46c2583b8c616f53e1aaef378acc7",
+        "stagedBlob": "33c6efca7ebf5ecc50f7b334b13f3dffe2141596"
+      },
+      {
+        "path": "src/server/AgentServer.ts",
+        "added": 8,
+        "deleted": 1,
+        "baseBlob": "10f81fbc0488b8f358f13c3655aaeaf27a816feb",
+        "stagedBlob": "4f995642ad28aa3fab86067ec0576a54df61ea34"
+      },
+      {
+        "path": "src/server/ConversationGraphDefault.ts",
+        "added": 4,
+        "deleted": 2,
+        "baseBlob": "6ef93804bd73e6f6c52fc72e9e7f4ab251621efa",
+        "stagedBlob": "1d72a809d0f6e2ac3adbbeabc7d4e764f9905dc6"
+      },
+      {
+        "path": "src/server/ConversationGraphReplicationRuntime.ts",
+        "added": 2,
+        "deleted": 0,
+        "baseBlob": "8d4418b99736f36255fe001be607b699543c5501",
+        "stagedBlob": "db6934bcd968799b41a8813f58f217398d2b53e8"
+      },
+      {
+        "path": "src/server/ConversationGraphStandalone.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "b7dc86c7a25f6f5c56d37902c97146e12c71a78b",
+        "stagedBlob": "5f5b7ee69d0ef3de859e03c365a4d85eb51bb3a8"
+      },
+      {
+        "path": "src/server/machineRoutes.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "5dc30b64660943fe15a6701e6a17ce4f36225c03",
+        "stagedBlob": "ba0aa0730ea58a759c220b6109a841111107ffc0"
+      },
+      {
+        "path": "src/server/middleware.ts",
+        "added": 8,
+        "deleted": 0,
+        "baseBlob": "2cf660fe4c0205f2f6bd3b5c91970f7e09915b2e",
+        "stagedBlob": "0cc0813228270a479c3698d242bb85fd9b14516a"
+      },
+      {
+        "path": "src/server/mobileConversationRoutes.ts",
+        "added": 15,
+        "deleted": 1,
+        "baseBlob": "a47203c7409ed06fb7e8dfc7923bc6e0d46b1bf1",
+        "stagedBlob": "9a2fbf8c55fc9b53a7bd3998a69a1e4c3a7f605f"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 10,
+        "deleted": 0,
+        "baseBlob": "660861dad562bf8be5351e5ad815347b43d8c5bc",
+        "stagedBlob": "f609a7d6c946e9f9a6e937a4d4bed8d899524e30"
+      },
+      {
+        "path": "src/server/scopedAppReplyAuthority.ts",
+        "added": 72,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "38d6ce1fbce673712a191f98f03ec4ab0d620830"
+      },
+      {
+        "path": "src/server/scopedRuntimeCustodyWiring.ts",
+        "added": 108,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "7c32572d1e606ee67ca0594cefa2f068793a4db2"
+      },
+      {
+        "path": "src/testing/selfActionRegistry.ts",
+        "added": 26,
+        "deleted": 0,
+        "baseBlob": "75a6a191d53635bb459abae323835329ab22942a",
+        "stagedBlob": "c4b9c4bdb498fa8a0b2c5b8f90066e8d733f7870"
+      },
+      {
+        "path": "src/users/MemoryInboundTracker.ts",
+        "added": 8,
+        "deleted": 3,
+        "baseBlob": "86e0e0297f0c6af16e8a28f6d152bb74de5b8857",
+        "stagedBlob": "0d3b976518796d63cbfc01ebf2760cc573953e2a"
+      },
+      {
+        "path": "src/users/MemoryPrivacy.ts",
+        "added": 2,
+        "deleted": 0,
+        "baseBlob": "e1153b22ded4b1306df78ba0d934ea087598afae",
+        "stagedBlob": "6c63c8b37bc79b467b96f967cd72e9716c612cf3"
+      },
+      {
+        "path": "src/users/MemoryPrivacyRecovery.ts",
+        "added": 5,
+        "deleted": 1,
+        "baseBlob": "74329cbb868bbd55ebc14a7b3cd74cac1a1f94a0",
+        "stagedBlob": "905eb11b050f255c94eae575dc909889f96406c9"
+      },
+      {
+        "path": "src/users/wireMemoryPrivacy.ts",
+        "added": 92,
+        "deleted": 51,
+        "baseBlob": "f6a9333b6b0f5024cb1d2bee2ad4f556468410a5",
+        "stagedBlob": "1fffdde63127929811ef54b0721d9fc87e5f8fc7"
+      }
+    ]
+  }
+}

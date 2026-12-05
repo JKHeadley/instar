@@ -6,6 +6,7 @@
  * authority rule, and append-only identity-change audit.
  */
 
+import { withCodexSingleHostTopologyMutation, type CodexSingleHostTopologyToken } from './codexSingleHostCustody.js';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -14,6 +15,10 @@ import { SafeFsExecutor } from './SafeFsExecutor.js';
 
 export const IDENTITY_AUTO_ACCEPT_PROTECTED_PATHS = [
   '.instar/machine/',
+  '.instar/state/codex-single-host-custody.json',
+  '.instar/state/codex-single-host-custody-pin.json',
+  '.instar/local/codex-single-host-topology.lock/',
+  '.instar/local/conversation-graph-single-host-exclusion.json',
   '.instar/state/identity-epochs.json',
   '.instar/state/identity-issued-refusals.json',
   '.instar/state/identity-reannounce.json',
@@ -202,23 +207,30 @@ function sameCapabilities(a: MachineIdentity['capabilities'], b: MachineIdentity
 function atomicWrite(file: string, content: string): void {
   fs.mkdirSync(path.dirname(file), { recursive: true });
   const tmp = `${file}.tmp.${process.pid}.${crypto.randomBytes(4).toString('hex')}`;
-  fs.writeFileSync(tmp, content, { mode: 0o600 });
+  const fd = fs.openSync(tmp, 'wx', 0o600);
+  try { fs.writeFileSync(fd, content); fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
   fs.renameSync(tmp, file);
+  const parent = fs.openSync(path.dirname(file), fs.constants.O_RDONLY | fs.constants.O_DIRECTORY);
+  try { fs.fsyncSync(parent); } finally { fs.closeSync(parent); }
 }
 
 export class IdentityStore {
   private applying = false;
+  private readonly topologyToken?: CodexSingleHostTopologyToken;
   private readonly stateDir: string;
   private readonly now: () => number;
   private readonly faultInjector?: (step: 'after-journal' | 'after-epoch' | 'after-unacknowledged' | 'after-ledger' | 'after-private-keys' | 'after-identity' | 'after-registry') => void;
 
   constructor(options: {
     stateDir: string;
+    /** Opaque token valid only during an enclosing topology mutation. */
+    topologyToken?: CodexSingleHostTopologyToken;
     now?: () => number;
     /** Test-only crash seam. Production callers omit it. */
     faultInjector?: IdentityStore['faultInjector'];
   }) {
-    this.stateDir = options.stateDir;
+    this.stateDir = fs.existsSync(options.stateDir) ? fs.realpathSync(options.stateDir) : options.stateDir;
+    this.topologyToken = options.topologyToken;
     this.now = options.now ?? Date.now;
     this.faultInjector = options.faultInjector;
     this.recoverPendingTransaction();
@@ -325,12 +337,15 @@ export class IdentityStore {
   /** Preserve a legacy install's last verification key before identity removal.
    * Failure aborts local file removal, never reverses an existing revocation. */
   retainCurrentSigningKeyHistory(machineId: string): void {
-    const epochs = this.loadEpochs();
-    const current = epochs.machines[machineId] ?? this.getEpoch(machineId);
-    const signingKeys = this.signingKeyHistory(machineId);
-    if (signingKeys.length === 0) throw new IdentityStoreRefusal('signing-history-unavailable', 'Cannot remove identity without retaining its public verification key');
-    epochs.machines[machineId] = { ...current, keyEpoch: Math.max(current.keyEpoch, ...signingKeys.map(key => key.epoch)), signingKeys };
-    atomicWrite(this.epochPath, JSON.stringify(epochs, null, 2));
+    return withCodexSingleHostTopologyMutation(this.stateDir, 'local-identity', undefined, () => {
+      const epochs = this.loadEpochs();
+      const current = epochs.machines[machineId] ?? this.getEpoch(machineId);
+      const signingKeys = this.signingKeyHistory(machineId);
+      if (signingKeys.length === 0) throw new IdentityStoreRefusal('signing-history-unavailable', 'Cannot remove identity without retaining its public verification key');
+      epochs.machines[machineId] = { ...current, keyEpoch: Math.max(current.keyEpoch, ...signingKeys.map(key => key.epoch)), signingKeys };
+      atomicWrite(this.epochPath, JSON.stringify(epochs, null, 2));
+
+    }, this.topologyToken);
   }
 
   private retainSigningKey(entry: IdentityEpochEntry, publicKey?: string, keyEpoch = entry.keyEpoch): IdentitySigningKeyEpoch[] {
@@ -348,35 +363,39 @@ export class IdentityStore {
   }
 
   /**
-   * Apply one identity mutation. Synchronous by design: Node's event loop plus the
-   * re-entrancy refusal makes one process a single writer; atomic rename prevents
-   * torn files. All invariant checks happen before either authority file is changed.
+   * Apply one identity mutation under the cross-process topology exclusion.
+   * Nested replay uses the same opaque token; exclusion remains held through
+   * file and directory durability. The instance flag also refuses re-entrancy.
    */
-  apply(mutation: IdentityMutation): MachineIdentity {
+  apply(mutation: IdentityMutation, topologyToken = this.topologyToken): MachineIdentity {
     if (this.applying) {
       throw new IdentityStoreRefusal('concurrent-writer', 'Identity mutation already in progress');
     }
-    this.recoverPendingTransaction();
-    this.applying = true;
-    try {
-      return this.applyInside(mutation);
-    } finally {
-      this.applying = false;
-    }
+    return withCodexSingleHostTopologyMutation(this.stateDir, mutation.scope === 'remote' ? 'peer-identity' : 'local-identity', undefined, token => {
+      this.recoverPendingTransaction(token);
+      this.applying = true;
+      try {
+        return this.applyInside(mutation);
+      } finally {
+        this.applying = false;
+      }
+    }, topologyToken);
   }
 
   /** Run the exact live invariant checks without committing any authority
    * surface. Used by dry-run verdicts so rollout evidence cannot certify a
    * mutation that live mode would later refuse. */
   validate(mutation: IdentityMutation): MachineIdentity {
-    if (this.applying) throw new IdentityStoreRefusal('concurrent-writer', 'Identity mutation already in progress');
-    this.recoverPendingTransaction();
-    this.applying = true;
-    try {
-      return this.applyInside(mutation, true);
-    } finally {
-      this.applying = false;
-    }
+    return withCodexSingleHostTopologyMutation(this.stateDir, mutation.scope === 'remote' ? 'peer-identity' : 'local-identity', undefined, token => {
+      if (this.applying) throw new IdentityStoreRefusal('concurrent-writer', 'Identity mutation already in progress');
+      this.recoverPendingTransaction(token);
+      this.applying = true;
+      try {
+        return this.applyInside(mutation, true);
+      } finally {
+        this.applying = false;
+      }
+    }, this.topologyToken);
   }
 
   private applyInside(mutation: IdentityMutation, validateOnly = false): MachineIdentity {
@@ -635,23 +654,26 @@ export class IdentityStore {
   }
 
   markRevoked(machineId: string, at = new Date(this.now()).toISOString()): void {
-    assertValidMachineId(machineId);
-    const epochs = this.loadEpochs();
-    const current = epochs.machines[machineId] ?? this.getEpoch(machineId);
-    const identity = this.loadIdentity(machineId, 'remote') ?? this.loadIdentity(machineId, 'local');
-    const signing = fingerprint(identity?.signingPublicKey);
-    const recovery = fingerprint(identity?.recoveryPublicKey);
-    const next: IdentityEpochEntry = {
-      ...current,
-      signingTombstones: [...current.signingTombstones],
-      recoveryTombstones: [...current.recoveryTombstones],
-      revokedAt: at,
-      signingKeys: this.revokeSigningHistory(current, identity, at),
-    };
-    if (signing && !next.signingTombstones.some((row) => row.fingerprint === signing)) next.signingTombstones.push({ epoch: current.keyEpoch, fingerprint: signing });
-    if (recovery && !next.recoveryTombstones.some((row) => row.fingerprint === recovery)) next.recoveryTombstones.push({ epoch: current.recoveryEpoch, fingerprint: recovery });
-    epochs.machines[machineId] = next;
-    atomicWrite(this.epochPath, JSON.stringify(epochs, null, 2));
+    return withCodexSingleHostTopologyMutation(this.stateDir, 'local-identity', undefined, () => {
+      assertValidMachineId(machineId);
+      const epochs = this.loadEpochs();
+      const current = epochs.machines[machineId] ?? this.getEpoch(machineId);
+      const identity = this.loadIdentity(machineId, 'remote') ?? this.loadIdentity(machineId, 'local');
+      const signing = fingerprint(identity?.signingPublicKey);
+      const recovery = fingerprint(identity?.recoveryPublicKey);
+      const next: IdentityEpochEntry = {
+        ...current,
+        signingTombstones: [...current.signingTombstones],
+        recoveryTombstones: [...current.recoveryTombstones],
+        revokedAt: at,
+        signingKeys: this.revokeSigningHistory(current, identity, at),
+      };
+      if (signing && !next.signingTombstones.some((row) => row.fingerprint === signing)) next.signingTombstones.push({ epoch: current.keyEpoch, fingerprint: signing });
+      if (recovery && !next.recoveryTombstones.some((row) => row.fingerprint === recovery)) next.recoveryTombstones.push({ epoch: current.recoveryEpoch, fingerprint: recovery });
+      epochs.machines[machineId] = next;
+      atomicWrite(this.epochPath, JSON.stringify(epochs, null, 2));
+
+    }, this.topologyToken);
   }
 
   /** Revoke in security-first order. The independent epoch tombstone is
@@ -668,80 +690,83 @@ export class IdentityStore {
   }
 
   private revokeTransaction(machineId: string, revokedBy: string, reason: string, durable: boolean): void {
-    assertValidMachineId(machineId);
-    if (this.applying) throw new IdentityStoreRefusal('concurrent-writer', 'Identity mutation already in progress');
-    this.applying = true;
-    try {
-      const registryPath = path.join(this.stateDir, 'machines', 'registry.json');
-      let registry: MachineRegistry;
-      try { registry = JSON.parse(fs.readFileSync(registryPath, 'utf8')) as MachineRegistry; }
-      catch { throw new IdentityStoreRefusal('registry-unreadable', 'Machine registry is unreadable'); }
-      const entry = registry.machines?.[machineId];
-      if (!entry) throw new IdentityStoreRefusal('machine-not-found', `Machine not found: ${machineId}`);
-      if (entry.status === 'revoked') throw new IdentityStoreRefusal('already-revoked', 'Machine is already revoked');
-      // A half-revoked row (revokedAt stamped, status still 'active' — a hand edit
-      // or partial merge) used to be refused here as already revoked, so nothing
-      // could ever rewrite it (instar#2122 step 6). Complete the revocation instead,
-      // keeping the original revocation time.
-      const at = entry.revokedAt ?? new Date(this.now()).toISOString();
-      const epochs = this.loadEpochs();
-      const prior = epochs.machines[machineId] ?? this.getEpoch(machineId);
-      const identity = this.loadIdentity(machineId, 'remote') ?? this.loadIdentity(machineId, 'local');
-      const signing = fingerprint(identity?.signingPublicKey) ?? 'unknown';
-      const recovery = fingerprint(identity?.recoveryPublicKey);
-      const revokedEpoch: IdentityEpochEntry = {
-        ...prior,
-        signingTombstones: [...prior.signingTombstones],
-        recoveryTombstones: [...prior.recoveryTombstones],
-        revokedAt: at,
-        signingKeys: this.revokeSigningHistory(prior, identity, at),
-      };
-      if (signing !== 'unknown' && !revokedEpoch.signingTombstones.some((row) => row.fingerprint === signing)) {
-        revokedEpoch.signingTombstones.push({ epoch: prior.keyEpoch, fingerprint: signing });
-      }
-      if (recovery && !revokedEpoch.recoveryTombstones.some((row) => row.fingerprint === recovery)) {
-        revokedEpoch.recoveryTombstones.push({ epoch: prior.recoveryEpoch, fingerprint: recovery });
-      }
-      epochs.machines[machineId] = revokedEpoch;
-      entry.status = 'revoked';
-      entry.role = 'standby';
-      entry.revokedAt = at;
-      entry.revokedBy = revokedBy;
-      entry.revokeReason = reason;
+    return withCodexSingleHostTopologyMutation(this.stateDir, 'local-identity', undefined, () => {
+      assertValidMachineId(machineId);
+      if (this.applying) throw new IdentityStoreRefusal('concurrent-writer', 'Identity mutation already in progress');
+      this.applying = true;
+      try {
+        const registryPath = path.join(this.stateDir, 'machines', 'registry.json');
+        let registry: MachineRegistry;
+        try { registry = JSON.parse(fs.readFileSync(registryPath, 'utf8')) as MachineRegistry; }
+        catch { throw new IdentityStoreRefusal('registry-unreadable', 'Machine registry is unreadable'); }
+        const entry = registry.machines?.[machineId];
+        if (!entry) throw new IdentityStoreRefusal('machine-not-found', `Machine not found: ${machineId}`);
+        if (entry.status === 'revoked') throw new IdentityStoreRefusal('already-revoked', 'Machine is already revoked');
+        // A half-revoked row (revokedAt stamped, status still 'active' — a hand edit
+        // or partial merge) used to be refused here as already revoked, so nothing
+        // could ever rewrite it (instar#2122 step 6). Complete the revocation instead,
+        // keeping the original revocation time.
+        const at = entry.revokedAt ?? new Date(this.now()).toISOString();
+        const epochs = this.loadEpochs();
+        const prior = epochs.machines[machineId] ?? this.getEpoch(machineId);
+        const identity = this.loadIdentity(machineId, 'remote') ?? this.loadIdentity(machineId, 'local');
+        const signing = fingerprint(identity?.signingPublicKey) ?? 'unknown';
+        const recovery = fingerprint(identity?.recoveryPublicKey);
+        const revokedEpoch: IdentityEpochEntry = {
+          ...prior,
+          signingTombstones: [...prior.signingTombstones],
+          recoveryTombstones: [...prior.recoveryTombstones],
+          revokedAt: at,
+          signingKeys: this.revokeSigningHistory(prior, identity, at),
+        };
+        if (signing !== 'unknown' && !revokedEpoch.signingTombstones.some((row) => row.fingerprint === signing)) {
+          revokedEpoch.signingTombstones.push({ epoch: prior.keyEpoch, fingerprint: signing });
+        }
+        if (recovery && !revokedEpoch.recoveryTombstones.some((row) => row.fingerprint === recovery)) {
+          revokedEpoch.recoveryTombstones.push({ epoch: prior.recoveryEpoch, fingerprint: recovery });
+        }
+        epochs.machines[machineId] = revokedEpoch;
+        entry.status = 'revoked';
+        entry.role = 'standby';
+        entry.revokedAt = at;
+        entry.revokedBy = revokedBy;
+        entry.revokeReason = reason;
 
-      const transactionId = crypto.randomUUID();
-      const ledgerRow: IdentityChangeRow = {
-        transactionId,
-        at,
-        machineId,
-        path: 'revocation',
-        actor: 'operator',
-        oldSigningFingerprint: signing,
-        newSigningFingerprint: signing,
-        oldRecoveryFingerprint: recovery,
-        newRecoveryFingerprint: recovery,
-        keyEpoch: prior.keyEpoch,
-        recoveryEpoch: prior.recoveryEpoch,
-        acceptedBy: revokedBy,
-        corroboration: [reason],
-      };
-      const journal: IdentityRevocationJournal = {
-        version: 1,
-        kind: 'revocation',
-        ...(durable ? {durable: true as const} : {}),
-        id: transactionId,
-        machineId,
-        epochs,
-        registry,
-        ledgerRow,
-      };
-      atomicWrite(this.transactionPath, JSON.stringify(journal, null, 2));
-      if (journal.durable) this.syncRevocationFile(this.transactionPath, JSON.stringify(journal, null, 2));
-      this.faultInjector?.('after-journal');
-      this.completeRevocation(journal, true);
-    } finally {
-      this.applying = false;
-    }
+        const transactionId = crypto.randomUUID();
+        const ledgerRow: IdentityChangeRow = {
+          transactionId,
+          at,
+          machineId,
+          path: 'revocation',
+          actor: 'operator',
+          oldSigningFingerprint: signing,
+          newSigningFingerprint: signing,
+          oldRecoveryFingerprint: recovery,
+          newRecoveryFingerprint: recovery,
+          keyEpoch: prior.keyEpoch,
+          recoveryEpoch: prior.recoveryEpoch,
+          acceptedBy: revokedBy,
+          corroboration: [reason],
+        };
+        const journal: IdentityRevocationJournal = {
+          version: 1,
+          kind: 'revocation',
+          ...(durable ? {durable: true as const} : {}),
+          id: transactionId,
+          machineId,
+          epochs,
+          registry,
+          ledgerRow,
+        };
+        atomicWrite(this.transactionPath, JSON.stringify(journal, null, 2));
+        if (journal.durable) this.syncRevocationFile(this.transactionPath, JSON.stringify(journal, null, 2));
+        this.faultInjector?.('after-journal');
+        this.completeRevocation(journal, true);
+      } finally {
+        this.applying = false;
+      }
+
+    }, this.topologyToken);
   }
 
   /** Exact historical revocation lookup without a recent-row window or a
@@ -783,13 +808,16 @@ export class IdentityStore {
   }
 
   acknowledge(machineId: string, keyEpoch: number): boolean {
-    assertValidMachineId(machineId);
-    const data = this.loadUnacknowledged();
-    const row = data.rotations[machineId];
-    if (!row || row.keyEpoch !== keyEpoch) return false;
-    delete data.rotations[machineId];
-    atomicWrite(this.unacknowledgedPath, JSON.stringify(data, null, 2));
-    return true;
+    return withCodexSingleHostTopologyMutation(this.stateDir, 'local-identity', undefined, () => {
+      assertValidMachineId(machineId);
+      const data = this.loadUnacknowledged();
+      const row = data.rotations[machineId];
+      if (!row || row.keyEpoch !== keyEpoch) return false;
+      delete data.rotations[machineId];
+      atomicWrite(this.unacknowledgedPath, JSON.stringify(data, null, 2));
+      return true;
+
+    }, this.topologyToken);
   }
 
   acknowledgementStatus(machineId: string, keyEpoch: number): 'pending' | 'acknowledged' | 'unknown' {
@@ -897,60 +925,63 @@ export class IdentityStore {
     if (journal.durable) this.syncRevocationDirectory(path.dirname(this.transactionPath));
   }
 
-  private recoverPendingTransaction(): void {
+  private recoverPendingTransaction(topologyToken = this.topologyToken): void {
     if (!fs.existsSync(this.transactionPath)) return;
-    let raw: IdentityTransactionJournal | IdentityRevocationJournal;
-    try {
-      raw = JSON.parse(fs.readFileSync(this.transactionPath, 'utf8')) as IdentityTransactionJournal | IdentityRevocationJournal;
-      if (raw?.kind === 'revocation') {
-        const epoch = raw.epochs?.version === 1 ? raw.epochs.machines?.[raw.machineId] : undefined;
-        const entry = raw.registry?.machines?.[raw.machineId];
-        if ((raw.durable !== undefined && raw.durable !== true) || !raw.id || !MACHINE_ID_PATTERN.test(raw.machineId) || !epoch?.revokedAt
-          || !entry || entry.status !== 'revoked' || !entry.revokedAt
-          || raw.ledgerRow.transactionId !== raw.id || raw.ledgerRow.machineId !== raw.machineId
-          || raw.ledgerRow.path !== 'revocation' || raw.ledgerRow.actor !== 'operator') {
-          throw new Error('malformed-revocation');
+    return withCodexSingleHostTopologyMutation(this.stateDir, 'local-identity', undefined, () => {
+      if (!fs.existsSync(this.transactionPath)) return;
+      let raw: IdentityTransactionJournal | IdentityRevocationJournal;
+      try {
+        raw = JSON.parse(fs.readFileSync(this.transactionPath, 'utf8')) as IdentityTransactionJournal | IdentityRevocationJournal;
+        if (raw?.kind === 'revocation') {
+          const epoch = raw.epochs?.version === 1 ? raw.epochs.machines?.[raw.machineId] : undefined;
+          const entry = raw.registry?.machines?.[raw.machineId];
+          if ((raw.durable !== undefined && raw.durable !== true) || !raw.id || !MACHINE_ID_PATTERN.test(raw.machineId) || !epoch?.revokedAt
+            || !entry || entry.status !== 'revoked' || !entry.revokedAt
+            || raw.ledgerRow.transactionId !== raw.id || raw.ledgerRow.machineId !== raw.machineId
+            || raw.ledgerRow.path !== 'revocation' || raw.ledgerRow.actor !== 'operator') {
+            throw new Error('malformed-revocation');
+          }
+          this.completeRevocation(raw, false);
+          return;
         }
-        this.completeRevocation(raw, false);
-        return;
-      }
-      const journal = raw;
-      if (journal?.version !== 1 || !journal.id || !journal.identity || !journal.epochs || !journal.ledgerRow
-        || journal.machineId !== journal.identity.machineId || (journal.scope !== 'local' && journal.scope !== 'remote')) {
-        throw new Error('malformed');
-      }
-      assertValidMachineId(journal.machineId);
-      const epoch = journal.epochs.version === 1 ? journal.epochs.machines?.[journal.machineId] : undefined;
-      if (!epoch
-        || epoch.keyEpoch !== epochOf(journal.identity.keyEpoch)
-        || epoch.recoveryEpoch !== epochOf(journal.identity.recoveryEpoch)
-        || !Array.isArray(epoch.signingTombstones)
-        || !Array.isArray(epoch.recoveryTombstones)
-        || journal.ledgerRow.transactionId !== journal.id
-        || journal.ledgerRow.machineId !== journal.machineId
-        || journal.ledgerRow.keyEpoch !== epoch.keyEpoch
-        || journal.ledgerRow.recoveryEpoch !== epoch.recoveryEpoch
-        || journal.ledgerRow.newSigningFingerprint !== fingerprint(journal.identity.signingPublicKey)
-        || journal.ledgerRow.newRecoveryFingerprint !== fingerprint(journal.identity.recoveryPublicKey)) {
-        throw new Error('authority-mismatch');
-      }
-      if (journal.unacknowledged) {
-        const row = journal.unacknowledged.version === 1
-          ? journal.unacknowledged.rotations?.[journal.machineId]
-          : undefined;
-        if (!row || row.keyEpoch !== epoch.keyEpoch || row.signingFingerprint !== journal.ledgerRow.newSigningFingerprint) {
-          throw new Error('unacknowledged-mismatch');
+        const journal = raw;
+        if (journal?.version !== 1 || !journal.id || !journal.identity || !journal.epochs || !journal.ledgerRow
+          || journal.machineId !== journal.identity.machineId || (journal.scope !== 'local' && journal.scope !== 'remote')) {
+          throw new Error('malformed');
         }
+        assertValidMachineId(journal.machineId);
+        const epoch = journal.epochs.version === 1 ? journal.epochs.machines?.[journal.machineId] : undefined;
+        if (!epoch
+          || epoch.keyEpoch !== epochOf(journal.identity.keyEpoch)
+          || epoch.recoveryEpoch !== epochOf(journal.identity.recoveryEpoch)
+          || !Array.isArray(epoch.signingTombstones)
+          || !Array.isArray(epoch.recoveryTombstones)
+          || journal.ledgerRow.transactionId !== journal.id
+          || journal.ledgerRow.machineId !== journal.machineId
+          || journal.ledgerRow.keyEpoch !== epoch.keyEpoch
+          || journal.ledgerRow.recoveryEpoch !== epoch.recoveryEpoch
+          || journal.ledgerRow.newSigningFingerprint !== fingerprint(journal.identity.signingPublicKey)
+          || journal.ledgerRow.newRecoveryFingerprint !== fingerprint(journal.identity.recoveryPublicKey)) {
+          throw new Error('authority-mismatch');
+        }
+        if (journal.unacknowledged) {
+          const row = journal.unacknowledged.version === 1
+            ? journal.unacknowledged.rotations?.[journal.machineId]
+            : undefined;
+          if (!row || row.keyEpoch !== epoch.keyEpoch || row.signingFingerprint !== journal.ledgerRow.newSigningFingerprint) {
+            throw new Error('unacknowledged-mismatch');
+          }
+        }
+        if (journal.registryAfterIdentity) {
+          const entry = journal.registryAfterIdentity.machines?.[journal.machineId];
+          if (!entry || entry.status !== 'active' || entry.revokedAt) throw new Error('registry-mismatch');
+        }
+        this.validatePrivateKeyReplacements(journal.privateKeyReplacements ?? []);
+        this.completeTransaction(journal, false);
+      } catch {
+        throw new IdentityStoreRefusal('identity-transaction-corrupt', 'Pending identity transaction journal is unreadable');
       }
-      if (journal.registryAfterIdentity) {
-        const entry = journal.registryAfterIdentity.machines?.[journal.machineId];
-        if (!entry || entry.status !== 'active' || entry.revokedAt) throw new Error('registry-mismatch');
-      }
-      this.validatePrivateKeyReplacements(journal.privateKeyReplacements ?? []);
-      this.completeTransaction(journal, false);
-    } catch {
-      throw new IdentityStoreRefusal('identity-transaction-corrupt', 'Pending identity transaction journal is unreadable');
-    }
+    }, topologyToken);
   }
 
   private validatePrivateKeyReplacements(replacements: PrivateKeyReplacement[]): void {
