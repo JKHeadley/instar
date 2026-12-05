@@ -1,0 +1,1182 @@
+{
+  "ts": "2026-12-02T09:40:47.549Z",
+  "slug": "antigravity-cli-framework",
+  "headCommit": "6c0559efc91ce0799940198ee611b4f175ccd106",
+  "suggestedTier": 2,
+  "declaredTier": 2,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "safety-invariant proximity: src/core/SafeFsExecutor.ts matches SafeFsExecutor (destructive-fs funnel)",
+    "safety-invariant proximity: src/messaging/shared/telegramRelayPrompt.ts matches relay / delivery path",
+    "safety-invariant proximity: src/monitoring/SessionReaper.ts matches session reaper",
+    "irreversibility: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator",
+    "migration / fleet-rollout surface: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator (fleet migration machinery)",
+    "new capability: new route (router.<verb>() added",
+    "new capability: new exported class / subsystem added",
+    "new capability: new config key added"
+  ],
+  "belowFloor": false,
+  "files": 133,
+  "loc": 26413,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "dashboard/console/accounts-model.js",
+      "dashboard/console/accounts.js",
+      "dashboard/console/console.css",
+      "dashboard/console/context-model.js",
+      "dashboard/console/costs-model.js",
+      "dashboard/console/usage-model.js",
+      "scripts/framework-name-ratchet-baseline.json",
+      "scripts/lint-framework-list-completeness.mjs",
+      "scripts/lint-framework-name-ratchet.mjs",
+      "skills/spec-converge/scripts/cross-model-review.mjs",
+      "src/commands/antigravityWiring.ts",
+      "src/commands/init.ts",
+      "src/commands/server.ts",
+      "src/commands/setup-wizard/agy-driver.ts",
+      "src/commands/setup-wizard/agyPreWizard.ts",
+      "src/commands/setup-wizard/agySlotHandover.ts",
+      "src/commands/setup-wizard/engineCensus.ts",
+      "src/commands/setup.ts",
+      "src/core/AgyTopicSessions.ts",
+      "src/core/CapabilityRegistry.ts",
+      "src/core/CircuitBreakingIntelligenceProvider.ts",
+      "src/core/CoherenceJournal.ts",
+      "src/core/CompositeCredentialIdentityOracle.ts",
+      "src/core/Config.ts",
+      "src/core/FrameworkLoginDriver.ts",
+      "src/core/FrameworkSessionStore.ts",
+      "src/core/JournalSyncApplier.ts",
+      "src/core/MessagingToneGate.ts",
+      "src/core/MeteredSpendLedger.ts",
+      "src/core/ModelTierEscalation.ts",
+      "src/core/PendingLoginStore.ts",
+      "src/core/PostUpdateMigrator.ts",
+      "src/core/PreCompactionFlush.ts",
+      "src/core/QuotaAwareScheduler.ts",
+      "src/core/ReplicatedStoreReconcilerWiring.ts",
+      "src/core/ResumeValidator.ts",
+      "src/core/SafeFsExecutor.ts",
+      "src/core/SessionManager.ts",
+      "src/core/SessionRefresh.ts",
+      "src/core/SubscriptionAccountMetaReplicatedStore.ts",
+      "src/core/SubscriptionPool.ts",
+      "src/core/SubscriptionPoolAuthority.ts",
+      "src/core/TopicFrameworksStore.ts",
+      "src/core/TopicProfileOrchestrator.ts",
+      "src/core/UpdateChecker.ts",
+      "src/core/agentSessionPlacement.ts",
+      "src/core/agyCapacityWait.ts",
+      "src/core/appConversationPool.ts",
+      "src/core/appInboundDispatch.ts",
+      "src/core/crossModelReviewer.ts",
+      "src/core/frameworkFacts.ts",
+      "src/core/frameworkInjectionProcesses.ts",
+      "src/core/frameworkSessionLaunch.ts",
+      "src/core/geminiPaygGoLive.ts",
+      "src/core/intelligenceProviderFactory.ts",
+      "src/core/internalProviderGap.ts",
+      "src/core/resolveStateSyncStores.ts",
+      "src/core/subscriptionEnums.ts",
+      "src/core/textAuthorship.ts",
+      "src/core/toneGateNoRouteProvider.ts",
+      "src/core/topicProfileValidation.ts",
+      "src/core/topicProfileWriteSurface.ts",
+      "src/core/types.ts",
+      "src/data/awareness/antigravity-cli.md",
+      "src/data/feature-ladders.json",
+      "src/data/stall-classes.ts",
+      "src/memory/TopicSummarizer.ts",
+      "src/messaging/messageOrigin.ts",
+      "src/messaging/shared/telegramRelayPrompt.ts",
+      "src/messaging/telegram-origin/OriginNativeCanaryLane.ts",
+      "src/messaging/telegram-origin/OriginSessionRegistry.ts",
+      "src/monitoring/PermissionPromptAutoResolver.ts",
+      "src/monitoring/QuotaTracker.ts",
+      "src/monitoring/SessionReaper.ts",
+      "src/monitoring/UsageLedger.ts",
+      "src/monitoring/frameworkActivitySignals.ts",
+      "src/monitoring/frameworkProcessSignals.ts",
+      "src/monitoring/neverSilent/neverSilentWiring.ts",
+      "src/providers/adapters/antigravity-cli/admission.ts",
+      "src/providers/adapters/antigravity-cli/agentReserve.ts",
+      "src/providers/adapters/antigravity-cli/agyServerWiring.ts",
+      "src/providers/adapters/antigravity-cli/canaryAtBoot.ts",
+      "src/providers/adapters/antigravity-cli/capabilities.ts",
+      "src/providers/adapters/antigravity-cli/cliUsage.ts",
+      "src/providers/adapters/antigravity-cli/config.ts",
+      "src/providers/adapters/antigravity-cli/control/agyHardKill.ts",
+      "src/providers/adapters/antigravity-cli/control/agyPatterns.ts",
+      "src/providers/adapters/antigravity-cli/creditVerification.ts",
+      "src/providers/adapters/antigravity-cli/creditVerificationHoldRoute.ts",
+      "src/providers/adapters/antigravity-cli/downgradeHold.ts",
+      "src/providers/adapters/antigravity-cli/engineOfferCard.ts",
+      "src/providers/adapters/antigravity-cli/errors.ts",
+      "src/providers/adapters/antigravity-cli/followMe.ts",
+      "src/providers/adapters/antigravity-cli/frameworkPinHold.ts",
+      "src/providers/adapters/antigravity-cli/index.ts",
+      "src/providers/adapters/antigravity-cli/internalKeyAsk.ts",
+      "src/providers/adapters/antigravity-cli/internalKeyBoot.ts",
+      "src/providers/adapters/antigravity-cli/internalProviderRoutes.ts",
+      "src/providers/adapters/antigravity-cli/models.ts",
+      "src/providers/adapters/antigravity-cli/observability/sessionId.ts",
+      "src/providers/adapters/antigravity-cli/peerReadings.ts",
+      "src/providers/adapters/antigravity-cli/placement.ts",
+      "src/providers/adapters/antigravity-cli/policy.ts",
+      "src/providers/adapters/antigravity-cli/quotaFailover.ts",
+      "src/providers/adapters/antigravity-cli/quotaReader.ts",
+      "src/providers/adapters/antigravity-cli/reviewCanary.ts",
+      "src/providers/adapters/antigravity-cli/reviewHomeCleanup.ts",
+      "src/providers/adapters/antigravity-cli/runIntervals.ts",
+      "src/providers/adapters/antigravity-cli/settingsReplicatedStore.ts",
+      "src/providers/adapters/antigravity-cli/signInHandOff.ts",
+      "src/providers/adapters/antigravity-cli/slotFolder.ts",
+      "src/providers/adapters/antigravity-cli/toolsHomeRetention.ts",
+      "src/providers/adapters/antigravity-cli/transport/agyEnvIsolation.ts",
+      "src/providers/adapters/antigravity-cli/transport/agyHeadless.ts",
+      "src/providers/adapters/antigravity-cli/transport/agyInteractive.ts",
+      "src/providers/adapters/antigravity-cli/transport/agyInteractiveVerify.ts",
+      "src/providers/adapters/antigravity-cli/transport/agyOneShot.ts",
+      "src/providers/adapters/antigravity-cli/transport/agySessionPlacement.ts",
+      "src/providers/adapters/antigravity-cli/usagePage.ts",
+      "src/providers/adapters/antigravity-cli/workHomeMcp.ts",
+      "src/providers/bootRegistration.ts",
+      "src/providers/gemini-internal/GeminiInternalProvider.ts",
+      "src/providers/gemini-internal/aiStudioTierReader.ts",
+      "src/providers/gemini-internal/internalKeyRecords.ts",
+      "src/providers/gemini-internal/paceLog.ts",
+      "src/providers/parity/rules/skillParityRule.ts",
+      "src/scheduler/AgentMdJobLoader.ts",
+      "src/server/AgentServer.ts",
+      "src/server/CapabilityIndex.ts",
+      "src/server/mobileCapacityRoutes.ts",
+      "src/server/mobileConversationRoutes.ts",
+      "src/server/routes.ts",
+      "src/testing/selfActionRegistry.ts"
+    ],
+    "addedLines": 26182,
+    "deletedLines": 231
+  },
+  "causalAutopsy": null,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "guard",
+    "guardEvidence": {
+      "enforcementType": "ratchet",
+      "citation": "tests/unit/self-action-convergence.test.ts",
+      "howCaught": "Seven Antigravity controllers registered in selfActionRegistry with models calling the real exported brakes: grant run and owner ask at most one per key per 7 days; quota reader 10-minute floor; sign-in hand-off 1/2/4 h then 24 h; repair re-emit one per reason per home per 30 min; held replay persisted 1-30 min backoff recorded before spawn, bounded at 1011 over the 7-day TTL; swap screening narrows only and settles at 0."
+    }
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "New framework with spend, credential-adjacent and session-lifecycle surfaces; converged and approved spec (11 rounds), full three-tier tests, fresh reviewer CONCUR after eight rounds including the Accounts screen pictures and the self-action registry, Identity CONCUR on guard changes.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-02T09-36-35-311Z-antigravity-cli-framework-2478f55e.json",
+      "hash": "1db9ad21f64bca00f4b1575e00b6525e40798459",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/antigravity-cli-framework.md",
+      "hash": "9a6465eca29b2b39e40219b062d7401fed7ef841",
+      "stagedHash": "9a6465eca29b2b39e40219b062d7401fed7ef841"
+    },
+    "spec": {
+      "path": "docs/specs/antigravity-ai-pro-lane.md",
+      "hash": "32c9e07fa3be730366dbdf3514bd95aaab2b60b9",
+      "stagedHash": "32c9e07fa3be730366dbdf3514bd95aaab2b60b9",
+      "staged": true,
+      "convergenceReport": {
+        "path": "docs/specs/reports/antigravity-ai-pro-lane-convergence.md",
+        "stagedHash": "f8cb7315f37feb7bd042aff92d0f0e2e07cbbcce"
+      }
+    },
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 2262
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 1842
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 485
+      },
+      "4. Signal vs authority compliance": {
+        "present": true,
+        "chars": 840
+      },
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 355
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 3751
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 1482
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 1445
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 1453
+      },
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 230
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 1710
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 3486
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "dashboard/console/accounts-model.js",
+        "added": 163,
+        "deleted": 15,
+        "baseBlob": "c7507aa89b3ea9039b07cbe609c06bf0ae225af9",
+        "stagedBlob": "d482a80b261141250c1dd06d616b492489368244"
+      },
+      {
+        "path": "dashboard/console/accounts.js",
+        "added": 26,
+        "deleted": 10,
+        "baseBlob": "37750232b4d03fb6804349035310e713ed4e5c26",
+        "stagedBlob": "6320381c8beb6902019b3bb61f0149be40fe6d44"
+      },
+      {
+        "path": "dashboard/console/console.css",
+        "added": 13,
+        "deleted": 1,
+        "baseBlob": "3b497426df8ae5340b5b5829b64a550a3948b798",
+        "stagedBlob": "1fa66ecbabb32327899f499594cebf8625ac21ca"
+      },
+      {
+        "path": "dashboard/console/context-model.js",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "9dd9839aff3f1a60387ef3287c33657aee0f5852",
+        "stagedBlob": "9dc99c8c14bdd960dd887cacdfbbb040feeb660f"
+      },
+      {
+        "path": "dashboard/console/costs-model.js",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "8b6b7ee01391839c7c9ea98b88334042d64c785e",
+        "stagedBlob": "098481cb43ad1e937713a452ebd0cab96e819af6"
+      },
+      {
+        "path": "dashboard/console/usage-model.js",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "81f696cf7b243d7b6f813b29ce984ccf82b57dcf",
+        "stagedBlob": "df120d945f61b6029c56a6533ccb08d7251ec137"
+      },
+      {
+        "path": "scripts/framework-name-ratchet-baseline.json",
+        "added": 8,
+        "deleted": 6,
+        "baseBlob": "b6ee2f65c5b696538cccd95301108ecd94ce7a3e",
+        "stagedBlob": "e6ab62f83e7ae5a0068e93cb26b32cf4f5123170"
+      },
+      {
+        "path": "scripts/lint-framework-list-completeness.mjs",
+        "added": 25,
+        "deleted": 2,
+        "baseBlob": "692c71cf1a316a950210b4cd323393d284abeefe",
+        "stagedBlob": "100909619174317660ec0c8c75ad21167d8a7419"
+      },
+      {
+        "path": "scripts/lint-framework-name-ratchet.mjs",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "ca3b45dbd0efd090ef607704563b6cbbfc51ecc2",
+        "stagedBlob": "01b09bb8dde0e19b236e9d2db186bac726317da7"
+      },
+      {
+        "path": "skills/spec-converge/scripts/cross-model-review.mjs",
+        "added": 14,
+        "deleted": 0,
+        "baseBlob": "580a19c5164e68fb961ac4664f6d0f59f32dfdf3",
+        "stagedBlob": "ea61aff1b3a37c1253097ecec9b733eeba7d7b94"
+      },
+      {
+        "path": "src/commands/antigravityWiring.ts",
+        "added": 1638,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "cd6a082b85515f7efebb274ee9403b000a522150"
+      },
+      {
+        "path": "src/commands/init.ts",
+        "added": 8,
+        "deleted": 3,
+        "baseBlob": "5276e13025beab1a46f9ff6ea73eb585300773c9",
+        "stagedBlob": "b7a4f8d5f184f8127c0e72bcd354230007bcc225"
+      },
+      {
+        "path": "src/commands/server.ts",
+        "added": 133,
+        "deleted": 29,
+        "baseBlob": "b61bc60598e8127fee2bc3ba0174f5e5c0dfc4b1",
+        "stagedBlob": "469592cd9694e4d0d1908d7e9b18dcc059f53532"
+      },
+      {
+        "path": "src/commands/setup-wizard/agy-driver.ts",
+        "added": 154,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "3df177e59ee6f7fb6c65a2194ea5b8213c93f864"
+      },
+      {
+        "path": "src/commands/setup-wizard/agyPreWizard.ts",
+        "added": 225,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "3a469f49b86d3bb2c06d4e3709fe4fa896030f82"
+      },
+      {
+        "path": "src/commands/setup-wizard/agySlotHandover.ts",
+        "added": 169,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "186c1b389c7b416a2a38aea474cadd259ad63519"
+      },
+      {
+        "path": "src/commands/setup-wizard/engineCensus.ts",
+        "added": 82,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "11ba7ceb256bb6a5b21d17a9788103f61906acc8"
+      },
+      {
+        "path": "src/commands/setup.ts",
+        "added": 267,
+        "deleted": 16,
+        "baseBlob": "43b64271a04e2ce7d42931479e2c9ffdaa0d7e16",
+        "stagedBlob": "3cc80797d32f53becdcf05d7ca850ecf5c60e011"
+      },
+      {
+        "path": "src/core/AgyTopicSessions.ts",
+        "added": 677,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "3fbc666ded94ed523bef1ea798308133f1fdfff4"
+      },
+      {
+        "path": "src/core/CapabilityRegistry.ts",
+        "added": 79,
+        "deleted": 5,
+        "baseBlob": "d00f8ae48a4746d81c83262f615b88a6c9c17d4d",
+        "stagedBlob": "637b1036115216d817042936e6b1c95217970f54"
+      },
+      {
+        "path": "src/core/CircuitBreakingIntelligenceProvider.ts",
+        "added": 8,
+        "deleted": 0,
+        "baseBlob": "f703aeee810d913f1616c6ca92281e63d9c9a066",
+        "stagedBlob": "8461be5dbfdc6d57699fb6b5f6291b9c7cc8fad4"
+      },
+      {
+        "path": "src/core/CoherenceJournal.ts",
+        "added": 11,
+        "deleted": 3,
+        "baseBlob": "e8cb39304c93d6916f9f3360446d6606c8ff4eb4",
+        "stagedBlob": "d17506d5fd3fff0829d3abc19261df54c5e448e5"
+      },
+      {
+        "path": "src/core/CompositeCredentialIdentityOracle.ts",
+        "added": 55,
+        "deleted": 0,
+        "baseBlob": "bad93d0cc991082e4823177c09580d52c853d15e",
+        "stagedBlob": "449d638be5aaaeb7136a3cec6d264e56374e15f9"
+      },
+      {
+        "path": "src/core/Config.ts",
+        "added": 68,
+        "deleted": 18,
+        "baseBlob": "b8f5747de976833fdd29aa549498379c510dd196",
+        "stagedBlob": "f1a157c4187194fecc3b8d1c027712184fb35535"
+      },
+      {
+        "path": "src/core/FrameworkLoginDriver.ts",
+        "added": 14,
+        "deleted": 1,
+        "baseBlob": "528bd88a0c21853f5bf53ce4891532fe8b1fbe01",
+        "stagedBlob": "5845af788a68325adfff487b0259500068093227"
+      },
+      {
+        "path": "src/core/FrameworkSessionStore.ts",
+        "added": 7,
+        "deleted": 1,
+        "baseBlob": "6c3f800ee72c8219c99c5af6bd4abc13ae3bba28",
+        "stagedBlob": "8c08fe7385fd9756f4fd44434ae3f51545ccfdc5"
+      },
+      {
+        "path": "src/core/JournalSyncApplier.ts",
+        "added": 1,
+        "deleted": 0,
+        "baseBlob": "6d610a3fa044257877eaba886b5903ef00e84523",
+        "stagedBlob": "6567616117c109830ff1c5fa00314fed92dce258"
+      },
+      {
+        "path": "src/core/MessagingToneGate.ts",
+        "added": 113,
+        "deleted": 18,
+        "baseBlob": "94fbbb6212452885df51de17ceebd5d9962b277a",
+        "stagedBlob": "951d2f50bf3c9a865debad643b05b251fae3129a"
+      },
+      {
+        "path": "src/core/MeteredSpendLedger.ts",
+        "added": 5,
+        "deleted": 0,
+        "baseBlob": "16f116b6811f511bb1426f9968eeec6a0b4e3e7d",
+        "stagedBlob": "0456b578eb31b295ff1c802f0eecc37f8bc8a953"
+      },
+      {
+        "path": "src/core/ModelTierEscalation.ts",
+        "added": 7,
+        "deleted": 0,
+        "baseBlob": "e1c827f6b43d1668b2790732cbea0451fb023459",
+        "stagedBlob": "312c5db84a8b9897699b1097b57e3b6b07c35e88"
+      },
+      {
+        "path": "src/core/PendingLoginStore.ts",
+        "added": 2,
+        "deleted": 1,
+        "baseBlob": "57c0c99e407be83cef19d69a03792158c443bd44",
+        "stagedBlob": "ede3bab96d99a59bdce9b253d47a474c254e4664"
+      },
+      {
+        "path": "src/core/PostUpdateMigrator.ts",
+        "added": 8,
+        "deleted": 3,
+        "baseBlob": "ab98323e981b01d22305be04b18d2f622bf783c8",
+        "stagedBlob": "b07d4298b3220899d0de1c4de21507e5f505bee5"
+      },
+      {
+        "path": "src/core/PreCompactionFlush.ts",
+        "added": 2,
+        "deleted": 1,
+        "baseBlob": "66e91cde50d8b98e85517777c6289311d343e23a",
+        "stagedBlob": "9e04dfab7f265aa2cfd216e769d5bf727afa346f"
+      },
+      {
+        "path": "src/core/QuotaAwareScheduler.ts",
+        "added": 108,
+        "deleted": 7,
+        "baseBlob": "4c85ec7283e6f1c83d7d12343b33b214ad2f7b50",
+        "stagedBlob": "fe95cb3cdab88e55f123ed17b520a14f82f0608f"
+      },
+      {
+        "path": "src/core/ReplicatedStoreReconcilerWiring.ts",
+        "added": 1,
+        "deleted": 0,
+        "baseBlob": "e7e27090a7d5c7d153e4b247c85840b6c3559ea5",
+        "stagedBlob": "abe77492703196245718b5aea0141799eeac975b"
+      },
+      {
+        "path": "src/core/ResumeValidator.ts",
+        "added": 2,
+        "deleted": 1,
+        "baseBlob": "3df2fac445d4e114bd233c8350dcb2a2b4b5341b",
+        "stagedBlob": "fb6d10b53bd6ea145ae236dc2111d1c347380b37"
+      },
+      {
+        "path": "src/core/SafeFsExecutor.ts",
+        "added": 38,
+        "deleted": 0,
+        "baseBlob": "8af83fa2cbb1586d17bd893a449a8736e9bcbd54",
+        "stagedBlob": "a510873d947df98d6c6fe93e50bfeb3d57ee831a"
+      },
+      {
+        "path": "src/core/SessionManager.ts",
+        "added": 1230,
+        "deleted": 9,
+        "baseBlob": "b7d0c8eef3a685ab95b51bb50f9d44b11077c1d5",
+        "stagedBlob": "8ab0c0a71db8f77c9ff7f70e47a9aee4e93efe43"
+      },
+      {
+        "path": "src/core/SessionRefresh.ts",
+        "added": 13,
+        "deleted": 2,
+        "baseBlob": "15fd3103098762c8f5447e71f5e988f836e9d675",
+        "stagedBlob": "a28c6bbb33f3c7cdcf629d830c5af32c3e7c557a"
+      },
+      {
+        "path": "src/core/SubscriptionAccountMetaReplicatedStore.ts",
+        "added": 42,
+        "deleted": 1,
+        "baseBlob": "2c9a62d2bfb6da5d7d65906871d6d0ca75f57ada",
+        "stagedBlob": "34b798c317fd4c6903bf4594a841cb1ca67a2b2d"
+      },
+      {
+        "path": "src/core/SubscriptionPool.ts",
+        "added": 193,
+        "deleted": 8,
+        "baseBlob": "6541c6f3b4c697b6cc74baf13b75110713e89754",
+        "stagedBlob": "fb6bf1f9720629a97becb3c492c46ef480fab7bf"
+      },
+      {
+        "path": "src/core/SubscriptionPoolAuthority.ts",
+        "added": 54,
+        "deleted": 4,
+        "baseBlob": "81fba7b7cd0df1acbc0799c8689be964c9679864",
+        "stagedBlob": "005d526375e378624c1fe6413ac0a76c0d9360d9"
+      },
+      {
+        "path": "src/core/TopicFrameworksStore.ts",
+        "added": 5,
+        "deleted": 0,
+        "baseBlob": "8f5f90d447caa492661511a9f5282515da7406d1",
+        "stagedBlob": "0552397a9cd7d80828161e0bb4a7773a4f491255"
+      },
+      {
+        "path": "src/core/TopicProfileOrchestrator.ts",
+        "added": 2,
+        "deleted": 0,
+        "baseBlob": "2a89c287d7ded65bac4e6b9da233b060c6f23a86",
+        "stagedBlob": "51900112240c96997f307533af08ce9b24963f32"
+      },
+      {
+        "path": "src/core/UpdateChecker.ts",
+        "added": 109,
+        "deleted": 6,
+        "baseBlob": "6af2830e167720f8f0e4759be4508a6ae64b4468",
+        "stagedBlob": "cbb75b73726849fd4c1985d8854888758560b5e0"
+      },
+      {
+        "path": "src/core/agentSessionPlacement.ts",
+        "added": 28,
+        "deleted": 1,
+        "baseBlob": "cdcd0f9d14871c118a83b336a726b24917338e7d",
+        "stagedBlob": "7b7ddbb4cadfe5210bc3aebda95b680b6ea497a3"
+      },
+      {
+        "path": "src/core/agyCapacityWait.ts",
+        "added": 325,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "3acb32257903ba88f5ff8ce76f39da584be4d28b"
+      },
+      {
+        "path": "src/core/appConversationPool.ts",
+        "added": 11,
+        "deleted": 1,
+        "baseBlob": "d890e54167bbcca563c22c1bb1d31e4a558ca6f2",
+        "stagedBlob": "27800fd432863668d2f376434039ccfd25de12c0"
+      },
+      {
+        "path": "src/core/appInboundDispatch.ts",
+        "added": 36,
+        "deleted": 4,
+        "baseBlob": "27898fc00447c5b629d643b886198e040be38c13",
+        "stagedBlob": "9a5a5ad88893a6de04c91e3b2418532bbd7c3ce7"
+      },
+      {
+        "path": "src/core/crossModelReviewer.ts",
+        "added": 637,
+        "deleted": 7,
+        "baseBlob": "5102e57265bbad6a765a4f75b29b6199e13ebaae",
+        "stagedBlob": "ec5fc26ab9149c46af2680520007076fed15585c"
+      },
+      {
+        "path": "src/core/frameworkFacts.ts",
+        "added": 13,
+        "deleted": 0,
+        "baseBlob": "31bb8578d4fcf0fe6535732bfb45a65bc8b14ea2",
+        "stagedBlob": "4d6d99a514c9446d39f27cc1aaaefb4c98c945c1"
+      },
+      {
+        "path": "src/core/frameworkInjectionProcesses.ts",
+        "added": 4,
+        "deleted": 0,
+        "baseBlob": "90d3a3bfa796faab525214a2a88ea38d7f7c0393",
+        "stagedBlob": "e2fc2cea629cbb0abef3a56f4df82da1e8d56c7f"
+      },
+      {
+        "path": "src/core/frameworkSessionLaunch.ts",
+        "added": 154,
+        "deleted": 2,
+        "baseBlob": "f9c2eac4c7fadc36eefdfda14398fb78657adbb5",
+        "stagedBlob": "1677315b678319aefe41d661647ab1d4f9ee837c"
+      },
+      {
+        "path": "src/core/geminiPaygGoLive.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "e6efbaf94f70cc624f198dc87e3e9325d0c174fe",
+        "stagedBlob": "763399d929fd7bdd1b4d278e5e8c303889a35a50"
+      },
+      {
+        "path": "src/core/intelligenceProviderFactory.ts",
+        "added": 17,
+        "deleted": 1,
+        "baseBlob": "5791e7ab14dcf0cf9e20df265945b83fa287a8f3",
+        "stagedBlob": "54dbbf13751559defedf471024e5193b50291824"
+      },
+      {
+        "path": "src/core/internalProviderGap.ts",
+        "added": 272,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "ead308d3f835cf6b34be27a7d04b84aedcc783ad"
+      },
+      {
+        "path": "src/core/resolveStateSyncStores.ts",
+        "added": 6,
+        "deleted": 1,
+        "baseBlob": "928d2e8e3862151bae14c2d4d5589e67928d2ad5",
+        "stagedBlob": "35a0a729beecd19abe39f7da4d3790e0e48b0e77"
+      },
+      {
+        "path": "src/core/subscriptionEnums.ts",
+        "added": 13,
+        "deleted": 0,
+        "baseBlob": "7dca2ba4b58a226b828023aab87ce4e7109fbdb6",
+        "stagedBlob": "ee03c5a757d283fc6923e4e68b2d140d7420e02a"
+      },
+      {
+        "path": "src/core/textAuthorship.ts",
+        "added": 83,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "3ad28e022d103bb664bba0339302ef5ea416897e"
+      },
+      {
+        "path": "src/core/toneGateNoRouteProvider.ts",
+        "added": 28,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "ee028845bf677707181a5fef7b374793d53a945b"
+      },
+      {
+        "path": "src/core/topicProfileValidation.ts",
+        "added": 22,
+        "deleted": 0,
+        "baseBlob": "9b71ed339b50e563c7bf9806ddabc105fd1d1186",
+        "stagedBlob": "05fb69c0150b9fb17fffcf0893cec7db5ec5ad74"
+      },
+      {
+        "path": "src/core/topicProfileWriteSurface.ts",
+        "added": 22,
+        "deleted": 0,
+        "baseBlob": "60f160325921b84f6e83a59b7f3b729d160e8ae8",
+        "stagedBlob": "2ab0fe9cb684b519d14a39a1098c2a84e0810955"
+      },
+      {
+        "path": "src/core/types.ts",
+        "added": 18,
+        "deleted": 8,
+        "baseBlob": "20c1410bfcab4d526ca0026fb07323792c47fd79",
+        "stagedBlob": "c8db35a61cd2f5a104487004d453a820b45d2d05"
+      },
+      {
+        "path": "src/data/awareness/antigravity-cli.md",
+        "added": 30,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "e01377a88df38513f2a8cee5ec728aba7ea28e9c"
+      },
+      {
+        "path": "src/data/feature-ladders.json",
+        "added": 2,
+        "deleted": 1,
+        "baseBlob": "9774ec069f6fc103a57dca06b64b66a3748ec738",
+        "stagedBlob": "eb9ffd2d1fd1c5d585c6a81a17e137a5ec6b8c90"
+      },
+      {
+        "path": "src/data/stall-classes.ts",
+        "added": 2,
+        "deleted": 0,
+        "baseBlob": "e57ae180affbd972ee461b503cdab52929e72341",
+        "stagedBlob": "5c47613f346466dc3db8130905350797f8be2d83"
+      },
+      {
+        "path": "src/memory/TopicSummarizer.ts",
+        "added": 15,
+        "deleted": 1,
+        "baseBlob": "b61c2286f724075d8cb8ae08311387548c424e7b",
+        "stagedBlob": "62244e025fd9c6c4db2a0df407f323959ef436bf"
+      },
+      {
+        "path": "src/messaging/messageOrigin.ts",
+        "added": 2,
+        "deleted": 0,
+        "baseBlob": "75daa0ec27fc38044a6f2edad001f7ef9149b26f",
+        "stagedBlob": "abe0c13a7a55e3b046841dbec1a8ff2434392b51"
+      },
+      {
+        "path": "src/messaging/shared/telegramRelayPrompt.ts",
+        "added": 3,
+        "deleted": 1,
+        "baseBlob": "6bc8618e8fe1005c6b5f3be6bdebd5f0d8344533",
+        "stagedBlob": "e4560178ee56213d948ba2bbe0f5d309bcfcfe33"
+      },
+      {
+        "path": "src/messaging/telegram-origin/OriginNativeCanaryLane.ts",
+        "added": 2,
+        "deleted": 1,
+        "baseBlob": "98333f2568bf7ae54ca32032d49368648567c2e5",
+        "stagedBlob": "b5abe4b7a04e40319dc01bd03112909e23e9ecfd"
+      },
+      {
+        "path": "src/messaging/telegram-origin/OriginSessionRegistry.ts",
+        "added": 3,
+        "deleted": 2,
+        "baseBlob": "7dfd1976d44563de26e77df03809722b1dee173c",
+        "stagedBlob": "476247056a5104fd60c9e3bb0477f6703dcb1543"
+      },
+      {
+        "path": "src/monitoring/PermissionPromptAutoResolver.ts",
+        "added": 26,
+        "deleted": 4,
+        "baseBlob": "e09b5faca07287defc1d844b04e6e180c233ada2",
+        "stagedBlob": "5720b2f99fa77774ae3ae02f543452c2f90cc68d"
+      },
+      {
+        "path": "src/monitoring/QuotaTracker.ts",
+        "added": 2,
+        "deleted": 1,
+        "baseBlob": "d68840751aafde7159dccd15d69dd8dbb9d19f45",
+        "stagedBlob": "681981232287253d50a049995bf5c92b67790022"
+      },
+      {
+        "path": "src/monitoring/SessionReaper.ts",
+        "added": 9,
+        "deleted": 2,
+        "baseBlob": "81ebb0e8ce19189f22317b8dd3751f686ee422b5",
+        "stagedBlob": "53b61ba40b50e7b1e6777994950f16093ae53ea0"
+      },
+      {
+        "path": "src/monitoring/UsageLedger.ts",
+        "added": 8,
+        "deleted": 2,
+        "baseBlob": "ab39a5eb80b929bb968317bd7c07b653a99bac4d",
+        "stagedBlob": "82271db22bd24e88cd7e45661c51153ef5fc09fa"
+      },
+      {
+        "path": "src/monitoring/frameworkActivitySignals.ts",
+        "added": 30,
+        "deleted": 0,
+        "baseBlob": "613cae66ba556fd3752a696a20a47e2812b1985c",
+        "stagedBlob": "e805fa5893ff09b413de7144db1ecc762afcae81"
+      },
+      {
+        "path": "src/monitoring/frameworkProcessSignals.ts",
+        "added": 23,
+        "deleted": 0,
+        "baseBlob": "95c7cae29e1cf9ec622fde55d251201ebfd3bb54",
+        "stagedBlob": "723016e871c9aa495fc0f5abae2d33757c949978"
+      },
+      {
+        "path": "src/monitoring/neverSilent/neverSilentWiring.ts",
+        "added": 15,
+        "deleted": 1,
+        "baseBlob": "f9104c43557ed44c310be2e6b0b865c4503e9d78",
+        "stagedBlob": "824432c5415d3d1dec563971511391e6a6f022eb"
+      },
+      {
+        "path": "src/providers/adapters/antigravity-cli/admission.ts",
+        "added": 1987,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "7c0da4e86037afd3d9b352cd2bf968103f918bf3"
+      },
+      {
+        "path": "src/providers/adapters/antigravity-cli/agentReserve.ts",
+        "added": 266,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "4027350a6a2bb7f05e78e0498ecc0c1864aa88db"
+      },
+      {
+        "path": "src/providers/adapters/antigravity-cli/agyServerWiring.ts",
+        "added": 677,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "498c3cabf195048325f94c134bccdc05cc506f7a"
+      },
+      {
+        "path": "src/providers/adapters/antigravity-cli/canaryAtBoot.ts",
+        "added": 315,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "84f6d0525974ea74a8a020e1e299d6c1a7d6d6fc"
+      },
+      {
+        "path": "src/providers/adapters/antigravity-cli/capabilities.ts",
+        "added": 34,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "afdb58bb62e337069d465ed6c2b8e9b22df48d2f"
+      },
+      {
+        "path": "src/providers/adapters/antigravity-cli/cliUsage.ts",
+        "added": 254,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "9bdf42ea8adaf52040aae1cb29f51e1478e5c342"
+      },
+      {
+        "path": "src/providers/adapters/antigravity-cli/config.ts",
+        "added": 169,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "7fc971265784587168b88561a65181febced00d7"
+      },
+      {
+        "path": "src/providers/adapters/antigravity-cli/control/agyHardKill.ts",
+        "added": 76,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "f794ee4bca11e72536853a49264bdcc7e3ad8e0a"
+      },
+      {
+        "path": "src/providers/adapters/antigravity-cli/control/agyPatterns.ts",
+        "added": 266,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "7454f16ab47315b5273abddcb010676fa881b2b3"
+      },
+      {
+        "path": "src/providers/adapters/antigravity-cli/creditVerification.ts",
+        "added": 764,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "fd7aeb976f97bd2f8416097d2fb7758d55184eca"
+      },
+      {
+        "path": "src/providers/adapters/antigravity-cli/creditVerificationHoldRoute.ts",
+        "added": 178,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "a254da5f0c3e2d71cd67ca8bf386dcb642ce59ee"
+      },
+      {
+        "path": "src/providers/adapters/antigravity-cli/downgradeHold.ts",
+        "added": 86,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "7011c34bdc35ade25ad09086bb30e21c449c5021"
+      },
+      {
+        "path": "src/providers/adapters/antigravity-cli/engineOfferCard.ts",
+        "added": 169,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "9052c953410a9ed84bfa764bf047fab64a002df2"
+      },
+      {
+        "path": "src/providers/adapters/antigravity-cli/errors.ts",
+        "added": 413,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "0d9285ad044823b5b022ae0badae01bbae674c49"
+      },
+      {
+        "path": "src/providers/adapters/antigravity-cli/followMe.ts",
+        "added": 176,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "19c2fd7753c4fa31d3c93fa17b6894b9b6c4801d"
+      },
+      {
+        "path": "src/providers/adapters/antigravity-cli/frameworkPinHold.ts",
+        "added": 428,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "25544a5314dd42d67ac2da23fee15cf4a21103d2"
+      },
+      {
+        "path": "src/providers/adapters/antigravity-cli/index.ts",
+        "added": 75,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "21da867888748924ba48d2434c6bac4593aa4a87"
+      },
+      {
+        "path": "src/providers/adapters/antigravity-cli/internalKeyAsk.ts",
+        "added": 556,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "e930b090d3d9d46907763dbd8c78a0ed97fa2add"
+      },
+      {
+        "path": "src/providers/adapters/antigravity-cli/internalKeyBoot.ts",
+        "added": 459,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "f09d1e91028328084b626abff29663e4439a432b"
+      },
+      {
+        "path": "src/providers/adapters/antigravity-cli/internalProviderRoutes.ts",
+        "added": 210,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "d3bb704955bf27884a6e470ebb4182183a332452"
+      },
+      {
+        "path": "src/providers/adapters/antigravity-cli/models.ts",
+        "added": 146,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "635a83b1daee442b851821122d7ed7d55ef9de04"
+      },
+      {
+        "path": "src/providers/adapters/antigravity-cli/observability/sessionId.ts",
+        "added": 300,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "fdcfba8de8419cf1d5d628dca1ad53cf5220cc00"
+      },
+      {
+        "path": "src/providers/adapters/antigravity-cli/peerReadings.ts",
+        "added": 487,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "1c31f4198c9b4c95d8d35f2b002523ae3e4d92b3"
+      },
+      {
+        "path": "src/providers/adapters/antigravity-cli/placement.ts",
+        "added": 261,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "c3ca5ffa45106c6dad3c81110abcb319ed001704"
+      },
+      {
+        "path": "src/providers/adapters/antigravity-cli/policy.ts",
+        "added": 456,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "1c4a6aa1c44b47d7204f8e02411242b462ed5f26"
+      },
+      {
+        "path": "src/providers/adapters/antigravity-cli/quotaFailover.ts",
+        "added": 1727,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "6c5e182a95121a93fb8f8742c3aae0571873b1d1"
+      },
+      {
+        "path": "src/providers/adapters/antigravity-cli/quotaReader.ts",
+        "added": 829,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "b75086e0c1353551a227b86d0f553955104a74be"
+      },
+      {
+        "path": "src/providers/adapters/antigravity-cli/reviewCanary.ts",
+        "added": 1016,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "19d7627dcc68ed7b5960268dff585d52dcdd2a01"
+      },
+      {
+        "path": "src/providers/adapters/antigravity-cli/reviewHomeCleanup.ts",
+        "added": 249,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "07bec9012bb94712834c4bcfd2de101659954379"
+      },
+      {
+        "path": "src/providers/adapters/antigravity-cli/runIntervals.ts",
+        "added": 45,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "5d554c76f45c7d8106ae611d565f97f123b5f765"
+      },
+      {
+        "path": "src/providers/adapters/antigravity-cli/settingsReplicatedStore.ts",
+        "added": 196,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "13739a561e2023bf9270190510ec49e93c56bd53"
+      },
+      {
+        "path": "src/providers/adapters/antigravity-cli/signInHandOff.ts",
+        "added": 305,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "b60dc88342be5879d03e58867265622144afeded"
+      },
+      {
+        "path": "src/providers/adapters/antigravity-cli/slotFolder.ts",
+        "added": 301,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "88353872eabfb8d67db7cf19c0cac7c8b3690f56"
+      },
+      {
+        "path": "src/providers/adapters/antigravity-cli/toolsHomeRetention.ts",
+        "added": 182,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "ddb370dce518cfe21656547079a9c60b1de55af5"
+      },
+      {
+        "path": "src/providers/adapters/antigravity-cli/transport/agyEnvIsolation.ts",
+        "added": 86,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "cd1eba97790e5166640fce1623d0f6129c57696f"
+      },
+      {
+        "path": "src/providers/adapters/antigravity-cli/transport/agyHeadless.ts",
+        "added": 347,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "eb58e96518e15ec0397b72ce806898ca73b4a1f0"
+      },
+      {
+        "path": "src/providers/adapters/antigravity-cli/transport/agyInteractive.ts",
+        "added": 179,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "ab7c6e456e932722e3bbe39af4e0f31f842f761b"
+      },
+      {
+        "path": "src/providers/adapters/antigravity-cli/transport/agyInteractiveVerify.ts",
+        "added": 90,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "2036fb4c95c626de86ede5ddb2442f250864664f"
+      },
+      {
+        "path": "src/providers/adapters/antigravity-cli/transport/agyOneShot.ts",
+        "added": 396,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "af07e31c90dddd4329ca975e443b6673978c1878"
+      },
+      {
+        "path": "src/providers/adapters/antigravity-cli/transport/agySessionPlacement.ts",
+        "added": 434,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "6350f95528d6bfc0dd7f6f2b21c6823e45c2d9a2"
+      },
+      {
+        "path": "src/providers/adapters/antigravity-cli/usagePage.ts",
+        "added": 232,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "f3f598cfc6d62123c2895424fa5007733e5976c8"
+      },
+      {
+        "path": "src/providers/adapters/antigravity-cli/workHomeMcp.ts",
+        "added": 477,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "62ed9a02d40cfb40e8368359404ff26f7aec3b01"
+      },
+      {
+        "path": "src/providers/bootRegistration.ts",
+        "added": 69,
+        "deleted": 0,
+        "baseBlob": "307715abb6898081a9288bd9b57500d6b9a87175",
+        "stagedBlob": "e7a6182922350e5a6d7646f531552d2c25fd51d0"
+      },
+      {
+        "path": "src/providers/gemini-internal/GeminiInternalProvider.ts",
+        "added": 645,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "73878a760cce9c15520efa1ef8d022505703bce6"
+      },
+      {
+        "path": "src/providers/gemini-internal/aiStudioTierReader.ts",
+        "added": 469,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "7acebcdc5ac4b877eb69b715437cc40393592131"
+      },
+      {
+        "path": "src/providers/gemini-internal/internalKeyRecords.ts",
+        "added": 290,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "4da2122f76a7d47f69bb3b6d8a8876fc7fc71788"
+      },
+      {
+        "path": "src/providers/gemini-internal/paceLog.ts",
+        "added": 126,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "1a0fa24f5315a7b45e42169217f6847c1e047d2b"
+      },
+      {
+        "path": "src/providers/parity/rules/skillParityRule.ts",
+        "added": 3,
+        "deleted": 0,
+        "baseBlob": "6192f434cf65117f69973f3c8eab34d92e6f454e",
+        "stagedBlob": "3256a6b4def373e02b0b6a360bf18d3ed1961233"
+      },
+      {
+        "path": "src/scheduler/AgentMdJobLoader.ts",
+        "added": 4,
+        "deleted": 1,
+        "baseBlob": "1c375eb6de559a2068883c72f13d72a3c6a37ab2",
+        "stagedBlob": "67402f1566fb5c97839dbeb025e48aabd402e437"
+      },
+      {
+        "path": "src/server/AgentServer.ts",
+        "added": 5,
+        "deleted": 3,
+        "baseBlob": "89a3b5a3e7c24c28cfd747eeb575a613dce5097f",
+        "stagedBlob": "07f818f79b6a9517c9e6ba0afbb2495ee8437950"
+      },
+      {
+        "path": "src/server/CapabilityIndex.ts",
+        "added": 9,
+        "deleted": 0,
+        "baseBlob": "ad014397e08e0cae973baadbd37f6b2552a1cb0e",
+        "stagedBlob": "e6fe90d6030847e64116ccaff133a6f50bca3437"
+      },
+      {
+        "path": "src/server/mobileCapacityRoutes.ts",
+        "added": 3,
+        "deleted": 2,
+        "baseBlob": "77b718261e7572f71ed78db02533fc26f23aec2c",
+        "stagedBlob": "2f5ae6f39bcb9dea485a3734ad8a414aa62a0a27"
+      },
+      {
+        "path": "src/server/mobileConversationRoutes.ts",
+        "added": 6,
+        "deleted": 2,
+        "baseBlob": "a47203c7409ed06fb7e8dfc7923bc6e0d46b1bf1",
+        "stagedBlob": "f2402310149f8fd56f44b480eb46aa28bf5a9bbf"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 322,
+        "deleted": 6,
+        "baseBlob": "fab940de3baf3d310cc39574d8cadb27b9379e41",
+        "stagedBlob": "04e8cede94e2d48c5aa555e64213e6e8be7115cc"
+      },
+      {
+        "path": "src/testing/selfActionRegistry.ts",
+        "added": 287,
+        "deleted": 0,
+        "baseBlob": "75a6a191d53635bb459abae323835329ab22942a",
+        "stagedBlob": "48bd5644eb542afa99fc2c54f8b9f9e01bb4c049"
+      }
+    ]
+  }
+}

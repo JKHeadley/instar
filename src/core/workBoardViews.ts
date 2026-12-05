@@ -8,6 +8,7 @@ import type { WorkBoardService, CardView } from './WorkBoardService.js';
 import { plainParkReason, isServerOwnedCard } from './WorkBoardService.js';
 import type { Lane } from './WorkCardStore.js';
 import { sha256Hex, isAgentInternalCard } from './WorkCardStore.js';
+import { waitEpisodeId } from './ChiefOfStaffWaitCards.js';
 
 export interface Viewer { personKey: string | null; isOwner: boolean; isAgent: boolean }
 
@@ -134,6 +135,10 @@ export function cardJson(svc: WorkBoardService, v: CardView, viewer: Viewer, nam
     ...(c.brief ? { brief: c.brief } : {}),
     // The Needs-you items this card is about (work-board-cards-appear §3); a server-owned card is written by the Chief of Staff itself.
     covers: c.covers, createdAt: c.createdAt, ...(isServerOwnedCard(c) ? { serverOwned: true } : {}),
+    // A Chief of Staff wait card's stored wait kind while its wait is open (needs-you-owner-source-adapters §6).
+    ...(isServerOwnedCard(c) && c.mirror?.waitKind && c.mirror.cleared !== true ? { waitKind: c.mirror.waitKind } : {}),
+    // Its open wait episode, as a public id (§6 "One row per card": a Chief of Staff row is suppressed only for the same episode).
+    ...(isServerOwnedCard(c) && c.mirror?.waitRef && c.mirror.cleared !== true ? { waitEpisode: waitEpisodeId(c.mirror.waitRef) } : {}),
     // A phone-only card keeps `outward` in its record so it needs its own approve under every board
     // policy, but approving an app version sends nothing outside the team and spends nothing.
     carrier: principalJson(c.carrier, name), outward: c.outward && !extra?.phoneOnly,
@@ -151,6 +156,9 @@ export function cardJson(svc: WorkBoardService, v: CardView, viewer: Viewer, nam
     closeout: c.closeout ? { as: c.closeout.as, note: c.closeout.note, by: byJson(c.closeout.by, name), at: c.closeout.at, tapId: c.closeout.tapId, title: c.closeout.title } : null,
     conversation: conversationRef(c.conversationKey),
     carrierTrail: c.carrierTrail.map((t) => ({ carrier: principalJson(t.carrier, name), by: byJson(t.by, name), at: t.at })),
+    requestedApproval: c.requestApprovedAtCreation && c.requester ? {
+      at: c.createdAt, by: byJson({ kind: 'person', personKey: c.requester.personKey, proof: 'message' }, name),
+    } : null,
     taps: c.taps.map((t) => ({ id: t.id, action: t.action, at: t.at, by: byJson(t.by, name) })),
     unreadable: c.unknown.length ? c.unknown : null,
     workable: c.workable,

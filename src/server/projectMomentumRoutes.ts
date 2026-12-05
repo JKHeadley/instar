@@ -19,6 +19,7 @@ import { isValidConversationKey } from '../core/ChiefOfStaffStore.js';
 import { foldProjectMomentum, type ProjectMomentumView } from '../core/ProjectMomentumFold.js';
 import type { MomentumUnionRead } from '../core/ProjectMomentumUnion.js';
 import { needsViewer } from './needsRoutes.js';
+import { computeWaitStates, type ProjectWaitStates } from '../core/MomentumWaitStates.js';
 
 export const PROJECT_MOMENTUM_SCHEMA_VERSION = 1;
 
@@ -47,6 +48,16 @@ export interface ProjectMomentumAnswer {
   complete: boolean;
   couldNotCheck: string[];
   momentum: ProjectMomentumView | NeutralMomentumView;
+  /**
+   * s12 §1, §4, §5: the wait facet, which nodes are covered, "last verified at T", "not rechecked (budget)" and `unknown`.
+   * Structural only (ids, flags, times); the bearer view also drops the evidence source ids.
+   */
+  states: ProjectWaitStates;
+}
+
+/** The bearer projection of the wait states: no evidence references. */
+export function neutralStates(st: ProjectWaitStates): ProjectWaitStates {
+  return { ...st, unknownSources: [], waits: st.waits.map((w) => ({ ...w, sourceIds: [] })) };
 }
 
 /** The bearer projection: structure and status only, no free text a session wrote. */
@@ -105,7 +116,9 @@ export function mountProjectMomentumRoutes(router: Router, deps: ProjectMomentum
     const couldNotCheck: string[] = [];
     if (!read.complete) couldNotCheck.push(read.reason ?? 'read-failed');
     if (!deps.syncOn()) couldNotCheck.push('sync-off');
-    const momentum = foldProjectMomentum(key, read.entries);
+    const now = Date.now();
+    const momentum = foldProjectMomentum(key, read.entries, now);
+    const states = computeWaitStates(momentum, read.entries, now);
     res.json({
       schemaVersion: PROJECT_MOMENTUM_SCHEMA_VERSION,
       conversationKey: key,
@@ -113,6 +126,7 @@ export function mountProjectMomentumRoutes(router: Router, deps: ProjectMomentum
       complete: couldNotCheck.length === 0,
       couldNotCheck,
       momentum: bearer ? neutralView(momentum) : momentum,
+      states: bearer ? neutralStates(states) : states,
     } satisfies ProjectMomentumAnswer);
   });
 }

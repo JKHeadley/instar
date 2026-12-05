@@ -180,6 +180,12 @@ describe('Needs-you read — production wiring', () => {
       const desktop = more.body.items.find((i: { title: string }) => i.title.startsWith('Review desktop request '));
       expect(desktop?.action).toMatchObject({ kind: 'href', href: expect.stringMatching(/^\/dashboard\/desktop\.html(?:\?|$)/) });
     }
+    const trace = await auth(request(app).get('/health?requestStarts=1')).expect(200);
+    const chiefReads = trace.body.requestStarts.entries.filter((entry: { route: string }) => entry.route === 'GET /chief-of-staff');
+    expect(chiefReads).toEqual(expect.arrayContaining([
+      expect.objectContaining({ origin: 'needs', outcome: 'finished', status: 503 }),
+      expect.objectContaining({ origin: 'mobile-needs', outcome: 'finished', status: 503 }),
+    ]));
     // A closed item changes the current list before the owner's first-page cache expires.
     expect(attention.setStatus('desktop-1', 'DONE')).toBeDefined();
     const stale = await send('GET', '/mobile/needs?cursor=' + encodeURIComponent(phone.body.continuation.nextCursor));
@@ -208,9 +214,10 @@ describe('Needs-you in-place action floor — dark runtime', () => {
       }
       if (item.title === 'Update Instar on your phone') {
         return { responsibility: 'owner-required', ownerAction: 'physical', presentation: 'update-instar-phone', actions: [{ kind: 'instructions', template: 'update-instar-phone' }], handoffs: [],
+          verifiesCurrentOwnerRequest: () => true,
           withdrawal: { ask, record: [...withdrawals.values()][0] ?? null } };
       }
-      return null;
+      return undefined;
     }, async req => req.get('X-Test-Coordinator') === 'test' ? {
       withAskLock: (_project, run) => run({
         authority: () => ({ principal: 'coordinator', leaseEpoch: 1 }),
@@ -224,15 +231,17 @@ describe('Needs-you in-place action floor — dark runtime', () => {
     closers.push(listener);
     config.port = (listener.address() as { port: number }).port;
     const ownerRead = () => request(app).get('/needs').set('Authorization', 'Bearer e2e-token').set('X-Instar-AgentId', 'needs-e2e');
-    const baseline = await ownerRead().set('X-Instar-Needs-Contract', 'in-place-v1').expect(200);
+    const baseline = await ownerRead().set('X-Instar-Needs-Contract', 'in-place-v2').expect(200);
     const attention = new LocalAttentionItems(config.stateDir);
     for (const [id, title] of [['agent-cleanup', 'Disk cleanup is ready'], ['owner-phone-update', 'Update Instar on your phone']]) {
       expect(attention.raise({ id, title, summary: 'A test observation.', category: 'desktop', priority: 'HIGH', source: 'agent' })).toBe(true);
     }
 
-    const older = await ownerRead().expect(426);
-    expect(older.body).not.toHaveProperty('items');
-    const result = await ownerRead().set('X-Instar-Needs-Contract', 'in-place-v1').expect(200);
+    // needs-you-owner-source-adapters §1: an older client gets schema 1 (426 retired), with every real or unsure row.
+    const older = await ownerRead().expect(200);
+    expect(older.body.schemaVersion).toBe(1);
+    expect(older.body.items.map((item: { title: string }) => item.title)).toEqual(expect.arrayContaining(['Update Instar on your phone']));
+    const result = await ownerRead().set('X-Instar-Needs-Contract', 'in-place-v2').expect(200);
     expect(result.body.schemaVersion).toBe(2);
     expect(result.body.items).toEqual([expect.objectContaining({
       title: 'Update Instar on your phone', ownerAction: 'physical', action: { kind: 'instructions', steps: expect.arrayContaining(['Open Instar again.']) },
@@ -244,10 +253,30 @@ describe('Needs-you in-place action floor — dark runtime', () => {
     await retire().send(ask).expect(403);
     for (let n = 0; n < 2; n++) await retire().set('X-Test-Coordinator', 'test').send(ask).expect(200);
     expect(withdrawals.size).toBe(1);
-    const hidden = await ownerRead().set('X-Instar-Needs-Contract', 'in-place-v1').expect(200);
+    const hidden = await ownerRead().set('X-Instar-Needs-Contract', 'in-place-v2').expect(200);
     expect(hidden.body.items).toEqual([]);
     ask = { ...ask, episode: 'episode-2' };
-    const next = await ownerRead().set('X-Instar-Needs-Contract', 'in-place-v1').expect(200);
+    const next = await ownerRead().set('X-Instar-Needs-Contract', 'in-place-v2').expect(200);
     expect(next.body.items.map((item: { title: string }) => item.title)).toEqual(['Update Instar on your phone']);
+  });
+});
+
+describe('Needs-you read-only replay — production wiring (needs-you-owner-source-adapters §9)', () => {
+  it('is alive with the flag off, bearer only, and leaves the live list ungated', async () => {
+    const { server, config } = await boot();
+    const app = server.getApp();
+    const listener = app.listen(0);
+    closers.push(listener);
+    config.port = (listener.address() as { port: number }).port;
+    const bearer = (q: request.Test) => q.set('Authorization', 'Bearer e2e-token').set('X-Instar-AgentId', 'needs-e2e');
+    expect((await request(app).get('/needs/owner-admission/replay')).status).toBe(401);
+    const r = await bearer(request(app).get('/needs/owner-admission/replay')).expect(200);
+    // Built on the production path whatever the flag says (the provider is wired even with the flag off).
+    expect(r.body).toMatchObject({ replay: true, flagOn: false, principal: 'no-device' });
+    expect(Object.keys(r.body.projections).sort()).toEqual(['today', 'v1', 'v2']);
+    expect(Array.isArray(r.body.rows)).toBe(true);
+    // The live list stays schema 1 and ungated.
+    const live = await bearer(request(app).get('/needs')).set('X-Instar-Needs-Contract', 'in-place-v2').expect(200);
+    expect(live.body.schemaVersion).toBe(1);
   });
 });

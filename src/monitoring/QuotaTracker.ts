@@ -18,6 +18,7 @@ import path from 'node:path';
 import type { QuotaState, JobPriority, JobSchedulerConfig } from '../core/types.js';
 import { SafeFsExecutor } from '../core/SafeFsExecutor.js';
 import { frameworkHasNoUsageSurface } from '../core/frameworkFacts.js';
+import type { AntigravityCliFramework } from '../core/frameworkFacts.js';
 
 /**
  * Live pool-placeability signal for the POOL-AWARE quota throttle. Returned by an
@@ -62,7 +63,7 @@ export interface QuotaTrackerConfig {
   /** How stale (in ms) the quota data can be before we treat it as unknown */
   maxStalenessMs?: number;
   /** Active framework. Codex uses fail-safe missing-data semantics. */
-  framework?: 'claude-code' | 'codex-cli' | 'gemini-cli' | 'pi-cli' | 'grok-build';
+  framework?: 'claude-code' | 'codex-cli' | 'gemini-cli' | 'pi-cli' | 'grok-build' | AntigravityCliFramework;
 }
 
 export class QuotaTracker {

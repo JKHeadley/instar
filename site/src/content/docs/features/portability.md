@@ -7,6 +7,8 @@ Instar started life as Claude Code infrastructure, but the agent's identity, mem
 
 A third runtime, **Gemini CLI**, was added through the apprenticeship program. Each runtime's one-shot judgment path is a dedicated intelligence provider — `CodexCliIntelligenceProvider` for Codex, `GeminiCliIntelligenceProvider` for Gemini — selected by the `buildIntelligenceProvider` factory from the agent's configured framework. See the [Gemini CLI Framework](/features/gemini-cli-framework/) page for the Gemini adapter specifics.
 
+A fourth runtime, **Antigravity CLI** (`agy`), runs on a Google AI subscription. Its conversation continuity across respawns is `AgyTopicSessions`. See the [Antigravity CLI Framework](/features/antigravity-cli-framework/) page.
+
 ## Choosing a framework at setup
 
 ```bash

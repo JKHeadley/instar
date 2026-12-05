@@ -29,13 +29,14 @@ import { PreferenceStore } from '../../src/providers/uxConfirm/PreferenceStore.j
 import { SpawnLedger } from '../../src/threadline/SpawnLedger.js';
 import { witnessFixture } from './graph-witness-fixtures.js';
 import { JobSupervisionStore } from '../../src/scheduler/JobSupervisionStore.js';
+import { EmergencyStopOutcomeStore } from '../../src/messaging/EmergencyStopOutcomeStore.js';
 import { RecoveryAdmission } from '../../src/recovery/RecoveryAdmission.js';
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const SRC = path.join(REPO_ROOT, 'src');
 
-/** The 15 long-lived (process-lifetime) SQLite stores — the registry allowlist. */
-const LONG_LIVED_STORES = [
+/** Stores whose live handles participate in shutdown cleanup. */
+const REGISTERED_STORES = [
   'src/import/HistoryAcquisition.ts',
   'src/import/AcquisitionWorkerLease.ts',
   'src/core/GraphWitnessService.ts',
@@ -60,6 +61,8 @@ const LONG_LIVED_STORES = [
   // the constructor (registerSqliteHandle) and unregisters in close(); process-lifetime.
   'src/memory/ConversationEmbeddingIndex.ts',
   'src/messaging/MessageProcessingLedger.ts',
+  // The per-message handle stays open while the stop receipt is sent.
+  'src/messaging/EmergencyStopOutcomeStore.ts',
   'src/messaging/OutboundDedupStore.ts',
   'src/messaging/pending-relay-store.ts',
   // Native app conversation index (mobile-native-conversations §4.5): registers its handle in
@@ -144,7 +147,7 @@ function walkTs(dir: string, acc: string[] = []): string[] {
 describe('SqliteRegistry wiring — allowlist completeness (static)', () => {
   it('every long-lived store calls registerSqliteHandle', () => {
     const missing: string[] = [];
-    for (const rel of LONG_LIVED_STORES) {
+    for (const rel of REGISTERED_STORES) {
       const src = fs.readFileSync(path.join(REPO_ROOT, rel), 'utf8');
       if (!/registerSqliteHandle\s*\(/.test(src)) missing.push(rel);
     }
@@ -162,18 +165,18 @@ describe('SqliteRegistry wiring — allowlist completeness (static)', () => {
       if (rel === 'src/core/SqliteRegistry.ts') continue;
       const src = fs.readFileSync(abs, 'utf8');
       if (!OPEN_RE.test(src)) continue;
-      const isLongLived = LONG_LIVED_STORES.includes(rel);
+      const isRegistered = REGISTERED_STORES.includes(rel);
       const isTransient = rel in TRANSIENT_SKIP;
-      if (!isLongLived && !isTransient) {
+      if (!isRegistered && !isTransient) {
         unaccounted.push(rel);
       }
-      // A long-lived store that opens a handle MUST register.
-      if (isLongLived && !/registerSqliteHandle\s*\(/.test(src)) {
-        unaccounted.push(`${rel} (long-lived but does not register!)`);
+      // Every store in the registry inventory must register its handle.
+      if (isRegistered && !/registerSqliteHandle\s*\(/.test(src)) {
+        unaccounted.push(`${rel} (listed but does not register!)`);
       }
     }
     // If this fails, a NEW sqlite store was added: either register it (and add
-    // to LONG_LIVED_STORES) or document it in TRANSIENT_SKIP with the reason.
+    // to REGISTERED_STORES) or document it in TRANSIENT_SKIP with the reason.
     expect(unaccounted).toEqual([]);
   });
 });
@@ -193,6 +196,25 @@ describe('SqliteRegistry wiring — registration fires (functional)', () => {
     expect(service.membershipProof(fixture.membership.agentId,1)).toEqual(fixture.membership);service.close();expect(sqliteRegistrySize()).toBe(0);
     const reopened=fixture.open();expect(sqliteRegistrySize()).toBe(1);closeAllSqlite();expect(sqliteRegistrySize()).toBe(0);
     expect(()=>reopened.membershipProof(fixture.membership.agentId,1)).toThrow();reopened.close();expect(sqliteRegistrySize()).toBe(0);
+  });
+
+  it('closes live emergency-stop handles on shutdown and can reopen their records', () => {
+    const record = {
+      key: 'telegram:1:2:3', topicId: 2, messageId: '3', original: '/stop',
+      sessionName: null, sessionId: null, judge: 'fast-path', startedAt: Date.now(),
+    };
+    const store = new EmergencyStopOutcomeStore(tmp);
+    expect(sqliteRegistrySize()).toBe(1);
+    expect(store.reserve(record)).toBe(true);
+    store.close();
+    expect(sqliteRegistrySize()).toBe(0);
+
+    const reopened = new EmergencyStopOutcomeStore(tmp);
+    expect(reopened.get(record.key)).toMatchObject(record);
+    expect(closeAllSqlite()).toBe(1);
+    expect(sqliteRegistrySize()).toBe(0);
+    expect(() => reopened.get(record.key)).toThrow();
+    expect(() => reopened.close()).not.toThrow();
   });
 
   it('StopGateDb registers on construct', () => {

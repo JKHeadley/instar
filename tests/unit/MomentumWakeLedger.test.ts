@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { MomentumWakeLedger, wakeMarkers, EPISODE_WINDOW_MS } from '../../src/core/MomentumWakeLedger.js';
+import { MomentumWakeLedger, wakeMarkers, EPISODE_WINDOW_MS, gateInject } from '../../src/core/MomentumWakeLedger.js';
 
 const wake = (ep: string, id?: string) => `[Project Momentum] nudge [momentum-episode ${ep}]${id ? ` [momentum-wake ${id}]` : ''}`;
 
@@ -55,4 +55,18 @@ describe('receiving-side turn check (§5.3)', () => {
     expect(dropForRunningTurn('idle')).toBe(false);
     expect(dropForRunningTurn('indeterminate')).toBe(false);
   });
+});
+
+it('rechecks authority after the async work-state read and before injection', async () => {
+  let eligible = true;
+  const effects: string[] = [];
+  const result = await gateInject({
+    text: '[momentum-wake deadbeef]',
+    ledger: { check: () => ({ drop: false, why: null }), recordDelivered: () => { effects.push('delivered'); } },
+    workState: async () => { eligible = false; return 'idle'; },
+    beforeInject: () => eligible,
+    inject: () => { effects.push('injected'); },
+  });
+  expect(result).toEqual({ delivered: false, dropped: 'momentum-observation-changed' });
+  expect(effects).toEqual([]);
 });
