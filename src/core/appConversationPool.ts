@@ -461,6 +461,8 @@ export interface DeliverStoredInput {
   event: MessageEvent | MediaMessageEvent;
   ownerName: string;
   memoryPersonId: string | null;
+  /** Wave 3: the server confirmed the sender's device is the owner's (→ AppDispatchInput.ownerConfirmed). */
+  ownerConfirmed?: boolean;
   /** SEC-164 §4.5: a one-line note for the session only (never stored), e.g. that a key was removed. */
   sessionNote?: string;
 }
@@ -490,6 +492,7 @@ export async function dispatchStoredAppMessage(s: AppConversationService, input:
   const dispatchInput = {
     conversationKey: key, alias: input.alias, title: input.title, text: sessionText, messageId: event.messageId, canonicalBody: event.text,
     ownerName: input.ownerName, memoryPersonId: input.memoryPersonId, originVerdict,
+    ...(input.ownerConfirmed === true && !input.memoryPersonId ? { ownerConfirmed: true } : {}),
     ...(originClient ? { originClient } : {}),
     ...(notes.length > 0 ? { notes } : {}),
   };
@@ -617,6 +620,7 @@ async function deliverForwarded(s: AppConversationService, key: string, f: AppFo
   const r = await dispatchStoredAppMessage(s, {
     key, alias, title: conv.title ?? 'Untitled', event: f.event,
     ownerName: forwardSpeakerName(s, f), memoryPersonId: f.memoryPersonId,
+    ...(f.ownerConfirmed ? { ownerConfirmed: true } : {}),
   });
   if (r.outcome !== 'pending') s.appendDelivery(key, f.event.messageId, r.outcome, f.seed);
 }
@@ -675,7 +679,7 @@ export function createAppDrainDeliver(d: AppDrainDeps) {
       if (teamSignatureFailed(svc, f)) { refuseForward(svc, key, f, dmsg.messageId, 'a team event whose signature failed'); return { kind: 'local-delivered' }; }
       if (teamPersonMissing(f)) { refuseForward(svc, key, f, dmsg.messageId, 'a team send with no person'); return { kind: 'local-delivered' }; }
       if (!svc.deps.registry.isAppBound(alias)) svc.deps.registry.bindApp(alias);
-      const r = await dispatchStoredAppMessage(svc, { key, alias, title: conv.title ?? 'Untitled', event: f.event, ownerName: forwardSpeakerName(svc, f), memoryPersonId: f.memoryPersonId });
+      const r = await dispatchStoredAppMessage(svc, { key, alias, title: conv.title ?? 'Untitled', event: f.event, ownerName: forwardSpeakerName(svc, f), memoryPersonId: f.memoryPersonId, ...(f.ownerConfirmed ? { ownerConfirmed: true } : {}) });
       // A refusal here says nothing about an earlier attempt that may have reached a machine:
       // `unknown` yields to its outcome, where a refusal could override it.
       if (r.outcome === 'pending') return { kind: 'scoped-custody', seq: r.seq, custody: r.custody };

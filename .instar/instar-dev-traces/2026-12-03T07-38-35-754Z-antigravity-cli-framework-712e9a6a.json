@@ -1,0 +1,20 @@
+{
+  "version": 2,
+  "slug": "antigravity-cli-framework",
+  "sessionId": "faf16dd6-715b-4f06-a903-ecbbfd125985",
+  "timestamp": "2026-12-03T07:38:35.754Z",
+  "artifactPath": "upgrades/side-effects/antigravity-cli-framework.md",
+  "artifactSha256": "a1d256f9c95ca237d8e44f7bc369632fadbd6f8013a4e61adade73d93e4d86ec",
+  "specPath": "docs/specs/antigravity-ai-pro-lane.md",
+  "coveredFiles": [
+    "src/providers/adapters/antigravity-cli/googleCodeFlow.ts",
+    "tests/unit/antigravity-app-signin-dom.test.ts",
+    "tests/unit/antigravity-google-code-flow.test.ts",
+    "upgrades/side-effects/antigravity-cli-framework.md"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "Completes the live agy sign-in: pins the app sign-in screen to its recorded shape and reads the callback code from the document's navigation entry (the page wipes its address on load), bound to the launch state; proven offline, on loopback through the real helper, and in one live attended sign-in. Same reviewed browser port and delivery path; no new routes or config.",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

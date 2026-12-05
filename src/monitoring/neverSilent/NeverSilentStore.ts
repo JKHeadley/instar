@@ -28,6 +28,8 @@ export interface Obligation {
   state: ObligationState;
   /** A standby line (PresenceProxy) was delivered for this conversation after acceptance (§3.4 waiting notice). */
   standbySeenAt?: number;
+  /** A conversational reply was rejected after acceptance; no withheld content is stored. */
+  replyRejectedAt?: number;
   /** Notice kinds that already covered this obligation. */
   coveredBy: Array<'waiting' | 'status'>;
   incidentId?: string;
@@ -46,6 +48,8 @@ export type SilenceClass =
   | 'message-not-delivered'
   /** Structural only (never a judge answer): the message is held for the other machine that runs the conversation. */
   | 'waiting-for-machine'
+  /** Structural receipt fact, never a model judgment or an engine-recovery trigger. */
+  | 'outbound-review'
   | 'other'
   | 'undetermined';
 
@@ -239,6 +243,29 @@ export class NeverSilentStore {
   }
 
   /**
+   * An explicit reply was not sent. An earlier acknowledgment must not hide that
+   * later delivery failure. Keep the latest real inbound id, never invent a user
+   * message or resurrect an operator release. Repeated rejections do not reset
+   * either the grace period or notice coverage.
+   */
+  recordRejectedReply(platform: ConversationPlatform, conversationKey: string, deadlineMs: number): Obligation | null {
+    const row = [...this.data.obligations].reverse().find(o => o.platform === platform && o.conversationKey === conversationKey);
+    if (!row || row.state === 'released') return null;
+    if ((row.state === 'pending' || row.state === 'told-pending') && row.replyRejectedAt !== undefined) return row;
+    row.replyRejectedAt = this.now();
+    row.deadlineAt = row.replyRejectedAt + deadlineMs;
+    if (row.state === 'answered') {
+      row.state = 'pending';
+      row.coveredBy = [];
+      delete row.closedAt;
+      delete row.closedReason;
+      delete row.standbySeenAt;
+    }
+    this.flush();
+    return row;
+  }
+
+  /**
    * A substantive agent reply was delivered in the conversation: it answers every open
    * obligation accepted before it (§3.1 honest limit — "answered" means a reply went out
    * after the message, not that it addressed every point).
@@ -253,6 +280,7 @@ export class NeverSilentStore {
       o.state = 'answered';
       o.closedAt = at;
       o.closedReason = 'reply-delivered';
+      delete o.replyRejectedAt;
       o.text = null;
       closed.push(o);
     }

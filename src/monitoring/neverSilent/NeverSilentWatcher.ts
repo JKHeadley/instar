@@ -255,6 +255,18 @@ export class NeverSilentWatcher {
       sessionName: session?.tmuxSession ?? null, framework: session?.framework ?? null, accountId: session?.accountId ?? null,
     });
 
+    // A rejection is a receipt fact, not an inference about the engine. Never
+    // replay the withheld text or swap accounts to get around its authority.
+    if (open.at(-1)?.replyRejectedAt !== undefined) {
+      if (incident.silenceClass !== 'outbound-review') this.d.store.updateIncident(incident.id, {
+        silenceClass: 'outbound-review', confidence: 1, judgeRoute: 'structural',
+        evidence: 'An outbound reply was rejected; no later reply delivery was recorded.', action: 'tell',
+      });
+      await this.sendStatus(platform, key, incident, open, {
+        silenceClass: 'outbound-review', action: 'tell', outcome: null, target: null,
+      });
+      return;
+    }
     const { verdict, revision } = await this.judgeSafely(incident, session, open, cfg);
     if (!this.sameLegacySnapshot(platform, key, open)) return;
     let decision: { action: NeverSilentAction; reason: string; target?: string } = { action: 'tell', reason: 'no verdict' };
@@ -352,8 +364,8 @@ export class NeverSilentWatcher {
     // re-judged — but never sooner than the backoff allows, whatever changed on screen.
     const n = incident.judgeCount ?? 0;
     const wait = n === 0 ? 0 : Math.min(JUDGE_BACKOFF_BASE_MS * 2 ** (n - 1), JUDGE_BACKOFF_MAX_MS);
-    const inBackoff = !!incident.silenceClass && incident.lastJudgedAt !== undefined && this.now() - incident.lastJudgedAt < wait;
-    if (inBackoff || (incident.evidenceRevision === revision && incident.silenceClass && incident.silenceClass !== 'working-slow')) {
+    const inBackoff = incident.silenceClass !== 'outbound-review' && !!incident.silenceClass && incident.lastJudgedAt !== undefined && this.now() - incident.lastJudgedAt < wait;
+    if (inBackoff || (incident.evidenceRevision === revision && incident.silenceClass && incident.silenceClass !== 'working-slow' && incident.silenceClass !== 'outbound-review')) {
       return { revision: incident.evidenceRevision ?? revision, v: {
         silenceClass: incident.silenceClass!, confidence: incident.confidence ?? 0, route: incident.judgeRoute ?? 'cached',
         evidence: incident.evidence ?? '', truncated: incident.cachedVerdict?.truncated ?? false,

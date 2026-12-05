@@ -1,0 +1,33 @@
+{
+  "version": 2,
+  "slug": "needs-you-adapter-c",
+  "sessionId": "4a185ee6-b459-4a48-a815-4774c11c3fa3",
+  "timestamp": "2026-11-30T16:16:56.851Z",
+  "artifactPath": "upgrades/side-effects/needs-you-adapter-c.md",
+  "artifactSha256": "af9b665589bb280d69090c4ae8e9144200113e6f8b1e05b1b16ac779311e2169",
+  "specPath": "docs/specs/needs-you-owner-source-adapters.md",
+  "coveredFiles": [
+    ".instar/instar-dev-decisions/2026-11-30T16-16-45-346Z-needs-you-adapter-c.json",
+    ".instar/instar-dev-traces/orphan-deferral-overrides.jsonl",
+    "dashboard/console/accounts-model.js",
+    "dashboard/console/needs-actions.js",
+    "dashboard/console/needs-model.js",
+    "dashboard/console/needs-strip.js",
+    "docs/specs/images/needs-you-adapter-c-strip-after-1280.png",
+    "docs/specs/images/needs-you-adapter-c-strip-after-390.png",
+    "docs/specs/images/needs-you-adapter-c-strip-before-1280.png",
+    "docs/specs/images/needs-you-adapter-c-strip-before-390.png",
+    "src/server/needsRoutes.ts",
+    "src/server/ownerNeedsSources.ts",
+    "src/server/routes.ts",
+    "tests/integration/subscription-relogin-routes.test.ts",
+    "tests/unit/needs-adapter-c.test.ts",
+    "upgrades/next/needs-you-adapter-c.md",
+    "upgrades/side-effects/needs-you-adapter-c.md"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "Whole-change trace for Needs-you piece 4 (adapter c) after five Codex rounds (rounds 4 and 5 concur) and the picture review; phone-confirmation admission held on a recorded design question",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

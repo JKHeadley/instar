@@ -1,0 +1,3 @@
+I1201 20:59:07.823480       1 server.go:3583] GetConversationDetail: found conversation 94dcc551-6701-48f8-8dc9-64bbc1e30f8b (active=false)
+I1201 20:59:07.835941     293 conversation_manager.go:1283] Streaming conversation 94dcc551-6701-48f8-8dc9-64bbc1e30f8b
+I1201 20:59:07.839220     293 server.go:3583] GetConversationDetail: found conversation 94dcc551-6701-48f8-8dc9-64bbc1e30f8b (active=false)

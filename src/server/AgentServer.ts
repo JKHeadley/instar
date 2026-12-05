@@ -382,7 +382,7 @@ import { evaluateCorrectionInstanceFix } from '../monitoring/CorrectionInstanceF
 import { BenchmarkDivergenceAnalyzer } from '../monitoring/BenchmarkDivergenceAnalyzer.js';
 import { isPeerUrlAllowedForCredentials , type PeerEndpointKind } from './peerUrlGuard.js';
 import { RoutingPriceAuthority } from '../core/routingPriceAuthority.js';
-import { MeteredSpendLedger } from '../core/MeteredSpendLedger.js';
+import { MeteredSpendLedger, setActiveMeteredSpendLedger } from '../core/MeteredSpendLedger.js';
 import { RoutingSpendCapsStore } from '../core/RoutingSpendCapsStore.js';
 import { MeteredSpendGate } from '../core/MeteredSpendGate.js';
 import { RenderedPlanStore } from '../core/RenderedPlanStore.js';
@@ -475,7 +475,7 @@ import { LlmRateGate } from '../monitoring/LlmRateGate.js';
 import { DegradationReporter } from '../monitoring/DegradationReporter.js';
 import { PlatformMediaForSession, getPlatformMediaForSession, setPlatformMediaForSession } from '../core/platformMediaForSession.js';
 import { telegramDownloadDirs } from './forwardedInboundMedia.js';
-import { CapabilityRegistryReceiver } from '../core/CapabilityRegistry.js';
+import { CapabilityRegistryReceiver, setActiveCapabilityRegistryReceiver } from '../core/CapabilityRegistry.js';
 import { sendMentorVisibleEcho, type MentorVisibleEchoOptions } from '../core/MentorVisibleEcho.js';
 import { registerBurnDetectionSubscriber } from '../monitoring/BurnDetectionSubscriber.js';
 import { NativeModuleHealer } from '../memory/NativeModuleHealer.js';
@@ -493,6 +493,7 @@ import { readAcceptedFallbacks, scopeAcceptedFallbacks } from '../monitoring/gua
 import { GuardRegistry } from '../monitoring/GuardRegistry.js';
 import { DEV_GATED_FEATURES } from '../core/devGatedFeatures.js';
 import { topicRef } from '../messaging/shared/topicRef.js';
+import { buildStopCheckJevFirst } from '../core/JevFirstStopCheck.js';
 
 export function readMentorConfigFromDisk(
   stateDir: string | undefined,
@@ -1960,6 +1961,8 @@ export class AgentServer {
     oidcEnrolledRepos?: Array<{ owner: string; repo: string }>;
     /** UnjustifiedStopGate authority (PR3 — context-death spec). */
     unjustifiedStopGate?: import('../core/UnjustifiedStopGate.js').UnjustifiedStopGate;
+    /** CMT-2538 Jev-first stop-check shadow (dev-gated; never changes a stop decision). */
+    stopCheckJevFirst?: { gateway: import('../core/JevFirstDecision.js').JevFirstDecision; getPoint: () => import('../core/JevFirstDecision.js').JevPoint };
     /** Stop-gate SQLite persistence (PR3). */
     stopGateDb?: import('../core/StopGateDb.js').StopGateDb;
     /** notify-on-stop Layer B — surfaces genuinely-stuck unattended stops. */
@@ -3808,6 +3811,7 @@ export class AgentServer {
                 }
               },
             });
+            setActiveMeteredSpendLedger(this.meteredSpendLedger);
             this.routingSpendCapsStore = new RoutingSpendCapsStore({
               stateDir: options.config.stateDir,
               // The RESERVED cap-gate probe door is a known keyRef/door so the
@@ -3906,6 +3910,7 @@ export class AgentServer {
             // and no metered admission is possible anywhere.
             console.error('[instar] routing-spend MONEY layer init FAILED (fail-closed — money routes 503):', err);
             this.meteredSpendLedger = null;
+            setActiveMeteredSpendLedger(null);
             this.routingSpendCapsStore = null;
             this.meteredSpendGate = null;
             this.spendPlanStore = null;
@@ -5822,6 +5827,9 @@ export class AgentServer {
           maxConcurrent: cfg.maxConcurrent,
           queueTtlMs: cfg.queueTtlMs,
           generalObservation: cfg.generalObservation !== false,
+          // CMT-2205: while the check blocks nothing, observe a deterministic quarter of
+          // turns instead of every one (it was ~155M input tokens a week in dry run).
+          generalObservationSampleRate: typeof cfg.generalObservationSampleRate === 'number' ? cfg.generalObservationSampleRate : 0.25,
           recorder,
           admissionQueue,
           bootId: randomUUID(),
@@ -6929,7 +6937,7 @@ export class AgentServer {
       windowLifecycleNow: options.windowLifecycleNow,
       windowRunLivenessAuthority,
       windowRunCadenceExecutor,
-      capabilityRegistry: new CapabilityRegistryReceiver(),
+      capabilityRegistry: (() => { const r = new CapabilityRegistryReceiver(); setActiveCapabilityRegistryReceiver(r); return r; })(),
       config: options.config,
       sessionManager: options.sessionManager,
       terminateSessionAuthority: options.terminateSessionAuthority,
@@ -7117,6 +7125,8 @@ export class AgentServer {
       sharedStateLedger: options.sharedStateLedger ?? null,
       ledgerSessionRegistry: options.ledgerSessionRegistry ?? null,
       unjustifiedStopGate: options.unjustifiedStopGate ?? null,
+      // CMT-2538: built here, not in startServer (which sits at tsc's TS2563 limit).
+      stopCheckJevFirst: options.stopCheckJevFirst ?? (options.unjustifiedStopGate ? stopCheckJevFirstFor(options) : null),
       stopGateDb: options.stopGateDb ?? null,
       stopNotifier: options.stopNotifier ?? null,
       initiativeTracker: options.initiativeTracker ?? null,
@@ -12458,4 +12468,24 @@ export class AgentServer {
   getModelTierSwap(): ModelSwapService | null {
     return this.modelTierSwap;
   }
+}
+
+/**
+ * CMT-2538 — the production Jev-first stop-check shadow, from the options the
+ * server already holds (config, live config, provenance log). Dev-gated and
+ * clamped to shadow inside the factory; the stop route never awaits it.
+ */
+function stopCheckJevFirstFor(options: {
+  config: { stateDir: string; developmentAgent?: boolean; secrets?: { forceFileKey?: boolean } };
+  liveConfig?: { get?<T>(path: string, def: T): T };
+  judgmentProvenance?: import('../core/JudgmentProvenanceLog.js').JudgmentProvenanceLog;
+}): ReturnType<typeof buildStopCheckJevFirst> {
+  return buildStopCheckJevFirst({
+    stateDir: options.config.stateDir,
+    forceFileKey: options.config.secrets?.forceFileKey,
+    developmentAgent: options.config.developmentAgent,
+    readConfig: () => options.liveConfig?.get?.('intelligence.jevFirstStopCheck', undefined as never)
+      ?? (options.config as { intelligence?: { jevFirstStopCheck?: { enabled?: boolean; stage?: 'off' | 'shadow' | 'live' } } }).intelligence?.jevFirstStopCheck,
+    provenance: () => options.judgmentProvenance ?? null,
+  });
 }

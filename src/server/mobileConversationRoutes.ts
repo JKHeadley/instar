@@ -1133,10 +1133,14 @@ export function createMobileConversationRouter(deps: MobileConversationRouteDeps
     };
 
     const memoryPersonId = sender && sender.role !== 'owner' ? sender.userId : null;
+    // Wave 3 (D47 parity): the authenticated device's person is the owner ⇒ an Antigravity
+    // session for this message may take the owner session lane. An unbound or unknown device
+    // (no resolved person), a team member or an MSP user is not confirmed.
+    const ownerConfirmed = !!sender && isOwnerPerson(sender);
     // A team member's stop ends their own conversation only, here or on the machine that owns it.
     const stopScope = sender?.role === 'team' ? 'conversation' : undefined;
     const router = s.poolRouter();
-    const forwardOf = (urgent?: AppUrgent) => buildAppForward({ event: msg, seed, ownerName: sender?.name ?? null, memoryPersonId, ...(urgent ? { urgent } : {}), ...(stopScope ? { stopScope } : {}) });
+    const forwardOf = (urgent?: AppUrgent) => buildAppForward({ event: msg, seed, ownerName: sender?.name ?? null, memoryPersonId, ...(ownerConfirmed ? { ownerConfirmed: true as const } : {}), ...(urgent ? { urgent } : {}), ...(stopScope ? { stopScope } : {}) });
     const envelope = { via: 'mobile-device' as const, deviceId, eventId };
     const recordKey = `app:${key}`;
     /** A stop or pause goes to the conversation's current owner (app-conversations-in-the-pool §2.4). True: it ran here. */
@@ -1254,7 +1258,7 @@ export function createMobileConversationRouter(deps: MobileConversationRouteDeps
     let originVerdict: OriginVerdict = 'unknown';
     try {
       const credTeam = credRemovedKinds.length > 0 && (sender?.role === 'owner' || sender?.role === 'team' || !sender);
-      const r = await dispatchStoredAppMessage(s, { key, alias, title: conv.title ?? 'Untitled', event: msg, ownerName: sender?.name ?? s.ownerName(), memoryPersonId,
+      const r = await dispatchStoredAppMessage(s, { key, alias, title: conv.title ?? 'Untitled', event: msg, ownerName: sender?.name ?? s.ownerName(), memoryPersonId, ...(ownerConfirmed ? { ownerConfirmed: true } : {}),
         ...(credRemovedKinds.length > 0 ? { sessionNote: sessionRemovedKeyNote(credTeam && !!deps.credentialNotice) } : {}) });
       // SEC-164 §4.5: the person who pasted the key gets one fixed notice in the same conversation.
       if (credTeam && deps.credentialNotice) {

@@ -21,6 +21,8 @@ export interface AppForwardPayload<Event extends AppForwardEvent = AppForwardEve
   seed: string;
   ownerName: string | null;
   memoryPersonId: string | null;
+  /** Kept only for a confirmed owner event when the forward names no scoped sender. */
+  ownerConfirmed?: true;
   urgent?: AppUrgent;
   /** A team sender always scopes a stop to their own conversation. */
   stopScope?: 'conversation';
@@ -41,6 +43,7 @@ export function parseAppForward<Event extends AppForwardEvent = AppForwardEvent>
     kind: 'app-forward', event: p.event as Event, seed: p.seed,
     ownerName: typeof p.ownerName === 'string' ? p.ownerName : null,
     memoryPersonId: typeof p.memoryPersonId === 'string' ? p.memoryPersonId : null,
+    ...(p.ownerConfirmed === true && typeof p.memoryPersonId !== 'string' && ev.senderRole !== 'team' && ev.senderRole !== 'msp' ? { ownerConfirmed: true as const } : {}),
     ...(p.urgent === 'stop' || p.urgent === 'pause' ? { urgent: p.urgent } : {}),
     ...(p.stopScope === 'conversation' || ev.senderRole === 'team' ? { stopScope: 'conversation' as const } : {}),
   };

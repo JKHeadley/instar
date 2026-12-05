@@ -99,7 +99,9 @@ function mkFixture(framework: IntelligenceFramework): Fixture {
     return { home, sessionId, expectedPath: file, projectDir, transcriptResolution: 'supported', cleanup: () => fs.rmSync(home, { recursive: true, force: true }) };
   }
 
-  if (framework === 'pi-cli' || framework === 'grok-build') {
+  if (framework === 'pi-cli' || framework === 'grok-build' || framework === 'antigravity-cli') {
+    // antigravity-cli: no transcript file is mapped (resolveFrameworkTranscriptPath
+    // returns '' for it); same decoy assertion as pi/grok.
     // No transcript layout is mapped for these yet (grok's is a declared
     // unknown in the spec). The fixture is a home with a DECOY file laid out
     // in another framework's shape, so the assertion below proves the

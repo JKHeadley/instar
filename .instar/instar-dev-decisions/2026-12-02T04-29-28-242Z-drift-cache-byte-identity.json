@@ -1,0 +1,23 @@
+{
+  "ts": "2026-12-02T04:29:28.242Z",
+  "slug": "drift-cache-byte-identity",
+  "headCommit": "6c0559efc91ce0799940198ee611b4f175ccd106",
+  "suggestedTier": 1,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 1,
+  "loc": 35,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/core/ProjectDriftCheckerCache.ts"
+    ],
+    "addedLines": 23,
+    "deletedLines": 12
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "blocked"
+}
