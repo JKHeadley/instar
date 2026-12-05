@@ -34204,6 +34204,10 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
           firstName: fromFirstName,
           messageThreadId: topicId,
           viaLifeline: !trust,
+          ...(!trust && ingressDecision.verified && !senderUntrusted && stopDestinationMatches
+            && req.body.sourceChatType !== 'private' && senderIsBot !== true
+            && senderChatId == null && senderBotId == null
+            ? { verifiedTelegramForumChatId: sourceChatId } : {}),
           // Only the verified lifeline's native platform receipt can identify a confirmation.
           ...(!trust && ingressDecision.verified && !senderUntrusted
             && Number.isSafeInteger(req.body.replyToMessageId) && req.body.replyToMessageId > 0

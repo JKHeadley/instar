@@ -35,6 +35,8 @@ export interface PendingInjectRecord {
   initialMessage: string;
   /** Telegram topic the message belongs to, when known. */
   telegramTopicId?: number;
+  /** Persisted session incarnation the Telegram bootstrap was prepared for. */
+  telegramSessionId?: string;
   /** Canonical durable delivery-ledger identity, including non-Telegram channels. */
   conversationId?: number;
   /** ISO timestamp the record was written (spawn time). */
@@ -116,6 +118,7 @@ export class PendingInjectStore {
         tmuxSession: entry.tmuxSession,
         initialMessage: entry.initialMessage,
         ...(entry.telegramTopicId !== undefined ? { telegramTopicId: entry.telegramTopicId } : {}),
+        ...(entry.telegramSessionId ? { telegramSessionId: entry.telegramSessionId } : {}),
         ...(entry.conversationId !== undefined ? { conversationId: entry.conversationId } : {}),
         createdAt: entry.createdAt ?? new Date().toISOString(),
         ...(entry.deliveryId ? { deliveryId: entry.deliveryId } : {}),

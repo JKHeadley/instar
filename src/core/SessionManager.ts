@@ -1357,6 +1357,25 @@ export class SessionManager extends EventEmitter {
     /** Finds the Slack channel of a session started before places were recorded. */
     slackChannelForSession?: (sessionName: string) => string | null;
   };
+  private telegramPrivacyLaunch?: {
+    placeKey: (topicId: number) => string | null;
+    refresh: (topicId: number, placeKey: string) => Promise<void>;
+    announceLimited: (topicId: number, sessionId: string) => Promise<void>;
+  };
+
+  setTelegramPrivacyLaunch(hooks: NonNullable<SessionManager['telegramPrivacyLaunch']>): void {
+    this.telegramPrivacyLaunch = hooks;
+  }
+
+  async refreshTelegramPrivacyForLaunch(topicId: number): Promise<string | null> {
+    const hooks = this.telegramPrivacyLaunch;
+    if (!hooks || !this.memoryPrivacyWiring?.privacy.enabled) return null;
+    const placeKey = hooks.placeKey(topicId);
+    if (!placeKey) throw new MemoryPrivacyUnavailableError('unconfigured Telegram forum');
+    await hooks.refresh(topicId, placeKey);
+    return placeKey;
+  }
+
   private readonly conversationLocks = new Map<string, Promise<void>>();
   /** Forgets a conversation's resume binding. Wired at boot, where the binding store lives. */
   conversationResumeDropper: ((ref: string) => void) | null = null;
@@ -9556,7 +9575,7 @@ rm()  { "${shimRunner}" rm  "$@"; }
     return this.withConversationLock(ref, () => this.spawnInteractiveSessionUnlocked(...args));
   }
 
-  async spawnInteractiveSessionUnlocked(initialMessage?: string, name?: string, options?: { conversationLockHeld?: boolean; shapedForAudience?: string; reshapeForAudience?: (kind: string, message: string) => string; telegramTopicId?: number; slackChannelId?: string; slackThreadTs?: string; resumeSessionId?: string; framework?: IntelligenceFramework; codexLocalProvider?: 'ollama' | 'lmstudio'; defaultModel?: string; /** D47: the server confirmed this is the owner's bound topic session, started/resumed by an inbound OWNER message (only then lane 'session'). */ agyOwnerInbound?: boolean; /** D106: this spawn replays held messages (a re-wall keeps them held, never re-holds). */ agyReplay?: boolean;
+  async spawnInteractiveSessionUnlocked(initialMessage?: string, name?: string, options?: { conversationLockHeld?: boolean; telegramPrivacyChecked?: boolean; shapedForAudience?: string; reshapeForAudience?: (kind: string, message: string) => string; telegramTopicId?: number; slackChannelId?: string; slackThreadTs?: string; resumeSessionId?: string; framework?: IntelligenceFramework; codexLocalProvider?: 'ollama' | 'lmstudio'; defaultModel?: string; /** D47: the server confirmed this is the owner's bound topic session, started/resumed by an inbound OWNER message (only then lane 'session'). */ agyOwnerInbound?: boolean; /** D106: this spawn replays held messages (a re-wall keeps them held, never re-holds). */ agyReplay?: boolean;
     /** durable-conversation-identity §7: the authenticated bootstrap
      *  conversation ids this session may open durable state on (a Slack spawn
      *  passes its minted conversation id). Falls back to [telegramTopicId]. */
@@ -9640,6 +9659,15 @@ rm()  { "${shimRunner}" rm  "$@"; }
         withSyncOp(() => execFileSync(this.config.tmuxPath, ['kill-session', '-t', `=${tmuxSession}`], { stdio: 'ignore', timeout: 5000 }));
       } catch { /* @silent-fallback-ok — already gone */ }
     }
+    // Resolve and recheck before reusing a same-name session or planning a new one.
+    const topicId = options?.telegramTopicId;
+    if (topicId !== undefined && !options?.memoryPlace && !options?.telegramPrivacyChecked) {
+      const forumKey = this.telegramPrivacyLaunch?.placeKey(topicId);
+      if (!options?.memoryPlaceKey || options.memoryPlaceKey === forumKey) {
+        const memoryPlaceKey = await this.refreshTelegramPrivacyForLaunch(topicId);
+        if (memoryPlaceKey) options = { ...options, memoryPlaceKey };
+      }
+    }
     // Memory privacy: a same-name session is reused only if it serves this audience.
     if (this.memoryPrivacyWiring?.privacy.enabled && this.tmuxSessionExists(tmuxSession)) {
       const wiring = this.memoryPrivacyWiring;
@@ -9657,6 +9685,12 @@ rm()  { "${shimRunner}" rm  "$@"; }
       // instar-composed bootstrap content (F7) — mark it first-party so the
       // InputGuard doesn't flag instar's own boot template as an injection.
       if (initialMessage) {
+        const reused = this.listRunningSessions().find(session => session.tmuxSession === tmuxSession);
+        if (topicId !== undefined && this.memoryPrivacyWiring?.privacy.enabled) {
+          this.assertTelegramBootstrapAudience(reused, tmuxSession, topicId, {
+            telegramTopicId: topicId, memoryPlaceKey: options?.memoryPlaceKey, memoryPlace: options?.memoryPlace,
+          });
+        }
         const conversationId = options?.bootstrapConversationIds?.[0];
         if (options?.awaitInitialInjection) {
           await this.injectBootstrap(tmuxSession, initialMessage, conversationId, { wait: true });
@@ -9862,18 +9896,28 @@ rm()  { "${shimRunner}" rm  "$@"; }
 
     // Memory privacy: decide the audience before anything else, and drop a resume
     // whose transcript was read by a different audience.
-    const memoryPlan = this.planMemorySession(framework, tmuxSession, {
+    const memoryPlaceInput = {
       telegramTopicId: options?.telegramTopicId,
       slackChannelId: options?.slackChannelId,
       memoryPlaceKey: options?.memoryPlaceKey,
       memoryPlace: options?.memoryPlace,
-    });
+    };
+    const memoryPlan = this.planMemorySession(framework, tmuxSession, memoryPlaceInput);
+    const telegramAudienceStillCurrent = (): boolean => {
+      const wiring = this.memoryPrivacyWiring;
+      if (!memoryPlan || !wiring || memoryPlaceInput.telegramTopicId === undefined) return true;
+      const current = wiring.privacy.audienceFor(wiring.privacy.placeFor(memoryPlaceInput, wiring.telegramGroupKey()));
+      return audienceKey(current) === audienceKey(memoryPlan.audience);
+    };
     // A caller that shaped its message for one audience gets it reshaped if a grant changed that.
     const actualAudience = memoryPlan?.audience.kind ?? 'open';
     if (initialMessage && options?.reshapeForAudience && options.shapedForAudience !== undefined && options.shapedForAudience !== actualAudience) {
-      initialMessage = options.reshapeForAudience(actualAudience, initialMessage);
+      effectiveInitialMessage = options.reshapeForAudience(actualAudience, effectiveInitialMessage ?? initialMessage);
     }
-    if (memoryPlan?.dropResume && options?.resumeSessionId) {
+    // Without per-transcript proof, a limited Telegram launch starts a fresh
+    // engine conversation. The topic bootstrap still carries its conversation.
+    const scopedTelegram = memoryPlaceInput.telegramTopicId !== undefined && !!memoryPlan?.scopeDir;
+    if ((memoryPlan?.dropResume || scopedTelegram) && options?.resumeSessionId) {
       options = { ...options, resumeSessionId: undefined };
     }
 
@@ -10336,6 +10380,7 @@ rm()  { "${shimRunner}" rm  "$@"; }
         console.log(`[SessionManager] Spawning interactive session "${tmuxSession}" (framework: ${framework})`);
       }
 
+      if (!telegramAudienceStillCurrent()) throw new MemoryPrivacyUnavailableError('Telegram privacy changed during startup');
       this.runBoundedNewSession(tmuxArgs, tmuxSession, interactiveSessionId);
       interactiveTmuxCreated = true;
       this.retainFailedExitStatus(tmuxSession);
@@ -10422,6 +10467,8 @@ rm()  { "${shimRunner}" rm  "$@"; }
     // Fresh sessions also get a generous timeout (90s) to handle slow API auth,
     // large CLAUDE.md loading, and session-start hook execution.
     const readyTimeout = options?.resumeSessionId ? 120_000 : 90_000;
+    // Write the durable pending injection before trying to deliver a notice that
+    // can wait on Telegram. A service restart must not lose the user's message.
     if (effectiveInitialMessage) {
       // DURABILITY (finding 8d300555): the inject below happens after an async
       // readiness wait — codex can take tens of seconds to boot, and a server
@@ -10436,16 +10483,35 @@ rm()  { "${shimRunner}" rm  "$@"; }
         // Stage-B first-message match compares like with like.
         initialMessage: sanitizeTypedText(effectiveInitialMessage),
         telegramTopicId: options?.telegramTopicId,
+        ...(session.telegramTopicId !== undefined ? { telegramSessionId: session.id } : {}),
         conversationId: options?.bootstrapConversationIds?.[0] ?? options?.telegramTopicId,
         // Only a genuinely fresh Codex spawn may use the narrow offset-zero
         // bootstrap lane. Resume/recovery records and records written by old
         // binaries remain fail-closed even if session state is incomplete.
         freshPreRolloutBootstrap: framework === 'codex-cli' && !options?.resumeSessionId,
       });
+    }
+    if (session.memoryScopeDir && session.telegramTopicId !== undefined) {
+      try {
+        await this.telegramPrivacyLaunch?.announceLimited(session.telegramTopicId, session.id);
+      } catch (err) {
+        // @silent-fallback-ok — a delivery failure cannot roll back the already running session.
+        console.warn('[memory-privacy] limited-session notice failed', err instanceof Error ? err.name : 'unknown error');
+      }
+    }
+    if (!telegramAudienceStillCurrent()) {
+      await this.retireMemorySession(session);
+      throw new MemoryPrivacyUnavailableError('Telegram privacy changed before the initial message');
+    }
+    if (effectiveInitialMessage) {
+      const assertBootstrapAudience = memoryPlan && memoryPlaceInput.telegramTopicId !== undefined
+        ? () => this.assertTelegramBootstrapAudience(session, tmuxSession, memoryPlaceInput.telegramTopicId!, memoryPlaceInput)
+        : undefined;
+      const injectOptions = assertBootstrapAudience ? { ...options, assertBootstrapAudience } : options;
       const injection = this.handleReadyAndInject(tmuxSession, name, effectiveInitialMessage, readyTimeout,
         framework === CODEX_CLI_FRAMEWORK && pinnedAccount && options?.resumeSessionId
-          ? { ...options, strictCodexResume: true }
-          : options);
+          ? { ...injectOptions, strictCodexResume: true }
+          : injectOptions);
       if (options?.awaitInitialInjection) {
         await injection;
       } else injection.catch((err) => {
@@ -10508,9 +10574,11 @@ rm()  { "${shimRunner}" rm  "$@"; }
       framework?: IntelligenceFramework; cwd?: string; defaultModel?: string; thinkingMode?: import('./topicProfileValidation.js').ThinkingMode; effort?: import('./topicProfileValidation.js').EffortLevel; configHome?: string; subscriptionAccountId?: string;
       /** An automatic account move must not discard its saved conversation. */
       strictCodexResume?: boolean;
+      assertBootstrapAudience?: () => void;
     },
   ): Promise<void> {
     const ready = await this.waitForClaudeReadyWithRetry(tmuxSession, readyTimeout);
+    options?.assertBootstrapAudience?.();
     if (ready) {
       const stabilizationMs = options?.resumeSessionId ? 5000 : 1000;
       await new Promise(r => setTimeout(r, stabilizationMs));
@@ -10520,6 +10588,7 @@ rm()  { "${shimRunner}" rm  "$@"; }
       // through ready-and-inject — cold spawns, moved-topic respawns, and the
       // pending-inject boot recovery — so the InputGuard never flags instar's
       // own boot template as a suspected prompt injection (audit F7).
+      options?.assertBootstrapAudience?.();
       await this.injectBootstrap(tmuxSession, initialMessage,
         options?.bootstrapConversationIds?.[0] ?? options?.telegramTopicId,
         { wait: options?.awaitInitialInjection === true, onHandedOff: () => this.pendingInjects.clear(tmuxSession) });
@@ -10668,6 +10737,7 @@ rm()  { "${shimRunner}" rm  "$@"; }
       console.error(`[SessionManager] Session not ready in "${tmuxSession}" — message NOT injected. Session may need manual intervention.`);
       console.log(`[SessionManager] Session "${tmuxSession}" still alive — attempting injection anyway`);
       // Same instar-composed bootstrap as the ready path above — first-party (F7).
+      options?.assertBootstrapAudience?.();
       await this.injectBootstrap(tmuxSession, initialMessage,
         options?.bootstrapConversationIds?.[0] ?? options?.telegramTopicId,
         { wait: options?.awaitInitialInjection === true, onHandedOff: () => this.pendingInjects.clear(tmuxSession) });
@@ -10696,6 +10766,20 @@ rm()  { "${shimRunner}" rm  "$@"; }
     });
   }
 
+  private assertTelegramBootstrapAudience(
+    session: Session | null | undefined, tmuxSession: string, topicId: number, input: SessionPlaceInput,
+  ): void {
+    const wiring = this.memoryPrivacyWiring;
+    if (!wiring?.privacy.enabled) return;
+    const live = this.state.findSessionByTmux(tmuxSession);
+    const forum = this.telegramPrivacyLaunch?.placeKey(topicId);
+    const expected = audienceKey(wiring.privacy.audienceFor(wiring.privacy.placeFor(input, forum ?? wiring.telegramGroupKey())));
+    if (!session || live?.id !== session.id || live.status !== 'running' || live.telegramTopicId !== topicId
+      || (live.memoryAudience ?? 'open') !== expected) {
+      throw new MemoryPrivacyUnavailableError('Telegram privacy changed before initial injection');
+    }
+  }
+
   /**
    * Boot-time recovery for injects orphaned by a server restart (finding
    * 8d300555). Sweeps the durable pending-inject records: a still-alive
@@ -10714,8 +10798,22 @@ rm()  { "${shimRunner}" rm  "$@"; }
         // Reuse the normal readiness machinery; no resume options — the target
         // session is already running, we only need ready + inject. The inject
         // path clears the record on success.
+        const topicId = record.telegramTopicId;
+        let assertBootstrapAudience: (() => void) | undefined;
+        if (topicId !== undefined && this.memoryPrivacyWiring?.privacy.enabled) {
+          const saved = record.telegramSessionId ? this.state.getSession(record.telegramSessionId) : null;
+          const forum = await this.refreshTelegramPrivacyForLaunch(topicId);
+          const input = saved?.memoryPlaceInput ?? { telegramTopicId: topicId };
+          if (!forum || (input.memoryPlaceKey && input.memoryPlaceKey !== forum && !input.memoryPlace)) {
+            throw new MemoryPrivacyUnavailableError('Telegram forum could not be verified for recovery');
+          }
+          const currentInput = { ...input, memoryPlaceKey: forum };
+          assertBootstrapAudience = () => this.assertTelegramBootstrapAudience(saved, record.tmuxSession, topicId, currentInput);
+          assertBootstrapAudience();
+        }
         await this.handleReadyAndInject(record.tmuxSession, undefined, record.initialMessage, 90_000, {
-          telegramTopicId: record.telegramTopicId,
+          telegramTopicId: topicId,
+          assertBootstrapAudience,
           bootstrapConversationIds: record.conversationId !== undefined ? [record.conversationId] : undefined,
         });
       },
