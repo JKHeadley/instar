@@ -36,6 +36,31 @@ const REQUIRED_SECTIONS = [
 let errors = [];
 let warnings = [];
 
+// ── Paperwork mode (scripts/lib/paperwork-mode.mjs) ───────────────────
+// One switch, OFF by default: with INSTAR_PAPERWORK_MODE=warn (or
+// ~/.instar/paperwork-mode containing "warn") the PAPERWORK checks below
+// (sections 1, 2, 3b, 3c, 5) warn and append an owed record instead of
+// refusing. Engineering checks keep refusing either way. Loaded dynamically so
+// a fixture that copies only this gate (without scripts/lib/) still runs in
+// refuse mode — exactly today's behavior.
+let paperworkLib = null;
+try {
+  paperworkLib = await import('./lib/paperwork-mode.mjs');
+} catch {
+  paperworkLib = null;
+}
+const paperworkWarn = paperworkLib !== null && paperworkLib.resolvePaperworkMode() === 'warn';
+if (paperworkWarn) console.log(paperworkLib.paperworkModeBanner());
+
+/** A failed paperwork check: refuse (default) or warn-and-record (warn mode). */
+function paperworkError(check, message) {
+  if (!paperworkWarn) {
+    errors.push(message);
+    return;
+  }
+  paperworkLib.owePaperwork({ hook: 'pre-push', check, message, cwd: ROOT });
+}
+
 // ── 1. Release-note validation (fragment-aware) ───────────────────────
 //
 // Release notes are authored as per-PR FRAGMENTS in upgrades/next/<slug>.md
@@ -74,7 +99,7 @@ const activeGuideLabel = assembledContent !== null
 if (assembleError) {
   // A malformed fragment must fail the push loudly — the same loud failure the
   // publish workflow would hit.
-  errors.push(`Release-note fragments are malformed: ${assembleError}`);
+  paperworkError('release-note-format', `Release-note fragments are malformed: ${assembleError}`);
 } else if (assembledContent !== null) {
   // Run the shared validator (same checks as check-upgrade-guide.js at publish
   // time). This catches the publish-blocker bugs that previously slipped past
@@ -84,16 +109,17 @@ if (assembleError) {
   // runs on main — agents never received the merged code.
   const validatorIssues = validateGuideContent(assembledContent);
   for (const issue of validatorIssues) {
-    errors.push(`${activeGuideLabel}: ${issue}`);
+    paperworkError('release-note-format', `${activeGuideLabel}: ${issue}`);
   }
 } else if (versionedGuideExists) {
   const content = fs.readFileSync(versionedGuidePath, 'utf-8');
   const validatorIssues = validateGuideContent(content);
   for (const issue of validatorIssues) {
-    errors.push(`${version}.md: ${issue}`);
+    paperworkError('release-note-format', `${version}.md: ${issue}`);
   }
 } else {
-  errors.push(
+  paperworkError(
+    'release-note-missing',
     `No upgrade guide found. Create a release-note fragment ` +
     `upgrades/next/<slug>.md (or legacy upgrades/NEXT.md) with sections: ${REQUIRED_SECTIONS.join(', ')}`
   );
@@ -136,7 +162,8 @@ if (latestPublished) {
     (curMaj === pubMaj && curMin < pubMin) ||
     (curMaj === pubMaj && curMin === pubMin && curPatch < pubPatch)
   ) {
-    errors.push(
+    paperworkError(
+      'version-lower',
       `package.json version (${version}) is LOWER than the latest published guide (${latestPublished.str}). ` +
       `Version must be incremented, not decremented.`
     );
@@ -242,7 +269,8 @@ try {
     console.log(`  ✅ Release cut v${releaseCut.version} recognised (only version fields + the versioned guide + consumed fragments) — release-fragment check not applicable.`);
   }
   if (releaseRelevantChanges.length > 0 && fragmentChanges.length === 0 && !(releaseCut && releaseCut.isCut)) {
-    errors.push(
+    paperworkError(
+      'release-note-missing',
       `${releaseRelevantChanges.length} release-relevant file(s) changed but no release-note fragment was added. ` +
       `Without upgrades/next/<slug>.md (or upgrades/NEXT.md), publish.yml SILENTLY SKIPS the ` +
       `release — your change would merge but never ship. Add a fragment describing the change:\n` +
@@ -265,7 +293,8 @@ try {
     catch { return false; }
   });
   if (internalOnlyFragments.length > 0 && srcChanges.length > 0) {
-    errors.push(
+    paperworkError(
+      'internal-only-fragment',
       `Internal-only release fragment(s) accompany ${srcChanges.length} runtime src/ change(s):\n` +
       internalOnlyFragments.slice(0, 5).map(f => `      • ${f} (marked <!-- internal-only -->)`).join('\n') + '\n' +
       `      The internal-only lane (which auto-fills the user-facing release sections) is ONLY for changes ` +
@@ -481,7 +510,8 @@ if (!process.env.CI) {
       }
 
       if (!artifactFound) {
-        errors.push(
+        paperworkError(
+          'side-effects-recency',
           `Your release-note fragment claims a fix/feature but no side-effects review artifact is as recent as it. ` +
           `The newest upgrades/next/ fragment is newer than every file in upgrades/side-effects/, ` +
           `which means the most recently added work has not been reviewed. ` +

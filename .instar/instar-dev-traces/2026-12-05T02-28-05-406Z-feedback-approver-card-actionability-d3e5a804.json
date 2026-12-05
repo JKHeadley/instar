@@ -1,0 +1,42 @@
+{
+  "version": 3,
+  "slug": "feedback-approver-card-actionability",
+  "sessionId": "unknown",
+  "timestamp": "2026-12-05T02:28:05.406Z",
+  "artifactPath": "upgrades/side-effects/feedback-approver-card-actionability.md",
+  "artifactSha256": "d606927c1576b3ab5f040a950f202dd3261c32eb3807c475659db974f15ef94c",
+  "coveredFiles": [
+    "dashboard/console/development-model.js",
+    "dashboard/feedback-drain-headline.js",
+    "dashboard/feedback-triage.js",
+    "docs/eli16/feedback-approver-card-actionability.eli16.md",
+    "src/feedback-factory/execute/FeedbackExecutorService.ts",
+    "tests/unit/console-development.test.ts",
+    "tests/unit/console-needs-first-screen.test.ts",
+    "tests/unit/feedback-drain-headline-ui.test.ts",
+    "tests/unit/feedback-factory/execute-service.test.ts",
+    "tests/unit/feedback-triage-ui.test.ts",
+    "tests/unit/needs-v2-grace.test.ts",
+    "upgrades/next/feedback-approver-card-actionability.md",
+    "upgrades/side-effects/feedback-approver-card-actionability.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "This reversible presentation correction does not change executor admission or approval records.",
+  "eli16Path": "docs/eli16/feedback-approver-card-actionability.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/feedback-approver-card-actionability.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "toolchain": {
+    "buildSkill": {
+      "name": "instar-dev",
+      "version": "370389ce13f1",
+      "verified": true
+    }
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "The new field only describes whether the existing approval refusal represents a decision for the owner. It creates no self-triggered loop and leaves start and approval authority intact."
+  }
+}

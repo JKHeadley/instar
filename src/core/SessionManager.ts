@@ -37,7 +37,7 @@ import { agyWallUntilMs, classifyAgyJobOutput, extractAgyResultJson } from '../p
 import { pruneAgyToolsHome } from '../providers/adapters/antigravity-cli/toolsHomeRetention.js';
 import { agyJobOutputPath, isAgyJobWrapperScript } from '../providers/adapters/antigravity-cli/transport/agyHeadless.js';
 import { type AgyInteractivePlan, agyModelWithdrawnNotice, agyOtherGroupDefaultModel, agyRenewalDue, noteAgySessionLog, checkAgyRunCreditOverflow, AGY_CREDIT_OVERFLOW_REASON, releaseAgySessionPlacement, renewAgySessionPlacement, resolveAgySpawnModel } from '../providers/adapters/antigravity-cli/transport/agySessionPlacement.js';
-import { AgyTopicSessionStore, agyTopicKey, agyConversationTargetOf, type AgyConversationTarget, captureAgyTopicConversation, planAgyTopicResumeAsync, recordAgyTopicSpawn, settleAgyMove } from './AgyTopicSessions.js';
+import { AgyTopicSessionStore, agyKeyOfProfileKey, type AgyTopicEntry, agyTopicKey, agyConversationTargetOf, type AgyConversationTarget, captureAgyTopicConversation, planAgyTopicResumeAsync, recordAgyTopicSpawn, settleAgyMove } from './AgyTopicSessions.js';
 import { AdmissionRefusedError, type AdmissionDecision, type AdmissionKind } from './workAdmission.js';
 import { agentSessionsStatus, decidePeerAdmission, type AgentSessionsStatus, type PeerAdmission } from '../users/peerPlaceAdmission.js';
 import { promisify } from 'node:util';
@@ -3100,6 +3100,24 @@ rm()  { "${shimRunner}" rm  "$@"; }
   forgetAgyTopicConversation(input: AgyConversationTarget): void {
     const key = agyTopicKey(input);
     if (key) this.agyTopics().forget(key);
+  }
+
+  /**
+   * The profile orchestrator's forced-fresh respawn: set the conversation's agy entry
+   * aside (see AgyTopicSessionStore.take). `profileKey` is the orchestrator's key: a
+   * bare Telegram topic id, or a `slack:` / `app:` key, which agy keys the same way.
+   */
+  hasAgyConversationForProfile(profileKey: string): boolean {
+    return this.agyTopics().hasConversation(agyKeyOfProfileKey(profileKey));
+  }
+
+  takeAgyConversationForProfile(profileKey: string): AgyTopicEntry | null {
+    return this.agyTopics().take(agyKeyOfProfileKey(profileKey));
+  }
+
+  /** Put back an entry set aside by takeAgyConversationForProfile, when nothing newer replaced it. */
+  restoreAgyConversationForProfile(profileKey: string, entry: AgyTopicEntry): boolean {
+    return this.agyTopics().restore(agyKeyOfProfileKey(profileKey), entry);
   }
 
   /** Forget the agy conversation of the topic `sessionName` serves (a fresh refresh). */
@@ -7393,7 +7411,12 @@ rm()  { "${shimRunner}" rm  "$@"; }
    * stretch one monitor tick; the rest waits for the next pass.
    */
   async sweepDeadJobPanes(maxAttempts = 50): Promise<number> {
-    const listed = await this.tmuxExecAsync(['list-sessions', '-F', '#{session_name}\t#{pane_dead}']);
+    // `#{pane_dead} #{session_name}`, never a tab: without a UTF-8 locale tmux
+    // prints a control character in -F output as `_` (any version), so a
+    // tab-separated line never split and the sweep never saw a dead pane on a
+    // server started without a locale. pane_dead is one character; the rest of
+    // the line is the name (which may hold spaces).
+    const listed = await this.tmuxExecAsync(['list-sessions', '-F', '#{pane_dead} #{session_name}']);
     if (listed.state !== 'success') return 0;
     const prefix = `${path.basename(this.config.projectDir)}-job-`;
     const running = new Set(this.state.listSessions({ status: 'running' }).map(s => s.tmuxSession));
@@ -7401,7 +7424,9 @@ rm()  { "${shimRunner}" rm  "$@"; }
     let attempts = 0;
     for (const line of listed.stdout.split('\n')) {
       if (attempts >= maxAttempts) break;
-      const [name, dead] = line.split('\t');
+      const gap = line.indexOf(' ');
+      const dead = gap > 0 ? line.slice(0, gap) : '';
+      const name = gap > 0 ? line.slice(gap + 1) : '';
       if (!name?.startsWith(prefix) || dead !== '1' || running.has(name)) continue;
       attempts++;
       const env = await this.tmuxExecAsync(['show-environment', '-t', `=${name}`]);

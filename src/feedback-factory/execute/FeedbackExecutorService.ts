@@ -172,6 +172,13 @@ export const REFUSING_REASONS: ReadonlySet<string> = new Set(['disabled', 'no-so
  */
 export const AUTHORITY_WITHDRAWN_REASONS: ReadonlySet<string> = new Set(['disabled', 'no-source-repo', 'auto-merge-disabled', 'approver-unset', 'approver-not-independent']);
 
+// An evidence-read failure blocks execution but cannot justify asking the owner
+// to accept a risk. Unknown reason codes also need an explicit classification.
+const AFFIRMATIVE_APPROVER_REASONS = new Set([
+  'agent-github-login', 'agent-github-account', 'browser-profile-account',
+  'owned-identity', 'tagged-vault-entry',
+]);
+
 export interface ExecutorAvailability {
   available: boolean;
   reason: UnavailableReason | 'ok';
@@ -2405,6 +2412,14 @@ export class FeedbackExecutorService {
     return { state: map[latest.state] ?? 'queued', prLink, reviewFailed };
   }
 
+  private needsApproverAcceptance(cfg: ExecuteLiveConfig, availability = this.availability): boolean {
+    const independence = availability?.independence;
+    return this.opts.enabled() && !cfg.dryRun && cfg.maxStartsPerDay > 0
+      && availability?.reason === 'approver-not-independent' && !!availability.approver
+      && independence?.accepted === false && independence.reasons.length > 0
+      && independence.reasons.every((reason) => AFFIRMATIVE_APPROVER_REASONS.has(reason));
+  }
+
   summary(): Record<string, unknown> {
     const cacheSize = this.opts.deps.sizeSnapshot();
     const rows = this.opts.store.all();
@@ -2419,6 +2434,7 @@ export class FeedbackExecutorService {
       reason: status.reason,
       availability: this.availability,
       approverAcceptance: this.approverAcceptance(),
+      needsApproverAcceptance: this.needsApproverAcceptance(cfg),
       counts: byState,
       live: this.opts.store.liveCount(),
       openPrs: this.opts.store.openPrCount(),
@@ -2450,7 +2466,7 @@ export class FeedbackExecutorService {
     if (link === null) return [];
     const items: Array<{ line: string; metaKey: string }> = [];
     const avail = this.availability;
-    if (avail?.reason === 'approver-not-independent' && avail.approver) {
+    if (avail?.approver && this.needsApproverAcceptance(this.opts.config(), avail)) {
       items.push({ line: `The feedback executor is waiting: this agent could act as the approver (${avail.approver}) itself (${avail.independence?.reasons.join(', ')}). Accept that once with your PIN, or leave it off: ${link}`,
         metaKey: `action_list:exec:approver:${avail.approver.toLowerCase()}` });
     }
