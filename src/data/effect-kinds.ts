@@ -53,6 +53,18 @@ export const EFFECT_ENTRIES: readonly EffectEntry[] = [
   },
 ];
 
+/**
+ * Exact full tool names that only read, outside EFFECT_ENTRIES so they enroll no grant route and leave
+ * same-level grant proof unchanged. The registered GitHub connector's commit comparison takes repository,
+ * base and head and returns comparison metadata and per-file stats (Identity and Security ruling, 2026-12-04).
+ * Matched before namespace flattening: other spellings, lookalikes and generic compare/diff verbs keep the
+ * unknown-action path. The external-operation hook template mirrors this list.
+ */
+export const EXACT_READ_TOOL_NAMES: readonly string[] = Object.freeze([
+  'mcp__codex_apps__github__compare_commits',
+  'mcp__codex_apps__github_compare_commits',
+]);
+
 export function isPairedThreadlineSendEnabled(): boolean {
   return process.env.INSTAR_THREADLINE_PAIRED_SEND_HOTFIX !== '0';
 }
@@ -201,7 +213,7 @@ export function deriveEffect(toolName: string, toolInput: unknown): DerivedEffec
   // Preserve existing grant keys for mutations outside the explicit table.
   const rules = verbRules(parts.slice(2).join('__'), !!entry);
   const signIn = isSignIn(service, action, input);
-  const operation: EffectOperation = signIn ? 'sign-in' : (entry?.operation ?? rules.operation);
+  const operation: EffectOperation = signIn ? 'sign-in' : EXACT_READ_TOOL_NAMES.includes(toolName) ? 'read' : (entry?.operation ?? rules.operation);
   const reversibility = entry?.reversibility ?? rules.reversibility;
   let audience: DerivedEffect['audience'] = 'unknown';
   if (entry?.selfOnly || signIn) audience = 'self';

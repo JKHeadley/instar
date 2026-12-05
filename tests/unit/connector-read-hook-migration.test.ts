@@ -5,7 +5,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
 import { PostUpdateMigrator } from '../../src/core/PostUpdateMigrator.js';
-import { deriveEffect } from '../../src/data/effect-kinds.js';
+import { deriveEffect, EXACT_READ_TOOL_NAMES } from '../../src/data/effect-kinds.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'connector-hook-'));
@@ -18,7 +18,13 @@ const fresh = path.join(dir, 'fresh-hook.mjs');
 fs.writeFileSync(fresh, migrator.getHookContent('external-operation-gate'));
 afterAll(() => SafeFsExecutor.safeRmSync(dir, { recursive: true, force: true, operation: 'tests/unit/connector-read-hook-migration.test.ts' }));
 
-function runHook(hookPath: string, name: string, imported = true, offline = false) {
+const allLegacyDir = fs.mkdtempSync(path.join(os.tmpdir(), 'connector-hook-legacy-'));
+fs.mkdirSync(path.join(allLegacyDir, '.instar', 'state'), { recursive: true });
+fs.writeFileSync(path.join(allLegacyDir, '.instar', 'config.json'), JSON.stringify({ trustJourney: { legacyImportedAt: '2026-11-23T00:00:00Z' } }));
+fs.writeFileSync(path.join(allLegacyDir, '.instar', 'state', 'trust-legacy-kinds.json'), JSON.stringify({ legacyKinds: ['codex_apps.write', 'codex_apps.modify', 'codex_apps.delete'], readToolNames: [] }));
+afterAll(() => SafeFsExecutor.safeRmSync(allLegacyDir, { recursive: true, force: true, operation: 'tests/unit/connector-read-hook-migration.test.ts' }));
+
+function runHook(hookPath: string, name: string, imported = true, offline = false, projectDir = dir) {
   const bootstrap = `globalThis.fetch = async (_url, options) => {
     if (${offline}) throw new Error("fixture offline");
     const body = JSON.parse(options.body);
@@ -28,7 +34,7 @@ function runHook(hookPath: string, name: string, imported = true, offline = fals
   return spawnSync(process.execPath, ['--input-type=module', '-e', bootstrap], {
     input: JSON.stringify({ tool_name: name, tool_input: { repo_full_name: 'owner/repo', pr_number: 1 } }),
     encoding: 'utf8', timeout: 10000,
-    env: { ...process.env, CLAUDE_PROJECT_DIR: imported ? dir : path.join(dir, 'not-imported'), INSTAR_AUTH_TOKEN: '', INSTAR_SESSION_NAME: '' },
+    env: { ...process.env, CLAUDE_PROJECT_DIR: imported ? projectDir : path.join(dir, 'not-imported'), INSTAR_AUTH_TOKEN: '', INSTAR_SESSION_NAME: '' },
   });
 }
 
@@ -45,15 +51,53 @@ const names = [
   'mcp__codex_apps__github_create_issue', 'mcp__codex_apps__github_delete_file',
   'mcp__bridge__github_fetch_and_push', 'mcp__bridge__github_read_then_comment',
   'mcp__bridge__github_search_and_merge', 'mcp__bridge__execute_get_pr_info', 'mcp__bridge__opaque', 'mcp__bridge__github_inspect_read_only', 'mcp__bridge__github__inspect_read_only', 'mcp__bridge__github_mystery_get_pr',
+  // The exact registered commit comparison is a read in both spellings; lookalikes and other services stay governed.
+  'mcp__codex_apps__github__compare_commits', 'mcp__codex_apps__github_compare_commits',
+  'mcp__other_engine__github__compare_commits', 'mcp__codex_apps__github__compare_commits_and_merge',
+  'mcp__codex_apps__github_compare', 'mcp__codex_apps__github__diff_commits',
+  'mcp__codex_apps__github__compare__commits', 'mcp__codex_apps__github_compare__commits',
 ];
 
 describe('generated connector hook, executed with governed-service state', () => {
-  it.each(names)('%s matches server classification without changing grants', (name) => {
+  it.each([...new Set([...names, ...EXACT_READ_TOOL_NAMES])])('%s matches server classification without changing grants', (name) => {
     const result = runHook(fresh, name);
     expect(result.error).toBeUndefined();
     const effect = deriveEffect(name, {})!;
     expect(result.status, result.stderr).toBe(effect.operation === 'read' ? 0 : 2);
     expect(JSON.parse(result.stdout)).toMatchObject({ service: effect.service, mutability: effect.operation, reversibility: effect.reversibility, tool_name: name });
+  });
+  it('the installed hook carries exactly the server exact-read list, generated from one source', () => {
+    const hook = fs.readFileSync(fresh, 'utf8');
+    expect(hook).toContain(`const exactReadToolNames = new Set(${JSON.stringify([...EXACT_READ_TOOL_NAMES])});`);
+    expect([...EXACT_READ_TOOL_NAMES].sort()).toEqual(['mcp__codex_apps__github__compare_commits', 'mcp__codex_apps__github_compare_commits']);
+    expect(Object.isFrozen(EXACT_READ_TOOL_NAMES)).toBe(true);
+  });
+  it.each(['mcp__codex_apps__github__compare_commits', 'mcp__codex_apps__github_compare_commits'])('an imported machine whose server is unreachable still refuses the exact comparison %s', (name) => {
+    const result = runHook(fresh, name, true, true);
+    expect(result.status, result.stderr).toBe(2);
+  });
+
+  it.each(['mcp__codex_apps__github__compare_commits', 'mcp__codex_apps__github_compare_commits'])('on an imported machine whose codex_apps kinds are all still legacy, %s exits locally without consulting the server (pre-existing for reads)', (name) => {
+    const online = runHook(fresh, name, true, false, allLegacyDir);
+    expect(online.status, online.stderr).toBe(0);
+    expect(online.stdout).toBe(''); // the fixture server writes any request body to stdout: no call was made
+    expect(runHook(fresh, name, true, true, allLegacyDir).status).toBe(0);
+    // Pre-existing behaviour, not new: offline, a legacy-kind lookalike also passes on an all-legacy machine.
+    expect(runHook(fresh, 'mcp__codex_apps__github__compare__commits', true, true, allLegacyDir).status).toBe(0);
+  });
+  it.each(['mcp__codex_apps__github__compare_commits', 'mcp__codex_apps__github_compare_commits'])('on a machine without the trust journey the hook lets the exact comparison %s through', (name) => {
+    const result = runHook(fresh, name, false);
+    expect(result.status, result.stderr).toBe(0);
+  });
+  it.each(['mcp__codex_apps__github__compare_commits', 'mcp__codex_apps__github_compare_commits'])('the hook itself labels the exact commit comparison %s a read', (name) => {
+    const result = runHook(fresh, name);
+    expect(result.status, result.stderr).toBe(0);
+    expect(JSON.parse(result.stdout).mutability).toBe('read');
+  });
+  it.each(['mcp__other_engine__github__compare_commits', 'mcp__codex_apps__github__compare_commits_and_merge', 'mcp__codex_apps__github_compare', 'mcp__codex_apps__github__compare__commits'])('the hook keeps the lookalike %s governed', (name) => {
+    const result = runHook(fresh, name);
+    expect(result.status, result.stderr).toBe(2);
+    expect(JSON.parse(result.stdout).mutability).toBe('modify');
   });
   it.each(['mcp__workflow__inspect_read', 'mcp__workflow__launch_get_status', 'mcp__workflow__unknown_get'])('%s is an unknown direct verb, not a connector namespace', (name) => {
     const result = runHook(fresh, name);

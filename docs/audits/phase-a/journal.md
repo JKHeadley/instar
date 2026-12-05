@@ -559,7 +559,7 @@ sign-in, and told him *"it explains why both agents are affected rather than one
 
 | | Mini | Laptop |
 |---|---|---|
-| account email | `headley.justin@gmail.com` | **`justin@sagemindai.io`** |
+| account email | `owner-personal@example.com` | **`justin@sagemindai.io`** |
 | chatgpt account id | `a0faa9de…` | **`f5579317…`** (different) |
 | plan | pro | pro |
 | last_refresh | 2026-08-03T20:37:37Z | 2026-08-04T00:00:34Z |

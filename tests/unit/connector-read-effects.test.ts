@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { deriveEffect, verbRules } from '../../src/data/effect-kinds.js';
+import { deriveEffect, requiresOwnerProofForSameLevelGrant, verbRules } from '../../src/data/effect-kinds.js';
 import { decideAdmission } from '../../src/core/trustJourney/admission.js';
 
 const reads = ['fetch_pr', 'get_pr_info', 'list_pull_requests', 'search_code', 'read_file'];
@@ -32,6 +32,28 @@ describe('engine-neutral connector effects', () => {
     'github_create_and_get', 'execute_get_pr_info', 'github_run_read_file', 'github_unknown_tool', 'github_fetcher', 'github_inspect_read_only', 'github__inspect_read_only', 'github_mystery_get_pr', 'github__mystery_get_pr', 'inspect_read', 'launch_get_status', 'unknown_get', 'opaque'])('%s stays governed', (action) => {
     expect(verbRules(action).operation).not.toBe('read');
     expect(admission(`mcp__gateway__${action}`).verdict).toBe('ask');
+  });
+  it.each(['mcp__codex_apps__github__compare_commits', 'mcp__codex_apps__github_compare_commits'])('the registered commit comparison %s is a read that makes no owner card', (name) => {
+    const input = { base: '3a030f72acecb64f639e3189b3f70171210be0a6f', head: 'main', repo_full_name: 'JKHeadley/instar' };
+    expect(deriveEffect(name, input)).toMatchObject({ service: 'codex_apps', operation: 'read', kind: 'codex_apps.read' });
+    expect(decideAdmission({ effect: deriveEffect(name, input), unchangedLegacy: () => false, provenLevel: () => null,
+      unreadableHistory: () => false, unusedApproval: () => null })).toEqual({ verdict: 'not-gated', why: 'read' });
+  });
+  it.each(['mcp__other_engine__github__compare_commits', 'mcp__codex_apps__github__compare_commits_and_merge',
+    'mcp__codex_apps__github_compare', 'mcp__codex_apps__github__diff_commits', 'mcp__codex_apps__compare_commits',
+    'mcp__codex_apps__github__compare__commits', 'mcp__codex_apps__github_compare__commits'])('the lookalike %s still takes the ordinary gate path', (name) => {
+    expect(deriveEffect(name, {})?.operation).not.toBe('read');
+    expect(admission(name).verdict).toBe('ask');
+  });
+  it('the exact read enrolls no grant route: same-level proof for codex_apps reads is unchanged', () => {
+    for (const level of ['log', 'autonomous']) expect(requiresOwnerProofForSameLevelGrant('codex_apps', 'read', level)).toBe(false);
+    // Existing proof behaviour beside it is unchanged.
+    expect(requiresOwnerProofForSameLevelGrant('codex_apps', 'write', 'autonomous')).toBe(true);
+    expect(requiresOwnerProofForSameLevelGrant('threadline', 'read', 'autonomous')).toBe(true);
+  });
+  it('a real GitHub mutation beside the comparison stays governed', () => {
+    expect(admission('mcp__codex_apps__github__update_pull_request')).toEqual({ verdict: 'ask', why: 'no-grant' });
+    expect(admission('mcp__codex_apps__github__merge_pull_request')).toEqual({ verdict: 'ask', why: 'always-ask-item' });
   });
   it('keeps existing direct read, write, delete, and sign-in kinds', () => {
     expect(deriveEffect('mcp__github__get_pr_info', {})?.operation).toBe('read');
