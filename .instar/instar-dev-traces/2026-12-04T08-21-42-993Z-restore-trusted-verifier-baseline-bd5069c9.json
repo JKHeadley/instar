@@ -1,0 +1,31 @@
+{
+  "version": 3,
+  "slug": "restore-trusted-verifier-baseline",
+  "sessionId": "7cc76137-80e3-40af-900d-e08b37edc757",
+  "timestamp": "2026-12-04T08:21:42.993Z",
+  "artifactPath": "upgrades/side-effects/restore-trusted-verifier-baseline.md",
+  "artifactSha256": "a7ec556bc9ea2b97413a1475191190f5f6a1e68607e3e1c29185b1a2eae41d6e",
+  "specPath": "docs/specs/fix-classification.md",
+  "coveredFiles": [
+    "docs/specs/fix-classification.eli16.md",
+    "docs/specs/fix-classification.md",
+    "src/localVerify/orchestrator.ts",
+    "src/localVerify/switchedOffSet.ts",
+    "tests/unit/local-verify-switched-off-set.test.ts",
+    "tests/unit/localVerify/orchestrator.test.ts",
+    "upgrades/next/restore-trusted-verifier-baseline.md",
+    "upgrades/side-effects/restore-trusted-verifier-baseline.md"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "Restores trusted evidence for a protected merge pipeline. Independent review, exact-source verification, and the existing merge authority apply.",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "toolchain": {
+    "buildSkill": {
+      "name": "instar-dev",
+      "version": "370389ce13f1",
+      "verified": true
+    }
+  }
+}
