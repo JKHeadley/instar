@@ -1,3 +1,3 @@
 ## What Changed
 
-Better-sqlite3 self-heal fails forever when npm is a version-manager wrapper script (mise/asdf). (PR #1605)
+Repair better-sqlite3 self-healing when npm is launched through a version-manager wrapper.
