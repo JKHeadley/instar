@@ -19,6 +19,7 @@ A card is for a decision, an answer or a sign-off on a piece of work. Other need
 - **A card finishes only with evidence** for every done item. Items marked for the owner need the owner's confirm; a reopened card always does.
 - **Taps that stop work are never refused.** Hold, withdraw approval, reopen, archive and remove are accepted whatever the card's state.
 - **Secrets are refused at the door.** Card text passes the same credential check as outbound messages.
+- **New kinds of proof are read before anything writes them.** A tap record copied from another machine may say it was proved by `device` (a checked tap from a paired phone) or `telegram`, and machines accept such records, but nothing writes them yet: every tap this machine records is still PIN or Face ID. A phone's Level 1 endorsement (the Face ID–signed record that lets that phone answer everyday questions with one checked tap) is stored in the replicated `Level1EndorsementReplicatedStore`, and a verifying reader checks its signature, its key and the phone's current pairing before trusting it. See `docs/specs/level1-everyday-answers.md`.
 
 In phase 1 a card is carried by the agent or by the team owner, and every tap is the team owner's. Team members and guests see and discuss any card whose conversation the owner shared with them.
 
