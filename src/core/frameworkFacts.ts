@@ -42,6 +42,9 @@ export const FRAMEWORK_ALIASES: Readonly<Record<string, IntelligenceFramework>> 
   'pi-cli': 'pi-cli',
   'grok': 'grok-build',
   'grok-build': 'grok-build',
+  'agy': 'antigravity-cli',
+  'antigravity': 'antigravity-cli',
+  'antigravity-cli': 'antigravity-cli',
 };
 
 /** The plain name a person sees for each engine (never-silent notices and similar user text). */
@@ -51,6 +54,7 @@ export const FRAMEWORK_DISPLAY_NAMES: Readonly<Record<IntelligenceFramework, str
   'gemini-cli': 'Gemini',
   'pi-cli': 'Pi',
   'grok-build': 'Grok',
+  'antigravity-cli': 'Antigravity',
 };
 
 /**
@@ -97,6 +101,16 @@ export function frameworkHasNoUsageSurface(framework: string | undefined | null)
 export const CLAUDE_CODE_FRAMEWORK = 'claude-code' as const satisfies IntelligenceFramework;
 export const CODEX_CLI_FRAMEWORK = 'codex-cli' as const satisfies IntelligenceFramework;
 export const GEMINI_CLI_FRAMEWORK = 'gemini-cli' as const satisfies IntelligenceFramework;
+export const PI_CLI_FRAMEWORK = 'pi-cli' as const satisfies IntelligenceFramework;
+export const GROK_BUILD_FRAMEWORK = 'grok-build' as const satisfies IntelligenceFramework;
+/**
+ * Google Antigravity CLI (`agy`). Code outside the adapter tree names this
+ * engine ONLY through this constant / type (2.0 Rule 30; the framework-name
+ * ratchet counts quoted ids, and this framework adds none outside the
+ * adapters and this file).
+ */
+export const ANTIGRAVITY_CLI_FRAMEWORK = 'antigravity-cli' as const satisfies IntelligenceFramework;
+export type AntigravityCliFramework = typeof ANTIGRAVITY_CLI_FRAMEWORK;
 export const CODEX_MOVING_MODEL_DEFAULT = 'latest:sol';
 
 /** The two engines whose context recovery the Context Budget work verifies. */

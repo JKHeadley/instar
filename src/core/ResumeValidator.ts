@@ -24,6 +24,7 @@ import { resolveFrameworkTranscriptPath } from './FrameworkSessionStore.js';
 import { buildBoundedContext, buildStructuredSha256Identity } from './JudgmentProvenanceLog.js';
 import { DP_RESUME_UUID_VALIDATE } from '../data/provenanceCoverage.js';
 import { boundedTail } from './boundedInput.js';
+import type { AntigravityCliFramework } from './frameworkFacts.js';
 
 /**
  * Bound on each of the two context blocks handed to the coherence validator.
@@ -82,7 +83,7 @@ export interface ResumeValidatorDeps {
    * path resolution via FrameworkSessionStore (portability audit Gap 3).
    * Defaults to 'claude-code' — historical behavior, Claude unchanged.
    */
-  framework?: 'claude-code' | 'codex-cli' | 'gemini-cli' | 'pi-cli' | 'grok-build';
+  framework?: 'claude-code' | 'codex-cli' | 'gemini-cli' | 'pi-cli' | 'grok-build' | AntigravityCliFramework;
 }
 
 /**

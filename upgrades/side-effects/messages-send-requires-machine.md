@@ -1,0 +1,15 @@
+# POST /messages/send requires to.machine
+
+The route now answers 400 when `to.machine` is missing, blank, or not a string, before calling the router (src/server/routes.ts). Reason: MessageRouter.send treats `to.machine !== '*' && !== 'local' && !== localMachine` as a named peer, and an undefined machine passes all three, so with bound sends on it asked an undefined machine for a session-generation proof and failed with a misleading error (without bound sends: 'target machine undefined is not known'). Deliberately NOT defaulted to local: that could silently redirect a message meant for a peer.
+
+Scope: only sends that omitted the machine are affected, and those were failing already; they now fail early and plainly. No decision authority added, nothing delivered differently for any address that names a machine. Callers checked: the sample curl in PostUpdateMigrator's agent-doc text and the awareness notes already include `"machine":"local"`; no skill or template in src, skills/ or .claude/skills calls the route without it; every existing test that posts to /messages/send uses a machine on its `to` (searched the 12 test files that mention the route; single-line check, the test run is the final proof). Peers must also be addressed by their real session names: a send to a short session name bounces with 'no session holds it' (seen today with echo-easy-setup vs echo-easy-setup-for-new-people); that is a separate matter and unchanged.
+
+Agent awareness: no new awareness entry. The sample send in the agent docs already carries `"machine":"local"` on both addresses, and the 400 names the fix in plain words, so a new entry would only grow the instruction text.
+
+Tests: tests/integration/messaging-routes.test.ts: a 400 for missing, empty, whitespace, numeric and null machine with nothing stored and nothing injected; 201 for 'local', this machine's id and '*'. Unchanged peer behaviour stays covered by tests/integration/messages-send-cross-machine-honest.test.ts.
+
+## Second-pass review
+
+**Reviewer:** independent fresh-context reviewer subagent (general-purpose), read the exact staged tree, 2026-11-29 18:52 PT
+**Verdict:** concurs. It confirmed the check sits before any `to.machine` access that could throw (a string or array `to` gets the 400 too), that no caller in src and no existing test omits the machine (single-line search; the test run is the final proof), and that the new tests would fail without the fix. Its non-blocking note about the reply hint is fixed in this change: the same-agent reply hint in MessageFormatter now names `to.machine` (the sender's machine, or "local" when unknown), so a session building a reply from the hint does not hit the new 400; a unit test covers it. A line in docs/specs/messages-reach-renamed-sessions.md that says an empty machine counts as unset is superseded for the HTTP route by this 400 (minor doc drift, left alone).
+**Follow-up review:** the hint change and its test were added after that concurrence; they are a one-line text change plus one test, and get checked again by the fresh reviewer before the commit.

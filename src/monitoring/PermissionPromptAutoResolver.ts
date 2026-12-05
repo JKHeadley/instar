@@ -45,6 +45,8 @@
 
 import { createHash } from 'node:crypto';
 import { leadGlyphsOf, stripLineLead } from '../core/paneTail.js';
+import { AGY_APPROVAL_SIGNATURE } from '../providers/adapters/antigravity-cli/control/agyPatterns.js';
+import { ANTIGRAVITY_CLI_FRAMEWORK } from '../core/frameworkFacts.js';
 
 // ─── Constants (exported per spec — the bounded-state + anti-hammer dials) ───────
 
@@ -154,6 +156,13 @@ export interface ApprovalSignature {
      *  leading selector glyph (grok: `1 (●)`). Used ONLY to parse the option
      *  list; the marker never decides which row is answered. */
     optionPrefix: RegExp;
+    /**
+     * Answer an allow-once row even when the menu has NO always row. Off by
+     * default (a menu shape the signature was not characterized against is
+     * declined). antigravity-cli sets it: its 2-row file-creation menu
+     * ("1. Yes, allow creation / 2. No, deny creation") was characterized live.
+     */
+    answerWithoutAlwaysRow?: boolean;
   };
 }
 
@@ -168,6 +177,9 @@ export interface ApprovalSignature {
  * never matched tail text — so neither artifact can ever carry pane-derived bytes.
  */
 export const APPROVAL_PROMPT_SIGNATURES: Record<string, ApprovalSignature> = {
+  // Intent mode, digit on the allow-once row; live-characterized on agy 1.5.21
+  // (Helper 2). Reachable only without --dangerously-skip-permissions.
+  [ANTIGRAVITY_CLI_FRAMEWORK]: AGY_APPROVAL_SIGNATURE,
   'claude-code': {
     prosePatterns: [
       { name: 'manual-approval', pattern: /manual approval required/i },
@@ -330,9 +342,17 @@ const NUMBERED_OPTION_RE = /^\s*\d+\.\s/;
  * ─────────────────────────────────────────────────────────────────────────────
  */
 const RADIO_OPTION_RE = /^\s*\d+\s*\([●○]\)\s/;
-/** True for either menu shape — `N. label` (claude-code) or `N (●) label` (grok-build). */
+/**
+ * antigravity-cli's focused option: an ASCII `>` selector then `N. label`
+ * (`> 1. Yes, run command`; probed agy 1.5.21). `>` is not a paneTail lead glyph
+ * (it is also agy's input-box prompt), so stripLineLead leaves it in `text`, and
+ * without this shape Layer 3 was blind to every agy menu. Only `>` IMMEDIATELY
+ * followed by `N. ` counts — a bare `>` input line never does.
+ */
+const ASCII_SELECTOR_OPTION_RE = /^>\s*\d+\.\s/;
+/** True for every menu shape — `N. label` (claude-code), `N (●) label` (grok-build), `> N. label` (antigravity-cli). */
 function isOptionLine(text: string): boolean {
-  return NUMBERED_OPTION_RE.test(text) || RADIO_OPTION_RE.test(text);
+  return NUMBERED_OPTION_RE.test(text) || RADIO_OPTION_RE.test(text) || ASCII_SELECTOR_OPTION_RE.test(text);
 }
 /** grok's footer affordance, e.g. `1/3:select` alongside `Esc:scrollback`. */
 const AFFORDANCE_RADIO_SELECT_RE = /\b\d+\/\d+:select\b/i;
@@ -494,7 +514,7 @@ export function detectApprovalPrompt(
     if (onceIndex < 0 || onceCount !== 1 || !/^[1-9]$/.test(onceDigit)) return null;
     // A menu offering allow-once but NO always row is not the shape this
     // signature was characterized against; decline rather than extrapolate.
-    if (!sawAlways) return null;
+    if (!sawAlways && sig.intent.answerWithoutAlwaysRow !== true) return null;
 
     approveIndex = onceIndex;
     approveKey = onceDigit;
@@ -550,7 +570,9 @@ export function detectPersistingMenu(
     const l = tail[i];
     if (!isOptionLine(l.text)) continue;
     numberedLines.push(l);
-    if (hasAnyLeadGlyph(l.leadGlyphs) && withinBottomWindow(tail, i, LAYER3_MENU_BOTTOM_WINDOW)) {
+    // The agy `> N.` row carries its selector in `text`, not in leadGlyphs.
+    const glyphLed = hasAnyLeadGlyph(l.leadGlyphs) || ASCII_SELECTOR_OPTION_RE.test(l.text);
+    if (glyphLed && withinBottomWindow(tail, i, LAYER3_MENU_BOTTOM_WINDOW)) {
       glyphLedNumberedInWindow = true;
     }
   }

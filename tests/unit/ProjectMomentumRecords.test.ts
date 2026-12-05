@@ -11,6 +11,17 @@ import {
   WRITERS_BY_TYPE,
   SESSION_WRITABLE_TYPES,
   PROJECT_MOMENTUM_KIND_REGISTRATION,
+  S12_RECORD_TYPES,
+  isS12RecordType,
+  PROJECT_MOMENTUM_S12_CAPABILITY,
+  s12GateOpen,
+  gatedMomentumWrite,
+  validateWaitJudgmentBody,
+  validateWaitJudgmentAnswers,
+  validateOwnerAction,
+  validateAgentFixable,
+  validateS12Body,
+  S12_ANSWER_CAPS,
 } from '../../src/core/ProjectMomentumRecords.js';
 
 const KEY = 'telegram:150870';
@@ -240,5 +251,138 @@ describe('ProjectMomentumRecords — feature switch', () => {
     expect(projectMomentumEnabled({})).toBe(false);
     expect(projectMomentumEnabled({ projectMomentum: { enabled: 'true' } })).toBe(false);
     expect(projectMomentumEnabled({ projectMomentum: { enabled: true } })).toBe(true);
+  });
+});
+
+
+// ── S12 (docs/specs/project-momentum-s12-states.md §0, Version gate) ──
+const L32 = 'c'.repeat(32);
+const S12_BODIES: Record<string, Record<string, unknown>> = {
+  'owner-card': { cardId: 'momentum-owner:telegram:150870:x', lineage: L32, waitId: 'w1', waitRevision: '1.0.m', service: 'apple-developer', state: 'open', instruction: 'Approve the review on your phone', at: 1 },
+  'cos-request': { requestId: 'r1', kind: 'approval', lineage: L32, sendAttempts: 0, state: 'pending', at: 1 },
+  'cos-request-ack': { requestId: 'r1', at: 1 },
+  'machine-away': { machineId: 'm-laptop', firstFailedAt: 1, at: 1 },
+  'resource-registry': { entries: [{ resourceId: 'studio-test-slots', kind: 'test-slot-queue', probes: { 'book-through-queue': 'booking-registered' }, owners: { 'book-through-queue': 'telegram:150871' } }], digest: 'b'.repeat(64), at: 1 },
+  'source-probe': { lineage: L32, sourceId: 'pr:4078', slot: 1, outcome: 'failed', at: 1 },
+  'fix-episode': { episodeId: 'e1', lineage: L32, fixKind: 'handoff-to-owning-session', resourceId: 'mama-pc', deadline: 2, probe: 'independent-stop-registered', registryDigest: 'b'.repeat(64), affectedNodes: ['n1'], at: 1 },
+  'fix-unresolved': { lineage: L32, reason: 'unlisted-resource', at: 1 },
+  'remedy-not-started': { lineage: L32, reason: 'cap-reached', at: 1 },
+  'fix-wake-delivered': { episodeId: 'e1', at: 1 },
+  'handoff-ack': { episodeId: 'e1', at: 1 },
+  'owner-reported-done': { cardId: 'c1', lineage: L32, at: 1 },
+};
+const sctx = { countDroppedField: () => {}, countJailReject: () => {} } as never;
+const env = (type: string, writerRole: string, body: Record<string, unknown>) => ({ recordType: type, writerRole, conversationKey: KEY, recordKey: `${type}:k`, op: 'put', body: { conversationKey: KEY, ...body } });
+
+describe('S12 record types: server-only, each with its own body validator', () => {
+  it('twelve new types, none session-writable, every one written by the server only', () => {
+    expect(S12_RECORD_TYPES).toHaveLength(12);
+    for (const t of S12_RECORD_TYPES) {
+      expect(WRITERS_BY_TYPE[t]).toEqual(['server']);
+      expect(SESSION_WRITABLE_TYPES.has(t)).toBe(false);
+      expect(isS12RecordType(t)).toBe(true);
+    }
+    expect(isS12RecordType('wait-judgment')).toBe(false);
+  });
+  it('a server write with a valid body is accepted; a session write of the same body is refused', () => {
+    for (const t of S12_RECORD_TYPES) {
+      expect(projectMomentumStoreSchema.validate(env(t, 'server', S12_BODIES[t]), sctx), t).not.toBeNull();
+      expect(projectMomentumStoreSchema.validate(env(t, 'project-session', S12_BODIES[t]), sctx), t).toBeNull();
+      expect(projectMomentumStoreSchema.validate(env(t, 'judge', S12_BODIES[t]), sctx), t).toBeNull();
+    }
+  });
+  it('a missing required field or an out-of-list value refuses the record; an unknown field never replicates', () => {
+    const { at: _at, ...noAt } = S12_BODIES['source-probe']; void _at;
+    expect(() => validateS12Body('source-probe', noAt)).toThrow(MomentumValidationError);
+    expect(() => validateS12Body('source-probe', { ...S12_BODIES['source-probe'], outcome: 'maybe' })).toThrow(MomentumValidationError);
+    expect(() => validateS12Body('fix-unresolved', { ...S12_BODIES['fix-unresolved'], reason: 'dunno' })).toThrow(MomentumValidationError);
+    expect(() => validateS12Body('cos-request', { ...S12_BODIES['cos-request'], sendAttempts: 4 })).toThrow(MomentumValidationError);
+    expect(validateS12Body('cos-request', { ...S12_BODIES['cos-request'], sendAttempts: 3 })).toMatchObject({ sendAttempts: 3 });
+    expect(() => validateS12Body('resource-registry', { ...S12_BODIES['resource-registry'], entries: [{ resourceId: 'x', kind: 'k', probes: { 'fix-anything': 'p' }, owners: {} }] })).toThrow(MomentumValidationError);
+    expect(() => validateS12Body('resource-registry', { ...S12_BODIES['resource-registry'], entries: [{ resourceId: 'x', kind: 'k', probes: {}, owners: { 'book-through-queue': 'echo-studio-turns' } }] })).toThrow(MomentumValidationError); // an owner is a conversation key, never a tmux name
+    expect(validateS12Body('handoff-ack', { ...S12_BODIES['handoff-ack'], url: 'https://x' })).not.toHaveProperty('url');
+    expect(() => validateS12Body('owner-card', { ...S12_BODIES['owner-card'], instruction: 'x'.repeat(S12_ANSWER_CAPS.instruction + 1) })).toThrow(MomentumValidationError);
+    expect(validateS12Body('owner-card', { ...S12_BODIES['owner-card'], instruction: 'x'.repeat(S12_ANSWER_CAPS.instruction) })).toBeTruthy();
+  });
+});
+
+describe('S12 judge answers on wait-judgment (§0): closed lists and caps, on write and on receive', () => {
+  const base = { waitId: 'w1', waitRevision: '1.0.m', dispositions: { n1: 'blocks' }, category: 'external', reason: 'r' };
+  it('the owner confirmation is one of confirmed, not-confirmed, couldnt-check', () => {
+    for (const v of ['confirmed', 'not-confirmed', 'couldnt-check']) expect(projectMomentumStoreSchema.validate(env('wait-judgment', 'judge', { ...base, ownerConfirm: v }), sctx)).not.toBeNull();
+    expect(projectMomentumStoreSchema.validate(env('wait-judgment', 'judge', { ...base, ownerConfirm: 'probably' }), sctx)).toBeNull();
+  });
+  it('a corrected accountable party only with not-confirmed, and from its list', () => {
+    expect(validateWaitJudgmentAnswers({ ownerConfirm: 'not-confirmed', correctedAccountableParty: 'outside-party' }).answers).toEqual({ ownerConfirm: 'not-confirmed', correctedAccountableParty: 'outside-party' });
+    expect(() => validateWaitJudgmentAnswers({ ownerConfirm: 'confirmed', correctedAccountableParty: 'outside-party' })).toThrow(MomentumValidationError);
+    expect(() => validateWaitJudgmentAnswers({ ownerConfirm: 'not-confirmed', correctedAccountableParty: 'the-intern' })).toThrow(MomentumValidationError);
+  });
+  it('an owner action only for a confirmed wait; its kind, operation and terms from closed lists; no URL, target or account', () => {
+    expect(validateOwnerAction({ kind: 'instruction', service: 'apple-developer', instruction: 'Scan your passport on your phone' })).toEqual({ kind: 'instruction', service: 'apple-developer', instruction: 'Scan your passport on your phone' });
+    expect(() => validateOwnerAction({ kind: 'instruction', service: 'apple-developer' })).toThrow(MomentumValidationError); // the one step is required
+    expect(() => validateOwnerAction({ kind: 'instruction', service: 'apple-developer', instruction: 'a\nb' })).toThrow(MomentumValidationError);
+    expect(validateOwnerAction({ kind: 'approval', service: 'stripe', operation: 'spend', amountCents: 2500 })).toMatchObject({ amountCents: 2500 });
+    expect(() => validateOwnerAction({ kind: 'approval', service: 'stripe', operation: 'spend' })).toThrow(MomentumValidationError);
+    expect(() => validateOwnerAction({ kind: 'approval', service: 'stripe', operation: 'spend', amountCents: 1.5 })).toThrow(MomentumValidationError);
+    expect(validateOwnerAction({ kind: 'approval', service: 'play-console', operation: 'accept-terms', termsRef: 'developer-distribution-agreement-2026' })).toMatchObject({ operation: 'accept-terms' });
+    expect(() => validateOwnerAction({ kind: 'approval', service: 'stripe', operation: 'wire-money' })).toThrow(MomentumValidationError);
+    expect(() => validateOwnerAction({ kind: 'credential', service: 'stripe', url: 'https://x' })).toThrow(MomentumValidationError);
+    expect(() => validateOwnerAction({ kind: 'credential', service: 'stripe', account: 'justin@x' })).toThrow(MomentumValidationError);
+    expect(() => validateOwnerAction({ kind: 'credential', service: 'https://stripe.com/login' })).toThrow(MomentumValidationError);
+    expect(() => validateWaitJudgmentAnswers({ ownerAction: { kind: 'credential', service: 'stripe' } })).toThrow(MomentumValidationError); // not confirmed
+  });
+  it('the instruction and fix step are capped at 200 characters', () => {
+    expect(validateOwnerAction({ kind: 'instruction', service: 's', instruction: 'x'.repeat(200) }).instruction).toHaveLength(200);
+    expect(() => validateOwnerAction({ kind: 'instruction', service: 's', instruction: 'x'.repeat(201) })).toThrow(MomentumValidationError);
+    const fix = (fixStep: string) => ({ fixKind: 'handoff-to-owning-session', fixStep, expectedMinutes: 15, securityCategory: 'none' });
+    expect(validateAgentFixable(fix('x'.repeat(200)))).toMatchObject({ fixKind: 'handoff-to-owning-session' });
+    expect(() => validateAgentFixable(fix('x'.repeat(201)))).toThrow(MomentumValidationError);
+  });
+  it('agent-fixable: null is a real "no"; fix kind and security category from closed lists; minutes bounded', () => {
+    expect(validateAgentFixable(null)).toBeNull();
+    const good = { fixKind: 'book-through-queue', fixStep: 'Book the Studio slot through the queue', expectedMinutes: 10, securityCategory: 'none' };
+    expect(validateAgentFixable(good)).toEqual(good);
+    expect(() => validateAgentFixable({ ...good, fixKind: 'just-do-it' })).toThrow(MomentumValidationError);
+    expect(() => validateAgentFixable({ ...good, securityCategory: 'minor' })).toThrow(MomentumValidationError);
+    expect(() => validateAgentFixable({ ...good, expectedMinutes: 0 })).toThrow(MomentumValidationError);
+    expect(() => validateAgentFixable({ ...good, target: 'mama-pc' })).toThrow(MomentumValidationError);
+  });
+  it('answers count only from the judge: any answer on a session-written record refuses it', () => {
+    expect(projectMomentumStoreSchema.validate(env('wait-judgment', 'project-session', { ...base, selfJudged: true, outageId: 1 }), sctx)).not.toBeNull();
+    expect(projectMomentumStoreSchema.validate(env('wait-judgment', 'project-session', { ...base, selfJudged: true, outageId: 1, agentFixable: null }), sctx)).toBeNull();
+    expect(() => validateWaitJudgmentBody('project-session', { ...base, ownerConfirm: 'confirmed' })).toThrow(MomentumValidationError);
+    expect(validateWaitJudgmentBody('judge', { ...base, ownerConfirm: 'confirmed' })).toMatchObject({ ownerConfirm: 'confirmed' });
+  });
+  it('only the answer fields are newly checked: base fields and a later build\'s extra fields pass as before (no stalled stream)', () => {
+    const wide = Object.fromEntries(Array.from({ length: 300 }, (_, i) => [`n${i}`, 'blocks']));
+    expect(validateWaitJudgmentBody('judge', { ...base, dispositions: wide })).toMatchObject({ waitId: 'w1' });
+    expect(projectMomentumStoreSchema.validate(env('wait-judgment', 'judge', { ...base, waitRevision: 'r'.repeat(400) }), sctx)).not.toBeNull();
+    expect(validateWaitJudgmentBody('judge', { ...base, inventory: { digest: 'x' } })).toMatchObject({ inventory: { digest: 'x' } });
+  });
+  it('the lenient read (the judge-output parser) drops each bad answer and names it', () => {
+    expect(validateWaitJudgmentAnswers({ ownerConfirm: 'probably', agentFixable: null }, { lenient: true })).toEqual({ answers: { agentFixable: null }, dropped: ['ownerConfirm'] });
+  });
+});
+
+describe('S12 version gate', () => {
+  const adv = (id: string, s12: boolean | undefined) => ({ machineId: id, stateSyncReceive: s12 === undefined ? undefined : { projectMomentum: true, [PROJECT_MOMENTUM_S12_CAPABILITY]: s12 } });
+  it('open only when every pool machine, this one included, advertises the capability', () => {
+    expect(s12GateOpen([adv('a', true), adv('b', true)], { machineId: 'a', advertises: true })).toBe(true);
+    expect(s12GateOpen([], { machineId: 'a', advertises: true })).toBe(true); // a single machine
+    expect(s12GateOpen([adv('a', true), adv('b', false)], { machineId: 'a', advertises: true })).toBe(false);
+    expect(s12GateOpen([adv('a', true), adv('b', undefined)], { machineId: 'a', advertises: true })).toBe(false); // an older peer: no advert
+    expect(s12GateOpen([adv('a', true), { machineId: 'b', stateSyncReceive: { projectMomentum: true } }], { machineId: 'a', advertises: true })).toBe(false); // parts 1 to 9 advertise only this
+    expect(s12GateOpen([adv('a', true)], { machineId: 'a', advertises: false })).toBe(false);
+  });
+  it('the gated writer re-reads the gate on every S12 write and never touches other types', () => {
+    let open = false; const written: string[] = [];
+    const write = gatedMomentumWrite(() => open, (r: { type: string }) => { written.push(r.type); return { outcome: 'emitted' }; });
+    expect(write({ type: 'source-probe' }).outcome).toBe('gated:projectMomentumS12');
+    expect(write({ type: 'wait-judgment' }).outcome).toBe('emitted');
+    open = true;
+    expect(write({ type: 'source-probe' }).outcome).toBe('emitted');
+    const throwing = gatedMomentumWrite(() => { throw new Error('pool'); }, () => ({ outcome: 'emitted' }));
+    expect(throwing({ type: 'owner-card' }).outcome).toBe('gated:projectMomentumS12');
+    expect(written).toEqual(['wait-judgment', 'source-probe']);
   });
 });

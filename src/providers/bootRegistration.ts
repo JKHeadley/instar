@@ -408,3 +408,72 @@ async function registerGrokBuildAdaptersInner(
   await reg.register(adapter);
   return { registered: [GROK_BUILD_ID], alreadyRegistered: [], adapter };
 }
+
+// ── antigravity-cli ────────────────────────────────────────────────────
+
+export interface RegisterAntigravityCliAdaptersOptions {
+  enabledFrameworks?: ReadonlyArray<string>;
+  /** The agent id; the adapter's home is this agent's slot-1 signed-in home. */
+  agentId: string;
+  /** Operator override for the agy binary (frameworkBinaryPaths['antigravity-cli']). */
+  agyPath?: string;
+  /** Raw agy model id (frameworkDefaultModels['antigravity-cli']). */
+  model?: string;
+  /** Target registry override for tests. */
+  registryInstance?: Registry;
+}
+
+export interface RegisterAntigravityCliAdaptersResult {
+  registered: ProviderId[];
+  alreadyRegistered: ProviderId[];
+  skippedReason?: 'antigravity-not-enabled' | 'antigravity-binary-missing';
+  adapter?: ProviderAdapter;
+}
+
+const inFlightAgyByRegistry = new WeakMap<Registry, Promise<RegisterAntigravityCliAdaptersResult>>();
+
+/**
+ * Register the antigravity-cli adapter (SessionId + HardKill only — it never
+ * declares one-shot completion, so nothing routes Instar's internal LLM calls
+ * to it: Google's Antigravity terms, clause 6). Same contract as grok:
+ * gated on `enabledFrameworks` (the ONLY opt-in, Justin 2026-12-01 20:50),
+ * gated on the binary, idempotent and single-flight, lazy.
+ */
+export async function registerAntigravityCliAdapters(
+  options: RegisterAntigravityCliAdaptersOptions,
+): Promise<RegisterAntigravityCliAdaptersResult> {
+  const targetRegistry = options.registryInstance ?? defaultRegistry;
+  const existing = inFlightAgyByRegistry.get(targetRegistry);
+  if (existing) return existing;
+  const run = registerAntigravityCliAdaptersInner(options, targetRegistry).finally(() => {
+    inFlightAgyByRegistry.delete(targetRegistry);
+  });
+  inFlightAgyByRegistry.set(targetRegistry, run);
+  return run;
+}
+
+async function registerAntigravityCliAdaptersInner(
+  options: RegisterAntigravityCliAdaptersOptions,
+  reg: Registry,
+): Promise<RegisterAntigravityCliAdaptersResult> {
+  const { AGY_FRAMEWORK, buildAgyConfig } = await import('./adapters/antigravity-cli/config.js');
+  if (!options.enabledFrameworks?.includes(AGY_FRAMEWORK)) {
+    return { registered: [], alreadyRegistered: [], skippedReason: 'antigravity-not-enabled' };
+  }
+  const cfg = buildAgyConfig({
+    agentId: options.agentId,
+    ...(options.agyPath ? { agyPath: options.agyPath } : {}),
+    ...(options.model ? { model: options.model } : {}),
+  });
+  if (!cfg || frameworkBinaryExists(cfg.agyPath) === false) {
+    return { registered: [], alreadyRegistered: [], skippedReason: 'antigravity-binary-missing' };
+  }
+  const { createAntigravityCliAdapter, ANTIGRAVITY_CLI_ID } = await import('./adapters/antigravity-cli/index.js');
+  const already = reg.get(ANTIGRAVITY_CLI_ID);
+  if (already) {
+    return { registered: [], alreadyRegistered: [ANTIGRAVITY_CLI_ID], adapter: already };
+  }
+  const adapter = createAntigravityCliAdapter(cfg);
+  await reg.register(adapter);
+  return { registered: [ANTIGRAVITY_CLI_ID], alreadyRegistered: [], adapter };
+}
