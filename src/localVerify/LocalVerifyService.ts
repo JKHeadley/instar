@@ -69,6 +69,7 @@ import { decideMainRedHold, holdReasonText, mainFailureFromRunDetail, prMatchTex
 import type { RestartHold } from '../core/UpdateGate.js';
 import { MAX_LANE_SHARDS, MAX_UNIT_WORKERS, PROGRESS_MAX_BYTES, verifyPaths, type FailureDetail, type FlakyOnMainFile, type FlakyOnMainTest, type IsolationInput, type IsolationRefusals, type VerifyRunInput, type VerifyRunResult, type RunDegradation } from './orchestrator.js';
 import { PREFLIGHT_LIMITS } from './preflight.js';
+import { RULE_TESTS_LIMITS } from './ruleTestsFirst.js';
 import { readProgress } from './unhandledErrorsReporter.js';
 import { DURATIONS_MAX_BYTES } from './shardPlan.js';
 import { requestDigest, signPeerResult, verifyPeerResult, type PeerResultRefusal } from './peerResultSignature.js';
@@ -1113,6 +1114,8 @@ export class LocalVerifyService {
   readonly firstPartReport: FirstPartReport;
   /** Focused preflight is dark unless a host explicitly selects observe or enforce. */
   private preflightModeSetting: (() => unknown) | null = null;
+  /** Rule tests first (`monitoring.localVerify.ruleTestsFirst`) is dark unless a host selects observe or enforce. */
+  private ruleTestsFirstSetting: (() => unknown) | null = null;
   /** Null means the durable replay store could not be read; fail to observe mode. */
   private readonly preflightReplays: PreflightReplayStore | null;
   private failedFileDiagnosis: FailedFileDiagnosisCoordinator | null = null;
@@ -1359,6 +1362,16 @@ export class LocalVerifyService {
   }
 
   setPreflightMode(fn: (() => unknown) | null): void { this.preflightModeSetting = fn; }
+
+  setRuleTestsFirst(fn: (() => unknown) | null): void { this.ruleTestsFirstSetting = fn; }
+
+  /** 'observe' or 'enforce' only when set exactly; anything else (or an unreadable setting) is 'off'. */
+  private ruleTestsFirstMode(): 'off' | 'observe' | 'enforce' {
+    try {
+      const mode = this.ruleTestsFirstSetting?.();
+      return mode === 'observe' || mode === 'enforce' ? mode : 'off';
+    } catch { return 'off'; } // @silent-fallback-ok: unreadable tuning keeps the optional check dark
+  }
 
   private preflightMode(): 'off' | 'observe' | 'enforce' {
     try {
@@ -4882,6 +4895,8 @@ export class LocalVerifyService {
       ...(entry.kind !== 'main' && this.failFastOn() ? { failFast: true } : {}),
       ...(entry.kind !== 'main' ? { preflightMode: replay || entry.preflightBypassRetry ? 'off' as const : this.preflightMode() } : {}),
       ...(entry.kind !== 'main' ? { preflightRediscoverable: entry.preflightRediscoverable === true } : {}),
+      // Rule tests first: PR verifies only, never on a replay or a bypass retry (both are the authoritative full run).
+      ...(() => { const m = entry.kind === 'main' || replay || entry.preflightBypassRetry ? 'off' : this.ruleTestsFirstMode(); return m !== 'off' ? { ruleTestsFirst: m } : {}; })(),
       ...(() => { const ls = entry.smallPeerTrial ? { unitWorkers: entry.smallPeerTrial.unitWorkers, integration: 1, e2e: 1 } : this.laneShards(); return ls ? { laneShards: ls } : {}; })(),
       ...(entry.kind === 'main' ? { kind: 'main' as const } : {}),
       // Borrowed helpers' baseline results: a `main` verify reports its per-file counts only when someone keeps them
@@ -4955,7 +4970,8 @@ export class LocalVerifyService {
       this.mainRunOnCurrentHead = cur !== null && (entry.headSha === cur || this.releaseAlias.get(cur) === entry.headSha) ? entry.headSha : null;
     }
     this.inFlight = { entry, token, ...(entry.smallPeerTrial ? { trialHandle: handle, trialExpiresAt: performance.now() + 10_000 } : {}), pgid: handle.pid, inputPath, resultPath, cancelled: false, startedAt: intent.startedAt,
-      preflightAllowanceMs: input.preflightMode && input.preflightMode !== 'off' ? PREFLIGHT_LIMITS.totalMs : 0,
+      preflightAllowanceMs: (input.preflightMode && input.preflightMode !== 'off' ? PREFLIGHT_LIMITS.totalMs : 0)
+        + (input.ruleTestsFirst && input.ruleTestsFirst !== 'off' ? RULE_TESTS_LIMITS.totalMs : 0),
       runInput: input };
     this.publishSuitePriority(true);
     const mine = this.inFlight;
@@ -5220,7 +5236,8 @@ export class LocalVerifyService {
   }
 
   private preflightErrorNeedsBypass(errorStep?: string): boolean {
-    return errorStep?.startsWith('preflight-') === true || errorStep?.startsWith('deadline:preflight') === true;
+    return errorStep?.startsWith('preflight-') === true || errorStep?.startsWith('deadline:preflight') === true
+      || errorStep?.startsWith('rule-tests-') === true || errorStep?.startsWith('deadline:rule-tests') === true;
   }
 
   /* @self-action-controller: local-verify-capacity-requeue */
