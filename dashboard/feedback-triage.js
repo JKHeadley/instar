@@ -94,7 +94,7 @@ const EXECUTOR_REASON_WORDS = {
   'github-unavailable': 'waiting: GitHub could not be reached',
   'auto-merge-disabled': 'waiting: the repository does not allow auto-merge',
   'approver-unset': 'waiting: no approver is set for this organization repository',
-  'approver-not-independent': 'waiting for you: this agent could approve its own fixes as the repository owner, so it needs your one-time PIN acceptance (or leave it off)',
+  'approver-not-independent': 'paused while its approval settings are checked',
   'profile-unenforceable': 'stopped: the sandbox check did not hold, so no attempts start (retried daily)',
   'deps-unavailable': 'waiting: installing the code dependencies failed (retrying)',
   'publish-fork-unset': 'waiting: no fork is set to publish fixes from (feedbackFactory.execute.publishRepo), so no new attempts start',
@@ -105,7 +105,9 @@ const EXECUTOR_REASON_WORDS = {
 /** One plain paragraph for the executor status. */
 export function executorText(status) {
   if (!status) return 'The fix worker is not available on this machine.';
-  const words = EXECUTOR_REASON_WORDS[status.reason] || status.reason || 'unknown';
+  const words = status.needsApproverAcceptance === true
+    ? 'waiting for you: this agent could approve its own fixes as the repository owner, so it needs your one-time PIN acceptance (or leave it off)'
+    : EXECUTOR_REASON_WORDS[status.reason] || status.reason || 'unknown';
   const parts = [`The fix worker is ${words}.`];
   if (typeof status.live === 'number') parts.push(`${status.live} attempt(s) running, ${status.openPrs || 0} fix(es) waiting for review, ${status.startsToday || 0} started today.`);
   return parts.join(' ');
@@ -199,7 +201,7 @@ export function renderTriageSection(doc, target, data, handlers = {}) {
       });
       exBtns.appendChild(b);
     };
-    if (data.execute && data.execute.reason === 'approver-not-independent') {
+    if (data.execute?.needsApproverAcceptance === true) {
       offer('Let it run anyway…', 'accept-approver-dependence', { action: 'accept-approver-dependence' });
     }
     for (const attempt of heldSecretAttempts(data.execute).slice(0, 5)) {

@@ -53,7 +53,7 @@ export function operatorTodos(data) {
       button: 'Review and approve', target: 'fdTriage', focus: 'ftPin',
     });
   }
-  if (d.execute && d.execute.reason === 'approver-not-independent') {
+  if (d.execute?.needsApproverAcceptance === true) {
     todos.push({
       sentence: 'The fix worker needs your one-time OK to run.',
       detail: 'This agent could approve its own fixes on GitHub, so it waits for you. Every fix still needs your GitHub approval to merge.',
