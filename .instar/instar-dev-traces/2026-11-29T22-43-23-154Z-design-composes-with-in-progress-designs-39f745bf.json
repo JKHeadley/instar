@@ -1,0 +1,34 @@
+{
+  "version": 3,
+  "slug": "design-composes-with-in-progress-designs",
+  "sessionId": "d3f99a09-585e-48aa-8d7e-8435f3321651",
+  "timestamp": "2026-11-29T22:43:23.154Z",
+  "artifactPath": "upgrades/side-effects/design-composes-with-in-progress-designs.md",
+  "artifactSha256": "bd89d19387fa5c077c1dd9e264ce003a5cd5615e83cfdf2d70b1be8adfd4a31d",
+  "coveredFiles": [
+    "docs/INSTAR-DESIGN-PRINCIPLES-AND-LESSONS.md",
+    "docs/STANDARDS-REGISTRY.md",
+    "docs/audits/design-composes-with-in-progress-designs-building-2026-11-29.json",
+    "docs/specs/design-composes-with-in-progress-designs.eli16.md",
+    "docs/specs/reports/design-composes-with-in-progress-designs-building-review-2026-11-29.md",
+    "docs/standards-registry-area-audits.json",
+    "skills/spec-converge/templates/reviewer-lessons-aware.md",
+    "tests/unit/standards-coverage-ratchet.test.ts",
+    "upgrades/next/design-composes-with-in-progress-designs.md",
+    "upgrades/side-effects/design-composes-with-in-progress-designs.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Docs and reviewer wording carrying out an operator-ratified constitution amendment; no runtime code; a revert fully undoes it",
+  "eli16Path": "docs/specs/design-composes-with-in-progress-designs.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/design-composes-with-in-progress-designs.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "toolchain": {
+    "buildSkill": {
+      "name": "instar-dev",
+      "version": "2a81a1438e62",
+      "verified": true
+    }
+  }
+}
