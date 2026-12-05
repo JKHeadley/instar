@@ -30,6 +30,8 @@ export interface GraphLocalOwnerIntentInput {
  idempotencyKey:string;requestId:string;principalKey:string;grantVersion:string;
  admission:{kind:'owner-device';deviceId:string;identity:{keyHash:string;userId:string|null;role:'owner'}}|{kind:'owner-dashboard';grantId:string};
  surface:'dashboard'|'mobile';change:GraphOwnerChange;headerId?:string;
+ /** graph-owner-groups-recreate §2.6: a change recorded by the re-creation run names the stored phone approval it was recorded under; promotion re-verifies it. Only on owner-device admissions. */
+ recreateApprovalId?:string;
 }
 export interface GraphLocalOwnerIntent extends GraphLocalOwnerIntentInput {
  v:1;createdEffort?:{ref:EffortRef;headerId:string};recordedAt:string;recordedMachineId:string;
@@ -111,9 +113,10 @@ export class ConversationGraphQueuedIntentSpool {
  }
  private body(raw:unknown,key:string):GraphLocalOwnerIntent{
   const b=raw as GraphLocalOwnerIntent;
-  if(!fields(b,['v','idempotencyKey','requestId','principalKey','grantVersion','admission','surface','change','recordedAt','recordedMachineId'],['headerId','createdEffort'])||b.v!==1||b.idempotencyKey!==key||!text(b.requestId,160)||!text(b.principalKey)||!text(b.grantVersion)||!text(b.recordedMachineId,200)||!['dashboard','mobile'].includes(b.surface)||!iso(b.recordedAt))throw new Error('graph-queued-body-invalid');
+  if(!fields(b,['v','idempotencyKey','requestId','principalKey','grantVersion','admission','surface','change','recordedAt','recordedMachineId'],['headerId','createdEffort','recreateApprovalId'])||b.v!==1||b.idempotencyKey!==key||!text(b.requestId,160)||!text(b.principalKey)||!text(b.grantVersion)||!text(b.recordedMachineId,200)||!['dashboard','mobile'].includes(b.surface)||!iso(b.recordedAt))throw new Error('graph-queued-body-invalid');
   const a=b.admission;if(!a||!(a.kind==='owner-device'&&b.surface==='mobile'&&exactFields(a,['kind','deviceId','identity'])&&text(a.deviceId,200)&&exactFields(a.identity,['keyHash','userId','role'])&&hash(a.identity.keyHash)&&a.identity.role==='owner'&&(a.identity.userId===null||text(a.identity.userId,200))
    ||a.kind==='owner-dashboard'&&b.surface==='dashboard'&&exactFields(a,['kind','grantId'])&&text(a.grantId,200)))throw new Error('graph-queued-admission-invalid');
+  if(b.recreateApprovalId!==undefined&&(!text(b.recreateApprovalId,200)||a.kind!=='owner-device'))throw new Error('graph-queued-admission-invalid');
   const change=parseGraphOwnerChange(b.change);if(!change||canonicalHash(change)!==canonicalHash(b.change))throw new Error('graph-queued-change-invalid');
   if(b.createdEffort){if(change.kind!=='create-effort'||!exactFields(b.createdEffort,['ref','headerId'])||validateNodeRef(b.createdEffort.ref)?.kind!=='effort'||!isHeaderId(b.createdEffort.headerId))throw new Error('graph-queued-created-effort-invalid');}
   if(change.kind==='create-effort'&&!b.createdEffort)throw new Error('graph-queued-created-effort-missing');

@@ -1,0 +1,365 @@
+{
+  "ts": "2026-11-29T21:24:01.018Z",
+  "slug": "graph-owner-groups-recreate",
+  "headCommit": "4e5df33dedfb929e3af108c9c3503e4094943ddf",
+  "suggestedTier": 2,
+  "declaredTier": 2,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "new capability: new route (router.<verb>() added",
+    "new capability: new exported class / subsystem added",
+    "new capability: new config key added"
+  ],
+  "belowFloor": false,
+  "files": 32,
+  "loc": 2082,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/cli.ts",
+      "src/commands/graphRecreate.ts",
+      "src/commands/server.ts",
+      "src/core/ConversationGraphQueuedIntent.ts",
+      "src/core/GraphGenesisHold.ts",
+      "src/core/GraphOwnerRecreateManifest.ts",
+      "src/core/GraphOwnerRecreatePlan.ts",
+      "src/core/GraphOwnerRecreatePrepJournal.ts",
+      "src/core/GraphOwnerRecreatePrepPorts.ts",
+      "src/core/GraphOwnerRecreateReplay.ts",
+      "src/core/GraphOwnerRecreateStayDown.ts",
+      "src/core/trustJourney/AccountPathService.ts",
+      "src/core/trustJourney/TrustJourneyRuntime.ts",
+      "src/core/trustJourney/TrustJourneyStore.ts",
+      "src/core/trustJourney/recreateApprover.ts",
+      "src/data/awareness/graph-owner-groups-recreate.md",
+      "src/data/feature-ladders.json",
+      "src/lifeline/ServerSupervisor.ts",
+      "src/server/AgentServer.ts",
+      "src/server/ConversationGraphDefault.ts",
+      "src/server/ConversationGraphDefaultSurface.ts",
+      "src/server/ConversationGraphOwnerAdmission.ts",
+      "src/server/ConversationGraphOwnerChanges.ts",
+      "src/server/ConversationGraphSurface.ts",
+      "src/server/GraphOwnerRecreateApprovalCheck.ts",
+      "src/server/GraphOwnerRecreatePlanIntake.ts",
+      "src/server/GraphOwnerRecreateRun.ts",
+      "src/server/GraphOwnerRecreateRunRoute.ts",
+      "src/server/machineRoutes.ts",
+      "src/server/mobilePermissionsRoutes.ts",
+      "src/server/mobileTrustApproval.ts",
+      "src/server/routes.ts"
+    ],
+    "addedLines": 2068,
+    "deletedLines": 14
+  },
+  "causalAutopsy": null,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "one-shot user-driven action, not a self-triggered loop: the owner starts the run from a phone-approved request; the supervisor change only holds a server start for at most 15 minutes during set-aside and never fires a restart, spawn, retry or notice"
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "owner-approved trust kind (phone signature), cross-machine genesis hold and a one-time move of conversation-group state",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-11-29T21-22-19-380Z-graph-owner-groups-recreate-d19800b7.json",
+      "hash": "f3d79dac4ad816d617c9a166fd5398430b378e82",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/graph-owner-groups-recreate.md",
+      "hash": "ca7d1b2013b6f3128558ba293b2f8a4c44f04f8c",
+      "stagedHash": "ca7d1b2013b6f3128558ba293b2f8a4c44f04f8c"
+    },
+    "spec": {
+      "path": "docs/specs/graph-owner-groups-recreate.md",
+      "hash": "25e3fbf7be4b46b3f2191e3cd68467ac0d5619fd",
+      "stagedHash": "25e3fbf7be4b46b3f2191e3cd68467ac0d5619fd",
+      "staged": true,
+      "convergenceReport": {
+        "path": "docs/specs/reports/graph-owner-groups-recreate-convergence.md",
+        "stagedHash": "d02ac5d046306a6ae95c6738472bf346632a0c9d"
+      }
+    },
+    "template": "a33b7e354c2b936bb350305efddc4de1f6e1d658",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 1736
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 682
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 421
+      },
+      "4. Signal vs authority compliance": {
+        "present": true,
+        "chars": 255
+      },
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 136
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 2183
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 369
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 1035
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 429
+      },
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 166
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 88
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 3236
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/cli.ts",
+        "added": 15,
+        "deleted": 0,
+        "baseBlob": "d12ea2968b8d48dafa5885a8f96d6cb053951f4f",
+        "stagedBlob": "5340d7abb6d647915da680226e76e006e19814eb"
+      },
+      {
+        "path": "src/commands/graphRecreate.ts",
+        "added": 243,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "b8aa009ed0a1b0661dcfec7530d9b4761af6599f"
+      },
+      {
+        "path": "src/commands/server.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "885a47ed0a2016b154985ae8d4b2309a7a5a2a15",
+        "stagedBlob": "30c53670e4c017c52404b073fcb07d733baed3e5"
+      },
+      {
+        "path": "src/core/ConversationGraphQueuedIntent.ts",
+        "added": 4,
+        "deleted": 1,
+        "baseBlob": "252bccccfdd1f8d5d0b102b5fdd951989e0a7e51",
+        "stagedBlob": "dc90231a40f208f2c171e6d183c79e0d6b4a2705"
+      },
+      {
+        "path": "src/core/GraphGenesisHold.ts",
+        "added": 70,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "91dc6e0f467b8f995bca2b78644412ffe161d379"
+      },
+      {
+        "path": "src/core/GraphOwnerRecreateManifest.ts",
+        "added": 72,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "8537cb9797e6629eb7538e4a87f5742038a30586"
+      },
+      {
+        "path": "src/core/GraphOwnerRecreatePlan.ts",
+        "added": 196,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "f8ef768c7ef83a26d3f97a11953b821f0a04a6e2"
+      },
+      {
+        "path": "src/core/GraphOwnerRecreatePrepJournal.ts",
+        "added": 254,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "a7261bf7d09172a4b4fa3a05a5e3eb9c617374ae"
+      },
+      {
+        "path": "src/core/GraphOwnerRecreatePrepPorts.ts",
+        "added": 118,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "823b2dd1558ec9de86c3da829e918705067c883c"
+      },
+      {
+        "path": "src/core/GraphOwnerRecreateReplay.ts",
+        "added": 154,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "a8779aa0db2191337b8021d7ff7472a065cd0e22"
+      },
+      {
+        "path": "src/core/GraphOwnerRecreateStayDown.ts",
+        "added": 147,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "c5b0ec0017c74c4ca15fb7832b6ec0627b8b95e3"
+      },
+      {
+        "path": "src/core/trustJourney/AccountPathService.ts",
+        "added": 46,
+        "deleted": 1,
+        "baseBlob": "3a252e917deb04a4f989c8d35f982c61d4386dd7",
+        "stagedBlob": "ac80c8d7805e1dba8ff49d346469251be2faada0"
+      },
+      {
+        "path": "src/core/trustJourney/TrustJourneyRuntime.ts",
+        "added": 8,
+        "deleted": 0,
+        "baseBlob": "bed067ee86123f79bfcbce622483830a35e90b24",
+        "stagedBlob": "a1168a7ba54f9a0186186b86e03b02f139c2da07"
+      },
+      {
+        "path": "src/core/trustJourney/TrustJourneyStore.ts",
+        "added": 59,
+        "deleted": 2,
+        "baseBlob": "a102ce6532082d21b7c01f71ca840751a546325b",
+        "stagedBlob": "099078ae318f915992b65f2d4ca32a7538649235"
+      },
+      {
+        "path": "src/core/trustJourney/recreateApprover.ts",
+        "added": 53,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "35a550343398ef43d01f690571737bc8eb7a389c"
+      },
+      {
+        "path": "src/data/awareness/graph-owner-groups-recreate.md",
+        "added": 4,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "79b8fb7216ebdc104488b97d86897ed47fcf368d"
+      },
+      {
+        "path": "src/data/feature-ladders.json",
+        "added": 1,
+        "deleted": 0,
+        "baseBlob": "fee8a0fa9a079caf05145214b8739b6520366600",
+        "stagedBlob": "46888c9d86349cee0c6c06d1360b05784ee4ad28"
+      },
+      {
+        "path": "src/lifeline/ServerSupervisor.ts",
+        "added": 35,
+        "deleted": 0,
+        "baseBlob": "4fe42dd636217d63779eb805934551be11e3a185",
+        "stagedBlob": "87708a280aecbc5f5d77c3d07e7ceb69470f4d5f"
+      },
+      {
+        "path": "src/server/AgentServer.ts",
+        "added": 87,
+        "deleted": 3,
+        "baseBlob": "641b8a20be46cbefa67397deea1dec5e1af9768c",
+        "stagedBlob": "03d7c14b9043b17e420dd6e4d326abfe87fedc45"
+      },
+      {
+        "path": "src/server/ConversationGraphDefault.ts",
+        "added": 22,
+        "deleted": 3,
+        "baseBlob": "ad92f67fc68ae929e71a4c7dc01335da8bef896d",
+        "stagedBlob": "b3f494fd4a4415e515c908e5034c4e43f78c5f9f"
+      },
+      {
+        "path": "src/server/ConversationGraphDefaultSurface.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "ff0fee03ae21bb5ac1e4022291d59f2b28e16788",
+        "stagedBlob": "fccec9414b92ae8dc8b22eeb8ecea3e785fd40dc"
+      },
+      {
+        "path": "src/server/ConversationGraphOwnerAdmission.ts",
+        "added": 9,
+        "deleted": 1,
+        "baseBlob": "01a9317452c1368f165dd870e1bcee8b3fc897f8",
+        "stagedBlob": "9b2efe15d9da2afa7dd002bccddc98e0c9aa8982"
+      },
+      {
+        "path": "src/server/ConversationGraphOwnerChanges.ts",
+        "added": 55,
+        "deleted": 0,
+        "baseBlob": "a30fd3906dff32025cb7ca13bdd0b9bbbdf054bd",
+        "stagedBlob": "bc5d253c3a5dc65f8158efa817a4e39456ae16f1"
+      },
+      {
+        "path": "src/server/ConversationGraphSurface.ts",
+        "added": 6,
+        "deleted": 1,
+        "baseBlob": "8f261b84af9125fa9aa30e7a0210a9703e8f9697",
+        "stagedBlob": "5d35ed3be755b40aa33a7bee4a971f2fde325a8d"
+      },
+      {
+        "path": "src/server/GraphOwnerRecreateApprovalCheck.ts",
+        "added": 59,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "f2150bd56ac12dc3be502fe9ebca4c3faf9ee7dc"
+      },
+      {
+        "path": "src/server/GraphOwnerRecreatePlanIntake.ts",
+        "added": 82,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "3148effbd34e8c63172f5d8250efe7caab9a52ce"
+      },
+      {
+        "path": "src/server/GraphOwnerRecreateRun.ts",
+        "added": 139,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "2095f23510e198a35bafa7368a1067eda5085608"
+      },
+      {
+        "path": "src/server/GraphOwnerRecreateRunRoute.ts",
+        "added": 91,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "65ce4224c6135d56f269fdf261bedc0eb9032687"
+      },
+      {
+        "path": "src/server/machineRoutes.ts",
+        "added": 16,
+        "deleted": 0,
+        "baseBlob": "bbabb07c6ae01a2e247b108c0212661186f01350",
+        "stagedBlob": "77bfe2349e4e97ee0477963bf20e0adb3091b375"
+      },
+      {
+        "path": "src/server/mobilePermissionsRoutes.ts",
+        "added": 9,
+        "deleted": 0,
+        "baseBlob": "2f6abd6502d7236d936c93fc0c2f10cc5153d894",
+        "stagedBlob": "2a83fce71c17d5b63db18b3d6483e26d974ca18b"
+      },
+      {
+        "path": "src/server/mobileTrustApproval.ts",
+        "added": 1,
+        "deleted": 0,
+        "baseBlob": "02a648b5dc4ede1380dabb7e412f891b9ccbd7da",
+        "stagedBlob": "dd8d3e0498b8f2bb2fdbace1a56d32af6494df2d"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 11,
+        "deleted": 0,
+        "baseBlob": "46a11e4453185d88dfd63b8577536f35d25c0fc6",
+        "stagedBlob": "2a139ec01d19afcbe7558f2fffaf4ed6aa38e5dc"
+      }
+    ]
+  }
+}

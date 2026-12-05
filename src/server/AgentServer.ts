@@ -1,4 +1,11 @@
 import { performance } from 'node:perf_hooks';
+import { prepStatusOf, memberReadyForGenesis } from '../core/GraphOwnerRecreateStayDown.js';
+import { GraphOwnerRecreatePrepJournalStore } from '../core/GraphOwnerRecreatePrepJournal.js';
+import { recreateApproverVerdict } from '../core/trustJourney/recreateApprover.js';
+import { createRecreateRunRouter } from './GraphOwnerRecreateRunRoute.js';
+import { receivePlan } from './GraphOwnerRecreatePlanIntake.js';
+import { recreateApprovalCurrentForIntent } from './GraphOwnerRecreateApprovalCheck.js';
+import { deviceSnapshot } from './mobileTrustApproval.js';
 import { RingBuffer } from '../messaging/slack/RingBuffer.js';
 import { pendingUpdateRestartTarget, readRestartRequestFile, replaceRestartRequestFile, withRestartRequestFileAsync } from '../core/restartRequestFile.js';
 import { workBoardEnabled } from '../core/WorkCardStore.js';
@@ -666,6 +673,31 @@ export class AgentServer {
     return available;
   }
 
+  /** The trust journey runtime, kept for the re-creation hooks (graph-owner-groups-recreate §2.6). */
+  private trustAccountPathRuntime: import('../core/trustJourney/TrustJourneyRuntime.js').TrustAccountPathRuntime | null = null;
+  /** The owner-change service of the mounted graph surface, captured for the re-creation run (§2.6). */
+  private recreateOwnerChanges: import('./ConversationGraphOwnerChanges.js').ConversationGraphOwnerChanges | null = null;
+  /** The approver reads shared by the promotion hook and the run: this machine's trust store and device registry. */
+  private recreateApproverDeps(): import('../core/trustJourney/recreateApprover.js').RecreateApproverDeps | null {
+    const store = this.trustAccountPathRuntime?.store, pairing = this.mobilePairing;
+    if (!store || !pairing) return null;
+    return {
+      device: (id) => deviceSnapshot(pairing, id),
+      currentAcceptance: (id) => store.deviceAcceptance(id),
+      acceptanceHistory: () => store.deviceAcceptanceHistory(),
+      deviceApproval: (id) => store.deviceApproval(id),
+    };
+  }
+  /**
+   * graph-owner-groups-recreate §2.6: at promotion, is the stored phone approval a run-recorded change names still
+   * valid for it? Without the trust store or device registry: unavailable (fail closed).
+   */
+  private recreateApprovalCurrent(approvalId: string, recordedAt: string): 'current' | 'revoked' | 'unavailable' {
+    const store = this.trustAccountPathRuntime?.store, deps = this.recreateApproverDeps();
+    if (!store || !deps) return 'unavailable';
+    return recreateApprovalCurrentForIntent(approvalId, recordedAt, { ...deps, recordById: (id) => store.recreateApprovalById(id) });
+  }
+
   private verifyDashboardOperatorSession(token: string | undefined): boolean {
     return this.syncDashboardPinVersion()&&this.dashboardOperatorSessions.verify(token);
   }
@@ -775,6 +807,7 @@ export class AgentServer {
     peer: { machineId: string; url: string; kind: PeerEndpointKind },
     route: string,
     body: unknown,
+    attemptTimeoutMs = 15_000,
   ): Promise<globalThis.Response> {
     const idm = options.coordinator!.managers!.identityManager!;
     const { response } = await signedMachineFetch({
@@ -782,7 +815,7 @@ export class AgentServer {
       selfMachineId: self, signingKeyPem: idm.loadSigningKey(),
       expectedPeer: { machineId: peer.machineId, publicKeyPem: peerKeyOrEmpty(() => idm.getSigningPublicKeyPem?.(peer.machineId)) },
       build: () => ({ body }),
-      attemptTimeoutMs: 15_000,
+      attemptTimeoutMs,
       fetchImpl: (_url, init) => poolPeerFetch(options.recordRopeResult, peer, route, init),
     });
     return response;
@@ -2080,6 +2113,7 @@ export class AgentServer {
     threadlineFlowBridge?: import('../tasks/ThreadlineFlowBridge.js').ThreadlineFlowBridge;
   }) {
     this.config = options.config;
+    this.trustAccountPathRuntime = options.trustAccountPath ?? null;
     this.dashboardSessionStore = new DashboardSessionStore(
       (this.config as { security?: { dashboardScopedToken?: Record<string, number> } }).security?.dashboardScopedToken,
     );
@@ -3168,6 +3202,16 @@ export class AgentServer {
         if (added > 0) await this.afterTeamRows(touched);
         return { added, refused };
       };
+      // graph-owner-groups-recreate §2.5 step 3: the sealed plan arrives here from the one machine the preparation named.
+      // Off unless multiMachine.conversationGraph.ownerRecreateEnabled is true (fleet-dark).
+      if ((options.config.multiMachine as { conversationGraph?: { ownerRecreateEnabled?: unknown } } | undefined)?.conversationGraph?.ownerRecreateEnabled === true) {
+        machineRouteContext.graphRecreatePrepStatus = () => prepStatusOf(options.config.stateDir);
+        machineRouteContext.graphRecreatePlan = (body, bytes, senderId) => receivePlan(body, bytes, senderId, {
+          stateDir: options.config.stateDir, ownEncryptionPrivateKey: coord.managers.identityManager.loadEncryptionKey(),
+          isRevoked: (id) => { try { const store = this.routeContext?.identityStore; return store ? !!store.getEpoch(id).revokedAt : true; } catch { return true; } },
+          log: (event, detail) => console.log(`[graph-owner-recreate] ${event} ${JSON.stringify(detail)}`),
+        });
+      }
       // Instar Documents (instar-document-viewer §5.1): pages of rows and blobs, verified by the receiver.
       machineRouteContext.documentsPage = (have) => {
         if (!isDocumentsEnabled(options.config)) return { rows: [], blobs: [], purged: [], pruned: {}, vector: {} };
@@ -8924,7 +8968,7 @@ export class AgentServer {
         identity:options.coordinator.managers.identityManager,scope:options.coherenceGate??null,
         chiefOfStaffTopicId:graphChiefOfStaffTopicId,suggestions:graphSuggestions,groupProjects:graphGroupProjects,cardPlacements:graphCardPlacements,treeProjectMembership:graphProjectMembership,registryProjects:graphRegistryProjects,mayPresent:graphMayPresent,
         telegramChatId:String((options.config.messaging.find(row=>row.type==='telegram'&&row.enabled)?.config as {chatId?:unknown}|undefined)?.chatId??''),
-        pairing:this.mobilePairing,verifyDashboardOwner:token=>this.verifyDashboardOperatorSession(token),dashboardPolicy:()=>readConversationGraphOwnerPolicy({stateDir:options.config.stateDir,forceFileKey:options.config.secrets?.forceFileKey}),initializeDashboardPolicy:()=>{if(options.liveConfig instanceof LiveConfig)initializeConversationGraphOwnerPolicy({stateDir:options.config.stateDir,forceFileKey:options.config.secrets?.forceFileKey,liveConfig:options.liveConfig});},forceFileKey:options.config.secrets?.forceFileKey,
+        pairing:this.mobilePairing,recreateApprovalCurrent:(id:string,at:string)=>this.recreateApprovalCurrent(id,at),onOwnerChanges:changes=>{this.recreateOwnerChanges=changes;},verifyDashboardOwner:token=>this.verifyDashboardOperatorSession(token),dashboardPolicy:()=>readConversationGraphOwnerPolicy({stateDir:options.config.stateDir,forceFileKey:options.config.secrets?.forceFileKey}),initializeDashboardPolicy:()=>{if(options.liveConfig instanceof LiveConfig)initializeConversationGraphOwnerPolicy({stateDir:options.config.stateDir,forceFileKey:options.config.secrets?.forceFileKey,liveConfig:options.liveConfig});},forceFileKey:options.config.secrets?.forceFileKey,
         ...(options.config.authToken?{history:{selfMachineId:options.conversationGraphReplicationRuntime.machineId,
           localBaseUrl:()=>`http://127.0.0.1:${options.config.port}`,peers:()=>options.resolvePeerUrls?.()??[],
           authToken:()=>options.config.authToken!,agentId:options.conversationGraphReplicationRuntime.agentId,recordRopeResult:options.recordRopeResult}}:{})}));
@@ -8935,9 +8979,50 @@ export class AgentServer {
       this.app.use(createConversationGraphDefaultSurface({manager:owned,stateDir:options.config.stateDir,readEnabled:true,correctionsEnabled:graphSurfaceConfig.correctionsEnabled,
         chiefOfStaffTopicId:graphChiefOfStaffTopicId,suggestions:graphSuggestions,groupProjects:graphGroupProjects,cardPlacements:graphCardPlacements,treeProjectMembership:graphProjectMembership,registryProjects:graphRegistryProjects,mayPresent:graphMayPresent,
         scope:options.coherenceGate??null,telegramChatId:String((options.config.messaging.find(row=>row.type==='telegram'&&row.enabled)?.config as {chatId?:unknown}|undefined)?.chatId??''),pairing:this.mobilePairing,
-        verifyDashboardOwner:token=>this.verifyDashboardOperatorSession(token),dashboardPolicy:()=>readConversationGraphOwnerPolicy({stateDir:options.config.stateDir,forceFileKey:options.config.secrets?.forceFileKey}),initializeDashboardPolicy:()=>{if(options.liveConfig instanceof LiveConfig)initializeConversationGraphOwnerPolicy({stateDir:options.config.stateDir,forceFileKey:options.config.secrets?.forceFileKey,liveConfig:options.liveConfig});},forceFileKey:options.config.secrets?.forceFileKey,
-        onRuntime:runtime=>{if(this.mobilePairing&&this.appConversations){try{const ledger=this.appConversations.initializeNativeSigning(this.mobilePairing.devices);if(ledger)this.mobilePairing.keyLedger=ledger;}catch{console.warn('Phone signing is unavailable after local identity setup; existing authentication remains unchanged.');}}if(owned.identity)startOwnedGraphInventory?.(runtime,owned.identity);},
+        recreateApprovalCurrent:(id:string,at:string)=>this.recreateApprovalCurrent(id,at),onOwnerChanges:changes=>{this.recreateOwnerChanges=changes;},verifyDashboardOwner:token=>this.verifyDashboardOperatorSession(token),dashboardPolicy:()=>readConversationGraphOwnerPolicy({stateDir:options.config.stateDir,forceFileKey:options.config.secrets?.forceFileKey}),initializeDashboardPolicy:()=>{if(options.liveConfig instanceof LiveConfig)initializeConversationGraphOwnerPolicy({stateDir:options.config.stateDir,forceFileKey:options.config.secrets?.forceFileKey,liveConfig:options.liveConfig});},forceFileKey:options.config.secrets?.forceFileKey,
+        onRuntime:runtime=>{if(this.mobilePairing&&this.appConversations){try{const ledger=this.appConversations.initializeNativeSigning(this.mobilePairing.devices);if(ledger)this.mobilePairing.keyLedger=ledger;}catch{/* @silent-fallback-ok: phone signing is optional at boot; the warning names it and existing authentication is unchanged */console.warn('Phone signing is unavailable after local identity setup; existing authentication remains unchanged.');}}if(owned.identity)startOwnedGraphInventory?.(runtime,owned.identity);},
         ...(options.config.authToken?{history:{selfMachineId:'pending-owned-runtime',localBaseUrl:()=>`http://127.0.0.1:${options.config.port}`,peers:()=>options.resolvePeerUrls?.()??[],authToken:()=>options.config.authToken!,agentId:owned.agentId,recordRopeResult:options.recordRopeResult}}:{})}));
+    }
+    // graph-owner-groups-recreate §2.6: start and read the re-creation run on the creator (bearer-authenticated, after
+    // the auth middleware). Off unless multiMachine.conversationGraph.ownerRecreateEnabled is true (fleet-dark).
+    if ((options.config.multiMachine as { conversationGraph?: { ownerRecreateEnabled?: unknown } } | undefined)?.conversationGraph?.ownerRecreateEnabled === true) {
+      this.app.use(createRecreateRunRouter({
+        stateDir: options.config.stateDir,
+        store: () => this.trustAccountPathRuntime?.store ?? null,
+        now: () => new Date(),
+        log: (event, detail) => console.log(`[graph-owner-recreate] ${event} ${JSON.stringify(detail)}`),
+        approverVerdict: (deviceId) => { const d = this.recreateApproverDeps(); return d ? recreateApproverVerdict(deviceId, d) : null; },
+        runDeps: () => {
+          const approver = this.recreateApproverDeps(), changes = this.recreateOwnerChanges, graph = options.conversationGraphDefault, coord = options.coordinator;
+          if (!approver || !changes || !graph || !coord?.enabled || !coord.identity) return null;
+          return {
+            ...approver, stateDir: options.config.stateDir, agentId: graph.agentId, machineId: coord.identity.machineId, changes,
+            holdsLease: () => { try { return coord.getSyncStatus().holdsLease; } catch { return false; } },
+            ensureOwner: (owner) => graph.ensureOwner(owner),
+            installedPublication: () => graph.recreateInstalledPublication(),
+            sleep: (ms) => new Promise(resolve => setTimeout(resolve, ms)),
+            prepRunId: () => { try { return new GraphOwnerRecreatePrepJournalStore(options.config.stateDir).read()?.runId ?? null; } catch { return null; } }, // @silent-fallback-ok: an unreadable journal gives the run its own id
+            membersReady: async (memberIds, runId) => {
+              const self = coord.identity!.machineId;
+              const peers = options.resolvePeerUrls?.() ?? [];
+              for (const id of memberIds) {
+                if (id === self) continue;
+                const candidates = peers.filter(p => p.machineId === id);
+                let ready = false;
+                for (const peer of candidates) {
+                  try {
+                    const r = await this.signedPoolPeerCall(options, self, peer, '/api/graph-owner-recreate/prep-status', {}, 10_000);
+                    if (r.ok && memberReadyForGenesis(await r.json(), runId)) { ready = true; break; }
+                  } catch { /* @silent-fallback-ok: an unreachable route counts as not ready; genesis is refused below */ }
+                }
+                if (!ready) return { ok: false, reason: `graph-owner-recreate-member-not-forward:${id}` };
+              }
+              return { ok: true };
+            },
+            prepPhase: () => { try { return new GraphOwnerRecreatePrepJournalStore(options.config.stateDir).read()?.phase ?? null; } catch { return null; } }, // @silent-fallback-ok: unreadable journal -> null -> the run refuses
+          };
+        },
+      }));
     }
     // Configured off (or nothing to serve it): every graph route answers one
     // 503 `conversation-graph-off` instead of Express's HTML "Cannot GET".
