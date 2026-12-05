@@ -1,0 +1,32 @@
+{
+  "version": 3,
+  "slug": "github-compare-commits-read",
+  "sessionId": "unknown",
+  "timestamp": "2026-12-04T18:36:44.369Z",
+  "artifactPath": "upgrades/side-effects/github-compare-commits-read.md",
+  "artifactSha256": "40deb89df74a41a7d4d0487d1b4f68081c00558fd1a2d96d59ec16cd422bb54b",
+  "specPath": "docs/specs/github-compare-commits-read.md",
+  "coveredFiles": [
+    "docs/specs/github-compare-commits-read.eli16.md",
+    "docs/specs/github-compare-commits-read.md",
+    "docs/specs/reports/github-compare-commits-read-convergence.md",
+    "src/core/PostUpdateMigrator.ts",
+    "src/data/effect-kinds.ts",
+    "tests/unit/connector-read-effects.test.ts",
+    "tests/unit/connector-read-hook-migration.test.ts",
+    "upgrades/next/github-compare-commits-read.md",
+    "upgrades/side-effects/github-compare-commits-read.md"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "Exact-name read classification for one connector action, ruled by Identity and Security, with a converged and approved spec; edits the always-overwritten hook template, so it meets the fleet-migration risk floor.",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "toolchain": {
+    "buildSkill": {
+      "name": "instar-dev",
+      "version": "370389ce13f1",
+      "verified": true
+    }
+  }
+}
