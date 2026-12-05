@@ -1,0 +1,19 @@
+{
+  "version": 2,
+  "slug": "group-verification-20261205-after-4286-fallback",
+  "sessionId": "echo-increasing-throughput",
+  "timestamp": "2026-12-05T12:36:21.471Z",
+  "artifactPath": "upgrades/side-effects/group-verification-20261205-after-4286-fallback.md",
+  "artifactSha256": "170dd2adfe2b259cd071ea3dfd0dc7bd643572a4be1af7f39a807113a7ecfe3a",
+  "coveredFiles": [
+    "docs/audits/design-composes-with-in-progress-designs-building-2026-11-29.json",
+    "docs/audits/phase-a/A0-instruments.md",
+    "docs/audits/phase-a/journal.md"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "Independent exact-tree review of the verifier paths flagged at assembly.",
+  "sideEffectsPath": "upgrades/side-effects/group-verification-20261205-after-4286-fallback.md",
+  "secondPass": true,
+  "reviewerConcurred": true
+}
