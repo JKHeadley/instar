@@ -23,6 +23,7 @@ import type {
   ProviderName,
   ProviderTier,
 } from '../../src/tunnel/TunnelProvider.js';
+import { createExitRelay } from '../../src/tunnel/TunnelProvider.js';
 import type { NotifierSink } from '../../src/tunnel/TunnelNotifier.js';
 
 function tmpStateDir(): string {
@@ -406,6 +407,196 @@ describe('TunnelManager (rewrite) — attachTelegram wires the notifier sink', (
     mgr.attachTelegram(adapter, () => '111222');
     await mgr.start();
     expect(dms.some((d) => d.includes('https://quick.example') && d.includes('111222'))).toBe(true);
+  });
+});
+
+describe('TunnelManager (rewrite) — the owned connector exits on its own', () => {
+  /** A Tier-1 provider whose handles report their exit, like the real cloudflared handles do. */
+  function exitingProvider(name: ProviderName): { provider: TunnelProvider; fired: Array<(exit: { code: number | null; signal: string | null }) => void>; starts: number } {
+    const state = { provider: null as unknown as TunnelProvider, fired: [] as Array<(exit: { code: number | null; signal: string | null }) => void>, starts: 0 };
+    state.provider = {
+      name,
+      tier: 1,
+      isAvailable: vi.fn(async () => true),
+      start: vi.fn(async (): Promise<TunnelProviderHandle> => {
+        state.starts += 1;
+        const relay = createExitRelay();
+        state.fired.push(relay.fire);
+        return { url: `https://${name}-${state.starts}.example`, stop: async () => undefined, onExit: relay.onExit };
+      }),
+    };
+    return state;
+  }
+
+  it('drops the URL, leaves active and restarts the connector when it dies after start', async () => {
+    vi.useFakeTimers();
+    try {
+      const named = exitingProvider('cloudflare-named');
+      const mgr = new TunnelManager(
+        { ...baseConfig, stateDir },
+        { providers: [named.provider], fetch: vi.fn(async () => okResponse()) as unknown as typeof fetch, reachabilityRetryDelaysMs: [] },
+      );
+      const exited: unknown[] = [];
+      mgr.on('connector-exited', (e) => exited.push(e));
+      await expect(mgr.start()).resolves.toBe('https://cloudflare-named-1.example');
+      expect(mgr.isRunning).toBe(true);
+      const generation = mgr.connectionGeneration;
+
+      named.fired[0]!({ code: 1, signal: null });
+
+      // At once: no handle, no URL, not running; lifecycle says retrying with the reason recorded.
+      expect(mgr.isRunning).toBe(false);
+      expect(mgr.url).toBeNull();
+      expect(mgr.connectionGeneration).toBe(generation + 1);
+      expect(mgr.lifecycleState.lastState).toBe('retrying');
+      expect(mgr.lifecycleState.episode?.attemptedProviders).toContain('cloudflare-named');
+      expect(mgr.lifecycleState.episode?.lastFailureReason).toBe('process-exit');
+      expect(exited).toEqual([{ provider: 'cloudflare-named', from: 'active', code: 1, signal: null, detail: null }]);
+      // The state file agrees, so a /tunnel read after a restart does not say running either.
+      const persisted = JSON.parse(fs.readFileSync(path.join(stateDir, 'tunnel.json'), 'utf8'));
+      expect(persisted.lastState).toBe('retrying');
+
+      // The existing background retry brings it back, once.
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(named.starts).toBe(2);
+      expect(mgr.isRunning).toBe(true);
+      expect(mgr.url).toBe('https://cloudflare-named-2.example');
+      expect(mgr.lifecycleState.lastState).toBe('active');
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(named.starts).toBe(2);
+      await mgr.stop();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('ignores the exit report of a connector the manager itself stopped', async () => {
+    const named = exitingProvider('cloudflare-named');
+    const mgr = new TunnelManager(
+      { ...baseConfig, stateDir },
+      { providers: [named.provider], fetch: vi.fn(async () => okResponse()) as unknown as typeof fetch, reachabilityRetryDelaysMs: [] },
+    );
+    const exited: unknown[] = [];
+    mgr.on('connector-exited', (e) => exited.push(e));
+    await mgr.start();
+    await mgr.stop();
+    // The real connector reports its exit after we killed it.
+    named.fired[0]!({ code: null, signal: 'SIGTERM' });
+    expect(exited).toEqual([]);
+    expect(mgr.lifecycleState.lastState).toBe('idle');
+    expect(named.starts).toBe(1);
+  });
+
+  it('ignores a late exit report from a connector it has already replaced', async () => {
+    const named = exitingProvider('cloudflare-named');
+    const mgr = new TunnelManager(
+      { ...baseConfig, stateDir },
+      { providers: [named.provider], fetch: vi.fn(async () => okResponse()) as unknown as typeof fetch, reachabilityRetryDelaysMs: [] },
+    );
+    const exited: unknown[] = [];
+    mgr.on('connector-exited', (e) => exited.push(e));
+    await mgr.start();
+    await mgr.stop();
+    await expect(mgr.start()).resolves.toBe('https://cloudflare-named-2.example');
+    // The first connector's report arrives only now: the manager is running, but on another handle.
+    named.fired[0]!({ code: 1, signal: null });
+    expect(exited).toEqual([]);
+    expect(mgr.isRunning).toBe(true);
+    expect(mgr.url).toBe('https://cloudflare-named-2.example');
+    expect(mgr.lifecycleState.lastState).toBe('active');
+    expect(named.starts).toBe(2);
+    await mgr.stop();
+  });
+
+  it('a connector that keeps dying young is restarted with growing backoff, one that lived is restarted at once', async () => {
+    vi.useFakeTimers();
+    try {
+      const named = exitingProvider('cloudflare-named');
+      const mgr = new TunnelManager(
+        { ...baseConfig, stateDir },
+        { providers: [named.provider], fetch: vi.fn(async () => okResponse()) as unknown as typeof fetch, reachabilityRetryDelaysMs: [] },
+      );
+      await mgr.start();
+      // Dies at once: first retry after the 5 s base delay.
+      named.fired[0]!({ code: 1, signal: null });
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(named.starts).toBe(2);
+      // Dies young again: the backoff is kept, so the next retry waits 10 s, not 5.
+      named.fired[1]!({ code: 1, signal: null });
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(named.starts).toBe(2);
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(named.starts).toBe(3);
+      // This one lives past the stable mark, then dies: back to the base delay.
+      await vi.advanceTimersByTimeAsync(61_000);
+      named.fired[2]!({ code: 1, signal: null });
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(named.starts).toBe(4);
+      await mgr.stop();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('keeps retrying on the slow cadence once a connector dying young has used up the backoff ladder', async () => {
+    vi.useFakeTimers();
+    try {
+      const named = exitingProvider('cloudflare-named');
+      const mgr = new TunnelManager(
+        { ...baseConfig, stateDir },
+        { providers: [named.provider], fetch: vi.fn(async () => okResponse()) as unknown as typeof fetch, reachabilityRetryDelaysMs: [] },
+      );
+      await mgr.start();
+      // Ten deaths right after each start (young, so the counter is kept) walk the whole
+      // backoff ladder: 5 s doubling, capped at 5 min.
+      let delay = 5_000;
+      for (let death = 0; death < 10; death++) {
+        named.fired[death]!({ code: 1, signal: null });
+        await vi.advanceTimersByTimeAsync(delay);
+        expect(named.starts).toBe(death + 2);
+        delay = Math.min(delay * 2, 5 * 60_000);
+      }
+      // The eleventh young death is past the ladder: no fast retry is armed, and the slow
+      // post-exhausted cadence (15 min) takes over instead of silence.
+      named.fired[10]!({ code: 1, signal: null });
+      expect(mgr.isRunning).toBe(false);
+      expect(mgr.lifecycleState.lastState).toBe('retrying');
+      expect(named.starts).toBe(11);
+      await vi.advanceTimersByTimeAsync(5 * 60_000);
+      expect(named.starts).toBe(11);
+      await vi.advanceTimersByTimeAsync(10 * 60_000);
+      expect(named.starts).toBe(12);
+      expect(mgr.isRunning).toBe(true);
+      await mgr.stop();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('a handle without an exit hook behaves exactly as before', async () => {
+    const quick = mockProvider({ name: 'cloudflare-quick' });
+    const mgr = new TunnelManager(
+      { ...baseConfig, stateDir },
+      { providers: [quick], fetch: vi.fn(async () => okResponse()) as unknown as typeof fetch, reachabilityRetryDelaysMs: [] },
+    );
+    await mgr.start();
+    expect(mgr.isRunning).toBe(true);
+    expect(mgr.lifecycleState.lastState).toBe('active');
+    await mgr.stop();
+  });
+});
+
+describe('createExitRelay', () => {
+  it('reports one exit to every listener, including one added afterwards, and only once', () => {
+    const relay = createExitRelay();
+    const seen: unknown[] = [];
+    relay.onExit((e) => seen.push(['a', e]));
+    relay.onExit(() => { throw new Error('a bad listener'); });
+    relay.onExit((e) => seen.push(['b', e]));
+    relay.fire({ code: 2, signal: null });
+    relay.fire({ code: 3, signal: null });
+    relay.onExit((e) => seen.push(['late', e]));
+    expect(seen).toEqual([['a', { code: 2, signal: null }], ['b', { code: 2, signal: null }], ['late', { code: 2, signal: null }]]);
   });
 });
 

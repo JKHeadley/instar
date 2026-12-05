@@ -48,6 +48,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import pc from 'picocolors';
+import { CLAUDE_CODE_FRAMEWORK, CODEX_CLI_FRAMEWORK } from '../core/frameworkFacts.js';
 import { loadConfig, ensureStateDir, detectTmuxPath, getInstarVersion, readClaudeChildAuthEnabled, readConfiguredAnthropicKey } from '../core/Config.js';
 import { claudeAuthShellPrefix, configureClaudeChildAuth, removeClaudeAuthEnvFile, writeClaudeAuthEnvFile } from '../core/claudeChildAuth.js';
 import { registerAgent, unregisterAgent, startHeartbeat } from '../core/AgentRegistry.js';
@@ -196,6 +197,38 @@ export async function readForwardRefused(response: { json?: () => Promise<unknow
     // @silent-fallback-ok: no readable body means no refusal claim; the server's gate already acted
     return false;
   }
+}
+
+/**
+ * Why the lifeline must not start its (Claude Code) doctor session for this
+ * agent, or null when it may. Two cases refuse:
+ * - the boot env says the agent runs Codex (the original v1.0.0 guard);
+ * - the agent's settings list its frameworks and Claude Code is not among them
+ *   (an Antigravity-, Gemini-, Grok- or Pi-only agent, or a Codex agent started
+ *   without the env flag). Claude may be absent there, and if present the doctor
+ *   would spend a Claude account the agent was never set up to use.
+ * An agent whose resolved runtime framework (sessions.framework) is Claude Code
+ * runs on Claude whatever its list says, so it keeps the doctor. An absent or
+ * empty list means every framework is allowed, so the doctor runs.
+ */
+export function doctorSessionRefusal(
+  envFramework: string | undefined,
+  enabledFrameworks: readonly string[] | undefined,
+  sessionFramework?: string,
+): string | null {
+  const env = (envFramework ?? '').trim().toLowerCase();
+  if (env === CODEX_CLI_FRAMEWORK || env === 'codex') {
+    return '[Lifeline] Doctor session is not supported under codex-cli (v1.0.0). ' +
+      'Recovery will fall back to circuit-breaker reset without diagnostic spawn. ' +
+      'Cross-port to Codex is tracked as a Phase 6+ residual.';
+  }
+  if (sessionFramework === CLAUDE_CODE_FRAMEWORK) return null;
+  const enabled = enabledFrameworks ?? [];
+  if (enabled.length > 0 && !enabled.includes(CLAUDE_CODE_FRAMEWORK)) {
+    return `[Lifeline] Doctor session runs on Claude Code, which this agent's settings leave off (${enabled.join(', ')}). ` +
+      'Recovery will fall back to circuit-breaker reset without diagnostic spawn.';
+  }
+  return null;
 }
 
 export class TelegramLifeline {
@@ -2969,17 +3002,15 @@ export class TelegramLifeline {
     const sessionName = `${projectBase}-doctor-${Date.now()}`;
     const stateDir = this.projectConfig.stateDir;
 
-    // Provider-portability: the doctor session is Claude-specific for
-    // v1.0.0. Codex agents fall back to passive recovery. Throw a typed
-    // error the caller surfaces as a degradation.
-    const framework = (process.env.INSTAR_FRAMEWORK ?? '').trim().toLowerCase();
-    if (framework === 'codex-cli' || framework === 'codex') {
-      throw new Error(
-        '[Lifeline] Doctor session is not supported under codex-cli (v1.0.0). ' +
-        'Recovery will fall back to circuit-breaker reset without diagnostic spawn. ' +
-        'Cross-port to Codex is tracked as a Phase 6+ residual.',
-      );
-    }
+    // Provider-portability: the doctor session is a Claude Code session, so an
+    // agent that does not run Claude falls back to passive recovery. Throw a
+    // typed error the caller surfaces as a degradation.
+    const refusal = doctorSessionRefusal(
+      process.env.INSTAR_FRAMEWORK,
+      this.projectConfig.enabledFrameworks,
+      this.projectConfig.sessions?.framework,
+    );
+    if (refusal) throw new Error(refusal);
 
     const tmuxPath = detectTmuxPath();
     if (!tmuxPath) throw new Error('tmux not found');

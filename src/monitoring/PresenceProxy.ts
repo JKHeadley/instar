@@ -25,6 +25,7 @@ import { LlmAbortedError } from './LlmQueue.js';
 import { SafeFsExecutor } from '../core/SafeFsExecutor.js';
 import type { IntelligenceFramework } from '../core/intelligenceProviderFactory.js';
 import { looksActivelyWorking } from './sentinelWiring.js';
+import { getActivitySignal } from './frameworkActivitySignals.js';
 import { currentUsageLimitBanner } from './rateLimitDetection.js';
 import { OriginAuthorCall, deterministicAutomationAuthor } from '../messaging/telegram-origin/OriginAutomationAuthor.js';
 import type { OriginAutomationAuthor } from '../messaging/telegram-origin/OriginAutomationAuthor.js';
@@ -475,6 +476,12 @@ export function detectSessionFinished(
   framework?: IntelligenceFramework,
 ): boolean {
   if (!snapshot) return false;
+  // A framework that declares its own positive idle proof (Antigravity: its
+  // ready footer, no live activity) is read by that proof. Claude's prompt
+  // patterns never match its screen, so without this the "agent finished, stop
+  // heartbeats" exit never fired for it (the 2026-05-23 Codex standby flood).
+  const idleProof = framework ? getActivitySignal(framework).isPositivelyIdle : undefined;
+  if (idleProof) return idleProof(snapshot);
   if (framework === 'codex-cli') {
     return !looksActivelyWorking(snapshot, framework);
   }
