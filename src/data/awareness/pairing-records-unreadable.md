@@ -1,0 +1,6 @@
+---
+title: "When Pairing Records Cannot Be Read"
+---
+Unreadable, unexpectedly changed or damaged pairing authority is unavailable, not an empty list. Preserve the original bytes or link; verify replacement provenance and current grants and revocations through the existing authority process before explicit reload. A valid format alone does not clear a backup for restoration. Guards protect manager decisions and deferred saves under the single-writer contract. Never rebuild identity from chat names or silently replace damaged records. Current credential eligibility requires a valid peer-bound identity pin and no active pause. A genuine complete, fresh empty result can offer `threadline_pair` action `invite` and the existing owner approvals in Telegram or the dashboard; stale, failed or incomplete fleet reads cannot prove empty authority. Existing encrypted-channel and send policy remain separate; an agent cannot approve itself.
+
+The profile file must be a regular file; symbolic links and duplicate case-normalized fingerprint owners are unavailable authority. Preserve the entry and its bytes rather than selecting a grant or replacing a link. Older unique records without fingerprints remain readable but cannot authorize credential sharing.

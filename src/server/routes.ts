@@ -1,4 +1,7 @@
+import { observeRejectedConversationReply } from './neverSilentRoutes.js';
 import { emergencyStopDegradationReporter } from '../monitoring/EmergencyStopDegradationReporter.js';
+import { TrustProfilesUnavailableError } from '../threadline/AgentTrustManager.js';
+import { EMPTY_PAIRING_INSTRUCTION, UNAVAILABLE_PAIRING_INSTRUCTION } from '../threadline/pairingStatus.js';
 import { pendingUpdateRestartTarget, readRestartRequestFile } from '../core/restartRequestFile.js';
 import { isStandingRequest, standingRelaySendBranch, standingGateBranch, standingThreadlineHardRestriction, normalizeStandingRequest, STANDING_FP_RE, STANDING_SEND_TOOL_NAMES } from '../threadline/StandingPeerSend.js';
 import { previewOwnerBindingBatch } from '../core/ChiefOfStaffBindingBatch.js';
@@ -366,7 +369,7 @@ import {
 } from '../core/PasskeyCellHealth.js';
 import { runPasskeyColdProof } from '../core/PasskeyColdProof.js';
 import { WorkQueueRegistry } from '../core/WorkQueue.js';
-import { CapabilityRegistryReceiver, CapabilityRegistryWriter, classifyProjection, readDoorwaySources, type CapabilityProjection } from '../core/CapabilityRegistry.js';
+import { CapabilityRegistryReceiver, CapabilityRegistryWriter, agyFrameworkCapabilityEntries, classifyProjection, readDoorwaySources, type CapabilityProjection } from '../core/CapabilityRegistry.js';
 import { candidateIdForRoutingKey } from '../core/conversationIdentity.js';
 import { verifyConversationBind } from '../core/conversationBindGate.js';
 import { derivedEventId } from '../core/appConversationText.js';
@@ -527,6 +530,7 @@ import {
   type EvidenceMetadata,
   type EvidencePointer,
 } from '../core/UnjustifiedStopGate.js';
+import { observeStopCheckShadow } from '../core/JevFirstStopCheck.js';
 import { StopGateDb, dayKeyFor, type EvalMode } from '../core/StopGateDb.js';
 import { summarizeJobFailures, JOB_FAILURE_WINDOW_MS } from './jobFailureCurrency.js';
 import { randomUUID as cryptoRandomUUID } from 'node:crypto';
@@ -928,7 +932,7 @@ import { parseKnownRows, filterKnownRows } from './changeFeed.js';
 import { INITIATIVE_UPDATE_FIELDS } from '../core/InitiativeTracker.js';
 import { telegramTopicRef, topicRef } from '../messaging/shared/topicRef.js';
 import { peerFingerprintOfPlace } from '../users/peerPlaceAdmission.js';
-import { CODEX_CLI_FRAMEWORK } from '../core/frameworkFacts.js';
+import { CODEX_CLI_FRAMEWORK, ANTIGRAVITY_CLI_FRAMEWORK } from '../core/frameworkFacts.js';
 import { SUBSCRIPTION_FRAMEWORKS } from '../core/subscriptionEnums.js';
 import { effectiveFrameworkModelDefaults } from '../core/frameworkModelDefaults.js';
 import { resolveFrameworkBinaryPath } from '../core/frameworkSessionLaunch.js';
@@ -1338,9 +1342,14 @@ export function parseTrustChange(raw: unknown): import('../core/trustJourney/Tru
 export interface RouteContext {
   /** Standing owner-approved Threadline sends (StandingPeerSend). Absent = every standing request is refused. */
   standingPeerSend?: import('../threadline/StandingPeerSend.js').StandingPeerSendContext | null;
+  needsChiefOfStaffHeaders?: (origin: import('./needsRoutes.js').NeedsReadOrigin) => Record<string, string>;
   requestStartSnapshot?: () => {
     timeOriginMs: number;
-    entries: Array<{ id: number; route: string; startedMs: number; pool: boolean }>;
+    entries: Array<{
+      id: number; route: string; startedMs: number; pool: boolean;
+      finishedMs?: number; outcome?: 'finished' | 'closed'; status?: number;
+      origin?: import('./needsRoutes.js').NeedsReadOrigin | 'unattributed';
+    }>;
   };
   plannedRestartLeaseAdmission?: (request: { requestedBy: string; requestedAt: string }) => 'ready' | 'wait' | 'not-applicable';
 
@@ -1546,6 +1555,8 @@ export interface RouteContext {
   accountFollowMePeerViews?: () => Promise<import('../core/accountFollowMeDepth.js').MachinePoolView[]>;
   /** QuotaPoller (P1.2) — per-account live quota reader. Null until wired. */
   quotaPoller: import('../core/QuotaPoller.js').QuotaPoller | null;
+  /** The hourly Antigravity usage-page reader (antigravity parity). Absent ⇒ the one server.ts registered, if any. */
+  antigravityQuotaReader?: import('../providers/adapters/antigravity-cli/quotaReader.js').AntigravityQuotaReader | null;
   /** QuotaAwareScheduler (P1.3) — account selection + swap-and-resume guarantee. */
   quotaAwareScheduler: import('../core/QuotaAwareScheduler.js').QuotaAwareScheduler | null;
   /** Local, identity-partitioned forecasts; absent/off refuses explicit manual balance. */
@@ -1892,6 +1903,8 @@ export interface RouteContext {
    *  when no intelligence provider is configured; the evaluate route
    *  fail-opens in that case. */
   unjustifiedStopGate: UnjustifiedStopGate | null;
+  /** CMT-2538: Jev-first stop-check shadow (dev-gated; never changes a stop decision). */
+  stopCheckJevFirst?: { gateway: import('../core/JevFirstDecision.js').JevFirstDecision; getPoint: () => import('../core/JevFirstDecision.js').JevPoint } | null;
   /** Stop-gate SQLite persistence (PR3). Null when not initialized;
    *  the evaluate route will still produce a response, just without
    *  persistence. */
@@ -1968,6 +1981,8 @@ export interface RouteContext {
   requestSupervisedRestart?: (reason: string, requestedBy?: string) => Promise<boolean> | boolean;
   /** Durable per-IP PIN-attempt lockout (S2-1) — undefined/null degrades to in-memory-only. */
   pinAttemptStore?: import('../core/PinAttemptStore.js').PinAttemptStore | null;
+  /** SEC-170: this machine's share of the agent's unknown-browser PIN budget (absent = 20). */
+  pinShare?: import('../core/PinShare.js').PinShareProvider | null;
   /** The dashboard unlock's rule: this connection may not carry a PIN. */
   pinEntryRefusedHere?: (req: import('express').Request) => boolean;
   /** SEC-135: sign-in's public PIN limits as one hook (context + one synchronous verifier). Absent in bare test contexts. */
@@ -2590,6 +2605,16 @@ export const SUBSCRIPTION_POOL_WRITE_CAPABILITIES: Readonly<Record<string, Subsc
     'POST /subscription-pool/poll': 'readOnlyOrNonIdentity',
     'POST /subscription-pool/proactive-swap/check': 'readOnlyOrNonIdentity',
     'POST /subscription-pool/swap': 'readOnlyOrNonIdentity',
+    // Writes only a quota reading (never an identity field) — the same class as /poll.
+    'POST /subscription-pool/antigravity/quota/read': 'readOnlyOrNonIdentity',
+    // A peer's best-effort "I set a wall" notice (D37): triggers a pull, writes nothing.
+    'POST /subscription-pool/antigravity/quota/wall-notice': 'readOnlyOrNonIdentity',
+    // D66: the agent-wide Antigravity reserve (two percentages + a reason); no identity field.
+    'POST /subscription-pool/antigravity/reserve': 'readOnlyOrNonIdentity',
+    // D120: a peer holding this agent's account for ONE credit verification run asks this
+    // machine to refuse other launches on the account until the hold ends (no identity field).
+    'POST /subscription-pool/antigravity/credit-verification/hold': 'readOnlyOrNonIdentity',
+    'POST /subscription-pool/antigravity/credit-verification/release': 'readOnlyOrNonIdentity',
   });
 
 // Validation patterns for route parameters
@@ -3218,6 +3243,18 @@ export function findReservedObjectKey(value: unknown, prefix = ''): string | nul
   return null;
 }
 
+/** D60: this machine's internal-Gemini day count (Pacific), served to peers. Set by server.ts. */
+let internalGeminiDayCountSource: (() => { day: string; count: number }) | null = null;
+export function setInternalGeminiDayCountSource(fn: (() => { day: string; count: number }) | null): void {
+  internalGeminiDayCountSource = fn;
+}
+
+/** A9: the internal Gemini key's free-tier check (AiStudioTierVerifier). Set by server.ts. */
+let internalGeminiTierSource: { verify: (trigger: 'repair') => Promise<unknown>; last: () => unknown } | null = null;
+export function setInternalGeminiTierSource(src: typeof internalGeminiTierSource): void {
+  internalGeminiTierSource = src;
+}
+
 export function createRoutes(ctx: RouteContext): Router {
   const creationProvenance = new TopicCreationProvenanceStore(ctx.config.stateDir);
   /** identity-security-creation-provenance v5: one refusal notice per (A, B, reason) per 10 minutes. */
@@ -3506,11 +3543,15 @@ export function createRoutes(ctx: RouteContext): Router {
   registerWorkBoardRoutes(router, workBoardRouteDeps);
   // The Needs-you list (docs/specs/work-front-doors.md decision 2): one read for the console, the phones and
   // the Mac app, built from Home's own sources over this server's loopback, filtered per viewer.
-  const needsSelfRead = async (p: string, timeoutMs = NEEDS_READ_TIMEOUT_MS): Promise<{ status: number; body: unknown }> => {
+  const needsSelfRead = async (
+    p: string, timeoutMs = NEEDS_READ_TIMEOUT_MS, origin?: import('./needsRoutes.js').NeedsReadOrigin,
+  ): Promise<{ status: number; body: unknown }> => {
     try {
+      const originHeaders = p === '/chief-of-staff' && origin ? ctx.needsChiefOfStaffHeaders?.(origin) : undefined;
       const r = await fetch(`http://127.0.0.1:${ctx.config.port}${p}`, {
-        headers: { Authorization: `Bearer ${ctx.config.authToken}`, 'X-Instar-Request': '1' },
+        headers: { Authorization: `Bearer ${ctx.config.authToken}`, 'X-Instar-Request': '1', ...originHeaders },
         signal: AbortSignal.timeout(timeoutMs),
+        ...(originHeaders ? { redirect: 'error' } : {}),
       });
       return { status: r.status, body: await r.json().catch(() => null) }; // @silent-fallback-ok — an unreadable body is a failed source, shown as "could not check"
     } catch { return { status: 0, body: null }; } // @silent-fallback-ok — no answer is a failed source, shown as "could not check"
@@ -3520,8 +3561,10 @@ export function createRoutes(ctx: RouteContext): Router {
     read: (p) => needsSelfRead(p, NEEDS_CANARY_READ_TIMEOUT_MS),
     notice: (why) => DegradationReporter.getInstance().report({ feature: 'NeedsYou.canary', primary: 'Show everything that needs the person in one list', fallback: 'Each page still shows its own needs; the list may be missing some.', reason: `The Needs-you canary missed twice: ${why}.`, impact: 'The Needs-you list on the console and the apps may be incomplete or failing.' }),
   });
-  const ownerNeedsCandidate = ctx.ownerNeedsCandidate ?? (ctx.config.needsYou?.ownerAdmission?.enabled === true
-    ? createOwnerNeedsSourceProvider(ctx.trustAccountPath, () => ctx.workBoard?.()?.svc ?? null, () => ctx.subscriptionRelogin?.store ?? null) : undefined);
+  // The gated provider, built whatever the flag says: the live list uses it only when the flag is on; the read-only
+  // replay (needs-you-owner-source-adapters §9) always does, with no request.
+  const gatedNeedsProvider = ctx.ownerNeedsCandidate ?? createOwnerNeedsSourceProvider(ctx.trustAccountPath, () => ctx.workBoard?.()?.svc ?? null, () => ctx.subscriptionRelogin?.store ?? null);
+  const ownerNeedsCandidate = ctx.ownerNeedsCandidate ?? (ctx.config.needsYou?.ownerAdmission?.enabled === true ? gatedNeedsProvider : undefined);
   // The legacy canary can't inject a typed owner action or negotiate the strict client contract.
   if (!ownerNeedsCandidate) {
     setTimeout(() => {
@@ -3531,6 +3574,7 @@ export function createRoutes(ctx: RouteContext): Router {
   }
   mountNeedsRoutes(router, {
     ownerCardCandidate: ownerNeedsCandidate,
+    replayCandidate: gatedNeedsProvider,
     // Schema 2 keeps pending owner-approved actions as typed legacy rows (needs-you-owner-source-adapters appendix).
     pendingActionApprovals: () => ((ctx.config as { security?: { ownerApprovedActions?: { enabled?: boolean } } }).security?.ownerApprovedActions?.enabled === true
       && ctx.ownerApprovedActionPending ? ctx.ownerApprovedActionPending.list() : null),
@@ -3540,7 +3584,7 @@ export function createRoutes(ctx: RouteContext): Router {
       const pairing = ctx.mobilePairingService?.devices.get(id);
       return pairing?.status === 'active' ? pairing.appBuild : undefined;
     },
-    read: (p) => needsSelfRead(p),
+    read: (p, origin) => needsSelfRead(p, NEEDS_READ_TIMEOUT_MS, origin),
     bearerOk: (req) => bearerMatches(req, ctx.config.authToken),
     boardFor: (req) => (workBoardReadAs ? workBoardReadAs(req) : { status: 503, body: { error: 'work-board-starting' } }),
     agentName: () => ctx.config.projectName ?? null,
@@ -3738,7 +3782,7 @@ export function createRoutes(ctx: RouteContext): Router {
       } };
     } });
 
-  router.get('/capability-registry', (_req, res) => {
+  router.get('/capability-registry', async (_req, res) => {
     const cfg = (ctx.config as InstarConfig & { capabilityRegistry?: { enabled?: boolean } }).capabilityRegistry;
     if (!resolveDevAgentGate(cfg?.enabled, ctx.config)) return res.status(503).json({ code: 'capability-registry-dark' });
     if (!ctx.capabilityRegistry) return res.status(503).json({ code: 'capability-registry-unavailable' });
@@ -3757,6 +3801,22 @@ export function createRoutes(ctx: RouteContext): Router {
           impact: 'The read route omits local doorway evidence until a projection or receiver snapshot is available.',
         });
       }
+    }
+    // D82: this machine's Antigravity readiness (enabled, and which accounts' work homes are
+    // signed in — an existence check only, emails hashed), the D115 divisor's registry source.
+    if (projection) {
+      try {
+        const { AGY_POOL_FRAMEWORK } = await import('../providers/adapters/antigravity-cli/quotaFailover.js');
+        const { agyHomeForPurpose, agyHomeIsSignedIn } = await import('../providers/adapters/antigravity-cli/config.js');
+        const enabled = (ctx.config.enabledFrameworks ?? []).includes(AGY_POOL_FRAMEWORK);
+        const signedInEmails = enabled
+          ? (ctx.subscriptionPool?.list() ?? [])
+            .filter((a) => a.framework === AGY_POOL_FRAMEWORK && typeof a.configHome === 'string' && a.configHome && a.email && agyHomeIsSignedIn(agyHomeForPurpose(a.configHome, 'work')))
+            .map((a) => a.email as string)
+          : [];
+        const agyEntries = agyFrameworkCapabilityEntries({ machineId: projection.machineId, enabled, signedInEmails, observedAt: new Date().toISOString() });
+        projection = { ...projection, entries: [...projection.entries.filter((e) => e.capabilityKind !== 'framework'), ...agyEntries] };
+      } catch { /* @silent-fallback-ok — readiness rows are advisory; the doorway rows still serve */ }
     }
     const fallbackRows = ctx.capabilityRegistry.snapshot();
     const scanState = projection?.scanState ?? (fallbackRows.length ? 'observed' : 'never-observed');
@@ -5707,7 +5767,33 @@ export function createRoutes(ctx: RouteContext): Router {
 
       // Recent conversation — used by both the authority and the dedup detector.
       let recentMessages: import('../core/MessagingToneGate.js').ToneReviewContextMessage[] | undefined;
+      // D30 (antigravity round 7): who wrote the recent context, from the stored rows only.
+      let recentAuthorship: import('../core/textAuthorship.js').TextAuthorship | undefined;
       let recentOutbound: Array<{ text: string; timestamp: number }> = [];
+      // A17 (P15): did the SENDING session's current turn bring in outside content? Read from
+      // its own transcript (the tools it used since the last inbound message), never from the
+      // request's metadata. Unknown keeps the internal Gemini door closed for this review.
+      let turnOutsideContent: import('../core/textAuthorship.js').TurnOutsideContent = 'unknown';
+      if (options.topicId) {
+        try {
+          const sessionName = ctx.telegram?.getSessionForTopic?.(options.topicId) ?? null;
+          const session = sessionName ? ctx.sessionManager.listRunningSessions().find((s) => s.tmuxSession === sessionName) : undefined;
+          const { CLAUDE_CODE_FRAMEWORK: claudeFw } = await import('../core/frameworkFacts.js');
+          const file = session && (session.framework ?? claudeFw) === claudeFw ? findSessionTranscript(session, ctx) : null;
+          if (file) {
+            const fd = fs.openSync(file, 'r');
+            try {
+              const size = fs.fstatSync(fd).size;
+              // Bounded: the tail only (a turn longer than this reads as unknown, the safe side).
+              const len = Math.min(size, 256 * 1024);
+              const buf = Buffer.alloc(len);
+              fs.readSync(fd, buf, 0, len, size - len);
+              const { toolNamesSinceLastUserTurn, turnOutsideContentFromToolNames } = await import('../core/textAuthorship.js');
+              turnOutsideContent = turnOutsideContentFromToolNames(toolNamesSinceLastUserTurn(buf.toString('utf8')));
+            } finally { fs.closeSync(fd); }
+          }
+        } catch { turnOutsideContent = 'unknown'; /* @silent-fallback-ok — no attestation: the floor reviews it */ }
+      }
       if (options.topicId && ctx.topicMemory) {
         try {
           const rows = ctx.topicMemory.getRecentMessages(options.topicId, 10);
@@ -5715,6 +5801,10 @@ export function createRoutes(ctx: RouteContext): Router {
             role: m.fromUser ? ('user' as const) : ('agent' as const),
             text: m.text,
           }));
+          try {
+            const { authorshipOfRows } = await import('../core/textAuthorship.js');
+            recentAuthorship = authorshipOfRows(rows, ctx.telegram?.getLearningOwner?.());
+          } catch { recentAuthorship = undefined; /* @silent-fallback-ok — unknown author keeps the internal Gemini door closed */ }
           recentOutbound = rows
             .filter((m) => !m.fromUser && m.text)
             .map((m) => ({ text: m.text, timestamp: new Date(m.timestamp).getTime() }));
@@ -5882,6 +5972,8 @@ export function createRoutes(ctx: RouteContext): Router {
         ctx.messagingToneGate!.review(text, {
           channel,
           recentMessages,
+          ...(recentAuthorship ? { recentAuthorship } : {}),
+          turnOutsideContent,
           signals,
           targetStyle: ctx.config.messagingStyle,
           messageKind: options.messageKind,
@@ -6118,8 +6210,14 @@ export function createRoutes(ctx: RouteContext): Router {
         // demoting it here would silently harden a shipped, working behaviour
         // on every install where the quality seam is dark. That would be a
         // regression introduced by a safety check, which is its own bug class.
+        // A21 (D107): a provider-less agent's gate is PERMANENTLY on its floor, so demoting its
+        // nudge here would be a hold that never clears (message lost). Its nudge stays a nudge;
+        // an override with its reason is still recorded in the local decision log
+        // (logToneGateDecision below), the evidence that exists on such an agent.
+        const noProviderFloor = (result as { degradeReason?: string }).degradeReason === 'no-provider';
         if (
           result.advisory === true &&
+          !noProviderFloor &&
           RULE_DISPOSITIONS[result.rule] !== 'advisory' &&
           (!result.decisionRef || !decisionQualityRecordingLive())
         ) {
@@ -6294,6 +6392,8 @@ export function createRoutes(ctx: RouteContext): Router {
       toneAdvisoryComplied?: string;
       /** jev-signal-live opt-in — see evaluateOutbound's option doc. */
       liveArtefactSignals?: boolean;
+      /** Real conversational reply context, not an unsolicited announcement or job. */
+      conversationReply?: boolean;
       /** A resend nobody can react to (a sentinel redrive); see evaluateOutbound. */
       noReactionPossible?: boolean;
     },
@@ -6340,6 +6440,7 @@ export function createRoutes(ctx: RouteContext): Router {
 
     const decision = await evaluateOutbound(text, channel, options);
     if (!decision.ok) {
+      observeRejectedConversationReply(channel, options.topicId === undefined ? undefined : String(options.topicId), options.conversationReply === true);
       res.status(decision.status).json(decision.body);
       return true;
     }
@@ -6410,13 +6511,24 @@ export function createRoutes(ctx: RouteContext): Router {
   // flags cannot turn a session reply into a proxy/system exemption.
   ctx.telegramOrigin?.attachSendPolicy({
     ...originContentDedup(outboundContentDedup, ctx.telegramOrigin.options.bot.chatId),
-    review: (record, input) => evaluateOutbound(input.text, 'telegram', {
-      ...(record.destination.topicId === null ? {} : { topicId: Number(record.destination.topicId) }),
-      messageKind: record.producerKind === 'session' ? 'reply' : 'automated',
-      ...input.reaction,
-      // The origin boundary carries the sender's reaction (override/complied), so an advisory is overridable here.
-      liveArtefactSignals: true,
-    }),
+    review: async (record, input) => {
+      const decision = await evaluateOutbound(input.text, 'telegram', {
+        ...(record.destination.topicId === null ? {} : { topicId: Number(record.destination.topicId) }),
+        messageKind: record.producerKind === 'session' ? 'reply' : 'automated',
+        ...input.reaction,
+        liveArtefactSignals: true,
+      });
+      if (!decision.ok && record.producerKind === 'session' && record.notification?.origin !== 'automated'
+        && !ctx.telegramOrigin!.service.notificationJobSession(record.sessionId)) {
+        const bot = ctx.telegramOrigin!.options.bot;
+        const destination = record.destination;
+        const topic = destination.topicId === null ? 1 : Number(destination.topicId);
+        const key = destination.chatId === bot.chatId ? String(topic)
+          : destination.chatId === askTelegramChats().issuesChatId ? String(ISSUES_TOPIC_OFFSET + topic) : undefined;
+        observeRejectedConversationReply('telegram', key, true);
+      }
+      return decision;
+    },
     authorizeDispatch: record => {
       // A local stand-down marker belongs to the losing LOCAL copy. It must
       // not muzzle a rightful remote source whose message this holder relays.
@@ -6795,6 +6907,90 @@ export function createRoutes(ctx: RouteContext): Router {
     res.json({ status: 'ok' });
   });
 
+  const JOB_HEALTH_REFRESH_MS = 5_000;
+  const JOB_HEALTH_STALE_MS = JOB_HEALTH_REFRESH_MS * 2;
+  type JobHealthRow = Parameters<typeof summarizeJobFailures>[0][number] & { lastError?: string; readAt: number };
+  let healthJobStates: { rows: Map<string, JobHealthRow>; measuredAt: number | null } | undefined;
+  let healthJobRefresh: Promise<void> | undefined;
+  let lastHealthJobRefresh = -Infinity;
+  let healthJobReadStatus: 'collecting' | 'ready' | 'partial' | 'unavailable' = 'collecting';
+  let unreadableHealthJobs: number | null = null;
+  let resumeHealthJobAt: string | null = null;
+
+  // Retain the slot of a slow native read until it settles. The sampler can
+  // still make progress on other jobs without spawning duplicate reads.
+  const pendingJobReads = new Map<string, ReturnType<StateManager['getJobStateAsync']>>();
+  const MAX_PENDING_JOB_READS = 4;
+
+  async function readHealthJob(slug: string) {
+    let reading = pendingJobReads.get(slug);
+    if (!reading) {
+      reading = ctx.state.getJobStateAsync(slug).finally(() => {
+        pendingJobReads.delete(slug);
+      });
+      pendingJobReads.set(slug, reading);
+    }
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      return await Promise.race([
+        reading,
+        new Promise<never>((_, reject) => {
+          timer = setTimeout(() => reject(new Error('Job health read timed out')), 1_000);
+        }),
+      ]);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  function refreshHealthJobStates(): void {
+    const scheduler = ctx.scheduler;
+    const now = performance.now();
+    if (!scheduler || healthJobRefresh || now - lastHealthJobRefresh < JOB_HEALTH_REFRESH_MS) return;
+    lastHealthJobRefresh = now;
+    healthJobRefresh = (async () => {
+      const jobs = scheduler.getJobs();
+      const rows = new Map<string, JobHealthRow>();
+      let unreadable = 0;
+      let firstSkipped: string | null = null;
+      const start = Math.max(0, jobs.findIndex(({ slug }) => slug === resumeHealthJobAt));
+      for (const job of [...jobs.slice(start), ...jobs.slice(0, start)]) {
+        try {
+          if (!pendingJobReads.has(job.slug) && pendingJobReads.size >= MAX_PENDING_JOB_READS) {
+            firstSkipped ??= job.slug;
+            throw new Error('Job health read slots are busy');
+          }
+          const state = await readHealthJob(job.slug);
+          rows.set(job.slug, {
+            slug: job.slug,
+            enabled: job.enabled,
+            failures: state?.consecutiveFailures ?? 0,
+            lastRun: state?.lastRun ?? null,
+            lastError: state?.lastError,
+            readAt: Date.now(),
+          });
+        } catch {
+          // @silent-fallback-ok: this sample explicitly reports incomplete coverage.
+          unreadable++;
+          const last = healthJobStates?.rows.get(job.slug);
+          if (last) rows.set(job.slug, { ...last, enabled: job.enabled });
+        }
+      }
+      const unavailable = unreadable > 0 && unreadable === jobs.length;
+      const measuredAt = unavailable ? healthJobStates?.measuredAt ?? null : Date.now();
+      healthJobStates = { rows, measuredAt };
+      resumeHealthJobAt = firstSkipped;
+      unreadableHealthJobs = unreadable;
+      healthJobReadStatus = unavailable ? 'unavailable' : unreadable > 0 ? 'partial' : 'ready';
+    })().catch(() => {
+      // @silent-fallback-ok: scheduler enumeration failed; keep the last sample and report unavailable telemetry.
+      healthJobReadStatus = 'unavailable';
+      unreadableHealthJobs = null;
+    }).finally(() => {
+      healthJobRefresh = undefined;
+    });
+  }
+
   router.get('/health', (req, res) => {
     const uptimeMs = Date.now() - ctx.startTime.getTime();
     // Use cached session count to avoid blocking the event loop with synchronous
@@ -6812,19 +7008,8 @@ export function createRoutes(ctx: RouteContext): Router {
     // case — it can never run, so its count can never come down. Both exclusions are
     // REPORTED (see `staleJobFailures` below), never dropped. See
     // ./jobFailureCurrency.ts for the incident this was earned from.
-    const jobFailures = ctx.scheduler
-      ? summarizeJobFailures(
-          ctx.scheduler.getJobs().map((j) => {
-            const st = ctx.state.getJobState(j.slug);
-            return {
-              slug: j.slug,
-              enabled: j.enabled,
-              failures: st?.consecutiveFailures ?? 0,
-              lastRun: st?.lastRun ?? null,
-            };
-          }),
-        )
-      : { current: 0, stale: [], staleTotal: 0 };
+    refreshHealthJobStates();
+    const jobFailures = summarizeJobFailures(healthJobStates ? [...healthJobStates.rows.values()] : []);
     const totalFailures = jobFailures.current;
 
     // Only RECENT degradations count toward health status + the reported count/summary.
@@ -6920,7 +7105,22 @@ export function createRoutes(ctx: RouteContext): Router {
       // the basic health and read their routes from GET /mobile/routes.
       base.mobileRoutes = ctx.mobileOwnNames ? ctx.mobileOwnNames.healthSnapshot() : { enabled: false };
       base.schedulerRunning = ctx.scheduler !== null;
-      base.consecutiveJobFailures = totalFailures;
+      base.consecutiveJobFailures = ctx.scheduler && healthJobStates?.measuredAt == null ? null : totalFailures;
+      if (ctx.scheduler) {
+        const measuredAt = healthJobStates?.measuredAt ?? null;
+        let oldestReadAt: number | null = null;
+        for (const { readAt } of healthJobStates?.rows.values() ?? []) {
+          oldestReadAt = oldestReadAt === null ? readAt : Math.min(oldestReadAt, readAt);
+        }
+        base.jobStateTelemetry = {
+          status: healthJobReadStatus,
+          measuredAt: measuredAt === null ? null : new Date(measuredAt).toISOString(),
+          oldestReadAt: oldestReadAt === null ? null : new Date(oldestReadAt).toISOString(),
+          stale: measuredAt !== null && Date.now() - measuredAt > JOB_HEALTH_STALE_MS,
+          refreshing: healthJobRefresh !== undefined,
+          unreadableJobs: unreadableHealthJobs,
+        };
+      }
       // What the currency bound excluded, so the information is MOVED rather than
       // lost: a disabled-but-failing job stays visible to anyone reading /health
       // without pinning the health verdict. Absent when there is nothing excluded.
@@ -7153,17 +7353,16 @@ export function createRoutes(ctx: RouteContext): Router {
       // Job health summary
       if (ctx.scheduler) {
         const jobs = ctx.scheduler.getJobs();
-        const failingJobs = jobs
-          .map(j => ({ slug: j.slug, state: ctx.state.getJobState(j.slug) }))
-          .filter(j => j.state && j.state.consecutiveFailures > 0);
+        const failing = jobs.flatMap(({ slug }) => {
+          const sample = healthJobStates?.rows.get(slug);
+          return sample && sample.failures > 0
+            ? [{ slug, failures: sample.failures, lastError: sample.lastError }]
+            : [];
+        });
         base.jobs = {
           total: jobs.length,
           enabled: jobs.filter(j => j.enabled).length,
-          failing: failingJobs.map(j => ({
-            slug: j.slug,
-            failures: j.state!.consecutiveFailures,
-            lastError: j.state!.lastError,
-          })),
+          failing,
         };
       }
 
@@ -7842,7 +8041,7 @@ export function createRoutes(ctx: RouteContext): Router {
     if (authority) {
       if (deferShadow) stopGateShadowInFlight += 1;
       try {
-        outcome = await authority.evaluate({
+        const evaluation = authority.evaluate({
           evidenceMetadata: body.evidenceMetadata,
           untrustedContent: body.untrustedContent,
         }, deferShadow
@@ -7853,6 +8052,27 @@ export function createRoutes(ctx: RouteContext): Router {
               onProviderSettled: () => { stopGateShadowInFlight -= 1; },
             }
           : {});
+        // CMT-2538 Jev-first stop check — SHADOW ONLY. It starts only after the
+        // incumbent call above settles and this response is written, is never
+        // awaited here, and the decision below comes from `evaluation` alone.
+        // Off unless the dev gate turns it on.
+        observeStopCheckShadow({
+          jev: ctx.stopCheckJevFirst ?? null,
+          content: body.untrustedContent,
+          incumbent: evaluation,
+          // No shadow work while this hook is still waiting (e.g. on evidence verification).
+          responded: res.headersSent ? Promise.resolve() : new Promise<void>((resolve) => { res.once('finish', () => resolve()); res.once('close', () => resolve()); }),
+          eventId,
+          onError: (err) => DegradationReporter.getInstance().report({
+            feature: 'jevFirstStopCheck.shadow',
+            primary: 'Jev-first stop-check shadow comparison',
+            fallback: 'no shadow row for this stop',
+            // A fixed code, never error text: the stop content must not reach reports.
+            reason: 'shadow-comparison-failed',
+            impact: 'One stop was not compared; the stop decision was unaffected.',
+          }),
+        });
+        outcome = await evaluation;
       } catch (err) {
         outcome = {
           ok: false,
@@ -10420,23 +10640,28 @@ export function createRoutes(ctx: RouteContext): Router {
       && (ctx.liveConfig?.get<boolean | undefined>('chiefOfStaff.enabled', ctx.config.chiefOfStaff?.enabled) !== false),
     stateDir: ctx.config.stateDir,
   });
-  router.get('/chief-of-staff', (_req, res) => {
+  router.get('/chief-of-staff', async (_req, res) => {
     if (!ctx.chiefOfStaffLoop) {
       res.status(503).json({ error: 'chief-of-staff not enabled on this agent' });
       return;
     }
-    const cosTopic = ctx.state.get<number>('chief-of-staff-topic');
-    const conversationKey = typeof cosTopic === 'number' && cosTopic > 1 ? `telegram:${cosTopic}` : null;
-    const completeProjects = ctx.chiefOfStaffLoop.projectsSummaryComplete?.() ?? null;
-    const projects = completeProjects ?? ctx.chiefOfStaffLoop.projectsSummary();
-    res.json({
-      ...ctx.chiefOfStaffLoop.status(), protocol: ctx.chiefOfStaffProtocol?.status() ?? null, projects,
-      projectCoverage: ctx.initiativeTracker && completeProjects
-        ? buildProjectCoverage(completeProjects, ctx.initiativeTracker.list({ kind: 'project' }), conversationKey)
-        : null,
-      conversationKey,
-      displayName: String(ctx.liveConfig?.get<string | undefined>('chiefOfStaff.displayName', undefined) || 'Chief of Staff'),
-    });
+    try {
+      const { coverageComplete, ...snapshot } = await ctx.chiefOfStaffLoop.dashboardSnapshot();
+      if (res.headersSent) return;
+      const cosTopic = ctx.state.get<number>('chief-of-staff-topic');
+      const conversationKey = typeof cosTopic === 'number' && cosTopic > 1 ? `telegram:${cosTopic}` : null;
+      res.json({
+        ...snapshot, protocol: ctx.chiefOfStaffProtocol?.status() ?? null,
+        projectCoverage: ctx.initiativeTracker && coverageComplete
+          ? buildProjectCoverage(snapshot.projects, ctx.initiativeTracker.list({ kind: 'project' }), conversationKey)
+          : null,
+        conversationKey,
+        displayName: String(ctx.liveConfig?.get<string | undefined>('chiefOfStaff.displayName', undefined) || 'Chief of Staff'),
+      });
+    } catch {
+      // The read cannot establish project coverage if the worker is unavailable.
+      if (!res.headersSent) res.status(503).json({ error: 'Chief of Staff status temporarily unavailable', reason: 'chief-of-staff-read-unavailable' });
+    }
   });
   // POST /chief-of-staff/check-in — the owner's dashboard check-in (§4: a dashboard tap in an
   // owner-authenticated console session renews the lease). PIN-gated like every owner tap; the
@@ -14865,7 +15090,14 @@ export function createRoutes(ctx: RouteContext): Router {
           const bound = await agentSessionPlacement.boundAnswer(name);
           if (bound) { res.status(bound.status).json(bound.body); return; }
           const blocker = travelBlocker(req.body ?? {}, req.headers as Record<string, unknown>);
-          const decide = () => decideAgentSessionPlacement({ capacities: ctx.machinePoolRegistry!.getCapacities(), selfMachineId: ctx.meshSelfId ?? null, workWeight: weight });
+          // Antigravity D59: work pinned to antigravity-cli prefers machines where it is enabled and signed in.
+          const agyReady = (framework ?? effectiveSpawnFramework) === ANTIGRAVITY_CLI_FRAMEWORK
+            ? (await import('../providers/adapters/antigravity-cli/peerReadings.js')).agyMachineReadiness({
+              selfMachineId: ctx.meshSelfId ?? null,
+              selfEnabled: (ctx.config.enabledFrameworks ?? []).includes(ANTIGRAVITY_CLI_FRAMEWORK),
+            })
+            : null;
+          const decide = () => decideAgentSessionPlacement({ capacities: ctx.machinePoolRegistry!.getCapacities(), selfMachineId: ctx.meshSelfId ?? null, workWeight: weight, frameworkReady: agyReady });
           const runningHere = resolveActiveSessionTmux(ctx.state.listSessions(), name) !== null;
           if (placement !== 'auto' || blocker || runningHere) {
             const d = decide();
@@ -17718,7 +17950,7 @@ export function createRoutes(ctx: RouteContext): Router {
   const requestPinCheck = createMandatePinCheck({ dashboardPin: () => ctx.config.dashboardPin, pinAttemptStore: () => ctx.pinAttemptStore,
     pinSource: (req) => `req:${String((req as unknown as { _pinRequestKey?: string })._pinRequestKey ?? 'none')}` });
   const publicCapPinCheck = createMandatePinCheck({ dashboardPin: () => ctx.config.dashboardPin, pinAttemptStore: () => ctx.pinAttemptStore,
-    pinSource: () => GLOBAL_PIN_KEY, maxAttempts: GLOBAL_PIN_MAX_ATTEMPTS, clearOnSuccess: false });
+    pinSource: () => GLOBAL_PIN_KEY, maxAttempts: GLOBAL_PIN_MAX_ATTEMPTS, maxAttemptsLive: () => ctx.pinShare?.share() ?? GLOBAL_PIN_MAX_ATTEMPTS, clearOnSuccess: false });
   const PIN_ALERT_ONLY_KEY = '__pin_alert_only__';
   // SEC-135: one switch, dev-gated (live on a development agent, dark on the fleet). Off = piece 1c exactly.
   const approvalLinksOn = (): boolean => resolveDevAgentGate(
@@ -23613,6 +23845,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
     const gateLocally = async (): Promise<boolean> => {
       if (await checkOutboundMessage(text, 'telegram', res, {
         topicId,
+        conversationReply: provenance === 'agent' && !notificationJobSession && !metadataJobSlug && senderClass !== 'script',
         allowDebugText,
         allowDuplicate,
         allowLocalhostLink,
@@ -24887,6 +25120,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
           } else {
             body = await fetchPeer();
           }
+          if (!Array.isArray(body.pairings)) throw new Error('incomplete pairing response');
           const nickname = cap?.nickname ?? null;
           for (const pr of body.pairings ?? []) {
             remote.push({ ...pr, machineId: pr.machineId ?? p.machineId, machineNickname: pr.machineNickname ?? nickname ?? undefined, remote: true });
@@ -24905,6 +25139,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
     const mutualVerifiedCount = pairings.filter((pr) => pr.state === 'mutual-verified' || pr.state === 'identity-verified').length;
     const payload = {
       pairings,
+      ...(pairings.length === 0 && failed.length === 0 && !poolStale ? { instruction: EMPTY_PAIRING_INSTRUCTION } : {}),
       mutualVerifiedCount,
       scope: 'pool',
       pool: {
@@ -25161,12 +25396,18 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
       res.status(503).json({ error: 'trust manager unavailable' });
       return;
     }
-    const pairings = buildLocalPairings();
+    let pairings: Array<Record<string, unknown>>;
+    try { pairings = buildLocalPairings(); }
+    catch (error) {
+      if (!(error instanceof TrustProfilesUnavailableError)) throw error;
+      res.status(503).json({ error: UNAVAILABLE_PAIRING_INSTRUCTION, code: 'trust-profiles-unavailable' });
+      return;
+    }
     if (req.query.scope === 'pool') {
       res.json(await pairingPoolMerge(pairings));
       return;
     }
-    res.json({ pairings });
+    res.json({ pairings, ...(pairings.length === 0 ? { instruction: EMPTY_PAIRING_INSTRUCTION } : {}) });
   });
 
   // One pairing's detail. The SAS WORDS are included ONLY while the pairing is
@@ -25957,6 +26198,9 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
     }
     // Push trigger (§4.7) — the hook point; increment 3 sends the push.
     app.onAgentReplyAppended(key, messageId);
+    // D106 / wave 3: a delivered agent reply answers the app conversation; only now are its
+    // Antigravity-held messages deleted (server notices go through other paths and never do).
+    try { ctx.sessionManager.noteAgyConversationAnswered({ appConversationKey: key }); } catch { /* @silent-fallback-ok — kept; a later lift re-replays */ }
     res.json({ ok: true, conversationKey: key, eventId, messageId });
   });
 
@@ -45023,6 +45267,224 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
     }
   });
 
+  // ── Antigravity quota (antigravity parity; round-6 D3/D6) ─────────────────────
+  // Registered BEFORE `/subscription-pool/:id/quota` so `antigravity` is never read as an id.
+  // GET: every antigravity-cli account with its latest page reading (per model group,
+  // "unknown" kept as unknown), the last read outcome, what each lane's admission says
+  // right now, and — per model group — THIS machine's own active wall {untilMs, setAtMs}
+  // and the sum of its outstanding reservations. Other machines holding the same account
+  // read this view every 10 minutes (matched by framework + email) and take the later
+  // wall and the peers' reservations into their own admission (D3). `holdsProfile` says
+  // whether this machine holds the account's browser profile (one reader per account, D6).
+  router.get('/subscription-pool/antigravity/quota', async (_req, res) => {
+    if (!ctx.subscriptionPool) {
+      res.status(404).json({ error: 'SubscriptionPool not configured' });
+      return;
+    }
+    if (!subscriptionPoolReadable()) {
+      res.status(503).json(subscriptionPoolFailureBody());
+      return;
+    }
+    const { getActiveAntigravityQuotaReader } = await import('../providers/adapters/antigravity-cli/quotaReader.js');
+    const { antigravityQuotaGate, AGY_POOL_FRAMEWORK } = await import('../providers/adapters/antigravity-cli/quotaFailover.js');
+    const { activeAgyCliSnapshots, agyLocalBalanceReadAtMs } = await import('../providers/adapters/antigravity-cli/agyServerWiring.js');
+    // P23: adjacent run intervals are merged before they are served.
+    const agyRunIntervals = await import('../providers/adapters/antigravity-cli/runIntervals.js');
+    const reader = ctx.antigravityQuotaReader ?? getActiveAntigravityQuotaReader();
+    const gate = antigravityQuotaGate();
+    const nowMs = Date.now();
+    const last = new Map((reader?.lastResults() ?? []).map((r) => [r.accountId, r]));
+    const { agyHomeForPurpose, agyTokenPath } = await import('../providers/adapters/antigravity-cli/config.js');
+    const { agyIdentityState } = await import('../providers/adapters/antigravity-cli/admission.js');
+    // Each home's state for the Accounts row: signed in (token file EXISTS — never read,
+    // Google terms clause 6) and the identity check's verdict.
+    const homeState = (configHome: string | undefined, purpose: 'review' | 'work', email: string | undefined) => {
+      if (!configHome) return { state: 'no-home' as const };
+      try {
+        const home = agyHomeForPurpose(configHome, purpose);
+        if (!fs.existsSync(agyTokenPath(home))) return { state: 'not-signed-in' as const };
+        const id = agyIdentityState(home, email ?? null, nowMs);
+        return { state: id.state };
+      } catch {
+        return { state: 'unknown' as const }; // @silent-fallback-ok — the row says unknown, never signed in
+      }
+    };
+    const accounts = ctx.subscriptionPool.list().filter((a) => a.framework === AGY_POOL_FRAMEWORK).map((a) => {
+      const r = last.get(a.id);
+      const published = gate.publishedState(a, nowMs);
+      const refusal = gate.lastRefusal(a.id);
+      return {
+        accountId: a.id,
+        email: a.email,
+        framework: a.framework,
+        status: a.status,
+        snapshot: a.lastQuota ?? null,
+        holdsProfile: reader ? reader.holdsProfile(a) : false,
+        lastRead: r ? (r.ok ? { ok: true, at: r.measuredAt } : { ok: false, at: r.at, reason: r.reason }) : null,
+        wallUntil: (() => { const w = gate.wallUntil(a.id, nowMs); return w === null ? null : new Date(w).toISOString(); })(),
+        groups: published,
+        homes: { review: homeState(a.configHome, 'review', a.email), work: homeState(a.configHome, 'work', a.email) },
+        lastRefusal: refusal ? { at: new Date(refusal.atMs).toISOString(), lane: refusal.lane, reason: refusal.reason } : null,
+        // D64/D81/D105: this machine's agent runs on the account (live, and ended back to the
+        // oldest holder's last balance read, ≤ 7 days), so a peer can tell whether a credit
+        // drop overlapped agent work anywhere. D98: the span this machine's run history is
+        // complete for (a peer judging a drop outside it counts the gap as overlapped).
+        historyCompleteFrom: gate.historyCompleteFromMs(a.id, nowMs),
+        historyCompleteThrough: nowMs,
+        // D105: when this machine last read the account's credit balance (null = never).
+        lastBalanceReadAt: (() => { const t = agyLocalBalanceReadAtMs(a); return t === null ? null : new Date(t).toISOString(); })(),
+        recentRuns: agyRunIntervals.mergeAgyRunIntervals(gate.recentRuns(a.id, nowMs)).map((r) => ({ start: r.fromMs, ...(r.toMs !== null ? { end: r.toMs } : {}), lane: r.lane })),
+        // D63: the latest CLI /usage reading this machine took (identity-stamped), so every
+        // machine can clear a suspect page reading, not only the elected reader.
+        cliSnapshot: (() => { try { return activeAgyCliSnapshots()?.get(a.id) ?? null; } catch { return null; /* @silent-fallback-ok — none */ } })(),
+        admission: {
+          session: gate.peek(a, 'session', nowMs, { dryRun: true }),
+          job: gate.peek(a, 'job', nowMs, { dryRun: true }),
+          reviewer: gate.peek(a, 'reviewer', nowMs, { dryRun: true }),
+        },
+      };
+    });
+    // D66: the agent-wide reserve record (peers merge it). D67: this machine's own canary
+    // records (proxied on read; a peer imports a usable pass under helper C's rules).
+    const { activeAgyAgentReserveStore } = await import('../providers/adapters/antigravity-cli/agentReserve.js');
+    let canaryRecords: unknown[] = [];
+    try {
+      const { canaryRecordsForRoute } = await import('../providers/adapters/antigravity-cli/reviewCanary.js');
+      const { agyMachineStateDir } = await import('../providers/adapters/antigravity-cli/admission.js');
+      const agentId = (ctx.config as { projectName?: string }).projectName;
+      if (agentId) canaryRecords = canaryRecordsForRoute(agyMachineStateDir(agentId)).filter((r) => Date.parse(r.expiresAt) > nowMs);
+    } catch { canaryRecords = []; /* @silent-fallback-ok — no records: peers run their own canary */ }
+    // D117: this machine's AI-credit override verification records, per agy code-signature
+    // hash (proxied on read; a peer imports them only from a verified pool member, P24).
+    let creditVerification: unknown = null;
+    try {
+      const { agyCreditVerificationForRoute, agyMachineStateDir } = await import('../providers/adapters/antigravity-cli/admission.js');
+      const agentId = (ctx.config as { projectName?: string }).projectName;
+      if (agentId) creditVerification = agyCreditVerificationForRoute(agyMachineStateDir(agentId));
+    } catch { creditVerification = null; /* @silent-fallback-ok — peers keep their own records */ }
+    let creditGrantShare: unknown = null;
+    try {
+      const { readCreditGrantShare } = await import('../providers/adapters/antigravity-cli/creditVerification.js');
+      creditGrantShare = readCreditGrantShare(ctx.config.stateDir, Date.now());
+    } catch { creditGrantShare = null; /* @silent-fallback-ok — peers keep their own view */ }
+    res.json({
+      machineId: ctx.meshSelfId ?? null,
+      readerRunning: reader !== null,
+      thresholds: gate.thresholds(),
+      agentReserve: activeAgyAgentReserveStore()?.current() ?? null,
+      canaryRecords,
+      creditVerification,
+      // Should-fix 3: this machine's grant runs + today's discretionary spend, for peers.
+      creditGrantShare,
+      accounts,
+    });
+  });
+
+  // POST: read every antigravity-cli account's usage page now (the same pass the hourly timer runs).
+  router.post('/subscription-pool/antigravity/quota/read', enforceSubscriptionPoolWriteCapability('POST /subscription-pool/antigravity/quota/read'), async (_req, res) => {
+    const { getActiveAntigravityQuotaReader } = await import('../providers/adapters/antigravity-cli/quotaReader.js');
+    const reader = ctx.antigravityQuotaReader ?? getActiveAntigravityQuotaReader();
+    if (!reader) {
+      res.status(503).json({ error: 'The Antigravity quota reader is not running on this machine', code: 'antigravity-reader-off' });
+      return;
+    }
+    try {
+      // D36: joins a read in flight; a reading under 10 minutes old is returned, not re-read.
+      const results = await reader.readOnDemand();
+      res.json({
+        results: results.map((r) => r.ok
+          ? { accountId: r.accountId, ok: true, measuredAt: r.measuredAt }
+          : { accountId: r.accountId, ok: false, reason: r.reason, at: r.at }),
+      });
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? operatorError(err, res.app?.locals?.stateDir) : 'read failed' });
+    }
+  });
+
+  // D60: the internal Gemini door's count for today (Pacific), proxied on read by peers.
+  // A9: the last free-tier check of the internal Gemini key, and an on-demand re-check
+  // (the verifier throttles and runs only on the lease holder).
+  router.get('/internal-gemini/tier', (_req, res) => {
+    if (!internalGeminiTierSource) { res.status(503).json({ code: 'internal-gemini-off' }); return; }
+    res.json({ last: internalGeminiTierSource.last() ?? null });
+  });
+  router.post('/internal-gemini/verify-tier', async (_req, res) => {
+    if (!internalGeminiTierSource) { res.status(503).json({ code: 'internal-gemini-off' }); return; }
+    try { res.json({ result: await internalGeminiTierSource.verify('repair') }); }
+    catch (err) { res.status(500).json({ code: 'internal-gemini-tier-check-failed', detail: operatorError(err, res.app?.locals?.stateDir) }); }
+  });
+
+  router.get('/internal-gemini/day-count', (_req, res) => {
+    if (!internalGeminiDayCountSource) { res.status(503).json({ code: 'internal-gemini-off' }); return; }
+    try { res.json(internalGeminiDayCountSource()); } catch { res.status(503).json({ code: 'internal-gemini-unreadable' }); }
+  });
+
+  // D66: set the ONE agent-wide Antigravity reserve, with a reason (logged). Peers adopt it
+  // on their next pull (higher generation wins; a same-generation conflict keeps the stricter).
+  router.post('/subscription-pool/antigravity/reserve', enforceSubscriptionPoolWriteCapability('POST /subscription-pool/antigravity/reserve'), async (req, res) => {
+    const { activeAgyAgentReserveStore } = await import('../providers/adapters/antigravity-cli/agentReserve.js');
+    const store = activeAgyAgentReserveStore();
+    if (!store) { res.status(503).json({ error: 'Antigravity is not enabled on this machine', code: 'antigravity-off' }); return; }
+    const b = (req.body && typeof req.body === 'object' ? req.body : {}) as { minFiveHourPct?: unknown; minWeeklyPct?: unknown; reason?: unknown; reviewerModels?: unknown };
+    if (b.reviewerModels !== undefined && b.reviewerModels !== null && !(Array.isArray(b.reviewerModels) && b.reviewerModels.every((m) => typeof m === 'string'))) {
+      res.status(400).json({ error: 'reviewerModels must be a list of model names', code: 'bad-reviewer-models' }); return;
+    }
+    if (typeof b.reason !== 'string' || !b.reason.trim()) { res.status(400).json({ error: 'A reason is required', code: 'reason-required' }); return; }
+    if (typeof b.minFiveHourPct !== 'number' || typeof b.minWeeklyPct !== 'number' || !Number.isFinite(b.minFiveHourPct) || !Number.isFinite(b.minWeeklyPct)) {
+      res.status(400).json({ error: 'Two percentages are required', code: 'bad-reserve' }); return;
+    }
+    try {
+      res.json({ reserve: store.set({
+        minFiveHourPct: b.minFiveHourPct, minWeeklyPct: b.minWeeklyPct, reason: b.reason,
+        ...(b.reviewerModels !== undefined ? { reviewerModels: b.reviewerModels as string[] | null } : {}),
+      }) });
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? operatorError(err, res.app?.locals?.stateDir) : 'not saved' });
+    }
+  });
+
+  // D37: a peer set a wall on (framework, email). If this machine holds that account it pulls
+  // the peers' state at once (best effort; the 10-minute pull is the floor). The pull it starts
+  // can persist (peer readings, and the reserve merge through agyReserveStore.mergePeer), so the
+  // route is classified machine-local in the write-domain registry.
+  router.post('/subscription-pool/antigravity/quota/wall-notice', enforceSubscriptionPoolWriteCapability('POST /subscription-pool/antigravity/quota/wall-notice'), async (req, res) => {
+    const { activeAntigravityPeerReadings } = await import('../providers/adapters/antigravity-cli/peerReadings.js');
+    const { AGY_POOL_FRAMEWORK } = await import('../providers/adapters/antigravity-cli/quotaFailover.js');
+    const peers = activeAntigravityPeerReadings();
+    const body = (req.body && typeof req.body === 'object' ? req.body : {}) as { framework?: unknown; email?: unknown };
+    const pulled = peers ? peers.onWallNotice(body.framework, body.email, (email) =>
+      (ctx.subscriptionPool?.list() ?? []).some((a) => a.framework === AGY_POOL_FRAMEWORK && (a.email ?? '').trim().toLowerCase() === email)) : false;
+    res.json({ pulled });
+  });
+
+  // D122: hold / release this machine's copy of an account for another machine's credit
+  // verification run (helper C's holder handlers: the hold is written under the RUN's hold
+  // id, durable, capped at 30 minutes; the answer carries this machine's live runs).
+  const agyCreditHoldHandlers = async () => {
+    const { makeAgyCreditHoldHandlers } = await import('../providers/adapters/antigravity-cli/creditVerificationHoldRoute.js');
+    const { antigravityQuotaGate } = await import('../providers/adapters/antigravity-cli/quotaFailover.js');
+    return makeAgyCreditHoldHandlers({
+      accounts: () => ctx.subscriptionPool?.list() ?? [],
+      // Should-fix 2: gate reservations plus live Antigravity sessions/jobs on the account.
+      liveRuns: ({ id }) => {
+        let sessions = 0;
+        try {
+          sessions = ctx.sessionManager.listRunningSessions()
+            .filter((s) => (s as { framework?: string }).framework === ANTIGRAVITY_CLI_FRAMEWORK && s.subscriptionAccountId === id).length;
+        } catch { sessions = 1; /* @silent-fallback-ok — unreadable sessions count as busy */ }
+        return antigravityQuotaGate().liveRunCount(id, Date.now()) + sessions;
+      },
+    });
+  };
+  router.post('/subscription-pool/antigravity/credit-verification/hold', enforceSubscriptionPoolWriteCapability('POST /subscription-pool/antigravity/credit-verification/hold'), async (req, res) => {
+    const r = (await agyCreditHoldHandlers()).hold(req.body);
+    res.status(r.status).json(r.body);
+  });
+  router.post('/subscription-pool/antigravity/credit-verification/release', enforceSubscriptionPoolWriteCapability('POST /subscription-pool/antigravity/credit-verification/release'), async (req, res) => {
+    const r = (await agyCreditHoldHandlers()).release(req.body);
+    res.status(r.status).json(r.body);
+  });
+
   router.get('/subscription-pool/:id', (req, res) => {
     if (!ctx.subscriptionPool) {
       res.status(404).json({ error: 'SubscriptionPool not configured' });
@@ -45418,7 +45880,17 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
     // codex-cli, `~/.claude` for claude-code), so a codex credential written under a
     // `.claude-followme-*` home is invisible to the CLI that needs it.
     const safeAccountId = accountId.replace(/[^a-z0-9-]/gi, '-');
-    const configHome = path.join(os.homedir(), `${followMeConfigHomePrefix(target.framework)}${safeAccountId}`);
+    let configHome = path.join(os.homedir(), `${followMeConfigHomePrefix(target.framework)}${safeAccountId}`);
+    // Antigravity (spec §3.3/§10): a fresh agy sign-in in its own 0700, backup-excluded slot
+    // folder (`<slot>/toolless` is the agy HOME). Never a credential copy.
+    const { agyFollowMeEnrolmentPlan } = await import('../providers/adapters/antigravity-cli/followMe.js');
+    const agyPlan = agyFollowMeEnrolmentPlan(target.framework, accountId, os.homedir());
+    if (agyPlan) {
+      const { ensureAgySlotFolder, ensureSlotBackupExclusion } = await import('../providers/adapters/antigravity-cli/slotFolder.js');
+      ensureAgySlotFolder(agyPlan.slotFolder);
+      void ensureSlotBackupExclusion(agyPlan.slotFolder).catch(() => undefined);
+      configHome = agyPlan.configHome;
+    }
 
     // WS5.2 R6b — this IS the remote/cloud (follow-me) enrollment path, so use the
     // remote-aware kind selection (device-code single-code flow where supported) and
@@ -46220,8 +46692,10 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
     }
     const { followMeConfigHomePrefix } = await import('../core/resolveFollowMeEnrollTarget.js');
     const peerIds = new Set(peerViews.flatMap((v) => v.accounts.map((r) => r.accountId)));
+    const { agyFollowMeEnrolmentPlan: agyPlanFor } = await import('../providers/adapters/antigravity-cli/followMe.js');
     const taken = (id: string): boolean => !!ready.subscriptionPool.get(id) || !!ready.enrollmentWizard.getById(id) || peerIds.has(id)
-      || fs.existsSync(path.join(os.homedir(), `${followMeConfigHomePrefix(framework)}${id}`));
+      || fs.existsSync(path.join(os.homedir(), `${followMeConfigHomePrefix(framework)}${id}`))
+      || fs.existsSync(agyPlanFor(framework, id, os.homedir())?.slotFolder ?? path.join(os.homedir(), `${followMeConfigHomePrefix(framework)}${id}`));
     const accountId = deriveNewAccountId(input.kind, input.nickname, email.display, taken, () => randomBytes(2).toString('hex'));
     if (!accountId) return { status: 409, body: { error: 'Could not pick a free name for this account. Try again with a different nickname.', code: 'account-id-unavailable', retryable: true } };
     try {
@@ -46712,6 +47186,14 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
       const { from, to, type, priority, subject, body, options } = req.body;
       if (!from || !to || !type || !priority || !subject || !body) {
         res.status(400).json({ error: 'Missing required fields: from, to, type, priority, subject, body' });
+        return;
+      }
+      // A missing to.machine used to fall through the router's peer check (an undefined machine is
+      // "not local, not *, not me") and fail with a misleading 'receiving session generation not
+      // proved' or 'target machine undefined is not known'. It is NOT defaulted to local: that could
+      // quietly redirect a message meant for a peer. The sender names the machine.
+      if (typeof to.machine !== 'string' || to.machine.trim() === '') {
+        res.status(400).json({ error: 'to.machine is required: use "local" for this machine, "*" for any, or a machine id' });
         return;
       }
       // messages-reach-renamed-sessions §C: only the router creates delivery notices.

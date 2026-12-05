@@ -24,6 +24,8 @@ import type { Session } from '../core/types.js';
 import { ReapGuard } from '../core/ReapGuard.js';
 import { CONFIRMED_MOVE_ASSERTION_TTL_MS, validateConfirmedMoveAssertion } from '../core/SessionManager.js';
 import { getActivitySignal } from './frameworkActivitySignals.js';
+import { ANTIGRAVITY_CLI_FRAMEWORK, type AntigravityCliFramework } from '../core/frameworkFacts.js';
+import { agyPaneIsPositivelyIdle } from '../providers/adapters/antigravity-cli/control/agyPatterns.js';
 import { probeTranscript, transcriptDelta, type TranscriptProbe } from './transcriptProber.js';
 import { mergeDefaults } from '../core/mergeDefaults.js';
 import { TopicRef, topicRef } from '../messaging/shared/topicRef.js';
@@ -723,7 +725,7 @@ export class SessionReaper extends EventEmitter {
    * a ready-for-input prompt AND contains no active-work marker. Conservative —
    * an undetected ready prompt returns false (→ KEEP), never a false idle.
    */
-  static isPositivelyIdle(framework: 'claude-code' | 'codex-cli' | 'gemini-cli' | 'pi-cli' | 'grok-build' | undefined, frame: string): boolean {
+  static isPositivelyIdle(framework: 'claude-code' | 'codex-cli' | 'gemini-cli' | 'pi-cli' | 'grok-build' | AntigravityCliFramework | undefined, frame: string): boolean {
     if (!framework) return false; // unknown framework → cannot positively assert idle
     const sig = getActivitySignal(framework);
     // Any LIVE-generation marker anywhere in the captured buffer ⇒ not idle. Uses
@@ -739,6 +741,11 @@ export class SessionReaper extends EventEmitter {
     if (framework === 'claude-code') {
       return /bypass permissions|\? for shortcuts|auto-accept edits|shift\+tab/i.test(frame)
         || /\n\s*>\s*$/.test(frame.trimEnd() + '\n');
+    }
+    if (framework === ANTIGRAVITY_CLI_FRAMEWORK) {
+      // Live-characterized (Helper 2, 14 captured panes): the last non-blank
+      // line is the "? for shortcuts" footer, with no menu and no live marker.
+      return agyPaneIsPositivelyIdle(frame);
     }
     if (framework === 'gemini-cli') {
       // Apprenticeship Step 2: the Gemini interactive-TUI ready-prompt signature
@@ -915,7 +922,7 @@ export class SessionReaper extends EventEmitter {
    * and transcript (no extra tmux/fs work). Pure observation — never reaps.
    */
   private looksIdleApartFromBusyChild(
-    framework: 'claude-code' | 'codex-cli' | 'gemini-cli' | 'pi-cli' | 'grok-build' | undefined,
+    framework: 'claude-code' | 'codex-cli' | 'gemini-cli' | 'pi-cli' | 'grok-build' | AntigravityCliFramework | undefined,
     frame: string,
     transcript: TranscriptProbe,
     session: Session,

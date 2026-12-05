@@ -120,6 +120,14 @@ let _usageInvocationSink: ((rec: UsageInvocationRecord) => void) | null = null;
 export function setUsageInvocationSink(sink: ((rec: UsageInvocationRecord) => void) | null): void {
   _usageInvocationSink = sink;
 }
+/**
+ * Record one usage-ledger row from outside the funnel (Antigravity round-9 D97: each
+ * call the internal Gemini door SHED is a row with outcome 'error'). Same sink, same
+ * swallow-on-throw contract.
+ */
+export function recordUsageInvocation(rec: UsageInvocationRecord): void {
+  emitUsageInvocation(rec);
+}
 function emitUsageInvocation(rec: UsageInvocationRecord): void {
   const sink = _usageInvocationSink;
   if (!sink) return;

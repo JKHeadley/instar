@@ -51,6 +51,13 @@ playbook", 2026-11-20:
 3. The Gemini Enterprise seat is being cancelled.
 4. Heavy work stays on the Claude and Codex subscriptions.
 
+> **Amendment to rule 2 (2026-12-01).** Google's Antigravity terms changed on 2026-12-01 to
+> allow running the unmodified Antigravity CLI headless or as a subagent on any plan, and
+> Justin asked for this path (topic 145625, 19:57 and 20:50). Justin's personal Google AI
+> Pro plan is now used for autonomous Instar work through the Antigravity CLI only, under
+> `docs/specs/antigravity-ai-pro-lane.md`. The pay-per-use key in this spec still never bills
+> the personal account, and this lane stays the overflow door for Gemini reviews.
+
 A separate account lane, coordinated by session `echo-topic-145625`, creates the key
 (vault name `gemini_api_key_payg`) and the Google-side spend limit. This spec never
 touches Google accounts.

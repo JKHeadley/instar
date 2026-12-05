@@ -43,15 +43,18 @@ import {
 } from '../../src/core/ThreadlinePairingReplicatedStore.js';
 import { validateReplicatedEnvelope, RESERVED_ENVELOPE_FIELDS } from '../../src/core/ReplicatedRecordEnvelope.js';
 import { JOURNAL_KINDS } from '../../src/core/CoherenceJournal.js';
+import { computeFingerprint } from '@sagemindai/threadline-core';
+import { generateIdentityKeyPair } from '../../src/threadline/ThreadlineCrypto.js';
 import { AgentTrustManager } from '../../src/threadline/AgentTrustManager.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 import type { HlcTimestamp } from '../../src/core/HybridLogicalClock.js';
 import type { OriginRecord, UnionResult } from '../../src/core/UnionReader.js';
 
 // ── Fixtures ──────────────────────────────────────────────────────────
-const PEER_FP = '63b1dbb29a4c7e10'; // hex
-const PEER_PUB = 'aa'.repeat(32); // 64 hex chars (32-byte Ed25519 key)
-const OTHER_PUB = 'bb'.repeat(32); // a DIFFERENT identity key (substitution)
+const peerPublicKey = generateIdentityKeyPair().publicKey;
+const PEER_FP = computeFingerprint(peerPublicKey);
+const PEER_PUB = peerPublicKey.toString('hex');
+const OTHER_PUB = generateIdentityKeyPair().publicKey.toString('hex'); // A different real identity for substitution controls.
 const VERIFIED_AT = '2026-06-16T12:00:00.000Z';
 const MACHINE_A = 'machine-a-laptop';
 

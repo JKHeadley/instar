@@ -17,6 +17,8 @@ import type { IntelligenceFramework } from './intelligenceProviderFactory.js';
 import { KNOWN_MODEL_IDS, MODEL_ID_RE, escapeIdForAudit } from './ModelTierEscalation.js';
 import { SUPPORTED_FRAMEWORKS } from './TopicFrameworksStore.js';
 import type { OriginDisplaySettings } from '../messaging/telegram-origin/types.js';
+import { ANTIGRAVITY_CLI_FRAMEWORK } from './frameworkFacts.js';
+import { agyModelKnown } from '../providers/adapters/antigravity-cli/models.js';
 
 export const THINKING_MODES = ['off', 'low', 'medium', 'high', 'max'] as const;
 export type ThinkingMode = (typeof THINKING_MODES)[number];
@@ -327,6 +329,26 @@ export function validateModelId(
       rejectedPrefix: prefix,
       rejectedLength: length,
     };
+  }
+  // antigravity-cli (round-6 D15): agy's ids come from its own `agy models` list,
+  // held as a machine-local snapshot. In it → valid. Not in it → refused here; the
+  // pin WRITE path first takes one fresh probe (ensureAgyModelPinnable), so a
+  // refusal reaching the person means the fresh list still lacks the model. With
+  // no snapshot ever taken (cold machine) a shape-valid id is not refused at read
+  // time: the write path already checked it, and the spawn-time check handles a
+  // model withdrawn since.
+  if (framework === ANTIGRAVITY_CLI_FRAMEWORK) {
+    const inList = agyModelKnown(id);
+    if (inList === false) {
+      return {
+        field: 'model',
+        failure: 'off-enum',
+        reason: `'${escapeIdForAudit(id)}' is not in Antigravity's model list`,
+        rejectedPrefix: escapeIdForAudit(id).slice(0, 32),
+        rejectedLength: id.length,
+      };
+    }
+    return null;
   }
   const known = KNOWN_MODEL_IDS[framework] ?? [];
   if (!known.includes(id)) {

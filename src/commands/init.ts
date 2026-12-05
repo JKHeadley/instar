@@ -88,6 +88,7 @@ import { ensureSlackReplyRelay, isSlackConfigured } from '../core/SlackReplyRela
 import { ensureAppReplyRelay } from '../core/AppReplyRelayInstaller.js';
 import { ensureThreadlineReplyRelay } from '../core/ThreadlineReplyRelayInstaller.js';
 import { verifyBundledStageBReleaseEvidence } from '../core/StageBActivationGate.js';
+import { ANTIGRAVITY_CLI_FRAMEWORK, type AntigravityCliFramework } from '../core/frameworkFacts.js';
 
 /**
  * Find a free port in the default range (4040-4099) by checking if anything
@@ -124,7 +125,7 @@ interface InitOptions {
    * a Codex-only install with no `.claude/` writes. `'both'` enables
    * dual-runtime use.
    */
-  framework?: 'claude-code' | 'codex-cli' | 'gemini-cli' | 'pi-cli' | 'grok-build' | 'both';
+  framework?: 'claude-code' | 'codex-cli' | 'gemini-cli' | 'pi-cli' | 'grok-build' | AntigravityCliFramework | 'both';
   /** Test-agent leak guard: allow self-installed autostart despite a non-interactive init. */
   autostart?: boolean;
   /** Test-agent leak guard: record an expiry (e.g. "30m", "6h", "2d"). */
@@ -145,8 +146,8 @@ interface InitOptions {
  * users and the historical `npx instar` flow.
  */
 export function resolveEnabledFrameworks(
-  choice: 'claude-code' | 'codex-cli' | 'gemini-cli' | 'pi-cli' | 'grok-build' | 'both' | undefined,
-): ReadonlyArray<'claude-code' | 'codex-cli' | 'gemini-cli' | 'pi-cli' | 'grok-build'> {
+  choice: 'claude-code' | 'codex-cli' | 'gemini-cli' | 'pi-cli' | 'grok-build' | AntigravityCliFramework | 'both' | undefined,
+): ReadonlyArray<'claude-code' | 'codex-cli' | 'gemini-cli' | 'pi-cli' | 'grok-build' | AntigravityCliFramework> {
   switch (choice) {
     case 'codex-cli':
       return ['codex-cli'];
@@ -159,6 +160,10 @@ export function resolveEnabledFrameworks(
       return ['pi-cli'];
     case 'grok-build':
       return ['grok-build'];
+    case ANTIGRAVITY_CLI_FRAMEWORK:
+      // An Antigravity-only agent is supported (Justin 2026-12-01 21:02); its
+      // quick internal checks route through another door (internalProviderGap).
+      return [ANTIGRAVITY_CLI_FRAMEWORK];
     case 'both':
       return ['claude-code', 'codex-cli'];
     case 'claude-code':
