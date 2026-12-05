@@ -1,0 +1,24 @@
+{
+  "generatedAt": "2026-12-04T20:57:09.203Z",
+  "slug": "waiting-in-app-checked-links",
+  "carriers": {
+    "CMT-2743": {
+      "status": "pending",
+      "owner": "agent",
+      "blockedOn": "none",
+      "excerpt": "Extend B26 item facts to the Needs-you projection (ownerNeedsSources) so non-card waiting items are state-checked too; spec by Fri 11 Dec 18:00 PST."
+    },
+    "CMT-2745": {
+      "status": "pending",
+      "owner": "agent",
+      "blockedOn": "none",
+      "excerpt": "After PR 3788 merges, extend classifyAskLinks to decode permanent agent card links with parseAgentLink and add them to cardRefs with ownConsole:false (UNCONFIRMED), with a classifier unit test; per docs/specs/waiting-in-app-checked-links.md §2."
+    },
+    "CMT-2746": {
+      "status": "pending",
+      "owner": "agent",
+      "blockedOn": "none",
+      "excerpt": "Make the B26 fleet graduation call no earlier than 17 Dec 2026 under docs/specs/waiting-in-app-checked-links.md Frontloaded Decision 9: read both -b26 and -b26v2 prompt ids, grade by prompt version and ask type, and require graded -b26v2 evidence covering a first-time pointer and a 'nobody' or not-available card; how many cases are enough is the graduating reviewer's judgment, not a fixed count."
+    }
+  }
+}
