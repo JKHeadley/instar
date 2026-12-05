@@ -1,0 +1,22 @@
+{
+  "version": 2,
+  "slug": "idle-throttle-settle-reuse-tail",
+  "sessionId": "4fd74961-d71d-412f-a5ac-0beba5dd7309",
+  "timestamp": "2026-11-30T20:01:13.707Z",
+  "artifactPath": "upgrades/side-effects/idle-throttle-settle-reuse-tail.md",
+  "artifactSha256": "981924d8bf7d94e696aaa6cc53919b0119168079c03fc6cbedfc516108efc5af",
+  "coveredFiles": [
+    "src/core/SessionManager.ts",
+    "tests/unit/idle-throttle-settle-gate-wiring.test.ts",
+    "upgrades/idle-throttle-settle-reuse-tail.eli16.md",
+    "upgrades/next/idle-throttle-settle-reuse-tail.md",
+    "upgrades/side-effects/idle-throttle-settle-reuse-tail.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Narrow fix inside a dark-flagged (dev-live, fleet-dark) monitor gate: it changes only where the gate reads its pane text from, adds no action or authority, and a revert fully undoes it. Risk floor 1; size signal 2 only because of the new test file.",
+  "eli16Path": "upgrades/idle-throttle-settle-reuse-tail.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/idle-throttle-settle-reuse-tail.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}
