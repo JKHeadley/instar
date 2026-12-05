@@ -403,32 +403,56 @@ export class ReplicatedPeerStreamReader {
       const entries = this.readKindEntries([file]);
       // `readTailTolerant` answers a failed read with no entries; never remember that as the truth.
       if (entries.length === 0) readFailed = true;
-      for (const entry of entries) {
-        if (entry.kind !== kind) continue;
-        const data = entry.data;
-        if (!data || typeof data !== 'object') continue;
-        const result = validateReplicatedEnvelope(data as Record<string, unknown>, schema, NOOP_COUNTERS);
-        if (!result.ok) continue;
-        const origin = result.envelope.origin;
-        const recordKey = result.envelope.recordKey;
-        const rec: OriginRecord = { origin, envelope: result.envelope, data: result.storeFields };
-        let byOrigin = out.get(recordKey);
-        if (!byOrigin) {
-          byOrigin = new Map<string, OriginRecord>();
-          out.set(recordKey, byOrigin);
-        }
-        const prior = byOrigin.get(origin);
-        // Keep the LATEST record per (origin, recordKey) by HLC-max (a delete is a
-        // tombstone — kept, so the union resolves delete↔put deterministically).
-        if (!prior || HybridLogicalClock.compare(rec.envelope.hlc, prior.envelope.hlc) > 0) {
-          byOrigin.set(origin, rec);
-        }
-      }
+      this.foldEntries(out, entries, kind, schema);
     }
     if (stamp && !readFailed && stamp.bytes <= FOLD_CACHE_MAX_BYTES) {
       this.foldCache.set(store, { signature: stamp.signature, fold: out });
     }
     return out;
+  }
+
+  private foldEntries(
+    out: Map<string, Map<string, OriginRecord>>, entries: JournalEntry[], kind: JournalKind, schema: StoreFieldSchema,
+  ): void {
+    for (const entry of entries) {
+      if (entry.kind !== kind) continue;
+      const data = entry.data;
+      if (!data || typeof data !== 'object') continue;
+      const result = validateReplicatedEnvelope(data as Record<string, unknown>, schema, NOOP_COUNTERS);
+      if (!result.ok) continue;
+      const origin = result.envelope.origin;
+      const recordKey = result.envelope.recordKey;
+      const rec: OriginRecord = { origin, envelope: result.envelope, data: result.storeFields };
+      let byOrigin = out.get(recordKey);
+      if (!byOrigin) {
+        byOrigin = new Map<string, OriginRecord>();
+        out.set(recordKey, byOrigin);
+      }
+      const prior = byOrigin.get(origin);
+      // Keep the LATEST record per (origin, recordKey) by HLC-max (a delete is a
+      // tombstone — kept, so the union resolves delete↔put deterministically).
+      if (!prior || HybridLogicalClock.compare(rec.envelope.hlc, prior.envelope.hlc) > 0) {
+        byOrigin.set(origin, rec);
+      }
+    }
+  }
+
+  /** Read the bytes used by the fold once and carry their observed coverage to the caller. */
+  loadAllOriginRecordsWithCoverage(store: string, files: readonly string[] | null): { records: Map<string, OriginRecord[]>; complete: boolean } {
+    const records = new Map<string, OriginRecord[]>();
+    const reg = this.registry.getByStore(store);
+    if (!reg) return { records, complete: false };
+    const kind = reg.kind as JournalKind;
+    const folded = new Map<string, Map<string, OriginRecord>>();
+    let complete = files !== null;
+    const expectedFiles = files ?? [...this.ownStreamFiles(this.selfMachineId, kind), ...this.peerStreamFiles(kind)];
+    for (const file of expectedFiles) {
+      const read = readTailTolerant(this.io, file, Number.MAX_SAFE_INTEGER, READ_BYTE_CEILING, { allowMissing: false });
+      if (read.ioFailed || read.truncated || read.skippedCorrupt > 0) complete = false;
+      this.foldEntries(folded, read.entries, kind, reg.schema);
+    }
+    for (const [key, byOrigin] of folded) records.set(key, [...byOrigin.values()]);
+    return { records, complete };
   }
 
   /**
