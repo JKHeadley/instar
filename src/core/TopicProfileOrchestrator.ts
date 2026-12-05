@@ -105,6 +105,7 @@ import type {
 } from './topicProfileValidation.js';
 import type { CodexSpawnFence, FenceCaptureResult } from './CodexResumeMap.js';
 import type { IntelligenceFramework } from './intelligenceProviderFactory.js';
+import { ANTIGRAVITY_CLI_FRAMEWORK } from './frameworkFacts.js';
 import { DegradationReporter } from '../monitoring/DegradationReporter.js';
 import { PROFILE_REAPPLY_NOTICE } from '../messaging/userNotices.js';
 
@@ -1992,6 +1993,7 @@ function renderDoor(framework: IntelligenceFramework): string {
     case 'gemini-cli': return 'Gemini';
     case 'pi-cli': return 'Pi';
     case 'grok-build': return 'Grok';
+    case ANTIGRAVITY_CLI_FRAMEWORK: return 'Antigravity';
     default: {
       const unreachable: never = framework;
       // A value outside the union can still arrive from persisted state

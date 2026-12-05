@@ -1,0 +1,27 @@
+{
+  "version": 2,
+  "slug": "one-decision-card-burn-notice-no-stop",
+  "sessionId": "6e454829-e70d-42ea-99de-444bc2890c69",
+  "timestamp": "2026-12-03T00:04:15.742Z",
+  "artifactPath": "upgrades/side-effects/one-decision-card-burn-notice-no-stop.md",
+  "artifactSha256": "4ddea62a7f48a2fbc1f1ce5ddd43289144e224b2c4afa69aae63b7b87797f54e",
+  "coveredFiles": [
+    "docs/specs/one-decision-card-burn-notice-no-stop.eli16.md",
+    "src/monitoring/BurnThrottleRunbook.ts",
+    "tests/unit/burn-detection-phase-4.test.ts",
+    "upgrades/next/one-decision-card-burn-notice-no-stop.md",
+    "upgrades/side-effects/one-decision-card-burn-notice-no-stop.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Wording-only correction: one misleading sentence removed from a notice; a revert fully undoes it",
+  "eli16Path": "docs/specs/one-decision-card-burn-notice-no-stop.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/one-decision-card-burn-notice-no-stop.md",
+  "secondPass": "not-required",
+  "reviewerConcurred": null,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "text-only change; the runbook's existing one-shot notice on throttle install is unchanged in when it fires; only its last sentence is removed"
+  }
+}

@@ -1,0 +1,45 @@
+{
+  "kind": "approved-scheduled-focused-verification",
+  "testedTree": "7b94d0f9482aef84c52bc5c146e992038f688b21",
+  "platform": "darwin-arm64",
+  "nodeVersion": "v24.14.1",
+  "dependencyInstall": "npm ci",
+  "workers": 2,
+  "nice": 10,
+  "appliedTreeCheckedBeforeAndAfter": true,
+  "unstagedTrackedChanges": false,
+  "exitCode": 0,
+  "runtimeSourceSha256": "10e27bd08b01c316f8c756528cbd1ab6ec74ccfd2f6444d915c2f0e481405e24",
+  "testFileSha256": {
+    "tests/unit/history-scope-advisory.test.ts": "4896b8152e42b508f89c8098aa894229300593dc3a4522dcd90fcb23751a2cb0",
+    "tests/unit/messaging-tone-gate-b21.test.ts": "ee3038519c9f89f418e59fb10e2efe1f3ec946dbec23733b105c23e176779ebb",
+    "tests/unit/messaging-tone-gate-b26.test.ts": "3c72b947d572e83b0d8e3cb2e9ec953a2b8b17623cbc0b5af5fc99d991b5bd1a",
+    "tests/unit/held-access-false-blocker.test.ts": "631ebcf71998e9129531fbc8a6091dc14e057e45e433ffeb1cbfd9ce132a890d",
+    "tests/integration/telegram-reply-history-scope.test.ts": "860910bbe5cf1622966c9726b56ac0439ba9da838f0af0b396305a1360fb7601",
+    "tests/e2e/history-scope-advisory-alive.test.ts": "964489b5aacb42df388f354bdb6e5ecd045efddd3b55f046c708f88e973922b0"
+  },
+  "lanes": [
+    {
+      "lane": "unit",
+      "files": 4,
+      "passed": 44,
+      "failed": 0,
+      "seconds": 5.94
+    },
+    {
+      "lane": "integration",
+      "files": 1,
+      "passed": 2,
+      "failed": 0,
+      "seconds": 5.08
+    },
+    {
+      "lane": "e2e",
+      "files": 1,
+      "passed": 1,
+      "failed": 0,
+      "seconds": 7.85
+    }
+  ],
+  "scope": "Synthetic public fixtures. Later changes record evidence and correct documentation only; they do not change the tested runtime or test files. Full verification is still required before merge."
+}

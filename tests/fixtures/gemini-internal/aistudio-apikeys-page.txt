@@ -1,0 +1,10 @@
+Google AI Studio
+owner@example.com
+API keys
+Create API key
+Quickly test the Gemini API
+Key                     Project                         Created        Plan
+...Ab3d                 Instar internal checks
+                        gen-lang-client-0123456789      Nov 30, 2026   Free tier
+...Zz99                 Paid experiments
+                        gen-lang-client-0987654321      Oct 2, 2026    Tier 1   Billing enabled

@@ -16,7 +16,8 @@ import os from 'node:os';
 import type { InstarConfig, SessionManagerConfig, JobSchedulerConfig, FeedbackConfig, AgentType } from './types.js';
 import { CANONICAL_FEEDBACK_URL } from './canonicalFeedback.js';
 import { throwawayFeedbackDecision, readThrowawayRecord } from './ThrowawayAgentGuard.js';
-import { resolveFrameworkAlias } from './frameworkFacts.js';
+import { resolveFrameworkAlias, ANTIGRAVITY_CLI_FRAMEWORK, FRAMEWORK_DISPLAY_NAMES, type AntigravityCliFramework } from './frameworkFacts.js';
+import type { IntelligenceFramework } from './intelligenceProviderFactory.js';
 import { agentRegistryPath } from './AgentRegistryPaths.js';
 
 const DEFAULT_PORT = 4040;
@@ -182,6 +183,25 @@ export function resolveConfiguredClaudePath(
   return detected;
 }
 
+/**
+ * The agy binary lever: `antigravityCliPath` (top-level, or under `sessions`)
+ * is a convenience spelling of `sessions.frameworkBinaryPaths['antigravity-cli']`.
+ * An explicit frameworkBinaryPaths entry wins; the merged map then goes
+ * through `mergeOperatorBinaryPaths`' existence guard like every other lever.
+ */
+export function withAntigravityCliPath(
+  configured: Record<string, string> | undefined,
+  fileConfig: Record<string, unknown>,
+): Record<string, string> | undefined {
+  const sessions = fileConfig['sessions'] as Record<string, unknown> | undefined;
+  const lever = (sessions?.['antigravityCliPath'] ?? fileConfig['antigravityCliPath']) as unknown;
+  if (typeof lever !== 'string' || lever.trim() === '') return configured;
+  if (configured && typeof configured[ANTIGRAVITY_CLI_FRAMEWORK] === 'string' && configured[ANTIGRAVITY_CLI_FRAMEWORK].trim() !== '') {
+    return configured;
+  }
+  return { ...(configured ?? {}), [ANTIGRAVITY_CLI_FRAMEWORK]: lever };
+}
+
 export function mergeOperatorBinaryPaths(
   detected: Record<string, string>,
   configured: Record<string, string> | undefined,
@@ -224,6 +244,7 @@ export type FrameworkBinary =
   | 'gemini'      // Gemini CLI
   | 'pi'          // pi coding agent (@earendil-works/pi-coding-agent)
   | 'grok'        // xAI Grok Build CLI (xai-org/grok-build)
+  | 'agy'         // Google Antigravity CLI (Homebrew cask antigravity-cli)
   | 'aider'       // Aider
   | 'goose'       // Block Goose
   | 'cursor-cli'  // Cursor CLI
@@ -489,6 +510,15 @@ export function detectGrokPath(): string | null {
   return detectFrameworkBinary('grok');
 }
 
+/**
+ * Detect Google's Antigravity CLI (`agy`, Homebrew cask `antigravity-cli`).
+ * The standard install search covers `/opt/homebrew/bin/agy` (the cask's
+ * wrapper, which pins AGY_CLI_DISABLE_AUTO_UPDATE=true) and PATH.
+ */
+export function detectAgyPath(): string | null {
+  return detectFrameworkBinary('agy');
+}
+
 // ── Framework Prerequisite Check ───────────────────────────────────────
 
 /**
@@ -498,7 +528,7 @@ export function detectGrokPath(): string | null {
  */
 export interface FrameworkPrerequisiteInput {
   /** Framework selected by config or env. */
-  configuredFramework: 'claude-code' | 'codex-cli' | 'gemini-cli' | 'pi-cli' | 'grok-build';
+  configuredFramework: 'claude-code' | 'codex-cli' | 'gemini-cli' | 'pi-cli' | 'grok-build' | AntigravityCliFramework;
   /** Path to claude binary if detected, else null. */
   claudePathDetected: string | null;
   /** Path to codex binary if detected, else null. */
@@ -509,6 +539,8 @@ export interface FrameworkPrerequisiteInput {
   piPathDetected?: string | null;
   /** Path to grok binary if detected, else null. */
   grokPathDetected?: string | null;
+  /** Path to agy (Antigravity CLI) binary if detected, else null. */
+  agyPathDetected?: string | null;
 }
 
 export interface FrameworkPrerequisiteResult {
@@ -584,6 +616,16 @@ export function checkFrameworkPrerequisite(
         };
       }
       return { satisfied: true };
+    case ANTIGRAVITY_CLI_FRAMEWORK:
+      if (!input.agyPathDetected) {
+        return {
+          satisfied: false,
+          error:
+            'Antigravity CLI (agy) not found. The configured framework is antigravity-cli. '
+            + 'Install with: brew install --cask antigravity-cli',
+        };
+      }
+      return { satisfied: true };
     default: {
       const _exhaustive: never = input.configuredFramework;
       void _exhaustive;
@@ -597,11 +639,15 @@ export function checkFrameworkPrerequisite(
  * file value and the current environment. Pure function so callers can
  * unit-test the resolution independently.
  */
+function isKnownIntelligenceFramework(v: unknown): v is IntelligenceFramework {
+  return typeof v === 'string' && Object.prototype.hasOwnProperty.call(FRAMEWORK_DISPLAY_NAMES, v);
+}
+
 export function resolveConfiguredFramework(
-  configValue: 'claude-code' | 'codex-cli' | 'gemini-cli' | 'pi-cli' | 'grok-build' | undefined,
+  configValue: IntelligenceFramework | undefined,
   envValue: string | undefined,
-  enabledFrameworks?: ('claude-code' | 'codex-cli' | 'gemini-cli' | 'pi-cli' | 'grok-build')[],
-): 'claude-code' | 'codex-cli' | 'gemini-cli' | 'pi-cli' | 'grok-build' {
+  enabledFrameworks?: IntelligenceFramework[],
+): IntelligenceFramework {
   // Precedence:
   //   1. sessions.framework (explicit per-install runtime override)
   //   2. INSTAR_FRAMEWORK env (explicit runtime override for this boot)
@@ -618,11 +664,9 @@ export function resolveConfiguredFramework(
   // resolved to claude-code, so the agent built to run on grok would silently
   // have run on Claude. It also made Config's grok binary arm and the grok
   // prerequisite check unreachable.
-  if (
-    configValue === 'claude-code' || configValue === 'codex-cli'
-    || configValue === 'gemini-cli' || configValue === 'pi-cli'
-    || configValue === 'grok-build'
-  ) {
+  // One membership test keyed off the exhaustive per-engine display table, so
+  // a new framework is accepted here the moment it is added there.
+  if (isKnownIntelligenceFramework(configValue)) {
     return configValue;
   }
   // Round-21: shares one alias table with the provider factory's resolver,
@@ -630,10 +674,7 @@ export function resolveConfiguredFramework(
   const fromEnv = resolveFrameworkAlias(envValue);
   if (fromEnv !== null) return fromEnv;
   const first = enabledFrameworks?.[0];
-  if (
-    first === 'claude-code' || first === 'codex-cli' || first === 'gemini-cli'
-    || first === 'pi-cli' || first === 'grok-build'
-  ) return first;
+  if (isKnownIntelligenceFramework(first)) return first;
   return 'claude-code';
 }
 
@@ -1056,13 +1097,14 @@ export function loadConfig(projectDir?: string): InstarConfig {
     // agent (sessions.framework + INSTAR_FRAMEWORK both unset) would
     // resolve to claude-code and spawn Claude sessions on every
     // message — the framework-portability bug.
-    fileConfig.enabledFrameworks as ('claude-code' | 'codex-cli' | 'gemini-cli' | 'pi-cli' | 'grok-build')[] | undefined,
+    fileConfig.enabledFrameworks as ('claude-code' | 'codex-cli' | 'gemini-cli' | 'pi-cli' | 'grok-build' | AntigravityCliFramework)[] | undefined,
   );
   const claudePathDetected = resolveConfiguredClaudePath(fileConfig.sessions?.claudePath, detectClaudePath);
   const codexPathDetected = detectCodexPath();
   const geminiPathDetected = detectGeminiPath();
   const piPathDetected = detectPiPath();
   const grokPathDetected = detectGrokPath();
+  const agyPathDetected = detectAgyPath();
 
   if (!tmuxPath) {
     throw new Error('tmux not found. Install with: brew install tmux (macOS) or apt install tmux (Linux)');
@@ -1089,8 +1131,12 @@ export function loadConfig(projectDir?: string): InstarConfig {
       ...(geminiPathDetected ? { 'gemini-cli': geminiPathDetected } : {}),
       ...(piPathDetected ? { 'pi-cli': piPathDetected } : {}),
       ...(grokPathDetected ? { 'grok-build': grokPathDetected } : {}),
+      ...(agyPathDetected ? { [ANTIGRAVITY_CLI_FRAMEWORK]: agyPathDetected } : {}),
     },
-    fileConfig.sessions?.frameworkBinaryPaths as Record<string, string> | undefined,
+    withAntigravityCliPath(
+      fileConfig.sessions?.frameworkBinaryPaths as Record<string, string> | undefined,
+      fileConfig as Record<string, unknown>,
+    ),
   );
 
   const prereq = checkFrameworkPrerequisite({
@@ -1100,6 +1146,7 @@ export function loadConfig(projectDir?: string): InstarConfig {
     geminiPathDetected: operatorMergedPaths['gemini-cli'] ?? geminiPathDetected,
     piPathDetected: operatorMergedPaths['pi-cli'] ?? piPathDetected,
     grokPathDetected: operatorMergedPaths['grok-build'] ?? grokPathDetected,
+    agyPathDetected: operatorMergedPaths[ANTIGRAVITY_CLI_FRAMEWORK] ?? agyPathDetected,
   });
   if (!prereq.satisfied) {
     throw new Error(prereq.error!);
@@ -1123,7 +1170,10 @@ export function loadConfig(projectDir?: string): InstarConfig {
             // refuses boot when the binary is missing, so this only guards
             // transient disappearance.
             ? (grokPathDetected ?? '')
-            : (claudePathDetected ?? '');
+            : configuredFramework === ANTIGRAVITY_CLI_FRAMEWORK
+              // Same rule as grok: never launch Claude under an agy label.
+              ? (operatorMergedPaths[ANTIGRAVITY_CLI_FRAMEWORK] ?? agyPathDetected ?? '')
+              : (claudePathDetected ?? '');
 
   const projectName = fileConfig.projectName || path.basename(resolvedProjectDir);
 
@@ -1222,7 +1272,7 @@ export function loadConfig(projectDir?: string): InstarConfig {
     // COPIED into the slice (never moved) because the top-level consumer
     // (framework resolution) still reads it there.
     ...(Array.isArray(fileConfig.enabledFrameworks)
-      ? { enabledFrameworks: fileConfig.enabledFrameworks as ('claude-code' | 'codex-cli' | 'gemini-cli' | 'pi-cli' | 'grok-build')[] }
+      ? { enabledFrameworks: fileConfig.enabledFrameworks as ('claude-code' | 'codex-cli' | 'gemini-cli' | 'pi-cli' | 'grok-build' | AntigravityCliFramework)[] }
       : {}),
     ...(fileConfig.sessions?.grokInteractiveSessions === true
       ? { grokInteractiveSessions: true }
