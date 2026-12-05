@@ -1,5 +1,7 @@
 import { observeRejectedConversationReply } from './neverSilentRoutes.js';
 import { emergencyStopDegradationReporter } from '../monitoring/EmergencyStopDegradationReporter.js';
+import { TrustProfilesUnavailableError } from '../threadline/AgentTrustManager.js';
+import { EMPTY_PAIRING_INSTRUCTION, UNAVAILABLE_PAIRING_INSTRUCTION } from '../threadline/pairingStatus.js';
 import { pendingUpdateRestartTarget, readRestartRequestFile } from '../core/restartRequestFile.js';
 import { isStandingRequest, standingRelaySendBranch, standingGateBranch, standingThreadlineHardRestriction, normalizeStandingRequest, STANDING_FP_RE, STANDING_SEND_TOOL_NAMES } from '../threadline/StandingPeerSend.js';
 import { previewOwnerBindingBatch } from '../core/ChiefOfStaffBindingBatch.js';
@@ -541,6 +543,7 @@ import {
   type EvidenceMetadata,
   type EvidencePointer,
 } from '../core/UnjustifiedStopGate.js';
+import { observeStopCheckShadow } from '../core/JevFirstStopCheck.js';
 import { StopGateDb, dayKeyFor, type EvalMode } from '../core/StopGateDb.js';
 import { summarizeJobFailures, JOB_FAILURE_WINDOW_MS } from './jobFailureCurrency.js';
 import { randomUUID as cryptoRandomUUID } from 'node:crypto';
@@ -1352,9 +1355,14 @@ export function parseTrustChange(raw: unknown): import('../core/trustJourney/Tru
 export interface RouteContext {
   /** Standing owner-approved Threadline sends (StandingPeerSend). Absent = every standing request is refused. */
   standingPeerSend?: import('../threadline/StandingPeerSend.js').StandingPeerSendContext | null;
+  needsChiefOfStaffHeaders?: (origin: import('./needsRoutes.js').NeedsReadOrigin) => Record<string, string>;
   requestStartSnapshot?: () => {
     timeOriginMs: number;
-    entries: Array<{ id: number; route: string; startedMs: number; pool: boolean }>;
+    entries: Array<{
+      id: number; route: string; startedMs: number; pool: boolean;
+      finishedMs?: number; outcome?: 'finished' | 'closed'; status?: number;
+      origin?: import('./needsRoutes.js').NeedsReadOrigin | 'unattributed';
+    }>;
   };
   plannedRestartLeaseAdmission?: (request: { requestedBy: string; requestedAt: string }) => 'ready' | 'wait' | 'not-applicable';
 
@@ -1908,6 +1916,8 @@ export interface RouteContext {
    *  when no intelligence provider is configured; the evaluate route
    *  fail-opens in that case. */
   unjustifiedStopGate: UnjustifiedStopGate | null;
+  /** CMT-2538: Jev-first stop-check shadow (dev-gated; never changes a stop decision). */
+  stopCheckJevFirst?: { gateway: import('../core/JevFirstDecision.js').JevFirstDecision; getPoint: () => import('../core/JevFirstDecision.js').JevPoint } | null;
   /** Stop-gate SQLite persistence (PR3). Null when not initialized;
    *  the evaluate route will still produce a response, just without
    *  persistence. */
@@ -1984,6 +1994,8 @@ export interface RouteContext {
   requestSupervisedRestart?: (reason: string, requestedBy?: string) => Promise<boolean> | boolean;
   /** Durable per-IP PIN-attempt lockout (S2-1) — undefined/null degrades to in-memory-only. */
   pinAttemptStore?: import('../core/PinAttemptStore.js').PinAttemptStore | null;
+  /** SEC-170: this machine's share of the agent's unknown-browser PIN budget (absent = 20). */
+  pinShare?: import('../core/PinShare.js').PinShareProvider | null;
   /** The dashboard unlock's rule: this connection may not carry a PIN. */
   pinEntryRefusedHere?: (req: import('express').Request) => boolean;
   /** SEC-135: sign-in's public PIN limits as one hook (context + one synchronous verifier). Absent in bare test contexts. */
@@ -3544,11 +3556,15 @@ export function createRoutes(ctx: RouteContext): Router {
   registerWorkBoardRoutes(router, workBoardRouteDeps);
   // The Needs-you list (docs/specs/work-front-doors.md decision 2): one read for the console, the phones and
   // the Mac app, built from Home's own sources over this server's loopback, filtered per viewer.
-  const needsSelfRead = async (p: string, timeoutMs = NEEDS_READ_TIMEOUT_MS): Promise<{ status: number; body: unknown }> => {
+  const needsSelfRead = async (
+    p: string, timeoutMs = NEEDS_READ_TIMEOUT_MS, origin?: import('./needsRoutes.js').NeedsReadOrigin,
+  ): Promise<{ status: number; body: unknown }> => {
     try {
+      const originHeaders = p === '/chief-of-staff' && origin ? ctx.needsChiefOfStaffHeaders?.(origin) : undefined;
       const r = await fetch(`http://127.0.0.1:${ctx.config.port}${p}`, {
-        headers: { Authorization: `Bearer ${ctx.config.authToken}`, 'X-Instar-Request': '1' },
+        headers: { Authorization: `Bearer ${ctx.config.authToken}`, 'X-Instar-Request': '1', ...originHeaders },
         signal: AbortSignal.timeout(timeoutMs),
+        ...(originHeaders ? { redirect: 'error' } : {}),
       });
       return { status: r.status, body: await r.json().catch(() => null) }; // @silent-fallback-ok — an unreadable body is a failed source, shown as "could not check"
     } catch { return { status: 0, body: null }; } // @silent-fallback-ok — no answer is a failed source, shown as "could not check"
@@ -3581,7 +3597,7 @@ export function createRoutes(ctx: RouteContext): Router {
       const pairing = ctx.mobilePairingService?.devices.get(id);
       return pairing?.status === 'active' ? pairing.appBuild : undefined;
     },
-    read: (p) => needsSelfRead(p),
+    read: (p, origin) => needsSelfRead(p, NEEDS_READ_TIMEOUT_MS, origin),
     bearerOk: (req) => bearerMatches(req, ctx.config.authToken),
     boardFor: (req) => (workBoardReadAs ? workBoardReadAs(req) : { status: 503, body: { error: 'work-board-starting' } }),
     agentName: () => ctx.config.projectName ?? null,
@@ -6945,6 +6961,90 @@ export function createRoutes(ctx: RouteContext): Router {
     res.json({ status: 'ok' });
   });
 
+  const JOB_HEALTH_REFRESH_MS = 5_000;
+  const JOB_HEALTH_STALE_MS = JOB_HEALTH_REFRESH_MS * 2;
+  type JobHealthRow = Parameters<typeof summarizeJobFailures>[0][number] & { lastError?: string; readAt: number };
+  let healthJobStates: { rows: Map<string, JobHealthRow>; measuredAt: number | null } | undefined;
+  let healthJobRefresh: Promise<void> | undefined;
+  let lastHealthJobRefresh = -Infinity;
+  let healthJobReadStatus: 'collecting' | 'ready' | 'partial' | 'unavailable' = 'collecting';
+  let unreadableHealthJobs: number | null = null;
+  let resumeHealthJobAt: string | null = null;
+
+  // Retain the slot of a slow native read until it settles. The sampler can
+  // still make progress on other jobs without spawning duplicate reads.
+  const pendingJobReads = new Map<string, ReturnType<StateManager['getJobStateAsync']>>();
+  const MAX_PENDING_JOB_READS = 4;
+
+  async function readHealthJob(slug: string) {
+    let reading = pendingJobReads.get(slug);
+    if (!reading) {
+      reading = ctx.state.getJobStateAsync(slug).finally(() => {
+        pendingJobReads.delete(slug);
+      });
+      pendingJobReads.set(slug, reading);
+    }
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      return await Promise.race([
+        reading,
+        new Promise<never>((_, reject) => {
+          timer = setTimeout(() => reject(new Error('Job health read timed out')), 1_000);
+        }),
+      ]);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  function refreshHealthJobStates(): void {
+    const scheduler = ctx.scheduler;
+    const now = performance.now();
+    if (!scheduler || healthJobRefresh || now - lastHealthJobRefresh < JOB_HEALTH_REFRESH_MS) return;
+    lastHealthJobRefresh = now;
+    healthJobRefresh = (async () => {
+      const jobs = scheduler.getJobs();
+      const rows = new Map<string, JobHealthRow>();
+      let unreadable = 0;
+      let firstSkipped: string | null = null;
+      const start = Math.max(0, jobs.findIndex(({ slug }) => slug === resumeHealthJobAt));
+      for (const job of [...jobs.slice(start), ...jobs.slice(0, start)]) {
+        try {
+          if (!pendingJobReads.has(job.slug) && pendingJobReads.size >= MAX_PENDING_JOB_READS) {
+            firstSkipped ??= job.slug;
+            throw new Error('Job health read slots are busy');
+          }
+          const state = await readHealthJob(job.slug);
+          rows.set(job.slug, {
+            slug: job.slug,
+            enabled: job.enabled,
+            failures: state?.consecutiveFailures ?? 0,
+            lastRun: state?.lastRun ?? null,
+            lastError: state?.lastError,
+            readAt: Date.now(),
+          });
+        } catch {
+          // @silent-fallback-ok: this sample explicitly reports incomplete coverage.
+          unreadable++;
+          const last = healthJobStates?.rows.get(job.slug);
+          if (last) rows.set(job.slug, { ...last, enabled: job.enabled });
+        }
+      }
+      const unavailable = unreadable > 0 && unreadable === jobs.length;
+      const measuredAt = unavailable ? healthJobStates?.measuredAt ?? null : Date.now();
+      healthJobStates = { rows, measuredAt };
+      resumeHealthJobAt = firstSkipped;
+      unreadableHealthJobs = unreadable;
+      healthJobReadStatus = unavailable ? 'unavailable' : unreadable > 0 ? 'partial' : 'ready';
+    })().catch(() => {
+      // @silent-fallback-ok: scheduler enumeration failed; keep the last sample and report unavailable telemetry.
+      healthJobReadStatus = 'unavailable';
+      unreadableHealthJobs = null;
+    }).finally(() => {
+      healthJobRefresh = undefined;
+    });
+  }
+
   router.get('/health', (req, res) => {
     const uptimeMs = Date.now() - ctx.startTime.getTime();
     // Use cached session count to avoid blocking the event loop with synchronous
@@ -6962,19 +7062,8 @@ export function createRoutes(ctx: RouteContext): Router {
     // case — it can never run, so its count can never come down. Both exclusions are
     // REPORTED (see `staleJobFailures` below), never dropped. See
     // ./jobFailureCurrency.ts for the incident this was earned from.
-    const jobFailures = ctx.scheduler
-      ? summarizeJobFailures(
-          ctx.scheduler.getJobs().map((j) => {
-            const st = ctx.state.getJobState(j.slug);
-            return {
-              slug: j.slug,
-              enabled: j.enabled,
-              failures: st?.consecutiveFailures ?? 0,
-              lastRun: st?.lastRun ?? null,
-            };
-          }),
-        )
-      : { current: 0, stale: [], staleTotal: 0 };
+    refreshHealthJobStates();
+    const jobFailures = summarizeJobFailures(healthJobStates ? [...healthJobStates.rows.values()] : []);
     const totalFailures = jobFailures.current;
 
     // Only RECENT degradations count toward health status + the reported count/summary.
@@ -7070,7 +7159,22 @@ export function createRoutes(ctx: RouteContext): Router {
       // the basic health and read their routes from GET /mobile/routes.
       base.mobileRoutes = ctx.mobileOwnNames ? ctx.mobileOwnNames.healthSnapshot() : { enabled: false };
       base.schedulerRunning = ctx.scheduler !== null;
-      base.consecutiveJobFailures = totalFailures;
+      base.consecutiveJobFailures = ctx.scheduler && healthJobStates?.measuredAt == null ? null : totalFailures;
+      if (ctx.scheduler) {
+        const measuredAt = healthJobStates?.measuredAt ?? null;
+        let oldestReadAt: number | null = null;
+        for (const { readAt } of healthJobStates?.rows.values() ?? []) {
+          oldestReadAt = oldestReadAt === null ? readAt : Math.min(oldestReadAt, readAt);
+        }
+        base.jobStateTelemetry = {
+          status: healthJobReadStatus,
+          measuredAt: measuredAt === null ? null : new Date(measuredAt).toISOString(),
+          oldestReadAt: oldestReadAt === null ? null : new Date(oldestReadAt).toISOString(),
+          stale: measuredAt !== null && Date.now() - measuredAt > JOB_HEALTH_STALE_MS,
+          refreshing: healthJobRefresh !== undefined,
+          unreadableJobs: unreadableHealthJobs,
+        };
+      }
       // What the currency bound excluded, so the information is MOVED rather than
       // lost: a disabled-but-failing job stays visible to anyone reading /health
       // without pinning the health verdict. Absent when there is nothing excluded.
@@ -7303,17 +7407,16 @@ export function createRoutes(ctx: RouteContext): Router {
       // Job health summary
       if (ctx.scheduler) {
         const jobs = ctx.scheduler.getJobs();
-        const failingJobs = jobs
-          .map(j => ({ slug: j.slug, state: ctx.state.getJobState(j.slug) }))
-          .filter(j => j.state && j.state.consecutiveFailures > 0);
+        const failing = jobs.flatMap(({ slug }) => {
+          const sample = healthJobStates?.rows.get(slug);
+          return sample && sample.failures > 0
+            ? [{ slug, failures: sample.failures, lastError: sample.lastError }]
+            : [];
+        });
         base.jobs = {
           total: jobs.length,
           enabled: jobs.filter(j => j.enabled).length,
-          failing: failingJobs.map(j => ({
-            slug: j.slug,
-            failures: j.state!.consecutiveFailures,
-            lastError: j.state!.lastError,
-          })),
+          failing,
         };
       }
 
@@ -7992,7 +8095,7 @@ export function createRoutes(ctx: RouteContext): Router {
     if (authority) {
       if (deferShadow) stopGateShadowInFlight += 1;
       try {
-        outcome = await authority.evaluate({
+        const evaluation = authority.evaluate({
           evidenceMetadata: body.evidenceMetadata,
           untrustedContent: body.untrustedContent,
         }, deferShadow
@@ -8003,6 +8106,27 @@ export function createRoutes(ctx: RouteContext): Router {
               onProviderSettled: () => { stopGateShadowInFlight -= 1; },
             }
           : {});
+        // CMT-2538 Jev-first stop check — SHADOW ONLY. It starts only after the
+        // incumbent call above settles and this response is written, is never
+        // awaited here, and the decision below comes from `evaluation` alone.
+        // Off unless the dev gate turns it on.
+        observeStopCheckShadow({
+          jev: ctx.stopCheckJevFirst ?? null,
+          content: body.untrustedContent,
+          incumbent: evaluation,
+          // No shadow work while this hook is still waiting (e.g. on evidence verification).
+          responded: res.headersSent ? Promise.resolve() : new Promise<void>((resolve) => { res.once('finish', () => resolve()); res.once('close', () => resolve()); }),
+          eventId,
+          onError: (err) => DegradationReporter.getInstance().report({
+            feature: 'jevFirstStopCheck.shadow',
+            primary: 'Jev-first stop-check shadow comparison',
+            fallback: 'no shadow row for this stop',
+            // A fixed code, never error text: the stop content must not reach reports.
+            reason: 'shadow-comparison-failed',
+            impact: 'One stop was not compared; the stop decision was unaffected.',
+          }),
+        });
+        outcome = await evaluation;
       } catch (err) {
         outcome = {
           ok: false,
@@ -10570,23 +10694,28 @@ export function createRoutes(ctx: RouteContext): Router {
       && (ctx.liveConfig?.get<boolean | undefined>('chiefOfStaff.enabled', ctx.config.chiefOfStaff?.enabled) !== false),
     stateDir: ctx.config.stateDir,
   });
-  router.get('/chief-of-staff', (_req, res) => {
+  router.get('/chief-of-staff', async (_req, res) => {
     if (!ctx.chiefOfStaffLoop) {
       res.status(503).json({ error: 'chief-of-staff not enabled on this agent' });
       return;
     }
-    const cosTopic = ctx.state.get<number>('chief-of-staff-topic');
-    const conversationKey = typeof cosTopic === 'number' && cosTopic > 1 ? `telegram:${cosTopic}` : null;
-    const completeProjects = ctx.chiefOfStaffLoop.projectsSummaryComplete?.() ?? null;
-    const projects = completeProjects ?? ctx.chiefOfStaffLoop.projectsSummary();
-    res.json({
-      ...ctx.chiefOfStaffLoop.status(), protocol: ctx.chiefOfStaffProtocol?.status() ?? null, projects,
-      projectCoverage: ctx.initiativeTracker && completeProjects
-        ? buildProjectCoverage(completeProjects, ctx.initiativeTracker.list({ kind: 'project' }), conversationKey)
-        : null,
-      conversationKey,
-      displayName: String(ctx.liveConfig?.get<string | undefined>('chiefOfStaff.displayName', undefined) || 'Chief of Staff'),
-    });
+    try {
+      const { coverageComplete, ...snapshot } = await ctx.chiefOfStaffLoop.dashboardSnapshot();
+      if (res.headersSent) return;
+      const cosTopic = ctx.state.get<number>('chief-of-staff-topic');
+      const conversationKey = typeof cosTopic === 'number' && cosTopic > 1 ? `telegram:${cosTopic}` : null;
+      res.json({
+        ...snapshot, protocol: ctx.chiefOfStaffProtocol?.status() ?? null,
+        projectCoverage: ctx.initiativeTracker && coverageComplete
+          ? buildProjectCoverage(snapshot.projects, ctx.initiativeTracker.list({ kind: 'project' }), conversationKey)
+          : null,
+        conversationKey,
+        displayName: String(ctx.liveConfig?.get<string | undefined>('chiefOfStaff.displayName', undefined) || 'Chief of Staff'),
+      });
+    } catch {
+      // The read cannot establish project coverage if the worker is unavailable.
+      if (!res.headersSent) res.status(503).json({ error: 'Chief of Staff status temporarily unavailable', reason: 'chief-of-staff-read-unavailable' });
+    }
   });
   // POST /chief-of-staff/check-in — the owner's dashboard check-in (§4: a dashboard tap in an
   // owner-authenticated console session renews the lease). PIN-gated like every owner tap; the
@@ -17875,7 +18004,7 @@ export function createRoutes(ctx: RouteContext): Router {
   const requestPinCheck = createMandatePinCheck({ dashboardPin: () => ctx.config.dashboardPin, pinAttemptStore: () => ctx.pinAttemptStore,
     pinSource: (req) => `req:${String((req as unknown as { _pinRequestKey?: string })._pinRequestKey ?? 'none')}` });
   const publicCapPinCheck = createMandatePinCheck({ dashboardPin: () => ctx.config.dashboardPin, pinAttemptStore: () => ctx.pinAttemptStore,
-    pinSource: () => GLOBAL_PIN_KEY, maxAttempts: GLOBAL_PIN_MAX_ATTEMPTS, clearOnSuccess: false });
+    pinSource: () => GLOBAL_PIN_KEY, maxAttempts: GLOBAL_PIN_MAX_ATTEMPTS, maxAttemptsLive: () => ctx.pinShare?.share() ?? GLOBAL_PIN_MAX_ATTEMPTS, clearOnSuccess: false });
   const PIN_ALERT_ONLY_KEY = '__pin_alert_only__';
   // SEC-135: one switch, dev-gated (live on a development agent, dark on the fleet). Off = piece 1c exactly.
   const approvalLinksOn = (): boolean => resolveDevAgentGate(
@@ -25047,6 +25176,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
           } else {
             body = await fetchPeer();
           }
+          if (!Array.isArray(body.pairings)) throw new Error('incomplete pairing response');
           const nickname = cap?.nickname ?? null;
           for (const pr of body.pairings ?? []) {
             remote.push({ ...pr, machineId: pr.machineId ?? p.machineId, machineNickname: pr.machineNickname ?? nickname ?? undefined, remote: true });
@@ -25065,6 +25195,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
     const mutualVerifiedCount = pairings.filter((pr) => pr.state === 'mutual-verified' || pr.state === 'identity-verified').length;
     const payload = {
       pairings,
+      ...(pairings.length === 0 && failed.length === 0 && !poolStale ? { instruction: EMPTY_PAIRING_INSTRUCTION } : {}),
       mutualVerifiedCount,
       scope: 'pool',
       pool: {
@@ -25321,12 +25452,18 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
       res.status(503).json({ error: 'trust manager unavailable' });
       return;
     }
-    const pairings = buildLocalPairings();
+    let pairings: Array<Record<string, unknown>>;
+    try { pairings = buildLocalPairings(); }
+    catch (error) {
+      if (!(error instanceof TrustProfilesUnavailableError)) throw error;
+      res.status(503).json({ error: UNAVAILABLE_PAIRING_INSTRUCTION, code: 'trust-profiles-unavailable' });
+      return;
+    }
     if (req.query.scope === 'pool') {
       res.json(await pairingPoolMerge(pairings));
       return;
     }
-    res.json({ pairings });
+    res.json({ pairings, ...(pairings.length === 0 ? { instruction: EMPTY_PAIRING_INSTRUCTION } : {}) });
   });
 
   // One pairing's detail. The SAS WORDS are included ONLY while the pairing is

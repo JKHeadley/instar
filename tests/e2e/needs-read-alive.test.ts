@@ -180,6 +180,12 @@ describe('Needs-you read — production wiring', () => {
       const desktop = more.body.items.find((i: { title: string }) => i.title.startsWith('Review desktop request '));
       expect(desktop?.action).toMatchObject({ kind: 'href', href: expect.stringMatching(/^\/dashboard\/desktop\.html(?:\?|$)/) });
     }
+    const trace = await auth(request(app).get('/health?requestStarts=1')).expect(200);
+    const chiefReads = trace.body.requestStarts.entries.filter((entry: { route: string }) => entry.route === 'GET /chief-of-staff');
+    expect(chiefReads).toEqual(expect.arrayContaining([
+      expect.objectContaining({ origin: 'needs', outcome: 'finished', status: 503 }),
+      expect.objectContaining({ origin: 'mobile-needs', outcome: 'finished', status: 503 }),
+    ]));
     // A closed item changes the current list before the owner's first-page cache expires.
     expect(attention.setStatus('desktop-1', 'DONE')).toBeDefined();
     const stale = await send('GET', '/mobile/needs?cursor=' + encodeURIComponent(phone.body.continuation.nextCursor));
