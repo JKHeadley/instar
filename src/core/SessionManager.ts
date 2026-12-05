@@ -2632,6 +2632,42 @@ rm()  { "${shimRunner}" rm  "$@"; }
   }
 
   /**
+   * pi-pretool-guard §2.3 step 7: tell the person once per machine which of their own engine
+   * settings Instar-started sessions leave out (presence only). Interactive launches send it into
+   * the conversation; jobs only log it. Never blocks or changes the launch.
+   */
+  private noteOperatorSettingsLeftOut(
+    framework: string,
+    guard: EnginePretoolGuard,
+    launchFolder: string,
+    launchEnv: Record<string, string | undefined>,
+    target: AgyConversationTarget | null,
+  ): void {
+    if (!guard.operatorSettingsLeftOut || !guard.claimOperatorSettingsNotice) return;
+    try {
+      // The engine reads its config folder from the tmux server's environment, then the launch's own.
+      const env: NodeJS.ProcessEnv = { ...process.env };
+      for (const [k, v] of this.tmuxGlobalEnvironment() ?? []) env[k] = v;
+      for (const [k, v] of Object.entries(launchEnv)) if (typeof v === 'string') env[k] = v;
+      const found = guard.operatorSettingsLeftOut({ launchFolder, env });
+      if (found.unknown.length) {
+        console.warn(`[SessionManager] ${guard.label}: could not read whether the operator's own settings are left out (${found.unknown.join(', ')})`);
+      }
+      if (!found.kinds.length) return;
+      console.log(`[SessionManager] ${guard.label}: Instar-started sessions leave out the operator's ${found.kinds.join(', ')}`);
+      // Only an interactive launch with a conversation sends it; a job only logs. The per-machine
+      // record is written after the notice was handed to the conversation's channel.
+      if (target && (target.telegramTopicId !== undefined || target.slackChannelId || target.appConversationKey)) {
+        guard.claimOperatorSettingsNotice(this.config.projectDir, this.engineGuardCtx().machineId, found.kinds,
+          () => this.sendAgyNotice(target, found.noticeText, `engine-operator-settings:${framework}:${found.kinds.join(',')}`));
+      }
+    } catch (err) {
+      // @silent-fallback-ok — the notice is informational; the guarded launch is unaffected. Logged.
+      console.warn(`[SessionManager] ${guard.label}: operator settings notice skipped: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  }
+
+  /**
    * A spawn refused because the engine's pre-tool guard hook could not be made to run: reported as
    * a degradation to the agent (which records it as a blocker), never to the owner's attention path.
    */
@@ -6370,6 +6406,24 @@ rm()  { "${shimRunner}" rm  "$@"; }
         const version = jobGuard.engineVersion({ agentId: this.config.projectName, binaryPath: headlessBinaryPath });
         headlessSpec.envOverrides[jobGuard.versionEnvName] = version;
         this.noteEngineGuardSpawn(headlessFramework, jobGuard, version);
+      }
+    }
+    // pi-pretool-guard §2.3: an engine whose guard is an extension on its command line gets it on
+    // every job launch (not only where a work home exists). A throw refuses the job before tmux.
+    {
+      const extGuard = ENGINE_PRETOOL_GUARDS[headlessFramework];
+      if (extGuard?.prepareLaunch) {
+        const version = extGuard.engineVersion({ agentId: this.config.projectName, binaryPath: headlessBinaryPath });
+        try {
+          const prepared = extGuard.prepareLaunch({ agentHome: this.config.projectDir, nodePath: resolveGuardNodePath(), engineVersion: version, argv: headlessSpec.argv });
+          headlessSpec.argv.splice(1, 0, ...prepared.argv);
+          Object.assign(headlessSpec.envOverrides, prepared.envOverrides);
+        } catch (err) {
+          this.reportEngineGuardRefusal(extGuard.label, err);
+          throw err;
+        }
+        this.noteOperatorSettingsLeftOut(headlessFramework, extGuard, resolvedCwd, headlessSpec.envOverrides, null);
+        this.noteEngineGuardSpawn(headlessFramework, extGuard, version);
       }
     }
     const frameworkEnvFlags: string[] = [];
@@ -10372,6 +10426,24 @@ rm()  { "${shimRunner}" rm  "$@"; }
         }
         throw err;
       }
+      this.noteEngineGuardSpawn(framework, launchGuard, version);
+    } else if (launchGuard?.prepareLaunch) {
+      // pi-pretool-guard §2.3: the guard is an extension named on the engine's command line. Write
+      // it, require the adapter and a node path, then insert the arguments directly after the binary.
+      // A throw here refuses cleanly, before the tmux window exists.
+      const version = launchGuard.engineVersion({ agentId: this.config.projectName, binaryPath });
+      try {
+        const prepared = launchGuard.prepareLaunch({ agentHome: this.config.projectDir, nodePath: resolveGuardNodePath(), engineVersion: version, argv: launchSpec.argv });
+        launchSpec.argv.splice(1, 0, ...prepared.argv);
+        Object.assign(launchSpec.envOverrides, prepared.envOverrides);
+      } catch (err) {
+        this.reportEngineGuardRefusal(launchGuard.label, err);
+        if (isEngineGuardHooksRefusedError(err)) {
+          this.sendAgyNotice(agyConversationTargetOf(options), err.plainReason, `engine-guard-refused:${framework}:${err.detail}`);
+        }
+        throw err;
+      }
+      this.noteOperatorSettingsLeftOut(framework, launchGuard, options?.cwd ?? this.config.projectDir, launchSpec.envOverrides, agyConversationTargetOf(options));
       this.noteEngineGuardSpawn(framework, launchGuard, version);
     } else if (launchGuard && agyHome) {
       // A work-home engine: the version reaches the hook through the INSTAR_* allowlist.

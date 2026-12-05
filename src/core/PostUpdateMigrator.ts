@@ -1,6 +1,7 @@
 import { installedSafeMergePath } from './installedSafeMerge.js';
 import { SQL_COMMAND_CONTEXT_CHECK } from './sqlCommandContext.js';
 import { ANTIGRAVITY_CLI_FRAMEWORK, type AntigravityCliFramework } from './frameworkFacts.js';
+import { PI_ADAPTER_PROTOCOL, PI_ADAPTER_PROTOCOL_MARKER, PI_GUARD_KNOWN_TOOLS, renderPiGuardExtension } from '../providers/adapters/pi-cli/guardExtension.js';
 // Governed by (docs/STANDARDS-REGISTRY.md cites this file as enforcement of):
 //   *Avoid TCC-Protected Directories — No Agent State Under ~/Documents on macOS*
 //   *Maturation Path — Test Agent → Development Agent → Fleet*
@@ -8805,7 +8806,8 @@ if [[ "$ACTIVE" != "true" ]]; then`;
     }
 
     try {
-      fs.writeFileSync(path.join(instarHooksDir, 'dangerous-command-guard.sh'), this.getDangerousCommandGuard(), { mode: 0o755 });
+      // Atomic: a Pi launch accepts this file by its read-fix text, so a partly written copy must never be visible.
+      SafeFsExecutor.atomicWriteFileSync(path.join(instarHooksDir, 'dangerous-command-guard.sh'), this.getDangerousCommandGuard(), { operation: 'PostUpdateMigrator.migrateHooks.dangerousCommandGuard', mode: 0o755 });
       result.upgraded.push('hooks/instar/dangerous-command-guard.sh');
     } catch (err) {
       result.errors.push(`dangerous-command-guard.sh: ${err instanceof Error ? err.message : String(err)}`);
@@ -8854,6 +8856,15 @@ if [[ "$ACTIVE" != "true" ]]; then`;
       result.upgraded.push('hooks/instar/engine-pretool-adapter.js (pre-tool guards for Antigravity and Gemini CLI sessions)');
     } catch (err) {
       result.errors.push(`engine-pretool-adapter.js: ${err instanceof Error ? err.message : String(err)}`);
+    }
+
+    try {
+      // Pi's pre-tool guard extension (docs/specs/pi-pretool-guard.md §2.5): always overwritten,
+      // through a temporary file renamed into place. A Pi spawn also writes it (§2.3).
+      SafeFsExecutor.atomicWriteFileSync(path.join(instarHooksDir, 'pi-pretool-guard.js'), renderPiGuardExtension(), { operation: 'PostUpdateMigrator.migrateHooks:pi-pretool-guard', mode: 0o644 });
+      result.upgraded.push('hooks/instar/pi-pretool-guard.js (pre-tool guard for Pi sessions)');
+    } catch (err) {
+      result.errors.push(`pi-pretool-guard.js: ${err instanceof Error ? err.message : String(err)}`);
     }
 
     try {
@@ -21075,7 +21086,7 @@ An agent created in a temporary folder (\`/tmp\`, \`/private/tmp\`, \`/var/folde
    * Get the content of a named hook template.
    * Used by init.ts to share canonical hook content without duplication.
    */
-  getHookContent(name: 'signin-profile-guard' | 'telegram-origin-guard' | 'session-start' | 'clear-seed' | 'post-compact' | 'pre-compact-steer' | 'mcp-health-autorefresh' | 'compaction-recovery' | 'external-operation-gate' | 'deferral-detector' | 'analysis-paralysis-guard' | 'self-stop-guard' | 'standdown-guard' | 'fold-marker-guard' | 'slopcheck-guard' | 'post-action-reflection' | 'external-communication-guard' | 'scope-coherence-collector' | 'scope-coherence-checkpoint' | 'pr-hand-lease-guard' | 'doorway-scan-guard' | 'claim-intercept' | 'claim-intercept-response' | 'telegram-topic-context' | 'response-review' | 'stop-gate-router' | 'attribution-gate' | 'auto-approve-permissions' | 'skill-usage-telemetry' | 'build-stop-hook' | 'model-tier-skill-entry' | 'model-tier-reconciler' | 'completion-claim-observe' | 'engine-pretool-adapter'): string {
+  getHookContent(name: 'signin-profile-guard' | 'telegram-origin-guard' | 'session-start' | 'clear-seed' | 'post-compact' | 'pre-compact-steer' | 'mcp-health-autorefresh' | 'compaction-recovery' | 'external-operation-gate' | 'deferral-detector' | 'analysis-paralysis-guard' | 'self-stop-guard' | 'standdown-guard' | 'fold-marker-guard' | 'slopcheck-guard' | 'post-action-reflection' | 'external-communication-guard' | 'scope-coherence-collector' | 'scope-coherence-checkpoint' | 'pr-hand-lease-guard' | 'doorway-scan-guard' | 'claim-intercept' | 'claim-intercept-response' | 'telegram-topic-context' | 'response-review' | 'stop-gate-router' | 'attribution-gate' | 'auto-approve-permissions' | 'skill-usage-telemetry' | 'build-stop-hook' | 'model-tier-skill-entry' | 'model-tier-reconciler' | 'completion-claim-observe' | 'engine-pretool-adapter' | 'pi-pretool-guard'): string {
     switch (name) {
       case 'signin-profile-guard': return signinProfileGuardHook();
       case 'telegram-origin-guard': return originToolGuardHook();
@@ -21111,6 +21122,7 @@ An agent created in a temporary folder (\`/tmp\`, \`/private/tmp\`, \`/var/folde
       case 'model-tier-reconciler': return this.getModelTierReconcilerHook();
       case 'completion-claim-observe': return this.getCompletionClaimObserveHook();
       case 'engine-pretool-adapter': return PostUpdateMigrator.getEnginePretoolAdapter();
+      case 'pi-pretool-guard': return renderPiGuardExtension();
     }
   }
 
@@ -22225,14 +22237,25 @@ echo "=== END SESSION START ==="
 # Input: Claude passes the command as arg \$1; Codex (stdin-only) delivers the
 # hook event as JSON on stdin. Claude uses tool_input.command; Codex's exec_command
 # tool uses tool_input.cmd — accept either (verified live 2026-05-24).
+# Hook input that cannot be read is blocked, never treated as an empty command: python3
+# reads it first, node if python3 is missing or fails (docs/specs/pi-pretool-guard.md 2.1).
 INPUT="$1"
 if [ -z "$INPUT" ]; then
-  INPUT="$(cat 2>/dev/null | python3 -c "import sys,json
-try:
-    d=json.load(sys.stdin); ti=d.get('tool_input',{}) or {}
-    print(ti.get('command') or ti.get('cmd') or '')
-except Exception:
-    print('')" 2>/dev/null)"
+  RAW_INPUT="$(cat 2>/dev/null)"
+  if [ -n "$RAW_INPUT" ]; then
+    INPUT_READ=""
+    INPUT="$(printf '%s' "$RAW_INPUT" | python3 -c "import sys,json
+d=json.load(sys.stdin); ti=(d.get('tool_input') if isinstance(d,dict) else None) or {}
+print(ti.get('command') or ti.get('cmd') or '')" 2>/dev/null)" && INPUT_READ=1
+    if [ -z "$INPUT_READ" ]; then
+      INPUT="$(printf '%s' "$RAW_INPUT" | node -e "let s='';process.stdin.on('data',(c)=>{s+=c;}).on('end',()=>{try{const d=JSON.parse(s);const t=(d&&typeof d==='object'&&!Array.isArray(d)&&d.tool_input)||{};if(typeof t!=='object'||Array.isArray(t))process.exit(3);process.stdout.write(String(t.command||t.cmd||''));}catch(e){process.exit(3);}});" 2>/dev/null)" && INPUT_READ=1
+    fi
+    if [ -z "$INPUT_READ" ]; then
+      echo "BLOCKED: the safety guard could not read this command's hook input, so it was blocked." >&2
+      echo "This machine needs a working python3 or node for the guard to check commands. Tell the operator the command guard cannot read its input." >&2
+      exit 2
+    fi
+  fi
 fi
 INSTAR_DIR="\${CLAUDE_PROJECT_DIR:-.}/.instar"
 
@@ -25773,16 +25796,18 @@ process.stdin.on('end', async () => {
   static getEnginePretoolAdapter(): string {
     return String.raw`#!/usr/bin/env node
 // Engine pre-tool adapter: a built-in Instar hook, rewritten on every update.
+${PI_ADAPTER_PROTOCOL_MARKER}
 //
 // Runs Instar's two pre-tool guards, unchanged, for engines whose pre-tool hook
 // contract differs from Claude Code's (Antigravity: --engine agy, Gemini CLI:
-// --engine gemini). It reads the engine's payload, classifies the tool from a
+// --engine gemini, Pi: --engine pi through Instar's Pi extension). It reads the engine's payload, classifies the tool from a
 // fixed per-engine table, normalises the call to the Claude shape the guards
 // read, runs the guard for that class (dangerous-command-guard.sh for a shell
 // call, external-operation-gate.js for an MCP call) and answers in the engine's
 // own contract. For a shell or MCP call it fails closed on its own errors, and it
 // always exits 0 with an explicit answer, because an engine may treat a crashed
-// hook as permission. Spec: docs/specs/engine-guard-hooks-agy-gemini.md.
+// hook as permission. Spec: docs/specs/engine-guard-hooks-agy-gemini.md; the Pi
+// row: docs/specs/pi-pretool-guard.md.
 //
 // No require and no static import: Node built-ins load through dynamic import(),
 // so this file runs whether Node treats it as CommonJS or as an ES module.
@@ -25790,7 +25815,7 @@ process.stdin.on('end', async () => {
 var ENGINE = (function () {
   var i = process.argv.indexOf('--engine');
   var v = i >= 0 ? process.argv[i + 1] : '';
-  return v === 'agy' || v === 'gemini' ? v : '';
+  return v === 'agy' || v === 'gemini' || v === 'pi' ? v : '';
 })();
 
 var CAPTURE_LIMIT = 64 * 1024;
@@ -25839,6 +25864,12 @@ var TABLE = {
       'tracker_add_dependency', 'tracker_create_task', 'tracker_get_task', 'tracker_list_tasks',
       'tracker_update_task', 'tracker_visualize', 'update_topic', 'web_fetch', 'write_file', 'write_todos',
     ],
+  },
+  // Pi: the input is written by Instar's own Pi extension (pi-pretool-guard.js),
+  // { tool_name, tool_input }, so its shape is exact. Pi's built-in tools (0.78.1).
+  pi: {
+    shell: { bash: ['command'] },
+    known: ${JSON.stringify(PI_GUARD_KNOWN_TOOLS)},
   },
 };
 var COMMAND_FIELDS = ['CommandLine', 'command', 'cmd'];
@@ -25922,6 +25953,7 @@ function writeVerdict(decision, reason, guidance) {
     out.reason = reason;
   } else if (guidance) {
     if (ENGINE === 'gemini') out.systemMessage = guidance;
+    else if (ENGINE === 'pi') out.guidance = guidance; // Instar's Pi extension puts it ahead of the call's result
     else out.reason = guidance;
   }
   var text = JSON.stringify(out) + '\n';
@@ -25959,6 +25991,19 @@ function ciString(obj, names) {
     }
   }
   return undefined;
+}
+
+// Pi only: every string value whose key matches one of names ignoring case. Pi validates a tool's
+// input without refusing extra keys, and its bash runs params.command exactly, so a second
+// case-variant key must never decide what the guard checks.
+function piCommandValues(obj, names) {
+  var out = [];
+  if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return out;
+  var lower = names.map(function (n) { return n.toLowerCase(); });
+  Object.keys(obj).forEach(function (k) {
+    if (lower.indexOf(k.toLowerCase()) >= 0) out.push({ key: k, value: obj[k] });
+  });
+  return out;
 }
 
 function firstObject(obj, names) {
@@ -26089,6 +26134,39 @@ function classify(payload) {
     if (typeof gcmd === 'string') return { kind: 'run', shell: gcmd };
     return { kind: 'allow-unknown' };
   }
+  if (ENGINE === 'pi') {
+    // Written by Instar's own Pi extension (docs/specs/pi-pretool-guard.md 2.1): { tool_name, tool_input }.
+    if (!payload || typeof payload !== 'object' || typeof payload.tool_name !== 'string' || !payload.tool_name) return { kind: 'block', why: 'bad-input' };
+    var pn = payload.tool_name;
+    var pin = payload.tool_input;
+    if (!pin || typeof pin !== 'object' || Array.isArray(pin)) pin = {};
+    var pt = TABLE.pi;
+    if (Object.prototype.hasOwnProperty.call(pt.shell, pn)) {
+      state.cls = 'shell';
+      // Exactly the field Pi runs, and no other key that differs from it only in case.
+      var pfound = piCommandValues(pin, pt.shell[pn]);
+      if (pfound.length > 1) return { kind: 'block', why: 'shell-text-ambiguous' };
+      if (pfound.length === 0 || pt.shell[pn].indexOf(pfound[0].key) < 0 || typeof pfound[0].value !== 'string') return { kind: 'block', why: 'shell-text-missing' };
+      return { kind: 'run', shell: pfound[0].value };
+    }
+    // Pi gives an mcp_ name no server identity; the adapter never splits the name itself.
+    if (pn.indexOf('mcp_') === 0) {
+      state.cls = 'mcp';
+      return { kind: 'block', why: 'mcp-server-unknown' };
+    }
+    if (pt.known.indexOf(pn) >= 0) {
+      state.cls = 'known';
+      return { kind: 'known' };
+    }
+    state.cls = 'unknown';
+    state.tool = safeToolName(pn);
+    // An unknown tool with more than one command-shaped field is blocked rather than
+    // checked on whichever field happens to come first.
+    var pcands = piCommandValues(pin, COMMAND_FIELDS).filter(function (c) { return typeof c.value === 'string'; });
+    if (pcands.length > 1) return { kind: 'block', why: 'shell-text-ambiguous' };
+    if (pcands.length === 1) return { kind: 'run', shell: pcands[0].value };
+    return { kind: 'allow-unknown' };
+  }
   return { kind: 'block', why: 'unknown-engine' };
 }
 
@@ -26110,13 +26188,16 @@ function capture() {
 }
 
 // Run one child in its own process group; its stdout and stderr are captured
-// (64 KB each, the rest read and discarded) and never reach the engine.
+// (64 KB each, the rest read and discarded) and never reach the engine. Under Pi the child stays
+// in the adapter's group instead: Pi's extension starts the adapter as a group of its own and
+// kills that group on its deadline, which then reaches the guard even if this adapter is stuck
+// (docs/specs/pi-pretool-guard.md section 2.2).
 function runChild(label, cmd, args, opts, budgetMs) {
   return new Promise(function (resolve) {
     var started = Date.now();
     var child;
     try {
-      child = mods.cp.spawn(cmd, args, { cwd: opts.cwd, env: opts.env, detached: true, stdio: ['pipe', 'pipe', 'pipe'] });
+      child = mods.cp.spawn(cmd, args, { cwd: opts.cwd, env: opts.env, detached: ENGINE !== 'pi', stdio: ['pipe', 'pipe', 'pipe'] });
     } catch (e) { // @silent-fallback-ok — reported as spawnError: for a guard, decode() turns it into a deny (adapter-error:guard-start); for the token helper it means no token, and the gate then decides
       resolve({ spawnError: true, ms: Date.now() - started });
       return;
@@ -26130,12 +26211,22 @@ function runChild(label, cmd, args, opts, budgetMs) {
     if (child.stdout) child.stdout.on('data', out.push);
     if (child.stderr) child.stderr.on('data', err.push);
     var wait = Math.max(0, Math.min(budgetMs, state.deadlineAt - Date.now()));
-    var timer = setTimeout(function () { timedOut = true; killGroup(child); }, wait);
+    var timer = setTimeout(function () {
+      timedOut = true;
+      killGroup(child);
+      // Under Pi the guard is not a group leader, so a child it left running could hold these
+      // pipes open and 'close' would never come; let go of them so the deny is written now. The
+      // extension ends what is left of the group when this adapter exits.
+      if (ENGINE === 'pi') {
+        try { if (child.stdout) child.stdout.destroy(); } catch (e) { /* @silent-fallback-ok — the pipe is already closed; releasing it is all this does, and the verdict (a deny on timeout) is unaffected */ }
+        try { if (child.stderr) child.stderr.destroy(); } catch (e) { /* @silent-fallback-ok — the pipe is already closed; releasing it is all this does, and the verdict (a deny on timeout) is unaffected */ }
+      }
+    }, wait);
     function done(r) {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
-      killGroup(child); // nothing the guard started outlives it
+      killGroup(child); // nothing the guard started outlives it (under Pi, the extension's group kill covers the rest)
       state.child = null;
       r.ms = Date.now() - started;
       resolve(r);
@@ -26218,6 +26309,23 @@ function readStdin() {
   });
 }
 
+// Stopped from outside by Instar's Pi extension: SIGTERM on its own deadline, SIGINT when the
+// turn is cancelled. finish() kills the running guard and denies; the extension then ends what is
+// left of this process's group, which under Pi also holds the guard's children. The log separates
+// a deadline (signalled) from a cancel.
+// Only Pi's extension stops the adapter this way; Antigravity and Gemini CLI keep their default
+// signal handling, so their logs never name a Pi extension that is not running.
+if (ENGINE === 'pi') {
+  process.on('SIGTERM', function () {
+    if (state.written) { process.exit(0); return; }
+    finish('deny', 'deadline:extension', blockReason('deadline:extension'));
+  });
+  process.on('SIGINT', function () {
+    if (state.written) { process.exit(0); return; }
+    finish('deny', 'aborted', 'The turn was cancelled while the Instar pre-tool guard was checking this call, so it was blocked.');
+  });
+}
+
 // Exit backstop: if the process ends by any path before a verdict was written, the
 // engine's deny is written synchronously on the way out (never an empty answer).
 process.on('exit', function () {
@@ -26256,6 +26364,13 @@ async function main() {
     return;
   }
 
+  // Instar's Pi extension names the protocol it speaks; an adapter that does not speak it blocks
+  // rather than misread the call (a session keeps its extension in memory across updates).
+  if (ENGINE === 'pi' && payload.instar_protocol !== ${JSON.stringify(PI_ADAPTER_PROTOCOL)}) {
+    state.projectDir = projectDirFor();
+    failClosed('protocol');
+    return;
+  }
   var c = classify(payload);
   if (c.kind === 'known') {
     // Allowed before any guard or file is touched; the log line follows the verdict.
@@ -26298,7 +26413,7 @@ async function main() {
     if (d2.guidance) guidance.push(d2.guidance);
   }
   if (guidance.length) {
-    finish('allow', ENGINE === 'gemini' ? 'allowed-guidance-not-delivered' : 'allowed-guidance-delivery-unproven', '', guidance.join('\n\n'));
+    finish('allow', ENGINE === 'pi' ? 'allowed-guidance-returned' : ENGINE === 'gemini' ? 'allowed-guidance-not-delivered' : 'allowed-guidance-delivery-unproven', '', guidance.join('\n\n'));
     return;
   }
   finish('allow', c.mcp ? 'gate' : 'command-guard');

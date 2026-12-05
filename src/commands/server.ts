@@ -23440,6 +23440,13 @@ export async function startServer(options: StartOptions): Promise<void> {
           ? config.sessions.claudePath
           : (config.sessions.frameworkBinaryPaths?.['codex-cli'] ?? config.sessions.claudePath);
         const pipeModelDefault = pipeFramework === 'claude-code' ? 'sonnet' : 'gpt-5.3-codex';
+        // The spawner is handed the Claude or Codex binary only, so another engine's pipe launch
+        // would run the wrong program (docs/specs/pi-pretool-guard.md §2.3): leave pipe mode off
+        // and let inbound messages take the interactive route.
+        const { pipeModeSupported } = await import('../providers/adapters/engineSessionHooks.js');
+        if (!pipeModeSupported(pipeFramework)) {
+          throw new Error(`this agent's engine (${pipeFramework}) has no pipe launch; messages use full sessions`);
+        }
         pipeSpawner = new PipeSessionSpawner({
           stateDir: config.stateDir,
           model: pipeConfig?.model ?? pipeModelDefault,

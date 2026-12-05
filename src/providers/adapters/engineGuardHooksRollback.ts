@@ -5,6 +5,10 @@
  * (docs/specs/engine-guard-hooks-agy-gemini.md §5). WRITTEN AND TESTED BUT NOT REGISTERED: the
  * rollback release registers it in PostUpdateMigrator, together with the allow-everything stub
  * adapter literal. Nothing in this release calls it.
+ * If Pi's guard is rolled back in the same release, the stub must keep the full adapter for
+ * `--engine pi`: Pi sessions already running call the adapter on disk for every shell call, so an
+ * allow-everything answer would leave them unguarded. It keeps the `pi` path in every later
+ * release (docs/specs/pi-pretool-guard.md section 5).
  *
  * It acts only on this machine's own write record (`.instar/state/engine-guard-hooks/<machine>.json`):
  *  - Gemini: removes Instar's BeforeTool group from the project settings file of every recorded

@@ -33,6 +33,13 @@ import {
   type GeminiLaunchCheckInput,
   type GeminiLaunchCheckResult,
 } from './gemini-cli/geminiGuardHooks.js';
+import {
+  claimPiSettingsNotice,
+  piSettingsNoticeText,
+  preparePiGuardLaunch,
+  readPiEngineVersion,
+  readPiOperatorSettings,
+} from './pi-cli/guardExtension.js';
 
 export type ProjectTrustSeeder = (
   envOverrides: Record<string, string | undefined>,
@@ -134,6 +141,29 @@ export interface EnginePretoolGuard {
   decideLaunchFolder?(input: { agentHome: string; requestedCwd?: string; resumeSessionId?: string }): GeminiFolderDecision;
   /** Stage 2 (where the trust seeders run, before the tmux window): check, write, and the launch variables. */
   checkLaunch?(input: Omit<GeminiLaunchCheckInput, 'redactionExemptsGeminiCliPrefix'>): GeminiLaunchCheckResult;
+  /**
+   * An engine whose guard is an extension named on its command line (Pi, docs/specs/pi-pretool-guard.md
+   * §2.3): write it, require the adapter and a node path, and return the arguments to insert directly
+   * after the binary and the launch variables. Runs for every interactive and job launch of the
+   * engine. Throws EngineGuardHooksRefusedError when the session could not start guarded.
+   */
+  prepareLaunch?(input: { agentHome: string; nodePath: string | null; engineVersion: string; argv: readonly string[] }): { argv: string[]; envOverrides: Record<string, string> };
+  /**
+   * Which of the operator's own engine settings Instar-started sessions leave out (presence only,
+   * never values), the plain notice naming them, and the once-per-machine claim for sending it.
+   */
+  operatorSettingsLeftOut?(input: { launchFolder: string; env: NodeJS.ProcessEnv }): { kinds: string[]; unknown: string[]; noticeText: string };
+  claimOperatorSettingsNotice?(agentHome: string, machineId: string, kinds: readonly string[], deliver: () => boolean): boolean;
+}
+
+/**
+ * Engines whose headless launch the pipe spawner can run: it is handed the Claude or Codex binary
+ * (server.ts), so any other engine's pipe launch would run the wrong program
+ * (docs/specs/pi-pretool-guard.md §2.3).
+ */
+const PIPE_MODE_FRAMEWORKS: ReadonlySet<string> = new Set<IntelligenceFramework>(['claude-code', 'codex-cli']);
+export function pipeModeSupported(framework: string | null | undefined): boolean {
+  return PIPE_MODE_FRAMEWORKS.has(framework ?? 'claude-code');
 }
 
 /**
@@ -173,5 +203,20 @@ export const ENGINE_PRETOOL_GUARDS: Partial<Record<IntelligenceFramework, Engine
       ...input,
       redactionExemptsGeminiCliPrefix: GEMINI_REDACTION_PREFIX_EXEMPT_VERSIONS.includes(input.engineVersion),
     }),
+  },
+  'pi-cli': {
+    label: 'Pi',
+    versionEnvName: 'INSTAR_ENGINE_VERSION',
+    provenVersions: Object.freeze([]),
+    engineVersion: ({ binaryPath }) => readPiEngineVersion(binaryPath),
+    prepareLaunch: (input) => {
+      const r = preparePiGuardLaunch(input);
+      return { argv: r.argv, envOverrides: r.envOverrides };
+    },
+    operatorSettingsLeftOut: (input) => {
+      const r = readPiOperatorSettings({ launchFolder: input.launchFolder, env: input.env });
+      return { kinds: r.kinds, unknown: r.unknown, noticeText: r.kinds.length ? piSettingsNoticeText(r.kinds) : '' };
+    },
+    claimOperatorSettingsNotice: (agentHome, machineId, kinds, deliver) => claimPiSettingsNotice(agentHome, machineId, kinds, deliver),
   },
 };

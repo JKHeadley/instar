@@ -1,0 +1,65 @@
+{
+  "version": 3,
+  "slug": "pi-pretool-guard",
+  "sessionId": "16fbc81e-d8ba-4fbd-9d68-c647e93766d6",
+  "timestamp": "2026-12-05T20:37:41.903Z",
+  "artifactPath": "upgrades/side-effects/pi-pretool-guard.md",
+  "artifactSha256": "eab0e9d7a4f286744738f83d7343ce4d2f6081e3f9d894a24bde3a93ec55fc39",
+  "specPath": "docs/specs/pi-pretool-guard.md",
+  "coveredFiles": [
+    "docs/specs/carriers/pi-pretool-guard.json",
+    "docs/specs/pi-pretool-guard.eli16.md",
+    "docs/specs/pi-pretool-guard.md",
+    "docs/specs/reports/pi-pretool-guard-convergence.md",
+    "src/commands/init.ts",
+    "src/commands/server.ts",
+    "src/core/PostUpdateMigrator.ts",
+    "src/core/SessionManager.ts",
+    "src/data/awareness/engine-pretool-guards.md",
+    "src/providers/adapters/engineGuardHooksRollback.ts",
+    "src/providers/adapters/engineSessionHooks.ts",
+    "src/providers/adapters/pi-cli/guardExtension.ts",
+    "src/providers/adapters/pi-cli/transport/agenticSessionRpc.ts",
+    "src/providers/adapters/pi-cli/transport/piSpawn.ts",
+    "src/providers/adapters/pi-cli/transport/rpcClient.ts",
+    "tests/e2e/pi-pretool-guard-lifecycle.test.ts",
+    "tests/integration/engine-guard-hooks-migration.test.ts",
+    "tests/integration/pi-guard-spawn.test.ts",
+    "tests/integration/pi-pretool-guard-migration.test.ts",
+    "tests/unit/pi-guard-launch.test.ts",
+    "tests/unit/pi-pretool-guard-adapter.test.ts",
+    "tests/unit/pi-pretool-guard-extension.test.ts",
+    "upgrades/next/pi-pretool-guard.md",
+    "upgrades/side-effects/pi-pretool-guard.md"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "Adds a safety guard to every Pi session and job (new capability on a safety invariant, fleet-wide via migration), so the risk floor is Tier 2; driven by a converged, approved spec.",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "toolchain": {
+    "buildSkill": {
+      "name": "instar-dev",
+      "version": "370389ce13f1",
+      "verified": true
+    },
+    "reviewSkills": [
+      {
+        "name": "spec-converge",
+        "outcome": "converged",
+        "verified": false,
+        "iterations": 14
+      }
+    ],
+    "convergence": {
+      "reportPath": "docs/specs/reports/pi-pretool-guard-convergence.md",
+      "iterations": 14,
+      "verified": true
+    }
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No self-triggered action: the extension and guard files are written at launch, update and init, each idempotent; the operator notice is sent at most once per machine and set of kinds; adapter calls happen only in response to a tool call."
+  }
+}
