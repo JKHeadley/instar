@@ -1301,7 +1301,10 @@ describe('standards-coverage ratchet script', () => {
     ];
     const presentTitles = new Set(report.measurement.articles.map(({ name }) => name));
     const presentRatifiedAdditions = ratifiedAdditions.filter(title => presentTitles.has(title));
-    expect(report.total).toBe(103 + presentRatifiedAdditions.length);
+    // 2026-12-01: 103 -> 105. Operator approval [source: telegram 141385/152730].
+    expect(presentTitles).toContain('Claims Carry Their Evidence and Its Limits');
+    expect(presentTitles).toContain('Deadlines Reflect the Work and the Wait');
+    expect(report.total).toBe(105 + presentRatifiedAdditions.length);
     expect(report.enforcedRatio).toBe(0);
     expect(Object.keys(report.areas).sort()).toEqual([
       'Building', 'Interaction', 'Shipping', 'The Fractal', 'The Root', 'The Substrate',

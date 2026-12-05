@@ -1,0 +1,18 @@
+{
+  "version": 2,
+  "slug": "group-verification-20261205-third",
+  "sessionId": "echo-increasing-throughput",
+  "timestamp": "2026-12-05T14:06:17.242Z",
+  "artifactPath": "upgrades/side-effects/group-verification-20261205-third.md",
+  "artifactSha256": "3a048a2952868ee2c5157e79388aa75fd7fc8d107e384ed890421f87942f24dd",
+  "coveredFiles": [
+    "docs/audits/ratified-provenance-and-deadlines-family-audit-2026-12-01.json",
+    "tests/vitest-setup.ts"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "Independent exact-tree review of the verifier paths flagged at assembly.",
+  "sideEffectsPath": "upgrades/side-effects/group-verification-20261205-third.md",
+  "secondPass": true,
+  "reviewerConcurred": true
+}

@@ -1,0 +1,23 @@
+{
+  "version": 2,
+  "slug": "ratified-provenance-and-deadlines",
+  "sessionId": "a147cf61-76e1-42c5-a26b-645d51e3b1c0",
+  "timestamp": "2026-12-02T02:25:28.941Z",
+  "artifactPath": "upgrades/side-effects/ratified-provenance-and-deadlines.md",
+  "artifactSha256": "30abe36c77b7eb4e596ef5bf2dd55ef79b6135130b92a4cd9af121c9167e67ab",
+  "coveredFiles": [
+    "docs/STANDARDS-REGISTRY.md",
+    "docs/audits/ratified-provenance-and-deadlines-family-audit-2026-12-01.json",
+    "docs/specs/reports/ratified-provenance-and-deadlines-family-audit-2026-12-01.md",
+    "docs/standards-registry-area-audits.json",
+    "tests/unit/standards-coverage-ratchet.test.ts",
+    "upgrades/side-effects/ratified-provenance-and-deadlines.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Publish two approved rule statements in the existing registry. Changes are limited to documentation, family audit metadata, and a count and presence assertion.",
+  "eli16Path": "upgrades/side-effects/ratified-provenance-and-deadlines.md",
+  "sideEffectsPath": "upgrades/side-effects/ratified-provenance-and-deadlines.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}
