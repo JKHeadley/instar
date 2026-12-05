@@ -24,6 +24,7 @@ import type {
 import type { AdaptiveTrust, TrustElevationSuggestion } from './AdaptiveTrust.js';
 import type { EvolutionManager } from './EvolutionManager.js';
 import { orgCapRefusal, profileRaises, proofCovers, proposalHashOf, raiseRefusal, TrustRaiseRefusedError, type OperatorProof } from './TrustRaiseGuard.js';
+import { effectiveAutoApply } from './effectiveAutoApply.js';
 
 // ── Profile Defaults ─────────────────────────────────────────────────
 
@@ -148,7 +149,8 @@ export class AutonomyProfileManager {
         ?? defaults.evolutionApprovalMode,
       safetyLevel: this.config.safety?.level ?? defaults.safetyLevel,
       agentAutonomyLevel: this.config.agentAutonomy?.level ?? defaults.agentAutonomyLevel,
-      autoApplyUpdates: this.config.updates?.autoApply ?? defaults.autoApplyUpdates,
+      // updates.enabled false wins; a non-boolean autoApply falls back to this profile's default.
+      autoApplyUpdates: this.config.updates?.enabled === false ? false : (typeof this.config.updates?.autoApply === 'boolean' ? this.config.updates.autoApply : defaults.autoApplyUpdates),
       autoRestart: (this.config.updates as unknown as Record<string, unknown> | undefined)?.autoRestart as boolean
         ?? defaults.autoRestart,
       trustAutoElevate:
@@ -501,7 +503,7 @@ export class AutonomyProfileManager {
     // Otherwise infer from existing settings
     const safety = this.config.safety?.level ?? 1;
     const autonomy = this.config.agentAutonomy?.level ?? 'collaborative';
-    const autoApply = this.config.updates?.autoApply ?? true;
+    const autoApply = effectiveAutoApply(this.config.updates);
 
     if (safety === 2 && autonomy === 'autonomous') return 'autonomous';
     if (autonomy === 'collaborative' && autoApply) return 'collaborative';
