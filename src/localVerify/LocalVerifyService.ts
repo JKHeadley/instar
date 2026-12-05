@@ -44,6 +44,7 @@
  * `onMainHealthChange` (event-driven withdrawal), `signal` (main-red, main-unverified).
  */
 
+import { studioTraceBegin, studioTraceEnd } from '../monitoring/StudioServingTrace.js';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -5003,6 +5004,8 @@ export class LocalVerifyService {
     const now = this.now();
     if (now - this.runLogsSweptAt < 60 * 60_000) return;
     this.runLogsSweptAt = now;
+    const trace = studioTraceBegin('run-log-sweep');
+    let failed = false;
     let removed = 0;
     try {
       for (const name of fs.readdirSync(this.runsDir)) {
@@ -5013,7 +5016,10 @@ export class LocalVerifyService {
         removed++;
       }
     } catch (e) {
+      failed = true;
       this.audit({ event: 'run-logs-sweep-failed', detail: e instanceof Error ? e.message : String(e) });
+    } finally {
+      studioTraceEnd(trace, failed ? 'error' : 'ok');
     }
     if (removed > 0) this.audit({ event: 'run-logs-swept', removed, keepDays: IMPORT_RELATED_RERUN.runLogKeepMs / (24 * 60 * 60_000) });
   }

@@ -64,7 +64,7 @@ export function fmtUsd(n) {
   if (v < 0.01) return 'under $0.01';
   return `$${v.toFixed(2)}`;
 }
-const DOOR_WORDS = { 'claude-code': 'Claude Code', 'codex-cli': 'Codex', 'gemini-cli': 'Gemini CLI', 'pi-cli': 'Pi', 'grok-build': 'Grok', openrouter: 'OpenRouter', groq: 'Groq', google: 'Google', anthropic: 'Anthropic', openai: 'OpenAI' };
+const DOOR_WORDS = { 'claude-code': 'Claude Code', 'codex-cli': 'Codex', 'gemini-cli': 'Gemini CLI', 'pi-cli': 'Pi', 'grok-build': 'Grok', 'antigravity-cli': 'Antigravity', openrouter: 'OpenRouter', groq: 'Groq', google: 'Google', anthropic: 'Anthropic', openai: 'OpenAI' };
 export function doorWord(door) {
   if (!door) return 'an unknown route';
   return DOOR_WORDS[door] || String(door).split(/[-_]/).map((w) => w.charAt(0).toUpperCase() + w.slice(1)).join(' ');

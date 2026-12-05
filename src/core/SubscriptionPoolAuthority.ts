@@ -104,9 +104,33 @@ export function readAuthorityFileBounded(file: string): BoundedAuthorityFile {
   }
 }
 
+/**
+ * Forward-compatibility for rows a NEWER release wrote (antigravity-ai-pro-lane
+ * parity, Echo's decision 2026-12-01). A row whose only fault is a framework this
+ * release does not know is SKIPPED with a logged note instead of failing the whole
+ * file (`invalid-row`), so a downgrade — an auto-rollback (`PeerSteward`,
+ * `installExactVersion`) or a hand-pinned older version — never makes the pool
+ * unloadable because a newer framework's account was added. Every other malformed
+ * row still rejects the file: the skip is decided by the caller's predicate, which
+ * must accept only a row that is otherwise well-formed.
+ *
+ * A skipped row is NEVER dropped from disk: the caller collects it (`skipped`) and
+ * writes it back unchanged on its next persist, so the newer release finds its
+ * account again after an upgrade.
+ */
+export interface ParseAccountsAuthorityOptions {
+  /** Returns a short note when `row` is a well-formed row of an unknown framework, else null. */
+  skipRow?: (row: unknown) => string | null;
+  /** Receives every skipped row (raw, unmodified). */
+  skipped?: unknown[];
+  /** Called once per skipped row with its id and note (the "logged note"). */
+  onSkip?: (id: string, note: string) => void;
+}
+
 export function parseAccountsAuthority<T extends { id?: unknown }>(
   captured: BoundedAuthorityFile,
   validateRow: (row: unknown) => row is T,
+  options: ParseAccountsAuthorityOptions = {},
 ): T[] {
   let parsed: unknown;
   try {
@@ -131,6 +155,15 @@ export function parseAccountsAuthority<T extends { id?: unknown }>(
   const ids = new Set<string>();
   for (const row of root.accounts) {
     if (!validateRow(row) || typeof row.id !== 'string') {
+      const note = options.skipRow?.(row) ?? null;
+      const rowId = row && typeof row === 'object' ? (row as { id?: unknown }).id : undefined;
+      if (note !== null && typeof rowId === 'string') {
+        if (ids.has(rowId)) throw new SubscriptionPoolAuthorityReadError('duplicate-id');
+        ids.add(rowId);
+        options.skipped?.push(row);
+        try { options.onSkip?.(rowId, note); } catch { /* @silent-fallback-ok — a logging hook never fails the read */ }
+        continue;
+      }
       throw new SubscriptionPoolAuthorityReadError('invalid-row');
     }
     if (ids.has(row.id)) throw new SubscriptionPoolAuthorityReadError('duplicate-id');
@@ -217,6 +250,8 @@ export class SubscriptionPoolAuthorityStore<T extends { id: string }> {
     stateDir: string,
     private readonly machineId: string,
     private readonly validateRow: (row: unknown) => row is T,
+    /** Forward-compatible row skip (see ParseAccountsAuthorityOptions.skipRow). */
+    private readonly skipRow?: (row: unknown) => string | null,
   ) {
     this.parentDir = path.join(stateDir, 'state');
     this.authorityDir = path.join(this.parentDir, 'subscription-pool');
@@ -318,7 +353,7 @@ export class SubscriptionPoolAuthorityStore<T extends { id: string }> {
       throw new SubscriptionPoolAuthorityReadError('recovery-conflict');
     }
     const source = readAuthorityFileBounded(this.legacyPath);
-    parseAccountsAuthority(source, this.validateRow); // the source must itself be a valid store
+    parseAccountsAuthority(source, this.validateRow, { skipRow: this.skipRow }); // the source must itself be a valid store
     fs.mkdirSync(this.parentDir, { recursive: true, mode: 0o700 });
     fs.chmodSync(this.parentDir, 0o700);
     const generation = newSubscriptionPoolGeneration();
@@ -352,6 +387,21 @@ export class SubscriptionPoolAuthorityStore<T extends { id: string }> {
       } catch { /* original error remains authoritative */ }
       throw error;
     }
+  }
+
+  /**
+   * The rows of the ACTIVE authority that this release skipped as forward-compatible
+   * (an unknown framework). The caller writes them back unchanged on its next persist so
+   * a downgrade never loses a newer release's account. Read-only; [] when nothing is
+   * published or no row was skipped. Throws the same read errors as a load.
+   */
+  readSkippedRows(onSkip?: (id: string, note: string) => void): unknown[] {
+    if (!this.skipRow || !fs.existsSync(this.authorityDir)) return [];
+    const skipped: unknown[] = [];
+    parseAccountsAuthority<T>(readAuthorityFileBounded(path.join(this.authorityDir, 'accounts.json')), this.validateRow, {
+      skipRow: this.skipRow, skipped, onSkip,
+    });
+    return skipped;
   }
 
   /** The operation recorded by the current witness, or null when none is readable. */
@@ -433,7 +483,7 @@ export class SubscriptionPoolAuthorityStore<T extends { id: string }> {
     if (!this.legacySourceMatches(witness)) throw new SubscriptionPoolAuthorityReadError('recovery-conflict');
     const source = readAuthorityFileBounded(this.legacyPath);
     const root = JSON.parse(source.bytes.toString('utf8')) as unknown;
-    parseAccountsAuthority(source, this.validateRow);
+    parseAccountsAuthority(source, this.validateRow, { skipRow: this.skipRow });
     this.buildGeneration(candidate, root, witness.generation, null);
     fs.renameSync(candidate, this.authorityDir);
     this.fsyncDir(this.parentDir);
@@ -642,7 +692,7 @@ export class SubscriptionPoolAuthorityStore<T extends { id: string }> {
     this.assertDirectory(dir);
     const accountsFile = path.join(dir, 'accounts.json');
     const captured = readAuthorityFileBounded(accountsFile);
-    const accounts = parseAccountsAuthority<T>(captured, this.validateRow);
+    const accounts = parseAccountsAuthority<T>(captured, this.validateRow, { skipRow: this.skipRow });
     const generation = this.readJsonBounded(path.join(dir, 'generation.json'), (value): value is SubscriptionPoolGenerationRecord => {
       try {
         validateGenerationRecord(value, {
@@ -667,7 +717,7 @@ export class SubscriptionPoolAuthorityStore<T extends { id: string }> {
     });
     fs.chmodSync(accountsPath, 0o600);
     const captured = readAuthorityFileBounded(accountsPath);
-    parseAccountsAuthority<T>(captured, this.validateRow);
+    parseAccountsAuthority<T>(captured, this.validateRow, { skipRow: this.skipRow });
     this.atomicJson(path.join(dir, 'generation.json'), {
       schemaVersion: 1, generation, baseGeneration, machineId: this.machineId,
       accountsSha256: captured.sha256, accountsSize: captured.size,

@@ -1,0 +1,5 @@
+# Where to find machine restart approval
+
+When a machine is ready for automatic restarts, Instar asks the owner to decide whether to opt in. That question explains when the machine might restart, what happens to running work, and why you should save changes in open apps before accepting. It has two buttons so you can answer from your phone.
+
+The question used to go to the lifeline topic every time. The lifeline topic is where Instar handles recovery messages. If that topic was missing or Telegram rejected the send there, the restart question could not reach the owner. Instar now puts the question in the configured Chief of Staff topic when that topic exists. Installations without a Chief of Staff topic keep using the lifeline topic. The same approval button still verifies that it was tapped by the owner and checks the machine again before it records consent. Opening the card or asking for it does not restart the machine. If Telegram rejects the send, Instar reports the offer as undelivered and can try again.

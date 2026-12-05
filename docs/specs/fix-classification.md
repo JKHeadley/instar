@@ -14,6 +14,7 @@ review-report: "docs/specs/reports/fix-classification-convergence.md"
 cross-model-review: "codex-cli:gpt-6.2-astra"
 approved: true
 approved-by: "echo (Pipeline Strategy), 2026-11-28 10:55 PT, after reading the convergence report; agent approval under Rule 82 (not a constitution or protected-list amendment) and Justin's delegation in topic 141385 message 150828. The registry text and the internal-tool marker ship in the separate registry PR, which the operator approves."
+related-work-review-sha256: c79e7ee2735f6d57c9af77775dc639d69e5db9a4f99d5832d3151421d22fd90e
 ---
 
 # Fix classification
@@ -40,6 +41,130 @@ Four things are **known limits owned by the Maturation Path ladder review** (tra
 - Local Verify measures PRs from the agent's login and from the operator's login (`operatorGhLogin`). Forks and other logins fall to the Actions floor.
 - One GitHub account (EchoOfDawn) authors, reviews and labels almost every PR. The CODEOWNERS header says it plainly: "no check the agent writes can restrain the agent."
 
+## Related work
+
+```related-work-json
+{
+  "observedAt": "2026-12-04T08:12:07Z",
+  "paths": [
+    "src/localVerify/orchestrator.ts",
+    "src/localVerify/switchedOffSet.ts",
+    "tests/unit/localVerify/orchestrator.test.ts",
+    "tests/unit/local-verify-switched-off-set.test.ts",
+    "docs/specs/fix-classification.md"
+  ],
+  "keywords": [
+    "trusted baseline",
+    "Local Verify",
+    "switched-off set",
+    "fix classification",
+    "verifier fingerprint"
+  ],
+  "semanticScope": "Repair the protected verifier’s switched-off feature list measurement for the pinned main commit before pull request commands begin.",
+  "mergedLookbackHours": 96,
+  "sources": {
+    "open-projects": {
+      "coverage": "partial",
+      "evidence": "The authenticated native project list returned 31 items. Pipeline Strategy is active. The Studio testing handoff also describes a separate peer-only admission project.",
+      "locator": "evidence:cos-restore/chief-notes-20261203/4231-merge-gate-route-2352",
+      "matchCount": 2,
+      "matches": [
+        {
+          "ref": "evidence:projects/pipeline-strategy",
+          "decision": "reuse",
+          "reason": "Use Pipeline Strategy’s existing change-class policy and canonical verification process."
+        },
+        {
+          "ref": "evidence:studio-stalls/repro-20261203/peer-only-admission-route-brief",
+          "decision": "set-aside",
+          "reason": "The parallel route adds peer-only admission and queue controls. The current repair supplies trusted baseline evidence inside the worker."
+        }
+      ],
+      "limit": "The project list was checked by title and status without fetching every project’s individual records."
+    },
+    "open-specs": {
+      "coverage": "checked",
+      "evidence": "Searched tracked specifications at the pinned main revision 967c0f10 for switched-off-set measurement, merge authority, and verifier fingerprint rules.",
+      "locator": "repo:docs/specs/fix-classification.md",
+      "matchCount": 3,
+      "matches": [
+        {
+          "ref": "repo:docs/specs/fix-classification.md",
+          "decision": "extend",
+          "reason": "Amend the existing switched-off set measurement procedure while preserving evidence and merge class rules."
+        },
+        {
+          "ref": "repo:docs/specs/local-verify-merge-authority.md",
+          "decision": "reuse",
+          "reason": "Use the existing trusted orchestrator, canonical run, guarded Git, and worktree cleanup."
+        },
+        {
+          "ref": "repo:docs/specs/test-machine-version-self-heal.md",
+          "decision": "reuse",
+          "reason": "Preserve the requirement that a coordinator and worker agree on verifier fingerprint and policy."
+        }
+      ]
+    },
+    "open-prs": {
+      "coverage": "partial",
+      "evidence": "GitHub’s targeted phrase search returned no direct baseline repair. A bounded Local Verify title search found two exact-path overlaps. The incident’s waiting repair, #4231, remains open.",
+      "locator": "https://github.com/JKHeadley/instar/pulls",
+      "matchCount": 3,
+      "matches": [
+        {
+          "ref": "https://github.com/JKHeadley/instar/pull/4231",
+          "decision": "set-aside",
+          "reason": "The Studio write fix needs this measurement before it can merge. Keep it a separate correction and rerun it on the repaired verifier."
+        },
+        {
+          "ref": "https://github.com/JKHeadley/instar/pull/3739",
+          "decision": "set-aside",
+          "reason": "Shares orchestrator.ts but concerns retaining evidence after failed test lanes."
+        },
+        {
+          "ref": "https://github.com/JKHeadley/instar/pull/3929",
+          "decision": "set-aside",
+          "reason": "Shares orchestrator.ts but retries a specific test lane timeout. Trusted baseline evaluation and its retry are separate."
+        }
+      ],
+      "limit": "The installed dev:claim-check could not start because a dependency is missing. Used GitHub’s bounded phrase/title searches and exact returned file paths. This is not a full repository-wide open-diff scan."
+    },
+    "recently-merged-prs": {
+      "coverage": "partial",
+      "evidence": "Checked GitHub for recently merged Local Verify and classification changes. Verified original classification PR #4070 and exact orchestrator overlap from #4161.",
+      "locator": "https://github.com/JKHeadley/instar/pulls?q=is%3Amerged",
+      "matchCount": 2,
+      "matches": [
+        {
+          "ref": "https://github.com/JKHeadley/instar/pull/4070",
+          "decision": "extend",
+          "reason": "Implements the original classifier and measurement in the exact files this repair changes."
+        },
+        {
+          "ref": "https://github.com/JKHeadley/instar/pull/4161",
+          "decision": "reuse",
+          "reason": "Keep the existing limits and worker behavior. The overlap is in the orchestrator, while the new work concerns trusted setup."
+        }
+      ],
+      "limit": "Searches were bounded by relevant titles and exact identified paths within the lookback window."
+    },
+    "project-registry": {
+      "coverage": "checked",
+      "evidence": "Read the local registry, which registers this workspace as echo, and verified the topic 130715 binding for Increasing Throughput. The Chief’s incident handoff assigns the verifier repair and retains the existing Studio run.",
+      "locator": "evidence:cos-restore/chief-notes-20261203/4231-merge-gate-route-2352",
+      "matchCount": 1,
+      "matches": [
+        {
+          "ref": "evidence:topic-project-bindings/130715",
+          "decision": "reuse",
+          "reason": "The existing Increasing Throughput project owns the incident and its bounded release sequence."
+        }
+      ]
+    }
+  }
+}
+```
+
 ## Proposed design
 
 1. **The declaration is one line in the PR description:**
@@ -61,7 +186,7 @@ Four things are **known limits owned by the Maturation Path ladder review** (tra
    - **Refusals come in two kinds.** safe-merge reports them as distinct outcomes.
      - `refused:change-class-policy`: no line or two lines, a wrong class for the measured set, an `unmeasurable` set for a correction or no-behaviour-change, challenged, over the inheritance cap, a `Supersedes:` target that does not exist (404), or more than 3,000 changed files. The merger re-reads it every 15 minutes, as it does the counterpart refusal, and sooner when the PR's head, body or labels change, when its verify record changes, or when main's head changes. A cause outside the PR (a set that could not be measured, a broken main) therefore clears on its own once fixed.
      - `refused:change-class-transient`: an API failure or a partial read (a rate limit is never this; see the next item). It retries on the merger's normal tick with a backoff per PR that starts at 5 minutes and doubles to at most 1 hour; it never latches, so a cleared outage is picked up within the hour without an edit.
-     - `deferred:rate-limited`: GitHub's rate-limit response, from REST (403 or 429 with rate-limit headers) or GraphQL (a `RATE_LIMITED` error or a secondary limit, even inside an HTTP 200; GraphQL has its own point budget). It is a fact about the account, not the PR, so it **ends the merger's tick** (it is not in `PASS_ON`), waits for the reset time GitHub reports, and does not count toward any PR's backoff.
+     - the rate-limit outcome: GitHub's rate-limit response, from REST (403 or 429 with rate-limit headers) or GraphQL (a `RATE_LIMITED` error or a secondary limit, even inside an HTTP 200; GraphQL has its own point budget). It is a fact about the account, not the PR, so it **ends the merger's tick** (it is not in `PASS_ON`), waits for the reset time GitHub reports, and does not count toward any PR's backoff.
 
      None of them consumes the merger's attempts or reaches its `gave-up` state. **The policy and transient refusals are added to GreenPrAutoMerger's `PASS_ON` set**, so a refused PR never ends the tick and the next-oldest PR gets its turn. Refusals are recorded by the merger's existing `recordOutcome()` on the deciding machine, as for every other refusal.
    - `projectLocal` and safe-merge share the judge. For PRs whose record would otherwise show success, the server computes a verdict and passes it into the pure projection through `localVerifyWiring.ts` (the projection does not import the judge, so a judge edit does not change the verifier version). It mirrors **policy** refusals only, so `instar/local-verify` is not green on a PR safe-merge will refuse for policy. A lag is acceptable, because safe-merge is the authority.
@@ -77,10 +202,10 @@ Four things are **known limits owned by the Maturation Path ladder review** (tra
 
 4. **The switched-off set.** Local Verify's `classify()` adds one step:
    - **The pair compared is current main against the merge tree**, the same two trees Local Verify already tests: main's head at the base Local Verify resolved (`baseSha`) and the run worktree, which is the PR merged onto that main. Comparing the PR's old merge base against the merge tree would count every switch main gained since the branch point as this PR's.
-   - **Main's set is never computed with a PR's install.** Main's tree is extracted with `git archive` from the verifier's bare clone into a temporary folder registered in the run's `tempDirs`, and gets its own install from main's own lockfile (reused from the verifier's existing main install when one exists for that SHA), evaluated with that install's own `vite-node`. The PR's side is evaluated in the run worktree after the test lanes, with the run's install.
-   - Main's result is cached per main SHA and verifier version **only when it succeeds**, so the queue evaluates it once per main; a failure is never cached. Each evaluation has a 60-second bound; an install has its own budget equal to Local Verify's `npmCiMs` (10 minutes).
+   - **Main's set is measured before any pull request command.** The verifier makes a guarded detached checkout of the pinned main commit while the bare clone has trusted configuration and empty hooks. It installs from main's own lockfile, evaluates the set with that install's own `vite-node`, and removes that checkout before the pull request install. Only the in-memory result is carried forward, so the comparison does not depend on a base worktree or disk cache accessible to prior pull request commands. The pull request's side is evaluated in the run worktree after the test lanes.
+   - Each evaluation has a 60-second bound. The main install uses the existing Local Verify `npmCiMs` budget (10 minutes), capped by remaining run time.
    - The result is recorded as `switchedOff: { added: [...], left: [...], status: 'measured' | 'unmeasurable' }`, a new optional record field (`record.ts`, optional like `independentReview`). `left` covers keys switched on by default and keys deleted alike.
-   - Any failure is `unmeasurable`. It is caught inside the step, never raised to `classify()`'s outer catch, and never changes the record's `outcome`. A timeout or loader failure triggers **one automatic re-measure** of the set step alone, per head, base and verifier version, inside the same verify run before cleanup, without re-running the test lanes and bypassing main's cache; its result replaces the field. After that it stays `unmeasurable` until the head or base changes.
+   - Any failure is `unmeasurable`. The verifier attempts one retry for an evaluation timeout or loader failure, during the same phase as the first attempt. A failed base measurement leaves the classification unmeasurable even when the pull request's test lanes pass.
    - The verify service already loads only records whose `verifierVersion` matches, so a record from an older verifier is re-verified rather than read. A record missing the field counts as `unmeasurable`.
    - On the Actions floor there is no record, so the set is `unmeasurable` there.
    - **Main moving between the measurement and the merge.** safe-merge reads the record's measured base and writes it into the `Change-Class-Base:` trailer. It does not re-measure when main has moved on: the commits main gained were merged through this same check, so the pair can differ only by a semantic interaction between this PR and a newer main inside `maturationUniverse()` itself. That residual race is stated in Stated limits, beside the label race. Local Verify's test results carry the same window today.
@@ -106,7 +231,7 @@ Four things are **known limits owned by the Maturation Path ladder review** (tra
      - **Fresh at merge time.** safe-merge's second read re-queries the commit-sharing PRs and every inherited timeline, uncached, so a sibling PR opened and challenged after the first read is seen. Only the projection caches.
      - **Not followed:** the commits of a **closed** challenged PR reused in a new PR without a `Supersedes:` line. That is a stated limit owned by the ladder review (below). A reused branch name alone does not inherit either.
    - **Caps.** Above 50 own commits, or above 20 PRs in the inherited set (agent and operator PRs plus `Supersedes:` targets), safe-merge returns a policy refusal asking for a split. One evaluation therefore makes at most 50 commit lookups (one page of 100 PRs each; a commit in more than 100 PRs is a policy refusal), at most 30 file-list pages, at most 3 label-event pages for each of at most 21 PRs (this one and 20 inherited), and a handful of PR, commit-list, contents and `Supersedes:` reads: about 170 requests at most. Every request is counted against the budget, whatever its size.
-   - **Order of outcomes when a read is incomplete.** A rate-limit response is always `deferred:rate-limited`, before any other rule. Otherwise the inherited set is built first: the commit lookups, every `Supersedes:` target's existence (a 404 is a policy refusal) and the caps. If any of that is incomplete, the result is a transient refusal for every class and route. Only once the set, targets and caps are confirmed can the remaining gap, unread **label events** on known PRs, be `unknown`; `unknown` is a transient refusal, except when every declared route is a measured `dark:`, `left` is empty and the set is `measured`. That is exactly what a challenged PR may do, so the unknown state cannot be worth forcing.
+   - **Order of outcomes when a read is incomplete.** A rate-limit response always produces the rate-limit outcome before any other rule. Otherwise the inherited set is built first: the commit lookups, every `Supersedes:` target's existence (a 404 is a policy refusal) and the caps. If any of that is incomplete, the result is a transient refusal for every class and route. Only once the set, targets and caps are confirmed can the remaining gap, unread **label events** on known PRs, be `unknown`; `unknown` is a transient refusal, except when every declared route is a measured `dark:`, `left` is empty and the set is `measured`. That is exactly what a challenged PR may do, so the unknown state cannot be worth forcing.
    - Comments are discussion only; comment text can be edited or deleted. A reviewer, outside reviewer or peer agent who doubts the class asks the session, or Throughput, to apply the label.
    - **A challenged PR passes only as `capability` whose every route is a measured `dark:`, with `left` empty.** The cost, stated honestly: a genuine fix that is challenged ships switched off and climbs the ladder. That is the registry's trade. There is no signer, no override and no operator ask.
    - The refusal message gives the time the label was applied.
@@ -181,7 +306,7 @@ Four things are **known limits owned by the Maturation Path ladder review** (tra
 | shipped surface | the PR's file list and `package.json#files` from main's head and the PR head, re-read from current main at the second read | the PR changes something agents or users run | the commit gate uses the same module | diff unreadable: transient refusal |
 | class line | live PR body, read twice | the author declared a class | the side-effects artifact's line; the PR author and `Session:` line (self-reported) | body unreadable: transient refusal |
 | switched-off set | verify record field, copied into the merge trailers | no dark feature added, switched on or deleted | `feature-ladders-coverage` evaluates the same set; main's side comes only from main's own install | `unmeasurable`: refuse correction and no-behaviour-change |
-| challenge | `labeled` events across this PR's timeline, PRs sharing its commits, and `Supersedes:` PRs (paginated) | someone with triage access doubted the class | GitHub records the time | failed or partial label-event read on a confirmed inherited set is `unknown` (a rate limit is `deferred:rate-limited`): transient refusal unless every route is a measured `dark:` with `left` empty |
+| challenge | `labeled` events across this PR's timeline, PRs sharing its commits, and `Supersedes:` PRs (paginated) | someone with triage access doubted the class | GitHub records the time | failed or partial label-event read on a confirmed inherited set is `unknown` (a rate limit is the rate-limit outcome): transient refusal unless every route is a measured `dark:` with `left` empty |
 
 ## Fixed limits
 
@@ -217,7 +342,7 @@ Four things are **known limits owned by the Maturation Path ladder review** (tra
   - a label added then removed, still challenged;
   - inheritance from a PR sharing a commit and from `Supersedes:`, and none from a recycled branch name alone;
   - more than 50 commits: a policy refusal;
-  - a partial label-event read on a confirmed set: `unknown`, a transient refusal, except an all-dark measured route with `left` empty; a partial commit lookup or an unconfirmed `Supersedes:` target: transient for every route; a rate limit at any step: `deferred:rate-limited`;
+  - a partial label-event read on a confirmed set: `unknown`, a transient refusal, except an all-dark measured route with `left` empty; a partial commit lookup or an unconfirmed `Supersedes:` target: transient for every route; a rate limit at any step: the rate-limit outcome;
   - policy versus transient outcome slugs, neither consuming attempts;
   - the version and advisory-end logic;
   - a PR in another repository, untouched;
@@ -230,15 +355,15 @@ Four things are **known limits owned by the Maturation Path ladder review** (tra
   - a challenged open PR sharing a commit: inherited; the same PR from a login other than the agent's or operator's: ignored, and not counted toward the cap;
   - a sibling PR opened and challenged after the first read: seen by the uncached second read, and the merge refused;
   - a challenged PR closed and its commits reused without `Supersedes:`: not inherited (the stated limit); with `Supersedes:`: inherited;
-  - main's set: computed only with main's own install; a failed main evaluation not cached, and the re-measure bypassing the cache;
+  - main's set: computed with main's own install before any PR commands; a failed baseline remains unmeasurable after the bounded retry;
   - the transient backoff doubling from 5 minutes to 1 hour and never latching; a `Supersedes:` 404 as a policy refusal;
   - a policy refusal for an unmeasurable set re-read after a new verify record, and after main's head changes, without a PR edit;
-  - a rate-limit response: `deferred:rate-limited` ends the merger's tick, waits for the reset, and adds to no PR's backoff;
+  - a rate-limit response: the rate-limit outcome ends the merger's tick, waits for the reset, and adds to no PR's backoff;
   - the trailers for a measured correction, an unmeasured capability on the Actions floor (`Change-Class-Measurement: unmeasurable`, `Change-Class-Base: none`, keys `unmeasured`) and a PR with no shipped surface (`not-required`); `--rebase` refused; a `[skip ci]` token in the class line removed; `Co-authored-by:` lines kept;
   - `package.json` changes: `version` alone needs no line; `postinstall`, `bin`, `exports` or a new `files` entry needs one; main adding a folder to `files` after the branch point makes the PR's file in that folder need a line;
   - `surface: internal:` refused without the registry marker line, accepted with the exact line in the article's section; refused when the marker appears only quoted in prose, inside a backtick or tilde fence (including an unterminated one), inside a single- or multi-line HTML comment, in another article or with different spelling; marker removed from main between the first and second read, with the PR head, body, labels and shipped scope unchanged: refused at the second read;
   - both outcome slugs in `PASS_ON`: a refused oldest PR does not end the merger's tick;
-  - the projection budget: a 45-commit PR's evaluation finishes in one pass even past 30 reads; the PRs after it are reached on the next pass, least recently computed first; a PR fixed by a description edit turns green without a new commit; a rate limit stops the pass and the interrupted PR keeps its previous verdict and place; an overrun is debited from the next passes; a PR whose timeline has thousands of comments costs one label-event page; a challenge on the first label-event page settles the PR as challenged; three full pages with no challenge and a fourth outstanding is a policy refusal naming the way out; a GraphQL `RATE_LIMITED` error inside an HTTP 200 is `deferred:rate-limited`; recovery: with the check refusing every PR, a red revert PR becomes mergeable through the normal path after rollback, restart and a fresh commit, and nothing else merges while rolled back;
+  - the projection budget: a 45-commit PR's evaluation finishes in one pass even past 30 reads; the PRs after it are reached on the next pass, least recently computed first; a PR fixed by a description edit turns green without a new commit; a rate limit stops the pass and the interrupted PR keeps its previous verdict and place; an overrun is debited from the next passes; a PR whose timeline has thousands of comments costs one label-event page; a challenge on the first label-event page settles the PR as challenged; three full pages with no challenge and a fourth outstanding is a policy refusal naming the way out; a GraphQL `RATE_LIMITED` error inside an HTTP 200 is the rate-limit outcome; recovery: with the check refusing every PR, a red revert PR becomes mergeable through the normal path after rollback, restart and a fresh commit, and nothing else merges while rolled back;
   - more than 20 inherited PRs: a policy refusal;
   - two `Change class:` lines, or one only inside a code block: refused;
   - the merge commit body carrying the trailers with the values read;

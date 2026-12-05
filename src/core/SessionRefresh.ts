@@ -644,6 +644,13 @@ export class SessionRefresh {
       // Slack entries live in the adapter's channel-resume map keyed on the
       // routing key (the same key beforeSessionKill saved under).
       if (fresh) {
+        // antigravity-cli keeps the topic's conversation in its own store (keyed by the
+        // spawned session); a fresh refresh drops it there too. Optional call: narrow
+        // test stubs of SessionManager do not implement it.
+        try {
+          (this.deps.sessionManager as { forgetAgyConversationForSession?: (n: string) => boolean })
+            .forgetAgyConversationForSession?.(sessionName);
+        } catch { /* @silent-fallback-ok: a failed forget leaves today's behaviour (agy may resume) */ }
         if (topicId !== null) {
           this.deps.topicResumeMap?.remove(topicId);
           console.log(`[SessionRefresh] fresh respawn — cleared resume UUID for topic ${topicId} (sessionName=${sessionName})`);
@@ -668,7 +675,11 @@ export class SessionRefresh {
       // Applies to `fresh` too (the new session is interactive either way).
       // Idempotent + fail-safe: a failure here is logged and the respawn
       // proceeds (worst case is the pre-fix behavior, not a dead refresh).
-      if (accountSwap?.configHome) {
+      // antigravity-cli homes are not Claude homes: the Claude onboarding flags and the
+      // Claude transcript copy below do not apply (agy's own copy-then-resume runs in the
+      // spawn path), and writing them would leave stray Claude files in the agy home.
+      const swapIsAgy = stateSession.framework === 'antigravity-cli';
+      if (accountSwap?.configHome && !swapIsAgy) {
         // Without the agent directory the folder-trust acknowledgement is not
         // seeded, and the swapped-in home can read as ready while still killing
         // the respawned session at the trust dialog.
@@ -709,7 +720,7 @@ export class SessionRefresh {
       // across or `--resume` finds nothing. Skip on `fresh` (we intentionally
       // start a new conversation then). Best-effort: a miss just means the
       // resumed session starts fresh — logged, never fatal.
-      if (accountSwap?.configHome && !fresh) {
+      if (accountSwap?.configHome && !fresh && !swapIsAgy) {
         const resumeUuid = stateSession.claudeSessionId;
         if (resumeUuid) {
           // Same freshest-copy, never-delete placement the topic spawn uses

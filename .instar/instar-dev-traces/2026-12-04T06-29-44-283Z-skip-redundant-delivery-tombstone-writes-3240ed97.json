@@ -1,0 +1,30 @@
+{
+  "version": 3,
+  "slug": "skip-redundant-delivery-tombstone-writes",
+  "sessionId": "73c8e12a-d351-43af-ae38-13fcb520c908",
+  "timestamp": "2026-12-04T06:29:44.283Z",
+  "artifactPath": "upgrades/side-effects/skip-redundant-delivery-tombstone-writes.md",
+  "artifactSha256": "0e6f663e59e8e53c46a5d68dbd0d6f0c85941cd65e4482f320dde25bc2e2ffe4",
+  "specPath": "docs/specs/codex-session-lifecycle-reliability.md",
+  "coveredFiles": [
+    "docs/specs/codex-session-lifecycle-reliability.eli16.md",
+    "docs/specs/codex-session-lifecycle-reliability.md",
+    "src/core/PendingInjectStore.ts",
+    "src/core/SessionManager.ts",
+    "tests/unit/pending-inject-store.test.ts",
+    "upgrades/next/skip-redundant-delivery-tombstone-writes.md",
+    "upgrades/side-effects/skip-redundant-delivery-tombstone-writes.md"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "The existing downgrade protections cover durable session-delivery evidence. This narrowly scoped repair is independently reviewed and keeps the existing delivery and rollback decisions.",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "toolchain": {
+    "buildSkill": {
+      "name": "instar-dev",
+      "version": "370389ce13f1",
+      "verified": true
+    }
+  }
+}

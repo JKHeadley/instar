@@ -38,7 +38,7 @@ async function bootAndObserve(developmentAgent: boolean): Promise<Array<Record<s
     projectName: 'claim-replay-e2e', agentName: 'E2E', projectDir: dir, stateDir: path.join(dir, '.instar'),
     port: 0, authToken: AUTH, dashboardPin: '123456', developmentAgent,
     provenance: { uniformSeam: { enabled: true, dryRun: false } },
-    monitoring: { completionClaimVerification: { enabled: true, dryRun: true } },
+    monitoring: { completionClaimVerification: { enabled: true, dryRun: true, generalObservationSampleRate: 1 } },
   } as InstarConfig;
   const jplDir = path.join(dir, '.instar', 'state', 'judgment-provenance');
   const jpl = new JudgmentProvenanceLog({ dir: jplDir, log: () => {} });

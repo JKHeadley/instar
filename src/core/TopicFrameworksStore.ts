@@ -21,6 +21,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { IntelligenceFramework } from './intelligenceProviderFactory.js';
 import { mergeDefaults } from './mergeDefaults.js';
+import { ANTIGRAVITY_CLI_FRAMEWORK } from './frameworkFacts.js';
 
 /**
  * Persisted shape of the topic-frameworks state file. Stored at
@@ -65,6 +66,10 @@ export const SUPPORTED_FRAMEWORKS: ReadonlyArray<IntelligenceFramework> = [
   // instead. Admission is still doubly gated (enabledFrameworks +
   // sessions.grokInteractiveSessions); this only makes the pin EXPRESSIBLE.
   'grok-build',
+  // antigravity-cli (Google Antigravity CLI, `agy`) — additive sixth framework.
+  // Named through its frameworkFacts constant (2.0 Rule 30). Admission is the
+  // single enabledFrameworks opt-in (no second interactive gate).
+  ANTIGRAVITY_CLI_FRAMEWORK,
 ];
 
 export class TopicFrameworksStore {

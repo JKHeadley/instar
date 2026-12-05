@@ -25,6 +25,7 @@
  *       → No: queue to outbound directory for git-sync fallback
  */
 
+import { studioTraceBegin, studioTraceEnd } from '../monitoring/StudioServingTrace.js';
 import { maskInbound } from './inboundCredentialMask.js';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -407,6 +408,23 @@ export class MessageRouter implements IMessageRouter {
   }
 
   async send(
+    from: AgentMessage['from'], to: AgentMessage['to'], type: MessageType,
+    priority: MessagePriority, subject: string, body: string, options?: SendMessageOptions,
+  ): Promise<SendResult> {
+    const span = studioTraceBegin('delivery-ingress', { characters: typeof body === 'string' ? body.length : undefined });
+    const pending = this.sendWithAdmission(from, to, type, priority, subject, body, options);
+    if (!span) return pending;
+    try {
+      const result = await pending;
+      studioTraceEnd(span, result.phase === 'failed' ? 'error' : result.phase === 'queued' ? 'deferred' : 'ok');
+      return result;
+    } catch (error) {
+      studioTraceEnd(span, 'error');
+      throw error;
+    }
+  }
+
+  private async sendWithAdmission(
     from: AgentMessage['from'], to: AgentMessage['to'], type: MessageType,
     priority: MessagePriority, subject: string, body: string, options?: SendMessageOptions,
   ): Promise<SendResult> {
