@@ -1,0 +1,23 @@
+{
+  "version": 2,
+  "slug": "runtime-proof-no-live-canary",
+  "sessionId": "7714969b-6bd0-46f4-943c-199a71acc74a",
+  "timestamp": "2026-11-28T18:17:40.932Z",
+  "artifactPath": "upgrades/side-effects/runtime-proof-no-live-canary.md",
+  "artifactSha256": "ea5d1e4631ade43f1815987814032f6ff8df4c33a297f208b2323c27bc18a619",
+  "coveredFiles": [
+    "docs/STANDARDS-REGISTRY.md",
+    "docs/audits/runtime-proof-no-live-canary-building-2026-11-28.json",
+    "docs/specs/reports/runtime-proof-no-live-canary-building-review-2026-11-28.md",
+    "docs/specs/runtime-proof-no-live-canary.eli16.md",
+    "docs/standards-registry-area-audits.json",
+    "upgrades/side-effects/runtime-proof-no-live-canary.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Corrects two standards registry articles that claimed a live delivery canary and records the Building family audit; documentation and audit data only",
+  "eli16Path": "docs/specs/runtime-proof-no-live-canary.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/runtime-proof-no-live-canary.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}
