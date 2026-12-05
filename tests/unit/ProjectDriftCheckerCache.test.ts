@@ -105,6 +105,8 @@ describe('ProjectDriftCheckerCache', () => {
       expect(hit.mtimeFastPath).toBe(true);
       expect(hit.verdict.verdict).toBe('no-drift');
     }
+    input.referencedFileBytes[0].fill(0);
+    expect(c.lookup(input).hit).toBe(false);
   });
 
   it('falls back to full-hash key when a file mtime moves but content matches', () => {
@@ -149,10 +151,12 @@ describe('ProjectDriftCheckerCache', () => {
       referencedFileBytes: [fs.readFileSync(filePath)],
       specBytes: fs.readFileSync(specPath),
     });
+    fs.utimesSync(filePath, 946684800, 946684800);
     const miss = c.lookup(v1());
     if (miss.hit) throw new Error();
     c.put(v1(), miss.key, noDrift());
-    fs.writeFileSync(filePath, 'A_CHANGED');
+    fs.writeFileSync(filePath, 'B');
+    fs.utimesSync(filePath, 946684800, 946684800);
     const result = c.lookup({
       ...v1(),
       referencedFileBytes: [fs.readFileSync(filePath)],

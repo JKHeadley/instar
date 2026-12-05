@@ -1,0 +1,117 @@
+{
+  "ts": "2026-12-02T17:48:04.402Z",
+  "slug": "antigravity-cli-framework",
+  "headCommit": "a07c433f31bbf0b6663bb3c1a5e74be75fc8d4f1",
+  "suggestedTier": 2,
+  "declaredTier": 2,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 2,
+  "loc": 63,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/setup-wizard/agyPreWizard.ts",
+      "src/providers/adapters/antigravity-cli/signInHandOff.ts"
+    ],
+    "addedLines": 60,
+    "deletedLines": 3
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Live-found defect: agy 1.5.21 shows a login-method menu before any sign-in link; the sign-in answers it once with Enter only for the exact observed two-row menu block with Google OAuth the sole highlight, fails closed otherwise (two-frame verdict), never re-answers; reviewer and Identity reviewed.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-02T17-43-27-006Z-antigravity-cli-framework-e7bb33e0.json",
+      "hash": "df9d46100266cdb29401bb7ad2dab01fdd674b87",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/antigravity-cli-framework.md",
+      "hash": "e496586bc00d460af62506b488d4e14a14fb9220",
+      "stagedHash": "e496586bc00d460af62506b488d4e14a14fb9220"
+    },
+    "spec": {
+      "path": "docs/specs/antigravity-ai-pro-lane.md",
+      "hash": "32c9e07fa3be730366dbdf3514bd95aaab2b60b9",
+      "stagedHash": "32c9e07fa3be730366dbdf3514bd95aaab2b60b9",
+      "staged": false,
+      "convergenceReport": {
+        "path": "docs/specs/reports/antigravity-ai-pro-lane-convergence.md",
+        "stagedHash": "f8cb7315f37feb7bd042aff92d0f0e2e07cbbcce"
+      }
+    },
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 2262
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 1842
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 485
+      },
+      "4. Signal vs authority compliance": {
+        "present": true,
+        "chars": 840
+      },
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 355
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 3751
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 1482
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 9620
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 1453
+      },
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 230
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 1710
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 3486
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/commands/setup-wizard/agyPreWizard.ts",
+        "added": 1,
+        "deleted": 0,
+        "baseBlob": "449b175e2af801fb53432485da9d58f9d1001c71",
+        "stagedBlob": "961cc2ab3f8527ef8082c41d0601ca731be48d00"
+      },
+      {
+        "path": "src/providers/adapters/antigravity-cli/signInHandOff.ts",
+        "added": 59,
+        "deleted": 3,
+        "baseBlob": "561a318306dc9061a00cde3ecdfcd3e1c826ba1c",
+        "stagedBlob": "a84ad250be4c9344a625649fb1ea679d67c1184a"
+      }
+    ]
+  }
+}

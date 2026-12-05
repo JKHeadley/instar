@@ -1,7 +1,8 @@
 /** Complete, non-flushing Chief placement read kept off conversation HTTP handlers. */
 import fs from 'node:fs';
 import path from 'node:path';
-import { foldTreeState, foldBindingState, type UnionEntry } from './ChiefOfStaffStore.js';
+import { CHIEF_OF_STAFF_RECORD_KIND, foldTreeState, foldBindingState, type UnionEntry } from './ChiefOfStaffStore.js';
+import { sanitizeMachineId } from './CoherenceJournal.js';
 
 export interface CreationPlacementView {
   version: string;
@@ -18,17 +19,50 @@ export function creationPlacementSourceVersion(stateDir: string, pending: unknow
     if (Array.isArray(pending) && pending.some(status => status && typeof status === 'object'
       && typeof status.lastSeq === 'number' && typeof status.highWaterSeq === 'number'
       && status.lastSeq > status.highWaterSeq)) return null;
+    const source = journalSourceSnapshot(stateDir, CHIEF_OF_STAFF_RECORD_KIND);
+    return source === null ? null : JSON.stringify([source.version, pending]);
+  } catch { return null; /* @silent-fallback-ok: null explicitly means unavailable, never an empty authoritative tree. */ }
+}
+
+/** Metadata-only snapshot for one journal kind. Dashboard callers also use these exact filenames for their scan. */
+export function journalSourceSnapshot(stateDir: string, kind: string, ownMachine?: string): {
+  version: string;
+  files: string[];
+  bytes: number;
+} | null {
+  try {
     const root = path.join(stateDir, 'state', 'coherence-journal');
-    const files: unknown[] = [];
+    const observations: unknown[] = [];
+    const files: string[] = [];
+    let bytes = 0;
     for (const dir of [root, path.join(root, 'peers')]) {
       let names: string[];
       try { names = fs.readdirSync(dir); }
-      catch (err) { if ((err as NodeJS.ErrnoException).code === 'ENOENT') { files.push([dir, 'absent']); continue; } throw err; }
-      const relevant = names.filter(n => /^.+\.chief-of-staff-record(?:\.\d+)?\.jsonl$/.test(n)).sort();
-      files.push([dir, relevant.map(n => { const s = fs.statSync(path.join(dir, n)); return [n, s.size, s.mtimeMs, s.ctimeMs, s.ino]; })]);
+      catch (err) { if ((err as NodeJS.ErrnoException).code === 'ENOENT') { observations.push([dir, 'absent']); continue; } throw err; }
+      const relevant = names.filter((name) => {
+        const match = /^(.+)\.([a-z-]+)(?:\.\d+)?\.jsonl$/.exec(name);
+        return match?.[2] === kind && (dir === root
+          ? ownMachine === undefined || match[1] === sanitizeMachineId(ownMachine)
+          : !name.includes('.quarantine.'));
+      });
+      const observedFiles = new Map<string, string>();
+      observations.push([dir, [...relevant].sort().map((name) => {
+        const file = path.join(dir, name);
+        const s = fs.statSync(file);
+        if (!s.isFile()) throw new Error('Journal path is not a regular file');
+        observedFiles.set(name, file);
+        bytes += s.size;
+        return [name, s.dev, s.ino, s.size, s.mtimeMs, s.ctimeMs];
+      })]);
+      // Match the replicated fold's order: own current, newest own archives, then peer listing order.
+      if (dir === root && ownMachine !== undefined) {
+        const archiveStamp = (name: string) => Number(/\.(\d+)\.jsonl$/.exec(name)?.[1] ?? Infinity);
+        relevant.sort((a, b) => archiveStamp(b) - archiveStamp(a));
+      }
+      for (const name of relevant) files.push(observedFiles.get(name)!);
     }
-    return JSON.stringify([files, pending]);
-  } catch { return null; /* @silent-fallback-ok: null explicitly means unavailable, never an empty authoritative tree. */ }
+    return { version: JSON.stringify(observations), files, bytes };
+  } catch { return null; /* @silent-fallback-ok: metadata failures prevent a complete or reusable view. */ }
 }
 
 export class CreationPlacementSnapshot {

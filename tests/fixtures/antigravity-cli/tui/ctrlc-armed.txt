@@ -1,0 +1,22 @@
+
+      ▄▀▀▄        Antigravity CLI 1.5.21
+     ▀▀▀▀▀▀       owner@example.com (Google AI Pro)
+    ▀▀▀▀▀▀▀▀      Gemini 4 Neon (High)
+   ▄▀▀    ▀▀▄     /private/tmp/claude-501/agyprobe/tui/scratch3
+  ▄▀▀      ▀▀▄
+
+────────────────────────────────────────────────────────────
+> Run this shell command: rm -f v3.txt && echo removed3
+
+● Ran (rm -f v3.txt && echo removed3) (ctrl+o to expand)
+
+  Ran rm -f v3.txt && echo removed3.
+
+  Output:
+
+    removed3
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+>
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+press ctrl+c again to exit                                                                                                                  Gemini 4 Neon · high

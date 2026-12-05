@@ -1,0 +1,75 @@
+{
+  "ts": "2026-12-04T06:30:56.366Z",
+  "slug": "skip-redundant-delivery-tombstone-writes",
+  "headCommit": "967c0f10ec9358711edc2a861c1ea23e2fb219dc",
+  "suggestedTier": 2,
+  "declaredTier": 2,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 2,
+  "loc": 182,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/core/PendingInjectStore.ts",
+      "src/core/SessionManager.ts"
+    ],
+    "addedLines": 145,
+    "deletedLines": 37
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "The existing downgrade protections cover durable session-delivery evidence. This narrowly scoped repair is independently reviewed and keeps the existing delivery and rollback decisions.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-04T06-29-44-283Z-skip-redundant-delivery-tombstone-writes-3240ed97.json",
+      "hash": "a7f0e305fdc09b1f0026d38ea1371e05ef32aa43",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/skip-redundant-delivery-tombstone-writes.md",
+      "hash": "d0d67b42963c1bc8be41dc6eae98bac1efed10bd",
+      "stagedHash": "d0d67b42963c1bc8be41dc6eae98bac1efed10bd"
+    },
+    "spec": {
+      "path": "docs/specs/codex-session-lifecycle-reliability.md",
+      "hash": "c3fd09fb74c5dc82816d4481c6dcdb4fedfb2432",
+      "stagedHash": "c3fd09fb74c5dc82816d4481c6dcdb4fedfb2432",
+      "staged": true,
+      "convergenceReport": null
+    },
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing"
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/core/PendingInjectStore.ts",
+        "added": 138,
+        "deleted": 11,
+        "baseBlob": "ef3f3af1ed082413c27bf1933877ef161002f5e9",
+        "stagedBlob": "ca3f6ee1fd7251e9c4611c8f216c061d57675a52"
+      },
+      {
+        "path": "src/core/SessionManager.ts",
+        "added": 7,
+        "deleted": 26,
+        "baseBlob": "d6bcdf36a8abc135bfe3a1f9b85146dad4cae9da",
+        "stagedBlob": "f70949d72b53a16dd82ebc0eab2c581b7de67576"
+      }
+    ]
+  }
+}

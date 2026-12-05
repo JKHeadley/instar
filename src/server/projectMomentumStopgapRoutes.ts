@@ -80,18 +80,19 @@ export function mountProjectMomentumStopgapRoutes(router: Router, d: StopgapRout
     // §4.2, before the readiness and union gate: the stopgap wakes directly on a 503, so a paused project must be
     // answered owner-paused even while the union is incomplete or Momentum isn't running here. Unreadable = paused.
     if (d.isOwnerPaused) { let paused = true; try { paused = d.isOwnerPaused(key); } catch { paused = true; } if (paused) { res.status(409).json({ error: 'owner-paused' }); return; } }
-    const read = gate(req, res); if (!read) return;
+    if (!d.ready()) { res.status(409).json({ error: 'momentum-evidence-unknown' }); return; }
     const body = (req.body ?? {}) as { idleStartMs?: unknown; alreadyWoken?: unknown };
     let turnState: 'running' | 'idle' | 'unknown' = 'unknown';
     try { turnState = await d.turnState(key); } catch { turnState = 'unknown'; } // unreadable: never open an episode on it
     const fresh = d.readUnion(); // re-read after the async probe
-    if (!fresh.complete) { res.status(503).json({ error: 'momentum-union-incomplete' }); return; }
+    if (!fresh.complete) { res.status(409).json({ error: 'momentum-evidence-unknown' }); return; }
     const plan = planWakeRequest(fresh.entries, key, { idleStartMs: body.idleStartMs, alreadyWoken: body.alreadyWoken }, { now: now(), intervalMs: d.intervalMs, turnState });
     if (plan.action === 'refused') { res.status(plan.reason === 'bad-request' ? 400 : 409).json({ error: plan.reason }); return; }
     const out = d.apply(key, plan);
     // Momentum has sent this episode's wake, or is sending it now: the stopgap must not wake it directly too.
     if (out.outcome === 'already-sent') { res.status(409).json({ error: 'already-sent', episodeKey: plan.episode.episodeKey }); return; }
     // Paused by the owner: nobody wakes it, the stopgap included.
+    if (out.outcome === 'unknown' || out.outcome === 'union-incomplete') { res.status(409).json({ error: 'momentum-evidence-unknown' }); return; }
     if (out.outcome === 'owner-paused') { res.status(409).json({ error: 'owner-paused' }); return; }
     if (out.outcome === 'attempts-spent') { res.status(409).json({ error: 'attempts-spent', episodeKey: plan.episode.episodeKey }); return; }
     if (out.outcome !== 'emitted' && out.outcome !== 'noop') { res.status(503).json({ error: 'not-recorded', outcome: out.outcome }); return; }

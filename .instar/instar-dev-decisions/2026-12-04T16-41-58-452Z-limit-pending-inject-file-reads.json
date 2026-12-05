@@ -1,0 +1,82 @@
+{
+  "ts": "2026-12-04T16:41:58.452Z",
+  "slug": "limit-pending-inject-file-reads",
+  "headCommit": "75609dcd76d7ee8a05e8a37b852fde3f361a885f",
+  "suggestedTier": 2,
+  "declaredTier": 2,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 2,
+  "loc": 129,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/core/PendingInjectStore.ts",
+      "src/monitoring/compactionFallbackStore.ts"
+    ],
+    "addedLines": 86,
+    "deletedLines": 43
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "This is a reversible correction near the durable delivery and downgrade integrity floor, with exact independent review and focused proofs.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-04T16-38-15-510Z-limit-pending-inject-file-reads-d8e44153.json",
+      "hash": "c313a84aa4d988b2115b1c7bd53ae155018c35d9",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/limit-pending-inject-file-reads.md",
+      "hash": "075da39f88530191c85affc32a80d77e7e0688be",
+      "stagedHash": "075da39f88530191c85affc32a80d77e7e0688be"
+    },
+    "spec": {
+      "path": "docs/specs/codex-session-lifecycle-reliability.md",
+      "hash": "22ae61ab71b204fd725de1c7fcf57e49c1c5837e",
+      "stagedHash": "22ae61ab71b204fd725de1c7fcf57e49c1c5837e",
+      "staged": true,
+      "convergenceReport": {
+        "path": "docs/specs/reports/codex-session-lifecycle-reliability-convergence.md",
+        "stagedHash": "8a0b0636569e05067029e25e2ba34e377d95c62c"
+      }
+    },
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "Second-pass review": {
+        "present": true,
+        "chars": 171
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/core/PendingInjectStore.ts",
+        "added": 85,
+        "deleted": 40,
+        "baseBlob": "784d5916e3d10cc2227e00e0a16b24ac36bad80f",
+        "stagedBlob": "5edc5d2c26afd14f1c9174bda6f1aa5ca5395b2a"
+      },
+      {
+        "path": "src/monitoring/compactionFallbackStore.ts",
+        "added": 1,
+        "deleted": 3,
+        "baseBlob": "aeb72fbe1a512b3694b7f6a51e0c74eb30e3b814",
+        "stagedBlob": "c268b43d218200460708da8def16c712a678482a"
+      }
+    ]
+  }
+}

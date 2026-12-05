@@ -26,6 +26,8 @@ useDefault = true
 description = "exact fixture and placeholder values only; see the header"
 regexTarget = "secret"
 regexes = [
+  "^-----BEGIN RSA PRIVATE KEY-----\\\\nMIIEowIBAAKCAQEA' \\+ 'B'\\.repeat\\(40\\);\\n    const s = stopCheckState\\(\\{ stopReason: 'ok', recentTurns: \\[\\{ source: 'agent', text: clipped \\}\\] \\}\\);\\n    expect\\(s\\)\\.toContain\\('context before'\\);\\n    expect\\(s\\)\\.not\\.toContain\\('MIIEowIBAAKCAQEA'\\);\\n    expect\\(s\\)\\.not\\.toContain\\('BEGIN RSA PRIVATE KEY'\\);\\n  \\}\\);\\n\\n  it\\('scrubs each field before cutting it, so a cut cannot leave a secret fragment', \\(\\) => \\{\\n    const pem = '-----BEGIN PRIVATE KEY-----$",
+  "^-----BEGIN PRIVATE KEY-----\\\\n' \\+ 'MIIEvQIBADANBgkqhkiG9w0BAQEFAASC'\\.repeat\\(100\\) \\+ '\\\\n-----END PRIVATE KEY-----$",
   "^9261e7d79b44c8195c1cada2b453e55b00aeb81e907a6664974b4d7776172ab3$",
   "^da0e79933b9ed51798a3ae27893d3c5fa4a201126cef75586296df9b4d2c62a0$",
   "^-----BEGIN OPENSSH PRIVATE KEY-----\\\\nb3BlbnNzaC1\\.\\.\\.',\\n        defaultContext,\\n      \\);\\n      expect\\(result\\.classification\\)\\.toBe\\('blocked'\\);\\n    \\}\\);\\n\\n    it\\('detects generic private keys', async \\(\\) => \\{\\n      const classifier = createClassifier\\(\\);\\n      const result = await classifier\\.classify\\(\\n        '-----BEGIN PRIVATE KEY-----$",

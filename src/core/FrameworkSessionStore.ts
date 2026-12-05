@@ -21,9 +21,10 @@
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
+import { ANTIGRAVITY_CLI_FRAMEWORK, type AntigravityCliFramework } from './frameworkFacts.js';
 import { findGeminiSessionFileSync } from '../providers/adapters/gemini-cli/observability/sessionPaths.js';
 
-export type SessionFramework = 'claude-code' | 'codex-cli' | 'gemini-cli' | 'pi-cli' | 'grok-build';
+export type SessionFramework = 'claude-code' | 'codex-cli' | 'gemini-cli' | 'pi-cli' | 'grok-build' | AntigravityCliFramework;
 
 export interface ResolveTranscriptOptions {
   framework: SessionFramework;
@@ -151,6 +152,11 @@ export function resolveFrameworkTranscriptPath(opts: ResolveTranscriptOptions): 
     // no mapped layout means no transcript evidence, not another framework's
     // file. A pi-native location is the same open follow-up as grok's.
     case 'pi-cli':
+      return '';
+    // antigravity-cli: same honest answer as grok/pi until the agy-native
+    // conversation store layout (under HOME/.gemini/antigravity-cli) is mapped
+    // by the interactive-session probe — never another framework's file.
+    case ANTIGRAVITY_CLI_FRAMEWORK:
       return '';
     case 'claude-code':
       return claudeTranscriptPath(opts);

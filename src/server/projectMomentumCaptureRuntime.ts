@@ -15,6 +15,7 @@
  * Codex sessions report no Stop hook to the server: their turn ends come from the rollout's `task_complete`
  * records (projectMomentumCodexCapture.ts), into the same queue.
  */
+import type { LinkedProgressScope } from '../core/ChiefOfStaffStore.js';
 import path from 'node:path';
 import { MomentumTurnEndQueue } from '../core/MomentumTurnEndQueue.js';
 import { MomentumCaptureService, MomentumWakeService, latestFreshness, authorToken, type CaptureRecord } from '../core/MomentumCaptureService.js';
@@ -44,7 +45,7 @@ export interface CaptureRuntimeDeps {
   readers: Partial<Record<string, (ref: string) => Promise<SourceReading>>>;
   scrub: (text: string) => { text: string; error?: unknown; truncated?: unknown };
   checkpointRef: (claudeSessionId: string | null) => Record<string, unknown> | null;
-  cosClaim: ((input: { conversationKey: string; action: 'restart-inject'; payload: { text: string } }) => Promise<{ outcome: string; reason?: string; result?: unknown }>) | null;
+  cosClaim: ((input: { conversationKey: string; action: 'restart-inject'; payload: { text: string }; beforeEffect?: (intentKey?: string) => boolean }) => Promise<{ outcome: string; reason?: string; result?: unknown }>) | null;
   isOwnerPaused: (conversationKey: string) => boolean;
   isParked: (conversationKey: string) => boolean;
   nextActionAllowedAt?: (conversationKey: string) => number | null;
@@ -52,6 +53,11 @@ export interface CaptureRuntimeDeps {
   machineId?: string;
   /** Codex turn-end capture (CMT-2416): the newest rollout bound for a conversation since a session start. */
   latestRolloutPath?: (conversationId: string, sinceMs: number, tmuxSession?: string) => string | null;
+  /** s12 §7: write a linked change into the Chief of Staff journal (ChiefOfStaffLoop.recordLinkedProgress). */
+  linkedProgressAttempt?: (conversationKey: string, excludeIntentKey?: string) => LinkedProgressScope | null;
+  recordLinkedProgress?: (conversationKey: string, change: { changeKey: string; firstObservedAt: string; attemptKey: string | null }, scopeKey: string) => { outcome: string };
+  /** s12 §6: the project's Chief of Staff progress evidence (ChiefOfStaffLoop.progressActivity), null when unreadable. */
+  cosActivity?: (conversationKey: string) => Array<{ at: number; ids: string[]; truncated: boolean }> | null;
 }
 
 /**
@@ -102,10 +108,14 @@ export function buildCaptureRuntime(d: CaptureRuntimeDeps): { capture: MomentumC
     scrub: d.scrub,
     ownLogins: d.ownLogins,
     checkpointRef: d.checkpointRef,
+    linkedProgressAttempt: d.linkedProgressAttempt,
+    recordLinkedProgress: d.recordLinkedProgress,
+    cosActivity: d.cosActivity,
     onSkipped: (e, n) => report('turn-end skipped', `a turn end for ${e.conversationKey} could not be recorded after ${n} tries`, 'This project is assessed at its next turn end or re-assessment instead.'),
     intervalMs: d.intervalMs,
   }, queue);
   const wake = new MomentumWakeService({
+    linkedProgressAttempt: d.linkedProgressAttempt,
     sessionWorking: d.sessionWorkState ? async (key: string) => {
       const m = /^telegram:(\d+)$/.exec(key);
       const s = m ? d.runningSessions().find((x) => x.telegramTopicId === Number(m[1])) : undefined;
@@ -158,6 +168,7 @@ export function buildCaptureRuntime(d: CaptureRuntimeDeps): { capture: MomentumC
    */
   const applyWakeRequest = (key: string, plan: WakeRequestPlan): { outcome: string } => {
     if (plan.action === 'refused') return { outcome: 'refused' };
+    if (!d.linkedProgressAttempt?.(key)) return { outcome: 'unknown' };
     const r = d.union();
     if (!r.complete) return { outcome: 'union-incomplete' };
     // §4.2: an owner-paused project gets no stop-record and no wake from this route either (unreadable = paused).

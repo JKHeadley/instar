@@ -273,3 +273,19 @@ describe('server-boot wiring: Topic Profile orchestrator + carrier (TOPIC-PROFIL
     });
   });
 });
+
+describe('server boot wires remote token binding checks without materializing identity', () => {
+  const src = fs.readFileSync(path.join(process.cwd(), 'src/commands/server.ts'), 'utf8');
+  it('connects the real local store, scope, registered peer keys and signed transport', () => {
+    const start = src.indexOf('remoteTokenOperatorBound: (topicKey) => remoteProfileTokenOperatorBound(');
+    expect(start).toBeGreaterThan(0);
+    const block = src.slice(start, src.indexOf('// session-swap-any-conversation §3.4', start));
+    expect(block).toContain('_agentServerRef?.getTopicOperatorStore()');
+    expect(block).toContain('telegram?.getTopicAddress(Number(key))');
+    expect(block).toContain('manager.loadRegistry().machines[machineId]');
+    expect(block).toContain("entry?.status === 'active' && !entry.revokedAt");
+    expect(block).toContain('_meshSignedRead(machineId, command, timeoutMs)');
+    expect(src).toContain("'topic-profile-token-check': (cmd, sender) => createProfileTokenCheckHandler({");
+    expect(src).toContain('sign: canonical => signEd25519(canonical, meshIdMgr.loadSigningKey())');
+  });
+});

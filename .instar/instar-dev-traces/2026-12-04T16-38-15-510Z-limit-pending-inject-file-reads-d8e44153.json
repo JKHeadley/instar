@@ -1,0 +1,32 @@
+{
+  "version": 3,
+  "slug": "limit-pending-inject-file-reads",
+  "sessionId": "unknown",
+  "timestamp": "2026-12-04T16:38:15.510Z",
+  "artifactPath": "upgrades/side-effects/limit-pending-inject-file-reads.md",
+  "artifactSha256": "7f80a8a78d3a8c719c06377cdf665b82be05f91418c2973f41c22608f171e8b3",
+  "specPath": "docs/specs/codex-session-lifecycle-reliability.md",
+  "coveredFiles": [
+    "docs/specs/codex-session-lifecycle-reliability.eli16.md",
+    "docs/specs/codex-session-lifecycle-reliability.md",
+    "docs/specs/reports/codex-session-lifecycle-reliability-convergence.md",
+    "src/core/PendingInjectStore.ts",
+    "src/monitoring/compactionFallbackStore.ts",
+    "tests/integration/compaction-idle-gated-fallback-wiring.test.ts",
+    "tests/unit/pending-inject-store.test.ts",
+    "upgrades/next/limit-pending-inject-file-reads.md",
+    "upgrades/side-effects/limit-pending-inject-file-reads.md"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "This is a reversible correction near the durable delivery and downgrade integrity floor, with exact independent review and focused proofs.",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "toolchain": {
+    "buildSkill": {
+      "name": "instar-dev",
+      "version": "370389ce13f1",
+      "verified": true
+    }
+  }
+}
