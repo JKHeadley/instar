@@ -23,12 +23,12 @@ afterEach(() => { for (const d of tmp.splice(0)) SafeFsExecutor.safeRmSync(d, { 
 const OWN = 'telegram:7';
 const SHARED = 'telegram:500';
 
-function app(config: unknown, session?: { placeKey: string; kind: string }, ownerOnlyRefs: string[] = [OWN]) {
+function app(config: unknown, session?: { placeKey: string; kind: string }, ownerOnlyRefs: string[] = [OWN], teamOver: Partial<TeamView> = {}) {
   const kp = generateSigningKeyPair();
   const signer: MachineSigner = { machineId: () => 'A', signerKeyHash: () => signerKeyHashOf(kp.publicKey), sign: (p) => ({ machineId: 'A', signerKeyHash: signerKeyHashOf(kp.publicKey), sig: edSign(p, kp.privateKey) }) };
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'docroutes-')); tmp.push(dir);
   const store = new DocumentStore(dir, { signer, keyLookup: () => ({ status: 'ok', publicKeyPem: kp.publicKey }), standing: () => 'ok' });
-  const team: TeamView = { personMay: () => false, ownerOnly: (ref) => ownerOnlyRefs.includes(ref), sessionInPlace: (k, ref) => placeMatches(ref, k), teamRefusal: () => null, sendReachesOwner: () => false };
+  const team: TeamView = { personMay: () => false, ownerOnly: (ref) => ownerOnlyRefs.includes(ref), sessionInPlace: (k, ref) => placeMatches(ref, k), teamRefusal: () => null, sendReachesOwner: () => false, ...teamOver };
   const service = new DocumentService(store, team);
   const deps: DocumentRouteDeps = {
     config: () => config, service: () => service, store: () => store, teamVector: () => ({}),
@@ -66,6 +66,19 @@ describe('documents routes', () => {
     expect(r.body.error).toBe('primary-wider-than-caller');
   });
 
+  it('refuses a conversation whose audience cannot be confirmed, and leaves no document (CMT-2752)', async () => {
+    const DARK = 'telegram:600';
+    const audience = (ref: string) => (ref === DARK ? 'unknown' as const : ref === OWN ? 'owner-only' as const : 'shared' as const);
+    const on = app({ developmentAgent: true }, undefined, [OWN], { ownerOnly: (ref) => audience(ref) === 'owner-only', audience });
+    const r = await request(on.a).post('/docs').send({ title: 'x', markdown: 'y', primary: DARK });
+    expect(r.status).toBe(409);
+    expect(r.body.error).toBe('audience-unknown');
+    expect(r.body.detail).toMatch(/cannot confirm who can read/);
+    expect((await request(on.a).get(`/docs?conversation=${DARK}`)).body.documents ?? []).toHaveLength(0);
+    // The owner's own conversation, proven owner-only, still takes the document.
+    expect((await request(on.a).post('/docs').send({ title: 'ok', markdown: '# ok\n' })).status).toBe(201);
+  });
+
   it('a confined session works only in its own place, and owner-reach sees metadata only', async () => {
     const confined = app({ developmentAgent: true }, { placeKey: 'telegram:topic:500', kind: 'place' });
     const created = await request(confined.a).post('/docs').send({ title: 'Team plan', markdown: '# Team\n', primary: SHARED });
@@ -95,6 +108,15 @@ describe('documents routes', () => {
     // An explicit primary still wins.
     const named = await request(asker.a).post('/docs').send({ title: 'Named', markdown: '# n\n', primary: OWN });
     expect(asker.service.facts(named.body.id)?.primary).toBe(OWN);
+  });
+
+  it('an owner-reach session in a conversation whose audience cannot be confirmed keeps the owner default (CMT-2752)', async () => {
+    // ownerOnly alone would say yes; the explicit audience says unknown, and unknown is never owner-only.
+    const audience = (ref: string) => (ref === 'telegram:42' ? 'unknown' as const : ref === OWN ? 'owner-only' as const : 'shared' as const);
+    const dark = app({ developmentAgent: true }, { placeKey: 'telegram:topic:42', kind: 'owner' }, [OWN, 'telegram:42'], { audience });
+    const made = await request(dark.a).post('/docs').send({ title: 'Decision', markdown: '# d\n', decision: { question: 'Ship it?' } });
+    expect(made.status).toBe(201);
+    expect(dark.service.facts(made.body.id)?.primary).toBe(OWN);
   });
 
   it('an owner-reach session in a shared conversation keeps the owner default: its documents never land in the shared one', async () => {

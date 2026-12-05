@@ -261,7 +261,7 @@ import { setDocumentScopedSend, deviceRouteTakesBody } from './mobilePairingRout
 import { DocumentPuller, applySyncPage, buildSyncPage } from '../documents/sync.js';
 import { DocumentStore } from '../documents/store.js';
 import { DocumentService } from '../documents/service.js';
-import { standingCheck, teamStateAt, teamView, type TeamDeps } from '../documents/teamAdapter.js';
+import { resolveAudience, standingCheck, teamStateAt, teamView, type Audience, type AudienceFacts, type TeamDeps } from '../documents/teamAdapter.js';
 import { tierOfRole } from '../permissions/TeamAccess.js';
 import { createQueuePaceRoutes } from './queuePaceRoutes.js';
 import { createQuotaPacingRoutes } from './quotaPacingRoutes.js';
@@ -11477,6 +11477,7 @@ export class AgentServer {
   private documentTeamDeps(): TeamDeps {
     const teamRef = (ref: string): string => (ref.startsWith('app:') ? ref.slice(4) : ref);
     const svc = () => this.mobilePairing;
+    const audience = (ref: string): Audience => resolveAudience(this.documentAudienceFacts(ref));
     return {
       rows: () => svc()?.teamLog()?.allRows() ?? null,
       verify: (row) => {
@@ -11500,17 +11501,49 @@ export class AgentServer {
         const own = p.appConversationOwner?.(teamRef(ref));
         return !!own && own.userId === personKey;
       },
-      ownerOnly: (ref) => {
-        const p = svc();
-        if (!p || !p.teamOn()) return true;
-        const log = p.teamLog();
-        if (!log) return true;
-        if (log.ownerOf(teamRef(ref))) return false;
-        if (log.isConfined(teamRef(ref))) return false;
-        const own = p.appConversationOwner?.(teamRef(ref));
-        return !own;
-      },
+      // Owner-only only on proof (CMT-2752): a missing, unhealthy, gapped or unreadable team log while the
+      // team is in use answers 'unknown', which every documents decision treats as not owner-only.
+      ownerOnly: (ref) => audience(ref) === 'owner-only',
+      audience: (ref) => audience(ref),
     };
+  }
+
+  /** The facts resolveAudience() decides a document conversation's audience from (CMT-2752). */
+  private documentAudienceFacts(ref: string): AudienceFacts {
+    const p = this.mobilePairing;
+    const r = ref.startsWith('app:') ? ref.slice(4) : ref;
+    const none: AudienceFacts = { teamOn: false, logOpen: false, health: 'absent', gaps: 0, pullerRefusing: false, ownedByPerson: false, confined: false, appOwned: false };
+    // No pairing service: no team can exist on this agent.
+    if (!p) return none;
+    let teamOn: boolean | 'error';
+    try { teamOn = p.teamOn(); } catch { teamOn = 'error'; }
+    if (teamOn === 'error') return { ...none, teamOn };
+    // The same reads whether the team is on or off: with the team off, a log that is open still holds
+    // sharing history (confined.json and the owned map survive team-off), and a gapped or unhealthy one
+    // cannot prove that history absent, so resolveAudience answers unknown for it.
+    const facts: AudienceFacts = { ...none, teamOn };
+    try {
+      const log = p.teamLog();
+      facts.appOwned = !!p.appConversationOwner?.(r);
+      facts.pullerRefusing = p.teamPuller?.refusing() === true;
+      if (!log) {
+        // No log can open: confined.json is still read on its own (it survives team-off and a lost log).
+        // null (unreadable, or missing where there are signs of team use) proves nothing: unknown.
+        const entries = new TeamConfinement(this.config.stateDir).entries();
+        facts.confined = entries === null ? null : entries.has(r);
+        return facts;
+      }
+      facts.logOpen = true;
+      facts.health = log.healthState();
+      facts.gaps = log.gaps().length;
+      facts.ownedByPerson = !!log.ownerOf(r);
+      facts.confined = log.isConfined(r);
+    } catch {
+      // @silent-fallback-ok — not a fallback to a weaker answer: a read that throws proves nothing, so the
+      // audience becomes 'unknown', which every documents decision refuses (CMT-2752).
+      return { ...facts, teamOn: 'error', logOpen: false, health: 'unreadable', confined: null };
+    }
+    return facts;
   }
 
   private openDocuments(stateDir: string): { store: DocumentStore; service: DocumentService } | null {
