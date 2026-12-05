@@ -1,3 +1,4 @@
+import { ensureUnixSocketDir } from '../../core/unixSocketPath.js';
 import net from 'node:net';
 import { chmodSync, lstatSync } from 'node:fs';
 import { SafeFsExecutor } from '../../core/SafeFsExecutor.js';
@@ -13,6 +14,7 @@ export async function listenOriginNotices(socketPath: string, notifier: Telegram
   // A hard-killed process can leave its socket pathname behind. Only an
   // explicit connection refusal permits removing it; a live or indeterminate
   // owner is never displaced and no old notice permit is transferred.
+  ensureUnixSocketDir(socketPath);
   let stale = false;
   try {
     if (!lstatSync(socketPath).isSocket()) throw new Error('origin-notice: occupied non-socket path');

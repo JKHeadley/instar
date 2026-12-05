@@ -14,6 +14,7 @@ import path from 'node:path';
 import os from 'node:os';
 import net from 'node:net';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
+import { unixSocketPath } from '../../src/core/unixSocketPath.js';
 
 // ── WakeSocketServer Tests ──────────────────────────────────────────
 
@@ -36,7 +37,7 @@ describe('WakeSocketServer', () => {
     // Wait for socket creation
     await new Promise(r => setTimeout(r, 100));
 
-    const socketPath = path.join(tmpDir, 'listener.sock');
+    const socketPath = unixSocketPath(tmpDir, 'listener.sock');
     expect(fs.existsSync(socketPath)).toBe(true);
 
     server.stop();
@@ -48,7 +49,7 @@ describe('WakeSocketServer', () => {
     server.start();
     await new Promise(r => setTimeout(r, 100));
 
-    const socketPath = path.join(tmpDir, 'listener.sock');
+    const socketPath = unixSocketPath(tmpDir, 'listener.sock');
     let wakeReceived = false;
     server.on('wake', () => { wakeReceived = true; });
 
@@ -71,7 +72,7 @@ describe('WakeSocketServer', () => {
     server.start();
     await new Promise(r => setTimeout(r, 100));
 
-    const socketPath = path.join(tmpDir, 'listener.sock');
+    const socketPath = unixSocketPath(tmpDir, 'listener.sock');
     let failoverReceived = false;
     server.on('failover-trigger', () => { failoverReceived = true; });
 
@@ -92,7 +93,7 @@ describe('WakeSocketServer', () => {
     server.start();
     await new Promise(r => setTimeout(r, 100));
 
-    const socketPath = path.join(tmpDir, 'listener.sock');
+    const socketPath = unixSocketPath(tmpDir, 'listener.sock');
     let wakeCount = 0;
     server.on('wake', () => { wakeCount++; });
 
@@ -119,7 +120,7 @@ describe('WakeSocketServer', () => {
     server.start();
     await new Promise(r => setTimeout(r, 100));
 
-    const socketPath = path.join(tmpDir, 'listener.sock');
+    const socketPath = unixSocketPath(tmpDir, 'listener.sock');
     expect(fs.existsSync(socketPath)).toBe(true);
 
     server.stop();
