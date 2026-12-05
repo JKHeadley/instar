@@ -1,0 +1,65 @@
+{
+  "ts": "2026-11-29T14:06:33.140Z",
+  "slug": "development-review-observation",
+  "headCommit": "0d33a9f0a894c6b865693115a80ced83b288eb60",
+  "suggestedTier": 1,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 1,
+  "loc": 12,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/scheduler/JobScheduler.ts"
+    ],
+    "addedLines": 12,
+    "deletedLines": 0
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Observe-only signal for one shipped job behind a disabled setting; ledger attribution now gated per job so nothing changes while the setting is off; a revert undoes it",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-11-29T14-04-33-216Z-development-review-observation-3eb1e162.json",
+      "hash": "24ca9b6ba1174f29b2888db04986fb8b897b62af",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/development-review-observation.md",
+      "hash": "584b3de010f1a232786d9536d23010f66ff22262",
+      "stagedHash": "584b3de010f1a232786d9536d23010f66ff22262"
+    },
+    "spec": null,
+    "template": "a33b7e354c2b936bb350305efddc4de1f6e1d658",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "Second-pass review": {
+        "present": true,
+        "chars": 763
+      }
+    },
+    "secondPassStatus": "required-not-concurred",
+    "perFileLines": [
+      {
+        "path": "src/scheduler/JobScheduler.ts",
+        "added": 12,
+        "deleted": 0,
+        "baseBlob": "2aeee511215e933890bd59a545a8ac2cb7d108cb",
+        "stagedBlob": "d9f6b7c44ba037e80954591b28aa22623f5045b2"
+      }
+    ]
+  }
+}
