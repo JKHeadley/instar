@@ -141,6 +141,10 @@ Reviewer confirmed: ring ordering and ageing, window-length and clock-ahead fall
 
 ---
 
+## Repair after the first hosted run (2026-12-04 20:30)
+
+Throughput's M5 replay of the exact PR head failed `tests/integration/self-action-governor-route.test.ts:131` (expected 1 would-deny, got 0). Three tests outside the original set hardcoded the old age-kill per-session ceiling of 5: that route test, `tests/unit/self-action-governor-anchor.test.ts:99` and `tests/unit/maturation-registered-features.test.ts:218`. All three now read `AGE_KILL_PER_SESSION_CEILING`; the route test also asserts the ceiling is 12 and checks the counters at the ceiling (0 would-deny) and one past it (1 would-deny). Test-only; the governor code is unchanged. A sweep for other tests reading governor counters or the age-kill class found no further hardcoded ceiling (the e2e alive test admits once; the age-kill-backoff integration test exercises the ledger, not the governor).
+
 ## Class-Closure Declaration (display-only mirror)
 
 - **`defectClass`** — `unbounded-self-action`
