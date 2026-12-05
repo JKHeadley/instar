@@ -61,6 +61,11 @@ export const MAX_READMIT_CYCLES = 8;
 /** Number of fixed buckets per sliding count window (O(buckets) memory). */
 export const WINDOW_BUCKETS = 12;
 
+/** age-kill-backoff per-session ceiling per hour: above the legitimate back-off
+ *  re-ask cadence (6/h at the 10-min default, 8/h observed across restarts) and
+ *  far below the every-tick flood (~720/h). */
+export const AGE_KILL_PER_SESSION_CEILING = 12;
+
 // ── Exempt-lane membership (FD5 / companion §9): ENUMERATED code allowlists.
 //    Adding a member requires the registry-declared `delegatedGiveUp`
 //    authority; the ratchet fixture drives that cap to trip. ────────────────
@@ -97,13 +102,20 @@ const COMMON = {
 
 export const GOVERNOR_DEFAULT_POLICIES: readonly ControllerPolicy[] = [
   {
-    // The 2026-06-05 reaper (17,503 kills/day). Registry: boundK 5 / perTarget 5.
+    // The 2026-06-05 reaper (17,503 kill REQUESTS/day: one per 5 s tick for the
+    // same kept session, ~720 an hour). The admit counts kill REQUESTS, and a
+    // session the KEEP-guard holds is legitimately re-asked once per back-off
+    // (ageKillBackoffMinutes, default 10 → 6 an hour; up to 8 an hour were
+    // observed live because a restart clears the in-memory back-off). The
+    // per-session ceiling sits above that legitimate cadence and ~60x below the
+    // flood it exists for (CMT-2541 recalibration; was 5, which would-denied
+    // every kept session from its sixth hourly re-ask).
     controllerId: 'age-kill-backoff',
     actionVerb: 'age-kill',
     direction: 'relief',
     resource: 'hardware-bound',
     failDirection: 'open-audited',
-    perTargetCountCeiling: 5,
+    perTargetCountCeiling: AGE_KILL_PER_SESSION_CEILING,
     totalCountCeiling: 60, // static floor; census-scales to max(60, 15% of live sessions)
     windowMs: 60 * 60_000,
     rateBucket: { ratePerWindow: 120, windowMs: 60 * 60_000, refill: 'window' },
