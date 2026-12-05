@@ -8276,6 +8276,10 @@ export interface MonitoringConfig {
     minDistinctDaysPreference?: number;
     /** Distinct context-reset sessions required for the preference path's second prong. */
     minDistinctSessionsPreference?: number;
+    /** Preference spread path: fewer than minSupport occurrences still cross with at least this many (default one below minSupport)… */
+    minSupportPreferenceSpread?: number;
+    /** …when they came up in at least this many distinct topics (default 2), plus the day and session prongs. */
+    minDistinctTopicsPreferenceSpread?: number;
     /**
      * Group reworded records of the same preference by meaning (Jev pair
      * question, Luna referee for unsure pairs) before the recurrence gate.

@@ -38465,6 +38465,8 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
         minDistinctDaysInfraGap: cl?.minDistinctDaysInfraGap ?? 3,
         minDistinctDaysPreference: cl?.minDistinctDaysPreference ?? 2,
         minDistinctSessionsPreference: cl?.minDistinctSessionsPreference ?? 2,
+        minSupportPreferenceSpread: cl?.minSupportPreferenceSpread,
+        minDistinctTopicsPreferenceSpread: cl?.minDistinctTopicsPreferenceSpread ?? 2,
       }, getJevCorrectionGrouper());
       // Meaning grouping (docs/specs/correction-meaning-grouping.md): judge
       // candidate pairs before the gate. Never throws; off/unavailable keeps
