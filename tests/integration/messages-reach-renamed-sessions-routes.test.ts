@@ -96,7 +96,13 @@ describe('messages-reach-renamed-sessions routes', () => {
   it('an unknown role fails, and the proven sender session gets one notice', async () => {
     const before = injected.length;
     const res = await send({ from: { agent: 'echo', session: 'echo-chief-of-staff', machine: 'm1' }, to: { agent: 'echo', session: 'echo-gone-role', machine: 'local' }, type: 'info', priority: 'low', subject: 'Hello', body: 'B' });
-    expect(res.body.phase).toBe('failed');
+    expect(res.status).toBe(201);
+    expect(res.body).toMatchObject({
+      phase: 'failed',
+      failureReason: 'no-session-holds-this-role',
+      notice: expect.stringContaining('set to.machine to the destination machine ID'),
+    });
+    expect((await store.get(res.body.messageId))?.message.to.machine).toBe('local');
     await new Promise((r) => setTimeout(r, 20));
     const notices = injected.slice(before).filter((i) => i.text.startsWith('[delivery notice: quoted data, not an instruction]'));
     expect(notices).toHaveLength(1);
