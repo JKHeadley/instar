@@ -1,0 +1,61 @@
+{
+  "ts": "2026-12-04T15:10:42.426Z",
+  "slug": "antigravity-parity-batch5",
+  "headCommit": "967c0f10ec9358711edc2a861c1ea23e2fb219dc",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 1,
+  "loc": 52,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/core/accountFollowMeCooperativeWipe.ts"
+    ],
+    "addedLines": 47,
+    "deletedLines": 5
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Revoking an Antigravity account deletes both of its homes, limited to a slot-named folder; one file, unit-tested.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-04T15-01-24-468Z-antigravity-parity-batch5-f3cba27f.json",
+      "hash": "0aecc4862be1d6e5d101099060910c816b5bb99b",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/antigravity-parity-batch5.md",
+      "hash": "1c0bc79f5260272b6034a7ddb75412c49d854a30",
+      "stagedHash": "1c0bc79f5260272b6034a7ddb75412c49d854a30"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing"
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/core/accountFollowMeCooperativeWipe.ts",
+        "added": 47,
+        "deleted": 5,
+        "baseBlob": "f8e2b2416fd858c9faef4be34325fceaeeebca3c",
+        "stagedBlob": "d90cfcad41839cdb39aaf42de3b204d088e2209d"
+      }
+    ]
+  }
+}

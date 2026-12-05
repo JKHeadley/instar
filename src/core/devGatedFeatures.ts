@@ -826,6 +826,12 @@ export const DEV_GATED_FEATURES: DevGatedFeature[] = [
     justification: 'Shadow changes no PromptGate verdict, relay, or auto-approval: the incumbent call starts first, PromptGate acts only on its response, and the Jev comparison is never awaited by detection. Missing Jev key, uncertain answer, oversize or unscrubbable context, model mismatch, timeout and provenance write failure are all recorded and ignored; the feature works with one provider. Jev receives only the bounded secret-scrubbed 20-line tail, the model is pinned, the stage is clamped to shadow in code, and the kill switch is read live.',
   },
   {
+    name: 'jevFirstStopCheck',
+    configPath: 'intelligence.jevFirstStopCheck.enabled',
+    description: 'Shared Jev-first path for the stop check (UnjustifiedStopGate), asked as a choice question (finished / waiting on another / blocked by an error / could continue / unclear): shadow only — Jev is asked beside the incumbent and the scrubbed stop reason and recent turns are logged for independent grading; the incumbent decides every stop (CMT-2538).',
+    justification: 'Shadow changes no stop decision, reminder, continue count or notice: the route starts the incumbent first, answers from the incumbent\'s own promise and never awaits the Jev comparison. Missing Jev key, uncertain or invalid answer, oversize or unscrubbable context, model mismatch, timeout and provenance write failure are recorded and ignored; the feature works with one provider. Jev receives only the route\'s bounded, secret-scrubbed stop reason and turns, the model is pinned, the stage is clamped to shadow in code, and the kill switch is read live.',
+  },
+  {
     name: 'jevSignalLive',
     configPath: 'intelligence.jevSignalLive.enabled',
     description: 'Jev as a live advisory input to the tone gate\'s B1–B7 artefact signals (jev-signal-live.md): confident Jev answers decide a kind, unsure/missing answers and every failure fall back to the deterministic detectors.',
@@ -997,6 +1003,12 @@ export const DEV_GATED_FEATURES: DevGatedFeature[] = [
     configPath: 'threadline.relayUnknownSenderTrust.enabled',
     description: 'Relay unknown-sender trust: a relay message from a sender whose keys this agent does not hold is judged at the trust level the trust manager holds for its fingerprint, with the relay gate\'s operation table, instead of being passed as verified; a new fingerprint profile is no longer created at verified.',
     justification: 'Ships dryRun:true: a dev agent resolves and LOGS would-refuse verdicts and counts them on the authed /health, and delivers every message exactly as today (the legacy verified profile is still created). Refusing and the untrusted profile default need a deliberate dryRun:false. Reads in-memory trust profiles only: no new writes, no LLM, no spend, no outbound messages.',
+  },
+  {
+    name: 'pinBudgetPoolWide',
+    configPath: 'security.pinBudget.poolWide',
+    description: 'SEC-170: the agent\'s unknown-browser PIN budget (20 wrong guesses per 5 minutes) is divided into fixed per-machine shares that sum to 20, each counted on its own machine, so knowing every address no longer multiplies the guesses. Part 1 of 2: shares only go down on their own; raising one after a machine is retired, and the share a pairing machine hands a newcomer, arrive with the agreement protocol in part 2.',
+    justification: 'Tightens an existing limit only: it can refuse a new browser sooner on one machine, never admit more. The owner\'s ways in (a browser that unlocked before, the phone, the machine itself) never depend on this budget. One small local file per machine, no network calls on the PIN path, no LLM, no spend, no outbound messages.',
   },
   {
     name: 'credentialScrub',

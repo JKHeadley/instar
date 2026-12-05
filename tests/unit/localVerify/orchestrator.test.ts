@@ -21,6 +21,7 @@ import {
   type OrchestratorSeams, type VerifyRunInput, type VerifyRunResult, type GitResult, type ExecResult,
 } from '../../../src/localVerify/orchestrator.js';
 import { parseVitestJson } from '../../../src/localVerify/laneReport.js';
+import { realGit } from '../../../src/localVerify/orchestratorSeams.js';
 import { BORROWED_CANARY, BORROWED_CANARY_FILES } from '../../../src/localVerify/borrowedCanary.js';
 import { LOCAL_VERIFY_DEADLINES, LOCAL_VERIFY_LIMITS } from '../../../src/localVerify/policy.js';
 
@@ -128,6 +129,8 @@ interface FakeOpts {
   preflightRunDurationMs?: number;
   /** Answer some git calls differently (null: the default answer). */
   gitOverride?: (args: string[]) => GitResult | null;
+  /** Extra files present in the run worktree (relative path → text), e.g. tests/rule-tests.json. */
+  runFiles?: Record<string, string>;
 }
 
 function fake(o: FakeOpts = {}) {
@@ -145,6 +148,7 @@ function fake(o: FakeOpts = {}) {
   const shardLists: Array<{ lane: string; files: string[] }> = [];
 
   files.set(path.join(P.runDir, 'package.json'), PKG);
+  for (const [rel, text] of Object.entries(o.runFiles ?? {})) files.set(path.join(P.runDir, rel), text);
   const shows: Record<string, string> = o.shows ?? {
     [`${HEAD}:package.json`]: PKG,
     [`${HEAD}:tests/unit/a.test.ts`]: UNIT_SRC,
@@ -198,6 +202,9 @@ function fake(o: FakeOpts = {}) {
       return gitImpl(args);
     },
     async exec(command, args, opts) {
+      if (command === 'npm' && opts.cwd !== P.runDir && !o.universe) {
+        return { status: 1, signal: null, stdout: '', stderr: 'no fixture base install', deadlineKilled: false, pid: null };
+      }
       execCalls.push({ command, args, env: opts.env, deadlineMs: opts.deadlineMs });
       opts.onPid?.(++pid);
       if (o.universe && command === process.execPath && String(args[0]).endsWith('vite-node.mjs')) {
@@ -206,7 +213,6 @@ function fake(o: FakeOpts = {}) {
           ? { status: 1, signal: null, stdout: '', stderr: 'loader failed', deadlineKilled: false, pid }
           : { status: 0, signal: null, stdout: `noise\n${JSON.stringify(side)}\n`, stderr: '', deadlineKilled: false, pid };
       }
-      if (o.universe && command === 'tar') return { status: 0, signal: null, stdout: '', stderr: '', deadlineKilled: false, pid };
       if (args.includes('vitest.push.config.ts')) {
         const out = args.find((a) => a.startsWith('--json=') || a.startsWith('--outputFile.json='))!.split('=')[1];
         const selected = 'tests/unit/a.test.ts';
@@ -539,6 +545,80 @@ describe('runVerify — focused PR preflight', () => {
     expect(f.execCalls.filter((c) => c.args.includes('vitest.push.config.ts'))).toHaveLength(0);
     expect(f.execCalls.filter((c) => c.args.includes('vitest.config.ts'))).toHaveLength(1);
     expect(f.gitCalls.find((c) => c.args[0] === 'merge-base')?.timeoutMs).toBeLessThanOrEqual(80_000);
+  });
+});
+
+describe('runVerify — rule tests first (slice 1: observe only)', () => {
+  const RULE_LIST = JSON.stringify({ version: 1, tests: [{ file: 'tests/unit/a.test.ts', why: 'a repository rule' }] });
+  const withList = { 'tests/rule-tests.json': RULE_LIST, 'tests/unit/a.test.ts': UNIT_SRC };
+  const pushRuns = (f: ReturnType<typeof fake>) => f.execCalls.filter((c) => c.args.includes('vitest.push.config.ts'));
+  const unitLaneRuns = (f: ReturnType<typeof fake>) => f.execCalls.filter((c) => c.args.includes('vitest.config.ts'));
+
+  it('off (the default) changes nothing: no step, no field, no event', async () => {
+    for (const over of [{}, { ruleTestsFirst: 'off' as const }, { ruleTestsFirst: 'bogus' as never }]) {
+      const f = fake({ runFiles: withList });
+      const r = await runVerify(input(over), f.seams);
+      expect(r.kind === 'record' && r.record.outcome).toBe('success');
+      expect(r.kind === 'record' && 'ruleTests' in r.record).toBe(false);
+      expect(f.logs.some((l) => l.event === 'rule-tests-first')).toBe(false);
+      expect(pushRuns(f)).toHaveLength(0);
+    }
+  });
+  it('observe records a stable red and still runs every full lane, which decide the outcome', async () => {
+    const f = fake({ runFiles: withList, preflightStatuses: ['failed', 'failed'] });
+    const r = await runVerify(input({ ruleTestsFirst: 'observe' }), f.seams);
+    expect(r.kind === 'record' && r.record).toMatchObject({
+      outcome: 'success',
+      ruleTests: { mode: 'observe', enforced: false, outcome: 'red', repeatedFailedFile: 'tests/unit/a.test.ts',
+        filesRun: ['tests/unit/a.test.ts'], listLength: 1, truncated: false, listChanged: false, headSha: HEAD, baseSha: BASE },
+    });
+    expect(r.kind === 'record' && r.record.lanes.length).toBeGreaterThan(0);
+    expect(pushRuns(f)).toHaveLength(2);
+    expect(unitLaneRuns(f)).toHaveLength(1);
+    const ev = f.logs.find((l) => l.event === 'rule-tests-first');
+    expect(ev).toMatchObject({ mode: 'observe', outcome: 'red', files: ['tests/unit/a.test.ts'], headSha: HEAD, baseSha: BASE });
+    expect(typeof ev?.elapsedMs).toBe('number');
+  });
+  it('slice 1: enforce records its mode but never ends the run early', async () => {
+    const f = fake({ runFiles: withList, preflightStatuses: ['failed', 'failed'] });
+    const r = await runVerify(input({ ruleTestsFirst: 'enforce' }), f.seams);
+    expect(r.kind === 'record' && r.record).toMatchObject({ outcome: 'success', ruleTests: { mode: 'enforce', enforced: false, outcome: 'red' } });
+    expect(unitLaneRuns(f)).toHaveLength(1);
+  });
+  it('records a pass, and a missing list as a skip, with the lanes still running', async () => {
+    const pass = fake({ runFiles: withList });
+    const r1 = await runVerify(input({ ruleTestsFirst: 'observe' }), pass.seams);
+    expect(r1.kind === 'record' && r1.record).toMatchObject({ outcome: 'success', ruleTests: { outcome: 'pass', reason: 'first-run-green' } });
+    const missing = fake();
+    const r2 = await runVerify(input({ ruleTestsFirst: 'observe' }), missing.seams);
+    expect(r2.kind === 'record' && r2.record).toMatchObject({ outcome: 'success', ruleTests: { outcome: 'skip', reason: 'list-missing', filesRun: [] } });
+    expect(pushRuns(missing)).toHaveLength(0);
+    expect(unitLaneRuns(missing)).toHaveLength(1);
+  });
+  it('marks a change that edits the list', async () => {
+    const f = fake({ runFiles: withList, diff: 'M\ttests/rule-tests.json\nM\tsrc/index.ts\n' });
+    const r = await runVerify(input({ ruleTestsFirst: 'observe' }), f.seams);
+    expect(r.kind === 'record' && r.record.ruleTests).toMatchObject({ listChanged: true });
+  });
+  it('a worktree left dirty after the step is an infrastructure error before the lanes', async () => {
+    const f = fake({ runFiles: withList, porcelain: '?? tests/unit/leftover.txt\n' });
+    const r = await runVerify(input({ ruleTestsFirst: 'observe' }), f.seams);
+    expect(r.kind === 'record' && r.record).toMatchObject({ outcome: 'error', errorStep: 'rule-tests-dirty-tree', lanes: [] });
+    expect(r.kind === 'record' && 'ruleTests' in r.record).toBe(false);
+    expect(unitLaneRuns(f)).toHaveLength(0);
+  });
+  it('unconfirmed process cleanup is an infrastructure error before the lanes', async () => {
+    const f = fake({ runFiles: withList, preflightQuiescent: false });
+    const r = await runVerify(input({ ruleTestsFirst: 'observe' }), f.seams);
+    expect(r.kind === 'record' && r.record).toMatchObject({ outcome: 'error', errorStep: 'rule-tests-cleanup', lanes: [] });
+  });
+  it('a main verify never runs it, even when the setting is on', async () => {
+    const f = fake({ runFiles: withList });
+    const r = await runVerify(input({ kind: 'main', pr: 0, baseSha: HEAD, isolation: undefined, ruleTestsFirst: 'observe' }), f.seams);
+    expect(r.kind === 'record' && r.record.outcome).toBe('success');
+    expect(r.kind === 'record' && 'ruleTests' in r.record).toBe(false);
+    expect(pushRuns(f)).toHaveLength(0);
+    expect(f.logs.some((l) => l.event === 'rule-tests-first')).toBe(false);
   });
 });
 
@@ -2251,17 +2331,96 @@ describe('runVerify with a borrowed helper: the mass rule is the whole verify\'s
 describe('runVerify: the switched-off set step (fix-classification §4)', () => {
   it('records the set measured on main\'s own tree against the merge tree', async () => {
     const f = fake({ universe: { head: ['a', 'new'], main: ['a', 'gone'] } });
+    const exec = f.seams.exec;
+    const measurementSteps: string[] = [];
+    f.seams.exec = (command, args, opts) => {
+      if (command === 'npm' || command === process.execPath) {
+        const side = opts.cwd === P.runDir ? 'pr' : 'base';
+        measurementSteps.push(`${side}:${command === 'npm' ? 'install' : 'evaluate'}`);
+      }
+      return exec(command, args, opts);
+    };
     const r = await runVerify(input(), f.seams);
     expect(r.kind).toBe('record');
     if (r.kind !== 'record') return;
     expect(r.record.outcome).toBe('success');
     expect(r.record.switchedOff).toEqual({ status: 'measured', added: ['new'], left: ['gone'] });
-    // Main got its own archive, extraction and install, outside the run worktree, without the run's tools on PATH.
-    expect(f.gitCalls.some((c) => c.args[0] === 'archive')).toBe(true);
+    // Main got a detached checkout of the exact base and its own install.
+    const checkout = f.gitCalls.find(({ args }) => args[0] === 'worktree' && args[1] === 'add' && args[4] === BASE);
+    expect(checkout?.args.slice(0, 3)).toEqual(['worktree', 'add', '--detach']);
+    const baseDir = checkout!.args[3];
+    expect(measurementSteps).toEqual(['base:install', 'base:evaluate', 'pr:install', 'pr:evaluate']);
+    expect(path.dirname(baseDir)).toBe(P.runsDir);
+    expect(baseDir).not.toBe(P.runDir);
+    expect(f.gitCalls.some(({ args }) => args[0] === 'worktree' && args[1] === 'remove' && args[2] === baseDir)).toBe(true);
     const mainInstall = f.execCalls.filter((c) => c.command === 'npm');
     expect(mainInstall).toHaveLength(2);
-    expect(String(mainInstall[1].env.PATH)).not.toContain(`${P.runDir}/node_modules/.bin`);
+    expect(String(mainInstall[0].env.PATH)).not.toContain(`${P.runDir}/node_modules/.bin`);
   });
+  it.each([false, true])('cleans a real guarded base worktree after a normal or interrupted add (%s)', async (interrupted) => {
+    const home = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'lv-base-checkout-')));
+    const paths = verifyPaths(home, HEAD);
+    const source = path.join(home, 'source');
+    const fixtureCheckout = path.join(paths.runsDir, 'base-checkout');
+    const git = (...args: string[]) => execFileSync('git', args, {
+      cwd: home, encoding: 'utf-8',
+      env: { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' },
+    }).trim();
+    try {
+      fs.mkdirSync(paths.runsDir, { recursive: true });
+      git('init', '--quiet', source);
+      fs.writeFileSync(path.join(source, 'base.txt'), 'trusted base\n');
+      git('-C', source, 'add', 'base.txt');
+      git('-C', source, '-c', 'user.name=fixture', '-c', 'user.email=fixture@example.com', 'commit', '-qm', 'fixture');
+      const base = git('-C', source, 'rev-parse', 'HEAD');
+      git('clone', '--quiet', '--bare', source, paths.bare);
+      fs.writeFileSync(path.join(paths.bare, 'config'), bareConfigTemplate(source));
+      const f = fake({ universe: { head: ['head'], main: ['base'] } });
+      const fakeGit = f.seams.git;
+      let baseDir: string | undefined;
+      let actualAdd: GitResult | undefined;
+      let actualRemove: GitResult | undefined;
+      f.seams.git = async (args, opts) => {
+        const fixtureOpts = { ...opts, cwd: paths.verifyRoot, gitDir: paths.bare };
+        if (args[0] === 'worktree' && args[1] === 'add' && args[4] === BASE) {
+          baseDir = args[3];
+          actualAdd = await realGit(['worktree', 'add', '--detach', fixtureCheckout, base], fixtureOpts, paths.verifyRoot);
+          await fakeGit(args, opts);
+          // Model an interrupted add after Git created the checkout.
+          return interrupted ? { status: null, stdout: '', stderr: 'interrupted', timedOut: true } : actualAdd;
+        }
+        if (baseDir && args[0] === 'worktree' && args[1] === 'remove' && args[2] === baseDir) {
+          actualRemove = await realGit(['worktree', 'remove', fixtureCheckout], fixtureOpts, paths.verifyRoot);
+        }
+        return fakeGit(args, opts);
+      };
+      const fakeExec = f.seams.exec;
+      let measuredBase: string | undefined;
+      let basePresentAtPrInstall: boolean | undefined;
+      f.seams.exec = (command, args, opts) => {
+        if (command === process.execPath && opts.cwd === baseDir) {
+          measuredBase = git('-C', fixtureCheckout, 'rev-parse', 'HEAD');
+        }
+        if (command === 'npm' && opts.cwd === P.runDir) {
+          basePresentAtPrInstall = fs.existsSync(fixtureCheckout);
+        }
+        return fakeExec(command, args, opts);
+      };
+      const result = await runVerify(input(), f.seams);
+      expect(actualAdd).toMatchObject({ status: 0 });
+      expect(measuredBase).toBe(interrupted ? undefined : base);
+      expect(basePresentAtPrInstall).toBe(false);
+      expect(result).toMatchObject({
+        kind: 'record', record: { outcome: 'success', switchedOff: { status: interrupted ? 'unmeasurable' : 'measured' } },
+      });
+      expect(actualRemove).toMatchObject({ status: 0 });
+      expect(fs.existsSync(fixtureCheckout)).toBe(false);
+      expect(fs.existsSync(path.join(paths.bare, 'worktrees', 'base-checkout'))).toBe(false);
+    } finally {
+      SafeFsExecutor.safeRmSync(home, { recursive: true, force: true, operation: 'orchestrator.test.ts' });
+    }
+  });
+
   it('a failing evaluation is unmeasurable, re-measured once, and never changes the outcome', async () => {
     const f = fake({ universe: { head: 'fail', main: ['a'] } });
     const r = await runVerify(input(), f.seams);
@@ -2269,20 +2428,45 @@ describe('runVerify: the switched-off set step (fix-classification §4)', () => 
     if (r.kind !== 'record') return;
     expect(r.record.outcome).toBe('success');
     expect(r.record.switchedOff).toEqual({ status: 'unmeasurable', added: [], left: [] });
-    expect(f.execCalls.filter((c) => c.command === process.execPath)).toHaveLength(2);
+    expect(f.execCalls.filter((c) => c.command === process.execPath)).toHaveLength(3);
+  });
+
+  it('keeps the result unmeasurable when guarded base checkout fails, without installing in it', async () => {
+    const f = fake({
+      universe: { head: ['a'], main: ['a'] },
+      gitOverride: (args) => args[0] === 'worktree' && args[1] === 'add' && args[4] === BASE
+        ? { status: 1, stdout: '', stderr: 'checkout refused', timedOut: false }
+        : null,
+    });
+    const r = await runVerify(input(), f.seams);
+    expect(r.kind).toBe('record');
+    if (r.kind !== 'record') return;
+    expect(r.record.switchedOff).toEqual({ status: 'unmeasurable', added: [], left: [] });
+    expect(f.execCalls.filter((c) => c.command === 'npm')).toHaveLength(1);
+    const baseDir = f.gitCalls.find(({ args }) => args[0] === 'worktree' && args[1] === 'add' && args[4] === BASE)!.args[3];
+    expect(f.gitCalls.some(({ args }) => args[0] === 'worktree' && args[1] === 'remove' && args[2] === baseDir)).toBe(true);
+    expect(f.dirs.has(baseDir)).toBe(false);
   });
 });
 
 describe('runVerify: the switched-off step respects the run (second pass, finding 5)', () => {
-  it('a failing main evaluation is re-measured once without a second extract or install', async () => {
+  it('a failing main evaluation is re-measured once without a second checkout or install', async () => {
     const f = fake({ universe: { head: ['a'], main: 'fail' } });
+    let prInstallStarted = false;
+    const exec = f.seams.exec;
+    f.seams.exec = (command, args, opts) => {
+      if (command === 'npm' && opts.cwd === P.runDir) prInstallStarted = true;
+      if (command === process.execPath && opts.cwd !== P.runDir) expect(prInstallStarted).toBe(false);
+      return exec(command, args, opts);
+    };
     const r = await runVerify(input(), f.seams);
+    expect(prInstallStarted).toBe(true);
     expect(r.kind).toBe('record');
     if (r.kind !== 'record') return;
     expect(r.record.switchedOff?.status).toBe('unmeasurable');
     expect(r.record.outcome).toBe('success');
-    expect(f.gitCalls.filter((c) => c.args[0] === 'archive')).toHaveLength(1);
-    expect(f.execCalls.filter((c) => c.command === 'npm')).toHaveLength(2); // the run's install and main's, once
-    expect(f.execCalls.filter((c) => c.command === process.execPath)).toHaveLength(3); // head once, main twice
+    expect(f.gitCalls.filter(({ args }) => args[0] === 'worktree' && args[1] === 'add' && args[4] === BASE)).toHaveLength(1);
+    expect(f.execCalls.filter((c) => c.command === 'npm')).toHaveLength(2); // main's install and the run's, once
+    expect(f.execCalls.filter((c) => c.command === process.execPath)).toHaveLength(2); // main twice, without evaluating the head
   });
 });

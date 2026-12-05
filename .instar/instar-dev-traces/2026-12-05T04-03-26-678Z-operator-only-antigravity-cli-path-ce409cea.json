@@ -1,0 +1,25 @@
+{
+  "version": 2,
+  "slug": "operator-only-antigravity-cli-path",
+  "sessionId": "unknown",
+  "timestamp": "2026-12-05T04:03:26.678Z",
+  "artifactPath": "upgrades/side-effects/operator-only-antigravity-cli-path.md",
+  "artifactSha256": "9393156389881fa949ba8388915ae335ff57128edb6a9b707412f60ceeae9968",
+  "coveredFiles": [
+    "src/server/routes.ts",
+    "tests/integration/config-patch-session-lever-fence.test.ts",
+    "tests/unit/session-executable-lever-fence.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Adds one alternate spelling of the Antigravity program setting to the list of session settings the settings API refuses, so it is file-only like its main spelling, plus a class test that every program, folder or address setting the config loader reads under sessions is fenced or exempt with a reason.",
+  "eli16Path": "docs/specs/operator-only-antigravity-cli-path.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/operator-only-antigravity-cli-path.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No self-triggered action: one name joins a settings fence list and two tests are added; nothing restarts, retries, spawns or notifies on its own."
+  }
+}

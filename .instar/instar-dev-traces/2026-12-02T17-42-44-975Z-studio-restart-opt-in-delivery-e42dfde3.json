@@ -1,0 +1,38 @@
+{
+  "version": 3,
+  "slug": "studio-restart-opt-in-delivery",
+  "sessionId": "d88ba04f-f54c-4452-a2a6-153fdb6bed33",
+  "timestamp": "2026-12-02T17:42:44.975Z",
+  "artifactPath": "upgrades/side-effects/studio-restart-opt-in-delivery.md",
+  "artifactSha256": "d6720411a0430c5c77d3b42c7ce03ee850276dd667eba7c2718c9422b78f906d",
+  "coveredFiles": [
+    "docs/specs/studio-restart-opt-in-delivery.eli16.md",
+    "src/commands/server.ts",
+    "src/data/awareness/machine-enrolment-readiness.md",
+    "tests/e2e/machine-maintenance-lifecycle.test.ts",
+    "tests/integration/machine-maintenance-route.test.ts",
+    "upgrades/next/studio-restart-opt-in-delivery.md",
+    "upgrades/side-effects/studio-restart-opt-in-delivery.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Reversible routing preference within the configured Telegram chat. Callback verification and restart authority are unchanged.",
+  "eli16Path": "docs/specs/studio-restart-opt-in-delivery.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/studio-restart-opt-in-delivery.md",
+  "secondPass": "not-required",
+  "reviewerConcurred": null,
+  "toolchain": {
+    "buildSkill": {
+      "name": "build",
+      "version": null,
+      "verified": false
+    },
+    "reviewSkills": [
+      {
+        "name": "independent",
+        "outcome": "pass",
+        "verified": false
+      }
+    ]
+  }
+}

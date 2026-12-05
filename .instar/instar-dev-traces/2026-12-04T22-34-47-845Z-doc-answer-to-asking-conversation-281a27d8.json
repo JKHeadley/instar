@@ -1,0 +1,25 @@
+{
+  "version": 2,
+  "slug": "doc-answer-to-asking-conversation",
+  "sessionId": "unknown",
+  "timestamp": "2026-12-04T22:34:47.845Z",
+  "artifactPath": "upgrades/side-effects/doc-answer-to-asking-conversation.md",
+  "artifactSha256": "37ef24532ccfa00a216fe057ed0ac03b35d549d128c1ed2977ded992e7f0afdd",
+  "coveredFiles": [
+    "src/documents/service.ts",
+    "src/server/documentRoutes.ts",
+    "tests/e2e/documents-alive.test.ts",
+    "tests/integration/documents-routes.test.ts",
+    "tests/unit/documents-decisions.test.ts",
+    "upgrades/doc-answer-to-asking-conversation.eli16.md",
+    "upgrades/next/doc-answer-to-asking-conversation.md",
+    "upgrades/side-effects/doc-answer-to-asking-conversation.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Changes only the default home conversation POST /docs gives a new document from an owner-reach session (its own owner-only conversation instead of the owner default), reusing create()'s existing owner-only check; no gate, route shape or config change; reverted by a one-line revert.",
+  "eli16Path": "upgrades/doc-answer-to-asking-conversation.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/doc-answer-to-asking-conversation.md",
+  "secondPass": "not-required",
+  "reviewerConcurred": true
+}

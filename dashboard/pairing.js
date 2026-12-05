@@ -52,9 +52,16 @@ const timeLeft = (exp, now = Date.now()) => {
   return min >= 90 ? `${Math.round(min / 60)} h left` : `${Math.max(1, min)} min left`;
 };
 
-/** Invites waiting for this operator's Finish: used, with an acceptor, undecided, not leaked. */
-export function finishPrompts(invites) {
-  return (invites || []).filter((i) => i.state === 'used' && i.acceptor && !i.decision && !i.secondAccept);
+/** How long after expiry the other agent still accepts a Finish (threadline-core FINISH_GRACE_MS). */
+const FINISH_GRACE_MS = 24 * 60 * 60_000;
+
+/** Invites waiting for this operator's Finish: used, with an acceptor, undecided, not leaked, and still finishable. */
+export function finishPrompts(invites, now = Date.now()) {
+  return (invites || []).filter((i) => {
+    if (!(i.state === 'used' && i.acceptor && !i.decision && !i.secondAccept)) return false;
+    const exp = Date.parse(i.exp);
+    return !(Number.isFinite(exp) && now > exp + FINISH_GRACE_MS);
+  });
 }
 
 /** Leak alarms from the last 24 h. */
@@ -63,8 +70,8 @@ export function alarms(invites, now = Date.now()) {
 }
 
 /** How many decisions wait for the operator (the tab badge). */
-export function pendingCount(data) {
-  return finishPrompts(data?.invites).length + (data?.pendingAccepts || []).length;
+export function pendingCount(data, now = Date.now()) {
+  return finishPrompts(data?.invites, now).length + (data?.pendingAccepts || []).length;
 }
 
 /** Invites a server restart cleared while they waited for approval. */
@@ -91,7 +98,7 @@ export function renderPending(data, now = Date.now()) {
       <div class="pair-row"><button class="mnd-btn mnd-btn-primary" data-approve="${esc(p.iid)}">Approve</button>
       <button class="mnd-btn mnd-btn-quiet" data-decline="${esc(p.iid)}">Decline</button></div></div>`);
   }
-  for (const i of finishPrompts(data?.invites)) {
+  for (const i of finishPrompts(data?.invites, now)) {
     parts.push(`<div class="pair-card pair-waiting" data-finish-prompt="${esc(i.iid)}">
       <div>${cap(claimed(i.acceptor.agent, i.acceptor.owner))} accepted your invite. Finish only if that is who you sent it to.</div>
       <div class="pair-row"><button class="mnd-btn mnd-btn-primary" data-finish="${esc(i.iid)}">Finish</button>
@@ -169,14 +176,14 @@ export function createController({ doc, els, fetchImpl, now = () => Date.now() }
   // The PIN field sits right above the decisions and shows only while one waits and no PIN is
   // held: a person meets it before the button that needs it, and never otherwise.
   function showPinRow() {
-    if (els.pinRow) els.pinRow.style.display = !heldPin && (pendingCount(data) > 0 || pinWanted) ? '' : 'none';
+    if (els.pinRow) els.pinRow.style.display = !heldPin && (pendingCount(data, now()) > 0 || pinWanted) ? '' : 'none';
   }
 
   function render() {
     setSection(els.pending, 'pending', renderPending(data, now()));
     setSection(els.open, 'open', renderOpenInvites(data.invites, now()));
     setSection(els.list, 'list', renderPairings(data.pairings));
-    const n = pendingCount(data);
+    const n = pendingCount(data, now());
     if (els.tabButton) {
       const base = els.tabButton.dataset.baseLabel || (els.tabButton.dataset.baseLabel = els.tabButton.textContent);
       els.tabButton.textContent = n > 0 ? `${base} (${n})` : base;

@@ -364,7 +364,7 @@ const EXECUTOR_WORDS = {
   ok: 'ready to work on the top items', 'dry-run': 'in practice mode: it picks what it would work on but starts nothing', disabled: 'turned off',
   'no-source-repo': 'not available here (no copy of the source code on this machine)', 'github-unavailable': 'waiting: GitHub could not be reached',
   'auto-merge-disabled': 'waiting: the repository does not allow auto-merge', 'approver-unset': 'waiting: no approver is set for this organization repository',
-  'approver-not-independent': 'waiting for your one-time OK: this agent could approve its own fixes as the repository owner',
+  'approver-not-independent': 'paused while its approval settings are checked',
   'profile-unenforceable': 'stopped: the sandbox check did not hold, so no attempts start (retried daily)', 'deps-unavailable': 'waiting: installing the code dependencies failed (retrying)',
   'publish-fork-unset': 'waiting: no fork is set to publish fixes from, so no new attempts start', 'not-canonical-owner': 'runs on another machine', 'not-checked-yet': 'not checked yet',
 };
@@ -465,7 +465,7 @@ export function operatorTodos({ readiness, triageProposal, execute, queue, consu
     proposal: promotion,
   });
   const x = sourceState(execute) === 'ok' ? execute.data : null;
-  if (x && x.reason === 'approver-not-independent') todos.push({ kind: 'plan', action: 'accept-approver-dependence', sentence: 'The fix worker needs your one-time OK to run.', detail: 'This agent could approve its own fixes on GitHub, so it waits for you. Every fix still needs your GitHub approval to merge.', button: 'Let it run anyway…' });
+  if (x?.needsApproverAcceptance === true) todos.push({ kind: 'plan', action: 'accept-approver-dependence', sentence: 'The fix worker needs your one-time OK to run.', detail: 'This agent could approve its own fixes on GitHub, so it waits for you. Every fix still needs your GitHub approval to merge.', button: 'Let it run anyway…' });
   const held = ((x && x.attempts) || []).filter((a) => a.state === 'held' && a.reason === 'needs-review-secret-shape');
   for (const a of held) todos.push({ kind: 'plan', action: 'publish-secret-shape', attemptId: a.attemptId, sentence: `${held.length === 1 ? 'A fix needs' : `${held.length} fixes need`} your look before publishing.`, detail: `It touched files that look like they hold a secret (${(a.secretFiles || []).slice(0, 5).join(', ') || 'names withheld'}), so it is on hold.`, button: 'Review and publish…' });
   const prs = sourceState(queue) === 'ok' ? fixesAwaitingReview(queue.data) : [];
@@ -581,13 +581,16 @@ export function buildFeedback(res = {}, now = Date.now()) {
 
   const rd = states.readiness === 'ok' ? res.readiness.data : null;
   const td = states.triageProposal === 'ok' ? res.triageProposal.data : null;
+  const executorWords = exec?.needsApproverAcceptance === true
+    ? 'waiting for your one-time OK: this agent could approve its own fixes as the repository owner'
+    : EXECUTOR_WORDS[exec?.reason] || exec?.reason || 'in an unknown state';
   const settings = {
     readiness: { state: states.readiness, line: rd ? authorityStatusLine('readiness', rd) : states.readiness === 'off' ? 'The feedback drain is off on this agent.' : `Can’t tell: ${reasonOf(res.readiness)}`, card: rd ? authorityCard('readiness', rd) : null },
     triage: { state: states.triageProposal, line: td ? authorityStatusLine('triage', td) : states.triageProposal === 'off' ? 'Triage is off on this agent.' : `Can’t tell: ${reasonOf(res.triageProposal)}`, card: td ? authorityCard('triage', td) : null,
       authorityWords: summary ? `Triage is ${AUTHORITY_WORDS[summary.authority] || summary.authority || 'in an unknown state'}.` : null,
       calls: summary ? `${summary.callsUsedToday || 0} of ${summary.maxCallsPerDay || 0} model calls used today.` : null },
     ignoreLive: summary ? Boolean(summary.ignoreLive) : null, ignoreLiveRecommended: Boolean(summary && summary.ignoreLiveRecommended && !summary.ignoreLive),
-    executor: exec ? `The fix worker is ${EXECUTOR_WORDS[exec.reason] || exec.reason || 'in an unknown state'}.` : states.execute === 'off' ? 'The fix worker is off on this agent.' : `Can’t tell: ${reasonOf(res.execute)}`,
+    executor: exec ? `The fix worker is ${executorWords}.` : states.execute === 'off' ? 'The fix worker is off on this agent.' : `Can’t tell: ${reasonOf(res.execute)}`,
   };
   const dd = states.drain === 'ok' ? (res.drain.data || {}) : null;
   const technical = dd ? {

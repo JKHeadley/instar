@@ -44,6 +44,7 @@
  * `onMainHealthChange` (event-driven withdrawal), `signal` (main-red, main-unverified).
  */
 
+import { studioTraceBegin, studioTraceEnd } from '../monitoring/StudioServingTrace.js';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -68,6 +69,7 @@ import { decideMainRedHold, holdReasonText, mainFailureFromRunDetail, prMatchTex
 import type { RestartHold } from '../core/UpdateGate.js';
 import { MAX_LANE_SHARDS, MAX_UNIT_WORKERS, PROGRESS_MAX_BYTES, verifyPaths, type FailureDetail, type FlakyOnMainFile, type FlakyOnMainTest, type IsolationInput, type IsolationRefusals, type VerifyRunInput, type VerifyRunResult, type RunDegradation } from './orchestrator.js';
 import { PREFLIGHT_LIMITS } from './preflight.js';
+import { RULE_TESTS_LIMITS } from './ruleTestsFirst.js';
 import { readProgress } from './unhandledErrorsReporter.js';
 import { DURATIONS_MAX_BYTES } from './shardPlan.js';
 import { requestDigest, signPeerResult, verifyPeerResult, type PeerResultRefusal } from './peerResultSignature.js';
@@ -432,6 +434,9 @@ export interface QueueEntry {
   preflightReplay?: boolean;
   /** A contained preflight infrastructure error retries in a fresh tree without another preflight. */
   preflightBypassRetry?: true;
+  /** A contained rule-tests infrastructure error retries without the rule-tests step. Kept apart from
+   * preflightBypassRetry so one step's error never turns the other step off. */
+  ruleTestsBypassRetry?: true;
   /** First time this (pr, head) was queued; capacity waits never reset it. */
   firstQueuedAt: number;
   /** When the PR was first refused for a full queue before this entry was admitted (fb-7fde7f49-8ee). Absent = never refused. */
@@ -877,6 +882,7 @@ export interface PersistedQueueEntry {
   remoteAttempts?: number;
   peerRefunded?: true;
   preflightBypassRetry?: true;
+  ruleTestsBypassRetry?: true;
 }
 
 /** What the AutoUpdater tells the verifier (spec §2 Restarts rule (b)); null = unknown (never pauses). */
@@ -1112,6 +1118,8 @@ export class LocalVerifyService {
   readonly firstPartReport: FirstPartReport;
   /** Focused preflight is dark unless a host explicitly selects observe or enforce. */
   private preflightModeSetting: (() => unknown) | null = null;
+  /** Rule tests first (`monitoring.localVerify.ruleTestsFirst`) is dark unless a host selects observe or enforce. */
+  private ruleTestsFirstSetting: (() => unknown) | null = null;
   /** Null means the durable replay store could not be read; fail to observe mode. */
   private readonly preflightReplays: PreflightReplayStore | null;
   private failedFileDiagnosis: FailedFileDiagnosisCoordinator | null = null;
@@ -1358,6 +1366,16 @@ export class LocalVerifyService {
   }
 
   setPreflightMode(fn: (() => unknown) | null): void { this.preflightModeSetting = fn; }
+
+  setRuleTestsFirst(fn: (() => unknown) | null): void { this.ruleTestsFirstSetting = fn; }
+
+  /** 'observe' or 'enforce' only when set exactly; anything else (or an unreadable setting) is 'off'. */
+  private ruleTestsFirstMode(): 'off' | 'observe' | 'enforce' {
+    try {
+      const mode = this.ruleTestsFirstSetting?.();
+      return mode === 'observe' || mode === 'enforce' ? mode : 'off';
+    } catch { return 'off'; } // @silent-fallback-ok: unreadable tuning keeps the optional check dark
+  }
 
   private preflightMode(): 'off' | 'observe' | 'enforce' {
     try {
@@ -1671,6 +1689,7 @@ export class LocalVerifyService {
         ...(e.remoteAttempts ? { remoteAttempts: e.remoteAttempts } : {}),
         ...(e.peerRefunded ? { peerRefunded: true as const } : {}),
         ...(e.preflightBypassRetry ? { preflightBypassRetry: true as const } : {}),
+        ...(e.ruleTestsBypassRetry ? { ruleTestsBypassRetry: true as const } : {}),
         ...(e.interruptions ? { interruptions: e.interruptions } : {}),
         ...(e.resumeFirst ? { resumeFirst: true as const } : {}),
       };
@@ -3273,7 +3292,7 @@ export class LocalVerifyService {
     if (this.preflightReplays?.get(replayKey({ repo: this.cfg.repo, ...e, policyHash: this.policyHash }))) return false;
     // A contained preflight error must reach a fresh full-only local attempt;
     // the peer request protocol has no preflight-bypass field.
-    if (e.preflightBypassRetry) return false;
+    if (e.preflightBypassRetry || e.ruleTestsBypassRetry) return false;
     // One `main` verify at a time, on either host: never beside one running here or on a peer.
     // A peer is offered `main` only while the switch is on and main is healthy: a peer can make
     // main suspect, never red (the confirming re-run and every run while suspect or red are the
@@ -3817,6 +3836,7 @@ export class LocalVerifyService {
         if (res.record.outcome === 'error') {
           this.audit({ event: 'peer-record-error', pr: entry.pr, peer: peer.machineId, attemptId: m.attemptId, errorStep: res.record.errorStep });
           if (this.preflightErrorNeedsBypass(res.record.errorStep)) entry.preflightBypassRetry = true;
+          if (this.ruleTestsErrorNeedsBypass(res.record.errorStep)) entry.ruleTestsBypassRetry = true;
           // A merge conflict belongs to this PR/base pair. It says nothing about the
           // peer's health, and counting it can open the breaker on a healthy host.
           const peerFault = res.record.errorStep !== 'conflict';
@@ -4881,6 +4901,8 @@ export class LocalVerifyService {
       ...(entry.kind !== 'main' && this.failFastOn() ? { failFast: true } : {}),
       ...(entry.kind !== 'main' ? { preflightMode: replay || entry.preflightBypassRetry ? 'off' as const : this.preflightMode() } : {}),
       ...(entry.kind !== 'main' ? { preflightRediscoverable: entry.preflightRediscoverable === true } : {}),
+      // Rule tests first: PR verifies only, never on a replay or a bypass retry (both are the authoritative full run).
+      ...(() => { const m = entry.kind === 'main' || replay || entry.ruleTestsBypassRetry ? 'off' : this.ruleTestsFirstMode(); return m !== 'off' ? { ruleTestsFirst: m } : {}; })(),
       ...(() => { const ls = entry.smallPeerTrial ? { unitWorkers: entry.smallPeerTrial.unitWorkers, integration: 1, e2e: 1 } : this.laneShards(); return ls ? { laneShards: ls } : {}; })(),
       ...(entry.kind === 'main' ? { kind: 'main' as const } : {}),
       // Borrowed helpers' baseline results: a `main` verify reports its per-file counts only when someone keeps them
@@ -4954,7 +4976,8 @@ export class LocalVerifyService {
       this.mainRunOnCurrentHead = cur !== null && (entry.headSha === cur || this.releaseAlias.get(cur) === entry.headSha) ? entry.headSha : null;
     }
     this.inFlight = { entry, token, ...(entry.smallPeerTrial ? { trialHandle: handle, trialExpiresAt: performance.now() + 10_000 } : {}), pgid: handle.pid, inputPath, resultPath, cancelled: false, startedAt: intent.startedAt,
-      preflightAllowanceMs: input.preflightMode && input.preflightMode !== 'off' ? PREFLIGHT_LIMITS.totalMs : 0,
+      preflightAllowanceMs: (input.preflightMode && input.preflightMode !== 'off' ? PREFLIGHT_LIMITS.totalMs : 0)
+        + (input.ruleTestsFirst && input.ruleTestsFirst !== 'off' ? RULE_TESTS_LIMITS.totalMs : 0),
       runInput: input };
     this.publishSuitePriority(true);
     const mine = this.inFlight;
@@ -5003,6 +5026,8 @@ export class LocalVerifyService {
     const now = this.now();
     if (now - this.runLogsSweptAt < 60 * 60_000) return;
     this.runLogsSweptAt = now;
+    const trace = studioTraceBegin('run-log-sweep');
+    let failed = false;
     let removed = 0;
     try {
       for (const name of fs.readdirSync(this.runsDir)) {
@@ -5013,7 +5038,10 @@ export class LocalVerifyService {
         removed++;
       }
     } catch (e) {
+      failed = true;
       this.audit({ event: 'run-logs-sweep-failed', detail: e instanceof Error ? e.message : String(e) });
+    } finally {
+      studioTraceEnd(trace, failed ? 'error' : 'ok');
     }
     if (removed > 0) this.audit({ event: 'run-logs-swept', removed, keepDays: IMPORT_RELATED_RERUN.runLogKeepMs / (24 * 60 * 60_000) });
   }
@@ -5209,12 +5237,18 @@ export class LocalVerifyService {
     if (d.action !== 're-run') return;
     entry.errorRetries = d.errorRetries;
     if (this.preflightErrorNeedsBypass(errorStep)) entry.preflightBypassRetry = true;
+    if (this.ruleTestsErrorNeedsBypass(errorStep)) entry.ruleTestsBypassRetry = true;
     this.audit({ event: 'error-auto-retry', pr: entry.pr, headSha: entry.headSha });
     this.retry(entry);
   }
 
   private preflightErrorNeedsBypass(errorStep?: string): boolean {
     return errorStep?.startsWith('preflight-') === true || errorStep?.startsWith('deadline:preflight') === true;
+  }
+
+  /** A rule-tests infrastructure error: the retry skips only the rule-tests step, never the preflight. */
+  private ruleTestsErrorNeedsBypass(errorStep?: string): boolean {
+    return errorStep?.startsWith('rule-tests-') === true || errorStep?.startsWith('deadline:rule-tests') === true;
   }
 
   /* @self-action-controller: local-verify-capacity-requeue */
@@ -5656,6 +5690,7 @@ export class LocalVerifyService {
       ...(e.priority === QUEUE_PRIORITY.mergeThroughput ? { priority: e.priority } : {}),
       ...(e.remoteAttempts ? { remoteAttempts: e.remoteAttempts } : {}),
       ...(e.preflightBypassRetry ? { preflightBypassRetry: true as const } : {}),
+        ...(e.ruleTestsBypassRetry ? { ruleTestsBypassRetry: true as const } : {}),
       ...(e.preflightRediscoverable ? { preflightRediscoverable: true as const } : {}),
     };
   }
@@ -5676,6 +5711,7 @@ export class LocalVerifyService {
       ...(s.resumeFirst ? { resumeFirst: true as const } : {}),
       ...(s.remoteAttempts ? { remoteAttempts: s.remoteAttempts } : {}),
       ...(s.preflightBypassRetry ? { preflightBypassRetry: true as const } : {}),
+      ...(s.ruleTestsBypassRetry ? { ruleTestsBypassRetry: true as const } : {}),
       ...(s.preflightRediscoverable ? { preflightRediscoverable: true } : {}),
     };
   }
@@ -6366,6 +6402,7 @@ export class LocalVerifyService {
         ...(e.remoteAttempts ? { remoteAttempts: e.remoteAttempts } : {}),
         ...(e.peerRefunded ? { peerRefunded: true as const } : {}),
         ...(e.preflightBypassRetry ? { preflightBypassRetry: true as const } : {}),
+        ...(e.ruleTestsBypassRetry ? { ruleTestsBypassRetry: true as const } : {}),
         // The running entry is marked: a clean shutdown re-queues it unmarked, so a marked
         // entry found at boot means the server died mid-run.
         ...(f && !f.cancelled && f.entry === e ? { inFlight: true as const } : {}),
@@ -6417,6 +6454,7 @@ export class LocalVerifyService {
       remoteAttempts: Number.isSafeInteger(x.remoteAttempts) && (x.remoteAttempts as number) > 0 ? x.remoteAttempts : undefined,
       peerRefunded: x.peerRefunded === true ? true as const : undefined,
       preflightBypassRetry: x.preflightBypassRetry === true ? true as const : undefined,
+      ruleTestsBypassRetry: x.ruleTestsBypassRetry === true ? true as const : undefined,
       interruptions: Number.isInteger(x.interruptions) && (x.interruptions as number) > 0 ? x.interruptions : undefined,
       resumeFirst: x.resumeFirst === true ? true as const : undefined,
     }));

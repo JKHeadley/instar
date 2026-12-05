@@ -23,7 +23,7 @@ function okFetch(result: unknown = { message_id: 1 }) {
 
 function bodies(mock: ReturnType<typeof vi.fn>, method: string): Array<Record<string, unknown>> {
   return mock.mock.calls
-    .filter(([url]) => String(url).includes(`/${method}`))
+    .filter(([url]) => String(url).endsWith(`/${method}`))
     .map(([, opts]) => JSON.parse((opts as { body: string }).body));
 }
 
@@ -40,6 +40,65 @@ describe('TelegramAdapter — issues group', () => {
     await adapter.stop();
     vi.unstubAllGlobals();
     SafeFsExecutor.safeRmSync(tmpDir, { recursive: true, force: true, operation: 'tests/unit/TelegramAdapter-issuesGroup.test.ts' });
+  });
+
+  it('marks exact-forum ingress as reader evidence without marking the same sender’s direct message', async () => {
+    const received: unknown[] = [];
+    adapter.onTopicMessage = async message => { received.push(message.metadata?.verifiedTelegramForumChatId); };
+    const internal = adapter as unknown as { processUpdate(update: unknown): Promise<void> };
+    for (const [i, chat] of [
+      { id: Number(MAIN), type: 'supergroup' },
+      { id: 9, type: 'private' },
+    ].entries()) {
+      await internal.processUpdate({ update_id: i + 100, message: {
+        message_id: i + 100, from: { id: 9, first_name: 'Reader', is_bot: false },
+        chat, text: 'Group privacy fixture', date: Math.floor(Date.now() / 1_000),
+      } });
+    }
+    expect(received).toEqual([Number(MAIN), undefined]);
+  });
+
+  it('asks for all administrator bots and deducts only its own verified bots in the exact forum', async () => {
+    const ownAdapter = new TelegramAdapter({
+      token: '41:fixture-token', chatId: MAIN, issuesChatId: ISSUES, privacyBotIds: () => ['42'],
+    }, tmpDir);
+    const request = vi.fn().mockImplementation(async (url: string) => ({
+      ok: true,
+      json: async () => ({ ok: true, result: url.endsWith('/getChatMemberCount') ? 5 : [
+        { user: { id: 41, is_bot: true } }, { user: { id: 41, is_bot: true } },
+        { user: { id: 42, is_bot: true } }, { user: { id: 43, is_bot: true } },
+        { user: { id: 8, is_bot: false } },
+      ] }),
+    }));
+    vi.stubGlobal('fetch', request);
+    try {
+      expect(await ownAdapter.memoryGroupReaderCount(ISSUES_TOPIC_OFFSET + 7)).toBe(3);
+      expect(bodies(request, 'getChatAdministrators')).toEqual([{ chat_id: ISSUES, return_bots: true }]);
+      expect(bodies(request, 'getChatMemberCount')).toEqual([{ chat_id: ISSUES }]);
+    } finally {
+      await ownAdapter.stop();
+    }
+  });
+
+  it('subtracts the serving bot when Telegram verifies its non-admin membership', async () => {
+    const adapterWithBotId = new TelegramAdapter({ token: '41:fixture-token', chatId: MAIN }, tmpDir);
+    const results = new Map<string, unknown>([
+      ['getChatMemberCount', 2],
+      ['getChatAdministrators', [{ user: { id: 8, is_bot: false } }]],
+      ['getChatMember', { status: 'member', user: { id: 41, is_bot: true } }],
+    ]);
+    const request = vi.fn().mockImplementation(async (url: string) => ({
+      ok: true, json: async () => ({ ok: true, result: results.get(url.split('/').at(-1) ?? '') }),
+    }));
+    vi.stubGlobal('fetch', request);
+    try {
+      expect(await adapterWithBotId.memoryGroupReaderCount(7)).toBe(1);
+      expect(bodies(request, 'getChatMember')).toEqual([{ chat_id: MAIN, user_id: 41 }]);
+      results.set('getChatMember', { status: 'left', user: { id: 41, is_bot: true } });
+      expect(await adapterWithBotId.memoryGroupReaderCount(7)).toBe(2);
+    } finally {
+      await adapterWithBotId.stop();
+    }
   });
 
   it('rejects a non-numeric issuesChatId', () => {

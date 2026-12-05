@@ -39,6 +39,8 @@ const SRC = path.join(REPO_ROOT, 'src');
 const REGISTERED_STORES = [
   'src/import/HistoryAcquisition.ts',
   'src/import/AcquisitionWorkerLease.ts',
+  // Native Mac capture receipt store (#3393): registers its handle (registerSqliteHandle); process-lifetime.
+  'src/import/nativeCaptureReceiver.ts',
   'src/core/GraphWitnessService.ts',
   'src/core/StopGateDb.ts',
   'src/core/FeatureRegistry.ts',

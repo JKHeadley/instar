@@ -1,0 +1,141 @@
+{
+  "ts": "2026-12-04T21:04:43.617Z",
+  "slug": "waiting-in-app-checked-links",
+  "headCommit": "41df458a4960c947eb4f2da8b844fa51a3b95c25",
+  "suggestedTier": 2,
+  "declaredTier": 2,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 6,
+  "loc": 245,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/server.ts",
+      "src/core/MessagingToneGate.ts",
+      "src/core/WorkBoardService.ts",
+      "src/data/awareness/waiting-ask-links.md",
+      "src/server/ProjectAppCustomSource.ts",
+      "src/server/routes.ts"
+    ],
+    "addedLines": 200,
+    "deletedLines": 45
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Refines the existing advisory outbound rule B26 (signal only, no new blocking power, no config key) per a converged six-round spec; adds a shared read-only Work Board method and a cache warm-up; reverted by a code revert or the existing switch.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-04T20-59-30-842Z-waiting-in-app-checked-links-6d472b44.json",
+      "hash": "448d90655688af5180c856e470e5d0d43154ee99",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/waiting-in-app-checked-links.md",
+      "hash": "2bd86edcc657407b2798256d5dd78e4372a39250",
+      "stagedHash": "2bd86edcc657407b2798256d5dd78e4372a39250"
+    },
+    "spec": {
+      "path": "docs/specs/waiting-in-app-checked-links.md",
+      "hash": "8d136229196bf2433c2f41f0ad5680dcb3a67928",
+      "stagedHash": "8d136229196bf2433c2f41f0ad5680dcb3a67928",
+      "staged": true,
+      "convergenceReport": {
+        "path": "docs/specs/reports/waiting-in-app-checked-links-convergence.md",
+        "stagedHash": "c4ba0901140823c68a86591205d096e28adc99a5"
+      }
+    },
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 915
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 682
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 315
+      },
+      "4. Signal vs authority compliance": {
+        "present": true,
+        "chars": 248
+      },
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 295
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 2009
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 370
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 666
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 316
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 1299
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/commands/server.ts",
+        "added": 7,
+        "deleted": 3,
+        "baseBlob": "1954373eaa49d83601256be61083f5a96a17a13e",
+        "stagedBlob": "988e47a7f93b2443ebece894695402394edcca58"
+      },
+      {
+        "path": "src/core/MessagingToneGate.ts",
+        "added": 75,
+        "deleted": 23,
+        "baseBlob": "816ab4db4eb47101bfd382e6f74e1478605eac33",
+        "stagedBlob": "104f428351cabb780e5b8102a0d4cd388e6b96cb"
+      },
+      {
+        "path": "src/core/WorkBoardService.ts",
+        "added": 36,
+        "deleted": 1,
+        "baseBlob": "0b155cce6baa05951cf78a1098c5516e27bf58a8",
+        "stagedBlob": "9d4b62623d42bf341455e7e44fcbb228e5ac4576"
+      },
+      {
+        "path": "src/data/awareness/waiting-ask-links.md",
+        "added": 6,
+        "deleted": 1,
+        "baseBlob": "35e7f4daf5eacb96ecc3bd3bad1c0528678bb158",
+        "stagedBlob": "35b21254292050ebffe867474fd17b8605f5151b"
+      },
+      {
+        "path": "src/server/ProjectAppCustomSource.ts",
+        "added": 20,
+        "deleted": 0,
+        "baseBlob": "1b225bc6340f694f6169674682533787750fe56b",
+        "stagedBlob": "68df82e7d70ed85e5670db66ba5fd67077df230a"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 56,
+        "deleted": 17,
+        "baseBlob": "54e131dea15dfc28a099e0b9da80c0a62cf54932",
+        "stagedBlob": "3491c4df954c885c52bdafcd219d6424782107d7"
+      }
+    ]
+  }
+}

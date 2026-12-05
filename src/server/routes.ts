@@ -1,5 +1,7 @@
 import { observeRejectedConversationReply } from './neverSilentRoutes.js';
 import { emergencyStopDegradationReporter } from '../monitoring/EmergencyStopDegradationReporter.js';
+import { TrustProfilesUnavailableError } from '../threadline/AgentTrustManager.js';
+import { EMPTY_PAIRING_INSTRUCTION, UNAVAILABLE_PAIRING_INSTRUCTION } from '../threadline/pairingStatus.js';
 import { pendingUpdateRestartTarget, readRestartRequestFile } from '../core/restartRequestFile.js';
 import { isStandingRequest, standingRelaySendBranch, standingGateBranch, standingThreadlineHardRestriction, normalizeStandingRequest, STANDING_FP_RE, STANDING_SEND_TOOL_NAMES } from '../threadline/StandingPeerSend.js';
 import { previewOwnerBindingBatch } from '../core/ChiefOfStaffBindingBatch.js';
@@ -427,7 +429,7 @@ import { hasMachinePick, resolveCreateMachineChoice, safeMachineLabel, type Crea
 import { reviewWithinBudget } from './outboundGateBudget.js';
 import { resolveToneRecipientClass } from './toneRecipientClass.js';
 import { recentSpecConstitutionChecks, judgeSpecApprovalAsk, SpecCheckPeerCache } from '../core/specConstitutionCheckLedger.js';
-import { RULE_DISPOSITIONS, buildDegradedToneResult, resolveToneGateOperatorConfig, fingerprintAutomatedTemplate } from '../core/MessagingToneGate.js';
+import { RULE_DISPOSITIONS, buildDegradedToneResult, resolveToneGateOperatorConfig, fingerprintAutomatedTemplate, B26_LINKED_TEXT_BUDGET_CHARS, serializeAskCardRow } from '../core/MessagingToneGate.js';
 import type { WriteOperation, WriteToken } from '../core/StateWriteAuthority.js';
 import { writeLifelineRestartSignal } from '../core/version-skew.js';
 import { LifelineIngressGuard } from './LifelineIngressGuard.js';
@@ -527,6 +529,7 @@ import {
   type EvidenceMetadata,
   type EvidencePointer,
 } from '../core/UnjustifiedStopGate.js';
+import { observeStopCheckShadow } from '../core/JevFirstStopCheck.js';
 import { StopGateDb, dayKeyFor, type EvalMode } from '../core/StopGateDb.js';
 import { summarizeJobFailures, JOB_FAILURE_WINDOW_MS } from './jobFailureCurrency.js';
 import { randomUUID as cryptoRandomUUID } from 'node:crypto';
@@ -677,6 +680,7 @@ import type { FeedbackManager } from '../core/FeedbackManager.js';
 import type { DispatchManager } from '../core/DispatchManager.js';
 import type { UpdateChecker } from '../core/UpdateChecker.js';
 import type { AutoUpdater } from '../core/AutoUpdater.js';
+import { effectiveAutoApply } from '../core/effectiveAutoApply.js';
 import type { AutoDispatcher } from '../core/AutoDispatcher.js';
 import type { QuotaTracker } from '../monitoring/QuotaTracker.js';
 import type { TelegraphService } from '../publishing/TelegraphService.js';
@@ -860,7 +864,7 @@ import {
   downgradeRefusals,
   resolveRefuseDowngradeMode,
 } from '../threadline/refuseDowngrade.js';
-import { isRelayChainLoop } from '../messaging/MessageRouter.js';
+import { assertMessageDestinationMachine, isRelayChainLoop } from '../messaging/MessageRouter.js';
 import { buildResentNotice, isValidMessageId } from '../threadline/InboundIdLedger.js';
 import { recordDuplicateAck, projectInboundRow } from '../threadline/inboundIdLedgerWiring.js';
 import { ScopeCoherenceTracker } from '../core/ScopeCoherenceTracker.js';
@@ -891,7 +895,7 @@ import { detectRawFilePath } from '../core/raw-file-path.js';
 import { detectParkedOnUser } from '../core/parked-on-user.js';
 import { detectSurfaceReferral } from '../core/operatorSurfaceReferral.js';
 import { telegramMessageLink, slackMessageLink, appConversationLink, workCardLink, classifyAskLinks } from '../core/messageLinks.js';
-import type { WaitingAskContext, AskLinkability } from '../core/MessagingToneGate.js';
+import type { WaitingAskContext, AskLinkability, AskLinkedCard } from '../core/MessagingToneGate.js';
 import { callerHasDocumentHome, detectOldViewLink } from '../documents/readablePages.js';
 import { signViewPath } from './middleware.js';
 import { detectAskWhenAuthorized } from '../core/ask-when-authorized.js';
@@ -1338,9 +1342,14 @@ export function parseTrustChange(raw: unknown): import('../core/trustJourney/Tru
 export interface RouteContext {
   /** Standing owner-approved Threadline sends (StandingPeerSend). Absent = every standing request is refused. */
   standingPeerSend?: import('../threadline/StandingPeerSend.js').StandingPeerSendContext | null;
+  needsChiefOfStaffHeaders?: (origin: import('./needsRoutes.js').NeedsReadOrigin) => Record<string, string>;
   requestStartSnapshot?: () => {
     timeOriginMs: number;
-    entries: Array<{ id: number; route: string; startedMs: number; pool: boolean }>;
+    entries: Array<{
+      id: number; route: string; startedMs: number; pool: boolean;
+      finishedMs?: number; outcome?: 'finished' | 'closed'; status?: number;
+      origin?: import('./needsRoutes.js').NeedsReadOrigin | 'unattributed';
+    }>;
   };
   plannedRestartLeaseAdmission?: (request: { requestedBy: string; requestedAt: string }) => 'ready' | 'wait' | 'not-applicable';
 
@@ -1900,6 +1909,8 @@ export interface RouteContext {
    *  when no intelligence provider is configured; the evaluate route
    *  fail-opens in that case. */
   unjustifiedStopGate: UnjustifiedStopGate | null;
+  /** CMT-2538: Jev-first stop-check shadow (dev-gated; never changes a stop decision). */
+  stopCheckJevFirst?: { gateway: import('../core/JevFirstDecision.js').JevFirstDecision; getPoint: () => import('../core/JevFirstDecision.js').JevPoint } | null;
   /** Stop-gate SQLite persistence (PR3). Null when not initialized;
    *  the evaluate route will still produce a response, just without
    *  persistence. */
@@ -1976,6 +1987,8 @@ export interface RouteContext {
   requestSupervisedRestart?: (reason: string, requestedBy?: string) => Promise<boolean> | boolean;
   /** Durable per-IP PIN-attempt lockout (S2-1) — undefined/null degrades to in-memory-only. */
   pinAttemptStore?: import('../core/PinAttemptStore.js').PinAttemptStore | null;
+  /** SEC-170: this machine's share of the agent's unknown-browser PIN budget (absent = 20). */
+  pinShare?: import('../core/PinShare.js').PinShareProvider | null;
   /** The dashboard unlock's rule: this connection may not carry a PIN. */
   pinEntryRefusedHere?: (req: import('express').Request) => boolean;
   /** SEC-135: sign-in's public PIN limits as one hook (context + one synchronous verifier). Absent in bare test contexts. */
@@ -3212,6 +3225,12 @@ export const OPERATOR_ONLY_SESSION_KEYS: ReadonlyArray<string> = [
   'retainedClaudeBinary',
   // spec internal-call-pool-login: names the pool account whose quota the fold's calls spend.
   'internalCallLoginAccount',
+  // `antigravityCliPath` is a second spelling of `frameworkBinaryPaths['antigravity-cli']`: the
+  // config loader (Config.ts withAntigravityCliPath) merges it into that map when no explicit entry
+  // is set, so it chooses the Antigravity binary every agy session and job spawns. A fence on the
+  // canonical key alone left this spelling open. Every executable or run-from lever the loader reads
+  // under `sessions` is pinned by tests/unit/session-executable-lever-fence.test.ts.
+  'antigravityCliPath',
 ];
 
 /** Keys that name JavaScript's object machinery; never valid as config keys (SEC-071). */
@@ -3538,11 +3557,15 @@ export function createRoutes(ctx: RouteContext): Router {
   registerWorkBoardRoutes(router, workBoardRouteDeps);
   // The Needs-you list (docs/specs/work-front-doors.md decision 2): one read for the console, the phones and
   // the Mac app, built from Home's own sources over this server's loopback, filtered per viewer.
-  const needsSelfRead = async (p: string, timeoutMs = NEEDS_READ_TIMEOUT_MS): Promise<{ status: number; body: unknown }> => {
+  const needsSelfRead = async (
+    p: string, timeoutMs = NEEDS_READ_TIMEOUT_MS, origin?: import('./needsRoutes.js').NeedsReadOrigin,
+  ): Promise<{ status: number; body: unknown }> => {
     try {
+      const originHeaders = p === '/chief-of-staff' && origin ? ctx.needsChiefOfStaffHeaders?.(origin) : undefined;
       const r = await fetch(`http://127.0.0.1:${ctx.config.port}${p}`, {
-        headers: { Authorization: `Bearer ${ctx.config.authToken}`, 'X-Instar-Request': '1' },
+        headers: { Authorization: `Bearer ${ctx.config.authToken}`, 'X-Instar-Request': '1', ...originHeaders },
         signal: AbortSignal.timeout(timeoutMs),
+        ...(originHeaders ? { redirect: 'error' } : {}),
       });
       return { status: r.status, body: await r.json().catch(() => null) }; // @silent-fallback-ok — an unreadable body is a failed source, shown as "could not check"
     } catch { return { status: 0, body: null }; } // @silent-fallback-ok — no answer is a failed source, shown as "could not check"
@@ -3575,7 +3598,7 @@ export function createRoutes(ctx: RouteContext): Router {
       const pairing = ctx.mobilePairingService?.devices.get(id);
       return pairing?.status === 'active' ? pairing.appBuild : undefined;
     },
-    read: (p) => needsSelfRead(p),
+    read: (p, origin) => needsSelfRead(p, NEEDS_READ_TIMEOUT_MS, origin),
     bearerOk: (req) => bearerMatches(req, ctx.config.authToken),
     boardFor: (req) => (workBoardReadAs ? workBoardReadAs(req) : { status: 503, body: { error: 'work-board-starting' } }),
     agentName: () => ctx.config.projectName ?? null,
@@ -4809,8 +4832,18 @@ export function createRoutes(ctx: RouteContext): Router {
    * The facts B26 reads. Deterministic, never a decision; every part can be omitted
    * ("unavailable"). A failure or an overrun here only drops facts, never the review.
    */
-  async function gatherWaitingAskFacts(text: string, channel: 'telegram' | 'slack' | 'app'): Promise<WaitingAskContext> {
+  /** Whether this agent has a registered, unrevoked machine besides this one (hand-back wording only). */
+  function askHasOtherMachine(): boolean {
+    try {
+      const idMgr = ctx.coordinator?.managers?.identityManager;
+      if (!idMgr) return true;
+      const self = idMgr.loadIdentity().machineId;
+      return idMgr.getActiveMachines().some((m) => m.machineId !== self);
+    } catch { return true; } // @silent-fallback-ok — unknown membership uses the "may be on another machine" wording; firing does not depend on it
+  }
+  async function gatherWaitingAskFacts(text: string, channel: 'telegram' | 'slack' | 'app'): Promise<{ facts: WaitingAskContext; warmAfterReview: () => void }> {
     const out: WaitingAskContext = {};
+    let warmAfterReview: () => void = () => {};
     let scan: ReturnType<typeof classifyAskLinks> | null = null;
     let consoleOrigin: ReturnType<typeof askConsoleOrigin> | null = null;
     try {
@@ -4827,7 +4860,43 @@ export function createRoutes(ctx: RouteContext): Router {
           : 'no';
       out.canLink = { message, card: askWorkBoardOn() ? phone : 'no', conversation: channel === 'app' ? phone : 'no' };
     } catch { /* @silent-fallback-ok — the capability facts are omitted and the judge is told they are unavailable */ }
-    if (!scan) return out;
+    if (!scan) return { facts: out, warmAfterReview };
+    // waiting-in-app-checked-links §2: card rows are computed FIRST, synchronously and from memory, so
+    // they never depend on how fast the Telegram log read is and no card work runs after the snapshot.
+    try {
+      const ownOrigin = consoleOrigin && !('pending' in consoleOrigin) ? consoleOrigin.origin : null;
+      const svc = ctx.workBoard?.()?.svc ?? null;
+      const warm = !!svc && svc.stoppedAppCheckReady();
+      if (svc && !warm) warmAfterReview = () => svc.warmStoppedAppCheck();
+      const otherMachine = scan.cardRefs.some((c) => ownOrigin && c.origin === ownOrigin) ? askHasOtherMachine() : false;
+      let budget = B26_LINKED_TEXT_BUDGET_CHARS;
+      const cards: AskLinkedCard[] = [];
+      for (const c of scan.cardRefs) {
+        let row: AskLinkedCard;
+        if (budget <= 0) row = { cardId: c.cardId, ownConsole: !!ownOrigin && c.origin === ownOrigin, notLookedUp: true };
+        else if (!ownOrigin || c.origin !== ownOrigin) row = { cardId: c.cardId, ownConsole: false };
+        else if (!svc) row = { cardId: c.cardId, ownConsole: true };
+        else {
+          const view = svc.view(c.cardId);
+          if (!view || !view.card.created) row = { cardId: c.cardId, ownConsole: true, found: false, otherMachine };
+          else if (view.card.redacted) row = { cardId: c.cardId, ownConsole: true, found: true, removed: true, waitingOn: 'nobody' };
+          else if (!warm) row = { cardId: c.cardId, ownConsole: true, found: true, title: String((view.card as { title?: unknown }).title ?? ''), notChecked: true };
+          else {
+            const state = svc.ownerWaitingState(view);
+            row = { cardId: c.cardId, ownConsole: true, found: true, title: String((view.card as { title?: unknown }).title ?? ''), ...(state ? { waitingOn: state } : {}) };
+          }
+        }
+        if (!row.notLookedUp) {
+          // The renderer drops a row that does not fit the remaining budget; record such a row as
+          // not looked up, so the recorded counts match what the judge was shown.
+          const len = serializeAskCardRow(row).length;
+          if (len > budget) row = { cardId: c.cardId, ownConsole: !!ownOrigin && c.origin === ownOrigin, notLookedUp: true };
+          else budget -= len;
+        }
+        cards.push(row);
+      }
+      out.cards = cards;
+    } catch { /* @silent-fallback-ok — the board could not be read; the judge is told the card facts are unavailable */ }
     const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout> | undefined;
     const lookups = (async () => {
@@ -4835,16 +4904,6 @@ export function createRoutes(ctx: RouteContext): Router {
       else if (ctx.telegram?.findLoggedMessages) {
         try { out.linked = await ctx.telegram.findLoggedMessages(scan.telegramRefs, { signal: controller.signal }); } catch { /* @silent-fallback-ok — the log could not be read in time; the judge is told the facts are unavailable */ }
       }
-      try {
-        const ownOrigin = consoleOrigin && !('pending' in consoleOrigin) ? consoleOrigin.origin : null;
-        const svc = ctx.workBoard?.()?.svc ?? null;
-        out.cards = scan.cardRefs.map((c) => {
-          if (!ownOrigin || c.origin !== ownOrigin) return { cardId: c.cardId, ownConsole: false };
-          if (!svc) return { cardId: c.cardId, ownConsole: true };
-          const view = svc.view(c.cardId);
-          return view ? { cardId: c.cardId, ownConsole: true, found: true, title: String((view.card as { title?: unknown }).title ?? '') } : { cardId: c.cardId, ownConsole: true, found: false };
-        });
-      } catch { /* @silent-fallback-ok — the board could not be read; the judge is told the card facts are unavailable */ }
     })();
     try {
       await Promise.race([lookups, new Promise<void>((resolve) => { timer = setTimeout(() => { controller.abort(); resolve(); }, WAITING_ASK_FACTS_BUDGET_MS); })]);
@@ -4852,7 +4911,7 @@ export function createRoutes(ctx: RouteContext): Router {
       if (timer) clearTimeout(timer);
     }
     // A snapshot: whatever was not ready in time stays omitted even if it lands later.
-    return { ...out };
+    return { facts: { ...out }, warmAfterReview };
   }
   const pairingInviteTelegram = ctx.pairingInvites && ctx.telegram
     ? new PairingInviteTelegram({
@@ -5871,10 +5930,11 @@ export function createRoutes(ctx: RouteContext): Router {
       // react to a nudge (`liveArtefactSignals`) and is not a queued redrive. Nothing about the
       // text decides it. Gathered BEFORE the review budget starts, inside its own allowance.
       let waitingAsk: WaitingAskContext | undefined;
+      let warmAfterReview: () => void = () => {};
       if ((channel === 'telegram' || channel === 'slack' || channel === 'app')
         && kindForSignals === 'reply' && options.liveArtefactSignals === true && options.noReactionPossible !== true) {
         try {
-          if (waitingAskLinksOn()) waitingAsk = await gatherWaitingAskFacts(text, channel);
+          if (waitingAskLinksOn()) ({ facts: waitingAsk, warmAfterReview } = await gatherWaitingAskFacts(text, channel));
         } catch {
           try { featureEvidence.record('toneGate.waitingAskLinks', { kind: 'error', reason: 'facts-gather-failed', context: { channel } }); } catch { /* @silent-fallback-ok — evidence is observability only */ }
           // @silent-fallback-ok — B26 is advisory: if its context cannot be built the rule is not rendered and the review runs as before.
@@ -6026,7 +6086,9 @@ export function createRoutes(ctx: RouteContext): Router {
         operatorTierDeliver,
         budgetDegrade,
       );
-      let result = await runGateReview(agentReach, gateBudgetMs);
+      // waiting-in-app-checked-links §2: a cold project-app index is rebuilt only after the verdict
+      // (or a failed review), never while the review is pending; the source coalesces the request.
+      let result = await runGateReview(agentReach, gateBudgetMs).finally(() => warmAfterReview());
       // sibling-machine-reach §3.4: other machines' data only NUDGES. A B17, or any B21,
       // from a review that rendered the OTHER MACHINES section is re-checked ONCE with that
       // section omitted (the exact pre-feature prompt):
@@ -6898,6 +6960,90 @@ export function createRoutes(ctx: RouteContext): Router {
     res.json({ status: 'ok' });
   });
 
+  const JOB_HEALTH_REFRESH_MS = 5_000;
+  const JOB_HEALTH_STALE_MS = JOB_HEALTH_REFRESH_MS * 2;
+  type JobHealthRow = Parameters<typeof summarizeJobFailures>[0][number] & { lastError?: string; readAt: number };
+  let healthJobStates: { rows: Map<string, JobHealthRow>; measuredAt: number | null } | undefined;
+  let healthJobRefresh: Promise<void> | undefined;
+  let lastHealthJobRefresh = -Infinity;
+  let healthJobReadStatus: 'collecting' | 'ready' | 'partial' | 'unavailable' = 'collecting';
+  let unreadableHealthJobs: number | null = null;
+  let resumeHealthJobAt: string | null = null;
+
+  // Retain the slot of a slow native read until it settles. The sampler can
+  // still make progress on other jobs without spawning duplicate reads.
+  const pendingJobReads = new Map<string, ReturnType<StateManager['getJobStateAsync']>>();
+  const MAX_PENDING_JOB_READS = 4;
+
+  async function readHealthJob(slug: string) {
+    let reading = pendingJobReads.get(slug);
+    if (!reading) {
+      reading = ctx.state.getJobStateAsync(slug).finally(() => {
+        pendingJobReads.delete(slug);
+      });
+      pendingJobReads.set(slug, reading);
+    }
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      return await Promise.race([
+        reading,
+        new Promise<never>((_, reject) => {
+          timer = setTimeout(() => reject(new Error('Job health read timed out')), 1_000);
+        }),
+      ]);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  function refreshHealthJobStates(): void {
+    const scheduler = ctx.scheduler;
+    const now = performance.now();
+    if (!scheduler || healthJobRefresh || now - lastHealthJobRefresh < JOB_HEALTH_REFRESH_MS) return;
+    lastHealthJobRefresh = now;
+    healthJobRefresh = (async () => {
+      const jobs = scheduler.getJobs();
+      const rows = new Map<string, JobHealthRow>();
+      let unreadable = 0;
+      let firstSkipped: string | null = null;
+      const start = Math.max(0, jobs.findIndex(({ slug }) => slug === resumeHealthJobAt));
+      for (const job of [...jobs.slice(start), ...jobs.slice(0, start)]) {
+        try {
+          if (!pendingJobReads.has(job.slug) && pendingJobReads.size >= MAX_PENDING_JOB_READS) {
+            firstSkipped ??= job.slug;
+            throw new Error('Job health read slots are busy');
+          }
+          const state = await readHealthJob(job.slug);
+          rows.set(job.slug, {
+            slug: job.slug,
+            enabled: job.enabled,
+            failures: state?.consecutiveFailures ?? 0,
+            lastRun: state?.lastRun ?? null,
+            lastError: state?.lastError,
+            readAt: Date.now(),
+          });
+        } catch {
+          // @silent-fallback-ok: this sample explicitly reports incomplete coverage.
+          unreadable++;
+          const last = healthJobStates?.rows.get(job.slug);
+          if (last) rows.set(job.slug, { ...last, enabled: job.enabled });
+        }
+      }
+      const unavailable = unreadable > 0 && unreadable === jobs.length;
+      const measuredAt = unavailable ? healthJobStates?.measuredAt ?? null : Date.now();
+      healthJobStates = { rows, measuredAt };
+      resumeHealthJobAt = firstSkipped;
+      unreadableHealthJobs = unreadable;
+      healthJobReadStatus = unavailable ? 'unavailable' : unreadable > 0 ? 'partial' : 'ready';
+    })().catch(() => {
+      // @silent-fallback-ok: scheduler enumeration failed; keep the last sample and report unavailable telemetry.
+      healthJobReadStatus = 'unavailable';
+      unreadableHealthJobs = null;
+    }).finally(() => {
+      healthJobRefresh = undefined;
+    });
+  }
+
   router.get('/health', (req, res) => {
     const uptimeMs = Date.now() - ctx.startTime.getTime();
     // Use cached session count to avoid blocking the event loop with synchronous
@@ -6915,19 +7061,8 @@ export function createRoutes(ctx: RouteContext): Router {
     // case — it can never run, so its count can never come down. Both exclusions are
     // REPORTED (see `staleJobFailures` below), never dropped. See
     // ./jobFailureCurrency.ts for the incident this was earned from.
-    const jobFailures = ctx.scheduler
-      ? summarizeJobFailures(
-          ctx.scheduler.getJobs().map((j) => {
-            const st = ctx.state.getJobState(j.slug);
-            return {
-              slug: j.slug,
-              enabled: j.enabled,
-              failures: st?.consecutiveFailures ?? 0,
-              lastRun: st?.lastRun ?? null,
-            };
-          }),
-        )
-      : { current: 0, stale: [], staleTotal: 0 };
+    refreshHealthJobStates();
+    const jobFailures = summarizeJobFailures(healthJobStates ? [...healthJobStates.rows.values()] : []);
     const totalFailures = jobFailures.current;
 
     // Only RECENT degradations count toward health status + the reported count/summary.
@@ -7023,7 +7158,22 @@ export function createRoutes(ctx: RouteContext): Router {
       // the basic health and read their routes from GET /mobile/routes.
       base.mobileRoutes = ctx.mobileOwnNames ? ctx.mobileOwnNames.healthSnapshot() : { enabled: false };
       base.schedulerRunning = ctx.scheduler !== null;
-      base.consecutiveJobFailures = totalFailures;
+      base.consecutiveJobFailures = ctx.scheduler && healthJobStates?.measuredAt == null ? null : totalFailures;
+      if (ctx.scheduler) {
+        const measuredAt = healthJobStates?.measuredAt ?? null;
+        let oldestReadAt: number | null = null;
+        for (const { readAt } of healthJobStates?.rows.values() ?? []) {
+          oldestReadAt = oldestReadAt === null ? readAt : Math.min(oldestReadAt, readAt);
+        }
+        base.jobStateTelemetry = {
+          status: healthJobReadStatus,
+          measuredAt: measuredAt === null ? null : new Date(measuredAt).toISOString(),
+          oldestReadAt: oldestReadAt === null ? null : new Date(oldestReadAt).toISOString(),
+          stale: measuredAt !== null && Date.now() - measuredAt > JOB_HEALTH_STALE_MS,
+          refreshing: healthJobRefresh !== undefined,
+          unreadableJobs: unreadableHealthJobs,
+        };
+      }
       // What the currency bound excluded, so the information is MOVED rather than
       // lost: a disabled-but-failing job stays visible to anyone reading /health
       // without pinning the health verdict. Absent when there is nothing excluded.
@@ -7256,17 +7406,16 @@ export function createRoutes(ctx: RouteContext): Router {
       // Job health summary
       if (ctx.scheduler) {
         const jobs = ctx.scheduler.getJobs();
-        const failingJobs = jobs
-          .map(j => ({ slug: j.slug, state: ctx.state.getJobState(j.slug) }))
-          .filter(j => j.state && j.state.consecutiveFailures > 0);
+        const failing = jobs.flatMap(({ slug }) => {
+          const sample = healthJobStates?.rows.get(slug);
+          return sample && sample.failures > 0
+            ? [{ slug, failures: sample.failures, lastError: sample.lastError }]
+            : [];
+        });
         base.jobs = {
           total: jobs.length,
           enabled: jobs.filter(j => j.enabled).length,
-          failing: failingJobs.map(j => ({
-            slug: j.slug,
-            failures: j.state!.consecutiveFailures,
-            lastError: j.state!.lastError,
-          })),
+          failing,
         };
       }
 
@@ -7945,7 +8094,7 @@ export function createRoutes(ctx: RouteContext): Router {
     if (authority) {
       if (deferShadow) stopGateShadowInFlight += 1;
       try {
-        outcome = await authority.evaluate({
+        const evaluation = authority.evaluate({
           evidenceMetadata: body.evidenceMetadata,
           untrustedContent: body.untrustedContent,
         }, deferShadow
@@ -7956,6 +8105,27 @@ export function createRoutes(ctx: RouteContext): Router {
               onProviderSettled: () => { stopGateShadowInFlight -= 1; },
             }
           : {});
+        // CMT-2538 Jev-first stop check — SHADOW ONLY. It starts only after the
+        // incumbent call above settles and this response is written, is never
+        // awaited here, and the decision below comes from `evaluation` alone.
+        // Off unless the dev gate turns it on.
+        observeStopCheckShadow({
+          jev: ctx.stopCheckJevFirst ?? null,
+          content: body.untrustedContent,
+          incumbent: evaluation,
+          // No shadow work while this hook is still waiting (e.g. on evidence verification).
+          responded: res.headersSent ? Promise.resolve() : new Promise<void>((resolve) => { res.once('finish', () => resolve()); res.once('close', () => resolve()); }),
+          eventId,
+          onError: (err) => DegradationReporter.getInstance().report({
+            feature: 'jevFirstStopCheck.shadow',
+            primary: 'Jev-first stop-check shadow comparison',
+            fallback: 'no shadow row for this stop',
+            // A fixed code, never error text: the stop content must not reach reports.
+            reason: 'shadow-comparison-failed',
+            impact: 'One stop was not compared; the stop decision was unaffected.',
+          }),
+        });
+        outcome = await evaluation;
       } catch (err) {
         outcome = {
           ok: false,
@@ -10523,23 +10693,28 @@ export function createRoutes(ctx: RouteContext): Router {
       && (ctx.liveConfig?.get<boolean | undefined>('chiefOfStaff.enabled', ctx.config.chiefOfStaff?.enabled) !== false),
     stateDir: ctx.config.stateDir,
   });
-  router.get('/chief-of-staff', (_req, res) => {
+  router.get('/chief-of-staff', async (_req, res) => {
     if (!ctx.chiefOfStaffLoop) {
       res.status(503).json({ error: 'chief-of-staff not enabled on this agent' });
       return;
     }
-    const cosTopic = ctx.state.get<number>('chief-of-staff-topic');
-    const conversationKey = typeof cosTopic === 'number' && cosTopic > 1 ? `telegram:${cosTopic}` : null;
-    const completeProjects = ctx.chiefOfStaffLoop.projectsSummaryComplete?.() ?? null;
-    const projects = completeProjects ?? ctx.chiefOfStaffLoop.projectsSummary();
-    res.json({
-      ...ctx.chiefOfStaffLoop.status(), protocol: ctx.chiefOfStaffProtocol?.status() ?? null, projects,
-      projectCoverage: ctx.initiativeTracker && completeProjects
-        ? buildProjectCoverage(completeProjects, ctx.initiativeTracker.list({ kind: 'project' }), conversationKey)
-        : null,
-      conversationKey,
-      displayName: String(ctx.liveConfig?.get<string | undefined>('chiefOfStaff.displayName', undefined) || 'Chief of Staff'),
-    });
+    try {
+      const { coverageComplete, ...snapshot } = await ctx.chiefOfStaffLoop.dashboardSnapshot();
+      if (res.headersSent) return;
+      const cosTopic = ctx.state.get<number>('chief-of-staff-topic');
+      const conversationKey = typeof cosTopic === 'number' && cosTopic > 1 ? `telegram:${cosTopic}` : null;
+      res.json({
+        ...snapshot, protocol: ctx.chiefOfStaffProtocol?.status() ?? null,
+        projectCoverage: ctx.initiativeTracker && coverageComplete
+          ? buildProjectCoverage(snapshot.projects, ctx.initiativeTracker.list({ kind: 'project' }), conversationKey)
+          : null,
+        conversationKey,
+        displayName: String(ctx.liveConfig?.get<string | undefined>('chiefOfStaff.displayName', undefined) || 'Chief of Staff'),
+      });
+    } catch {
+      // The read cannot establish project coverage if the worker is unavailable.
+      if (!res.headersSent) res.status(503).json({ error: 'Chief of Staff status temporarily unavailable', reason: 'chief-of-staff-read-unavailable' });
+    }
   });
   // POST /chief-of-staff/check-in — the owner's dashboard check-in (§4: a dashboard tap in an
   // owner-authenticated console session renews the lease). PIN-gated like every owner tap; the
@@ -17828,7 +18003,7 @@ export function createRoutes(ctx: RouteContext): Router {
   const requestPinCheck = createMandatePinCheck({ dashboardPin: () => ctx.config.dashboardPin, pinAttemptStore: () => ctx.pinAttemptStore,
     pinSource: (req) => `req:${String((req as unknown as { _pinRequestKey?: string })._pinRequestKey ?? 'none')}` });
   const publicCapPinCheck = createMandatePinCheck({ dashboardPin: () => ctx.config.dashboardPin, pinAttemptStore: () => ctx.pinAttemptStore,
-    pinSource: () => GLOBAL_PIN_KEY, maxAttempts: GLOBAL_PIN_MAX_ATTEMPTS, clearOnSuccess: false });
+    pinSource: () => GLOBAL_PIN_KEY, maxAttempts: GLOBAL_PIN_MAX_ATTEMPTS, maxAttemptsLive: () => ctx.pinShare?.share() ?? GLOBAL_PIN_MAX_ATTEMPTS, clearOnSuccess: false });
   const PIN_ALERT_ONLY_KEY = '__pin_alert_only__';
   // SEC-135: one switch, dev-gated (live on a development agent, dark on the fleet). Off = piece 1c exactly.
   const approvalLinksOn = (): boolean => resolveDevAgentGate(
@@ -24998,6 +25173,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
           } else {
             body = await fetchPeer();
           }
+          if (!Array.isArray(body.pairings)) throw new Error('incomplete pairing response');
           const nickname = cap?.nickname ?? null;
           for (const pr of body.pairings ?? []) {
             remote.push({ ...pr, machineId: pr.machineId ?? p.machineId, machineNickname: pr.machineNickname ?? nickname ?? undefined, remote: true });
@@ -25016,6 +25192,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
     const mutualVerifiedCount = pairings.filter((pr) => pr.state === 'mutual-verified' || pr.state === 'identity-verified').length;
     const payload = {
       pairings,
+      ...(pairings.length === 0 && failed.length === 0 && !poolStale ? { instruction: EMPTY_PAIRING_INSTRUCTION } : {}),
       mutualVerifiedCount,
       scope: 'pool',
       pool: {
@@ -25272,12 +25449,18 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
       res.status(503).json({ error: 'trust manager unavailable' });
       return;
     }
-    const pairings = buildLocalPairings();
+    let pairings: Array<Record<string, unknown>>;
+    try { pairings = buildLocalPairings(); }
+    catch (error) {
+      if (!(error instanceof TrustProfilesUnavailableError)) throw error;
+      res.status(503).json({ error: UNAVAILABLE_PAIRING_INSTRUCTION, code: 'trust-profiles-unavailable' });
+      return;
+    }
     if (req.query.scope === 'pool') {
       res.json(await pairingPoolMerge(pairings));
       return;
     }
-    res.json({ pairings });
+    res.json({ pairings, ...(pairings.length === 0 ? { instruction: EMPTY_PAIRING_INSTRUCTION } : {}) });
   });
 
   // One pairing's detail. The SAS WORDS are included ONLY while the pairing is
@@ -31344,7 +31527,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
 
   router.get('/updates/config', (_req, res) => {
     res.json({
-      autoApply: ctx.config.updates?.autoApply ?? true,
+      autoApply: effectiveAutoApply(ctx.config.updates),
     });
   });
 
@@ -31381,7 +31564,8 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
       ? ctx.autoUpdater.setAutoApply(autoApply, 'PATCH /updates/config')
       : false;
 
-    res.json({ autoApply, persisted: true, cancelledQueuedUpdate });
+    // updates.enabled false keeps installs off whatever autoApply says; report what governs.
+    res.json({ autoApply, effectiveAutoApply: effectiveAutoApply(ctx.config.updates), persisted: true, cancelledQueuedUpdate });
   });
 
   router.post('/updates/apply', async (req, res) => {
@@ -31454,7 +31638,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
   router.get('/updates/status', async (_req, res) => {
     const status: Record<string, unknown> = {
       currentVersion: ctx.updateChecker?.getInstalledVersion() ?? 'unknown',
-      autoApply: ctx.config.updates?.autoApply ?? true,
+      autoApply: effectiveAutoApply(ctx.config.updates),
     };
 
     if (ctx.autoUpdater) {
@@ -34075,6 +34259,10 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
           firstName: fromFirstName,
           messageThreadId: topicId,
           viaLifeline: !trust,
+          ...(!trust && ingressDecision.verified && !senderUntrusted && stopDestinationMatches
+            && req.body.sourceChatType !== 'private' && senderIsBot !== true
+            && senderChatId == null && senderBotId == null
+            ? { verifiedTelegramForumChatId: sourceChatId } : {}),
           // Only the verified lifeline's native platform receipt can identify a confirmation.
           ...(!trust && ingressDecision.verified && !senderUntrusted
             && Number.isSafeInteger(req.body.replyToMessageId) && req.body.replyToMessageId > 0
@@ -38285,6 +38473,8 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
         minDistinctDaysInfraGap: cl?.minDistinctDaysInfraGap ?? 3,
         minDistinctDaysPreference: cl?.minDistinctDaysPreference ?? 2,
         minDistinctSessionsPreference: cl?.minDistinctSessionsPreference ?? 2,
+        minSupportPreferenceSpread: cl?.minSupportPreferenceSpread,
+        minDistinctTopicsPreferenceSpread: cl?.minDistinctTopicsPreferenceSpread ?? 2,
       }, getJevCorrectionGrouper());
       // Meaning grouping (docs/specs/correction-meaning-grouping.md): judge
       // candidate pairs before the gate. Never throws; off/unavailable keeps
@@ -45681,13 +45871,32 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
       res.json({ enabled: false, started: false, reason: 'enrollment wizard not configured' });
       return;
     }
-    const { id, label, provider, framework, kind, configHome } = req.body ?? {};
+    const { id, label, provider, framework, kind, configHome, expectedEmail: rawExpectedEmail } = req.body ?? {};
     if (!id || !label || !provider || !framework) {
       res.status(400).json({ error: 'id, label, provider, and framework are required' });
       return;
     }
+    // The completed login is checked against an expected email. A login started by hand
+    // (no expectedEmail in the body) used to carry none, so its completion was always held
+    // as missing-expected-email even when it signed in as the right account (CMT-059). The
+    // account's recorded email is the default; a different one for an existing account is
+    // refused, so a caller cannot point a known account's login at another identity.
+    if (rawExpectedEmail !== undefined && (typeof rawExpectedEmail !== 'string' || rawExpectedEmail.length > 320)) {
+      res.status(400).json({ error: 'expectedEmail must be a string' });
+      return;
+    }
+    const recordedEmail = (() => {
+      const acct = typeof id === 'string' ? ctx.subscriptionPool?.get?.(id) : null;
+      return acct && typeof acct.email === 'string' && acct.email.trim() ? acct.email.trim() : undefined;
+    })();
+    const givenEmail = typeof rawExpectedEmail === 'string' && rawExpectedEmail.trim() ? rawExpectedEmail.trim() : undefined;
+    if (givenEmail && recordedEmail && givenEmail.toLowerCase() !== recordedEmail.toLowerCase()) {
+      res.status(409).json({ error: 'expected-email-mismatch', message: 'expectedEmail differs from the account email on record' });
+      return;
+    }
+    const expectedEmail = givenEmail ?? recordedEmail;
     try {
-      const login = await ctx.enrollmentWizard.start({ id, label, provider, framework, kind, configHome });
+      const login = await ctx.enrollmentWizard.start({ id, label, provider, framework, kind, configHome, ...(expectedEmail ? { expectedEmail } : {}) });
       res.status(201).json({ enabled: true, login: publicPendingLogin(login) });
     } catch (err) {
       // WS5.2 R6b — a DRIVE failure is honest + retry-able (502), NOT an opaque 500.
@@ -47110,14 +47319,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
         res.status(400).json({ error: 'Missing required fields: from, to, type, priority, subject, body' });
         return;
       }
-      // A missing to.machine used to fall through the router's peer check (an undefined machine is
-      // "not local, not *, not me") and fail with a misleading 'receiving session generation not
-      // proved' or 'target machine undefined is not known'. It is NOT defaulted to local: that could
-      // quietly redirect a message meant for a peer. The sender names the machine.
-      if (typeof to.machine !== 'string' || to.machine.trim() === '') {
-        res.status(400).json({ error: 'to.machine is required: use "local" for this machine, "*" for any, or a machine id' });
-        return;
-      }
+      assertMessageDestinationMachine(to.machine);
       // messages-reach-renamed-sessions §C: only the router creates delivery notices.
       if (type === 'delivery-notice') {
         res.status(400).json({ error: 'type "delivery-notice" is created by the server only' });

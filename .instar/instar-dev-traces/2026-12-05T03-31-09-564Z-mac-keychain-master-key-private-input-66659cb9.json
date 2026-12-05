@@ -1,0 +1,27 @@
+{
+  "version": 2,
+  "slug": "mac-keychain-master-key-private-input",
+  "sessionId": "unknown",
+  "timestamp": "2026-12-05T03:31:09.564Z",
+  "artifactPath": "upgrades/side-effects/mac-keychain-master-key-private-input.md",
+  "artifactSha256": "5dba71a6a5bb357a487dde2752925fdd786a90ced5548337aa53c24bb2d1afb0",
+  "coveredFiles": [
+    "docs/specs/mac-keychain-master-key-private-input.eli16.md",
+    "src/core/GlobalSecretStore.ts",
+    "src/core/SecretStore.ts",
+    "src/core/macKeychainWrite.ts",
+    "src/data/stageBCertifiedSet.ts",
+    "tests/unit/global-secret-store.test.ts",
+    "tests/unit/mac-keychain-write.test.ts",
+    "tests/unit/secret-store-keychain-output.test.ts",
+    "upgrades/next/mac-keychain-master-key-private-input.md",
+    "upgrades/side-effects/mac-keychain-master-key-private-input.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Forward-port the existing reviewed credential transport fix to current main; refreshed test evidence is pending.",
+  "eli16Path": "docs/specs/mac-keychain-master-key-private-input.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/mac-keychain-master-key-private-input.md",
+  "secondPass": "false",
+  "reviewerConcurred": false
+}

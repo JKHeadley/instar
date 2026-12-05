@@ -1,13 +1,13 @@
 /**
  * The switched-off set step (docs/specs/fix-classification.md §4).
  *
- * Local Verify measures `maturationUniverse()` on two trees: current main (its own extracted
- * tree with its own install, never the PR's) and the run worktree (the PR merged onto that main).
+ * Local Verify measures `maturationUniverse()` on two trees: current main (measured with its own install
+ * before PR commands) and the run worktree (the PR merged onto that main).
  * The difference is recorded as `switchedOff: { added, left, status }`. Any failure is
  * `unmeasurable`; this module never throws, and never changes the run's outcome.
  *
  * The step's I/O is injected so it can be tested without installs; orchestrator.ts supplies the
- * real seams (git archive from the bare clone, npm ci, vite-node with a 60-second deadline).
+ * real seams (guarded worktree from the bare clone, npm ci, bounded vite-node).
  */
 
 export interface SwitchedOff {
@@ -23,15 +23,13 @@ export type EvalResult = { ok: true; keys: string[] } | { ok: false; reason: str
 export interface SwitchedOffDeps {
   /** Evaluate maturationUniverse() in the run worktree with the run's install. */
   evaluateHead(): Promise<EvalResult>;
-  /** Extract main's tree into a registered temp dir, install it from main's own lockfile, evaluate it. */
-  evaluateMain(): Promise<EvalResult>;
-  /** Main's result, cached per main SHA and verifier version, only on success. */
-  cache: { get(): string[] | null; set(keys: string[]): void };
+  /** Trusted baseline captured before running PR-controlled commands. */
+  main: EvalResult;
   log?(event: Record<string, unknown>): void;
 }
 
 /** One evaluation, re-measured once on a timeout or loader failure (§4). */
-async function withOneRetry(fn: () => Promise<EvalResult>, side: string, log?: SwitchedOffDeps['log']): Promise<EvalResult> {
+export async function withOneRetry(fn: () => Promise<EvalResult>, side: string, log?: SwitchedOffDeps['log']): Promise<EvalResult> {
   let r: EvalResult;
   try { r = await fn(); } catch (e) { r = { ok: false, reason: `threw: ${e instanceof Error ? e.message : String(e)}`.slice(0, 200), retryable: true }; }
   if (r.ok || !r.retryable) return r;
@@ -62,16 +60,10 @@ export function diffSets(main: string[], head: string[]): { added: string[]; lef
 export async function measureSwitchedOff(deps: SwitchedOffDeps): Promise<SwitchedOff> {
   const unmeasurable = (reason: string): SwitchedOff => ({ status: 'unmeasurable', added: [], left: [], reason });
   try {
+    if (!deps.main.ok) return unmeasurable(`main: ${deps.main.reason}`);
     const head = await withOneRetry(() => deps.evaluateHead(), 'head', deps.log);
     if (!head.ok) return unmeasurable(`head: ${head.reason}`);
-    let mainKeys = deps.cache.get();
-    if (!mainKeys) {
-      const main = await withOneRetry(() => deps.evaluateMain(), 'main', deps.log);
-      if (!main.ok) return unmeasurable(`main: ${main.reason}`);
-      mainKeys = main.keys;
-      try { deps.cache.set(mainKeys); } catch { /* @silent-fallback-ok: a cache write failure only costs a re-evaluation */ }
-    }
-    return { status: 'measured', ...diffSets(mainKeys, head.keys) };
+    return { status: 'measured', ...diffSets(deps.main.keys, head.keys) };
   } catch (e) {
     return unmeasurable(`step failed: ${e instanceof Error ? e.message : String(e)}`.slice(0, 200));
   }

@@ -38,6 +38,8 @@ export interface DocFacts {
   ownerPerson: string;
   /** Has this document ever had a primary with a non-owner audience? Confined for good (§3.1). */
   everShared: boolean;
+  /** Was any primary's audience unreadable when these facts were taken? Never counted as sharing history (CMT-2752). */
+  sharingUnknown?: boolean;
   tombstoned: boolean;
   purged: boolean;
 }
@@ -46,8 +48,10 @@ export interface DocFacts {
 export interface TeamView {
   /** `mayUseConversation(person, ref, …, op)` for a team person. Never called for other kinds. */
   personMay(personKey: string, ref: ConversationRef, op: 'read' | 'send'): boolean;
-  /** True when the conversation's audience is the owner alone (an owner-reach place). */
+  /** True only when the conversation's audience is PROVEN to be the owner alone (an owner-reach place). */
   ownerOnly(ref: ConversationRef): boolean;
+  /** Owner-only, shared, or not provable right now (CMT-2752). Absent on an older fake: see audienceOf(). */
+  audience?(ref: ConversationRef): 'owner-only' | 'shared' | 'unknown';
   /** Is a session with this place key the session for this conversation? (memorySessionGuard's rule, §3.3) */
   sessionInPlace(placeKey: string, ref: ConversationRef): boolean;
   /** The team log's own refusal (gap, hold, privacy off): non-owners wait (§3.2 freshness). */
@@ -55,6 +59,9 @@ export interface TeamView {
   /** Would a send by this person reach an owner-reach session (`sendReachesOwner`)? */
   sendReachesOwner(personKey: string, ref: ConversationRef): boolean;
 }
+
+/** What a refusal for an unreadable audience says (CMT-2752). */
+export const AUDIENCE_UNKNOWN_SENTENCE = 'This machine cannot confirm who can read that conversation right now, so it will not put a document there yet.';
 
 export type Decision = { ok: true } | { ok: false; reason: string };
 const yes: Decision = { ok: true };
@@ -94,7 +101,7 @@ export function mayDoDocument(p: Principal, doc: DocFacts, op: DocOp, team: Team
       if (ownerReach) {
         // Owner-reach: metadata of every document; content only of never-shared owner-only ones (§3.1, §3.3).
         if (op === 'read-metadata') return yes;
-        return ownerOnly && !doc.everShared ? yes : no('owner-reach-metadata-only');
+        return ownerOnly && !doc.everShared && !doc.sharingUnknown ? yes : no('owner-reach-metadata-only');
       }
       // A confined session works only in documents whose primary is its own place: nothing else, not even metadata.
       if (p.kind === 'agent' && team.sessionInPlace(p.placeKey, doc.primary)) return yes;

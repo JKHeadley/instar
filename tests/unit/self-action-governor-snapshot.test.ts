@@ -26,6 +26,7 @@ import {
 } from '../../src/monitoring/selfaction/governor.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 import { resetAnchorForTest } from '../../src/monitoring/selfaction/anchor.js';
+import { AGE_KILL_PER_SESSION_CEILING } from '../../src/monitoring/selfaction/policies.js';
 import type { DerivedTarget, GovernorAttentionItem } from '../../src/monitoring/selfaction/types.js';
 
 let tmp: string;
@@ -75,7 +76,7 @@ describe('durable admission state (FD14)', () => {
   it('the count floor HOLDS across a clean bounce mid-window (no budget refill)', () => {
     let gov = initSelfActionGovernor(deps());
     const h = gov.for('age-kill-backoff');
-    for (let i = 0; i < 5; i++) expect(h.admitSync(t('session:s1')).outcome).toBe('allow');
+    for (let i = 0; i < AGE_KILL_PER_SESSION_CEILING; i++) expect(h.admitSync(t('session:s1')).outcome).toBe('allow');
     gov.flushSnapshot(false);
     // Bounce mid-window (clean shutdown flushes via dispose).
     gov = bounce(gov, true);
@@ -162,7 +163,7 @@ describe('durable admission state (FD14)', () => {
     let gov = initSelfActionGovernor(deps());
     const h = gov.for('age-kill-backoff');
     // Fill the per-target ceiling, then queue an intent.
-    for (let i = 0; i < 6; i++) h.admitSync(t('session:s1'));
+    for (let i = 0; i <= AGE_KILL_PER_SESSION_CEILING; i++) h.admitSync(t('session:s1'));
     const posture = gov.getPosture().classes.find((c) => c.controllerId === 'age-kill-backoff')!;
     expect(posture.queueDistinctTargets).toBe(1);
     gov = bounce(gov, true); // clean shutdown — the COMMON path must not be a silent shed

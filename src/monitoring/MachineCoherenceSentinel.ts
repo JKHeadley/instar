@@ -63,6 +63,9 @@ export interface MachineCoherenceResolvedConfig {
   flagConfirmTicks: number;
   versionSkewGraceMs: number;
   resolveTicks: number;
+  /** A `restored` close also needs the agreement to hold this long (sustained
+   *  agreement, not one clean read between two different disagreements). */
+  resolveHoldMs: number;
   escalateAfterMs: number;
   advertStaleMs: number;
   warmupTicks: number;
@@ -122,6 +125,7 @@ export function resolveMachineCoherenceConfig(config: Record<string, unknown>): 
     flagConfirmTicks: num('flagConfirmTicks', 2),
     versionSkewGraceMs: num('versionSkewGraceMs', 2_700_000), // 45 min
     resolveTicks: num('resolveTicks', 3),
+    resolveHoldMs: num('resolveHoldMs', 900_000), // 15 min sustained agreement
     escalateAfterMs: num('escalateAfterMs', 86_400_000), // 24 h
     advertStaleMs: num('advertStaleMs', 300_000), // 5 min (M5)
     warmupTicks: num('warmupTicks', 4), // N8

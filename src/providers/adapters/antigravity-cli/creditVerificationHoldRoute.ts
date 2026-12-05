@@ -24,6 +24,7 @@
  * machine), never trusted for identity fields.
  */
 
+import { agyIsRedirectStatus } from './peerTargets.js';
 import { agyHomeForPurpose } from './config.js';
 import {
   endAgyCreditVerificationHold,
@@ -128,6 +129,13 @@ export interface AgyHolderAckDeps {
   selfMachineId: string;
   /** Every other machine of this agent (the mesh peer list). */
   peers: () => ReadonlyArray<{ machineId: string; url: string }>;
+  /**
+   * When set, replaces `peers`: ONE peer selection per handshake, giving both the
+   * machines to ask and the machines counted as holders but not asked (an address
+   * the credential guard refused, or a failed discovery read). Each not-asked
+   * machine becomes an unreachable holder, so the run defers.
+   */
+  select?: () => { peers: ReadonlyArray<{ machineId: string; url: string }>; notAsked: ReadonlyArray<{ machineId: string; detail: string }> };
   post: AgyPeerPost;
   /** The pool row's email for an account id (peers match by email). */
   accountEmail: (accountId: string | null) => string | null;
@@ -152,13 +160,20 @@ export function makeAgyHolderAckFns(deps: AgyHolderAckDeps): {
         holdId: req.holdId, email: deps.accountEmail(req.accountId), accountId: req.accountId,
         cdHash: req.cdHash, mode: req.mode, expiresAtMs: req.expiresAtMs, fromMachineId: deps.selfMachineId,
       };
-      const peers = deps.peers().filter((p) => p.machineId !== deps.selfMachineId);
+      const chosen = deps.select ? deps.select() : { peers: deps.peers(), notAsked: [] };
+      const peers = chosen.peers.filter((p) => p.machineId !== deps.selfMachineId);
+      const notAsked: AgyHolderAck[] = chosen.notAsked
+        .filter((n) => n.machineId !== deps.selfMachineId)
+        .map((n) => ({ machineId: n.machineId, reachable: false, detail: n.detail }));
       asked.set(req.holdId, { urls: peers.map((p) => p.url), body });
       const acks = await Promise.all(peers.map(async (p): Promise<AgyHolderAck | null> => {
         try {
           const r = await deps.post(`${base(p.url)}${AGY_CREDIT_HOLD_PATH}`, body);
+          // The status is classified before the body: a redirect says nothing about the
+          // holder (unreachable, the run defers), and "not held here" counts only on a 2xx.
+          if (agyIsRedirectStatus(r.status)) return { machineId: p.machineId, reachable: false, detail: 'redirect not followed' };
           const j = r.json ?? {};
-          if (j.notHeldHere === true) return null;
+          if (r.ok && j.notHeldHere === true) return null;
           if (r.status === 404) return { machineId: p.machineId, reachable: false, detail: 'no hold route (older release)' };
           const liveRuns = typeof j.liveRuns === 'number' && Number.isFinite(j.liveRuns) ? j.liveRuns : 1;
           return { machineId: p.machineId, reachable: true, holdDurable: r.ok && j.held === true, liveRuns };
@@ -166,13 +181,23 @@ export function makeAgyHolderAckFns(deps: AgyHolderAckDeps): {
           return { machineId: p.machineId, reachable: false, detail: err instanceof Error ? err.message : String(err) };
         }
       }));
-      return acks.filter((a): a is AgyHolderAck => a !== null);
+      return [...notAsked, ...acks.filter((a): a is AgyHolderAck => a !== null)];
     },
     async releaseHolders(holdId) {
       const a = asked.get(holdId);
       asked.delete(holdId);
       if (!a) return;
-      await Promise.all(a.urls.map((u) => deps.post(`${base(u)}${AGY_CREDIT_RELEASE_PATH}`, a.body).catch(() => undefined)));
+      // Re-check each saved address against the current selection before sending the token
+      // again: an address no longer selected (for example an allowlist suffix removed since
+      // the hold) is not sent the release; that peer's hold expires with its TTL.
+      let urls = a.urls;
+      if (deps.select) {
+        try {
+          const now = new Set(deps.select().peers.map((p) => base(p.url)));
+          urls = urls.filter((u) => now.has(base(u)));
+        } catch { /* @silent-fallback-ok — discovery failed: send no release; peer holds expire with the TTL */ urls = []; }
+      }
+      await Promise.all(urls.map((u) => deps.post(`${base(u)}${AGY_CREDIT_RELEASE_PATH}`, a.body).catch(() => undefined)));
     },
   };
 }

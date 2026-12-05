@@ -85,6 +85,8 @@ When a session is spawned for an inbound message, the message is typed in only a
 
 **The self-awareness layer.** The agent continuously checks its own health and tells you when something breaks.
 
+`StudioServingTrace` is an incident recorder for investigating periods when the Studio server stops answering. It stays off during normal operation. In an authorized, time-limited capture, it records timing for named server operations so the operator can compare them with an independent health probe. The file stays on the machine and excludes message contents, command arguments and raw paths. A missing event is inconclusive, since a stall or cutoff can prevent buffered events from reaching disk.
+
 <details>
 <summary>See the 4 monitoring systems</summary>
 

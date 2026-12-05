@@ -71,6 +71,7 @@ export async function startHarness(
     /** Express middleware placed before everything (e.g. a stall switch). */
     pre?: express.RequestHandler;
     skipProbe?: boolean;
+    listenHost?: '127.0.0.1' | '::1';
   } = {},
 ): Promise<Harness> {
   const base = process.env.TMPDIR && !process.env.TMPDIR.startsWith('/tmp') ? process.env.TMPDIR : os.tmpdir();
@@ -111,16 +112,18 @@ export async function startHarness(
   app.use(authMiddleware(() => liveToken() || undefined, AGENT_NAME, (req, res) => svc.admit(req, res)));
   app.use(requestTimeout(opts.defaultTimeoutMs ?? 30_000, buildRequestTimeoutOverrides()));
   app.use(router);
-  const server = await new Promise<Server>((resolve) => {
-    const s = app.listen(0, '127.0.0.1', () => resolve(s));
+  const host = opts.listenHost ?? '127.0.0.1';
+  const server = await new Promise<Server>((resolve, reject) => {
+    const s = app.listen(0, host, () => resolve(s));
+    s.on('error', reject);
   });
   port = (server.address() as { port: number }).port;
   config.port = port;
-  svc.onListening('127.0.0.1', port);
+  svc.onListening(host, port);
   if (!opts.skipProbe) await svc.runProbe();
   const secret = fs.readFileSync(path.join(stateDir, 'state', 'local-mcp-secret'), 'utf-8').trim();
   return {
-    projectDir, stateDir, port, url: `http://127.0.0.1:${port}/mcp/threadline`, server, svc, discovery, trustManager, threadResumeMap, state, enabled, secret, waiters,
+    projectDir, stateDir, port, url: `http://${host === '::1' ? '[::1]' : host}:${port}/mcp/threadline`, server, svc, discovery, trustManager, threadResumeMap, state, enabled, secret, waiters,
     close: async () => {
       svc.stop();
       server.closeAllConnections?.();

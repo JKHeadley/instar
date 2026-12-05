@@ -71,7 +71,7 @@ describe('renderTriageSection', () => {
 });
 
 describe('executor card', () => {
-  const EXEC = { reason: 'approver-not-independent', live: 0, openPrs: 1, startsToday: 0, attempts: [{ attemptId: 'i1:a1', state: 'held', reason: 'needs-review-secret-shape', secretFiles: ['tests/fixtures/<b>x</b>.ts'] }] };
+  const EXEC = { reason: 'approver-not-independent', needsApproverAcceptance: true, live: 0, openPrs: 1, startsToday: 0, attempts: [{ attemptId: 'i1:a1', state: 'held', reason: 'needs-review-secret-shape', secretFiles: ['tests/fixtures/<b>x</b>.ts'] }] };
   it('plain words for every executor state', () => {
     expect(executorText(null)).toMatch(/not available on this machine/);
     expect(executorText(EXEC)).toMatch(/waiting for you: this agent could approve its own fixes/);
@@ -98,6 +98,15 @@ describe('executor card', () => {
     target.querySelector('[data-ft-action="plan-publish-secret-shape"]').click();
     await new Promise((r) => setTimeout(r, 0));
     expect(calls).toEqual([['plan', { action: 'accept-approver-dependence' }], ['commit', 'p2', '4242'], ['plan', { action: 'publish-secret-shape', attemptId: 'i1:a1' }]]);
+  });
+  it('shows a non-actionable approval hold without a PIN action', () => {
+    const target = doc.getElementById('t');
+    const execute = { ...EXEC, needsApproverAcceptance: false, attempts: [] };
+    renderTriageSection(doc, target, { summary: SUMMARY, proposal: PROPOSAL, queue: { items: [] }, execute }, {
+      planExecutorAction: async () => null, commitPlan: async () => '',
+    });
+    expect(target.textContent).toContain('paused while its approval settings are checked');
+    expect(target.querySelector('[data-ft-action="plan-accept-approver-dependence"]')).toBeNull();
   });
   it('no executor buttons when nothing needs the operator', () => {
     const target = doc.getElementById('t');

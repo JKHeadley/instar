@@ -1,5 +1,5 @@
 {
-  "total": 1109,
+  "total": 1105,
   "perFile": {
     "src/cli.ts": 1,
     "src/commands/init.ts": 35,
@@ -87,7 +87,6 @@
     "src/feedback-factory/triage/buildFeedbackTriage.ts": 6,
     "src/install/doorSteps.ts": 2,
     "src/install/doors.ts": 10,
-    "src/lifeline/TelegramLifeline.ts": 1,
     "src/messaging/messageOrigin.ts": 5,
     "src/messaging/shared/telegramRelayPrompt.ts": 5,
     "src/messaging/telegram-origin/OriginCodexModelCanary.ts": 4,
@@ -131,7 +130,7 @@
     "src/providers/parity/rules/skillParityRule.ts": 8,
     "src/providers/parity/toolNameMapping.ts": 2,
     "src/providers/uxConfirm/StaticCatalogProvider.ts": 23,
-    "src/recommended/aiDoors.ts": 7,
+    "src/recommended/aiDoors.ts": 4,
     "src/scheduler/AgentMdJobLoader.ts": 5,
     "src/scheduler/JobModelRoute.ts": 2,
     "src/scheduler/JobScheduler.ts": 3,
