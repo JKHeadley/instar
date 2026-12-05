@@ -1,0 +1,109 @@
+{
+  "ts": "2026-12-02T11:53:42.254Z",
+  "slug": "antigravity-cli-framework",
+  "headCommit": "01dcc5eaae9d8922b32a8fdc9cd149f2a2a4db82",
+  "suggestedTier": 1,
+  "declaredTier": 2,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 1,
+  "loc": 7,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/core/SessionManager.ts"
+    ],
+    "addedLines": 4,
+    "deletedLines": 3
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Follow-up after the main merge: moves a closed tier-word set out of the keyword-intent detector's window; no logic change; reviewer concurred on the exact tree.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-02T11-07-02-465Z-antigravity-cli-framework-f7fefd33.json",
+      "hash": "48f4d34017318bc571ca6eae9f2e1f3cbdf79cb3",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/antigravity-cli-framework.md",
+      "hash": "b39fa54a9b621c26e8da84ee2baf845d039223a2",
+      "stagedHash": "b39fa54a9b621c26e8da84ee2baf845d039223a2"
+    },
+    "spec": {
+      "path": "docs/specs/antigravity-ai-pro-lane.md",
+      "hash": "32c9e07fa3be730366dbdf3514bd95aaab2b60b9",
+      "stagedHash": "32c9e07fa3be730366dbdf3514bd95aaab2b60b9",
+      "staged": false,
+      "convergenceReport": {
+        "path": "docs/specs/reports/antigravity-ai-pro-lane-convergence.md",
+        "stagedHash": "f8cb7315f37feb7bd042aff92d0f0e2e07cbbcce"
+      }
+    },
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 2262
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 1842
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 485
+      },
+      "4. Signal vs authority compliance": {
+        "present": true,
+        "chars": 840
+      },
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 355
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 3751
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 1482
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 3513
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 1453
+      },
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 230
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 1710
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 3486
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/core/SessionManager.ts",
+        "added": 4,
+        "deleted": 3,
+        "baseBlob": "8ab0c0a71db8f77c9ff7f70e47a9aee4e93efe43",
+        "stagedBlob": "1960e700d738ce6f0209cc021160b263a1c0f715"
+      }
+    ]
+  }
+}

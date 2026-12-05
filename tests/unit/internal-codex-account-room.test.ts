@@ -222,7 +222,9 @@ describe('production wiring', () => {
   });
 
   it('the source is the real picker over the LIVE pool, with an off switch', () => {
-    expect(server).toContain("pickInternalCallAccount(subscriptionPool.list(), 'codex-cli')");
+    // The framework id is the shared constant (the framework-name ratchet keeps literals out of server.ts).
+    expect(server).toContain('pickInternalCallAccount(subscriptionPool.list(), CODEX_CLI_FRAMEWORK)');
+    expect(server).toMatch(/import \{[^}]*\bCODEX_CLI_FRAMEWORK\b[^}]*\} from '\.\.\/core\/frameworkFacts\.js';/);
     expect(server).toContain('config.intelligence?.codexAccountSelection?.enabled === false');
   });
 

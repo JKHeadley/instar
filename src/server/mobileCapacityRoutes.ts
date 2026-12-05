@@ -27,6 +27,7 @@ import { devicePersonOf } from './mobilePairingRoutes.js';
 import { scrubSecrets } from '../monitoring/scrubSecrets.js';
 import { verifiedEntityName } from '../messaging/shared/channelIdentity.js';
 import { DegradationReporter } from '../monitoring/DegradationReporter.js';
+import { AGY_POOL_FRAMEWORK } from '../providers/adapters/antigravity-cli/quotaFailover.js';
 
 export const MOBILE_CAPACITY_SCHEMA_VERSION = 1;
 /** A usage reading older than this is marked stale (the console's READING_STALE_MS). */
@@ -157,7 +158,7 @@ export function ownerOrBearer(req: Request, bearerOk: (req: Request) => boolean)
 
 const NEEDS_SIGN_IN = new Set(['needs-reauth', 'signed-out', 'expired', 'broken']);
 const WRONG_LOGIN_SETTLE_MS = 24 * 60 * 60 * 1000;
-const KIND_WORDS: Record<string, string> = { 'claude-code': 'Claude', 'codex-cli': 'Codex', 'gemini-cli': 'Gemini', 'grok-build': 'Grok', 'pi-cli': 'Pi' };
+const KIND_WORDS: Record<string, string> = { 'claude-code': 'Claude', 'codex-cli': 'Codex', 'gemini-cli': 'Gemini', 'grok-build': 'Grok', 'pi-cli': 'Pi', [AGY_POOL_FRAMEWORK]: 'Antigravity' };
 export function kindWord(framework: unknown): string { return (typeof framework === 'string' && KIND_WORDS[framework]) || 'Other'; }
 
 /**
@@ -539,7 +540,7 @@ export function fmtTokens(n: number): string {
   if (n >= 1e4) return `${Math.round(n / 1e3)}k`;
   return n.toLocaleString('en-US');
 }
-const DOOR_WORDS: Record<string, string> = { 'claude-code': 'Claude Code', 'codex-cli': 'Codex', 'gemini-cli': 'Gemini CLI', 'pi-cli': 'Pi', 'grok-build': 'Grok', openrouter: 'OpenRouter', groq: 'Groq', google: 'Google', anthropic: 'Anthropic', openai: 'OpenAI' };
+const DOOR_WORDS: Record<string, string> = { 'claude-code': 'Claude Code', 'codex-cli': 'Codex', 'gemini-cli': 'Gemini CLI', 'pi-cli': 'Pi', 'grok-build': 'Grok', [AGY_POOL_FRAMEWORK]: 'Antigravity', openrouter: 'OpenRouter', groq: 'Groq', google: 'Google', anthropic: 'Anthropic', openai: 'OpenAI' };
 /** The console's doorWord. */
 export function doorWord(door: unknown): string {
   const d = phoneText(door, 40);

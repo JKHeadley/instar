@@ -17,6 +17,7 @@ function deps(over: Partial<CaptureRuntimeDeps> = {}) {
     subscribeStop: (cb) => { bus.on('Stop', cb); },
     runningSessions: () => [{ id: 'inc-1', tmuxSession: 'echo-x', telegramTopicId: 150870, framework: 'claude-code', startedAt: '' }],
     readers: {}, scrub: (t) => ({ text: t }), checkpointRef: () => null,
+    linkedProgressAttempt: () => ({ key: 'owner-local', attemptKey: null }),
     cosClaim: null, isOwnerPaused: () => false, isParked: () => false, intervalMs: 180_000,
     ...over,
   };
@@ -138,3 +139,16 @@ describe('projectMomentumCaptureRuntime wiring', () => {
   });
 });
 
+
+describe('projectMomentumCaptureRuntime wiring — S12 deps reach the capture service', () => {
+  it('the linked-change writer and the Chief of Staff activity read are the capture service\'s own deps, not no-ops', () => {
+    const recordLinkedProgress = () => ({ outcome: 'emitted' });
+    const cosActivity = () => [];
+    const { d } = deps({ recordLinkedProgress, cosActivity });
+    const rt = buildCaptureRuntime(d);
+    const inner = (rt.capture as unknown as { d: { recordLinkedProgress?: unknown; cosActivity?: unknown } }).d;
+    expect(inner.recordLinkedProgress).toBe(recordLinkedProgress);
+    expect(inner.cosActivity).toBe(cosActivity);
+    rt.stop();
+  });
+});

@@ -1,0 +1,21 @@
+{
+  "version": 2,
+  "slug": "needs-you-ratchet-after-main-merge",
+  "sessionId": "fe1d9cd4-c301-4ee1-b553-c5cc9b0776bb",
+  "timestamp": "2026-12-03T04:11:11.431Z",
+  "artifactPath": "upgrades/side-effects/needs-you-ratchet-after-main-merge.md",
+  "artifactSha256": "4cf00e40ec088d25cb943733612ab3d0b5e2375fb98130bbc50979b6696d99e9",
+  "coveredFiles": [
+    "src/core/WorkBoardService.ts",
+    "tests/unit/project-momentum-wiring.test.ts",
+    "upgrades/needs-you-ratchet-after-main-merge.eli16.md",
+    "upgrades/side-effects/needs-you-ratchet-after-main-merge.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One comment moved inside a catch and one test constant; no behavior change; a revert fully undoes it",
+  "eli16Path": "upgrades/needs-you-ratchet-after-main-merge.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/needs-you-ratchet-after-main-merge.md",
+  "secondPass": "not-required",
+  "reviewerConcurred": null
+}

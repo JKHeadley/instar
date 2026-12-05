@@ -37,6 +37,9 @@ export interface FinalStateSyncStoresInput {
   _suggestionDecisionsOn: boolean;
   _ownedRepoOn: boolean;
   _telegramTopicNamesOn: boolean;
+  /** D114: the agent-wide Antigravity settings follow the antigravity-cli framework switch
+   *  (with the journal live); `antigravitySettings.enabled: false` is the kill switch. */
+  _antigravitySettingsOn?: boolean;
 }
 
 export function resolveFinalStateSyncStores(input: FinalStateSyncStoresInput): StateSyncStores | undefined {
@@ -46,6 +49,7 @@ export function resolveFinalStateSyncStores(input: FinalStateSyncStoresInput): S
     _chiefOfStaffStoreOn, _workBoardOn, _projectAppsOn, _projectAppsCustomOn, _suggestionDecisionsOn,
     _ownedRepoOn, _telegramTopicNamesOn,
   } = input;
+  const _antigravitySettingsOn = input._antigravitySettingsOn === true && !!coherenceJournal && _stateSyncStoresBase?.antigravitySettings?.enabled !== false;
   let s = _stateSyncStoresBase ?? {};
   s = { ...s, failureCallout: { enabled: !!coherenceJournal && resolveCorrectionLearningMode(config).failureCalloutsEnabled && (config.multiMachine?.stateSync?.failureCallout as { enabled?: boolean } | undefined)?.enabled !== false } };
   // On wherever the journal is live: a yes or no belongs to the person, not one machine
@@ -82,5 +86,6 @@ export function resolveFinalStateSyncStores(input: FinalStateSyncStoresInput): S
   // `noDataLoss.repos.enabled` (development-agent gate); `ownedRepo.enabled: false` is the kill switch.
   if (_ownedRepoOn) s = { ...s, ownedRepo: { enabled: true } };
   if (_telegramTopicNamesOn) s = { ...s, telegramTopicNames: { enabled: true } };
-  return _ownedRepoOn || s.failureCallout?.enabled || _recommendedServicesOn || _appNativeOn || _accountFollowMeEnabled || _pinReplicateEnabled || _workBoardOn || _projectAppsOn || _trustJourneyStoreOn || _suggestionDecisionsOn || _telegramTopicNamesOn || _staleOwnerReleaseResolved || _chiefOfStaffStoreOn || _stateSyncStoresBase ? s : _stateSyncStoresBase;
+  if (_antigravitySettingsOn) s = { ...s, antigravitySettings: { enabled: true } };
+  return _antigravitySettingsOn || _ownedRepoOn || s.failureCallout?.enabled || _recommendedServicesOn || _appNativeOn || _accountFollowMeEnabled || _pinReplicateEnabled || _workBoardOn || _projectAppsOn || _trustJourneyStoreOn || _suggestionDecisionsOn || _telegramTopicNamesOn || _staleOwnerReleaseResolved || _chiefOfStaffStoreOn || _stateSyncStoresBase ? s : _stateSyncStoresBase;
 }

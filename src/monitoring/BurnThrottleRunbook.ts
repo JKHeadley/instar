@@ -224,7 +224,7 @@ export class BurnThrottleRunbook {
         signalId,
         capabilityToken: token,
       });
-      this.fireTelegram(`${alertText}\n\nI have slowed this component down. It will resume automatically in ${Math.round(this.config.throttleDurationMs / 60000)} minutes, or you can reply STOP to release it sooner.`);
+      this.fireTelegram(`${alertText}\n\nI have slowed this component down. It will resume automatically in ${Math.round(this.config.throttleDurationMs / 60000)} minutes.`);
       this.openEpisode(attributionKey, throttle);
       return {
         kind: 'throttle-installed',

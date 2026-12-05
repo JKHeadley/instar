@@ -15,6 +15,7 @@
 import type { MomentumUnionEntry } from './ProjectMomentumFold.js';
 import type { HlcTimestamp } from './HybridLogicalClock.js';
 import { compareHlc } from './TopicPinReplicatedStore.js';
+import { validateWaitJudgmentAnswers, type WaitJudgmentAnswers } from './ProjectMomentumRecords.js';
 
 export type Disposition = 'blocks' | 'not-blocking' | 'couldnt-check';
 
@@ -37,6 +38,11 @@ export interface FoldedJudgment {
   hlc: HlcTimestamp;
   /** Set on the standing judgment by `latestJudgments`: whether any look at this revision settled something (§4.1 `unjudged`). */
   everSettled?: boolean;
+  /**
+   * The judge's structured answers on this record (s12 §0): owner confirmation, the owner action, agent-fixable.
+   * Read only from a record whose writer is `judge`; any other record's answers count for nothing.
+   */
+  answers?: WaitJudgmentAnswers;
 }
 
 const ZERO_HLC: HlcTimestamp = { physical: 0, logical: 0, node: '' } as HlcTimestamp;
@@ -91,6 +97,7 @@ export function judgmentsFor(entries: ReadonlyArray<MomentumUnionEntry>, convers
       recheckAt: typeof b.recheckAt === 'string' ? b.recheckAt : null,
       objectiveOnly: b.objectiveOnly === true && role === 'judge',
       outageId, hlc: hlcOf(e),
+      ...(role === 'judge' ? judgeAnswers(b) : {}),
     });
   }
   void now;
@@ -139,6 +146,13 @@ export function latestJudgments(entries: ReadonlyArray<MomentumUnionEntry>, conv
     if (standing) out.set(waitId, { ...standing, everSettled: settled });
   }
   return out;
+}
+
+/** The judge's answers on one record, with any invalid one dropped (the receive validator already refused the worst). */
+function judgeAnswers(b: Record<string, unknown>): { answers?: WaitJudgmentAnswers } {
+  if (b.ownerConfirm === undefined && b.ownerAction === undefined && b.agentFixable === undefined && b.correctedAccountableParty === undefined) return {};
+  const { answers } = validateWaitJudgmentAnswers(b, { lenient: true });
+  return Object.keys(answers).length ? { answers } : {};
 }
 
 export interface WaitStanding { waitId: string; ended: boolean; blockedNodes: string[]; unjudged: boolean }

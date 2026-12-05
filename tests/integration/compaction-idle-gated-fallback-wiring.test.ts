@@ -83,14 +83,41 @@ describe('CompactionSentinel idle-gated fallback × SessionManager × PendingInj
     SafeFsExecutor.safeRmSync(jsonlRoot, { recursive: true, force: true, operation: OP });
   });
 
-  it('holds the staged fallback on disk while the real pane shows a working turn, then delivers at the ready prompt', async () => {
+  it('checks the requested session for a pending inject without listing unrelated tombstones', () => {
+    store.record({ tmuxSession: 'requested', initialMessage: 'fixture' });
+    store.projectTombstone({ conversationId: 'telegram:7', deliveryId: 'old', createdAt: 1000 });
+    const fallback = createCompactionFallbackDeps({
+      store,
+      build: async () => ({ text: 'fixture' }),
+      isReadyPrompt: (session) => sm.classifyPaneState(session) === 'ready',
+      inject: (session, text) => sm.injectMessage(session, text),
+    });
+    const listings = vi.spyOn(fs, 'readdirSync');
+    const opens = vi.spyOn(fs, 'openSync');
+    try {
+      expect(fallback.otherInjectPending?.('requested')).toBe(true);
+      expect(fallback.otherInjectPending?.('missing')).toBe(false);
+      expect(listings).not.toHaveBeenCalled();
+      expect(opens.mock.calls.map(([file]) => path.basename(String(file))))
+        .toEqual(['requested.json', 'missing.json']);
+    } finally {
+      opens.mockRestore();
+      listings.mockRestore();
+    }
+  });
+
+  it('holds the staged fallback while the pane is active or an initial inject is pending', async () => {
     sentinel.report('echo-topic-7', 'watchdog-poll');
     await vi.advanceTimersByTimeAsync(6_000);
     expect(typed).toEqual([]);
     expect(fs.existsSync(path.join(base, 'state', 'pending-injects', `${compactionFallbackKey('echo-topic-7')}.json`))).toBe(true);
+    store.record({ tmuxSession: 'echo-topic-7', initialMessage: 'first user message' });
     pane = READY;
-    expect(sm.classifyPaneState('echo-topic-7')).toBe('ready'); // positive control on the real classifier
-    await vi.advanceTimersByTimeAsync(1_000);
+    expect(sm.classifyPaneState('echo-topic-7')).toBe('ready');
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(typed).toEqual([]);
+    store.clear('echo-topic-7');
+    await vi.advanceTimersByTimeAsync(4_000);
     expect(typed).toEqual(['[telegram:7] post-compaction briefing']);
     expect(fs.existsSync(path.join(base, 'state', 'pending-injects', `${compactionFallbackKey('echo-topic-7')}.json`))).toBe(false);
   });

@@ -110,7 +110,20 @@ describe('framework list drift', () => {
         const shortForm = derived.find(([, canonical]) => canonical === framework);
         expect(shortForm, `no short form survives for '${framework}'`).toBeDefined();
       }
-      expect(derived.length).toBe(SUPPORTED_FRAMEWORKS.length);
+      // A framework whose binary name differs from its id has a second, named short
+      // form: antigravity-cli answers to `antigravity` (its id's short form) and to
+      // `agy` (the command people type). Each extra spelling is listed here, so an
+      // unlisted copy still fails the count.
+      const EXTRA_SHORT_FORMS: Record<string, string> = { agy: 'antigravity-cli' };
+      for (const [alias, canonical] of Object.entries(EXTRA_SHORT_FORMS)) {
+        expect(FRAMEWORK_ALIASES[alias], `extra short form '${alias}'`).toBe(canonical);
+      }
+      expect(derived.length).toBe(SUPPORTED_FRAMEWORKS.length + Object.keys(EXTRA_SHORT_FORMS).length);
+      // Exact map: each framework's own short form (its id before the first '-') plus
+      // the named extras, and nothing else. A missing pair or a stray alias fails here.
+      const expected: Record<string, string> = { ...EXTRA_SHORT_FORMS };
+      for (const framework of SUPPORTED_FRAMEWORKS) expected[framework.split('-')[0]!] = framework;
+      expect(Object.fromEntries(derived)).toEqual(expected);
     });
 
     it('the route CLI derives its known-framework list from the canonical one', () => {

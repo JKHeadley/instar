@@ -1,5 +1,6 @@
 import { installedSafeMergePath } from './installedSafeMerge.js';
 import { SQL_COMMAND_CONTEXT_CHECK } from './sqlCommandContext.js';
+import { ANTIGRAVITY_CLI_FRAMEWORK, type AntigravityCliFramework } from './frameworkFacts.js';
 // Governed by (docs/STANDARDS-REGISTRY.md cites this file as enforcement of):
 //   *Avoid TCC-Protected Directories — No Agent State Under ~/Documents on macOS*
 //   *Maturation Path — Test Agent → Development Agent → Fleet*
@@ -82,7 +83,7 @@ import { execFileSync } from 'node:child_process';
 import crypto from 'node:crypto';
 import { registryMirrorPaths } from './standardsRegistryPath.js';
 import { SafeGitExecutor } from './SafeGitExecutor.js';
-import { ensureInstarBashPreToolUseHooks, ensureInstarWildcardPreToolUseHooks, ensureInstarWritePreToolUseHooks, type SettingsMatcherEntry } from './instarSettingsHooks.js';
+import { ensureInstarBashPreToolUseHooks, ensureInstarUserPromptSubmitHooks, ensureInstarWildcardPreToolUseHooks, ensureInstarWritePreToolUseHooks, type SettingsMatcherEntry } from './instarSettingsHooks.js';
 import { resolveAgentHome as resolveAgentHomeForWorktree, ensureWorktreeSpotlightExclusion, ensureClaudeTranscriptSpotlightExclusion, ensureAgentDataSpotlightExclusion } from './InstarWorktreeManager.js';
 import { classifyTccProtectedPath, describeTccProtectedPath } from './TccProtectedPathGuard.js';
 import { fileURLToPath } from 'node:url';
@@ -206,9 +207,7 @@ import { MachineIdentityManager } from './MachineIdentity.js';
 import { SourceTreeGuardError } from './SourceTreeGuard.js';
 import { PlaywrightProfileRegistry } from './PlaywrightProfileRegistry.js';
 import { ensureInteractiveReady } from './ensureInteractiveReady.js';
-import { installCodexHooks } from './installCodexHooks.js';
-import { armCodexHooks, makeTmuxTrustDriver } from './codexHookArm.js';
-import { detectCodexPath, detectTmuxPath, standaloneAgentsDir } from './Config.js';
+import { detectCodexPath, standaloneAgentsDir } from './Config.js';
 import { DegradationReporter } from '../monitoring/DegradationReporter.js';
 import {
   MigratorStepEngine,
@@ -3275,7 +3274,7 @@ export class PostUpdateMigrator {
    * the parity-renderings backfill and the legacy `.claude/`-specific
    * steps consult this.
    */
-  private getEnabledFrameworks(): ReadonlyArray<'claude-code' | 'codex-cli' | 'gemini-cli' | 'grok-build'> {
+  private getEnabledFrameworks(): ReadonlyArray<'claude-code' | 'codex-cli' | 'gemini-cli' | 'grok-build' | AntigravityCliFramework> {
     try {
       const configPath = path.join(this.config.stateDir, 'config.json');
       const config = JSON.parse(fs.readFileSync(configPath, 'utf-8')) as {
@@ -3303,8 +3302,12 @@ export class PostUpdateMigrator {
           // filter admits — the previous signature still advertised 'pi-cli',
           // three lines below a comment calling that shape "a silent no-op
           // wearing a green type".
-          (f): f is 'claude-code' | 'codex-cli' | 'gemini-cli' | 'grok-build' =>
-            f === 'claude-code' || f === 'codex-cli' || f === 'gemini-cli' || f === 'grok-build',
+          // antigravity-cli is admitted so an Antigravity-only agent is not
+          // treated as ['claude-code'] (which scaffolds `.claude/` artifacts
+          // agy never reads — the gemini scaffold-leak shape).
+          (f): f is 'claude-code' | 'codex-cli' | 'gemini-cli' | 'grok-build' | AntigravityCliFramework =>
+            f === 'claude-code' || f === 'codex-cli' || f === 'gemini-cli' || f === 'grok-build'
+            || f === ANTIGRAVITY_CLI_FRAMEWORK,
         );
         if (filtered.length > 0) return filtered;
       }
@@ -3497,6 +3500,7 @@ export class PostUpdateMigrator {
     this.migrateFeatureMaturationGate(result);
     this.migrateSpecExperienceReview(result);
     this.migrateSpecExperienceReview(result, true);
+    this.migrateSpecConformanceNotChecked(result);
     this.migrateRetireStaleReleaseReadinessEvalFailureAttention(result);
     // LAST: every step above that patches CLAUDE.md has run, so the legacy
     // file is complete before it is split (docs/specs/claude-md-reference-layout.md).
@@ -3633,6 +3637,141 @@ export class PostUpdateMigrator {
             const oldStamp = yaml.match(SKILL_STAMP_LINE_RE)?.[1];
             if (oldStamp && knownPrior(oldStamp) && oldStamp !== newStamp) {
               SafeFsExecutor.atomicWriteFileSync(sibling, yaml.replace(/^x-instar-stamp:[ \t]*[a-f0-9]{64}[ \t]*$/m, `${SKILL_STAMP_KEY}: ${newStamp}`), { operation: 'PostUpdateMigrator.specExperienceReview.metadata', mode: fs.statSync(sibling).mode & 0o777 });
+              result.upgraded.push(`${label}: Codex metadata stamp`);
+            }
+          }
+        }
+      } catch (err) {
+        result.errors.push(`${label}: ${err instanceof Error ? err.message : String(err)}`);
+        if (skillRoot === '.instar') return;
+      }
+    }
+  }
+
+  /**
+   * Deliver the "a check that did not run is not 0 flags" block to installed
+   * spec-converge copies (conformance-check-reads-whole, 2026-11-27). Same delivery
+   * rules as the experience-review lens: inserted once, before the lessons-aware
+   * anchor, never over a customized, learned or externally linked copy.
+   */
+  private migrateSpecConformanceNotChecked(result: MigrationResult): void {
+    const marker = '<!-- INSTAR:CONFORMANCE_NOT_CHECKED -->';
+    let block: string;
+    try {
+      const bundled = fs.readFileSync(path.join(__dirname, '..', '..', 'skills', 'spec-converge', 'SKILL.md'), 'utf8');
+      const blocks = bundled.match(/<!-- INSTAR:CONFORMANCE_NOT_CHECKED -->[\s\S]*?<!-- \/INSTAR:CONFORMANCE_NOT_CHECKED -->/g);
+      if (blocks?.length !== 1 || !blocks[0].includes('checked: false') || !blocks[0].includes('never as `ran (0 flags)`')) {
+        result.errors.push('spec-converge not-checked rule: bundled lens is missing or incomplete');
+        return;
+      }
+      block = blocks[0];
+    } catch (err) {
+      // @silent-fallback-ok: migration failure is returned explicitly in result.errors; no fallback lens is installed.
+      result.errors.push(`spec-converge not-checked rule: ${err instanceof Error ? err.message : String(err)}`);
+      return;
+    }
+    const root = fs.realpathSync(this.config.projectDir);
+    const canonical = path.join(root, '.instar', 'skills', 'spec-converge', 'SKILL.md');
+    let canonicalHash: string | null = null;
+    const previousCanonicalHashes = new Set<string>();
+    try {
+      if (fs.existsSync(canonical)) {
+        if (fs.lstatSync(canonical).isSymbolicLink() || !fs.realpathSync(canonical).startsWith(`${root}${path.sep}`)) {
+          result.skipped.push('spec-converge not-checked rule: external canonical target — left untouched');
+          return;
+        }
+        const raw = fs.readFileSync(canonical, 'utf8');
+        canonicalHash = skillBodyHash(raw);
+        if (canonicalHash) previousCanonicalHashes.add(canonicalHash);
+        // Also recognize a retry after canonical was written but a rendering was not.
+        const beforeLens = skillBodyHash(raw.replace(`${block}\n\n`, ''));
+        if (beforeLens) previousCanonicalHashes.add(beforeLens);
+      }
+    } catch (err) {
+      result.errors.push(`spec-converge not-checked rule: canonical read failed: ${err instanceof Error ? err.message : String(err)}`);
+      return;
+    }
+    // Hold this skill's body migration when a rendering has local edits against
+    // the current canonical version. Advancing canonical first would turn that
+    // protected conflict into ordinary stale drift if the rendering later fails.
+    if (canonicalHash) {
+      for (const skillRoot of ['.claude', '.agents']) {
+        const file = path.join(root, skillRoot, 'skills', 'spec-converge', 'SKILL.md');
+        try {
+          if (!fs.existsSync(file)) continue;
+          if (fs.lstatSync(file).isSymbolicLink() || !fs.realpathSync(file).startsWith(`${root}${path.sep}`)) {
+            result.skipped.push(`spec-converge not-checked rule: ${skillRoot} external rendering — migration held`);
+            return;
+          }
+          const raw = fs.readFileSync(file, 'utf8');
+          const stamp = raw.match(SKILL_FRONTMATTER_RE)?.[1].match(SKILL_STAMP_LINE_RE)?.[1];
+          if (stamp === canonicalHash && skillBodyHash(raw) !== canonicalHash) {
+            result.skipped.push(`spec-converge not-checked rule: ${skillRoot} user-edit conflict — body migration held`);
+            return;
+          }
+        } catch (err) {
+          result.errors.push(`spec-converge not-checked rule: rendering preflight failed: ${err instanceof Error ? err.message : String(err)}`);
+          return;
+        }
+      }
+    }
+    for (const skillRoot of ['.instar', '.claude', '.agents']) {
+      const file = path.join(this.config.projectDir, skillRoot, 'skills', 'spec-converge', 'SKILL.md');
+      const label = `spec-converge not-checked rule (${skillRoot})`;
+      try {
+        if (!fs.existsSync(file)) continue; // the fresh-install path ships the bundled lens
+        if (fs.lstatSync(file).isSymbolicLink() || !fs.realpathSync(file).startsWith(`${root}${path.sep}`)) {
+          result.skipped.push(`${label}: symlink or external target — left untouched`);
+          if (skillRoot === '.instar') return;
+          continue;
+        }
+        const current = fs.readFileSync(file, 'utf8');
+        if (!current.includes('# /spec-converge') || !current.includes('**Internal reviewers (Claude subagents):**') || current.includes('instar-learned-origin')) {
+          result.skipped.push(`${label}: custom or learned skill — left untouched`);
+          if (skillRoot === '.instar') return;
+          continue;
+        }
+        const markers = current.split(marker).length - 1;
+        let next = current;
+        if (!(markers === 1 && current.includes(block))) {
+          if (markers > 0 || current.includes('<!-- /INSTAR:CONFORMANCE_NOT_CHECKED -->')) {
+            result.skipped.push(`${label}: existing lens differs or is incomplete — left untouched`);
+            if (skillRoot === '.instar') return;
+            continue;
+          }
+          const anchors = [...current.matchAll(/^\*\*The lessons-aware reviewer is not optional\*\*[^\n]*$/gm)];
+          if (anchors.length !== 1) {
+            result.skipped.push(`${label}: missing or ambiguous anchor — left untouched`);
+            if (skillRoot === '.instar') return;
+            continue;
+          }
+          const at = anchors[0].index!;
+          next = `${current.slice(0, at)}${block}\n\n${current.slice(at)}`; // bounded-input-reviewed: insertion joins both complete halves; no source content is truncated or withheld.
+        }
+        const oldBodyHash = skillBodyHash(current);
+        const stamp = current.match(SKILL_FRONTMATTER_RE)?.[1].match(SKILL_STAMP_LINE_RE)?.[1];
+        const knownPrior = (hash: string) => previousCanonicalHashes.has(hash) || (!canonicalHash && hash === oldBodyHash);
+        const newStamp = canonicalHash ?? skillBodyHash(next);
+        // Advance provenance to the new canonical version, not to a customized
+        // rendering's own hash: its body difference must remain a user-edit conflict.
+        if (stamp && newStamp && knownPrior(stamp)) next = next.replace(SKILL_STAMP_LINE_RE, `${SKILL_STAMP_KEY}: ${newStamp}`);
+        if (next !== current) {
+          SafeFsExecutor.atomicWriteFileSync(file, next, { operation: 'PostUpdateMigrator.conformanceNotChecked', mode: fs.statSync(file).mode & 0o777 });
+          result.upgraded.push(label);
+        }
+        // Publish canonical provenance only after the canonical write succeeds.
+        if (skillRoot === '.instar') canonicalHash = skillBodyHash(next);
+        if (skillRoot === '.agents' && newStamp) {
+          const sibling = path.join(path.dirname(file), 'agents', 'openai.yaml');
+          if (fs.existsSync(sibling)) {
+            if (fs.lstatSync(sibling).isSymbolicLink() || !fs.realpathSync(sibling).startsWith(`${root}${path.sep}`)) {
+              result.skipped.push(`${label}: external metadata target — left untouched`);
+              continue;
+            }
+            const yaml = fs.readFileSync(sibling, 'utf8');
+            const oldStamp = yaml.match(SKILL_STAMP_LINE_RE)?.[1];
+            if (oldStamp && knownPrior(oldStamp) && oldStamp !== newStamp) {
+              SafeFsExecutor.atomicWriteFileSync(sibling, yaml.replace(/^x-instar-stamp:[ \t]*[a-f0-9]{64}[ \t]*$/m, `${SKILL_STAMP_KEY}: ${newStamp}`), { operation: 'PostUpdateMigrator.conformanceNotChecked.metadata', mode: fs.statSync(sibling).mode & 0o777 });
               result.upgraded.push(`${label}: Codex metadata stamp`);
             }
           }
@@ -8903,61 +9042,11 @@ if [[ "$ACTIVE" != "true" ]]; then`;
       result.errors.push(`doorway-scan-guard.js: ${err instanceof Error ? err.message : String(err)}`);
     }
 
-    // Codex enforcement-hook registration (migration parity): existing Codex
-    // agents get the per-project .codex/hooks.json on update. installCodexHooks
-    // otherwise runs only via init's refreshHooksAndSettings — so without this an
-    // existing Codex agent would receive the updated gate SCRIPTS but never the
-    // registration that makes Codex actually fire them. Idempotent; preserves
-    // any user-added Codex hooks. The referenced gate scripts are written above.
+    // Refresh the built-in hook scripts, but leave the project's Codex hook
+    // registration and trust state alone during update. A single group may
+    // contain both Instar and operator registrations.
     if (this.getEnabledFrameworks().includes('codex-cli')) {
-      try {
-        installCodexHooks(this.config.projectDir);
-        result.upgraded.push('.codex/hooks.json (Codex enforcement-hook registration)');
-        // P0 (codex-full-parity): ARM the just-(re)written hooks so Codex actually runs
-        // them — registration alone leaves them untrusted/dark until a human clicks the
-        // trust prompt (which an autonomous agent can't). Atomic with the rewrite (B2):
-        // the hash changed → trust invalidated → re-arm now. Idempotent: armCodexHooks
-        // skips the spawn when the hooks are already trusted (unchanged), so this only
-        // drives Codex when the hook set actually changed. Fail-soft: a failure is logged,
-        // never aborts the migration. Opt-out: config.codex.autoArmHooks === false.
-        let autoArm = true; // default ON; opt-out via config.codex.autoArmHooks === false
-        try {
-          const cfg = JSON.parse(fs.readFileSync(path.join(this.config.stateDir, 'config.json'), 'utf-8')) as { codex?: { autoArmHooks?: boolean } };
-          if (cfg.codex?.autoArmHooks === false) autoArm = false;
-        } catch { /* default ON */ }
-        // Never spawn a real codex TUI under the test runner (armCodexHooks is unit-tested
-        // directly + live-proven; spawning here during vitest would be a slow side-effect).
-        if (process.env.VITEST) autoArm = false;
-        const codexBinary = detectCodexPath();
-        if (autoArm && codexBinary) {
-          try {
-            const outcome = armCodexHooks({
-              projectDir: this.config.projectDir,
-              trustDriver: makeTmuxTrustDriver({
-                tmuxPath: detectTmuxPath() || 'tmux',
-                codexBinary,
-                model: 'gpt-5.2',
-                // The driver reports whether the arm session was created WITH its
-                // self-destruct (or refused) — without a logger that line is dropped
-                // and "is the source fix working?" is unanswerable from the update log.
-                log: (m) => console.warn(m),
-              }),
-            });
-            result.upgraded.push(`.codex hook auto-arm: ${outcome.status}`);
-            if (outcome.status === 'partial') {
-              result.errors.push(`codex hook auto-arm incomplete: untrusted=${outcome.untrusted.join(',')} disabled=${outcome.disabled.join(',')} — guards may not fire until re-armed`);
-            }
-          } catch (armErr) {
-            result.errors.push(`codex hook auto-arm: ${armErr instanceof Error ? armErr.message : String(armErr)}`);
-          }
-        } else if (autoArm && !codexBinary) {
-          // Not an error — expected on hosts/CI without a codex binary. The guards are
-          // registered; they get armed on a host where codex resolves (or on the next update).
-          result.skipped.push('codex hook auto-arm: no codex binary resolved (guards registered, will arm when codex is available)');
-        }
-      } catch (err) {
-        result.errors.push(`codex hooks: ${err instanceof Error ? err.message : String(err)}`);
-      }
+      result.skipped.push('.codex/hooks.json (project registration skipped during update)');
     }
 
     try {
@@ -19018,25 +19107,11 @@ An agent created in a temporary folder (\`/tmp\`, \`/private/tmp\`, \`/var/folde
       }
     }
 
-    // Add UserPromptSubmit hook for Telegram topic context injection
-    if (!hooks.UserPromptSubmit) {
-      hooks.UserPromptSubmit = [];
-    }
-    const userPromptSubmit = hooks.UserPromptSubmit as Array<{ matcher?: string; hooks?: unknown[] }>;
-    const hasTelegramTopicContext = userPromptSubmit.some(e =>
-      (e.hooks as Array<{ command?: string }> | undefined)?.some(h => h.command?.includes('telegram-topic-context')),
-    );
-    if (!hasTelegramTopicContext) {
-      userPromptSubmit.push({
-        matcher: '',
-        hooks: [{
-          type: 'command',
-          command: 'bash "${CLAUDE_PROJECT_DIR}/.instar/hooks/instar/telegram-topic-context.sh"',
-          timeout: 5000,
-        }],
-      });
+    // UserPromptSubmit hooks (telegram-topic-context, model-tier-reconciler): one shared source with
+    // init, so a new agent and an updated agent register the same entries.
+    for (const label of ensureInstarUserPromptSubmitHooks(hooks)) {
       patched = true;
-      result.upgraded.push('.claude/settings.json: added UserPromptSubmit telegram-topic-context hook');
+      result.upgraded.push(`.claude/settings.json: added UserPromptSubmit ${label} hook`);
     }
 
     // Add PreToolUse MCP matcher for external operation gate
@@ -19266,25 +19341,6 @@ An agent created in a temporary folder (\`/tmp\`, \`/private/tmp\`, \`/var/folde
         hooks.PostToolUse = postToolUse;
         patched = true;
         result.upgraded.push('.claude/settings.json: added PostToolUse model-tier-skill-entry hook');
-      }
-    }
-    {
-      const userPromptSubmit = (hooks.UserPromptSubmit || []) as Array<{ matcher?: string; hooks?: Array<{ command?: string; type?: string; timeout?: number }> }>;
-      const hasReconciler = userPromptSubmit.some(e =>
-        e.hooks?.some(h => h.command?.includes('model-tier-reconciler'))
-      );
-      if (!hasReconciler) {
-        userPromptSubmit.push({
-          matcher: '',
-          hooks: [{
-            type: 'command' as never,
-            command: 'node "${CLAUDE_PROJECT_DIR}/.instar/hooks/instar/model-tier-reconciler.js"',
-            timeout: 5000,
-          } as never],
-        });
-        hooks.UserPromptSubmit = userPromptSubmit;
-        patched = true;
-        result.upgraded.push('.claude/settings.json: added UserPromptSubmit model-tier-reconciler hook');
       }
     }
 
@@ -19710,6 +19766,8 @@ An agent created in a temporary folder (\`/tmp\`, \`/private/tmp\`, \`/var/folde
         waitCheck: { intervalSeconds: 180, backoffCeilingSeconds: 1800, breakerFailures: 10, unknownAfterCouldNotCheck: 3 },
         commandChecks: { minIntervalSeconds: 1800 },
         outage: { consecutiveFailures: 3, probeSeconds: 300, selfJudgeMaxHours: 4 },
+        // S12 §7 (docs/specs/project-momentum-s12-states.md, F1): the repeat-wake floor and its weekly caps (clamped in code).
+        repeatWakeFloorHours: 1, floorWakesPerWeek: 10, fixWakesPerWeek: 14,
       };
       let added = false;
       for (const [k, v] of Object.entries(defaults)) {

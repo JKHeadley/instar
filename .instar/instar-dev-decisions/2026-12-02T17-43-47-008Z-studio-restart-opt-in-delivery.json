@@ -1,0 +1,96 @@
+{
+  "ts": "2026-12-02T17:43:47.008Z",
+  "slug": "studio-restart-opt-in-delivery",
+  "headCommit": "0713fba2a39912cbeb7f7fd446c7b7b95f415914",
+  "suggestedTier": 1,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 2,
+  "loc": 4,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/server.ts",
+      "src/data/awareness/machine-enrolment-readiness.md"
+    ],
+    "addedLines": 2,
+    "deletedLines": 2
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Reversible routing preference within the configured Telegram chat. Callback verification and restart authority are unchanged.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-02T17-42-44-975Z-studio-restart-opt-in-delivery-e42dfde3.json",
+      "hash": "3e66661905827d8d4e309501a9eecc40305d3ce7",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/studio-restart-opt-in-delivery.md",
+      "hash": "df861b938eab7009d5e937ee451e05907903704f",
+      "stagedHash": "df861b938eab7009d5e937ee451e05907903704f"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 246
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 191
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 115
+      },
+      "4. Signal vs authority compliance": {
+        "present": true,
+        "chars": 164
+      },
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 62
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 355
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 179
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 200
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 166
+      }
+    },
+    "secondPassStatus": "not-required",
+    "perFileLines": [
+      {
+        "path": "src/commands/server.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "9f004bfa2d3c1a2044691f3d695c94116de2f379",
+        "stagedBlob": "b1b76e1ed32073dfeb6fbde8ea75fb08493c6fca"
+      },
+      {
+        "path": "src/data/awareness/machine-enrolment-readiness.md",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "b6b02954c63adea621861a3ba75df386b1414cbe",
+        "stagedBlob": "1f6159cbb76d21ff53e53e88cc442fedbb677413"
+      }
+    ]
+  }
+}

@@ -216,7 +216,14 @@ describe('SEC-164 1b: the lifeline queue never holds a key', () => {
 
   it('the replay forwards the removed-key kinds, and the server accepts them only from a proven lifeline', () => {
     const lifeline = read('src/lifeline/TelegramLifeline.ts');
-    expect(lifeline).toContain('}, replayAck, undefined, msg.credentialRemovedKinds);');
+    const replayStart = lifeline.indexOf('private async replayQueueLocked(');
+    const callStart = lifeline.indexOf('this.forwardToServerClassified(', replayStart);
+    const callEnd = lifeline.indexOf('const decision = decideReplay(', callStart);
+    expect(replayStart).toBeGreaterThan(-1);
+    expect(callStart).toBeGreaterThan(replayStart);
+    expect(callEnd).toBeGreaterThan(callStart);
+    const replayCall = lifeline.slice(callStart, callEnd);
+    expect(replayCall).toMatch(/},\s*replayAck,\s*undefined,\s*msg\.credentialRemovedKinds\s*[,)]/);
     expect(lifeline).toContain('{ credentialRemovedKinds }');
     const routes = read('src/server/routes.ts');
     expect(routes).toMatch(/!credMask\.removed && \(trust \? true : ingressDecision\.verified === true\) && Array\.isArray\(queuedKinds\)/);

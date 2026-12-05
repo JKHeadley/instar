@@ -86,6 +86,7 @@ export async function gateInject(o: {
   text: string;
   ledger: Pick<MomentumWakeLedger, 'check' | 'recordDelivered'>;
   workState: () => Promise<'working' | 'idle' | 'indeterminate'>;
+  beforeInject?: () => boolean;
   inject: () => void;
 }): Promise<{ delivered: boolean; dropped: string | null }> {
   const dup = o.ledger.check(o.text);
@@ -95,6 +96,7 @@ export async function gateInject(o: {
     try { ws = await o.workState(); } catch { ws = 'indeterminate'; } // @silent-fallback-ok: unknown state delivers, the pre-existing behaviour
     if (dropForRunningTurn(ws)) return { delivered: false, dropped: 'turn-running' };
   }
+  if (o.beforeInject && !o.beforeInject()) return { delivered: false, dropped: 'momentum-observation-changed' };
   o.inject();
   o.ledger.recordDelivered(o.text);
   return { delivered: true, dropped: null };

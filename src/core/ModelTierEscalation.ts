@@ -57,6 +57,9 @@ export type EscalationFramework = IntelligenceFramework;
  * `resolveTierModel` must answer `unknown-framework` → null → the session stays on
  * its default rather than resolve a tier for it. Verified round-22 as intent, not
  * drift: this list is the fail-closed gate that runs BEFORE the model-id lookup.
+ * antigravity-cli is excluded for the same reason: agy exposes models only as
+ * display labels with no verified launch id, so there is no escalated model to
+ * resolve (resolveModelForFramework sends no --model for a generic tier).
  */
 export const ESCALATION_FRAMEWORKS: readonly EscalationFramework[] = [
   'claude-code',
@@ -189,6 +192,7 @@ export const DEFAULT_TIER_ESCALATION_CONFIG: TierEscalationConfig = {
  */
 import { KNOWN_GEMINI_MODELS } from '../providers/adapters/gemini-cli/models.js';
 import type { IntelligenceFramework } from './intelligenceProviderFactory.js';
+import { ANTIGRAVITY_CLI_FRAMEWORK } from './frameworkFacts.js';
 
 export const KNOWN_CLAUDE_MODEL_IDS = [
   // Claude 5 family — live on the claude-code subscription CLI (verified
@@ -268,6 +272,8 @@ export const KNOWN_MODEL_IDS: Record<EscalationFramework, readonly string[]> = {
   'pi-cli': [],
   // Probed grok 1.0.4 `grok models`: grok-4.6 (default) + grok-4.5.
   'grok-build': ['grok-4.6', 'grok-4.5'],
+  // No verified agy launch id yet (models appear only as display labels).
+  [ANTIGRAVITY_CLI_FRAMEWORK]: [],
 };
 
 /**
@@ -284,6 +290,7 @@ export const SWAP_CAPABILITY: Record<EscalationFramework, SwapCapability> = {
   'gemini-cli': 'launch-time-only',
   'pi-cli': 'launch-time-only',
   'grok-build': 'launch-time-only',
+  [ANTIGRAVITY_CLI_FRAMEWORK]: 'launch-time-only',
 };
 
 /** §5.1 injection-safe id shape. Anything else is audit+reject. */

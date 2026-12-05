@@ -3,6 +3,12 @@ name: Publish to npm
 on:
   push:
     branches: [main]
+  workflow_dispatch:
+    inputs:
+      source-sha:
+        description: Reviewed commit on main (full SHA)
+        required: true
+        type: string
 
 # Only one publish at a time
 concurrency:
@@ -13,21 +19,46 @@ jobs:
   build-desktop-host:
     name: Build universal macOS desktop host
     runs-on: macos-latest
-    if: "!contains(github.event.head_commit.message, '[skip ci]')"
+    if: >-
+      (github.event_name == 'push' && !contains(github.event.head_commit.message, '[skip ci]')) ||
+      (github.event_name == 'workflow_dispatch' && github.repository == 'JKHeadley/instar' && github.ref == 'refs/heads/main' && github.ref_protected)
     permissions:
       contents: read
     outputs:
       source_sha: ${{ steps.source.outputs.sha }}
+      native-artifact: ${{ steps.source.outputs.native-artifact }}
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: main
-      - name: Pin the release source
-        id: source
-        run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          ref: ${{ github.event_name == 'workflow_dispatch' && github.sha || 'main' }}
+          fetch-depth: ${{ github.event_name == 'workflow_dispatch' && '0' || '1' }}
+          persist-credentials: ${{ github.event_name != 'workflow_dispatch' }}
       - uses: actions/setup-node@v4
         with:
           node-version: 20
+      - name: Verify the exact candidate source and stable hold before signing
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          SOURCE_SHA: ${{ inputs.source-sha }}
+        run: |
+          [[ "$SOURCE_SHA" =~ ^[a-f0-9]{40}$ && "$SOURCE_SHA" == "$GITHUB_SHA" ]]
+          [[ "$(git rev-parse HEAD)" == "$SOURCE_SHA" ]]
+          git fetch --no-tags origin +refs/heads/main:refs/remotes/origin/main
+          git merge-base --is-ancestor "$SOURCE_SHA" origin/main
+          git show origin/main:.instar/release-tier.json > "$RUNNER_TEMP/release-tier.json"
+          node scripts/signed-candidate-release.mjs require-hold "$RUNNER_TEMP/release-tier.json"
+          stable_base="$(npm view instar@latest version --prefer-online)"
+          [[ "$stable_base" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          [[ "$(node -p 'require("./package.json").version')" == "$stable_base" ]]
+      - name: Pin the release source
+        id: source
+        run: |
+          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+            echo "native-artifact=instar-desktop-host-candidate-$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
+          else
+            echo "native-artifact=instar-desktop-host-universal" >> "$GITHUB_OUTPUT"
+          fi
       - name: Import macOS signing identity
         env:
           MACOS_SIGNING_P12_BASE64: ${{ secrets.MACOS_SIGNING_P12_BASE64 }}
@@ -47,16 +78,20 @@ jobs:
           security set-key-partition-list -S apple-tool:,apple: -s -k "$password" "$keychain" >/dev/null
           security list-keychains -d user -s "$keychain" $(security list-keychains -d user | tr -d '"')
           echo "INSTAR_MACOS_SIGNING_IDENTITY=$MACOS_SIGNING_IDENTITY" >> "$GITHUB_ENV"
+      - name: Require the normal release signing identity for a candidate
+        if: github.event_name == 'workflow_dispatch'
+        run: test -n "$INSTAR_MACOS_SIGNING_IDENTITY"
       - run: node scripts/build-native-desktop-host.mjs --release-universal
       - run: node scripts/check-native-desktop-release.mjs
       - uses: actions/upload-artifact@v4
         with:
-          name: instar-desktop-host-universal
+          name: ${{ steps.source.outputs.native-artifact }}
           path: |
             dist/native/instar-desktop-host
             dist/native/InstarWedgeCanary.app
           if-no-files-found: error
           retention-days: 7
+
 
   # Note: no CI gate inside this workflow. Every pull request is tested in full by
   # Local Verify (the agent's own test line, on Node 24) before it merges; that is
@@ -70,7 +105,7 @@ jobs:
     runs-on: ubuntu-latest
     needs: build-desktop-host
     # Skip version-bump commits to prevent infinite loop
-    if: "!contains(github.event.head_commit.message, '[skip ci]')"
+    if: "github.event_name == 'push' && !contains(github.event.head_commit.message, '[skip ci]')"
     permissions:
       contents: write
       id-token: write
@@ -343,3 +378,208 @@ jobs:
           fi
           # The tag remains on the published cut; the rebased main commit can
           # include a later PR's code and release-note fragments.
+
+  prepare-candidate:
+    if: github.event_name == 'workflow_dispatch' && github.repository == 'JKHeadley/instar' && github.ref == 'refs/heads/main' && github.ref_protected
+    needs: build-desktop-host
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    outputs:
+      stable-base: ${{ steps.pack.outputs.stable-base }}
+      artifact: signed-instar-candidate-${{ github.run_attempt }}
+      sha512: ${{ steps.pack.outputs.sha512 }}
+      signing-attempt: ${{ github.run_attempt }}
+    env:
+      SOURCE_SHA: ${{ inputs.source-sha }}
+      SIGNING_RUN_ID: ${{ github.run_id }}
+      SIGNING_RUN_ATTEMPT: ${{ github.run_attempt }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: control
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.build-desktop-host.outputs.source_sha }}
+          path: candidate
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          registry-url: https://registry.npmjs.org
+      - name: Build the reviewed source at the candidate version
+        id: build
+        working-directory: candidate
+        run: |
+          [[ "$(git rev-parse HEAD)" == "$SOURCE_SHA" ]]
+          STABLE_BASE="$(npm view instar@latest version --prefer-online)"
+          [[ "$(node -p 'require("./package.json").version')" == "$STABLE_BASE" ]]
+          export STABLE_BASE
+          version="$(node ../control/scripts/signed-candidate-release.mjs version)"
+          npm ci
+          npm version "$version" --no-git-tag-version --ignore-scripts
+          INSTAR_RELEASE_BUILD=1 npm run build
+          printf 'stable-base=%s\n' "$STABLE_BASE" >> "$GITHUB_OUTPUT"
+      - uses: actions/download-artifact@v4
+        with:
+          name: ${{ needs.build-desktop-host.outputs.native-artifact }}
+          path: candidate/dist/native
+      - name: Verify signed native artifacts and assemble the candidate tarball
+        id: pack
+        env:
+          STABLE_BASE: ${{ steps.build.outputs.stable-base }}
+        working-directory: candidate
+        run: |
+          version="$(node ../control/scripts/signed-candidate-release.mjs version)"
+          chmod 0755 dist/native/instar-desktop-host dist/native/InstarWedgeCanary.app/Contents/MacOS/InstarWedgeCanary
+          node scripts/check-native-desktop-release.mjs
+          node scripts/verify-codex-stage-b-release-evidence.mjs
+          npm run check:contract-evidence
+          # Assemble the candidate guide inside this disposable build only.
+          node scripts/assemble-next-md.mjs
+          npm run check:upgrade-guide
+
+          output="$RUNNER_TEMP/candidate"
+          mkdir "$output"
+          npm pack --ignore-scripts --pack-destination "$output"
+          node ../control/scripts/signed-candidate-release.mjs record "$output/instar-$version.tgz" "$output/development-release.json"
+          sha512="$(node -p 'require(process.argv[1]).sha512' "$output/development-release.json")"
+          node ../control/scripts/signed-candidate-release.mjs verify "$output" "$sha512"
+          printf 'stable-base=%s\nsha512=%s\n' "$STABLE_BASE" "$sha512" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: signed-instar-candidate-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/candidate/*
+          if-no-files-found: error
+          retention-days: 14
+
+  publish-candidate:
+    if: github.event_name == 'workflow_dispatch' && github.repository == 'JKHeadley/instar' && github.ref == 'refs/heads/main' && github.ref_protected
+    needs: prepare-candidate
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: npm-publish
+    permissions:
+      contents: read
+      id-token: write
+    outputs:
+      before-artifact: candidate-before-${{ github.run_attempt }}
+      publish-attempt: ${{ github.run_attempt }}
+    env:
+      SOURCE_SHA: ${{ inputs.source-sha }}
+      STABLE_BASE: ${{ needs.prepare-candidate.outputs.stable-base }}
+      SIGNING_RUN_ID: ${{ github.run_id }}
+      SIGNING_RUN_ATTEMPT: ${{ needs.prepare-candidate.outputs.signing-attempt }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.workflow_sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          registry-url: https://registry.npmjs.org
+      - uses: actions/download-artifact@v4
+        with:
+          name: ${{ needs.prepare-candidate.outputs.artifact }}
+          path: ${{ runner.temp }}/candidate
+      - name: Verify the immutable tarball and recheck stable hold
+        id: ready
+        env:
+          EXPECTED_SHA512: ${{ needs.prepare-candidate.outputs.sha512 }}
+        run: |
+          [[ "$SOURCE_SHA" == "$GITHUB_SHA" ]]
+          version="$(node scripts/signed-candidate-release.mjs version)"
+          node scripts/signed-candidate-release.mjs verify "$RUNNER_TEMP/candidate" "$EXPECTED_SHA512" > "$RUNNER_TEMP/development-release.json"
+          npm view instar versions --json --prefer-online > "$RUNNER_TEMP/versions-before.json"
+          node -e 'if (require(process.argv[1]).includes(process.argv[2])) throw new Error("Candidate version already exists");' "$RUNNER_TEMP/versions-before.json" "$version"
+          git fetch --no-tags origin +refs/heads/main:refs/remotes/origin/main
+          git merge-base --is-ancestor "$SOURCE_SHA" origin/main
+          git show origin/main:.instar/release-tier.json > "$RUNNER_TEMP/release-tier.json"
+          node scripts/signed-candidate-release.mjs require-hold "$RUNNER_TEMP/release-tier.json"
+          npm view instar dist-tags --json --prefer-online > "$RUNNER_TEMP/tags-before.json"
+          [[ "$(node -p 'require(process.argv[1]).latest' "$RUNNER_TEMP/tags-before.json")" == "$STABLE_BASE" ]]
+          printf 'tarball=%s\n' "$RUNNER_TEMP/candidate/instar-$version.tgz" >> "$GITHUB_OUTPUT"
+      - name: Publish only the verified tarball under the fixed candidate tag
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+          TARBALL: ${{ steps.ready.outputs.tarball }}
+        run: |
+          test -n "$NODE_AUTH_TOKEN"
+          npm publish --provenance --access public --tag signed-candidate --registry https://registry.npmjs.org --ignore-scripts "$TARBALL"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: candidate-before-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/tags-before.json
+            ${{ runner.temp }}/development-release.json
+          if-no-files-found: ignore
+          retention-days: 14
+
+  verify-candidate:
+    if: github.event_name == 'workflow_dispatch'
+    needs: [prepare-candidate, publish-candidate]
+    runs-on: ubuntu-latest
+    timeout-minutes: 65
+    permissions:
+      contents: read
+    env:
+      SOURCE_SHA: ${{ inputs.source-sha }}
+      STABLE_BASE: ${{ needs.prepare-candidate.outputs.stable-base }}
+      PUBLISH_ATTEMPT: ${{ needs.publish-candidate.outputs.publish-attempt }}
+      SIGNING_RUN_ID: ${{ github.run_id }}
+      SIGNING_RUN_ATTEMPT: ${{ needs.prepare-candidate.outputs.signing-attempt }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.workflow_sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          registry-url: https://registry.npmjs.org
+      - uses: actions/download-artifact@v4
+        with:
+          name: ${{ needs.publish-candidate.outputs.before-artifact }}
+          path: ${{ runner.temp }}/candidate
+      - name: Verify registry integrity, provenance and unchanged stable tags
+        run: |
+          set -o pipefail
+          version="$(node scripts/signed-candidate-release.mjs version)"
+          candidate="$RUNNER_TEMP/candidate"
+          for attempt in $(seq 1 90); do
+            if npm view "instar@$version" --json --prefer-online > "$candidate/release.json" &&
+              [[ "$(node -p 'require(process.argv[1]).version' "$candidate/release.json")" == "$version" ]]; then
+              break
+            fi
+            [[ "$attempt" != 90 ]] || { echo "Candidate did not appear on npm"; exit 1; }
+            sleep 30
+          done
+          npm view instar dist-tags --json --prefer-online > "$candidate/tags-after.json"
+          node -e 'const dir = process.argv[1]; console.log(JSON.stringify({ tags: require(dir + "/tags-after.json"), release: require(dir + "/release.json"), evidence: require(dir + "/development-release.json") }));' "$candidate" > "$candidate/registry-readback.json"
+          node scripts/signed-candidate-release.mjs registry-evidence "$candidate/tags-before.json" "$candidate/registry-readback.json" | tee "$candidate/registry-evidence.json"
+
+          # Fetch exactly the independently verified registry version. Verify the
+          # downloaded bytes again before installing or running the package.
+          npm pack "instar@$version" --ignore-scripts --pack-destination "$candidate"
+          expected_sha="$(node -p 'require(process.argv[1]).sha512' "$candidate/registry-evidence.json")"
+          node scripts/signed-candidate-release.mjs verify "$candidate" "$expected_sha"
+          smoke="$(mktemp -d)"
+          npm install --ignore-scripts --prefix "$smoke" "$candidate/instar-$version.tgz"
+          [[ "$(node "$smoke/node_modules/instar/dist/cli.js" --version)" == "$version" ]]
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: candidate-registry-evidence-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/candidate/registry-evidence.json
+            ${{ runner.temp }}/candidate/tags-after.json
+          if-no-files-found: ignore
+          retention-days: 14

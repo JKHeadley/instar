@@ -21,6 +21,7 @@
  *    looks for a turn end since the wake: none means the wake is lost and the next attempt may go out, still
  *    under the same brakes. A refusal is recorded with its reason and retried no sooner than 30 minutes.
  */
+import type { LinkedProgressScope } from './ChiefOfStaffStore.js';
 import { foldProjectMomentum, type MomentumUnionEntry } from './ProjectMomentumFold.js';
 import type { MomentumUnionRead } from './ProjectMomentumUnion.js';
 import { assessTurn, nextEpisode, mintWake, type StopEpisode, type WakeIntent } from './MomentumStall.js';
@@ -66,6 +67,43 @@ export interface CaptureDeps {
   onSkipped?: (e: TurnEndEvent, failures: number) => void;
   intervalMs: number;
   now?: () => number;
+  /**
+   * s12 §7: write a linked change into the Chief of Staff journal at once (a `binding-lifecycle` `linked-progress`
+   * entry, attributed there to the attempt interval it was first observed in). `disabled` or `no-project` means there
+   * is no Chief of Staff binding to pace; any other non-`emitted` outcome retries the turn end. Absent: none written.
+   */
+  linkedProgressAttempt?: (conversationKey: string, excludeIntentKey?: string) => LinkedProgressScope | null;
+  recordLinkedProgress?: (conversationKey: string, change: { changeKey: string; firstObservedAt: string; attemptKey: string | null }, scopeKey: string) => { outcome: string };
+  /**
+   * s12 §6: the progress evidence the project's own Chief of Staff checks recorded (`progressEvidenceIds`, newest last),
+   * or null when that journal can't be read (the drift label is then couldn't-check). Absent: no unlinked activity.
+   */
+  cosActivity?: (conversationKey: string) => Array<{ at: number; ids: string[]; truncated: boolean }> | null;
+}
+
+/**
+ * s12 §7: a linked change's key: the project and each progressed source with its new fingerprint. The same change seen
+ * by two machines (after a handoff) or by a retried turn end gives the same key, so it is attributed once.
+ */
+export function linkedChangeKey(conversationKey: string, progressed: ReadonlyMap<string, string>): string {
+  const parts = [...progressed].map(([id, fp]) => `${id}=${fp}`).sort();
+  return crypto.createHash('sha256').update(JSON.stringify([conversationKey, parts])).digest('hex');
+}
+
+/**
+ * s12 §6: project activity for the drift label: the Chief of Staff's progress evidence newer than the previous turn
+ * end that is not one of any node's named artifacts. A check whose ids were truncated makes the label couldn't-check.
+ */
+export function unlinkedActivity(rows: ReadonlyArray<{ at: number; ids: ReadonlyArray<string>; truncated: boolean }> | null, sinceMs: number, named: ReadonlySet<string>): { at: number[]; couldNotCheck: boolean } {
+  if (rows === null) return { at: [], couldNotCheck: true };
+  const at: number[] = [];
+  let couldNotCheck = false;
+  for (const r of rows) {
+    if (!(r.at > sinceMs)) continue;
+    if (r.truncated) couldNotCheck = true;
+    if (r.ids.some((id) => !named.has(id))) at.push(r.at);
+  }
+  return { at, couldNotCheck };
 }
 
 interface Latest<T> { value: T; hlc: HlcTimestamp }
@@ -193,7 +231,10 @@ export class MomentumCaptureService {
 
   private async assess(key: string, turn: { eventId: string; at: number; tmuxSession: string; framework: string; lastMessage: string | null; claudeSessionId: string | null } | null, opts: { openOnStall?: boolean; quietForMs?: number } = {}): Promise<'ok' | 'retry' | 'failed'> {
     const read = this.d.readUnion();
-    if (!read.complete) return 'retry';
+    if (!read.complete) {
+      momentumDegradationReporter.report({ feature: 'ProjectMomentum.capture.journal', primary: 'Read the full Momentum journal', fallback: 'Could not check', reason: read.reason ?? 'incomplete journal', impact: 'No progress verdict or wake is produced from partial evidence.' });
+      return 'retry';
+    }
     const now = this.now();
     const view = foldProjectMomentum(key, read.entries, now);
     const latest = latestFreshness(read.entries, key);
@@ -205,25 +246,31 @@ export class MomentumCaptureService {
       }
       return 'ok';
     }
-    // The baseline is the fingerprints at the previous TURN END (§6: progress is newer than the previous turn end).
-    // A re-assessment compares against it and carries it forward unchanged, so a mid-turn look never uses up the
-    // turn's progress. A retried turn end compares against the baseline its first attempt used.
+    // Each snapshot belongs to one binding and restart attempt. A retry starts a fresh observation.
     const fpOf = (v: unknown) => (v && typeof v === 'object' && !Array.isArray(v) ? v : {}) as Record<string, string>;
-    const turnBase = fpOf(latest?.turnFingerprints ?? latest?.fingerprints);
-    const lastFp = fpOf(latest?.fingerprints);
-    // A re-assessment compares a source with no turn baseline against the last look instead, for its own close
-    // decision only; it never writes that source into the turn baseline (a first turn-end look stays couldn't-check).
-    const prevFp = turn ? (latest?.eventId === turn.eventId ? fpOf(latest.baseFingerprints) : turnBase) : { ...lastFp, ...turnBase };
-    const prevTurnEndAt = turn && latest?.eventId === turn.eventId ? latest.baseLastTurnEndAt : latest?.lastTurnEndAt;
-    // Source ids are read raw; a long one is stored under a bounded key.
+    const retryingTurn = !!turn && (latest?.eventId === turn.eventId || this.failures.has(turn.eventId));
     const rawLinked = new Map(view.nodes.map((n) => [n.nodeId, linkedSources(n, view.waits)]));
     const rawIds = [...new Set([...rawLinked.values()].flat())];
+    const readAttempt = () => {
+      if (!this.d.linkedProgressAttempt) return { key: 'unbound', attemptKey: null };
+      try { return this.d.linkedProgressAttempt(key); } catch { return null; } // @silent-fallback-ok: unreadable identity gives no fingerprint or progress credit
+    };
+    const attemptAtStart = readAttempt();
     let rawCur: Map<string, string | null>;
     try { rawCur = await this.d.readFingerprints(rawIds); } catch (err) {
       momentumDegradationReporter.report({ feature: 'ProjectMomentum.capture.fingerprints', primary: 'Read current fingerprints of the linked sources', fallback: 'Assess with no current fingerprints (every source reads as could-not-check)', reason: `fingerprint read failed: ${err instanceof Error ? err.message : String(err)}`, impact: 'This assessment cannot see progress on any linked source, so nodes read as unknown rather than progressed or stalled.' });
       rawCur = new Map();
     }
-    const cur = new Map<string, string | null>([...rawCur].map(([id, fp]) => [boundSourceId(id), fp]));
+    const attemptAtEnd = readAttempt();
+    const scope = attemptAtStart && attemptAtStart.key === attemptAtEnd?.key ? attemptAtStart : null;
+    const sameScope = !!scope && (latest?.fingerprintScope === scope.key ||
+      (!this.d.linkedProgressAttempt && latest?.fingerprintScope == null));
+    const canCompare = sameScope && !retryingTurn;
+    const turnBase = canCompare ? fpOf(latest?.turnFingerprints ?? latest?.fingerprints) : {};
+    const lastFp = canCompare ? fpOf(latest?.fingerprints) : {};
+    const prevFp = turn ? turnBase : { ...lastFp, ...turnBase };
+    const prevTurnEndAt = canCompare ? latest?.lastTurnEndAt : null;
+    const cur = new Map<string, string | null>((scope ? [...rawCur] : []).map(([id, fp]) => [boundSourceId(id), fp]));
     const linked = new Map([...rawLinked].map(([n, ids]) => [n, ids.map(boundSourceId)]));
     const ids = [...new Set([...linked.values()].flat())];
     let own: ReadonlySet<string> | null;
@@ -231,34 +278,57 @@ export class MomentumCaptureService {
       momentumDegradationReporter.report({ feature: 'ProjectMomentum.capture.ownLogins', primary: 'Read the own logins of the agent to attribute source changes', fallback: 'Treat own logins as unknown', reason: `own-login read failed: ${err instanceof Error ? err.message : String(err)}`, impact: 'Source changes in this assessment are attributed as unknown, so they count as neither own progress nor outside activity.' });
       own = null;
     }
+    // s12 §7: the sources whose change counted as this turn's progress, with their new fingerprints (open nodes only).
+    const progressedFp = new Map<string, string>();
+    const noteProgress = (ids: string[], verdicts: Array<boolean | 'unknown'>) => { ids.forEach((id, i) => { const fp = cur.get(id); if (verdicts[i] === true && fp) progressedFp.set(id, fp); }); };
     const inputs: Parameters<typeof assessTurn>[0] = view.nodes.map((n) => {
       const nids = linked.get(n.nodeId) ?? [];
       // A node with no linked sources can never show progress: no progress is the truth, not unknown.
       // A node held only by waits no look has settled yet is unknown (§4.1), never covered: the next look stays scheduled.
       if (n.heldUnjudged) {
         const hids = linked.get(n.nodeId) ?? [];
-        const ch = hids.filter((id) => prevFp[id] !== undefined && !!cur.get(id) && cur.get(id) !== prevFp[id]).map((id) => sourceProgressed(id, prevFp[id], cur.get(id)!, own));
+        const chIds = hids.filter((id) => prevFp[id] !== undefined && !!cur.get(id) && cur.get(id) !== prevFp[id]);
+        const ch = chIds.map((id) => sourceProgressed(id, prevFp[id], cur.get(id)!, own));
         const moved = ch.includes(true);
+        if ((n.status === 'planned' || n.status === 'active') && !n.inCycle) noteProgress(chIds, ch);
         // Runnable for the verdict whatever its dependencies say: a root-idle wait holds a node that is not runnable by
         // construction, and an unjudged hold must read couldn't-check (next look scheduled), never idle.
         return { nodeId: n.nodeId, runnable: (n.status === 'planned' || n.status === 'active') && !n.inCycle, coveredByWait: false, linkedOutputsAt: [], progressed: moved, unknown: !moved };
       }
       if (nids.length === 0) return { nodeId: n.nodeId, runnable: n.runnable, coveredByWait: n.heldByWait, linkedOutputsAt: [] };
       const failed = nids.some((id) => !cur.get(id));
-      const noBaseline = nids.every((id) => prevFp[id] === undefined);
-      const changes = nids.filter((id) => prevFp[id] !== undefined && !!cur.get(id) && cur.get(id) !== prevFp[id]).map((id) => sourceProgressed(id, prevFp[id], cur.get(id)!, own));
+      const noBaseline = nids.some((id) => prevFp[id] === undefined);
+      const changedIds = nids.filter((id) => prevFp[id] !== undefined && !!cur.get(id) && cur.get(id) !== prevFp[id]);
+      const changes = changedIds.map((id) => sourceProgressed(id, prevFp[id], cur.get(id)!, own));
       const moved = changes.includes(true);
+      if (n.runnable && !n.heldByWait) noteProgress(changedIds, changes);
       // Progress is decided by fingerprint alone (no clock comparison across machines). Otherwise a failed read,
       // a first look (no baseline yet) or a push whose author can't be told yet is unknown, never a stall.
       return { nodeId: n.nodeId, runnable: n.runnable, coveredByWait: n.heldByWait, linkedOutputsAt: [], progressed: moved, unknown: !moved && (failed || noBaseline || changes.includes('unknown')) };
     });
-    const a = assessTurn(inputs, 0, []);
-    // Only the current linked sources are kept; a failed read keeps the last known fingerprint.
+    // s12 §6: off-tree activity while active nodes stall reads `drifting`: the Chief of Staff's progress evidence since
+    // the previous turn end that is not any node's named artifact (its linked sources, or the done item it maps to).
+    const sinceTurn = typeof prevTurnEndAt === 'number' ? prevTurnEndAt : null;
+    let activity: { at: number[]; couldNotCheck: boolean } = { at: [], couldNotCheck: false };
+    if (sinceTurn !== null && this.d.cosActivity) {
+      const named = new Set<string>();
+      for (const n of view.nodes) { for (const id of rawLinked.get(n.nodeId) ?? []) named.add(id); if (n.doneItemId) named.add(`done:${n.doneItemId}`); }
+      let rows: Array<{ at: number; ids: string[]; truncated: boolean }> | null = null;
+      try { rows = this.d.cosActivity(key); } catch { rows = null; } // @silent-fallback-ok: unreadable activity is the couldn't-check drift label, never "no activity"
+      activity = unlinkedActivity(rows, sinceTurn, named);
+    }
+    const a = scope ? assessTurn(inputs, sinceTurn ?? 0, activity.at)
+      : { verdict: 'couldnt-check' as const, stalledNodes: [], scheduleNext: true };
+    const driftLabel = a.verdict === 'stalled' && activity.couldNotCheck ? 'couldnt-check' : null;
     const fingerprints: Record<string, string> = {};
-    for (const id of ids) { const fp = cur.get(id) || lastFp[id] || prevFp[id]; if (fp) fingerprints[id] = fp.slice(0, 200); }
-    // The turn baseline moves only at a turn end; a re-assessment carries it forward (pruned to current sources).
     const turnFingerprints: Record<string, string> = {};
-    for (const id of ids) { const fp = turn ? (cur.get(id) || prevFp[id]) : turnBase[id]; if (fp) turnFingerprints[id] = fp.slice(0, 200); }
+    for (const id of ids) {
+      const fp = cur.get(id);
+      if (!fp) continue;
+      fingerprints[id] = fp.slice(0, 200);
+      const turnFp = turn ? fp : turnBase[id];
+      if (turnFp) turnFingerprints[id] = turnFp.slice(0, 200);
+    }
     const lastTurnEndAt = turn ? turn.at : (typeof latest?.lastTurnEndAt === 'number' ? latest.lastTurnEndAt : now);
     // Re-assessments back off: one interval after a turn end, then doubling to an hour while nothing changes.
     // The backoff resets at a turn end, or when this look saw a change since the LAST look (not since the turn
@@ -266,16 +336,27 @@ export class MomentumCaptureService {
     const changedSinceLastLook = ids.some((id) => !!cur.get(id) && lastFp[id] !== undefined && cur.get(id) !== lastFp[id]);
     const step = turn || changedSinceLastLook ? 0 : Math.min((typeof latest?.reassessStep === 'number' ? latest.reassessStep : 0) + 1, 5);
     const nextAssessmentAt = a.scheduleNext ? now + Math.min(this.d.intervalMs * 2 ** step, REASSESS_MAX_MS) : null;
+    const priorBaseline = turn ? prevFp : canCompare ? fpOf(latest?.baseFingerprints) : {};
+    const baseFingerprints = Object.fromEntries(Object.entries(priorBaseline).filter(([id]) => !!cur.get(id)));
     const fresh = this.d.write({
       type: 'momentum-freshness', conversationKey: key, keyParts: ['freshness'],
       body: {
         conversationKey: key, at: now, lastTurnEndAt, verdict: a.verdict, stalledNodes: a.stalledNodes, nextAssessmentAt, fingerprints, turnFingerprints, reassessStep: step,
+        ...(driftLabel ? { driftLabel } : {}),
         eventId: turn ? turn.eventId : (typeof latest?.eventId === 'string' ? latest.eventId : null),
-        baseFingerprints: turn ? prevFp : (latest?.baseFingerprints ?? {}),
-        baseLastTurnEndAt: turn ? (typeof prevTurnEndAt === 'number' ? prevTurnEndAt : null) : (latest?.baseLastTurnEndAt ?? null),
+        fingerprintScope: scope?.key ?? null,
+        baseFingerprints,
+        baseLastTurnEndAt: turn ? (typeof prevTurnEndAt === 'number' ? prevTurnEndAt : null) : canCompare ? (latest?.baseLastTurnEndAt ?? null) : null,
       },
     });
     if (fresh.outcome !== 'emitted') return 'failed';
+    // s12 §7: a linked change (a fingerprint change on a node's linked source AND a turn-end assessment of progress) is
+    // written to the Chief of Staff journal at once, keyed so it is attributed once.
+    if (turn && scope && a.verdict === 'progress' && progressedFp.size > 0 && this.d.recordLinkedProgress) {
+      let lp: { outcome: string };
+      try { lp = this.d.recordLinkedProgress(key, { changeKey: linkedChangeKey(key, progressedFp), firstObservedAt: new Date(now).toISOString(), attemptKey: scope.attemptKey }, scope.key); } catch { lp = { outcome: 'failed' }; } // @silent-fallback-ok: the turn end is retried, without inheriting its prior observation
+      if (lp.outcome !== 'emitted' && lp.outcome !== 'disabled' && lp.outcome !== 'no-project' && lp.outcome !== 'scope-changed') return 'failed';
+    }
     const curEpisode = openEpisode(read.entries, key);
     let next: StopEpisode | null;
     if (turn) {
@@ -293,8 +374,8 @@ export class MomentumCaptureService {
       // And only once the project has a previous turn end with a baseline for the stalled nodes' sources: after a first
       // turn end there is nothing to compare that turn against, so quiet after it is not a stall since the previous
       // turn end (§6), and it never opens an episode.
-      const prevBase = fpOf(latest?.baseFingerprints);
-      const turnBaselined = typeof latest?.baseLastTurnEndAt === 'number' && a.stalledNodes.every((nid) => (linked.get(nid) ?? []).every((id) => prevBase[id] !== undefined));
+      const prevBase = baseFingerprints;
+      const turnBaselined = canCompare && typeof latest?.baseLastTurnEndAt === 'number' && a.stalledNodes.every((nid) => (linked.get(nid) ?? []).every((id) => prevBase[id] !== undefined));
       if (!next && !curEpisode && opts.openOnStall && quietSinceTurnEnd && turnBaselined && (a.verdict === 'stalled' || a.verdict === 'drifting')) {
         next = nextEpisode(null, { conversationKey: key, tmuxSession: '', at: now, framework: '', eventId: `reassess:${now}` }, a);
       }
@@ -355,8 +436,9 @@ export interface WakeDeps {
   holdsLease: () => boolean;
   readUnion: () => MomentumUnionRead;
   write: (r: CaptureRecord) => { outcome: string };
+  linkedProgressAttempt?: CaptureDeps['linkedProgressAttempt'];
   /** The Chief of Staff attempt path. */
-  claim: (input: { conversationKey: string; action: 'restart-inject'; payload: { text: string } }) => Promise<ClaimOutcome>;
+  claim: (input: { conversationKey: string; action: 'restart-inject'; payload: { text: string }; beforeEffect?: (intentKey?: string) => boolean }) => Promise<ClaimOutcome>;
   isOwnerPaused: (conversationKey: string) => boolean;
   /** True when the Chief of Staff has parked this project (its own brake). */
   isParked: (conversationKey: string) => boolean;
@@ -477,6 +559,8 @@ export class MomentumWakeService {
           } else if (prior.state === 'declined') {
             // Deferred by the Chief of Staff's backoff (next-action-not-allowed): held until that time, at least
             // 30 minutes, and retried as the SAME attempt, so a long backoff doesn't spend the episode's attempts.
+            // The next-action time is re-read every pass, so a linked change that brings the repeat-wake floor in
+            // (s12 §7) pulls a held intent forward at once (never inside the 30-minute floor).
             let until = (prior.refusedAt ?? prior.mintedAt) + REFUSED_RETRY_MS;
             try { const t = this.d.nextActionAllowedAt?.(key) ?? null; if (t !== null && Number.isFinite(t)) until = Math.max(until, t); } catch { /* @silent-fallback-ok: the 30-minute floor still holds */ }
             if (now < until) continue;
@@ -512,10 +596,29 @@ export class MomentumWakeService {
           // working for good; the receiver still drops it if a turn really is running.
           if (working === true && now - Math.max(ep.idleStartMs, lastTurnEnd) < WORKING_HOLD_MAX_MS) continue;
         }
+        const beforeEffect = (intentKey?: string): boolean => {
+          const current = this.d.readUnion();
+          if (!current.complete) return false;
+          const currentEpisode = openEpisode(current.entries, key);
+          const currentFresh = latestFreshness(current.entries, key);
+          if (currentEpisode?.episodeKey !== ep.episodeKey || currentEpisode.lastEventId !== ep.lastEventId ||
+              !currentFresh || JSON.stringify(currentFresh) !== JSON.stringify(fresh) ||
+              typeof currentFresh.at !== 'number' || this.now() - currentFresh.at > FRESH_FOR_WAKE_MS) return false;
+          if (!this.d.linkedProgressAttempt) return false;
+          const scope = this.d.linkedProgressAttempt(key, intentKey);
+          return !!scope && scope.key === currentFresh.fingerprintScope &&
+            (currentFresh.verdict === 'stalled' || currentFresh.verdict === 'drifting');
+        };
+        let eligible = false;
+        try { eligible = beforeEffect(); } catch { eligible = false; } // @silent-fallback-ok: unreadable wake evidence refuses
+        if (!eligible) {
+          if (this.d.reassess) { try { await this.d.reassess(key); } catch { /* @silent-fallback-ok: the wake remains withheld */ } }
+          continue;
+        }
         const w = mintWake(ep, attempt, now, this.d.intervalMs);
         if (!this.record(key, w as WakeIntent & Record<string, unknown>)) continue; // the intent must be durable before the wake goes out
         let out: ClaimOutcome;
-        try { out = await this.d.claim({ conversationKey: key, action: 'restart-inject', payload: { text: wakeBrief(ep, w.id) } }); } catch (err) {
+        try { out = await this.d.claim({ conversationKey: key, action: 'restart-inject', payload: { text: wakeBrief(ep, w.id) }, beforeEffect }); } catch (err) {
           // The claim threw (a lost reply): the wake may have gone out. It stays minted, is never resent, and its
           // check-back settles it like a sent wake (a turn end after it means it landed).
           const at = this.now();

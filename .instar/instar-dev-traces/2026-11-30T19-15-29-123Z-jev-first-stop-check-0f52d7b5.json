@@ -1,0 +1,29 @@
+{
+  "version": 2,
+  "slug": "jev-first-stop-check",
+  "sessionId": "739f1c6a-8612-4cce-943c-92b28bc33c8e",
+  "timestamp": "2026-11-30T19:15:29.123Z",
+  "artifactPath": "upgrades/side-effects/jev-first-stop-check.md",
+  "artifactSha256": "c500261454cee0269f2c2240bc4193b4928bf5fbf605cad0364bb4ae27d71eef",
+  "coveredFiles": [
+    "docs/specs/jev-first-stop-check.eli16.md",
+    "src/core/JevFirstDecision.ts",
+    "src/core/JevFirstStopCheck.ts",
+    "src/core/devGatedFeatures.ts",
+    "src/data/feature-ladders.json",
+    "src/server/AgentServer.ts",
+    "src/server/routes.ts",
+    "tests/e2e/decision-quality-alive.test.ts",
+    "tests/integration/jev-first-stop-check-route.test.ts",
+    "tests/unit/JevFirstStopCheck.test.ts",
+    "upgrades/next/jev-first-stop-check.md",
+    "upgrades/side-effects/jev-first-stop-check.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Shadow-only, dev-gated measurement on the stop route: the incumbent decides every stop and a revert fully undoes it; no new authority, no fleet behaviour change.",
+  "eli16Path": "docs/specs/jev-first-stop-check.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/jev-first-stop-check.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

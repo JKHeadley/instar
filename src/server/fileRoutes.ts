@@ -101,6 +101,8 @@ function isBinaryFile(filePath: string, buffer?: Buffer): boolean {
  * graded-review job replays into bench batteries).
  */
 export const NEVER_SERVED_PREFIXES = [
+  'logs/studio-serving-trace',
+  '.instar/logs/studio-serving-trace',
   // machine-self-assertion FD9: this manifest is the single mechanical list of
   // identity/evidence inputs whose bearer readability or writability would
   // collapse the auto-accept boundary. isNeverEditable delegates to this list.
