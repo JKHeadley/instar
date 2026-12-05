@@ -1,0 +1,28 @@
+{
+  "version": 2,
+  "slug": "message-destination-input",
+  "sessionId": "7f06d540-7922-493a-86bf-b139f9ea3263",
+  "timestamp": "2026-12-04T08:18:09.195Z",
+  "artifactPath": "upgrades/side-effects/message-destination-input.md",
+  "artifactSha256": "609eee386d57a21d22b95e70c0cc88e44813a82b7ac435b8124a291465d61b43",
+  "coveredFiles": [
+    "docs/specs/message-destination-input.eli16.md",
+    "src/messaging/MessageFormatter.ts",
+    "src/messaging/MessageRouter.ts",
+    "src/server/routes.ts",
+    "tests/e2e/messages-reach-renamed-sessions-wiring.test.ts",
+    "tests/integration/messages-reach-renamed-sessions-routes.test.ts",
+    "tests/integration/messaging-routes.test.ts",
+    "tests/unit/message-formatter.test.ts",
+    "tests/unit/messages-reach-renamed-sessions.test.ts",
+    "upgrades/next/message-destination-input.md",
+    "upgrades/side-effects/message-destination-input.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "This extends an existing required-field check to direct callers and adds guidance to an existing terminal result. It creates no new route, transport, credential decision or persisted format. The current-main restack preserves the upstream trace.",
+  "eli16Path": "docs/specs/message-destination-input.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/message-destination-input.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}
