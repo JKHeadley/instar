@@ -20,6 +20,8 @@ import {
   CREDENTIAL_SHARE_OP,
   type AgentTrustSource,
 } from '../../src/threadline/AgentTrustManager.js';
+import { computeFingerprint } from '@sagemindai/threadline-core';
+import { generateIdentityKeyPair } from '../../src/threadline/ThreadlineCrypto.js';
 import { PairingPendingStore } from '../../src/threadline/PairingPendingStore.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 
@@ -35,9 +37,10 @@ function createTempDir(): { dir: string; cleanup: () => void } {
   };
 }
 
-const OWN_FP = 'own-fp-aaaa';
-const PEER_FP = 'peer-fp-bbbb';
-const PEER_PUB = 'cc'.repeat(32); // 64 hex chars
+const OWN_FP = computeFingerprint(generateIdentityKeyPair().publicKey);
+const peerPublicKey = generateIdentityKeyPair().publicKey;
+const PEER_FP = computeFingerprint(peerPublicKey);
+const PEER_PUB = peerPublicKey.toString('hex'); // Real pinned identity for positive eligibility controls.
 const SAS_WORDS = ['abandon', 'ability', 'able', 'about', 'above', 'absent'];
 const SAS_FP = 'deadbeefdeadbeef';
 const PAIRING_ID = 'a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6';

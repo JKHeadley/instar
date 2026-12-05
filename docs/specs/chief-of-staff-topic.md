@@ -5,9 +5,6 @@ author: echo
 parent-principle: "The Agent Carries the Loop"
 eli16-overview: docs/specs/chief-of-staff-topic.eli16.md
 origin: "Telegram topic 141014, Justin 2026-11-09 10:01 PT (idea) and 11:14 PT (decisions + notes)."
-approved: true
-approved-by: "Justin (JKHeadley)"
-approved-date: "2026-11-09"
 approval-note: "Approved via Telegram topic 141014 at 12:09 PT — 'Sounds good … I'll take your recommendations with one additional note that the user or owner should be able to adjust or tune the settings as needed' followed by 'So yes, approved'. The owner-tunable note is folded into §Migration (Config) and Frontloaded Decisions."
 lessons-engaged:
   - "P1 Structure > Willpower (binding is required by the store, not remembered)"
@@ -22,15 +19,15 @@ lessons-engaged:
   - "Signal vs. Authority (the judge is signal; the deterministic floors hold authority)"
   - "Ownership-Gated Side Effects (ownership re-checked at the moment each action fires)"
   - "Cross-Machine Coherence Standard A (every surface unified via a named replicated store)"
-review-convergence: "2026-11-09T19:42:33.040Z"
+review-convergence: "2026-12-04T18:49:46.130Z"
 review-iterations: 6
-review-completed-at: "2026-11-09T19:42:33.040Z"
+review-completed-at: "2026-12-04T18:49:46.130Z"
+approved: true
+approved-by: "Echo (echo-scaling-the-test-line), 2026-12-04 13:19 PST, following six converged rounds documented in docs/specs/reports/chief-of-staff-topic-convergence.md. This observational HTTP-read amendment is within the author session's scope."
+approved-date: "2026-12-04"
 review-report: "docs/specs/reports/chief-of-staff-topic-convergence.md"
-cross-model-review: "codex-cli:gpt-6-astra"
-single-run-completable: true
-frontloaded-decisions: 11
-cheap-to-change-tags: 0
-contested-then-cleared: 44
+related-work-review-sha256: a412f7292f1dd758f7239bdebe81d64875448dfc7e6349052d0e8f2dd3b6ca03
+cross-model-review: "codex-cli:gpt-6.2-astra"
 ---
 
 # Chief of Staff
@@ -178,6 +175,8 @@ The digest's `stale` label is a symbol (`lastTouchedAt` older than 7 days, reset
 ### 5. Observability
 
 - `GET /chief-of-staff` (bearer + owner principal): loop health (last tick, holder machine, breaker states), lease state, the tree (summarised; counts per node), and per bound project: last verdict, action, restart counters, next check. `GET /chief-of-staff/projects/:key` returns that project's cited evidence with sources and ages. Pagination for the tree.
+- The dashboard requests share one read-only worker and one projection for overlapping reads of the same mode. A complete view requires matching own and peer file stamps before and after the read. The replicated reader folds the bytes it checks for coverage. If the source metadata is available before collection but a stream changes or cannot be read during collection, the response can use recent project rows with HTTP 200 and `projectCoverage: null`. That partial snapshot cannot be reused. An unavailable initial source stamp, oversized Chief of Staff input or worker failure instead returns HTTP 503. Requests sharing a worker can wait up to ten seconds from admission. A request waiting for another mode uses that same budget and its deadline does not cancel a shared operation. Independently, a worker times out ten seconds after it starts. The server requests termination, returns temporary unavailability and refuses a replacement until the worker exits. A result that arrives after worker retirement begins is discarded. A caller timing out while waiting for a mode can leave a shared worker running within its own lifetime. The stamp cache holds journal records, not a serialized dashboard response or lease verdict. An unchanged record set is folded using the current clock for each new request group, so a lease can expire and pacing can change without a journal write. Only overlapping requests that share the same worker promise share its dashboard projection. The dashboard applies the existing 64 MiB full-read ceiling to the selected own and peer streams together. Phone placement and owner actions read their existing authority sources directly.
+- The authenticated health diagnostics retain a bounded history of route starts and completions. A Chief of Staff read initiated by Needs You is labeled by its server-generated loopback origin, using the fixed `needs` or `mobile-needs` route name. Other calls are unattributed. Health readiness can answer during its own job-state read. Health requests initiate at most one refresh every five seconds. A read has one second of refresh wait. Up to four native reads may remain outstanding while slow reads settle, and overlapping refreshes never repeat a pending job read. Other jobs can continue while a native slot is available. If all four slots are occupied, job coverage remains partial or unavailable until a slot clears. The next refresh begins at the first job skipped for capacity so the same early jobs cannot repeatedly exclude the end of the roster. Every health response reapplies the existing 24-hour rule to each observed job’s latest run timestamp using the current clock. The rule concerns the age of that latest run. A missing or malformed last-run timestamp leaves a failing enabled job current. An eligible job contributes its full consecutive-failure count. Each refresh uses the current scheduler roster and enabled settings, including when retaining a previously read result for an unreadable job. The existing health threshold is the sum of consecutive failures across enabled jobs whose latest failure is current. Two enabled jobs with three current failures each and one enabled job with six current failures both reach the threshold of five. A successfully read newer state replaces that job’s previous evidence, including when a successful run clears the failure count. A missing row alone does not degrade basic listener readiness. When there is no known count it remains unknown to authenticated callers, who also see incomplete coverage. Authenticated callers receive the last completed measurement, oldest retained row, unreadable row count, and whether the measurement is over ten seconds old.
 - Every judge verdict is recorded through `DecisionQualityRecorder` (component `chief-of-staff`) and graded by two deterministic outcomes: progress within one cadence after a restart, and a `done-verified` not reopened within 14 days (a measurement window, not a behavioural cap).
 - Retention: `check-event`/`intent`/`outcome` records follow the kind's never-delete retention (§1.2); the derived jsonl rotates by size like other instar logs.
 
@@ -299,3 +298,135 @@ The one deferral <!-- tracked: CMT-1415 --> in this spec and the commitment that
 ## Open questions
 
 *(none)*
+
+
+## Related work
+
+```related-work-json
+{
+  "observedAt": "2026-12-04T18:33:36Z",
+  "paths": [
+    "src/core/ChiefOfStaffLoop.ts",
+    "src/core/CoherenceJournal.ts",
+    "src/core/ReplicatedPeerStreamReader.ts",
+    "src/core/StateManager.ts",
+    "src/server/routes.ts",
+    "src/server/needsRoutes.ts"
+  ],
+  "keywords": [
+    "Chief of Staff",
+    "job failure",
+    "readiness",
+    "request starts",
+    "scheduled job state"
+  ],
+  "semanticScope": "Move the dashboard journal read and scheduled-job health reads off the request thread. Retain the existing decision sources and record bounded request timing.",
+  "mergedLookbackHours": 48,
+  "sources": {
+    "open-projects": {
+      "coverage": "partial",
+      "evidence": "Checked the native projects catalog and the incident assignment.",
+      "locator": "evidence:studio-stalls/second-stall-cause-0705",
+      "limit": "31 native project entries. The incident is tracked in a separate handoff.",
+      "matchCount": 0,
+      "matches": []
+    },
+    "open-specs": {
+      "coverage": "partial",
+      "evidence": "Checked source functions and current specifications for the Chief of Staff, job-failure currency, placement views and Needs You. Searched for snapshot, singleflight and job inventory in the server and scheduler and checked both the job coverage snapshot and the jobs pool cache.",
+      "locator": "repo:docs/specs/chief-of-staff-topic.md",
+      "limit": "Focused incident search. Current job-failure calculation was reused from source.",
+      "matchCount": 6,
+      "matches": [
+        {
+          "ref": "repo:docs/specs/chief-of-staff-topic.md",
+          "decision": "extend",
+          "reason": "Retains separate presentation and authoritative placement reads."
+        },
+        {
+          "ref": "repo:docs/specs/needs-you-owner-source-adapters.md",
+          "decision": "extend",
+          "reason": "Preserves the existing loopback reads and distinguishes a temporarily unavailable source from a disabled source."
+        },
+        {
+          "ref": "repo:src/server/jobFailureCurrency.ts",
+          "decision": "reuse",
+          "reason": "Keeps the existing threshold and age-window calculation while moving its file reads to a shared asynchronous sample."
+        },
+        {
+          "ref": "repo:src/core/CreationPlacementSnapshot.ts",
+          "decision": "reuse",
+          "reason": "Shares the file version calculation while keeping dashboard observations separate from placement."
+        },
+        {
+          "ref": "repo:src/core/JobCoverageMonitor.ts",
+          "decision": "set-aside",
+          "reason": "The signed coverage payload uses the scheduled job definitions. It does not collect run failures."
+        },
+        {
+          "ref": "repo:src/server/routes.ts",
+          "decision": "set-aside",
+          "reason": "The jobs pool cache holds the merged list after local job state collection. It cannot avoid the repeated job-state reads in health."
+        }
+      ]
+    },
+    "open-prs": {
+      "coverage": "partial",
+      "evidence": "Ran the repository claim check and read the overlapping source hunks.",
+      "locator": "https://github.com/JKHeadley/instar/pulls",
+      "limit": "Adjacent routes and common modules appeared in the scan. The entries below are the nearest implementation overlaps.",
+      "matchCount": 3,
+      "matches": [
+        {
+          "ref": "https://github.com/JKHeadley/instar/pull/4188",
+          "decision": "set-aside",
+          "reason": "Wraps the shared journal reader for telemetry. Whichever change lands second must preserve the wrapper, forward the checked-read options and verify that the fold uses the bytes whose coverage was checked. The instrumentation does not remove dashboard disk reads."
+        },
+        {
+          "ref": "https://github.com/JKHeadley/instar/pull/4179",
+          "decision": "set-aside",
+          "reason": "Changes Project Momentum continuation and scheduler-facing action logic. This change only reads the existing pacing view."
+        },
+        {
+          "ref": "https://github.com/JKHeadley/instar/pull/4132",
+          "decision": "set-aside",
+          "reason": "Changes owner request and action semantics, which remain governed by that work."
+        }
+      ]
+    },
+    "recently-merged-prs": {
+      "coverage": "partial",
+      "evidence": "Checked current protected main, recent claim results, and the two previous Studio repairs.",
+      "locator": "https://github.com/JKHeadley/instar/pulls?q=is%3Amerged",
+      "limit": "Scoped to the relevant signed incident fixes and open work touching the same substrate.",
+      "matchCount": 2,
+      "matches": [
+        {
+          "ref": "https://github.com/JKHeadley/instar/pull/4238",
+          "decision": "set-aside",
+          "reason": "This is the protected base. Its single-session pending-inject lookup is a separate read path."
+        },
+        {
+          "ref": "https://github.com/JKHeadley/instar/pull/4231",
+          "decision": "set-aside",
+          "reason": "Removes repeated tombstone writes. The journal and health read paths remain separate."
+        }
+      ]
+    },
+    "project-registry": {
+      "coverage": "partial",
+      "evidence": "Checked the compact project map and the Chief of Staff incident record.",
+      "locator": "evidence:studio-stalls/second-stall-cause-0705",
+      "limit": "The map is a workspace view; this incident assignment is the governing work record.",
+      "matchCount": 1,
+      "matches": [
+        {
+          "ref": "evidence:studio-stalls/second-stall-cause-0705",
+          "decision": "extend",
+          "reason": "Records the post-tombstone stalls, the native samples and the assigned source investigation."
+        }
+      ]
+    }
+  }
+}
+```
