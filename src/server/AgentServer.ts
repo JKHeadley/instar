@@ -11526,7 +11526,13 @@ export class AgentServer {
       const log = p.teamLog();
       facts.appOwned = !!p.appConversationOwner?.(r);
       facts.pullerRefusing = p.teamPuller?.refusing() === true;
-      if (!log) return facts;
+      if (!log) {
+        // No log can open: confined.json is still read on its own (it survives team-off and a lost log).
+        // null (unreadable, or missing where there are signs of team use) proves nothing: unknown.
+        const entries = new TeamConfinement(this.config.stateDir).entries();
+        facts.confined = entries === null ? null : entries.has(r);
+        return facts;
+      }
       facts.logOpen = true;
       facts.health = log.healthState();
       facts.gaps = log.gaps().length;

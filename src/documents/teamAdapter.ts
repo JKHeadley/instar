@@ -74,10 +74,15 @@ export function resolveAudience(f: AudienceFacts): Audience {
   // the team is switched off (confined.json and the owned map survive team-off), so a once-shared
   // conversation never reads as owner-only.
   if (f.ownedByPerson || f.confined === true || f.appOwned) return 'shared';
-  // Team off with no log that can open: no sign of a team was ever used (teamOn() checks that), so owner-only.
-  if (!f.teamOn && !f.logOpen) return 'owner-only';
-  // Team on, or team off with an open log: owner-only needs a complete, healthy history that names no one.
-  if (!f.logOpen || f.health !== 'ok' || f.confined === null || f.gaps > 0 || f.pullerRefusing) return 'unknown';
+  // Team off with no log that can open: no sign of a team was ever used (teamOn() checks that). The confined
+  // list is still read on its own; only a readable one that names no one is owner-only.
+  if (!f.teamOn && !f.logOpen) return f.confined === null ? 'unknown' : 'owner-only';
+  // 'absent' is TeamAccessLog's verified never-used state: no log file and no last-good snapshot (a lost log
+  // with a snapshot loads as 'unreadable'). With the team off it is complete history; with the team on it
+  // cannot occur, and is unknown.
+  const complete = f.health === 'ok' || (!f.teamOn && f.health === 'absent');
+  // Team on, or team off with an open log: owner-only needs a complete, readable, gap-free history that names no one.
+  if (!f.logOpen || !complete || f.confined === null || f.gaps > 0 || f.pullerRefusing) return 'unknown';
   return 'owner-only';
 }
 

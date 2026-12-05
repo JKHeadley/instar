@@ -25,8 +25,16 @@ const DARK = 'telegram:600';
 const ok: AudienceFacts = { teamOn: true, logOpen: true, health: 'ok', gaps: 0, pullerRefusing: false, ownedByPerson: false, confined: false, appOwned: false };
 
 describe('resolveAudience', () => {
-  it('team confirmed off is owner-only, whatever else is missing', () => {
-    expect(resolveAudience({ ...ok, teamOn: false, logOpen: false, health: 'absent', confined: null })).toBe('owner-only');
+  it('team confirmed off with no log is owner-only when its confined list reads empty, unknown when unreadable', () => {
+    expect(resolveAudience({ ...ok, teamOn: false, logOpen: false, health: 'absent', confined: false })).toBe('owner-only');
+    expect(resolveAudience({ ...ok, teamOn: false, logOpen: false, health: 'absent', confined: null })).toBe('unknown');
+    expect(resolveAudience({ ...ok, teamOn: false, logOpen: false, health: 'absent', confined: true })).toBe('shared');
+  });
+  it("a fresh agent's open, never-used log ('absent') with the team off is owner-only; with the team on it is unknown", () => {
+    expect(resolveAudience({ ...ok, teamOn: false, health: 'absent' })).toBe('owner-only');
+    expect(resolveAudience({ ...ok, teamOn: false, health: 'absent', confined: null })).toBe('unknown');
+    expect(resolveAudience({ ...ok, teamOn: false, health: 'absent', confined: true })).toBe('shared');
+    expect(resolveAudience({ ...ok, teamOn: true, health: 'absent' })).toBe('unknown');
   });
   it('team off keeps positive sharing history: a once-shared conversation never reads as owner-only', () => {
     // confined.json and the owned map survive team-off, so their evidence still counts.
@@ -37,7 +45,7 @@ describe('resolveAudience', () => {
   it('team off with an open log: owner-only only from a complete, healthy history; any gap is unknown', () => {
     const off = { ...ok, teamOn: false as const };
     expect(resolveAudience(off)).toBe('owner-only');
-    const cases: Partial<AudienceFacts>[] = [{ gaps: 1 }, { health: 'unreadable' }, { health: 'absent' }, { confined: null }, { pullerRefusing: true }];
+    const cases: Partial<AudienceFacts>[] = [{ gaps: 1 }, { health: 'unreadable' }, { confined: null }, { pullerRefusing: true }];
     for (const over of cases) expect(resolveAudience({ ...off, ...over }), JSON.stringify(over)).toBe('unknown');
     // A gapped log still proves positive sharing it does show.
     expect(resolveAudience({ ...off, gaps: 3, confined: true })).toBe('shared');

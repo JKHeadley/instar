@@ -103,3 +103,13 @@ The source reviewer raised two points on a4c67506. Both are fixed in code rather
 Residual: a conversation shared only by a grant that was never confined, and whose grant `team-off` cleared, has no surviving record. Per the team model, a grant always puts the conversation on the confined list, so this case does not arise through the supported paths.
 
 Follow-up (05:00 PT, second readback): with the team off, `documentAudienceFacts` now runs the same reads as with the team on (log, health, gaps, puller, owned, confined, app ownership). `resolveAudience` answers owner-only with the team off only when no log can open, which is what `teamOn()` already uses to mean no sign of a team. Otherwise it needs a complete, healthy, gap-free history, exactly as with the team on. A gapped, unhealthy or unreadable history with the team off is therefore unknown, while the positive sharing it does show still counts. A throw while reading is unknown in both states. Unit tests cover the team-off decision table, and the e2e adds a gapped log with the team off (409 audience-unknown).
+
+## Full-verify regression on b306b5bc, fixed (2026-12-05 07:20 PT)
+
+Full verification of b306b5bc failed five production-init create cases (`tests/e2e/documents-alive.test.ts`, `tests/e2e/documents-decisions-alive.test.ts`) with 409 instead of 201. Cause: a fresh agent opens an empty `TeamAccessLog` whose health is `'absent'`. The second readback's rule (team off with an open log needs health `'ok'`) made that state unknown.
+
+`'absent'` is TeamAccessLog's own verified never-used state: no log file and no last-good snapshot. A lost log with a snapshot loads as `'unreadable'` (`TeamAccessLog.load`). With the team off, `resolveAudience` now treats `'absent'` as complete history. With the team on, `'absent'` stays unknown. Every other protection is unchanged:
+- positive sharing still answers first;
+- gaps, an unreadable log, an unreadable confined list (`readConfined` returns null when the file is missing after team use) and a refusing puller are still unknown.
+
+The no-log path (team off, `teamLog()` null) now reads `confined.json` on its own, through `TeamConfinement.entries()`. A listed conversation is shared; an unreadable list, or a missing one where there are signs of team use, is unknown. This closes the reviewer's residual (`signsOfTeamUse()` does not read `confined.json`). The unit tests cover the new decision table, and the two failing production-init e2e files are in the focused set.
