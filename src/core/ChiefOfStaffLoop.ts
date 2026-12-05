@@ -1,3 +1,4 @@
+import type { ChiefOfStaffDashboardUnion } from './ChiefOfStaffDashboardJournal.js';
 import { projectProgressStatus, type VerifiedProgress, type ProjectProgressStatus, type ProjectProgressEvidence } from './ChiefOfStaffProjectProgress.js';
 import { CreationPlacementSnapshot, type CreationPlacementView } from './CreationPlacementSnapshot.js';
 /**
@@ -19,7 +20,7 @@ import { CreationPlacementSnapshot, type CreationPlacementView } from './Creatio
  */
 
 import { ownerNeedsAskKey, type OwnerNeedsAskIdentity, type OwnerNeedsWithdrawal } from './OwnerNeedsWithdrawal.js';
-import { resolveOwnerNeedsWaitIdentity } from './ChiefOfStaffWaitCards.js';
+import { resolveOwnerNeedsWaitIdentity, waitKindOf, currentWaitRef, waitEpisodeId, type WaitKind, type ProjectQuestionInput, type ProjectQuestionResult, type CurrentWait } from './ChiefOfStaffWaitCards.js';
 import crypto from 'node:crypto';
 import { readPriorities, type PriorityRecord } from './MomentumPriorityRegister.js';
 import {
@@ -427,14 +428,20 @@ export interface ChiefOfStaffLoopDeps {
    * or null (the Chief of Staff's own pacing). The loop clamps them. Absent: unchanged.
    */
   momentumPacing?: (conversationKey: string) => MomentumEnrollment;
+  dashboardMomentumPacing?: () => MomentumPacingInput | null;
   momentumOwnedLocally?: (conversationKey: string) => boolean;
   machineId: string;
   enabled: () => boolean;
   holdsLease: () => boolean;
+  /** The Chief of Staff lease coordinator's current epoch (the question action's fence, needs-you-owner-source-adapters §6). Absent ⇒ 0 (one machine). */
+  leaseEpoch?: () => number;
+  /** Resolve once the work-card journal made `seq` durable; the question action acknowledges only then. Absent ⇒ no wait. */
+  waitCardsDurable?: (seq: number) => Promise<void>;
   config: () => ChiefOfStaffLoopConfig;
   journal: {
     emit(recordKey: string, build: (hlc: HlcTimestamp, origin: string, observed?: HlcTimestamp) => Record<string, unknown> | null): { outcome: string; seq?: number };
     loadUnion(): UnionEntry[];
+    readDashboard?: () => Promise<ChiefOfStaffDashboardUnion>;
     /**
      * The union from a COMPLETE read of this machine's journal (every archive and the current file, in full, plus
      * peer streams); null when it could not be read completely. loadUnion() reads only the newest tail, so a
@@ -489,7 +496,7 @@ export interface ChiefOfStaffLoopDeps {
   pauseAsk?: PauseAskDeps;
   log?: (line: string) => void;
   /** The Chief of Staff's own Work Board cards (docs/specs/work-board-cards-appear.md §1), synced at the end of each tick. */
-  waitCards?: Pick<import('./ChiefOfStaffWaitCards.js').ChiefOfStaffWaitCards, 'sync'>;
+  waitCards?: Pick<import('./ChiefOfStaffWaitCards.js').ChiefOfStaffWaitCards, 'sync'> & Partial<Pick<import('./ChiefOfStaffWaitCards.js').ChiefOfStaffWaitCards, 'askQuestion' | 'questionState'>>;
 }
 
 /** One open ask, machine-local (it lives where the owner's callback for that exact message arrives). */
@@ -543,7 +550,7 @@ export interface ProjectOverviewRow {
 type ProjectSummaryRow = Pick<ProjectOverviewRow,
   'conversationKey' | 'goal' | 'title' | 'lastVerdict' | 'lastCheckAt' | 'nextCheckAt' |
   'restartsWithoutProgress' | 'parked' | 'breakerTripped' | 'pausedBy'
-> & ProjectProgressStatus & { nextActionAllowedAt: string | null };
+> & ProjectProgressStatus & { nextActionAllowedAt: string | null; waitKind?: WaitKind; waitEpisode?: string };
 
 /** The hash a failed gather records (its evidence was never read). */
 const UNREAD_EVIDENCE_HASH = 'x'.repeat(64);
@@ -679,10 +686,14 @@ export class ChiefOfStaffLoop {
 
   /** Loop health with the lease derived NOW from the records (a check-in shows live at once, not after the next tick). */
   status(): LoopHealth & { unknownLifecycleEvents: Record<string, number> } {
+    return this.statusFrom(() => this.unionMemo());
+  }
+
+  private statusFrom(read: () => UnionEntry[]): LoopHealth & { unknownLifecycleEvents: Record<string, number> } {
     let lease = { ...this.health.lease };
     let unknown: Record<string, number> = {};
     try {
-      const union = this.unionMemo();
+      const union = read();
       const l = this.lease(this.d.now(), union); lease = { live: l.live, expiresAt: l.expiresAt, renewedAt: l.renewedAt };
       // Lifecycle events this build does not know (kept, ignored by every fold): visible by name, never silent.
       unknown = unknownLifecycleEvents(union);
@@ -919,6 +930,59 @@ export class ChiefOfStaffLoop {
   }
 
   /**
+   * The Chief of Staff question action (needs-you-owner-source-adapters §6). The route has checked that the caller is a
+   * session bound to this project's conversation. Written only here on the lease holder, under its lease epoch; any other
+   * machine refuses "not the holder" and never forwards or writes locally.
+   */
+  async projectQuestion(input: ProjectQuestionInput): Promise<ProjectQuestionResult> {
+    if (!this.d.waitCards?.askQuestion) return { ok: false, status: 503, error: 'wait-cards-off' };
+    if (!this.checksHere()) return { ok: false, status: 409, error: 'not the holder' };
+    // An unreadable epoch is -1, which the wait cards refuse ("not the holder"): never compared equal to itself.
+    const epochOf = (): number => { const e = this.safe(() => this.d.leaseEpoch?.() ?? 0, -1); return Number.isSafeInteger(e) && e >= 0 ? e : -1; };
+    return this.d.waitCards.askQuestion(input, {
+      holds: () => this.checksHere(), epoch: epochOf,
+      currentWait: () => this.currentWait(input.conversationKey),
+      ...(this.d.waitCardsDurable ? { awaitDurable: this.d.waitCardsDurable } : {}),
+    });
+  }
+
+  /** The question read for the project's own session (§6): lease holder only, like the action. */
+  projectQuestionState(conversationKey: string): { ok: true; state: ReturnType<import('./ChiefOfStaffWaitCards.js').ChiefOfStaffWaitCards['questionState']> } | { ok: false; status: number; error: string } {
+    if (!this.d.waitCards?.questionState) return { ok: false, status: 503, error: 'wait-cards-off' };
+    if (!this.checksHere()) return { ok: false, status: 409, error: 'not the holder' };
+    let wait: CurrentWait;
+    try { wait = this.currentWait(conversationKey); } catch { return { ok: false, status: 503, error: 'could-not-check' }; } // @silent-fallback-ok — named refusal; nothing is written
+    return { ok: true, state: this.d.waitCards.questionState(conversationKey, wait) };
+  }
+
+  /**
+   * The project's current wait from a FRESH read of the Chief of Staff records (§6): the record that started it and its
+   * kind, by the same rules the wait-card writer and the Chief of Staff read use. Null when the project is not bound, is
+   * closed or paused, is parked or its breaker tripped, or its newest check does not wait on the owner. Throws when the
+   * records cannot be read (the caller refuses).
+   */
+  private currentWait(conversationKey: string): CurrentWait {
+    // A complete read: "not closed, not paused" must not be inferred from a tail that may miss those records.
+    // The complete read that first writes this machine's queued records to disk (so an owner pause or close accepted a
+    // moment ago is seen), merged with the live read; folds keep one record per key, the newest. No complete reader, or an
+    // incomplete read, refuses.
+    const j = this.d.journal;
+    const complete = j.loadUnionComplete ? j.loadUnionComplete() : null;
+    if (!complete) throw new Error('chief-of-staff records could not be read completely');
+    const union = [...complete, ...this.unionFresh()];
+    const p = boundProjects(union).find((x) => x.conversationKey === conversationKey);
+    if (!p || p.binding.pausedBy) return null;
+    const cfg = this.d.config();
+    const st = foldProjectCheckState(union, conversationKey, this.stateCfg(cfg, p, conversationKey), new Date(this.d.now()), p.binding);
+    if (st.lastVerdict !== 'waiting-on-user' || st.parked || st.breakerTripped) return null;
+    const ref = currentWaitRef(union, conversationKey);
+    return ref ? { ref, kind: waitKindOf(p.doneDefinition ?? [], st.lastDoneItems) } : null;
+  }
+
+  /** A fresh read of the union (no memo): the question action decides on the current records. */
+  private unionFresh(): UnionEntry[] { const u = this.d.journal.loadUnion(); this.memo = { at: this.d.now(), union: u }; return u; }
+
+  /**
    * Project Momentum's priority register (spec §2): the owner-confirmed priorities PR 3678 stores in this journal,
    * read only. `available` is false while this build's store doesn't carry that record type (PR 3678 not merged).
    * THROWS when the union is unreadable, so the register can say "couldn't read" rather than "not set".
@@ -962,6 +1026,29 @@ export class ChiefOfStaffLoop {
   }
   private rosterCache: { version: string; rows: Array<{ conversationKey: string; initiativeId: string | null; bindingHlc: unknown; goal: string; title: string }> } | null = null;
 
+  private readonly dashboardProjections = new WeakMap<
+    Promise<ChiefOfStaffDashboardUnion>,
+    Promise<Omit<LoopHealth, 'projects'> & { unknownLifecycleEvents: Record<string, number>; projects: ProjectSummaryRow[]; coverageComplete: boolean }>
+  >();
+
+  async dashboardSnapshot() {
+    if (!this.d.journal.readDashboard) throw new Error('Chief of Staff dashboard reader is unavailable');
+    const read = this.d.journal.readDashboard();
+    const existing = this.dashboardProjections.get(read);
+    if (existing) return existing;
+    const projection = read.then(({ complete, recent, momentumProjects }) => {
+      const enrolled = new Set(momentumProjects);
+      const pacing = this.d.dashboardMomentumPacing?.() ?? null;
+      return {
+        ...this.statusFrom(() => recent),
+        projects: this.summarizeProjects(complete ?? recent, (key) => enrolled.has(key) ? pacing : null),
+        coverageComplete: complete !== null,
+      };
+    });
+    this.dashboardProjections.set(read, projection);
+    return projection;
+  }
+
   /** §5: one row per bound project (no evidence text; titles are the owner's). */
   projectsSummary(): ProjectSummaryRow[] {
     try { return this.summarizeProjects(this.d.journal.loadUnion()); }
@@ -976,11 +1063,15 @@ export class ChiefOfStaffLoop {
     } catch { /* @silent-fallback-ok: the coverage view reports unavailable. */ return null; }
   }
 
-  private summarizeProjects(union: UnionEntry[]): ProjectSummaryRow[] {
+  private summarizeProjects(union: UnionEntry[], pacing = (key: string) => this.momentumEnrollment(key)): ProjectSummaryRow[] {
     const cfg = this.d.config(); const now = new Date(this.d.now());
     return boundProjects(union).map((p) => {
-      const st = foldProjectCheckState(union, p.conversationKey, this.stateCfg(cfg, p, p.conversationKey), now, p.binding);
-      return { conversationKey: p.conversationKey, goal: p.goal, title: this.label(p), lastVerdict: st.lastVerdict, lastCheckAt: st.lastCheckAt, nextCheckAt: st.nextCheckAt, restartsWithoutProgress: st.restartsWithoutProgress, parked: st.parked, breakerTripped: st.breakerTripped, nextActionAllowedAt: st.nextActionAllowedAt, pausedBy: p.binding.pausedBy ?? null, ...this.verifiedProgress(p, union, now.getTime()) };
+      const st = foldProjectCheckState(union, p.conversationKey, this.stateCfg(cfg, p, p.conversationKey, pacing(p.conversationKey)), now, p.binding);
+      return { conversationKey: p.conversationKey, goal: p.goal, title: this.label(p), lastVerdict: st.lastVerdict, lastCheckAt: st.lastCheckAt, nextCheckAt: st.nextCheckAt, restartsWithoutProgress: st.restartsWithoutProgress, parked: st.parked, breakerTripped: st.breakerTripped, nextActionAllowedAt: st.nextActionAllowedAt, pausedBy: p.binding.pausedBy ?? null, ...this.verifiedProgress(p, union, now.getTime()),
+        // The current wait's kind, from this record (needs-you-owner-source-adapters §6): what Needs-you may hide is read here, never from a card that may lag.
+        ...(st.lastVerdict === 'waiting-on-user' ? { waitKind: waitKindOf(p.doneDefinition ?? [], st.lastDoneItems) } : {}),
+        // The current wait episode (§6 "One row per card"): the record that started it, the same ref the wait card mirrors.
+        ...(st.lastVerdict === 'waiting-on-user' ? (() => { const ref = this.safe(() => currentWaitRef(union, p.conversationKey), null); return ref ? { waitEpisode: waitEpisodeId(ref) } : {}; })() : {}) };
     });
   }
 

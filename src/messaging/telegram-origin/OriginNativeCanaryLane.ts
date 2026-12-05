@@ -1,4 +1,5 @@
 import { originDetectorCanaryInterval } from './OriginConfig.js';
+import { ANTIGRAVITY_CLI_FRAMEWORK } from '../../core/frameworkFacts.js';
 /** Native diagnostic lane. An adapter must own cancellation and cleanup; its
  * result never becomes message model evidence, hook proof or send authority. */
 export interface OriginNativeCanaryResult {
@@ -28,7 +29,7 @@ export class OriginNativeCanaryLane {
     originDetectorCanaryInterval({ detectorCanary: { intervalMs } });
   }
   getHealth() {
-    const value = { ...this.result, ...this.metadata, harness: 'codex-cli', unsupportedHarnesses: ['claude-code', 'gemini-cli', 'pi-cli', 'grok-build'],
+    const value = { ...this.result, ...this.metadata, harness: 'codex-cli', unsupportedHarnesses: ['claude-code', 'gemini-cli', 'pi-cli', 'grok-build', ANTIGRAVITY_CLI_FRAMEWORK],
       scope: 'native-cli-format-with-loopback-provider' as const, providerExecutionVerified: false as const }, now = Date.now();
     if (this.closed) return { ...value, state: 'unavailable', reason: 'native-canary-closed' };
     if (value.state === 'passed' && (value.sampledAt! > now || value.validUntil! <= now)) return { ...value, state: 'unavailable', reason: 'native-canary-stale' };

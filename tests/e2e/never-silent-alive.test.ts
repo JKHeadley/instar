@@ -18,7 +18,7 @@ import { CommitmentTracker } from '../../src/monitoring/CommitmentTracker.js';
 import { createMockSessionManager } from '../helpers/setup.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 import { buildNeverSilent, type NeverSilentWiringInput } from '../../src/monitoring/neverSilent/neverSilentWiring.js';
-import { setNeverSilentInstance } from '../../src/server/neverSilentRoutes.js';
+import { observeRejectedConversationReply, setNeverSilentInstance } from '../../src/server/neverSilentRoutes.js';
 import type { IntelligenceProvider, InstarConfig } from '../../src/core/types.js';
 
 const servers: AgentServer[] = [];
@@ -99,6 +99,51 @@ describe('never-silent conversations — production wiring', () => {
     expect(src).toContain("neverSilent.observeLogged('telegram'");
     expect(src).toContain("neverSilent.observeLogged('slack'");
     expect(src).toContain('neverSilent.start()');
+  });
+
+  it('an acknowledgment then a rejected answer produces one truthful notice until a real reply arrives', async () => {
+    const { server, stateDir } = await boot();
+    const w = wiring(stateDir);
+    setNeverSilentInstance({ store: w.ns.store, enabled: () => true, noticeAfterMs: () => 120_000 });
+    w.ns.observeLogged('telegram', '42', { messageId: '101', text: 'Please check the payment.', fromUser: true });
+    w.ns.observeLogged('telegram', '42', { messageId: '102', text: 'I am checking now.', fromUser: false, provenance: 'agent' });
+    expect(w.ns.store.openFor('telegram', '42')).toHaveLength(0);
+    observeRejectedConversationReply('telegram', '42', true);
+    await w.ns.watcher.tick();
+    expect(w.sent).toHaveLength(0);
+    w.advance(121_000);
+    observeRejectedConversationReply('telegram', '42', true);
+    await w.ns.watcher.tick();
+    await w.ns.watcher.tick();
+    expect(w.sent).toHaveLength(1);
+    expect(w.sent[0]!.text).toContain('held by the outgoing message check');
+    expect(w.respawns).toHaveLength(0);
+    w.ns.observeLogged('telegram', '42', { messageId: '103', text: w.sent[0]!.text, fromUser: false, provenance: 'automation' });
+    let res = await request(server.getApp()).get('/never-silent/incidents?open=1');
+    expect(res.status).toBe(200);
+    expect(res.body.counts.openObligations).toBe(1);
+    w.ns.observeLogged('telegram', '42', { messageId: '104', text: 'The payment needs a secure card detail.', fromUser: false, provenance: 'agent' });
+    res = await request(server.getApp()).get('/never-silent/incidents?open=1');
+    expect(res.body.counts.openObligations).toBe(0);
+    await w.ns.watcher.tick();
+    expect(w.sent).toHaveLength(1);
+  });
+
+  it('a newer user message can still be diagnosed when an older answer was held', async () => {
+    const { stateDir } = await boot();
+    const w = wiring(stateDir);
+    setNeverSilentInstance({ store: w.ns.store, enabled: () => true, noticeAfterMs: () => 120_000 });
+    w.ns.observeLogged('telegram', '42', { messageId: '101', text: 'Please check the payment.', fromUser: true });
+    w.ns.observeLogged('telegram', '42', { messageId: '102', text: 'I am checking now.', fromUser: false, provenance: 'agent' });
+    observeRejectedConversationReply('telegram', '42', true);
+    w.advance(121_000);
+    await w.ns.watcher.tick();
+    w.ns.observeLogged('telegram', '42', { messageId: '103', text: 'Please check the server now.', fromUser: true });
+    w.advance(121_000);
+    await w.ns.watcher.tick();
+    expect(w.respawns).toHaveLength(1);
+    expect(w.respawns[0]!.text).toContain('Please check the server now.');
+    expect(w.respawns[0]!.text).not.toContain('Please check the payment.');
   });
 
   it('expired Claude login: the waiting message is answered on Codex with the why-late line, and the person is told', async () => {

@@ -16,6 +16,7 @@
  * Same-topic concurrency: EXCLUSIVE — one session per topic worktree.
  */
 
+import { traceStudioSync } from '../monitoring/StudioServingTrace.js';
 import crypto from 'node:crypto';
 import { execFile, execFileSync } from 'node:child_process';
 import fs from 'node:fs';
@@ -1186,7 +1187,7 @@ export class WorktreeManager extends EventEmitter {
     if (lock.machineId !== this.opts.machineId) return true; // can't verify other machine's PID
     if (lock.bootId !== this.opts.bootId) return false; // PID reuse risk after reboot
     try { process.kill(lock.pid, 0); return true; }
-    catch { return false; }
+    catch { /* @silent-fallback-ok — A failed PID probe cannot establish a live lock. */ return false; }
   }
 
   // ── State reconciliation matrix ────────────────────────────────────
@@ -1196,6 +1197,10 @@ export class WorktreeManager extends EventEmitter {
    * and return the rows that need action per the matrix.
    */
   reconcile(): Array<{ row: string; binding: WorktreeBinding | null; gitWorktree: { path: string } | null; fsPath: string | null; action: string }> {
+    return traceStudioSync('worktree-reconcile', () => this.reconcileWorktrees());
+  }
+
+  private reconcileWorktrees(): Array<{ row: string; binding: WorktreeBinding | null; gitWorktree: { path: string } | null; fsPath: string | null; action: string }> {
     const out: Array<{ row: string; binding: WorktreeBinding | null; gitWorktree: { path: string } | null; fsPath: string | null; action: string }> = [];
 
     let gitWorktrees: Array<{ path: string }> = [];

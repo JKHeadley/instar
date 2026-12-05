@@ -1,0 +1,105 @@
+{
+  "ts": "2026-12-02T20:35:05.583Z",
+  "slug": "conformance-check-reads-whole",
+  "headCommit": "8dd5249e712cbee53aef0b1d071c2a9d90696ac2",
+  "suggestedTier": 1,
+  "declaredTier": 2,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 1,
+  "loc": 2,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/core/reviewers/standards-conformance.ts"
+    ],
+    "addedLines": 2,
+    "deletedLines": 0
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Uses the existing reviewed conformance spec. The only source change is an annotation on its gating reviewer.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-02T20-33-26-048Z-conformance-check-reads-whole-30b6ea09.json",
+      "hash": "7cb9418c1d73befece259060cbc9efb8b282afa0",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/conformance-check-reads-whole.md",
+      "hash": "1c08f25b063fb9e4273021798162148ba4923065",
+      "stagedHash": "1c08f25b063fb9e4273021798162148ba4923065"
+    },
+    "spec": {
+      "path": "docs/specs/conformance-check-reads-whole.md",
+      "hash": "bbe0e2390e755dc6de535bbae50900cceaea950c",
+      "stagedHash": "bbe0e2390e755dc6de535bbae50900cceaea950c",
+      "staged": false,
+      "convergenceReport": {
+        "path": "docs/specs/reports/conformance-check-reads-whole-convergence.md",
+        "stagedHash": "6db47a5f7d5aa23f5982a1caaaaebc9400851cfb"
+      }
+    },
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 365
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 357
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 230
+      },
+      "4. Signal vs authority compliance": {
+        "present": true,
+        "chars": 214
+      },
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 206
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 332
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 363
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 280
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 239
+      },
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 102
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 340
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/core/reviewers/standards-conformance.ts",
+        "added": 2,
+        "deleted": 0,
+        "baseBlob": "57d042255d2dd1f3db7cabf0d3e6ec31b343a459",
+        "stagedBlob": "798d29034446918ff743e8ea30671883a1d21f55"
+      }
+    ]
+  }
+}
