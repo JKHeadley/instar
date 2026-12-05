@@ -1,0 +1,116 @@
+{
+  "ts": "2026-12-05T15:16:02.261Z",
+  "slug": "correction-spread-gate",
+  "headCommit": "07d51bb59b36aece2173a8835b9daa732ba90e04",
+  "suggestedTier": 1,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 3,
+  "loc": 33,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/core/types.ts",
+      "src/monitoring/CorrectionAnalyzer.ts",
+      "src/server/routes.ts"
+    ],
+    "addedLines": 29,
+    "deletedLines": 4
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Threshold change on a signal-only gate; revert or config restores the old bar.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-05T15-15-37-728Z-correction-spread-gate-3bfa0006.json",
+      "hash": "e3bba793224d344482dcbde54f7cb2b6aadb9269",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/correction-spread-gate.md",
+      "hash": "6dfc8c7285fa2d1004f029fa090bf31d9e3d9869",
+      "stagedHash": "6dfc8c7285fa2d1004f029fa090bf31d9e3d9869"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 40
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 565
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 164
+      },
+      "4. Signal vs authority compliance": {
+        "present": true,
+        "chars": 231
+      },
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 256
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 296
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 220
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 234
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 168
+      },
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 73
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 64
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 401
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/core/types.ts",
+        "added": 4,
+        "deleted": 0,
+        "baseBlob": "2c8c5f740aaeb88472978c8992295e32214e5014",
+        "stagedBlob": "73f1ca811126a56b176b9a22f47ec18cfd6f8a40"
+      },
+      {
+        "path": "src/monitoring/CorrectionAnalyzer.ts",
+        "added": 23,
+        "deleted": 4,
+        "baseBlob": "b2fe37eb6c669210f7804afd0161ae03ea83c0cf",
+        "stagedBlob": "94f362a4cbebdb2d12b6818ada75a9678a155b6e"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 2,
+        "deleted": 0,
+        "baseBlob": "6a151e4b2660fa2c54cce53116b01989b1dcef44",
+        "stagedBlob": "a06b42a0bd70395a647a58658886d9a8ecb86556"
+      }
+    ]
+  }
+}
