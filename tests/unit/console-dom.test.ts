@@ -40,7 +40,7 @@ async function boot(token: string | null, ownerNeeds: () => unknown = () => ROUT
   g.requestAnimationFrame = (cb: FrameRequestCallback) => setTimeout(cb, 0);
   if (token) dom.window.localStorage.setItem('instar_token', token);
   g.fetch = async (url: string, options?: { headers?: Record<string, string> }) => {
-    if (url === '/needs') expect(options?.headers?.['X-Instar-Needs-Contract']).toBe('in-place-v1');
+    if (url === '/needs') expect(options?.headers?.['X-Instar-Needs-Contract']).toBe('in-place-v2');
     const body = url === '/needs' ? ownerNeeds() : ROUTES[url];
     if (body === undefined) return new Response('{}', { status: 404 });
     if (body === null) return new Response('{}', { status: 500 });

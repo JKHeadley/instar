@@ -21,6 +21,8 @@ import { createRoutes } from '../../src/server/routes.js';
 import type { RouteContext } from '../../src/server/routes.js';
 import { MessageProcessingLedger } from '../../src/messaging/MessageProcessingLedger.js';
 import { dedupeKeyFor, decideIngress, commitInboundReply } from '../../src/messaging/ingressDedup.js';
+import { ensureLifelineIngressSecret, LIFELINE_SECRET_HEADER } from '../../src/core/LifelineIngressSecret.js';
+import { MessageSentinel } from '../../src/core/MessageSentinel.js';
 import { ProcessIntegrity } from '../../src/core/ProcessIntegrity.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 
@@ -138,6 +140,53 @@ describe('/internal/telegram-forward — exactly-once ingress gate', () => {
     expect(spies.routed).toHaveLength(0); // never re-delivered
   });
 
+  it.each([true, false])('preserves stop and ordinary dedup with the sentinel enabled=%s', async (enabled) => {
+    const ledger = MessageProcessingLedger.openMemory();
+    const ctx = buildContext(stateDir, ledger, spies);
+    const killed: string[] = [];
+    const judged: string[] = [];
+    if (enabled) {
+      ctx.sentinel = new MessageSentinel({
+        judgeEmergencyStop: async (message) => {
+          judged.push(message);
+          return false;
+        },
+      });
+    }
+    Object.assign(ctx.telegram!, {
+      getVerifiedOwner: () => 1,
+      matchesStopSource: (chatId: number, topicId: number) => chatId === -1001 && topicId === TOPIC,
+      getSessionForTopic: () => 'worker',
+      onSentinelKillSession: (sessionName: string) => { killed.push(sessionName); return true; },
+      sendToTopic: async () => ({ messageId: 1, topicId: TOPIC }),
+    });
+
+    const secret = ensureLifelineIngressSecret(stateDir);
+    const a = app(ctx);
+    const timestamp = new Date().toISOString();
+    const deliver = (messageId: number, text: string) => request(a)
+      .post('/internal/telegram-forward')
+      .set('Authorization', `Bearer ${AUTH}`)
+      .set(LIFELINE_SECRET_HEADER, secret)
+      .send({ topicId: TOPIC, text, fromUserId: 1, messageId, sourceChatId: -1001, stopProofVersion: 1, timestamp });
+
+    expect((await deliver(42, 'hello')).body).toMatchObject({ ok: true, forwarded: true });
+    expect((await deliver(42, 'hello')).body).toMatchObject({ ok: true, deduped: true, reason: 'in-flight' });
+    commitInboundReply(ledger, dedupeKeyFor('telegram', TOPIC, 42), 1);
+    expect((await deliver(42, 'hello')).body).toMatchObject({ ok: true, deduped: true, reason: 'already-replied' });
+    expect(judged.includes('hello')).toBe(enabled);
+
+    // The ordinary ingress ledger would drop this ID. Stop has its own custody.
+    const stopKey = dedupeKeyFor('telegram', TOPIC, 43);
+    decideIngress(ledger, stopKey, { platform: 'telegram', topic: String(TOPIC), epoch: 1, maxProcessingMs: 300_000 });
+    commitInboundReply(ledger, stopKey, 2);
+    expect((await deliver(43, '/stop')).body).toMatchObject({ ok: true, sentinel: 'emergency-stop', killed: true });
+    expect((await deliver(43, '/stop')).body).toMatchObject({ ok: true, sentinel: 'emergency-stop', killed: true });
+    expect(killed).toEqual(['worker']);
+    expect(spies.routed).toEqual(['hello']);
+    expect(judged).not.toContain('/stop');
+  });
+
   it('FAIL-OPEN: a throwing ledger never blocks delivery', async () => {
     const throwingLedger = {
       record: () => { throw new Error('ledger boom'); },
@@ -210,9 +259,11 @@ describe('/internal/telegram-forward — exactly-once wiring integrity', () => {
     // inbound disposition via decideInboundDisposition (which consults the
     // sentinel) instead of the old raw `sentinel.classify` — the dedup gate
     // must still sit AFTER that decision so an emergency-stop is never deduped.
-    const sentinelIdx = src.indexOf('ctx.sentinel.decideInboundDisposition(', fwdIdx);
-    const gateIdx = src.indexOf('decideIngress(ctx.messageLedger', fwdIdx);
-    const routeIdx = src.indexOf('ctx.telegram.onTopicMessage(message)', fwdIdx);
+    expect(fwdIdx).toBeGreaterThan(-1);
+    const handler = src.slice(fwdIdx);
+    const sentinelIdx = handler.search(/ctx\.sentinel(?:\?\.|\.)decideInboundDisposition\s*\(/);
+    const gateIdx = handler.indexOf('decideIngress(ctx.messageLedger');
+    const routeIdx = handler.indexOf('ctx.telegram.onTopicMessage(message)');
     expect(sentinelIdx).toBeGreaterThan(-1);       // sentinel disposition is on the forward path
     expect(gateIdx).toBeGreaterThan(-1);
     expect(gateIdx).toBeGreaterThan(sentinelIdx);  // gate AFTER sentinel (stop never deduped)

@@ -35,6 +35,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import { AgentServer } from '../../src/server/AgentServer.js';
+import { ExternalOperationGate } from '../../src/core/ExternalOperationGate.js';
+import { buildStandingPeerSend } from '../../src/threadline/StandingPeerSend.js';
 import { StateManager } from '../../src/core/StateManager.js';
 import { AgentTrustManager } from '../../src/threadline/AgentTrustManager.js';
 import {
@@ -84,6 +86,7 @@ describe('Secure A2A Verified Pairing E2E lifecycle (feature is alive)', () => {
   let server: AgentServer;
   let app: express.Express;
   let trustManager: AgentTrustManager;
+  const pinnedSubmissions: Array<{ fp: string; message: string }> = [];
 
   // The local agent and the peer it pairs with (Dawn).
   const self = makePeer();
@@ -140,6 +143,19 @@ describe('Secure A2A Verified Pairing E2E lifecycle (feature is alive)', () => {
       sessionManager: createMockSessionManager() as never,
       state: new StateManager(stateDir),
       unifiedTrust: { trustManager } as never,
+      operationGate: new ExternalOperationGate({ stateDir }),
+      standingPeerSend: buildStandingPeerSend({
+        trustManager,
+        threadResumeMap: { get: (threadId) => threadId === 'fixture-thread' ? { peerFingerprint: peer.fp } : null },
+        relayClient: {
+          sendOrdinaryToPinned: (fp, _key, message) => {
+            pinnedSubmissions.push({ fp, message });
+            return { messageId: 'pinned-probe', threadId: 'pinned-thread' };
+          },
+        },
+        lease: () => ({ holder: 'fixture', epoch: 1 }),
+        activeGrantId: () => 'fixture-owner-policy',
+      }),
     } as never);
     await server.start();
     app = server.getApp();
@@ -212,6 +228,25 @@ describe('Secure A2A Verified Pairing E2E lifecycle (feature is alive)', () => {
     const profile = trustManager.getProfileByFingerprint(peer.fp);
     expect(profile?.pairingState).toBe('mutual-verified');
     expect(profile?.source).toBe('mutual-verified');
+  });
+
+  it('wires the verified standing send through AgentServer and confines it to the paired key', async () => {
+    const auth = { Authorization: `Bearer ${AUTH}`, 'X-Instar-Request': '1' };
+    const evaluate = (agentId: string) => request(app).post('/operations/evaluate').set(auth)
+      .send({ service: 'threadline', mutability: 'modify', reversibility: 'reversible', description: 'Threadline send',
+        tool_name: 'mcp__threadline__threadline_send',
+        tool_input: { agentId, message: 'fixture message', threadId: 'fixture-thread', dispatch: 'standing' } });
+
+    expect((await evaluate(stranger.fp)).body.action).toBe('block');
+    expect((await evaluate(peer.fp)).body.action).toBe('proceed');
+    const body = { targetAgent: peer.fp, message: 'fixture message', threadId: 'fixture-thread', dispatch: 'standing' };
+    const unauthenticated = await request(app).post('/threadline/relay-send').set('X-Instar-Request', '1').send(body);
+    expect(unauthenticated.status).toBe(401);
+    expect(pinnedSubmissions).toEqual([]);
+    const sent = await request(app).post('/threadline/relay-send').set(auth).send(body);
+    expect(sent.status).toBe(200);
+    expect(sent.body).toMatchObject({ accepted: false, delivered: false, deliveryOutcome: 'submitted-locally', deliveryPath: 'standing-pinned' });
+    expect(pinnedSubmissions).toEqual([{ fp: peer.fp, message: 'fixture message' }]);
   });
 
   it('credential-share to the VERIFIED peer is now ALLOWED (encrypted path)', () => {

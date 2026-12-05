@@ -486,6 +486,12 @@ export const DEV_GATED_FEATURES: DevGatedFeature[] = [
     justification: 'Coordinates between the operator\'s OWN machines only — no external egress; when dark/single-machine the election returns "speak" unconditionally (byte-for-byte today\'s behavior) and never engages below 2 online machines; a verdict only WITHHOLDS a duplicate send (the safe direction), never fabricates one. No destructive action, no third-party spend. Operator directive 2026-06-13 topic 13481.',
   },
   {
+    name: 'deferRoleRestartOnSelfLapse',
+    configPath: 'multiMachine.deferRoleRestartOnSelfLapse',
+    description: 'Deferred role restart after a pure serving-lease self-lapse (docs/specs/lease-lapse-deferred-role-restart.md): the demote keeps every safety effect but skips the restart while the lease still names this machine and nobody else holds it, within a bounded paused-time budget.',
+    justification: 'Changes only WHEN this machine\'s own role restart happens after its own fence trips; the fence (holdsLease false) and the scheduler pause are unchanged, so no authority is granted. Refused whenever any awake-boot actor lacks a live role gate; a verified takeover, relinquish or exhausted budget restarts as today; an explicit false restores the shipped path byte for byte. No external egress, no spend. Approved by the Chief of Staff 2026-11-28 (e28792e5).',
+  },
+  {
     name: 'writeAdmission',
     configPath: 'multiMachine.writeAdmission.enabled',
     description: 'Standby-write reconciliation — ownership-scoped write admission + typed refusal (docs/specs/standby-write-reconciliation.md). Replaces the blanket lease-boolean standby guard with a per-domain, synchronous in-memory admission decision.',
@@ -814,6 +820,12 @@ export const DEV_GATED_FEATURES: DevGatedFeature[] = [
     justification: 'Shadow changes no PromptGate verdict, relay, or auto-approval: the incumbent call starts first, PromptGate acts only on its response, and the Jev comparison is never awaited by detection. Missing Jev key, uncertain answer, oversize or unscrubbable context, model mismatch, timeout and provenance write failure are all recorded and ignored; the feature works with one provider. Jev receives only the bounded secret-scrubbed 20-line tail, the model is pinned, the stage is clamped to shadow in code, and the kill switch is read live.',
   },
   {
+    name: 'jevFirstStopCheck',
+    configPath: 'intelligence.jevFirstStopCheck.enabled',
+    description: 'Shared Jev-first path for the stop check (UnjustifiedStopGate), asked as a choice question (finished / waiting on another / blocked by an error / could continue / unclear): shadow only — Jev is asked beside the incumbent and the scrubbed stop reason and recent turns are logged for independent grading; the incumbent decides every stop (CMT-2538).',
+    justification: 'Shadow changes no stop decision, reminder, continue count or notice: the route starts the incumbent first, answers from the incumbent\'s own promise and never awaits the Jev comparison. Missing Jev key, uncertain or invalid answer, oversize or unscrubbable context, model mismatch, timeout and provenance write failure are recorded and ignored; the feature works with one provider. Jev receives only the route\'s bounded, secret-scrubbed stop reason and turns, the model is pinned, the stage is clamped to shadow in code, and the kill switch is read live.',
+  },
+  {
     name: 'jevSignalLive',
     configPath: 'intelligence.jevSignalLive.enabled',
     description: 'Jev as a live advisory input to the tone gate\'s B1–B7 artefact signals (jev-signal-live.md): confident Jev answers decide a kind, unsure/missing answers and every failure fall back to the deterministic detectors.',
@@ -891,6 +903,12 @@ export const DEV_GATED_FEATURES: DevGatedFeature[] = [
     justification: 'Signal-only — it changes ONLY the stall-vs-wake classification of a drift, never blocks/rewrites a message and never takes a destructive action. Both-directions-safe via the 2× per-call-timeout TTL self-heal: a leaked marker is auto-reset so a real multi-minute sleep that began mid-op re-classifies as a wake once the TTL expires, and the observable staleMarker counter surfaces any self-heal. Every read fails closed (a marker-read error is treated as not-in-flight). No egress, no spend, no destructive action.',
   },
   {
+    name: 'blockingDiagnosis',
+    configPath: 'monitoring.blockingDiagnosis',
+    description: 'Freeze diagnosis (lease-git-off-event-loop §2.1) — records completed synchronous git and tmux calls and logs, next to SleepWakeDetector\'s unchanged verdict, how much of a gap overlapped them and which callers they were.',
+    justification: 'Signal-only and log-only: it never changes a sleep/stall verdict, wake recovery, the in-flight marker, its mirror or the supervisor. Off on the fleet until the 2026-12-15 review; when off every entry point is a no-op. Bounded memory (per-caller totals over a fixed set of call sites plus a 256-entry ring reset every detector tick). No egress, no spend, no destructive action.',
+  },
+  {
     name: 'tmuxResilienceLatencyGuard',
     configPath: 'monitoring.degradedTmuxGuard.enabled',
     description: 'tmux Event-Loop Resilience (C) — the DegradedTmuxGuard: a signal-only watcher that raises ONE deduped agent-health Attention item when the shared tmux server is degraded (slow sync calls / event-loop stalls). NEVER kills the shared socket.',
@@ -918,7 +936,7 @@ export const DEV_GATED_FEATURES: DevGatedFeature[] = [
     name: 'completionClaimVerification',
     configPath: 'monitoring.completionClaimVerification.enabled',
     description: 'Dark general factual-claim observation, deterministic cheap verification, and scrubbed local benchmark corpus.',
-    justification: 'Observe-only v1: never blocks, rewrites, delays, sends, corrects, or authorizes. Every bounded Claude-authored response is eligible; unsupported capacity/PR facts stay unverifiable, uncertainty floors only round upward, provider-bound data is scrubbed under a same-origin door policy, and all corpus rows are automation-ineligible.',
+    justification: 'Observe-only v1: never blocks, rewrites, delays, sends, corrects, or authorizes. While dryRun, a deterministic sample of bounded Claude-authored responses is observed (generalObservationSampleRate, default 0.25; CMT-2205); every response is eligible once dryRun is off; unsupported capacity/PR facts stay unverifiable, uncertainty floors only round upward, provider-bound data is scrubbed under a same-origin door policy, and all corpus rows are automation-ineligible.',
   },
   {
     name: 'completionClaimReplayInput',
@@ -979,6 +997,12 @@ export const DEV_GATED_FEATURES: DevGatedFeature[] = [
     configPath: 'threadline.relayUnknownSenderTrust.enabled',
     description: 'Relay unknown-sender trust: a relay message from a sender whose keys this agent does not hold is judged at the trust level the trust manager holds for its fingerprint, with the relay gate\'s operation table, instead of being passed as verified; a new fingerprint profile is no longer created at verified.',
     justification: 'Ships dryRun:true: a dev agent resolves and LOGS would-refuse verdicts and counts them on the authed /health, and delivers every message exactly as today (the legacy verified profile is still created). Refusing and the untrusted profile default need a deliberate dryRun:false. Reads in-memory trust profiles only: no new writes, no LLM, no spend, no outbound messages.',
+  },
+  {
+    name: 'pinBudgetPoolWide',
+    configPath: 'security.pinBudget.poolWide',
+    description: 'SEC-170: the agent\'s unknown-browser PIN budget (20 wrong guesses per 5 minutes) is divided into fixed per-machine shares that sum to 20, each counted on its own machine, so knowing every address no longer multiplies the guesses. Part 1 of 2: shares only go down on their own; raising one after a machine is retired, and the share a pairing machine hands a newcomer, arrive with the agreement protocol in part 2.',
+    justification: 'Tightens an existing limit only: it can refuse a new browser sooner on one machine, never admit more. The owner\'s ways in (a browser that unlocked before, the phone, the machine itself) never depend on this budget. One small local file per machine, no network calls on the PIN path, no LLM, no spend, no outbound messages.',
   },
   {
     name: 'credentialScrub',

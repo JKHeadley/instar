@@ -4,7 +4,7 @@ import type { MachineIdentity } from './types.js';
 import type { MachineOperatorDelegation } from './MachineOperatorDelegation.js';
 import { recoveryRootDelegationHash, signingAckDelegationHash } from './MachineOperatorDelegation.js';
 import { acceptIdentityPropagationReceipt } from './IdentityPropagationReceipt.js';
-import { signRequest } from '../server/machineAuth.js';
+import { signedMachineFetch } from '../server/machineAuth.js';
 import type { AckDeliveryResult } from './IdentityAckPropagation.js';
 import type { RecoveryRootDelivery } from './IdentityRecoveryRootPropagation.js';
 
@@ -27,9 +27,12 @@ export async function sendIdentityAckPropagation(input: Common & {
   const contentHash = signingAckDelegationHash(input.machineId, input.keyEpoch);
   const body = { machineId: input.machineId, keyEpoch: input.keyEpoch, operatorDelegation: input.operatorDelegation, requestNonce };
   try {
-    const response = await (input.fetchImpl ?? fetch)(`${input.peerUrl.replace(/\/+$/, '')}/api/identity/reannounce/ack`, {
-      method: 'POST', headers: { ...signRequest(input.selfMachineId, input.selfSigningPrivateKeyPem, body), 'Content-Type': 'application/json' },
-      body: JSON.stringify(body), signal: AbortSignal.timeout(5000),
+    const { response } = await signedMachineFetch({
+      url: `${input.peerUrl.replace(/\/+$/, '')}/api/identity/reannounce/ack`,
+      selfMachineId: input.selfMachineId, signingKeyPem: input.selfSigningPrivateKeyPem,
+      expectedPeer: { machineId: input.peerMachineId, publicKeyPem: input.peerSigningPublicKeyPem },
+      build: () => ({ body }), attemptTimeoutMs: 5000,
+      ...(input.fetchImpl ? { fetchImpl: input.fetchImpl } : {}),
     });
     if (!response.ok) return 'pending';
     const receipt = await response.json().catch(() => null);
@@ -56,9 +59,12 @@ export async function sendIdentityRecoveryRootPropagation(input: Common & {
   const contentHash = recoveryRootDelegationHash(input.machineIdentity);
   const body = { machineIdentity: input.machineIdentity, operatorDelegation: input.operatorDelegation, requestNonce };
   try {
-    const response = await (input.fetchImpl ?? fetch)(`${input.peerUrl.replace(/\/+$/, '')}/api/identity/recovery-root/establish`, {
-      method: 'POST', headers: { ...signRequest(input.selfMachineId, input.selfSigningPrivateKeyPem, body), 'Content-Type': 'application/json' },
-      body: JSON.stringify(body), signal: AbortSignal.timeout(5000),
+    const { response } = await signedMachineFetch({
+      url: `${input.peerUrl.replace(/\/+$/, '')}/api/identity/recovery-root/establish`,
+      selfMachineId: input.selfMachineId, signingKeyPem: input.selfSigningPrivateKeyPem,
+      expectedPeer: { machineId: input.peerMachineId, publicKeyPem: input.peerSigningPublicKeyPem },
+      build: () => ({ body }), attemptTimeoutMs: 5000,
+      ...(input.fetchImpl ? { fetchImpl: input.fetchImpl } : {}),
     });
     if (!response.ok) return 'pending';
     const receipt = await response.json().catch(() => null);

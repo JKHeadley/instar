@@ -1,0 +1,23 @@
+{
+  "ts": "2026-12-01T08:11:04.292Z",
+  "slug": "async-injection-submit",
+  "headCommit": "5be6a618a5e0c6961fb13dd814b71dc8bad48b4b",
+  "suggestedTier": 1,
+  "declaredTier": 2,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 1,
+  "loc": 1,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/core/SessionManager.ts"
+    ],
+    "addedLines": 0,
+    "deletedLines": 1
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "blocked"
+}

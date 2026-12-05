@@ -45,6 +45,7 @@ import { independentReviewProblem, isTracePath } from '../../scripts/lib/instar-
 import { FLAKY_RETRIED_MAX, isValidSha, validateRecord, type FlakyRetry, type LocalVerifyRecord, type PreflightEvidence } from './record.js';
 import { effectivePreflightMode, PREFLIGHT_LIMITS } from './preflight.js';
 import { PreflightCleanupError, runFocusedPreflight } from './runFocusedPreflight.js';
+import { measureSwitchedOff, parseUniverseOutput, universeScript, withOneRetry, type EvalResult, type SwitchedOff } from './switchedOffSet.js';
 import { IMPORT_RELATED_RERUN, LOCAL_VERIFY_DEADLINES, LOCAL_VERIFY_IDENTITY, LOCAL_VERIFY_LIMITS, type LocalVerifyDeadlines } from './policy.js';
 export type { FlakyOnMainFile, FlakyOnMainTest, ImportRelatedRefusal } from './laneReport.js';
 import { DURATIONS_MAX_BYTES, mergeDurations, planShards, type FileDurations } from './shardPlan.js';
@@ -268,6 +269,8 @@ export interface VerifyRunInput {
   /** Already-scrubbed base environment (allowlisted by the service). */
   baseEnv: Record<string, string>;
   deadlines?: LocalVerifyDeadlines;
+  /** CMT-2085 D1: the peer deadline scale these deadlines were derived from (absent = 1). */
+  deadlineScale?: number;
   namedFlakeRetry?: { quarantined: ReadonlyArray<{ file: string; test: string }>; unavailable?: true };
 }
 
@@ -479,7 +482,12 @@ export async function runVerify(input: VerifyRunInput, seams: OrchestratorSeams)
   let mergeTree = '';
   let mergeCommit = '';
   let worktreeCreated = false;
+  let measurementWorktree: string | null = null;
+  let mainMeasurement: EvalResult = { ok: false, reason: 'base measurement did not run', retryable: false };
   let flags: Flags = { harnessChanging: false, protectedPath: false, skipsAdded: false, testsRemoved: false };
+  // fix-classification §4: the switched-off set, measured after the lanes once the install succeeded.
+  let installed = false;
+  let switchedOff: SwitchedOff | null = null;
   let enteredPreflight = false;
   let preflight: PreflightEvidence | undefined;
   let preflightStartedAt: number | null = null;
@@ -597,6 +605,10 @@ export async function runVerify(input: VerifyRunInput, seams: OrchestratorSeams)
       'commit-tree',
     )).trim();
 
+    // Evaluate the base while its checkout, lockfile and dependencies are still
+    // outside PR command custody. Keep only the result in memory for the comparison.
+    mainMeasurement = await measureTrustedBase();
+
     if (seams.fs.exists(p.runDir)) await removeWorktree(seams, p, p.runDir);
     await gitOk(['worktree', 'add', '--detach', p.runDir, mergeCommit], 'worktree-add');
     worktreeCreated = true;
@@ -609,6 +621,7 @@ export async function runVerify(input: VerifyRunInput, seams: OrchestratorSeams)
     // parses `npm pack --json` (found on the first full real runs).
     const ci = await exec('npm', ['ci', '--no-audit', '--no-fund'], 'npm-ci', budget(d.npmCiMs), { ...runEnv, HUSKY: '0' });
     if (ci.status !== 0) throw new RunError('npm-ci', `exit ${ci.status ?? ci.signal}`);
+    installed = true;
 
     // ── 3. Build, then the lint command list, then the lanes ──
     const pkgText = seams.fs.readFile(path.join(p.runDir, 'package.json'));
@@ -1313,6 +1326,13 @@ export async function runVerify(input: VerifyRunInput, seams: OrchestratorSeams)
       failureReason = evaluationReasons[0];
     }
     flags = await classify();
+    if (installed && worktreeCreated) {
+      switchedOff = await measureSwitchedOff({
+        main: mainMeasurement,
+        evaluateHead: () => evaluateUniverse(p.runDir, runEnv),
+        log: seams.log,
+      });
+    }
   } catch (e) {
     if (preflight && preflightStartedAt !== null && !preflightEnded) {
       preflight.elapsedMs = Math.min(PREFLIGHT_LIMITS.totalMs, Math.max(0, seams.now() - preflightStartedAt));
@@ -1367,6 +1387,7 @@ export async function runVerify(input: VerifyRunInput, seams: OrchestratorSeams)
     record.firstPart = evidence;
   });
   if (errorStep) record.errorStep = errorStep;
+  if (switchedOff) record.switchedOff = { status: switchedOff.status, added: switchedOff.added, left: switchedOff.left };
   if (input.kind === 'main') record.kind = 'main';
   // A borrowed helper took part (it was sent files): which helper, the assignment, and per lane a count and a digest of the files sent.
   if (borrowedResult && input.kind !== 'main') {
@@ -1379,6 +1400,8 @@ export async function runVerify(input: VerifyRunInput, seams: OrchestratorSeams)
     }
   }
   if (input.attempt) record.attempt = { id: input.attempt.id, coordinatorMachineId: input.attempt.coordinatorMachineId, leaseEpoch: input.attempt.leaseEpoch };
+  // CMT-2085 D1: a scaled peer run records the deadlines it actually used (the resolved `d`), signed with the record.
+  if (input.attempt && typeof input.deadlineScale === 'number' && input.deadlineScale > 1) record.effectiveLimits = { scale: input.deadlineScale, deadlines: d };
   if (flakyRetried.length > 0) record.flakyRetried = flakyRetried.slice(0, FLAKY_RETRIED_MAX);
   if (preflight) record.preflight = preflight;
   if (outcome === 'failure' && input.kind !== 'main' && boundedFailedFiles) {
@@ -1637,6 +1660,72 @@ export async function runVerify(input: VerifyRunInput, seams: OrchestratorSeams)
     throw new Requeue('foreign-suite-at-start');
   }
 
+  /** The measurement may use only the time still available to the run. */
+  function measurementDeadline(stepMs: number): number | null {
+    const ms = Math.min(stepMs, remaining());
+    return ms >= 5_000 ? ms : null;
+  }
+
+  async function evaluateUniverse(treeDir: string, env: NodeJS.ProcessEnv): Promise<EvalResult> {
+    const evalMs = measurementDeadline(60_000);
+    if (evalMs === null) return { ok: false, reason: 'out of run time', retryable: false };
+    const viteNode = path.join(treeDir, 'node_modules', 'vite-node', 'vite-node.mjs');
+    if (!seams.fs.exists(viteNode)) return { ok: false, reason: 'vite-node is not installed in the tree', retryable: false };
+    const scriptDir = seams.fs.mkdtemp('lv-universe-');
+    tempDirs.push(scriptDir);
+    const script = path.join(scriptDir, 'universe.mts');
+    seams.fs.writeFile(script, universeScript(treeDir));
+    const r = await seams.exec(process.execPath, [viteNode, script], {
+      cwd: treeDir, env, deadlineMs: evalMs, onPid: (pid) => ourPids.add(pid),
+    });
+    if (r.deadlineKilled) return { ok: false, reason: 'timeout', retryable: true };
+    if (r.status !== 0) return { ok: false, reason: `exit ${r.status ?? r.signal}: ${String(r.stderr).slice(-200)}`, retryable: true };
+    const keys = parseUniverseOutput(r.stdout);
+    return keys ? { ok: true, keys } : { ok: false, reason: 'unparseable output', retryable: true };
+  }
+
+  async function measureTrustedBase(): Promise<EvalResult> {
+    const failed = (reason: string): EvalResult => ({ ok: false, reason, retryable: false });
+    try {
+      const checkoutMs = measurementDeadline(d.gitStepMs);
+      if (checkoutMs === null) return failed('out of run time');
+      const mainDir = path.join(p.runsDir, crypto.randomBytes(6).toString('hex'));
+      if (seams.fs.exists(mainDir)) return failed('base worktree path already exists');
+      measurementWorktree = mainDir; // Clean up even if the guarded add fails partway through.
+      const checkout = await seams.git(['worktree', 'add', '--detach', mainDir, input.baseSha], {
+        cwd: p.verifyRoot, operation: 'switched-off-base-worktree', timeoutMs: checkoutMs, gitDir: p.bare,
+      });
+      if (checkout.status !== 0) return failed('worktree checkout of main failed');
+
+      const installMs = measurementDeadline(d.npmCiMs);
+      if (installMs === null) return failed('out of run time');
+      const mainBin = path.join(mainDir, 'node_modules', '.bin');
+      const mainEnv: NodeJS.ProcessEnv = {
+        ...runEnv, HUSKY: '0', PATH: [mainBin, input.baseEnv.PATH ?? ''].filter(Boolean).join(path.delimiter),
+      };
+      const install = await seams.exec('npm', ['ci', '--no-audit', '--no-fund'], {
+        cwd: mainDir, env: mainEnv, deadlineMs: installMs, onPid: (pid) => ourPids.add(pid),
+      });
+      if (install.status !== 0) return failed(install.deadlineKilled ? 'main install timed out' : 'main install failed');
+      return await withOneRetry(() => evaluateUniverse(mainDir, mainEnv), 'main', seams.log);
+    } catch (e) {
+      return failed(e instanceof Error ? e.message.slice(0, 200) : 'base measurement failed');
+    } finally {
+      if (measurementWorktree) await cleanMeasurementWorktree();
+    }
+  }
+
+  async function cleanMeasurementWorktree(): Promise<void> {
+    if (!measurementWorktree) return;
+    try {
+      await removeWorktree(seams, p, measurementWorktree);
+      measurementWorktree = null;
+    } catch (e) {
+      // Keep the path for a second cleanup attempt after the verifier reaps leftovers.
+      seams.log({ event: 'switched-off-base-cleanup-failed', detail: e instanceof Error ? e.message : String(e) });
+    }
+  }
+
   async function classify(): Promise<Flags> {
     const out: Flags = { harnessChanging: false, protectedPath: false, skipsAdded: false, testsRemoved: false };
     let rows: Array<{ status: string; path: string }> | null = null;
@@ -1762,7 +1851,8 @@ export async function runVerify(input: VerifyRunInput, seams: OrchestratorSeams)
     // is a leftover. Before the folders go, so nothing still holds them open.
     if (seams.reapLeftovers) {
       try {
-        const r = await seams.reapLeftovers(runLeftoverPrefixes(p.runDir, tempDirs), { startedBeforeMs: seams.now() });
+        const paths = measurementWorktree ? [...tempDirs, measurementWorktree] : tempDirs;
+        const r = await seams.reapLeftovers(runLeftoverPrefixes(p.runDir, paths), { startedBeforeMs: seams.now() });
         if (r.matched > 0) seams.log({ event: 'leftovers-reaped', where: 'run-end', matched: r.matched, killed: r.killed, sample: r.sample });
       } catch (e) {
         seams.log({ event: 'leftovers-reap-failed', where: 'run-end', detail: e instanceof Error ? e.message : String(e) });
@@ -1801,6 +1891,7 @@ export async function runVerify(input: VerifyRunInput, seams: OrchestratorSeams)
     } catch (e) {
       seams.log({ event: 'cleanup-failed', detail: e instanceof Error ? e.message : String(e) });
     }
+    if (measurementWorktree) await cleanMeasurementWorktree();
     for (const dir of [...tempDirs, p.reportsDir]) {
       await seams.fs.removeTree(dir).catch(() => { /* @silent-fallback-ok: temp cleanup is best-effort; logged by the seam */ });
     }

@@ -1,0 +1,25 @@
+{
+  "version": 3,
+  "slug": "skip-redundant-delivery-tombstone-writes",
+  "sessionId": "73c8e12a-d351-43af-ae38-13fcb520c908",
+  "timestamp": "2026-12-04T06:41:33.903Z",
+  "artifactPath": "upgrades/side-effects/skip-redundant-delivery-tombstone-writes.md",
+  "artifactSha256": "e1431c9cf1eb1e78e0f2e2c7f6d5fdd0a3e771e17501f0ade60935e55d36f6c9",
+  "specPath": "docs/specs/codex-session-lifecycle-reliability.md",
+  "coveredFiles": [
+    "src/core/PendingInjectStore.ts",
+    "upgrades/side-effects/skip-redundant-delivery-tombstone-writes.md"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "Document the deliberate readback and retry handling in the previously reviewed downgrade-evidence repair, with no change to executable statements.",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "toolchain": {
+    "buildSkill": {
+      "name": "instar-dev",
+      "version": "370389ce13f1",
+      "verified": true
+    }
+  }
+}

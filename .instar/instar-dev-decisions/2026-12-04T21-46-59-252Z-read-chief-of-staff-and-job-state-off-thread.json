@@ -1,0 +1,161 @@
+{
+  "ts": "2026-12-04T21:46:59.252Z",
+  "slug": "read-chief-of-staff-and-job-state-off-thread",
+  "headCommit": "41df458a4960c947eb4f2da8b844fa51a3b95c25",
+  "suggestedTier": 2,
+  "declaredTier": 2,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "new capability: new route (router.<verb>() added",
+    "new capability: new exported class / subsystem added"
+  ],
+  "belowFloor": false,
+  "files": 11,
+  "loc": 614,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/server.ts",
+      "src/core/ChiefOfStaffDashboardJournal.ts",
+      "src/core/ChiefOfStaffLoop.ts",
+      "src/core/CoherenceJournal.ts",
+      "src/core/CreationPlacementSnapshot.ts",
+      "src/core/ReplicatedPeerStreamReader.ts",
+      "src/core/StateManager.ts",
+      "src/core/chiefOfStaffDashboardWorker.ts",
+      "src/server/AgentServer.ts",
+      "src/server/needsRoutes.ts",
+      "src/server/routes.ts"
+    ],
+    "addedLines": 520,
+    "deletedLines": 94
+  },
+  "causalAutopsy": null,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "The incoming HTTP request is the only trigger. A single worker and at most four pending job reads occupy bounded slots. Timers end waits, and no timer emits or retries work."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "This reversible server-read correction changes coverage and health telemetry. Independent source, production-worker and real HTTP proof retain the existing authority boundaries.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-04T21-15-08-576Z-read-chief-of-staff-and-job-state-off-thread-0a570fab.json",
+      "hash": "2c9a3dd46b84de160b5392c74fcbf6907d90a95c",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/read-chief-of-staff-and-job-state-off-thread.md",
+      "hash": "f614de4a18ee7071773d368c0949a5e0c25f45ed",
+      "stagedHash": "f614de4a18ee7071773d368c0949a5e0c25f45ed"
+    },
+    "spec": {
+      "path": "docs/specs/chief-of-staff-topic.md",
+      "hash": "a63e0cff90d9c8596b8bc68d18226bac27c809ae",
+      "stagedHash": "a63e0cff90d9c8596b8bc68d18226bac27c809ae",
+      "staged": true,
+      "convergenceReport": {
+        "path": "docs/specs/reports/chief-of-staff-topic-convergence.md",
+        "stagedHash": "9ff9497253bdea8abf78ed71c94d411c9e873d14"
+      }
+    },
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "Second-pass review": {
+        "present": true,
+        "chars": 422
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/commands/server.ts",
+        "added": 9,
+        "deleted": 1,
+        "baseBlob": "1954373eaa49d83601256be61083f5a96a17a13e",
+        "stagedBlob": "b243af9e63d1b0a2cc64fd66a52d1ba18dbf201f"
+      },
+      {
+        "path": "src/core/ChiefOfStaffDashboardJournal.ts",
+        "added": 167,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "82aebae6663130cbc3703cb05b6027f8737454b9"
+      },
+      {
+        "path": "src/core/ChiefOfStaffLoop.ts",
+        "added": 33,
+        "deleted": 3,
+        "baseBlob": "957d160becf3175788f3cce42c543cb523fa9393",
+        "stagedBlob": "586dc9bceff20ed6a1ce9b42711f858d2a456794"
+      },
+      {
+        "path": "src/core/CoherenceJournal.ts",
+        "added": 13,
+        "deleted": 6,
+        "baseBlob": "182e170c617ecc49fcfd3a8335b3959f6bfb2738",
+        "stagedBlob": "a188a3987c715e399c3e91fcab6425a0fb24400c"
+      },
+      {
+        "path": "src/core/CreationPlacementSnapshot.ts",
+        "added": 41,
+        "deleted": 7,
+        "baseBlob": "483af8b181a22cd8193ab204d2dec60ff4bc2a44",
+        "stagedBlob": "60fae545dbf30e01bff358d20761c7d624af71ca"
+      },
+      {
+        "path": "src/core/ReplicatedPeerStreamReader.ts",
+        "added": 45,
+        "deleted": 21,
+        "baseBlob": "03df061476203c303006a62d3b0dc20bde5f7872",
+        "stagedBlob": "b8aa7b2ab5fdc73015148b39743d8d84b00845a2"
+      },
+      {
+        "path": "src/core/StateManager.ts",
+        "added": 19,
+        "deleted": 0,
+        "baseBlob": "379991a32d0888e5a5aa9cf10edc27a9775ad1f8",
+        "stagedBlob": "8362fbce7e1c389e31bb456c7ff485dc9886ad28"
+      },
+      {
+        "path": "src/core/chiefOfStaffDashboardWorker.ts",
+        "added": 4,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "331178d8ea97732188d95cbab66809abcf3f6c16"
+      },
+      {
+        "path": "src/server/AgentServer.ts",
+        "added": 31,
+        "deleted": 5,
+        "baseBlob": "af3c1c1a27b19cb355fe3be2e699829ff4404c63",
+        "stagedBlob": "14b690164d312810b7216944ea74bff0816942c4"
+      },
+      {
+        "path": "src/server/needsRoutes.ts",
+        "added": 18,
+        "deleted": 12,
+        "baseBlob": "2a8d532aaf0fa509c15904324f01640383589d76",
+        "stagedBlob": "7ef8c583fe690e468681323d426f69672307632a"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 140,
+        "deleted": 39,
+        "baseBlob": "54e131dea15dfc28a099e0b9da80c0a62cf54932",
+        "stagedBlob": "52bdbf61254fbf5922a85b9f96281186c31c7b0f"
+      }
+    ]
+  }
+}

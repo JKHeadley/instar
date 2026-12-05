@@ -21,6 +21,7 @@ import {
   type OrchestratorSeams, type VerifyRunInput, type VerifyRunResult, type GitResult, type ExecResult,
 } from '../../../src/localVerify/orchestrator.js';
 import { parseVitestJson } from '../../../src/localVerify/laneReport.js';
+import { realGit } from '../../../src/localVerify/orchestratorSeams.js';
 import { BORROWED_CANARY, BORROWED_CANARY_FILES } from '../../../src/localVerify/borrowedCanary.js';
 import { LOCAL_VERIFY_DEADLINES, LOCAL_VERIFY_LIMITS } from '../../../src/localVerify/policy.js';
 
@@ -90,6 +91,8 @@ interface FakeOpts {
   gitDurations?: Partial<Record<string, number>>;
   mergeTreeStatus?: number;
   npmCiStatus?: number;
+  /** fix-classification §4: answer the switched-off evaluation (head = run worktree, main = main's tree); 'throw' evaluates with a failing exit. */
+  universe?: { head: string[] | 'fail'; main: string[] | 'fail' };
   lintStatus?: number;
   laneStatuses?: Partial<Record<'unit' | 'integration' | 'e2e', string[]>>;
   porcelain?: string;
@@ -196,8 +199,17 @@ function fake(o: FakeOpts = {}) {
       return gitImpl(args);
     },
     async exec(command, args, opts) {
+      if (command === 'npm' && opts.cwd !== P.runDir && !o.universe) {
+        return { status: 1, signal: null, stdout: '', stderr: 'no fixture base install', deadlineKilled: false, pid: null };
+      }
       execCalls.push({ command, args, env: opts.env, deadlineMs: opts.deadlineMs });
       opts.onPid?.(++pid);
+      if (o.universe && command === process.execPath && String(args[0]).endsWith('vite-node.mjs')) {
+        const side = opts.cwd === P.runDir ? o.universe.head : o.universe.main;
+        return side === 'fail'
+          ? { status: 1, signal: null, stdout: '', stderr: 'loader failed', deadlineKilled: false, pid }
+          : { status: 0, signal: null, stdout: `noise\n${JSON.stringify(side)}\n`, stderr: '', deadlineKilled: false, pid };
+      }
       if (args.includes('vitest.push.config.ts')) {
         const out = args.find((a) => a.startsWith('--json=') || a.startsWith('--outputFile.json='))!.split('=')[1];
         const selected = 'tests/unit/a.test.ts';
@@ -300,7 +312,7 @@ function fake(o: FakeOpts = {}) {
       return r(statuses.includes('failed') ? 1 : 0);
     },
     fs: {
-      exists: (p) => files.has(p) || dirs.has(p),
+      exists: (p) => files.has(p) || dirs.has(p) || (!!o.universe && p.endsWith('/node_modules/vite-node/vite-node.mjs')),
       mkdirp: (p) => { dirs.add(p); },
       writeFile: (p, d) => { files.set(p, d); },
       readFile: (p) => files.get(p) ?? (p.includes('/runs/') && p.endsWith('/package.json') ? PKG : null),
@@ -2235,5 +2247,149 @@ describe('runVerify with a borrowed helper: the mass rule is the whole verify\'s
     expect(r.borrowed!.lanes.unit!.finalLocalPass).toBe(true);
     expect(f.logs.some((e) => e.event === 'borrowed-final-local-pass' && e.after === 'all-lanes')).toBe(true);
     expect(r.record.lanes.find((l) => l.name === 'unit')!.files).toBe(3);
+  });
+});
+
+
+describe('runVerify: the switched-off set step (fix-classification §4)', () => {
+  it('records the set measured on main\'s own tree against the merge tree', async () => {
+    const f = fake({ universe: { head: ['a', 'new'], main: ['a', 'gone'] } });
+    const exec = f.seams.exec;
+    const measurementSteps: string[] = [];
+    f.seams.exec = (command, args, opts) => {
+      if (command === 'npm' || command === process.execPath) {
+        const side = opts.cwd === P.runDir ? 'pr' : 'base';
+        measurementSteps.push(`${side}:${command === 'npm' ? 'install' : 'evaluate'}`);
+      }
+      return exec(command, args, opts);
+    };
+    const r = await runVerify(input(), f.seams);
+    expect(r.kind).toBe('record');
+    if (r.kind !== 'record') return;
+    expect(r.record.outcome).toBe('success');
+    expect(r.record.switchedOff).toEqual({ status: 'measured', added: ['new'], left: ['gone'] });
+    // Main got a detached checkout of the exact base and its own install.
+    const checkout = f.gitCalls.find(({ args }) => args[0] === 'worktree' && args[1] === 'add' && args[4] === BASE);
+    expect(checkout?.args.slice(0, 3)).toEqual(['worktree', 'add', '--detach']);
+    const baseDir = checkout!.args[3];
+    expect(measurementSteps).toEqual(['base:install', 'base:evaluate', 'pr:install', 'pr:evaluate']);
+    expect(path.dirname(baseDir)).toBe(P.runsDir);
+    expect(baseDir).not.toBe(P.runDir);
+    expect(f.gitCalls.some(({ args }) => args[0] === 'worktree' && args[1] === 'remove' && args[2] === baseDir)).toBe(true);
+    const mainInstall = f.execCalls.filter((c) => c.command === 'npm');
+    expect(mainInstall).toHaveLength(2);
+    expect(String(mainInstall[0].env.PATH)).not.toContain(`${P.runDir}/node_modules/.bin`);
+  });
+  it.each([false, true])('cleans a real guarded base worktree after a normal or interrupted add (%s)', async (interrupted) => {
+    const home = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'lv-base-checkout-')));
+    const paths = verifyPaths(home, HEAD);
+    const source = path.join(home, 'source');
+    const fixtureCheckout = path.join(paths.runsDir, 'base-checkout');
+    const git = (...args: string[]) => execFileSync('git', args, {
+      cwd: home, encoding: 'utf-8',
+      env: { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' },
+    }).trim();
+    try {
+      fs.mkdirSync(paths.runsDir, { recursive: true });
+      git('init', '--quiet', source);
+      fs.writeFileSync(path.join(source, 'base.txt'), 'trusted base\n');
+      git('-C', source, 'add', 'base.txt');
+      git('-C', source, '-c', 'user.name=fixture', '-c', 'user.email=fixture@example.com', 'commit', '-qm', 'fixture');
+      const base = git('-C', source, 'rev-parse', 'HEAD');
+      git('clone', '--quiet', '--bare', source, paths.bare);
+      fs.writeFileSync(path.join(paths.bare, 'config'), bareConfigTemplate(source));
+      const f = fake({ universe: { head: ['head'], main: ['base'] } });
+      const fakeGit = f.seams.git;
+      let baseDir: string | undefined;
+      let actualAdd: GitResult | undefined;
+      let actualRemove: GitResult | undefined;
+      f.seams.git = async (args, opts) => {
+        const fixtureOpts = { ...opts, cwd: paths.verifyRoot, gitDir: paths.bare };
+        if (args[0] === 'worktree' && args[1] === 'add' && args[4] === BASE) {
+          baseDir = args[3];
+          actualAdd = await realGit(['worktree', 'add', '--detach', fixtureCheckout, base], fixtureOpts, paths.verifyRoot);
+          await fakeGit(args, opts);
+          // Model an interrupted add after Git created the checkout.
+          return interrupted ? { status: null, stdout: '', stderr: 'interrupted', timedOut: true } : actualAdd;
+        }
+        if (baseDir && args[0] === 'worktree' && args[1] === 'remove' && args[2] === baseDir) {
+          actualRemove = await realGit(['worktree', 'remove', fixtureCheckout], fixtureOpts, paths.verifyRoot);
+        }
+        return fakeGit(args, opts);
+      };
+      const fakeExec = f.seams.exec;
+      let measuredBase: string | undefined;
+      let basePresentAtPrInstall: boolean | undefined;
+      f.seams.exec = (command, args, opts) => {
+        if (command === process.execPath && opts.cwd === baseDir) {
+          measuredBase = git('-C', fixtureCheckout, 'rev-parse', 'HEAD');
+        }
+        if (command === 'npm' && opts.cwd === P.runDir) {
+          basePresentAtPrInstall = fs.existsSync(fixtureCheckout);
+        }
+        return fakeExec(command, args, opts);
+      };
+      const result = await runVerify(input(), f.seams);
+      expect(actualAdd).toMatchObject({ status: 0 });
+      expect(measuredBase).toBe(interrupted ? undefined : base);
+      expect(basePresentAtPrInstall).toBe(false);
+      expect(result).toMatchObject({
+        kind: 'record', record: { outcome: 'success', switchedOff: { status: interrupted ? 'unmeasurable' : 'measured' } },
+      });
+      expect(actualRemove).toMatchObject({ status: 0 });
+      expect(fs.existsSync(fixtureCheckout)).toBe(false);
+      expect(fs.existsSync(path.join(paths.bare, 'worktrees', 'base-checkout'))).toBe(false);
+    } finally {
+      SafeFsExecutor.safeRmSync(home, { recursive: true, force: true, operation: 'orchestrator.test.ts' });
+    }
+  });
+
+  it('a failing evaluation is unmeasurable, re-measured once, and never changes the outcome', async () => {
+    const f = fake({ universe: { head: 'fail', main: ['a'] } });
+    const r = await runVerify(input(), f.seams);
+    expect(r.kind).toBe('record');
+    if (r.kind !== 'record') return;
+    expect(r.record.outcome).toBe('success');
+    expect(r.record.switchedOff).toEqual({ status: 'unmeasurable', added: [], left: [] });
+    expect(f.execCalls.filter((c) => c.command === process.execPath)).toHaveLength(3);
+  });
+
+  it('keeps the result unmeasurable when guarded base checkout fails, without installing in it', async () => {
+    const f = fake({
+      universe: { head: ['a'], main: ['a'] },
+      gitOverride: (args) => args[0] === 'worktree' && args[1] === 'add' && args[4] === BASE
+        ? { status: 1, stdout: '', stderr: 'checkout refused', timedOut: false }
+        : null,
+    });
+    const r = await runVerify(input(), f.seams);
+    expect(r.kind).toBe('record');
+    if (r.kind !== 'record') return;
+    expect(r.record.switchedOff).toEqual({ status: 'unmeasurable', added: [], left: [] });
+    expect(f.execCalls.filter((c) => c.command === 'npm')).toHaveLength(1);
+    const baseDir = f.gitCalls.find(({ args }) => args[0] === 'worktree' && args[1] === 'add' && args[4] === BASE)!.args[3];
+    expect(f.gitCalls.some(({ args }) => args[0] === 'worktree' && args[1] === 'remove' && args[2] === baseDir)).toBe(true);
+    expect(f.dirs.has(baseDir)).toBe(false);
+  });
+});
+
+describe('runVerify: the switched-off step respects the run (second pass, finding 5)', () => {
+  it('a failing main evaluation is re-measured once without a second checkout or install', async () => {
+    const f = fake({ universe: { head: ['a'], main: 'fail' } });
+    let prInstallStarted = false;
+    const exec = f.seams.exec;
+    f.seams.exec = (command, args, opts) => {
+      if (command === 'npm' && opts.cwd === P.runDir) prInstallStarted = true;
+      if (command === process.execPath && opts.cwd !== P.runDir) expect(prInstallStarted).toBe(false);
+      return exec(command, args, opts);
+    };
+    const r = await runVerify(input(), f.seams);
+    expect(prInstallStarted).toBe(true);
+    expect(r.kind).toBe('record');
+    if (r.kind !== 'record') return;
+    expect(r.record.switchedOff?.status).toBe('unmeasurable');
+    expect(r.record.outcome).toBe('success');
+    expect(f.gitCalls.filter(({ args }) => args[0] === 'worktree' && args[1] === 'add' && args[4] === BASE)).toHaveLength(1);
+    expect(f.execCalls.filter((c) => c.command === 'npm')).toHaveLength(2); // main's install and the run's, once
+    expect(f.execCalls.filter((c) => c.command === process.execPath)).toHaveLength(2); // main twice, without evaluating the head
   });
 });

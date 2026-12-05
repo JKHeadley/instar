@@ -92,6 +92,15 @@ describe('MessageFormatter', () => {
       expect(result).toContain('Message ID: msg-same-agent');
     });
 
+    it('same-agent reply hint names to.machine (the route refuses a send without it)', () => {
+      // Same agent on both sides (makeMessage's `to` is dawn-portal), so the session-to-session hint applies.
+      const msg = makeMessage({ id: 'msg-hint', from: { agent: 'dawn-portal', session: 'deploy-job', machine: 'm_abc123' } });
+      const result = formatter.formatInline(msg);
+      expect(result).toContain('POST /messages/send to session "deploy-job" with to.machine "m_abc123"');
+      const noMachine = formatter.formatInline(makeMessage({ id: 'msg-hint2', from: { agent: 'dawn-portal', session: 'deploy-job' } as never }));
+      expect(noMachine).toContain('with to.machine "local"');
+    });
+
     it('uses delimiter lines for visual separation', () => {
       const msg = makeMessage();
       const result = formatter.formatInline(msg);
