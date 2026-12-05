@@ -98,6 +98,8 @@ export interface TelegramConfig {
   messageOrigin?: import('./telegram-origin/types.js').OriginConfig;
   /** Bot token from @BotFather */
   token: string;
+  /** Other bot accounts provisioned by this agent's Telegram service. */
+  privacyBotIds?: () => readonly string[];
   /** Forum chat ID (the supergroup where topics live) */
   chatId: string;
   /**
@@ -7035,6 +7037,7 @@ export class TelegramAdapter implements MessagingAdapter {
       receivedAt: new Date(msg.date * 1000).toISOString(),
       metadata: {
         telegramUserId: msg.from.id,
+        ...this.memoryForumSource(msg, numericTopicId),
         username: msg.from.username,
         firstName: msg.from.first_name,
         messageThreadId: numericTopicId,
@@ -7436,6 +7439,7 @@ export class TelegramAdapter implements MessagingAdapter {
         receivedAt: new Date(msg.date * 1000).toISOString(),
         metadata: {
           telegramUserId: msg.from.id,
+          ...this.memoryForumSource(msg, topicId),
           username: msg.from.username,
           firstName: msg.from.first_name,
           messageThreadId: topicId,
@@ -7495,6 +7499,7 @@ export class TelegramAdapter implements MessagingAdapter {
         receivedAt: new Date(msg.date * 1000).toISOString(),
         metadata: {
           telegramUserId: msg.from.id,
+          ...this.memoryForumSource(msg, topicId),
           username: msg.from.username,
           firstName: msg.from.first_name,
           messageThreadId: topicId,
@@ -7571,6 +7576,7 @@ export class TelegramAdapter implements MessagingAdapter {
         receivedAt: new Date(msg.date * 1000).toISOString(),
         metadata: {
           telegramUserId: msg.from.id,
+          ...this.memoryForumSource(msg, topicId),
           username: msg.from.username,
           firstName: msg.from.first_name,
           messageThreadId: topicId,
@@ -7648,6 +7654,7 @@ export class TelegramAdapter implements MessagingAdapter {
         receivedAt: new Date(msg.date * 1000).toISOString(),
         metadata: {
           telegramUserId: msg.from.id,
+          ...this.memoryForumSource(msg, topicId),
           username: msg.from.username,
           firstName: msg.from.first_name,
           messageThreadId: topicId,
@@ -8274,6 +8281,70 @@ export class TelegramAdapter implements MessagingAdapter {
     const admins = await this.apiCall('getChatAdministrators', { chat_id: this.config.chatId }) as Array<{ user?: { is_bot?: boolean } }>;
     if (typeof count !== 'number' || !Array.isArray(admins)) return null;
     return count - admins.filter((a) => a.user?.is_bot === true).length;
+  }
+
+  /** Privacy evidence applies to the topic's actual forum, never a neighboring forum. */
+  memoryPlaceKeyForTopic(topicId: number): string | null {
+    const chatId = isIssuesTopicId(topicId) ? this.config.issuesChatId : this.config.chatId;
+    return chatId ? `telegram:${chatId}` : null;
+  }
+
+  private memoryForumSource(msg: NonNullable<TelegramUpdate['message']>, topicId: number): { verifiedTelegramForumChatId?: number } {
+    if (msg.chat.type === 'private' || msg.from.is_bot === true || msg.sender_chat
+      || this.memoryPlaceKeyForTopic(topicId) !== `telegram:${msg.chat.id}`) return {};
+    return { verifiedTelegramForumChatId: msg.chat.id };
+  }
+
+  /** Keep the operator-routing reader check independent of launch privacy evidence. */
+  async memoryGroupReaderCount(topicId: number): Promise<number | null> {
+    const place = this.memoryPlaceKeyForTopic(topicId);
+    if (!place) return null;
+    const chatId = place.slice('telegram:'.length);
+    const params = { chat_id: chatId };
+    const [rawCount, administrators] = await Promise.all([
+      this.apiCall('getChatMemberCount', params),
+      this.apiCall('getChatAdministrators', { ...params, return_bots: true }),
+    ]);
+    if (typeof rawCount !== 'number' || !Number.isSafeInteger(rawCount) || rawCount < 1
+      || !Array.isArray(administrators)) return null;
+    const knownBotIds = new Set([this.config.token.split(':', 1)[0],
+      ...(typeof this.config.privacyBotIds === 'function' ? this.config.privacyBotIds() : [])]);
+    const administrativeBots = new Set<number>();
+    for (const entry of administrators) {
+      const user = entry?.user;
+      if (user?.is_bot === true && Number.isSafeInteger(user.id) && user.id > 0 && knownBotIds.has(String(user.id))) {
+        administrativeBots.add(user.id);
+      }
+    }
+    // The bot token's account field identifies only the bot authenticated by these calls.
+    // Its separate membership check is a lower bound of one, not an extra subtraction
+    // from an administrator snapshot that may have been taken at a different instant.
+    let knownBots = administrativeBots.size;
+    if (!knownBots) {
+      const self = Number(this.config.token.split(':', 1)[0]);
+      if (Number.isSafeInteger(self) && self > 0 && (await this.isMemoryForumMember(chatId, self, true)) === true) knownBots = 1;
+    }
+    const readers = rawCount - knownBots;
+    if (readers < 1) return null;
+    if (readers === 1 && await this.apiCall('getChatMemberCount', params) !== rawCount) return null;
+    return readers;
+  }
+
+  async memoryForumOwnerId(topicId: number): Promise<number | false | null> {
+    const place = this.memoryPlaceKeyForTopic(topicId);
+    const owner = this.getVerifiedOwner();
+    if (!place || owner === undefined) return null;
+    const member = await this.isMemoryForumMember(place.slice('telegram:'.length), owner, false);
+    return member === true ? owner : member;
+  }
+
+  private async isMemoryForumMember(chatId: string, userId: number, bot: boolean): Promise<boolean | null> {
+    const member = await this.apiCall('getChatMember', { chat_id: chatId, user_id: userId }) as {
+      user?: { id?: number; is_bot?: boolean }; status?: string; is_member?: boolean;
+    } | null;
+    if (member?.user?.id !== userId || member.user.is_bot !== bot || !member.status) return null;
+    return ['creator', 'administrator', 'member'].includes(member.status ?? '')
+      || (member.status === 'restricted' && member.is_member === true);
   }
 
   /** The place key for the whole group: every forum topic has the same readers. */

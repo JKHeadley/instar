@@ -219,6 +219,8 @@ export class NotificationSelectivityGate {
     if (category === 'promise-notice') {
       return this.budget(`promise-notice:${topicId}`, 6) ? result('deliver', 'promise-notice') : result('record', 'promise-notice-budget');
     }
+    // Minted by the server for a saved, scoped Telegram session incarnation.
+    if (category === 'memory-limited-start') return result('deliver', 'limited-session-start');
     if (CONVERSATION_CATEGORIES.has(category)) {
       // Never-Silent Conversation: the notice that a person's message went unanswered is the ONE
       // outcome besides a reply (spec §2). It is produced only by the internal never-silent

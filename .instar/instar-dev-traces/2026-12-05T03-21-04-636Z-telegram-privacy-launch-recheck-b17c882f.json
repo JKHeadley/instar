@@ -1,0 +1,63 @@
+{
+  "version": 3,
+  "slug": "telegram-privacy-launch-recheck",
+  "sessionId": "unknown",
+  "timestamp": "2026-12-05T03:21:04.636Z",
+  "artifactPath": "upgrades/side-effects/telegram-privacy-launch-recheck.md",
+  "artifactSha256": "9cdd5f411cd3ddf7b927dcc5ef9ac98df0a5ba9302903e1df404b9c206ed835d",
+  "specPath": "docs/specs/telegram-privacy-launch-recheck.md",
+  "coveredFiles": [
+    "docs/specs/reports/telegram-privacy-launch-recheck-convergence.md",
+    "docs/specs/telegram-privacy-launch-recheck.eli16.md",
+    "docs/specs/telegram-privacy-launch-recheck.md",
+    "src/commands/server.ts",
+    "src/core/PendingInjectStore.ts",
+    "src/core/SessionManager.ts",
+    "src/messaging/NotificationSelectivityGate.ts",
+    "src/messaging/TelegramAdapter.ts",
+    "src/messaging/notificationCategories.ts",
+    "src/messaging/userNotices.ts",
+    "src/server/routes.ts",
+    "src/users/MemoryInboundTracker.ts",
+    "src/users/MemoryPrivacy.ts",
+    "tests/e2e/memory-privacy-lifecycle.test.ts",
+    "tests/integration/memory-privacy-spawn.test.ts",
+    "tests/integration/telegram-forward-sentinel-intercept.test.ts",
+    "tests/integration/telegram-reply-history-scope.test.ts",
+    "tests/unit/TelegramAdapter-issuesGroup.test.ts",
+    "tests/unit/memory-privacy.test.ts",
+    "tests/unit/notification-selectivity.test.ts",
+    "upgrades/next/telegram-privacy-launch-recheck.md",
+    "upgrades/side-effects/telegram-privacy-launch-recheck.md"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "The change affects permission classification and first-message delivery at Telegram session startup. It uses the existing privacy authority and has an additive state format.",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "toolchain": {
+    "buildSkill": {
+      "name": "instar-dev",
+      "version": "370389ce13f1",
+      "verified": true
+    },
+    "reviewSkills": [
+      {
+        "name": "spec-converge",
+        "outcome": "converged",
+        "verified": false,
+        "iterations": 3
+      }
+    ],
+    "convergence": {
+      "reportPath": "docs/specs/reports/telegram-privacy-launch-recheck-convergence.md",
+      "iterations": 3,
+      "verified": true
+    }
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "The reader refresh follows inbound or launch. The existing audience retirement and one startup notice per scoped session introduce no recurring loop."
+  }
+}
