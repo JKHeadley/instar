@@ -34459,6 +34459,9 @@ export async function startServer(options: StartOptions): Promise<void> {
                   bootSessionId,
                 });
                 _inboundQueue.onLeaseAcquired(null);
+                // First boot has no swept store. Share the live engine's store
+                // with fold custody and waiting-count readers after activation.
+                _sweptInboundStore = store;
                 // Expose the stop hook for the emergency-stop integration and
                 // the engine for the /pool/queue route via module state.
                 _inboundQueueStop = (sk: string) => { stoppedTopics.add(sk); _inboundQueue?.onOperatorStop(sk); };
@@ -37657,7 +37660,7 @@ export async function startServer(options: StartOptions): Promise<void> {
     // read on every trigger. On a topic session's turn end it may ask the session for a handoff,
     // stage and verify a packet, and grade a throwaway answerer; the live context is never replaced.
     // Built after the AgentServer so the token ledger exists.
-    let _shadowFoldRunner: { stop(): void } | null = null;
+    let _shadowFoldRunner: import('../monitoring/foldShadowRunnerBoot.js').ShadowRunnerHandle | null = null;
     if (_contextLayers && _foldCoordinator && _foldHolds && hookEventReceiver) {
       try {
         const { wireShadowFoldStop } = await import('../monitoring/hookEventConsumers.js');
@@ -37716,7 +37719,7 @@ export async function startServer(options: StartOptions): Promise<void> {
             sessionOps: {
               exists: (tmux) => sessionManager.tmuxSessionExists(tmux),
               workState: (tmux) => sessionManager.checkSessionWorkState(tmux),
-              hasLiveToolShell: (tmux) => sessionManager.hasLiveToolShell(tmux),
+              hasLiveToolShell: (tmux) => sessionManager.hasLiveToolShell(tmux, true),
               hasActiveSubagents: (cid) => subagentTracker.hasActiveSubagents(cid),
               pendingInjection: (tmux) => sessionManager.getPendingInjection(tmux) !== undefined,
               inject: (tmux, text) => sessionManager.injectMessage(tmux, text, { firstParty: { source: 'fold-handoff' } }),
@@ -37739,6 +37742,11 @@ export async function startServer(options: StartOptions): Promise<void> {
               finalText: finalAssistantText,
             },
           },
+        });
+        hookEventReceiver.on('ForegroundFoldPrompt', (event: import('../monitoring/HookEventReceiver.js').HookEventPayload) => {
+          if (typeof event.instar_session_id === 'string' && typeof event.session_id === 'string' && typeof event.foregroundProof === 'string') {
+            _shadowFoldRunner?.yieldToPrompt(event.instar_session_id, event.session_id, event.foregroundProof);
+          }
         });
         console.log(pc.dim('  Context budget: shadow fold runner wired (contextBudget.fold.shadow, dev-gated)'));
       } catch (err) {

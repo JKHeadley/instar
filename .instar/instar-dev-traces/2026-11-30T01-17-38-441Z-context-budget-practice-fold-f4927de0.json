@@ -1,0 +1,18 @@
+{
+  "version": 2,
+  "slug": "context-budget-practice-fold",
+  "sessionId": "537bc337-3b86-4f09-bd72-54936138c4f7",
+  "timestamp": "2026-11-30T01:17:38.441Z",
+  "artifactPath": "upgrades/side-effects/context-budget-practice-fold.md",
+  "artifactSha256": "2f48d060e9bfb106770844428b8b327dbdebc7abff62085c9cf9f4ca458797f5",
+  "specPath": "docs/specs/context-budget-layered-summaries.md",
+  "coveredFiles": [
+    "src/commands/server.ts",
+    "src/monitoring/foldAudit.ts"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "Share the live queue handle with fold readers and retain only enumerated audit failure evidence.",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

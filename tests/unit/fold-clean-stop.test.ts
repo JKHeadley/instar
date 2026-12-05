@@ -8,7 +8,7 @@ import { describe, it, expect, afterEach } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { cleanStop, openBackgroundTasks, brakeOnStop, recordAsk, recordBackoff, ASK_BRAKES, type CleanStopEvidence } from '../../src/monitoring/foldCleanStop.js';
+import { cleanStop, openBackgroundTasks, brakeOnStop, recordAsk, recordBackoff, ASK_BRAKES, BACKGROUND_BASH_EVIDENCE_MS, type CleanStopEvidence } from '../../src/monitoring/foldCleanStop.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 
 const OP = 'tests/unit/fold-clean-stop.test.ts';
@@ -52,6 +52,22 @@ describe('openBackgroundTasks', () => {
     expect(openBackgroundTasks(closed)).toBe(0);
     const open = [use('t1', { command: 'npm test', run_in_background: true }), res('t1', 'Command running in background with ID: bkg123.')].join('\n');
     expect(openBackgroundTasks(open)).toBe(1);
+  });
+  it('expires known Bash evidence only after the grace period and a fresh no-shell observation', () => {
+    const timestamp = '2026-11-29T19:53:25.431Z';
+    const start = (id: string, name: string) => JSON.stringify({
+      ...JSON.parse(use(id, { run_in_background: true }, name)), timestamp,
+    });
+    const known = [start('b1', 'Bash'), res('b1', 'Command running in background with ID: bash123.')].join('\n');
+    const settled = Date.parse(timestamp) + BACKGROUND_BASH_EVIDENCE_MS;
+    expect(openBackgroundTasks(known)).toBe(1);
+    expect(openBackgroundTasks(known, { bashShellAbsentAt: settled - 1 })).toBe(1);
+    expect(openBackgroundTasks(known, { bashShellAbsentAt: settled })).toBe(0);
+    const unknown = [
+      start('b2', 'Bash'), res('b2', 'missing id'),
+      start('m1', 'Monitor'), res('m1', 'Monitor started (task mon4567, expires soon)'),
+    ].join('\n');
+    expect(openBackgroundTasks(unknown, { bashShellAbsentAt: settled })).toBe(2);
   });
   it('a Monitor counts; a start whose id cannot be read is open; ordinary calls do not count', () => {
     const j = [use('m1', { command: 'tail -f x' }, 'Monitor'), res('m1', 'Monitor started (task mon4567, expires in 15m unless the source ends first)'), use('b2', { command: 'ls' }), use('b3', { command: 'x', run_in_background: true }), res('b3', 'no id here')].join('\n');

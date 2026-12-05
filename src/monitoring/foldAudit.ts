@@ -23,6 +23,7 @@
  * runner applies the policy.
  */
 import type { IntelligenceProvider } from '../core/types.js';
+import { LlmCircuitOpenError, RateLimitError } from '../core/LlmCircuitBreaker.js';
 import { boundedEnds } from '../core/boundedInput.js';
 import { fenceData } from './foldProbe.js';
 import type { Handoff } from './foldHandoff.js';
@@ -92,7 +93,7 @@ export function parseAudit(raw: string): AuditVerdict | null {
 export type AuditOutcome =
   | { status: 'ok'; verdict: AuditVerdict }
   | { status: 'no-judge' }
-  | { status: 'invalid'; detail: string };
+  | { status: 'invalid'; detail: 'provider-circuit-open' | 'provider-rate-limited' | 'audit-call-failed' | 'invalid-verdict' };
 
 /** One audit call. No judge ⇒ `no-judge` (§9.3: no fold runs without its judge). */
 export async function auditHandoff(d: { intelligence: IntelligenceProvider | null; model?: 'fast' | 'balanced' | 'capable' }, i: Parameters<typeof buildAuditPrompt>[0]): Promise<AuditOutcome> {
@@ -101,10 +102,14 @@ export async function auditHandoff(d: { intelligence: IntelligenceProvider | nul
   try {
     raw = await d.intelligence.evaluate(buildAuditPrompt(i), { model: d.model ?? 'fast', temperature: 0, maxTokens: 800, timeoutMs: 90_000, attribution: { component: 'FoldAudit' } });
   } catch (e) {
-    return { status: 'invalid', detail: e instanceof Error ? e.message.slice(0, 200) : 'audit call failed' };
+    // Persist a diagnostic category without storing provider output or prompt text.
+    const detail = e instanceof LlmCircuitOpenError ? 'provider-circuit-open'
+      : e instanceof RateLimitError ? 'provider-rate-limited'
+      : 'audit-call-failed';
+    return { status: 'invalid', detail };
   }
   const v = parseAudit(raw);
-  return v ? { status: 'ok', verdict: v } : { status: 'invalid', detail: 'the audit returned no valid verdict' };
+  return v ? { status: 'ok', verdict: v } : { status: 'invalid', detail: 'invalid-verdict' };
 }
 
 /** A live ledger decision the audit checks the handoff against (its bound operator row, when it has one). */

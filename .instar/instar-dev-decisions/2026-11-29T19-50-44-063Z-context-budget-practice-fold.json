@@ -1,0 +1,140 @@
+{
+  "ts": "2026-11-29T19:50:44.063Z",
+  "slug": "context-budget-practice-fold",
+  "headCommit": "454e8e8ab12842ca8e0c52f7ee872b0491ac17a7",
+  "suggestedTier": 2,
+  "declaredTier": 2,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "irreversibility: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator",
+    "migration / fleet-rollout surface: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator (fleet migration machinery)",
+    "new capability: new config key added"
+  ],
+  "belowFloor": false,
+  "files": 7,
+  "loc": 415,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/server.ts",
+      "src/core/PostUpdateMigrator.ts",
+      "src/monitoring/HookEventReceiver.ts",
+      "src/monitoring/foldHandoff.ts",
+      "src/monitoring/foldMarker.ts",
+      "src/monitoring/foldShadowRunner.ts",
+      "src/monitoring/foldShadowRunnerBoot.ts"
+    ],
+    "addedLines": 384,
+    "deletedLines": 31
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "The practice fold uses a session-bound prompt signal to end an active fold, with no persistent context change.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-11-29T19-50-35-645Z-context-budget-practice-fold-745d1e50.json",
+      "hash": "99be41325677572e3dff2b131639dcca2c213cca",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/context-budget-practice-fold.md",
+      "hash": "39f5f02db987bbe2ae7f804aac72b9afd3853c3e",
+      "stagedHash": "39f5f02db987bbe2ae7f804aac72b9afd3853c3e"
+    },
+    "spec": {
+      "path": "docs/specs/context-budget-layered-summaries.md",
+      "hash": "d9b62412a051afef04abb0e18b3047c3c81b8e3c",
+      "stagedHash": "d9b62412a051afef04abb0e18b3047c3c81b8e3c",
+      "staged": false,
+      "convergenceReport": {
+        "path": "docs/specs/reports/context-budget-layered-summaries-convergence.md",
+        "stagedHash": "0db6e4dff7a5c2cf592d5afd5413728e0be48c4e"
+      }
+    },
+    "template": "a33b7e354c2b936bb350305efddc4de1f6e1d658",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 231
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 213
+      },
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": {
+        "present": true,
+        "chars": 251
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 222
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 184
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 103
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/commands/server.ts",
+        "added": 6,
+        "deleted": 1,
+        "baseBlob": "885a47ed0a2016b154985ae8d4b2309a7a5a2a15",
+        "stagedBlob": "ce7652b25387c7dfcb396e81bdd66f6531f8d8c7"
+      },
+      {
+        "path": "src/core/PostUpdateMigrator.ts",
+        "added": 46,
+        "deleted": 4,
+        "baseBlob": "76a303e1eed0561d8b9265bc21886d724917f99b",
+        "stagedBlob": "94da2e6032bb0c5484748f41beb9d27b696ab34b"
+      },
+      {
+        "path": "src/monitoring/HookEventReceiver.ts",
+        "added": 6,
+        "deleted": 0,
+        "baseBlob": "0ff8b088cf325eb07b5497eecf23766dd27a0500",
+        "stagedBlob": "776effefb7d12e1e3e44825a312d1c5b58011a46"
+      },
+      {
+        "path": "src/monitoring/foldHandoff.ts",
+        "added": 2,
+        "deleted": 2,
+        "baseBlob": "8bced620cd76543b4eb983f1102a91d66d178b5c",
+        "stagedBlob": "1a3c9349ea651da27cd768b40996d2f80c1f09cb"
+      },
+      {
+        "path": "src/monitoring/foldMarker.ts",
+        "added": 3,
+        "deleted": 1,
+        "baseBlob": "0095babbb24e201d6b72a8399efaadb6007b5788",
+        "stagedBlob": "bd6a5fbe321ae9d0b507e5a2e4b588c5bf598d7c"
+      },
+      {
+        "path": "src/monitoring/foldShadowRunner.ts",
+        "added": 56,
+        "deleted": 11,
+        "baseBlob": "d48e7de0d5c23d2084d2bc6808d15206b48af147",
+        "stagedBlob": "c1dec6251920bf19ba5fe1ccd99d139dbed82b9c"
+      },
+      {
+        "path": "src/monitoring/foldShadowRunnerBoot.ts",
+        "added": 265,
+        "deleted": 12,
+        "baseBlob": "8fe2280691937a30de63b3dab5c9176e0325534f",
+        "stagedBlob": "9600ab8ec3dc8cfe33997971ca855fd103c28858"
+      }
+    ]
+  }
+}

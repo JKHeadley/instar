@@ -20,6 +20,7 @@ import { LayerStore, rowRefFor, type LayerMeta } from '../../src/monitoring/cont
 import { foldMarkerPath, listFoldMarkers } from '../../src/monitoring/foldMarker.js';
 import { listStagedFoldPackets } from '../../src/monitoring/foldPacket.js';
 import { readShadowFolds } from '../../src/monitoring/foldShadowLog.js';
+import { LlmCircuitOpenError } from '../../src/core/LlmCircuitBreaker.js';
 import { HANDOFF_SCHEMA } from '../../src/monitoring/foldHandoff.js';
 import { finalAssistantText } from '../../src/scheduler/jobTranscriptEvidence.js';
 import type { IntelligenceProvider } from '../../src/core/types.js';
@@ -68,7 +69,7 @@ function harness(o: { handoffReply?: string | null; noJudge?: boolean; clean?: b
     stateDir, enabled: () => true, now: () => Date.now(),
     coordinator,
     holds: { write: (t, f) => { holds.add(`${t}/${f}`); events.push('hold'); return true; }, release: (t, f) => { if (holds.delete(`${t}/${f}`)) events.push('hold-released'); } },
-    inbound: { holdForFold: (_t, f) => { inboundHeld.add(f); events.push('inbound-held'); return true; }, releaseFold: (f) => { if (inboundHeld.delete(f)) events.push('inbound-released'); }, waiting: () => 0 },
+    inbound: { holdForFold: (_t, f) => { inboundHeld.add(f); events.push('inbound-held'); return true; }, releaseFold: (f) => { inboundHeld.delete(f); events.push('inbound-released'); }, waiting: () => 0 },
     session: {
       exists: () => true, paneIdle: async () => (o.clean === false ? false : true), liveToolShell: () => false, liveHelpers: () => false, pendingInjection: () => false,
       inject: async (_s, text) => { events.push(`inject ${text.slice(0, 40)}`); return true; },
@@ -120,6 +121,51 @@ describe('runShadowFoldOnStop', () => {
     expect(listFoldMarkers(h.stateDir)).toEqual([]);
     expect(readShadowFolds(h.stateDir).map((r) => r.outcome)).toEqual(['graded']);
     expect(h.events.filter((e) => e.startsWith('model FoldAudit'))).toHaveLength(1);
+  });
+
+  it('keeps an audit circuit reason in the durable fold log', async () => {
+    const h = harness();
+    h.d.intelligence = { evaluate: async () => { throw new LlmCircuitOpenError(1000); } };
+    const row = await runSampled(h.d);
+    expect(row).toMatchObject({ outcome: 'aborted', reason: 'audit-invalid: provider-circuit-open' });
+    expect(readShadowFolds(h.stateDir)[0]?.reason).toBe('audit-invalid: provider-circuit-open');
+  });
+
+  it('an armed wait is cancelled when the inject fails or throws; the arm happens before the inject', async () => {
+    for (const mode of ['false', 'throw'] as const) {
+      const h = harness();
+      const order: string[] = [];
+      let cancelled = 0;
+      h.d.session.armTurnWait = async () => { order.push('arm'); return { reply: new Promise<string | null>(() => undefined), cancel: () => { cancelled++; }, endEntryId: () => null }; };
+      h.d.session.inject = async () => { order.push('inject'); if (mode === 'throw') throw new Error('tmux gone'); return false; };
+      await runSampled(h.d).catch(() => null);
+      expect(order).toEqual(['arm', 'inject']);
+      expect(cancelled).toBe(1);
+      expect(listFoldMarkers(h.stateDir)).toEqual([]);
+    }
+  });
+
+  it('an unknown transcript boundary aborts before any inject', async () => {
+    const h = harness();
+    let injected = 0;
+    h.d.session.armTurnWait = async () => { throw new Error('reply-boundary-unknown'); };
+    h.d.session.inject = async () => { injected++; return true; };
+    const row = await runSampled(h.d);
+    expect(row).toMatchObject({ outcome: 'aborted', reason: 'reply-boundary-unknown' });
+    expect(injected).toBe(0);
+    expect(listFoldMarkers(h.stateDir)).toEqual([]);
+  });
+
+  it('releases the live session when ownership is lost during the audit', async () => {
+    const h = harness();
+    h.d.coordinator.renew = () => false;
+    const row = await runSampled(h.d);
+    expect(row).toMatchObject({ outcome: 'aborted', reason: 'handoff-ownership-lost' });
+    expect(h.events).toContain('hold-released');
+    expect(h.events).toContain('inbound-released');
+    expect(h.events.some((event) => event.startsWith('answerer-spawn'))).toBe(false);
+    expect(listStagedFoldPackets(h.stateDir)).toEqual([]);
+    expect(listFoldMarkers(h.stateDir)).toEqual([]);
   });
 
   it('switch off, another engine or a non-topic key ⇒ nothing at all', async () => {

@@ -91,12 +91,18 @@ export interface ShadowRunnerDeps {
     inject(s: LiveTopicSession, text: string): Promise<boolean>;
     /** The reply text of the session's next turn end, or null at the bound. */
     awaitTurnEnd(s: LiveTopicSession, boundMs: number, onTick: () => void): Promise<string | null>;
+    /**
+     * Arm the wait before injection so an immediate reply is never missed. The exact request text
+     * ties the reply to this attempt. Optional: without it the runner
+     * falls back to awaitTurnEnd after the inject.
+     */
+    armTurnWait?(s: LiveTopicSession, boundMs: number, onTick: () => void, request: string, expectedParent: string): Promise<{ reply: Promise<string | null>; cancel: () => void; parentEntryId?: string; endEntryId: () => string | null }>;
   };
   transcript: {
     /** The session's transcript text (bounded read), or null. */
     read(s: LiveTopicSession): Promise<string | null>;
     lastEntryId(jsonl: string): string | null;
-    openBackgroundTasks(jsonl: string): number;
+    openBackgroundTasks(jsonl: string, bashShellAbsentAt?: number): number;
   };
   nextCheckInAt(topicKey: string): number | null | undefined;
   estimate(s: LiveTopicSession): BenefitEstimate;
@@ -129,7 +135,7 @@ export function sendBackQuestions(deficiencyCodes: readonly string[], droppedDec
   return out;
 }
 
-export async function runShadowFoldOnStop(d: ShadowRunnerDeps, s: LiveTopicSession): Promise<Row | null> {
+export async function runShadowFoldOnStop(d: ShadowRunnerDeps, s: LiveTopicSession, foreground?: { signal: AbortSignal; proof: string }): Promise<Row | null> {
   if (!d.enabled() || s.framework !== CLAUDE_CODE_FRAMEWORK || !/^\d{1,15}$/.test(s.topicKey)) return null;
   const started = d.now();
   const durations: Record<string, number> = {};
@@ -150,17 +156,20 @@ export async function runShadowFoldOnStop(d: ShadowRunnerDeps, s: LiveTopicSessi
 
   // 3. Clean stop (§7.3).
   const jsonl = await d.transcript.read(s);
+  const paneIdle = await d.session.paneIdle(s);
+  const liveToolShell = d.session.liveToolShell(s);
   const evidence: CleanStopEvidence = {
     sessionExists: d.session.exists(s),
-    paneIdle: await d.session.paneIdle(s),
-    liveToolShell: d.session.liveToolShell(s),
+    paneIdle,
+    liveToolShell,
     liveHelpers: d.session.liveHelpers(s),
-    openBackgroundTasks: jsonl === null ? null : d.transcript.openBackgroundTasks(jsonl),
+    openBackgroundTasks: jsonl === null ? null : d.transcript.openBackgroundTasks(jsonl, liveToolShell === false ? d.now() : undefined),
     waitingUserMessages: d.session.pendingInjection(s) ? 1 : d.inbound.waiting(s.topicKey),
     nextCheckInAt: d.nextCheckInAt(s.topicKey),
     now: started,
     foldDurationMs: RUNNER_DEFAULTS.foldDurationMs,
   };
+  if (foreground?.signal.aborted) return skip('foreground-prompt', { estimate });
   const stop = cleanStop(evidence);
   if (!stop.clean) return skip(`not-clean: ${stop.reason}`, { estimate });
 
@@ -205,19 +214,24 @@ export async function runShadowFoldOnStop(d: ShadowRunnerDeps, s: LiveTopicSessi
     guard('row', () => { write(ended!); });
     return ended;
   };
+  const markerOwner = { instarSessionId: s.instarSessionId, foldId, topicKey: s.topicKey, foregroundProof: foreground?.proof };
+  const yieldToForeground = () => { end('aborted', 'foreground-prompt'); };
+  foreground?.signal.addEventListener('abort', yieldToForeground, { once: true });
   try {
     const expires = started + RUNNER_DEFAULTS.handoffBoundMs * 3;
     if (!d.holds.write(s.topicKey, foldId, expires)) return end('aborted', 'hold-write-failed');
-    if (!writeFoldMarker(d.stateDir, { instarSessionId: s.instarSessionId, foldId, topicKey: s.topicKey, expiresAt: expires }, started)) return end('aborted', 'marker-write-failed');
-    if (!d.inbound.holdForFold(s.topicKey, foldId)) return end('aborted', 'inbound-hold-failed');
-    recordAsk(d.stateDir, s.topicKey, started);
+    if (!writeFoldMarker(d.stateDir, { ...markerOwner, expiresAt: expires }, started)) return end('aborted', 'marker-write-failed');
+    // New user messages must reach Claude's prompt hook so they can preempt the practice turn.
 
     // 5. The handoff turn (with at most the policy's send-backs).
     const messages = d.messages(s.topicKey, RUNNER_DEFAULTS.messageIndex);
     const archived = d.archivedEntryIds(s.topicKey);
     const t0 = d.now();
     const fromEntry = jsonl ? d.transcript.lastEntryId(jsonl) : null;
-    if (fromEntry) d.coordinator.setLockWindow(s.topicKey, foldId, { fromEntry });
+    if (!d.session.armTurnWait && fromEntry && !d.coordinator.setLockWindow(s.topicKey, foldId, { fromEntry })) {
+      return end('aborted', 'from-entry-refused');
+    }
+    let committedEndEntry: string | null = null;
     let questions: string[] | undefined;
     let sendBacks = 0;
     let handoff: Handoff | null = null;
@@ -226,12 +240,42 @@ export async function runShadowFoldOnStop(d: ShadowRunnerDeps, s: LiveTopicSessi
     const inputs = d.packetInputs(s.topicKey);
     for (;;) {
       calls.handoffTurns++;
-      if (!(await d.session.inject(s, buildHandoffRequest({ foldId, messages, questions })))) return end('aborted', 'inject-failed');
       // Renew while the turn runs, and re-stamp the live session's marker after each renewal (§9.3).
-      const reply = await d.session.awaitTurnEnd(s, RUNNER_DEFAULTS.handoffBoundMs, () => {
-        if (d.coordinator.renew(s.topicKey, foldId, { generation: rec.generation })) writeFoldMarker(d.stateDir, { instarSessionId: s.instarSessionId, foldId, topicKey: s.topicKey, expiresAt: d.now() + RUNNER_DEFAULTS.handoffBoundMs * 3 }, d.now());
-      });
+      const onTick = () => {
+        if (d.coordinator.renew(s.topicKey, foldId, { generation: rec.generation })) writeFoldMarker(d.stateDir, { ...markerOwner, expiresAt: d.now() + RUNNER_DEFAULTS.handoffBoundMs * 3 }, d.now());
+      };
+      // Arm the wait (and capture the transcript boundary) before injecting, so the reply is always after it.
+      // Each request carries its own id, so a reply to an earlier request in this fold can never answer this one.
+      const requestId = `${foldId}-r${calls.handoffTurns}`;
+      const request = buildHandoffRequest({ foldId, messages, questions, requestId });
+      let armed: { reply: Promise<string | null>; cancel: () => void; parentEntryId?: string; endEntryId: () => string | null } | null = null;
+      if (d.session.armTurnWait) {
+        // Without a known transcript boundary the reply cannot be told from older records: do not inject.
+        const expectedParent = committedEndEntry ?? fromEntry;
+        if (!expectedParent) return end('aborted', 'reply-boundary-unknown');
+        try { armed = await d.session.armTurnWait(s, RUNNER_DEFAULTS.handoffBoundMs, onTick, request, expectedParent); }
+        catch { return end('aborted', 'reply-boundary-unknown'); }
+      }
+      if (ended) { armed?.cancel(); return ended; }
+      let injected = false;
+      try {
+        const lockStart = armed?.parentEntryId ?? fromEntry;
+        if (armed && calls.handoffTurns === 1 && lockStart && !d.coordinator.setLockWindow(s.topicKey, foldId, { fromEntry: lockStart })) {
+          armed.cancel();
+          return end('aborted', 'from-entry-refused');
+        }
+        if (calls.handoffTurns === 1) recordAsk(d.stateDir, s.topicKey, d.now());
+        injected = await d.session.inject(s, request);
+      }
+      catch (e) { armed?.cancel(); throw e; } // the runner's own throw handling closes the fold
+      if (!injected) { armed?.cancel(); return end('aborted', 'inject-failed'); }
+      const reply = armed ? await armed.reply : await d.session.awaitTurnEnd(s, RUNNER_DEFAULTS.handoffBoundMs, onTick);
+      if (ended) return ended;
       if (reply === null) { recordBackoff(d.stateDir, s.topicKey, d.now()); return end('declined', 'handoff-timeout'); }
+      if (armed) {
+        committedEndEntry = armed.endEntryId();
+        if (!committedEndEntry) return end('aborted', 'reply-endpoint-unknown');
+      }
       const parsed = parseHandoff(reply);
       if (!parsed.ok) { recordBackoff(d.stateDir, s.topicKey, d.now()); return end('declined', `handoff-unparseable: ${parsed.reason}`); }
       handoff = parsed.value;
@@ -240,6 +284,10 @@ export async function runShadowFoldOnStop(d: ShadowRunnerDeps, s: LiveTopicSessi
       const check = checkSignals(handoff, sig.signals, sig.mergedNotMentioned);
       calls.FoldAudit++;
       const audit = await auditHandoff({ intelligence: d.intelligence }, { handoff, anchorText: inputs.anchorText, ledgerText: inputs.ledgerText, check });
+      if (ended) return ended;
+      if (d.now() >= expires || !d.coordinator.renew(s.topicKey, foldId, { generation: rec.generation })) {
+        return end('aborted', 'handoff-ownership-lost');
+      }
       if (audit.status === 'no-judge') return end('aborted', 'no-judge');
       if (audit.status === 'invalid') return end('aborted', `audit-invalid: ${audit.detail}`);
       const dropped = droppedDecisions(handoff, inputs.ledgerDecisions);
@@ -253,11 +301,15 @@ export async function runShadowFoldOnStop(d: ShadowRunnerDeps, s: LiveTopicSessi
       break;
     }
     durations.handoff = d.now() - t0;
-    const after = await d.transcript.read(s);
-    const toEntry = after ? d.transcript.lastEntryId(after) : null;
-    if (toEntry) d.coordinator.setLockWindow(s.topicKey, foldId, { toEntry });
+    const after = committedEndEntry ? null : await d.transcript.read(s);
+    if (ended) return ended;
+    const toEntry = committedEndEntry ?? (after ? d.transcript.lastEntryId(after) : null);
+    if (toEntry && !d.coordinator.setLockWindow(s.topicKey, foldId, { toEntry })) {
+      return end('aborted', 'to-entry-refused');
+    }
 
     // 6. Release the live session at once, then shadow-probing (§9.3 step 0).
+    foreground?.signal.removeEventListener('abort', yieldToForeground);
     d.holds.release(s.topicKey, foldId);
     removeFoldMarkerFor(d.stateDir, s.instarSessionId, foldId);
     d.inbound.releaseFold(foldId);
@@ -324,6 +376,8 @@ export async function runShadowFoldOnStop(d: ShadowRunnerDeps, s: LiveTopicSessi
     const why = e instanceof Error ? e.name : 'error';
     d.onDegraded?.({ topicKey: s.topicKey, foldId, reason: `step-threw: ${why}` });
     return end('aborted', 'step-threw');
+  } finally {
+    foreground?.signal.removeEventListener('abort', yieldToForeground);
   }
 }
 

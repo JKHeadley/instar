@@ -199,6 +199,12 @@ export class HookEventReceiver extends EventEmitter {
    * Returns true if stored successfully.
    */
   receive(payload: HookEventPayload): boolean {
+    // This local coordination signal carries a one-fold proof. Deliver it
+    // synchronously so the next turn can proceed, without retaining the proof.
+    if (payload.event === 'ForegroundFoldPrompt') {
+      this.emit(payload.event, payload);
+      return true;
+    }
     const sessionId = payload.session_id ?? 'unknown';
     const key = this.safeId(sessionId);
     const stored: StoredHookEvent = {

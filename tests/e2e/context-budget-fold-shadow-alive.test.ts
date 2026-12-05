@@ -111,20 +111,51 @@ function harness(o: { handoffReply?: string | null; noJudge?: boolean; clean?: b
 
 
 describe('the shadow fold runner on the production trigger path', () => {
-  it('a topic session\'s Stop events drive a graded shadow fold end to end', async () => {
+  it.each([
+    { name: 'grades a wrapped live handoff', foreground: false },
+    { name: 'releases the live topic synchronously when a user prompt arrives', foreground: true },
+  ])('$name', async ({ foreground }) => {
     const h = harness();
     const hooks = new EventEmitter();
     const raw = { id: SESSION.instarSessionId, tmuxSession: SESSION.tmuxSession, telegramTopicId: Number(T), claudeSessionId: 'c-1', framework: 'claude-code', model: 'opus' };
     const d = h.d as ShadowRunnerDeps;
     const transcript = path.join(h.stateDir, 'live-transcript.jsonl');
-    fs.writeFileSync(transcript, `${JSON.stringify({ type: 'assistant', uuid: 'e-last', message: { content: [] } })}\n`);
+    const initial = { type: 'attachment', uuid: 'deferred-tools', attachment: { type: 'deferred_tools_record' } };
+    const finalAssistant = { type: 'assistant', uuid: 'assistant-final', parentUuid: 'deferred-tools', message: { stop_reason: 'end_turn', content: [] } };
+    const stopAttachment = { type: 'attachment', uuid: 'stop-attachment', parentUuid: 'assistant-final', attachment: { type: 'hook_non_blocking_error', hookEvent: 'Stop' } };
+    const closing = [
+      { type: 'system', subtype: 'stop_hook_summary', uuid: 'stop-summary', parentUuid: 'stop-attachment' },
+      { type: 'system', subtype: 'turn_duration', uuid: 'e-last', parentUuid: 'stop-summary' },
+      { type: 'last-prompt' },
+      { type: 'data-flow-records' },
+      { type: 'cost-state' },
+    ];
+    const jsonl = (records: object[]) => records.map((record) => JSON.stringify(record)).join('\n') + '\n';
+    fs.writeFileSync(transcript, jsonl(foreground ? [initial, finalAssistant, stopAttachment] : [initial]));
+    let submitted = false;
     const runner = startShadowFoldRunner({
       stateDir: h.stateDir, enabled: () => true, sessions: () => [raw], transcriptPath: () => transcript,
       onStop: (cb) => { hooks.on('Stop', cb); return () => { hooks.off('Stop', cb); }; },
       base: {
         coordinator: d.coordinator, holds: d.holds, inbound: d.inbound, nextCheckInAt: d.nextCheckInAt, messages: d.messages,
         archivedEntryIds: d.archivedEntryIds, artifactSignals: d.artifactSignals, packetInputs: d.packetInputs, intelligence: d.intelligence,
-        sessionOps: { exists: () => true, workState: async () => 'idle', hasLiveToolShell: () => false, hasActiveSubagents: () => false, pendingInjection: () => false, inject: () => { setTimeout(() => hooks.emit('Stop', { instar_session_id: SESSION.instarSessionId, last_assistant_message: HANDOFF_REPLY }), 5); return true; } },
+        sessionOps: { exists: () => true, workState: async () => {
+          setTimeout(() => fs.appendFileSync(transcript, jsonl(foreground ? closing : [finalAssistant, stopAttachment, ...closing])), 50);
+          return 'idle';
+        }, hasLiveToolShell: () => false, hasActiveSubagents: () => false, pendingInjection: () => false, inject: (_session, request) => {
+          submitted = true;
+          if (foreground) return true;
+          const wrapped = '\n\n<pasted_content id="e190">\n' + request + '\n</pasted_content id="e190">\n';
+          const records = [
+            { type: 'data-flow-records' },
+            { type: 'user', uuid: 'handoff-request', parentUuid: 'e-last', message: { content: wrapped } },
+            { type: 'assistant', uuid: 'handoff-reply', parentUuid: 'handoff-request', message: { id: 'handoff-message', stop_reason: 'end_turn', content: [{ type: 'text', text: HANDOFF_REPLY }] } },
+            { type: 'system', subtype: 'stop_hook_summary', uuid: 'handoff-stop', parentUuid: 'handoff-reply' },
+          ];
+          fs.appendFileSync(transcript, records.map((record) => JSON.stringify(record)).join('\n') + '\n');
+          setTimeout(() => hooks.emit('Stop', { instar_session_id: SESSION.instarSessionId }), 5);
+          return true;
+        } },
         archive: { spansForMessage: () => ['span-a'], readSpan: () => [{ entryId: 'e1', messageIds: [3], fields: { text: 'Never cut an operator quote.' }, meta: { kind: 'user-message' } }] },
         ledger: { liveContextTokens: () => 400_000, lagging: () => false, turnsLastHour: () => 40 },
         packetTokens: () => 2_000,
@@ -134,10 +165,29 @@ describe('the shadow fold runner on the production trigger path', () => {
     // Turn ends until the 1-in-3 sample asks; the handoff turn's own Stop is the reply.
     for (let i = 0; i < 12 && readShadowFolds(h.stateDir).length === 0; i++) {
       hooks.emit('Stop', { instar_session_id: SESSION.instarSessionId });
-      for (let w = 0; w < 50 && runner.status().inFlight !== null; w++) await new Promise((r) => setTimeout(r, 20));
+      for (let w = 0; w < 50 && runner.status().inFlight !== null; w++) {
+        if (foreground && submitted) {
+          expect(listFoldMarkers(h.stateDir)).toHaveLength(1);
+          expect(h.events).toContain('hold');
+          const proof = listFoldMarkers(h.stateDir)[0].foregroundProof!;
+          runner.yieldToPrompt(SESSION.instarSessionId, 'stale-native-session', proof);
+          runner.yieldToPrompt(SESSION.instarSessionId, 'c-1', 'wrong-proof');
+          expect(listFoldMarkers(h.stateDir)).toHaveLength(1);
+          runner.yieldToPrompt(SESSION.instarSessionId, 'c-1', proof);
+          expect(listFoldMarkers(h.stateDir)).toEqual([]);
+          expect(h.events).toContain('hold-released');
+          break;
+        }
+        await new Promise((r) => setTimeout(r, 20));
+      }
     }
     runner.stop();
     const rows = readShadowFolds(h.stateDir);
+    if (foreground) {
+      expect(rows.map((r) => [r.outcome, r.reason])).toEqual([['aborted', 'foreground-prompt']]);
+      expect(h.events).not.toContain('inbound-held');
+      return;
+    }
     expect(rows.map((r) => [r.outcome, r.reason])).toEqual([['graded', null]]);
     expect(summarizeShadowFolds(rows)).toMatchObject({ graded: 1, lostRate: 0 });
     expect(new FoldRecordStore(h.stateDir).list(T).map((r) => [r.state, r.reason])).toEqual([['aborted', 'shadow-graded']]);
