@@ -4,7 +4,7 @@
   "sessionId": "echo-increasing-throughput",
   "timestamp": "2026-12-05T08:57:44.981221+00:00",
   "artifactPath": "upgrades/side-effects/group-verification-20261205-priority-seven.md",
-  "artifactSha256": "f5413f698109ddb0ba3e8a59da7f30af29cfada6e0a8c29843aa5e918e6fcc7b",
+  "artifactSha256": "695d02027982515fb1a018522ab4907d3600e0793c2a1b2c8bebd15250aabe26",
   "coveredFiles": [
     "scripts/safe-merge.mjs",
     "src/localVerify/LocalVerifyService.ts",
