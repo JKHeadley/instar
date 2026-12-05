@@ -1,0 +1,88 @@
+{
+  "ts": "2026-12-05T03:31:45.387Z",
+  "slug": "mac-keychain-master-key-private-input",
+  "headCommit": "9c2951f0d8f1c1d9d87f43289aea9e9c90fdffcc",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "safety-invariant proximity: src/core/GlobalSecretStore.ts matches SecretDrop / never-on-disk invariant",
+    "safety-invariant proximity: src/core/SecretStore.ts matches SecretDrop / never-on-disk invariant"
+  ],
+  "belowFloor": true,
+  "files": 4,
+  "loc": 75,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/core/GlobalSecretStore.ts",
+      "src/core/SecretStore.ts",
+      "src/core/macKeychainWrite.ts",
+      "src/data/stageBCertifiedSet.ts"
+    ],
+    "addedLines": 35,
+    "deletedLines": 40
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Forward-port the existing reviewed credential transport fix to current main; refreshed test evidence is pending.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-05T03-31-09-564Z-mac-keychain-master-key-private-input-66659cb9.json",
+      "hash": "adcedbfe3f0dc95a1beb439fda6ced094d363729",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/mac-keychain-master-key-private-input.md",
+      "hash": "a7e17c85338b2593e20566b24ea4b84d5c63ec0a",
+      "stagedHash": "a7e17c85338b2593e20566b24ea4b84d5c63ec0a"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing"
+    },
+    "secondPassStatus": "not-done",
+    "perFileLines": [
+      {
+        "path": "src/core/GlobalSecretStore.ts",
+        "added": 5,
+        "deleted": 21,
+        "baseBlob": "35b463a169068007b86f4483e2fe07181434cc5b",
+        "stagedBlob": "440bbb8c0eab066e373dbc1920ad9fd5932839e0"
+      },
+      {
+        "path": "src/core/SecretStore.ts",
+        "added": 6,
+        "deleted": 19,
+        "baseBlob": "cc43ef02477050d7984174fc61819a08a19a5634",
+        "stagedBlob": "3ab0c1a138c199cd53f00eeaef25ca0d0631764f"
+      },
+      {
+        "path": "src/core/macKeychainWrite.ts",
+        "added": 20,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "1c706e86dab0225d8ed2f75e9b36b3eb2a8d6336"
+      },
+      {
+        "path": "src/data/stageBCertifiedSet.ts",
+        "added": 4,
+        "deleted": 0,
+        "baseBlob": "284e9d84a159fd69a60acd2d5cb281a4ce22443d",
+        "stagedBlob": "e3df69bc37cfae81333f58ccbfbcec2620f04be1"
+      }
+    ]
+  }
+}
