@@ -1,0 +1,110 @@
+{
+  "ts": "2026-11-29T21:18:13.500Z",
+  "slug": "token-sessions-until",
+  "headCommit": "cd85b203492bfd529a1acb3896e6778e88c6d727",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "safety-invariant proximity: src/monitoring/TokenLedger.ts matches token handling"
+  ],
+  "belowFloor": true,
+  "files": 3,
+  "loc": 24,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/monitoring/TokenLedger.ts",
+      "src/server/CapabilityIndex.ts",
+      "src/server/routes.ts"
+    ],
+    "addedLines": 18,
+    "deletedLines": 6
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "One optional read-only query bound on an observability route; no gate, state or default change.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-11-29T21-16-47-280Z-token-sessions-until-e5eafa03.json",
+      "hash": "519e209704515fd4e7ca9fc7453771420eae7505",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/token-sessions-until.md",
+      "hash": "7f2463a86508f2da08452febf27c6c717e524a7b",
+      "stagedHash": "7f2463a86508f2da08452febf27c6c717e524a7b"
+    },
+    "spec": null,
+    "template": "a33b7e354c2b936bb350305efddc4de1f6e1d658",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 107
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 11
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 50
+      },
+      "4. Signal vs authority compliance": {
+        "present": true,
+        "chars": 33
+      },
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 5
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 206
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 78
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 36
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 17
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 76
+      }
+    },
+    "secondPassStatus": "not-required",
+    "perFileLines": [
+      {
+        "path": "src/monitoring/TokenLedger.ts",
+        "added": 10,
+        "deleted": 4,
+        "baseBlob": "297e2c5143177b83f02185bacedb0c5f8d2dedca",
+        "stagedBlob": "a6d7797598e80b96f2253436c06bb24096932f33"
+      },
+      {
+        "path": "src/server/CapabilityIndex.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "a6fad87cda1a0ebe72c9af59a544100846ea4221",
+        "stagedBlob": "5222f5377067c1021977d7ed308e4c0e6c8e66ae"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 7,
+        "deleted": 1,
+        "baseBlob": "46a11e4453185d88dfd63b8577536f35d25c0fc6",
+        "stagedBlob": "d94115eda1034ab1763a9ea828efaaa7fcb96f06"
+      }
+    ]
+  }
+}
