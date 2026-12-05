@@ -3216,6 +3216,12 @@ export const OPERATOR_ONLY_SESSION_KEYS: ReadonlyArray<string> = [
   'anthropicApiKey',
   'credentials',
   'retainedClaudeBinary',
+  // `antigravityCliPath` is a second spelling of `frameworkBinaryPaths['antigravity-cli']`: the
+  // config loader (Config.ts withAntigravityCliPath) merges it into that map when no explicit entry
+  // is set, so it chooses the Antigravity binary every agy session and job spawns. A fence on the
+  // canonical key alone left this spelling open. Every executable or run-from lever the loader reads
+  // under `sessions` is pinned by tests/unit/session-executable-lever-fence.test.ts.
+  'antigravityCliPath',
 ];
 
 /** Keys that name JavaScript's object machinery; never valid as config keys (SEC-071). */
