@@ -1,0 +1,93 @@
+{
+  "ts": "2026-12-04T15:08:12.639Z",
+  "slug": "antigravity-parity-batch2",
+  "headCommit": "967c0f10ec9358711edc2a861c1ea23e2fb219dc",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 5,
+  "loc": 139,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/server.ts",
+      "src/core/AgyTopicSessions.ts",
+      "src/core/SessionManager.ts",
+      "src/core/TopicProfileOrchestrator.ts",
+      "src/core/classifyProfileChange.ts"
+    ],
+    "addedLines": 137,
+    "deletedLines": 2
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "A profile change now keeps or sets aside the Antigravity conversation honestly; small, local, unit-tested, Claude and Codex unchanged.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-04T14-56-21-948Z-antigravity-parity-batch2-fed5c94a.json",
+      "hash": "701005b09f5367e7df30f36fe0bbda8895862f34",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/antigravity-parity-batch2.md",
+      "hash": "cd8a24d14707799893e077d6fd2b9a4f4b487c19",
+      "stagedHash": "cd8a24d14707799893e077d6fd2b9a4f4b487c19"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing"
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/commands/server.ts",
+        "added": 7,
+        "deleted": 0,
+        "baseBlob": "1954373eaa49d83601256be61083f5a96a17a13e",
+        "stagedBlob": "d0f775491b0f85e30e3c5502ecf7c1c12e3a5925"
+      },
+      {
+        "path": "src/core/AgyTopicSessions.ts",
+        "added": 41,
+        "deleted": 0,
+        "baseBlob": "3fbc666ded94ed523bef1ea798308133f1fdfff4",
+        "stagedBlob": "a78d086187aa35749c7a61b5379cf9966bdc0971"
+      },
+      {
+        "path": "src/core/SessionManager.ts",
+        "added": 19,
+        "deleted": 1,
+        "baseBlob": "d6bcdf36a8abc135bfe3a1f9b85146dad4cae9da",
+        "stagedBlob": "e75eae7e15a4cb9ae03556464cbdf7df40ad1b45"
+      },
+      {
+        "path": "src/core/TopicProfileOrchestrator.ts",
+        "added": 47,
+        "deleted": 0,
+        "baseBlob": "51900112240c96997f307533af08ce9b24963f32",
+        "stagedBlob": "f07283978513bb89e62616f7fd4211aa147f8ad7"
+      },
+      {
+        "path": "src/core/classifyProfileChange.ts",
+        "added": 23,
+        "deleted": 1,
+        "baseBlob": "d5eb081371304331ddf3ca73f62407707f478650",
+        "stagedBlob": "a61f71966e7896e96381b626f8f32808b88d7281"
+      }
+    ]
+  }
+}
