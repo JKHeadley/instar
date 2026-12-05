@@ -161,6 +161,11 @@ export class DocumentService {
 
   // ── Writing ─────────────────────────────────────────────────────────────────────────
 
+  /** Is this conversation the owner's alone (no team member reads it)? The same rule create() applies to an owner-reach caller. */
+  isOwnerOnly(ref: ConversationRef): boolean {
+    return isConversationRef(ref) && this.team.ownerOnly(ref);
+  }
+
   /** Create a document in a conversation; the caller's own conversation by default (§3.9). */
   create(caller: Caller, input: { title: string; markdown: string; primary: ConversationRef; createdFrom?: NodeRef; ownerPerson?: string }): { id: string; versionId: string } {
     if (!isConversationRef(input.primary)) throw new DocError(400, 'bad-primary');
