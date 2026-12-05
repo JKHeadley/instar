@@ -44,7 +44,7 @@ import {
 } from './ReplicatedRecordEnvelope.js';
 import { SafeFsExecutor } from './SafeFsExecutor.js';
 
-export type JournalKind = 'topic-placement' | 'session-lifecycle' | 'autonomous-run' | 'threadline-conversation' | 'guard-latch' | 'ssh-direction-proof' | 'pref-record' | 'relationship-record' | 'learning-record' | 'knowledge-record' | 'evolution-action-record' | 'user-record' | 'topic-operator-record' | 'threadline-pairing-record' | 'subscription-account-meta' | 'topic-pin-record' | 'topic-claim-annotation' | 'working-set-artifact' | 'class-review-record' | 'failure-callout-chunk' | 'app-conversation-event' | 'mobile-device-key-ledger-row' | 'ecosystem-idea-event' | 'recommended-service-record' | 'conversation-list-pin' | 'conversation-read-marker' | 'email-outbox-record' | 'chief-of-staff-record' | 'work-card-record' | 'trust-grant-record' | 'trust-outcome-record' | 'session-transcript-checkpoint' | 'context-layer-record' | 'conversation-graph-event' | 'project-app-record' | 'project-app-blob' | 'conversation-graph-suggestion-record' | 'telegram-topic-name-record' | 'owned-repo';
+export type JournalKind = 'topic-placement' | 'session-lifecycle' | 'autonomous-run' | 'threadline-conversation' | 'guard-latch' | 'ssh-direction-proof' | 'pref-record' | 'relationship-record' | 'learning-record' | 'knowledge-record' | 'evolution-action-record' | 'user-record' | 'topic-operator-record' | 'threadline-pairing-record' | 'subscription-account-meta' | 'topic-pin-record' | 'topic-claim-annotation' | 'working-set-artifact' | 'class-review-record' | 'failure-callout-chunk' | 'app-conversation-event' | 'mobile-device-key-ledger-row' | 'ecosystem-idea-event' | 'recommended-service-record' | 'conversation-list-pin' | 'conversation-read-marker' | 'email-outbox-record' | 'chief-of-staff-record' | 'work-card-record' | 'trust-grant-record' | 'trust-outcome-record' | 'session-transcript-checkpoint' | 'context-layer-record' | 'conversation-graph-event' | 'project-app-record' | 'project-app-blob' | 'conversation-graph-suggestion-record' | 'telegram-topic-name-record' | 'owned-repo' | 'project-momentum-record' | 'antigravity-settings-record';
 
 /**
  * What happened to one `emit` call. Every branch of the private `emit` already
@@ -62,7 +62,7 @@ export type JournalEmitOutcome =
   | 'not-replicated-kind'
   | 'error';
 
-export const JOURNAL_KINDS: JournalKind[] = ['topic-placement', 'session-lifecycle', 'autonomous-run', 'threadline-conversation', 'guard-latch', 'ssh-direction-proof', 'pref-record', 'relationship-record', 'learning-record', 'knowledge-record', 'evolution-action-record', 'user-record', 'topic-operator-record', 'threadline-pairing-record', 'subscription-account-meta', 'topic-pin-record', 'topic-claim-annotation', 'working-set-artifact', 'class-review-record', 'failure-callout-chunk', 'app-conversation-event', 'mobile-device-key-ledger-row', 'ecosystem-idea-event', 'recommended-service-record', 'conversation-list-pin', 'conversation-read-marker', 'email-outbox-record', 'chief-of-staff-record', 'work-card-record', 'trust-grant-record', 'trust-outcome-record', 'session-transcript-checkpoint', 'context-layer-record', 'conversation-graph-event', 'project-app-record', 'project-app-blob', 'conversation-graph-suggestion-record', 'telegram-topic-name-record', 'owned-repo'];
+export const JOURNAL_KINDS: JournalKind[] = ['topic-placement', 'session-lifecycle', 'autonomous-run', 'threadline-conversation', 'guard-latch', 'ssh-direction-proof', 'pref-record', 'relationship-record', 'learning-record', 'knowledge-record', 'evolution-action-record', 'user-record', 'topic-operator-record', 'threadline-pairing-record', 'subscription-account-meta', 'topic-pin-record', 'topic-claim-annotation', 'working-set-artifact', 'class-review-record', 'failure-callout-chunk', 'app-conversation-event', 'mobile-device-key-ledger-row', 'ecosystem-idea-event', 'recommended-service-record', 'conversation-list-pin', 'conversation-read-marker', 'email-outbox-record', 'chief-of-staff-record', 'work-card-record', 'trust-grant-record', 'trust-outcome-record', 'session-transcript-checkpoint', 'context-layer-record', 'conversation-graph-event', 'project-app-record', 'project-app-blob', 'conversation-graph-suggestion-record', 'telegram-topic-name-record', 'owned-repo', 'project-momentum-record', 'antigravity-settings-record'];
 // 'subscription-account-meta' added for WS5.2 Account Follow-Me §6.1a (registry follow-me =
 // METADATA ONLY): a redacted, credential-free projection of a SubscriptionAccount (id, nickname,
 // email, provider, framework, status, quota) replicates so a peer KNOWS an account's depth/quota
@@ -373,6 +373,14 @@ export const DEFAULT_RETENTION: Record<JournalKind, KindRetention> = {
   // latest per key, emitted only on a change in a replicated field (at most once per key per 5 minutes, except
   // the unsafe direction). Archives are kept (rotateKeep 0) so a live key never ages out of its peers' copies.
   'owned-repo': { maxFileBytes: 2 * 1024 * 1024, rotateKeep: 0 },
+  // antigravity-settings-record (antigravity-ai-pro-lane D114): ONE small agent-wide record (the
+  // Antigravity reserve + reviewer models), a handful of writes ever; never pruned (rotateKeep 0)
+  // so a machine that joins later still receives the current generation.
+  'antigravity-settings-record': { maxFileBytes: 512 * 1024, rotateKeep: 0 },
+  // project-momentum-record (docs/specs/project-momentum-registry-additions.md §1): trees, waits,
+  // judgments and the current-state record. Live records are never re-emitted, so rotation must
+  // never delete (rotateKeep 0, as chief-of-staff-record and work-card-record). Compaction is additive.
+  'project-momentum-record': { maxFileBytes: 8 * 1024 * 1024, rotateKeep: 0 },
   // Graph transport is bounded; the independently fsynced immutable source repairs
   // any retained-stream gap. Transport rotation never deletes graph knowledge.
   'conversation-graph-event': { maxFileBytes: 16 * 1024 * 1024, rotateKeep: 8 },
@@ -577,6 +585,7 @@ export interface TolerantReadResult {
   entries: JournalEntry[];
   skippedCorrupt: number;
   truncated: boolean;
+  ioFailed?: true;
 }
 
 /** Per-kind meta sidecar contents. */
@@ -631,7 +640,7 @@ export class CoherenceJournal {
   private state: WriterState = 'closed';
   private incarnation = '';
   /** Next seq to assign at enqueue, per kind (in-memory counter seeded at open). */
-  private nextSeq: Record<JournalKind, number> = { 'topic-placement': 1, 'session-lifecycle': 1, 'autonomous-run': 1, 'threadline-conversation': 1, 'guard-latch': 1, 'ssh-direction-proof': 1, 'pref-record': 1, 'relationship-record': 1, 'learning-record': 1, 'knowledge-record': 1, 'evolution-action-record': 1, 'user-record': 1, 'topic-operator-record': 1, 'threadline-pairing-record': 1, 'subscription-account-meta': 1, 'topic-pin-record': 1, 'topic-claim-annotation': 1, 'working-set-artifact': 1, 'class-review-record': 1, 'failure-callout-chunk': 1, 'app-conversation-event': 1, 'mobile-device-key-ledger-row': 1, 'ecosystem-idea-event': 1, 'recommended-service-record': 1, 'conversation-list-pin': 1, 'conversation-read-marker': 1, 'email-outbox-record': 1, 'chief-of-staff-record': 1 , 'work-card-record': 1, 'trust-grant-record': 1, 'trust-outcome-record': 1, 'session-transcript-checkpoint': 1 , 'context-layer-record': 1 , 'conversation-graph-event': 1, 'project-app-record': 1, 'project-app-blob': 1, 'conversation-graph-suggestion-record': 1, 'telegram-topic-name-record': 1, 'owned-repo': 1 };
+  private nextSeq: Record<JournalKind, number> = { 'topic-placement': 1, 'session-lifecycle': 1, 'autonomous-run': 1, 'threadline-conversation': 1, 'guard-latch': 1, 'ssh-direction-proof': 1, 'pref-record': 1, 'relationship-record': 1, 'learning-record': 1, 'knowledge-record': 1, 'evolution-action-record': 1, 'user-record': 1, 'topic-operator-record': 1, 'threadline-pairing-record': 1, 'subscription-account-meta': 1, 'topic-pin-record': 1, 'topic-claim-annotation': 1, 'working-set-artifact': 1, 'class-review-record': 1, 'failure-callout-chunk': 1, 'app-conversation-event': 1, 'mobile-device-key-ledger-row': 1, 'ecosystem-idea-event': 1, 'recommended-service-record': 1, 'conversation-list-pin': 1, 'conversation-read-marker': 1, 'email-outbox-record': 1, 'chief-of-staff-record': 1 , 'work-card-record': 1, 'trust-grant-record': 1, 'trust-outcome-record': 1, 'session-transcript-checkpoint': 1 , 'context-layer-record': 1 , 'conversation-graph-event': 1, 'project-app-record': 1, 'project-app-blob': 1, 'conversation-graph-suggestion-record': 1, 'telegram-topic-name-record': 1, 'owned-repo': 1, 'project-momentum-record': 1, 'antigravity-settings-record': 1 };
   /** Durable highWaterSeq per kind (advanced after data fdatasync). */
   private highWaterSeq: Record<JournalKind, number> = {
     'topic-placement': 0,
@@ -660,6 +669,8 @@ export class CoherenceJournal {
     'recommended-service-record': 0,
     'conversation-list-pin': 0,
     'owned-repo': 0,
+    'antigravity-settings-record': 0,
+    'project-momentum-record': 0,
     'conversation-graph-event': 0,
     'project-app-record': 0,
     'project-app-blob': 0,
@@ -704,6 +715,8 @@ export class CoherenceJournal {
     'recommended-service-record': new Set(),
     'conversation-list-pin': new Set(),
     'owned-repo': new Set(),
+    'antigravity-settings-record': new Set(),
+    'project-momentum-record': new Set(),
     'conversation-graph-event': new Set(),
     'project-app-record': new Set(),
     'project-app-blob': new Set(),
@@ -778,6 +791,8 @@ export class CoherenceJournal {
       'recommended-service-record': config.retention?.['recommended-service-record'] ?? DEFAULT_RETENTION['recommended-service-record'],
       'conversation-list-pin': config.retention?.['conversation-list-pin'] ?? DEFAULT_RETENTION['conversation-list-pin'],
       'owned-repo': config.retention?.['owned-repo'] ?? DEFAULT_RETENTION['owned-repo'],
+      'project-momentum-record': config.retention?.['project-momentum-record'] ?? DEFAULT_RETENTION['project-momentum-record'],
+      'antigravity-settings-record': config.retention?.['antigravity-settings-record'] ?? DEFAULT_RETENTION['antigravity-settings-record'],
       'conversation-graph-event': config.retention?.['conversation-graph-event'] ?? DEFAULT_RETENTION['conversation-graph-event'],
       'project-app-record': config.retention?.['project-app-record'] ?? DEFAULT_RETENTION['project-app-record'],
       'project-app-blob': config.retention?.['project-app-blob'] ?? DEFAULT_RETENTION['project-app-blob'],
@@ -836,6 +851,8 @@ export class CoherenceJournal {
       'recommended-service-record': { tokens: this.rateCapCfg.capacity, lastRefillMs: initMs },
       'conversation-list-pin': { tokens: this.rateCapCfg.capacity, lastRefillMs: initMs },
       'owned-repo': { tokens: this.rateCapCfg.capacity, lastRefillMs: initMs },
+      'antigravity-settings-record': { tokens: this.rateCapCfg.capacity, lastRefillMs: initMs },
+      'project-momentum-record': { tokens: this.rateCapCfg.capacity, lastRefillMs: initMs },
       'conversation-graph-event': { tokens: this.rateCapCfg.capacity, lastRefillMs: initMs },
       'project-app-record': { tokens: this.rateCapCfg.capacity, lastRefillMs: initMs },
       'project-app-blob': { tokens: this.rateCapCfg.capacity, lastRefillMs: initMs },
@@ -1890,9 +1907,9 @@ export class CoherenceJournal {
    * file via a bounded reverse tail read (per-line try/catch; corrupt lines are
    * skipped + counted). Reads at most `byteCeiling` bytes from the file end.
    */
-  readTail(kind: JournalKind, limit = 100, byteCeiling = DEFAULT_READ_BYTE_CEILING): TolerantReadResult {
+  readTail(kind: JournalKind, limit = 100, byteCeiling = DEFAULT_READ_BYTE_CEILING, checkIo = false): TolerantReadResult {
     const filePath = this.currentFilePath(kind);
-    return readTailTolerant(this.io, filePath, limit, byteCeiling);
+    return readTailTolerant(this.io, filePath, limit, byteCeiling, checkIo ? { allowMissing: true } : undefined);
   }
 
   // ---- single-process lock ------------------------------------------------
@@ -2033,6 +2050,7 @@ export function readTailTolerant(
   filePath: string,
   limit: number,
   byteCeiling: number,
+  checkIo?: { allowMissing: boolean },
 ): TolerantReadResult {
   // Reads the same window as before (the last min(size, byteCeiling) bytes) and returns exactly
   // the same entries, corrupt count and truncation flag, but walks it backwards in
@@ -2041,12 +2059,14 @@ export function readTailTolerant(
   // lines were wanted; under OwnershipApplier.tick that blocked a server thread for 11.6 s on a
   // loaded Laptop (2026-11-27). Cost is now O(limit) as the reader's contract says.
   const result: TolerantReadResult = { entries: [], skippedCorrupt: 0, truncated: false };
-  if (!io.existsSync(filePath)) return result;
+  if (!checkIo && !io.existsSync(filePath)) return result;
 
   let size: number;
   try {
     size = io.statSync(filePath).size;
-  } catch { /* @silent-fallback-ok: journal observability must never endanger the observed operation (COHERENCE-JOURNAL-SPEC §3.1) */
+  } catch (err) {
+    /* @silent-fallback-ok: best-effort callers keep the legacy empty result; strict callers receive an incomplete read. */
+    if (checkIo && (!checkIo.allowMissing || (err as NodeJS.ErrnoException)?.code !== 'ENOENT')) result.ioFailed = true;
     return result;
   }
   if (size === 0) return result;
@@ -2081,7 +2101,10 @@ export function readTailTolerant(
     while (pos > windowStart && result.entries.length < limit) {
       const chunkStart = Math.max(windowStart, pos - TAIL_READ_CHUNK_BYTES);
       const chunk = Buffer.alloc(pos - chunkStart);
-      io.readSync(fd, chunk, 0, chunk.length, chunkStart);
+      const bytesRead = io.readSync(fd, chunk, 0, chunk.length, chunkStart);
+      if (checkIo && bytesRead !== chunk.length) {
+        return { entries: [], skippedCorrupt: 0, truncated: result.truncated, ioFailed: true };
+      }
       pos = chunkStart;
       // `head` holds no newline, so only the new chunk can contain one. A chunk with no newline
       // (part of a line longer than a chunk) is prepended without rescanning `head`, so a long
@@ -2113,7 +2136,7 @@ export function readTailTolerant(
     }
     if (windowStart > 0) result.truncated = true;
   } catch {
-    return { entries: [], skippedCorrupt: 0, truncated: result.truncated };
+    return { entries: [], skippedCorrupt: 0, truncated: result.truncated, ...(checkIo ? { ioFailed: true } : {}) };
   } finally {
     if (fd !== null) {
       try {

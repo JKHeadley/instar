@@ -1,0 +1,66 @@
+{
+  "version": 3,
+  "slug": "lease-lapse-deferred-role-restart",
+  "sessionId": "7aa05388-4869-49b6-9ee6-267f220e6d7a",
+  "timestamp": "2026-11-29T08:25:28.785Z",
+  "artifactPath": "upgrades/side-effects/lease-lapse-deferred-role-restart.md",
+  "artifactSha256": "1b7634b3cb8b25f90bcf0f8dc02c79354d5b6110d4b34cb98b53fd679603409e",
+  "specPath": "docs/specs/lease-lapse-deferred-role-restart.md",
+  "coveredFiles": [
+    ".instar/instar-dev-decisions/2026-11-29T06-53-04-671Z-lease-lapse-deferred-role-restart.json",
+    ".instar/instar-dev-decisions/2026-11-29T06-53-54-426Z-lease-lapse-deferred-role-restart.json",
+    ".instar/instar-dev-decisions/2026-11-29T08-23-31-002Z-lease-lapse-deferred-role-restart.json",
+    ".instar/instar-dev-decisions/2026-11-29T08-24-06-113Z-lease-lapse-deferred-role-restart.json",
+    ".instar/instar-dev-decisions/2026-11-29T08-24-44-376Z-lease-lapse-deferred-role-restart.json",
+    "docs/specs/lease-lapse-deferred-role-restart.eli16.md",
+    "docs/specs/lease-lapse-deferred-role-restart.md",
+    "docs/specs/reports/lease-lapse-deferred-role-restart-convergence.md",
+    "src/commands/server.ts",
+    "src/core/GitLeaseStore.ts",
+    "src/core/HttpLeaseTransport.ts",
+    "src/core/LeaseCoordinator.ts",
+    "src/core/LeaseLapseRecorder.ts",
+    "src/core/MultiMachineCoordinator.ts",
+    "src/core/WriteAdmission.ts",
+    "src/core/awakeBootIngress.ts",
+    "src/core/devGatedFeatures.ts",
+    "src/core/leaseWireErrorClass.ts",
+    "src/core/machineCoherenceManifest.ts",
+    "src/core/pollFollowsLeaseLive.ts",
+    "src/core/roleFollowRestart.ts",
+    "src/core/types.ts",
+    "src/data/awareness/lease-lapse-deferred-restart.md",
+    "src/data/awareness/server-restart-and-boot-readiness.md",
+    "src/data/feature-ladders.json",
+    "src/testing/selfActionRegistry.ts",
+    "tests/e2e/lease-lapse-deferred-role-restart.test.ts",
+    "tests/e2e/role-restart-wiring.test.ts",
+    "tests/integration/lease-lapse-deferred-role-restart.test.ts",
+    "tests/unit/awake-boot-ingress-scan.test.ts",
+    "tests/unit/lease-lapse-recorder.test.ts",
+    "tests/unit/role-restart-deferral.test.ts",
+    "upgrades/next/lease-lapse-deferred-role-restart.md",
+    "upgrades/side-effects/lease-lapse-deferred-role-restart.md"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "Lease safety and fleet-wide restart behaviour: a revert alone does not undo a wrong deferral on live agents, so the full converged-spec chain applies",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "toolchain": {
+    "convergence": {
+      "reportPath": "docs/specs/reports/lease-lapse-deferred-role-restart-convergence.md",
+      "iterations": 6,
+      "verified": true
+    }
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "guard",
+    "guardEvidence": {
+      "enforcementType": "ratchet",
+      "citation": "src/testing/selfActionRegistry.ts#role-restart-deferral",
+      "howCaught": "Control-loop edge: lease lapse -> demote -> deferral hold or hand-back -> role restart -> new process. Steady-state bound: under a lease that flaps for ever with no other holder, the real RoleRestartDeferral plus the real decideRoleRestart throttle emits at most one role restart per 15 minutes (the shipped path's own floor; a deferral writes no request and no stamp). Settling brake: the per-episode paused-time budget hands each flapping episode back to the restart path after one grace, and the durable ROLE_RESTART_MIN_INTERVAL_MS stamp bounds the rate; ratchet tests/unit/self-action-convergence.test.ts drives it for four hours."
+    }
+  }
+}

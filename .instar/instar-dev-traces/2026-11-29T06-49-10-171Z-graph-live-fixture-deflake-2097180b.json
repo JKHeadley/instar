@@ -1,0 +1,21 @@
+{
+  "version": 2,
+  "slug": "graph-live-fixture-deflake",
+  "sessionId": "66be2d17-3b94-4ce5-83a5-bf1ae3e5ed9a",
+  "timestamp": "2026-11-29T06:49:10.171Z",
+  "artifactPath": "upgrades/side-effects/graph-live-fixture-deflake.md",
+  "artifactSha256": "89c5bf0fc1be6bd723881b4d4244660359aca24ebf869bec747ca4256737d08a",
+  "coveredFiles": [
+    "docs/specs/graph-live-fixture-deflake.eli16.md",
+    "tests/helpers/conversation-graph-frozen-dist.mjs",
+    "tests/unit/conversation-graph-frozen-dist-retry.test.ts",
+    "upgrades/side-effects/graph-live-fixture-deflake.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Test-only: a flaky e2e fixture retries its own snapshot under the same check; no product code changes.",
+  "eli16Path": "docs/specs/graph-live-fixture-deflake.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/graph-live-fixture-deflake.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

@@ -26,7 +26,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawn, execFileSync } from 'node:child_process';
 import { bin, install, Tunnel } from 'cloudflared';
-import type {
+import {
+  createExitRelay,
   TunnelProvider,
   TunnelProviderHandle,
   ProviderName,
@@ -135,6 +136,7 @@ export class CloudflareNamedProvider implements TunnelProvider {
 
       const hostname = this.hostname;
       const timeoutMs = this.startTimeoutMs ?? 30_000;
+      const exitRelay = createExitRelay();
       let resolved = false;
       const timeout = setTimeout(() => {
         if (resolved) return;
@@ -149,6 +151,7 @@ export class CloudflareNamedProvider implements TunnelProvider {
         resolve({
           url,
           stop: () => this.stopHandle(tunnel),
+          onExit: exitRelay.onExit,
         });
       };
 
@@ -180,7 +183,11 @@ export class CloudflareNamedProvider implements TunnelProvider {
       });
 
       tunnel.on('exit', (code: number | null) => {
-        if (resolved) return;
+        if (resolved) {
+          // The connector died after it was up: report it, the manager decides.
+          exitRelay.fire({ code, signal: null });
+          return;
+        }
         resolved = true;
         clearTimeout(timeout);
         reject(new Error(`process-exit code ${code}: named tunnel exited before URL emit`));
@@ -208,6 +215,7 @@ export class CloudflareNamedProvider implements TunnelProvider {
         stdio: ['ignore', 'pipe', 'pipe'],
       });
 
+      const exitRelay = createExitRelay();
       let resolved = false;
       let stderrBuffer = '';
       const timeout = setTimeout(() => {
@@ -220,6 +228,7 @@ export class CloudflareNamedProvider implements TunnelProvider {
           resolve({
             url: `https://${hostname}`,
             stop: () => this.stopChild(child),
+            onExit: exitRelay.onExit,
           });
         } else {
           try { child.kill('SIGTERM'); } catch { /* already dead */ }
@@ -238,6 +247,7 @@ export class CloudflareNamedProvider implements TunnelProvider {
             resolve({
               url: `https://${hostname}`,
               stop: () => this.stopChild(child),
+              onExit: exitRelay.onExit,
             });
           }
         }
@@ -250,8 +260,12 @@ export class CloudflareNamedProvider implements TunnelProvider {
         reject(new Error(`process-exit: failed to start config-file tunnel: ${err.message}`));
       });
 
-      child.on('exit', (code: number | null) => {
-        if (resolved) return;
+      child.on('exit', (code: number | null, signal: NodeJS.Signals | null) => {
+        if (resolved) {
+          // The connector died after it was up: report it, the manager decides.
+          exitRelay.fire({ code, signal: signal ?? null, detail: stderrBuffer });
+          return;
+        }
         resolved = true;
         clearTimeout(timeout);
         reject(new Error(`process-exit code ${code}: config-file tunnel exited before connection: ${stderrBuffer}`));

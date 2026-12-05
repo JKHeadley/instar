@@ -105,6 +105,7 @@ import type {
 } from './topicProfileValidation.js';
 import type { CodexSpawnFence, FenceCaptureResult } from './CodexResumeMap.js';
 import type { IntelligenceFramework } from './intelligenceProviderFactory.js';
+import { ANTIGRAVITY_CLI_FRAMEWORK } from './frameworkFacts.js';
 import { DegradationReporter } from '../monitoring/DegradationReporter.js';
 import { PROFILE_REAPPLY_NOTICE } from '../messaging/userNotices.js';
 
@@ -226,6 +227,19 @@ export interface CodexResumePort {
   unpark(topicKey: string): boolean;
 }
 
+/**
+ * Antigravity keeps a topic's conversation in its own store, which the spawn path
+ * resumes from whenever an entry exists. A forced-fresh respawn sets that entry
+ * aside so it truly starts fresh (as it already does for Claude and Codex), and
+ * puts it back when the respawn is abandoned.
+ */
+export interface AgyResumePort {
+  /** The topic's agy store holds a conversation id its next spawn would resume. */
+  has(topicKey: string): boolean;
+  take(topicKey: string): unknown | null;
+  restore(topicKey: string, taken: unknown): boolean;
+}
+
 /** §9 — FABLE's ephemeral last-applied-tier marker, read-only + clear. */
 export interface EscalationPort {
   /** The active escalation marker for a topic (escalated model id), or null. */
@@ -277,6 +291,8 @@ export interface TopicProfileOrchestratorDeps {
   sessions: OrchestratorSessionPort;
   claudeResume: ClaudeResumePort;
   codexResume: CodexResumePort;
+  /** Optional: absent means no Antigravity store is wired (tests, agents without it). */
+  agyResume?: AgyResumePort;
   escalation: EscalationPort;
   inFlightSwap: InFlightSwapPort;
   /** §8 — an active autonomous/time-boxed session is busy until it completes. */
@@ -395,6 +411,13 @@ export class TopicProfileOrchestrator {
   private readonly now: () => number;
 
   private readonly pendingSlots = new Map<string, PendingSlot>();
+  /**
+   * Antigravity entries set aside by a forced-fresh respawn, one per topic (a later
+   * set-aside replaces it). Kept after the respawn lands, like the parked Claude and
+   * Codex entries, so a circuit-breaker revert to Antigravity resumes the surviving
+   * conversation. In memory: after a restart the topic simply starts fresh.
+   */
+  private readonly agySetAside = new Map<string, unknown>();
   private readonly confirmSlots = new Map<string, ArmedConfirm>();
   private readonly confirmArmTimes = new Map<string, number[]>();
   private confirmArmCooldownUntil = new Map<string, number>();
@@ -1065,6 +1088,15 @@ export class TopicProfileOrchestrator {
           this.audit_({ type: 'codex-capture-degraded', topic: key, outcome: captured.outcome });
         }
       }
+    } else if (method === 'resume' && oldFramework === ANTIGRAVITY_CLI_FRAMEWORK) {
+      // Antigravity resumes from its own topic store at spawn (no id passes through
+      // here). Re-check right before the kill; gone ⇒ disclose the real loss up front.
+      if (!this.deps.agyResume?.has(key)) {
+        method = 'continuation';
+        fresh = true;
+        lossNote = "this Antigravity conversation can't be resumed — continuing with recent history + memory";
+        this.audit_({ type: 'agy-resume-degraded', topic: key });
+      }
     } else if (method === 'resume') {
       // §8 pre-kill verification: the resume entry must exist (hook
       // provenance) BEFORE the kill — absent ⇒ disclose the real loss class
@@ -1086,6 +1118,10 @@ export class TopicProfileOrchestrator {
       // suppression marker so no save-on-kill writer re-persists a stale id.
       this.deps.claudeResume.park(key, 'mid-framework-switch');
       this.deps.codexResume.park(key, 'mid-framework-switch');
+      // Antigravity's spawn resumes whatever conversation its store holds for the
+      // topic, so without this a switch back to Antigravity resumed a stale one.
+      const agyTaken = this.deps.agyResume?.take(key) ?? null;
+      if (agyTaken !== null) this.agySetAside.set(key, agyTaken);
       this.setSuppression(key);
       killed = await this.deps.sessions.killFresh(session.sessionName);
     } else {
@@ -1100,6 +1136,7 @@ export class TopicProfileOrchestrator {
     if (!killed) {
       if (fresh) {
         if (oldFramework === 'codex-cli') this.deps.codexResume.unpark(key);
+        else if (oldFramework === ANTIGRAVITY_CLI_FRAMEWORK) this.restoreAgy(key);
         else this.deps.claudeResume.unpark(key);
         this.clearSuppression(key);
       }
@@ -1420,6 +1457,7 @@ export class TopicProfileOrchestrator {
     // surviving transcript instead of CONTINUATION'ing.
     const revertFramework = (lastKnownGood?.framework ?? 'claude-code') as IntelligenceFramework;
     if (revertFramework === 'codex-cli') this.deps.codexResume.unpark(key);
+    else if (revertFramework === ANTIGRAVITY_CLI_FRAMEWORK) this.restoreAgy(key);
     else this.deps.claudeResume.unpark(key);
 
     const seq = ++this.auditSeq;
@@ -1817,6 +1855,7 @@ export class TopicProfileOrchestrator {
       claudeResumeReady: this.deps.claudeResume.ready(key),
       codexRolloutCaptured:
         this.deps.codexResume.get(key) !== null || this.deps.codexFence(key) !== null,
+      agyConversationKnown: this.deps.agyResume?.has(key) ?? false,
       inFlightSwapConfirmedRecently: v.inFlightSwapConfirmedRecently,
       thinkingOffOnResumeVerified: v.thinkingOffOnResumeVerified,
       thinkingLevelResumeVerified: v.thinkingLevelResumeVerified,
@@ -1879,6 +1918,15 @@ export class TopicProfileOrchestrator {
   private setSuppression(key: string): void {
     this.durable.suppressions[key] = new Date(this.now() + SUPPRESSION_TTL_MS).toISOString();
     this.saveDurable();
+  }
+
+  /** Put back an Antigravity entry a forced-fresh respawn set aside (kill failed, or a revert to Antigravity). */
+  private restoreAgy(key: string): void {
+    const taken = this.agySetAside.get(key);
+    this.agySetAside.delete(key);
+    if (taken === undefined || !this.deps.agyResume) return;
+    const back = this.deps.agyResume.restore(key, taken);
+    this.audit_({ type: 'agy-resume-restored', topic: key, restored: back });
   }
 
   private clearSuppression(key: string): void {
@@ -1992,6 +2040,7 @@ function renderDoor(framework: IntelligenceFramework): string {
     case 'gemini-cli': return 'Gemini';
     case 'pi-cli': return 'Pi';
     case 'grok-build': return 'Grok';
+    case ANTIGRAVITY_CLI_FRAMEWORK: return 'Antigravity';
     default: {
       const unreachable: never = framework;
       // A value outside the union can still arrive from persisted state

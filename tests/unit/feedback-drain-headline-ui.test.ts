@@ -50,11 +50,15 @@ describe('what needs the operator', () => {
     expect(m.sub).toContain('It was paused: the daily cap was reached.');
   });
   it('executor acceptance → presses the existing preview step, never commits', () => {
-    const m = decideHeadline({ ...calm, execute: { reason: 'approver-not-independent', attempts: [] } });
+    const m = decideHeadline({ ...calm, execute: { reason: 'approver-not-independent', needsApproverAcceptance: true, attempts: [] } });
     expect(m.todo).toMatchObject({ target: 'fdTriage', press: 'plan-accept-approver-dependence' });
   });
+  it('does not turn an informational approver hold into an owner decision', () => {
+    const model = decideHeadline({ ...calm, execute: { reason: 'approver-not-independent', needsApproverAcceptance: false } });
+    expect(model.todo).toBeNull();
+  });
   it('several pending → leads with the most important, counts the rest', () => {
-    const m = decideHeadline({ ...calm, readiness: { status: 'none', approveAction: 'create' }, triageProposal: { status: 'none', approveAction: 'create' }, execute: { reason: 'approver-not-independent' } });
+    const m = decideHeadline({ ...calm, readiness: { status: 'none', approveAction: 'create' }, triageProposal: { status: 'none', approveAction: 'create' }, execute: { reason: 'approver-not-independent', needsApproverAcceptance: true } });
     expect(m.todo.target).toBe('fdAuthority');
     expect(m.sub).toMatch(/After that, 2 more things here need you\.$/);
     expect(operatorTodos({ ...calm, readiness: { approveAction: 'create' }, triageProposal: { approveAction: 'create' } })).toHaveLength(2);

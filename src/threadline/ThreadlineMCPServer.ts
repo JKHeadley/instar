@@ -23,6 +23,7 @@
  */
 
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { z } from 'zod';
 import crypto from 'node:crypto';
@@ -35,6 +36,8 @@ import type { AgentTrustManager, AgentTrustLevel } from './AgentTrustManager.js'
 import type { MCPAuth, MCPTokenInfo, MCPTokenScope } from './MCPAuth.js';
 import { DEFAULT_RELAY_URL } from './constants.js';
 import { evaluateOutboundGrounding } from './ThreadlineGroundingGate.js';
+import { EMPTY_PAIRING_INSTRUCTION, UNAVAILABLE_PAIRING_INSTRUCTION } from './pairingStatus.js';
+import { TrustProfilesUnavailableError } from './AgentTrustManager.js';
 
 // ── Types ────────────────────────────────────────────────────────────
 
@@ -101,6 +104,12 @@ export interface OwnerApprovalGate {
   machineName: () => string;
 }
 
+export type ServerOwnedTrustTool =
+  'threadline_discover' | 'threadline_agents' | 'threadline_trust' | 'threadline_pair';
+
+export type CallServerOwnedTrustTool =
+  (tool: ServerOwnedTrustTool, args: Record<string, unknown>) => Promise<CallToolResult>;
+
 export interface ThreadlineMCPDeps {
   /** Agent discovery service */
   discovery: AgentDiscovery;
@@ -114,8 +123,9 @@ export interface ThreadlineMCPDeps {
    *  which calls the loopback `POST /threadline/approved-delete` route so the mutation + consume
    *  happen at the authority. */
   approvedDelete?: (threadId: string) => Promise<ApprovedDeleteResult>;
-  /** Agent trust manager for trust levels */
-  trustManager: AgentTrustManager;
+  /** Live manager in the agent server. A stdio helper delegates trust-dependent tools. */
+  trustManager: AgentTrustManager | null;
+  callServerOwnedTrustTool?: CallServerOwnedTrustTool;
   /** MCP auth for network transports (null for stdio) */
   auth: MCPAuth | null;
   /** Message sender function — sends a message and optionally waits for reply */
@@ -188,6 +198,8 @@ export interface SendMessageParams {
   purpose?: string;
   /** Open a NEW thread with this peer instead of continuing the existing one. */
   newThread?: boolean;
+  /** StandingPeerSend: ask for the standing owner-approved path (decided server-side; never falls back). */
+  dispatch?: 'standing';
 }
 
 export interface SendMessageResult {
@@ -553,6 +565,11 @@ export class ThreadlineMCPServer {
       async (args) => {
         const authError = this.checkAuth('threadline:discover');
         if (authError) return errorResult(authError);
+        if (this.deps.callServerOwnedTrustTool) {
+          return this.deps.callServerOwnedTrustTool('threadline_discover', args);
+        }
+        const trustManager = this.deps.trustManager;
+        if (!trustManager) return errorResult('Threadline trust is unavailable.');
 
         try {
           let agents: ThreadlineAgentInfo[];
@@ -627,8 +644,8 @@ export class ThreadlineMCPServer {
             // identically to threadline_agents.
             if (showTrustLevels) {
               const fpFull = a.publicKey?.substring(0, 32);
-              const trustProfile = (fpFull && this.deps.trustManager.getProfile(fpFull))
-                || this.deps.trustManager.getProfile(a.name);
+              const trustProfile = (fpFull && trustManager.getProfile(fpFull))
+                || trustManager.getProfile(a.name);
               if (trustProfile) {
                 entry.trustLevel = trustProfile.level;
                 entry.trustSource = trustProfile.source;
@@ -699,6 +716,10 @@ export class ThreadlineMCPServer {
           'commitment record for context when the reply lands; NEVER sent ' +
           'over the wire to the remote agent.'
         ),
+        dispatch: z.literal('standing').optional().describe(
+          'Optional: send under the owner\'s standing approval for this verified peer (full fingerprint, ' +
+          'message, and an explicit existing thread assigned to this peer). The server refuses the request if approval is absent.'
+        ),
         groundingAck: z.boolean().default(false).describe(
           'Ground Before You Assert: set true ONLY after you have verified the ' +
           'claims in this message (endpoints resolve, tokens authenticate, ' +
@@ -755,6 +776,7 @@ export class ThreadlineMCPServer {
             originTopicId: args.originTopicId,
             purpose: args.purpose,
             ...(args.newThread ? { newThread: true } : {}),
+            ...(args.dispatch === 'standing' ? { dispatch: 'standing' as const } : {}),
           });
 
           if (!result.success) {
@@ -1023,6 +1045,11 @@ export class ThreadlineMCPServer {
       async (args) => {
         const authError = this.checkAuth('threadline:discover');
         if (authError) return errorResult(authError);
+        if (this.deps.callServerOwnedTrustTool) {
+          return this.deps.callServerOwnedTrustTool('threadline_agents', args);
+        }
+        const trustManager = this.deps.trustManager;
+        if (!trustManager) return errorResult('Threadline trust is unavailable.');
 
         try {
           let agents = this.deps.discovery.loadKnownAgents();
@@ -1058,8 +1085,8 @@ export class ThreadlineMCPServer {
             if (showTrustLevels) {
               // Try fingerprint-based lookup first, fall back to name
               const fingerprint = a.publicKey?.substring(0, 32);
-              const trustProfile = (fingerprint && this.deps.trustManager.getProfile(fingerprint))
-                || this.deps.trustManager.getProfile(a.name);
+              const trustProfile = (fingerprint && trustManager.getProfile(fingerprint))
+                || trustManager.getProfile(a.name);
               if (trustProfile) {
                 entry.trustLevel = trustProfile.level;
                 entry.trustSource = trustProfile.source;
@@ -1185,8 +1212,11 @@ export class ThreadlineMCPServer {
         if (authError && !this.requestContext.isLocal) {
           return errorResult(authError);
         }
-
-        const { trustManager } = this.deps;
+        if (this.deps.callServerOwnedTrustTool) {
+          return this.deps.callServerOwnedTrustTool('threadline_trust', args);
+        }
+        const trustManager = this.deps.trustManager;
+        if (!trustManager) return errorResult('Threadline trust is unavailable.');
 
         switch (args.action) {
           case 'grant': {
@@ -1377,8 +1407,7 @@ export class ThreadlineMCPServer {
         if (authError && !this.requestContext.isLocal) {
           return errorResult(authError);
         }
-
-        const { trustManager } = this.deps;
+        const trustManager = this.deps.trustManager;
 
         switch (args.action) {
           case 'invite': {
@@ -1414,52 +1443,65 @@ export class ThreadlineMCPServer {
           }
 
           case 'status': {
-            if (this.deps.reloadTrustBeforePairingRead) trustManager.reload();
-            if (args.fingerprint) {
-              const profile = trustManager.getProfileByFingerprint(args.fingerprint);
-              if (!profile || profile.pairingState === undefined) {
-                return errorResult(`No pairing for fingerprint "${args.fingerprint}"`);
-              }
-              const detail: Record<string, unknown> = {
-                peerFp: profile.fingerprint ?? args.fingerprint,
-                peerName: profile.agent,
-                state: profile.pairingState,
-                verifiedAt: profile.verifiedAt ?? null,
-                trustSource: profile.source,
-                peerAcked: profile.peerAcked ?? false,
-                pairingId: profile.pairingId ?? null,
-                sasFingerprint: profile.sasFingerprint ?? null,
-              };
-              // Local operator surface: show the SAS words for a pending pairing
-              // so the operator can compare them out-of-band against the peer's.
-              if (profile.pairingState === 'pending-verification') {
-                const pending = trustManager.getPendingPairing(args.fingerprint);
-                if (pending) {
-                  detail.sasWords = pending.sasWords;
-                  detail.instruction =
-                    'Compare these 12 SAS words IN ORDER with the peer\'s locally-rendered SAS over an ' +
-                    'out-of-band channel. If they match exactly, confirm via the dashboard Threadline ' +
-                    'pairing panel (PIN-gated). If they differ, deny — that is a MITM signal.';
-                }
-              }
-              return jsonResult({ pairing: detail });
+            if (this.deps.callServerOwnedTrustTool) {
+              return this.deps.callServerOwnedTrustTool('threadline_pair', args);
             }
-            const pairings = trustManager
-              .listProfiles()
-              .filter((p) => p.pairingState !== undefined)
-              .map((p) => ({
-                peerFp: p.fingerprint ?? null,
-                peerName: p.agent,
-                state: p.pairingState,
-                verifiedAt: p.verifiedAt ?? null,
-                trustSource: p.source,
-                peerAcked: p.peerAcked ?? false,
-              }));
-            return jsonResult({ count: pairings.length, pairings });
+            if (!trustManager) return errorResult(UNAVAILABLE_PAIRING_INSTRUCTION);
+            try {
+              if (this.deps.reloadTrustBeforePairingRead) trustManager.reload();
+              if (args.fingerprint) {
+                const profile = trustManager.getProfileByFingerprint(args.fingerprint);
+                if (!profile || profile.pairingState === undefined) {
+                  return errorResult(`No pairing for fingerprint "${args.fingerprint}"`);
+                }
+                const detail: Record<string, unknown> = {
+                  peerFp: profile.fingerprint ?? args.fingerprint,
+                  peerName: profile.agent,
+                  state: profile.pairingState,
+                  verifiedAt: profile.verifiedAt ?? null,
+                  trustSource: profile.source,
+                  peerAcked: profile.peerAcked ?? false,
+                  pairingId: profile.pairingId ?? null,
+                  sasFingerprint: profile.sasFingerprint ?? null,
+                };
+                // Local operator surface: show the SAS words for a pending pairing
+                // so the operator can compare them out-of-band against the peer's.
+                if (profile.pairingState === 'pending-verification') {
+                  const pending = trustManager.getPendingPairing(args.fingerprint);
+                  if (pending) {
+                    detail.sasWords = pending.sasWords;
+                    detail.instruction =
+                      'Compare these 12 SAS words IN ORDER with the peer\'s locally-rendered SAS over an ' +
+                      'out-of-band channel. If they match exactly, confirm via the dashboard Threadline ' +
+                      'pairing panel (PIN-gated). If they differ, deny — that is a MITM signal.';
+                  }
+                }
+                return jsonResult({ pairing: detail });
+              }
+              const pairings = trustManager
+                .listProfiles()
+                .filter((p) => p.pairingState !== undefined)
+                .map((p) => ({
+                  peerFp: p.fingerprint ?? null,
+                  peerName: p.agent,
+                  state: p.pairingState,
+                  verifiedAt: p.verifiedAt ?? null,
+                  trustSource: p.source,
+                  peerAcked: p.peerAcked ?? false,
+                }));
+              return jsonResult({ count: pairings.length, pairings, ...(pairings.length === 0 ? { instruction: EMPTY_PAIRING_INSTRUCTION } : {}) });
+            } catch (error) {
+              if (!(error instanceof TrustProfilesUnavailableError)) throw error;
+              return errorResult(UNAVAILABLE_PAIRING_INSTRUCTION);
+            }
           }
 
           case 'verify':
           case 'deny': {
+            if (this.deps.callServerOwnedTrustTool) {
+              return this.deps.callServerOwnedTrustTool('threadline_pair', args);
+            }
+            if (!trustManager) return errorResult(UNAVAILABLE_PAIRING_INSTRUCTION);
             if (!args.fingerprint) {
               return errorResult(`fingerprint is required for ${args.action} action`);
             }

@@ -1,0 +1,21 @@
+{
+  "version": 2,
+  "slug": "paperwork-warn-switch",
+  "sessionId": "unknown",
+  "timestamp": "2026-12-05T08:59:02.774Z",
+  "artifactPath": "upgrades/side-effects/paperwork-warn-switch.md",
+  "artifactSha256": "e46815c68d46bd554ae9b595fd99f9b5bb03cffe6a0200d68b374a6241ee7b97",
+  "coveredFiles": [
+    "docs/specs/paperwork-warn-switch.eli16.md",
+    "scripts/instar-dev-precommit.js",
+    "tests/unit/instar-dev-precommit-sha-error.test.ts",
+    "upgrades/side-effects/paperwork-warn-switch.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Group-review repair inside an off-by-default switch: warn mode runs the later-work marker check over staged specs when no trace spec was read; refuse mode is unchanged; a revert restores the previous hook.",
+  "eli16Path": "docs/specs/paperwork-warn-switch.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/paperwork-warn-switch.md",
+  "secondPass": "not-required",
+  "reviewerConcurred": null
+}

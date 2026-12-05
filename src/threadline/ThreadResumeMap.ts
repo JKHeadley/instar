@@ -527,6 +527,12 @@ export class ThreadResumeMap {
   protected jsonlExists(uuid: string, framework?: string): boolean {
     if (!uuid) return false;
     const known = framework === 'claude-code' || framework === 'codex-cli' || framework === 'gemini-cli';
+    // A thread recorded on any OTHER framework (Antigravity, Pi, Grok) has no
+    // transcript in the Claude, Codex or Gemini layouts, so walking them can only
+    // cost time: the unfiltered walk crosses the whole Codex archive, the cause of
+    // the 2026-10-13 server-loop freeze. Answer "not found" at once. (A per-framework
+    // resume probe for those frameworks is a separate addition.)
+    if (framework && !known) return false;
     if (!known || framework === 'claude-code') {
       // Claude: flat ~/.claude/projects/<encoded-cwd>/<uuid>.jsonl.
       const claudeProjectsDir = path.join(os.homedir(), '.claude', 'projects');

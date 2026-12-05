@@ -36,6 +36,31 @@ const REQUIRED_SECTIONS = [
 let errors = [];
 let warnings = [];
 
+// ── Paperwork mode (scripts/lib/paperwork-mode.mjs) ───────────────────
+// One switch, OFF by default: with INSTAR_PAPERWORK_MODE=warn (or
+// ~/.instar/paperwork-mode containing "warn") the PAPERWORK checks below
+// (sections 1, 2, 3b, 3c, 5) warn and append an owed record instead of
+// refusing. Engineering checks keep refusing either way. Loaded dynamically so
+// a fixture that copies only this gate (without scripts/lib/) still runs in
+// refuse mode — exactly today's behavior.
+let paperworkLib = null;
+try {
+  paperworkLib = await import('./lib/paperwork-mode.mjs');
+} catch {
+  paperworkLib = null;
+}
+const paperworkWarn = paperworkLib !== null && paperworkLib.resolvePaperworkMode() === 'warn';
+if (paperworkWarn) console.log(paperworkLib.paperworkModeBanner());
+
+/** A failed paperwork check: refuse (default) or warn-and-record (warn mode). */
+function paperworkError(check, message) {
+  if (!paperworkWarn) {
+    errors.push(message);
+    return;
+  }
+  paperworkLib.owePaperwork({ hook: 'pre-push', check, message, cwd: ROOT });
+}
+
 // ── 1. Release-note validation (fragment-aware) ───────────────────────
 //
 // Release notes are authored as per-PR FRAGMENTS in upgrades/next/<slug>.md
@@ -74,7 +99,7 @@ const activeGuideLabel = assembledContent !== null
 if (assembleError) {
   // A malformed fragment must fail the push loudly — the same loud failure the
   // publish workflow would hit.
-  errors.push(`Release-note fragments are malformed: ${assembleError}`);
+  paperworkError('release-note-format', `Release-note fragments are malformed: ${assembleError}`);
 } else if (assembledContent !== null) {
   // Run the shared validator (same checks as check-upgrade-guide.js at publish
   // time). This catches the publish-blocker bugs that previously slipped past
@@ -84,16 +109,17 @@ if (assembleError) {
   // runs on main — agents never received the merged code.
   const validatorIssues = validateGuideContent(assembledContent);
   for (const issue of validatorIssues) {
-    errors.push(`${activeGuideLabel}: ${issue}`);
+    paperworkError('release-note-format', `${activeGuideLabel}: ${issue}`);
   }
 } else if (versionedGuideExists) {
   const content = fs.readFileSync(versionedGuidePath, 'utf-8');
   const validatorIssues = validateGuideContent(content);
   for (const issue of validatorIssues) {
-    errors.push(`${version}.md: ${issue}`);
+    paperworkError('release-note-format', `${version}.md: ${issue}`);
   }
 } else {
-  errors.push(
+  paperworkError(
+    'release-note-missing',
     `No upgrade guide found. Create a release-note fragment ` +
     `upgrades/next/<slug>.md (or legacy upgrades/NEXT.md) with sections: ${REQUIRED_SECTIONS.join(', ')}`
   );
@@ -136,7 +162,8 @@ if (latestPublished) {
     (curMaj === pubMaj && curMin < pubMin) ||
     (curMaj === pubMaj && curMin === pubMin && curPatch < pubPatch)
   ) {
-    errors.push(
+    paperworkError(
+      'version-lower',
       `package.json version (${version}) is LOWER than the latest published guide (${latestPublished.str}). ` +
       `Version must be incremented, not decremented.`
     );
@@ -148,25 +175,41 @@ if (latestPublished) {
 // This prevents shipping code changes without regression tests.
 
 try {
-  const { execSync } = await import('node:child_process');
-  // Compute "what this PR changes" against its MERGE TARGET (main), not the
-  // branch's own upstream (@{u}). Using @{u} breaks when a PR is updated by
-  // MERGING main in (the no-force-push path): `@{u}...HEAD` then includes all of
-  // main's already-shipped changes, producing false "src changed without a
-  // release-note fragment" errors (which forced INSTAR_PRE_PUSH_SKIP=1 on merge-
-  // updated PRs). A three-dot diff against main is the PR's TRUE diff in both the
-  // normal-incremental and merge-from-main cases, and never UNDER-reports the
-  // PR's own changes (merge-base of main and HEAD is the branch point).
-  const pickRef = (cands) => {
-    for (const r of cands) {
-      try { execSync(`git rev-parse --verify --quiet ${r}`, { stdio: 'pipe', encoding: 'utf-8' }); return r; }
-      catch { /* ref not present in this clone */ }
-    }
-    return null;
+  const { execFileSync, execSync } = await import('node:child_process');
+  // An update that merges main must examine only the branch's changes. Using
+  // its own @{u} would include the main commits just brought into the branch.
+  const gitArgs = args => execFileSync('git', args, { cwd: ROOT, encoding: 'utf-8', stdio: 'pipe' }).trim();
+  const refSha = ref => {
+    try { return gitArgs(['show-ref', '--verify', '--hash', ref]); }
+    catch { return null; }
   };
-  const remoteBranch = pickRef(['JKHeadley/main', 'origin/main', 'upstream/main', 'main'])
-    || execSync('git rev-parse --abbrev-ref @{u} 2>/dev/null || echo origin/main', { encoding: 'utf-8' }).trim();
-  const changedFiles = execSync(`git diff --name-only ${remoteBranch}...HEAD 2>/dev/null || git diff --name-only HEAD~1 2>/dev/null`, { encoding: 'utf-8' })
+  const mainAliases = ['JKHeadley', 'origin', 'upstream']
+    .map(remote => ({ remote, sha: refSha(`refs/remotes/${remote}/main`) }))
+    .filter(alias => alias.sha);
+  const preferred = mainAliases[0];
+  let mainBase = preferred?.sha ?? refSha('refs/heads/main');
+  if (preferred) {
+    // Multiple aliases can track the same remote at different commits. Use
+    // exact ref lookup and pinned object IDs for both ancestry and the diff.
+    const readUrl = remote => {
+      try { return gitArgs(['remote', 'get-url', remote]); }
+      catch { return ''; }
+    };
+    const selectedUrl = readUrl(preferred.remote);
+    for (const { remote, sha } of mainAliases.slice(1)) {
+      if (!selectedUrl || readUrl(remote) !== selectedUrl) continue;
+      try {
+        gitArgs(['merge-base', '--is-ancestor', mainBase, sha]);
+        mainBase = sha;
+      } catch { /* An older or divergent alias cannot supersede the preferred ref. */ }
+    }
+  }
+  if (!mainBase) {
+    try { mainBase = refSha(gitArgs(['rev-parse', '--symbolic-full-name', '@{u}'])); }
+    catch { /* No upstream. The existing parent diff is the last fallback. */ }
+  }
+  const diffRange = mainBase ? `${mainBase}...HEAD` : 'HEAD~1';
+  const changedFiles = execSync(`git diff --name-only ${diffRange} 2>/dev/null || git diff --name-only HEAD~1 2>/dev/null`, { encoding: 'utf-8' })
     .trim()
     .split('\n')
     .filter(Boolean);
@@ -206,7 +249,7 @@ try {
   // list. A release cut deletes fragments and adds none, so it passes ONLY via
   // the release-cut exemption below.
   const fragmentChanges = execSync(
-    `git diff --name-only --no-renames --diff-filter=AM ${remoteBranch}...HEAD 2>/dev/null || git diff --name-only --no-renames --diff-filter=AM HEAD~1 2>/dev/null`,
+    `git diff --name-only --no-renames --diff-filter=AM ${diffRange} 2>/dev/null || git diff --name-only --no-renames --diff-filter=AM HEAD~1 2>/dev/null`,
     { encoding: 'utf-8' },
   )
     .trim()
@@ -220,13 +263,14 @@ try {
   // (all of which ship behavior but previously slipped this local gate).
   const releaseRelevantChanges = changedFiles.filter(isReleaseRelevant);
   const releaseCut = (releaseRelevantChanges.length > 0 && fragmentChanges.length === 0)
-    ? detectReleaseCut({ cwd: ROOT, baseRef: remoteBranch })
+    ? detectReleaseCut({ cwd: ROOT, baseRef: mainBase ?? 'HEAD~1' })
     : null;
   if (releaseCut && releaseCut.isCut) {
     console.log(`  ✅ Release cut v${releaseCut.version} recognised (only version fields + the versioned guide + consumed fragments) — release-fragment check not applicable.`);
   }
   if (releaseRelevantChanges.length > 0 && fragmentChanges.length === 0 && !(releaseCut && releaseCut.isCut)) {
-    errors.push(
+    paperworkError(
+      'release-note-missing',
       `${releaseRelevantChanges.length} release-relevant file(s) changed but no release-note fragment was added. ` +
       `Without upgrades/next/<slug>.md (or upgrades/NEXT.md), publish.yml SILENTLY SKIPS the ` +
       `release — your change would merge but never ship. Add a fragment describing the change:\n` +
@@ -249,7 +293,8 @@ try {
     catch { return false; }
   });
   if (internalOnlyFragments.length > 0 && srcChanges.length > 0) {
-    errors.push(
+    paperworkError(
+      'internal-only-fragment',
       `Internal-only release fragment(s) accompany ${srcChanges.length} runtime src/ change(s):\n` +
       internalOnlyFragments.slice(0, 5).map(f => `      • ${f} (marked <!-- internal-only -->)`).join('\n') + '\n' +
       `      The internal-only lane (which auto-fills the user-facing release sections) is ONLY for changes ` +
@@ -465,7 +510,8 @@ if (!process.env.CI) {
       }
 
       if (!artifactFound) {
-        errors.push(
+        paperworkError(
+          'side-effects-recency',
           `Your release-note fragment claims a fix/feature but no side-effects review artifact is as recent as it. ` +
           `The newest upgrades/next/ fragment is newer than every file in upgrades/side-effects/, ` +
           `which means the most recently added work has not been reviewed. ` +

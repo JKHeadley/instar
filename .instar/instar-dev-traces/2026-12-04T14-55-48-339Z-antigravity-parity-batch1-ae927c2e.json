@@ -1,0 +1,26 @@
+{
+  "version": 2,
+  "slug": "antigravity-parity-batch1",
+  "sessionId": "unknown",
+  "timestamp": "2026-12-04T14:55:48.339Z",
+  "artifactPath": "upgrades/side-effects/antigravity-parity-batch1.md",
+  "artifactSha256": "1cbcd8de36498c0b02e606c34e5bc3befe7ae286ca0bb75e402a1dd2c10e6832",
+  "coveredFiles": [
+    "scripts/framework-name-ratchet-baseline.json",
+    "src/core/IdentityRenderer.ts",
+    "src/lifeline/TelegramLifeline.ts",
+    "src/monitoring/PresenceProxy.ts",
+    "src/monitoring/frameworkActivitySignals.ts",
+    "src/recommended/aiDoors.ts",
+    "src/recommended/recipes.ts",
+    "src/threadline/ThreadResumeMap.ts",
+    "tests/unit/antigravity-parity-batch1.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Five small Antigravity parity fixes, each local to one call site and covered by a unit test; Claude and Codex paths are unchanged.",
+  "eli16Path": "docs/eli16/antigravity-parity-batch1.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/antigravity-parity-batch1.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

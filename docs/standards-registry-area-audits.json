@@ -12,10 +12,10 @@
       }
     },
     "Interaction": {
-      "lastAuditedAt": "2026-11-27T10:50:00.000Z",
-      "auditRef": "docs/audits/interaction-family-delight-waiting-ask-merge-2026-11-27.json",
-      "auditSha256": "b9008ca1bc0f039c7ffb1d3a8972ef17979d5c98e8e7d4d11712347f3a8750ba",
-      "areaSha256": "7e113954464e9e06b9bcc99ddccb46d3cee4ecfd4c1806c2e6bae40de0417475",
+      "lastAuditedAt": "2026-12-01T00:02:43.000Z",
+      "auditRef": "docs/audits/ratified-security-articles-family-audit-2026-11-30.json",
+      "auditSha256": "47a8be33fbad85bbac442727aeec2c63f5051171b8064ca886e31f43854b3391",
+      "areaSha256": "fab9636a3967c057c04bdc6a76a1f38a3d10dcb5bb4e242c89e1cbd82cb995cb",
       "refResolutionFloor": {
         "enforced": 8,
         "total": 13
@@ -52,10 +52,10 @@
       }
     },
     "The Substrate": {
-      "lastAuditedAt": "2026-11-16T06:30:00.000Z",
-      "auditRef": "docs/audits/trust-journey-amendments-substrate-family-2026-11-15.json",
-      "auditSha256": "d5778801623322a61960dc9a7d33d09fc5a4de819fac46cb402115cd9a4b9de5",
-      "areaSha256": "b32a7f199cb411534aa4734c847be545ac99c2182c6582449822bf7b99ca441a",
+      "lastAuditedAt": "2026-12-01T00:02:43.000Z",
+      "auditRef": "docs/audits/ratified-security-articles-family-audit-2026-11-30.json",
+      "auditSha256": "47a8be33fbad85bbac442727aeec2c63f5051171b8064ca886e31f43854b3391",
+      "areaSha256": "50bc554ee7b4ffbe4e2c61f638983ed603ed5f3cf1b1fbbed928c45875f35756",
       "refResolutionFloor": {
         "enforced": 16,
         "total": 26

@@ -1,0 +1,24 @@
+{
+  "version": 2,
+  "slug": "needs-stale-pairing-finish",
+  "sessionId": "ef05ad1b-111b-4a6b-a054-06528f879741",
+  "timestamp": "2026-12-04T15:43:31.059Z",
+  "artifactPath": "upgrades/side-effects/needs-stale-pairing-finish.md",
+  "artifactSha256": "6c0fa4d03cc3ef048be83ec0db60379474c50390fda7198b36c09613510bd1c5",
+  "coveredFiles": [
+    "dashboard/console/agents-model.js",
+    "dashboard/pairing.js",
+    "docs/specs/needs-stale-pairing-finish.eli16.md",
+    "tests/unit/console-agents.test.ts",
+    "tests/unit/dashboard-pairing-panel.test.ts",
+    "upgrades/next/needs-stale-pairing-finish.md",
+    "upgrades/side-effects/needs-stale-pairing-finish.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Two dashboard presentation filters (finish prompts past the protocol's recipient finish window), no server code, no state, revert fully undoes it",
+  "eli16Path": "docs/specs/needs-stale-pairing-finish.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/needs-stale-pairing-finish.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

@@ -292,7 +292,7 @@ const FROZEN_MAIN: Counts = {
   }
 };
 
-const IDS = new Set(['claude-code', 'codex-cli', 'gemini-cli', 'pi-cli', 'grok-build']);
+const IDS = new Set(['claude-code', 'codex-cli', 'gemini-cli', 'pi-cli', 'grok-build', 'antigravity-cli']);
 function walk(dir: string, out: string[] = []): string[] {
   for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
     const p = path.join(dir, e.name);

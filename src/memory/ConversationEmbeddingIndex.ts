@@ -75,6 +75,11 @@ export const MAX_INDEXED = 200_000;
 // tick ≈ 4.5% of ONE core while backfilling; nothing at all once caught up and idle.
 export const TICK_MS = 10_000;
 export const FIRST_TICK_MS = 60_000;
+/**
+ * Longest wait between ticks while they keep failing (a model that cannot load or download).
+ * On 2026-11-23 the M5 logged 577 failed downloads in 97 minutes at the fixed 10 s cadence.
+ */
+export const FAILURE_BACKOFF_MAX_MS = 10 * 60_000;
 export const MAX_EMBEDS_PER_TICK = 48;
 export const MAX_EMBED_MS_PER_TICK = 600;
 export const HEAD_PAGE = 100;
@@ -305,14 +310,55 @@ export class ConversationEmbeddingFeeder {
     };
   }
 
+  /**
+   * The wait before the next background tick, from what the last one did.
+   * A failed tick doubles the wait from TICK_MS up to FAILURE_BACKOFF_MAX_MS; only a tick that
+   * really ran resets it. A skipped tick (off, no model, busy machine, closed) keeps the current
+   * wait, so a load skip in the middle of a failure run never restarts the 10-second cadence.
+   * Reports go out on the first failure, when the wait reaches the cap, and once on recovery,
+   * never once per failed tick.
+   */
+  noteTickResult(result: { failed: string } | TickOutcome): number {
+    const b = this.backoff;
+    let report: [string, string] | null = null;
+    if ('failed' in result) {
+      b.failures++;
+      const prev = b.delayMs;
+      b.delayMs = Math.min(FAILURE_BACKOFF_MAX_MS, b.failures === 1 ? TICK_MS * 2 : prev * 2);
+      if (b.failures === 1) {
+        report = ['ConversationEmbeddings.tick', result.failed];
+      } else if (b.delayMs === FAILURE_BACKOFF_MAX_MS && prev < FAILURE_BACKOFF_MAX_MS) {
+        report = ['ConversationEmbeddings.tick', `${b.failures} ticks failed in a row; retrying every ${Math.round(FAILURE_BACKOFF_MAX_MS / 60_000)} minutes. Last error: ${result.failed}`];
+      }
+    } else if (result.ran && b.failures > 0) {
+      report = ['ConversationEmbeddings.tick.recovered', `recovered after ${b.failures} failed ticks`];
+      b.failures = 0;
+      b.delayMs = TICK_MS;
+    }
+    const next = b.failures > 0 ? b.delayMs : TICK_MS;
+    // A throwing reporter must never change the wait it was asked to report on.
+    if (report) { try { this.opts.report?.(report[0], report[1]); } catch { /* @silent-fallback-ok — reporting is best-effort; the backoff already moved */ } }
+    return next;
+  }
+
+  /** Consecutive failed ticks and the current wait. Internal state; read by tests. */
+  readonly backoff = { failures: 0, delayMs: TICK_MS };
+  /** Bumped by every start() and stop(), so a tick still running from an earlier start never reschedules. */
+  private generation = 0;
+
   /** Start the background ticks (unref'd: never holds the process open). */
   start(): void {
     if (this.timer) return;
+    const gen = ++this.generation;
     const loop = (delay: number) => {
       this.timer = setTimeout(() => {
-        void this.tick().catch((err) => { // @silent-fallback-ok — reported; the next tick tries again
-          this.opts.report?.('ConversationEmbeddings.tick', err instanceof Error ? err.message : String(err));
-        }).finally(() => { if (this.timer) loop(TICK_MS); });
+        let next = TICK_MS;
+        void this.tick().then(
+          (outcome) => { next = this.noteTickResult(outcome); },
+          (err) => { // @silent-fallback-ok — reported on the first failure and at the cap; the next tick tries again after a growing wait
+            next = this.noteTickResult({ failed: err instanceof Error ? err.message : String(err) });
+          },
+        ).finally(() => { if (this.timer && gen === this.generation) loop(next); });
       }, delay);
       this.timer.unref?.();
     };
@@ -320,6 +366,7 @@ export class ConversationEmbeddingFeeder {
   }
 
   stop(): void {
+    this.generation++;
     if (this.timer) clearTimeout(this.timer);
     this.timer = null;
   }

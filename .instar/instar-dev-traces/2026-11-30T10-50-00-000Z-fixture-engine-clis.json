@@ -1,0 +1,27 @@
+{
+  "version": 2,
+  "slug": "fixture-engine-clis",
+  "timestamp": "2026-11-30T10:50:00.000Z",
+  "artifactPath": "upgrades/side-effects/fixture-engine-clis.md",
+  "artifactSha256": "7de9915704978985140de5e3ce1b8888173d6bd65173b8895e737eb1b0fac8ac",
+  "coveredFiles": [
+    "tests/e2e/conversation-graph-normal-cli-owned-boot.test.ts",
+    "tests/e2e/gemini-cli-alive-lifecycle.test.ts",
+    "tests/e2e/gemini-setup-narrative-lifecycle.test.ts",
+    "tests/e2e/job-launch-lifecycle.test.ts",
+    "tests/e2e/telegram-origin-codex-model-canary.test.ts",
+    "tests/helpers/fixtureEngineClis.ts",
+    "tests/integration/codex-usage-live-canary.test.ts",
+    "tests/integration/pi-framework-real-binary.test.ts",
+    "tests/integration/pi-rpc-adapter-real-binary.test.ts",
+    "tests/integration/projects-api.test.ts",
+    "tests/unit/claude-reviewer-inbound-safety.test.ts",
+    "tests/unit/release-local-steps.test.ts",
+    "upgrades/side-effects/fixture-engine-clis.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Tests only: stand-ins and opt-in gates. No product source, configuration or agent-installed file changes.",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

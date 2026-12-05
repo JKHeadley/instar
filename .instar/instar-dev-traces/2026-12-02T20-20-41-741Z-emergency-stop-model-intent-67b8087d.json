@@ -1,0 +1,33 @@
+{
+  "version": 2,
+  "slug": "emergency-stop-model-intent",
+  "sessionId": "c6006615-fc8f-49d4-83fa-6e725c30f29d",
+  "timestamp": "2026-12-02T20:20:41.741Z",
+  "artifactPath": "upgrades/side-effects/emergency-stop-model-intent.md",
+  "artifactSha256": "6d815dad54eeb42daee44b5bd36ca0986e74d4c5990f469b59d12cfd94a337c4",
+  "specPath": "docs/specs/emergency-stop-model-intent.md",
+  "coveredFiles": [
+    "src/commands/server.ts",
+    "src/core/MessageSentinel.ts",
+    "src/core/emergencyStopJudge.ts",
+    "src/lifeline/MessageQueue.ts",
+    "src/lifeline/TelegramLifeline.ts",
+    "src/messaging/EmergencyStopOutcomeStore.ts",
+    "src/messaging/TelegramAdapter.ts",
+    "src/messaging/shared/emergencyStopUserMessage.ts",
+    "src/monitoring/EmergencyStopDegradationReporter.ts",
+    "src/server/routes.ts"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "Emergency stop acts on a live session and needs independent review of authority and durable local replay.",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "A verified inbound user request authorizes one synchronous stop of its captured session. Retries consult the saved outcome and never call the stop handler. The receipt path does not run a self-triggered loop.",
+    "prNumber": 4206,
+    "component": "TelegramEmergencyStop"
+  }
+}

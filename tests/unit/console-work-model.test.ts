@@ -109,11 +109,11 @@ describe('which buttons each status offers', () => {
     expect(acts(card({ status: 'archived', archives: ['ra1'] }), { inSheet: true })).toEqual(['unarchive', 'redact']);
     expect(acts({ id: 'wc_1', status: 'removed', removed: { note: 'x' } }, { inSheet: true })).toEqual([]);
   });
-  it('a phone-only card (a project app version): no Approve, "Approve this on your phone"; once approved only "Stop this app"', () => {
+  it('a phone-only card (a project app version): no Approve, "In the Instar iPhone app, go to Work, then Waiting on you. Open this card, tap Approve, and confirm with Face ID or passcode"; once approved only "Stop this app"', () => {
     const pending = card({ phoneOnly: true, outward: false });
     expect(cardActions(pending)).toEqual([]);
     expect(cardActions(pending, { inSheet: true })).toEqual([]);
-    expect(phoneOnlyLine(pending)).toBe('Approve this on your phone');
+    expect(phoneOnlyLine(pending)).toBe('In the Instar iPhone app, go to Work, then Waiting on you. Open this card, tap Approve, and confirm with Face ID or passcode');
     const running = card({ phoneOnly: true, status: 'with-agent', approved: true });
     expect(cardActions(running, { inSheet: true })).toEqual([{ action: 'withdraw-approval', label: 'Stop this app', tone: 'quiet' }]);
     expect(phoneOnlyLine(running)).toBeNull();
@@ -123,7 +123,7 @@ describe('which buttons each status offers', () => {
     expect(phoneOnlyLine(card())).toBeNull(); // an ordinary card keeps its Approve
     expect(acts(card())).toContain('approve');
   });
-  it('a stopped app\'s card (appStopped): no buttons, no "Approve this on your phone", and Stop says turning it back on comes later', () => {
+  it('a stopped app\'s card (appStopped): no buttons, no "In the Instar iPhone app, go to Work, then Waiting on you. Open this card, tap Approve, and confirm with Face ID or passcode", and Stop says turning it back on comes later', () => {
     const stopped = card({ phoneOnly: true, appStopped: true, status: 'needs-approval', approved: false, needLine: 'Stopped by you. Turning it back on comes in a later update.' });
     expect(cardActions(stopped, { inSheet: true })).toEqual([]);
     expect(phoneOnlyLine(stopped)).toBeNull();
@@ -386,6 +386,22 @@ describe('the page', () => {
     expect(approve && !approve.disabled).toBe(true);
     for (const t of ['With the agent', 'Waiting on others', 'Done', 'Archived', 'Settings']) expect(main.textContent).toContain(t);
     expect(main.textContent).not.toMatch(/wc_[0-9a-f]{16}/); // no internal ids on screen
+  });
+
+  it('shows the original request as approval provenance in details and history', async () => {
+    const by = { kind: 'person', name: 'Justin', proof: 'their own request' };
+    reads['/work-board'] = ok(board([card({
+      outward: false, approved: true, approvedBy: { source: 'requester-message', by },
+      requestedApproval: { by, at: '2026-11-12T10:00:00Z' },
+    })]));
+    const { renderWork } = await import(path.join(CONSOLE, 'work.js'));
+    const main = mainNode();
+    await renderWork(main, ctx());
+    main.querySelector('.work-open').click();
+    const sheet = document.querySelector('.sheet');
+    expect([...sheet.querySelectorAll('dd')].some((node) => node.textContent === 'Approved by Justin’s original request')).toBe(true);
+    expect([...sheet.querySelectorAll('li')].some((node) => node.textContent.startsWith('Approved by Justin’s original request, '))).toBe(true);
+    expect(sheet.textContent).not.toContain('console PIN');
   });
 
   it('shows the source link in the card sheet without changing its own conversation link', async () => {

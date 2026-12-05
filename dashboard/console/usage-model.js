@@ -16,7 +16,7 @@ export const SERIES_COLORS = {
 export const MAX_SERIES = 6;
 
 export const SPLITS = [{ key: 'model', label: 'By model' }, { key: 'framework', label: 'By engine' }];
-const ENGINE_WORDS = { 'claude-code': 'Claude Code', 'codex-cli': 'Codex', 'gemini-cli': 'Gemini', 'grok-build': 'Grok', 'pi-cli': 'Pi', api: 'Direct API' };
+const ENGINE_WORDS = { 'claude-code': 'Claude Code', 'codex-cli': 'Codex', 'gemini-cli': 'Gemini', 'grok-build': 'Grok', 'pi-cli': 'Pi', 'antigravity-cli': 'Antigravity', api: 'Direct API' };
 const DIM_WORDS = { machine: 'Machine', framework: 'Engine', model: 'Model', topic: 'Conversation', job: 'Job', feature: 'Check', session: 'Session', other: 'Others' };
 
 export function engineWord(f) { return ENGINE_WORDS[f] || (f ? String(f) : 'Unknown'); }

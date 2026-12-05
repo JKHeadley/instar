@@ -117,8 +117,10 @@ describe('app conversation history carries origin on agent rows', () => {
       harness: { value: 'Claude Code', id: 'claude-code', status: 'configured' },
       model: { value: 'claude-opus-5-5', status: 'configured' },
       display: ALL_ON,
+      kind: 'session',
+      line: 'echo · Mac Studio · Claude Code (configured) · claude-opus-5-5 (configured)',
     });
-    expect(rows.find((r) => r.text === 'before this change')!.origin).toMatchObject({ recorded: false, reason: 'not-recorded' });
+    expect(rows.find((r) => r.text === 'before this change')!.origin).toMatchObject({ recorded: false, reason: 'not-recorded', line: '' });
     expect(rows.find((r) => r.text === 'other machine')!.origin).toMatchObject({ recorded: null, reason: 'other-machine' });
     // The agent's display setting rides the rows; recording is unchanged.
     display = { ...ALL_ON, model: false };
@@ -156,6 +158,7 @@ describe('Slack history carries origin on agent rows', () => {
     expect(hist.status).toBe(200);
     const rows = hist.body.messages as Array<{ text: string; role: string; origin?: { recorded: unknown; reason?: string; harness?: unknown } }>;
     expect(rows.find((r) => r.text === 'Reply from the agent')!.origin).toMatchObject({ recorded: true, harness: { value: 'Claude Code', status: 'configured' } });
+    expect((rows.find((r) => r.text === 'Reply from the agent')!.origin as { line?: string }).line).toMatch(/^echo · .*Claude Code \(configured\)/);
     expect(rows.find((r) => r.text === 'An old bot line')!.origin).toMatchObject({ recorded: null, reason: 'not-retained' });
   });
 });
@@ -205,6 +208,7 @@ describe('Telegram history joins the origin store', () => {
     expect(dev.status).toBe(200);
     const rows = dev.body.messages as Array<{ text: string; origin?: { recorded: unknown; reason?: string; harness?: unknown } }>;
     expect(rows.find((r) => r.text === 'agent reply')!.origin).toMatchObject({ recorded: true, harness: { value: 'Codex', id: 'codex-cli', status: 'observed' } });
+    expect((rows.find((r) => r.text === 'agent reply')!.origin as { line?: string }).line).toMatch(/^echo · .*Codex/);
     expect(rows.find((r) => r.text === 'agent reply on another machine')!.origin).toMatchObject({ recorded: null, reason: 'not-found' });
     expect(rows.find((r) => r.text === 'user line')!.origin).toBeUndefined();
     expect(routes.lookups[0]).toEqual({ transport: 'bot-api', chatId: '-100123', messageIds: ['501', '502'] });

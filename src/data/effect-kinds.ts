@@ -53,9 +53,36 @@ export const EFFECT_ENTRIES: readonly EffectEntry[] = [
   },
 ];
 
+/**
+ * Exact full tool names that only read, outside EFFECT_ENTRIES so they enroll no grant route and leave
+ * same-level grant proof unchanged. The registered GitHub connector's commit comparison takes repository,
+ * base and head and returns comparison metadata and per-file stats (Identity and Security ruling, 2026-12-04).
+ * Matched before namespace flattening: other spellings, lookalikes and generic compare/diff verbs keep the
+ * unknown-action path. The external-operation hook template mirrors this list.
+ */
+export const EXACT_READ_TOOL_NAMES: readonly string[] = Object.freeze([
+  'mcp__codex_apps__github__compare_commits',
+  'mcp__codex_apps__github_compare_commits',
+]);
+
+export function isPairedThreadlineSendEnabled(): boolean {
+  return process.env.INSTAR_THREADLINE_PAIRED_SEND_HOTFIX !== '0';
+}
+
+export const POOLED_THREADLINE_SEND_SERVICE = 'threadline-pooled-standing';
+
+export function pairedThreadlineApprovalScope(service: string, operation: string, level: string): string | undefined {
+  if (operation !== 'modify' || !isPairedThreadlineSendEnabled()) return undefined;
+  if (service === POOLED_THREADLINE_SEND_SERVICE && level === 'log') return 'threadline-pooled-standing-risk-v1';
+  if (service === 'threadline' && (level === 'log' || level === 'autonomous')) return 'threadline-verified-existing-thread-v1';
+  return undefined;
+}
+
 export function requiresOwnerProofForSameLevelGrant(service: string, operation: string, level: string): boolean {
-  return (level === 'log' || level === 'autonomous')
-    && EFFECT_ENTRIES.some((entry) => entry.service === service && entry.operation === operation && !entry.floor?.length);
+  if (level !== 'log' && level !== 'autonomous') return false;
+  // Same-level proof follows route availability. Ordinary effect derivation is independent.
+  if (pairedThreadlineApprovalScope(service, operation, level)) return true;
+  return EFFECT_ENTRIES.some((entry) => entry.service === service && entry.operation === operation && !entry.floor?.length);
 }
 
 export function standingGrantRepositories(service: string, operation: string): string[] {
@@ -67,11 +94,13 @@ export function standingGrantRepositories(service: string, operation: string): s
 
 export function trustGrantProofSubject(service: string, operation: string, level: string) {
   const repositories = standingGrantRepositories(service, operation);
+  const approvalScope = pairedThreadlineApprovalScope(service, operation, level);
   return {
     kind: 'trust-grant',
     service,
     operation,
     level,
+    ...(approvalScope ? { approvalScope } : {}),
     ...(repositories.length && requiresOwnerProofForSameLevelGrant(service, operation, level) ? { repositories } : {}),
   };
 }
@@ -184,7 +213,7 @@ export function deriveEffect(toolName: string, toolInput: unknown): DerivedEffec
   // Preserve existing grant keys for mutations outside the explicit table.
   const rules = verbRules(parts.slice(2).join('__'), !!entry);
   const signIn = isSignIn(service, action, input);
-  const operation: EffectOperation = signIn ? 'sign-in' : (entry?.operation ?? rules.operation);
+  const operation: EffectOperation = signIn ? 'sign-in' : EXACT_READ_TOOL_NAMES.includes(toolName) ? 'read' : (entry?.operation ?? rules.operation);
   const reversibility = entry?.reversibility ?? rules.reversibility;
   let audience: DerivedEffect['audience'] = 'unknown';
   if (entry?.selfOnly || signIn) audience = 'self';

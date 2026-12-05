@@ -6,12 +6,13 @@
  * bounds, the sweep cursor, skips for load / off / no model, coverage), and the local search
  * (visibility, ref restriction, a held app message, a gone message forgotten, the similarity floor).
  */
-import { describe, it, expect, afterAll } from 'vitest';
+import { describe, it, expect, afterAll, vi } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {
   ConversationEmbeddingFeeder, ConversationEmbeddingIndex, MIN_WORDS, textHash, wordCount,
+  TICK_MS, FIRST_TICK_MS, FAILURE_BACKOFF_MAX_MS,
   type IndexSource, type SourceItem,
 } from '../../src/memory/ConversationEmbeddingIndex.js';
 import { EmbeddingProvider } from '../../src/memory/EmbeddingProvider.js';
@@ -202,6 +203,117 @@ describe('the feeder', () => {
     expect(f.coverage()).toBe(0.25);
     src.total = () => null;
     expect(f.coverage()).toBeNull();
+  });
+});
+
+describe('the feeder after failed ticks (bounded backoff)', () => {
+  const long = 'the rocket launch happened this morning and everyone watched it from the roof';
+  const failing = (fails: { left: number }) => ({
+    dimensions: 384,
+    embed: async (t: string) => { if (fails.left > 0) { fails.left--; throw new Error('model download failed'); } return fakeVector(t); },
+  });
+  const mk = (embedder: unknown, reports: string[], busy = () => false) => {
+    const { index } = freshIndex();
+    const src = memSource('telegram', [item('telegram:1', '1', long)]);
+    const f = new ConversationEmbeddingFeeder({ index, sources: () => [src], embedder: () => embedder as never, enabled: () => true, busy, report: (what, detail) => reports.push(`${what}: ${detail}`) });
+    return { f, src };
+  };
+
+  it('a cold failure (first tick fails) waits longer and reports once', () => {
+    const reports: string[] = [];
+    const { f } = mk(null, reports);
+    expect(f.noteTickResult({ failed: 'model download failed' })).toBe(TICK_MS * 2);
+    expect(reports).toHaveLength(1);
+    expect(reports[0]).toContain('model download failed');
+  });
+
+  it('repeated failures double the wait up to the cap, with one more report at the cap and none after', () => {
+    const reports: string[] = [];
+    const { f } = mk(null, reports);
+    const waits: number[] = [];
+    for (let i = 0; i < 40; i++) waits.push(f.noteTickResult({ failed: 'model download failed' }));
+    for (let i = 1; i < waits.length; i++) expect(waits[i]).toBeGreaterThanOrEqual(waits[i - 1]);
+    expect(Math.max(...waits)).toBe(FAILURE_BACKOFF_MAX_MS);
+    expect(waits[waits.length - 1]).toBe(FAILURE_BACKOFF_MAX_MS);
+    expect(reports).toHaveLength(2);
+    expect(reports[1]).toContain('failed in a row');
+  });
+
+  it('a skipped tick (load, no model, off) keeps the backoff; only a tick that ran resets it', () => {
+    const reports: string[] = [];
+    const { f } = mk(null, reports);
+    f.noteTickResult({ failed: 'x' });
+    const held = f.noteTickResult({ failed: 'x' });
+    for (const reason of ['load', 'no-model', 'off', 'closed', 'busy-tick'] as const) {
+      expect(f.noteTickResult({ ran: false, reason })).toBe(held);
+    }
+    expect(f.backoff.failures).toBe(2);
+    expect(f.noteTickResult({ ran: true, embedded: 1, looked: 1, embedMs: 1, budget: false })).toBe(TICK_MS);
+    expect(f.backoff.failures).toBe(0);
+    expect(reports.filter((r) => r.includes('recovered'))).toHaveLength(1);
+    // A later success with no failure run does not report again.
+    f.noteTickResult({ ran: true, embedded: 0, looked: 0, embedMs: 0, budget: false });
+    expect(reports.filter((r) => r.includes('recovered'))).toHaveLength(1);
+  });
+
+  it('the background loop backs off after real failed ticks and recovers to the normal cadence', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      const reports: string[] = [];
+      const fails = { left: 3 };
+      const { f, src } = mk(failing(fails), reports);
+      f.start();
+      await vi.advanceTimersByTimeAsync(FIRST_TICK_MS);          // tick 1 fails → wait 20 s
+      expect(f.backoff).toEqual({ failures: 1, delayMs: TICK_MS * 2 });
+      await vi.advanceTimersByTimeAsync(TICK_MS);                // a 10 s cadence would tick here; backoff does not
+      expect(f.backoff.failures).toBe(1);
+      await vi.advanceTimersByTimeAsync(TICK_MS);                // tick 2 fails → 40 s
+      await vi.advanceTimersByTimeAsync(TICK_MS * 4);            // tick 3 fails → 80 s
+      expect(f.backoff).toEqual({ failures: 3, delayMs: TICK_MS * 8 });
+      src.items.push(item('telegram:1', '2', long + ' again'));
+      await vi.advanceTimersByTimeAsync(TICK_MS * 8);            // tick 4 succeeds → back to 10 s
+      await vi.waitFor(() => expect(f.backoff.failures).toBe(0));
+      expect(f.backoff).toEqual({ failures: 0, delayMs: TICK_MS });
+      expect(reports.filter((r) => r.startsWith('ConversationEmbeddings.tick:'))).toHaveLength(1);
+      expect(reports.filter((r) => r.includes('recovered after 3 failed ticks'))).toHaveLength(1);
+      // Back on the normal cadence: the next tick fires 10 s later.
+      const ticks = f.status.ticks;
+      await vi.advanceTimersByTimeAsync(TICK_MS);
+      await vi.waitFor(() => expect(f.status.ticks).toBe(ticks + 1));
+      f.stop();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
+describe('the feeder restart while a tick runs', () => {
+  it('a stop() then start() during a running tick leaves one timer chain, and a throwing reporter does not break the loop', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      const { index } = freshIndex();
+      let release: () => void = () => {};
+      let calls = 0;
+      const embedder = { dimensions: 384, embed: async (t: string) => { calls++; if (calls === 1) await new Promise<void>((r) => { release = r; }); return fakeVector(t); } };
+      const words = 'one two three four five six seven eight';
+      const src = memSource('telegram', Array.from({ length: 200 }, (_, i) => item('telegram:1', String(i), `${words} ${i}`)));
+      const f = new ConversationEmbeddingFeeder({ index, sources: () => [src], embedder: () => embedder, enabled: () => true, busy: () => false, report: () => { throw new Error('reporter down'); }, limits: { maxEmbeds: 1 } });
+      f.start();
+      await vi.advanceTimersByTimeAsync(FIRST_TICK_MS);   // tick 1 starts and blocks inside embed
+      f.stop(); f.start();                               // restart while it runs
+      release();
+      await vi.waitFor(() => expect(f.status.ticks).toBe(1));
+      await vi.advanceTimersByTimeAsync(FIRST_TICK_MS);   // the new chain's first tick only
+      await vi.waitFor(() => expect(f.status.ticks).toBe(2));
+      await vi.advanceTimersByTimeAsync(TICK_MS);         // one chain ⇒ exactly one more tick
+      await vi.waitFor(() => expect(f.status.ticks).toBe(3));
+      await vi.advanceTimersByTimeAsync(TICK_MS / 2);
+      expect(f.status.ticks).toBe(3);
+      expect(f.noteTickResult({ failed: 'x' })).toBe(TICK_MS * 2); // reporter throws; the wait still moves
+      f.stop();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 

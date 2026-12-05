@@ -89,11 +89,16 @@ export function publishAsDocument(d: ReadablePageDeps, title: string, markdown: 
       // back to the owner's own; with onlyPreferred the caller gets null and links nothing.
       if (!(err instanceof DocError)) throw err;
       if (opts.onlyPreferred) return null;
-      out = tryIn(owner);
+      try { out = tryIn(owner); } catch (e2) { if (e2 instanceof DocError) return null; throw e2; }
     }
   } else {
     if (opts.onlyPreferred && preferred !== owner) return null;
-    out = tryIn(owner);
+    try { out = tryIn(owner); } catch (err) {
+      // The owner's own conversation can be refused too (its audience unreadable right now, CMT-2752):
+      // the caller then makes a private page as before instead of failing.
+      if (err instanceof DocError) return null;
+      throw err;
+    }
   }
   return { id: out.id, url: `${origin}/docs/${out.id}`, primary: out.primary };
 }

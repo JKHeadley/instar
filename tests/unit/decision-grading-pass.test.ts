@@ -230,15 +230,25 @@ describe('runDecisionGradingPass — hog-sustained-right window-close grading', 
     const ledger = new FeatureMetricsLedger({ dbPath: ':memory:' });
     installLiveRecorder(ledger);
     const store = makeStore();
+    // CPU time, not wall time: the regression this guards is a full scan per empty pass, which
+    // costs CPU whatever the machine is doing. Wall time on a busy verifier (main 70780484,
+    // 2026-11-28: 564 ms against a 500 ms cap with 14 test processes on the Studio) measures the
+    // neighbours, not this code. A wide wall-clock backstop remains for a pass that blocks on I/O.
+    // process.cpuUsage is process-wide: correct under vitest's default `forks` pool (one file per
+    // process); a move to the `threads` pool would make it count sibling files and needs revisiting.
     const started = process.hrtime.bigint();
+    const cpuStart = process.cpuUsage();
     for (let i = 0; i < 50; i++) {
       runDecisionGradingPass({
         ledger, hogStore: store, annotate: annotateDecisionOutcome,
         maxDecisionsPerPass: 200, evidenceWindowMs: WINDOW, now: () => T0 + WINDOW + 1000,
       });
     }
+    const cpu = process.cpuUsage(cpuStart);
+    const cpuMs = (cpu.user + cpu.system) / 1000;
     const elapsedMs = Number(process.hrtime.bigint() - started) / 1e6;
-    expect(elapsedMs).toBeLessThan(500); // 50 empty passes stay well under a wall-clock ceiling
+    expect(cpuMs, `50 empty passes used ${cpuMs.toFixed(0)} ms of CPU; an empty pass must not scan`).toBeLessThan(500);
+    expect(elapsedMs, `50 empty passes took ${elapsedMs.toFixed(0)} ms of wall time`).toBeLessThan(5_000);
     ledger.close();
   });
 });

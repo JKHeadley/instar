@@ -1,0 +1,108 @@
+{
+  "ts": "2026-11-30T16:19:32.821Z",
+  "slug": "reflection-trigger-activity-digest",
+  "headCommit": "6f631bfb1a0a96203ebf9399a6c721b2db1df5a6",
+  "suggestedTier": 1,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 2,
+  "loc": 32,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/init.ts",
+      "src/scaffold/templates/jobs/instar/reflection-trigger.md"
+    ],
+    "addedLines": 26,
+    "deletedLines": 6
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Classifier: suggestedTier 1, 32 changed lines across 2 in-scope files, riskFloor 1 with no reasons. Replaces jq with python3 in a job body.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-11-30T16-17-36-164Z-reflection-trigger-activity-digest-05ef34b2.json",
+      "hash": "2c40130e49855756e58c7dc8c4df25456679b5c4",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/reflection-trigger-activity-digest.md",
+      "hash": "e84e68c943120136654144f28c7c0ec3e1d0662b",
+      "stagedHash": "e84e68c943120136654144f28c7c0ec3e1d0662b"
+    },
+    "spec": null,
+    "template": "a33b7e354c2b936bb350305efddc4de1f6e1d658",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 51
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 293
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 149
+      },
+      "4. Signal vs authority compliance": {
+        "present": true,
+        "chars": 108
+      },
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 62
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 267
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 333
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 97
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 126
+      },
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 37
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 41
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 84
+      }
+    },
+    "secondPassStatus": "not-required",
+    "perFileLines": [
+      {
+        "path": "src/commands/init.ts",
+        "added": 13,
+        "deleted": 3,
+        "baseBlob": "1701dce49ffd8d5f0cba0dce0e47af8a44b85eea",
+        "stagedBlob": "6dd474d8820d3a6f2c75dfa4bf1185d0a0a83b07"
+      },
+      {
+        "path": "src/scaffold/templates/jobs/instar/reflection-trigger.md",
+        "added": 13,
+        "deleted": 3,
+        "baseBlob": "0710007da768dc92082752cae4aaffbd932317dc",
+        "stagedBlob": "5ffe0a3947e32cdaa149aff964eaf537e630d300"
+      }
+    ]
+  }
+}

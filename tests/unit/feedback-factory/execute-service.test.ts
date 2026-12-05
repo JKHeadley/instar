@@ -34,6 +34,31 @@ async function toPrOpen(id = 'c1') {
 }
 
 describe('availability and refusal', () => {
+  it('asks only for a live approval decision backed by affirmative evidence', async () => {
+    h = await createExecHarness({ config: { maxStartsPerDay: 1, dryRun: false } });
+    h.identity.profileAccounts = [{ service: 'github', identity: 'Owner', vaultRefs: [] }];
+    expect((await h.exec.refreshAvailability()).reason).toBe('approver-not-independent');
+    expect(h.exec.summary().needsApproverAcceptance).toBe(true);
+    expect(h.exec.actionItems().some((item) => item.metaKey.startsWith('action_list:exec:approver:'))).toBe(true);
+
+    h.cfg.maxStartsPerDay = 0;
+    expect(h.exec.summary().needsApproverAcceptance).toBe(false);
+    h.cfg.maxStartsPerDay = 1;
+    h.cfg.dryRun = true;
+    expect(h.exec.summary().needsApproverAcceptance).toBe(false);
+    h.cfg.dryRun = false;
+
+    h.exec.setApproverAcceptance('Owner', ['browser-profile-account'], 'dashboard-pin:existing');
+    expect((await h.exec.refreshAvailability()).reason).toBe('ok');
+    const acceptance = h.exec.summary().approverAcceptance;
+    h.repo.viewer = null;
+    expect((await h.exec.refreshAvailability()).reason).toBe('approver-not-independent');
+    h.repo.viewer = 'Publisher';
+    expect((await h.exec.refreshAvailability()).reason).toBe('approver-not-independent');
+    expect(h.exec.summary()).toMatchObject({ needsApproverAcceptance: false, approverAcceptance: acceptance });
+    expect(h.exec.actionItems().some((item) => item.metaKey.startsWith('action_list:exec:approver:'))).toBe(false);
+  });
+
   it('refuses to run when the agent itself could act as the approver; a PIN-bound acceptance lets it run', async () => {
     h = await createExecHarness();
     h.repo.viewer = 'owner'; // the agent's own GitHub login IS the repository owner (case-insensitive)
@@ -476,6 +501,9 @@ describe('verification and publication', () => {
     expect(pr.labels).toContain('hold');
     expect(pr.body).toMatch(/## ELI16/);
     expect(pr.body).toMatch(/## UX Impact/);
+    // fix-classification §9: the service renders the honest class line, once, outside the notes fence.
+    expect(pr.body).toMatch(/^Change class: correction — corrects: initiative:\S+ — surface: \S/m);
+    expect(pr.body.match(/^Change class:/gm)).toHaveLength(1);
     // Base check ran in the throwaway base clone with only the tests/ change copied in.
     const baseRun = h.runs.find((r) => /-base$/.test(r.cwd));
     expect(baseRun?.command).toMatch(/vitest run --no-cache --config 'vitest\.config\.ts' 'tests\/fix.test.ts' -t 'fixes it'/);
@@ -483,7 +511,14 @@ describe('verification and publication', () => {
     // Clones are removed after publication.
     expect(fs.existsSync(row.workspace!)).toBe(false);
     expect(fs.existsSync(row.publishClone!)).toBe(false);
-    expect(h.exec.executionStateFor(initiativeId)).toEqual({ state: 'pr-open', prLink: 'https://github.com/owner/repo/pull/100' });
+    expect(h.exec.executionStateFor(initiativeId)).toEqual({ state: 'pr-open', prLink: 'https://github.com/owner/repo/pull/100', reviewFailed: false });
+    // After a restart (no availability check yet) the link comes from the source repository's origin
+    // remote, read synchronously on the queue request the first time: null only until that read answers, never until the next tick.
+    (h.exec as unknown as { availability: unknown }).availability = null;
+    expect(h.exec.executionStateFor(initiativeId).prLink).toBeNull();
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(h.exec.executionStateFor(initiativeId)).toEqual({ state: 'pr-open', prLink: 'https://github.com/owner/repo/pull/100', reviewFailed: false });
+    expect(h.service.queue().find((i) => i.initiativeId === initiativeId)).toMatchObject({ executionState: 'pr-open', prLink: 'https://github.com/owner/repo/pull/100', reviewFailed: false });
   });
 
   it('a test that passes at base fails the check (the fix proved nothing)', async () => {
@@ -2228,6 +2263,14 @@ describe('focused review round regressions', () => {
     for (const r of verify) {
       expect(r.settings.filesystem.allowWrite).toContain(r.cwd);
       for (const other of clones.filter((c) => c !== r.cwd)) expect(r.settings.filesystem.allowWrite).not.toContain(other);
+      // `vitest related` always runs the real embedding-model setup, which reads the pinned model cache
+      // under the read-denied home (2026-11-29: every related gate died in setup with "no tests").
+      // Each check run names the cache, may read it, and may never write it.
+      const cache = r.env.INSTAR_TEST_EMBEDDING_CACHE;
+      expect(cache && path.isAbsolute(cache)).toBe(true);
+      expect(r.settings.filesystem.allowRead).toContain(cache);
+      expect(r.settings.filesystem.denyWrite).toContain(cache);
+      expect(r.settings.filesystem.allowWrite).not.toContain(cache);
     }
   });
 

@@ -92,6 +92,8 @@ interface PersistedState {
   /** Groups set at update time on a one-person agent; a growing member count removes the entry. */
   confirmedPrivateGroups: string[];
   groupBaselines: Record<string, number>;
+  /** Configured private Telegram groups with a later count above one. */
+  privateGroupReaderConflicts: string[];
   /**
    * Set once, at the first boot of this version. On an agent showing no second
    * person, every id it already had counts as one operator. Most existing agents
@@ -115,7 +117,7 @@ interface PersistedState {
   tokens: Record<string, SessionTokenRecord>;
 }
 
-const emptyState = (): PersistedState => ({ multiPerson: false, observedSenders: [], confirmedPrivateGroups: [], groupBaselines: {}, baselineDone: false, pendingSenders: [], baselineSingle: false, operatorKeys: [], flipHandled: false, reviewedGroups: [], places: {}, lastAudience: {}, tokens: {} });
+const emptyState = (): PersistedState => ({ multiPerson: false, observedSenders: [], confirmedPrivateGroups: [], groupBaselines: {}, privateGroupReaderConflicts: [], baselineDone: false, pendingSenders: [], baselineSingle: false, operatorKeys: [], flipHandled: false, reviewedGroups: [], places: {}, lastAudience: {}, tokens: {} });
 const hashToken = (t: string) => createHash('sha256').update(t).digest('hex');
 export const audienceKey = (a: MemoryAudience): string => {
   switch (a.kind) {
@@ -384,7 +386,33 @@ export class MemoryPrivacy {
     this.save();
   }
 
+  telegramOwnerPersonId(verifiedTelegramId: number | null): string | null {
+    if (verifiedTelegramId === null) return null;
+    const owner = this.ownerUserId();
+    if (owner === OPERATOR_PERSON_ID) {
+      return this.deps.reachable().telegramOwnerId === verifiedTelegramId ? owner : null;
+    }
+    return owner && this.deps.users().some(user => user.id === owner && user.telegramUserId === verifiedTelegramId)
+      ? owner : null;
+  }
+
+  isConfiguredPrivateGroup(placeKey: string): boolean {
+    return placeKey.startsWith('telegram:') && this.deps.config().privateGroups?.includes(placeKey) === true;
+  }
+
+  /** A failed later count cannot erase a known conflict or silently restore access. */
+  recordPrivateGroupReaderCount(placeKey: string, count: number | null): boolean {
+    if (!this.isConfiguredPrivateGroup(placeKey) || count === null || !Number.isSafeInteger(count) || count < 1) return false;
+    const conflicted = this.state.privateGroupReaderConflicts.includes(placeKey);
+    if ((count > 1) === conflicted) return false;
+    if (count > 1) this.state.privateGroupReaderConflicts.push(placeKey);
+    else this.state.privateGroupReaderConflicts = this.state.privateGroupReaderConflicts.filter(key => key !== placeKey);
+    this.save();
+    return true;
+  }
+
   private soleReader(placeKey: string): string | null {
+    if (this.isConfiguredPrivateGroup(placeKey) && this.state.privateGroupReaderConflicts.includes(placeKey)) return null;
     if (this.deps.config().privateGroups?.includes(placeKey) || this.state.confirmedPrivateGroups.includes(placeKey)) {
       return this.ownerUserId() ?? 'sole-reader';
     }

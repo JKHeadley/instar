@@ -1,0 +1,4 @@
+---
+title: Feedback fixes waiting for approval
+---
+A feedback fix counts as waiting for the owner's GitHub approval only when its pull request is open, it has a GitHub link, and its independent review did not fail. Read the queue with `curl -H "Authorization: Bearer $AUTH" http://localhost:{{port}}/feedback-factory/triage/queue`: an item with `executionState` `pr-open` or `spec-pr-open` and `reviewFailed: true` failed its review at its current head; the fix worker will close and rework it after its grace period, so the owner is not asked to approve it. An open fix whose `prLink` is still null has a link that is not known yet (the fix worker reads its repository's name again after a restart). Say you could not check it, never that nothing is waiting. The Needs-you list does the same: `GET /needs` then names "the feedback queue" in `couldNotCheck`.

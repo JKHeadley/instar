@@ -13,6 +13,7 @@ import {syncNativeLeaseFile} from './NativeLeaseDurability.js';
  * authoredUnderEpoch) so the lease commit passes peers' registryReplayGuard.
  */
 
+import { classifyLeaseWireError, type LeaseWireErrorClass } from './leaseWireErrorClass.js';
 import type { LeaseStore } from './LeaseCoordinator.js';
 import type { LeaseRecord, MachineRegistry } from './types.js';
 
@@ -93,9 +94,18 @@ export class GitLeaseStore implements LeaseStore {
   syncDown(): void {
     try {
       this.d.pullRebase();
-    } catch {
+      this.gitHealth.lastOkAt = (this.d.now ?? Date.now)();
+    } catch (err) {
       // @silent-fallback-ok — best-effort prime; the CAS in casWrite still pulls.
+      this.gitHealth.lastErrorClass = classifyLeaseWireError(err instanceof Error ? err.message : String(err));
     }
+  }
+
+  /** lease-lapse-deferred-role-restart §2.3 — git medium health for the lapse attribution record (enumerated, no raw text). */
+  private readonly gitHealth: { lastOkAt: number | null; lastErrorClass: LeaseWireErrorClass | null } = { lastOkAt: null, lastErrorClass: null };
+
+  mediumHealth(): { medium: 'git'; lastOkAt: number | null; lastErrorClass: LeaseWireErrorClass | null } {
+    return { medium: 'git', ...this.gitHealth };
   }
 
   casWrite(candidate: LeaseRecord): { ok: boolean; observed: { lease: LeaseRecord | null; epoch: number } } {
@@ -126,6 +136,7 @@ export class GitLeaseStore implements LeaseStore {
       [this.d.registryAbsPath],
     );
     if (pushed) {
+      this.gitHealth.lastOkAt = (this.d.now ?? Date.now)();
       this.log(`lease epoch ${candidate.epoch} committed + pushed`);
       return { ok: true, observed: { lease: candidate, epoch: candidate.epoch } };
     }

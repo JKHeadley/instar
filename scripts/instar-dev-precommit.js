@@ -48,6 +48,28 @@ import { checkOpenPrOverlap } from './lib/open-pr-overlap.mjs';
 import { traceIsComplete, traceMissingCoverage, artifactSha256, MIN_ARTIFACT_CHARS as SHARED_MIN_ARTIFACT_CHARS } from './lib/instar-dev-trace.mjs';
 import { buildJudgmentBlockSafe, gitIo, headCommitOf } from './lib/judgment-context.mjs';
 import { isInstarDevInScope } from './lib/instar-dev-scope.mjs';
+import { resolvePaperworkMode, paperworkModeBanner, owePaperwork } from './lib/paperwork-mode.mjs';
+
+// Paperwork mode (scripts/lib/paperwork-mode.mjs). OFF by default. With
+// INSTAR_PAPERWORK_MODE=warn (or ~/.instar/paperwork-mode containing "warn")
+// the /instar-dev trace gate (trace freshness / coverage / artifact exists /
+// sha / length, and the Tier-1 ELI16 + side-effects artifact) and the Tier-2
+// spec stamps (spec present, converged, approved, related-work stamp, report
+// backing, ELI16 overview, parent-principle) WARN and append an owed record
+// instead of refusing. Every other refusal in this file is unchanged.
+const PAPERWORK_WARN = resolvePaperworkMode() === 'warn';
+if (PAPERWORK_WARN) console.error(paperworkModeBanner());
+const paperworkOwed = [];
+
+/**
+ * A failed paperwork check. Refuse mode: exactly blockCommit (exits). Warn
+ * mode: print + record, then RETURN so the caller can skip what depended on it.
+ */
+function paperworkBlock(check, files, reason) {
+  if (!PAPERWORK_WARN) blockCommit(files, reason);
+  owePaperwork({ hook: 'pre-commit', check, message: reason, cwd: ROOT, log: (line) => console.error(line) });
+  if (!paperworkOwed.includes(check)) paperworkOwed.push(check);
+}
 
 // Report-Backed Converging Audit (docs/specs/CONVERGING-AUDIT-DEFAULT.md, Part B).
 // The precommit reads NO config file and runs pre-compile, so it cannot import
@@ -316,7 +338,10 @@ const inScope = isInstarDevInScope;
 const inScopeFiles = [...new Set([...staged, ...scopeOnlyPaths])].filter(inScope);
 
 if (inScopeFiles.length === 0) {
-  // Pure docs / release notes / config — pass through.
+  // Pure docs / release notes / config — pass through. Say so explicitly: owners'
+  // own commit scripts otherwise guess that a decision record must exist, and
+  // stop after a passing commit (two lost turns on 4 Dec 2026, #4244 and #4230).
+  console.error('[instar-dev-precommit] decision record: none (out of scope: no staged file the instar-dev gate reviews)');
   process.exit(0);
 }
 
@@ -419,25 +444,27 @@ let addedDiffText = '';
 
 // ─── Step 4: find a fresh trace ──────────────────────────────────────────
 
+let traceEntries = [];
 if (!fs.existsSync(TRACES_DIR)) {
-  blockCommit(inScopeFiles, 'No trace directory found. Run the /instar-dev skill to produce a trace before committing.');
-}
+  paperworkBlock('instar-dev-trace', inScopeFiles, 'No trace directory found. Run the /instar-dev skill to produce a trace before committing.');
+} else {
+  traceEntries = fs
+    .readdirSync(TRACES_DIR)
+    .filter((f) => f.endsWith('.json'))
+    .map((f) => ({
+      file: path.join(TRACES_DIR, f),
+      mtime: fs.statSync(path.join(TRACES_DIR, f)).mtimeMs,
+    }))
+    .filter((e) => Date.now() - e.mtime < WINDOW_MS)
+    .sort((a, b) => b.mtime - a.mtime);
 
-const traceEntries = fs
-  .readdirSync(TRACES_DIR)
-  .filter((f) => f.endsWith('.json'))
-  .map((f) => ({
-    file: path.join(TRACES_DIR, f),
-    mtime: fs.statSync(path.join(TRACES_DIR, f)).mtimeMs,
-  }))
-  .filter((e) => Date.now() - e.mtime < WINDOW_MS)
-  .sort((a, b) => b.mtime - a.mtime);
-
-if (traceEntries.length === 0) {
-  blockCommit(
-    inScopeFiles,
-    'No fresh trace found (< 60 min old) in .instar/instar-dev-traces/. Run the /instar-dev skill to produce one.',
-  );
+  if (traceEntries.length === 0) {
+    paperworkBlock(
+      'instar-dev-trace',
+      inScopeFiles,
+      'No fresh trace found (< 60 min old) in .instar/instar-dev-traces/. Run the /instar-dev skill to produce one.',
+    );
+  }
 }
 
 // ─── Step 4.5: read the agent's DECLARED tier + branch ───────────────────
@@ -472,8 +499,9 @@ for (const entry of traceEntries) {
     // eligible to provide identity/tier metadata for this staged change.
   }
 }
-if (!freshestTrace || !freshestTraceEntry) {
-  blockCommit(
+if ((!freshestTrace || !freshestTraceEntry) && !paperworkOwed.includes('instar-dev-trace')) {
+  paperworkBlock(
+    'instar-dev-trace',
     inScopeFiles,
     'No fresh complete trace covers this staged change, deleted and renamed-away paths included. Run the /instar-dev skill for the files being committed.',
   );
@@ -612,12 +640,66 @@ if (belowFloor) {
   console.error('');
 }
 
+// ─── Untracked later-work marker detector (Step 7 below enforces it) ───
+const DEFERRAL_PATTERNS = [
+  { regex: /\bdeferred?\b/gi, requireUnnegated: true },
+  { regex: /\bdeferrals?\b/gi, requireUnnegated: true },
+  { regex: /\bout of scope today\b/gi, requireUnnegated: false },
+  { regex: /\bout of scope for now\b/gi, requireUnnegated: false },
+  { regex: /\bnot in this pr\b/gi, requireUnnegated: false },
+  { regex: /\bpreemptive fix\b/gi, requireUnnegated: false },
+  // Match standalone "follow-up" / "follow-ups" / "followups" mentions.
+  // Reviewer broadened from the prior narrow "(?!\s+(?:are\s+)?tracked)"
+  // exclusion — that only handled "follow-ups tracked" / "follow-ups are
+  // tracked" and false-positived on natural variants. We now require the
+  // 200-char tracker-marker check to do the work uniformly.
+  { regex: /\bfollow[- ]?ups?\b/gi, requireUnnegated: false },
+];
+const TRACKED_NEAR_HIT_CHARS = 200;
+const TRACKED_MARKER = /<!--\s*tracked:\s*[A-Za-z0-9._/-]+\s*-->/;
+const NEGATION_BEFORE = /(?:\b(?:no|non-?|un)[- ]?)$/i;
+
+function findOrphanDeferrals(content) {
+  const orphans = [];
+  for (const { regex, requireUnnegated } of DEFERRAL_PATTERNS) {
+    regex.lastIndex = 0;
+    let m;
+    while ((m = regex.exec(content)) !== null) {
+      const start = m.index;
+      if (isKnownInlineCodeEnumReference(content, start, start + m[0].length)) continue;
+      if (requireUnnegated) {
+        // Look at up to 8 chars immediately before the match. Treat
+        // matches preceded by "no ", "non-", "non ", "un" as legitimate
+        // negations (false-positive guard for "no deferrals", "non-
+        // deferred", "undeferred").
+        const before = content.slice(Math.max(0, start - 8), start);
+        if (NEGATION_BEFORE.test(before)) continue;
+      }
+      const end = Math.min(content.length, start + m[0].length + TRACKED_NEAR_HIT_CHARS);
+      const slice = content.slice(start, end);
+      if (TRACKED_MARKER.test(slice)) continue;
+      // Compute line number for the operator's diagnostic.
+      const beforeAll = content.slice(0, start);
+      const lineNo = (beforeAll.match(/\n/g) || []).length + 1;
+      orphans.push({ pattern: regex.source, match: m[0], lineNo });
+      if (orphans.length >= 16) return orphans; // cap noise (was 8; widened patterns may trip more)
+    }
+  }
+  return orphans;
+}
+
 // ─── Step 4.6: Tier-1 lite path ──────────────────────────────────────────
 // When the agent declared Tier 1, the requirement set is intentionally lighter:
 // a staged ELI16 (the "request" ELI16) + a staged side-effects artifact
 // (sha-matched if the trace records a sha) — and NO converged/approved spec.
 // (The tests/lint requirement from the spec lives in the pre-PUSH gate, not
 // here: this pre-COMMIT hook checks ARTIFACTS only.)
+if (!freshestTrace || !freshestTraceEntry) {
+  // Reached only in paperwork warn mode (refuse mode exited above): the trace
+  // itself is owed, so the checks that read it have no subject. Run what does
+  // not need a trace, then pass.
+  finishWithoutTrace();
+}
 if (decision.requirementSet === 'tier1-lite') {
   enforceTier1(freshestTrace, freshestTraceEntry.file);
   // enforceTier1 either passes through (process.exit(0)) or blockCommit()s.
@@ -700,7 +782,8 @@ for (const entry of traceEntries) {
 }
 
 if (!validTrace) {
-  blockCommit(
+  paperworkBlock(
+    'instar-dev-trace',
     inScopeFiles,
     [
       'No valid trace matched the staged changes. Attempts:',
@@ -709,6 +792,9 @@ if (!validTrace) {
       'Run the /instar-dev skill, produce the side-effects artifact, stage the artifact, and write a fresh trace before committing.',
     ].join('\n'),
   );
+  // Warn mode only (refuse mode exited): continue on the complete, covering
+  // trace selected in Step 4.5; only its artifact is owed.
+  validTrace = { entry: freshestTraceEntry, trace: freshestTrace, artifactBuffer: null };
 }
 
 // ─── Step 6: spec-tag verification ───────────────────────────────────────
@@ -720,8 +806,20 @@ if (!validTrace) {
 attachJudgment({ path: path.relative(ROOT, validTrace.entry.file), file: validTrace.entry.file }, validTrace.entry.file === freshestTraceEntry.file ? validTrace.artifactBuffer : null);
 
 const spec = validTrace.trace.specPath;
+// Tier-2 spec paperwork (spec present, converged, approved, related-work
+// stamp, report backing, ELI16 overview, parent-principle). In refuse mode
+// every paperworkBlock below exits exactly like blockCommit did; in paperwork
+// warn mode the first failure is recorded and the rest of this block, which
+// reads the spec it could not validate, is skipped.
+let specContent;
+let specFm = '';
+let convergenceReportRel = '';
+let crossModelReview = 'not-recorded';
+let eli16Result = null;
+let eli16Rel = '';
+specPaperwork: { // (body left un-indented to keep this diff reviewable)
 if (!spec) {
-  blockCommit(
+  paperworkBlock('tier2-spec-stamp',
     inScopeFiles,
     [
       'Trace does not reference a spec (trace.specPath is missing).',
@@ -730,25 +828,32 @@ if (!spec) {
       'and been approved (approved: true + approved-by). Write the trace with --spec <path>.',
     ].join('\n'),
   );
+  break specPaperwork;
 }
 
 const specPath = path.resolve(ROOT, spec);
-if (!fs.existsSync(specPath)) {
-  blockCommit(
-    inScopeFiles,
-    `Spec file ${spec} (referenced by trace) does not exist.`,
-  );
+const specRelative = path.relative(ROOT, specPath);
+if (!specRelative || specRelative === '..' || specRelative.startsWith(`..${path.sep}`)) {
+  paperworkBlock('tier2-spec-stamp', inScopeFiles, 'The trace must reference a spec inside this repository.');
+  break specPaperwork;
 }
-
-const specContent = fs.readFileSync(specPath, 'utf8');
+try {
+  specContent = execFileSync('git', ['show', `:${specRelative.split(path.sep).join('/')}`], {
+    cwd: ROOT, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'],
+  }).replace(/\r\n/g, '\n');
+} catch {
+  paperworkBlock('tier2-spec-stamp', inScopeFiles, 'The trace spec must be present and resolved in the Git index.');
+  break specPaperwork;
+}
 const specFmMatch = specContent.match(/^---\n([\s\S]*?)\n---\n/);
 if (!specFmMatch) {
-  blockCommit(
+  paperworkBlock('tier2-spec-stamp',
     inScopeFiles,
     `Spec ${spec} has no YAML frontmatter. It cannot carry the required review-convergence and approved tags.`,
   );
+  break specPaperwork;
 }
-const specFm = specFmMatch[1];
+specFm = specFmMatch[1];
 
 // Convergence / approval / report recognition is factored into a pure,
 // dependency-free module (scripts/lib/convergence-recognition.mjs) that a unit
@@ -760,7 +865,7 @@ const specFm = specFmMatch[1];
 // Slug → report path, matching StageTransitionValidator's derivation exactly.
 const specSlugMatch = specFm.match(/^\s*slug\s*:\s*["']?([a-z0-9][a-z0-9-]{0,63})["']?\s*$/m);
 const specSlug = specSlugMatch ? specSlugMatch[1] : '';
-const convergenceReportRel = specSlug
+convergenceReportRel = specSlug
   ? path.join('docs/specs/reports', `${specSlug}-convergence.md`)
   : '';
 // Only probe the filesystem when the report requirement is actually on. With
@@ -777,17 +882,18 @@ const recognition = recognizeConvergence(specFm, {
 });
 
 if (!recognition.converged) {
-  blockCommit(
+  paperworkBlock('tier2-spec-stamp',
     inScopeFiles,
     [
       `Spec ${spec} is not tagged review-convergence.`,
       'Run /spec-converge on this spec before committing the change.',
     ].join('\n'),
   );
+  break specPaperwork;
 }
 
 if (!recognition.approved) {
-  blockCommit(
+  paperworkBlock('tier2-spec-stamp',
     inScopeFiles,
     [
       `Spec ${spec} has review-convergence but no approved: true tag.`,
@@ -797,6 +903,15 @@ if (!recognition.approved) {
       'recorded instructions reserve) before /instar-dev can ship this change.',
     ].join('\n'),
   );
+  break specPaperwork;
+}
+
+const { readRelatedWorkDigest, reviewDigest, validateRelatedWork } =
+  await import('../skills/spec-converge/scripts/related-work-preflight.mjs');
+const overlapError = validateRelatedWork(specContent);
+if (overlapError || readRelatedWorkDigest(specFm) !== reviewDigest(specContent)) {
+  paperworkBlock('tier2-spec-stamp', inScopeFiles, overlapError || 'The staged spec has changed or lacks a related-work review stamp. Run spec convergence again.');
+  break specPaperwork;
 }
 
 // ── Report-backing (Part B — dark, env-gated) ──
@@ -806,7 +921,7 @@ if (!recognition.approved) {
 // strictness (which requires the report unconditionally). With the env unset,
 // recognition.reportBacked is always true and this branch never blocks.
 if (!recognition.reportBacked) {
-  blockCommit(
+  paperworkBlock('tier2-spec-stamp',
     inScopeFiles,
     [
       `Spec ${spec} is tagged review-convergence + approved, but its converging-audit`,
@@ -819,6 +934,7 @@ if (!recognition.reportBacked) {
       'off, set specReview.requireConvergenceReport: false in your instar config.',
     ].join('\n'),
   );
+  break specPaperwork;
 }
 
 // ── Part D: surface cross-model-review depth (observe-only, never blocks) ──
@@ -826,17 +942,17 @@ if (!recognition.reportBacked) {
 // ran. Surfacing it here makes the audit's depth visible to the operator/agent
 // reading the gate output, without ever gating on it (Signal vs. Authority).
 const crossModelMatch = specFm.match(/^\s*cross-model-review\s*:\s*["']?([^"'\n]+)/m);
-const crossModelReview = crossModelMatch ? crossModelMatch[1].trim() : 'not-recorded';
+crossModelReview = crossModelMatch ? crossModelMatch[1].trim() : 'not-recorded';
 
 // ─── Step 7: ELI16 overview verification ─────────────────────────────────
 // Every approved spec must ship with a plain-English ELI16 overview. The
 // overview is the entry point for any reader who has to make a real decision
 // against the spec — the dense technical spec is for reviewers, not deciders.
 
-const eli16Result = checkEli16Overview(specPath, specFm);
+eli16Result = checkEli16Overview(specPath, specFm);
 if (!eli16Result.ok) {
   if (eli16Result.reason === 'missing') {
-    blockCommit(
+    paperworkBlock('tier2-spec-stamp',
       inScopeFiles,
       [
         `Spec ${spec} has no ELI16 overview.`,
@@ -852,16 +968,18 @@ if (!eli16Result.ok) {
         'See skills/instar-dev/templates/eli16-overview.md for a template.',
       ].join('\n'),
     );
+    break specPaperwork;
   } else if (eli16Result.reason === 'declared-not-found') {
-    blockCommit(
+    paperworkBlock('tier2-spec-stamp',
       inScopeFiles,
       [
         `Spec ${spec} declares an ELI16 overview at ${path.relative(ROOT, eli16Result.declaredPath)} (frontmatter eli16-overview),`,
         'but that file does not exist. Create it before committing.',
       ].join('\n'),
     );
+    break specPaperwork;
   } else if (eli16Result.reason === 'too-short') {
-    blockCommit(
+    paperworkBlock('tier2-spec-stamp',
       inScopeFiles,
       [
         `Spec ${spec}'s ELI16 overview at ${path.relative(ROOT, eli16Result.declaredPath)} is too short`,
@@ -871,19 +989,21 @@ if (!eli16Result.ok) {
         'See skills/instar-dev/templates/eli16-overview.md for the expected shape.',
       ].join('\n'),
     );
+    break specPaperwork;
   }
 }
 
 // If the spec itself is staged, the ELI16 overview must ship with it.
-const eli16Rel = path.relative(ROOT, eli16Result.eli16Path).replace(/\\/g, '/');
+eli16Rel = path.relative(ROOT, eli16Result.eli16Path).replace(/\\/g, '/');
 if (staged.includes(spec) && !staged.includes(eli16Rel)) {
-  blockCommit(
+  paperworkBlock('tier2-spec-stamp',
     inScopeFiles,
     [
       `Spec ${spec} is staged but its ELI16 overview ${eli16Rel} is not.`,
       'The overview must ship alongside the spec it accompanies.',
     ].join('\n'),
   );
+  break specPaperwork;
 }
 
 // ─── Step 7.6: Constitutional Traceability (No Unconstitutional Work) ──────
@@ -901,7 +1021,7 @@ if (staged.includes(spec) && !staged.includes(eli16Rel)) {
   const parentMatch = specFm.match(/^\s*parent-principle\s*:\s*(.+)$/m);
   const parent = parentMatch ? parentMatch[1].trim().replace(/^["']|["']$/g, '') : '';
   if (!parent) {
-    blockCommit(
+    paperworkBlock('tier2-spec-stamp',
       inScopeFiles,
       [
         `Spec ${spec} names no parent-principle (Constitutional Traceability).`,
@@ -914,6 +1034,7 @@ if (staged.includes(spec) && !staged.includes(eli16Rel)) {
         'unconstitutional — do not ship it unanchored.',
       ].join('\n'),
     );
+    break specPaperwork;
   }
   let registryNames = [];
   try {
@@ -930,7 +1051,7 @@ if (staged.includes(spec) && !staged.includes(eli16Rel)) {
       return pl.includes(nl) || nl.includes(pl);
     });
     if (!resolves) {
-      blockCommit(
+      paperworkBlock('tier2-spec-stamp',
         inScopeFiles,
         [
           `Spec ${spec}'s parent-principle does not resolve to a real constitutional standard.`,
@@ -941,9 +1062,11 @@ if (staged.includes(spec) && !staged.includes(eli16Rel)) {
           'instance of, or amend the constitution to cover it (then the work is constitutional).',
         ].join('\n'),
       );
+      break specPaperwork;
     }
   }
 }
+} // end specPaperwork
 
 // ─── Step 7.5: orphan deferrals must be tracked ───────────────────────────
 // Why: on 2026-05-20 PR #284 shipped four of five fixes for a version-skew
@@ -977,105 +1100,86 @@ if (staged.includes(spec) && !staged.includes(eli16Rel)) {
 // validation. Closed: every body hit must have its own inline tracker
 // marker within 200 chars. The §"Deferrals tracked" section in the spec is
 // still useful as a human-readable catalog, but no longer a bypass.
-const DEFERRAL_PATTERNS = [
-  { regex: /\bdeferred?\b/gi, requireUnnegated: true },
-  { regex: /\bdeferrals?\b/gi, requireUnnegated: true },
-  { regex: /\bout of scope today\b/gi, requireUnnegated: false },
-  { regex: /\bout of scope for now\b/gi, requireUnnegated: false },
-  { regex: /\bnot in this pr\b/gi, requireUnnegated: false },
-  { regex: /\bpreemptive fix\b/gi, requireUnnegated: false },
-  // Match standalone "follow-up" / "follow-ups" / "followups" mentions.
-  // Reviewer broadened from the prior narrow "(?!\s+(?:are\s+)?tracked)"
-  // exclusion — that only handled "follow-ups tracked" / "follow-ups are
-  // tracked" and false-positived on natural variants. We now require the
-  // 200-char tracker-marker check to do the work uniformly.
-  { regex: /\bfollow[- ]?ups?\b/gi, requireUnnegated: false },
-];
-const TRACKED_NEAR_HIT_CHARS = 200;
-const TRACKED_MARKER = /<!--\s*tracked:\s*[A-Za-z0-9._/-]+\s*-->/;
-const NEGATION_BEFORE = /(?:\b(?:no|non-?|un)[- ]?)$/i;
+// (The detector constants and findOrphanDeferrals live above Step 4.6, so the
+// no-trace warn path can run this check before it exits.)
 
-function findOrphanDeferrals(content) {
-  const orphans = [];
-  for (const { regex, requireUnnegated } of DEFERRAL_PATTERNS) {
-    regex.lastIndex = 0;
-    let m;
-    while ((m = regex.exec(content)) !== null) {
-      const start = m.index;
-      if (isKnownInlineCodeEnumReference(content, start, start + m[0].length)) continue;
-      if (requireUnnegated) {
-        // Look at up to 8 chars immediately before the match. Treat
-        // matches preceded by "no ", "non-", "non ", "un" as legitimate
-        // negations (false-positive guard for "no deferrals", "non-
-        // deferred", "undeferred").
-        const before = content.slice(Math.max(0, start - 8), start);
-        if (NEGATION_BEFORE.test(before)) continue;
-      }
-      const end = Math.min(content.length, start + m[0].length + TRACKED_NEAR_HIT_CHARS);
-      const slice = content.slice(start, end);
-      if (TRACKED_MARKER.test(slice)) continue;
-      // Compute line number for the operator's diagnostic.
-      const beforeAll = content.slice(0, start);
-      const lineNo = (beforeAll.match(/\n/g) || []).length + 1;
-      orphans.push({ pattern: regex.source, match: m[0], lineNo });
-      if (orphans.length >= 16) return orphans; // cap noise (was 8; widened patterns may trip more)
+// The spec the trace names when it was read; in paperwork warn mode, when it
+// was owed (no trace spec, or not readable), every readable staged spec
+// instead: this check keeps refusing in warn mode (spec: "What stays refusing").
+if (specContent !== undefined) enforceNoOrphanDeferrals(spec, specContent);
+else for (const s of stagedSpecTexts()) enforceNoOrphanDeferrals(s.spec, s.content);
+
+function enforceNoOrphanDeferrals(spec, content) {
+  const orphans = findOrphanDeferrals(content);
+  if (orphans.length > 0) {
+    const override = process.env.INSTAR_DEV_ALLOW_ORPHAN_DEFERRALS === '1';
+    if (override) {
+      // Log the override for visibility — every use is audited.
+      try {
+        const logPath = path.join(TRACES_DIR, 'orphan-deferral-overrides.jsonl');
+        fs.mkdirSync(path.dirname(logPath), { recursive: true });
+        fs.appendFileSync(
+          logPath,
+          JSON.stringify({
+            at: new Date().toISOString(),
+            spec,
+            orphans,
+            stagedFiles: inScopeFiles,
+          }) + '\n',
+        );
+        console.warn(
+          `[instar-dev-precommit] WARN: INSTAR_DEV_ALLOW_ORPHAN_DEFERRALS=1 — ` +
+          `${orphans.length} orphan deferral(s) in ${spec} bypassed and logged to ${path.relative(ROOT, logPath)}`,
+        );
+      } catch { /* logging is best-effort */ }
+    } else {
+      blockCommit(
+        inScopeFiles,
+        [
+          `Spec ${spec} contains ${orphans.length} orphan deferral mention(s) — each must be tracked.`,
+          '',
+          ...orphans.map(o => `  • line ${o.lineNo}: "${o.match}"`),
+          '',
+          'Why this rule exists:',
+          '  On 2026-05-20 a PR shipped 4 of 5 fixes for a failure class and',
+          '  explicitly deferred the 5th. Two days later that exact deferral',
+          '  produced the same outage. Deferrals are how regressions happen.',
+          '',
+          'How to resolve each one:',
+          '  (a) Move the work into this PR (preferred — eliminates the deferral).',
+          '  (b) Add a tracked marker within 200 chars of the mention:',
+          '      `<!-- tracked: <id> -->` where <id> is an issue, topic, or',
+          '      commitment-action ID that owns the follow-up.',
+          '  (c) Rephrase the sentence so it no longer promises a deferral',
+          '      (e.g. quote the historical phrase verbatim with surrounding',
+          '      context that makes the non-prescriptive intent obvious).',
+          '',
+          'Emergency override (logged + audited):',
+          '  INSTAR_DEV_ALLOW_ORPHAN_DEFERRALS=1 git commit ...',
+          '  Use only when the deferral language is in a non-prescriptive context',
+          '  (e.g. quoting an old spec). Every use lands in',
+          '  .instar/instar-dev-traces/orphan-deferral-overrides.jsonl for review.',
+        ].join('\n'),
+      );
     }
   }
-  return orphans;
 }
 
-const orphans = findOrphanDeferrals(specContent);
-if (orphans.length > 0) {
-  const override = process.env.INSTAR_DEV_ALLOW_ORPHAN_DEFERRALS === '1';
-  if (override) {
-    // Log the override for visibility — every use is audited.
+/** Readable staged specs (docs/specs/*.md, not the ELI16 overviews), read from the index. */
+function stagedSpecTexts() {
+  const out = [];
+  for (const f of staged) {
+    if (!/^docs\/specs\/[^/]+\.md$/.test(f) || f.endsWith('.eli16.md')) continue;
     try {
-      const logPath = path.join(TRACES_DIR, 'orphan-deferral-overrides.jsonl');
-      fs.mkdirSync(path.dirname(logPath), { recursive: true });
-      fs.appendFileSync(
-        logPath,
-        JSON.stringify({
-          at: new Date().toISOString(),
-          spec,
-          orphans,
-          stagedFiles: inScopeFiles,
-        }) + '\n',
-      );
-      console.warn(
-        `[instar-dev-precommit] WARN: INSTAR_DEV_ALLOW_ORPHAN_DEFERRALS=1 — ` +
-        `${orphans.length} orphan deferral(s) in ${spec} bypassed and logged to ${path.relative(ROOT, logPath)}`,
-      );
-    } catch { /* logging is best-effort */ }
-  } else {
-    blockCommit(
-      inScopeFiles,
-      [
-        `Spec ${spec} contains ${orphans.length} orphan deferral mention(s) — each must be tracked.`,
-        '',
-        ...orphans.map(o => `  • line ${o.lineNo}: "${o.match}"`),
-        '',
-        'Why this rule exists:',
-        '  On 2026-05-20 a PR shipped 4 of 5 fixes for a failure class and',
-        '  explicitly deferred the 5th. Two days later that exact deferral',
-        '  produced the same outage. Deferrals are how regressions happen.',
-        '',
-        'How to resolve each one:',
-        '  (a) Move the work into this PR (preferred — eliminates the deferral).',
-        '  (b) Add a tracked marker within 200 chars of the mention:',
-        '      `<!-- tracked: <id> -->` where <id> is an issue, topic, or',
-        '      commitment-action ID that owns the follow-up.',
-        '  (c) Rephrase the sentence so it no longer promises a deferral',
-        '      (e.g. quote the historical phrase verbatim with surrounding',
-        '      context that makes the non-prescriptive intent obvious).',
-        '',
-        'Emergency override (logged + audited):',
-        '  INSTAR_DEV_ALLOW_ORPHAN_DEFERRALS=1 git commit ...',
-        '  Use only when the deferral language is in a non-prescriptive context',
-        '  (e.g. quoting an old spec). Every use lands in',
-        '  .instar/instar-dev-traces/orphan-deferral-overrides.jsonl for review.',
-      ].join('\n'),
-    );
+      out.push({
+        spec: f,
+        content: execFileSync('git', ['show', `:${f}`], {
+          cwd: ROOT, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'],
+        }).replace(/\r\n/g, '\n'),
+      });
+    } catch { /* deleted or unreadable in the index: nothing to scan */ }
   }
+  return out;
 }
 
 // ─── Step 8: proposal-derived runbook gate (S-3) ─────────────────────────
@@ -1115,6 +1219,14 @@ assertDelightTheUser([...staged, ...scopeOnlyPaths], validTrace.trace);
 assertSelfActionDeclared(addedDiffText, inScopeFiles, validTrace.trace);
 enforceDuplicateBuildBackstop(validTrace.trace);
 
+if (paperworkOwed.length > 0) {
+  console.error(
+    `[instar-dev-precommit] OK (paperwork warn mode) — engineering checks passed; paperwork owed: ${paperworkOwed.join(', ')} ` +
+      '(recorded in ~/.instar/paperwork-owed.jsonl).',
+  );
+  removeDupBuildMarkerOnCommitSuccess();
+  process.exit(0);
+}
 console.error(
   `[instar-dev-precommit] OK — trace ${path.basename(validTrace.entry.file)} covers ${inScopeFiles.length} in-scope file(s), artifact ${validTrace.trace.artifactPath} verified, spec ${spec} is converged + approved` +
     `${REQUIRE_CONVERGENCE_REPORT ? ` + report-backed (${convergenceReportRel})` : ''}` +
@@ -1506,6 +1618,40 @@ function enforceDuplicateBuildBackstop(trace) {
   }
 }
 
+// Paperwork warn mode, trace owed: no trace means the trace-reading checks
+// have no subject (the owed 'instar-dev-trace' record covers them). What needs
+// no trace still runs and still refuses: the proposal-derived runbook gate,
+// and the trace-declaration gates called with an empty trace (self-action
+// convergence refuses a self-action change; the duplicate-build backstop
+// refuses when its guard is live). Never reached in refuse mode.
+function finishWithoutTrace() {
+  const runbooks = verifyProposalDerivedRunbooks({ repoRoot: ROOT, files: staged });
+  if (!runbooks.ok) {
+    blockCommit(
+      inScopeFiles,
+      [
+        'Proposal-derived runbook gate refused this commit:',
+        `  ${runbooks.reason}`,
+        '',
+        'See SELF-HEALING-REMEDIATOR-V2-SPEC.md §A11, §A22, §A32 for the rationale.',
+      ].join('\n'),
+    );
+  }
+  for (const s of stagedSpecTexts()) enforceNoOrphanDeferrals(s.spec, s.content);
+  const noTrace = {};
+  assertFrameworkGenerality(inScopeFiles, noTrace);
+  assertOperatorSurfaceQuality(staged, noTrace);
+  assertDelightTheUser([...staged, ...scopeOnlyPaths], noTrace);
+  assertSelfActionDeclared(addedDiffText, inScopeFiles, noTrace);
+  enforceDuplicateBuildBackstop(noTrace);
+  console.error(
+    `[instar-dev-precommit] OK (paperwork warn mode) — no trace; paperwork owed: ${paperworkOwed.join(', ')} ` +
+      '(recorded in ~/.instar/paperwork-owed.jsonl).',
+  );
+  removeDupBuildMarkerOnCommitSuccess();
+  process.exit(0);
+}
+
 function blockCommit(files, reason) {
   console.error('');
   console.error('╔════════════════════════════════════════════════════════════════════╗');
@@ -1678,10 +1824,16 @@ function attachJudgment(validated, artifactBuffer = null) {
 function enforceTier1(trace, traceFile) {
   const traceName = path.basename(traceFile);
 
+  // Every refusal below is trace/artifact paperwork ('instar-dev-trace'): in
+  // refuse mode paperworkBlock exits exactly as blockCommit did, in the same
+  // order; in paperwork warn mode it records the owed item and the nested
+  // branches skip what depended on the missing piece.
   // ── ELI16 (request overview) ──
   const eli16Rel = trace.eli16Path;
+  let eli16Content = '';
   if (!eli16Rel) {
-    blockCommit(
+    paperworkBlock(
+      'instar-dev-trace',
       inScopeFiles,
       [
         `Tier-1 trace ${traceName} does not declare an ELI16 overview (trace.eli16Path is missing).`,
@@ -1690,41 +1842,45 @@ function enforceTier1(trace, traceFile) {
         'change. Write it, stage it, and set "eli16Path": "<relative-path>" in the trace.',
       ].join('\n'),
     );
-  }
-  const eli16Abs = path.resolve(ROOT, eli16Rel);
-  if (!fs.existsSync(eli16Abs)) {
-    blockCommit(
+  } else if (!fs.existsSync(path.resolve(ROOT, eli16Rel))) {
+    paperworkBlock(
+      'instar-dev-trace',
       inScopeFiles,
       `Tier-1 ELI16 overview ${eli16Rel} (trace.eli16Path) does not exist.`,
     );
-  }
-  if (!staged.includes(eli16Rel)) {
-    blockCommit(
-      inScopeFiles,
-      [
-        `Tier-1 ELI16 overview ${eli16Rel} is not staged for commit.`,
-        'It must ship alongside the change.',
-      ].join('\n'),
-    );
-  }
-  const eli16Content = fs.readFileSync(eli16Abs, 'utf8');
-  if (eli16Content.trim().length < MIN_ELI16_CHARS) {
-    blockCommit(
-      inScopeFiles,
-      [
-        `Tier-1 ELI16 overview ${eli16Rel} is too short`,
-        `(${eli16Content.trim().length} chars, need ${MIN_ELI16_CHARS}).`,
-        '',
-        "A stub isn't an overview — write a real one.",
-        'See skills/instar-dev/templates/eli16-overview.md for the expected shape.',
-      ].join('\n'),
-    );
+  } else {
+    if (!staged.includes(eli16Rel)) {
+      paperworkBlock(
+        'instar-dev-trace',
+        inScopeFiles,
+        [
+          `Tier-1 ELI16 overview ${eli16Rel} is not staged for commit.`,
+          'It must ship alongside the change.',
+        ].join('\n'),
+      );
+    }
+    eli16Content = fs.readFileSync(path.resolve(ROOT, eli16Rel), 'utf8');
+    if (eli16Content.trim().length < MIN_ELI16_CHARS) {
+      paperworkBlock(
+        'instar-dev-trace',
+        inScopeFiles,
+        [
+          `Tier-1 ELI16 overview ${eli16Rel} is too short`,
+          `(${eli16Content.trim().length} chars, need ${MIN_ELI16_CHARS}).`,
+          '',
+          "A stub isn't an overview — write a real one.",
+          'See skills/instar-dev/templates/eli16-overview.md for the expected shape.',
+        ].join('\n'),
+      );
+    }
   }
 
   // ── Side-effects artifact ──
   const sideEffectsRel = trace.sideEffectsPath;
+  let sideEffectsBuffer = null;
   if (!sideEffectsRel) {
-    blockCommit(
+    paperworkBlock(
+      'instar-dev-trace',
       inScopeFiles,
       [
         `Tier-1 trace ${traceName} does not declare a side-effects artifact (trace.sideEffectsPath is missing).`,
@@ -1733,45 +1889,48 @@ function enforceTier1(trace, traceFile) {
         'stage it, and set "sideEffectsPath": "<relative-path>" in the trace.',
       ].join('\n'),
     );
-  }
-  const sideEffectsAbs = path.resolve(ROOT, sideEffectsRel);
-  if (!fs.existsSync(sideEffectsAbs)) {
-    blockCommit(
+  } else if (!fs.existsSync(path.resolve(ROOT, sideEffectsRel))) {
+    paperworkBlock(
+      'instar-dev-trace',
       inScopeFiles,
       `Tier-1 side-effects artifact ${sideEffectsRel} (trace.sideEffectsPath) does not exist.`,
     );
-  }
-  if (!staged.includes(sideEffectsRel)) {
-    blockCommit(
-      inScopeFiles,
-      [
-        `Tier-1 side-effects artifact ${sideEffectsRel} is not staged for commit.`,
-        'It must ship alongside the change.',
-      ].join('\n'),
-    );
-  }
-  const sideEffectsBuffer = fs.readFileSync(sideEffectsAbs);
-  const sideEffectsContent = sideEffectsBuffer.toString('utf8');
-  if (sideEffectsContent.trim().length < MIN_ARTIFACT_CHARS) {
-    blockCommit(
-      inScopeFiles,
-      `Tier-1 side-effects artifact ${sideEffectsRel} is too short ` +
-        `(${sideEffectsContent.trim().length} chars, need ${MIN_ARTIFACT_CHARS}).`,
-    );
-  }
-  // sha-match exactly as the existing artifact logic, when a sha is recorded.
-  if (trace.artifactSha256) {
-    const sha = artifactSha256(sideEffectsContent);
-    if (trace.artifactSha256 !== sha) {
-      blockCommit(
+  } else {
+    if (!staged.includes(sideEffectsRel)) {
+      paperworkBlock(
+        'instar-dev-trace',
         inScopeFiles,
         [
-          `Tier-1 side-effects artifact ${sideEffectsRel} sha mismatch —`,
-          `trace records ${String(trace.artifactSha256).slice(0, 12)}… but the staged bytes hash to ${sha.slice(0, 12)}….`,
-          `If the current artifact is correct, set "artifactSha256": "${sha}" in the trace,`,
-          're-stage BOTH the artifact and the trace, and commit fresh (do NOT amend).',
+          `Tier-1 side-effects artifact ${sideEffectsRel} is not staged for commit.`,
+          'It must ship alongside the change.',
         ].join('\n'),
       );
+    }
+    sideEffectsBuffer = fs.readFileSync(path.resolve(ROOT, sideEffectsRel));
+    const sideEffectsContent = sideEffectsBuffer.toString('utf8');
+    if (sideEffectsContent.trim().length < MIN_ARTIFACT_CHARS) {
+      paperworkBlock(
+        'instar-dev-trace',
+        inScopeFiles,
+        `Tier-1 side-effects artifact ${sideEffectsRel} is too short ` +
+          `(${sideEffectsContent.trim().length} chars, need ${MIN_ARTIFACT_CHARS}).`,
+      );
+    }
+    // sha-match exactly as the existing artifact logic, when a sha is recorded.
+    if (trace.artifactSha256) {
+      const sha = artifactSha256(sideEffectsContent);
+      if (trace.artifactSha256 !== sha) {
+        paperworkBlock(
+          'instar-dev-trace',
+          inScopeFiles,
+          [
+            `Tier-1 side-effects artifact ${sideEffectsRel} sha mismatch —`,
+            `trace records ${String(trace.artifactSha256).slice(0, 12)}… but the staged bytes hash to ${sha.slice(0, 12)}….`,
+            `If the current artifact is correct, set "artifactSha256": "${sha}" in the trace,`,
+            're-stage BOTH the artifact and the trace, and commit fresh (do NOT amend).',
+          ].join('\n'),
+        );
+      }
     }
   }
 
@@ -1781,11 +1940,18 @@ function enforceTier1(trace, traceFile) {
   assertSelfActionDeclared(addedDiffText, inScopeFiles, trace);
   enforceDuplicateBuildBackstop(trace);
 
-  console.error(
-    `[instar-dev-precommit] OK (Tier 1) — trace ${traceName} covers ${inScopeFiles.length} in-scope file(s), ` +
-      `ELI16 ${eli16Rel} (${eli16Content.trim().length} chars) + side-effects ${sideEffectsRel} staged & verified. ` +
-      `No converged spec required for Tier 1.`,
-  );
+  if (paperworkOwed.length > 0) {
+    console.error(
+      `[instar-dev-precommit] OK (Tier 1, paperwork warn mode) — engineering checks passed; paperwork owed: ${paperworkOwed.join(', ')} ` +
+        '(recorded in ~/.instar/paperwork-owed.jsonl).',
+    );
+  } else {
+    console.error(
+      `[instar-dev-precommit] OK (Tier 1) — trace ${traceName} covers ${inScopeFiles.length} in-scope file(s), ` +
+        `ELI16 ${eli16Rel} (${eli16Content.trim().length} chars) + side-effects ${sideEffectsRel} staged & verified. ` +
+        `No converged spec required for Tier 1.`,
+    );
+  }
   attachJudgment(null, sideEffectsBuffer);
   removeDupBuildMarkerOnCommitSuccess();
   process.exit(0);

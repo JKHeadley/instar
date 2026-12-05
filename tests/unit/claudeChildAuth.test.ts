@@ -4,9 +4,12 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
+  addClaudeCallOutcomeListener,
   applyClaudeChildAuth,
   configureClaudeChildAuth,
   configuredClaudeOauthKey,
+  reportClaudeCallOutcome,
+  setClaudeCallOutcomeListener,
   writeClaudeAuthEnvFile,
 } from '../../src/core/claudeChildAuth.js';
 
@@ -81,5 +84,36 @@ describe('writeClaudeAuthEnvFile', () => {
     });
     expect(out).toBe(hostile);
     expect(fs.existsSync(path.join(dir, 'pwned'))).toBe(false);
+  });
+});
+
+describe('reportClaudeCallOutcome (CMT-110)', () => {
+  afterEach(() => setClaudeCallOutcomeListener(null));
+
+  it('reaches the set listener and every added one, with the login the call used', () => {
+    const heard: string[] = [];
+    setClaudeCallOutcomeListener((o, c) => heard.push(`set:${o}:${c?.configHome ?? 'default'}`));
+    const remove = addClaudeCallOutcomeListener((o, c) => heard.push(`added:${o}:${c?.source}`));
+    reportClaudeCallOutcome('expired', { configHome: null, source: 'internal-call' });
+    expect(heard).toEqual(['set:expired:default', 'added:expired:internal-call']);
+    remove();
+    reportClaudeCallOutcome('ok', { configHome: '/h', source: 'internal-call' });
+    expect(heard).toEqual(['set:expired:default', 'added:expired:internal-call', 'set:ok:/h']);
+  });
+
+  it('a throwing listener never breaks the call or the other listeners', () => {
+    const heard: string[] = [];
+    setClaudeCallOutcomeListener(() => { throw new Error('boom'); });
+    const remove = addClaudeCallOutcomeListener((o) => heard.push(o));
+    expect(() => reportClaudeCallOutcome('signed-out', { configHome: '/h', source: 'pool-poller' })).not.toThrow();
+    expect(heard).toEqual(['signed-out']);
+    remove();
+  });
+
+  it('an older caller with no context still works', () => {
+    const heard: Array<unknown> = [];
+    setClaudeCallOutcomeListener((o, c) => heard.push([o, c]));
+    reportClaudeCallOutcome('rejected');
+    expect(heard).toEqual([['rejected', null]]);
   });
 });

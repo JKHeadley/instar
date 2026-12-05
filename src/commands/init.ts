@@ -56,7 +56,7 @@ import { ensurePrerequisites } from '../core/Prerequisites.js';
 import { packageInstallCommand } from '../core/packageInstall.js';
 import { SUPPORTED_FRAMEWORKS } from '../core/TopicFrameworksStore.js';
 import type { IntelligenceFramework } from '../core/intelligenceProviderFactory.js';
-import { INSTAR_BASH_PRETOOLUSE_HOOKS, INSTAR_MCP_PRETOOLUSE_HOOKS, INSTAR_WILDCARD_PRETOOLUSE_HOOKS, ensureInstarWildcardPreToolUseHooks, ensureInstarWritePreToolUseHooks, INSTAR_WRITE_PRETOOLUSE_HOOKS, INSTAR_WRITE_PRETOOLUSE_MATCHER, type SettingsMatcherEntry } from '../core/instarSettingsHooks.js';
+import { ensureInstarUserPromptSubmitHooks, INSTAR_BASH_PRETOOLUSE_HOOKS, INSTAR_MCP_PRETOOLUSE_HOOKS, INSTAR_WILDCARD_PRETOOLUSE_HOOKS, ensureInstarWildcardPreToolUseHooks, ensureInstarWritePreToolUseHooks, INSTAR_WRITE_PRETOOLUSE_HOOKS, INSTAR_WRITE_PRETOOLUSE_MATCHER, type SettingsMatcherEntry } from '../core/instarSettingsHooks.js';
 import { allocatePort, registerAgent, validateAgentName } from '../core/AgentRegistry.js';
 import { defaultIdentity } from '../scaffold/bootstrap.js';
 import { MachineIdentityManager, ensureGitignore } from '../core/MachineIdentity.js';
@@ -88,6 +88,7 @@ import { ensureSlackReplyRelay, isSlackConfigured } from '../core/SlackReplyRela
 import { ensureAppReplyRelay } from '../core/AppReplyRelayInstaller.js';
 import { ensureThreadlineReplyRelay } from '../core/ThreadlineReplyRelayInstaller.js';
 import { verifyBundledStageBReleaseEvidence } from '../core/StageBActivationGate.js';
+import { ANTIGRAVITY_CLI_FRAMEWORK, type AntigravityCliFramework } from '../core/frameworkFacts.js';
 
 /**
  * Find a free port in the default range (4040-4099) by checking if anything
@@ -124,7 +125,7 @@ interface InitOptions {
    * a Codex-only install with no `.claude/` writes. `'both'` enables
    * dual-runtime use.
    */
-  framework?: 'claude-code' | 'codex-cli' | 'gemini-cli' | 'pi-cli' | 'grok-build' | 'both';
+  framework?: 'claude-code' | 'codex-cli' | 'gemini-cli' | 'pi-cli' | 'grok-build' | AntigravityCliFramework | 'both';
   /** Test-agent leak guard: allow self-installed autostart despite a non-interactive init. */
   autostart?: boolean;
   /** Test-agent leak guard: record an expiry (e.g. "30m", "6h", "2d"). */
@@ -145,8 +146,8 @@ interface InitOptions {
  * users and the historical `npx instar` flow.
  */
 export function resolveEnabledFrameworks(
-  choice: 'claude-code' | 'codex-cli' | 'gemini-cli' | 'pi-cli' | 'grok-build' | 'both' | undefined,
-): ReadonlyArray<'claude-code' | 'codex-cli' | 'gemini-cli' | 'pi-cli' | 'grok-build'> {
+  choice: 'claude-code' | 'codex-cli' | 'gemini-cli' | 'pi-cli' | 'grok-build' | AntigravityCliFramework | 'both' | undefined,
+): ReadonlyArray<'claude-code' | 'codex-cli' | 'gemini-cli' | 'pi-cli' | 'grok-build' | AntigravityCliFramework> {
   switch (choice) {
     case 'codex-cli':
       return ['codex-cli'];
@@ -159,6 +160,10 @@ export function resolveEnabledFrameworks(
       return ['pi-cli'];
     case 'grok-build':
       return ['grok-build'];
+    case ANTIGRAVITY_CLI_FRAMEWORK:
+      // An Antigravity-only agent is supported (Justin 2026-12-01 21:02); its
+      // quick internal checks route through another door (internalProviderGap).
+      return [ANTIGRAVITY_CLI_FRAMEWORK];
     case 'both':
       return ['claude-code', 'codex-cli'];
     case 'claude-code':
@@ -3446,9 +3451,19 @@ fi
 
 # Extract recent session activity and key events (filter out noise, keep significant events)
 echo "=== RECENT ACTIVITY (Last 4 Hours) ==="
-tail -500 "$RECENT_LOGS" 2>/dev/null | jq -r 'select(.type | IN("job_triggered","job_gate_skip","job_skipped") | not) | "\(.timestamp) [\(.type)] \(.summary // .metadata.slug // "")"' | tail -100
-echo "--- volume summary (noise types excluded above) ---"
-tail -500 "$RECENT_LOGS" 2>/dev/null | jq -r '.type' 2>/dev/null | sort | uniq -c | sort -rn
+tail -500 "$RECENT_LOGS" 2>/dev/null | python3 -c '
+import sys, json, collections
+noise, events = ("job_triggered", "job_gate_skip", "job_skipped"), []
+for line in sys.stdin.buffer:
+    try: events.append(dict(json.loads(line.decode("utf-8", "replace"))))
+    except (ValueError, TypeError): pass
+for e in [e for e in events if e.get("type") not in noise][-100:]:
+    meta = e.get("metadata") if isinstance(e.get("metadata"), dict) else {}
+    print(e.get("timestamp"), "[%s]" % e.get("type"), e.get("summary") or meta.get("slug") or "")
+print("--- volume summary (noise types excluded above) ---")
+for t, n in collections.Counter(str(e.get("type")) for e in events).most_common(): print(n, t)
+if not events: sys.exit("no activity events parsed")
+' || echo "WARNING: activity log could not be read; do not treat this as a quiet period"
 
 echo ""
 echo "=== YOUR TASK ==="
@@ -4601,7 +4616,7 @@ for sql_spec in \\
     fi
   fi
 done
-+
+
 # 'gh pr merge' watch-exit-merge gate — closes the PR #539 class.
 # 'gh run watch' returns 0 on workflow COMPLETION regardless of conclusion;
 # branch-protection checks can still be RED. Refuse 'gh pr merge' if any
@@ -4660,6 +4675,8 @@ fi
   const instarScriptsDir = path.join(stateDir, 'scripts');
   fs.mkdirSync(instarScriptsDir, { recursive: true });
   fs.writeFileSync(path.join(instarScriptsDir, 'convergence-check.sh'), migrator.getConvergenceCheckPublic(), { mode: 0o755 });
+  // fix-classification §2: the installed-safe-merge shim (regenerated by every update).
+  fs.writeFileSync(path.join(instarScriptsDir, 'safe-merge.sh'), migrator.getSafeMergeShim(), { mode: 0o755 });
 
   // Compaction recovery — shared from PostUpdateMigrator (single source of truth).
   fs.writeFileSync(path.join(hooksDir, 'compaction-recovery.sh'), migrator.getHookContent('compaction-recovery'), { mode: 0o755 });
@@ -4741,6 +4758,13 @@ fi
   // file (settings-template.json registers both for fresh agents).
   fs.writeFileSync(path.join(hooksDir, 'model-tier-skill-entry.sh'), migrator.getHookContent('model-tier-skill-entry'), { mode: 0o755 });
   fs.writeFileSync(path.join(hooksDir, 'model-tier-reconciler.js'), migrator.getHookContent('model-tier-reconciler'), { mode: 0o755 });
+
+  // Hooks that settings.json references for a new agent. Until now only the upgrade path wrote
+  // these four, so a fresh init logged MODULE_NOT_FOUND on every tool call and every stop.
+  // Shares the PostUpdateMigrator content so init and upgrade produce the same files.
+  for (const name of ['pr-hand-lease-guard', 'doorway-scan-guard', 'scope-coherence-collector', 'scope-coherence-checkpoint'] as const) {
+    fs.writeFileSync(path.join(hooksDir, `${name}.js`), migrator.getHookContent(name), { mode: 0o755 });
+  }
 }
 
 export function getHookEventReporterScript(): string {
@@ -5595,6 +5619,10 @@ function installClaudeSettings(projectDir: string, serverPort?: number): void {
       preCompact.push({ matcher: '', hooks: [{ ...PRE_COMPACT_STEER_SETTINGS_HOOK }] });
     }
   }
+
+  // UserPromptSubmit (telegram-topic-context, model-tier-reconciler): the same shared source the
+  // update path uses, so a new agent is not missing them until its first update.
+  ensureInstarUserPromptSubmitHooks(hooks);
 
   // Clean up legacy hooks from older versions
   // PostToolUse with empty matcher for session-start was noisy (fired every tool use)

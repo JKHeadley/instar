@@ -95,9 +95,9 @@ describe('Pre-push gate script', () => {
     // so the three-dot diff is the PR's true diff. Source-presence (like #23):
     // the git-diff path is not executed in unit tests.
     const content = fs.readFileSync(gatePath, 'utf-8');
-    expect(content).toContain('pickRef');
-    expect(content).toContain("'JKHeadley/main'");
-    expect(content).toContain('never UNDER-reports');
+    expect(content).toContain('show-ref');
+    expect(content).toContain("'JKHeadley'");
+    expect(content).toContain("refs/remotes/");
     // still falls back to @{u} when no main ref resolves in the clone
     expect(content).toContain('@{u}');
   });
@@ -118,6 +118,7 @@ describe('Pre-push gate script', () => {
 import os from 'node:os';
 import { spawnSync } from 'node:child_process';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
+import { SafeGitExecutor } from '../../src/core/SafeGitExecutor.js';
 
 describe('Pre-push gate integration — malformed NEXT.md', () => {
   let scratch: string;
@@ -163,6 +164,100 @@ describe('Pre-push gate integration — malformed NEXT.md', () => {
     });
     return { status: result.status, stdout: result.stdout, stderr: result.stderr };
   }
+
+  function git(...args: string[]): void {
+    SafeGitExecutor.execSync(['-c', 'commit.gpgsign=false', ...args], {
+      cwd: scratch,
+      operation: 'pre-push-gate-test:fixture-git',
+      env: { ...process.env, GIT_AUTHOR_NAME: 'Fixture', GIT_AUTHOR_EMAIL: 'fixture@example.test',
+        GIT_COMMITTER_NAME: 'Fixture', GIT_COMMITTER_EMAIL: 'fixture@example.test' },
+    });
+  }
+
+  function writeFragment(file: string, internal: boolean): void {
+    const note = [
+      '# Upgrade Guide — vNEXT', '', '<!-- bump: patch -->',
+      ...(internal ? ['<!-- internal-only -->'] : []),
+      '', '## What Changed', '', 'The fixture uses a private workspace.',
+      ...(internal
+        ? ['', '## Evidence', '', 'The fixture ran.']
+        : ['', '## What to Tell Your User', '', 'The workspace is private.',
+          '', '## Summary of New Capabilities', '', 'The workspace is private.']),
+      '',
+    ].join('\n');
+    fs.writeFileSync(path.join(scratch, 'upgrades', 'next', file), note);
+  }
+
+  function mergeMainWithStaleAlias(): void {
+    git('init', '-b', 'main');
+    const url = 'https://github.com/example/instar.git';
+    git('remote', 'add', 'JKHeadley', url);
+    git('remote', 'add', 'origin', url);
+    git('add', '.');
+    git('commit', '-m', 'baseline');
+    git('update-ref', 'refs/remotes/JKHeadley/main', 'HEAD');
+    git('branch', 'work');
+
+    fs.mkdirSync(path.join(scratch, 'upgrades', 'next'));
+    writeFragment('from-main.md', true);
+    git('add', 'upgrades');
+    git('commit', '-m', 'main fixture');
+    git('update-ref', 'refs/remotes/origin/main', 'HEAD');
+
+    git('checkout', 'work');
+    fs.mkdirSync(path.join(scratch, 'upgrades', 'next'), { recursive: true });
+    fs.writeFileSync(path.join(scratch, 'src', 'runtime.ts'), 'export const enabled = true;\n');
+    writeFragment('branch-release.md', false);
+    git('add', 'src', 'upgrades');
+    git('commit', '-m', 'feature branch');
+    git('merge', '--no-edit', 'origin/main');
+  }
+
+  it('ignores an inherited internal fragment when a fresh alias tracks the same main', () => {
+    mergeMainWithStaleAlias();
+    const { status, stdout, stderr } = runGate();
+    expect(stdout + stderr).not.toContain('Internal-only release fragment(s) accompany');
+    expect(status).toBe(0);
+  });
+
+  it('still rejects an internal fragment authored on a runtime branch', () => {
+    mergeMainWithStaleAlias();
+    writeFragment('branch-internal.md', true);
+    git('add', 'upgrades');
+    git('commit', '-m', 'branch internal fragment');
+    const { status, stdout, stderr } = runGate();
+    expect(status).toBe(1);
+    expect(stdout + stderr).toContain('Internal-only release fragment(s) accompany');
+    expect(stdout + stderr).toContain('upgrades/next/branch-internal.md (marked');
+    expect(stdout + stderr).not.toContain('upgrades/next/from-main.md (marked');
+  });
+
+  it('keeps checking a runtime branch when a local branch shadows origin/main', () => {
+    mergeMainWithStaleAlias();
+    writeFragment('branch-internal.md', true);
+    git('add', 'upgrades');
+    git('commit', '-m', 'branch internal fragment');
+    git('branch', 'origin/main');
+    const { status, stdout, stderr } = runGate();
+    expect(status).toBe(1);
+    expect(stdout + stderr).toContain('upgrades/next/branch-internal.md (marked');
+  });
+
+  it('ignores a local origin/main stand-in when no main or upstream ref exists', () => {
+    git('init', '-b', 'work');
+    git('add', '.');
+    git('commit', '-m', 'baseline');
+    fs.mkdirSync(path.join(scratch, 'upgrades', 'next'));
+    fs.writeFileSync(path.join(scratch, 'src', 'runtime.ts'), 'export const enabled = true;\n');
+    writeFragment('branch-internal.md', true);
+    git('add', 'src', 'upgrades');
+    git('commit', '-m', 'branch internal fragment');
+    git('branch', 'origin/main');
+    git('branch', 'refs/remotes/origin/main');
+    const { status, stdout, stderr } = runGate();
+    expect(status).toBe(1);
+    expect(stdout + stderr).toContain('upgrades/next/branch-internal.md (marked');
+  });
 
   it('REJECTS malformed NEXT.md with inline code in "What to Tell Your User"', () => {
     fs.writeFileSync(
@@ -523,5 +618,94 @@ describe('Pre-push gate integration — release-note fragments', () => {
     expect(stdout).toContain('no side-effects review artifact is as recent as it');
     // And the remedy it names must be the slug form, never a version-named file.
     expect(stdout).toContain('upgrades/side-effects/<slug>.md');
+  });
+});
+
+// ── Paperwork warn mode (scripts/lib/paperwork-mode.mjs) ─────────────
+//
+// One switch, OFF by default, that turns the gate's PAPERWORK refusals
+// (sections 1, 2, 3b, 3c, 5) into a warning plus an owed record in
+// $HOME/.instar/paperwork-owed.jsonl. Engineering refusals (lints, adapter
+// contract evidence, the URL.pathname guard) keep refusing in warn mode.
+
+describe('Pre-push gate integration — paperwork warn mode', () => {
+  let scratch: string;
+  let home: string;
+
+  beforeEach(() => {
+    scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'prepush-paperwork-'));
+    home = path.join(scratch, '.home');
+    fs.mkdirSync(home);
+    fs.mkdirSync(path.join(scratch, 'scripts', 'lib'), { recursive: true });
+    fs.mkdirSync(path.join(scratch, 'upgrades', 'side-effects'), { recursive: true });
+    fs.mkdirSync(path.join(scratch, 'src'), { recursive: true });
+    fs.writeFileSync(
+      path.join(scratch, 'package.json'),
+      JSON.stringify({ name: 'instar-test', version: '0.28.999' }),
+    );
+    for (const file of ['pre-push-gate.js', 'upgrade-guide-validator.mjs', 'assemble-next-md.mjs', 'release-relevant-paths.mjs', 'release-cut-diff.mjs', 'lint-no-direct-destructive.js', 'lint-no-direct-llm-http.js', 'lib/paperwork-mode.mjs']) {
+      fs.copyFileSync(path.join(ROOT, 'scripts', file), path.join(scratch, 'scripts', file));
+    }
+  });
+
+  afterEach(() => {
+    SafeFsExecutor.safeRmSync(scratch, { recursive: true, force: true, operation: 'tests/unit/pre-push-gate.test.ts:afterEach' });
+  });
+
+  function runGate(mode: 'warn' | 'off'): { status: number | null; stdout: string; stderr: string } {
+    const result = spawnSync(process.execPath, [path.join(scratch, 'scripts', 'pre-push-gate.js')], {
+      cwd: scratch,
+      encoding: 'utf-8',
+      env: { ...process.env, CI: '', NODE_ENV: 'test', HOME: home, INSTAR_PAPERWORK_MODE: mode === 'warn' ? 'warn' : '' },
+    });
+    return { status: result.status, stdout: result.stdout, stderr: result.stderr };
+  }
+
+  function owedLines(): Array<Record<string, unknown>> {
+    const file = path.join(home, '.instar', 'paperwork-owed.jsonl');
+    if (!fs.existsSync(file)) return [];
+    return fs.readFileSync(file, 'utf8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l));
+  }
+
+  it('switch OFF: a missing release note still refuses and records nothing', () => {
+    // No upgrades/next/*.md, no NEXT.md, no versioned guide.
+    const { status, stdout } = runGate('off');
+    expect(status).toBe(1);
+    expect(stdout).toContain('No upgrade guide found');
+    expect(stdout).not.toContain('paperwork mode: warn');
+    expect(owedLines()).toEqual([]);
+  });
+
+  it('warn mode: the same missing release note passes with a warning and one owed record', () => {
+    const { status, stdout } = runGate('warn');
+    expect(status).toBe(0);
+    expect(stdout).toContain('paperwork mode: warn (owed items recorded in ~/.instar/paperwork-owed.jsonl)');
+    expect(stdout).toContain('⚠️ paperwork owed (warn mode): release-note-missing');
+    expect(stdout).toContain('No upgrade guide found');
+    const owed = owedLines();
+    expect(owed).toHaveLength(1);
+    expect(owed[0]).toMatchObject({ hook: 'pre-push', check: 'release-note-missing' });
+    expect(String(owed[0].message).length).toBeLessThanOrEqual(300);
+    expect(typeof owed[0].ts).toBe('string');
+  });
+
+  it('warn mode: a malformed release note is owed as release-note-format, not refused', () => {
+    fs.mkdirSync(path.join(scratch, 'upgrades', 'next'), { recursive: true });
+    fs.writeFileSync(path.join(scratch, 'upgrades', 'next', 'broken.md'), 'just some prose with no section headings at all');
+    const { status } = runGate('warn');
+    expect(status).toBe(0);
+    expect(owedLines().map((r) => r.check)).toContain('release-note-format');
+  });
+
+  it('warn mode does NOT relax an engineering check (URL.pathname guard still refuses)', () => {
+    fs.writeFileSync(
+      path.join(scratch, 'src', 'bad-path.ts'),
+      "export const p = new URL('./x', import.meta.url).pathname;\n",
+    );
+    const { status, stdout } = runGate('warn');
+    expect(status).toBe(1);
+    expect(stdout).toContain('URL.pathname for filesystem paths');
+    // The paperwork half of the same run was still only recorded, not refused.
+    expect(owedLines().map((r) => r.check)).toContain('release-note-missing');
   });
 });

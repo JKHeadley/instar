@@ -62,6 +62,9 @@ export const SESSION_RESTARTING_NOTICE =
  *  replaced). With a message waiting nothing is sent: the reply is the confirmation. */
 export const SESSION_BACK_NOTICE = `I've restarted my session for this conversation and I'm ready.`;
 
+/** The session came up inside the Telegram conversation's privacy boundary. */
+export const SESSION_LIMITED_ACCESS_NOTICE = 'This session started with limited access.';
+
 /** Boot sweep found the conversation running without the model settings the person chose. */
 export const PROFILE_REAPPLY_NOTICE =
   `The model settings you chose for this conversation didn't take effect when I last restarted. `
@@ -97,6 +100,7 @@ export function jobCapacityNotice(names: string[], ageMs: number): string {
  */
 export const LIFECYCLE_NOTICE_EXACT: ReadonlySet<string> = new Set([
   SESSION_BACK_NOTICE,
+  SESSION_LIMITED_ACCESS_NOTICE,
   'Session respawned.',
   'Session terminated.',
 ]);
@@ -118,6 +122,7 @@ export const USER_NOTICE_CATALOG: ReadonlyArray<{ id: string; render: () => stri
   { id: 'moved-machines-resuming:unnamed', render: () => movedMachinesResumingNotice(null) },
   { id: 'session-restarting', render: () => SESSION_RESTARTING_NOTICE },
   { id: 'session-back', render: () => SESSION_BACK_NOTICE },
+  { id: 'session-limited-access', render: () => SESSION_LIMITED_ACCESS_NOTICE },
   { id: 'profile-reapply', render: () => PROFILE_REAPPLY_NOTICE },
   { id: 'job-failure:killed', render: () => jobFailureNotice('Health Check', 2, 'Session killed (expired)') },
   { id: 'job-failure:drain', render: () => jobFailureNotice('Health Check', 2, 'drain status unreadable') },
