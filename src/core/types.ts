@@ -6957,6 +6957,8 @@ export interface MessagingAdapterConfig {
 }
 
 export interface MonitoringConfig {
+  /** Optional consecutive failed Lifeline probes for a still-live server, including wake. Integer 2–29. */
+  lifelineLiveServerMissLimit?: number;
   /** Enable quota tracking */
   quotaTracking: boolean;
   /**
