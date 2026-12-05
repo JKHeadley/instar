@@ -1,0 +1,126 @@
+{
+  "ts": "2026-12-03T15:19:38.326Z",
+  "slug": "user-intent-alignment",
+  "headCommit": "68c55cdfa0d56df831535143a4e70bc0d199b5cb",
+  "suggestedTier": 1,
+  "declaredTier": 2,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 2,
+  "loc": 13,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/data/llmBenchCoverage.ts",
+      "src/data/provenanceCoverage.ts"
+    ],
+    "addedLines": 13,
+    "deletedLines": 0
+  },
+  "causalAutopsy": null,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "guard",
+    "guardEvidence": {
+      "enforcementType": "ratchet",
+      "citation": "tests/unit/self-action-convergence.test.ts",
+      "howCaught": "controller intent-stuck-request-routing in src/testing/selfActionRegistry.ts: under five requests stuck forever with every send refused, routing settles at 3 attempts plus 1 hand-off per episode (20 in all), horizon-independent; an accepted but still-stuck episode is handed off once after 20 h; episodes are keyed to the request and its last outcome change, and attempts are ledger records that survive a restart"
+    },
+    "component": "IntentReview"
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Second fix-up to User Intent Alignment after Local Verify: classifies the intent-alignment LLM component in the six repository inventories (bench, untrusted input, injection exposure, judges claims, parser contract, provenance census); data entries and pinned baselines only, no behaviour change",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-03T15-13-26-655Z-user-intent-alignment-e641f402.json",
+      "hash": "a0bda714cb4a72615f5ed534e2df9657351e4e1f",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/user-intent-alignment.md",
+      "hash": "0908ff7be1f02ca61aae783c8852cc19b3ae97d2",
+      "stagedHash": "0908ff7be1f02ca61aae783c8852cc19b3ae97d2"
+    },
+    "spec": {
+      "path": "docs/specs/user-intent-alignment.md",
+      "hash": "658b2469dbd5aa422ee5ded14cb93b5579d26d82",
+      "stagedHash": "658b2469dbd5aa422ee5ded14cb93b5579d26d82",
+      "staged": false,
+      "convergenceReport": {
+        "path": "docs/specs/reports/user-intent-alignment-convergence.md",
+        "stagedHash": "85f3a7c9616d56d32dfa34000467e9788a2d9f2d"
+      }
+    },
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 573
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 539
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 516
+      },
+      "4. Signal vs authority compliance": {
+        "present": true,
+        "chars": 405
+      },
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 414
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 942
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 1120
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 1181
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 446
+      },
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 91
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 133
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 940
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/data/llmBenchCoverage.ts",
+        "added": 5,
+        "deleted": 0,
+        "baseBlob": "c73d7055fba18430e0dd8a05e5a49a5053087611",
+        "stagedBlob": "f7eb93df1dcc4aaba3ae17e4c0f5d5ef920e650b"
+      },
+      {
+        "path": "src/data/provenanceCoverage.ts",
+        "added": 8,
+        "deleted": 0,
+        "baseBlob": "65f1f487e0ae67f5e0906050f15bc29c9747f144",
+        "stagedBlob": "b42ec26520399fc4d90f8c35597236a38523e80f"
+      }
+    ]
+  }
+}
