@@ -107,6 +107,7 @@ import {
   agentConnectStep1,
   directJobSupervisionQualityAwareness,
   JEV_CORRECTION_CARD_V1_MARKER,
+  JEV_CIRCLES_CARD_V1_MARKER,
   jevCirclesShadowAwareness,
   jevCorrectionShadowAwareness,
   correctionMeaningGroupingAwareness,
@@ -10852,6 +10853,21 @@ setTimeout(() => process.exit(0), 2000);
       content += jevCirclesShadowAwareness(port);
       patched = true;
       result.upgraded.push('CLAUDE.md: added Jev circles-shadow awareness card');
+    } else if (content.includes(JEV_CIRCLES_CARD_V1_MARKER)) {
+      // CMT-2299: the card said the shadow reads Claude Code sessions only and
+      // "only writes a content-free row", no longer true once Codex sessions
+      // are read and would-nudge excerpts are kept. Replace the generated card
+      // (heading through the end of its paragraph); an edited copy without the
+      // marker is left alone.
+      const head = content.indexOf('### Jev Circles Shadow');
+      const markerAt = content.indexOf(JEV_CIRCLES_CARD_V1_MARKER, head);
+      if (head >= 0 && markerAt > head) {
+        const nextBreak = content.indexOf('\n\n', markerAt);
+        const end = nextBreak === -1 ? content.length : nextBreak;
+        content = content.slice(0, head) + jevCirclesShadowAwareness(port).trim() + content.slice(end);
+        patched = true;
+        result.upgraded.push('CLAUDE.md: updated Jev circles card for Codex sessions and would-nudge excerpts');
+      }
     }
 
     // Retired Jev review-flag-shadow card (spec retire-staged-features-2026-10-25):
