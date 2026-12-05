@@ -61,8 +61,9 @@ describe('paneRootIsFrameworkProcess', () => {
     expect(optedIn.filter((f) => f !== 'antigravity-cli')).toEqual([]);
   });
 
-  // Shows as skipped on a tree that predates the Antigravity framework; the shaped cases above cover the logic.
-  it.skipIf(!registry.some((s) => s.framework === 'antigravity-cli'))('the registered Antigravity signal opts in and matches the cask binary', () => {
+  // Unconditional: if the Antigravity registration disappears, this must fail rather than skip.
+  it('the registered Antigravity signal opts in and matches the cask binary', () => {
+    expect(registry.map((s) => s.framework)).toContain('antigravity-cli');
     expect(paneRootIsFrameworkProcess('/opt/homebrew/Caskroom/antigravity-cli/1.5.21,6662629461196800/antigravity', registry)).toBe(true);
   });
 });

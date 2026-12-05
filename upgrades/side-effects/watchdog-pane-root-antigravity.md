@@ -44,9 +44,12 @@ There is no new kind of authority: no new signal, kill path or decision rule. Th
 - Grok stays out;
 - a pattern matches only with `execsAsPaneRoot: true`;
 - no shipped signal other than Antigravity opts in;
-- the registered Antigravity signal opts in and matches the cask binary (runs on the stacked tree; shown as skipped on a tree without the Antigravity framework).
+- the registered Antigravity signal opts in and matches the cask binary (unconditional; see Follow-on).
 
 `tests/unit/SessionWatchdog-nonblocking.test.ts` is unchanged.
 
 ## Class-Closure Declaration (display-only mirror)
 Not applicable: this change adds no self-triggered action (no new restart, respawn, spawn, notify, retry or kill emit). It widens which sessions an existing, judge-gated path examines.
+
+## Follow-on (2026-12-04)
+An independent reviewer objected that the last test above was conditional: `it.skipIf(...)` skipped it whenever the shipped registry had no `antigravity-cli` signal. Antigravity is registered on main, so the test ran on both verifiers, but a later change that dropped the registration would turn the test into a skip instead of a failure, hiding exactly the regression it exists to catch. The test is now a plain `it(...)` that first asserts the registry contains `antigravity-cli`, then asserts the cask binary matches. The note about trees that predate the Antigravity framework is removed: the branch now carries main, where the framework exists. Test-only change; no runtime behaviour changes. Same tier (1), same rollback (revert).
