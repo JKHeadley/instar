@@ -2,10 +2,10 @@
   "schemaVersion": 2,
   "areas": {
     "Building": {
-      "lastAuditedAt": "2026-11-28T00:45:00.000Z",
-      "auditRef": "docs/audits/backreference-infrastructure-population-building-2026-11-27.json",
-      "auditSha256": "3753029c62ebc5aeb52abaf06fe254ce2d48a59735d9de2016d5ce7c0427b334",
-      "areaSha256": "b1a2aa07825fab51c46454ae40547a8882d6192b9229dc124e46633236b76d57",
+      "lastAuditedAt": "2026-12-01T01:10:00.000Z",
+      "auditRef": "docs/audits/runtime-proof-no-live-canary-building-2026-11-30.json",
+      "auditSha256": "05ff43f377d8edd7291eca2de09233b82c7128766c0c39f88a58402ed6331480",
+      "areaSha256": "aef12e8db655883047612b36aa0cd809b1ac68fbd0622f82f9b29c9fe6504743",
       "refResolutionFloor": {
         "enforced": 34,
         "total": 40

@@ -1,0 +1,23 @@
+{
+  "version": 2,
+  "slug": "runtime-proof-no-live-canary",
+  "sessionId": "7714969b-6bd0-46f4-943c-199a71acc74a",
+  "timestamp": "2026-11-29T00:46:16.429Z",
+  "artifactPath": "upgrades/side-effects/runtime-proof-no-live-canary.md",
+  "artifactSha256": "7edd2e9385b00b3d715e63f48e1f5652a4e64f1c710ddf70e76ac25812b4d71d",
+  "coveredFiles": [
+    "docs/STANDARDS-REGISTRY.md",
+    "docs/audits/runtime-proof-no-live-canary-building-2026-11-28.json",
+    "docs/specs/reports/runtime-proof-no-live-canary-building-review-2026-11-28.md",
+    "docs/specs/runtime-proof-no-live-canary.eli16.md",
+    "docs/standards-registry-area-audits.json",
+    "upgrades/side-effects/runtime-proof-no-live-canary.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Registry wording only, per the registry owner's three requested changes; no code",
+  "eli16Path": "docs/specs/runtime-proof-no-live-canary.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/runtime-proof-no-live-canary.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}
