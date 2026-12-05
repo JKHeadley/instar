@@ -1,0 +1,19 @@
+{
+  "version": 2,
+  "slug": "group-verification-20261205-after-4284-six",
+  "sessionId": "echo-increasing-throughput",
+  "timestamp": "2026-12-05T11:48:21.434Z",
+  "artifactPath": "upgrades/side-effects/group-verification-20261205-after-4284-six.md",
+  "artifactSha256": "8a685638e312abd0f27fafd25494cb7b3c3aaff9f61db1aa3eafa07486fd66e2",
+  "coveredFiles": [
+    "src/localVerify/changeClassProjector.ts",
+    "src/localVerify/orchestrator.ts",
+    "src/localVerify/switchedOffSet.ts"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "Independent exact-tree review of the verifier paths flagged at assembly.",
+  "sideEffectsPath": "upgrades/side-effects/group-verification-20261205-after-4284-six.md",
+  "secondPass": true,
+  "reviewerConcurred": true
+}
