@@ -115,3 +115,24 @@ Precision and long-tail items not iterated on, one line each:
 ## Convergence verdict
 
 Converged at round 6, the Tier-2 cap, with the honest caveat stated in Proportion: the final round still produced DESIGN findings, every one of them in the §2.4 execution/coordination protocol, and three of them were safety or data-loss class. Per the cap rule those could not be accepted as risk, so each was fixed with a direct text change from its finding and the result was checked by a verification read rather than a seventh review round. No design finding outside §2.4 survived round 4. Precision items are listed under Left behind. The spec is ready for operator review and approval, and the build should begin with the §2.4 protocol and its concurrency/idempotency tests (test-agent-live categories: concurrency, idempotency, failure/rollback, lifecycle) before any user-visible surface.
+
+## December 4 HTTP read amendment
+
+The native incident samples show synchronous UTF-8 reads during blocked HTTP callbacks. They do not identify the JavaScript caller. The amended design covers two verified source paths, the Chief of Staff status journal and job state in both health summaries.
+
+| Round | Review | Result |
+| --- | --- | --- |
+| 1 | Parallel source lenses and Codex CLI | Separated coverage from the same bytes read, moved both health summaries to the asynchronous sample, and isolated unreadable jobs. The conformance gate identified four concerns. |
+| 2 | Independent source replay and Codex CLI | Bounded the per-mode wait and documented stamp-before/stamp-after verification. The conformance gate identified four concerns. |
+| 3 | Codex CLI and conformance | Documented the separate worker deadline, the lower-bound health verdict on partial data, and the retirement test. Seven conformance concerns. |
+| 4 | Codex CLI and conformance | Clarified that the journal cache does not hold a lease verdict and that job currency is evaluated at response time. Six conformance concerns. |
+| 5 | Codex CLI and conformance | A fairness finding changed the sampler to resume from the first capacity-skipped job. The exact R7 HTTP test passed. Four conformance concerns. |
+| 6 | Codex CLI and conformance | Clarified clock, threshold, recovery, partial coverage and shared-reader compatibility. Four conformance concerns. |
+
+The process caches verified journal records. A new request group evaluates lease time again before rendering its response. The latest successfully read job state supersedes the prior row; the inherited threshold remains a sum after the latest-run currency check. None of the added worker or timer paths authorize an action. The size, time and concurrency limits bound resource use by the observer. The measurements establish the behavior of the current modest fixture. They do not establish a fleet-tuned capacity limit, and the status route marks oversized or unproven views unavailable.
+
+The compiled worker and both health paths passed focused Mini verification. The ordinary protected verifier still owns the canonical outcome. The trace’s self-action declaration identifies the admitted HTTP request as the only trigger and records the bounded outstanding reads.
+
+Standards-Conformance Gate: ran every round. The recurring numeric policy flags are recorded as limitations of the measured scope. The existing job threshold and currency policy are preserved, while the independent listener remains responsive under a pending sample. No revision expands the original authority rules. Real cross-model reviews ran through the active Codex CLI family using gpt-6.2-astra. The Gemini family was unauthenticated during detection. Echo reviewed the results and reapproved only the December 4 observational amendment under the existing Chief of Staff specification.
+
+related-work-review-sha256: a412f7292f1dd758f7239bdebe81d64875448dfc7e6349052d0e8f2dd3b6ca03
