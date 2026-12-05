@@ -23,6 +23,7 @@
  */
 
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { z } from 'zod';
 import crypto from 'node:crypto';
@@ -103,6 +104,12 @@ export interface OwnerApprovalGate {
   machineName: () => string;
 }
 
+export type ServerOwnedTrustTool =
+  'threadline_discover' | 'threadline_agents' | 'threadline_trust' | 'threadline_pair';
+
+export type CallServerOwnedTrustTool =
+  (tool: ServerOwnedTrustTool, args: Record<string, unknown>) => Promise<CallToolResult>;
+
 export interface ThreadlineMCPDeps {
   /** Agent discovery service */
   discovery: AgentDiscovery;
@@ -116,8 +123,9 @@ export interface ThreadlineMCPDeps {
    *  which calls the loopback `POST /threadline/approved-delete` route so the mutation + consume
    *  happen at the authority. */
   approvedDelete?: (threadId: string) => Promise<ApprovedDeleteResult>;
-  /** Agent trust manager for trust levels */
-  trustManager: AgentTrustManager;
+  /** Live manager in the agent server. A stdio helper delegates trust-dependent tools. */
+  trustManager: AgentTrustManager | null;
+  callServerOwnedTrustTool?: CallServerOwnedTrustTool;
   /** MCP auth for network transports (null for stdio) */
   auth: MCPAuth | null;
   /** Message sender function — sends a message and optionally waits for reply */
@@ -557,6 +565,11 @@ export class ThreadlineMCPServer {
       async (args) => {
         const authError = this.checkAuth('threadline:discover');
         if (authError) return errorResult(authError);
+        if (this.deps.callServerOwnedTrustTool) {
+          return this.deps.callServerOwnedTrustTool('threadline_discover', args);
+        }
+        const trustManager = this.deps.trustManager;
+        if (!trustManager) return errorResult('Threadline trust is unavailable.');
 
         try {
           let agents: ThreadlineAgentInfo[];
@@ -631,8 +644,8 @@ export class ThreadlineMCPServer {
             // identically to threadline_agents.
             if (showTrustLevels) {
               const fpFull = a.publicKey?.substring(0, 32);
-              const trustProfile = (fpFull && this.deps.trustManager.getProfile(fpFull))
-                || this.deps.trustManager.getProfile(a.name);
+              const trustProfile = (fpFull && trustManager.getProfile(fpFull))
+                || trustManager.getProfile(a.name);
               if (trustProfile) {
                 entry.trustLevel = trustProfile.level;
                 entry.trustSource = trustProfile.source;
@@ -1032,6 +1045,11 @@ export class ThreadlineMCPServer {
       async (args) => {
         const authError = this.checkAuth('threadline:discover');
         if (authError) return errorResult(authError);
+        if (this.deps.callServerOwnedTrustTool) {
+          return this.deps.callServerOwnedTrustTool('threadline_agents', args);
+        }
+        const trustManager = this.deps.trustManager;
+        if (!trustManager) return errorResult('Threadline trust is unavailable.');
 
         try {
           let agents = this.deps.discovery.loadKnownAgents();
@@ -1067,8 +1085,8 @@ export class ThreadlineMCPServer {
             if (showTrustLevels) {
               // Try fingerprint-based lookup first, fall back to name
               const fingerprint = a.publicKey?.substring(0, 32);
-              const trustProfile = (fingerprint && this.deps.trustManager.getProfile(fingerprint))
-                || this.deps.trustManager.getProfile(a.name);
+              const trustProfile = (fingerprint && trustManager.getProfile(fingerprint))
+                || trustManager.getProfile(a.name);
               if (trustProfile) {
                 entry.trustLevel = trustProfile.level;
                 entry.trustSource = trustProfile.source;
@@ -1194,8 +1212,11 @@ export class ThreadlineMCPServer {
         if (authError && !this.requestContext.isLocal) {
           return errorResult(authError);
         }
-
-        const { trustManager } = this.deps;
+        if (this.deps.callServerOwnedTrustTool) {
+          return this.deps.callServerOwnedTrustTool('threadline_trust', args);
+        }
+        const trustManager = this.deps.trustManager;
+        if (!trustManager) return errorResult('Threadline trust is unavailable.');
 
         switch (args.action) {
           case 'grant': {
@@ -1386,8 +1407,7 @@ export class ThreadlineMCPServer {
         if (authError && !this.requestContext.isLocal) {
           return errorResult(authError);
         }
-
-        const { trustManager } = this.deps;
+        const trustManager = this.deps.trustManager;
 
         switch (args.action) {
           case 'invite': {
@@ -1423,6 +1443,10 @@ export class ThreadlineMCPServer {
           }
 
           case 'status': {
+            if (this.deps.callServerOwnedTrustTool) {
+              return this.deps.callServerOwnedTrustTool('threadline_pair', args);
+            }
+            if (!trustManager) return errorResult(UNAVAILABLE_PAIRING_INSTRUCTION);
             try {
               if (this.deps.reloadTrustBeforePairingRead) trustManager.reload();
               if (args.fingerprint) {
@@ -1474,6 +1498,10 @@ export class ThreadlineMCPServer {
 
           case 'verify':
           case 'deny': {
+            if (this.deps.callServerOwnedTrustTool) {
+              return this.deps.callServerOwnedTrustTool('threadline_pair', args);
+            }
+            if (!trustManager) return errorResult(UNAVAILABLE_PAIRING_INSTRUCTION);
             if (!args.fingerprint) {
               return errorResult(`fingerprint is required for ${args.action} action`);
             }

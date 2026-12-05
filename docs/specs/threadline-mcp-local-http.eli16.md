@@ -20,7 +20,7 @@ But every one of those helpers just forwards its work to the agent's main server
 
 ## Safeguards
 
-- Off by default. Switched off, nothing at all changes.
+- The HTTP transport is off by default for new sessions. A session that starts with the helper still asks the running server for trust settings.
 - If the door isn't working when a session starts, that session simply gets the old helper, so no session is ever worse off than today.
 - The tools run exactly the same code as before, so their checks, permissions and logs are unchanged.
 - The pass can't be used from another machine or through the public tunnel, and the agent's main key is not accepted on this door.

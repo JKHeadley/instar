@@ -29,6 +29,12 @@ const vaultWith = (v: unknown) => ({ get: (k: string) => (k === 'authToken' ? v 
 const lockedVault = { get: () => { throw new Error('wrong key'); } };
 
 describe('resolveMcpAuthToken', () => {
+  it('preserves explicit daemon listener selection for local MCP', () => {
+    const d = stateDir({ port: 4111, multiMachine: { meshTransport: { bindHost: '::1' } } });
+    const result = resolveMcpAuthToken(d, { INSTAR_AUTH_TOKEN: 'from-env' });
+    expect(result).toEqual({ token: 'from-env', source: 'env', port: 4111, listenHost: '::1' });
+  });
+
   it('env INSTAR_AUTH_TOKEN wins over everything (the session-injected value)', () => {
     const d = stateDir({ port: 4111, authToken: 'from-config' });
     const r = resolveMcpAuthToken(d, { INSTAR_AUTH_TOKEN: 'from-env' }, { secretStore: vaultWith('from-vault') });
