@@ -11517,8 +11517,11 @@ export class AgentServer {
     if (!p) return none;
     let teamOn: boolean | 'error';
     try { teamOn = p.teamOn(); } catch { teamOn = 'error'; }
-    if (teamOn !== true) return { ...none, teamOn };
-    const facts: AudienceFacts = { ...none, teamOn: true };
+    if (teamOn === 'error') return { ...none, teamOn };
+    // The same reads whether the team is on or off: with the team off, a log that is open still holds
+    // sharing history (confined.json and the owned map survive team-off), and a gapped or unhealthy one
+    // cannot prove that history absent, so resolveAudience answers unknown for it.
+    const facts: AudienceFacts = { ...none, teamOn };
     try {
       const log = p.teamLog();
       facts.appOwned = !!p.appConversationOwner?.(r);
@@ -11532,7 +11535,7 @@ export class AgentServer {
     } catch {
       // @silent-fallback-ok — not a fallback to a weaker answer: a read that throws proves nothing, so the
       // audience becomes 'unknown', which every documents decision refuses (CMT-2752).
-      return { ...facts, logOpen: false, health: 'unreadable', confined: null };
+      return { ...facts, teamOn: 'error', logOpen: false, health: 'unreadable', confined: null };
     }
     return facts;
   }

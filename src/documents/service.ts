@@ -175,13 +175,14 @@ export class DocumentService {
   create(caller: Caller, input: { title: string; markdown: string; primary: ConversationRef; createdFrom?: NodeRef; ownerPerson?: string }): { id: string; versionId: string } {
     if (!isConversationRef(input.primary)) throw new DocError(400, 'bad-primary');
     if (caller.principal.kind === 'agent' && !caller.principal.ownerReach && !this.team.sessionInPlace(caller.principal.placeKey, input.primary)) throw new DocError(409, 'primary-wider-than-caller');
+    if (caller.principal.kind === 'pin-session' || caller.principal.kind === 'msp') throw new DocError(403, 'not-allowed');
+    // No caller creates a document in a conversation whose audience cannot be confirmed (CMT-2752).
+    const audience = audienceOf(this.team, input.primary);
+    if (audience === 'unknown') throw new DocError(409, 'audience-unknown', AUDIENCE_UNKNOWN_SENTENCE);
     if (caller.principal.kind === 'bearer' || (caller.principal.kind === 'agent' && caller.principal.ownerReach)) {
-      // Owner-reach callers need proof the conversation is the owner's alone (CMT-2752): unknown refuses.
-      const audience = audienceOf(this.team, input.primary);
-      if (audience === 'unknown') throw new DocError(409, 'audience-unknown', AUDIENCE_UNKNOWN_SENTENCE);
+      // Owner-reach callers need proof the conversation is the owner's alone.
       if (audience !== 'owner-only') throw new DocError(409, 'primary-wider-than-caller', 'Only your phone can put a document into a shared conversation.');
     }
-    if (caller.principal.kind === 'pin-session' || caller.principal.kind === 'msp') throw new DocError(403, 'not-allowed');
     const title = this.cleanTitle(input.title);
     const id = crypto.randomUUID();
     const docSalt = newSalt();

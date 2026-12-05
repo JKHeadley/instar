@@ -70,8 +70,13 @@ export interface AudienceFacts {
  */
 export function resolveAudience(f: AudienceFacts): Audience {
   if (f.teamOn === 'error') return 'unknown';
-  if (!f.teamOn) return 'owner-only';
+  // Positive history first: a member-owned, confined or member-created conversation stays shared even after
+  // the team is switched off (confined.json and the owned map survive team-off), so a once-shared
+  // conversation never reads as owner-only.
   if (f.ownedByPerson || f.confined === true || f.appOwned) return 'shared';
+  // Team off with no log that can open: no sign of a team was ever used (teamOn() checks that), so owner-only.
+  if (!f.teamOn && !f.logOpen) return 'owner-only';
+  // Team on, or team off with an open log: owner-only needs a complete, healthy history that names no one.
   if (!f.logOpen || f.health !== 'ok' || f.confined === null || f.gaps > 0 || f.pullerRefusing) return 'unknown';
   return 'owner-only';
 }

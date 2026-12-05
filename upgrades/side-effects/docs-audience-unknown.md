@@ -89,3 +89,17 @@ Fail-closed check of the four new catch blocks (independent reviewer, CONCUR):
 - the outer facts catch forces `confined: null`, which resolves to `'unknown'`, or `'shared'` only from an earlier successful read; neither is wider than owner-only.
 
 Every audience consumer treats `'unknown'` as not owner-only. The outer catch carries an `@silent-fallback-ok` marker saying it fails closed.
+
+## Source review readbacks (2026-12-05 05:00 PT)
+
+The source reviewer raised two points on a4c67506. Both are fixed in code rather than argued:
+
+1. **Create with an unknown audience is refused for every caller.** Before, only owner-reach and bearer callers were refused. Now scoped sessions in their own place and the owner phone are refused too. The pin-session and msp 403 still comes first. Unit tests cover scoped and owner-phone callers into an unknown conversation, and both still succeed into a known one.
+2. **A team switched off after use keeps its sharing history.** `teamOn()` can read false while the log is open (`state().on` false). `resolveAudience` now reads positive history before the team-off answer, and `documentAudienceFacts` reads three things with the team off: the owned map, the confined list (`confined.json` survives `team-off` by design, `TeamAccessLog.ts` header) and app-conversation ownership. A once-shared conversation stays shared. A confined list that is unreadable while the team is off resolves to unknown. A new e2e case shows three outcomes with an open log whose team is off:
+   - the owner's own conversation still creates;
+   - the once-shared conversation refuses owner-reach create, and its document stays metadata-only with `everShared` true;
+   - an unreadable confined list refuses.
+
+Residual: a conversation shared only by a grant that was never confined, and whose grant `team-off` cleared, has no surviving record. Per the team model, a grant always puts the conversation on the confined list, so this case does not arise through the supported paths.
+
+Follow-up (05:00 PT, second readback): with the team off, `documentAudienceFacts` now runs the same reads as with the team on (log, health, gaps, puller, owned, confined, app ownership). `resolveAudience` answers owner-only with the team off only when no log can open, which is what `teamOn()` already uses to mean no sign of a team. Otherwise it needs a complete, healthy, gap-free history, exactly as with the team on. A gapped, unhealthy or unreadable history with the team off is therefore unknown, while the positive sharing it does show still counts. A throw while reading is unknown in both states. Unit tests cover the team-off decision table, and the e2e adds a gapped log with the team off (409 audience-unknown).

@@ -28,6 +28,20 @@ describe('resolveAudience', () => {
   it('team confirmed off is owner-only, whatever else is missing', () => {
     expect(resolveAudience({ ...ok, teamOn: false, logOpen: false, health: 'absent', confined: null })).toBe('owner-only');
   });
+  it('team off keeps positive sharing history: a once-shared conversation never reads as owner-only', () => {
+    // confined.json and the owned map survive team-off, so their evidence still counts.
+    for (const over of [{ ownedByPerson: true }, { confined: true }, { appOwned: true }]) {
+      expect(resolveAudience({ ...ok, teamOn: false, ...over }), JSON.stringify(over)).toBe('shared');
+    }
+  });
+  it('team off with an open log: owner-only only from a complete, healthy history; any gap is unknown', () => {
+    const off = { ...ok, teamOn: false as const };
+    expect(resolveAudience(off)).toBe('owner-only');
+    const cases: Partial<AudienceFacts>[] = [{ gaps: 1 }, { health: 'unreadable' }, { health: 'absent' }, { confined: null }, { pullerRefusing: true }];
+    for (const over of cases) expect(resolveAudience({ ...off, ...over }), JSON.stringify(over)).toBe('unknown');
+    // A gapped log still proves positive sharing it does show.
+    expect(resolveAudience({ ...off, gaps: 3, confined: true })).toBe('shared');
+  });
   it('a healthy, gap-free, readable log naming no one is owner-only', () => {
     expect(resolveAudience(ok)).toBe('owner-only');
   });
@@ -99,6 +113,17 @@ describe('documents with an unknown audience (CMT-2752)', () => {
     // The normal outcomes stay: owner-only creates, shared refuses as before.
     expect(code(() => svc.create(bearer, { title: 't', markdown: MD, primary: OWN }))).toBeNull();
     expect(code(() => svc.create(bearer, { title: 't', markdown: MD, primary: SHARED }))).toBe('primary-wider-than-caller');
+  });
+
+  it('create: no caller creates into an unknown conversation, scoped sessions and the owner phone included', () => {
+    const { svc, store } = setup((ref) => (ref === DARK ? 'unknown' : ref === OWN ? 'owner-only' : 'shared'));
+    const scoped = (ref: string): Caller => ({ principal: { kind: 'agent', placeKey: `place:${ref}`, ownerReach: false }, actor: { type: 'agent', placeKey: `place:${ref}` }, access: {}, reader: { kind: 'owner' } });
+    expect(code(() => svc.create(scoped(DARK), { title: 't', markdown: MD, primary: DARK }))).toBe('audience-unknown');
+    expect(code(() => svc.create(ownerPhone, { title: 't', markdown: MD, primary: DARK }))).toBe('audience-unknown');
+    expect([...store.docIds()]).toHaveLength(0);
+    // A scoped session in a known conversation and the owner phone into a shared one still create.
+    expect(code(() => svc.create(scoped(SHARED), { title: 't', markdown: MD, primary: SHARED }))).toBeNull();
+    expect(code(() => svc.create(ownerPhone, { title: 't', markdown: MD, primary: SHARED }))).toBeNull();
   });
 
   it('read: an owner-only document whose conversation turns unknown gives owner-reach callers metadata only', () => {
