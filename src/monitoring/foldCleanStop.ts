@@ -86,13 +86,15 @@ const TERMINAL_STATUS = /^(completed|failed|killed|cancelled|stopped)$/i;
  * (unknown is not clean). Only entries after `afterEntry` (the last fold's
  * boundary) count.
  */
-export function openBackgroundTasks(jsonl: string, o: { afterEntry?: string | null } = {}): number {
-  const starts = new Map<string, string | null>(); // tool_use id → task id (null = unread)
+export const BACKGROUND_BASH_EVIDENCE_MS = 15 * 60_000;
+
+export function openBackgroundTasks(jsonl: string, o: { afterEntry?: string | null; bashShellAbsentAt?: number } = {}): number {
+  const starts = new Map<string, { id: string | null; bashStartedAt: number | null }>();
   const done = new Set<string>();
   let started = !o.afterEntry;
   for (const raw of jsonl.split('\n')) {
     if (!raw.trim()) continue;
-    let rec: { type?: string; uuid?: string; message?: { content?: unknown } };
+    let rec: { type?: string; uuid?: string; timestamp?: string; message?: { content?: unknown } };
     try { rec = JSON.parse(raw); } catch { continue; } // @silent-fallback-ok — a torn line carries no task
     if (!started) { if (rec.uuid === o.afterEntry) started = true; continue; }
     const content = rec.message?.content;
@@ -106,12 +108,15 @@ export function openBackgroundTasks(jsonl: string, o: { afterEntry?: string | nu
       for (const b of content as Array<Record<string, unknown>>) {
         if (rec.type === 'assistant' && b?.type === 'tool_use' && typeof b.id === 'string') {
           const input = (b.input ?? {}) as Record<string, unknown>;
-          if (input.run_in_background === true || b.name === 'Monitor') starts.set(b.id, null);
+          if (input.run_in_background === true || b.name === 'Monitor') {
+            const bashStartedAt = b.name === 'Bash' && rec.timestamp ? Date.parse(rec.timestamp) : NaN;
+            starts.set(b.id, { id: null, bashStartedAt: Number.isFinite(bashStartedAt) ? bashStartedAt : null });
+          }
         } else if (b?.type === 'tool_result' && typeof b.tool_use_id === 'string' && starts.has(b.tool_use_id)) {
           const t = typeof b.content === 'string' ? b.content : JSON.stringify(b.content ?? '');
           let id: string | null = null;
           for (const re of START_ID_SHAPES) { const m = re.exec(t); if (m) { id = m[1]; break; } }
-          starts.set(b.tool_use_id, id);
+          starts.get(b.tool_use_id)!.id = id;
         } else if (rec.type === 'user' && b?.type === 'text' && typeof b.text === 'string' && content.length === 1 && (b.text as string).trimStart().startsWith('<task-notification>')) {
           texts.push(b.text as string);
         }
@@ -126,7 +131,14 @@ export function openBackgroundTasks(jsonl: string, o: { afterEntry?: string | nu
     }
   }
   let open = 0;
-  for (const taskId of starts.values()) if (taskId === null || !done.has(taskId)) open++;
+  for (const task of starts.values()) {
+    if (task.id && done.has(task.id)) continue;
+    // A known Bash task can lose its completion notification. Age out only
+    // that evidence, and only when a fresh process scan found no tool shell.
+    if (task.id && task.bashStartedAt !== null && o.bashShellAbsentAt !== undefined
+      && o.bashShellAbsentAt - task.bashStartedAt >= BACKGROUND_BASH_EVIDENCE_MS) continue;
+    open++;
+  }
   return open;
 }
 

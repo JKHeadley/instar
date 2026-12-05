@@ -1,0 +1,120 @@
+{
+  "ts": "2026-11-29T20:50:46.857Z",
+  "slug": "context-budget-practice-fold",
+  "headCommit": "6ca7a0b3bc58321d9da0ade75cc42bc5113d329e",
+  "suggestedTier": 2,
+  "declaredTier": 2,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 5,
+  "loc": 147,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/server.ts",
+      "src/core/SessionManager.ts",
+      "src/monitoring/foldCleanStop.ts",
+      "src/monitoring/foldShadowRunner.ts",
+      "src/monitoring/foldShadowRunnerBoot.ts"
+    ],
+    "addedLines": 114,
+    "deletedLines": 33
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "This change uses native transcript and strict process observations to admit supervised practice without allowing an intervening user turn.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-11-29T20-50-10-480Z-context-budget-practice-fold-0c720dfc.json",
+      "hash": "29db3b79375d8a652f9755f30835f7a02e03d1d7",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/context-budget-practice-fold.md",
+      "hash": "b2f28b47cf7b53c6286d6cffc864eb405e87013d",
+      "stagedHash": "b2f28b47cf7b53c6286d6cffc864eb405e87013d"
+    },
+    "spec": {
+      "path": "docs/specs/context-budget-layered-summaries.md",
+      "hash": "d9b62412a051afef04abb0e18b3047c3c81b8e3c",
+      "stagedHash": "d9b62412a051afef04abb0e18b3047c3c81b8e3c",
+      "staged": false,
+      "convergenceReport": {
+        "path": "docs/specs/reports/context-budget-layered-summaries-convergence.md",
+        "stagedHash": "0db6e4dff7a5c2cf592d5afd5413728e0be48c4e"
+      }
+    },
+    "template": "a33b7e354c2b936bb350305efddc4de1f6e1d658",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 231
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 213
+      },
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": {
+        "present": true,
+        "chars": 251
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 222
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 184
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 103
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/commands/server.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "ce7652b25387c7dfcb396e81bdd66f6531f8d8c7",
+        "stagedBlob": "292fe27300237c73d92bd77b509e3b5fdf99ba0d"
+      },
+      {
+        "path": "src/core/SessionManager.ts",
+        "added": 8,
+        "deleted": 2,
+        "baseBlob": "4ebe8aba89a5f3c008fc25637c99638a4b20eb78",
+        "stagedBlob": "b17e6f0901cf02ab7a5331f0c5dab49ca68a2e72"
+      },
+      {
+        "path": "src/monitoring/foldCleanStop.ts",
+        "added": 18,
+        "deleted": 6,
+        "baseBlob": "db3d3a7c327aed148498f544bcc3e83c0255a44b",
+        "stagedBlob": "c737dc9084b24b4d9a9cdc030f9156a771772446"
+      },
+      {
+        "path": "src/monitoring/foldShadowRunner.ts",
+        "added": 18,
+        "deleted": 9,
+        "baseBlob": "c1dec6251920bf19ba5fe1ccd99d139dbed82b9c",
+        "stagedBlob": "31cd434a9b3b86d913c3da93f0f1cddc777da3cd"
+      },
+      {
+        "path": "src/monitoring/foldShadowRunnerBoot.ts",
+        "added": 69,
+        "deleted": 15,
+        "baseBlob": "9600ab8ec3dc8cfe33997971ca855fd103c28858",
+        "stagedBlob": "7bbad4d6aa899bad73edbb6c4d285be35286e5b8"
+      }
+    ]
+  }
+}

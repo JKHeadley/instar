@@ -25,6 +25,7 @@ export interface FoldMarker {
   topicKey: string;
   writtenAt: number;
   expiresAt: number;
+  foregroundProof?: string;
 }
 
 export function foldMarkersDir(stateDir: string): string {
@@ -38,7 +39,7 @@ export function foldMarkerPath(stateDir: string, instarSessionId: string): strin
 /** Write (or re-stamp) a session's marker. Returns null when it could not be made durable. */
 export function writeFoldMarker(
   stateDir: string,
-  input: { instarSessionId: string; foldId: string; topicKey: string; expiresAt: number },
+  input: { instarSessionId: string; foldId: string; topicKey: string; expiresAt: number; foregroundProof?: string },
   now: number = Date.now(),
 ): FoldMarker | null {
   const file = foldMarkerPath(stateDir, input.instarSessionId);
@@ -50,6 +51,7 @@ export function writeFoldMarker(
     topicKey: input.topicKey,
     writtenAt: now,
     expiresAt: Math.floor(input.expiresAt),
+    ...(input.foregroundProof ? { foregroundProof: input.foregroundProof } : {}),
   };
   try {
     fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
