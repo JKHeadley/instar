@@ -38,7 +38,9 @@
  * tick or a direct `tick()` call from a test).
  */
 
-import type { InitiativeTracker, Initiative } from './InitiativeTracker.js';
+import { OccVersionMismatchError, type InitiativeTracker, type Initiative } from './InitiativeTracker.js';
+import { DegradationReporter } from '../monitoring/DegradationReporter.js';
+import { describeFailureSafely } from './safeErrorDetail.js';
 import type { ProjectRoundRunner, PreflightResult } from './ProjectRoundRunner.js';
 
 export interface PollerTickResult {
@@ -67,6 +69,7 @@ export interface PollerTickResult {
 export type ProjectRoundExecutor = (input: {
   projectId: string;
   roundIndex: number;
+  admission: Pick<Initiative, 'ownerMachineId' | 'targetRepoPath'>;
 }) => Promise<void>;
 
 export interface ProjectAutoAdvancePollerConfig {
@@ -137,10 +140,8 @@ export class ProjectAutoAdvancePoller {
       result.scanned++;
 
       // Step 1: ownership filter — skip projects this machine doesn't own.
-      // Empty ownerMachineId is treated as "any machine can claim by
-      // running" — but for auto-advance we require explicit ownership
-      // so two machines don't race. Claim-ownership endpoint is the
-      // explicit takeover path.
+      // Preserve the runner's legacy ownerless case. An explicit owner must
+      // match the host, and the admitted ownership state must survive dispatch.
       if (project.ownerMachineId && project.ownerMachineId !== this.machineId) continue;
 
       // Step 2: cap brake — over-cap projects never auto-fire.
@@ -172,7 +173,7 @@ export class ProjectAutoAdvancePoller {
       // Step 5: bookkeeping move — increment unacked counter, clear
       // current round's autoAdvanceAt so we don't re-fire on the next
       // tick.
-      await this.bookKeepFire(project, roundIdx);
+      if (!await this.bookKeepFire(project, roundIdx)) continue;
       result.fired.push(project.id);
 
       // Step 6: fire-and-forget executor launch (if configured).
@@ -182,17 +183,18 @@ export class ProjectAutoAdvancePoller {
       // `inFlight` so we don't even attempt while one is settling.
       if (this.executor && !this.inFlight.has(project.id)) {
         result.executed.push(project.id);
-        this.launchExecutor(project.id, roundIdx, result);
+        this.launchExecutor(pre.project, roundIdx, result);
       }
     }
     return result;
   }
 
   /** Fire-and-forget executor launch. Errors are captured into `result.executorErrors`. */
-  private launchExecutor(projectId: string, roundIndex: number, result: PollerTickResult): void {
+  private launchExecutor(project: Initiative, roundIndex: number, result: PollerTickResult): void {
     if (!this.executor) return;
+    const { id: projectId, ownerMachineId, targetRepoPath } = project;
     this.inFlight.add(projectId);
-    void this.executor({ projectId, roundIndex })
+    void this.executor({ projectId, roundIndex, admission: { ownerMachineId, targetRepoPath } })
       .catch((err: unknown) => {
         result.executorErrors.push({
           projectId,
@@ -216,19 +218,33 @@ export class ProjectAutoAdvancePoller {
     }
   }
 
-  private async bookKeepFire(project: Initiative, roundIdx: number): Promise<void> {
+  private async bookKeepFire(project: Initiative, roundIdx: number): Promise<boolean> {
     const rounds = (project.rounds ?? []).map((r, i) =>
       i === roundIdx ? { ...r, autoAdvanceAt: undefined } : r
     );
     const nextUnacked = (project.unacknowledgedAdvanceCount ?? 0) + 1;
+    const expectedVersion = project.version ?? 1;
     try {
-      await this.tracker.update(project.id, {
+      const saved = await this.tracker.update(project.id, {
         rounds,
         unacknowledgedAdvanceCount: nextUnacked,
-        ifMatch: project.version,
+        ifMatch: expectedVersion,
       });
-    } catch {
-      // OCC race — next tick will retry.
+      const savedRound = saved.rounds?.[roundIdx];
+      return saved.version === expectedVersion + 1 && saved.unacknowledgedAdvanceCount === nextUnacked
+        && saved.ownerMachineId === project.ownerMachineId && saved.targetRepoPath === project.targetRepoPath
+        && Boolean(savedRound && savedRound.autoAdvanceAt === undefined);
+    } catch (err) {
+      if (!(err instanceof OccVersionMismatchError)) {
+        DegradationReporter.getInstance().report({
+          feature: 'project-round-dispatch',
+          primary: 'save project round launch bookkeeping',
+          fallback: 'leave launch admission closed until the next poll',
+          reason: describeFailureSafely(err),
+          impact: 'No project round worker started from this scheduling attempt.',
+        });
+      }
+      return false;
     }
   }
 }
