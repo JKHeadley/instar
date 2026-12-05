@@ -42,11 +42,19 @@ export function createConversationGraphOwnerAdmission(options:{agentId:string;ma
  initializeDashboardPolicy?():void;
  /** Signed peer RPC to the ORIGINAL recorder, not the current writer's guessed registry. */
  remoteCurrent?(intent:GraphLocalOwnerIntent):Promise<GraphQueuedOwnerResolution>;
+ /** graph-owner-groups-recreate §2.6: is the stored phone approval this run-recorded change names still valid for it? Absent means unavailable (fail closed). */
+ recreateApprovalCurrent?(approvalId:string,recordedAt:string):'current'|'revoked'|'unavailable';
 }){
  const localPolicy=(intent:GraphLocalOwnerIntent):'current'|'revoked'|'unavailable'=>{
   if(intent.principalKey!==`owner:${options.agentId}`)return'revoked';
+  const device=intent.admission.kind==='owner-device'?(options.pairing?recordedGraphOwnerDevicePolicy(options.pairing,intent.admission):'unavailable'):null;
+  if(intent.recreateApprovalId!==undefined){
+   // A change the re-creation run recorded: the device must still be current AND its stored approval must still verify.
+   if(device!=='current')return device??'revoked';
+   return options.recreateApprovalCurrent?options.recreateApprovalCurrent(intent.recreateApprovalId,intent.recordedAt):'unavailable';
+  }
   return intent.admission.kind==='owner-device'
-   ?options.pairing?recordedGraphOwnerDevicePolicy(options.pairing,intent.admission):'unavailable'
+   ?device!
    :options.grants.verdict(intent.admission.grantId,intent.idempotencyKey,intent.principalKey);
  };
  return{

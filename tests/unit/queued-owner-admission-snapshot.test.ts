@@ -14,7 +14,7 @@ import { canonicalString } from '../../src/core/MobileDeviceKeys.js';
 import type { PersonProfile } from '../../src/core/MobilePeople.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 import { makeDevice } from '../helpers/mobileDevice.js';
-import { recordedGraphOwnerDevicePolicy } from '../../src/server/ConversationGraphOwnerAdmission.js';
+import { recordedGraphOwnerDevicePolicy, createConversationGraphOwnerAdmission } from '../../src/server/ConversationGraphOwnerAdmission.js';
 
 class Reply extends EventEmitter {
   code = 200; payload: any; headersSent = false; writableEnded = false; writableFinished = false;
@@ -195,5 +195,39 @@ describe('one authority: both entry points run the same shared policy', () => {
     }
     expect(body('mobileOwnerDeviceAdmission')).not.toMatch(/isRevoked|personOfDevice|isOwnerProfile|devices\.get/);
     expect(body('revalidateQueuedOwnerAdmissionSnapshot')).not.toMatch(/isRevoked|personOfDevice|isOwnerProfile|devices\.get/);
+  });
+});
+
+describe('graph-owner-groups-recreate: promotion of a change the re-creation run recorded', () => {
+  const intent = (a: Awaited<ReturnType<typeof queued>>, recreateApprovalId?: string) => ({
+    v: 1 as const, idempotencyKey: 'k-recreate', requestId: 'recreate-step-0001', principalKey: 'owner:echo', grantVersion: 'g', surface: 'mobile' as const,
+    admission: { kind: 'owner-device' as const, deviceId: a.snapshot.deviceId, identity: { ...a.snapshot.identity, role: 'owner' as const } },
+    change: { kind: 'create-effort' as const, projectScope: [] }, recordedAt: new Date().toISOString(), recordedMachineId: 'm_self',
+    ...(recreateApprovalId ? { recreateApprovalId } : {}),
+  });
+  const admission = (a: Awaited<ReturnType<typeof queued>>, hook?: (id: string, at: string) => 'current' | 'revoked' | 'unavailable') =>
+    createConversationGraphOwnerAdmission({ agentId: 'echo', machineId: 'm_self', pairing: a.pairing, grants: {} as never, resolveViewer: () => null, ...(hook ? { recreateApprovalCurrent: hook } : {}) });
+
+  it('needs the device current AND the stored approval current; anything else refuses or waits', async () => {
+    const a = await queued();
+    a.pairing.keyLedger!.reconcile(a.pairing.devices);
+    const seen: string[] = [];
+    expect((await admission(a, (id) => { seen.push(id); return 'current'; }).resolve(intent(a, 'ap-1') as never)).state).toBe('authorized');
+    expect(seen).toEqual(['ap-1']);
+    expect((await admission(a, () => 'revoked').resolve(intent(a, 'ap-1') as never)).state).toBe('refused');
+    expect((await admission(a, () => 'unavailable').resolve(intent(a, 'ap-1') as never)).state).toBe('unavailable');
+    // no hook wired: fail closed
+    expect((await admission(a).resolve(intent(a, 'ap-1') as never)).state).toBe('unavailable');
+    // an ordinary phone change is unaffected by the hook
+    expect((await admission(a, () => 'revoked').resolve(intent(a) as never)).state).toBe('authorized');
+  });
+
+  it('a device no longer current refuses even with a current approval, and the approval is not consulted', async () => {
+    const a = await queued();
+    a.pairing.keyLedger!.reconcile(a.pairing.devices);
+    a.mutateDevice(d => { d.publicKey = makeDevice().publicKey; });
+    let consulted = false;
+    expect((await admission(a, () => { consulted = true; return 'current'; }).resolve(intent(a, 'ap-1') as never)).state).toBe('refused');
+    expect(consulted).toBe(false);
   });
 });

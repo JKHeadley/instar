@@ -90,6 +90,10 @@ export interface MachineRouteContext {
   teamAccessPush?: (rows: unknown[], senderId: string) => Promise<{ added: number; refused: number }>;
   /** Instar Documents (instar-document-viewer §5.1): a page of rows and blobs beyond a peer's vector. */
   documentsPage?: (have: Record<string, number>, senderId: string) => unknown;
+  /** graph-owner-groups-recreate §2.5 step 3: receive the sealed re-creation plan from the one named source machine. */
+  graphRecreatePlan?: (body: unknown, bodyBytes: number, senderId: string) => { status: number; body: unknown };
+  /** graph-owner-groups-recreate review round 3: this machine's preparation state, for the creator before genesis. */
+  graphRecreatePrepStatus?: () => unknown;
   /** A machine that can't be dialled sends its document rows and blobs out here. */
   documentsPush?: (page: unknown, senderId: string) => { applied: number; pending: number; ignored: number; blobs: number };
   /** Machine identity manager */
@@ -270,6 +274,18 @@ export function createMachineRoutes(ctx: MachineRouteContext): Router {
   });
 
   // Instar Documents (instar-document-viewer §5.1): rows verify themselves on arrival.
+  router.post('/api/graph-owner-recreate/prep-status', authMiddleware, (_req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    if (!ctx.graphRecreatePrepStatus) { res.status(503).json({ error: 'graph-owner-recreate-unavailable' }); return; }
+    res.json(ctx.graphRecreatePrepStatus());
+  });
+  router.post('/api/graph-owner-recreate/plan', authMiddleware, (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    if (!ctx.graphRecreatePlan) { res.status(503).json({ error: 'graph-owner-recreate-unavailable' }); return; }
+    const bytes = Buffer.byteLength(JSON.stringify(req.body ?? null));
+    const out = ctx.graphRecreatePlan(req.body, bytes, (req as typeof req & { machineAuth: MachineAuthContext }).machineAuth.machineId);
+    res.status(out.status).json(out.body);
+  });
   router.post('/api/documents/rows', authMiddleware, (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
     if (!ctx.documentsPage) { res.status(503).json({ error: 'documents-unavailable' }); return; }
