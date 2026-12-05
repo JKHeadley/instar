@@ -2406,6 +2406,7 @@ export class FeedbackExecutorService {
   }
 
   summary(): Record<string, unknown> {
+    const cacheSize = this.opts.deps.sizeSnapshot();
     const rows = this.opts.store.all();
     const byState: Record<string, number> = {};
     for (const r of rows) byState[r.state] = (byState[r.state] ?? 0) + 1;
@@ -2431,7 +2432,8 @@ export class FeedbackExecutorService {
       lastCheckFailure: this.metaJson('exec:check_failed_last'),
       profileUnenforceable: this.metaJson('exec:profile_unenforceable'),
       deps: this.metaJson('exec:deps'),
-      depsCacheBytes: this.opts.deps.sizeBytes(),
+      depsCacheBytes: cacheSize.bytes,
+      depsCacheSizeState: cacheSize.state,
       verifyPending: rows.filter((r) => r.state === 'merged' && r.verifyState !== 'done').length,
       liveProofCannotRun: rows.filter((r) => r.verifyState === 'live-proof-cannot-run').length,
       attempts: rows.slice(-25).map((r) => ({
