@@ -1,0 +1,17 @@
+{
+  "version": 2,
+  "slug": "group-verification-20261205-priority-six",
+  "sessionId": "echo-increasing-throughput",
+  "timestamp": "2026-12-05T08:07:40.576728+00:00",
+  "artifactPath": "upgrades/side-effects/group-verification-20261205-priority-six.md",
+  "artifactSha256": "b0c75a4e0ea82deb0bb80bbf6ff4dc0867c38b05d11a09f0bd54f44e47486248",
+  "coveredFiles": [
+    "scripts/safe-merge.mjs"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "Independent review of the protected Safe Merge path in the exact combined tree.",
+  "sideEffectsPath": "upgrades/side-effects/group-verification-20261205-priority-six.md",
+  "secondPass": true,
+  "reviewerConcurred": true
+}
