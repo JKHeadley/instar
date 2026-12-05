@@ -39,7 +39,7 @@ function versionRow(vA = '1.3.800', vB = '1.3.810'): SkewRow {
 function mgr(over: Record<string, unknown> = {}) {
   return new MachineCoherenceEpisodeManager(dir, resolveMachineCoherenceConfig({
     developmentAgent: true,
-    monitoring: { machineCoherence: { dryRun: false, resolveTicks: 1, ...over } },
+    monitoring: { machineCoherence: { dryRun: false, resolveTicks: 1, resolveHoldMs: 0, ...over } },
   }));
 }
 
