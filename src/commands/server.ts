@@ -157,7 +157,7 @@ import { activeUsageLimitWatch, setActiveUsageLimitWatch, UsageLimitWatch } from
 import { claimSuspensionExcludesPin } from '../core/TopicClaimAnnotationStore.js';
 import { parseProfileTrigger, platformMessageIdFrom } from '../core/topicProfileIngress.js';
 import { NewTopicDefaultStore, evaluateSessionPoolLocalClaim, createSpawnForTopic, createDashboardPoolClaimOps, seedTopicProfileAtCreation } from '../core/dashboardTopicProfile.js';
-import { movedMachinesMidStepNotice, movedMachinesResumingNotice, SESSION_RESTARTING_NOTICE, SESSION_BACK_NOTICE } from '../messaging/userNotices.js';
+import { movedMachinesMidStepNotice, movedMachinesResumingNotice, SESSION_RESTARTING_NOTICE, SESSION_BACK_NOTICE, SESSION_LIMITED_ACCESS_NOTICE } from '../messaging/userNotices.js';
 import { handOffInterruptedMove, InterruptedMoveResumeReceiver, parseInterruptedMoveResume } from '../core/InterruptedMoveResume.js';
 /** The target answers within its 20 s ownership wait; the mesh route's own limit is 30 s. */
 const INTERRUPTED_MOVE_RESUME_TIMEOUT_MS = 28_000;
@@ -205,6 +205,7 @@ import { closeAllSqlite } from '../core/SqliteRegistry.js';
 import { DP_SUBSCRIPTION_RELOGIN_ACTION, DP_TELEGRAM_ORIGIN_RECOVERY } from '../data/provenanceCoverage.js';
 import { buildBoundedContext, buildStructuredSha256Identity } from '../core/JudgmentProvenanceLog.js';
 import { SessionManager, type SessionTerminateAuthority, IDLE_PROMPT_PATTERNS } from '../core/SessionManager.js';
+import type { AgyTopicEntry } from '../core/AgyTopicSessions.js';
 import {
   sharedLifelineIngressSecretHolder,
   LIFELINE_SECRET_HEADER,
@@ -242,7 +243,7 @@ import { FeedbackAnomalyDetector } from '../monitoring/FeedbackAnomalyDetector.j
 import { lifelineOwnsPoll as lifelineOwnsTelegramPoll } from '../lifeline/TelegramPollOwnerLease.js';
 import { DispatchManager } from '../core/DispatchManager.js';
 import { UpdateChecker } from '../core/UpdateChecker.js';
-import { AutoUpdater } from '../core/AutoUpdater.js';
+import { AutoUpdater, effectiveAutoApply } from '../core/AutoUpdater.js';
 import { UpdateRestartHandshake, verifyRestartHandshake } from '../core/UpdateRestartHandshake.js';
 import { AutoDispatcher } from '../core/AutoDispatcher.js';
 import { DispatchExecutor } from '../core/DispatchExecutor.js';
@@ -1884,14 +1885,19 @@ export async function spawnSessionForTopic(
   // If we have a resolved UserProfile with meaningful context, format it
   // for injection into the bootstrap message. This gives the agent awareness
   // of who it's talking to: permissions, preferences, relationship history.
+  const memoryPlaceKey = await sessionManager.refreshTelegramPrivacyForLaunch?.(topicId);
   let userContextBlock = '';
   let shapedForAudience: string | undefined;
   let reducedUserContext = '';
   if (userProfile && hasUserContext(userProfile)) {
     // Memory privacy: in a shared place the others can ask about what is loaded, so
     // a person's bio, interests and relationship notes stay out of it.
-    shapedForAudience = sessionManager.memoryAudienceKind({ telegramTopicId: topicId });
-    const shared = ['place', 'none'].includes(shapedForAudience);
+    shapedForAudience = sessionManager.memoryAudienceKind({
+      telegramTopicId: topicId, ...(memoryPlaceKey ? { memoryPlaceKey } : {}),
+    });
+    // A Telegram forum can gain another reader while this file-backed bootstrap
+    // is being assembled. Keep the profile preamble safe for that possibility.
+    const shared = !!memoryPlaceKey || ['place', 'none'].includes(shapedForAudience);
     reducedUserContext = `[USER CONTEXT — ${userProfile.name} (${userProfile.id})]\n[SYSTEM-ENFORCED PERMISSIONS: ${userProfile.permissions.join(', ')}]`;
     userContextBlock = shared ? reducedUserContext : formatUserContextForSession(userProfile);
   }
@@ -2129,6 +2135,7 @@ export async function spawnSessionForTopic(
     // The Chief of Staff executor spawns inside withConversationLock (not re-entrant): tell the spawn the lock is held.
     ...(spawnOpts?.unlocked ? { conversationLockHeld: true } : {}),
     shapedForAudience,
+    ...(memoryPlaceKey ? { memoryPlaceKey, telegramPrivacyChecked: true } : {}),
     // A grant can land between shaping this message and the spawn: the entry reshapes it under the lock.
     reshapeForAudience: (kind, message) => (['place', 'none'].includes(kind) && userContextBlock && reducedUserContext
       ? message.replace(userContextBlock, reducedUserContext) : message),
@@ -2312,7 +2319,9 @@ async function respawnSessionForTopic(
   // for their message (the dead-session and too-long paths), and the reply itself
   // confirms it — a second "back" note is lifecycle narration (Near-Silent
   // Notifications; UX standard Rule 8). Every other caller confirms once.
-  if (!options?.silent && !options?.quietAfterRespawn) {
+  const startedLimited = sessionManager.listRunningSessions?.()
+    .some(session => session.tmuxSession === newSessionName && session.memoryScopeDir);
+  if (!startedLimited && !options?.silent && !options?.quietAfterRespawn) {
     // The respawn already succeeded. A held or failed notice must not turn it
     // into a reported failure (the caller would respawn again: a duplicate session).
     try { await withNotificationEnvelope(stampResponse(), async () => (telegram)!.sendToTopic(topicId, SESSION_BACK_NOTICE)); }
@@ -3176,7 +3185,7 @@ export function wireTelegramRouting(
     modelTier: 'fast' | 'balanced' | 'capable';
     stateDir: string;
   } | null,
-  poolHistoryAccess?: { port: number; authToken: string },
+  poolHistoryAccess?: { port: number; authToken: string; announceLimitedSession?: (topicId: number, sessionId: string) => Promise<void> },
 ): void {
   // Guard: tracks which topic IDs have a spawn in progress.
   // Prevents duplicate concurrent spawns for the same topic when messages
@@ -3189,6 +3198,18 @@ export function wireTelegramRouting(
   _spawningTopicsRegistryRef = spawningTopics; // F7: expose to the outer-scope verifier
 
   _memoryTelegramOwner = () => telegram.getOwnerUserId();
+  sessionManager.setTelegramPrivacyLaunch?.({
+    placeKey: (topicId) => telegram.memoryPlaceKeyForTopic(topicId),
+    refresh: async (topicId, placeKey) => {
+      await _memoryInbound?.refreshTelegramReaders(
+        { telegramTopicId: topicId, memoryPlaceKey: placeKey }, placeKey,
+        () => telegram.memoryGroupReaderCount(topicId), () => telegram.memoryForumOwnerId(topicId),
+      );
+    },
+    announceLimited: async (topicId, sessionId) => {
+      await poolHistoryAccess?.announceLimitedSession?.(topicId, sessionId);
+    },
+  });
   // The same verdict as the Chief of Staff gate below, for every "delivered" acknowledgement
   // (standby proxy, the lifeline's "✓ Delivered"): a message the gate refuses is never called delivered.
   telegram.isInboundRefused = (topicId, senderId) => !!_cosOwnerOnlyTopicId
@@ -3264,14 +3285,24 @@ export function wireTelegramRouting(
     }
 
     // Memory privacy: record who spoke and re-check the group's readers BEFORE routing.
-    if (_memoryInbound) {
+    const memoryPlaceKey = telegram.memoryPlaceKeyForTopic?.(topicId);
+    if (_memoryInbound && memoryPlaceKey) {
+      const ownerId = telegram.getVerifiedOwner();
+      const telegramNonOwnerReader = ownerId !== undefined && telegramUserId > 0
+        && ownerId !== telegramUserId && telegram.isAuthorizedSender(telegramUserId)
+        && typeof msg.metadata?.verifiedTelegramForumChatId === 'number'
+        && memoryPlaceKey === `telegram:${msg.metadata.verifiedTelegramForumChatId}`
+        && msg.metadata?.teamPhone !== true && msg.metadata?.viaMobileDevice !== true
+        && msg.metadata?.replay !== true;
       const memoryFacts: InboundFacts = {
-        placeKey: telegram.memoryPlaceKey,
-        placeInput: { telegramTopicId: topicId, memoryPlaceKey: telegram.memoryPlaceKey ?? undefined },
+        placeKey: memoryPlaceKey,
+        placeInput: { telegramTopicId: topicId, memoryPlaceKey },
         placeKind: 'shared',
         senderKey: resolvedUser ? `user:${resolvedUser.id}` : telegramUserId ? `telegram:${telegramUserId}` : null,
         personId: resolvedUser?.id ?? null,
-        readerCount: () => telegram.groupReaderCount(),
+        readerCount: () => telegram.memoryGroupReaderCount(topicId),
+        verifiedTelegramOwner: () => telegram.memoryForumOwnerId(topicId),
+        telegramNonOwnerReader,
         liveSession: () => telegram.getSessionForTopic(topicId),
       };
       const verdict = await _memoryInbound.onInbound(memoryFacts);
@@ -5286,7 +5317,7 @@ export async function startServer(options: StartOptions): Promise<void> {
   // Solves the "Written But Not Re-Read" class of bugs — sessions modify
   // config.json but the server process never picks up the changes.
   const liveConfig = new LiveConfig(config.stateDir, {
-    watchPaths: ['updates.autoApply', 'sessions.maxSessions', 'monitoring'],
+    watchPaths: ['updates.autoApply', 'updates.enabled', 'sessions.maxSessions', 'monitoring'],
   });
   liveConfig.start();
 
@@ -6594,7 +6625,7 @@ export async function startServer(options: StartOptions): Promise<void> {
           // Project apps: this machine's own offers, answers and pin steps.
           if (kind === 'project-app-record') _projectAppsRuntime?.onCommitted();
           // Custom project apps fold the records, the blobs and the Work Board's approvals.
-          if (kind === 'project-app-record' || kind === 'project-app-blob' || kind === 'work-card-record') { _projectAppCustom?.invalidate(); _projectAppCustom?.scheduleSettle(); }
+          if (kind === 'project-app-record' || kind === 'project-app-blob' || kind === 'work-card-record') { _projectAppCustom?.invalidate(); _projectAppCustom?.scheduleSettle(); _projectAppCustom?.scheduleWarm(); }
         });
         journalSyncApplier?.setReplicatedRecordCommitObserver((senderMachineId, kind, entries) => {
           conversationGraphReplicationRuntime?.onPeerJournalCommit(senderMachineId, kind, entries);
@@ -6609,7 +6640,7 @@ export async function startServer(options: StartOptions): Promise<void> {
           // Project apps: a peer's offers, answers and pin acts (the acting machine may be this one).
           if (kind === 'project-app-record') _projectAppsRuntime?.onCommitted();
           // Custom project apps: a peer's revisions, version cards, answers or an owner's approve tap.
-          if (kind === 'project-app-record' || kind === 'project-app-blob' || kind === 'work-card-record') { _projectAppCustom?.invalidate(); _projectAppCustom?.scheduleSettle(); }
+          if (kind === 'project-app-record' || kind === 'project-app-blob' || kind === 'work-card-record') { _projectAppCustom?.invalidate(); _projectAppCustom?.scheduleSettle(); _projectAppCustom?.scheduleWarm(); }
           // Merge path for replicated pairings (step 5b): null unless the gate is on.
           _threadlinePairingWiring?.onRecordsCommitted(kind);
           // Native app conversations: land peers' events in the local conversation store.
@@ -8472,6 +8503,20 @@ export async function startServer(options: StartOptions): Promise<void> {
     const resolveOriginDelivery = (operationId: string) => originDeliveryConfirmed(telegramOriginBoot?.runtime.store, operationId, originReceiptPeer);
     notificationBatcher.setOriginDeliveryResolver(resolveOriginDelivery);
     const { deterministicAutomationAuthor, unknownAutomationAuthor } = await import('../messaging/telegram-origin/OriginAutomationAuthor.js');
+    const announceLimitedSession = async (topicId: number, sessionId: string): Promise<void> => {
+      if (!telegramOriginBoot) return;
+      const response = await postOriginAutomationReply({
+        service: telegramOriginBoot.runtime.service, port: config.port, authToken: config.authToken ?? '',
+        producerId: 'memory-limited-start', topicId,
+        body: { text: SESSION_LIMITED_ACCESS_NOTICE, metadata: { provenance: 'automation', isProxy: true } },
+        author: deterministicAutomationAuthor(), logicalSendId: `memory-limited-start:${sessionId}`,
+        signal: AbortSignal.timeout(3_000),
+      });
+      const result = response.ok ? await response.json() as { messageId?: unknown } : null;
+      if (!result || typeof result.messageId !== 'number' || result.messageId <= 0) {
+        console.warn('[memory-privacy] limited-session notice not confirmed', response.status);
+      }
+    };
     const sendAutomationReply = (producerId: string, topicId: number, body: Record<string, unknown>,
       author?: import('../messaging/telegram-origin/OriginAutomationAuthor.js').OriginAutomationAuthor, logicalSendId?: string) =>
       postOriginAutomationReply({ service: telegramOriginBoot?.runtime.service, port: config.port,
@@ -10302,6 +10347,7 @@ export async function startServer(options: StartOptions): Promise<void> {
       telegram = new TelegramAdapter(
         {
           ...(telegramConfig.config as any),
+          privacyBotIds: () => telegramOriginBoot?.runtime.options.additionalBots?.map(bot => bot.accountId) ?? [],
           // PR2: hot-reloadable accessors. Sending-side authoritative —
           // each send re-reads config so a canary flip lands without restart.
           getFormatMode: () =>
@@ -10434,7 +10480,7 @@ export async function startServer(options: StartOptions): Promise<void> {
         () => _agentServerRef?.getTopicOperatorStore() ?? null,
         () => state.get<number>('agent-attention-topic'),
         () => resolveHubClassifierDeps(config, _sharedIntelligence),
-        { port: config.port, authToken: config.authToken ?? '' });
+        { port: config.port, authToken: config.authToken ?? '', announceLimitedSession });
       wireTelegramCallbacks(telegram, sessionManager, state, quotaTracker, undefined, config.sessions.claudePath, topicMemory);
       console.log(pc.green('  Telegram routing + command callbacks wired (send-only)'));
       wireTopicRenameLabel(telegram);
@@ -10445,6 +10491,7 @@ export async function startServer(options: StartOptions): Promise<void> {
       telegram = new TelegramAdapter(
         {
           ...(telegramConfig.config as any),
+          privacyBotIds: () => telegramOriginBoot?.runtime.options.additionalBots?.map(bot => bot.accountId) ?? [],
           // PR2: hot-reloadable accessors. Sending-side authoritative —
           // each send re-reads config so a canary flip lands without restart.
           getFormatMode: () =>
@@ -10581,7 +10628,7 @@ export async function startServer(options: StartOptions): Promise<void> {
         () => _agentServerRef?.getTopicOperatorStore() ?? null,
         () => state.get<number>('agent-attention-topic'),
         () => resolveHubClassifierDeps(config, _sharedIntelligence),
-        { port: config.port, authToken: config.authToken ?? '' });
+        { port: config.port, authToken: config.authToken ?? '', announceLimitedSession });
       wireTelegramCallbacks(telegram, sessionManager, state, quotaTracker, accountSwitcher, config.sessions.claudePath, topicMemory);
 
       // Wire up unknown-user handling (Multi-User Setup Wizard Phase 4.5)
@@ -11627,7 +11674,11 @@ export async function startServer(options: StartOptions): Promise<void> {
             wbLeaseWatch.unref();
             // Project apps part 2: a stopped custom app's serve card reads as settled (read lazily: the
             // custom-app source is wired later in boot, and absent ⇒ no card is one).
-            wbRuntime.svc.setStoppedAppCardCheck((cardId) => _projectAppCustom?.stoppedServeCard(cardId) === true);
+            wbRuntime.svc.setStoppedAppCardCheck((cardId) => _projectAppCustom?.stoppedServeCard(cardId) === true, {
+              // waiting-in-app-checked-links §2: an outbound review reads card lanes only from a built index.
+              ready: () => !_projectAppCustom || _projectAppCustom.isIndexed(),
+              warm: () => _projectAppCustom?.scheduleWarm(),
+            });
             _workBoardRuntime = wbRuntime;
             console.log(pc.dim(`  [work-board] live: ${wbRuntime.svc.cardIds().length} card(s), ${wbRuntime.svc.totalRecords()} record(s)`));
           } catch (err) { // @silent-fallback-ok: not silent — warned and reported through DegradationReporter just below
@@ -16300,7 +16351,7 @@ export async function startServer(options: StartOptions): Promise<void> {
       config.stateDir,
       {
         checkIntervalMinutes: 30,
-        autoApply: config.updates?.autoApply ?? true,
+        autoApply: effectiveAutoApply(config.updates),
         autoRestart: true,
         restartWindow: config.updates?.restartWindow ?? null,
         restartCascadeDampenerWindowMs: config.updates?.restartCascadeDampenerWindowMs,
@@ -38667,6 +38718,12 @@ export async function startServer(options: StartOptions): Promise<void> {
               if (convResume.handles(topicKey)) return convResume.codex.unpark(topicKey);
               return /^\d+$/.test(topicKey) ? tpCodexResume.unpark(topicKey) : false;
             },
+          },
+          // Antigravity's own topic store (Telegram, Slack and app keys alike).
+          agyResume: {
+            has: (topicKey) => sessionManager.hasAgyConversationForProfile(topicKey),
+            take: (topicKey) => sessionManager.takeAgyConversationForProfile(topicKey),
+            restore: (topicKey, taken) => sessionManager.restoreAgyConversationForProfile(topicKey, taken as AgyTopicEntry),
           },
           escalation: {
             // §9 FABLE marker = the live escalated model id on the topic's session.

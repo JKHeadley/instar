@@ -6930,6 +6930,8 @@ export interface DispatchConfig {
 }
 
 export interface UpdateConfig {
+  /** false turns automatic installs off regardless of autoApply (see effectiveAutoApply). */
+  enabled?: boolean;
   /** Whether to auto-apply updates without user confirmation (default: true) */
   autoApply: boolean;
   /** Preferred restart window (24h local time). Restarts deferred until this window.
@@ -6957,6 +6959,8 @@ export interface MessagingAdapterConfig {
 }
 
 export interface MonitoringConfig {
+  /** Optional consecutive failed Lifeline probes for a still-live server, including wake. Integer 2–29. */
+  lifelineLiveServerMissLimit?: number;
   /** Enable quota tracking */
   quotaTracking: boolean;
   /**
@@ -8272,6 +8276,10 @@ export interface MonitoringConfig {
     minDistinctDaysPreference?: number;
     /** Distinct context-reset sessions required for the preference path's second prong. */
     minDistinctSessionsPreference?: number;
+    /** Preference spread path: fewer than minSupport occurrences still cross with at least this many (default one below minSupport)… */
+    minSupportPreferenceSpread?: number;
+    /** …when they came up in at least this many distinct topics (default 2), plus the day and session prongs. */
+    minDistinctTopicsPreferenceSpread?: number;
     /**
      * Group reworded records of the same preference by meaning (Jev pair
      * question, Luna referee for unsure pairs) before the recurrence gate.

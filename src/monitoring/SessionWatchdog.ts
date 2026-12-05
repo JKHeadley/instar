@@ -34,6 +34,38 @@ import {
 const execFileAsync = promisify(execFile);
 
 /**
+ * Whether a pane's root process (its `ps -o comm=` value) is a framework CLI.
+ * Without a match the child-process fallback finds nothing under an exec'd
+ * root and the watchdog never examines that session.
+ *
+ * Claude Code and Codex: bare name, login-shell dash, or path tail. Any other
+ * framework only when its process signal sets `execsAsPaneRoot` (the agy
+ * wrapper execs `.../antigravity-cli/<ver>/antigravity`, probed as one process
+ * with its language server in-process). grok-build does not set it: its
+ * machine-shared leader may sit under a session and is not yet protected from
+ * the stuck-command ladder. gemini-cli and pi-cli run under `node`, so their
+ * pane root never matches.
+ */
+export function paneRootIsFrameworkProcess(
+  paneCmd: string,
+  signals: ReadonlyArray<{ framework: string; binaryPattern: RegExp; exclusionSubstrings: ReadonlyArray<string>; execsAsPaneRoot?: boolean }>,
+): boolean {
+  const cmd = paneCmd.trim();
+  if (!cmd) return false;
+  for (const signal of signals) {
+    const bareName = signal.framework === 'claude-code' ? 'claude' : signal.framework === 'codex-cli' ? 'codex' : null;
+    if (bareName) {
+      if (cmd === bareName || cmd === `-${bareName}` || cmd.endsWith(`/${bareName}`)) return true;
+      continue;
+    }
+    if (signal.execsAsPaneRoot !== true) continue;
+    if (signal.exclusionSubstrings.some((e) => cmd.includes(e))) continue;
+    if (signal.binaryPattern.test(cmd)) return true;
+  }
+  return false;
+}
+
+/**
  * ASYNC shell exec — the watchdog poll runs every 30s over EVERY running
  * session, several `ps`/`pgrep` probes each. With the old `spawnSync` those
  * probes blocked the single Node event loop for the full duration of each
@@ -1657,19 +1689,7 @@ export class SessionWatchdog extends EventEmitter {
       // eslint-disable-next-line @typescript-eslint/no-var-requires
       const { listProcessSignals } = require('./frameworkProcessSignals.js');
       const signals = listProcessSignals();
-      for (const signal of signals) {
-        const bareName = signal.framework === 'claude-code' ? 'claude' : signal.framework === 'codex-cli' ? 'codex' : null;
-        if (!bareName) continue;
-        // Match either bare binary name (`claude`, `-claude`, `codex`,
-        // `-codex`) or a path tail (`/usr/local/bin/claude`).
-        if (
-          paneCmd === bareName
-          || paneCmd === `-${bareName}`
-          || paneCmd.endsWith(`/${bareName}`)
-        ) {
-          return panePid;
-        }
-      }
+      if (paneRootIsFrameworkProcess(paneCmd, signals)) return panePid;
 
       // Fallback: pane runs a shell wrapper that has a framework CLI as
       // a child. egrep alternation over every framework's bracket needle.

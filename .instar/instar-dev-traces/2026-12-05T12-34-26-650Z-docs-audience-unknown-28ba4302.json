@@ -1,0 +1,29 @@
+{
+  "version": 2,
+  "slug": "docs-audience-unknown",
+  "sessionId": "unknown",
+  "timestamp": "2026-12-05T12:34:26.650Z",
+  "artifactPath": "upgrades/side-effects/docs-audience-unknown.md",
+  "artifactSha256": "1f97a412938baa8cc8820d6cd2d6b12e1b4700726e8b914d469694c684bbf4e6",
+  "coveredFiles": [
+    "src/documents/access.ts",
+    "src/documents/readablePages.ts",
+    "src/documents/service.ts",
+    "src/documents/teamAdapter.ts",
+    "src/server/AgentServer.ts",
+    "tests/e2e/documents-link-boundaries.test.ts",
+    "tests/integration/documents-routes.test.ts",
+    "tests/unit/documents-audience-unknown.test.ts",
+    "tests/unit/documents-readable-pages.test.ts",
+    "upgrades/docs-audience-unknown.eli16.md",
+    "upgrades/next/docs-audience-unknown.md",
+    "upgrades/side-effects/docs-audience-unknown.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "A narrowing-only correction in the documents access bridge: an unprovable conversation audience is treated as unknown and refused instead of owner-only. No stored data, config or schema changes; a revert restores the previous behaviour at once. An independent reviewer concurred.",
+  "eli16Path": "upgrades/docs-audience-unknown.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/docs-audience-unknown.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

@@ -5,6 +5,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { NotificationSelectivityGate, verifiedReplyEnvelope, verifiedInboundMirrorEnvelope, QuietRecordedError } from '../../src/messaging/NotificationSelectivityGate.js';
 import { TelegramAdapter } from '../../src/messaging/TelegramAdapter.js';
+import { categoryForProducer } from '../../src/messaging/notificationCategories.js';
+import { SESSION_LIMITED_ACCESS_NOTICE } from '../../src/messaging/userNotices.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 const cleanup: Array<() => Promise<void>> = [];
 afterEach(async () => { for (const close of cleanup.splice(0)) await close(); vi.unstubAllGlobals(); });
@@ -15,6 +17,22 @@ function setup(dryRun = false) {
   return { root, gate };
 }
 describe('Quiet by Default delivery', () => {
+  it('delivers the limited-session startup notice without settling a user message', async () => {
+    const { root, gate } = setup();
+    const adapter = new TelegramAdapter({ token: '123:test', chatId: '-1001' }, root, { suppressLifelineAutoCreate: true });
+    adapter.selectivity = gate;
+    const wire = vi.fn(async () => new Response(JSON.stringify({ ok: true, result: { message_id: 32 } })));
+    vi.stubGlobal('fetch', wire);
+    gate.observeInbound(42, 'waiting-for-reply');
+    expect(await withNotificationEnvelope({
+      origin: 'automated', category: categoryForProducer('memory-limited-start'), sourceContext: 'memory-limited-start',
+    }, () => adapter.sendToTopic(42, SESSION_LIMITED_ACCESS_NOTICE))).toMatchObject({ messageId: 32 });
+    expect(gate.decide(42, {
+      origin: 'automated', category: 'presence-standby', sourceContext: 'test', inboundMessageId: 'waiting-for-reply',
+    }).decision).toBe('deliver');
+    expect(wire).toHaveBeenCalledTimes(1);
+  });
+
   it('registers real on-disk evidence and keeps promotion and digest opt-in with the operator', async () => {
     const project = fs.mkdtempSync(path.join(os.tmpdir(), 'quiet-ladder-'));
     const gate = new NotificationSelectivityGate(path.join(project, '.instar'), 'test-machine', () => ({ enabled: true, dryRun: false }));

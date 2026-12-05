@@ -19,7 +19,7 @@ export function purposeCostCents(u: { inputTokens: number; outputTokens: number 
 
 import { buildBoundedContext, buildStructuredSha256Identity } from '../core/JudgmentProvenanceLog.js';
 import { purposeReviewHub } from './purposeReviewRuntime.js';
-import { DP_MOMENTUM_WAIT_CHECK, DP_MOMENTUM_WAIT_JUDGMENT, DP_MOMENTUM_DONE_JUDGMENT, DP_MOMENTUM_PRIORITY_SUGGESTION, DP_MOMENTUM_PURPOSE_REVIEW } from '../data/provenanceCoverage.js';
+import { DP_MOMENTUM_WAIT_CHECK, DP_MOMENTUM_WAIT_JUDGMENT, DP_MOMENTUM_DONE_JUDGMENT, DP_MOMENTUM_PRIORITY_SUGGESTION, DP_MOMENTUM_PURPOSE_REVIEW, DP_MOMENTUM_PURPOSE_RECORDS, DP_MOMENTUM_PURPOSE_WINDOW, DP_MOMENTUM_PURPOSE_SELF_REVIEW } from '../data/provenanceCoverage.js';
 
 export interface ProjectMomentumRuntimeDeps {
   config: InstarConfig;
@@ -414,7 +414,7 @@ export async function startProjectMomentumRuntime(union: () => MomentumUnionRead
         // Inlined per component (the attribution lint reads literals): each S11 component is registered in componentCategories.ts.
         attribution: ({ 'purpose-records': { component: 'purpose-records' }, 'purpose-daily': { component: 'purpose-daily' }, 'purpose-window': { component: 'purpose-window' }, 'purpose-self-review': { component: 'purpose-self-review' } } as const)[component],
         onUsage: (u) => { usage = { inputTokens: u.inputTokens ?? 0, outputTokens: u.outputTokens ?? 0 }; reportUsage({ ...usage, costCents: purposeCostCents(usage) }); },
-        provenance: { decisionPoint: DP_MOMENTUM_PURPOSE_REVIEW, promptId: `${component}-v1`, optionsPresented: ['aligned', 'partly', 'drifted', 'no-delivery-observed', 'not-started', 'couldnt-check'],
+        provenance: { decisionPoint: ({ 'purpose-records': DP_MOMENTUM_PURPOSE_RECORDS, 'purpose-daily': DP_MOMENTUM_PURPOSE_REVIEW, 'purpose-window': DP_MOMENTUM_PURPOSE_WINDOW, 'purpose-self-review': DP_MOMENTUM_PURPOSE_SELF_REVIEW } as const)[component], promptId: `${component}-v1`, optionsPresented: ({ 'purpose-records': ['direction', 'not-direction', 'origin', 'plan', 'plan-approval', 'change'], 'purpose-daily': ['serves-purpose', 'necessary-support', 'side-quest', 'couldnt-check'], 'purpose-window': ['serves-purpose', 'necessary-support', 'side-quest', 'couldnt-check'], 'purpose-self-review': ['aligned', 'partly', 'drifted', 'no-delivery-observed', 'couldnt-check'] })[component],
           context: buildBoundedContext({ promptIdentitySha256: buildStructuredSha256Identity(prompt), promptChars: prompt.length, judgmentKind: component }) } }),
       }) as unknown as string;
       const u = usage as { inputTokens: number; outputTokens: number } | null;

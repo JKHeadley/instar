@@ -1,0 +1,18 @@
+{
+  "version": 2,
+  "slug": "group-verify-thirteen-without-registry",
+  "sessionId": "echo-increasing-throughput",
+  "timestamp": "2026-12-05T18:06:49.566Z",
+  "artifactPath": "upgrades/side-effects/group-verify-thirteen-without-registry.md",
+  "artifactSha256": "fe6a39801fa1fa30ba238850c87b1de0a056fe5f9cb5a73cab7ca30111de49c1",
+  "coveredFiles": [
+    "docs/audits/phase-a/A0-instruments.md",
+    "docs/audits/phase-a/journal.md"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "Independent exact-tree review of the verifier paths flagged at assembly.",
+  "sideEffectsPath": "upgrades/side-effects/group-verify-thirteen-without-registry.md",
+  "secondPass": true,
+  "reviewerConcurred": true
+}

@@ -1,0 +1,18 @@
+{
+  "version": 2,
+  "slug": "waiting-in-app-checked-links",
+  "sessionId": "unknown",
+  "timestamp": "2026-12-05T05:11:52.279Z",
+  "artifactPath": "upgrades/side-effects/waiting-in-app-checked-links.md",
+  "artifactSha256": "a77a1fa1075eadf5fa7f383d349d522ceb8e141007f628a63be9b886f4c40c47",
+  "specPath": "docs/specs/waiting-in-app-checked-links.md",
+  "coveredFiles": [
+    "tests/unit/project-app-custom-wiring.test.ts",
+    "upgrades/side-effects/waiting-in-app-checked-links.md"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "Follow-up to this PR's Tier 2 change under the same converged spec: updates one wiring-test assertion so it pins both journal commit observers with the scheduleWarm() call this PR added (still exactly two matches), and records it in the side-effects review; no source change.",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

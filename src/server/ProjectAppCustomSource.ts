@@ -226,6 +226,26 @@ export class ProjectAppCustomSource implements CustomAppSource {
   /** A committed batch of either kind or of the Work Board: refold on next read. */
   invalidate(): void { this.idx = null; }
 
+  /** Whether the index is built, so a read answers from memory (docs/specs/waiting-in-app-checked-links.md §2). */
+  isIndexed(): boolean { return this.idx !== null; }
+
+  private warmPending = false;
+
+  /**
+   * Rebuild the index soon, off the caller's stack, at most once per tick however many ask
+   * (waiting-in-app-checked-links §2). Called after every commit of the three streams on every
+   * machine, because a standby's settle() returns before it touches the index, and after an
+   * outbound review that found it cold.
+   */
+  scheduleWarm(): void {
+    if (this.warmPending) return;
+    this.warmPending = true;
+    setImmediate(() => {
+      this.warmPending = false;
+      try { this.index(); } catch (err) { this.d.log?.({ event: 'custom-index-warm-failed', error: (err as Error)?.message }); }
+    });
+  }
+
   private merge(read: () => UnionEntry[], own: UnionEntry[]): UnionEntry[] {
     let u: UnionEntry[] = [];
     try { u = read(); } catch { u = []; } // @silent-fallback-ok — an unreadable stream reads as no apps here; nothing is served from it

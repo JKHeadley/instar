@@ -162,6 +162,72 @@ describe('CorrectionAnalyzer — 3-pronged gate', () => {
     });
   });
 
+  describe('preference spread path (CMT-2298): 3 occurrences across 2 days, 2 sessions and 2 topics', () => {
+    function seedSpread(l: CorrectionLedger, opts: { count: number; days: number; sessions: number; topics: number; weight?: number }) {
+      for (let i = 0; i < opts.count; i++) {
+        l.record({
+          kind: 'user-preference',
+          learning: 'handle the home pc without asking',
+          scrubbedSummary: 's',
+          deterministicWeight: opts.weight ?? 3,
+          topicId: (i % opts.topics) + 1,
+          sessionId: `session-${(i % opts.sessions) + 1}`,
+          detectedAt: `2026-05-0${(i % opts.days) + 1}T10:00:00Z`,
+        });
+      }
+    }
+
+    it('crosses at 3 when the repeats span 2 days, 2 sessions and 2 topics', () => {
+      const l = fresh();
+      seedSpread(l, { count: 3, days: 2, sessions: 2, topics: 2 });
+      const result = new CorrectionAnalyzer(l).analyze();
+      expect(result.crossed.length).toBe(1);
+      expect(result.crossed[0].reason).toContain('via spread');
+    });
+
+    it('does NOT cross at 3 when every repeat is in one topic', () => {
+      const l = fresh();
+      seedSpread(l, { count: 3, days: 2, sessions: 2, topics: 1 });
+      expect(new CorrectionAnalyzer(l).analyze().crossed.length).toBe(0);
+    });
+
+    it('does NOT cross at 3 across topics on a single day', () => {
+      const l = fresh();
+      seedSpread(l, { count: 3, days: 1, sessions: 2, topics: 3 });
+      expect(new CorrectionAnalyzer(l).analyze().crossed.length).toBe(0);
+    });
+
+    it('does NOT cross at 2 even when spread', () => {
+      const l = fresh();
+      seedSpread(l, { count: 2, days: 2, sessions: 2, topics: 2 });
+      expect(new CorrectionAnalyzer(l).analyze().crossed.length).toBe(0);
+    });
+
+    it('low-weight repeats in other topics do not supply the topic spread', () => {
+      const l = fresh();
+      seedSpread(l, { count: 3, days: 2, sessions: 2, topics: 1 });
+      for (let i = 0; i < 3; i++) {
+        l.record({ kind: 'user-preference', learning: 'handle the home pc without asking', scrubbedSummary: 's', deterministicWeight: 1, topicId: 50 + i, sessionId: 'session-1', detectedAt: '2026-05-01T10:00:00Z' });
+      }
+      expect(new CorrectionAnalyzer(l).analyze().crossed.length).toBe(0);
+    });
+
+    it('a raised minSupport raises the spread bar with it', () => {
+      const l = fresh();
+      seedSpread(l, { count: 3, days: 2, sessions: 2, topics: 2 });
+      const strict = { ...DEFAULT_CORRECTION_GATES, minSupport: 6 };
+      expect(new CorrectionAnalyzer(l, strict).analyze().crossed.length).toBe(0);
+    });
+
+    it('infra-gap records do not get the spread path', () => {
+      const l = fresh();
+      for (let i = 0; i < 3; i++) {
+        l.record({ kind: 'infra-gap', learning: 'the scheduler drops a job', scrubbedSummary: 's', deterministicWeight: 3, topicId: i + 1, sessionId: `session-${i + 1}`, detectedAt: `2026-05-0${i + 1}T10:00:00Z` });
+      }
+      expect(new CorrectionAnalyzer(l).analyze().crossed.length).toBe(0);
+    });
+  });
+
   describe('code-determined provenance filter (poison resistance)', () => {
     it('LLM-only-confident records (deterministicWeight below threshold) NEVER satisfy the gate', () => {
       const l = fresh();
@@ -232,6 +298,7 @@ describe('CorrectionAnalyzer — 3-pronged gate', () => {
 
   it('DEFAULT_CORRECTION_GATES match the spec §9 defaults', () => {
     expect(DEFAULT_CORRECTION_GATES.minSupport).toBe(4);
+    expect(DEFAULT_CORRECTION_GATES.minDistinctTopicsPreferenceSpread).toBe(2);
     expect(DEFAULT_CORRECTION_GATES.minDistinctDaysInfraGap).toBe(3);
     expect(DEFAULT_CORRECTION_GATES.minDistinctDaysPreference).toBe(2);
     expect(DEFAULT_CORRECTION_GATES.minDistinctSessionsPreference).toBe(2);

@@ -33,10 +33,10 @@ export const LLM_BENCH_COVERAGE: Readonly<Record<string, BenchCoverage>> = {
   'momentum-judge': { pending: 'wave-3' },
   'momentum-wait-check': { pending: 'wave-3' },
   'momentum-priority': { pending: 'wave-3' },
-  'purpose-records': { pending: 'wave-3' },
-  'purpose-daily': { pending: 'wave-3' },
-  'purpose-window': { pending: 'wave-3' },
-  'purpose-self-review': { pending: 'wave-3' },
+  'purpose-records': { pending: 'wave-3' }, // Owner corrections are possible record-quality evidence; a direct benchmark task and per-point grading remain pending.
+  'purpose-daily': { pending: 'wave-3' }, // Owner corrections and paired prototype verdicts are available rollout evidence; a benchmark task remains pending.
+  'purpose-window': { pending: 'wave-3' }, // Owner corrections and paired prototype verdicts are possible rollout evidence; a benchmark task remains pending.
+  'purpose-self-review': { pending: 'wave-3' }, // Owner corrections and the independent lead comparison are possible rollout evidence; a benchmark task remains pending.
   'telegram-origin-recovery': { exempt: 'Produces an advisory diagnostic string only, with no parsed verdict, write capability, or influence on dispatch/retry authority. As with DashboardInsightEngine, model quality is not safety-load-bearing; it remains on the shared fast tier without a benchmark-derived routing-nature claim.' },
   // ── Covered by the critical set (Wave 1 — authored 2026-07-02) ──
   MessageSentinel: { task: 'sentinel-classify' },

@@ -23,6 +23,7 @@ import { PROJECT_MOMENTUM_STORE_KEY, MOMENTUM_SPEND_KEY, MOMENTUM_AGENT_KEY, bui
 import { PurposeReviewService, type PurposeWrite, type ModelResult, type PurposeFacts } from '../core/PurposeReviewService.js';
 import { PurposeSpendLedger, purposeSpendHeldHandler } from '../core/PurposeSpend.js';
 import { LlmQueueAdmissionError } from '../monitoring/LlmQueue.js';
+import { guardChildStdin } from '../core/pipeErrorGuard.js';
 import { isSecretPlaceholder } from '../core/SecretMigrator.js';
 import { buildPurposeRecord, type CandidateMessage } from '../core/PurposeRecordBuilder.js';
 import { poolSearchCandidates, type PoolSearchAnswer } from '../core/PurposePoolHistory.js';
@@ -184,6 +185,7 @@ export const purposeWorktreeGit = async (cwd: string, args: string[], input?: st
   return new Promise((res) => {
     // A call killed by the timeout says so (`timedOut`), so a slow read is never mistaken for a missing commit.
     const ch = execFile('git', args, { cwd, timeout: 15_000, maxBuffer: 8 * 1024 * 1024 }, (err, stdout) => res({ code: err ? 1 : 0, stdout: String(stdout ?? ''), ...(err && (err as { killed?: boolean }).killed ? { timedOut: true } : {}) }));
+    guardChildStdin(ch.stdin, 'purpose-worktree-git');
     if (input !== undefined) { ch.stdin?.end(input); }
   });
 };

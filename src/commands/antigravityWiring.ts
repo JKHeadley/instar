@@ -27,6 +27,29 @@ import type { UpdateChecker } from '../core/UpdateChecker.js';
 import type { LiveConfig } from '../config/LiveConfig.js';
 import type { TelegramAdapter } from '../messaging/TelegramAdapter.js';
 import type { AgyServerLate } from './server.js';
+import { agyCredentialedPeerTargets, agyNoRedirectFetch, AgyPeerRefusalLog, makeAgyPeerPost, agyHandshakeSelection, type AgyPeerSelection } from '../providers/adapters/antigravity-cli/peerTargets.js';
+
+/** One refusal log per server, shared by every caller, so a refusal is logged once per incident. */
+const agyPeerRefusalLog = new AgyPeerRefusalLog((line) => console.warn(line));
+
+/** This agent's other machines that may receive its bearer token: the mesh's machines, else guarded last-known addresses. */
+function agyPeerSelectionFor(L: AgyServerLate, config: InstarConfig): AgyPeerSelection {
+  let selfId: string | null | undefined;
+  try { selfId = L.meshSelfId(); } catch { /* @silent-fallback-ok — reported as discovery-failed, never an empty list */ return { outcome: 'discovery-failed', targets: [], refusals: [] }; }
+  const sel = agyCredentialedPeerTargets({
+    readMesh: () => L.resolvePeerUrls()?.() ?? [],
+    readPool: () => L.listPoolMachines()?.() ?? [],
+    selfId,
+    extraHostSuffixes: (config.multiMachine as { peerUrlAllowlist?: string[] } | undefined)?.peerUrlAllowlist,
+  });
+  agyPeerRefusalLog.observe(sel);
+  return sel;
+}
+
+/** The targets only (readings and day counts): a failed discovery means no peers this round. */
+function agyPeerTargetsFor(L: AgyServerLate, config: InstarConfig): Array<{ machineId: string; url: string }> {
+  return agyPeerSelectionFor(L, config).targets;
+}
 
 // Late-bound handles shared across the boot phases below (each is set by the phase
 // that builds it, or by server.ts through setAgyLateRefs).
@@ -387,13 +410,10 @@ export async function makeGeminiInternalDoor(d: { config: InstarConfig; framewor
       const { setInternalGeminiDayCountSource } = await import('../server/routes.js');
       setInternalGeminiDayCountSource(() => gi.dayCount());
       const pullGiDayCounts = async (): Promise<void> => {
-        const peers = (L.resolvePeerUrls()?.() ?? []).map((x) => ({ machineId: x.machineId, url: x.url }));
-        const list = peers.length > 0 ? peers : (L.listPoolMachines()?.() ?? [])
-          .filter((m) => m.machineId !== L.meshSelfId() && !!m.lastKnownUrl)
-          .map((m) => ({ machineId: m.machineId, url: m.lastKnownUrl as string }));
+        const list = agyPeerTargetsFor(L, config);
         await Promise.all(list.map(async (peer) => {
           try {
-            const r = await fetch(`${peer.url.replace(/\/+$/, '')}/internal-gemini/day-count`, { headers: { Authorization: `Bearer ${config.authToken}` }, signal: AbortSignal.timeout(10_000) });
+            const r = await fetch(`${peer.url.replace(/\/+$/, '')}/internal-gemini/day-count`, { headers: { Authorization: `Bearer ${config.authToken}` }, redirect: 'manual', signal: AbortSignal.timeout(10_000) });
             if (!r.ok) return;
             const b = await r.json() as { day?: unknown; count?: unknown };
             if (typeof b.day === 'string' && typeof b.count === 'number' && Number.isFinite(b.count) && b.count >= 0) {
@@ -887,14 +907,9 @@ export async function wireAgyQuotaGate(d: {
       },
       // D92: a peer's wall lifted ⇒ replay held conversations.
       onPeerWallLifted: () => { _agyOnWallLifted?.(); },
-      peers: () => {
-        const viaMesh = (L.resolvePeerUrls()?.() ?? []).map((p) => ({ machineId: p.machineId, url: p.url }));
-        if (viaMesh.length > 0) return viaMesh;
-        return (L.listPoolMachines()?.() ?? [])
-          .filter((m) => m.machineId !== L.meshSelfId() && !!m.lastKnownUrl)
-          .map((m) => ({ machineId: m.machineId, url: m.lastKnownUrl as string }));
-      },
-      fetchImpl: fetch as unknown as ConstructorParameters<typeof AntigravityPeerReadings>[0]['fetchImpl'],
+      peers: () => agyPeerTargetsFor(L, config),
+      fetchImpl: agyNoRedirectFetch(fetch as unknown as ConstructorParameters<typeof AntigravityPeerReadings>[0]['fetchImpl']),
+      postImpl: (url, init) => fetch(url, { method: 'POST', headers: init.headers, body: init.body, signal: init.signal, redirect: 'manual' }),
       authToken: config.authToken ?? '',
       logger: { warn: (m) => console.warn(m) },
     });
@@ -1096,23 +1111,11 @@ export async function wireAgyQuotaGate(d: {
     // one Face ID card per agy version; the run happens only at the quota wall, held on every
     // machine that holds the account, and is booked in the discretionary spend ledger.
     const _meteredLedgerMod = await import('../core/MeteredSpendLedger.js').catch(() => null);
-    const agyPeerTargets = (): Array<{ machineId: string; url: string }> => {
-      const viaMesh = (L.resolvePeerUrls()?.() ?? []).map((p) => ({ machineId: p.machineId, url: p.url }));
-      if (viaMesh.length > 0) return viaMesh;
-      return (L.listPoolMachines()?.() ?? [])
-        .filter((m) => m.machineId !== L.meshSelfId() && !!m.lastKnownUrl)
-        .map((m) => ({ machineId: m.machineId, url: m.lastKnownUrl as string }));
-    };
-    const agyPeerPost = async (url: string, body: unknown): Promise<{ ok: boolean; status: number; json: Record<string, unknown> }> => {
-      const ctl = new AbortController();
-      const t = setTimeout(() => ctl.abort(), 10_000);
-      try {
-        const res = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${config.authToken ?? ''}` }, body: JSON.stringify(body), signal: ctl.signal });
-        const json = (await res.json().catch(() => ({}))) as Record<string, unknown>;
-        // The status travels: a 404 (a peer on an older release with no hold route) defers the run.
-        return { ok: res.ok, status: res.status, json };
-      } finally { clearTimeout(t); }
-    };
+    // The holder handshake reads ONE selection per handshake: the machines it asks, and
+    // the machines it counts but cannot ask (a refused address, or a failed discovery read).
+    const agyPeerTargets = (): Array<{ machineId: string; url: string }> => agyPeerTargetsFor(L, config);
+    const agyHandshakeSelect = () => agyHandshakeSelection(agyPeerSelectionFor(L, config));
+    const agyPeerPost = makeAgyPeerPost(config.authToken ?? '');
     const agyAccountFor = (accountId: string | null) => subscriptionPool.list().find((a) => a.framework === AGY_POOL_FRAMEWORK && a.id === accountId) ?? null;
     const agyCreditCoordinator = new agyCreditMod.AgyCreditVerificationCoordinator({
       stateDir: config.stateDir,
@@ -1137,6 +1140,7 @@ export async function wireAgyQuotaGate(d: {
       ackFns: (await import('../providers/adapters/antigravity-cli/creditVerificationHoldRoute.js')).makeAgyHolderAckFns({
         selfMachineId: L.meshSelfId() ?? os.hostname(),
         peers: agyPeerTargets,
+        select: agyHandshakeSelect,
         post: agyPeerPost,
         accountEmail: (id) => agyAccountFor(id)?.email ?? null,
       }),

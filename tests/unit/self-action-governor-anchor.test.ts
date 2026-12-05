@@ -19,6 +19,7 @@ import path from 'node:path';
 
 import { KEY_SALT_OVERRIDE, resetAnchorForTest, getAnchor, mintController, claimSharedState } from '../../src/monitoring/selfaction/anchor.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
+import { AGE_KILL_PER_SESSION_CEILING } from '../../src/monitoring/selfaction/policies.js';
 
 let tmp: string;
 
@@ -96,7 +97,7 @@ describe('dual-load collision (ADV8-1 — two module copies, one global anchor)'
     // ONE budget: copy A consumes the per-target ceiling; the ceiling state is
     // SHARED — there is never a second independent full-budget counter.
     const t = { key: 'session:s1', classId: 'session', keyIsVolatile: false };
-    for (let i = 0; i < 5; i++) expect(hA.admitSync(t).outcome).toBe('allow');
+    for (let i = 0; i < AGE_KILL_PER_SESSION_CEILING; i++) expect(hA.admitSync(t).outcome).toBe('allow');
     expect(hA.admitSync(t).outcome).toBe('queue');
     // The dead handle resolves through the per-class fail direction
     // (age-kill = relief, open-audited) — LOUD, never a fresh budget.

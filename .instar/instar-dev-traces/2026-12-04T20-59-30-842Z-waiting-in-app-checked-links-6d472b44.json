@@ -1,0 +1,40 @@
+{
+  "version": 3,
+  "slug": "waiting-in-app-checked-links",
+  "sessionId": "unknown",
+  "timestamp": "2026-12-04T20:59:30.842Z",
+  "artifactPath": "upgrades/side-effects/waiting-in-app-checked-links.md",
+  "artifactSha256": "9574c16aa999344431997ee2ebdb2768701c8d5a7c55959802d9877f6d6dade7",
+  "specPath": "docs/specs/waiting-in-app-checked-links.md",
+  "coveredFiles": [
+    "docs/specs/carriers/waiting-in-app-checked-links.json",
+    "docs/specs/reports/waiting-in-app-checked-links-convergence.md",
+    "docs/specs/waiting-in-app-checked-links.eli16.md",
+    "docs/specs/waiting-in-app-checked-links.md",
+    "docs/specs/waiting-on-you-links.md",
+    "src/commands/server.ts",
+    "src/core/MessagingToneGate.ts",
+    "src/core/WorkBoardService.ts",
+    "src/data/awareness/waiting-ask-links.md",
+    "src/server/ProjectAppCustomSource.ts",
+    "src/server/routes.ts",
+    "tests/integration/telegram-reply-b26-waiting-ask.test.ts",
+    "tests/unit/ProjectAppCustomSource.test.ts",
+    "tests/unit/messaging-tone-gate-b26.test.ts",
+    "tests/unit/work-board-owner-waiting-state.test.ts",
+    "upgrades/next/waiting-in-app-checked-links.md",
+    "upgrades/side-effects/waiting-in-app-checked-links.md"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "Refines the existing advisory outbound rule B26 (signal only, no new blocking power, no config key) per a converged six-round spec; adds a shared read-only Work Board method and a cache warm-up; reverted by a code revert or the existing switch.",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "toolchain": {
+    "convergence": {
+      "reportPath": "docs/specs/reports/waiting-in-app-checked-links-convergence.md",
+      "iterations": 6,
+      "verified": true
+    }
+  }
+}
