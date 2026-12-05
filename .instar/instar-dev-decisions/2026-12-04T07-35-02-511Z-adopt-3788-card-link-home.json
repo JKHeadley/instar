@@ -1,0 +1,86 @@
+{
+  "ts": "2026-12-04T07:35:02.511Z",
+  "slug": "adopt-3788-card-link-home",
+  "headCommit": "4efd68e3a26880e09e62ae42f5e4c7af1de25c59",
+  "suggestedTier": 1,
+  "declaredTier": 2,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 2,
+  "loc": 4,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/core/AgentLinks.ts",
+      "src/data/awareness/agent-links.md"
+    ],
+    "addedLines": 2,
+    "deletedLines": 2
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Static link page button, three reject vectors, one screen registration and comment/awareness wording; reverting the commit undoes it; no state or authority",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-04T07-15-14-375Z-adopt-3788-card-link-home-820dd673.json",
+      "hash": "4c1ba1076cae0d00fbed003a9b4ea3194d4c6637",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/adopt-3788-card-link-home.md",
+      "hash": "2cb95afe0481995d5bdbe74884f0b26e832df22e",
+      "stagedHash": "2cb95afe0481995d5bdbe74884f0b26e832df22e"
+    },
+    "spec": {
+      "path": "docs/specs/telegram-card-approval-buttons.md",
+      "hash": "ec6c4d7fde21a811ef35a784a26c4f8335b429e2",
+      "stagedHash": "ec6c4d7fde21a811ef35a784a26c4f8335b429e2",
+      "staged": true,
+      "convergenceReport": {
+        "path": "docs/specs/reports/telegram-card-approval-buttons-convergence.md",
+        "stagedHash": "fe8b8a4b6ac0ab7a4ffec99f2f9aa31aca3b3924"
+      }
+    },
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 1735
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 1395
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/core/AgentLinks.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "893198512a5a018db3226797cd19d5ee6c611fa7",
+        "stagedBlob": "39d3414d7c6482472a8b2e7754449bab97474662"
+      },
+      {
+        "path": "src/data/awareness/agent-links.md",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "12cfdc33d716014f254b38c03aa5a6cf32f4cf2b",
+        "stagedBlob": "06551e9410f9f57564cf488d680f669c84bf3b2e"
+      }
+    ]
+  }
+}

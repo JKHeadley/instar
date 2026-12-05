@@ -64,3 +64,8 @@ An Instar agent can run on more than one computer. All of the Chief of Staff's m
 ## What review changed
 
 The first draft assumed the existing project records could be used as-is. Review showed they don't sync between machines, so the design got its own replicated store. Review also tightened what counts as progress (chat doesn't), added the stand-down rule so two systems never restart the same work, added the hard restart brakes, made the check-in renewal strictly owner-only, cut the daily note down to near-silent, and turned every "we'll decide later" into a default Justin can change.
+
+
+## When the agent is busy
+
+The Chief of Staff page loads its stored records away from the part of the server that answers incoming messages. A request for the same records can share the work already underway. If the server cannot read a complete record, the page can still show recent projects and leaves the coverage check unavailable. Health checks can answer while the latest scheduled-job results are loading.
