@@ -1690,20 +1690,16 @@ export class SessionManager extends EventEmitter {
       : path.join(config.projectDir, '.instar');
     this.vaultStateDir = stateBase;
     this.pendingInjects = new PendingInjectStore(path.join(stateBase, 'state'));
-    const projectCompatibility = (ledger: InboundDeliveryStore) => {
-      const rows = ledger.compatibilityTombstones();
-      for (const row of rows) this.pendingInjects.projectTombstone(row);
-      const floorPath = path.join(stateBase, 'state', 'codex-lifecycle-downgrade-floor.json');
-      if (rows.length > 0) fs.writeFileSync(floorPath, JSON.stringify({ schemaVersion: 1, liveEvidence: rows.length, projectedAt: Date.now() }));
-      else { try { SafeFsExecutor.safeUnlinkSync(floorPath, { operation: 'SessionManager.clearLifecycleDowngradeFloor' }); } catch { /* absent */ } }
-    };
     // The projector is deliberately independent of Stage-B actuation. Turning
     // the feature dark must not make a legacy injector blind to live evidence.
     if (!this.stageBActivation.active && fs.existsSync(path.join(stateBase, 'state', 'inbound-delivery.sqlite'))) {
       try {
         const compatibilityLedger = InboundDeliveryStore.open(stateBase);
-        projectCompatibility(compatibilityLedger);
-        compatibilityLedger.close();
+        try {
+          this.pendingInjects.projectLifecycleCompatibility(compatibilityLedger.compatibilityTombstones(), { strictFloor: true });
+        } finally {
+          compatibilityLedger.close();
+        }
       } catch (err) {
         console.error(`[SessionManager] Downgrade compatibility projection failed; rollback remains fenced: ${err instanceof Error ? err.message : String(err)}`);
       }
@@ -1715,7 +1711,7 @@ export class SessionManager extends EventEmitter {
       : InboundDeliveryStore.open(stateBase, opts.inboundDeliveryStoreOptions);
     // Downgrade projector: old pending-inject readers see non-actionable empty
     // tombstones instead of losing delivery IDs or replaying an uncertain body.
-    projectCompatibility(this.inboundDeliveries);
+    this.pendingInjects.projectLifecycleCompatibility(this.inboundDeliveries.compatibilityTombstones(), { strictFloor: true });
       this.inboundDeliveryHmacKey = loadOrCreateDeliveryHmacKey(stateBase);
       this.trackedPhysicalEffects = new TrackedPhysicalEffectDispatcher(
         createPhysicalEffectLock(stateBase), this.inboundDeliveries,
@@ -10877,22 +10873,7 @@ rm()  { "${shimRunner}" rm  "$@"; }
   }
 
   private refreshLifecycleCompatibilityProjection(): void {
-    if (!this.inboundDeliveries) return;
-    const rows = this.inboundDeliveries.compatibilityTombstones();
-    for (const row of rows) this.pendingInjects.projectTombstone(row);
-    const floorPath = path.join(this.vaultStateDir, 'state', 'codex-lifecycle-downgrade-floor.json');
-    try {
-      if (rows.length > 0) {
-        fs.mkdirSync(path.dirname(floorPath), { recursive: true, mode: 0o700 });
-        fs.writeFileSync(floorPath, JSON.stringify({ schemaVersion: 1, liveEvidence: rows.length, projectedAt: Date.now() }), { mode: 0o600 });
-      } else {
-        SafeFsExecutor.safeUnlinkSync(floorPath, { operation: 'SessionManager.refreshLifecycleCompatibilityProjection' });
-      }
-    } catch (err) {
-      if ((err as NodeJS.ErrnoException)?.code !== 'ENOENT') {
-        console.error(`[SessionManager] Lifecycle downgrade-floor refresh failed: ${err instanceof Error ? err.message : String(err)}`);
-      }
-    }
+    if (this.inboundDeliveries) this.pendingInjects.projectLifecycleCompatibility(this.inboundDeliveries.compatibilityTombstones());
   }
 
   /**

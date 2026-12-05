@@ -510,6 +510,25 @@ export class StateManager {
     }
   }
 
+  /** Reads durable job state without blocking the serving thread. A missing job has no state yet. */
+  async getJobStateAsync(slug: string): Promise<JobState | null> {
+    this.validateKey(slug, 'job slug');
+    const filePath = path.join(this.stateDir, 'state', 'jobs', `${slug}.json`);
+    try {
+      const handle = await fs.promises.open(filePath, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0) | (fs.constants.O_NONBLOCK ?? 0));
+      try {
+        if (!(await handle.stat()).isFile()) throw new Error('Job state is not a regular file');
+        return JSON.parse(await handle.readFile({ encoding: 'utf-8', signal: AbortSignal.timeout(5_000) }));
+      } finally {
+        await handle.close();
+      }
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException)?.code === 'ENOENT') return null;
+      // The health sampler records coverage. Avoid a synchronous report write from this async read.
+      throw err;
+    }
+  }
+
   saveJobState(state: JobState): void {
     this.guardWrite('saveJobState');
     this.validateKey(state.slug, 'job slug');
