@@ -4,7 +4,7 @@
 **Date:** `2026-12-04`
 **Author:** `Echo (Small Failures, Big Delays project)`
 **Second-pass reviewer:** `independent reviewer subagent, 4 Dec 2026: concurred (see the Second-pass review section below)`
-**Change class:** `Change class: capability — ladder: not applicable: a merge-tool behaviour for group pull requests (no shipped agent surface, no config key); per docs/specs/fix-classification.md an internal-tool change is declared this way`
+**Change class:** `Change class: capability — ladder: not applicable: a merge-tool behaviour for group pull requests (no shipped agent surface, no config key), declared this way per docs/specs/fix-classification.md for an internal-tool change`
 **Tier:** 1. **Size:** 5 files, 179 lines added and 7 removed (about 110 lines of code, about 70 lines of tests). **Effort:** small, one build session.
 **Commitment:** CMT-2783. **Ruling:** Chief of Staff, 4 December 2026 22:28, item 5; basis the owner's messages 154378 and 154380 ("we do NOT need all of this over the top security"; bypass process hoops on the merge path).
 **Spec:** `docs/specs/group-aware-change-class.md` (ELI16: `docs/specs/group-aware-change-class.eli16.md`).
