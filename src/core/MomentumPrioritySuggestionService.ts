@@ -7,6 +7,7 @@
  * then reads the owner's answer on that card into `priority-suggestion-verdict` records. A yes never sets a
  * priority: the owner sets it with PR 3678's control on the Work page.
  */
+import { describeFailureSafely } from './safeErrorDetail.js';
 import type { MomentumUnionEntry } from './ProjectMomentumFold.js';
 import { filterProposals, parseAnswer, cardText, type Suggestion, type Verdict } from './MomentumPrioritySuggestions.js';
 import type { ProjectPriority, PriorityRecord } from './MomentumPriorityRegister.js';
@@ -152,7 +153,7 @@ export class MomentumPrioritySuggestionService {
     });
     let out: Awaited<ReturnType<SuggestionDeps['ask']>>;
     try { out = await this.d.ask(buildPrompt(rows, date)); } catch (e) {
-      momentumDegradationReporter.report({ feature: 'ProjectMomentum.prioritySuggestions.ask', primary: 'Ask the model for priority suggestions', fallback: 'Treat the call as refused (retried next tick, could-not-check after the try limit)', reason: `priority suggestion call threw: ${String((e as Error)?.message ?? e).slice(0, 200)}`, impact: 'No priority suggestions are made from this call; after repeated failures the review for today is marked could-not-check.' });
+      momentumDegradationReporter.report({ feature: 'ProjectMomentum.prioritySuggestions.ask', primary: 'Ask the model for priority suggestions', fallback: 'Treat the call as refused (retried next tick, could-not-check after the try limit)', reason: `priority suggestion call threw: ${describeFailureSafely(e)}`, impact: 'No priority suggestions are made from this call; after repeated failures the review for today is marked could-not-check.' });
       out = { kind: 'refused', why: String((e as Error)?.message ?? e).slice(0, 80) };
     }
     if (!this.d.holdsLease()) return null; // the lease moved during the call: the new holder assesses

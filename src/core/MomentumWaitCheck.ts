@@ -17,6 +17,7 @@
  * A check writes a record only when its result changes, a couldn't-check streak starts or ends,
  * or a breaker trips or resets.
  */
+import { describeFailureSafely } from './safeErrorDetail.js';
 import type { EvidenceRef, EvidenceType } from './ProjectMomentumRecords.js';
 import type { FoldedWait } from './ProjectMomentumFold.js';
 import { newSource, applyRead, readDue, judgeAllowed, type SourceState, type WaitCheckConfig, DEFAULT_WAIT_CHECK } from './MomentumWaitSchedule.js';
@@ -145,7 +146,7 @@ export async function runWaitCheckPass(args: {
         r = reader ? await reader(g.ev.ref) : { ok: false, reason: `no-reader:${g.ev.type}` };
       }
     } catch (e) {
-      r = { ok: false, reason: `reader-error:${(e as Error).message ?? 'unknown'}`.slice(0, 120) };
+      r = { ok: false, reason: `reader-error:${describeFailureSafely(e)}`.slice(0, 120) };
     }
     const s = args.state.sources.get(id)!;
     reads.set(id, r.ok ? { ok: true } : { ok: false, reason: r.reason });

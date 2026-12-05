@@ -1,0 +1,104 @@
+{
+  "ts": "2026-12-04T20:43:48.888Z",
+  "slug": "report-choke-point",
+  "headCommit": "22b325315da1368f51bd8d46c5ef5104cc464d79",
+  "suggestedTier": 1,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 1,
+  "loc": 19,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/setup-wizard/agySlotHandover.ts"
+    ],
+    "addedLines": 15,
+    "deletedLines": 4
+  },
+  "causalAutopsy": null,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "The patch keeps the original handover checks and failure reason. It changes only the text returned for known results and adds no self-triggered action."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "This reversible diagnostic correction keeps the setup and validation decisions unchanged.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-04T20-41-58-491Z-report-choke-point-5cd01f6b.json",
+      "hash": "95dc61f1c37b464f2ecc2188d79dcd7fd15c5838",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/report-choke-point.md",
+      "hash": "d68d7c88d80b3963e0e3caa494799555cc11e574",
+      "stagedHash": "d68d7c88d80b3963e0e3caa494799555cc11e574"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 2264
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 1981
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 274
+      },
+      "4. Signal vs authority compliance": {
+        "present": true,
+        "chars": 129
+      },
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 150
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 493
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 210
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 309
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 140
+      },
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 36
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 135
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 1606
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/commands/setup-wizard/agySlotHandover.ts",
+        "added": 15,
+        "deleted": 4,
+        "baseBlob": "da9f4a7ac1d3834dbec22294abd48a0b05d7984a",
+        "stagedBlob": "60acda0438d81ada41a05e9dc2063962c23f3a0d"
+      }
+    ]
+  }
+}

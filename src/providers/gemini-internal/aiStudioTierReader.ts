@@ -429,9 +429,13 @@ export class AiStudioTierVerifier {
     if (rec?.state === 'still-paid') return paid; // already settled: no second retry, no re-ask
     if (!rec && this.deps.createFreshProject && this.deps.stateDir) {
       writePaidTierRecord(this.deps.stateDir, { state: 'retrying', firstProjectId: projectId, at });
-      let made: { ok: true } | { ok: false; reason: string };
-      try { made = await this.deps.createFreshProject(); } catch (err) { made = { ok: false, reason: err instanceof Error ? err.message : String(err) }; }
-      if (made.ok) {
+      let created: boolean;
+      try {
+        created = (await this.deps.createFreshProject()).ok;
+      } catch {
+        created = false;
+      }
+      if (created) {
         // Re-read the NEW key's project. Still paid lands in handlePaid with state
         // 'retrying', which settles it (record + note) — so return as is.
         return this.verifyNow(trigger);

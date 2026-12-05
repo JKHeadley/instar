@@ -1,0 +1,196 @@
+{
+  "ts": "2026-12-02T21:22:59.912Z",
+  "slug": "report-choke-point",
+  "headCommit": "a4a260a52b0cd94c97725156033572e91c9dbfab",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 13,
+  "loc": 76,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/core/MomentumCaptureService.ts",
+      "src/core/MomentumCommandRunner.ts",
+      "src/core/MomentumEvidenceReaders.ts",
+      "src/core/MomentumPrioritySuggestionService.ts",
+      "src/core/MomentumSpendLedger.ts",
+      "src/core/MomentumWaitCheck.ts",
+      "src/core/SessionManager.ts",
+      "src/core/SleepWakeDetector.ts",
+      "src/localVerify/changeClassProjector.ts",
+      "src/localVerify/orchestrator.ts",
+      "src/localVerify/switchedOffSet.ts",
+      "src/monitoring/scrubReportText.ts",
+      "src/server/AgentServer.ts"
+    ],
+    "addedLines": 47,
+    "deletedLines": 29
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Targeted verification repair for the open report privacy fix. It preserves the scanner cap and decision flow while replacing raw failure text with existing structured descriptions.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-02T21-21-38-302Z-report-choke-point-25a95051.json",
+      "hash": "310e504c2ed9627f2d775c3e1d16ddbef4477200",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/report-choke-point.md",
+      "hash": "b4947112c7449c7f2645be1408d3f411a0dc4a2e",
+      "stagedHash": "b4947112c7449c7f2645be1408d3f411a0dc4a2e"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 2264
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 1981
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 274
+      },
+      "4. Signal vs authority compliance": {
+        "present": true,
+        "chars": 129
+      },
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 150
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 493
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 210
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 309
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 140
+      },
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 36
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 135
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 1606
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/core/MomentumCaptureService.ts",
+        "added": 6,
+        "deleted": 5,
+        "baseBlob": "5d88d261052f4110f47e357b34f17002ba7e180c",
+        "stagedBlob": "21cf156e77ca4fe92a7db355af31515542cac86f"
+      },
+      {
+        "path": "src/core/MomentumCommandRunner.ts",
+        "added": 2,
+        "deleted": 1,
+        "baseBlob": "aeef528e878b16a9659965bfc76abd5c7954bb1f",
+        "stagedBlob": "f059302a80d3a8eeeece0f88eaa1587b05094331"
+      },
+      {
+        "path": "src/core/MomentumEvidenceReaders.ts",
+        "added": 4,
+        "deleted": 2,
+        "baseBlob": "b64eabd0dce1c7c6386e764d55e0c57731682155",
+        "stagedBlob": "764a0af83dfdc232dff530c79c830adf8d7c0488"
+      },
+      {
+        "path": "src/core/MomentumPrioritySuggestionService.ts",
+        "added": 2,
+        "deleted": 1,
+        "baseBlob": "e85e673bd215ef16d079bb61d0b4e09d99b28e4b",
+        "stagedBlob": "4d96a907f2895fde6e1aac978462d7f1f91fbf88"
+      },
+      {
+        "path": "src/core/MomentumSpendLedger.ts",
+        "added": 3,
+        "deleted": 2,
+        "baseBlob": "d4827953330a5d310f8f50a9f775c416a3a2b38b",
+        "stagedBlob": "e67b75e391e905f0dcb72474221bde6dda306540"
+      },
+      {
+        "path": "src/core/MomentumWaitCheck.ts",
+        "added": 2,
+        "deleted": 1,
+        "baseBlob": "c32c742e5885cde9b4e3e4fe96dcd500242b5268",
+        "stagedBlob": "c45317e0bcba710bf45dd45c49de6724a3099e8c"
+      },
+      {
+        "path": "src/core/SessionManager.ts",
+        "added": 2,
+        "deleted": 1,
+        "baseBlob": "b7d0c8eef3a685ab95b51bb50f9d44b11077c1d5",
+        "stagedBlob": "286f5880d665ec0e27acf47885a140c329aab439"
+      },
+      {
+        "path": "src/core/SleepWakeDetector.ts",
+        "added": 5,
+        "deleted": 1,
+        "baseBlob": "861e20cbc90cec929468b9ddba509ee18131c9a1",
+        "stagedBlob": "14fd85ff2470cab9ab50aa58038d0449c4e1b24e"
+      },
+      {
+        "path": "src/localVerify/changeClassProjector.ts",
+        "added": 3,
+        "deleted": 1,
+        "baseBlob": "b7808d71434ded7d0b0ec462023c4a8cf0e8ff62",
+        "stagedBlob": "8b714528b3391c697f1e0c98a59d1b2d3c8bd049"
+      },
+      {
+        "path": "src/localVerify/orchestrator.ts",
+        "added": 2,
+        "deleted": 1,
+        "baseBlob": "72c9c1751f3910adf8429f23e22cf52d6e7e8f99",
+        "stagedBlob": "7cab8daf4e95d1720cfd280caeef543626983127"
+      },
+      {
+        "path": "src/localVerify/switchedOffSet.ts",
+        "added": 4,
+        "deleted": 2,
+        "baseBlob": "de6e46da497f6bb523fbff5afe52c55158f9e206",
+        "stagedBlob": "d1f1759aa3f7359ecd66882e76c4ff8de337cb17"
+      },
+      {
+        "path": "src/monitoring/scrubReportText.ts",
+        "added": 8,
+        "deleted": 8,
+        "baseBlob": "b9d72f485ce2af0b457246ac7e490bb096ac48bc",
+        "stagedBlob": "9cb46f9a548ed95b8e4e107b13e97d4ae67b2b6c"
+      },
+      {
+        "path": "src/server/AgentServer.ts",
+        "added": 4,
+        "deleted": 3,
+        "baseBlob": "10f81fbc0488b8f358f13c3655aaeaf27a816feb",
+        "stagedBlob": "772dda539e91f04a0b0f16b1cd5ad63a9b748ba1"
+      }
+    ]
+  }
+}

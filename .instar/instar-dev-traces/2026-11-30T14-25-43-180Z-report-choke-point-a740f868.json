@@ -1,0 +1,36 @@
+{
+  "version": 2,
+  "slug": "report-choke-point",
+  "sessionId": "unknown",
+  "timestamp": "2026-11-30T14:25:43.180Z",
+  "artifactPath": "upgrades/side-effects/report-choke-point.md",
+  "artifactSha256": "d71e44f867bff2498efc63a8d79fa1901293fa543a927dddf2a341f51645c284",
+  "coveredFiles": [
+    "docs/eli16/report-choke-point.eli16.md",
+    "scripts/report-reason-raw-error-baseline.json",
+    "scripts/report-reason-raw-error-scan.mjs",
+    "src/data/awareness/degradation-report-text-cleaning.md",
+    "src/data/stageBCertifiedSet.ts",
+    "src/monitoring/DegradationReporter.ts",
+    "src/monitoring/scrubReportText.ts",
+    "src/server/routes.ts",
+    "tests/unit/degradation-reporter.test.ts",
+    "tests/unit/health-degradations-scrubbed-route.test.ts",
+    "tests/unit/report-choke-point.test.ts",
+    "tests/unit/report-reason-raw-error-ratchet.test.ts",
+    "upgrades/next/report-choke-point.md",
+    "upgrades/side-effects/report-choke-point.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "A shared report boundary now strips private text before diagnostics leave the agent.",
+  "eli16Path": "docs/eli16/report-choke-point.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/report-choke-point.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "The change only scrubs report text in existing sinks. It adds no self-triggered action and does not change restart, delivery, or retry decisions."
+  }
+}

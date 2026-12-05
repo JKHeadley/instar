@@ -38,6 +38,43 @@ import { featureEvidence } from './FeatureEvidenceLog.js';
 import { healthChoiceStoreFor } from './healthChoices.js';
 import { ErrorCodeExtractor, type ErrorProvenance } from './ErrorCodeExtractor.js';
 import { SafeFsExecutor } from '../core/SafeFsExecutor.js';
+import {
+  scrubReportText,
+  REPORT_REASON_MAX_CHARS,
+  REPORT_FIELD_MAX_CHARS,
+  type ScrubReportTextResult,
+} from './scrubReportText.js';
+
+/**
+ * Per-feature count of reports whose text the choke point had to clean
+ * (CMT-2507). A feature that keeps showing up here is a call site still
+ * building its reason from raw error text: the leak to fix at its source.
+ */
+export interface ReportScrubCount {
+  feature: string;
+  /** Reports from this feature whose text changed. */
+  total: number;
+  /** ...because a command line followed a command-failure marker. */
+  command: number;
+  /** ...because stack frames (and anything after them) were present. */
+  stack: number;
+  /** ...because a credential shape was found. */
+  credential: number;
+  /** ...because the text was over the length cap. */
+  capped: number;
+  lastAt: string;
+}
+
+export interface ReportScrubStats {
+  /** Reports whose text was cleaned since this process started. */
+  total: number;
+  byFeature: ReportScrubCount[];
+}
+
+/** Clean an error message before it is written to the console (never counted: not a report). */
+function scrubErrText(err: unknown): string {
+  return scrubReportText(err instanceof Error ? err.message : err).text;
+}
 
 export interface DegradationEvent {
   /** Which feature degraded */
@@ -302,6 +339,11 @@ export class DegradationReporter {
   // alongside the queue file as a sidecar JSON.
   private queueDropCount = 0;
 
+  // Choke-point scrub counts (CMT-2507), per feature, bounded like the event list.
+  private scrubCounts: Map<string, ReportScrubCount> = new Map();
+  private scrubTotal = 0;
+  private static readonly MAX_SCRUB_FEATURES = 500;
+
   private constructor() {}
 
   static getInstance(): DegradationReporter {
@@ -536,6 +578,12 @@ export class DegradationReporter {
   report(event: Omit<DegradationEvent, 'timestamp' | 'reported' | 'alerted'>): void {
     // The person chose to stop tracking this: no record, no alert, no feedback, no remediation.
     if (this.isIgnored(event.feature)) { this.noteIgnored(event.feature); return; }
+    // The one choke point (CMT-2507): every sink below (console, in-memory list,
+    // degradations.json, remediation dispatch + restart queue, self-healers, the
+    // feedback report and the alert) reads only these cleaned fields. Storage-error
+    // naming runs on the cleaned text; the kept fixed phrases (errno / SQLITE_*
+    // codes) are what it matches on.
+    event = this.scrubLegacyFields(event, true);
     if (isStorageError(`${event.reason} ${event.primary} ${event.fallback} ${event.impact}`)) {
       event = { ...event, reason: nameStorageError(event.reason, this.stateDir ?? undefined) };
     }
@@ -575,7 +623,7 @@ export class DegradationReporter {
       // crash the caller. The legacy `.report(...)` API is sync-shaped.
       this.remediator.dispatch(normalized).catch((err) => {
         console.error(
-          `[DEGRADATION] Remediator dispatch failed for ${full.feature}: ${err instanceof Error ? err.message : err}`
+          `[DEGRADATION] Remediator dispatch failed for ${full.feature}: ${scrubErrText(err)}`
         );
       });
       return;
@@ -603,6 +651,10 @@ export class DegradationReporter {
    */
   reportStructured(event: NormalizedDegradationEvent): void {
     if (this.isIgnored(event.subsystem)) { this.noteIgnored(event.subsystem); return; }
+    // Same choke point for the structured path (CMT-2507): reason.redacted is the
+    // outbound field, reason.full reaches the restart queue on disk and the
+    // Remediator, and a carried `legacy` payload is replayed into the feedback path.
+    event = this.scrubNormalized(event, true);
     if (isStorageError(`${event.errorCode} ${event.reason.full} ${event.reason.redacted}`)) {
       event = { ...event, reason: {
         full: nameStorageError(event.reason.full, this.stateDir ?? undefined),
@@ -630,7 +682,7 @@ export class DegradationReporter {
     if (this.remediator && !stamped.internalOnly) {
       this.remediator.dispatch(stamped).catch((err) => {
         console.error(
-          `[DEGRADATION] Remediator dispatch failed for ${stamped.subsystem}: ${err instanceof Error ? err.message : err}`
+          `[DEGRADATION] Remediator dispatch failed for ${stamped.subsystem}: ${scrubErrText(err)}`
         );
       });
     }
@@ -878,7 +930,7 @@ export class DegradationReporter {
       } catch (err) {
         // @silent-fallback-ok — self-referential (cannot report own failures)
         // Don't fail on reporting failures — the console log is the safety net
-        console.error(`[DEGRADATION] Failed to submit feedback: ${err instanceof Error ? err.message : err}`);
+        console.error(`[DEGRADATION] Failed to submit feedback: ${scrubErrText(err)}`);
       }
     }
 
@@ -947,7 +999,7 @@ export class DegradationReporter {
       return { attempted: true, succeeded: !!ok, attempts: 1 };
     } catch (err) {
       console.warn(
-        `[DEGRADATION] ${event.feature}: self-healer threw — ${err instanceof Error ? err.message : err}`
+        `[DEGRADATION] ${event.feature}: self-healer threw — ${scrubErrText(err)}`
       );
       return { attempted: true, succeeded: false, attempts: 1 };
     }
@@ -1018,6 +1070,115 @@ export class DegradationReporter {
   }
 
   /**
+   * The body of GET /health/degradations: every tracked event with its narrative,
+   * plus the choke point's per-feature scrub counts (CMT-2507, `scrubbed`).
+   */
+  degradationsResponse(): {
+    total: number;
+    unreported: number;
+    events: Array<DegradationEvent & { narrative: string }>;
+    scrubbed: ReportScrubStats;
+  } {
+    const events = this.getEvents();
+    return {
+      total: events.length,
+      unreported: this.getUnreportedEvents().length,
+      events: events.map((e) => ({
+        ...e,
+        // The daily digest raises unreported events to the person. One they hid isn't for them right now.
+        reported: e.reported || this.isHidden(e.feature),
+        narrative: DegradationReporter.narrativeFor(e),
+      })),
+      // Per-feature count of reports whose text the reporter had to clean
+      // (a command line, stack frames, a credential, or over-length). Counts only.
+      scrubbed: this.getScrubStats(),
+    };
+  }
+
+  /**
+   * How many reports the choke point had to clean, per feature (CMT-2507).
+   * Served on GET /health/degradations as `scrubbed`. Counts only: never text.
+   */
+  getScrubStats(): ReportScrubStats {
+    return {
+      total: this.scrubTotal,
+      byFeature: [...this.scrubCounts.values()]
+        .map((c) => ({ ...c }))
+        .sort((a, b) => b.total - a.total || a.feature.localeCompare(b.feature)),
+    };
+  }
+
+  /**
+   * Clean the free-text fields of a legacy event. `reason` gets the 300-char
+   * cap; primary / fallback / impact (normally fixed prose that the alert
+   * narrative and the burn runbook read) get the same marker / stack /
+   * credential cleaning with a looser 1000-char cap. `feature` is an
+   * identifier (ignore / hide / dedupe keys) and passes through.
+   */
+  private scrubLegacyFields<T extends { feature: string; reason: string; primary: string; fallback: string; impact: string }>(
+    event: T,
+    count: boolean,
+  ): T {
+    const reason = scrubReportText(event.reason, { maxChars: REPORT_REASON_MAX_CHARS });
+    const primary = scrubReportText(event.primary, { maxChars: REPORT_FIELD_MAX_CHARS });
+    const fallback = scrubReportText(event.fallback, { maxChars: REPORT_FIELD_MAX_CHARS });
+    const impact = scrubReportText(event.impact, { maxChars: REPORT_FIELD_MAX_CHARS });
+    const results = [reason, primary, fallback, impact];
+    if (!results.some((r) => r.changed)) return event;
+    if (count) this.countScrub(event.feature, results);
+    return { ...event, reason: reason.text, primary: primary.text, fallback: fallback.text, impact: impact.text };
+  }
+
+  /**
+   * Clean a normalized event's reason pair and any carried legacy payload.
+   *
+   * `source.probeSignature.reason` is deliberately NOT cleaned: it is part of the
+   * HMAC-signed probe envelope (Remediator canonicalProbeEnvelopeBody), so any
+   * change makes every probe event fail verification and route to
+   * audit-rejected. It is written by probe code as a fixed outcome reason, not
+   * error text, and no production emitter sets it on this base.
+   */
+  private scrubNormalized(event: NormalizedDegradationEvent, count: boolean): NormalizedDegradationEvent {
+    const full = scrubReportText(event.reason?.full, { maxChars: REPORT_REASON_MAX_CHARS });
+    const redacted = scrubReportText(event.reason?.redacted, { maxChars: REPORT_REASON_MAX_CHARS });
+    const legacy = event.legacy ? this.scrubLegacyFields(event.legacy, false) : undefined;
+    const changed = full.changed || redacted.changed || legacy !== event.legacy;
+    if (!changed) return event;
+    if (count) {
+      const legacyResults = event.legacy && legacy !== event.legacy
+        ? [scrubReportText(event.legacy.reason, { maxChars: REPORT_REASON_MAX_CHARS })]
+        : [];
+      this.countScrub(event.subsystem, [full, redacted, ...legacyResults]);
+    }
+    return {
+      ...event,
+      reason: { full: full.text, redacted: redacted.text },
+      ...(legacy ? { legacy } : {}),
+    };
+  }
+
+  private countScrub(feature: string, results: ScrubReportTextResult[]): void {
+    const changed = results.filter((r) => r.changed);
+    if (changed.length === 0) return;
+    this.scrubTotal += 1;
+    let row = this.scrubCounts.get(feature);
+    if (!row) {
+      if (this.scrubCounts.size >= DegradationReporter.MAX_SCRUB_FEATURES) {
+        const oldest = this.scrubCounts.keys().next().value; // insertion order
+        if (oldest !== undefined) this.scrubCounts.delete(oldest);
+      }
+      row = { feature, total: 0, command: 0, stack: 0, credential: 0, capped: 0, lastAt: '' };
+      this.scrubCounts.set(feature, row);
+    }
+    row.total += 1;
+    if (changed.some((r) => r.command)) row.command += 1;
+    if (changed.some((r) => r.stack)) row.stack += 1;
+    if (changed.some((r) => r.credentials > 0)) row.credential += 1;
+    if (changed.some((r) => r.capped)) row.capped += 1;
+    row.lastAt = new Date().toISOString();
+  }
+
+  /**
    * Absolute path to the RestartPending queue JSONL file. Returns null if
    * no stateDir is configured — in that case events are dropped (and counted
    * via `queueDropCount`) since there's nowhere durable to persist them.
@@ -1075,7 +1236,7 @@ export class DegradationReporter {
       // and bump the drop counter — the legacy alert path is unavailable
       // during RestartPending so there's nothing else to do.
       console.error(
-        `[DEGRADATION] RestartPending enqueue failed: ${err instanceof Error ? err.message : err}`
+        `[DEGRADATION] RestartPending enqueue failed: ${scrubErrText(err)}`
       );
       this.queueDropCount += 1;
     }
@@ -1106,12 +1267,16 @@ export class DegradationReporter {
       return;
     }
 
-    for (const event of queued) {
+    for (const rawEvent of queued) {
+      // A queue file written before the choke point existed (or by an older
+      // build on this disk) can hold raw text: clean it again on the way out.
+      // Idempotent on already-clean events, and not counted (no new report).
+      const event = this.scrubNormalized(rawEvent, false);
       if (this.remediator && !event.internalOnly) {
         // Fire-and-forget; replay does not wait for individual dispatches.
         this.remediator.dispatch(event).catch((err) => {
           console.error(
-            `[DEGRADATION] Replay dispatch failed for ${event.subsystem}: ${err instanceof Error ? err.message : err}`
+            `[DEGRADATION] Replay dispatch failed for ${event.subsystem}: ${scrubErrText(err)}`
           );
         });
       } else if (event.legacy) {
