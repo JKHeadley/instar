@@ -1,0 +1,22 @@
+{
+  "version": 2,
+  "slug": "embed-feeder-failure-backoff",
+  "sessionId": "b3650d39-86d2-4901-8519-a745b9b03fe7",
+  "timestamp": "2026-11-29T17:15:10.459Z",
+  "artifactPath": "upgrades/side-effects/embed-feeder-failure-backoff.md",
+  "artifactSha256": "d0087c35797b68a51074a6c275064a2c0322622a6674793039b31101d37b0111",
+  "coveredFiles": [
+    "src/memory/ConversationEmbeddingIndex.ts",
+    "tests/unit/conversation-meaning-search.test.ts",
+    "upgrades/embed-feeder-failure-backoff.eli16.md",
+    "upgrades/next/embed-feeder-failure-backoff.md",
+    "upgrades/side-effects/embed-feeder-failure-backoff.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "A bounded retry wait in one background indexer loop; no route, config, gate or user message changes.",
+  "eli16Path": "upgrades/embed-feeder-failure-backoff.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/embed-feeder-failure-backoff.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}
