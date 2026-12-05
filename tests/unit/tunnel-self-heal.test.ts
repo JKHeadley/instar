@@ -21,6 +21,7 @@ import fs from 'node:fs';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 import { TunnelManager, type TunnelMessagingAdapter } from '../../src/tunnel/TunnelManager.js';
 import type { TunnelProvider, TunnelProviderHandle, ProviderName, ProviderTier } from '../../src/tunnel/TunnelProvider.js';
+import { createExitRelay } from '../../src/tunnel/TunnelProvider.js';
 
 /** A Tier-1 provider whose start() behavior is switchable across calls. */
 function controllableTier1() {
@@ -138,5 +139,43 @@ describe('TunnelManager self-heal stability gate', () => {
     const { mgr } = await inRelayActive(async () => undefined);
     await mgr.stop();
     expect(await mgr.runSelfHealCheck()).toBe('inactive');
+  });
+});
+
+describe('TunnelManager self-heal — the relay connector itself exits', () => {
+  it('leaves relay-active, rotates credentials once and stops serving the relay URL', async () => {
+    const t1 = controllableTier1();
+    const fire: Array<(exit: { code: number | null; signal: string | null }) => void> = [];
+    const relayProvider: TunnelProvider = {
+      name: 'localtunnel',
+      tier: 2,
+      isAvailable: vi.fn(async () => true),
+      start: vi.fn(async (): Promise<TunnelProviderHandle> => {
+        const relay = createExitRelay();
+        fire.push(relay.fire);
+        return { url: 'https://relay.loca.lt', stop: vi.fn(async () => undefined), onExit: relay.onExit };
+      }),
+    };
+    const m = mockAdapter();
+    const rotate = vi.fn(async () => undefined);
+    const mgr = new TunnelManager({ ...baseConfig, stateDir }, { providers: [t1.provider, relayProvider], fetch: okFetch });
+    mgr.setCredentialRotator(rotate);
+    mgr.attachTelegram(m.adapter, () => '123456');
+    await expect(mgr.start()).rejects.toBeInstanceOf(Error);
+    await m.invoke('grant', mgr.pendingConsent!.nonce);
+    expect(mgr.lifecycleState.lastState).toBe('relay-active');
+    const exited: unknown[] = [];
+    mgr.on('connector-exited', (e) => exited.push(e));
+
+    fire[0]!({ code: 1, signal: null });
+    expect(mgr.isRunning).toBe(false);
+    expect(mgr.url).toBeNull();
+    expect(mgr.lifecycleState.lastState).toBe('exhausted');
+    expect(exited).toEqual([{ provider: 'localtunnel', from: 'relay-active', code: 1, signal: null, detail: null }]);
+    // The relay operator may have seen the PIN: the mandatory rotation runs, once.
+    await vi.waitFor(() => expect(mgr.lifecycleState.rotationPending).toBe(false));
+    expect(rotate).toHaveBeenCalledTimes(1);
+    await mgr.stop();
+    expect(rotate).toHaveBeenCalledTimes(1);
   });
 });
