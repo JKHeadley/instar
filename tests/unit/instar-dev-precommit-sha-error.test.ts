@@ -136,4 +136,78 @@ describe('instar-dev pre-commit — artifact sha-mismatch error message', () => 
     expect(out).toMatch(/do NOT amend/i);
     expect(out).toMatch(/sha mismatch/i);
   });
+
+  // ── Paperwork warn mode (scripts/lib/paperwork-mode.mjs) ───────────────
+  // One switch, off by default, that turns the trace / artifact / Tier-2 spec
+  // stamp refusals into a warning plus an owed record in
+  // $HOME/.instar/paperwork-owed.jsonl. Engineering refusals stay refusals.
+
+  function paperworkEnv(home: string, mode: 'warn' | 'off'): NodeJS.ProcessEnv {
+    return { ...process.env, HOME: home, INSTAR_PAPERWORK_MODE: mode === 'warn' ? 'warn' : '' };
+  }
+  function owedLines(home: string): Array<Record<string, unknown>> {
+    const file = path.join(home, '.instar', 'paperwork-owed.jsonl');
+    if (!fs.existsSync(file)) return [];
+    return fs.readFileSync(file, 'utf8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l));
+  }
+  // Inside the sandbox so afterEach removes it; never staged.
+  function tmpHome(): string {
+    return fs.mkdtempSync(path.join(sandbox, '.paperwork-home-'));
+  }
+  function stageSrcWithoutTrace(): void {
+    fs.writeFileSync(path.join(sandbox, 'src', 'touched.ts'), '// touched\n');
+    execFileSync('git', ['add', 'src/touched.ts'], { cwd: sandbox });
+  }
+
+  it('paperwork switch OFF: a missing trace still blocks, and nothing is recorded', async () => {
+    const home = tmpHome();
+    stageSrcWithoutTrace();
+    const result = await runHook(paperworkEnv(home, 'off'), sandbox);
+    expect(result.status).not.toBe(0);
+    expect(result.stderr + result.stdout).toContain('No fresh trace found');
+    expect(result.stderr + result.stdout).not.toContain('paperwork owed (warn mode)');
+    expect(owedLines(home)).toEqual([]);
+  });
+
+  it('paperwork warn mode: a missing trace passes with a warning and one owed record', async () => {
+    const home = tmpHome();
+    stageSrcWithoutTrace();
+    const result = await runHook(paperworkEnv(home, 'warn'), sandbox);
+    const out = result.stderr + result.stdout;
+    expect(result.status).toBe(0);
+    expect(out).toContain('paperwork mode: warn (owed items recorded in ~/.instar/paperwork-owed.jsonl)');
+    expect(out).toContain('⚠️ paperwork owed (warn mode): instar-dev-trace');
+    const owed = owedLines(home);
+    expect(owed).toHaveLength(1);
+    expect(owed[0]).toMatchObject({ hook: 'pre-commit', check: 'instar-dev-trace' });
+    expect(String(owed[0].message)).toContain('No fresh trace found');
+    expect(typeof owed[0].ts).toBe('string');
+  });
+
+  it('paperwork warn mode: a sha mismatch and the spec stamps are owed, not refused', async () => {
+    // The Tier-2 spec checks import the related-work preflight; give the sandbox the real one.
+    const rw = path.join('skills', 'spec-converge', 'scripts', 'related-work-preflight.mjs');
+    fs.mkdirSync(path.join(sandbox, path.dirname(rw)), { recursive: true });
+    fs.copyFileSync(path.join(REPO_ROOT, rw), path.join(sandbox, rw));
+    const home = tmpHome();
+    stageWithBadSha();
+    const result = await runHook(paperworkEnv(home, 'warn'), sandbox);
+    expect(result.status).toBe(0);
+    const checks = owedLines(home).map((r) => r.check);
+    expect(checks).toContain('instar-dev-trace');
+    expect(checks).toContain('tier2-spec-stamp');
+  });
+
+  it('paperwork warn mode does NOT relax the secret scan (an engineering/safety check)', async () => {
+    const home = tmpHome();
+    stageSrcWithoutTrace();
+    fs.mkdirSync(path.join(sandbox, 'docs', 'audits'), { recursive: true });
+    // Built at runtime so this test file itself carries no key-shaped literal.
+    const fakeKey = 'AKIA' + 'ABCDEFGHIJKLMNOP';
+    fs.writeFileSync(path.join(sandbox, 'docs', 'audits', 'leaky.md'), `# Audit\n\nkey: ${fakeKey}\n`);
+    execFileSync('git', ['add', 'docs/audits/leaky.md'], { cwd: sandbox });
+    const result = await runHook(paperworkEnv(home, 'warn'), sandbox);
+    expect(result.status).not.toBe(0);
+    expect(result.stderr + result.stdout).toContain('credential material');
+  });
 });
