@@ -119,6 +119,8 @@ import { toPaneTailLines, type PermissionPromptAutoResolver, RESOLVER_PREGATE_RE
 const execFileAsync = promisify(execFile);
 import type { Session, SessionManagerConfig, SessionStatus, ModelTier } from './types.js';
 import type { IntelligenceFramework } from './intelligenceProviderFactory.js';
+import { applyClaudeChildAuth } from './claudeChildAuth.js';
+import type { ProjectRoundLaunch, ProjectRoundLaunchProfile } from './ProjectRoundExecution.js';
 import {
   resolveBaselineServers,
   resolveSessionMcpServers,
@@ -163,7 +165,12 @@ import { SafeFsExecutor } from './SafeFsExecutor.js';
 import { ClaudeBinaryRetainer, resolveRetainerEnabled, type RetainerStatus } from './ClaudeBinaryRetainer.js';
 import { placeResumeTranscript } from './claudeResumeTranscript.js';
 import { placeCodexResumeRollout, type CodexRolloutPlacement } from './codexResumeRollout.js';
-import { CODEX_CLI_FRAMEWORK, ANTIGRAVITY_CLI_FRAMEWORK } from './frameworkFacts.js';
+import {
+  ANTIGRAVITY_CLI_FRAMEWORK,
+  CLAUDE_CODE_FRAMEWORK,
+  CODEX_CLI_FRAMEWORK,
+  resolveFrameworkAlias,
+} from './frameworkFacts.js';
 import {
   InboundDeliveryStore,
   InboundDeliveryStoreUnavailableError,
@@ -3229,6 +3236,29 @@ rm()  { "${shimRunner}" rm  "$@"; }
     return decision;
   }
 
+  private applyLeasedCodexLaunchSettings(argv: string[], env: NodeJS.ProcessEnv): void {
+    argv.splice(2, 0, '-c', 'cli_auth_credentials_store="file"');
+    for (const key of ['OPENAI_API_KEY', 'OPENAI_BASE_URL', 'OPENAI_ORG_ID', 'OPENAI_PROJECT_ID', 'INSTAR_DISABLE_RULE1_OPENAI']) {
+      env[key] = '';
+    }
+  }
+
+  private assertCodexLaunchLease(
+    pinned: { accountId: string; validUntil?: unknown },
+    pinnedHome: string | undefined,
+    context: RoutineCodexPlacementContext,
+  ): void {
+    const current = this.codexHeadlessPlacement(context);
+    const now = Date.now();
+    if (!current || !current.validUntil || now >= current.validUntil
+      || typeof pinned.validUntil !== 'number' || now >= pinned.validUntil
+      || current.accountId !== pinned.accountId || this.resolvePinnedSpawnHome(current) !== pinnedHome) {
+      const error = new Error('routine-codex-placement: account placement changed before launch') as Error & { code?: string };
+      error.code = 'codex-accounts-walled';
+      throw error;
+    }
+  }
+
   /**
    * Wire the credential re-pointing gate (census #5/#6). Called from server startup; absent /
    * flag-off keeps spawn placement on the enrollment home exactly as today.
@@ -5432,6 +5462,93 @@ rm()  { "${shimRunner}" rm  "$@"; }
    * Emits a transition-only log line when the resolved lane CHANGES for this
    * framework (mirrors PR1's onRoute — a line per change, not per spawn).
    */
+  /**
+   * Prepare a direct child for a project round. The round owns the process
+   * group, so the regular tmux handoff cannot provide its actual exit and stderr.
+   */
+  async prepareProjectRoundLaunch(profile: ProjectRoundLaunchProfile, cwd: string): Promise<ProjectRoundLaunch> {
+    const { framework, codexLocalProvider } = profile;
+    if (await this.shouldRerouteToInteractive(framework)) {
+      throw new Error('Claude requires the interactive subscription lane on this agent. '
+        + 'This project round needs a direct child to record the exit and stderr.');
+    }
+    if (headlessLaneIsClosed(framework) ||
+      (framework === resolveFrameworkAlias('grok') && isInstarSourceTree(cwd))) {
+      throw new Error(`The ${framework} framework cannot run a headless round in this checkout`);
+    }
+
+    const binaryPath = profile.binaryPath ?? resolveFrameworkBinaryPath({
+      framework,
+      frameworkBinaryPaths: this.config.frameworkBinaryPaths,
+      claudePath: this.config.claudePath,
+      configuredFramework: this.config.framework,
+    });
+    if (!binaryPath) throw new Error(`No binary configured for ${framework}`);
+    const selectedModel = await this.resolveCodexLaunchModel(framework, profile.model, codexLocalProvider, binaryPath);
+    const model = codexLocalProvider ? selectedModel ?? 'llama3.2:latest'
+      : resolveInteractiveLaunchModel(framework, selectedModel);
+    const skillRoot = framework === CLAUDE_CODE_FRAMEWORK ? '.claude' : '.agents';
+    const autonomousSkill = path.join(this.config.projectDir, skillRoot, 'skills', 'autonomous', 'SKILL.md');
+    const { argv, envOverrides } = buildHeadlessLaunch(framework, {
+      binaryPath, model, codexLocalProvider, effort: profile.effort, thinkingMode: profile.thinkingMode,
+      prompt: `Read the installed autonomous skill at ${JSON.stringify(autonomousSkill)} and run the project round. `
+        + 'The project and round are provided in the INSTAR_PROJECT_ID, '
+        + 'INSTAR_ROUND_INDEX and INSTAR_ROUND_ITEM_IDS environment variables. Work only on those items. '
+        + 'Use INSTAR_AGENT_HOME for agent files and INSTAR_SERVER_URL for project API calls. '
+        + 'Do the project work in the assigned item worktree. '
+        + 'The server has checked permission to start this round. Check recorded pull requests before requesting '
+        + 'any decision about an item, and recheck a linked pull request immediately before acting on that item. '
+        + 'Use INSTAR_STOP_CONDITION as the completion condition and exit when done.',
+    });
+    const codexPlacementContext = {
+      model: resolveModelForFramework(framework, model ?? 'balanced'),
+      routine: true,
+    };
+    const codexAccount = framework === CODEX_CLI_FRAMEWORK && !codexLocalProvider
+      ? this.codexHeadlessPlacement(codexPlacementContext) : null;
+    const claudeAccount = framework === CLAUDE_CODE_FRAMEWORK ? this.poolAccountForSpawn({
+      model: model ?? null,
+      modelSource: profile.model ? 'explicit' : 'unknown',
+      sessionName: 'project-round',
+    }) : null;
+    if (codexAccount) envOverrides.CODEX_HOME = this.resolvePinnedSpawnHome(codexAccount);
+    if (claudeAccount) envOverrides.CLAUDE_CONFIG_DIR = this.resolvePinnedSpawnHome(claudeAccount);
+    const leased = codexAccount && 'validUntil' in codexAccount ? codexAccount : null;
+    if (leased) this.applyLeasedCodexLaunchSettings(argv, envOverrides);
+    assertBrowserMcpProfilesSafe(cwd, framework, this.originConfigHome(framework, envOverrides), this.config.projectDir);
+    const env: NodeJS.ProcessEnv = {
+      ...process.env,
+      ...envOverrides,
+      INSTAR_AGENT_HOME: this.config.projectDir,
+      INSTAR_AGENT_ID: this.config.projectName ?? process.env.INSTAR_AGENT_ID,
+      INSTAR_SERVER_URL: this.config.port ? `http://localhost:${this.config.port}` : process.env.INSTAR_SERVER_URL,
+      INSTAR_AUTH_TOKEN: this.config.authToken ?? process.env.INSTAR_AUTH_TOKEN,
+      DATABASE_URL: '', DIRECT_DATABASE_URL: '', DATABASE_URL_PROD: '',
+      DATABASE_URL_DEV: '', DATABASE_URL_TEST: '', XAI_API_KEY: '', GROK_DEPLOYMENT_KEY: '',
+    };
+    if (claudeAccount) {
+      // A pinned round uses the selected login store. Environment credentials can override it.
+      for (const key of [
+        'CLAUDE_CODE_OAUTH_TOKEN', 'CLAUDE_API_KEY', 'ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN',
+        'ANTHROPIC_BASE_URL', 'ANTHROPIC_CUSTOM_HEADERS', 'CLAUDE_CODE_USE_BEDROCK',
+        'CLAUDE_CODE_USE_VERTEX', 'CLAUDE_CODE_USE_FOUNDRY', 'CLAUDE_CODE_USE_MANTLE',
+        'CLAUDE_CODE_USE_ANTHROPIC_AWS', 'CLAUDE_CODE_USE_ANTHROPIC_GOOGLE_CLOUD',
+      ]) {
+        delete env[key];
+      }
+    } else if (framework === CLAUDE_CODE_FRAMEWORK) {
+      applyClaudeChildAuth(env);
+    }
+    if (framework === CODEX_CLI_FRAMEWORK && !leased) delete env.OPENAI_API_KEY;
+    const [command, ...args] = argv;
+    return {
+      command, args, env, model,
+      assertReadyToSpawn: leased
+        ? () => this.assertCodexLaunchLease(leased, envOverrides.CODEX_HOME, codexPlacementContext)
+        : undefined,
+    };
+  }
+
   private async shouldRerouteToInteractive(
     framework: IntelligenceFramework,
   ): Promise<boolean> {
@@ -6284,8 +6401,7 @@ rm()  { "${shimRunner}" rm  "$@"; }
       if (headlessFramework === 'codex-cli') {
         headlessSpec.envOverrides.CODEX_HOME = pinnedHome;
         if ('validUntil' in pinnedAccount) {
-          headlessSpec.argv.splice(2, 0, '-c', 'cli_auth_credentials_store="file"');
-          for (const key of ['OPENAI_API_KEY', 'OPENAI_BASE_URL', 'OPENAI_ORG_ID', 'OPENAI_PROJECT_ID', 'INSTAR_DISABLE_RULE1_OPENAI']) headlessSpec.envOverrides[key] = '';
+          this.applyLeasedCodexLaunchSettings(headlessSpec.argv, headlessSpec.envOverrides);
         }
       } else {
         headlessSpec.envOverrides.CLAUDE_CONFIG_DIR = pinnedHome;
@@ -6338,15 +6454,7 @@ rm()  { "${shimRunner}" rm  "$@"; }
       // Origin-token preparation above can await. Recheck the LIVE policy/account/home
       // after it, immediately before the synchronous launch; a queued choice is not authority.
       if (pinnedAccount && 'validUntil' in pinnedAccount) {
-        const current = this.codexHeadlessPlacement(codexPlacementContext);
-        if (!current || !current.validUntil || Date.now() >= current.validUntil
-          || typeof pinnedAccount.validUntil !== 'number' || Date.now() >= pinnedAccount.validUntil
-          || current.accountId !== pinnedAccount.accountId
-          || this.resolvePinnedSpawnHome(current) !== headlessSpec.envOverrides.CODEX_HOME) {
-          const error = new Error('routine-codex-placement: account placement changed before launch') as Error & { code?: string };
-          error.code = 'codex-accounts-walled';
-          throw error;
-        }
+        this.assertCodexLaunchLease(pinnedAccount, headlessSpec.envOverrides.CODEX_HOME, codexPlacementContext);
       }
       // §B in-flight marker: this spawn is EXCLUDED from §A async conversion
       // (its synchronous timing is part of the spawn contract) but still funnels
@@ -9407,6 +9515,7 @@ rm()  { "${shimRunner}" rm  "$@"; }
     framework: IntelligenceFramework,
     requestedModel: string | undefined,
     localProvider?: string,
+    binaryPath?: string,
   ): Promise<string | undefined> {
     const swapCfg = (this.config as { codex?: { rateLimitModelSwap?: CodexModelSwapConfig } })
       .codex?.rateLimitModelSwap;
@@ -9427,7 +9536,7 @@ rm()  { "${shimRunner}" rm  "$@"; }
     if (framework === 'codex-cli' && !localProvider) {
       const concrete = resolveModelForFramework(framework, selected ?? 'balanced') ?? selected;
       if (concrete && CODEX_OLDER_CLI_FALLBACKS[concrete]) {
-        const binary = resolveFrameworkBinaryPath({
+        const binary = binaryPath ?? resolveFrameworkBinaryPath({
           framework,
           frameworkBinaryPaths: this.config.frameworkBinaryPaths,
           claudePath: this.config.claudePath,
