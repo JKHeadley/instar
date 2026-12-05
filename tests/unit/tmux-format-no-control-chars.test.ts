@@ -1,11 +1,12 @@
 /**
- * tmux 3.6a prints a control character in `-F` format output as `_` (3.8 prints
- * it as is). A format that separates fields with a tab therefore never splits on
- * 3.6a: the dead-job-pane sweep read `name_1` as a name and never saw a dead pane,
- * so leftover job panes were never removed on 3.6a machines, and its tests failed
- * only on machines with 3.6a. This guard keeps every tmux format string in src
- * free of control-character escapes (\t, \n, \r, \x1f, ...); use a printable
- * separator such as a space or `|` and split on that.
+ * Without a UTF-8 locale, tmux prints a control character in `-F` format output
+ * as `_` (seen on 3.6a and 3.8). A format that separates fields with a tab
+ * therefore never splits on an agent server started without a locale: the
+ * dead-job-pane sweep read `name_1` as a name and never saw a dead pane, so
+ * leftover job panes were never removed, and its tests failed only in the
+ * locale-less screens. This guard keeps every tmux format string in src free of
+ * control-character escapes (\t, \n, \r, \x1f, ...); use a printable separator
+ * such as a space or `|` and split on that.
  */
 import { describe, it, expect } from 'vitest';
 import fs from 'node:fs';
