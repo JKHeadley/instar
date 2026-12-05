@@ -1,4 +1,5 @@
 import type { RoutineCodexPlacementContext } from './routineCodexPlacement.js';
+import { describeFailureSafely } from './safeErrorDetail.js';
 import { studioTraceBegin, studioTraceEnd, traceStudioSync } from '../monitoring/StudioServingTrace.js';
 import { accountFrameworkMismatch, type AccountFrameworkLookup } from './accountFrameworkMatch.js';
 import { neutralizeTerminalControls, sanitizeTypedText } from './terminalControlBytes.js';
@@ -2602,7 +2603,7 @@ rm()  { "${shimRunner}" rm  "$@"; }
         feature: 'SessionManager.agyWorkHomeMcp',
         primary: 'Write Instar\'s MCP servers into the Antigravity work home',
         fallback: 'The Antigravity session runs without Instar\'s tools',
-        reason: `Why: ${err instanceof Error ? err.message : String(err)}`,
+        reason: `Why: ${describeFailureSafely(err)}`,
         impact: 'Threadline and browser tools are missing in that Antigravity session until the next spawn rewrites the file',
       });
     }
@@ -2777,7 +2778,7 @@ rm()  { "${shimRunner}" rm  "$@"; }
         feature: 'antigravity.held-replay-unrecorded',
         primary: 'A conversation held through an Antigravity wall is retried once the wall lifts',
         fallback: 'its held messages stay held and are not retried',
-        reason: `could not save the retry record for held conversation ${key}: ${err instanceof Error ? err.message : String(err)}`,
+        reason: `could not save the retry record for held conversation: ${describeFailureSafely(err)}`,
         impact: 'Held replies for this conversation cannot be retried until the agent\'s state folder is writable again. The messages are kept, not lost.',
       });
     } catch { /* @silent-fallback-ok — reporting is best-effort; the row stays held */ }
@@ -11960,7 +11961,7 @@ rm()  { "${shimRunner}" rm  "$@"; }
       feature: 'SessionManager.paneWrite',
       primary: `Deliver ${label} to the session after its in-flight message submits`,
       fallback: 'The write was dropped after the caller had been told it was accepted',
-      reason: `Deferred ${label} failed: ${errMsg}`,
+      reason: `Deferred ${label} failed: ${describeFailureSafely(err)}`,
       impact: `A ${label} accepted for ${tmuxSession} did not reach it`,
     });
   }

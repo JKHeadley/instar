@@ -28215,7 +28215,10 @@ export async function startServer(options: StartOptions): Promise<void> {
             updater: {
               requestStewardRestart: (version, opts) => autoUpdater.requestStewardRestart(version, opts),
               setRestartCommittedListener: (fn) => autoUpdater.setRestartCommittedListener(fn),
-              rollback: async () => { const r = await updateChecker.rollback({ reason: 'crash' }); return { ok: r.success, detail: r.message }; },
+              rollback: async () => {
+                const result = await updateChecker.rollback({ reason: 'crash' });
+                return { ok: result.success, detail: result.message };
+              },
             },
             selfMemoryHold: () => { const p = _machineLoadSampler?.memoryPressure() ?? null; return !!p && p !== 'normal'; },
             peerUrl: (machineId) => (_resolvePeerUrls?.() ?? []).find((p) => p.machineId === machineId)?.url ?? null,

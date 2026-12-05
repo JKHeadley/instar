@@ -41,9 +41,17 @@ describe('the switched-off set step (fix-classification §4)', () => {
     expect((await measureSwitchedOff(d)).status).toBe('unmeasurable');
     expect(calls.head).toBe(1);
   });
-  it('never throws, even if a dependency throws', async () => {
-    const d = { evaluateHead: async () => { throw new Error('boom'); }, main: ok([]) };
-    expect(await measureSwitchedOff(d)).toMatchObject({ status: 'unmeasurable' });
+  it('keeps a thrown evaluator failure unmeasurable and omits its raw message', async () => {
+    const marker = 'SYNTHETIC_EVALUATOR_EXCEPTION';
+    const logs: Array<Record<string, unknown>> = [];
+    const result = await measureSwitchedOff({
+      evaluateHead: async () => { throw Object.assign(new Error(marker), { code: 'EACCES' }); },
+      main: ok([]),
+      log: (event) => logs.push(event),
+    });
+    expect(result).toMatchObject({ status: 'unmeasurable', reason: expect.stringContaining('errno EACCES') });
+    expect(logs).toHaveLength(1);
+    expect(JSON.stringify([result, logs])).not.toContain(marker);
   });
   it('parses the last output line strictly', () => {
     expect(parseUniverseOutput('vite noise\n["b","a","a"]\n')).toEqual(['a', 'b']);

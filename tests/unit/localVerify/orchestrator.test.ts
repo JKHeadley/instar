@@ -2421,14 +2421,25 @@ describe('runVerify: the switched-off set step (fix-classification §4)', () => 
     }
   });
 
-  it('a failing evaluation is unmeasurable, re-measured once, and never changes the outcome', async () => {
+  it('a failing evaluation retries once without exposing the evaluator stderr', async () => {
     const f = fake({ universe: { head: 'fail', main: ['a'] } });
+    const exec = f.seams.exec;
+    const marker = 'SYNTHETIC_EVALUATOR_MESSAGE';
+    f.seams.exec = async (command, args, opts) => {
+      const result = await exec(command, args, opts);
+      return command === process.execPath && opts.cwd === P.runDir
+        ? { ...result, stderr: marker }
+        : result;
+    };
     const r = await runVerify(input(), f.seams);
     expect(r.kind).toBe('record');
     if (r.kind !== 'record') return;
     expect(r.record.outcome).toBe('success');
     expect(r.record.switchedOff).toEqual({ status: 'unmeasurable', added: [], left: [] });
     expect(f.execCalls.filter((c) => c.command === process.execPath)).toHaveLength(3);
+    const retry = f.logs.find((entry) => entry.event === 'switched-off-remeasure');
+    expect(retry).toMatchObject({ side: 'head', reason: expect.stringContaining('exit code 1') });
+    expect(JSON.stringify([retry, r.record.switchedOff])).not.toContain(marker);
   });
 
   it('keeps the result unmeasurable when guarded base checkout fails, without installing in it', async () => {

@@ -12,6 +12,8 @@
  * limit stops the pass, and the interrupted PR keeps its previous verdict and its place.
  */
 
+import { describeFailureSafely } from '../core/safeErrorDetail.js';
+
 export type ChangeClassState = 'pass' | 'policy' | 'transient' | 'unknown';
 
 export interface ChangeClassVerdict { state: ChangeClassState; reason?: string }
@@ -80,7 +82,7 @@ export class ChangeClassProjector {
       try {
         out = await this.deps.check(c.pr);
       } catch (e) {
-        out = { verdict: { state: 'unknown', reason: e instanceof Error ? e.message.slice(0, 200) : String(e) }, requests: 0, rateLimited: false };
+        out = { verdict: { state: 'unknown', reason: describeFailureSafely(e) }, requests: 0, rateLimited: false };
       }
       spent += Math.max(0, out.requests);
       if (out.rateLimited) { rateLimited = true; break; } // keeps its previous verdict and its place

@@ -497,12 +497,16 @@ describe('DegradationReporter', () => {
       const legacy = reporter.getEvents()[0];
       const normalized = reporter._normalize(legacy);
 
-      // Original full text retained.
-      expect(normalized.reason.full).toContain('Bearer abcdef');
+      // CMT-2507: the credential is gone before ANY sink — the stored reason and
+      // reason.full included (they reach degradations.json and the restart queue).
+      expect(legacy.reason).not.toContain('abcdef1234567890');
+      expect(normalized.reason.full).not.toContain('abcdef1234567890');
+      expect(normalized.reason.full).toContain('[REDACTED:bearer-token]');
+      // The non-secret remainder of the full text is retained.
       expect(normalized.reason.full).toContain('/Users/justin');
-      // Redacted form has the secrets stripped.
+      // Redacted form additionally collapses the home path.
       expect(normalized.reason.redacted).not.toContain('abcdef1234567890');
-      expect(normalized.reason.redacted).toContain('<REDACTED>');
+      expect(normalized.reason.redacted).toContain('[REDACTED:bearer-token]');
       expect(normalized.reason.redacted).toContain('<HOME>');
 
       vi.restoreAllMocks();
