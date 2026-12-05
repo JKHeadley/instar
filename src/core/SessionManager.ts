@@ -37,7 +37,7 @@ import { agyWallUntilMs, classifyAgyJobOutput, extractAgyResultJson } from '../p
 import { pruneAgyToolsHome } from '../providers/adapters/antigravity-cli/toolsHomeRetention.js';
 import { agyJobOutputPath, isAgyJobWrapperScript } from '../providers/adapters/antigravity-cli/transport/agyHeadless.js';
 import { type AgyInteractivePlan, agyModelWithdrawnNotice, agyOtherGroupDefaultModel, agyRenewalDue, noteAgySessionLog, checkAgyRunCreditOverflow, AGY_CREDIT_OVERFLOW_REASON, releaseAgySessionPlacement, renewAgySessionPlacement, resolveAgySpawnModel } from '../providers/adapters/antigravity-cli/transport/agySessionPlacement.js';
-import { AgyTopicSessionStore, agyTopicKey, agyConversationTargetOf, type AgyConversationTarget, captureAgyTopicConversation, planAgyTopicResumeAsync, recordAgyTopicSpawn, settleAgyMove } from './AgyTopicSessions.js';
+import { AgyTopicSessionStore, agyKeyOfProfileKey, type AgyTopicEntry, agyTopicKey, agyConversationTargetOf, type AgyConversationTarget, captureAgyTopicConversation, planAgyTopicResumeAsync, recordAgyTopicSpawn, settleAgyMove } from './AgyTopicSessions.js';
 import { AdmissionRefusedError, type AdmissionDecision, type AdmissionKind } from './workAdmission.js';
 import { agentSessionsStatus, decidePeerAdmission, type AgentSessionsStatus, type PeerAdmission } from '../users/peerPlaceAdmission.js';
 import { promisify } from 'node:util';
@@ -3100,6 +3100,24 @@ rm()  { "${shimRunner}" rm  "$@"; }
   forgetAgyTopicConversation(input: AgyConversationTarget): void {
     const key = agyTopicKey(input);
     if (key) this.agyTopics().forget(key);
+  }
+
+  /**
+   * The profile orchestrator's forced-fresh respawn: set the conversation's agy entry
+   * aside (see AgyTopicSessionStore.take). `profileKey` is the orchestrator's key: a
+   * bare Telegram topic id, or a `slack:` / `app:` key, which agy keys the same way.
+   */
+  hasAgyConversationForProfile(profileKey: string): boolean {
+    return this.agyTopics().hasConversation(agyKeyOfProfileKey(profileKey));
+  }
+
+  takeAgyConversationForProfile(profileKey: string): AgyTopicEntry | null {
+    return this.agyTopics().take(agyKeyOfProfileKey(profileKey));
+  }
+
+  /** Put back an entry set aside by takeAgyConversationForProfile, when nothing newer replaced it. */
+  restoreAgyConversationForProfile(profileKey: string, entry: AgyTopicEntry): boolean {
+    return this.agyTopics().restore(agyKeyOfProfileKey(profileKey), entry);
   }
 
   /** Forget the agy conversation of the topic `sessionName` serves (a fresh refresh). */
