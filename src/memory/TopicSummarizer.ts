@@ -14,6 +14,7 @@
  * Haiku tier for cost efficiency — summaries don't need deep reasoning.
  */
 
+import { authorshipOfRowsWithOwner, type TextAuthorship } from '../core/textAuthorship.js';
 import { topicRef } from '../messaging/shared/topicRef.js';
 import type { IntelligenceProvider } from '../core/types.js';
 import type { TopicMemory, TopicMessage } from './TopicMemory.js';
@@ -173,12 +174,20 @@ export class TopicSummarizer {
    * the context layers on the table belongs to H3 and this writer is disabled:
    * `summarize` returns null before any model call.
    */
+  private readonly ownerUserId?: () => number | undefined;
+
   constructor(
     intelligence: IntelligenceProvider,
     topicMemory: TopicMemory,
     config?: Partial<TopicSummarizerConfig>,
     table?: TopicSummaryTable,
+    /**
+     * D30 (antigravity round 7): the verified owner's Telegram id (getLearningOwner). When given,
+     * a batch whose user rows are all the owner's own words is marked as owner-and-agent text.
+     */
+    ownerUserId?: () => number | undefined,
   ) {
+    this.ownerUserId = ownerUserId;
     this.intelligence = intelligence;
     this.topicMemory = topicMemory;
     this.config = mergeDefaults(DEFAULT_CONFIG, config);
@@ -212,6 +221,9 @@ export class TopicSummarizer {
     const messagesToProcess = newMessages.slice(-this.config.maxMessagesPerPrompt);
     const meta = this.topicMemory.getTopicMeta(topicId);
 
+    const authorship: TextAuthorship | undefined = this.ownerUserId
+      ? authorshipOfRowsWithOwner(messagesToProcess, this.ownerUserId)
+      : undefined;
     const prompt = buildSummaryPrompt(
       messagesToProcess,
       existingSummary?.summary ?? null,
@@ -224,7 +236,8 @@ export class TopicSummarizer {
     const summary = await this.intelligence.evaluate(prompt, {
       model: 'fast',
       maxTokens: this.config.maxSummaryTokens,
-      attribution: { component: 'TopicSummarizer' }, // attribution for /metrics/features
+      // attribution for /metrics/features; D30 authorship only when every user row is the owner's own words
+      attribution: { component: 'TopicSummarizer', ...(authorship ? { authorship } : {}) },
       provenance: {
         decisionPoint: DP_TOPIC_SUMMARIZE,
         context: buildTopicSummaryDecisionContext({

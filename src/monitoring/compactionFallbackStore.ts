@@ -51,9 +51,7 @@ export function createCompactionFallbackDeps(w: CompactionFallbackWiring): Compa
       },
     }),
     clear: (tmuxSession) => w.store.clear(compactionFallbackKey(tmuxSession)),
-    otherInjectPending: (tmuxSession) => w.store.list().records.some(
-      (r) => r.tmuxSession === tmuxSession && !r.doNotReplay && !r.tombstone,
-    ),
+    otherInjectPending: (tmuxSession) => w.store.hasReplayablePendingInject(tmuxSession),
     list: () => w.store.list().records.map(toStagedFallback).filter((x): x is StagedCompactionFallback => x !== null),
   };
 }

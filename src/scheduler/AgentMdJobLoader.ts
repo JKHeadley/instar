@@ -31,6 +31,7 @@ import { ADVISOR_MODELS } from '../core/advisorModel.js';
 import { CODE_MODE_SETTINGS } from '../core/jobCodeMode.js';
 import type { LaunchAdvisorModel, LaunchCodeMode } from '../core/types.js';
 import type { IntelligenceFramework } from '../core/intelligenceProviderFactory.js';
+import { ANTIGRAVITY_CLI_FRAMEWORK } from '../core/frameworkFacts.js';
 import {
   readLockFile,
   hashScriptBytes,
@@ -816,7 +817,9 @@ export function validateManifest(raw: unknown, sourceLabel?: string): PerSlugMan
   if (j.model !== undefined && !VALID_MODELS.includes(j.model as ModelTier)) {
     throw new Error(`${prefix}: "model" must be one of ${VALID_MODELS.join(', ')}, got "${j.model}"`);
   }
-  const frameworks = ['claude-code', 'codex-cli', 'gemini-cli', 'pi-cli', 'grok-build'];
+  // antigravity-cli: a job may run on Antigravity (parity with the other engines). An older
+  // release without it rejects that one manifest (per entry), never the whole load (round-7 D55).
+  const frameworks = ['claude-code', 'codex-cli', 'gemini-cli', 'pi-cli', 'grok-build', ANTIGRAVITY_CLI_FRAMEWORK];
   if (j.framework !== undefined && !frameworks.includes(j.framework as string)) {
     throw new Error(`${prefix}: "framework" must be a known framework`);
   }

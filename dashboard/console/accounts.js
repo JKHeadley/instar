@@ -79,13 +79,14 @@ export async function renderAccounts(main, ctx) {
   latestRender.set(main, visit);
   main.classList.add('accounts-page');
   firstPaint(main, el('section', { class: 'hero page-hero' }, el('div', { class: 'eyebrow', text: 'Capacity · Accounts' }), el('h1', { class: 'page-title skeleton', text: repairView ? 'Loading sign-in repair' : 'Loading accounts' })));
-  const [pool, relogin, inUse, machines] = await Promise.all([get('/subscription-pool?scope=pool', 8000), get('/subscription-relogin?scope=pool&retryTimeout=1', 16000), get('/subscription-pool/in-use'), get('/pool')]);
+  // The Antigravity read fails soft: a 404 or 503 (no pool, or no Antigravity here) leaves the page as it was.
+  const [pool, relogin, inUse, machines, agy] = await Promise.all([get('/subscription-pool?scope=pool', 8000), get('/subscription-relogin?scope=pool&retryTimeout=1', 16000), get('/subscription-pool/in-use'), get('/pool'), get('/subscription-pool/antigravity/quota')]);
   if (!isCurrent() || currentVisit() !== visit) return;
   const names = machines.ok && Array.isArray(machines.data && machines.data.machines) ? Object.fromEntries(machines.data.machines.map((m) => [m.machineId, m.nickname])) : {};
   const episodes = relogin.ok && Array.isArray(relogin.data && relogin.data.episodes) ? relogin.data.episodes : [];
   const blockers = relogin.ok && Array.isArray(relogin.data && relogin.data.blockers) ? relogin.data.blockers : [];
   const autoRepair = buildAutoRepair(relogin, { names, blockers, poolMachines: machines });
-  const page = buildAccountsPage(pool, Date.now(), { episodes, blockers, inUse: inUse.ok ? inUse.data : null, names, poolMachines: machines });
+  const page = buildAccountsPage(pool, Date.now(), { episodes, blockers, inUse: inUse.ok ? inUse.data : null, names, poolMachines: machines, agyQuota: agy && agy.ok ? agy.data : null });
   const switchView = el('nav', { class: 'conversation-tabs', 'aria-label': 'Accounts views' },
     el('a', { class: repairView ? 'chip' : 'chip active', href: '#/capacity/accounts',
       'aria-current': repairView ? null : 'page', text: 'Account usage' }),
@@ -132,15 +133,23 @@ export async function renderAccounts(main, ctx) {
     const pct = a.tight ? Math.round(a.tight.pct) : null;
     // One labelled line per limit that applies (5-hour only when the account has one), each with
     // its own bar and its own reset, so a full 5-hour window never reads as the weekly one.
-    const wins = a.windows && a.windows.length ? el('span', { class: 'acct-wins' }, a.windows.map((w) => {
-      const bar = el('span', { class: `acct-bar${w.tone ? ' ' + w.tone : ''}` }, el('span'));
-      bar.firstChild.style.width = w.rolledOver ? '0%' : `${Math.min(100, Math.max(2, Math.round(w.pct)))}%`;
-      return el('span', { class: `acct-win${w.rolledOver ? ' rolled' : ''}`, 'data-window': w.key },
-        el('span', { class: 'acct-win-label', text: w.name }),
+    const winRow = (w, labelText) => {
+      // An unknown window gets no bar at all (spec §6.3: never an empty or full bar), only the
+      // word "unknown"; an empty slot keeps the row's height and the columns aligned.
+      const bar = w.unknown ? el('span', { class: 'acct-bar-slot', 'aria-hidden': 'true' })
+        : el('span', { class: `acct-bar${w.tone ? ' ' + w.tone : ''}` }, el('span'));
+      if (!w.unknown) bar.firstChild.style.width = w.rolledOver ? '0%' : `${Math.min(100, Math.max(2, Math.round(w.pct)))}%`;
+      return el('span', { class: `acct-win${w.rolledOver ? ' rolled' : ''}${w.unknown ? ' unknown' : ''}`, 'data-window': w.key },
+        el('span', { class: 'acct-win-label', text: labelText }),
         bar,
         el('span', { class: `acct-win-pct${w.tone ? ' ' + w.tone : ''}`, text: w.pctText }),
         el('span', { class: 'acct-win-reset', text: w.reset || '' }));
-    })) : null;
+    };
+    // A plan that meters model groups separately (Antigravity): one labelled line per
+    // group and window, e.g. "Gemini · 5-hour".
+    const wins = a.groups && a.groups.length
+      ? el('span', { class: 'acct-wins acct-groups-wins' }, a.groups.flatMap((g) => g.windows.map((w) => winRow(w, `${g.short || g.name} · ${w.label}`))))
+      : a.windows && a.windows.length ? el('span', { class: 'acct-wins' }, a.windows.map((w) => winRow(w, w.name))) : null;
     const repairs = a.cells.filter(c => (!machineGroup || c.machineId === machineGroup) &&
       ['attn', 'working', 'waiting'].includes(c.state));
     const repairNote = repairs.length === 1 ? `${repairs[0].machine}: ${repairs[0].label}`
@@ -151,7 +160,11 @@ export async function renderAccounts(main, ctx) {
       wins ?? el('span', { class: 'acct-bar', 'aria-hidden': 'true' }),
       !wins ? el('span', { class: 'acct-line', text: a.line }) : null,
       !wins && a.lastCheckAge ? el('span', { class: 'acct-line', text: `Last checked ${a.lastCheckAge}` }) : null,
-      a.stale ? el('span', { class: 'acct-line', text: `Some usage data is from ${a.readingAge}` }) : null,
+      // Model-group accounts (Antigravity) say where and when the reading was taken (spec §6.3),
+      // and add one plain line only when a home or a recent refusal is not fine.
+      a.groupsSource ? el('span', { class: 'acct-line acct-source', text: a.groupsSource }) : null,
+      a.agy && a.agy.attention ? el('span', { class: 'acct-line acct-attention', text: a.agy.attention }) : null,
+      a.stale && !a.groupsSource ? el('span', { class: 'acct-line', text: `Some usage data is from ${a.readingAge}` }) : null,
       repairNote ? el('span', { class: 'acct-line', text: repairNote }) : null);
     row.addEventListener('click', () => openAccount(a, currentVisit(), page.needs));
     return row;
@@ -216,7 +229,10 @@ function openAccount(a, visit, ownerNeeds) {
     hosts.length ? { label: hosts.length === 1 ? 'Machine' : 'Machines', text: hosts.join(', ') } : null,
     a.email ? { label: 'Email', text: a.email } : null,
     { label: 'Usage', text: a.windowsText && a.windowsText.length ? a.windowsText.join('; ') : a.line },
-    { label: 'Reading', text: a.readingAge ? `from ${a.readingAge}` : 'none yet' },
+    { label: 'Reading', text: a.groupsSource || (a.readingAge ? `from ${a.readingAge}` : 'none yet') },
+    // Antigravity only, and only in this panel: each home's state and the last time work was turned away.
+    a.agy ? { label: 'Homes', text: a.agy.homesText } : null,
+    a.agy && a.agy.refusalDetail ? { label: 'Last turned away', text: a.agy.refusalDetail } : null,
   ].filter(Boolean);
   // This is deliberate account management. The page's repair area owns the status copy.
   const machineActions = a.cells.flatMap((c) => {

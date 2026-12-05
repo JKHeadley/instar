@@ -1,0 +1,17 @@
+{
+  "version": 2,
+  "slug": "antigravity-cli-framework",
+  "sessionId": "faf16dd6-715b-4f06-a903-ecbbfd125985",
+  "timestamp": "2026-12-03T10:49:15.428Z",
+  "artifactPath": "upgrades/side-effects/antigravity-cli-framework.md",
+  "artifactSha256": "a1d256f9c95ca237d8e44f7bc369632fadbd6f8013a4e61adade73d93e4d86ec",
+  "specPath": "docs/specs/antigravity-ai-pro-lane.md",
+  "coveredFiles": [
+    "src/commands/server.ts"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "Merge of main 0e6428b5 into PR #4209 to clear Local Verify's conflict: one hunk in server.ts, main's emergency-stop judge block kept verbatim with the PR's single agy late-ref line before it; no behavior change beyond the union of both reviewed sides.",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}
