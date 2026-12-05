@@ -360,21 +360,24 @@ describe('GreenPrAutoMerger — outcomes', () => {
     expect(h.state.episodes[100]?.lastOutcome).toBe('merged-by-other');
   });
 
-  it('a refusal audit row carries safe-merge\'s reasons when the run returned them', async () => {
-    const h = harness({ runResult: { outcome: 'refused:verify-record-unmeasurable', confirmedMerged: false, problems: ['main health unreadable'] } });
+  it('a refusal audit row carries safe-merge\'s reason codes and the head they were judged on', async () => {
+    const h = harness({ runResult: { outcome: 'refused:verify-record-unmeasurable', confirmedMerged: false, reasons: ['main-health-unreadable'] } });
     prime(h);
     await new GreenPrAutoMerger(h.deps, cfg).tick();
     const row = h.audits.find(a => a.event === 'refused:verify-record-unmeasurable');
-    expect(row?.problems).toEqual(['main health unreadable']);
+    expect(row?.reasons).toEqual(['main-health-unreadable']);
+    // bound to the head the refusal was judged on
+    expect(row?.reasonsHead).toBe('sha100');
   });
 
-  it('a refusal without reasons keeps today\'s audit row (no problems key)', async () => {
+  it('a refusal without reasons keeps today\'s audit row (no reasons key)', async () => {
     const h = harness({ runResult: { outcome: 'refused:verify-record-unmeasurable', confirmedMerged: false } });
     prime(h);
     await new GreenPrAutoMerger(h.deps, cfg).tick();
     const row = h.audits.find(a => a.event === 'refused:verify-record-unmeasurable');
     expect(row).toBeDefined();
-    expect('problems' in (row as object)).toBe(false);
+    expect('reasons' in (row as object)).toBe(false);
+    expect('reasonsHead' in (row as object)).toBe(false);
   });
 
   it('B10: an unconfirmed "merged" is reclassified as error, not success', async () => {

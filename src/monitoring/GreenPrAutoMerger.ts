@@ -91,12 +91,13 @@ export interface MergeRunResult {
    */
   outcome: string;
   /**
-   * safe-merge's own reasons for a refusal (the `problems` of its
-   * `safe-merge-result` line), bounded. Absent when the line carried none.
-   * Recorded on the audit row so a refusal such as
+   * safe-merge's reasons for a refusal as FIXED codes (MergeRunner
+   * classifyResultProblem), never its free text, which can carry error or
+   * configuration text. Absent when the line carried none. Recorded on the
+   * audit row with the head they were judged on, so a refusal such as
    * `refused:verify-record-unmeasurable` names which check could not be read.
    */
-  problems?: string[];
+  reasons?: string[];
   /**
    * How a surviving in-flight record from an EARLIER attempt was resolved at
    * the start of this run (e.g. reaped-open, merged-by-other,
@@ -1209,7 +1210,7 @@ export class GreenPrAutoMerger extends EventEmitter {
       const until = typeof result.retryAt === 'number' && result.retryAt > now ? result.retryAt : now + RATE_LIMIT_FALLBACK_MS;
       state.rateLimitedUntil = Math.min(until, now + RATE_LIMIT_CEILING_MS);
     }
-    this.recordOutcome(state, target, outcome, result.armedHead, result.problems);
+    this.recordOutcome(state, target, outcome, result.armedHead, result.reasons);
     // `act()` returns "did the watcher perform a real, intended terminal action"
     // — NOT "did the PR merge." Both `merged` (immediate) and `armed`
     // (terminal-success-pending; GitHub now owns the merge, the slot is freed,
@@ -1217,8 +1218,9 @@ export class GreenPrAutoMerger extends EventEmitter {
     return { acted: outcome === 'merged' || outcome === 'armed', outcome };
   }
 
-  private recordOutcome(state: GreenPrState, target: PrSummary, outcome: string, armedHead?: string, problems?: string[]): void {
-    const why = problems && problems.length ? { problems } : {};
+  private recordOutcome(state: GreenPrState, target: PrSummary, outcome: string, armedHead?: string, reasons?: string[]): void {
+    // Fixed reason codes only (MergeRunner.classifyResultProblem), bound to the head they were judged on.
+    const why = reasons && reasons.length ? { reasons, reasonsHead: target.headRefOid } : {};
     // A queued CI floor is ordinary backpressure, not a failed merge attempt.
     // The next watcher tick rechecks this immutable head.
     if (outcome === 'deferred:checks-pending') {

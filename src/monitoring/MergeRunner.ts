@@ -317,8 +317,8 @@ export class DefaultMergeRunner implements MergeRunner {
       catch { /* @silent-fallback-ok: green-pr-automerge fail-safe — skip/refuse, never over-merge; safe-merge is the act-time authority */ confirmedMerged = false; }
     }
     this.clearInFlight();
-    const problems = parseResultProblems(out.stdout);
-    const result: MergeRunResult = { outcome, confirmedMerged, deadlineKilled: out.deadlineKilled, ...(priorRecord ? { priorRecord } : {}), ...(problems ? { problems } : {}) };
+    const reasons = parseResultReasons(out.stdout);
+    const result: MergeRunResult = { outcome, confirmedMerged, deadlineKilled: out.deadlineKilled, ...(priorRecord ? { priorRecord } : {}), ...(reasons ? { reasons } : {}) };
     if (outcome === 'armed') result.armedHead = attempt.headRefOid;
     if (outcome === 'deferred:rate-limited') {
       const retryAt = parseResultRetryAt(out.stdout);
@@ -506,17 +506,61 @@ export function parseResultRetryAt(stdout: string): number | null {
   return null;
 }
 
-/** Most reasons kept from one result line, and the longest any one reason may be. */
-export const RESULT_PROBLEMS_MAX = 5;
-export const RESULT_PROBLEM_CHARS = 300;
+/** Most reason codes kept from one result line. */
+export const RESULT_REASONS_MAX = 5;
 
 /**
- * safe-merge's reasons (`problems`) from its `safe-merge-result: {...}` line,
- * bounded to RESULT_PROBLEMS_MAX strings of at most RESULT_PROBLEM_CHARS each,
- * or null when the line is absent, unparseable or carries no string reasons.
- * Signal only: the outcome is decided by `result`, never by these.
+ * Fixed reason codes for safe-merge's free-text `problems`. Only these codes are
+ * ever stored: the free text can carry error messages, configuration or command
+ * output, so it never reaches the persistent audit log. Order matters (first
+ * match wins). `status` marks a message whose only kept detail is a 3-digit
+ * HTTP status. Anything unmatched is stored as `unrecognized`.
  */
-export function parseResultProblems(stdout: string): string[] | null {
+const REASON_TABLE: ReadonlyArray<{ re: RegExp; code: string; status?: true }> = [
+  { re: /^server unreachable\b/, code: 'server-unreachable' },
+  { re: /^GET \/local-verify\/status answered (\S+)/, code: 'status-read-answered', status: true },
+  { re: /^server floor unreadable$/, code: 'server-floor-unreadable' },
+  { re: /^agent config unreadable\b/, code: 'agent-config-unreadable' },
+  { re: /^PR re-read failed\b/, code: 'pr-reread-failed' },
+  { re: /^PR re-read returned no valid head\/base$/, code: 'pr-reread-invalid' },
+  { re: /^record read failed\b/, code: 'record-read-failed' },
+  { re: /^GET \/local-verify\/record answered (\S+)/, code: 'record-read-answered', status: true },
+  { re: /^no local-verify record in the server index\b/, code: 'record-absent' },
+  { re: /^no record, and the verify request failed\b/, code: 'verify-request-failed' },
+  { re: /^no record, and the verify request answered (\S+)/, code: 'verify-request-answered', status: true },
+  { re: /^changed-file read failed\b/, code: 'changed-files-read-failed' },
+  { re: /^main health unreadable$/, code: 'main-health-unreadable' },
+  { re: /^merge-time body checks did not run$/, code: 'body-checks-missing' },
+  { re: /^record flag\(s\) not boolean\b/, code: 'record-flags-not-boolean' },
+  { re: /^required status "[^"]*" is /, code: 'required-status-not-success' },
+  { re: /^required context "[^"]*" has no genuinely-successful run$/, code: 'required-context-no-success' },
+  { re: /^floor context "[^"]*" succeeded but from the WRONG producer\b/, code: 'floor-context-wrong-producer' },
+  { re: /^record outcome is /, code: 'record-outcome-not-success' },
+  { re: /^the record has no gating lane$/, code: 'record-no-gating-lane' },
+  { re: /^lane [^:]*: failed=/, code: 'record-lane-not-clean' },
+  { re: /^main is /, code: 'main-not-healthy' },
+  { re: /^head moved to /, code: 'head-moved' },
+  { re: /^no local-verify record yet for head /, code: 'record-pending' },
+];
+
+/** One free-text problem as a fixed code, e.g. `record-read-answered:503` or `unrecognized`. */
+export function classifyResultProblem(problem: string): string {
+  for (const row of REASON_TABLE) {
+    const m = problem.match(row.re);
+    if (!m) continue;
+    if (!row.status) return row.code;
+    return /^[1-5]\d\d$/.test(m[1] ?? '') ? `${row.code}:${m[1]}` : row.code;
+  }
+  return 'unrecognized';
+}
+
+/**
+ * safe-merge's reasons from its `safe-merge-result: {...}` line, as fixed codes
+ * (classifyResultProblem), at most RESULT_REASONS_MAX, or null when the line is
+ * absent, unparseable or carries no string reasons. The free text itself is
+ * never returned. Signal only: the outcome is decided by `result`.
+ */
+export function parseResultReasons(stdout: string): string[] | null {
   const lines = stdout.split('\n');
   for (let i = lines.length - 1; i >= 0; i--) {
     const m = lines[i].match(/safe-merge-result:\s*(\{.*\})/);
@@ -525,7 +569,7 @@ export function parseResultProblems(stdout: string): string[] | null {
       const raw = JSON.parse(m[1]).problems;
       if (!Array.isArray(raw)) return null;
       const kept = raw.filter((x): x is string => typeof x === 'string' && x.length > 0)
-        .slice(0, RESULT_PROBLEMS_MAX).map(x => x.slice(0, RESULT_PROBLEM_CHARS));
+        .slice(0, RESULT_REASONS_MAX).map(classifyResultProblem);
       return kept.length ? kept : null;
     } catch { /* @silent-fallback-ok: reasons are signal only; a malformed line keeps today's audit row */ return null; }
   }
