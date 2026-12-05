@@ -1,0 +1,144 @@
+{
+  "ts": "2026-12-03T23:50:03.453Z",
+  "slug": "dormant-studio-serving-trace",
+  "headCommit": "fd50234c6a597a024a624e858f27a4a3fde728a6",
+  "suggestedTier": 2,
+  "declaredTier": 2,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "new capability: new exported class / subsystem added"
+  ],
+  "belowFloor": false,
+  "files": 10,
+  "loc": 504,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/server.ts",
+      "src/core/BackupManager.ts",
+      "src/core/SessionManager.ts",
+      "src/core/WorktreeManager.ts",
+      "src/localVerify/LocalVerifyService.ts",
+      "src/messaging/MessageRouter.ts",
+      "src/messaging/MessageStore.ts",
+      "src/messaging/messageDeliveryTmuxOps.ts",
+      "src/monitoring/StudioServingTrace.ts",
+      "src/server/fileRoutes.ts"
+    ],
+    "addedLines": 430,
+    "deletedLines": 74
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "New dormant serving observer with a privacy boundary and current delivery wiring",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-03T23-31-45-398Z-dormant-studio-serving-trace-ffc2eb55.json",
+      "hash": "0cb50814cd15fa765bc43d66fc23f0bebdf299ec",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/dormant-studio-serving-trace.md",
+      "hash": "09f00ab1abb2e1626df60d1fc27b1b838c931d96",
+      "stagedHash": "09f00ab1abb2e1626df60d1fc27b1b838c931d96"
+    },
+    "spec": {
+      "path": "docs/specs/dormant-studio-serving-trace.md",
+      "hash": "dc45a4573804a1178e0b27b55b3a8ba2c0e0b45c",
+      "stagedHash": "dc45a4573804a1178e0b27b55b3a8ba2c0e0b45c",
+      "staged": true,
+      "convergenceReport": {
+        "path": "docs/specs/reports/dormant-studio-serving-trace-convergence.md",
+        "stagedHash": "982090bbde1657582a72067ce7b64f65beba4b24"
+      }
+    },
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing"
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/commands/server.ts",
+        "added": 4,
+        "deleted": 0,
+        "baseBlob": "260f23643712e48fadc2c1eaade1f1231b493e34",
+        "stagedBlob": "486346a4c24196a3393c70d70d4a5378b20808aa"
+      },
+      {
+        "path": "src/core/BackupManager.ts",
+        "added": 2,
+        "deleted": 0,
+        "baseBlob": "f3291b79d297fa76db4d1de9d705dfc475efc0a8",
+        "stagedBlob": "7f89ee39fa22a8fe75620027bd1270510fda44ac"
+      },
+      {
+        "path": "src/core/SessionManager.ts",
+        "added": 98,
+        "deleted": 64,
+        "baseBlob": "1960e700d738ce6f0209cc021160b263a1c0f715",
+        "stagedBlob": "d6bcdf36a8abc135bfe3a1f9b85146dad4cae9da"
+      },
+      {
+        "path": "src/core/WorktreeManager.ts",
+        "added": 6,
+        "deleted": 1,
+        "baseBlob": "1f8ead1f2027da12fff8a74c94d40ca539601824",
+        "stagedBlob": "facf6b98050144f8d8c476fcbcd4cf8362a0ad7b"
+      },
+      {
+        "path": "src/localVerify/LocalVerifyService.ts",
+        "added": 6,
+        "deleted": 0,
+        "baseBlob": "9d9808609a4baa3ed69f8de8aaf53b92fde759db",
+        "stagedBlob": "38b968de26986d97465f78a2ea6358c5956a4ead"
+      },
+      {
+        "path": "src/messaging/MessageRouter.ts",
+        "added": 18,
+        "deleted": 0,
+        "baseBlob": "f2e22fd1e982960881a47fb6fbe200e18c5346c6",
+        "stagedBlob": "464b13f334a3f578e7be2adffeec516397df5e56"
+      },
+      {
+        "path": "src/messaging/MessageStore.ts",
+        "added": 16,
+        "deleted": 1,
+        "baseBlob": "be9ef7596cf77338d084c4468263f284d378920d",
+        "stagedBlob": "20e46375abf6088e8cc1a9424c7854ec5ef86971"
+      },
+      {
+        "path": "src/messaging/messageDeliveryTmuxOps.ts",
+        "added": 16,
+        "deleted": 8,
+        "baseBlob": "6057731e2da9e0c7998fc28b53072cfdce2364e6",
+        "stagedBlob": "3f0e62a2c32f65f2ae8799b8e4cb1e9c819fd175"
+      },
+      {
+        "path": "src/monitoring/StudioServingTrace.ts",
+        "added": 262,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "3f9c95bcf081c39a4764a6d6c5f643660b482c42"
+      },
+      {
+        "path": "src/server/fileRoutes.ts",
+        "added": 2,
+        "deleted": 0,
+        "baseBlob": "61879982ee5a9644d02a7dbc5116155d8565cf3c",
+        "stagedBlob": "61475163432dcfa7591a66b2a8f35d8a4c9f8ce8"
+      }
+    ]
+  }
+}

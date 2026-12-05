@@ -20,6 +20,7 @@ import { computeFingerprint } from './client/MessageEncryptor.js';
 import { maskInbound } from '../messaging/inboundCredentialMask.js';
 import type { ExternalOperationGate } from '../core/ExternalOperationGate.js';
 import type { AgentTrustProfile } from './AgentTrustManager.js';
+import { TrustProfilesUnavailableError } from './AgentTrustManager.js';
 
 /** A full Threadline fingerprint: exactly 32 lowercase hex characters. */
 export const STANDING_FP_RE = /^[0-9a-f]{32}$/;
@@ -262,7 +263,13 @@ function decideStanding(
 ): { ok: true; binding: StandingAdmissionBinding; pinnedPub: string; message: string; threadId: string } | { ok: false; reason: string } {
   const n = normalizeStandingRequest(fields, addressField);
   if (!n.ok) return n;
-  const elig = standingPeerEligibility(n.value.address, deps.profileOf(n.value.address));
+  let profile: AgentTrustProfile | null | undefined;
+  try { profile = deps.profileOf(n.value.address); }
+  catch (error) {
+    if (!(error instanceof TrustProfilesUnavailableError)) throw error;
+    return { ok: false, reason: 'trust-profiles-unavailable' };
+  }
+  const elig = standingPeerEligibility(n.value.address, profile);
   if (!elig.ok) return elig;
   const owner = deps.threadPeer(n.value.threadId);
   if (owner === null) return { ok: false, reason: 'unknown-thread' };

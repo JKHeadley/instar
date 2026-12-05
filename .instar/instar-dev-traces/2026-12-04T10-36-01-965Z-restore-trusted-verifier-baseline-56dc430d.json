@@ -1,0 +1,29 @@
+{
+  "version": 3,
+  "slug": "restore-trusted-verifier-baseline",
+  "sessionId": "7cc76137-80e3-40af-900d-e08b37edc757",
+  "timestamp": "2026-12-04T10:36:01.965Z",
+  "artifactPath": "upgrades/side-effects/restore-trusted-verifier-baseline.md",
+  "artifactSha256": "132b52a71f485b86b1bc93b10821a8b56a3eb6ab2770cc96d5c225cd469585c2",
+  "specPath": "docs/specs/fix-classification.md",
+  "coveredFiles": [
+    "src/localVerify/orchestrator.ts",
+    "src/localVerify/switchedOffSet.ts",
+    "tests/unit/antigravity-oneshot.test.ts",
+    "tests/unit/crossModelReviewer-antigravity.test.ts",
+    "tests/unit/local-verify-switched-off-set.test.ts",
+    "tests/unit/localVerify/orchestrator.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "An independently reviewed change to the canonical verifier travels with the two reviewed test fixtures that isolate the Studio failures.",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "toolchain": {
+    "buildSkill": {
+      "name": "instar-dev",
+      "version": "370389ce13f1",
+      "verified": true
+    }
+  }
+}

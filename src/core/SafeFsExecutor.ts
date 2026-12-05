@@ -503,6 +503,44 @@ export class SafeFsExecutor {
   }
 
   /**
+   * Antigravity round-9 D87 (requests-D A18): the slot hand-over rename. Moves ONE folder
+   * (`accounts/<provisional>/antigravity-cli-N` or `state/playwright-profiles/google-<provisional>`)
+   * to its real-agent name by one same-volume rename(2). Both ends must sit directly inside
+   * one of the allowed roots' subtrees (`~/.instar/accounts/`, the agent's
+   * `state/playwright-profiles/`), the destination must be absent, and source and
+   * destination must be on the same volume. Every outcome is audited. Never copies.
+   */
+  static safeRenameSlotHandoverSync(source: string, destination: string, opts: { operation: string; allowedRoots: string[] }): void {
+    const real = (p: string): string => { try { return fs.realpathSync(p); } catch { return path.resolve(p); } }; // @silent-fallback-ok — a missing root canonicalises lexically and still has to contain the path
+    const roots = opts.allowedRoots.filter((r) => typeof r === 'string' && r.length > 0).map((r) => real(r));
+    const srcAbs = real(source);
+    const destAbs = path.join(real(path.dirname(destination)), path.basename(destination));
+    const refuse = (reason: string): never => {
+      audit('safeRenameSlotHandoverSync', opts.operation, `${srcAbs} -> ${destAbs}`, 'denied', reason);
+      throw new ScopeRefusedError(`slot hand-over rename refused: ${reason}`);
+    };
+    const inside = (p: string): boolean => roots.some((r) => p !== r && p.startsWith(r + path.sep));
+    if (roots.length === 0) refuse('no allowed root');
+    if (!inside(srcAbs)) refuse('the source is outside the slot and profile roots');
+    if (!inside(destAbs)) refuse('the destination is outside the slot and profile roots');
+    let srcStat: fs.Stats;
+    try { srcStat = fs.lstatSync(srcAbs); } catch (err) { return refuse(`the source cannot be read: ${(err as Error).message}`); }
+    if (srcStat.isSymbolicLink() || !srcStat.isDirectory()) refuse('the source is not a real folder');
+    try { fs.lstatSync(destAbs); refuse('the destination already exists'); }
+    catch (err) { if (err instanceof ScopeRefusedError) throw err; if ((err as NodeJS.ErrnoException).code !== 'ENOENT') refuse(`the destination cannot be checked: ${(err as Error).message}`); }
+    let destDev: number;
+    try { destDev = fs.statSync(path.dirname(destAbs)).dev; } catch (err) { return refuse(`volume check failed: ${(err as Error).message}`); }
+    if (srcStat.dev !== destDev) refuse('source and destination are on different volumes');
+    try {
+      fs.renameSync(srcAbs, destAbs);
+      audit('safeRenameSlotHandoverSync', opts.operation, `${srcAbs} -> ${destAbs}`, 'allowed');
+    } catch (err) {
+      audit('safeRenameSlotHandoverSync', opts.operation, `${srcAbs} -> ${destAbs}`, 'denied', `rename-error: ${(err as Error).message}`);
+      throw err;
+    }
+  }
+
+  /**
    * Delete a folder inside the reaper's trash in its own sub-process
    * (spec reaper-removal-out-of-process §2): `guard()` with `worktreeTrashScope`
    * (and its audit row), then `rm -rf -- <canonical path>` with no shell. BSD and
