@@ -86,6 +86,7 @@ describe('threadline_pair MCP tool (integration)', () => {
     for (const reload of [true, false]) {
       const ctx = await makeCtx({ reload });
       try {
+        expect(parse(await ctx.client.callTool({ name: 'threadline_pair', arguments: { action: 'status' } })).count).toBe(1);
         // A second trust manager on the same state dir stands in for the agent server.
         const serverSide = new AgentTrustManager({ stateDir: ctx.stateDir });
         serverSide.recordPendingVerification('f'.repeat(32), {
@@ -93,8 +94,17 @@ describe('threadline_pair MCP tool (integration)', () => {
           sasFingerprint: '0102030405060708', ownFp: OWN_FP, displayName: 'later',
         });
         serverSide.flush();
-        const out = parse(await ctx.client.callTool({ name: 'threadline_pair', arguments: { action: 'status' } }));
-        expect(out.count).toBe(reload ? 2 : 1);
+        const status = await ctx.client.callTool({ name: 'threadline_pair', arguments: { action: 'status' } });
+        if (reload) {
+          expect(parse(status).count).toBe(2);
+        } else {
+          // Changed backing records are unavailable until explicitly reloaded, never cached authority.
+          expect(status.isError).toBe(true);
+          expect(JSON.stringify(status.content)).toMatch(/pairing records are unreadable/i);
+          expect(JSON.stringify(status.content)).toMatch(/provenance.*current grants.*revocations/i);
+          ctx.trustManager.reload();
+          expect(parse(await ctx.client.callTool({ name: 'threadline_pair', arguments: { action: 'status' } })).count).toBe(2);
+        }
       } finally { await ctx.close(); }
     }
   });

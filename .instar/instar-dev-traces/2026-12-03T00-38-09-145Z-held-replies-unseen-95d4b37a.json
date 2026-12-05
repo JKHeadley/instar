@@ -1,0 +1,43 @@
+{
+  "version": 2,
+  "slug": "held-replies-unseen",
+  "sessionId": "b20ac069-4b0b-4a55-a86e-cb8b53b4c515",
+  "timestamp": "2026-12-03T00:38:09.145Z",
+  "artifactPath": "upgrades/side-effects/held-replies-unseen.md",
+  "artifactSha256": "10877c32f7a3f16bcfc9d1f38c222cc6131018251eb1d9ef25cfd03186b175d8",
+  "coveredFiles": [
+    "src/commands/server.ts",
+    "src/data/awareness/rejected-reply-observation.md",
+    "src/monitoring/neverSilent/ConversationSilenceJudge.ts",
+    "src/monitoring/neverSilent/NeverSilentPolicy.ts",
+    "src/monitoring/neverSilent/NeverSilentStore.ts",
+    "src/monitoring/neverSilent/NeverSilentWatcher.ts",
+    "src/server/neverSilentRoutes.ts",
+    "src/server/routes.ts",
+    "tests/e2e/never-silent-alive.test.ts",
+    "tests/integration/never-silent-rejected-reply.test.ts",
+    "tests/unit/neverSilent-rejected-reply.test.ts",
+    "upgrades/eli16/held-replies-unseen.md",
+    "upgrades/next/held-replies-unseen.md",
+    "upgrades/reviews/held-replies-unseen-constitution.json",
+    "upgrades/reviews/held-replies-unseen-independent.md",
+    "upgrades/reviews/held-replies-unseen-live-proof.md",
+    "upgrades/side-effects/held-replies-unseen.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Reversible repair of an existing conversation delivery observation; no new content blocking authority, replay, credential handling, or configuration migration. Changes are spread across existing wiring, tests, awareness and review evidence.",
+  "eli16Path": "upgrades/eli16/held-replies-unseen.md",
+  "sideEffectsPath": "upgrades/side-effects/held-replies-unseen.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "guard",
+    "guardEvidence": {
+      "enforcementType": "ratchet",
+      "citation": "tests/unit/self-action-convergence.test.ts",
+      "howCaught": "The existing never-silent-conversation-recovery controller retains durable per-revision notice deduplication. The control edge is rejected reply to one notice; the first deadline never slides; repeat ticks settle at one status notice; a verified reply clears pressure. tests/e2e/never-silent-alive.test.ts pins this actual path and newer-input recovery; the self-action convergence registry pins the existing controller bounds."
+    }
+  }
+}

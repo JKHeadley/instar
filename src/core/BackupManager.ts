@@ -32,6 +32,8 @@ const BLOCKED_FILES = new Set(['config.json', 'secrets', 'machine']);
 // defense against that failure mode. Any entry under one of these prefixes is
 // skipped during snapshot creation regardless of config source.
 const BLOCKED_PATH_PREFIXES = new Set([
+  'logs/studio-serving-trace',
+  '.instar/logs/studio-serving-trace',
   ...ORIGIN_LOCAL_BACKUP_PREFIXES,
   // Key material (a2a-single-agent-identity §5.3), in BOTH spellings the set
   // uses: an operator adding `identity.json` to `backup.includeFiles` must not

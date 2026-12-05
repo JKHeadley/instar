@@ -12,6 +12,7 @@
 import type { DecisionProvenanceBlock } from './decisionQualityTypes.js';
 import type { AnomalyDecl } from '../scheduler/jobScriptProtocol.js';
 import type { IntelligenceFramework } from './intelligenceProviderFactory.js';
+import type { AntigravityCliFramework } from './frameworkFacts.js';
 
 // ── Provider Credentials ────────────────────────────────────────────
 
@@ -146,7 +147,7 @@ export interface Session {
   /** The AI framework/engine powering this session. Carried so the dashboard
    *  renders engine-aware (a Codex session must not display as a Claude one).
    *  Populated at spawn from the resolved framework; undefined on legacy records. */
-  framework?: 'claude-code' | 'codex-cli' | 'gemini-cli' | 'pi-cli' | 'grok-build';
+  framework?: 'claude-code' | 'codex-cli' | 'gemini-cli' | 'pi-cli' | 'grok-build' | AntigravityCliFramework;
   /** EVO-008: the tool list this session was CONFINED to (no bypass flag; dontAsk +
    *  --tools). Set by SessionManager only after the final launch argv passed the whole
    *  confinement contract on a Claude lane; unset on every other launch and on old records. */
@@ -344,7 +345,7 @@ export interface SessionManagerConfig {
    * without re-running detection. Missing keys mean that framework
    * isn't installed.
    */
-  frameworkBinaryPaths?: { 'claude-code'?: string; 'codex-cli'?: string; 'gemini-cli'?: string; 'pi-cli'?: string; 'grok-build'?: string };
+  frameworkBinaryPaths?: { 'claude-code'?: string; 'codex-cli'?: string; 'gemini-cli'?: string; 'pi-cli'?: string; 'grok-build'?: string } & Partial<Record<AntigravityCliFramework, string>>;
   /**
    * Per-framework default model override. Lets the agent's
    * `instar.config.json` choose a specific Codex / Claude model id
@@ -353,7 +354,7 @@ export interface SessionManagerConfig {
    * raw model ids. Missing keys fall back to each builder's hardcoded
    * subscription-safe default.
    */
-  frameworkDefaultModels?: { 'claude-code'?: string; 'codex-cli'?: string; 'gemini-cli'?: string; 'pi-cli'?: string; 'grok-build'?: string };
+  frameworkDefaultModels?: { 'claude-code'?: string; 'codex-cli'?: string; 'gemini-cli'?: string; 'pi-cli'?: string; 'grok-build'?: string } & Partial<Record<AntigravityCliFramework, string>>;
   /**
    * grok-build interactive step-3 opt-in (grok-build spec §7): DISTINCT
    * from enabledFrameworks (the reviewer/registration lever) so a
@@ -368,7 +369,7 @@ export interface SessionManagerConfig {
    * slice because SessionManager's grok interactive gate reads it here —
    * the slice is all SessionManager receives).
    */
-  enabledFrameworks?: ('claude-code' | 'codex-cli' | 'gemini-cli' | 'pi-cli' | 'grok-build')[];
+  enabledFrameworks?: ('claude-code' | 'codex-cli' | 'gemini-cli' | 'pi-cli' | 'grok-build' | AntigravityCliFramework)[];
   /**
    * pi-cli only (PI-HARNESS-INTEGRATION-SPEC §4.3): explicit opt-in for
    * Anthropic-routed pi model patterns. Sourced from `.instar/config.json`
@@ -414,7 +415,7 @@ export interface SessionManagerConfig {
    * EVERY path — scheduled jobs AND user messages. Before this
    * field existed, spawnInteractiveSession hardcoded 'claude-code',
    * so messaging a Codex-only agent spawned a Claude session. */
-  framework?: 'claude-code' | 'codex-cli' | 'gemini-cli' | 'pi-cli' | 'grok-build';
+  framework?: 'claude-code' | 'codex-cli' | 'gemini-cli' | 'pi-cli' | 'grok-build' | AntigravityCliFramework;
   /**
    * Dynamic MCP Lifecycle (DYNAMIC-MCP-LIFECYCLE-SPEC). When enabled, a
    * claude-code interactive session launches with a lean MCP subset
@@ -1408,6 +1409,15 @@ export interface IntelligenceOptions {
      * downgraded to `background` (the safe default). Omitted ⇒ background.
      */
     lane?: 'interactive' | 'background';
+    /**
+     * WHO WROTE THE TEXT (antigravity round-7 D30). Set ONLY by callsite CODE, and only when
+     * every byte of people's or model text in the prompt was written by the verified owner
+     * ('owner'), by this agent itself — its own drafts and its own summaries ('agent') — or by
+     * both ('owner-and-agent'). Text from anyone else (members, third parties, peer agents,
+     * inbound email, web or page content, terminal/tool output) means the field is left unset.
+     * Read by the internal Gemini door, which accepts only such text. Omitted = unknown author.
+     */
+    authorship?: 'owner' | 'agent' | 'owner-and-agent';
     /**
      * Job-cost attribution (docs/specs/job-cost-reduction.md §9.1): set ONLY by a
      * call made FOR a scheduled job (anomaly narrator, triage referee, backup check,
@@ -2679,6 +2689,10 @@ export interface MachineCapacity {
     appConversationsPool?: boolean;
     /** app-conversations-in-the-pool §2.5: memory privacy is on and its sandbox is ready here. */
     memoryPrivacyEnforced?: boolean;
+    /** SEC-170: this machine enforces its share of the agent's PIN budget (security.pinBudget.poolWide resolved on). */
+    pinBudgetPoolWide?: boolean;
+    /** SEC-170: this machine's current unknown-browser PIN share per 5-minute window (null = no provider). Display only. */
+    pinShare?: number | null;
     /** WS4.4 (§WS4.4 / F6): this machine can SERVE the holder side of a
      *  cross-machine pool-view-fetch — answer the existence probe AND verify a
      *  pool-link user-auth assertion before serving a held view body. ABSENT/false
@@ -4547,7 +4561,7 @@ export interface InstarConfig {
    * Lets you flip a single topic to Codex without changing the whole
    * agent's framework.
    */
-  topicFrameworks?: Record<string, 'claude-code' | 'codex-cli' | 'gemini-cli' | 'pi-cli' | 'grok-build'>;
+  topicFrameworks?: Record<string, 'claude-code' | 'codex-cli' | 'gemini-cli' | 'pi-cli' | 'grok-build' | AntigravityCliFramework>;
   /**
    * Topic Profile — per-topic model / thinking-mode / framework pins
    * (docs/specs/TOPIC-PROFILE-SPEC.md §12.5). The conversational surface
@@ -4582,7 +4596,7 @@ export interface InstarConfig {
      */
     defaults?: Record<string, { model?: string; thinkingMode?: string; effort?: string }>;
     /** Config-owned defaults for the Telegram issues group; operator pins still win. */
-    groupDefaults?: { issues?: { framework?: 'claude-code' | 'codex-cli' | 'gemini-cli' | 'pi-cli' | 'grok-build'; model?: string } };
+    groupDefaults?: { issues?: { framework?: 'claude-code' | 'codex-cli' | 'gemini-cli' | 'pi-cli' | 'grok-build' | AntigravityCliFramework; model?: string } };
   };
   /**
    * Playwright Profile Registry (docs/specs/playwright-profile-registry.md).
@@ -5186,7 +5200,7 @@ export interface InstarConfig {
    * `enabledFrameworks`; this is the persisted, operator-settable
    * source of truth the migrator reads.)
    */
-  enabledFrameworks?: ('claude-code' | 'codex-cli' | 'gemini-cli' | 'pi-cli' | 'grok-build')[];
+  enabledFrameworks?: ('claude-code' | 'codex-cli' | 'gemini-cli' | 'pi-cli' | 'grok-build' | AntigravityCliFramework)[];
   /** Job scheduler config */
   scheduler: JobSchedulerConfig;
   /**
@@ -5294,6 +5308,10 @@ export interface InstarConfig {
     /** identity-security piece 2b: the owner record on this machine. Default ON (it grants nothing by itself);
      *  `enabled: false` stops it: GET /owner-record answers 503 and no owner-record mesh traffic runs. */
     ownerRecord?: { enabled?: boolean };
+    /** SEC-170 (docs/specs/pool-wide-pin-budget.md): divide the agent's unknown-browser PIN budget (20 per
+     *  5 minutes) into fixed per-machine shares. File-only (security is never API-patchable); omitted means
+     *  on for a development agent, off on the fleet (resolveDevAgentGate). */
+    pinBudget?: { poolWide?: boolean };
     /** Dashboard PIN brute-force throttle + known-browser bypass + owner alert. Default ON. */
     pinThrottle?: {
       enabled?: boolean;
@@ -8377,6 +8395,8 @@ export interface MonitoringConfig {
     enabled?: boolean;
     dryRun?: boolean;
     generalObservation?: boolean;
+    /** CMT-2205: share of turns observed while dryRun (0..1, default 0.25); ignored once dryRun is off. */
+    generalObservationSampleRate?: number;
     maxAuditBytes?: number;
     maxCorpusBytes?: number;
     maxQueued?: number;

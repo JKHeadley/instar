@@ -134,7 +134,8 @@ describe('H3 — alive on the production init path', () => {
     expect(src).toContain('requestRangeClose: (topicKey) => chunksRef.maybeCloseRange(topicKey),');
     expect(src).toContain('h3Builder: _h3Builder ?? undefined,');
     expect(src).toMatch(/if \(_contextLayers\) \{\n\s+console\.log\(pc\.dim\('  Topic auto-summarization handed to H3/);
-    expect(src).toContain('new TopicSummarizer(summaryIntelligence, topicMemory, undefined, new LegacySummaryTable(topicMemory, () => _contextLayers !== null))');
+    // The legacy table, then the learning owner (antigravity-ai-pro-lane: the summary prompt's authorship).
+    expect(src).toContain('new TopicSummarizer(summaryIntelligence, topicMemory, undefined, new LegacySummaryTable(topicMemory, () => _contextLayers !== null), () => telegram?.getLearningOwner?.())');
     const as = fs.readFileSync(path.join(ROOT, 'src/server/AgentServer.ts'), 'utf-8');
     expect(as).toContain('h3Builder: options.h3Builder ?? null,');
     const routes = fs.readFileSync(path.join(ROOT, 'src/server/routes.ts'), 'utf-8');

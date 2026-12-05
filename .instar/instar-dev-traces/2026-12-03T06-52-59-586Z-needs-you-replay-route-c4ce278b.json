@@ -1,0 +1,22 @@
+{
+  "version": 2,
+  "slug": "needs-you-replay-route",
+  "sessionId": "fe1d9cd4-c301-4ee1-b553-c5cc9b0776bb",
+  "timestamp": "2026-12-03T06:52:59.586Z",
+  "artifactPath": "upgrades/side-effects/needs-you-replay-route.md",
+  "artifactSha256": "c5ed43d0fdf5aacdbc2ca60baac8ceb62544381a03650308d6331163cd0d45ce",
+  "specPath": "docs/specs/needs-you-owner-source-adapters.md",
+  "coveredFiles": [
+    "src/server/needsRoutes.ts",
+    "src/server/routes.ts",
+    "tests/e2e/needs-read-alive.test.ts",
+    "tests/unit/needs-owner-admission-replay.test.ts",
+    "upgrades/needs-you-replay-route.eli16.md",
+    "upgrades/side-effects/needs-you-replay-route.md"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "Adds a bearer-only read-only replay route on the owner-admission gate's code path, built from the converged spec's section 9; it gates nothing.",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

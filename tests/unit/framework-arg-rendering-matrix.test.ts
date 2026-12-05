@@ -33,6 +33,7 @@ import type { IntelligenceFramework } from '../../src/core/types.js';
 // structural: a framework added to the registry is in the matrix by
 // construction.
 import { SUPPORTED_FRAMEWORKS } from '../../src/core/TopicFrameworksStore.js';
+import { isAgyJobWrapperScript } from '../../src/providers/adapters/antigravity-cli/transport/agyHeadless.js';
 const ALL_SUPPORTED_FRAMEWORKS: IntelligenceFramework[] = [...SUPPORTED_FRAMEWORKS];
 
 // Canonical inputs the matrix exercises. Per-framework binary paths
@@ -43,7 +44,39 @@ const STUB_BINS: Record<string, string> = {
   'gemini-cli': '/opt/homebrew/bin/gemini',
   'pi-cli': '/opt/homebrew/bin/pi',
   'grok-build': '/Users/stub/.grok/bin/grok',
+  'antigravity-cli': '/opt/homebrew/bin/agy',
 };
+
+/**
+ * Frameworks whose launch argv is a `/bin/sh -c` wrapper around the binary
+ * (antigravity-cli: the D25 `env -i` isolation and the stdin prompt file).
+ * argv[0] is /bin/sh by design and `exec` replaces it, so the live process is
+ * the binary. For these the EXACT wrapper shape is pinned, so the binary is
+ * proven to be the exec target (never just a mentioned argument):
+ *   interactive: ['/bin/sh', '-c', "set -- '<bin>' …; … exec /usr/bin/env -i \"$@\""]
+ *   headless:    ['/bin/sh', '-c', <the agy job wrapper script>, <promptFile>, <bin>, …]
+ *                where the script runs `"$@" < "$0"`: the binary with the prompt file on stdin.
+ */
+const SHELL_WRAPPED = new Set<string>(['antigravity-cli']);
+
+function expectLaunchesBinary(framework: IntelligenceFramework, argv: string[], mode: 'interactive' | 'headless'): void {
+  if (SHELL_WRAPPED.has(framework)) {
+    const bin = binaryPathFor(framework);
+    expect(argv[0]).toBe('/bin/sh');
+    expect(argv[1]).toBe('-c');
+    if (mode === 'interactive') {
+      expect(argv).toHaveLength(3);
+      expect(argv[2]!.startsWith(`set -- '${bin}'`)).toBe(true);
+      expect(argv[2]!.endsWith('exec /usr/bin/env -i "$@"')).toBe(true);
+    } else {
+      expect(isAgyJobWrapperScript(argv[2])).toBe(true);
+      expect(argv[2]).toContain('"$@" < "$0"');
+      expect(argv[4]).toBe(bin);
+    }
+    return;
+  }
+  expect(argv[0]).toBe(binaryPathFor(framework));
+}
 
 /**
  * Frameworks whose lanes DELIBERATELY refuse until an opt-in / follow-up lands
@@ -87,7 +120,7 @@ describe('framework arg-rendering matrix (audit completeness) — codex-instar I
       expect(spec).toBeDefined();
       expect(Array.isArray(spec.argv)).toBe(true);
       expect(spec.argv.length).toBeGreaterThan(0);
-      expect(spec.argv[0]).toBe(binaryPathFor(framework));
+      expectLaunchesBinary(framework, spec.argv, 'interactive');
       expect(spec.envOverrides).toBeDefined();
     });
 
@@ -109,7 +142,7 @@ describe('framework arg-rendering matrix (audit completeness) — codex-instar I
       expect(spec).toBeDefined();
       expect(Array.isArray(spec.argv)).toBe(true);
       expect(spec.argv.length).toBeGreaterThan(0);
-      expect(spec.argv[0]).toBe(binaryPathFor(framework));
+      expectLaunchesBinary(framework, spec.argv, 'headless');
       expect(spec.envOverrides).toBeDefined();
     });
 
@@ -134,10 +167,16 @@ describe('framework arg-rendering matrix (audit completeness) — codex-instar I
       // for grok, which deliberately keeps prompts off argv because `ps` exposes
       // a command line to every local principal. So follow the file when the
       // framework hands one over, and check presence rather than position.
+      // A shell-wrapped launch (agy) feeds a private prompt file on stdin:
+      // `/bin/sh -c '<script reading "$0">' <promptFile> <bin> …`, so argv[3]
+      // is that file.
       const pfIdx = spec.argv.indexOf('--prompt-file');
+      const promptFile = pfIdx >= 0
+        ? spec.argv[pfIdx + 1]
+        : SHELL_WRAPPED.has(framework) ? spec.argv[3] : undefined;
       const delivered =
-        pfIdx >= 0
-          ? fs.readFileSync(spec.argv[pfIdx + 1]!, 'utf8').includes(distinctivePrompt)
+        promptFile !== undefined
+          ? fs.readFileSync(promptFile, 'utf8').includes(distinctivePrompt)
           : spec.argv.some(a => a.includes(distinctivePrompt));
       expect(delivered).toBe(true);
     });

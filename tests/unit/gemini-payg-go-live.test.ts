@@ -76,7 +76,7 @@ describe('plan text — generated from the struct, one line per field', () => {
     expect(text).toMatch(/\$20\.00\) and \$4\.00 a day \(proposed: change it before approving if you want\)/);
     expect(text).toContain(GEMINI_PAYG_RESTART_DISCLOSURE);
     expect(text).toContain("prices unverified until checked on Google's page");
-    expect(text).toContain("Justin's personal Google account is not used.");
+    expect(text).toContain("The pay-per-use key never bills Justin's personal Google account; his AI Pro plan is used separately, through Antigravity.");
     expect(text).toContain('cannot raise any limit or add a caller without you');
   });
 
