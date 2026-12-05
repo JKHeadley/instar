@@ -1,0 +1,58 @@
+{
+  "version": 3,
+  "slug": "engine-guard-hooks-agy-gemini",
+  "sessionId": "unknown",
+  "timestamp": "2026-12-04T21:58:54.536Z",
+  "artifactPath": "upgrades/side-effects/engine-guard-hooks-agy-gemini.md",
+  "artifactSha256": "cae37d276e6910ad9cdf6f553ea6c6cf9478621449616bf56811db84b5e035ab",
+  "specPath": "docs/specs/engine-guard-hooks-agy-gemini.md",
+  "coveredFiles": [
+    "src/commands/antigravityWiring.ts",
+    "src/commands/engineGuardWiring.ts",
+    "src/commands/init.ts",
+    "src/commands/server.ts",
+    "src/commands/setup.ts",
+    "src/core/PostUpdateMigrator.ts",
+    "src/core/SessionManager.ts",
+    "src/core/durableNode.ts",
+    "src/core/engineGuardHooks.ts",
+    "src/data/awareness/engine-pretool-guards.md",
+    "src/monitoring/EngineGuardSignals.ts",
+    "src/providers/adapters/antigravity-cli/admission.ts",
+    "src/providers/adapters/antigravity-cli/workHomeHooks.ts",
+    "src/providers/adapters/antigravity-cli/workHomeMcp.ts",
+    "src/providers/adapters/engineGuardHooksRollback.ts",
+    "src/providers/adapters/engineSessionHooks.ts",
+    "src/providers/adapters/gemini-cli/capabilities.ts",
+    "src/providers/adapters/gemini-cli/geminiGuardHooks.ts",
+    "tests/e2e/agy-wall-held-message-replay-lifecycle.test.ts",
+    "tests/e2e/engine-guard-hooks-lifecycle.test.ts",
+    "tests/helpers/enginePretoolAdapterFixture.ts",
+    "tests/integration/agy-topic-resume-spawn.test.ts",
+    "tests/integration/engine-guard-hooks-migration.test.ts",
+    "tests/unit/EngineGuardSignals.test.ts",
+    "tests/unit/agyWorkHomeHooks.test.ts",
+    "tests/unit/engine-guard-hooks-wiring.test.ts",
+    "tests/unit/engine-guard-spawn-path.test.ts",
+    "tests/unit/engine-pretool-adapter.test.ts",
+    "tests/unit/engineGuardHooksRollback.test.ts",
+    "tests/unit/installGeminiHooks.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "Gives Antigravity sessions and jobs and Gemini CLI interactive sessions the same two pre-tool guards Claude Code and Codex run, through one shipped Node adapter, under a converged Tier 2 spec; fail-closed at spawn, installed by init and the update path, unit, integration and e2e tested.",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "toolchain": {
+    "convergence": {
+      "reportPath": "docs/specs/reports/engine-guard-hooks-agy-gemini-convergence.md",
+      "iterations": 9,
+      "verified": true
+    }
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No self-triggered action: the writes run at spawn, boot and drift repair, each idempotent, and the signal reader only reports."
+  }
+}

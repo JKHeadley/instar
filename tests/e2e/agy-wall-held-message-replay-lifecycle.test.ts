@@ -84,6 +84,7 @@ import { makeSignedInAgyHome, setFakeAgyControl, writeFakeAgy } from '../helpers
 import { createAppInboundDispatch, type AppInboundDispatchDeps } from '../../src/core/appInboundDispatch.js';
 import { SessionChannelRegistry } from '../../src/messaging/shared/SessionChannelRegistry.js';
 import { AgyNoticeOutbox, sendAgyAppNotice, type AgyAppNoticeSink } from '../../src/providers/adapters/antigravity-cli/agyServerWiring.js';
+import { installEnginePretoolAdapter } from '../helpers/enginePretoolAdapterFixture.js';
 
 const TOPIC = 152_001;
 const EMAIL = 'owner@example.com';
@@ -143,6 +144,7 @@ describe('D92 e2e: wall → held message → lift → the session answers that m
     root = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-d92-e2e-'));
     projectDir = path.join(root, 'project');
     fs.mkdirSync(path.join(projectDir, '.instar', 'state'), { recursive: true });
+    installEnginePretoolAdapter(projectDir); // as init and the update path do; agy spawns refuse without it
     binDir = path.join(root, 'bin');
     fs.mkdirSync(binDir);
     bin = writeFakeAgy(binDir);

@@ -1,0 +1,98 @@
+{
+  "ts": "2026-12-04T23:12:21.663Z",
+  "slug": "engine-guard-hooks-agy-gemini",
+  "headCommit": "89f32ddcc692cf080a1af52daa13a4d72747af58",
+  "suggestedTier": 2,
+  "declaredTier": 2,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "irreversibility: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator",
+    "migration / fleet-rollout surface: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator (fleet migration machinery)"
+  ],
+  "belowFloor": false,
+  "files": 1,
+  "loc": 19,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/core/PostUpdateMigrator.ts"
+    ],
+    "addedLines": 11,
+    "deletedLines": 8
+  },
+  "causalAutopsy": null,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No self-triggered action: the writes run at spawn, boot and drift repair, each idempotent, and the signal reader only reports."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Follow-on to the guard change: comment tags on the adapter literal fail-closed catches in PostUpdateMigrator and the spec ladder reason, so the pre-push rule tests pass; no behaviour change, same converged Tier 2 spec.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-04T23-11-36-644Z-engine-guard-hooks-agy-gemini-3f1dbecb.json",
+      "hash": "80720ca294ae9821a99f5a6cea3bb095217eda25",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/engine-guard-hooks-agy-gemini.md",
+      "hash": "443715132ded5f55c230e15e4d8cc589097aa7fa",
+      "stagedHash": "443715132ded5f55c230e15e4d8cc589097aa7fa"
+    },
+    "spec": {
+      "path": "docs/specs/engine-guard-hooks-agy-gemini.md",
+      "hash": "c3948bada7e66b5913eff5fd9ac67c124cdd1354",
+      "stagedHash": "c3948bada7e66b5913eff5fd9ac67c124cdd1354",
+      "staged": true,
+      "convergenceReport": {
+        "path": "docs/specs/reports/engine-guard-hooks-agy-gemini-convergence.md",
+        "stagedHash": "8b7fe82508280588b524c1c55db9a65875efbf5c"
+      }
+    },
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 833
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 550
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 204
+      },
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": {
+        "present": true,
+        "chars": 470
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 587
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 316
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 1000
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/core/PostUpdateMigrator.ts",
+        "added": 11,
+        "deleted": 8,
+        "baseBlob": "36075ba3397b63df0736eedfb92a803e40b8476f",
+        "stagedBlob": "421432e89aff7f81418074ee26aae7b0644ce591"
+      }
+    ]
+  }
+}
