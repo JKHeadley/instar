@@ -46,6 +46,12 @@ export interface Waiter {
   /** Last time the PR was offered and reached the capacity check (refused or admitted). */
   lastOfferedAt: number;
   refusals: number;
+  /**
+   * The head its owner last offered and was refused. An automatic refill offers only this head; a
+   * replacement head waits for a fresh offer from its owner or watcher (second-pass review of #3730).
+   * Absent on older records and on operator put-backs, which are never refilled automatically.
+   */
+  headSha?: string;
 }
 
 interface WaitingFile {
@@ -111,14 +117,15 @@ export class WaitingList {
   }
 
   /** A queue-full refusal: add the PR (keeping its first refusal time) and mark it offered. */
-  refused(pr: number): Waiter {
+  refused(pr: number, headSha?: string): Waiter {
     const now = this.now();
     const w = this.waiters.get(pr);
     if (w) {
       w.lastOfferedAt = now;
       w.refusals++;
+      if (headSha) w.headSha = headSha;
     } else {
-      this.waiters.set(pr, { pr, firstRefusedAt: now, lastOfferedAt: now, refusals: 1 });
+      this.waiters.set(pr, { pr, firstRefusedAt: now, lastOfferedAt: now, refusals: 1, ...(headSha ? { headSha } : {}) });
       this.enforceCap();
     }
     this.persist(true);
@@ -242,7 +249,8 @@ export class WaitingList {
     this.waiters.clear();
     for (const w of valid) {
       if (this.waiters.has(w.pr)) continue;
-      this.waiters.set(w.pr, { pr: w.pr, firstRefusedAt: w.firstRefusedAt, lastOfferedAt: Math.min(now, w.lastOfferedAt + downtime), refusals: w.refusals });
+      this.waiters.set(w.pr, { pr: w.pr, firstRefusedAt: w.firstRefusedAt, lastOfferedAt: Math.min(now, w.lastOfferedAt + downtime), refusals: w.refusals,
+        ...(typeof w.headSha === 'string' && /^[0-9a-f]{40}$/.test(w.headSha) ? { headSha: w.headSha } : {}) });
     }
     this.pausedSince = Number.isFinite(o.pausedSince) ? Math.min(now, (o.pausedSince as number) + downtime) : null;
     this.audit({ event: 'waiting-restored', waiters: this.waiters.size, skipped: o.waiters.length - valid.length, downtimeMs: downtime });

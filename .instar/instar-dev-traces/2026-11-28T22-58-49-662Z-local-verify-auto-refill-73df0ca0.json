@@ -1,0 +1,31 @@
+{
+  "version": 2,
+  "slug": "local-verify-auto-refill",
+  "sessionId": "d46b6499-411b-4e0b-8c2c-ea0fa7c75309",
+  "timestamp": "2026-11-28T22:58:49.662Z",
+  "artifactPath": "upgrades/side-effects/local-verify-auto-refill.md",
+  "artifactSha256": "58238cbde68f62c89c7c0405aaf897b98220ddf8db0b25c45ab5665754d56597",
+  "specPath": null,
+  "coveredFiles": [
+    ".gitleaks.toml",
+    ".instar/instar-dev-decisions/2026-11-24T00-43-18-670Z-local-verify-automatic-waiting-refill.json",
+    ".instar/instar-dev-decisions/2026-11-27T07-22-33-213Z-local-verify-auto-refill.json",
+    "docs/specs/local-verify-automatic-waiting-refill.eli16.md",
+    "src/localVerify/LocalVerifyService.ts",
+    "src/localVerify/localVerifyRoutes.ts",
+    "src/localVerify/localVerifyWiring.ts",
+    "src/localVerify/serviceSeams.ts",
+    "src/localVerify/waitingList.ts",
+    "tests/e2e/local-verify-queue-controls-lifecycle.test.ts",
+    "tests/integration/local-verify-queue-controls.test.ts",
+    "tests/unit/localVerify/waitingListService.test.ts",
+    "upgrades/next/local-verify-automatic-waiting-refill.md",
+    "upgrades/side-effects/local-verify-auto-refill.md",
+    "upgrades/side-effects/local-verify-automatic-waiting-refill.md"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "Repair-lane reconciliation of the second-pass dissent; main merged; reader CONCUR.",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}
