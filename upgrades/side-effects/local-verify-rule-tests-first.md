@@ -129,3 +129,13 @@ Run on the Mac Mini on 4 December 2026 at 22:31: `tsc --noEmit` clean; `tests/un
 - **`reason`:** one bounded retry of the failed listed files inside a single verify attempt, never re-triggered; not a self-triggered loop.
 
 The retry runs at most once per step, inside the step's 60-second bound, only on the files that failed the first pass. The attempt-level bypass retry this change joins is likewise single and marked (`preflightBypassRetry`), and the step never runs on it. No agent-authored-artifact defect is being fixed.
+
+## Group-review repair (5 Dec 2026, 00:05)
+
+The group reviewer for the next composition found that the first version reused the focused preflight's `preflightBypassRetry` flag for rule-tests errors, and that the flag turned off both steps on the retry. So an observe-only rule-tests cleanup, dirty-tree or deadline error could switch off an independently configured focused preflight on the retry, and a preflight error could switch off rule tests.
+
+Repair: rule-tests errors now set their own `ruleTestsBypassRetry` flag, and the retry turns off only the step that errored. `preflightErrorNeedsBypass` is back to its main-branch text (preflight steps only), and a new `ruleTestsErrorNeedsBypass` covers `rule-tests-*` and `deadline:rule-tests*`. The new flag is carried, saved and restored at every place the preflight flag is (queue entry, saved queue, operator queue validation, running-entry snapshot). A rule-tests bypass retry also stays local like a preflight bypass retry, because the peer request protocol carries neither flag.
+
+Tests: two peer-verifier cases, one per direction (a rule-tests error keeps `preflightMode: enforce` and drops rule tests; a preflight error keeps rule tests and drops the preflight), plus the saved-entry field check in the operator queue test.
+
+Multi-machine: unchanged; the flag is machine-local queue state, like the preflight flag.

@@ -41,3 +41,5 @@ Watch mode first, on our own test line, by Wednesday 2 December 2026. Enforce mo
 ## What you actually need to decide
 
 Nothing. This changes how quickly a failing run ends, not what is allowed to merge. The session that owns the test line reviews and builds it.
+
+**A repair after review (5 December).** The first version shared one "skip it on the retry" marker with the older focused preflight step. So if the new rule-test step hit a setup problem, the automatic retry also switched off the focused preflight, and the reverse. A reviewer caught it before it merged. Each step now has its own marker, and a retry only skips the step that actually had the problem.

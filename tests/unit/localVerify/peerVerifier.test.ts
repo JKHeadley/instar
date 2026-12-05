@@ -769,6 +769,44 @@ describe('coordinator — results', () => {
     expect(input.preflightMode).toBe('off');
   });
 
+  it('a rule-tests error retries without rule tests but keeps the focused preflight (flags are separate)', async () => {
+    const { c, req } = await dispatched();
+    c.svc.setPreflightMode(() => 'enforce');
+    c.svc.setRuleTestsFirst(() => 'observe');
+    c.peer.setResult(() => ({ state: 'done', record: peerRecord(req, {
+      outcome: 'error', errorStep: 'rule-tests-cleanup', lanes: [],
+    }) }));
+    await c.svc.tick();
+    const saved = c.queueFile() as { entries: Array<{ pr: number; preflightBypassRetry?: boolean; ruleTestsBypassRetry?: boolean }> };
+    const row = saved.entries.find((e) => e.pr === 2);
+    expect(row?.ruleTestsBypassRetry).toBe(true);
+    expect(row?.preflightBypassRetry).toBeUndefined();
+    await c.runTimers();
+    await c.finish(0, ok(record({ machineId: 'coord' })));
+    const input = JSON.parse(fs.readFileSync(c.spawned[c.spawned.length - 1].inputPath, 'utf8')) as { preflightMode: string; ruleTestsFirst?: string };
+    expect(input.preflightMode).toBe('enforce');
+    expect(input.ruleTestsFirst).toBeUndefined();
+  });
+
+  it('a preflight error retries without the preflight but keeps rule tests (flags are separate)', async () => {
+    const { c, req } = await dispatched();
+    c.svc.setPreflightMode(() => 'enforce');
+    c.svc.setRuleTestsFirst(() => 'observe');
+    c.peer.setResult(() => ({ state: 'done', record: peerRecord(req, {
+      outcome: 'error', errorStep: 'preflight-dirty-tree', lanes: [],
+    }) }));
+    await c.svc.tick();
+    const saved = c.queueFile() as { entries: Array<{ pr: number; preflightBypassRetry?: boolean; ruleTestsBypassRetry?: boolean }> };
+    const row = saved.entries.find((e) => e.pr === 2);
+    expect(row?.preflightBypassRetry).toBe(true);
+    expect(row?.ruleTestsBypassRetry).toBeUndefined();
+    await c.runTimers();
+    await c.finish(0, ok(record({ machineId: 'coord' })));
+    const input = JSON.parse(fs.readFileSync(c.spawned[c.spawned.length - 1].inputPath, 'utf8')) as { preflightMode: string; ruleTestsFirst?: string };
+    expect(input.preflightMode).toBe('off');
+    expect(input.ruleTestsFirst).toBe('observe');
+  });
+
   it('`unknown` past the grace reclaims (and cancels) the attempt; within the grace it waits', async () => {
     const { c } = await dispatched();
     c.peer.setResult(() => ({ state: 'unknown' }));
