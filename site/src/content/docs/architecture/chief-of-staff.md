@@ -41,6 +41,12 @@ The note's cadence and the per-day cap on immediate messages are themselves `not
 
 Nothing here is a new transport or a new store. Records are written through `ReplicatedRecordEmitter` (which stamps the hybrid-logical-clock envelope and hands the record to `CoherenceJournal`), peer machines' copies are read back through `ReplicatedPeerStreamReader`, a peer's stream is applied locally by `JournalSyncApplier`, and the `chiefOfStaff` store key is on the `ReplicatedStoreReconcilerWiring` allowlist so `ReplicatedStoreReconciler` compares the folds across machines like every other replicated store. The two protocol verbs travel as ordinary mesh commands: `MeshRpc` defines `cos-action` and `cos-settle` in the command union and their registered-peer access class, and `MeshRpcClient` carries them to the conversation's owning machine.
 
+## How the dashboard reads project state
+
+`ChiefOfStaffDashboardJournal` reads the local journal and saved peer streams in a worker so a large history can be loaded while the server continues answering requests. Identical concurrent dashboard reads share the worker. The dashboard can reuse a result while the source version matches. If the history changes during the read or a peer stream is incomplete, the worker can return recent records, with complete coverage marked unavailable.
+
+`CreationPlacementSnapshot` supplies the conversation list with a cached view of confirmed project placements. A missing or stale view triggers a refresh outside the conversation request. Until the records are available, the list treats placement as unknown. This avoids interpreting an incomplete journal as evidence that a conversation has no project.
+
 ## Waiting for durability
 
 The action protocol must know a record is on disk before it starts a work session. `CoherenceJournal` gained two calls for that: `emitReplicatedRecordWithSeq`, which returns the record's sequence number, and `awaitDurableSeq`, which resolves only once the journal's fsync-advanced high-water mark has reached that sequence (and rejects on timeout, on a flush error, or when the journal is not active).

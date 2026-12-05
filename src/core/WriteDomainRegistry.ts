@@ -599,6 +599,9 @@ export function buildWriteDomainRegistry(opts: { machineId: string | null }): Wr
   });
   reg.add({ kind: 'route', method: 'PATCH', pathPrefix: '/evolution/', domain: 'machine-local', story: evolutionStory });
 
+  // PUT /projects/:id/alignment-anchor updates the shared project registry on the coordinator.
+  reg.add({ kind: 'route', method: 'PUT', pathPrefix: '/projects/', domain: 'cluster-shared' });
+
   // POST /chief-of-staff/* — the Chief of Staff owner routes (docs/specs/chief-of-staff-topic.md §4/§5):
   // check-in, project bind, Unpark/Confirm-done taps, the one-shot triage view. Each writes a record to
   // THIS machine's own chief-of-staff journal stream (origin = this machine, single writer), which
@@ -644,7 +647,7 @@ export function buildWriteDomainRegistry(opts: { machineId: string | null }): Wr
     story: {
       logical: 'ws2x-replicated',
       onSharedGitSyncedPath: false,
-      note: 'per-origin coherence-journal streams (project-app-record kind for the project apps; chief-of-staff-record kind for POST /work/projects/check, docs/specs/work-door-project-rows.md §3.2), replicated by journal sync and folded from the union on every machine; dev-gated, dark on the fleet',
+      note: 'per-origin coherence-journal streams (project-app-record kind for the project apps; chief-of-staff-record kind for POST /work/projects/check, docs/specs/work-door-project-rows.md §3.2; project-momentum-record kind for POST /work/projects/:key/momentum/{nodes,waits}, docs/specs/project-momentum-registry-additions.md §7), replicated by journal sync and folded from the union on every machine; dev-gated, dark on the fleet',
     },
   });
 
@@ -1248,6 +1251,66 @@ export function buildWriteDomainRegistry(opts: { machineId: string | null }): Wr
   reg.add({
     kind: 'route', method: 'POST', pathPrefix: '/subscription-pool/:id/repair-email',
     domain: 'machine-local', story: enrollmentStory,
+  });
+
+  // ── Antigravity (agy) subscription surfaces (antigravity-subscription spec §10) ──
+  // Every one of these must stay admissible on a STANDBY: the elected quota
+  // reader can be any machine (another takes over when the newest read is over
+  // 60 minutes old), and a credit-verification run places a hold on EVERY
+  // machine that holds a copy of the account, standby included.
+  // The wall-notice route is registered too: the peer pull it starts persists
+  // (peer readings and the reserve merge). Per-session gate reservations are
+  // not an HTTP route.
+  reg.add({
+    kind: 'route', method: 'POST', pathPrefix: '/subscription-pool/antigravity/quota/read',
+    domain: 'machine-local',
+    story: {
+      logical: 'pool-scope-read-merge',
+      onSharedGitSyncedPath: true,
+      fileLevel: 'git-sync-excluded',
+      note: 'writes lastQuota onto THIS machine’s own agy account rows in its subscription-pool authority store (.instar/state, git-sync excluded); peers converge by the 10-minute peer-readings pull, newest reading per account wins',
+    },
+  });
+  reg.add({
+    kind: 'route', method: 'POST', pathPrefix: '/subscription-pool/antigravity/quota/wall-notice',
+    domain: 'machine-local',
+    story: {
+      logical: 'pool-scope-read-merge',
+      onSharedGitSyncedPath: true,
+      fileLevel: 'git-sync-excluded',
+      note: 'starts the same peer pull the 10-minute timer runs on every machine; that pull persists peer readings onto THIS machine’s own agy rows and merges peer reserve records through agyReserveStore.mergePeer (newest generation wins, a tie keeps the stricter reserve); state under .instar/state, git-sync excluded',
+    },
+  });
+  reg.add({
+    kind: 'route', method: 'POST', pathPrefix: '/subscription-pool/antigravity/reserve',
+    domain: 'machine-local',
+    story: {
+      logical: 'ws2x-replicated',
+      onSharedGitSyncedPath: true,
+      fileLevel: 'git-sync-excluded',
+      note: 'D66/D114: the agent-wide reserve is a generation-stamped record emitted on the antigravity-settings-record replicated store; state/antigravity-reserve.json is only this machine’s materialized view (git-sync excluded). Newest generation wins; a same-generation conflict keeps the stricter reserve, so any machine may set it',
+    },
+  });
+  const agyCreditHoldStory: ConvergenceStory = {
+    logical: 'per-machine-path',
+    onSharedGitSyncedPath: false,
+    note: 'D122: the hold is written into THIS machine’s own copy of the account (credit-verification-hold.json in its login home under ~/.instar/accounts, outside the agent repo) under the requesting run’s hold id; it never converges — it expires within 30 minutes and release by the same id is idempotent',
+  };
+  reg.add({
+    kind: 'route', method: 'POST', pathPrefix: '/subscription-pool/antigravity/credit-verification/hold',
+    domain: 'machine-local', story: agyCreditHoldStory,
+  });
+  reg.add({
+    kind: 'route', method: 'POST', pathPrefix: '/subscription-pool/antigravity/credit-verification/release',
+    domain: 'machine-local', story: agyCreditHoldStory,
+  });
+  // A9/P11: the internal Gemini key's tier verification is ONE agent-wide record
+  // that replicates with the key; the daily read runs only on the lease holder
+  // and every other machine takes the replicated record. The on-demand repair
+  // re-check writes that same record, so it keeps the single writer.
+  reg.add({
+    kind: 'route', method: 'POST', pathPrefix: '/internal-gemini/verify-tier',
+    domain: 'cluster-shared',
   });
 
   // Credential identity repair executes staged swaps only among login homes on

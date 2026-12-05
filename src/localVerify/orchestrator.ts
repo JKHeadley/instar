@@ -19,8 +19,18 @@
 import crypto from 'node:crypto';
 import path from 'node:path';
 import { FailureEvidence, FAILURE_EVIDENCE_FILE } from './failureEvidence.js';
+import type { UnitProcessOutput } from './unitProcessOutput.js';
+
+export interface UnitProcessTranscript {
+  step: string;
+  status: number | null;
+  signal: string | null;
+  stdout: UnitProcessOutput;
+  stderr: UnitProcessOutput;
+}
 import { computeInventory, isInventoried, LANES, type LaneName } from './inventory.js';
-import { readProgress, readUnhandledErrors } from './unhandledErrorsReporter.js';
+import { readProgress, readTaskUpdateTimeouts, readUnhandledErrors } from './unhandledErrorsReporter.js';
+import { clearNamedFlakeFailures, namedFlakeRetryPassed, namedFlakeRetryPattern, namedFlakeRetrySelection } from './namedFlakeRetry.js';
 
 /** A progress snapshot larger than this is ignored (it is at most ~10 short paths). */
 export const PROGRESS_MAX_BYTES = 64 * 1024;
@@ -35,6 +45,7 @@ import { independentReviewProblem, isTracePath } from '../../scripts/lib/instar-
 import { FLAKY_RETRIED_MAX, isValidSha, validateRecord, type FlakyRetry, type LocalVerifyRecord, type PreflightEvidence } from './record.js';
 import { effectivePreflightMode, PREFLIGHT_LIMITS } from './preflight.js';
 import { PreflightCleanupError, runFocusedPreflight } from './runFocusedPreflight.js';
+import { measureSwitchedOff, parseUniverseOutput, universeScript, withOneRetry, type EvalResult, type SwitchedOff } from './switchedOffSet.js';
 import { IMPORT_RELATED_RERUN, LOCAL_VERIFY_DEADLINES, LOCAL_VERIFY_IDENTITY, LOCAL_VERIFY_LIMITS, type LocalVerifyDeadlines } from './policy.js';
 export type { FlakyOnMainFile, FlakyOnMainTest, ImportRelatedRefusal } from './laneReport.js';
 import { DURATIONS_MAX_BYTES, mergeDurations, planShards, type FileDurations } from './shardPlan.js';
@@ -71,6 +82,7 @@ export interface ExecResult {
   pid: number | null;
   /** For isolated preflight commands, every process in the dedicated group exited. */
   quiescent?: boolean;
+  unitOutput?: Pick<UnitProcessTranscript, 'stdout' | 'stderr'>;
 }
 
 export interface GitCallOpts {
@@ -117,9 +129,14 @@ export interface OrchestratorSeams {
   exec(
     command: string,
     args: string[],
-    opts: { cwd: string; env: NodeJS.ProcessEnv; deadlineMs: number; onPid?: (pid: number) => void; signal?: AbortSignal; isolatedGroup?: boolean },
+    opts: { cwd: string; env: NodeJS.ProcessEnv; deadlineMs: number; onPid?: (pid: number) => void; signal?: AbortSignal; isolatedGroup?: boolean; captureUnitOutput?: boolean },
   ): Promise<ExecResult>;
   fs: OrchestratorFs;
+  keepUnitTranscripts?(input: {
+    headSha: string;
+    startedAtMs: number;
+    transcripts: readonly UnitProcessTranscript[];
+  }): Promise<string>;
   now(): number;
   sleep(ms: number): Promise<void>;
   /** Live full-suite holders of the host test-runner bound that are not one of `ours`. */
@@ -252,6 +269,9 @@ export interface VerifyRunInput {
   /** Already-scrubbed base environment (allowlisted by the service). */
   baseEnv: Record<string, string>;
   deadlines?: LocalVerifyDeadlines;
+  /** CMT-2085 D1: the peer deadline scale these deadlines were derived from (absent = 1). */
+  deadlineScale?: number;
+  namedFlakeRetry?: { quarantined: ReadonlyArray<{ file: string; test: string }>; unavailable?: true };
 }
 
 /** The isolation block of a run input (built by the service; sent whole to a peer). */
@@ -440,6 +460,7 @@ export async function runVerify(input: VerifyRunInput, seams: OrchestratorSeams)
   const startedFirstParts = new Set<LaneName>();
   const observedFailures = new Map<string, FileFailure>();
   const failureEvidence = new FailureEvidence();
+  const unitTranscripts: UnitProcessTranscript[] = [];
   const captureFailures = (lane: LaneName, report: ParsedLaneReport) => {
     try { failureEvidence.capture(lane, report); }
     catch { seams.log({ event: 'failure-evidence-capture-failed' }); }
@@ -461,7 +482,12 @@ export async function runVerify(input: VerifyRunInput, seams: OrchestratorSeams)
   let mergeTree = '';
   let mergeCommit = '';
   let worktreeCreated = false;
+  let measurementWorktree: string | null = null;
+  let mainMeasurement: EvalResult = { ok: false, reason: 'base measurement did not run', retryable: false };
   let flags: Flags = { harnessChanging: false, protectedPath: false, skipsAdded: false, testsRemoved: false };
+  // fix-classification §4: the switched-off set, measured after the lanes once the install succeeded.
+  let installed = false;
+  let switchedOff: SwitchedOff | null = null;
   let enteredPreflight = false;
   let preflight: PreflightEvidence | undefined;
   let preflightStartedAt: number | null = null;
@@ -506,12 +532,13 @@ export async function runVerify(input: VerifyRunInput, seams: OrchestratorSeams)
   runEnv.PATH = [binDir, input.baseEnv.PATH ?? ''].filter(Boolean).join(path.delimiter);
 
   /** Run one process step; a deadline is an error naming the step. */
-  const exec = async (command: string, args: string[], step: string, deadline: { ms: number; capped: boolean }, env = runEnv, signal?: AbortSignal) => {
+  const exec = async (command: string, args: string[], step: string, deadline: { ms: number; capped: boolean }, env = runEnv, signal?: AbortSignal, captureUnitOutput = false) => {
     const t0 = seams.now();
     const r = await seams.exec(command, args, {
       cwd: p.runDir, env, deadlineMs: deadline.ms,
       onPid: (pid) => { ourPids.add(pid); },
       ...(signal ? { signal } : {}),
+      ...(captureUnitOutput ? { captureUnitOutput } : {}),
     });
     // Per-step timing (metadata only): the Acceptance measurement reads these.
     seams.log({ event: 'step', step, ms: seams.now() - t0, status: r.status ?? null, deadlineKilled: r.deadlineKilled, ...(r.aborted ? { stoppedEarly: true } : {}) });
@@ -578,6 +605,10 @@ export async function runVerify(input: VerifyRunInput, seams: OrchestratorSeams)
       'commit-tree',
     )).trim();
 
+    // Evaluate the base while its checkout, lockfile and dependencies are still
+    // outside PR command custody. Keep only the result in memory for the comparison.
+    mainMeasurement = await measureTrustedBase();
+
     if (seams.fs.exists(p.runDir)) await removeWorktree(seams, p, p.runDir);
     await gitOk(['worktree', 'add', '--detach', p.runDir, mergeCommit], 'worktree-add');
     worktreeCreated = true;
@@ -590,6 +621,7 @@ export async function runVerify(input: VerifyRunInput, seams: OrchestratorSeams)
     // parses `npm pack --json` (found on the first full real runs).
     const ci = await exec('npm', ['ci', '--no-audit', '--no-fund'], 'npm-ci', budget(d.npmCiMs), { ...runEnv, HUSKY: '0' });
     if (ci.status !== 0) throw new RunError('npm-ci', `exit ${ci.status ?? ci.signal}`);
+    installed = true;
 
     // ── 3. Build, then the lint command list, then the lanes ──
     const pkgText = seams.fs.readFile(path.join(p.runDir, 'package.json'));
@@ -848,7 +880,7 @@ export async function runVerify(input: VerifyRunInput, seams: OrchestratorSeams)
       }
       const t = seams.now();
       const laneDeadlineAt = t + d.lanes[lane.name];
-      type Part = { report: ParsedLaneReport | null; status: number | null; unhandled: number | null; aborted: boolean };
+      type Part = { report: ParsedLaneReport | null; status: number | null; unhandled: number | null; aborted: boolean; taskUpdateTimeouts?: number };
       /**
        * One vitest process of this lane. `afterFirst`: it runs the rest of a lane whose first part
        * already ran, so it gets what is left of the lane's deadline (the deadline covers both parts).
@@ -881,7 +913,7 @@ export async function runVerify(input: VerifyRunInput, seams: OrchestratorSeams)
             path.join(binDir, 'vitest'),
             ['run', '--config', lane.config, '--allowOnly=false', '--reporter=json', ...(reporter ? [`--reporter=${reporter}`] : []), `--outputFile=${reportPath}`,
               ...fileArgs],
-            key, stepBudget(), env, stopLanes.signal,
+            key, stepBudget(), env, stopLanes.signal, lane.name === 'unit',
           );
         } catch (e) {
           if (e instanceof RunError && e.step.startsWith('deadline:')) {
@@ -902,11 +934,18 @@ export async function runVerify(input: VerifyRunInput, seams: OrchestratorSeams)
           throw e;
         }
         if (r.aborted) return { report: null, status: null, unhandled: null, aborted: true };
+        const errors = reporter ? seams.fs.readFile(errorsPath) : null;
+        const unhandled = readUnhandledErrors(errors, !!input.namedFlakeRetry || key === 'unit-task-update-retry');
+        const taskUpdateTimeouts = lane.name === 'unit' && r.status === 1 && !r.signal
+          ? readTaskUpdateTimeouts(errors) : null;
         let report: ParsedLaneReport | null = null;
         const text = seams.fs.readFile(reportPath);
         if (text != null) {
           const wantDigest = wantFileCounts || flow !== null;
-          try { report = parseVitestJson(text, p.runDir, wantDigest ? { outcomeDigest: true } : {}); } catch { report = null; }
+          try { report = parseVitestJson(text, p.runDir, {
+            outcomeDigest: wantDigest, namedRetry: !!input.namedFlakeRetry,
+            checkCompletion: taskUpdateTimeouts !== null || key === 'unit-task-update-retry',
+          }); } catch { report = null; }
           if (report && wantDigest) {
             // The digest is taken aside and removed again, so the lane report every later step
             // reads is exactly the one it would have been without the option.
@@ -924,15 +963,14 @@ export async function runVerify(input: VerifyRunInput, seams: OrchestratorSeams)
             own: changedForIsolation?.has(file) ?? false, result: 'failed',
           });
         });
-        const errors = reporter ? seams.fs.readFile(errorsPath) : null;
-        const unhandled = readUnhandledErrors(errors);
         if (lane.name === 'unit' && (r.status !== 0 || r.signal) &&
             ![...(report?.files.values() ?? [])].some(counts => counts.failed > 0)) {
+          if (r.unitOutput) unitTranscripts.push({ step: key, status: r.status, signal: r.signal, ...r.unitOutput });
           try {
             failureEvidence.captureUnitExit({ step: key, status: r.status, signal: r.signal, stdout: r.stdout, stderr: r.stderr }, errors);
           } catch { seams.log({ event: 'failure-evidence-capture-failed' }); }
         }
-        return { report, status: r.status, unhandled, aborted: false };
+        return { report, status: r.status, unhandled, aborted: false, ...(taskUpdateTimeouts === null ? {} : { taskUpdateTimeouts }) };
       };
       /** The lane's usual processes, side by side. allSettled: every process has exited before the lane settles, even when one hits its deadline (nothing is left running outside the slot or the cleanup). */
       const runProcs = async (afterFirst: boolean): Promise<Part[]> => {
@@ -1091,10 +1129,17 @@ export async function runVerify(input: VerifyRunInput, seams: OrchestratorSeams)
           ...(priorFailed > 0 ? { priorFailed } : {}),
         });
         if (decision.reason === 'eligible' && decision.rerun.length > 0 && report) {
-          rerunBudget -= decision.rerun.length; // an import-related file counts as one file, whatever its number of runs
+          const named = input.namedFlakeRetry ? namedFlakeRetrySelection(report, decision.rerun) : null;
+          const cost = named ? [...named.values()].reduce((sum, names) => sum + names.length, 0) : decision.rerun.length;
+          if (input.namedFlakeRetry && (input.namedFlakeRetry.unavailable || exit !== 1 || !named || cost > rerunBudget
+            || input.namedFlakeRetry.quarantined.some(({ file, test }) => named.get(file)?.includes(test)))) {
+            seams.log({ event: 'named-flake-retry-refused', lane: lane.name, ...(part ? { part } : {}) });
+            return exitCode;
+          }
+          rerunBudget -= cost;
           reran = true;
           const threePass = new Map(decision.threePass.map((f) => [f, classed.importRelated.get(f)!]));
-          const allPassed = await isolationRerun(lane.name, lane.config, decision.rerun, report, laneEnv, laneDeadlineAt, stopLanes.signal, threePass, part ? `${lane.name}-${part}` : lane.name);
+          const allPassed = await isolationRerun(lane.name, lane.config, decision.rerun, report, laneEnv, laneDeadlineAt, stopLanes.signal, threePass, part ? `${lane.name}-${part}` : lane.name, named);
           // The exit code is cleared only when the failed files explain it: they all passed alone
           // AND the lane reported zero unhandled errors (checked before the re-run).
           if (allPassed && unhandled === 0) exitCode = 0;
@@ -1122,7 +1167,37 @@ export async function runVerify(input: VerifyRunInput, seams: OrchestratorSeams)
       };
 
       if (!first) {
-        const parts = counting ? await runProcsWithTakeBack() : await runProcs(false);
+        let parts = counting ? await runProcsWithTakeBack() : await runProcs(false);
+        const original = parts[0];
+        if (lane.name === 'unit' && !counting && parts.length === 1
+            && original.taskUpdateTimeouts !== undefined && original.report?.completeAndClean
+            && original.report.files.size === laneFiles.length
+            && laneFiles.every(file => {
+              const counts = original.report?.files.get(file);
+              return counts?.failed === 0 && !counts.message;
+            })
+            && !stopLanes.signal.aborted && seams.now() < laneDeadlineAt) {
+          seams.log({ event: 'unit-task-update-retry', step: 'unit', timeouts: original.taskUpdateTimeouts,
+            files: original.report.files.size, remainingMs: laneDeadlineAt - seams.now() });
+          reran = true;
+          const retry = await runPart('unit-task-update-retry', [], true);
+          const comparable = retry.report?.completeAndClean && retry.report.files.size === original.report.files.size
+            && [...original.report.files].every(([file, counts]) => {
+              const observed = retry.report?.files.get(file);
+              return observed?.passed === counts.passed && observed.failed === 0
+                && observed.skipped === counts.skipped && observed.todo === counts.todo && !observed.message;
+            });
+          const accepted = retry.status === 0 && retry.unhandled === 0 && comparable === true;
+          seams.log({ event: 'unit-task-update-retry-result', step: 'unit-task-update-retry', status: retry.status,
+            unhandled: retry.unhandled, timeouts: retry.taskUpdateTimeouts ?? null, files: retry.report?.files.size ?? null, accepted });
+          const retryFailedTests = [...(retry.report?.files.values() ?? [])].some(counts => counts.failed > 0);
+          if (accepted || retry.aborted) parts = [retry];
+          else if (retryFailedTests) {
+            // Preserve the assertion failure and the original worker error. A
+            // file isolation pass cannot substitute for a clean full retry.
+            parts = [{ ...retry, unhandled: combineUnhandled([original.unhandled, retry.unhandled]) }];
+          }
+        }
         if (parts.some((x) => x.aborted)) {
           seams.log({ event: 'lane-stopped-early', lane: lane.name });
           if (flow && helperPlan) await flow.laneEnded(lane.name as FlowLane);
@@ -1251,6 +1326,13 @@ export async function runVerify(input: VerifyRunInput, seams: OrchestratorSeams)
       failureReason = evaluationReasons[0];
     }
     flags = await classify();
+    if (installed && worktreeCreated) {
+      switchedOff = await measureSwitchedOff({
+        main: mainMeasurement,
+        evaluateHead: () => evaluateUniverse(p.runDir, runEnv),
+        log: seams.log,
+      });
+    }
   } catch (e) {
     if (preflight && preflightStartedAt !== null && !preflightEnded) {
       preflight.elapsedMs = Math.min(PREFLIGHT_LIMITS.totalMs, Math.max(0, seams.now() - preflightStartedAt));
@@ -1305,6 +1387,7 @@ export async function runVerify(input: VerifyRunInput, seams: OrchestratorSeams)
     record.firstPart = evidence;
   });
   if (errorStep) record.errorStep = errorStep;
+  if (switchedOff) record.switchedOff = { status: switchedOff.status, added: switchedOff.added, left: switchedOff.left };
   if (input.kind === 'main') record.kind = 'main';
   // A borrowed helper took part (it was sent files): which helper, the assignment, and per lane a count and a digest of the files sent.
   if (borrowedResult && input.kind !== 'main') {
@@ -1317,6 +1400,8 @@ export async function runVerify(input: VerifyRunInput, seams: OrchestratorSeams)
     }
   }
   if (input.attempt) record.attempt = { id: input.attempt.id, coordinatorMachineId: input.attempt.coordinatorMachineId, leaseEpoch: input.attempt.leaseEpoch };
+  // CMT-2085 D1: a scaled peer run records the deadlines it actually used (the resolved `d`), signed with the record.
+  if (input.attempt && typeof input.deadlineScale === 'number' && input.deadlineScale > 1) record.effectiveLimits = { scale: input.deadlineScale, deadlines: d };
   if (flakyRetried.length > 0) record.flakyRetried = flakyRetried.slice(0, FLAKY_RETRIED_MAX);
   if (preflight) record.preflight = preflight;
   if (outcome === 'failure' && input.kind !== 'main' && boundedFailedFiles) {
@@ -1426,6 +1511,7 @@ export async function runVerify(input: VerifyRunInput, seams: OrchestratorSeams)
     signal?: AbortSignal, threePass: ReadonlyMap<string, readonly FlakyOnMainTest[]> = new Map(),
     /** Report-file prefix: the lane, or `<lane>-first` for a first part's re-runs (so the two never share a file). */
     namePrefix: string = lane,
+    namedSelection: ReadonlyMap<string, readonly string[]> | null = null,
   ): Promise<boolean> {
     let all = true;
     const L = IMPORT_RELATED_RERUN;
@@ -1437,15 +1523,18 @@ export async function runVerify(input: VerifyRunInput, seams: OrchestratorSeams)
       const ir = evidence !== undefined;
       // The lane already holds a final failure: this file cannot clear it. One run, for the detail only.
       const detailOnly = ir && !all;
-      const runs = ir && !detailOnly ? LOCAL_VERIFY_LIMITS.isolationRerunImportRelatedPasses : 1;
       const named = first.failedTests ?? [];
       const failedNames = named.map((x) => x.name);
+      const selectedNames = ir ? undefined : namedSelection?.get(file);
+      const confirmFile = !!selectedNames && first.passed + first.failed + first.skipped + first.todo > 1;
+      const runs = ir && !detailOnly ? LOCAL_VERIFY_LIMITS.isolationRerunImportRelatedPasses : confirmFile ? 2 : 1;
       const label = (n: number) => (detailOnly ? 'solo run 1 of 1 (detail only, the lane had already failed): ' : `solo run ${n} of ${runs}: `);
       let cleared = true;
       let last: FileCounts | undefined;
       let stillPassed: string[] = failedNames;
       const soloSeconds: number[] = [];
       for (let n = 1; n <= runs; n++) {
+        const filterNames = n === 1 ? selectedNames : undefined;
         const irLog = ir ? { importRelated: true, run: n, of: runs, detailOnly } : {};
         const ms = Math.min(laneDeadlineAt - seams.now(), remaining());
         if (ms <= 0) {
@@ -1464,7 +1553,8 @@ export async function runVerify(input: VerifyRunInput, seams: OrchestratorSeams)
         const t0 = seams.now();
         const r = await seams.exec(
           path.join(binDir, 'vitest'),
-          ['run', '--config', config, '--allowOnly=false', '--reporter=json', ...(reporter ? [`--reporter=${reporter}`] : []), `--outputFile=${out}`, file],
+          ['run', '--config', config, '--allowOnly=false', '--reporter=json', ...(reporter ? [`--reporter=${reporter}`] : []), `--outputFile=${out}`,
+            ...(filterNames ? [`--testNamePattern=${namedFlakeRetryPattern(filterNames)}`] : []), file],
           { cwd: p.runDir, env: rEnv, deadlineMs: ms, onPid: (pid) => { ourPids.add(pid); }, ...(signal ? { signal } : {}) },
         );
         if (r.aborted || r.deadlineKilled) collectEvidence(() => { interruptedReruns.add(file); });
@@ -1478,10 +1568,10 @@ export async function runVerify(input: VerifyRunInput, seams: OrchestratorSeams)
         }
         let again: ParsedLaneReport | null = null;
         const text = r.deadlineKilled ? null : seams.fs.readFile(out);
-        if (text != null) { try { again = parseVitestJson(text, p.runDir, { solo: true }); } catch { again = null; } }
+        if (text != null) { try { again = parseVitestJson(text, p.runDir, { solo: true, namedRetry: !!selectedNames }); } catch { again = null; } }
         if (again) captureFailures(lane, again);
         const c = again?.files.get(file);
-        const rerunUnhandled = r.deadlineKilled ? null : readUnhandledErrors(seams.fs.readFile(errs));
+        const rerunUnhandled = r.deadlineKilled ? null : readUnhandledErrors(seams.fs.readFile(errs), !!selectedNames);
         // The pass rule every solo run has always had: nothing failed, something passed, exit 0, no unhandled error.
         const ranClean = !!c && c.failed === 0 && c.passed > 0 && r.status === 0 && rerunUnhandled === 0;
         // By name: which of the lane-failed tests this run reported `passed`. A three-pass run needs all of them.
@@ -1490,7 +1580,13 @@ export async function runVerify(input: VerifyRunInput, seams: OrchestratorSeams)
         // hook (a beforeAll inside a describe) is reported only as its tests being SKIPPED, so a hook
         // that failed under load and passes alone shows up as a different skipped count: not a pass.
         const sameSkipped = !!c && c.skipped === first.skipped;
-        const passed = ranClean && (!ir || (byName.notPassed.length === 0 && sameSkipped));
+        const sameTestInventory = !!first.testSetHash && c?.testSetHash === first.testSetHash && c.fileLevelFailure === false;
+        const confirmedFile = !!c && byName.notPassed.length === 0 && sameSkipped && c.todo === first.todo
+          && c.passed === first.passed + first.failed && again?.files.size === 1
+          && !!first.recoveredOutcomeHash && c.recoveredOutcomeHash === first.recoveredOutcomeHash;
+        const passed = ranClean && (!ir || (byName.notPassed.length === 0 && sameSkipped))
+          && (!selectedNames || (!r.signal && c?.fileLevelFailure === false
+            && (filterNames ? (confirmFile || sameTestInventory) && namedFlakeRetryPassed(again, file, filterNames) : sameTestInventory && confirmedFile)));
         const seconds = Math.round((seams.now() - t0) / 1000);
         const outcome = passed ? 'passed' : r.deadlineKilled ? 'deadline' : !ranClean ? 'failed' : byName.notPassed.length > 0 ? 'failed-test-not-passed' : 'skipped-count-changed';
         seams.log({ event: 'isolation-rerun', lane, file, outcome, ...irLog, ...(ir ? { seconds } : {}) });
@@ -1526,10 +1622,11 @@ export async function runVerify(input: VerifyRunInput, seams: OrchestratorSeams)
         rerunMessages.set(file, `${label(1)}passed`);
         continue;
       }
-      report.files.set(file, { ...withoutNames(last!), message: '' });
+      report.files.set(file, selectedNames ? clearNamedFlakeFailures(first) : { ...withoutNames(last!), message: '' });
       const recordNames = failedNames.slice(0, L.recordNames);
       const entry: FlakyRetry = {
         file, lane, firstMessage: (first.message ?? '').slice(0, 400),
+        ...(selectedNames ? { namedRetry: true as const } : {}),
         // Shared name fields, written whatever the switch says (they are what `main` evidence is made of).
         ...(first.failedTests !== undefined ? {
           failedTests: recordNames, failedTestsTotal: first.failed,
@@ -1561,6 +1658,72 @@ export async function runVerify(input: VerifyRunInput, seams: OrchestratorSeams)
     overlaps.push(o);
     seams.log({ event: 'overlap', ...o });
     throw new Requeue('foreign-suite-at-start');
+  }
+
+  /** The measurement may use only the time still available to the run. */
+  function measurementDeadline(stepMs: number): number | null {
+    const ms = Math.min(stepMs, remaining());
+    return ms >= 5_000 ? ms : null;
+  }
+
+  async function evaluateUniverse(treeDir: string, env: NodeJS.ProcessEnv): Promise<EvalResult> {
+    const evalMs = measurementDeadline(60_000);
+    if (evalMs === null) return { ok: false, reason: 'out of run time', retryable: false };
+    const viteNode = path.join(treeDir, 'node_modules', 'vite-node', 'vite-node.mjs');
+    if (!seams.fs.exists(viteNode)) return { ok: false, reason: 'vite-node is not installed in the tree', retryable: false };
+    const scriptDir = seams.fs.mkdtemp('lv-universe-');
+    tempDirs.push(scriptDir);
+    const script = path.join(scriptDir, 'universe.mts');
+    seams.fs.writeFile(script, universeScript(treeDir));
+    const r = await seams.exec(process.execPath, [viteNode, script], {
+      cwd: treeDir, env, deadlineMs: evalMs, onPid: (pid) => ourPids.add(pid),
+    });
+    if (r.deadlineKilled) return { ok: false, reason: 'timeout', retryable: true };
+    if (r.status !== 0) return { ok: false, reason: `exit ${r.status ?? r.signal}: ${String(r.stderr).slice(-200)}`, retryable: true };
+    const keys = parseUniverseOutput(r.stdout);
+    return keys ? { ok: true, keys } : { ok: false, reason: 'unparseable output', retryable: true };
+  }
+
+  async function measureTrustedBase(): Promise<EvalResult> {
+    const failed = (reason: string): EvalResult => ({ ok: false, reason, retryable: false });
+    try {
+      const checkoutMs = measurementDeadline(d.gitStepMs);
+      if (checkoutMs === null) return failed('out of run time');
+      const mainDir = path.join(p.runsDir, crypto.randomBytes(6).toString('hex'));
+      if (seams.fs.exists(mainDir)) return failed('base worktree path already exists');
+      measurementWorktree = mainDir; // Clean up even if the guarded add fails partway through.
+      const checkout = await seams.git(['worktree', 'add', '--detach', mainDir, input.baseSha], {
+        cwd: p.verifyRoot, operation: 'switched-off-base-worktree', timeoutMs: checkoutMs, gitDir: p.bare,
+      });
+      if (checkout.status !== 0) return failed('worktree checkout of main failed');
+
+      const installMs = measurementDeadline(d.npmCiMs);
+      if (installMs === null) return failed('out of run time');
+      const mainBin = path.join(mainDir, 'node_modules', '.bin');
+      const mainEnv: NodeJS.ProcessEnv = {
+        ...runEnv, HUSKY: '0', PATH: [mainBin, input.baseEnv.PATH ?? ''].filter(Boolean).join(path.delimiter),
+      };
+      const install = await seams.exec('npm', ['ci', '--no-audit', '--no-fund'], {
+        cwd: mainDir, env: mainEnv, deadlineMs: installMs, onPid: (pid) => ourPids.add(pid),
+      });
+      if (install.status !== 0) return failed(install.deadlineKilled ? 'main install timed out' : 'main install failed');
+      return await withOneRetry(() => evaluateUniverse(mainDir, mainEnv), 'main', seams.log);
+    } catch (e) {
+      return failed(e instanceof Error ? e.message.slice(0, 200) : 'base measurement failed');
+    } finally {
+      if (measurementWorktree) await cleanMeasurementWorktree();
+    }
+  }
+
+  async function cleanMeasurementWorktree(): Promise<void> {
+    if (!measurementWorktree) return;
+    try {
+      await removeWorktree(seams, p, measurementWorktree);
+      measurementWorktree = null;
+    } catch (e) {
+      // Keep the path for a second cleanup attempt after the verifier reaps leftovers.
+      seams.log({ event: 'switched-off-base-cleanup-failed', detail: e instanceof Error ? e.message : String(e) });
+    }
   }
 
   async function classify(): Promise<Flags> {
@@ -1688,10 +1851,21 @@ export async function runVerify(input: VerifyRunInput, seams: OrchestratorSeams)
     // is a leftover. Before the folders go, so nothing still holds them open.
     if (seams.reapLeftovers) {
       try {
-        const r = await seams.reapLeftovers(runLeftoverPrefixes(p.runDir, tempDirs), { startedBeforeMs: seams.now() });
+        const paths = measurementWorktree ? [...tempDirs, measurementWorktree] : tempDirs;
+        const r = await seams.reapLeftovers(runLeftoverPrefixes(p.runDir, paths), { startedBeforeMs: seams.now() });
         if (r.matched > 0) seams.log({ event: 'leftovers-reaped', where: 'run-end', matched: r.matched, killed: r.killed, sample: r.sample });
       } catch (e) {
         seams.log({ event: 'leftovers-reap-failed', where: 'run-end', detail: e instanceof Error ? e.message : String(e) });
+      }
+    }
+    if (failed && unitTranscripts.length > 0 && seams.keepUnitTranscripts) {
+      try {
+        const transcriptPath = await seams.keepUnitTranscripts({
+          headSha: input.headSha, startedAtMs, transcripts: unitTranscripts,
+        });
+        seams.log({ event: 'unit-transcript-kept', path: transcriptPath });
+      } catch {
+        seams.log({ event: 'unit-transcript-write-failed' });
       }
     }
     try {
@@ -1717,6 +1891,7 @@ export async function runVerify(input: VerifyRunInput, seams: OrchestratorSeams)
     } catch (e) {
       seams.log({ event: 'cleanup-failed', detail: e instanceof Error ? e.message : String(e) });
     }
+    if (measurementWorktree) await cleanMeasurementWorktree();
     for (const dir of [...tempDirs, p.reportsDir]) {
       await seams.fs.removeTree(dir).catch(() => { /* @silent-fallback-ok: temp cleanup is best-effort; logged by the seam */ });
     }

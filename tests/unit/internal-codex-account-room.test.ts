@@ -80,9 +80,10 @@ describe('pickInternalCallAccount', () => {
     expect(pickInternalCallAccount([reserve, { ...soon, lastQuota: {
       ...soon.lastQuota, fiveHour: { utilizationPct: 100, resetsAt: FUTURE },
     } }], 'codex-cli', NOW)?.accountId).toBe('reserve');
+    // Claude internal calls follow the same weekly-reset-first order.
     expect(pickInternalCallAccount([reserve, soon].map(a => ({ ...a,
       framework: 'claude-code', provider: 'anthropic',
-    })) as SubscriptionAccount[], 'claude-code', NOW)?.accountId).toBe('reserve');
+    })) as SubscriptionAccount[], 'claude-code', NOW)?.accountId).toBe('soon');
   });
 
   it('THE POINT: the account with the most room wins, not the first or the ambient', () => {
@@ -221,7 +222,9 @@ describe('production wiring', () => {
   });
 
   it('the source is the real picker over the LIVE pool, with an off switch', () => {
-    expect(server).toContain("pickInternalCallAccount(subscriptionPool.list(), 'codex-cli')");
+    // The framework id is the shared constant (the framework-name ratchet keeps literals out of server.ts).
+    expect(server).toContain('pickInternalCallAccount(subscriptionPool.list(), CODEX_CLI_FRAMEWORK)');
+    expect(server).toMatch(/import \{[^}]*\bCODEX_CLI_FRAMEWORK\b[^}]*\} from '\.\.\/core\/frameworkFacts\.js';/);
     expect(server).toContain('config.intelligence?.codexAccountSelection?.enabled === false');
   });
 

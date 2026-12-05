@@ -11,7 +11,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
-const FILES = ['src/core/SessionManager.ts', 'src/commands/server.ts', ...fs.readdirSync(path.join(ROOT, 'src/server')).filter((f) => f.endsWith('.ts')).map((f) => `src/server/${f}`)];
+const FILES = ['src/core/SessionManager.ts', 'src/commands/server.ts', 'src/messaging/messageDeliveryTmuxOps.ts', ...fs.readdirSync(path.join(ROOT, 'src/server')).filter((f) => f.endsWith('.ts')).map((f) => `src/server/${f}`)];
 // Quoted argv forms (single, double, backtick) and the shell-string form; an arbitrarily constructed argv is a known limit.
 const SITE_RE = /['"`]send-keys['"`]|\bsend-keys -t\b|buildLiteralSendArgs\(/;
 const GUARD_RE = /confinedWriteRefused\(|isConfinedWriteRefused\(/;
@@ -25,7 +25,8 @@ function isDef(line: string): boolean {
   if (member && !KEYWORDS.has(member[1])) return true;
   // 6-space object-literal method DEFINITION `name(args): type {` (the server's tmuxOps); a call
   // such as `withSyncOp(() =>` never ends in `{` after its parameter list.
-  return /^\s{6}(?:async )?[A-Za-z_]\w*\s*\([^()]*\)\s*(?::\s*[^{]+)?\{\s*$/.test(line);
+  const objectMethod = /^\s{6}(?:async )?([A-Za-z_]\w*)\s*\([^()]*\)\s*(?::\s*[^{]+)?\{\s*$/.exec(line);
+  return objectMethod !== null && !KEYWORDS.has(objectMethod[1]);
 }
 
 interface Site { file: string; line: number; text: string; verdict: 'guarded' | 'allowlisted' | 'UNCOVERED' }
@@ -49,6 +50,11 @@ function scan(file: string): Site[] {
 
 describe('every raw tmux send-keys site is guarded for confined sessions or allowlisted by name', () => {
   const sites = FILES.flatMap(scan);
+  it('distinguishes a guarded method from control flow nested inside it', () => {
+    expect(isDef('      if (multiline) {')).toBe(false);
+    expect(isDef('      for (let i = 0; i < 2; i++) {')).toBe(false);
+    expect(isDef('      sendKeys(target: string): boolean {')).toBe(true);
+  });
   it('finds the known writers (the enumeration is not blind)', () => {
     expect(sites.length).toBeGreaterThanOrEqual(12);
     const names = sites.map((s) => `${s.file}:${s.line}`);
@@ -68,6 +74,7 @@ describe('every raw tmux send-keys site is guarded for confined sessions or allo
       const next = src.indexOf("'send-keys'", at);
       expect(GUARD_RE.test(src.slice(at, next)), `${fn} consults the guard before its first send-keys`).toBe(true);
     }
-    expect(/sendKeys\(tmuxSession: string, text: string\): boolean \{\n[^\n]*\n\s*if \(sessionManager\.isConfinedWriteRefused\(tmuxSession\)\) return false;/.test(fs.readFileSync(path.join(ROOT, 'src/commands/server.ts'), 'utf8'))).toBe(true);
+    // The server's MessageDelivery tmux operations (built by createMessageDeliveryTmuxOps) refuse first.
+    expect(/sendKeys\(tmuxSession: string, text: string\): boolean \{\n[^\n]*\n\s*if \(sessionManager\.isConfinedWriteRefused\(tmuxSession\)\) return false;/.test(fs.readFileSync(path.join(ROOT, 'src/messaging/messageDeliveryTmuxOps.ts'), 'utf8'))).toBe(true);
   });
 });

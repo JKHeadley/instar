@@ -1,0 +1,26 @@
+{
+  "version": 2,
+  "slug": "jev-first-stop-check",
+  "sessionId": "e7f144dc-dbac-49f1-8c5b-e8eda4fa3aa2",
+  "timestamp": "2026-12-03T18:59:29.396Z",
+  "artifactPath": "upgrades/side-effects/jev-first-stop-check.md",
+  "artifactSha256": "803cf135fdb97fe2ff04d14683d17d72a450488e9e7bace19cc404c8fb4c2a4f",
+  "coveredFiles": [
+    ".gitleaks.toml",
+    "docs/specs/jev-first-stop-check.eli16.md",
+    "src/core/JevFirstDecision.ts",
+    "src/core/JevFirstStopCheck.ts",
+    "tests/e2e/decision-quality-alive.test.ts",
+    "tests/integration/jev-first-stop-check-route.test.ts",
+    "tests/unit/JevFirstStopCheck.test.ts",
+    "upgrades/next/jev-first-stop-check.md",
+    "upgrades/side-effects/jev-first-stop-check.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Shadow-only, dev-gated stop-check point now asks its choice question in both option orders and records both; the incumbent still decides every stop; a revert restores the single forward-order call. Plus two exact-value secret-scan exceptions for fake PEM test fixtures.",
+  "eli16Path": "docs/specs/jev-first-stop-check.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/jev-first-stop-check.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

@@ -1,0 +1,22 @@
+{
+  "version": 2,
+  "slug": "fake-provider-host-state-isolation",
+  "sessionId": "d46b6499-411b-4e0b-8c2c-ea0fa7c75309",
+  "timestamp": "2026-11-28T22:59:02.979Z",
+  "artifactPath": "upgrades/side-effects/fake-provider-host-state-isolation.md",
+  "artifactSha256": "76269500cb38f6515074525ab8017ee40b7f89cc861ced330effb109036f65b1",
+  "specPath": null,
+  "coveredFiles": [
+    ".gitleaks.toml",
+    "docs/specs/fake-provider-host-state-isolation.eli16.md",
+    "tests/e2e/provider-substrate-live-wiring.test.ts",
+    "tests/integration/spawn-cap.test.ts",
+    "upgrades/next/fake-provider-host-state-isolation.md",
+    "upgrades/side-effects/fake-provider-host-state-isolation.md"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "Repair-lane reconciliation of the second-pass dissent; main merged; reader CONCUR.",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

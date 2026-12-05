@@ -1,5 +1,8 @@
 import type { RoutineCodexPlacementContext } from './routineCodexPlacement.js';
+import { studioTraceBegin, studioTraceEnd, traceStudioSync } from '../monitoring/StudioServingTrace.js';
+import { accountFrameworkMismatch, type AccountFrameworkLookup } from './accountFrameworkMatch.js';
 import { neutralizeTerminalControls, sanitizeTypedText } from './terminalControlBytes.js';
+import { resolveFrameworkModelDefault } from './frameworkModelDefaults.js';
 import { assertBrowserMcpProfilesSafe } from './BrowserMcpProfileGuard.js';
 /**
  * Session Manager — spawn and monitor Claude Code sessions via tmux.
@@ -21,6 +24,20 @@ import { audienceKey, type MemoryPrivacy, type SessionPlaceInput } from '../user
 import { isScopedAudience, memoryScopeEnvValue, type MemoryAudience, type MemoryPlace } from '../users/MemoryAudience.js';
 import { execFileSync, execFile } from 'node:child_process';
 import { isInstarSourceTree } from './SourceTreeGuard.js';
+import { AGY_WORK_HOME_NOT_SIGNED_IN, agyHomeForPurpose, agyHomeIsSignedIn, resolveAgyHome } from '../providers/adapters/antigravity-cli/config.js';
+import { ensureAgyWorkHomeMcpCurrent } from '../providers/adapters/antigravity-cli/workHomeMcp.js';
+import { createAgyRunLog, ensureAgyJobScratchRoot, isAgyRunLogPath, sweepAgyJobScratch, markAgyRunLogFinished, pruneAgyRunLogs, readAgyLogHead } from '../providers/adapters/antigravity-cli/slotFolder.js';
+import { agyModelSnapshot } from '../providers/adapters/antigravity-cli/models.js';
+import { AGY_GATES_NOT_READY, AgyCapacityWaitError, AgyHeldMessageStore, AgyJobWalledError, AGY_REPLAY_STAGGER_MS, AGY_RESUME_LOST_NOTICE, agyCapacityWaitNotice, agyGroupSwitchNotice, agyHeldReplayDecision, agyHeldReplayPending, agyNoticeOnce, agyWithdrawnNoticeKey } from './agyCapacityWait.js';
+import { type AgyPlacementDecision, finishAgyPlacement, wallAgyAccount } from '../providers/adapters/antigravity-cli/placement.js';
+import { antigravityQuotaGate } from '../providers/adapters/antigravity-cli/quotaFailover.js';
+import { checkAgyRunLog, quotaGroupForModel, type AgyWorkOrigin } from '../providers/adapters/antigravity-cli/admission.js';
+import { agyLogRunPid } from '../providers/adapters/antigravity-cli/observability/sessionId.js';
+import { agyWallUntilMs, classifyAgyJobOutput, extractAgyResultJson } from '../providers/adapters/antigravity-cli/errors.js';
+import { pruneAgyToolsHome } from '../providers/adapters/antigravity-cli/toolsHomeRetention.js';
+import { agyJobOutputPath, isAgyJobWrapperScript } from '../providers/adapters/antigravity-cli/transport/agyHeadless.js';
+import { type AgyInteractivePlan, agyModelWithdrawnNotice, agyOtherGroupDefaultModel, agyRenewalDue, noteAgySessionLog, checkAgyRunCreditOverflow, AGY_CREDIT_OVERFLOW_REASON, releaseAgySessionPlacement, renewAgySessionPlacement, resolveAgySpawnModel } from '../providers/adapters/antigravity-cli/transport/agySessionPlacement.js';
+import { AgyTopicSessionStore, agyTopicKey, agyConversationTargetOf, type AgyConversationTarget, captureAgyTopicConversation, planAgyTopicResumeAsync, recordAgyTopicSpawn, settleAgyMove } from './AgyTopicSessions.js';
 import { AdmissionRefusedError, type AdmissionDecision, type AdmissionKind } from './workAdmission.js';
 import { agentSessionsStatus, decidePeerAdmission, type AgentSessionsStatus, type PeerAdmission } from '../users/peerPlaceAdmission.js';
 import { promisify } from 'node:util';
@@ -45,6 +62,7 @@ import { paneShowsClaudeWorking } from './claudeActivityIndicators.js';
 // (a leaf module, so no load-order cycle — see baselineProcessPatterns.ts).
 import { BASELINE_PROCESS_PATTERNS, CLAUDE_TOOL_SHELL_PATTERN, isMcpLauncherShell, isToolShellCommand } from './baselineProcessPatterns.js';
 import { chunkLiteralForTmux, buildLiteralSendArgs } from './tmuxLiteralSend.js';
+import { classifyTmuxFailure, describeTmuxFailure, formatExitValues, safeErrorDetail } from './safeErrorDetail.js';
 import { isReadyPromptTail, classifyPaneReadiness, type PaneReadiness } from './claudeReadinessProbe.js';
 import { RerouteRefusedError } from './rerouteRefusedError.js';
 import { SessionCapacityRefusedError } from './sessionCapacityRefusedError.js';
@@ -121,6 +139,9 @@ import {
   resolveModelForFramework,
   computeGrokInteractiveOptIn,
   clampThinkingMode,
+  clampAdvisorModel,
+  clampCodeMode,
+  interactiveLaunchRunsCodeMode,
   type LaunchIntentOutcome,
 } from './frameworkSessionLaunch.js';
 import { createCliVersionReader, defaultCliVersionReaderDeps, CLI_VERSION_UNKNOWN, type CliVersionReader } from './cliVersionReader.js';
@@ -142,7 +163,7 @@ import { SafeFsExecutor } from './SafeFsExecutor.js';
 import { ClaudeBinaryRetainer, resolveRetainerEnabled, type RetainerStatus } from './ClaudeBinaryRetainer.js';
 import { placeResumeTranscript } from './claudeResumeTranscript.js';
 import { placeCodexResumeRollout, type CodexRolloutPlacement } from './codexResumeRollout.js';
-import { CODEX_CLI_FRAMEWORK } from './frameworkFacts.js';
+import { CODEX_CLI_FRAMEWORK, ANTIGRAVITY_CLI_FRAMEWORK } from './frameworkFacts.js';
 import {
   InboundDeliveryStore,
   InboundDeliveryStoreUnavailableError,
@@ -154,6 +175,8 @@ import { CodexDeliveryObserver, type ComposerObservation } from './CodexDelivery
 import { observeCodexComposerFrame, type CodexComposerFrame } from './CodexComposerAdapter.js';
 import { createPhysicalEffectLock } from './PhysicalEffectLock.js';
 import { TrackedPhysicalEffectDispatcher } from './TrackedPhysicalEffectDispatcher.js';
+import { InjectionSequencer, injectionDelay } from './InjectionSequencer.js';
+import { hasEarlierDrainablePrepared, type PreparedRowShape } from './preparedDeliveryOrder.js';
 import { AgeKillBackoff } from './AgeKillBackoff.js';
 import { governor, consumeAdmissionToken } from '../monitoring/selfaction/governor.js';
 import type { DerivedTarget } from '../monitoring/selfaction/types.js';
@@ -631,6 +654,7 @@ type TmuxOutcome =
  *  off-path/test caller) keep today's behavior byte-for-byte: tmuxAsyncEnabled
  *  defaults false ⇒ the legacy sync hot path runs unchanged. */
 export interface SessionManagerOptions {
+  frameworkDefaultModels?: () => SessionManagerConfig['frameworkDefaultModels'];
   /** Resolved once at boot. Absence/inactive preserves the legacy injection path byte-for-byte. */
   stageBActivation?: StageBActivationStatus;
   localMachineId?: () => string;
@@ -914,6 +938,17 @@ export function writePrivatePasteFile(content: string, baseDir: string = os.tmpd
  * server restart's re-enrollment (enrollExistingOriginSessions) never hands it one back. */
 const ORIGIN_OMITTED_KEY = 'INSTAR_ORIGIN_OMITTED';
 const ORIGIN_OMITTED_FLAGS: string[] = ['-e', 'INSTAR_ORIGIN_TOKEN=', '-e', `${ORIGIN_OMITTED_KEY}=1`];
+
+/** True when a synchronous child_process call was ended by its own timeout (spec §2.3). */
+export function isExecTimeout(err: unknown): boolean {
+  const e = err as { code?: string; signal?: string | null; killed?: boolean } | null;
+  if (!e) return false;
+  return e.code === 'ETIMEDOUT' || (e.killed === true && (e.signal === 'SIGKILL' || e.signal === 'SIGTERM'));
+}
+
+/** Generic tier words agy resolves to its own default (never a model pin to check for withdrawal).
+ *  A closed-set whole-value check on a configured model id, not a reading of anyone's text. */
+const AGY_TIER_WORDS: ReadonlySet<string> = new Set(['fast', 'balanced', 'capable', 'haiku', 'sonnet', 'opus']);
 
 export class SessionManager extends EventEmitter {
   private pendingHeadlessSpawns = 0;
@@ -1261,6 +1296,48 @@ export class SessionManager extends EventEmitter {
   /** Every Codex account home the pool knows. A Codex conversation relaunched under one
    *  account's home is looked for in these (and the default home) first. Unset → default home only. */
   private codexAccountHomesResolver?: () => string[];
+  /**
+   * Quota-aware placement for an antigravity-cli headless JOB (antigravity parity,
+   * Helper 4's placeAntigravityWork): an admitted pool account's home, or a
+   * failover framework. Unset ⇒ the agent's default signed-in home.
+   */
+  private antigravityPlacementResolver?: (lane: 'job', run?: { model?: string | null; deadlineMs?: number; work?: AgyWorkOrigin }) => AgyPlacementDecision | Promise<AgyPlacementDecision>;
+  /**
+   * Quota-aware placement for an antigravity-cli interactive TOPIC session
+   * (Helper 2's planAgyInteractiveSession, lane 'session'): an admitted pool
+   * account's home, or a failover framework. Unset ⇒ the agent's default home.
+   */
+  private antigravitySessionPlanner?: (launch: { bin: string; cwd: string; model?: string | null; lane?: 'session' | 'job'; work?: AgyWorkOrigin; /** Round 2: an explicit account (the swap / SessionRefresh path): plan ONLY on it, through the gates and the quota gate. */ swapTarget?: { configHome: string; accountId?: string } }) => AgyInteractivePlan | Promise<AgyInteractivePlan>;
+  /** Live agy topic sessions' quota reservations (by session id), finished when the session ends. */
+  private readonly agySessionReservations = new Map<string, { accountId: string | null; reservationId: string | null; renewedAtMs: number }>();
+  /**
+   * The person-facing notice channel for agy sessions (D8 capacity wait, D13 lost
+   * resume, D15 withdrawn model). Wired by the server to the conversation's own
+   * surface (Telegram topic / Slack channel). Absent ⇒ the notice is only logged.
+   */
+  private agyUserNotifier?: (target: AgyConversationTarget, text: string, dedupeKey: string) => void;
+  /** Notices already sent (dedupe key → sent at), bounded. */
+  private readonly agyNoticesSent = new Map<string, number>();
+  /** D13: a lost/ignored resume — the server injects the existing continuation summary into the live session. */
+  private agyResumeLostHandler?: (info: { tmuxSession: string; telegramTopicId?: number; slackChannelId?: string; slackThreadTs?: string; conversationId: string }) => void;
+  /** D1 self-heal: an account's agy WORK home has no login — the agent signs it in (never an owner ask). */
+  private agyWorkHomeSignInHandler?: (accountId: string | null, workHome: string) => void;
+  /** D13: the owner principal of an Antigravity pool account (default: every row is the agent owner's). */
+  private agyAccountPrincipalResolver?: (accountId: string | null) => string | null;
+  /** D15: has agy withdrawn this model id (latest model snapshot)? null = unknown. */
+  private agyModelWithdrawnCheck?: (model: string) => boolean | null;
+  /** Per-topic agy conversation continuity (lazily opened under stateDir). */
+  private agyTopicStore?: AgyTopicSessionStore;
+  /** D43: bytes of each live agy session's run log already scanned for a wall. */
+  private readonly agyLogOffsets = new Map<string, number>();
+  /** agy sessions whose quota wall was already logged (one line per wall, not per tick). */
+  private readonly agyWallLogged = new Set<string>();
+  /** D91: each live agy session's run pid (the first record of its run log), read once. */
+  private readonly agyRunPids = new Map<string, number>();
+  /** D91/D116: does a CLI /usage reading agree the account's group is exhausted? Wired by the server. */
+  private agyCliCorroborator: ((accountId: string | null, group: 'gemini' | 'claude-gpt', nowMs: number) => boolean) | null = null;
+  /** Live agy job runs: where the wrapper keeps agy's output, and the account it ran on. */
+  private readonly agyJobRuns = new Map<string, { outputFile: string; accountId: string | null; reservationId: string | null; model: string | null; logFile?: string; home?: string }>();
   /** Memory privacy (docs/specs/memory-privacy.md). Unwired means today's behaviour. */
   private memoryPrivacyWiring?: {
     privacy: MemoryPrivacy;
@@ -1515,8 +1592,11 @@ export class SessionManager extends EventEmitter {
   private threadlineMcpWiring: ThreadlineMcpSpawnWiring | null = null;
   private static readonly CLAUDE_BINARY_PRUNE_INTERVAL_MS = 60 * 60 * 1000;
 
+  private readonly frameworkDefaultModels: NonNullable<SessionManagerOptions['frameworkDefaultModels']>;
+
   constructor(config: SessionManagerConfig, state: StateManager, opts: SessionManagerOptions = {}) {
     super();
+    this.frameworkDefaultModels = opts.frameworkDefaultModels ?? (() => this.config.frameworkDefaultModels);
     this.config = config;
     this.state = state;
     this.claudeBinaryRetainer = new ClaudeBinaryRetainer({
@@ -1577,6 +1657,20 @@ export class SessionManager extends EventEmitter {
     // on setPromptDetector() (a bare/test wiring may never call it), so a session killed
     // while mid-'wait' can't leak its settle entry.
     this.on('sessionComplete', (session: Session) => { this.idleThrottleSettle.delete(session.tmuxSession); });
+    // antigravity-cli job runs: classify the finished run (quota wall → wall the account).
+    this.on('sessionComplete', (session: Session) => { this.onAgyJobComplete(session); });
+    // A killed job (max duration, reaper) is finished and cleaned up the same way (idempotent: the run is taken once).
+    this.on('sessionKilled', (session: Session) => { this.onAgyJobComplete(session); });
+    // An agy topic session ended (completed, reaped or killed): finish its quota reservation.
+    this.on('sessionComplete', (session: Session) => { this.finishAgySessionReservation(session); });
+    this.on('sessionKilled', (session: Session) => { this.finishAgySessionReservation(session); });
+    // An agy topic session ended: keep its conversation id on the topic record (the run-logs
+    // prune may remove the log before the next respawn reads it).
+    this.on('sessionComplete', (session: Session) => { this.captureAgyConversationAtEnd(session); });
+    this.on('sessionKilled', (session: Session) => { this.captureAgyConversationAtEnd(session); });
+    // requests-C §5: after capture, check the ended topic session's own run log (identity, credit overflow).
+    this.on('sessionComplete', (session: Session) => { this.checkAgySessionRunLogAtEnd(session); });
+    this.on('sessionKilled', (session: Session) => { this.checkAgySessionRunLogAtEnd(session); });
     this.degradedTmuxGuard = opts.degradedTmuxGuard;
     this.tmuxCallTimeoutMs =
       typeof opts.tmuxCallTimeoutMs === 'number' && Number.isFinite(opts.tmuxCallTimeoutMs) && opts.tmuxCallTimeoutMs > 0
@@ -1596,20 +1690,16 @@ export class SessionManager extends EventEmitter {
       : path.join(config.projectDir, '.instar');
     this.vaultStateDir = stateBase;
     this.pendingInjects = new PendingInjectStore(path.join(stateBase, 'state'));
-    const projectCompatibility = (ledger: InboundDeliveryStore) => {
-      const rows = ledger.compatibilityTombstones();
-      for (const row of rows) this.pendingInjects.projectTombstone(row);
-      const floorPath = path.join(stateBase, 'state', 'codex-lifecycle-downgrade-floor.json');
-      if (rows.length > 0) fs.writeFileSync(floorPath, JSON.stringify({ schemaVersion: 1, liveEvidence: rows.length, projectedAt: Date.now() }));
-      else { try { SafeFsExecutor.safeUnlinkSync(floorPath, { operation: 'SessionManager.clearLifecycleDowngradeFloor' }); } catch { /* absent */ } }
-    };
     // The projector is deliberately independent of Stage-B actuation. Turning
     // the feature dark must not make a legacy injector blind to live evidence.
     if (!this.stageBActivation.active && fs.existsSync(path.join(stateBase, 'state', 'inbound-delivery.sqlite'))) {
       try {
         const compatibilityLedger = InboundDeliveryStore.open(stateBase);
-        projectCompatibility(compatibilityLedger);
-        compatibilityLedger.close();
+        try {
+          this.pendingInjects.projectLifecycleCompatibility(compatibilityLedger.compatibilityTombstones(), { strictFloor: true });
+        } finally {
+          compatibilityLedger.close();
+        }
       } catch (err) {
         console.error(`[SessionManager] Downgrade compatibility projection failed; rollback remains fenced: ${err instanceof Error ? err.message : String(err)}`);
       }
@@ -1621,7 +1711,7 @@ export class SessionManager extends EventEmitter {
       : InboundDeliveryStore.open(stateBase, opts.inboundDeliveryStoreOptions);
     // Downgrade projector: old pending-inject readers see non-actionable empty
     // tombstones instead of losing delivery IDs or replaying an uncertain body.
-    projectCompatibility(this.inboundDeliveries);
+    this.pendingInjects.projectLifecycleCompatibility(this.inboundDeliveries.compatibilityTombstones(), { strictFloor: true });
       this.inboundDeliveryHmacKey = loadOrCreateDeliveryHmacKey(stateBase);
       this.trackedPhysicalEffects = new TrackedPhysicalEffectDispatcher(
         createPhysicalEffectLock(stateBase), this.inboundDeliveries,
@@ -2137,6 +2227,44 @@ rm()  { "${shimRunner}" rm  "$@"; }
    *  and `INSTAR_TOPIC_ID` (when the spawn knows a numeric topic). Both are omitted
    *  rather than exported blank, so a consumer's "absent" branch is the only
    *  degraded path it needs. */
+  /**
+   * Run one `tmux new-session` with a bounded client wait (docs/specs/lease-git-off-event-loop.md §2.3).
+   * The client gets NEW_SESSION_TIMEOUT_MS, enforced with SIGKILL so a client that ignores SIGTERM still
+   * returns control to the server's only thread. Only a timeout takes the new path: the session's own
+   * INSTAR_SESSION_ID (set by this spawn's `-e` flag) decides whether tmux created THIS attempt's session
+   * slowly. Anything else is unconfirmed — never mistaken for this attempt — and throws a distinct error the
+   * callers' existing failure handling catches. No recheck sleep and no late kill: names are stable per
+   * topic/job, so killing later could hit a session someone has since adopted.
+   */
+  runBoundedNewSession(args: string[], tmuxSession: string, attemptId: string): void {
+    try {
+      withSyncOp(() => execFileSync(this.config.tmuxPath, args, { encoding: 'utf-8', timeout: SessionManager.NEW_SESSION_TIMEOUT_MS, killSignal: 'SIGKILL' }), 'tmux.new-session');
+      return;
+    } catch (err) {
+      if (!isExecTimeout(err)) throw err; // any other tmux error keeps today's path
+    }
+    let observed: string | null = null;
+    try {
+      const out = withSyncOp(() => execFileSync(this.config.tmuxPath, ['show-environment', '-t', `=${tmuxSession}`, 'INSTAR_SESSION_ID'], { encoding: 'utf-8', timeout: SessionManager.NEW_SESSION_LOOKUP_TIMEOUT_MS, killSignal: 'SIGKILL' }), 'tmux.lookup');
+      const m = /^INSTAR_SESSION_ID=(.*)$/m.exec(out);
+      observed = m ? m[1].trim() : null;
+    } catch {
+      // @silent-fallback-ok — an absent session or a timed-out lookup is reported below as unconfirmed.
+      observed = null;
+    }
+    if (observed === attemptId) {
+      console.log(`[SessionManager] tmux new-session for ${tmuxSession} passed its ${SessionManager.NEW_SESSION_TIMEOUT_MS}ms client wait but the session carries this attempt's id — continuing (slow create).`);
+      return;
+    }
+    console.warn(`[SessionManager] tmux new-session for ${tmuxSession} unconfirmed after ${SessionManager.NEW_SESSION_TIMEOUT_MS}ms (attempt ${attemptId}; lookup saw ${observed === null ? 'no session or no answer' : 'another attempt'}). A late session is left to duplicate-session handling.`);
+    throw new Error(`tmux session creation unconfirmed after ${Math.round(SessionManager.NEW_SESSION_TIMEOUT_MS / 1000)} s`);
+  }
+
+  /** Client wait for `tmux new-session` (spec §2.3): worst case on the thread is this plus the lookup. */
+  static NEW_SESSION_TIMEOUT_MS = 10_000;
+  /** Identity lookup after a new-session timeout, same 5 s as other tmux calls. */
+  static NEW_SESSION_LOOKUP_TIMEOUT_MS = 5_000;
+
   private telemetryIdentityEnvFlags(topicId?: number | 'platform' | null): string[] {
     const flags: string[] = [];
     const machineId = this.telemetryMachineId();
@@ -2317,6 +2445,23 @@ rm()  { "${shimRunner}" rm  "$@"; }
   }
 
   /**
+   * Framework of a pool account, by id or by config home (null = not a pool account / unknown).
+   * Wired at boot from the subscription pool. Used to refuse a caller-supplied account whose
+   * framework differs from the session being started (2026-11-28 Mama topic 144319: a Codex
+   * topic respawned tagged with a Claude account and landed on the Codex sign-in menu).
+   */
+  private accountFrameworkLookup: AccountFrameworkLookup | null = null;
+
+  setAccountFrameworkLookup(lookup: AccountFrameworkLookup | null): void {
+    this.accountFrameworkLookup = lookup;
+  }
+
+  /** A one-line reason when a caller-supplied account or home is of another framework (see accountFrameworkMatch). */
+  private explicitAccountFrameworkMismatch(framework: string, accountId: string | undefined, configHome: string | undefined): string | null {
+    return accountFrameworkMismatch(this.accountFrameworkLookup, framework, accountId, configHome);
+  }
+
+  /**
    * The pool account a new Claude session is pinned to, or null. While Always available's code is the
    * agent's Claude sign-in it overrides the pool (create-agent-accounts-and-always-on §B.4): the session
    * runs on that code, so it is not tagged with a pool account it doesn't use.
@@ -2329,6 +2474,702 @@ rm()  { "${shimRunner}" rm  "$@"; }
 
   setCodexSpawnAccountResolver(resolver: (context?: RoutineCodexPlacementContext) => { configHome: string; accountId: string; validUntil?: number } | { refused: string } | null): void {
     this.codexSpawnAccountResolver = resolver;
+  }
+
+  setAntigravityPlacementResolver(resolver: (lane: 'job', run?: { model?: string | null; deadlineMs?: number; work?: AgyWorkOrigin }) => AgyPlacementDecision | Promise<AgyPlacementDecision>): void {
+    this.antigravityPlacementResolver = resolver;
+  }
+
+  setAntigravitySessionPlanner(planner: (launch: { bin: string; cwd: string; model?: string | null; lane?: 'session' | 'job'; work?: AgyWorkOrigin; /** Round 2: an explicit account (the swap / SessionRefresh path): plan ONLY on it, through the gates and the quota gate. */ swapTarget?: { configHome: string; accountId?: string } }) => AgyInteractivePlan | Promise<AgyInteractivePlan>): void {
+    const first = !this.antigravitySessionPlanner;
+    this.antigravitySessionPlanner = planner;
+    // B3: conversations held while the gates were not wired are replayed now (through the
+    // planner, so a real wall holds them again with its own reset time).
+    if (first) {
+      let held = false;
+      try { held = this.agyHeld().list().some((r) => r.messages.length > 0); } catch { held = false; } // @silent-fallback-ok — the monitor tick replays due rows
+      if (held) void this.onAgyWallLifted().catch(() => undefined);
+    }
+  }
+
+  /** Wire the person-facing notice channel for agy sessions (D8/D13/D15). */
+  setAgyUserNotifier(fn: (target: AgyConversationTarget, text: string, dedupeKey: string) => void): void {
+    this.agyUserNotifier = fn;
+  }
+
+  /** Wire the lost-resume continuation injection (D13). */
+  setAgyResumeLostHandler(fn: (info: { tmuxSession: string; telegramTopicId?: number; slackChannelId?: string; slackThreadTs?: string; conversationId: string }) => void): void {
+    this.agyResumeLostHandler = fn;
+  }
+
+  /** Wire the self-heal sign-in for an agy work home with no login (D1). */
+  setAgyWorkHomeSignInHandler(fn: (accountId: string | null, workHome: string) => void): void {
+    this.agyWorkHomeSignInHandler = fn;
+  }
+
+  /** Wire the owner-principal lookup for Antigravity pool accounts (D13). */
+  setAgyAccountPrincipalResolver(fn: (accountId: string | null) => string | null): void {
+    this.agyAccountPrincipalResolver = fn;
+  }
+
+  /** Wire the withdrawn-model check (D15, spawn-time half). */
+  setAgyModelWithdrawnCheck(fn: (model: string) => boolean | null): void {
+    this.agyModelWithdrawnCheck = fn;
+  }
+
+  /**
+   * D73: a WORK home's own logs, implicit blobs, history and unreferenced conversations
+   * are kept 7 days under a 200 MB ceiling; conversations any topic still references are
+   * never removed. Called when an agy session or job ends. Never throws.
+   */
+  private pruneAgyWorkHome(home: string): void {
+    try {
+      pruneAgyToolsHome(home, { keepConversationIds: this.agyTopics().referencedConversationIds() });
+    } catch {
+      // @silent-fallback-ok — housekeeping; the next run end retries.
+    }
+  }
+
+  /** Once per pin + model id, across restarts (agyCapacityWait.agyNoticeOnce). */
+  private agyNoticeOnce(key: string): boolean {
+    return agyNoticeOnce(path.join(this.agyStateDir(), 'state', 'agy-notices-once.json'), key);
+  }
+
+  /** Send one plain notice to a conversation, at most once per dedupe key. Never throws. */
+  private sendAgyNotice(target: AgyConversationTarget, text: string, dedupeKey: string): boolean {
+    const now = Date.now();
+    for (const [k, at] of this.agyNoticesSent) if (now - at > 24 * 3_600_000) this.agyNoticesSent.delete(k);
+    if (this.agyNoticesSent.has(dedupeKey)) return false;
+    this.agyNoticesSent.set(dedupeKey, now);
+    if (!this.agyUserNotifier) {
+      console.warn(`[SessionManager] agy notice (no notifier wired) [${dedupeKey}]: ${text}`);
+      return false;
+    }
+    try {
+      this.agyUserNotifier(target, text, dedupeKey);
+      return true;
+    } catch (err) {
+      // @silent-fallback-ok — a notice that cannot be sent is logged; the session path is unaffected.
+      console.warn(`[SessionManager] agy notice failed [${dedupeKey}]: ${err instanceof Error ? err.message : String(err)}`);
+      return false;
+    }
+  }
+
+  /**
+   * Make an agy WORK home carry exactly Instar's MCP servers (D1): threadline +
+   * playwright from the agent's own .mcp.json (the same set Claude sessions get),
+   * the per-agent threadline override winning. Idempotent. A write failure is
+   * logged and reported (config drift is the admission gate's to refuse, D11).
+   */
+  private ensureAgyWorkHomeMcp(workHome: string): void {
+    try {
+      // P14: hash the source (.mcp.json + override) first; parse and write only when it
+      // or the home's file changed since this process last wrote it.
+      const r = ensureAgyWorkHomeMcpCurrent(workHome, {
+        projectDir: this.config.projectDir,
+        ...(this.config.codexThreadlineMcp ? { threadlineOverride: this.config.codexThreadlineMcp } : {}),
+      });
+      if (r.state === 'written') console.log(`[SessionManager] agy work home ${workHome}: Instar MCP servers written (${Object.keys(r.servers ?? {}).join(', ') || 'none found'})`);
+    } catch (err) {
+      // @silent-fallback-ok — reported to DegradationReporter; the session still runs (without Instar's tools until the next write).
+      DegradationReporter.getInstance().report({
+        feature: 'SessionManager.agyWorkHomeMcp',
+        primary: 'Write Instar\'s MCP servers into the Antigravity work home',
+        fallback: 'The Antigravity session runs without Instar\'s tools',
+        reason: `Why: ${err instanceof Error ? err.message : String(err)}`,
+        impact: 'Threadline and browser tools are missing in that Antigravity session until the next spawn rewrites the file',
+      });
+    }
+  }
+
+  /**
+   * D34: logs of agy runs this manager knows are running (topic sessions in state as
+   * running, live job runs) — protected from retention even after a server restart
+   * emptied the in-process live registry.
+   */
+  private liveAgyRunLogs(): Set<string> {
+    const out = new Set<string>();
+    try {
+      const running = new Set(this.state.listSessions({ status: 'running' }).map((r) => r.tmuxSession));
+      if (this.agyTopicStore) {
+        for (const name of running) {
+          const key = this.agyTopicStore.keyForSession(name);
+          const log = key ? this.agyTopicStore.get(key)?.logFile : undefined;
+          if (log) out.add(log);
+        }
+      }
+      for (const run of this.agyJobRuns.values()) if (run.logFile) out.add(run.logFile);
+    } catch {
+      // @silent-fallback-ok — the in-process live registry still protects this process's runs.
+    }
+    return out;
+  }
+
+  /** A job's run log in the slot's run-logs folder (D12); undefined ⇒ the builder's scratch-dir fallback. */
+  private agyJobRunLog(workHome: string, jobName: string): string | undefined {
+    try {
+      return createAgyRunLog(workHome, 'job', jobName, Date.now());
+    } catch (err) {
+      // @silent-fallback-ok — the log then lives in the job's private scratch dir; logged.
+      console.warn(`[SessionManager] agy job run-logs folder for ${workHome}: ${err instanceof Error ? err.message : String(err)}`);
+      return undefined;
+    }
+  }
+
+  /**
+   * Who a conversation belongs to, for the T3 owner-work gate (requests-C §5). Wired by
+   * the server from the team/binding records (admission.agyConversationPrincipal).
+   * Unwired ⇒ 'unknown' (the gate refuses a conversation it cannot attribute).
+   */
+  private agyConversationPrincipalResolver?: (target: AgyConversationTarget) => 'owner' | 'member' | 'unknown';
+  setAgyConversationPrincipalResolver(fn: (target: AgyConversationTarget) => 'owner' | 'member' | 'unknown'): void {
+    this.agyConversationPrincipalResolver = fn;
+  }
+
+  /**
+   * The work origin an interactive agy spawn hands the spawn gates (T3):
+   *  - a server-confirmed owner topic session started by an inbound OWNER message (D47)
+   *    is the owner's conversation, confirmed live by this server;
+   *  - another conversation spawn asks the principal resolver, and counts as live-confirmed
+   *    only when the server itself spawns it for that conversation (never a self-reported id);
+   *  - a spawn with no conversation surface is agent work (`job`).
+   */
+  private agyHeldStore?: AgyHeldMessageStore;
+  private agyHeldReplaying = false;
+  private agyHeldLastTickMs = 0;
+  /** P23: replays within this lease holder start a few seconds apart (not all at once). */
+  private agyReplayStaggerMs = AGY_REPLAY_STAGGER_MS;
+  /** P23: set the replay stagger (tests use a small value; 0 disables). */
+  setAgyReplayStaggerMs(ms: number): void {
+    this.agyReplayStaggerMs = Number.isFinite(ms) && ms >= 0 ? ms : AGY_REPLAY_STAGGER_MS;
+  }
+  private agyHeld(): AgyHeldMessageStore {
+    if (!this.agyHeldStore) this.agyHeldStore = new AgyHeldMessageStore(path.join(this.agyStateDir(), 'state', 'agy-held-messages.json'));
+    return this.agyHeldStore;
+  }
+
+  /** Conversations held through an Antigravity wall (D92), for diagnostics and tests. */
+  agyHeldConversations(): ReturnType<AgyHeldMessageStore['list']> {
+    return this.agyHeld().list();
+  }
+
+  /**
+   * D92: an Antigravity wall lifted (its reset time passed, an early lift was read, or a
+   * peer pushed a wall-lift). Replays every held conversation's kept messages through the
+   * ordinary spawn path, oldest conversation first. A conversation still walled is held
+   * again by that path (same notice key, so no repeat notice). Resolves to the number of
+   * conversations that started. Never throws.
+   */
+  /* @self-action-controller: agy-held-conversation-replay */
+  async onAgyWallLifted(opts: { fromTick?: boolean } = {}): Promise<number> {
+    // Blocker 3: a real lift is recorded on every held row FIRST, so a row its backoff holds
+    // back now stays due for the minute tick (the backoff delays a replay, never drops it).
+    if (!opts.fromTick) {
+      try { this.agyHeld().noteLift(); } catch (err) { this.reportAgyReplayUnrecorded('(the wall-lift record for every held conversation)', err); }
+    }
+    if (this.agyHeldReplaying) return 0;
+    this.agyHeldReplaying = true;
+    let started = 0;
+    let attempted = 0;
+    try {
+      // D106: lifeline and owner conversations first, oldest first; one session per
+      // conversation takes ALL its held messages, through the ordinary admission path.
+      for (const row of this.agyHeld().replayOrder()) {
+        if (row.messages.length === 0) continue;
+        // Only the conversation's lease holder replays it (another machine may hold a copy).
+        let leaseHere = true;
+        try { leaseHere = this.agyConversationLeaseCheck?.(row.target) ?? true; } catch { /* @silent-fallback-ok — unknown lease: not here */ leaseHere = false; }
+        if (!leaseHere) continue;
+        // A replay already running for this conversation is not started twice.
+        if (row.replaySession && this.isSessionAlive(row.replaySession)) continue;
+        // Self-action brake: one conversation is replayed at most every 1, 2, 4 … 30 minutes.
+        const why = agyHeldReplayDecision(row, Date.now(), this.agyFreshRoomAt(row.defaultModel ?? null));
+        if (why === 'wait') continue;
+        // P23: a few seconds between replays on this machine, so a lift does not start every
+        // held conversation in one burst (each spawn re-checks admission with the last one counted).
+        if (attempted > 0 && this.agyReplayStaggerMs > 0) await new Promise<void>((r) => setTimeout(r, this.agyReplayStaggerMs));
+        // Persist-then-emit: the try is recorded durably BEFORE the spawn. A missing row or a
+        // failed write means no spawn (the backoff can only hold if the try is on disk).
+        let recorded = false;
+        try { recorded = this.agyHeld().noteReplayAttempt(row.key, Date.now(), { freshSkip: why === 'fresh-room' }); } catch (err) { this.reportAgyReplayUnrecorded(row.key, err); continue; }
+        if (!recorded) continue;
+        attempted++;
+        try {
+          const { appConversationKey: replayApp, ...surface } = row.target;
+          const tmux = await this.spawnInteractiveSession(row.messages.join('\n\n'), row.name || undefined, {
+            ...surface,
+            agyReplay: true,
+            ...(row.ownerInbound ? { agyOwnerInbound: true } : {}),
+            ...(row.defaultModel ? { defaultModel: row.defaultModel } : {}),
+            ...(row.memoryPlaceKey ? { memoryPlaceKey: row.memoryPlaceKey } : replayApp ? { memoryPlaceKey: `app:${replayApp}` } : {}),
+            ...(row.bootstrapConversationIds?.length ? { bootstrapConversationIds: row.bootstrapConversationIds } : {}),
+          });
+          // Kept until the conversation is ANSWERED (noteAgyConversationAnswered), never deleted on replay.
+          this.agyHeld().markReplaying(row.key, tmux);
+          // Wave 3: an app conversation's later messages go to this session (its channel binding).
+          if (replayApp) {
+            try { this.agyAppReplayBinder?.(replayApp, tmux); } catch { /* @silent-fallback-ok — the next app message rebinds by spawning or injecting */ }
+          }
+          started++;
+        } catch (err) {
+          if (err instanceof AgyCapacityWaitError) continue; // re-walled: the entry stays held as it was
+          console.warn(`[SessionManager] replaying a conversation held through the Antigravity wall failed (kept for the next lift): ${err instanceof Error ? err.message : String(err)}`);
+        }
+      }
+    } finally {
+      this.agyHeldReplaying = false;
+    }
+    return started;
+  }
+
+  /**
+   * D106: the conversation was answered (the server calls this when a reply to that topic
+   * or Slack thread is delivered). Only now are its held messages deleted.
+   */
+  noteAgyConversationAnswered(target: AgyConversationTarget): boolean {
+    const key = agyTopicKey(target);
+    if (!key) return false;
+    try { return this.agyHeld().answered(key); } catch { /* @silent-fallback-ok — kept; answered again later */ return false; }
+  }
+
+  /**
+   * Wave 3: bind a replayed app conversation's session to its app channel (the app dispatch's
+   * `channels.register`), so its next message is injected there rather than starting another.
+   */
+  private agyAppReplayBinder?: (appConversationKey: string, tmuxSession: string) => void;
+  setAgyAppReplayBinder(fn: (appConversationKey: string, tmuxSession: string) => void): void {
+    this.agyAppReplayBinder = fn;
+  }
+
+  /** Conversations whose replay-try write failure was already reported (one report each). */
+  private readonly agyReplayUnrecordedReported = new Set<string>();
+  private reportAgyReplayUnrecorded(key: string, err: unknown): void {
+    if (this.agyReplayUnrecordedReported.has(key)) return;
+    this.agyReplayUnrecordedReported.add(key);
+    try {
+      DegradationReporter.getInstance().report({
+        feature: 'antigravity.held-replay-unrecorded',
+        primary: 'A conversation held through an Antigravity wall is retried once the wall lifts',
+        fallback: 'its held messages stay held and are not retried',
+        reason: `could not save the retry record for held conversation ${key}: ${err instanceof Error ? err.message : String(err)}`,
+        impact: 'Held replies for this conversation cannot be retried until the agent\'s state folder is writable again. The messages are kept, not lost.',
+      });
+    } catch { /* @silent-fallback-ok — reporting is best-effort; the row stays held */ }
+  }
+
+  /**
+   * The newest fresh Antigravity reading that shows room for the conversation's model group
+   * (its measuredAt), or null — a genuine lift lets a held conversation skip its replay
+   * backoff (agyHeldReplayDecision). Server-wired.
+   */
+  private agyFreshRoomReading?: (model: string | null) => number | null;
+  setAgyFreshRoomReading(fn: (model: string | null) => number | null): void { this.agyFreshRoomReading = fn; }
+  private agyFreshRoomAt(model: string | null): number | null {
+    try { return this.agyFreshRoomReading?.(model) ?? null; } catch { return null; /* @silent-fallback-ok — no proof of a lift: the backoff stands */ }
+  }
+
+  /** D106: is this machine the conversation's lease holder? Unwired (single machine) ⇒ yes. */
+  private agyConversationLeaseCheck?: (target: AgyConversationTarget) => boolean;
+  setAgyConversationLeaseCheck(fn: (target: AgyConversationTarget) => boolean): void {
+    this.agyConversationLeaseCheck = fn;
+  }
+
+  /** Monitor tick (at most once a minute): a held conversation whose reset time passed is replayed. */
+  private maybeReplayAgyHeld(nowMs: number): void {
+    if (nowMs - this.agyHeldLastTickMs < 60_000) return;
+    this.agyHeldLastTickMs = nowMs;
+    let due = false;
+    try {
+      due = this.agyHeld().list(nowMs).some((r) => r.messages.length > 0
+        && agyHeldReplayPending(r, nowMs, { replaySessionDead: !!r.replaySession && !this.isSessionAlive(r.replaySession) })
+        && agyHeldReplayDecision(r, nowMs, this.agyFreshRoomAt(r.defaultModel ?? null)) !== 'wait');
+    } catch { /* @silent-fallback-ok — retried next tick */ }
+    if (due) void this.onAgyWallLifted({ fromTick: true });
+  }
+
+  /** D93: the lifeline topic id (wired by the server); null/unwired ⇒ no topic is the lifeline. */
+  private agyLifelineTopicResolver?: () => number | null;
+  setAgyLifelineTopicResolver(fn: () => number | null): void {
+    this.agyLifelineTopicResolver = fn;
+  }
+
+  /** D111: the one-tap engine-setup offer line for the capacity-wait notice (server-wired). */
+  private agyEngineOffer: ((retryAtMs: number | null) => string | null) | null = null;
+  setAgyEngineOffer(fn: ((retryAtMs: number | null) => string | null) | null): void { this.agyEngineOffer = fn; }
+
+  /**
+   * D108/D119 (requests-C §13–14): stop an Antigravity session for an AI-credit reason.
+   * 'now' kills the pane at once; 'next-turn-boundary' lets the current turn finish (the
+   * pane stops showing active work), then stops it, bounded by `maxWaitMs`. The
+   * conversation's messages are not dropped or moved to another engine: the account's
+   * slot is closed by the spawn gate, so the next message re-places on another usable
+   * account or waits in the held-message store until the account is usable.
+   */
+  stopAgySessionForCredits(sessionId: string, when: 'now' | 'next-turn-boundary', detail: string, opts: { pollMs?: number; maxWaitMs?: number } = {}): Promise<boolean> {
+    const session = this.state.getSession(sessionId);
+    if (!session) return Promise.resolve(false);
+    const stop = (): boolean => {
+      console.warn(`[SessionManager] antigravity session "${session.tmuxSession}" stopped (${when}): ${detail}`);
+      try { return this.killSession(sessionId); } catch (err) {
+        console.warn(`[SessionManager] could not stop "${session.tmuxSession}": ${err instanceof Error ? err.message : String(err)}`);
+        return false;
+      }
+    };
+    if (when === 'now') return Promise.resolve(stop());
+    const pollMs = Math.max(1_000, opts.pollMs ?? 15_000);
+    const deadline = Date.now() + (opts.maxWaitMs ?? 30 * 60_000);
+    return new Promise<boolean>((resolve) => {
+      const check = () => {
+        const live = this.state.getSession(sessionId);
+        if (!live) { resolve(false); return; }
+        let working = false;
+        try { working = this.isSessionActivelyWorking(live.tmuxSession); } catch { working = false; } // @silent-fallback-ok — an unreadable pane counts as at a boundary
+        if (!working || Date.now() >= deadline) { resolve(stop()); return; }
+        const t = setTimeout(check, pollMs);
+        t.unref?.();
+      };
+      check();
+    });
+  }
+
+  /**
+   * P9 (round 9): an agent whose only engine was Antigravity and that turned it off with no
+   * other engine on refuses new work with a plain message, never silently starting a default
+   * engine. The server installs agyTurnOffGate (frameworkPinHold.ts); null = no refusal.
+   */
+  private agyTurnOffCheck: (() => { refuse: true; message: string } | { refuse: false }) | null = null;
+  setAgyTurnOffCheck(fn: (() => { refuse: true; message: string } | { refuse: false }) | null): void {
+    this.agyTurnOffCheck = fn;
+  }
+  private assertAgyNotTurnedOff(): void {
+    let v: { refuse: true; message: string } | { refuse: false } = { refuse: false };
+    try { v = this.agyTurnOffCheck?.() ?? { refuse: false }; } catch { v = { refuse: false }; } // @silent-fallback-ok — an unreadable marker never blocks work
+    if (v.refuse) throw new Error(v.message);
+  }
+  private isAgyLifelineTopic(topicId: number | undefined): boolean {
+    if (typeof topicId !== 'number') return false;
+    try {
+      const id = this.agyLifelineTopicResolver?.() ?? null;
+      return id !== null && id === topicId;
+    } catch {
+      // @silent-fallback-ok — an unreadable lifeline id: the ordinary lane rules apply.
+      return false;
+    }
+  }
+
+  private agyWorkOriginForSpawn(options?: { telegramTopicId?: number; slackChannelId?: string; slackThreadTs?: string; memoryPlaceKey?: string; agyOwnerInbound?: boolean }): AgyWorkOrigin {
+    const surface = agyConversationTargetOf(options);
+    // Wave 3: an app conversation is an owner conversation only when the server confirmed the
+    // owner's own device; any other app message stays job work, as before (never 'unknown').
+    if (surface.appConversationKey && typeof surface.telegramTopicId !== 'number' && !surface.slackChannelId) {
+      return options?.agyOwnerInbound === true ? { kind: 'conversation', principal: 'owner', sessionConfirmedLive: true } : { kind: 'job' };
+    }
+    const hasSurface = typeof surface.telegramTopicId === 'number' || !!surface.slackChannelId;
+    if (!hasSurface) return { kind: 'job' };
+    if (options?.agyOwnerInbound === true) return { kind: 'conversation', principal: 'owner', sessionConfirmedLive: true };
+    let principal: 'owner' | 'member' | 'unknown' = 'unknown';
+    try {
+      principal = this.agyConversationPrincipalResolver?.(agyConversationTargetOf(options)) ?? 'unknown';
+    } catch {
+      // @silent-fallback-ok — an unattributable conversation is 'unknown'; the gate refuses it (safe side).
+      principal = 'unknown';
+    }
+    return { kind: 'conversation', principal, sessionConfirmedLive: true };
+  }
+
+  /**
+   * requests-C §5: check a finished agy run's OWN log (first 64 KB) — identity against
+   * the account's recorded email, and AI-credit overflow. `discard: true` ⇒ the run's
+   * result must not be used. Never throws; an unreadable log is not a discard.
+   */
+  private agyRunLogVerdict(home: string | undefined, logFile: string | undefined, accountId: string | null): { discard: boolean; identity: string; creditOverflow: boolean } | null {
+    if (!home || !logFile) return null;
+    try {
+      let logWrittenMs: number | undefined;
+      try { logWrittenMs = fs.statSync(logFile).mtimeMs; } catch { /* @silent-fallback-ok — no log yet: nothing to check */ return null; }
+      const expectedEmail = accountId ? (this.agyAccountLookup?.(accountId)?.email ?? null) : null;
+      const r = checkAgyRunLog({ home, logText: readAgyLogHead(logFile), expectedEmail, accountId, logWrittenMs });
+      return { discard: r.discard, identity: r.identity, creditOverflow: r.creditOverflow };
+    } catch {
+      // @silent-fallback-ok — the check is a guard on top of placement; a failed read keeps the result.
+      return null;
+    }
+  }
+
+  /**
+   * An ended agy TOPIC session: run the run-log check. A discarded run's conversation is
+   * not resumed (its id is dropped from the topic record), so a run under the wrong
+   * account never continues as the topic's history.
+   */
+  private checkAgySessionRunLogAtEnd(session: Session): void {
+    if (session.framework !== ANTIGRAVITY_CLI_FRAMEWORK || !this.agyTopicStore) return;
+    const key = this.agyTopicStore.keyForSession(session.tmuxSession);
+    const entry = key ? this.agyTopicStore.get(key) : null;
+    if (!key || !entry) return;
+    const verdict = this.agyRunLogVerdict(entry.home, entry.logFile, entry.accountId);
+    if (!verdict?.discard) return;
+    this.agyTopicStore.patch(key, { conversationId: null, pendingMove: null });
+    console.warn(`[SessionManager] antigravity session "${session.tmuxSession}" ran under the wrong account or with paid credits on (identity ${verdict.identity}${verdict.creditOverflow ? ', credit overflow' : ''}) — its conversation will not be resumed.`);
+  }
+
+  /**
+   * D24: a run log showing agy inherited `useG1Credits=true` closes the account (all
+   * quota groups) and files ONE repair-queue record — agent-fixable, never Needs-you.
+   */
+  private checkAgyCreditOverflowFromLog(logText: string, accountId: string | null, where: string): void {
+    try {
+      if (!checkAgyRunCreditOverflow({ logText, accountId, nowMs: Date.now() })) return;
+      DegradationReporter.getInstance().report({
+        feature: 'SessionManager.agyCreditOverflow',
+        primary: 'Run Antigravity with AI-credit overflow off (useG1Credits:false)',
+        fallback: `Antigravity account ${accountId ?? 'default home'} is closed to new work until the setting is repaired`,
+        reason: `Why: ${AGY_CREDIT_OVERFLOW_REASON} — the run log of ${where} shows agy inherited useG1Credits=true`,
+        impact: 'New Antigravity work uses the other accounts or the capacity wait; no AI credits are spent',
+      });
+    } catch {
+      // @silent-fallback-ok — the next tick / run re-checks; a failed check never blocks the session.
+    }
+  }
+
+  /** D43: the new bytes of a live agy session's own run log since the last tick (bounded), or ''. */
+  /** D91/D116: wire the CLI /usage corroboration (absent ⇒ a log wall stays local, never published). */
+  setAgyCliCorroborator(fn: ((accountId: string | null, group: 'gemini' | 'claude-gpt', nowMs: number) => boolean) | null): void {
+    this.agyCliCorroborator = fn;
+  }
+
+  /** D91: the run's pid from the head of its run log (cached once found), or null. */
+  private agyRunPidFor(tmuxSession: string): number | null {
+    const cached = this.agyRunPids.get(tmuxSession);
+    if (cached !== undefined) return cached;
+    if (!this.agyTopicStore) return null;
+    const key = this.agyTopicStore.keyForSession(tmuxSession);
+    const logFile = key ? this.agyTopicStore.get(key)?.logFile : undefined;
+    if (!logFile) return null;
+    let fd: number | null = null;
+    try {
+      fd = fs.openSync(logFile, 'r');
+      const buf = Buffer.alloc(64 * 1024);
+      const n = fs.readSync(fd, buf, 0, buf.length, 0);
+      const pid = agyLogRunPid(buf.subarray(0, n).toString('utf8'));
+      if (pid !== null) this.agyRunPids.set(tmuxSession, pid);
+      return pid;
+    } catch {
+      return null; // @silent-fallback-ok — no log yet; the wall then stays local (unpublished)
+    } finally {
+      if (fd !== null) try { fs.closeSync(fd); } catch { /* @silent-fallback-ok — read-only fd close */ }
+    }
+  }
+
+  private readNewAgyLogText(tmuxSession: string): string {
+    if (!this.agyTopicStore) return '';
+    const key = this.agyTopicStore.keyForSession(tmuxSession);
+    const logFile = key ? this.agyTopicStore.get(key)?.logFile : undefined;
+    if (!logFile) return '';
+    let fd: number | null = null;
+    try {
+      fd = fs.openSync(logFile, 'r');
+      const size = fs.fstatSync(fd).size;
+      let from = this.agyLogOffsets.get(tmuxSession) ?? 0;
+      if (from > size) from = 0; // truncated / replaced
+      const len = Math.min(size - from, 1024 * 1024);
+      const start = size - len;
+      this.agyLogOffsets.set(tmuxSession, size);
+      if (len <= 0) return '';
+      const buf = Buffer.alloc(len);
+      fs.readSync(fd, buf, 0, len, start);
+      return buf.toString('utf8');
+    } catch {
+      // @silent-fallback-ok — no log yet (no message sent) is normal; retried next tick.
+      return '';
+    } finally {
+      if (fd !== null) try { fs.closeSync(fd); } catch { /* @silent-fallback-ok — read-only fd close */ }
+    }
+  }
+
+  /** D10: renew each live agy session's reservation hourly. Called from the monitor tick. */
+  private renewAgySessionReservations(liveSessionIds: ReadonlySet<string>, nowMs: number): void {
+    for (const [sessionId, r] of this.agySessionReservations) {
+      if (!liveSessionIds.has(sessionId)) continue;
+      if (!agyRenewalDue(r.renewedAtMs, nowMs)) continue;
+      const account = r.accountId ? this.agyAccountLookup?.(r.accountId) ?? undefined : undefined;
+      if (renewAgySessionPlacement(r.accountId, r.reservationId, nowMs, account ? { account } : {})) r.renewedAtMs = nowMs;
+    }
+  }
+
+  /** Look up a pool row by id (for re-admission on renewal, D47). Wired by the server. */
+  private agyAccountLookup?: (accountId: string) => import('./SubscriptionPool.js').SubscriptionAccount | null;
+  setAgyAccountLookup(fn: (accountId: string) => import('./SubscriptionPool.js').SubscriptionAccount | null): void {
+    this.agyAccountLookup = fn;
+  }
+
+  /**
+   * D47: the owner sent a new message to a LIVE agy topic session — re-admit it now
+   * (a renewal with the account, which re-checks the gate). A refusal keeps the
+   * session running and is booked over-reserve by the gate. Returns true when the
+   * reservation renewed. Called by the inbound owner-message path.
+   */
+  readmitAgySessionForOwnerMessage(tmuxSession: string, nowMs: number = Date.now()): boolean {
+    for (const [sessionId, r] of this.agySessionReservations) {
+      const rec = this.state.getSession(sessionId);
+      if (!rec || rec.tmuxSession !== tmuxSession) continue;
+      const account = r.accountId ? this.agyAccountLookup?.(r.accountId) ?? undefined : undefined;
+      const ok = renewAgySessionPlacement(r.accountId, r.reservationId, nowMs, account ? { account } : {});
+      if (ok) r.renewedAtMs = nowMs;
+      return ok;
+    }
+    return false;
+  }
+
+  private captureAgyConversationAtEnd(session: Session): void {
+    if (session.framework !== ANTIGRAVITY_CLI_FRAMEWORK || !this.agyTopicStore) return;
+    try {
+      captureAgyTopicConversation(this.agyTopicStore, session.tmuxSession);
+    } catch {
+      // @silent-fallback-ok — continuity is best-effort; the next respawn still tries the log.
+    }
+  }
+
+  /**
+   * D13: settle a moved conversation for a live agy session — prune the source copy
+   * once agy resumed it; on an ignored resume send the one notice and hand the
+   * session the continuation summary. Called from the monitor tick.
+   */
+  private settleAgyMoves(running: ReadonlyArray<Session>): void {
+    if (!this.agyTopicStore) return;
+    for (const s of running) {
+      if (s.framework !== ANTIGRAVITY_CLI_FRAMEWORK) continue;
+      const key = this.agyTopicStore.keyForSession(s.tmuxSession);
+      if (!key) continue;
+      const move = this.agyTopicStore.get(key)?.pendingMove;
+      if (!move) continue;
+      let outcome: ReturnType<typeof settleAgyMove>;
+      try { outcome = settleAgyMove(this.agyTopicStore, key); } catch { /* @silent-fallback-ok — retried next tick */ continue; }
+      if (outcome === 'ignored') this.agyResumeLost(s, move.conversationId);
+    }
+  }
+
+  /** One plain notice + the existing continuation injection for a lost/ignored resume (D13). */
+  private agyResumeLost(s: { tmuxSession: string; telegramTopicId?: number; slackChannelId?: string; slackThreadTs?: string }, conversationId: string): void {
+    const target = {
+      ...(typeof s.telegramTopicId === 'number' ? { telegramTopicId: s.telegramTopicId } : {}),
+      ...(s.slackChannelId ? { slackChannelId: s.slackChannelId } : {}),
+      ...(s.slackThreadTs ? { slackThreadTs: s.slackThreadTs } : {}),
+    };
+    this.sendAgyNotice(target, AGY_RESUME_LOST_NOTICE, `agy-resume-lost:${s.tmuxSession}:${conversationId}`);
+    try {
+      this.agyResumeLostHandler?.({ tmuxSession: s.tmuxSession, ...target, conversationId });
+    } catch (err) {
+      // @silent-fallback-ok — logged; the session continues from what it has.
+      console.warn(`[SessionManager] agy continuation injection failed for ${s.tmuxSession}: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  }
+
+  /** The agent state dir (`.instar`) agy continuity files live under. */
+  private agyStateDir(): string {
+    return this.config.stateDir ?? path.join(this.config.projectDir, '.instar');
+  }
+
+  private agyTopics(): AgyTopicSessionStore {
+    if (!this.agyTopicStore) this.agyTopicStore = new AgyTopicSessionStore(this.agyStateDir());
+    return this.agyTopicStore;
+  }
+
+  /**
+   * Forget a topic's agy conversation so its next spawn starts fresh (the
+   * context-wall latch / an explicit new conversation). No-op for non-agy topics.
+   */
+  forgetAgyTopicConversation(input: AgyConversationTarget): void {
+    const key = agyTopicKey(input);
+    if (key) this.agyTopics().forget(key);
+  }
+
+  /** Forget the agy conversation of the topic `sessionName` serves (a fresh refresh). */
+  forgetAgyConversationForSession(sessionName: string): boolean {
+    return this.agyTopics().forgetBySession(sessionName);
+  }
+
+  private finishAgySessionReservation(session: Session): void {
+    const r = this.agySessionReservations.get(session.id);
+    // Run-logs folder hygiene (D12): the ended session's slot keeps its newest logs only.
+    if (session.framework === ANTIGRAVITY_CLI_FRAMEWORK && this.agyTopicStore) {
+      const key = this.agyTopicStore.keyForSession(session.tmuxSession);
+      const logFile = key ? this.agyTopicStore.get(key)?.logFile : undefined;
+      if (logFile) markAgyRunLogFinished(logFile);
+      if (logFile && isAgyRunLogPath(logFile)) pruneAgyRunLogs(path.dirname(logFile), { protect: this.liveAgyRunLogs() });
+      const home = key ? this.agyTopicStore.get(key)?.home : undefined;
+      if (home) this.pruneAgyWorkHome(home);
+    }
+    if (!r) return;
+    this.agySessionReservations.delete(session.id);
+    finishAgyPlacement(antigravityQuotaGate(), r.accountId, r.reservationId, Date.now());
+  }
+
+  /** The stored agy topic record (log, home, account), for diagnostics and tests. */
+  agyTopicRecord(input: AgyConversationTarget) {
+    const key = agyTopicKey(input);
+    return key ? this.agyTopics().get(key) : null;
+  }
+
+  /**
+   * A finished agy job: classify agy's saved output. A quota wall walls the
+   * account it ran on for every Antigravity lane (the process-wide gate), so the
+   * next job, session or review fails over instead of hitting the same wall.
+   * The scratch dir (the 0600 prompt file and the output copy) is then removed.
+   */
+  private onAgyJobComplete(session: Session): void {
+    const run = this.agyJobRuns.get(session.tmuxSession);
+    if (!run) return;
+    this.agyJobRuns.delete(session.tmuxSession);
+    finishAgyPlacement(antigravityQuotaGate(), run.accountId, run.reservationId, Date.now());
+    // D24: confirm from the run's own log that AI-credit overflow stayed off.
+    if (run.logFile) this.checkAgyCreditOverflowFromLog(readAgyLogHead(run.logFile, 4 * 1024 * 1024), run.accountId, session.tmuxSession);
+    if (run.logFile) {
+      markAgyRunLogFinished(run.logFile);
+      if (isAgyRunLogPath(run.logFile)) pruneAgyRunLogs(path.dirname(run.logFile), { protect: this.liveAgyRunLogs() });
+    }
+    // requests-C §5: the run's own log decides whether its result may be used at all. A
+    // discarded run is recorded as a declared failure (JobScheduler reads it synchronously
+    // after this listener), and its output is not classified (it says nothing true about
+    // the account placement chose).
+    const verdict = this.agyRunLogVerdict(run.home, run.logFile, run.accountId);
+    if (verdict?.discard) {
+      try {
+        fs.mkdirSync(jobDeclaredFailureDir(this.vaultStateDir), { recursive: true });
+        fs.writeFileSync(jobDeclaredFailurePath(this.vaultStateDir, session.tmuxSession),
+          `Antigravity run discarded: its own log showed ${verdict.identity === 'mismatch' ? 'a different signed-in account' : 'paid AI-credit use enabled'}`);
+      } catch {
+        // @silent-fallback-ok — the repair record from checkAgyRunLog still stands; logged below.
+      }
+      console.warn(`[SessionManager] antigravity job "${session.tmuxSession}" result discarded (identity ${verdict.identity}${verdict.creditOverflow ? ', credit overflow' : ''}).`);
+    }
+    if (run.home) this.pruneAgyWorkHome(run.home);
+    try {
+      if (verdict?.discard) return;
+      const output = fs.existsSync(run.outputFile) ? fs.readFileSync(run.outputFile, 'utf8') : '';
+      const rcRaw = fs.existsSync(run.outputFile.replace(/\.out$/, '.rc'))
+        ? fs.readFileSync(run.outputFile.replace(/\.out$/, '.rc'), 'utf8').trim()
+        : '';
+      const rc = /^\d+$/.test(rcRaw) ? Number(rcRaw) : null;
+      const kind = classifyAgyJobOutput(output, rc);
+      if (kind === 'quota-exhausted') {
+        const nowMs = Date.now();
+        // Reset hint from agy's own diagnostics only (event lines carry the model's text).
+        const diagnostics = output.split(/\r?\n/).filter((l) => !l.trimStart().startsWith('{"event"')).join('\n');
+        wallAgyAccount(antigravityQuotaGate(), run.accountId, nowMs, agyWallUntilMs(diagnostics, extractAgyResultJson(output), nowMs), quotaGroupForModel(run.model));
+        console.warn(`[SessionManager] antigravity job "${session.tmuxSession}" hit the quota wall — account ${run.accountId ?? 'default home'} walled; new Antigravity work fails over until it resets.`);
+      } else if (kind) {
+        console.warn(`[SessionManager] antigravity job "${session.tmuxSession}" finished without doing its work (${kind}).`);
+      }
+    } catch (err) {
+      // @silent-fallback-ok — logged; the job's own exit status still records the run.
+      console.warn(`[SessionManager] could not classify antigravity job "${session.tmuxSession}": ${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      try {
+        SafeFsExecutor.safeRmSync(path.dirname(run.outputFile), { recursive: true, force: true, operation: 'antigravity-cli:job-scratch-cleanup' });
+      } catch {
+        // @silent-fallback-ok — a leftover scratch dir is harmless and swept with the agy-scratch- prefix.
+      }
+    }
   }
 
   setCodexAccountHomesResolver(resolver: () => string[]): void {
@@ -2389,11 +3230,12 @@ rm()  { "${shimRunner}" rm  "$@"; }
   /** The default login's first-run answers are checked once per process. */
   private defaultHomeFirstRunChecked = false;
 
-  private ensurePinnedHomeInteractiveReady(configHome: string | null, lane: string): void {
+  private ensurePinnedHomeInteractiveReady(configHome: string | null, lane: string, codeModeConsent = false): void {
     // projectDir is what makes the folder-trust acknowledgement specific to the
     // directory this session will actually launch in — without it the home can
     // read as ready and still die at "Do you trust the files in this folder?".
-    const ready = ensureClaudeFirstRunAnswered(configHome, this.config.projectDir);
+    // codeModeConsent (job-code-mode) also pre-answers Code Mode's one-time consent screen.
+    const ready = ensureClaudeFirstRunAnswered(configHome, this.config.projectDir, codeModeConsent ? { codeModeConsent: true } : undefined);
     if (ready.patched) {
       console.log(`[SessionManager] ${lane}: made ${configHome} interactive-ready (${ready.reason})`);
     } else if (ready.reason !== 'already interactive-ready') {
@@ -3732,6 +4574,47 @@ rm()  { "${shimRunner}" rm  "$@"; }
       // entries for ended sessions + per-entry TTL). The resolver's sweep is internally
       // guarded (it never throws into the monitor loop), so no outer guard is needed.
       this.permissionPromptResolver?.sweep(new Set(running.map(s => s.tmuxSession)));
+      // antigravity-cli quota walls (D43): read from each live agy session's OWN run
+      // log (new bytes since the last tick), never from pane text — a model can echo
+      // the wall string into the pane. A wall walls the account for every
+      // Antigravity lane, so the next spawn fails over instead of hitting it.
+      for (const s of running) {
+        if (s.framework !== ANTIGRAVITY_CLI_FRAMEWORK) continue;
+        try {
+          const logText = this.readNewAgyLogText(s.tmuxSession);
+          if (logText) this.checkAgyCreditOverflowFromLog(logText, s.subscriptionAccountId ?? null, s.tmuxSession);
+          // D91/D116: the wall is published to peers only when its record's pid is the run's pid
+          // AND a CLI /usage reading agrees; otherwise it walls this machine only.
+          const nowMs = Date.now();
+          let cliAgrees = false;
+          if (logText && this.agyCliCorroborator) {
+            try { cliAgrees = this.agyCliCorroborator(s.subscriptionAccountId ?? null, quotaGroupForModel(s.model ?? null), nowMs) === true; } catch { cliAgrees = false; /* @silent-fallback-ok — uncorroborated = local */ }
+          }
+          const walled = !!logText && noteAgySessionLog({
+            logText, accountId: s.subscriptionAccountId ?? null, nowMs, model: s.model ?? null,
+            runPid: this.agyRunPidFor(s.tmuxSession), cliAgrees,
+          });
+          if (!walled) this.agyWallLogged.delete(s.tmuxSession);
+          else if (!this.agyWallLogged.has(s.tmuxSession)) {
+            this.agyWallLogged.add(s.tmuxSession);
+            console.warn(`[SessionManager] ${s.tmuxSession}: agy quota wall on account ${s.subscriptionAccountId ?? 'default home'}; Antigravity lanes walled for it`);
+          }
+        } catch { /* @silent-fallback-ok — wall detection is a signal; a failed capture is retried next tick */ }
+      }
+      if (this.agyWallLogged.size > 0 || this.agyLogOffsets.size > 0) {
+        const live = new Set(running.map(r => r.tmuxSession));
+        for (const k of this.agyWallLogged) if (!live.has(k)) this.agyWallLogged.delete(k);
+        for (const k of this.agyLogOffsets.keys()) if (!live.has(k)) this.agyLogOffsets.delete(k);
+        for (const k of this.agyRunPids.keys()) if (!live.has(k)) this.agyRunPids.delete(k);
+      }
+      // D10: a live agy session's reservation is renewed hourly while its pane lives.
+      if (this.agySessionReservations.size > 0) {
+        try { this.renewAgySessionReservations(new Set(running.map(r => r.id)), Date.now()); } catch { /* @silent-fallback-ok — retried next tick */ }
+      }
+      // D13: settle conversations moved between account homes (prune source / lost-resume notice).
+      try { this.settleAgyMoves(running); } catch { /* @silent-fallback-ok — retried next tick */ }
+      // D92: replay conversations held through a wall once its reset time has passed.
+      try { this.maybeReplayAgyHeld(Date.now()); } catch { /* @silent-fallback-ok — retried next tick */ }
       // Evict startup-tail samples for sessions that are no longer running
       // (bounded map — same hygiene as the resolver sweep above).
       if (this.startupTails.size > 0) {
@@ -4242,12 +5125,23 @@ rm()  { "${shimRunner}" rm  "$@"; }
               // sits in the input buffer without being submitted. This happens when
               // the Enter key sent after the paste end sequence doesn't register.
               // Re-send Enter to unstick it. Only try once per session to avoid loops.
-              if (!this.pasteRetried.has(session.id)) {
+              // A pane mid-submit shows "[Pasted text #N]" during its post-paste wait by design;
+              // its own Enter is about to land, so this is not a stuck paste (CMT-2537).
+              if (!this.pasteRetried.has(session.id) && !this.injectionSequencer().isBusy(session.tmuxSession)
+                && !this.injectionSequencer().isClosed()) {
                 const recentForPaste = await this.captureOutputMaybeAsync(session.tmuxSession, 15);
-                if (recentForPaste && /\[Pasted text #\d+\]/.test(recentForPaste)) {
+                if (recentForPaste && /\[Pasted text #\d+\]/.test(recentForPaste)
+                  && !this.injectionSequencer().isBusy(session.tmuxSession)
+                  && !this.injectionSequencer().isClosed()) {
                   this.pasteRetried.add(session.id);
                   console.log(`[SessionManager] Session "${session.name}" has unsubmitted pasted text — resending Enter.`);
-                  await this.sendKeyMaybeAsync(session.tmuxSession, 'Enter');
+                  // Reserve the pane for the whole async send so no paste can start while the
+                  // tmux child is still outstanding (CMT-2537).
+                  const retryEnter = this.sendKeyMaybeAsync(session.tmuxSession, 'Enter');
+                  this.injectionSequencer().run(session.tmuxSession, () => ({ value: undefined, tail: retryEnter }), (err) => {
+                    console.error(`[SessionManager] Paste-retry Enter for "${session.name}" failed: ${err instanceof Error ? err.message : String(err)}`);
+                  });
+                  await retryEnter;
                   this.clearIdleClock(session); // Reset idle timer (durable too)
                   this.idleKillBackoff?.reset(session.id);
                   continue; // Skip to next session
@@ -4625,6 +5519,7 @@ rm()  { "${shimRunner}" rm  "$@"; }
   }
 
   async spawnSession(options: Parameters<SessionManager['spawnSessionInternal']>[0]): Promise<Session> {
+    this.assertAgyNotTurnedOff();
     const running = this.listRunningSessions();
     const effectiveCount = running.length + this.pendingHeadlessSpawns;
     const scheduled = Boolean(options.jobSlug && options.triggeredBy?.startsWith('scheduler:'));
@@ -4793,6 +5688,18 @@ rm()  { "${shimRunner}" rm  "$@"; }
      * drops it; the returned session's `launch` records the outcome. Absent → unchanged launch.
      */
     thinkingMode?: import('./topicProfileValidation.js').ThinkingMode;
+    /**
+     * Per-job advisor model (docs/specs/job-advisor-model.md). The headless Claude Code builder
+     * sends `--advisor <model>`; any other launch records it as `not-supported`. Absent → unchanged.
+     */
+    advisorModel?: import('./types.js').LaunchAdvisorModel;
+    /**
+     * Per-job Code Mode (docs/specs/job-code-mode.md). `on` sends a Claude Code job to the
+     * interactive job lane (Code Mode never starts under `claude -p`), pre-answers its login's
+     * one-time Code Mode consent, and adds CLAUDE_CODE_EXPERIMENTAL_CODE_MODE=1. When the lane
+     * refuses (cap or memory pressure) the job runs headless, recorded `headless-lane`.
+     */
+    codeMode?: import('./types.js').LaunchCodeMode;
   }): Promise<Session> {
     if (options.cwd !== undefined) {
       const worktreesRoot = path.resolve(this.config.projectDir, '.worktrees');
@@ -4934,8 +5841,75 @@ rm()  { "${shimRunner}" rm  "$@"; }
         }
       },
     });
-    const headlessFramework = fallbackFramework ?? requestedHeadlessFramework;
-    if (headlessFramework !== requestedHeadlessFramework) {
+    const preAgyFramework = fallbackFramework ?? requestedHeadlessFramework;
+    // antigravity-cli quota-aware placement (lane 'job'): run on an admitted pool
+    // account, or FAIL OVER to Claude/Codex when every Antigravity account is walled
+    // or below its Gemini reserve. No enabled fallback ⇒ refuse by name.
+    let agyPlacement: AgyPlacementDecision | null = null;
+    /** D109: the other group's default model a walled unpinned job was re-admitted on. */
+    let agyJobGroupSwitchModel: string | null = null;
+    // D48: a withdrawn pinned model is detected BEFORE placement, so the job is admitted
+    // against the default model's quota group, not the withdrawn model's.
+    const agyJobPinned = preAgyFramework === ANTIGRAVITY_CLI_FRAMEWORK
+      ? (options.model ?? resolveFrameworkModelDefault(ANTIGRAVITY_CLI_FRAMEWORK, this.frameworkDefaultModels()?.[ANTIGRAVITY_CLI_FRAMEWORK]) ?? null)
+      : null;
+    const agyJobWithdrawn = agyJobPinned && !AGY_TIER_WORDS.has(String(agyJobPinned).trim().toLowerCase())
+      ? resolveAgySpawnModel(String(agyJobPinned), this.agyModelWithdrawnCheck).withdrawn
+      : null;
+    const agyJobPinKey = options.model ? `job:${options.name ?? 'unnamed'}` : 'config-default';
+    // B3: with the placement resolver not wired (the boot window, or a wiring throw) an agy job
+    // never launches ungated on the default home: it is deferred like a walled job (booked
+    // missed; its catch-up policy runs it once the wiring lands).
+    if (preAgyFramework === ANTIGRAVITY_CLI_FRAMEWORK && !this.antigravityPlacementResolver) {
+      console.warn(`[SessionManager] antigravity job "${options.name}" deferred: ${AGY_GATES_NOT_READY} (the placement and spawn gates are not wired yet).`);
+      throw new AgyJobWalledError(AGY_GATES_NOT_READY, null);
+    }
+    if (preAgyFramework === ANTIGRAVITY_CLI_FRAMEWORK && this.antigravityPlacementResolver) {
+      // §2: awaited — the resolver runs the chosen-candidate identity check before launch.
+      agyPlacement = await this.antigravityPlacementResolver('job', {
+        // T3 (requests-C §5): a scheduled job is agent work, never a conversation.
+        work: { kind: 'job' },
+        model: agyJobWithdrawn ? null : (options.model ?? null),
+        ...(typeof options.maxDurationMinutes === 'number' && options.maxDurationMinutes > 0
+          ? { deadlineMs: options.maxDurationMinutes * 60_000 }
+          : {}),
+      });
+      // D109: an UNPINNED job whose model group is walled on every account tries the
+      // same engine's other model group before any cross-engine fallback.
+      if (agyPlacement.kind === 'fallback' && !options.model) {
+        const jobDefault = resolveFrameworkModelDefault(ANTIGRAVITY_CLI_FRAMEWORK, this.frameworkDefaultModels()?.[ANTIGRAVITY_CLI_FRAMEWORK]) ?? null;
+        const alt = agyOtherGroupDefaultModel(agyJobWithdrawn ? null : jobDefault, agyModelSnapshot()?.ids ?? []);
+        if (alt) {
+          const altPlacement = await this.antigravityPlacementResolver('job', {
+            work: { kind: 'job' },
+            model: alt,
+            ...(typeof options.maxDurationMinutes === 'number' && options.maxDurationMinutes > 0
+              ? { deadlineMs: options.maxDurationMinutes * 60_000 }
+              : {}),
+          });
+          if (altPlacement.kind === 'antigravity') {
+            agyPlacement = altPlacement;
+            agyJobGroupSwitchModel = alt;
+            console.warn(`[SessionManager] antigravity job "${options.name}": its model group is walled on every account — running on ${alt} (D109).`);
+          }
+        }
+      }
+      if (agyPlacement.kind === 'fallback') {
+        if (!agyPlacement.framework) {
+          // D8: no explicitly enabled fallback. Not a failure and not a capacity retry:
+          // the scheduler books the run missed and the job's catchUpPolicy decides.
+          const retryAtMs = (agyPlacement as { earliestResetMs?: number | null }).earliestResetMs ?? null;
+          throw new AgyJobWalledError(agyPlacement.reasons, retryAtMs);
+        }
+        console.warn(
+          `[SessionManager] antigravity job "${options.name}" failed over to ${agyPlacement.framework}: ${agyPlacement.reasons}`,
+        );
+      }
+    }
+    const headlessFramework = agyPlacement?.kind === 'fallback' && agyPlacement.framework
+      ? agyPlacement.framework
+      : preAgyFramework;
+    if (preAgyFramework !== requestedHeadlessFramework) {
       if (!this.closedHeadlessLaneDisclosed.has(requestedHeadlessFramework)) {
         this.closedHeadlessLaneDisclosed.add(requestedHeadlessFramework);
         console.warn(
@@ -4989,6 +5963,48 @@ rm()  { "${shimRunner}" rm  "$@"; }
       );
     }
 
+    // antigravity-cli headless jobs (antigravity-ai-pro-lane, parity scope): agy runs
+    // with HOME = this agent's signed-in home. A home with no login is refused HERE,
+    // by name — measured: agy without a login prints an OAuth URL and waits 60 s for
+    // a pasted code, which in a headless job is a silent hang, not a failure.
+    // Existence check only; the token is never read (Google terms clause 6).
+    // D1: jobs run in the slot's WORK home (`<slot>/tools`, Instar's MCP servers).
+    const agyJobHome = headlessFramework === ANTIGRAVITY_CLI_FRAMEWORK
+      ? (agyPlacement?.kind === 'antigravity' && agyPlacement.configHome
+        ? agyHomeForPurpose(agyPlacement.configHome, 'work')
+        : resolveAgyHome(this.config.projectName, 1, 'work'))
+      : null;
+    if (agyJobHome && !agyHomeIsSignedIn(agyJobHome)) {
+      if (agyPlacement?.kind === 'antigravity' && agyPlacement.accountId && agyPlacement.reservationId) {
+        antigravityQuotaGate().release(agyPlacement.accountId, agyPlacement.reservationId, Date.now());
+      }
+      // Self-heal: the agent signs this work home in (browser hand-off), never an owner ask.
+      try { this.agyWorkHomeSignInHandler?.(agyPlacement?.kind === 'antigravity' ? agyPlacement.accountId : null, agyJobHome); } catch { /* @silent-fallback-ok — the hook is a signal; the refusal stands */ }
+      const err = new Error(
+        `agy-not-signed-in: ${AGY_WORK_HOME_NOT_SIGNED_IN} — refusing an antigravity-cli headless job: the ` +
+          'Antigravity work home has no login yet. The agent is signing it in; the job can run once it has.',
+      ) as Error & { code?: string };
+      err.code = AGY_WORK_HOME_NOT_SIGNED_IN;
+      throw err;
+    }
+    if (agyJobHome) this.ensureAgyWorkHomeMcp(agyJobHome);
+    const agyJobLogFile = agyJobHome ? this.agyJobRunLog(agyJobHome, options.name) : undefined;
+    // Precision (round 10): the job's 0600 prompt file lives under the slot's 0700
+    // job-scratch folder; dirs of runs that are no longer live (SIGKILL, crash, a spawn
+    // that failed after writing the prompt) are swept here before the new one is made.
+    let agyJobScratchRoot: string | undefined;
+    if (agyJobHome) {
+      try {
+        agyJobScratchRoot = ensureAgyJobScratchRoot(agyJobHome);
+        const live = new Set([...this.agyJobRuns.values()].map((r) => path.dirname(r.outputFile)));
+        sweepAgyJobScratch(agyJobScratchRoot, live);
+      } catch (err) {
+        // @silent-fallback-ok — the scratch dir then lives in the system temp dir (still 0700/0600); logged.
+        console.warn(`[SessionManager] agy job scratch folder for ${agyJobHome}: ${err instanceof Error ? err.message : String(err)}`);
+        agyJobScratchRoot = undefined;
+      }
+    }
+
     if (options.accountPin) {
       if (headlessFramework !== options.framework
         || (headlessFramework !== 'claude-code' && headlessFramework !== 'codex-cli')) {
@@ -4999,7 +6015,31 @@ rm()  { "${shimRunner}" rm  "$@"; }
     // Match interactive spawns: an explicit model (including a tier used by
     // internal judges) wins; otherwise honor the saved default for the actual
     // launch framework, after any closed-lane fallback.
-    const requestedModel = options.model ?? this.config.frameworkDefaultModels?.[headlessFramework];
+    // An antigravity job that failed over drops its Gemini model id: the fallback
+    // framework runs its own default model instead.
+    const jobModel = agyPlacement?.kind === 'fallback' ? undefined : options.model;
+    let requestedModel = jobModel ?? (options.codexLocalProvider ? undefined : resolveFrameworkModelDefault(
+      headlessFramework, this.frameworkDefaultModels()?.[headlessFramework],
+    ));
+    // D15 (spawn-time half): a withdrawn agy model pin (the job's or the configured
+    // default) runs on agy's own default model instead; booked, never a dead run.
+    if (agyJobHome && agyJobWithdrawn) {
+      const m = { withdrawn: agyJobWithdrawn };
+      requestedModel = undefined;
+      // Booked once per pin + model id (round 7), not on every run.
+      if (this.agyNoticeOnce(agyWithdrawnNoticeKey(agyJobPinKey, m.withdrawn))) {
+        console.warn(`[SessionManager] antigravity job "${options.name}": ${agyModelWithdrawnNotice(m.withdrawn)}`);
+        DegradationReporter.getInstance().report({
+          feature: 'SessionManager.agyModelWithdrawn',
+          primary: `Run the Antigravity job on its pinned model ${m.withdrawn}`,
+          fallback: 'The job runs on Antigravity\'s default model',
+          reason: `Why: agy no longer offers ${m.withdrawn}`,
+          impact: `Job "${options.name}" uses the default model until its pin is changed`,
+        });
+      }
+    }
+    // D109: the job runs on the model it was admitted on.
+    if (agyJobHome && agyJobGroupSwitchModel) requestedModel = agyJobGroupSwitchModel;
     const launchModel = await this.resolveCodexLaunchModel(headlessFramework, requestedModel, options.codexLocalProvider);
 
 
@@ -5026,9 +6066,19 @@ rm()  { "${shimRunner}" rm  "$@"; }
     if (options.confinedTools && options.requireToolConfinement && headlessFramework !== 'claude-code') {
       throw new Error(`confined-tools-unavailable: this job's tool list cannot be applied on ${headlessFramework}, so it was not started`);
     }
-    if (await this.shouldRerouteToInteractive(headlessFramework)) {
+    // job-code-mode: a Code Mode job asks for the interactive lane itself, whatever the
+    // subscription-path mode; the same capacity/memory gate below still decides.
+    // A confined spawn starts the CLI from an emptied environment (applyClaudeConfinement), so the
+    // switch could not reach it: such a job is recorded not-supported and keeps its usual lane.
+    const codeModeWantsInteractive = interactiveLaunchRunsCodeMode(headlessFramework) && !options.confinement
+      && clampCodeMode(options.codeMode).mode === 'on';
+    const subscriptionReroute = await this.shouldRerouteToInteractive(headlessFramework);
+    if (codeModeWantsInteractive || subscriptionReroute) {
       const gate = this.evaluateRerouteGate(options.name,
-        options.jobSlug && options.triggeredBy?.startsWith('scheduler:') ? 'scheduled-job' : options.confinement ? 'confined' : 'ordinary');
+        options.jobSlug && options.triggeredBy?.startsWith('scheduler:') ? 'scheduled-job' : options.confinement ? 'confined' : 'ordinary',
+        // job-code-mode: a Code Mode job asking for the lane on its own (no subscription-path
+        // reroute in force) is not the June-15 reroute, so its refusal is reported as such.
+        codeModeWantsInteractive && !subscriptionReroute ? 'code-mode' : 'subscription-path');
       if (gate.allow) {
         return await this.spawnReroutedInteractive({
           sessionId,
@@ -5064,7 +6114,35 @@ rm()  { "${shimRunner}" rm  "$@"; }
       ...(options.codexAllowMcpTools ? { codexAllowMcpTools: true } : {}),
       ...(options.ultracode ? { ultracode: true } : {}),
       ...(options.thinkingMode !== undefined ? { thinkingMode: options.thinkingMode } : {}),
+      // Per-job advisor model (job-advisor-model): Claude Code only; others record not-supported.
+      ...(options.advisorModel !== undefined ? { advisorModel: options.advisorModel } : {}),
+      // Per-job Code Mode (job-code-mode): never starts headless; the builder records why.
+      ...(options.codeMode !== undefined ? { codeMode: options.codeMode } : {}),
+      // antigravity-cli: the signed-in home becomes the child's HOME (checked above),
+      // and the run log goes to the slot's 0700 run-logs folder (D12).
+      ...(agyJobHome && agyJobLogFile ? { agyLogFile: agyJobLogFile } : {}),
+      ...(agyJobHome && agyJobScratchRoot ? { agyScratchRoot: agyJobScratchRoot } : {}),
+      ...(agyJobHome ? { configHome: agyJobHome } : {}),
     });
+    if (agyJobHome && isAgyJobWrapperScript(headlessSpec.argv[2]) && headlessSpec.argv[3]) {
+      this.agyJobRuns.set(tmuxSession, {
+        outputFile: agyJobOutputPath(headlessSpec.argv[3]),
+        accountId: agyPlacement?.kind === 'antigravity' ? agyPlacement.accountId : null,
+        reservationId: agyPlacement?.kind === 'antigravity' ? agyPlacement.reservationId : null,
+        model: agyJobGroupSwitchModel ?? options.model ?? null,
+        ...(agyJobLogFile ? { logFile: agyJobLogFile } : {}),
+        home: agyJobHome,
+      });
+    }
+    if (agyJobHome) {
+      // HOME is the agy home for the whole job, so anything the job runs that reads
+      // `~` sees that home. Keep git's identity and give scripts the real home by name.
+      const realHome = os.homedir();
+      headlessSpec.envOverrides.INSTAR_USER_HOME = realHome;
+      if (fs.existsSync(path.join(realHome, '.gitconfig'))) {
+        headlessSpec.envOverrides.GIT_CONFIG_GLOBAL = path.join(realHome, '.gitconfig');
+      }
+    }
     const headlessLaunchCapture: { launch?: JobRunLaunch } = {};
 
     // Extra claude-code headless flags, spliced before the `-p` prompt positional
@@ -5237,7 +6315,7 @@ rm()  { "${shimRunner}" rm  "$@"; }
       // (its synchronous timing is part of the spawn contract) but still funnels
       // through withSyncOp so a drift during the blocking spawn is classed as an
       // event-loop BLOCK, not sleep.
-      withSyncOp(() => execFileSync(this.config.tmuxPath, this.captureLaunchRecord(headlessLaunchCapture, headlessBinaryPath, headlessSpec, options.thinkingMode, [
+      this.runBoundedNewSession(this.captureLaunchRecord(headlessLaunchCapture, headlessBinaryPath, headlessSpec, options.thinkingMode, [
         'new-session', '-d',
         '-s', tmuxSession,
         '-c', resolvedCwd,
@@ -5316,7 +6394,7 @@ rm()  { "${shimRunner}" rm  "$@"; }
         // After the blanking: the narrow memory-session token is the session's only credential.
         ...(options.memorySessionToken ? ['-e', `INSTAR_AUTH_TOKEN=${options.memorySessionToken}`] : []),
         ...headlessSpec.argv,
-      ]), { encoding: 'utf-8' }));
+      ], options.advisorModel, options.codeMode), tmuxSession, sessionId);
 
       // Increase tmux scrollback buffer for dashboard history support
       try {
@@ -5356,6 +6434,10 @@ rm()  { "${shimRunner}" rm  "$@"; }
       // Subscription-pool pinning: tag the session with the account it launched
       // under, so auto-swap can move it when that account hits a quota wall.
       ...(pinnedAccount ? { subscriptionAccountId: pinnedAccount.accountId } : {}),
+      // antigravity-cli: the pool account the job was placed on (Helper 4 placement).
+      ...(!pinnedAccount && agyJobHome && agyPlacement?.kind === 'antigravity' && agyPlacement.accountId
+        ? { subscriptionAccountId: agyPlacement.accountId }
+        : {}),
       // §2.10 credential provenance — derived from the SAME predicate as the env block.
       ...(headlessCredentialSource ? { credentialSource: headlessCredentialSource } : {}),
       // Positive-lane observability (june15-headless-spawn-reroute O4): always
@@ -5459,7 +6541,11 @@ rm()  { "${shimRunner}" rm  "$@"; }
     this.confinedRerouteReserve = () => { try { return active() === true; } catch { return false; } }; // @silent-fallback-ok: an unreadable switch reserves nothing (the pre-reserve behaviour)
   }
 
-  private evaluateRerouteGate(spawnName: string, kind: 'scheduled-job' | 'confined' | 'ordinary' = 'ordinary'): { allow: boolean } {
+  private evaluateRerouteGate(
+    spawnName: string,
+    kind: 'scheduled-job' | 'confined' | 'ordinary' = 'ordinary',
+    requester: 'subscription-path' | 'code-mode' = 'subscription-path',
+  ): { allow: boolean } {
     const mode = this.config.subscriptionPathMode ?? 'off';
     const reroutedCount = this.countReroutedInteractiveSessions();
     const pressure = this.currentMemoryPressure();
@@ -5474,6 +6560,20 @@ rm()  { "${shimRunner}" rm  "$@"; }
     const why = reroutedCount >= admissionCap
       ? `rerouted-session cap reached (${reroutedCount}/${admissionCap})`
       : `host memory pressure is ${pressure} (${this.memoryPressureEvidence()})`;
+    if (requester === 'code-mode') {
+      // job-code-mode: the job runs headless without Code Mode this time (its launch record says
+      // `headless-lane`). Internal only, and NOT counted toward the F6 "reroute is dead" alarm:
+      // no subscription-path reroute was in force, so there is nothing to be dead.
+      DegradationReporter.getInstance().report({
+        feature: 'SessionManager.codeModeJobLane',
+        primary: 'run a Code Mode job on the interactive job lane',
+        fallback: 'ran headless without Code Mode',
+        reason: `Interactive lane unavailable: ${why}`,
+        impact: `Job "${spawnName}" ran without Code Mode this time`,
+        internalOnly: true,
+      });
+      return { allow: false };
+    }
     if (mode === 'force') {
       // Loud refusal — force-mode has no headless fallback. Report AND throw.
       DegradationReporter.getInstance().report({
@@ -5571,6 +6671,8 @@ rm()  { "${shimRunner}" rm  "$@"; }
   }): Promise<Session> {
     const { sessionId, tmuxSession, options, binaryPath, launchModel, resolvedCwd, workTreeFencingToken, shimDir } = args;
     const lifetimeMinutes = this.config.subscriptionReroutedLifetimeMinutes ?? 45;
+    // job-code-mode: this launch switches Code Mode on, so its login's consent must be answered.
+    const codeModeOn = clampCodeMode(options.codeMode).mode === 'on' && !options.confinement;
 
     // ── Completion sentinel (spec O1, "the crux") ──
     // An interactive REPL never exits on task success, and the default
@@ -5612,6 +6714,11 @@ rm()  { "${shimRunner}" rm  "$@"; }
       // Per-job thinking mode (job-launch-intent-record §2): the interactive builder already maps
       // it; it clamps first and returns the applied/dropped record from the same branches.
       ...(options.thinkingMode !== undefined ? { thinkingMode: options.thinkingMode } : {}),
+      // Per-job advisor model (job-advisor-model) on the rerouted job lane.
+      ...(options.advisorModel !== undefined ? { advisorModel: options.advisorModel } : {}),
+      // Per-job Code Mode (job-code-mode): the interactive builder adds the env switch. Not for a
+      // confined spawn, whose emptied environment would drop it (the record backstop says so).
+      ...(options.codeMode !== undefined && !options.confinement ? { codeMode: options.codeMode } : {}),
     });
     const reroutedLaunchCapture: { launch?: JobRunLaunch } = {};
 
@@ -5670,7 +6777,14 @@ rm()  { "${shimRunner}" rm  "$@"; }
       // Census #6: pin to the account's CURRENT slot per the ledger gate, not its enrollment home.
       const pinnedHome = this.resolvePinnedSpawnHome(pinnedAccount);
       launchSpec.envOverrides.CLAUDE_CONFIG_DIR = pinnedHome;
-      this.ensurePinnedHomeInteractiveReady(pinnedHome, 'interactive-reroute pin');
+      this.ensurePinnedHomeInteractiveReady(pinnedHome, 'interactive-reroute pin', codeModeOn);
+    } else if (codeModeOn && !process.env.VITEST) {
+      // job-code-mode: the default login must carry the Code Mode consent before every such
+      // launch (not just the first), or the session waits at the consent screen. This answers a
+      // superset of the one-time first-run check below, so it also counts as that check. Skipped
+      // under vitest for the same reason as below: the default login is the operator's real home.
+      this.defaultHomeFirstRunChecked = true;
+      this.ensurePinnedHomeInteractiveReady(process.env.CLAUDE_CONFIG_DIR || null, 'default login (Code Mode)', true);
     } else if (!this.defaultHomeFirstRunChecked && !options.confinement && !process.env.VITEST) {
       // (Skipped under vitest: the default login is the operator's real home, and a
       // test's temp project dir must never land in their ~/.claude.json.)
@@ -5731,7 +6845,7 @@ rm()  { "${shimRunner}" rm  "$@"; }
       // §B: excluded from §A async conversion (spawn timing is contractual) but
       // funnels through withSyncOp so a drift during this blocking spawn reads as
       // an event-loop BLOCK, not sleep.
-      withSyncOp(() => execFileSync(this.config.tmuxPath, this.captureLaunchRecord(reroutedLaunchCapture, binaryPath, launchSpec, options.thinkingMode, [
+      this.runBoundedNewSession(this.captureLaunchRecord(reroutedLaunchCapture, binaryPath, launchSpec, options.thinkingMode, [
         'new-session', '-d',
         '-s', tmuxSession,
         '-c', resolvedCwd,
@@ -5801,7 +6915,7 @@ rm()  { "${shimRunner}" rm  "$@"; }
         // After the blanking, as on the headless lane: the memory-session token is the only credential.
         ...(options.memorySessionToken ? ['-e', `INSTAR_AUTH_TOKEN=${options.memorySessionToken}`] : []),
         ...launchSpec.argv,
-      ]), { encoding: 'utf-8' }));
+      ], options.advisorModel, options.codeMode), tmuxSession, sessionId);
 
       try {
         withSyncOp(() => execFileSync(this.config.tmuxPath, [
@@ -5842,7 +6956,10 @@ rm()  { "${shimRunner}" rm  "$@"; }
       completionPatterns: [sentinel],
       // A confined caller's own bound is its contract (the canary 10 min, a build its lease).
       // A triage session (omitAuthEnv) has its own bound too (job-cost-reduction §5.6.2: 2× expected, ≤30 min).
-      maxLifetimeMinutes: omitAuth ? (options.maxDurationMinutes ?? lifetimeMinutes) : lifetimeMinutes,
+      // job-code-mode: a Code Mode job runs here by its own choice, so it keeps at least its
+      // declared duration rather than being cut at the reroute lane's default cap.
+      maxLifetimeMinutes: omitAuth ? (options.maxDurationMinutes ?? lifetimeMinutes)
+        : codeModeOn ? Math.max(lifetimeMinutes, options.maxDurationMinutes ?? 0) : lifetimeMinutes,
       ...(confinement ? { confinedConfigHome: launchSpec.envOverrides.CLAUDE_CONFIG_DIR ?? defaultClaudeConfigHome() } : {}),
       ...this.threadlineTransportTag(reroutedThreadline),
     };
@@ -5863,7 +6980,7 @@ rm()  { "${shimRunner}" rm  "$@"; }
     // readiness (callers expect the Session back promptly; the ready-gate is
     // ~90s worst-case). Reuses the EXISTING ready-wait + inject machinery.
     const readyTimeout = options.resumeSessionId ? 120_000 : 90_000;
-    this.injectAfterReady(tmuxSession, promptWithSentinel, readyTimeout).catch((err) => {
+    this.injectAfterReady(tmuxSession, promptWithSentinel, readyTimeout, codeModeOn).catch((err) => {
       // @silent-fallback-ok — fire-and-forget error log for the background
       // ready-wait+inject (mirrors handleReadyAndInject's .catch). injectAfterReady
       // already DegradationReporter-reports a genuine delivery failure internally;
@@ -5988,12 +7105,29 @@ rm()  { "${shimRunner}" rm  "$@"; }
    * delivery is best-effort — the monitor loop's lifetime cap bounds a dead
    * REPL, and the job reruns cleanly on its next trigger).
    */
-  private async injectAfterReady(tmuxSession: string, prompt: string, readyTimeout: number): Promise<void> {
+  private async injectAfterReady(tmuxSession: string, prompt: string, readyTimeout: number, codeMode = false): Promise<void> {
     const ready = await this.waitForClaudeReadyWithRetry(tmuxSession, readyTimeout);
     if (ready) {
       await new Promise((r) => setTimeout(r, 1000));
       this.injectMessage(tmuxSession, prompt);
       return;
+    }
+    // job-code-mode: if a Code Mode launch is still at Code Mode's consent screen, the seeded
+    // consent keys did not match this Claude Code version. Name that, so the cause is not lost.
+    if (codeMode) {
+      const pane = this.captureOutput(tmuxSession, 60) ?? '';
+      if (/code mode/i.test(pane) && /(turn on|accept|caveat|enable)/i.test(pane)) {
+        DegradationReporter.getInstance().report({
+          feature: 'SessionManager.codeModeJobLane',
+          primary: 'start a Code Mode job with its login consent pre-answered',
+          fallback: 'session is waiting at the Code Mode consent screen',
+          reason: 'the seeded Code Mode consent keys did not satisfy this Claude Code version (CODE_MODE_CONSENT_FLAGS in core/jobCodeMode)',
+          impact: `Code Mode job session ${tmuxSession} did not start; it ends at its lifetime cap and the job reruns on its next trigger`,
+          internalOnly: true,
+        });
+        // Do not type the prompt into the consent screen: Enter there would answer it blindly.
+        return;
+      }
     }
     // Not ready in time. If tmux is still alive, best-effort inject anyway
     // (prompt-detection false negative). If it's gone, the spawn crashed during
@@ -7442,10 +8576,25 @@ rm()  { "${shimRunner}" rm  "$@"; }
     outcome: Partial<LaunchIntentOutcome>,
     requestedThinkingMode: unknown,
     tmuxArgs: string[],
+    requestedAdvisorModel?: unknown,
+    requestedCodeMode?: unknown,
   ): string[] {
     try {
       const applied = outcome.applied ?? [];
-      const dropped = outcome.dropped ?? [];
+      const advisorClamp = clampAdvisorModel(requestedAdvisorModel);
+      // job-advisor-model backstop: both job lanes' builders record the advisor themselves; a
+      // future launch path that never handles it still says so, so a requested advisor is never
+      // silently absent from the record.
+      const advisorHandled = [...applied, ...(outcome.dropped ?? [])].some((e) => e.feature === 'advisorModel');
+      const droppedAdv = advisorClamp.model && !advisorHandled
+        ? [...(outcome.dropped ?? []), { feature: 'advisorModel' as const, requestedValue: advisorClamp.model, reason: 'not-supported' as const }]
+        : outcome.dropped ?? [];
+      // job-code-mode backstop: a launch that never handled a requested `on` (a confined spawn)
+      // says so too.
+      const codeModeHandled = [...applied, ...droppedAdv].some((e) => e.feature === 'codeMode');
+      const dropped = clampCodeMode(requestedCodeMode).mode === 'on' && !codeModeHandled
+        ? [...droppedAdv, { feature: 'codeMode' as const, requestedValue: 'on' as const, reason: 'not-supported' as const }]
+        : droppedAdv;
       const binaryAt = tmuxArgs.indexOf(binaryPath);
       const launchArgv = binaryAt >= 0 ? tmuxArgs.slice(binaryAt) : [];
       const env = new Map<string, string>();
@@ -7471,6 +8620,9 @@ rm()  { "${shimRunner}" rm  "$@"; }
           const eq = a.value.indexOf('=');
           return eq > 0 && env.get(a.value.slice(0, eq)) === a.value.slice(eq + 1);
         }
+        // job-advisor-model: an advisor value must follow its own flag, so `--model opus` can
+        // never stand in for a missing `--advisor opus`.
+        if (a.feature === 'advisorModel') return launchArgv.some((t, i) => i > 0 && t === a.value && launchArgv[i - 1] === '--advisor');
         return launchArgv.some((t, i) => i > 0 && (t === a.value || t.endsWith(`=${JSON.stringify(a.value)}`)));
       });
       if (binaryAt < 0 || !corroborated) {
@@ -7480,7 +8632,11 @@ rm()  { "${shimRunner}" rm  "$@"; }
       const clamp = clampThinkingMode(requestedThinkingMode);
       sink.launch = boundLaunchRecord({
         cliVersion: this.cliVersionReader.cached(binaryPath),
-        requested: clamp.mode ? { thinkingMode: clamp.mode } : {},
+        requested: {
+          ...(clamp.mode ? { thinkingMode: clamp.mode } : {}),
+          ...(advisorClamp.model ? { advisorModel: advisorClamp.model } : {}),
+          ...(clampCodeMode(requestedCodeMode).mode ? { codeMode: clampCodeMode(requestedCodeMode).mode } : {}),
+        },
         applied: applied.map((a) => ({ ...a })),
         dropped: dropped.map((d) => ({ ...d })),
       });
@@ -7731,19 +8887,43 @@ rm()  { "${shimRunner}" rm  "$@"; }
 
   sendKey(tmuxSession: string, key: string): boolean {
     if (this.confinedWriteRefused(tmuxSession, `key ${key}`)) return false;
-    try {
-      withSyncOp(() =>
-        execFileSync(
-          this.config.tmuxPath,
-          ['send-keys', '-t', `=${tmuxSession}:`, key],
-          { encoding: 'utf-8', timeout: 5000 }
-        )
-      );
-      return true;
-    } catch {
-      // @silent-fallback-ok — send-key boolean return
-      return false;
-    }
+    // In turn with this pane's message submits (CMT-2537): a key pressed while a
+    // message waits for its Enter would split or merge that message. Before the
+    // waits became timers, such a key simply waited out the frozen thread; it now
+    // waits in the pane's queue instead. Other panes are never delayed.
+    return this.runPaneWrite(tmuxSession, `key ${key}`, () => {
+      try {
+        withSyncOp(() =>
+          execFileSync(
+            this.config.tmuxPath,
+            ['send-keys', '-t', `=${tmuxSession}:`, key],
+            { encoding: 'utf-8', timeout: 5000 }
+          )
+        );
+        return true;
+      } catch {
+        // @silent-fallback-ok — send-key boolean return
+        return false;
+      }
+    });
+  }
+
+  /**
+   * Run a short synchronous pane write in turn with that pane's message submits (CMT-2537).
+   * Idle pane: runs now and returns its result. Mid-submit: queued in order behind it and
+   * returns true (accepted). Full queue: returns false. Used by sendKey and by the
+   * MessageDelivery tmux operations so no writer can land between a paste and its Enter.
+   */
+  runPaneWrite(tmuxSession: string, label: string, write: () => boolean): boolean {
+    const incarnationAtAccept = this.injectionIncarnationId(tmuxSession);
+    const tmuxIdAtAccept = this.injectionSequencer().isBusy(tmuxSession) ? this.tmuxSessionIdOf(tmuxSession) : null;
+    const run = this.injectionSequencer().run(tmuxSession, (ctx) => ({
+      value: ctx.deferred && !this.paneStillCurrent(tmuxSession, incarnationAtAccept, tmuxIdAtAccept) ? false : write(),
+    }), (err) => this.reportDeferredPaneWriteFailure(tmuxSession, label, err), (ok) => {
+      if (!ok) this.reportDeferredPaneWriteFailure(tmuxSession, label, new Error('the write did not reach the pane (session ended, replaced, or send failed)'));
+    });
+    if (run.mode === 'refused') return false;
+    return run.mode === 'queued' ? true : run.value;
   }
 
   /**
@@ -7751,8 +8931,8 @@ rm()  { "${shimRunner}" rm  "$@"; }
    * WRITE, so it is NOT single-flight-coalesced (two Enter presses must each
    * fire — coalescing would silently swallow one); it still respects the
    * max-in-flight ceiling (fail CLOSED ⇒ report not-sent) and feeds (C). Used by
-   * the paste-retry path only — NOT the injection send-keys sequence (which
-   * stays synchronous because its timing IS the correctness mechanism).
+   * the paste-retry path only, which skips a pane that is mid-submit (CMT-2537);
+   * the injection sequence itself runs through the per-pane InjectionSequencer.
    */
   private async sendKeyAsync(tmuxSession: string, key: string): Promise<boolean> {
     if (this.confinedWriteRefused(tmuxSession, `key ${key}`)) return false;
@@ -8367,6 +9547,7 @@ rm()  { "${shimRunner}" rm  "$@"; }
 
   /** Spawn under the conversation's lock when it names one. See `spawnInteractiveSessionUnlocked`. */
   async spawnInteractiveSession(...args: Parameters<SessionManager['spawnInteractiveSessionUnlocked']>): Promise<string> {
+    this.assertAgyNotTurnedOff();
     const options = args[2];
     const ref = conversationRefOf({ telegramTopicId: options?.telegramTopicId, memoryPlaceKey: options?.memoryPlaceKey, memoryPlace: options?.memoryPlace });
     // `conversationLockHeld`: the caller already holds this conversation's lock (the lock is not re-entrant),
@@ -8375,7 +9556,7 @@ rm()  { "${shimRunner}" rm  "$@"; }
     return this.withConversationLock(ref, () => this.spawnInteractiveSessionUnlocked(...args));
   }
 
-  async spawnInteractiveSessionUnlocked(initialMessage?: string, name?: string, options?: { conversationLockHeld?: boolean; shapedForAudience?: string; reshapeForAudience?: (kind: string, message: string) => string; telegramTopicId?: number; slackChannelId?: string; slackThreadTs?: string; resumeSessionId?: string; framework?: IntelligenceFramework; codexLocalProvider?: 'ollama' | 'lmstudio'; defaultModel?: string;
+  async spawnInteractiveSessionUnlocked(initialMessage?: string, name?: string, options?: { conversationLockHeld?: boolean; shapedForAudience?: string; reshapeForAudience?: (kind: string, message: string) => string; telegramTopicId?: number; slackChannelId?: string; slackThreadTs?: string; resumeSessionId?: string; framework?: IntelligenceFramework; codexLocalProvider?: 'ollama' | 'lmstudio'; defaultModel?: string; /** D47: the server confirmed this is the owner's bound topic session, started/resumed by an inbound OWNER message (only then lane 'session'). */ agyOwnerInbound?: boolean; /** D106: this spawn replays held messages (a re-wall keeps them held, never re-holds). */ agyReplay?: boolean;
     /** durable-conversation-identity §7: the authenticated bootstrap
      *  conversation ids this session may open durable state on (a Slack spawn
      *  passes its minted conversation id). Falls back to [telegramTopicId]. */
@@ -8476,12 +9657,15 @@ rm()  { "${shimRunner}" rm  "$@"; }
       // instar-composed bootstrap content (F7) — mark it first-party so the
       // InputGuard doesn't flag instar's own boot template as an injection.
       if (initialMessage) {
-        this.injectMessage(tmuxSession, initialMessage, {
-          firstParty: { source: 'session-bootstrap' },
-          conversationId: options?.bootstrapConversationIds?.[0] !== undefined
-            ? String(options.bootstrapConversationIds[0])
-            : undefined,
-        });
+        const conversationId = options?.bootstrapConversationIds?.[0];
+        if (options?.awaitInitialInjection) {
+          await this.injectBootstrap(tmuxSession, initialMessage, conversationId, { wait: true });
+        } else {
+          this.injectMessage(tmuxSession, initialMessage, {
+            firstParty: { source: 'session-bootstrap' },
+            conversationId: conversationId === undefined ? undefined : String(conversationId),
+          });
+        }
       }
       return tmuxSession;
     }
@@ -8533,11 +9717,148 @@ rm()  { "${shimRunner}" rm  "$@"; }
     // which made a codex-cli-only agent spawn a Claude session every
     // time the user messaged it (the interactive path is what handles
     // Telegram/Slack messages).
-    const framework: IntelligenceFramework = resolveInteractiveFramework({
+    const requestedFramework: IntelligenceFramework = resolveInteractiveFramework({
       perCall: options?.framework,
       configFramework: this.config.framework,
       envFramework: frameworkFromEnv(),
     });
+    // antigravity-cli quota-aware placement (lane 'session'): an admitted pool
+    // account's home, or FAIL OVER to Claude/Codex when every Antigravity account
+    // is walled. An explicit caller home (an account swap / refresh) is a
+    // deliberate pin and skips placement. No enabled fallback ⇒ refuse by name.
+    let agySessionPlan: AgyInteractivePlan | null = null;
+    // D15/D48: a withdrawn model pin is detected BEFORE placement, so the session is
+    // admitted against the DEFAULT model's quota group, not the withdrawn one's.
+    let agyWithdrawnModel: string | null = null;
+    /** D90: the other group's default model this session was re-admitted on, if any. */
+    let agyGroupSwitchModel: string | null = null;
+    let agyPinKey = 'config-default';
+    if (requestedFramework === ANTIGRAVITY_CLI_FRAMEWORK) {
+      const pinned = options?.defaultModel ?? resolveFrameworkModelDefault(
+        requestedFramework, this.frameworkDefaultModels()?.[requestedFramework],
+      );
+      agyPinKey = options?.defaultModel
+        ? `topic:${agyTopicKey(agyConversationTargetOf(options)) ?? tmuxSession}`
+        : 'config-default';
+      if (pinned && !AGY_TIER_WORDS.has(pinned.trim().toLowerCase())) {
+        agyWithdrawnModel = resolveAgySpawnModel(pinned, this.agyModelWithdrawnCheck).withdrawn;
+      }
+    }
+    // B3: no planner wired yet (the boot window, or a wiring throw) ⇒ the session never launches
+    // ungated: it takes the capacity wait below (message held, one notice) with reason
+    // 'antigravity-gates-not-ready', and setAntigravitySessionPlanner replays it.
+    const agyPlannerFor = this.antigravitySessionPlanner
+      ?? ((): AgyInteractivePlan => ({ kind: 'fallback', framework: null, reasons: AGY_GATES_NOT_READY, earliestResetMs: null } as AgyInteractivePlan));
+    // Round 2: an explicit home (the account-swap / SessionRefresh path) is planned too — on
+    // THAT account only, through the spawn gates, the quota gate and a reservation — never
+    // launched on the bare home. A target the gates refuse is re-placed normally (another
+    // admitted account), else the capacity wait below holds the conversation.
+    if (requestedFramework === 'antigravity-cli') {
+      // The run's model picks the quota group the reservation draws on (the default
+      // model's group when the pin was withdrawn — D48); the deadline is the gate's
+      // session default (5 h). D47: lane 'session' (may use the reserve) only for a
+      // server-confirmed owner topic session started by an inbound owner message;
+      // every other agy spawn is lane 'job'.
+      const agyPlanModel = agyWithdrawnModel ? null : (options?.defaultModel ?? resolveFrameworkModelDefault(
+        requestedFramework, this.frameworkDefaultModels()?.[requestedFramework],
+      ) ?? null);
+      // D93: the lifeline topic is the owner session lane (may use the reserve to the wall).
+      const agyIsLifeline = this.isAgyLifelineTopic(options?.telegramTopicId);
+      // Wave 3: an app message the server confirmed came from the owner's own device is an
+      // owner conversation too (its target is the app conversation).
+      const agySurface = agyConversationTargetOf(options);
+      const agyLane: 'session' | 'job' = (options?.agyOwnerInbound === true
+        && (typeof agySurface.telegramTopicId === 'number' || !!agySurface.slackChannelId || !!agySurface.appConversationKey)) || agyIsLifeline ? 'session' : 'job';
+      const agyWork = agyIsLifeline
+        ? { kind: 'conversation' as const, principal: 'owner' as const, sessionConfirmedLive: true }
+        : this.agyWorkOriginForSpawn(options);
+      const agyNoticeTarget = agyConversationTargetOf(options);
+      const agySwapTarget = options?.configHome
+        ? { configHome: options.configHome, ...(options.subscriptionAccountId ? { accountId: options.subscriptionAccountId } : {}) }
+        : null;
+      if (agySwapTarget) {
+        const swapPlan = await agyPlannerFor({
+          bin: 'agy', cwd: options?.cwd ?? this.config.projectDir, model: agyPlanModel, lane: agyLane,
+          work: agyWork, swapTarget: agySwapTarget,
+        });
+        // The plan (admitted or not) decides the home and account from here; the bare pin is dropped.
+        options = { ...options, configHome: undefined, subscriptionAccountId: undefined };
+        if (swapPlan.kind === 'antigravity') {
+          agySessionPlan = swapPlan;
+        } else {
+          console.warn(`[SessionManager] antigravity session "${tmuxSession}": the requested account was not admitted (${swapPlan.reasons}); placing it on an admitted account instead.`);
+        }
+      }
+      if (!agySessionPlan) {
+        agySessionPlan = await agyPlannerFor({
+          bin: 'agy', cwd: options?.cwd ?? this.config.projectDir, model: agyPlanModel, lane: agyLane,
+          work: agyWork,
+        });
+      }
+      // D90: an UNPINNED session whose model group is walled on every account is re-admitted
+      // on the OTHER group's default model before the capacity wait — still Antigravity
+      // accounts only (framework-safe), with one notice. A topic pin is never overridden.
+      // D109: tried BEFORE any cross-engine fallback (Claude or Codex enabled or not).
+      if (agySessionPlan.kind === 'fallback' && !options?.defaultModel && this.antigravitySessionPlanner) {
+        const alt = agyOtherGroupDefaultModel(agyPlanModel, agyModelSnapshot()?.ids ?? []);
+        if (alt) {
+          const altPlan = await agyPlannerFor({
+            bin: 'agy', cwd: options?.cwd ?? this.config.projectDir, model: alt, lane: agyLane, work: agyWork,
+          });
+          if (altPlan.kind === 'antigravity') {
+            agySessionPlan = altPlan;
+            agyGroupSwitchModel = alt;
+            const label = agyModelSnapshot()?.labels?.[alt] ?? alt;
+            const convKey = agyTopicKey(agyNoticeTarget) ?? tmuxSession;
+            this.sendAgyNotice(agyNoticeTarget, agyGroupSwitchNotice(label), `agy-group-switch:${convKey}:${alt}`);
+            console.warn(`[SessionManager] antigravity session "${tmuxSession}": its model group is walled on every account — re-admitted on ${alt} (D90).`);
+          }
+        }
+      }
+      if (agySessionPlan.kind === 'fallback') {
+        if (!agySessionPlan.framework) {
+          // D8: no explicitly enabled, usable fallback. The conversation goes to the
+          // existing capacity wait (a SessionCapacityRefusedError — retried when room
+          // opens, never shown to the owner as an error) with ONE plain notice naming
+          // the earliest reset, deduped per conversation and wall episode.
+          const nowMs = Date.now();
+          const retryAtMs = agySessionPlan.earliestResetMs ?? null;
+          // D83: no usable fallback engine here ⇒ the notice offers (one line) to set one up.
+          let offerLine: string | null | undefined;
+          try { offerLine = this.agyEngineOffer ? this.agyEngineOffer(retryAtMs) : undefined; } catch { offerLine = undefined; } // @silent-fallback-ok — the default one-line offer
+          const notice = agyCapacityWaitNotice(retryAtMs, nowMs, undefined, { offerOtherEngine: true, ...(offerLine !== undefined ? { offerLine } : {}) });
+          const convKey = agyTopicKey(agyConversationTargetOf(options)) ?? tmuxSession;
+          this.sendAgyNotice(agyConversationTargetOf(options), notice, `agy-capacity-wait:${convKey}:${retryAtMs ?? 'unknown'}`);
+          // D92: keep the conversation's inbound message; it is replayed when the wall lifts.
+          const heldKey = agyTopicKey(agyNoticeTarget);
+          // D106: a replay that re-walls keeps the existing entry as it is (no re-hold of the joined text).
+          // A system brief (Work Board) is retried by its own controller: held, it would run twice.
+          const agySystemBrief = typeof options?.triggeredBy === 'string' && options.triggeredBy.startsWith('system:');
+          if (heldKey && !options?.agyReplay && !agySystemBrief) {
+            try {
+              this.agyHeld().hold({
+                // An unnamed spawn (the app's) keeps no name: its replay gets a fresh name, never
+                // this generated, already-prefixed one passed back through the prefixing again.
+                key: heldKey, target: agyNoticeTarget, name: name ?? '', message: initialMessage ?? '', retryAtMs,
+                ...(options?.agyOwnerInbound ? { ownerInbound: true } : {}), ...(options?.defaultModel ? { defaultModel: options.defaultModel } : {}), ...(agyIsLifeline ? { lifeline: true } : {}),
+                // Wave 3: an app conversation's replay needs its place and bind-token conversation id.
+                ...(options?.memoryPlaceKey ? { memoryPlaceKey: options.memoryPlaceKey } : {}),
+                ...(options?.bootstrapConversationIds?.length ? { bootstrapConversationIds: [...options.bootstrapConversationIds] } : {}),
+              }, nowMs);
+            } catch {
+              // @silent-fallback-ok — the caller's own capacity-wait retry still holds the message.
+            }
+          }
+          throw new AgyCapacityWaitError(agySessionPlan.reasons, retryAtMs, notice);
+        }
+        console.warn(`[SessionManager] antigravity session "${tmuxSession}" failed over to ${agySessionPlan.framework}: ${agySessionPlan.reasons}`);
+        // The topic's stored id names a conversation of another engine: never hand it to the fallback.
+        if (options?.resumeSessionId) options = { ...options, resumeSessionId: undefined };
+      }
+    }
+    const framework: IntelligenceFramework = agySessionPlan?.kind === 'fallback' && agySessionPlan.framework
+      ? agySessionPlan.framework
+      : requestedFramework;
 
     // Memory privacy: decide the audience before anything else, and drop a resume
     // whose transcript was read by a different audience.
@@ -8571,7 +9892,27 @@ rm()  { "${shimRunner}" rm  "$@"; }
     // Per-call defaultModel override (used by /local-model to set Codex's
     // local model id) wins over config defaults. Config defaults survive
     // for cloud-Codex topics that haven't been customized.
-    const defaultModel = options?.defaultModel ?? this.config.frameworkDefaultModels?.[framework];
+    let defaultModel = options?.defaultModel ?? (options?.codexLocalProvider ? undefined : resolveFrameworkModelDefault(
+      framework, this.frameworkDefaultModels()?.[framework],
+    ));
+    // D15 (spawn-time half): an agy model pin withdrawn since it was set runs on agy's
+    // default model, with one plain notice (once per pin + model id) and a booked reason.
+    if (framework === 'antigravity-cli' && agyWithdrawnModel) {
+      const m = { withdrawn: agyWithdrawnModel };
+      defaultModel = undefined;
+      if (this.agyNoticeOnce(agyWithdrawnNoticeKey(agyPinKey, m.withdrawn))) {
+        DegradationReporter.getInstance().report({
+          feature: 'SessionManager.agyModelWithdrawn',
+          primary: `Run the Antigravity conversation on its pinned model ${m.withdrawn}`,
+          fallback: 'The conversation runs on Antigravity\'s default model',
+          reason: `Why: agy no longer offers ${m.withdrawn}`,
+          impact: 'Answers come from the default model until the pin is changed',
+        });
+        this.sendAgyNotice(agyConversationTargetOf(options), agyModelWithdrawnNotice(m.withdrawn), agyWithdrawnNoticeKey(agyPinKey, m.withdrawn));
+      }
+    }
+    // D90: the session runs on the model it was admitted on.
+    if (framework === 'antigravity-cli' && agyGroupSwitchModel) defaultModel = agyGroupSwitchModel;
     // Codex rate-limit model-swap (see resolveCodexLaunchModel) — applies to the
     // interactive (user-facing) codex session too, not just headless spawns.
     const launchDefaultModel = await this.resolveCodexLaunchModel(framework, defaultModel, options?.codexLocalProvider);
@@ -8589,6 +9930,15 @@ rm()  { "${shimRunner}" rm  "$@"; }
     //     Local models keep their local provider and do not select a paid login.
     //   • No-op unless the resolver is wired (pinSessionsToPool) and returns an
     //     account → default-login behavior is exactly unchanged when off.
+    // Framework match: a caller-supplied account (SessionRefresh, an account swap or a stale-login
+    // refresh) from ANOTHER framework is dropped, and placement re-selects for this session's own
+    // framework, as if no account had been passed. The session still starts; it never launches a
+    // Codex pane under a Claude account (or the reverse).
+    const accountMismatch = this.explicitAccountFrameworkMismatch(framework, options?.subscriptionAccountId, options?.configHome);
+    if (accountMismatch && options) {
+      console.warn(`[SessionManager] ${tmuxSession}: dropped a caller-supplied account for a ${framework} session (${accountMismatch}); re-selecting placement for ${framework}`);
+      options = { ...options, configHome: undefined, subscriptionAccountId: undefined };
+    }
     const explicitConfigHome = options?.configHome;
     if (framework === CODEX_CLI_FRAMEWORK && options?.subscriptionAccountId && !explicitConfigHome) {
       throw new Error('A Codex account pin requires its config home; refusing a tag without a matching launch home.');
@@ -8708,6 +10058,80 @@ rm()  { "${shimRunner}" rm  "$@"; }
         });
       }
     }
+    // antigravity-cli: HOME = the placed account's home (else the explicit swap
+    // home, else the agent's default home), refused by name when it has no login
+    // (agy would sit on an OAuth URL). Continuity per topic: the prior spawn's log
+    // names the conversation; when the home changed (account move) its .db is
+    // copied into the new home first, then `--conversation=<id>` resumes it. A
+    // conversation that cannot be placed launches fresh and is disclosed.
+    let agyHome: string | undefined;
+    let agyAccountId: string | null = null;
+    let agyLogFile: string | undefined;
+    let agyTopicKeyForSpawn: string | null = null;
+    if (framework === 'antigravity-cli') {
+      // D1: sessions run in the slot's WORK home (`<slot>/tools`, Instar's MCP servers).
+      // An explicit swap home is a pool row's configHome (the slot folder, or an older
+      // row's toolless home) and maps to the same slot's work home.
+      agyHome = (effectiveConfigHome ? agyHomeForPurpose(effectiveConfigHome, 'work') : undefined)
+        ?? (agySessionPlan?.kind === 'antigravity' ? agySessionPlan.home : undefined)
+        ?? resolveAgyHome(this.config.projectName, 1, 'work');
+      agyAccountId = effectiveAccountId
+        ?? (agySessionPlan?.kind === 'antigravity' ? agySessionPlan.accountId : null);
+      if (!agyHomeIsSignedIn(agyHome)) {
+        if (agySessionPlan?.kind === 'antigravity') {
+          releaseAgySessionPlacement(antigravityQuotaGate(), agySessionPlan.accountId, agySessionPlan.reservationId, Date.now());
+        }
+        // Self-heal: the agent signs this work home in (browser hand-off), never an owner ask.
+        try { this.agyWorkHomeSignInHandler?.(agyAccountId, agyHome); } catch { /* @silent-fallback-ok — the hook is a signal; the refusal stands */ }
+        const err = new Error(
+          `agy-not-signed-in: ${AGY_WORK_HOME_NOT_SIGNED_IN} — refusing an antigravity-cli conversation: the Antigravity ` +
+            'work home it would run under has no login yet. The agent is signing it in; the conversation can start once it has.',
+        ) as Error & { code?: string };
+        err.code = AGY_WORK_HOME_NOT_SIGNED_IN;
+        throw err;
+      }
+      this.ensureAgyWorkHomeMcp(agyHome);
+      agyTopicKeyForSpawn = agyTopicKey(agyConversationTargetOf(options));
+      // D13: a move between homes copies only after the prior pane's agy exited, and only
+      // between accounts of the same owner principal.
+      const resumePlan = await planAgyTopicResumeAsync({
+        store: this.agyTopics(),
+        key: agyTopicKeyForSpawn,
+        home: agyHome,
+        stateDir: this.agyStateDir(),
+        tmuxSession,
+        nowMs: Date.now(),
+        toAccountId: agyAccountId,
+        ...(this.agyAccountPrincipalResolver ? { principalOf: this.agyAccountPrincipalResolver } : {}),
+        // The tmux session existing at all counts as alive (isSessionAlive looks for a Claude process).
+        isSessionAlive: (name: string) => this.tmuxSessionExists(name),
+      });
+      agyLogFile = resumePlan.logFile;
+      console.log(`[SessionManager] agy continuity for "${tmuxSession}": ${resumePlan.conversationId ? `resume ${resumePlan.conversationId} (${resumePlan.placement})` : resumePlan.lostConversationId ? `fresh — conversation ${resumePlan.lostConversationId} ${resumePlan.placement}` : 'fresh'} (home=${agyHome})`);
+      options = { ...options, resumeSessionId: resumePlan.conversationId };
+      if (resumePlan.lostConversationId) {
+        resumeReopenFailed = true;
+        // D13: one plain notice to the person; the in-band note + the respawn's
+        // continuation summary (initial message) carry the context into the session.
+        this.sendAgyNotice(agyConversationTargetOf(options), AGY_RESUME_LOST_NOTICE, `agy-resume-lost:${agyTopicKeyForSpawn ?? tmuxSession}:${resumePlan.lostConversationId}`);
+        DegradationReporter.getInstance().report({
+          feature: 'SessionManager.agyResumePlacement',
+          primary: 'Resume the topic\'s Antigravity conversation in the home the session launches under',
+          fallback: 'The session launched without its earlier conversation',
+          reason: `Why: agy conversation placement outcome ${resumePlan.placement}`,
+          impact: 'The session starts from recent topic messages instead of the full conversation',
+        });
+      }
+      recordAgyTopicSpawn(this.agyTopics(), agyTopicKeyForSpawn, {
+        logFile: agyLogFile,
+        home: agyHome,
+        accountId: agyAccountId,
+        sessionName: tmuxSession,
+        conversationId: resumePlan.conversationId ?? null,
+        panePid: null,
+        pendingMove: resumePlan.movedFrom ?? null,
+      }, Date.now());
+    }
     if (resumeReopenFailed && effectiveInitialMessage) {
       effectiveInitialMessage = `${RESUME_REOPEN_FAILED_NOTE}\n\n${effectiveInitialMessage}`;
     }
@@ -8725,7 +10149,10 @@ rm()  { "${shimRunner}" rm  "$@"; }
       // Subscription & Auth Standard P1.3: per-account config home → CLAUDE_CONFIG_DIR
       // (claude-code) or CODEX_HOME (codex-cli) for the launched session.
       // effectiveConfigHome = explicit caller home, else the resolver-pinned one.
-      ...(effectiveConfigHome ? { configHome: effectiveConfigHome } : {}),
+      // antigravity-cli: the placed agy home (HOME), its launch folder (trusted
+      // via --settings) and the per-spawn run log the conversation id is read from.
+      ...(agyHome ? { configHome: agyHome, cwd: options?.cwd ?? this.config.projectDir } : effectiveConfigHome ? { configHome: effectiveConfigHome } : {}),
+      ...(agyLogFile ? { agyLogFile } : {}),
       // Per-agent codex threadline MCP override (ignored by non-codex builders).
       ...(this.config.codexThreadlineMcp ? { codexThreadlineMcp: this.config.codexThreadlineMcp } : {}),
       ...(interactiveThreadline.transport === 'http' && interactiveThreadline.codexArgs
@@ -8909,9 +10336,23 @@ rm()  { "${shimRunner}" rm  "$@"; }
         console.log(`[SessionManager] Spawning interactive session "${tmuxSession}" (framework: ${framework})`);
       }
 
-      withSyncOp(() => execFileSync(this.config.tmuxPath, tmuxArgs, { encoding: 'utf-8' }));
+      this.runBoundedNewSession(tmuxArgs, tmuxSession, interactiveSessionId);
       interactiveTmuxCreated = true;
       this.retainFailedExitStatus(tmuxSession);
+      // The agy session is live: its reservation is finished when it ends.
+      if (agySessionPlan?.kind === 'antigravity' && agySessionPlan.reservationId) {
+        this.agySessionReservations.set(interactiveSessionId, { accountId: agySessionPlan.accountId, reservationId: agySessionPlan.reservationId, renewedAtMs: Date.now() });
+      }
+      // D13: remember the pane's process (agy itself, via `exec`) so a later move of this
+      // conversation to another home waits for it to exit before copying.
+      if (framework === 'antigravity-cli' && agyTopicKeyForSpawn) {
+        try {
+          const pid = withSyncOp(() => execFileSync(this.config.tmuxPath, ['list-panes', '-t', `=${tmuxSession}:`, '-F', '#{pane_pid}'], { encoding: 'utf-8', timeout: 5000 })).toString().trim().split(/\s+/)[0];
+          if (pid && /^\d+$/.test(pid)) this.agyTopics().patch(agyTopicKeyForSpawn, { panePid: Number(pid) });
+        } catch {
+          // @silent-fallback-ok — without a pid the move waits on the tmux session alone.
+        }
+      }
 
       // Increase tmux scrollback buffer for dashboard history support
       try {
@@ -8922,6 +10363,10 @@ rm()  { "${shimRunner}" rm  "$@"; }
         // @silent-fallback-ok — history-limit is a nice-to-have
       }
     } catch (err) {
+      // A placed agy session that never started gives its reservation back.
+      if (!interactiveTmuxCreated && agySessionPlan?.kind === 'antigravity') {
+        releaseAgySessionPlacement(antigravityQuotaGate(), agySessionPlan.accountId, agySessionPlan.reservationId, Date.now());
+      }
       this.revokeOriginSession(interactiveSessionId);
       this.releaseAdmissionFor(tmuxSession); // a failed spawn must not hold the recovery slot
       throw new Error(`Failed to create interactive tmux session: ${this.originSpawnError(err)}`);
@@ -8951,7 +10396,7 @@ rm()  { "${shimRunner}" rm  "$@"; }
       // quota-aware swap/placement, OR the resolver-pinned account for B1 — the
       // user-facing interactive lane is now tagged just like the headless lane).
       // Undefined for single-account agents (resolver unwired → no pin).
-      ...(effectiveAccountId ? { subscriptionAccountId: effectiveAccountId } : {}),
+      ...(effectiveAccountId ?? agyAccountId ? { subscriptionAccountId: (effectiveAccountId ?? agyAccountId)! } : {}),
       // §2.10 credential provenance — derived from the SAME predicate as the env block.
       ...(interactiveCredentialSource ? { credentialSource: interactiveCredentialSource } : {}),
       ...(memoryPlan ? { memoryAudience: audienceKey(memoryPlan.audience) } : {}),
@@ -9015,6 +10460,29 @@ rm()  { "${shimRunner}" rm  "$@"; }
     }
   }
 
+  private async injectBootstrap(
+    tmuxSession: string,
+    initialMessage: string,
+    conversationId: number | undefined,
+    options: { wait: boolean; onHandedOff?: () => void },
+  ): Promise<void> {
+    let handedOff = false;
+    const accepted = this.injectMessage(tmuxSession, initialMessage, {
+      firstParty: { source: 'session-bootstrap' },
+      conversationId: conversationId === undefined ? undefined : String(conversationId),
+      onHandedOff: () => {
+        handedOff = true;
+        options.onHandedOff?.();
+      },
+    });
+    if (!accepted) throw new Error(`Initial message injection refused for "${tmuxSession}"`);
+    // Journal-held messages can hand off synchronously. Otherwise wait only for
+    // the writes already in this pane's queue, including this bootstrap's submit.
+    if (!options.wait) return;
+    if (!handedOff) await this.injectionSequencer().waitForCurrentWrites(tmuxSession);
+    if (!handedOff) throw new Error(`Initial message injection did not settle for "${tmuxSession}"`);
+  }
+
   /**
    * Wait for Claude to be ready, inject the initial message, and — when the
    * resume path crashes during startup — fall back to a fresh spawn carrying
@@ -9035,7 +10503,7 @@ rm()  { "${shimRunner}" rm  "$@"; }
     initialMessage: string,
     readyTimeout: number,
     options?: {
-      telegramTopicId?: number; slackChannelId?: string; slackThreadTs?: string; resumeSessionId?: string; bootstrapConversationIds?: number[];
+      telegramTopicId?: number; slackChannelId?: string; slackThreadTs?: string; resumeSessionId?: string; bootstrapConversationIds?: number[]; awaitInitialInjection?: boolean;
       // Carried into the single fresh-spawn retry so it relaunches the same session shape (spec §3.2).
       framework?: IntelligenceFramework; cwd?: string; defaultModel?: string; thinkingMode?: import('./topicProfileValidation.js').ThinkingMode; effort?: import('./topicProfileValidation.js').EffortLevel; configHome?: string; subscriptionAccountId?: string;
       /** An automatic account move must not discard its saved conversation. */
@@ -9052,17 +10520,9 @@ rm()  { "${shimRunner}" rm  "$@"; }
       // through ready-and-inject — cold spawns, moved-topic respawns, and the
       // pending-inject boot recovery — so the InputGuard never flags instar's
       // own boot template as a suspected prompt injection (audit F7).
-      const injected = this.injectMessage(tmuxSession, initialMessage, {
-        firstParty: { source: 'session-bootstrap' },
-        conversationId: options?.bootstrapConversationIds?.[0] !== undefined
-          ? String(options.bootstrapConversationIds[0])
-          : (options?.telegramTopicId !== undefined ? String(options.telegramTopicId) : undefined),
-      });
-      if (!injected) {
-        console.error(`[SessionManager] Initial message injection refused for "${tmuxSession}"; pending inject retained.`);
-        throw new Error(`Initial message injection refused for "${tmuxSession}"`);
-      }
-      this.pendingInjects.clear(tmuxSession);
+      await this.injectBootstrap(tmuxSession, initialMessage,
+        options?.bootstrapConversationIds?.[0] ?? options?.telegramTopicId,
+        { wait: options?.awaitInitialInjection === true, onHandedOff: () => this.pendingInjects.clear(tmuxSession) });
       console.log(`[SessionManager] Injected initial message into "${tmuxSession}" (${initialMessage.length} chars${stabilizationMs ? ', after stabilization delay' : ''})`);
       return;
     }
@@ -9208,17 +10668,9 @@ rm()  { "${shimRunner}" rm  "$@"; }
       console.error(`[SessionManager] Session not ready in "${tmuxSession}" — message NOT injected. Session may need manual intervention.`);
       console.log(`[SessionManager] Session "${tmuxSession}" still alive — attempting injection anyway`);
       // Same instar-composed bootstrap as the ready path above — first-party (F7).
-      const injected = this.injectMessage(tmuxSession, initialMessage, {
-        firstParty: { source: 'session-bootstrap' },
-        conversationId: options?.bootstrapConversationIds?.[0] !== undefined
-          ? String(options.bootstrapConversationIds[0])
-          : (options?.telegramTopicId !== undefined ? String(options.telegramTopicId) : undefined),
-      });
-      if (!injected) {
-        console.error(`[SessionManager] Initial message injection refused for "${tmuxSession}" after readiness timeout; pending inject retained.`);
-        throw new Error(`Initial message injection refused for "${tmuxSession}" after readiness timeout`);
-      }
-      this.pendingInjects.clear(tmuxSession);
+      await this.injectBootstrap(tmuxSession, initialMessage,
+        options?.bootstrapConversationIds?.[0] ?? options?.telegramTopicId,
+        { wait: options?.awaitInitialInjection === true, onHandedOff: () => this.pendingInjects.clear(tmuxSession) });
       return;
     }
 
@@ -9293,10 +10745,15 @@ rm()  { "${shimRunner}" rm  "$@"; }
     let eligibleEffects = 0;
     const runningByTmux = new Map(this.state.listSessions({ status: 'running' })
       .map((session) => [session.tmuxSession, session]));
-    for (let delivery of this.inboundDeliveries.dispatchablePrepared(Number.MAX_SAFE_INTEGER)) {
+    const admission = studioTraceBegin('delivery-admission');
+    const prepared = this.tracePreparedDeliveryCandidates(admission);
+    for (let delivery of prepared) {
       if (eligibleEffects >= 4) break;
       const session = runningByTmux.get(delivery.incarnation);
       if (!session || delivery.framework !== 'codex-cli' || !session.claudeSessionId) continue;
+      // A submit is still in flight for this pane (CMT-2537): leave the row
+      // prepared; the next monitor tick drains it once the pane is free.
+      if (this.injectionSequencer().isBusy(delivery.incarnation)) continue;
       if (!this.inboundDeliveries.ownsLiveDelivery(
         delivery.conversationId, delivery.deliveryId, delivery.ownerMachineId, delivery.ownerEpoch,
       ) || this.localMachineId() !== delivery.ownerMachineId
@@ -9318,45 +10775,87 @@ rm()  { "${shimRunner}" rm  "$@"; }
         delivery = this.inboundDeliveries.get(delivery.conversationId, delivery.deliveryId) ?? delivery;
       }
       eligibleEffects += 1;
-      const result = this.trackedPhysicalEffects.dispatchSync({
-        scope: delivery.incarnation,
-        conversationId: delivery.conversationId,
-        deliveryId: delivery.deliveryId,
-        deadlineMs: Date.now() + 15_000,
-        reconcile: () => {
-          this.inboundDeliveries!.reconcileInterruptedEffects();
-          return !this.inboundDeliveries!.hasUnreconciledEffects(delivery.conversationId);
-        },
-        fence: () => this.inboundDeliveries!.ownsLiveDelivery(
-          delivery.conversationId, delivery.deliveryId, delivery.ownerMachineId, delivery.ownerEpoch,
-        ) && this.localMachineId() === delivery.ownerMachineId
-          && this.ownerEpochForConversation(delivery.conversationId) === delivery.ownerEpoch,
-        effect: () => this.performTmuxInjectionEffect(delivery.incarnation, envelope, delivery.framework),
-      });
-      if (!result.ok) {
-        console.error(`[SessionManager] Prepared FIFO dispatch refused for ${delivery.incarnation}: ${result.reason}`);
-      }
+      const tracked = this.trackedPhysicalEffects;
+      const drained = delivery;
+      this.injectionSequencer().run(drained.incarnation, () => {
+        const result = tracked.dispatchSync({
+          scope: drained.incarnation,
+          conversationId: drained.conversationId,
+          deliveryId: drained.deliveryId,
+          deadlineMs: Date.now() + 15_000,
+          reconcile: () => {
+            if (!this.reconcileInterruptedEffectsUnlessLive()) return false;
+            return !this.inboundDeliveries!.hasUnreconciledEffects(drained.conversationId);
+          },
+          fence: () => this.inboundDeliveries!.ownsLiveDelivery(
+            drained.conversationId, drained.deliveryId, drained.ownerMachineId, drained.ownerEpoch,
+          ) && this.localMachineId() === drained.ownerMachineId
+            && this.ownerEpochForConversation(drained.conversationId) === drained.ownerEpoch,
+          effect: (lease) => this.performTmuxInjectionEffect(drained.incarnation, envelope, drained.framework, () => lease.assertHeld()),
+        });
+        if (!result.ok) {
+          console.error(`[SessionManager] Prepared FIFO dispatch refused for ${drained.incarnation}: ${result.reason}`);
+          return { value: undefined };
+        }
+        if (result.status === 'completed') {
+          this.afterDrainedSubmit(drained.incarnation, envelope, drained.framework, drained.deliveryId, drained.conversationId);
+        }
+        return {
+          value: undefined,
+          tail: result.status === 'submitting'
+            ? result.settled.then((settled) => {
+              try { this.refreshLifecycleCompatibilityProjection(); } catch (err) {
+                console.error(`[SessionManager] Lifecycle projection refresh failed after drained submit to ${drained.incarnation}: ${err instanceof Error ? err.message : String(err)}`);
+              }
+              if (!settled.ok) throw new Error(`prepared FIFO submit ended ${settled.status}: ${settled.reason}`);
+              this.afterDrainedSubmit(drained.incarnation, envelope, drained.framework, drained.deliveryId, drained.conversationId);
+            })
+            : undefined,
+        };
+      }, (err) => this.reportDeferredPaneWriteFailure(drained.incarnation, 'prepared delivery', err));
     }
     this.refreshLifecycleCompatibilityProjection();
   }
 
-  private refreshLifecycleCompatibilityProjection(): void {
-    if (!this.inboundDeliveries) return;
-    const rows = this.inboundDeliveries.compatibilityTombstones();
-    for (const row of rows) this.pendingInjects.projectTombstone(row);
-    const floorPath = path.join(this.vaultStateDir, 'state', 'codex-lifecycle-downgrade-floor.json');
+  /**
+   * The journal reconcile marks EVERY `*-started` row `effect-unknown`. While this process still
+   * has a submit in flight, its own row is started and live, so reconciling now would mislabel a
+   * delivery that is in fact landing (CMT-2537). In that case nothing is reconciled and the
+   * acquire is refused; it is retried once the in-flight submit settles (well under 2 s). The
+   * store is part of the Stage-B certified set, so this policy lives here, not in the store.
+   */
+  private reconcileInterruptedEffectsUnlessLive(): boolean {
+    if ((this.trackedPhysicalEffects?.liveEffects().length ?? 0) > 0) return false;
+    this.inboundDeliveries!.reconcileInterruptedEffects();
+    return true;
+  }
+
+  /** A newer tracked delivery waits behind an older one the drain will still dispatch (CMT-2537). */
+  private hasEarlierDrainablePrepared(me: PreparedRowShape): boolean {
+    if (!this.inboundDeliveries) return false;
+    return hasEarlierDrainablePrepared(me, this.inboundDeliveries.dispatchablePrepared(Number.MAX_SAFE_INTEGER));
+  }
+
+  /** The same post-submit bookkeeping rawInject does, for a row the prepared-FIFO drain delivered:
+   *  the stranded-draft marker StuckInputSentinel rescues, and the submit verifier (CMT-2537). */
+  private afterDrainedSubmit(tmuxSession: string, text: string, framework: string, deliveryId: string, conversationId: string): void {
+    this.recordStrandedDraftMarker(tmuxSession, text, framework, deliveryId, conversationId);
+    this.verifyInjection(tmuxSession, text);
+  }
+
+  private tracePreparedDeliveryCandidates(span: ReturnType<typeof studioTraceBegin>) {
     try {
-      if (rows.length > 0) {
-        fs.mkdirSync(path.dirname(floorPath), { recursive: true, mode: 0o700 });
-        fs.writeFileSync(floorPath, JSON.stringify({ schemaVersion: 1, liveEvidence: rows.length, projectedAt: Date.now() }), { mode: 0o600 });
-      } else {
-        SafeFsExecutor.safeUnlinkSync(floorPath, { operation: 'SessionManager.refreshLifecycleCompatibilityProjection' });
-      }
-    } catch (err) {
-      if ((err as NodeJS.ErrnoException)?.code !== 'ENOENT') {
-        console.error(`[SessionManager] Lifecycle downgrade-floor refresh failed: ${err instanceof Error ? err.message : String(err)}`);
-      }
+      const prepared = this.inboundDeliveries!.dispatchablePrepared(Number.MAX_SAFE_INTEGER);
+      studioTraceEnd(span, 'ok', prepared.length);
+      return prepared;
+    } catch (error) {
+      studioTraceEnd(span, 'error');
+      throw error;
     }
+  }
+
+  private refreshLifecycleCompatibilityProjection(): void {
+    if (this.inboundDeliveries) this.pendingInjects.projectLifecycleCompatibility(this.inboundDeliveries.compatibilityTombstones());
   }
 
   /**
@@ -9506,7 +11005,7 @@ rm()  { "${shimRunner}" rm  "$@"; }
         tmuxArgs.push('--mcp-config', triageThreadline.claudeConfigPath);
       }
 
-      withSyncOp(() => execFileSync(this.config.tmuxPath, tmuxArgs, { encoding: 'utf-8' }));
+      this.runBoundedNewSession(tmuxArgs, tmuxSession, triageSessionId);
       this.retainFailedExitStatus(tmuxSession);
 
       // Increase tmux scrollback buffer for dashboard history support
@@ -9970,6 +11469,10 @@ rm()  { "${shimRunner}" rm  "$@"; }
       firstParty?: { source: string };
       /** Canonical durable delivery-ledger conversation key. */
       conversationId?: string;
+      /** Runs once the message has left the caller's hands for good: it was SUBMITTED (Enter
+       *  landed, not merely pasted), or it was durably handed to the delivery journal, which
+       *  delivers it from there. The bootstrap clears its pending-inject record here (CMT-2537). */
+      onHandedOff?: () => void;
     },
   ): boolean {
     text = this.withInboundFilesInScope(tmuxSession, text);
@@ -9988,7 +11491,7 @@ rm()  { "${shimRunner}" rm  "$@"; }
           });
         } catch { /* logging must never block a bootstrap injection */ }
       }
-      return this.rawInject(tmuxSession, text, opts.conversationId);
+      return this.rawInject(tmuxSession, text, opts.conversationId, opts.onHandedOff);
     }
 
     // ── Input Guard: Layer 1 + 1.5 (deterministic, synchronous) ──
@@ -10085,7 +11588,7 @@ rm()  { "${shimRunner}" rm  "$@"; }
     }
 
     // ── Normal injection (verified provenance or no InputGuard) ──
-    return this.rawInject(tmuxSession, text, opts?.conversationId);
+    return this.rawInject(tmuxSession, text, opts?.conversationId, opts?.onHandedOff);
   }
 
   /**
@@ -10137,14 +11640,22 @@ rm()  { "${shimRunner}" rm  "$@"; }
   injectInternalControlCommand(tmuxSession: string, conversationId: string, command: InternalControlCommand): boolean {
     if (!INTERNAL_CONTROL_COMMANDS.includes(command) || !conversationId || !this.isSessionAlive(tmuxSession)) return false;
     const framework = this.getSessionFramework(tmuxSession);
-    if (this.stageBActivation.active && framework === 'codex-cli') {
-      if (!this.trackedPhysicalEffects || !this.inboundDeliveries) return false;
+    const tracked = this.stageBActivation.active && framework === 'codex-cli';
+    if (tracked && (!this.trackedPhysicalEffects || !this.inboundDeliveries)) return false;
+    const incarnationAtAccept = this.injectionIncarnationId(tmuxSession);
+    const tmuxIdAtAccept = this.injectionSequencer().isBusy(tmuxSession) ? this.tmuxSessionIdOf(tmuxSession) : null;
+    const step = (ctx: { deferred: boolean }): { value: boolean; tail?: Promise<unknown> } => {
+      if (ctx.deferred && !this.paneStillCurrent(tmuxSession, incarnationAtAccept, tmuxIdAtAccept)) return { value: false };
+      if (!tracked) {
+        const submit = this.performTmuxInjectionEffect(tmuxSession, command, framework);
+        return { value: true, tail: submit || undefined };
+      }
       const ownerEpoch = this.ownerEpochForConversation(conversationId);
-      const result = this.trackedPhysicalEffects.controlSync({
+      const result = this.trackedPhysicalEffects!.controlSync({
         scope: tmuxSession,
         deadlineMs: Date.now() + 15_000,
         reconcile: () => {
-          this.inboundDeliveries!.reconcileInterruptedEffects();
+          if (!this.reconcileInterruptedEffectsUnlessLive()) return false;
           return !this.inboundDeliveries!.hasUnreconciledEffects(conversationId);
         },
         fence: () => this.isSessionAlive(tmuxSession)
@@ -10152,24 +11663,113 @@ rm()  { "${shimRunner}" rm  "$@"; }
           && !this.inboundDeliveries!.hasOtherActiveDispatch(conversationId, '')
           && (conversationId === tmuxSession
             || !this.inboundDeliveries!.hasOtherActiveDispatch(tmuxSession, '')),
-        effect: () => this.performTmuxInjectionEffect(tmuxSession, command, framework),
+        effect: (lease) => this.performTmuxInjectionEffect(tmuxSession, command, framework, () => lease.assertHeld()),
       });
       if (!result.ok) {
         console.error(`[SessionManager] Control injection refused for ${tmuxSession}: ${result.reason}`);
-        return false;
+        return { value: false };
       }
-      return true;
+      return {
+        value: true,
+        tail: result.status === 'submitting'
+          ? result.settled.then((settled) => {
+            if (!settled.ok) throw new Error(`control submit ended ${settled.status}: ${settled.reason}`);
+          })
+          : undefined,
+      };
+    };
+    const reportControlFailure = (err: unknown): void => this.reportDeferredPaneWriteFailure(tmuxSession, command, err);
+    // Same per-pane sequencing as message delivery, so a control command never
+    // lands between another inject's paste and its Enter (CMT-2537).
+    const run = this.injectionSequencer().run(tmuxSession, step, reportControlFailure, (accepted) => {
+      if (!accepted) reportControlFailure(new Error(`queued ${command} was refused when its turn came`));
+    });
+    if (run.mode === 'refused') return false;
+    return run.mode === 'queued' ? true : run.value;
+  }
+
+  private injectionSequencerInstance?: InjectionSequencer;
+
+  /**
+   * For a pane write that waited in the queue: is the pane still the session it was accepted
+   * for? A killed session, or one respawned under the same name (its native id rotated),
+   * must not receive a write meant for the old one (CMT-2537).
+   */
+  private paneStillCurrent(tmuxSession: string, incarnationAtAccept: string | null, tmuxIdAtAccept: string | null = null): boolean {
+    if (tmuxIdAtAccept) {
+      // The tmux session id ($N) is unique per created session: a same-name replacement differs.
+      const idNow = this.tmuxSessionIdOf(tmuxSession);
+      if (idNow !== tmuxIdAtAccept) return false;
+    } else if (!this.tmuxSessionExists(tmuxSession)) {
+      return false;
     }
-    this.performTmuxInjectionEffect(tmuxSession, command, framework);
-    return true;
+    const now = this.injectionIncarnationId(tmuxSession);
+    return !(incarnationAtAccept && now && now !== incarnationAtAccept);
+  }
+
+  /** tmux's own id for the session currently named `tmuxSession` (`$N`), or null if unknown. */
+  private tmuxSessionIdOf(tmuxSession: string): string | null {
+    try {
+      const out = withSyncOp(() => execFileSync(this.config.tmuxPath,
+        ['display-message', '-p', '-t', `=${tmuxSession}:`, '#{session_id}'],
+        { encoding: 'utf-8', timeout: 5000 })).trim();
+      return /^\$\d+$/.test(out) ? out : null;
+    } catch {
+      return null; // @silent-fallback-ok: unknown id → callers fall back to the name and the native-id check
+    }
+  }
+
+  /** A pane write the caller was already told succeeded did not land (CMT-2537): log it and put
+   *  it on the degradation feed, the same place message-delivery failures go. */
+  private reportDeferredPaneWriteFailure(tmuxSession: string, label: string, err: unknown): void {
+    const errMsg = err instanceof Error ? err.message : String(err);
+    console.error(`[SessionManager] Deferred pane write (${label}) into ${tmuxSession} failed: ${errMsg}`);
+    DegradationReporter.getInstance().report({
+      feature: 'SessionManager.paneWrite',
+      primary: `Deliver ${label} to the session after its in-flight message submits`,
+      fallback: 'The write was dropped after the caller had been told it was accepted',
+      reason: `Deferred ${label} failed: ${errMsg}`,
+      impact: `A ${label} accepted for ${tmuxSession} did not reach it`,
+    });
+  }
+
+  /** Give accepted-but-queued pane writes a bounded chance to submit before shutdown. */
+  async drainPaneWrites(timeoutMs: number): Promise<void> {
+    // Close first: from here on every pane write is refused (its caller keeps the message), so
+    // nothing can be pasted with an Enter that process exit would kill. Then let what was
+    // already accepted finish.
+    this.injectionSequencer().close();
+    const left = await this.injectionSequencer().drainAll(timeoutMs);
+    if (left.length > 0) {
+      console.error(`[SessionManager] Shutdown: pane writes still pending after ${timeoutMs} ms for ${left.join(', ')}; they are not submitted.`);
+      DegradationReporter.getInstance().report({
+        feature: 'SessionManager.drainPaneWrites',
+        primary: 'Submit every accepted message before the server stops',
+        fallback: 'Messages still queued at shutdown are dropped',
+        reason: `Pane queues still busy at the shutdown deadline: ${left.length}`,
+        impact: 'A message accepted in the last seconds before a restart may not have reached its session',
+      });
+    }
+  }
+
+  /** The per-pane FIFO every tmux effect goes through. Lazy so narrow test harnesses
+   *  built without the constructor still get one. */
+  private injectionSequencer(): InjectionSequencer {
+    return (this.injectionSequencerInstance ??= new InjectionSequencer());
   }
 
   /**
    * Raw tmux send-keys injection. No validation — just sends text to the session.
    * Used by injectMessage after provenance checks pass.
    */
-  private rawInject(tmuxSession: string, text: string, authoritativeConversationId?: string): boolean {
+  private rawInject(tmuxSession: string, text: string, authoritativeConversationId?: string, onHandedOff?: () => void): boolean {
     if (this.confinedWriteRefused(tmuxSession, 'text')) return false;
+    // Shutting down (CMT-2537): refuse before anything is journaled, so the sender keeps sole
+    // custody and a retry after restart can never race a journal row delivering the same text.
+    if (this.injectionSequencer().isClosed()) {
+      console.error(`[SessionManager] Injection into ${tmuxSession} refused: the server is shutting down; the message stays with its sender.`);
+      return false;
+    }
     // Strip any EMBEDDED bracketed-paste markers from the prompt content before
     // we wrap it in our own \x1b[200~…\x1b[201~ (june15-headless-spawn-reroute,
     // PR2 finding S2). A job/A2A prompt containing a literal \x1b[201~ would
@@ -10211,6 +11811,14 @@ rm()  { "${shimRunner}" rm  "$@"; }
     const conversationId = authoritativeConversationId
       ?? String(this.getTopicBinding(tmuxSession)?.topicId ?? tmuxSession);
     let delivery: ReturnType<InboundDeliveryStore['prepare']> | null = null;
+    let handedOffDone = false;
+    const handedOff = (): void => {
+      if (handedOffDone || !onHandedOff) return;
+      handedOffDone = true;
+      try { onHandedOff(); } catch (err) {
+        console.error(`[SessionManager] onHandedOff callback failed for ${tmuxSession}: ${err instanceof Error ? err.message : String(err)}`);
+      }
+    };
     // Stage B's acceptance authority is the Codex rollout adapter. Other
     // frameworks have no matching transcript observer, so journaling them here
     // would create permanently-dispatched rows that can only age into false
@@ -10236,21 +11844,41 @@ rm()  { "${shimRunner}" rm  "$@"; }
           console.error(`[SessionManager] Refusing unverifiable Codex injection for ${tmuxSession}: rollout baseline unavailable`);
           return false;
         }
-        delivery = this.inboundDeliveries.prepare({
-        conversationId,
-        incarnation: tmuxSession,
-        framework: 'codex-cli',
-        envelope: text,
-        hmacKey: this.inboundDeliveryHmacKey,
-        ownerMachineId: this.localMachineId(),
-        ownerEpoch: this.ownerEpochForConversation(conversationId),
-        });
-        if (this.inboundDeliveries.hasOtherActiveDispatch(conversationId, delivery.deliveryId)) {
-          // FIFO: custody is already durable, but only the oldest row may own
-          // an unconsumed physical dispatch. The monitor drains this prepared
-          // row after the predecessor reaches a terminal response.
-          this.refreshLifecycleCompatibilityProjection();
-          return true;
+        const admission = studioTraceBegin('delivery-admission', { characters: text.length });
+        let outcome: 'ok' | 'error' | 'deferred' = 'error';
+        try {
+          delivery = this.inboundDeliveries.prepare({
+            conversationId,
+            incarnation: tmuxSession,
+            framework: 'codex-cli',
+            envelope: text,
+            hmacKey: this.inboundDeliveryHmacKey,
+            ownerMachineId: this.localMachineId(),
+            ownerEpoch: this.ownerEpochForConversation(conversationId),
+          });
+          if (this.inboundDeliveries.hasOtherActiveDispatch(conversationId, delivery.deliveryId)) {
+            // FIFO: custody is already durable, but only the oldest row may own
+            // an unconsumed physical dispatch. The monitor drains this prepared
+            // row after the predecessor reaches a terminal response.
+            this.refreshLifecycleCompatibilityProjection();
+            handedOff(); // custody is the durable journal row now
+            outcome = 'deferred';
+            return true;
+          }
+          if (!preRolloutBootstrap && (this.injectionSequencer().isBusy(tmuxSession)
+            || this.hasEarlierDrainablePrepared(delivery))) {
+            // The pane is mid-submit, or an older message of this conversation is still waiting
+            // for the drain (CMT-2537). Custody is durable as a `prepared` row; the prepared-FIFO
+            // drain dispatches rows in order once the pane is free and binds the rollout baseline
+            // at dispatch time. Dispatching this one now could overtake the older one.
+            this.refreshLifecycleCompatibilityProjection();
+            handedOff();
+            outcome = 'deferred';
+            return true;
+          }
+          outcome = 'ok';
+        } finally {
+          studioTraceEnd(admission, outcome);
         }
         if (!preRolloutBootstrap && !this.inboundDeliveries.bindRolloutBaseline(
           conversationId, delivery.deliveryId, transcriptPath!, rolloutId!, baseline,
@@ -10267,91 +11895,201 @@ rm()  { "${shimRunner}" rm  "$@"; }
         return false;
       }
     }
-    try {
-      if (delivery) {
-        const ownerMachineId = delivery.ownerMachineId;
-        const ownerEpoch = delivery.ownerEpoch;
-        const result = this.trackedPhysicalEffects!.dispatchSync({
-          scope: tmuxSession, conversationId, deliveryId: delivery.deliveryId,
-          deadlineMs: Date.now() + 15_000,
-          reconcile: () => {
-            this.inboundDeliveries!.reconcileInterruptedEffects();
-            return !this.inboundDeliveries!.hasUnreconciledEffects(conversationId);
-          },
-          fence: () => this.inboundDeliveries!.ownsLiveDelivery(
-            conversationId, delivery!.deliveryId, ownerMachineId, ownerEpoch,
-          ) && this.localMachineId() === ownerMachineId
-            && this.ownerEpochForConversation(conversationId) === ownerEpoch,
-          effect: () => this.performTmuxInjectionEffect(tmuxSession, text, framework),
-        });
-        if (!result.ok) {
-          this.refreshLifecycleCompatibilityProjection();
-          console.error(`[SessionManager] Tracked injection refused for ${tmuxSession}: ${result.reason}`);
-          return false;
-        }
-        this.refreshLifecycleCompatibilityProjection();
-      } else {
-        this.performTmuxInjectionEffect(tmuxSession, text, framework);
-      }
+    // Every pane effect runs through the per-session sequencer: the paste is
+    // synchronous, the submit is awaited, and a second inject into the same
+    // pane waits until the first one's Enter has landed (CMT-2537).
+    const trackedDelivery = delivery;
+    const afterSubmit = (): void => {
+      // The message is submitted: record the hand-off FIRST, so a failure in the bookkeeping
+      // below can never leave the bootstrap's pending record behind to be replayed (CMT-2537).
+      handedOff();
+      try {
         // Track the just-injected message so the persistent StuckInputSentinel
         // can recover it if it strands at the prompt. This is the durable-across-
         // turn backstop for codex specifically: codex holds a busy-delivery as an
         // unsubmitted draft and does NOT auto-submit it when the turn ends, and a
         // long codex turn far outlasts verifyInjection's 6.5s in-process window.
-      if (framework === 'codex-cli') {
-        this.recordStrandedDraftMarker(tmuxSession, text, framework, delivery?.deliveryId, conversationId);
-      }
+        if (framework === 'codex-cli') {
+          this.recordStrandedDraftMarker(tmuxSession, text, framework, trackedDelivery?.deliveryId, conversationId);
+        }
         // Verify Enter actually submitted — on fresh Claude Code TUIs (v2.1.105+)
         // the Enter after bracketed-paste-end is occasionally eaten, leaving the
         // text sitting in the input box unsubmitted. verifyInjection captures the
         // pane after a short delay and sends one extra Enter if the marker text
-        // is still visible at the ❯ (or codex `›`) prompt.
-      this.verifyInjection(tmuxSession, text);
-      return true;
-    } catch (err) {
-        const errMsg = err instanceof Error ? err.message : String(err);
-        console.error(`[SessionManager] Failed to inject message into ${tmuxSession}: ${errMsg}`);
-        // Once dispatch-started is durable, any thrown tmux error may have
-        // happened after a partial paste or submit. Preserve uncertainty and
-        // never blindly repeat the body inside this call.
-        DegradationReporter.getInstance().report({
-          feature: 'SessionManager.injectMessage',
-          primary: 'Inject Telegram message into tmux session',
-          fallback: 'Message delivery failed — caller notified for user-facing error relay',
-          reason: `Failed to inject message: ${errMsg}`,
-          impact: 'User message not delivered to session',
+        // is still visible at the ❯ (or codex `›`) prompt. It starts after the
+        // submit, so its schedule is measured from the Enter, as it always was.
+        this.verifyInjection(tmuxSession, text);
+      } catch (err) {
+        console.error(`[SessionManager] Post-submit bookkeeping failed for ${tmuxSession}: ${err instanceof Error ? err.message : String(err)}`);
+      }
+    };
+    const paneReplaced = new Error('the session ended or was respawned while this message waited for the pane');
+    const incarnationAtAccept = this.injectionIncarnationId(tmuxSession);
+    const tmuxIdAtAccept = this.injectionSequencer().isBusy(tmuxSession) ? this.tmuxSessionIdOf(tmuxSession) : null;
+    const step = (ctx: { deferred: boolean }): { value: boolean; tail?: Promise<unknown> } => {
+      if (ctx.deferred && !this.paneStillCurrent(tmuxSession, incarnationAtAccept, tmuxIdAtAccept)) {
+        if (trackedDelivery) {
+          // Never let the drain deliver it into whatever session now has this name; the
+          // pending-inject record (not cleared) stays the single recovery path.
+          this.inboundDeliveries?.transition(conversationId, trackedDelivery.deliveryId, 'prepared', 'dispatch-failed');
+          this.refreshLifecycleCompatibilityProjection();
+        }
+        throw paneReplaced;
+      }
+      if (trackedDelivery) {
+        const ownerMachineId = trackedDelivery.ownerMachineId;
+        const ownerEpoch = trackedDelivery.ownerEpoch;
+        const result = this.trackedPhysicalEffects!.dispatchSync({
+          scope: tmuxSession, conversationId, deliveryId: trackedDelivery.deliveryId,
+          deadlineMs: Date.now() + 15_000,
+          reconcile: () => {
+            if (!this.reconcileInterruptedEffectsUnlessLive()) return false;
+            return !this.inboundDeliveries!.hasUnreconciledEffects(conversationId);
+          },
+          fence: () => this.inboundDeliveries!.ownsLiveDelivery(
+            conversationId, trackedDelivery.deliveryId, ownerMachineId, ownerEpoch,
+          ) && this.localMachineId() === ownerMachineId
+            && this.ownerEpochForConversation(conversationId) === ownerEpoch,
+          effect: (lease) => this.performTmuxInjectionEffect(tmuxSession, text, framework, () => lease.assertHeld()),
         });
+        // Bookkeeping must never free the pane while a submit is still scheduled: a throwing
+        // refresh is logged, and the tail below is still handed to the sequencer.
+        try { this.refreshLifecycleCompatibilityProjection(); } catch (err) {
+          console.error(`[SessionManager] Lifecycle projection refresh failed after dispatch to ${tmuxSession}: ${err instanceof Error ? err.message : String(err)}`);
+        }
+        if (!result.ok) {
+          console.error(`[SessionManager] Tracked injection refused for ${tmuxSession}: ${result.reason}`);
+          return { value: false };
+        }
+        if (result.status === 'submitting') {
+          return {
+            value: true,
+            tail: result.settled.then((settled) => {
+              try { this.refreshLifecycleCompatibilityProjection(); } catch (err) {
+                console.error(`[SessionManager] Lifecycle projection refresh failed after submit to ${tmuxSession}: ${err instanceof Error ? err.message : String(err)}`);
+              }
+              if (!settled.ok) {
+                throw new Error(`tracked submit ended ${settled.status}: ${settled.reason}`);
+              }
+              afterSubmit();
+            }),
+          };
+        }
+        afterSubmit();
+        return { value: true };
+      }
+      const submit = this.performTmuxInjectionEffect(tmuxSession, text, framework);
+      if (submit) return { value: true, tail: submit.then(afterSubmit) };
+      afterSubmit();
+      return { value: true };
+    };
+    const reportInjectFailure = (err: unknown): void => {
+      // A failed tmux send-keys command can carry the user's full message in the error.
+      // Keep only fixed failure kinds and exit values in logs and degradation reports.
+      const errMsg = err === paneReplaced
+        ? paneReplaced.message
+        : `${describeTmuxFailure(classifyTmuxFailure(err))}${formatExitValues(safeErrorDetail(err))}`;
+      console.error(`[SessionManager] Failed to inject message into ${tmuxSession}: ${errMsg}`);
+      // Once dispatch-started is durable, any thrown tmux error may have
+      // happened after a partial paste or submit. Preserve uncertainty and
+      // never blindly repeat the body inside this call.
+      DegradationReporter.getInstance().report({
+        feature: 'SessionManager.injectMessage',
+        primary: 'Inject Telegram message into tmux session',
+        fallback: 'Message delivery failed — caller notified for user-facing error relay',
+        reason: `Failed to inject message: ${errMsg}`,
+        impact: 'User message not delivered to session',
+      });
+    };
+    try {
+      const run = this.injectionSequencer().run(tmuxSession, step, reportInjectFailure, (accepted) => {
+        if (!accepted) reportInjectFailure(new Error('queued injection was refused when its turn came (see the refusal logged above)'));
+      });
+      if (run.mode === 'refused') {
+        console.error(`[SessionManager] Injection into ${tmuxSession} refused: ${run.reason === 'shutting-down'
+          ? 'the server is shutting down; the message stays with its sender'
+          : 'the pane already has a full queue of messages waiting to submit'}.`);
+        return false;
+      }
+      // Queued behind an in-flight submit to the same pane: accepted (held in memory, in
+      // arrival order, drained on shutdown); a later failure is reported, not returned.
+      return run.mode === 'queued' ? true : run.value;
+    } catch (err) {
+      reportInjectFailure(err);
       return false;
     }
   }
 
-  /** The sole tmux mutation body; Stage B calls it only while holding the physical-effect lease. */
-  private performTmuxInjectionEffect(tmuxSession: string, text: string, framework: string | null): void {
+  /**
+   * The sole tmux mutation body; Stage B calls it only while holding the physical-effect lease.
+   *
+   * The typing/paste runs synchronously (a failure throws to the caller). When the submit needs
+   * a wait (post-paste settle, or Codex's gap between its two Enters) the wait is an awaited
+   * timer, never a synchronous sleep on the server thread (CMT-2537), and the method returns the
+   * promise for that submit. Callers keep the pane exclusive until it settles: the injection
+   * sequencer for every path, plus the physical-effect lease for tracked Codex deliveries.
+   */
+  private performTmuxInjectionEffect(
+    tmuxSession: string, text: string, framework: string | null,
+    /** Called immediately before every key pressed after an await; a throw stops the remaining keys.
+     *  Tracked callers pass the lease's assertHeld so a lost lease never sends another key. */
+    beforeDelayedKey?: () => void,
+  ): void | Promise<void> {
     // D3 (docs/specs/confined-spawn-subscription-reroute.md): the real text chokepoint. A confined
     // session takes text from no Instar writer (prompt delivery, control commands, retries).
     if (this.confinedWriteRefused(tmuxSession, 'text')) return;
     text = this.guardConfinedToolsText(tmuxSession, text);
-    const exactTarget = `=${tmuxSession}:`;
-    const postPasteDelaySec = framework === 'codex-cli' ? '1.5' : '0.5';
-    const enterPresses = framework === 'codex-cli' ? 2 : 1;
-    // SEC-137: a tab typed key-by-key can trigger completion; send it inside a paste instead.
-    if (text.includes('\n') || text.includes('\t')) {
-      withSyncOp(() => execFileSync(this.config.tmuxPath, ['send-keys', '-t', exactTarget, '\x1b[200~'], { encoding: 'utf-8', timeout: 5000 }));
-      for (const chunk of chunkLiteralForTmux(text)) {
-        withSyncOp(() => execFileSync(this.config.tmuxPath, buildLiteralSendArgs(exactTarget, chunk), { encoding: 'utf-8', timeout: 10000 }));
+    const pasted = text.includes('\n') || text.includes('\t');
+    const span = studioTraceBegin('delivery-effect', { characters: text.length, multiline: pasted });
+    try {
+      const exactTarget = `=${tmuxSession}:`;
+      const postPasteDelayMs = framework === 'codex-cli' ? 1500 : 500;
+      const enterPresses = framework === 'codex-cli' ? 2 : 1;
+      let enterTarget = exactTarget;
+      const pressEnter = (): void => {
+        traceStudioSync('tmux-enter', () => withSyncOp(() => execFileSync(this.config.tmuxPath, ['send-keys', '-t', enterTarget, 'Enter'], { encoding: 'utf-8', timeout: 5000 })));
+      };
+      // SEC-137: a tab typed key-by-key can trigger completion; send it inside a paste instead.
+      if (pasted) {
+        traceStudioSync('tmux-paste-open', () => withSyncOp(() => execFileSync(this.config.tmuxPath, ['send-keys', '-t', exactTarget, '\x1b[200~'], { encoding: 'utf-8', timeout: 5000 })));
+        for (const chunk of chunkLiteralForTmux(text)) {
+          traceStudioSync('tmux-literal', () => withSyncOp(() => execFileSync(this.config.tmuxPath, buildLiteralSendArgs(exactTarget, chunk), { encoding: 'utf-8', timeout: 10000 })));
+        }
+        traceStudioSync('tmux-paste-close', () => withSyncOp(() => execFileSync(this.config.tmuxPath, ['send-keys', '-t', exactTarget, '\x1b[201~'], { encoding: 'utf-8', timeout: 5000 })));
+      } else {
+        for (const chunk of chunkLiteralForTmux(text)) {
+          traceStudioSync('tmux-literal', () => withSyncOp(() => execFileSync(this.config.tmuxPath, buildLiteralSendArgs(exactTarget, chunk), { encoding: 'utf-8', timeout: 10000 })));
+        }
       }
-      withSyncOp(() => execFileSync(this.config.tmuxPath, ['send-keys', '-t', exactTarget, '\x1b[201~'], { encoding: 'utf-8', timeout: 5000 }));
-      withSyncOp(() => execFileSync('/bin/sleep', [postPasteDelaySec], { timeout: 4000 }));
-    } else {
-      for (const chunk of chunkLiteralForTmux(text)) {
-        withSyncOp(() => execFileSync(this.config.tmuxPath, buildLiteralSendArgs(exactTarget, chunk), { encoding: 'utf-8', timeout: 10000 }));
+      // A single-line Claude message needs no wait: submit now, exactly as before.
+      if (!pasted && enterPresses === 1) {
+        pressEnter();
+        studioTraceEnd(span, 'ok');
+        return;
       }
-    }
-    for (let i = 0; i < enterPresses; i++) {
-      withSyncOp(() => execFileSync(this.config.tmuxPath, ['send-keys', '-t', exactTarget, 'Enter'], { encoding: 'utf-8', timeout: 5000 }));
-      if (i < enterPresses - 1) {
-        try { withSyncOp(() => execFileSync('/bin/sleep', ['0.3'], { timeout: 2000 })); } catch { /* @silent-fallback-ok */ }
-      }
+      // A delayed Enter must reach the session that got the paste, never a same-name replacement
+      // created during the wait: target tmux's own session id ($N) when it can be read (CMT-2537).
+      const sessionProbe = studioTraceBegin('tmux-session-id');
+      const pastedSessionId = this.tmuxSessionIdOf(tmuxSession);
+      studioTraceEnd(sessionProbe, pastedSessionId === null ? 'error' : 'ok');
+      if (pastedSessionId) enterTarget = `${pastedSessionId}:`;
+      // Typed (not pasted) text needs no settle wait, so its first Enter is pressed now, in the
+      // synchronous part: a failure still reaches the caller as false, as before.
+      let firstEnterDone = false;
+      if (!pasted) { pressEnter(); firstEnterDone = true; }
+      const submit = (async () => {
+        if (pasted) await injectionDelay(postPasteDelayMs);
+        for (let i = firstEnterDone ? 1 : 0; i < enterPresses; i++) {
+          if (i > 0) await injectionDelay(300);
+          beforeDelayedKey?.();
+          pressEnter();
+        }
+      })();
+      if (span) void submit.then(() => studioTraceEnd(span, 'ok'), () => studioTraceEnd(span, 'error'));
+      return submit;
+    } catch (error) {
+      studioTraceEnd(span, 'error');
+      throw error;
     }
   }
 
@@ -10403,6 +12141,9 @@ rm()  { "${shimRunner}" rm  "$@"; }
     const verifyOnlyIdx = markerCheckSchedule.length - 1;
     let recoveryFiredOnce = false;
     let recoveryRefusedOnce = false;
+    // A rung refused only because a newer message is mid-submit on the pane is re-run, not
+    // spent (CMT-2537). Bounded by the ladder length so a pane that stays busy still ends.
+    let transientRechecks = 0;
 
     // ── The ladder is scoped to ONE incarnation (2026-10-21) ──
     // The marker is text and the target is a tmux NAME, and both survive a
@@ -10493,7 +12234,15 @@ rm()  { "${shimRunner}" rm  "$@"; }
         // while the operator's message sat at the prompt (indra, 2026-10-20).
         const fired = this.fireStuckInputRecovery(tmuxSession, attempt);
         if (fired.status === 'refused') {
-          if (!recoveryRefusedOnce) {
+          // A newer inject is mid-submit on this pane; its Enter is about to land.
+          // Not a failure: keep polling without reporting one (CMT-2537).
+          const transient = fired.reason === 'injection-in-flight' || fired.reason === 'shutting-down';
+          if (transient && transientRechecks < markerCheckSchedule.length) {
+            transientRechecks += 1;
+            setTimeout(() => runCheck(attempt), 500);
+            return;
+          }
+          if (!recoveryRefusedOnce && !transient) {
             recoveryRefusedOnce = true;
             console.warn(`[SessionManager] Injection stuck in "${tmuxSession}" and recovery was REFUSED (${fired.reason ?? 'no reason given'}) — marker "${marker.slice(0, 30)}…" is still at the prompt and no key was sent. The message is NOT delivered.`);
             DegradationReporter.getInstance().report({
@@ -10715,32 +12464,60 @@ rm()  { "${shimRunner}" rm  "$@"; }
     // Keep the fence wherever the evidence exists; where it structurally cannot
     // exist, fall through to the pre-Stage-B best-effort keypress — the same
     // untracked path this session's own injection still takes.
+    // A message submit is still in flight on this pane (CMT-2537): its own
+    // Enter is about to land, and a recovery key now could split it. No key is
+    // sent; both callers treat a refusal as transient and ask again.
+    if (this.injectionSequencer().isBusy(tmuxSession)) {
+      return { status: 'refused', reason: 'injection-in-flight' };
+    }
+    const reportKeyTailFailure = (err: unknown): void => {
+      console.error(`[SessionManager] fireStuckInputRecovery second Enter for "${tmuxSession}" attempt ${attempt} failed: ${err instanceof Error ? err.message : String(err)}`);
+    };
     if (this.stageBActivation.active && deliveryId) {
       if (!this.inboundDeliveries || !this.trackedPhysicalEffects) {
         return { status: 'refused', reason: 'missing-durable-delivery-evidence' };
       }
       const delivery = this.inboundDeliveries.get(conversationId, deliveryId);
       if (!delivery) return { status: 'refused', reason: 'missing-durable-delivery-evidence' };
-      const result = this.trackedPhysicalEffects.keyAttemptSync({
-        scope: tmuxSession, conversationId, deliveryId, attemptIndex: attempt,
-        deadlineMs: Date.now() + 8_000,
-        reconcile: () => {
-          this.inboundDeliveries!.reconcileInterruptedEffects();
-          return !this.inboundDeliveries!.hasUnreconciledEffects(conversationId);
-        },
-        fence: () => this.inboundDeliveries!.ownsLiveDelivery(
-          conversationId, deliveryId, delivery.ownerMachineId, delivery.ownerEpoch,
-        ) && this.localMachineId() === delivery.ownerMachineId
-          && this.ownerEpochForConversation(conversationId) === delivery.ownerEpoch,
-        effect: () => this.performStuckInputKeyEffect(target, tmuxPath, attempt),
-      });
+      const tracked = this.trackedPhysicalEffects;
+      const run = this.injectionSequencer().run(tmuxSession, () => {
+        const keyResult = tracked.keyAttemptSync({
+          scope: tmuxSession, conversationId, deliveryId, attemptIndex: attempt,
+          deadlineMs: Date.now() + 8_000,
+          reconcile: () => {
+            if (!this.reconcileInterruptedEffectsUnlessLive()) return false;
+            return !this.inboundDeliveries!.hasUnreconciledEffects(conversationId);
+          },
+          fence: () => this.inboundDeliveries!.ownsLiveDelivery(
+            conversationId, deliveryId, delivery.ownerMachineId, delivery.ownerEpoch,
+          ) && this.localMachineId() === delivery.ownerMachineId
+            && this.ownerEpochForConversation(conversationId) === delivery.ownerEpoch,
+          effect: (lease) => this.performStuckInputKeyEffect(target, tmuxPath, attempt, () => lease.assertHeld()),
+        });
+        return {
+          value: keyResult,
+          tail: keyResult.ok && keyResult.status === 'submitting'
+            ? keyResult.settled.then((settled) => {
+              if (!settled.ok) throw new Error(`recovery key ended ${settled.status}: ${settled.reason}`);
+            })
+            : undefined,
+        };
+      }, reportKeyTailFailure);
+      // isBusy was false above and nothing ran in between, so this ran now.
+      if (run.mode !== 'now') return { status: 'refused', reason: 'injection-in-flight' };
+      const result = run.value;
       if (result.ok) return { status: 'attempted' };
       return result.status === 'effect-unknown'
         ? { status: 'effect-unknown', reason: result.reason }
         : { status: 'refused', reason: result.reason };
     }
     try {
-      this.performStuckInputKeyEffect(target, tmuxPath, attempt);
+      const run = this.injectionSequencer().run(tmuxSession, () => {
+        const submit = this.performStuckInputKeyEffect(target, tmuxPath, attempt);
+        return { value: undefined, tail: submit || undefined };
+      }, reportKeyTailFailure);
+      if (run.mode === 'refused') return { status: 'refused', reason: run.reason };
+      if (run.mode === 'queued') return { status: 'refused', reason: 'injection-in-flight' };
       return { status: 'attempted' };
     } catch (err) {
       console.error(`[SessionManager] fireStuckInputRecovery error for "${tmuxSession}" attempt ${attempt}: ${err instanceof Error ? err.message : err}`);
@@ -10748,7 +12525,7 @@ rm()  { "${shimRunner}" rm  "$@"; }
     }
   }
 
-  private performStuckInputKeyEffect(target: string, tmuxPath: string, attempt: number): void {
+  private performStuckInputKeyEffect(target: string, tmuxPath: string, attempt: number, beforeDelayedKey?: () => void): void | Promise<void> {
     // D3: the stuck-input recovery keys are raw sends; a confined session takes none of them.
     if (this.confinedWriteRefused(target.replace(/^=/, '').replace(/:$/, ''), 'stuck-input recovery key')) return;
     if (attempt === 0 || attempt === 1) {
@@ -10756,9 +12533,16 @@ rm()  { "${shimRunner}" rm  "$@"; }
     } else if (attempt === 2) {
       withSyncOp(() => execFileSync(tmuxPath, ['send-keys', '-t', target, 'C-m'], { encoding: 'utf-8', timeout: 5000 }));
     } else {
+      // Enter, a 150 ms awaited gap (never a synchronous sleep; CMT-2537), Enter. The second Enter
+      // targets tmux's own session id so a same-name replacement never receives it.
       withSyncOp(() => execFileSync(tmuxPath, ['send-keys', '-t', target, 'Enter'], { encoding: 'utf-8', timeout: 5000 }));
-      try { withSyncOp(() => execFileSync('/bin/sleep', ['0.15'], { timeout: 1000 })); } catch { /* @silent-fallback-ok */ }
-      withSyncOp(() => execFileSync(tmuxPath, ['send-keys', '-t', target, 'Enter'], { encoding: 'utf-8', timeout: 5000 }));
+      const sessionId = this.tmuxSessionIdOf(target.replace(/^=/, '').replace(/:$/, ''));
+      const secondTarget = sessionId ? `${sessionId}:` : target;
+      return (async () => {
+        await injectionDelay(150);
+        beforeDelayedKey?.();
+        withSyncOp(() => execFileSync(tmuxPath, ['send-keys', '-t', secondTarget, 'Enter'], { encoding: 'utf-8', timeout: 5000 }));
+      })();
     }
   }
 
@@ -10844,6 +12628,8 @@ rm()  { "${shimRunner}" rm  "$@"; }
       // D3: a confined session's only answerer is its startup driver (exact-match frames); this
       // generic auto-accept never presses a key in one. Readiness stays false; the driver decides.
       if (this.confinedWriteRefused(tmuxSession, 'consent auto-accept keys')) return false;
+      // Never press keys into a pane mid-submit (CMT-2537); the next readiness poll retries.
+      if (this.injectionSequencer().isBusy(tmuxSession)) return false;
       console.log(`[SessionManager] Consent dialog detected in "${tmuxSession}" — auto-accepting`);
       try {
         // Press Down to select "Yes, I accept", then Enter to confirm

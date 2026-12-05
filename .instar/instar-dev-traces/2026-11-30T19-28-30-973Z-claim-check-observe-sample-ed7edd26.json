@@ -1,0 +1,28 @@
+{
+  "version": 2,
+  "slug": "claim-check-observe-sample",
+  "sessionId": "739f1c6a-8612-4cce-943c-92b28bc33c8e",
+  "timestamp": "2026-11-30T19:28:30.973Z",
+  "artifactPath": "upgrades/side-effects/claim-check-observe-sample.md",
+  "artifactSha256": "8b1efffd7cfaaa98c72bc5fa9793c981d43db1aeaf6e10a544001c515f4bee5a",
+  "coveredFiles": [
+    "docs/specs/claim-check-observe-sample.eli16.md",
+    "src/core/devGatedFeatures.ts",
+    "src/core/types.ts",
+    "src/monitoring/CompletionClaimVerifier.ts",
+    "src/server/AgentServer.ts",
+    "tests/e2e/claim-replay-input-lifecycle.test.ts",
+    "tests/e2e/completion-claim-sampling-lifecycle.test.ts",
+    "tests/e2e/correction-class-review-verify-done-lifecycle.test.ts",
+    "tests/unit/completion-claim-sampling.test.ts",
+    "upgrades/next/claim-check-observe-sample.md",
+    "upgrades/side-effects/claim-check-observe-sample.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Cost control on an observe-only check: while dry run is on it observes a deterministic sample of turns; nothing it could act on changes, and one setting or a revert undoes it.",
+  "eli16Path": "docs/specs/claim-check-observe-sample.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/claim-check-observe-sample.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

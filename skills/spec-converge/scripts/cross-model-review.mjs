@@ -330,6 +330,14 @@ function loadReviewerConfig(explicitPath) {
     // binary than the rest of instar.
     const configuredGrok = cfg?.sessions?.frameworkBinaryPaths?.['grok-build'];
     if (typeof configuredGrok === 'string' && configuredGrok) out.grokConfiguredPath = configuredGrok;
+    // antigravity-cli review door (antigravity-ai-pro-lane §4.1): the agent id names the
+    // signed-in home; the configured binary path and the model ladder reach detection too.
+    if (typeof cfg.projectName === 'string' && cfg.projectName) out.agentId = cfg.projectName;
+    const configuredAgy = cfg?.sessions?.frameworkBinaryPaths?.['antigravity-cli'] ?? cfg?.antigravityCliPath;
+    if (typeof configuredAgy === 'string' && configuredAgy) out.agyConfiguredPath = configuredAgy;
+    if (cfg.antigravity && typeof cfg.antigravity === 'object' && Array.isArray(cfg.antigravity.reviewerModels)) {
+      out.antigravity = { reviewerModels: cfg.antigravity.reviewerModels };
+    }
     return { config: out, resolvedConfigPath: resolved.path };
   } catch {
     return { config: {}, resolvedConfigPath: resolved.path };
@@ -404,6 +412,8 @@ async function main() {
       ...(reviewerConfig.grokConfiguredPath
         ? { grokConfiguredPath: reviewerConfig.grokConfiguredPath }
         : {}),
+      ...(reviewerConfig.agentId ? { agentId: reviewerConfig.agentId } : {}),
+      ...(reviewerConfig.agyConfiguredPath ? { agyConfiguredPath: reviewerConfig.agyConfiguredPath } : {}),
     };
     const all = mod.detectAllCrossModelReviewers(detectInputs, reviewerConfig);
     // Back-compat: keep the old single-framework fields (first-match shape).
@@ -492,6 +502,8 @@ async function main() {
     ...(reviewerConfig.grokConfiguredPath
       ? { grokConfiguredPath: reviewerConfig.grokConfiguredPath }
       : {}),
+    ...(reviewerConfig.agentId ? { agentId: reviewerConfig.agentId } : {}),
+    ...(reviewerConfig.agyConfiguredPath ? { agyConfiguredPath: reviewerConfig.agyConfiguredPath } : {}),
   };
   const detection = familyEntry
     ? familyEntry.detect(familyDetectInputs)
@@ -557,6 +569,8 @@ async function main() {
               detectInputs: {
                 ...(Array.isArray(reviewerConfig.enabledFrameworks) ? { enabledFrameworks: reviewerConfig.enabledFrameworks } : {}),
                 ...(geminiApiDoor ? { geminiApiDoor } : {}),
+                ...(reviewerConfig.agentId ? { agentId: reviewerConfig.agentId } : {}),
+                ...(reviewerConfig.agyConfiguredPath ? { agyConfiguredPath: reviewerConfig.agyConfiguredPath } : {}),
               },
             }
           : {}),

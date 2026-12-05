@@ -58,6 +58,8 @@ import { latestPerName, runTimeMs } from './latest-run-per-check.mjs';
 import { MERGE_FLOOR_MODES, selectMergeFloor, isMergeEligible, extractRulesetReviewPolicy, reviewPrecheckPasses, parseCodeowners, codeOwnedFiles, codeOwnerApprovedAtHead } from './local-verify-floor.mjs';
 import { isTracePath } from './lib/instar-dev-trace.mjs';
 import { pairingRefusal } from './check-constitution-pairing.mjs';
+import { changeClassRefusal, CHANGE_CLASS_REPOS, makeClient as changeClassClient } from './lib/change-class-github.mjs';
+import { buildMergeBody } from './lib/change-class.mjs';
 import { resolveReviewerLogins, confirmedRequested } from './pr-reviewer-request.mjs';
 
 export { extractRulesetReviewPolicy };
@@ -128,7 +130,7 @@ export const ACTIONS_FLOOR_CONTEXTS = Object.freeze(
     .map(pin => Object.freeze({ ...pin })));
 
 const ALLOWED_FLAGS = new Set([
-  '--admin', '--auto', '--squash', '--merge', '--rebase', '--delete-branch', '--capabilities',
+  '--admin', '--auto', '--squash', '--merge', '--rebase', '--delete-branch', '--capabilities', '--check-only',
 ]);
 const ALLOWED_VALUE_FLAGS = new Set([
   '--repo', '--deadline-ms', '--match-head-commit', '--extra-floor', '--request-review-from',
@@ -141,7 +143,7 @@ export function parseArgs(argv) {
   const out = {
     pr: null, repo: DEFAULT_REPO, method: '--merge', admin: false, auto: false,
     deleteBranch: false, deadlineMs: DEFAULT_DEADLINE_MS,
-    matchHeadCommit: null, extraFloor: [], capabilities: false,
+    matchHeadCommit: null, extraFloor: [], capabilities: false, checkOnly: false,
     // Logins to request review from when the base branch requires a non-pusher
     // approval (2026-08-22). Empty ⇒ default to the repo owner at act time.
     requestReviewFrom: [],
@@ -189,6 +191,7 @@ export function parseArgs(argv) {
       else if (a === '--auto') out.auto = true;
       else if (a === '--delete-branch') out.deleteBranch = true;
       else if (a === '--capabilities') out.capabilities = true;
+      else if (a === '--check-only') out.checkOnly = true;
       else out.method = a; // --squash | --merge | --rebase
       continue;
     }
@@ -211,8 +214,11 @@ export function capabilities() {
       'reviews-required-refusal', 'classified-exits', 'delete-branch', 'deadline-ms',
       'ci-floor-sync-merge', 'pending-check-deferral',
       'approval-required-refusal', 'request-review-from', 'local-floor', 'attempt-token',
-      'non-main-base-refusal',
+      'non-main-base-refusal', 'change-class',
     ],
+    // docs/specs/fix-classification.md: GreenPrAutoMerger probes this key and logs when the
+    // local install lacks the check; a rollback is confirmed by its absence.
+    changeClass: { contract: 1, outcomes: ['refused:change-class-policy', 'refused:change-class-transient', 'deferred:rate-limited'] },
     floorModes: [...MERGE_FLOOR_MODES],
     exitCodes: { merged: 0, refused: 1, usageOrError: 2, alreadyMerged: 3, closed: 4 },
   };
@@ -1163,6 +1169,24 @@ function fetchReviews(repo, pr) {
 function mergeAndConfirm({ repo, pr, view, args, pinnedHead, admin }) {
   console.log(`safe-merge: merging PR #${pr} (${args.method}${admin ? ' --admin' : ''}, head ${pinnedHead.slice(0, 12)})...`);
   const mergeArgs = ['pr', 'merge', pr, '--repo', repo, args.method, '--match-head-commit', pinnedHead];
+  // fix-classification §2: the second read, immediately before the merge. It must still pass with the
+  // same class line and challenge state as the first read; §6: the merge body comes from it.
+  if (args.changeClassRecheck) {
+    const first = args.changeClassFirstRecord;
+    const again = args.changeClassRecheck();
+    const same = again?.pass && first && again.record.line === first.line
+      && JSON.stringify(again.record.challenge ?? null) === JSON.stringify(first.challenge ?? null)
+      && again.record.head === pinnedHead;
+    if (!same) {
+      const reason = again && !again.pass ? again.reason : 'the class line, the challenge state or the head changed since the first read';
+      result({ result: again && !again.pass ? again.result : 'refused:change-class-policy', pr: Number(pr), reason, read: 'second' });
+      console.error(`safe-merge: REFUSING — change class changed before the merge (second read): ${reason}`);
+      process.exit(1);
+    }
+    args.changeClassBody = buildMergeBody(again.record);
+  }
+  // fix-classification §6: the decision record is the merge commit's last trailer block.
+  if (args.changeClassBody) mergeArgs.push('--body', args.changeClassBody);
   if (admin) mergeArgs.push('--admin');
   if (args.deleteBranch) mergeArgs.push('--delete-branch');
   const m = spawnSync('gh', mergeArgs, { encoding: 'utf-8', maxBuffer: GH_MAX_BUFFER_BYTES });
@@ -1275,6 +1299,67 @@ async function main() {
   // selected floor is `actions`; under `local` it falls through to the local
   // path below, exactly like the synchronous call.
   const floorSel = await resolveFloorSelection({ repo, view });
+
+  // --- Change class (docs/specs/fix-classification.md §2) -------------------
+  // After the floor is read (a read only) and before any merge path, so it binds every floor.
+  if (CHANGE_CLASS_REPOS.includes(String(repo).toLowerCase())) {
+    const exitWith = (code, obj, msg) => { result(obj); console.error(msg); process.exit(code); };
+    if (args.method === '--rebase') {
+      exitWith(1, { result: 'refused:change-class-policy', pr: Number(pr), reason: 'rebase merges carry no merge commit for the decision record' },
+        'safe-merge: REFUSING — change class: --rebase leaves no merge commit to carry the decision record; use --squash or --merge.');
+    }
+    let set;
+    if (floorSel.sel?.floor === 'local' && typeof floorSel.serverGet === 'function') {
+      try {
+        const rec = await floorSel.serverGet(`/local-verify/record?pr=${encodeURIComponent(String(pr))}&head=${pinnedHead}&base=${encodeURIComponent(view.baseRefName || 'main')}`);
+        const r = rec?.status === 200 ? rec.body?.record : null;
+        if (r?.switchedOff && typeof r.switchedOff === 'object') set = { ...r.switchedOff, base: r.baseSha };
+      } catch { /* @silent-fallback-ok: a missing record counts as unmeasurable (§4) */ }
+    }
+    const readLadderEntries = () => {
+      const t = ghText(['api', `repos/${repo}/contents/src/data/feature-ladders.json?ref=${pinnedHead}`, '-H', 'Accept: application/vnd.github.raw']);
+      try { const e = JSON.parse(t ?? '').entries; return Array.isArray(e) ? e : null; } catch { return null; }
+    };
+    let agentLogin = null;
+    try { agentLogin = ghJson(['api', 'user']).login ?? null; } catch { /* @silent-fallback-ok: the operator login still applies */ }
+    const ccClient = changeClassClient();
+    // The reads outside the check (the PR view, the pairing read, `api user`, the ladder read and
+    // `rate_limit`) are counted as 5 (§2 counts every request).
+    const requests = () => ccClient.requests + 5;
+    const runCheck = (client) => changeClassRefusal({
+      repo, pr: Number(pr), set, readLadderEntries, client,
+      allowedLogins: [repo.split('/')[0], agentLogin].filter(Boolean),
+    });
+    const verdict = runCheck(ccClient);
+    // §2 second read: re-run uncached immediately before `gh pr merge`, so a challenge, a class-line
+    // edit or a newly challenged sibling in the floor's wait is seen; the merge body comes from it.
+    if (verdict?.pass) args.changeClassRecheck = () => runCheck(changeClassClient());
+    if (verdict && !verdict.pass) {
+      const extra = {};
+      if (verdict.kind === 'rate-limited') {
+        // GitHub's reset time for the exhausted allowance (the rate_limit endpoint does not count).
+        try {
+          const res = ghJson(['api', 'rate_limit']).resources ?? {};
+          const resets = Object.values(res).filter((r) => r && r.remaining === 0 && Number.isFinite(r.reset)).map((r) => r.reset);
+          if (resets.length) extra.resetAt = new Date(Math.max(...resets) * 1000).toISOString();
+        } catch { /* @silent-fallback-ok: without a reset time the merger waits its fixed interval */ }
+      }
+      exitWith(1, { result: verdict.result, pr: Number(pr), reason: verdict.reason, requests: requests(), ...extra }, verdict.message);
+    }
+    if (verdict?.pass && verdict.record.head && verdict.record.head !== pinnedHead) {
+      exitWith(1, { result: 'refused:head-moved', pr: Number(pr), expected: pinnedHead, actual: verdict.record.head }, 'safe-merge: REFUSING — the PR head moved during the change-class read.');
+    }
+    if (verdict?.advisory) console.error(`safe-merge: change class (advisory until the advisory end): ${verdict.advisory}`);
+    for (const a of verdict?.advisories ?? []) console.error(`safe-merge: change class advisory: ${a}`);
+    if (verdict?.pass) { args.changeClassBody = buildMergeBody(verdict.record); args.changeClassFirstRecord = verdict.record; }
+    if (args.checkOnly) {
+      result({ result: verdict?.pass ? 'change-class:pass' : 'change-class:not-applicable', pr: Number(pr), record: verdict?.record ?? null, requests: requests() });
+      process.exit(0);
+    }
+  } else if (args.checkOnly) {
+    result({ result: 'change-class:not-applicable', pr: Number(pr) });
+    process.exit(0);
+  }
 
   // --- CI-floor merge path (--auto): defer until green, then merge now ------
   // GitHub enforces only the contexts configured in branch rules. On this repo

@@ -1,0 +1,116 @@
+{
+  "ts": "2026-11-29T21:05:10.480Z",
+  "slug": "claude-reset-first-placement",
+  "headCommit": "6c7291031410bca35fd8da6d1c9d2909098e0b53",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 4,
+  "loc": 53,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/core/QuotaAwareScheduler.ts",
+      "src/core/SubscriptionPool.ts",
+      "src/core/UsageWallRescue.ts",
+      "src/core/windowAwareChoice.ts"
+    ],
+    "addedLines": 36,
+    "deletedLines": 17
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Reorders eligible accounts only; no eligibility, data or config change; a revert fully undoes it",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-11-29T20-35-53-594Z-claude-reset-first-placement-6fdb5f37.json",
+      "hash": "34e6a4a66d5c239c13393c2488d925cff14c154c",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/claude-reset-first-placement.md",
+      "hash": "3e07805d1d3758703e4b5c74bf77ad581e43a648",
+      "stagedHash": "3e07805d1d3758703e4b5c74bf77ad581e43a648"
+    },
+    "spec": null,
+    "template": "a33b7e354c2b936bb350305efddc4de1f6e1d658",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 145
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 696
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 143
+      },
+      "4. Signal vs authority compliance": {
+        "present": true,
+        "chars": 145
+      },
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 221
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 1421
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 245
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 324
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 143
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 559
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/core/QuotaAwareScheduler.ts",
+        "added": 3,
+        "deleted": 3,
+        "baseBlob": "518fc0e2c9f10a56976fbc5899f59dfdb1897cc7",
+        "stagedBlob": "4c85ec7283e6f1c83d7d12343b33b214ad2f7b50"
+      },
+      {
+        "path": "src/core/SubscriptionPool.ts",
+        "added": 2,
+        "deleted": 4,
+        "baseBlob": "eec6ca644a36e165c07322dfef95837067047f77",
+        "stagedBlob": "6541c6f3b4c697b6cc74baf13b75110713e89754"
+      },
+      {
+        "path": "src/core/UsageWallRescue.ts",
+        "added": 2,
+        "deleted": 2,
+        "baseBlob": "ad16ad8782fb04bff5835bda0f640213cbfeba52",
+        "stagedBlob": "89fd3b227b20f04753c59f9917f96aff91a5691b"
+      },
+      {
+        "path": "src/core/windowAwareChoice.ts",
+        "added": 29,
+        "deleted": 8,
+        "baseBlob": "99bdb33341f1bb529a57775e79ba7615986cf378",
+        "stagedBlob": "6e11dfaedf8fd0b7e7534fdf5acd902c2063b90e"
+      }
+    ]
+  }
+}

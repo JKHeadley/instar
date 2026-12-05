@@ -1,0 +1,133 @@
+{
+  "ts": "2026-11-30T04:14:37.589Z",
+  "slug": "local-verify-per-peer-lane-limit",
+  "headCommit": "e2a16da8a886d5311ce632b733c7df8903adc1b6",
+  "suggestedTier": 2,
+  "declaredTier": 2,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 4,
+  "loc": 45,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/server.ts",
+      "src/core/machineLoadReport.ts",
+      "src/localVerify/LocalVerifyService.ts",
+      "src/localVerify/peer.ts"
+    ],
+    "addedLines": 35,
+    "deletedLines": 10
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Changes which verify offers go ahead and how long a peer attempt is held (decision points on the shared test line); converged spec with codex cross-model read; reversible by removing deadlineScale from a peer entry or reverting",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-11-30T04-07-20-675Z-local-verify-per-peer-lane-limit-6cb662af.json",
+      "hash": "0684984739abc72f5cdcfcd8aa7593b3ff54e775",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/local-verify-per-peer-lane-limit.md",
+      "hash": "93a551152151a3b4dda6624f12b51b100e049edf",
+      "stagedHash": "93a551152151a3b4dda6624f12b51b100e049edf"
+    },
+    "spec": {
+      "path": "docs/specs/local-verify-per-peer-lane-limit.md",
+      "hash": "8a382794bd79b882c6bac29182b1d47791783a1a",
+      "stagedHash": "8a382794bd79b882c6bac29182b1d47791783a1a",
+      "staged": true,
+      "convergenceReport": {
+        "path": "docs/specs/reports/local-verify-per-peer-lane-limit-convergence.md",
+        "stagedHash": "ebebff2d438db63aadd9950cfac7c15c61bdf602"
+      }
+    },
+    "template": "a33b7e354c2b936bb350305efddc4de1f6e1d658",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 501
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 433
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 348
+      },
+      "4. Signal vs authority compliance": {
+        "present": true,
+        "chars": 269
+      },
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 137
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 643
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 547
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 365
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 251
+      },
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 108
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 150
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 8981
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/commands/server.ts",
+        "added": 3,
+        "deleted": 1,
+        "baseBlob": "206ce50278e0040c01cb33d030cfac724783bcae",
+        "stagedBlob": "0761935b1aa19ecfe39c80a6c049550261eb56e1"
+      },
+      {
+        "path": "src/core/machineLoadReport.ts",
+        "added": 18,
+        "deleted": 0,
+        "baseBlob": "c57c8cd38f8dcade2710ffd9cae6403471ac08f6",
+        "stagedBlob": "67229b061df129815d9e3e3363f74d5ad33d369c"
+      },
+      {
+        "path": "src/localVerify/LocalVerifyService.ts",
+        "added": 10,
+        "deleted": 9,
+        "baseBlob": "d2ce27660b8b1582908d6587027f581d2837c834",
+        "stagedBlob": "9d9808609a4baa3ed69f8de8aaf53b92fde759db"
+      },
+      {
+        "path": "src/localVerify/peer.ts",
+        "added": 4,
+        "deleted": 0,
+        "baseBlob": "7d405d1f8dd1a105e96ac0a45c882fdfa120d3e3",
+        "stagedBlob": "939fe18e31c782c4e34c8e584012b66642edf36c"
+      }
+    ]
+  }
+}

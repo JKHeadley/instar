@@ -1,0 +1,2 @@
+I1201 20:59:26.010924       1 server.go:3640] GetConversationDetail: conversation 00000000-0000-4000-8000-000000000000 not found locally, searching fallback import dirs
+W1201 20:59:26.010952       1 projectresolve.go:78] Conversation 00000000-0000-4000-8000-000000000000 not found, ignoring --conversation flag

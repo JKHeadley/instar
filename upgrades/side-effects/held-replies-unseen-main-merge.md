@@ -1,0 +1,7 @@
+# Side-Effects Addendum: Held Answer Observation Main Merge
+
+Merge base update: retain reviewed held-answer observation commit 0680bd7c and merge main d3504d3f. The only textual conflict is two independent imports at the top of src/server/routes.ts. Keep both observeRejectedConversationReply and emergencyStopDegradationReporter. Other upstream changes merge automatically, including server boot wiring.
+
+The held-answer repair keeps the same observation-only contract: the outgoing verdict is unchanged, no rejected output is retained or replayed, and automated announcements are excluded. This resolution adds no new blocking authority, timers, watcher, configuration, or data migration. It preserves main's emergency-stop degradation reporter and our rejection observer. A revert of this repair remains the rollback; do not revert unrelated main changes.
+
+Multi-machine and user-visible behavior are unchanged from the original side-effects review. The Mini synthetic real-adapter proof passed on 0680bd7c with a local API stub and natural zero exit. Real Telegram bot receipts and real second-user ingress remain unverified. The new staged merge tree requires Mini type-check/unit/integration/lifecycle verification, independent exact-tree concurrence, and a new push precheck before publication. Results belong in the PR body and local evidence; this addendum does not claim pending checks passed.

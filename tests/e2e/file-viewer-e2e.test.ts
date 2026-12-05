@@ -262,6 +262,36 @@ describe('E2E: Dashboard File Viewer', () => {
   });
 
   describe('Phase 1: File reading', () => {
+    it('keeps trace logs out of the File Viewer through an allowed alias', async () => {
+      const logsDir = path.join(stateDir, 'logs');
+      fs.mkdirSync(logsDir, { recursive: true });
+      const tracePath = path.join(logsDir, 'studio-serving-trace.jsonl');
+      fs.writeFileSync(tracePath, '{"event":"fixture"}\n');
+      const alias = 'docs/timing-data.jsonl';
+      fs.symlinkSync(tracePath, path.join(projectDir, alias));
+
+      const allowRoot = await request(baseUrl, 'PATCH', '/api/files/config', {
+        allowedPaths: ['./'],
+      }, { 'x-instar-request': '1' });
+      expect(allowRoot.status).toBe(200);
+      try {
+        const listing = await request(baseUrl, 'GET', '/api/files/list?path=docs/');
+        expect(listing.status).toBe(200);
+        const names = listing.body.entries.map((entry: { name: string }) => entry.name);
+        expect(names).toContain('README.md');
+        expect(names).not.toContain('timing-data.jsonl');
+
+        const read = await request(baseUrl, 'GET', '/api/files/read?path=' + alias);
+        expect(read.status).toBe(403);
+        const download = await request(baseUrl, 'GET', '/api/files/download?path=' + alias);
+        expect(download.status).toBe(403);
+      } finally {
+        await request(baseUrl, 'PATCH', '/api/files/config', {
+          allowedPaths: ['.claude/', 'docs/'],
+        }, { 'x-instar-request': '1' });
+      }
+    });
+
     it('reads a markdown file with metadata', async () => {
       const res = await request(baseUrl, 'GET', '/api/files/read?path=.claude/CLAUDE.md');
       expect(res.status).toBe(200);

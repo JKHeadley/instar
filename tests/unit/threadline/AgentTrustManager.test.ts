@@ -474,8 +474,8 @@ describe('AgentTrustManager', () => {
 
       mgr1.setTrustLevel('agent-a', 'trusted', 'user-granted');
 
-      // mgr2 has stale in-memory state
-      expect(mgr2.getProfile('agent-a')).toBeNull();
+      // A stale manager refuses unexpected backing state instead of certifying absence.
+      expect(() => mgr2.getProfile('agent-a')).toThrow(/pairing records unavailable/i);
 
       // After reload, sees the update
       mgr2.reload();

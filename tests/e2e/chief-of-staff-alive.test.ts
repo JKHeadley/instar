@@ -16,7 +16,9 @@ import request from 'supertest';
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
+import { performance } from 'node:perf_hooks';
 import { AgentServer } from '../../src/server/AgentServer.js';
+import { InitiativeTracker } from '../../src/core/InitiativeTracker.js';
 import { StateManager } from '../../src/core/StateManager.js';
 import type { InstarConfig } from '../../src/core/types.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
@@ -24,7 +26,7 @@ import { CoherenceJournal } from '../../src/core/CoherenceJournal.js';
 import { ReplicatedKindRegistry } from '../../src/core/ReplicatedRecordEnvelope.js';
 import { ReplicatedRecordEmitter } from '../../src/core/ReplicatedRecordEmitter.js';
 import { HybridLogicalClock } from '../../src/core/HybridLogicalClock.js';
-import { CHIEF_OF_STAFF_KIND_REGISTRATION, CHIEF_OF_STAFF_RECORD_KIND, CHIEF_OF_STAFF_STORE_KEY, buildBindingPut, type UnionEntry } from '../../src/core/ChiefOfStaffStore.js';
+import { CHIEF_OF_STAFF_KIND_REGISTRATION, CHIEF_OF_STAFF_RECORD_KIND, CHIEF_OF_STAFF_STORE_KEY, buildBindingPut, buildCheckEvent, type UnionEntry } from '../../src/core/ChiefOfStaffStore.js';
 import { ChiefOfStaffLoop, CHIEF_OF_STAFF_LOOP_DEFAULTS } from '../../src/core/ChiefOfStaffLoop.js';
 
 const AUTH = 'test-e2e-cos';
@@ -44,12 +46,37 @@ function mkConfig(): { config: InstarConfig; stateDir: string } {
   } as unknown as InstarConfig;
   return { config, stateDir };
 }
-const sm = () => ({ listRunningSessions: () => [], getSession: () => null }) as never;
+const sm = () => ({ listRunningSessions: () => [], getSession: () => null, getCachedRunningSessions: () => ({ count: 0, sessions: [] }) }) as never;
 const auth = () => ({ Authorization: `Bearer ${AUTH}` });
 
 afterAll(() => { for (const d of tmpDirs) SafeFsExecutor.safeRmSync(d, { recursive: true, force: true, operation: 'tests/e2e/chief-of-staff-alive.test.ts' }); });
 
 describe('Chief of Staff E2E (feature is alive)', () => {
+  it('mounts the source-backed anchor route behind operator authorization', async () => {
+    const { config, stateDir } = mkConfig();
+    const tracker = new InitiativeTracker(stateDir);
+    const project = await tracker.create({
+      id: 'anchor-pilot', title: 'Anchor Pilot', kind: 'project', description: 'Fixture',
+      phases: [{ id: 'first', name: 'First' }], telegramTopicId: '141014',
+    });
+    const server = new AgentServer({
+      config, sessionManager: sm(), state: new StateManager(stateDir), initiativeTracker: tracker,
+    });
+    await server.start();
+    try {
+      const body = {
+        expectedVersion: project.version, conversationKey: CK,
+        sourceMessage: { conversationKey: CK, messageId: '41', at: '2026-11-26T22:00:00Z' },
+      };
+      const route = '/projects/anchor-pilot/alignment-anchor';
+      await request(server.getApp()).put(route).set('X-Instar-Request', '1').send(body).expect(401);
+      await request(server.getApp()).put(route).set(auth()).set('X-Instar-Request', '1').send(body)
+        .expect(403, { error: 'dashboard-operator-session-required' });
+      expect(tracker.get(project.id)?.approvedProjectAnchor).toBeUndefined();
+    } finally { await server.stop(); }
+  });
+
+
   it('without the loop (dev-gated off) the routes answer an honest 503', async () => {
     const { config, stateDir } = mkConfig();
     const server = new AgentServer({ config, sessionManager: sm(), state: new StateManager(stateDir) });
@@ -58,6 +85,8 @@ describe('Chief of Staff E2E (feature is alive)', () => {
       const r = await request(server.getApp()).get('/chief-of-staff').set(auth());
       expect(r.status).toBe(503); expect(r.body.error).toMatch(/not enabled/);
       await request(server.getApp()).get('/chief-of-staff/pr-search?q=instar.sh').set(auth()).expect(503);
+      await request(server.getApp()).post('/chief-of-staff/project-binding-preview')
+        .set({ ...auth(), 'X-Instar-Request': '1' }).send({}).expect(503);
       const d = await request(server.getApp()).get(`/chief-of-staff/projects/${encodeURIComponent(CK)}`).set(auth());
       expect(d.status).toBe(503);
       const ask = await request(server.getApp()).post(`/chief-of-staff/projects/${encodeURIComponent(CK)}/pause-ask`).set(auth()).send({ action: 'pause', marker: '[source: telegram 1/2 2026-11-13]' });
@@ -72,9 +101,11 @@ describe('Chief of Staff E2E (feature is alive)', () => {
     let t = Date.parse('2026-11-09T12:00:00Z');
     const emitter = new ReplicatedRecordEmitter({ journal, clock: new HybridLogicalClock({ node: 'm1', now: () => (t += 1000) }), registry: reg, origin: 'm1', stores: () => ({ [CHIEF_OF_STAFF_STORE_KEY]: { enabled: true } }), loadWitness: () => undefined });
     const loadUnion = (): UnionEntry[] => journal.readTail(CHIEF_OF_STAFF_RECORD_KIND, 10_000).entries.map((e) => ({ data: e.data as Record<string, unknown>, origin: 'm1' }));
+    const { ChiefOfStaffDashboardJournal } = await import('../../dist/core/ChiefOfStaffDashboardJournal.js');
+    const dashboardJournal = new ChiefOfStaffDashboardJournal({ stateDir, machineId: 'm1' });
     const loop = new ChiefOfStaffLoop({
       now: () => Date.now(), machineId: 'm1', enabled: () => true, holdsLease: () => true, config: () => CHIEF_OF_STAFF_LOOP_DEFAULTS,
-      journal: { emit: (k, b) => { const r = emitter.emit(CHIEF_OF_STAFF_STORE_KEY, k, b); return { outcome: r.outcome, ...(r.seq !== undefined ? { seq: r.seq } : {}) }; }, loadUnion },
+      journal: { emit: (k, b) => { const r = emitter.emit(CHIEF_OF_STAFF_STORE_KEY, k, b); return { outcome: r.outcome, ...(r.seq !== undefined ? { seq: r.seq } : {}) }; }, loadUnion, loadUnionCompleteReadOnly: loadUnion, readDashboard: () => dashboardJournal.read() },
       verifyRenewal: () => true,
       gather: async () => { throw new Error('not exercised here'); },
       judge: async () => null,
@@ -84,8 +115,13 @@ describe('Chief of Staff E2E (feature is alive)', () => {
     // One confirmed binding, written through the real emitter.
     emitter.emit(CHIEF_OF_STAFF_STORE_KEY, `binding:${CK}`, buildBindingPut({ conversationKey: CK, goal: 'Ship the thing', doneDefinition: [{ id: 'd1', kind: 'judgment', text: 'owner says done' }], checkCadenceHours: 24, linked: { repos: [], branches: [], domains: [] }, confirmedBy: 'owner', confirmedAt: new Date().toISOString() } as never));
     journal.flush();
+    const concurrent = dashboardJournal.read();
+    expect(dashboardJournal.read()).toBe(concurrent);
+    expect((await concurrent).complete).toEqual(expect.arrayContaining([expect.objectContaining({ origin: 'm1' })]));
 
     config.developmentAgent = true;
+    config.dashboardPin = '424242';
+    config.chiefOfStaff = { bindingBatchPreview: true };
     const server = new AgentServer({ config, sessionManager: sm(), state: new StateManager(stateDir), chiefOfStaffLoop: loop });
     await server.start();
     try {
@@ -96,6 +132,26 @@ describe('Chief of Staff E2E (feature is alive)', () => {
       expect(Array.isArray(r.body.projects)).toBe(true);
       expect(r.body.projects.map((p: { conversationKey: string }) => p.conversationKey)).toEqual([CK]);
       expect(r.body.projects[0].goal).toBe('Ship the thing');
+      expect(r.body.projects[0]).toMatchObject({
+        lastProgressAt: null, lastProgressKind: null, waitingOn: [], stalledSince: null,
+        progressCheckedAt: null, progressEvidenceComplete: false,
+      });
+
+      const unlock = await request(server.getApp()).post('/dashboard/unlock').send({ pin: '424242' }).expect(200);
+      const preview = await request(server.getApp()).post('/chief-of-staff/project-binding-preview')
+        .set({ ...auth(), 'X-Instar-Request': '1', 'X-Instar-Operator-Session': unlock.body.operatorSessionToken })
+        .send({ draft: {
+          version: 1, id: '1'.repeat(32), createdAt: '2026-11-26T20:00:00Z',
+          sourceMessageRefs: ['telegram:1/2'],
+          items: [{
+            kind: 'project-bind', title: 'Already bound project',
+            binding: { conversationKey: CK, goal: 'Ship the thing', doneDefinition: [
+              { id: 'd1', kind: 'judgment', text: 'owner says done' },
+            ], checkCadenceHours: 24, linked: {} },
+          }],
+        } }).expect(200);
+      expect(preview.body.items[0].disposition).toBe('already-tracked');
+      expect(loadUnion()).toHaveLength(1);
 
       const d = await request(server.getApp()).get(`/chief-of-staff/projects/${encodeURIComponent(CK)}`).set(auth());
       expect(d.status).toBe(200); expect(d.body.conversationKey).toBe(CK); expect(Array.isArray(d.body.checks)).toBe(true); expect(Array.isArray(d.body.intents)).toBe(true);
@@ -146,6 +202,12 @@ describe('Chief of Staff E2E (feature is alive)', () => {
         vi.unstubAllEnvs();
       }
 
+      await request(server.getApp()).get('/chief-of-staff').set(auth())
+        .set('X-Instar-Internal-Needs-Origin', 'needs').expect(200);
+      const trace = await request(server.getApp()).get('/health?requestStarts=1').set(auth()).expect(200);
+      const timings = trace.body.requestStarts.entries.filter((entry: { route: string }) => entry.route === 'GET /chief-of-staff');
+      expect(timings.at(-1)).toMatchObject({ origin: 'unattributed', outcome: 'finished', status: 200 });
+      expect(timings.at(-1).finishedMs).toBeGreaterThanOrEqual(timings.at(-1).startedMs);
       const noAuth = await request(server.getApp()).get('/chief-of-staff');
       expect(noAuth.status).toBe(401);
 
@@ -157,4 +219,82 @@ describe('Chief of Staff E2E (feature is alive)', () => {
       expect(st.body.conversationKey).toBe('telegram:900');
     } finally { await server.stop(); journal.close(); }
   });
+  it('measures cold and unchanged-stamp dashboard replies alongside health on a busy fixture', async () => {
+    const { config, stateDir } = mkConfig();
+    const root = path.join(stateDir, 'state', 'coherence-journal');
+    const peerRoot = path.join(root, 'peers');
+    fs.mkdirSync(peerRoot, { recursive: true });
+    const at = new Date().toISOString();
+    const keys = Array.from({ length: 12 }, (_, index) => `telegram:${40_000 + index}`);
+    const ownRows = keys.map((key, index) => {
+      const hlc = { physical: Date.parse(at), logical: index, node: 'm1' };
+      const data = buildBindingPut({
+        conversationKey: key, goal: `Fixture project ${index}`,
+        doneDefinition: [{ id: 'd1', kind: 'judgment', text: 'Owner confirms' }],
+        checkCadenceHours: 24, linked: { repos: [], branches: [], domains: [] },
+        confirmedBy: 'owner', confirmedAt: at,
+      } as never)(hlc, 'm1');
+      return JSON.stringify({ seq: index + 1, ts: at, machine: 'm1', kind: CHIEF_OF_STAFF_RECORD_KIND, data });
+    });
+    const ownBytes = Buffer.byteLength(ownRows.join('\n') + '\n');
+    fs.writeFileSync(path.join(root, `m1.${CHIEF_OF_STAFF_RECORD_KIND}.jsonl`), ownRows.join('\n') + '\n');
+    let peerBytes = 0;
+    for (const origin of ['peer-a', 'peer-b', 'peer-c']) {
+      const rows = Array.from({ length: 1100 }, (_, index) => {
+        const hlc = { physical: Date.parse(at) + 1, logical: index, node: origin };
+        const data = buildCheckEvent({
+          conversationKey: keys[index % keys.length], verdict: 'moving', evidenceHash: 'a'.repeat(64),
+          evidenceIds: ['verified-fixture'], progressSeen: true, machine: origin, at,
+          note: 'A known fixture receipt supports progress.',
+        })(hlc, origin);
+        return JSON.stringify({ seq: index + 1, ts: at, machine: origin, kind: CHIEF_OF_STAFF_RECORD_KIND, data });
+      }).join('\n') + '\n';
+      peerBytes += Buffer.byteLength(rows);
+      fs.writeFileSync(path.join(peerRoot, `${origin}.${CHIEF_OF_STAFF_RECORD_KIND}.jsonl`), rows);
+    }
+    // Unrelated streams represent the much larger journal directory without adding
+    // bytes to the Chief of Staff kind. Sparse files avoid actual fixture disk churn.
+    const unrelated = path.join(peerRoot, 'peer-a.project-momentum-record.jsonl');
+    fs.writeFileSync(unrelated, '');
+    fs.truncateSync(unrelated, 200 * 1024 * 1024);
+
+    const { ChiefOfStaffDashboardJournal } = await import('../../dist/core/ChiefOfStaffDashboardJournal.js');
+    const journal = new ChiefOfStaffDashboardJournal({ stateDir, machineId: 'm1' });
+    const loop = new ChiefOfStaffLoop({
+      now: () => Date.now(), machineId: 'm1', enabled: () => true, holdsLease: () => true,
+      config: () => CHIEF_OF_STAFF_LOOP_DEFAULTS,
+      journal: { emit: () => { throw new Error('read-only fixture'); }, loadUnion: () => {
+        throw new Error('the HTTP read must use the background reader');
+      }, readDashboard: () => journal.read() },
+      verifyRenewal: () => true, gather: async () => { throw new Error('unused'); }, judge: async () => null,
+      protocol: {} as never, mirrorInitiativeStatus: () => {}, sendNote: async () => {},
+      sendImmediate: async () => {}, statusUrl: () => 'http://localhost/chief-of-staff', localHour: () => 8,
+    });
+    config.developmentAgent = true;
+    const server = new AgentServer({ config, sessionManager: sm(), state: new StateManager(stateDir), chiefOfStaffLoop: loop });
+    await server.start();
+    try {
+      const app = server.getApp();
+      const readRound = async () => {
+        const pending = (route: string, authenticated: boolean) => {
+          const started = performance.now();
+          const call = request(app).get(route);
+          if (authenticated) call.set(auth());
+          return call.expect(200).then((response) => ({ body: response.body, ms: performance.now() - started }));
+        };
+        const responses = await Promise.all([
+          pending('/chief-of-staff', true), pending('/chief-of-staff', true),
+          pending('/health', false), pending('/health', true),
+        ]);
+        expect(responses[0].body.projects).toHaveLength(keys.length);
+        expect(responses[1].body.projects).toHaveLength(keys.length);
+        expect(responses[0].body.projects).toEqual(responses[1].body.projects);
+        return responses.map(({ ms }) => Number(ms.toFixed(3)));
+      };
+      const coldMs = await readRound();
+      const warmMs = await readRound();
+      console.info('[chief-dashboard-timing]', JSON.stringify({ ownBytes, peerBytes, coldMs, warmMs }));
+    } finally { await server.stop(); }
+  });
+
 });

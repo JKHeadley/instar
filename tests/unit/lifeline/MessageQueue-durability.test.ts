@@ -18,7 +18,7 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { MessageQueue, type QueuedMessage } from '../../../src/lifeline/MessageQueue.js';
+import { MessageQueue, queuedMessageIdentity, type QueuedMessage } from '../../../src/lifeline/MessageQueue.js';
 import { SafeFsExecutor } from '../../../src/core/SafeFsExecutor.js';
 
 let stateDir: string;
@@ -157,4 +157,20 @@ describe('MessageQueue dedup', () => {
     expect(q.enqueue(msg('tg-2'))).toBe(true);
     expect(q.peek().map(m => m.id)).toEqual(['tg-2']);
   });
+});
+
+
+it('preserves equal Telegram message IDs from separate chats across replay and restart', () => {
+  const queue = new MessageQueue(stateDir);
+  const first = { ...msg('tg-1'), stopOrigin: { chatId: -1001, forwarded: false, viaBot: false, senderIsBot: false } };
+  const second = { ...msg('tg-1'), stopOrigin: { ...first.stopOrigin, chatId: -1002 } };
+  expect(queue.enqueue(first)).toBe(true);
+  expect(queue.enqueue(second)).toBe(true);
+  expect(queue.enqueue(first)).toBe(false);
+  queue.markDelivered(queuedMessageIdentity(first));
+  expect(queue.enqueue(first)).toBe(false);
+  const reopened = new MessageQueue(stateDir);
+  expect(reopened.peek()).toEqual([second]);
+  reopened.markDelivered(queuedMessageIdentity(second));
+  expect(reopened.peek()).toEqual([]);
 });

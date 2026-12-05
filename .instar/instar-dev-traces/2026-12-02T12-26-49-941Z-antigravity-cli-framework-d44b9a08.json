@@ -1,0 +1,26 @@
+{
+  "version": 3,
+  "slug": "antigravity-cli-framework",
+  "sessionId": "42b65c09-0994-4bb2-9772-0c266b8fb44a",
+  "timestamp": "2026-12-02T12:26:49.941Z",
+  "artifactPath": "upgrades/side-effects/antigravity-cli-framework.md",
+  "artifactSha256": "9cb74c9f3c821c33325d0663858653787b8a2467723cae6e8739a11650055d67",
+  "specPath": "docs/specs/antigravity-ai-pro-lane.md",
+  "coveredFiles": [
+    "src/server/CapabilityIndex.ts",
+    "tests/e2e/context-layer-h3-alive.test.ts",
+    "upgrades/side-effects/antigravity-cli-framework.md"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "Follow-up after the main merge: pins the exact new TopicSummarizer wiring in an e2e WIRED test and classifies the new /internal-gemini prefix in CAPABILITY_INDEX; reviewer concurred on the exact tree.",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "toolchain": {
+    "convergence": {
+      "reportPath": "docs/specs/reports/antigravity-ai-pro-lane-convergence.md",
+      "iterations": 11,
+      "verified": true
+    }
+  }
+}

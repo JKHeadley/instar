@@ -1,0 +1,61 @@
+{
+  "ts": "2026-12-02T02:46:15.105Z",
+  "slug": "restore-claude-core-headroom",
+  "headCommit": "71c579e82f7aef48a209a7a9acc60bdb251cf160",
+  "suggestedTier": 1,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 1,
+  "loc": 2,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/scaffold/templates.ts"
+    ],
+    "addedLines": 1,
+    "deletedLines": 1
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Reorders one instruction based on independent feedback; no runtime path changes",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-02T02-45-30-034Z-restore-claude-core-headroom-50571b29.json",
+      "hash": "b873144a02db9ec77da2ffd5f241eef2bd1b4e7e",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/restore-claude-core-headroom.md",
+      "hash": "a08629e71330416f1985a61b69c0b93f3f0299b8",
+      "stagedHash": "a08629e71330416f1985a61b69c0b93f3f0299b8"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing"
+    },
+    "secondPassStatus": "not-required",
+    "perFileLines": [
+      {
+        "path": "src/scaffold/templates.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "3844642f66ba31350125940917c77f086432eb35",
+        "stagedBlob": "5fe3e29f3cb46c2583b8c616f53e1aaef378acc7"
+      }
+    ]
+  }
+}

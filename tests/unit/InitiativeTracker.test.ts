@@ -284,3 +284,19 @@ describe('InitiativeTracker — digest', () => {
     expect(d.items.find((i) => i.initiativeId === 'plain')?.reason).toBe('ready-to-advance');
   });
 });
+
+describe('InitiativeTracker — failed save', () => {
+  it('leaves memory unchanged when the update never reaches disk', async () => {
+    const { vi } = await import('vitest');
+    await tracker.create(baseInput('durable'));
+    const before = tracker.get('durable')!;
+    const spy = vi.spyOn(fs, 'renameSync').mockImplementationOnce(() => { throw new Error('disk full'); });
+    await expect(tracker.update('durable', { title: 'Unsaved', ifMatch: before.version })).rejects.toThrow('disk full');
+    spy.mockRestore();
+    expect(tracker.get('durable')?.title).toBe(before.title);
+    expect(tracker.get('durable')?.version).toBe(before.version);
+    expect(new InitiativeTracker(tmpDir).get('durable')?.title).toBe(before.title);
+    const retry = await tracker.update('durable', { title: 'Saved', ifMatch: before.version });
+    expect(retry.title).toBe('Saved');
+  });
+});
