@@ -1,0 +1,25 @@
+{
+  "ts": "2026-11-29T03:46:41.514Z",
+  "slug": "permanent-agent-links",
+  "headCommit": "ba179e18e06247041bc7316ef7a3ec865862bc81",
+  "suggestedTier": 2,
+  "declaredTier": 2,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 3,
+  "loc": 628,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "skills/spec-converge/SKILL.md",
+      "skills/spec-converge/scripts/cross-model-review.mjs",
+      "src/core/crossModelReviewer.ts"
+    ],
+    "addedLines": 536,
+    "deletedLines": 92
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "blocked"
+}
