@@ -42,9 +42,11 @@ import { boundedTail } from '../core/boundedInput.js';
 import { evaluateSkipRatchet, loadTypescript, type ChangedTestFile, type TsModule } from './skipRatchet.js';
 import { classifyHarness, harnessReasonPaths, protectedPath as isProtectedPath, protectedPathMatches } from './harnessClassifier.js';
 import { independentReviewProblem, isTracePath } from '../../scripts/lib/instar-dev-trace.mjs';
-import { FLAKY_RETRIED_MAX, isValidSha, validateRecord, type FlakyRetry, type LocalVerifyRecord, type PreflightEvidence } from './record.js';
+import { FLAKY_RETRIED_MAX, isValidSha, validateRecord, type FlakyRetry, type LocalVerifyRecord, type PreflightEvidence, type RuleTestsEvidence } from './record.js';
 import { effectivePreflightMode, PREFLIGHT_LIMITS } from './preflight.js';
 import { PreflightCleanupError, runFocusedPreflight } from './runFocusedPreflight.js';
+import { effectiveRuleTestsMode, RULE_TESTS_LIMITS, RULE_TESTS_LIST_PATH } from './ruleTestsFirst.js';
+import { runRuleTestsFirst } from './runRuleTestsFirst.js';
 import { measureSwitchedOff, parseUniverseOutput, universeScript, withOneRetry, type EvalResult, type SwitchedOff } from './switchedOffSet.js';
 import { IMPORT_RELATED_RERUN, LOCAL_VERIFY_DEADLINES, LOCAL_VERIFY_IDENTITY, LOCAL_VERIFY_LIMITS, type LocalVerifyDeadlines } from './policy.js';
 export type { FlakyOnMainFile, FlakyOnMainTest, ImportRelatedRefusal } from './laneReport.js';
@@ -236,6 +238,12 @@ export interface VerifyRunInput {
   preflightMode?: 'off' | 'observe' | 'enforce';
   /** True only for an automatic watcher candidate that can be rediscovered after a lease move. */
   preflightRediscoverable?: boolean;
+  /**
+   * Host-local rule-tests-first posture (`monitoring.localVerify.ruleTestsFirst`), read once when
+   * this attempt starts (spec local-verify-rule-tests-first.md). Absent or 'off' ⇒ the step never
+   * runs. PR verifies only. Slice 1: 'enforce' is recorded but behaves exactly like 'observe'.
+   */
+  ruleTestsFirst?: 'off' | 'observe' | 'enforce';
   /**
    * A `main` verify only: also report each test file's counts and its names-and-outcomes digest
    * (`fileCounts` in the result), for the baseline results of borrowed helpers (spec
@@ -492,8 +500,11 @@ export async function runVerify(input: VerifyRunInput, seams: OrchestratorSeams)
   let preflight: PreflightEvidence | undefined;
   let preflightStartedAt: number | null = null;
   let preflightEnded = false;
+  let enteredRuleTests = false;
+  let ruleTests: RuleTestsEvidence | undefined;
 
-  const remaining = () => d.totalActiveMs + (enteredPreflight ? PREFLIGHT_LIMITS.totalMs : 0) - (seams.now() - startedAtMs);
+  const remaining = () => d.totalActiveMs + (enteredPreflight ? PREFLIGHT_LIMITS.totalMs : 0)
+    + (enteredRuleTests ? RULE_TESTS_LIMITS.totalMs : 0) - (seams.now() - startedAtMs);
   /** Deadline for a step: its own budget, capped by what is left of the total. */
   const budget = (stepMs: number) => {
     const left = remaining();
@@ -698,6 +709,38 @@ export async function runVerify(input: VerifyRunInput, seams: OrchestratorSeams)
         changedFiles: preflight.changedFiles, selectedFiles: preflight.selectedFiles.length, selectedCases: preflight.selectedCases,
         headSha: input.headSha, baseSha: input.baseSha, baseRefName: input.baseRefName });
       if (mode === 'enforce' && preflight.outcome === 'red') throw new RunFailure('preflight-red');
+    }
+
+    // Rule tests first (spec local-verify-rule-tests-first.md): PR verifies only, read from the
+    // merged tree (the run worktree). The active-work clock is extended by exactly
+    // RULE_TESTS_LIMITS.totalMs only when the step runs. Diagnostic in slice 1: every outcome,
+    // including a stable red, continues to the full lanes (enforcement lands with the red mark
+    // and tombstone in slice 2).
+    const ruleTestsMode = effectiveRuleTestsMode(input.ruleTestsFirst, input.kind === 'main' ? 'main' : 'pr');
+    if (ruleTestsMode !== 'off') {
+      const ruleTestsStartedAt = seams.now();
+      enteredRuleTests = true;
+      const ruleTestsGitBudget = () => {
+        const left = RULE_TESTS_LIMITS.totalMs - (seams.now() - ruleTestsStartedAt);
+        if (left <= 0) throw new RunError('deadline:rule-tests', 'rule-tests budget exhausted');
+        return Math.min(d.gitStepMs, left);
+      };
+      const rt = await runRuleTestsFirst({
+        seams, runDir: p.runDir, reportsDir: p.reportsDir, binDir, baseEnv: runEnv,
+        baseSha: input.baseSha, headSha: input.headSha, mode: ruleTestsMode,
+        startedAtMs: ruleTestsStartedAt,
+        listChanged: changedForIsolation?.has(RULE_TESTS_LIST_PATH) ?? false, reporter,
+        activeRemainingMs: remaining, onPid: (pid) => { ourPids.add(pid); },
+      });
+      const rtGitDir = worktreeGitDir(seams, p);
+      if (!rtGitDir) throw new RunError('rule-tests-porcelain', 'run worktree admin dir unreadable');
+      const clean = await git(['status', '--porcelain'], 'rule-tests-porcelain', { gitDir: rtGitDir, workTree: p.runDir }, ruleTestsGitBudget());
+      if (clean.status !== 0 || clean.stdout.trim()) throw new RunError('rule-tests-dirty-tree', 'rule tests changed the merge worktree');
+      rt.elapsedMs = Math.min(RULE_TESTS_LIMITS.totalMs, Math.max(0, seams.now() - ruleTestsStartedAt));
+      // Only a step whose processes, artifacts and worktree were confirmed clean is recorded.
+      ruleTests = rt;
+      seams.log({ event: 'rule-tests-first', mode: ruleTestsMode, outcome: rt.outcome, reason: rt.reason,
+        elapsedMs: rt.elapsedMs, files: rt.filesRun, headSha: input.headSha, baseSha: input.baseSha });
     }
 
     // The inventory comes first: the isolation re-run needs each lane's assigned files.
@@ -1349,7 +1392,9 @@ export async function runVerify(input: VerifyRunInput, seams: OrchestratorSeams)
       flags = await classify().catch(() => ({ ...flags, harnessChanging: true }));
     } else {
       outcome = 'error';
-      errorStep = e instanceof RunError ? e.step : e instanceof PreflightCleanupError ? 'preflight-cleanup' : 'crash';
+      errorStep = e instanceof RunError ? e.step
+        // The rule-tests step reuses the preflight's cleanup error, prefixed 'rule-tests '.
+        : e instanceof PreflightCleanupError ? (e.message.startsWith('rule-tests ') ? 'rule-tests-cleanup' : 'preflight-cleanup') : 'crash';
       evaluationReasons = [e instanceof Error ? e.message : String(e)];
     }
   }
@@ -1404,6 +1449,7 @@ export async function runVerify(input: VerifyRunInput, seams: OrchestratorSeams)
   if (input.attempt && typeof input.deadlineScale === 'number' && input.deadlineScale > 1) record.effectiveLimits = { scale: input.deadlineScale, deadlines: d };
   if (flakyRetried.length > 0) record.flakyRetried = flakyRetried.slice(0, FLAKY_RETRIED_MAX);
   if (preflight) record.preflight = preflight;
+  if (ruleTests) record.ruleTests = ruleTests;
   if (outcome === 'failure' && input.kind !== 'main' && boundedFailedFiles) {
     record.failedFiles = boundedFailedFiles;
     const cut = boundedFailedFiles.filter((f) => rerunCutOff.has(f));

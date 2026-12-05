@@ -129,6 +129,8 @@ interface FakeOpts {
   preflightRunDurationMs?: number;
   /** Answer some git calls differently (null: the default answer). */
   gitOverride?: (args: string[]) => GitResult | null;
+  /** Extra files present in the run worktree (relative path → text), e.g. tests/rule-tests.json. */
+  runFiles?: Record<string, string>;
 }
 
 function fake(o: FakeOpts = {}) {
@@ -146,6 +148,7 @@ function fake(o: FakeOpts = {}) {
   const shardLists: Array<{ lane: string; files: string[] }> = [];
 
   files.set(path.join(P.runDir, 'package.json'), PKG);
+  for (const [rel, text] of Object.entries(o.runFiles ?? {})) files.set(path.join(P.runDir, rel), text);
   const shows: Record<string, string> = o.shows ?? {
     [`${HEAD}:package.json`]: PKG,
     [`${HEAD}:tests/unit/a.test.ts`]: UNIT_SRC,
@@ -542,6 +545,80 @@ describe('runVerify — focused PR preflight', () => {
     expect(f.execCalls.filter((c) => c.args.includes('vitest.push.config.ts'))).toHaveLength(0);
     expect(f.execCalls.filter((c) => c.args.includes('vitest.config.ts'))).toHaveLength(1);
     expect(f.gitCalls.find((c) => c.args[0] === 'merge-base')?.timeoutMs).toBeLessThanOrEqual(80_000);
+  });
+});
+
+describe('runVerify — rule tests first (slice 1: observe only)', () => {
+  const RULE_LIST = JSON.stringify({ version: 1, tests: [{ file: 'tests/unit/a.test.ts', why: 'a repository rule' }] });
+  const withList = { 'tests/rule-tests.json': RULE_LIST, 'tests/unit/a.test.ts': UNIT_SRC };
+  const pushRuns = (f: ReturnType<typeof fake>) => f.execCalls.filter((c) => c.args.includes('vitest.push.config.ts'));
+  const unitLaneRuns = (f: ReturnType<typeof fake>) => f.execCalls.filter((c) => c.args.includes('vitest.config.ts'));
+
+  it('off (the default) changes nothing: no step, no field, no event', async () => {
+    for (const over of [{}, { ruleTestsFirst: 'off' as const }, { ruleTestsFirst: 'bogus' as never }]) {
+      const f = fake({ runFiles: withList });
+      const r = await runVerify(input(over), f.seams);
+      expect(r.kind === 'record' && r.record.outcome).toBe('success');
+      expect(r.kind === 'record' && 'ruleTests' in r.record).toBe(false);
+      expect(f.logs.some((l) => l.event === 'rule-tests-first')).toBe(false);
+      expect(pushRuns(f)).toHaveLength(0);
+    }
+  });
+  it('observe records a stable red and still runs every full lane, which decide the outcome', async () => {
+    const f = fake({ runFiles: withList, preflightStatuses: ['failed', 'failed'] });
+    const r = await runVerify(input({ ruleTestsFirst: 'observe' }), f.seams);
+    expect(r.kind === 'record' && r.record).toMatchObject({
+      outcome: 'success',
+      ruleTests: { mode: 'observe', enforced: false, outcome: 'red', repeatedFailedFile: 'tests/unit/a.test.ts',
+        filesRun: ['tests/unit/a.test.ts'], listLength: 1, truncated: false, listChanged: false, headSha: HEAD, baseSha: BASE },
+    });
+    expect(r.kind === 'record' && r.record.lanes.length).toBeGreaterThan(0);
+    expect(pushRuns(f)).toHaveLength(2);
+    expect(unitLaneRuns(f)).toHaveLength(1);
+    const ev = f.logs.find((l) => l.event === 'rule-tests-first');
+    expect(ev).toMatchObject({ mode: 'observe', outcome: 'red', files: ['tests/unit/a.test.ts'], headSha: HEAD, baseSha: BASE });
+    expect(typeof ev?.elapsedMs).toBe('number');
+  });
+  it('slice 1: enforce records its mode but never ends the run early', async () => {
+    const f = fake({ runFiles: withList, preflightStatuses: ['failed', 'failed'] });
+    const r = await runVerify(input({ ruleTestsFirst: 'enforce' }), f.seams);
+    expect(r.kind === 'record' && r.record).toMatchObject({ outcome: 'success', ruleTests: { mode: 'enforce', enforced: false, outcome: 'red' } });
+    expect(unitLaneRuns(f)).toHaveLength(1);
+  });
+  it('records a pass, and a missing list as a skip, with the lanes still running', async () => {
+    const pass = fake({ runFiles: withList });
+    const r1 = await runVerify(input({ ruleTestsFirst: 'observe' }), pass.seams);
+    expect(r1.kind === 'record' && r1.record).toMatchObject({ outcome: 'success', ruleTests: { outcome: 'pass', reason: 'first-run-green' } });
+    const missing = fake();
+    const r2 = await runVerify(input({ ruleTestsFirst: 'observe' }), missing.seams);
+    expect(r2.kind === 'record' && r2.record).toMatchObject({ outcome: 'success', ruleTests: { outcome: 'skip', reason: 'list-missing', filesRun: [] } });
+    expect(pushRuns(missing)).toHaveLength(0);
+    expect(unitLaneRuns(missing)).toHaveLength(1);
+  });
+  it('marks a change that edits the list', async () => {
+    const f = fake({ runFiles: withList, diff: 'M\ttests/rule-tests.json\nM\tsrc/index.ts\n' });
+    const r = await runVerify(input({ ruleTestsFirst: 'observe' }), f.seams);
+    expect(r.kind === 'record' && r.record.ruleTests).toMatchObject({ listChanged: true });
+  });
+  it('a worktree left dirty after the step is an infrastructure error before the lanes', async () => {
+    const f = fake({ runFiles: withList, porcelain: '?? tests/unit/leftover.txt\n' });
+    const r = await runVerify(input({ ruleTestsFirst: 'observe' }), f.seams);
+    expect(r.kind === 'record' && r.record).toMatchObject({ outcome: 'error', errorStep: 'rule-tests-dirty-tree', lanes: [] });
+    expect(r.kind === 'record' && 'ruleTests' in r.record).toBe(false);
+    expect(unitLaneRuns(f)).toHaveLength(0);
+  });
+  it('unconfirmed process cleanup is an infrastructure error before the lanes', async () => {
+    const f = fake({ runFiles: withList, preflightQuiescent: false });
+    const r = await runVerify(input({ ruleTestsFirst: 'observe' }), f.seams);
+    expect(r.kind === 'record' && r.record).toMatchObject({ outcome: 'error', errorStep: 'rule-tests-cleanup', lanes: [] });
+  });
+  it('a main verify never runs it, even when the setting is on', async () => {
+    const f = fake({ runFiles: withList });
+    const r = await runVerify(input({ kind: 'main', pr: 0, baseSha: HEAD, isolation: undefined, ruleTestsFirst: 'observe' }), f.seams);
+    expect(r.kind === 'record' && r.record.outcome).toBe('success');
+    expect(r.kind === 'record' && 'ruleTests' in r.record).toBe(false);
+    expect(pushRuns(f)).toHaveLength(0);
+    expect(f.logs.some((l) => l.event === 'rule-tests-first')).toBe(false);
   });
 });
 
