@@ -1,0 +1,20 @@
+{
+  "version": 2,
+  "slug": "bounded-new-session-load-tolerant",
+  "sessionId": "unknown",
+  "timestamp": "2026-12-05T09:38:14.672Z",
+  "artifactPath": "upgrades/side-effects/bounded-new-session-load-tolerant.md",
+  "artifactSha256": "5e3ae7a1f5a6e7e81ba4ddab97d07f48d7673f9e0fe5b28c821f67929576e36a",
+  "coveredFiles": [
+    "docs/specs/bounded-new-session-load-tolerant.eli16.md",
+    "tests/unit/bounded-new-session.test.ts",
+    "upgrades/side-effects/bounded-new-session-load-tolerant.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Test-only change: bounded-new-session uses generous time limits except where a case means to time out; no product code changes; a revert restores the old limits.",
+  "eli16Path": "docs/specs/bounded-new-session-load-tolerant.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/bounded-new-session-load-tolerant.md",
+  "secondPass": "not-required",
+  "reviewerConcurred": null
+}
