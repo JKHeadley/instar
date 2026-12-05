@@ -1,3 +1,3 @@
 ## What Changed
 
-Operator local time in every turn + DAYCLAIM advisory (amendment, dryRun-first). (PR #2237)
+Propose how the agent should show operator-local time and explain ambiguous day references.
