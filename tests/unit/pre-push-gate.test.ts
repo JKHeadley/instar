@@ -620,3 +620,92 @@ describe('Pre-push gate integration — release-note fragments', () => {
     expect(stdout).toContain('upgrades/side-effects/<slug>.md');
   });
 });
+
+// ── Paperwork warn mode (scripts/lib/paperwork-mode.mjs) ─────────────
+//
+// One switch, OFF by default, that turns the gate's PAPERWORK refusals
+// (sections 1, 2, 3b, 3c, 5) into a warning plus an owed record in
+// $HOME/.instar/paperwork-owed.jsonl. Engineering refusals (lints, adapter
+// contract evidence, the URL.pathname guard) keep refusing in warn mode.
+
+describe('Pre-push gate integration — paperwork warn mode', () => {
+  let scratch: string;
+  let home: string;
+
+  beforeEach(() => {
+    scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'prepush-paperwork-'));
+    home = path.join(scratch, '.home');
+    fs.mkdirSync(home);
+    fs.mkdirSync(path.join(scratch, 'scripts', 'lib'), { recursive: true });
+    fs.mkdirSync(path.join(scratch, 'upgrades', 'side-effects'), { recursive: true });
+    fs.mkdirSync(path.join(scratch, 'src'), { recursive: true });
+    fs.writeFileSync(
+      path.join(scratch, 'package.json'),
+      JSON.stringify({ name: 'instar-test', version: '0.28.999' }),
+    );
+    for (const file of ['pre-push-gate.js', 'upgrade-guide-validator.mjs', 'assemble-next-md.mjs', 'release-relevant-paths.mjs', 'release-cut-diff.mjs', 'lint-no-direct-destructive.js', 'lint-no-direct-llm-http.js', 'lib/paperwork-mode.mjs']) {
+      fs.copyFileSync(path.join(ROOT, 'scripts', file), path.join(scratch, 'scripts', file));
+    }
+  });
+
+  afterEach(() => {
+    SafeFsExecutor.safeRmSync(scratch, { recursive: true, force: true, operation: 'tests/unit/pre-push-gate.test.ts:afterEach' });
+  });
+
+  function runGate(mode: 'warn' | 'off'): { status: number | null; stdout: string; stderr: string } {
+    const result = spawnSync(process.execPath, [path.join(scratch, 'scripts', 'pre-push-gate.js')], {
+      cwd: scratch,
+      encoding: 'utf-8',
+      env: { ...process.env, CI: '', NODE_ENV: 'test', HOME: home, INSTAR_PAPERWORK_MODE: mode === 'warn' ? 'warn' : '' },
+    });
+    return { status: result.status, stdout: result.stdout, stderr: result.stderr };
+  }
+
+  function owedLines(): Array<Record<string, unknown>> {
+    const file = path.join(home, '.instar', 'paperwork-owed.jsonl');
+    if (!fs.existsSync(file)) return [];
+    return fs.readFileSync(file, 'utf8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l));
+  }
+
+  it('switch OFF: a missing release note still refuses and records nothing', () => {
+    // No upgrades/next/*.md, no NEXT.md, no versioned guide.
+    const { status, stdout } = runGate('off');
+    expect(status).toBe(1);
+    expect(stdout).toContain('No upgrade guide found');
+    expect(stdout).not.toContain('paperwork mode: warn');
+    expect(owedLines()).toEqual([]);
+  });
+
+  it('warn mode: the same missing release note passes with a warning and one owed record', () => {
+    const { status, stdout } = runGate('warn');
+    expect(status).toBe(0);
+    expect(stdout).toContain('paperwork mode: warn (owed items recorded in ~/.instar/paperwork-owed.jsonl)');
+    expect(stdout).toContain('⚠️ paperwork owed (warn mode): release-note-missing');
+    expect(stdout).toContain('No upgrade guide found');
+    const owed = owedLines();
+    expect(owed).toHaveLength(1);
+    expect(owed[0]).toMatchObject({ hook: 'pre-push', check: 'release-note-missing' });
+    expect(String(owed[0].message).length).toBeLessThanOrEqual(300);
+    expect(typeof owed[0].ts).toBe('string');
+  });
+
+  it('warn mode: a malformed release note is owed as release-note-format, not refused', () => {
+    fs.mkdirSync(path.join(scratch, 'upgrades', 'next'), { recursive: true });
+    fs.writeFileSync(path.join(scratch, 'upgrades', 'next', 'broken.md'), 'just some prose with no section headings at all');
+    const { status } = runGate('warn');
+    expect(status).toBe(0);
+    expect(owedLines().map((r) => r.check)).toContain('release-note-format');
+  });
+
+  it('warn mode does NOT relax an engineering check (URL.pathname guard still refuses)', () => {
+    fs.writeFileSync(
+      path.join(scratch, 'src', 'bad-path.ts'),
+      "export const p = new URL('./x', import.meta.url).pathname;\n",
+    );
+    const { status, stdout } = runGate('warn');
+    expect(status).toBe(1);
+    expect(stdout).toContain('URL.pathname for filesystem paths');
+    // The paperwork half of the same run was still only recorded, not refused.
+    expect(owedLines().map((r) => r.check)).toContain('release-note-missing');
+  });
+});
