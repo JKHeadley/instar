@@ -11,7 +11,8 @@
     "never-silent-notice": "protected-delivery",
     "pairing-outcome": "protected-delivery",
     "owner-decision": "protected-delivery",
-    "promise-notice": "protected-delivery"
+    "promise-notice": "protected-delivery",
+    "memory-limited-start": "protected-delivery"
   },
   "loudEmitters": {
     "src/monitoring/DiskStewardPoster.ts": "disk-steward",
@@ -20,7 +21,8 @@
     "producer:presence-proxy": "presence-standby",
     "producer:auto-updater": "update-announcement",
     "producer:post-update": "update-announcement",
-    "producer:never-silent": "never-silent-notice"
+    "producer:never-silent": "never-silent-notice",
+    "producer:memory-limited-start": "memory-limited-start"
   },
   "_why": {
     "attention-item": "Only an attention item carrying a significant class (security incident, data loss, agent cannot operate) pushes; plain items stay quiet.",
@@ -34,6 +36,7 @@
     "pairing-outcome": "Answers the operator's own pairing request in its topic.",
     "owner-decision": "A decision only the owner can make, budgeted per topic.",
     "promise-notice": "The agent's own promise to the person, budgeted per topic.",
+    "memory-limited-start": "The person must know when a Telegram privacy recheck has limited the session's access.",
     "src/monitoring/DiskStewardPoster.ts": "The disk floor warning; must reach a person (D13), the owner can quiet it.",
     "src/server/routes.ts#promise-notice": "The commitment check-in or late-promise line in the person's own conversation, capped per topic.",
     "src/server/routes.ts#profile-confirmation": "Confirming an engine change the owner asked for; needs the owner's answer.",
@@ -41,6 +44,7 @@
     "producer:auto-updater": "Update notes; only a release the audience rules promote pushes.",
     "producer:post-update": "Post-update notes; only a promoted release pushes.",
     "producer:never-silent": "The notice that a person's message is still waiting (never-silent floor).",
+    "producer:memory-limited-start": "The startup path emits this privacy notice when the recheck restricts the session's access.",
     "src/commands/server.ts": "Server composition: lost-message and standby notices answering a person's own message (4 literals).",
     "src/lifeline/TelegramLifeline.ts": "The lifeline telling a person their message could not be delivered (1 literal).",
     "src/messaging/NotificationSelectivityGate.ts": "The gate itself: store-failure data-loss attention item, its significant classes, and command responses (6 literals).",
