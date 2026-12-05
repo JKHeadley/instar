@@ -1086,10 +1086,17 @@ export function makeServerGet({ port, token, timeoutMs = 15_000, fetchImpl = fet
     const ctl = new AbortController();
     const t = setTimeout(() => ctl.abort(), timeoutMs);
     try {
-      const res = await fetchImpl(`http://127.0.0.1:${port}${p}`, { headers: { Authorization: `Bearer ${token}` }, signal: ctl.signal });
+      const res = await fetchImpl(`http://127.0.0.1:${port}${p}`, { headers: { Authorization: `Bearer ${token}`, Connection: 'close' }, signal: ctl.signal });
       let body = null;
       try { body = await res.json(); } catch { body = null; }
       return { status: res.status, body };
+    } catch (error) {
+      if (ctl.signal.aborted) throw new Error('loopback GET timed out');
+      const code = error?.cause?.code;
+      if (['ECONNRESET', 'ECONNREFUSED', 'EPIPE', 'ETIMEDOUT', 'UND_ERR_SOCKET'].includes(code)) {
+        throw new Error(`loopback GET transport error (${code})`);
+      }
+      throw error;
     } finally {
       clearTimeout(t);
     }
