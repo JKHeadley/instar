@@ -1,0 +1,31 @@
+{
+  "version": 3,
+  "slug": "safe-merge-fresh-loopback",
+  "sessionId": "unknown",
+  "timestamp": "2026-12-05T04:21:16.509Z",
+  "artifactPath": "upgrades/side-effects/safe-merge-fresh-loopback.md",
+  "artifactSha256": "83fcf9bd4e1b70808c3fafd076acaa07774261fa00db6ce0187e2a5b4108bb86",
+  "coveredFiles": [
+    "scripts/safe-merge.mjs",
+    "tests/integration/safe-merge-local-floor.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "The precheck measured risk floor 1. This correction changes only the lifetime and failure diagnostic of a read-only loopback transport, leaving authentication and merge authority intact.",
+  "eli16Path": "docs/eli16/safe-merge-fresh-loopback.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/safe-merge-fresh-loopback.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "toolchain": {
+    "buildSkill": {
+      "name": "instar-dev",
+      "version": "370389ce13f1",
+      "verified": true
+    }
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "This change introduces no action loop or retry. Authenticated reads retain their count and timeout."
+  }
+}

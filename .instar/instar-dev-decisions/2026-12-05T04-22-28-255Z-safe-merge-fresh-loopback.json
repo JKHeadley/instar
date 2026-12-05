@@ -1,0 +1,104 @@
+{
+  "ts": "2026-12-05T04:22:28.255Z",
+  "slug": "safe-merge-fresh-loopback",
+  "headCommit": "9c2951f0d8f1c1d9d87f43289aea9e9c90fdffcc",
+  "suggestedTier": 1,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 1,
+  "loc": 9,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "scripts/safe-merge.mjs"
+    ],
+    "addedLines": 8,
+    "deletedLines": 1
+  },
+  "causalAutopsy": null,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "This change introduces no action loop or retry. Authenticated reads retain their count and timeout."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "The precheck measured risk floor 1. This correction changes only the lifetime and failure diagnostic of a read-only loopback transport, leaving authentication and merge authority intact.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-05T04-21-16-509Z-safe-merge-fresh-loopback-3a42ba4e.json",
+      "hash": "96d974ae586f4c963c709161d98f8b51e0f91091",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/safe-merge-fresh-loopback.md",
+      "hash": "f14ad289fbc5a02f20f7d8395e37f02b78d02482",
+      "stagedHash": "f14ad289fbc5a02f20f7d8395e37f02b78d02482"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 108
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 141
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 129
+      },
+      "4. Signal vs authority compliance": {
+        "present": true,
+        "chars": 93
+      },
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 104
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 147
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 127
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 116
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 93
+      },
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 158
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 160
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 329
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "scripts/safe-merge.mjs",
+        "added": 8,
+        "deleted": 1,
+        "baseBlob": "0d44a8076a215c8022d55fe934930ccf0c46633e",
+        "stagedBlob": "966c89566488f4496d991173a9dfb3debd042d72"
+      }
+    ]
+  }
+}

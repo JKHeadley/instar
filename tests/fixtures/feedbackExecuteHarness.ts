@@ -213,7 +213,7 @@ export async function createExecHarness(opts: { config?: Partial<ExecuteLiveConf
       return { ok: true, dir, hash: 'abcdefabcdefabcdefab' };
     },
     evict: () => 0,
-    sizeBytes: () => 1234,
+    sizeSnapshot: () => ({ bytes: 1234, state: 'current' }),
   };
   const sessions: ConfinedSessionPort = {
     spawnConfined: async (input) => {

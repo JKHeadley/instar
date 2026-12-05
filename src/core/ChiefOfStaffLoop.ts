@@ -1,3 +1,4 @@
+import type { ChiefOfStaffDashboardUnion } from './ChiefOfStaffDashboardJournal.js';
 import { projectProgressStatus, type VerifiedProgress, type ProjectProgressStatus, type ProjectProgressEvidence } from './ChiefOfStaffProjectProgress.js';
 import { CreationPlacementSnapshot, type CreationPlacementView } from './CreationPlacementSnapshot.js';
 /**
@@ -439,6 +440,7 @@ export interface ChiefOfStaffLoopDeps {
    * or null (the Chief of Staff's own pacing). The loop clamps them. Absent: unchanged.
    */
   momentumPacing?: (conversationKey: string) => MomentumEnrollment;
+  dashboardMomentumPacing?: () => MomentumPacingInput | null;
   momentumOwnedLocally?: (conversationKey: string) => boolean;
   machineId: string;
   enabled: () => boolean;
@@ -451,6 +453,7 @@ export interface ChiefOfStaffLoopDeps {
   journal: {
     emit(recordKey: string, build: (hlc: HlcTimestamp, origin: string, observed?: HlcTimestamp) => Record<string, unknown> | null): { outcome: string; seq?: number };
     loadUnion(): UnionEntry[];
+    readDashboard?: () => Promise<ChiefOfStaffDashboardUnion>;
     /**
      * The union from a COMPLETE read of this machine's journal (every archive and the current file, in full, plus
      * peer streams); null when it could not be read completely. loadUnion() reads only the newest tail, so a
@@ -707,10 +710,14 @@ export class ChiefOfStaffLoop {
 
   /** Loop health with the lease derived NOW from the records (a check-in shows live at once, not after the next tick). */
   status(): LoopHealth & { unknownLifecycleEvents: Record<string, number> } {
+    return this.statusFrom(() => this.unionMemo());
+  }
+
+  private statusFrom(read: () => UnionEntry[]): LoopHealth & { unknownLifecycleEvents: Record<string, number> } {
     let lease = { ...this.health.lease };
     let unknown: Record<string, number> = {};
     try {
-      const union = this.unionMemo();
+      const union = read();
       const l = this.lease(this.d.now(), union); lease = { live: l.live, expiresAt: l.expiresAt, renewedAt: l.renewedAt };
       // Lifecycle events this build does not know (kept, ignored by every fold): visible by name, never silent.
       unknown = unknownLifecycleEvents(union);
@@ -1043,6 +1050,29 @@ export class ChiefOfStaffLoop {
   }
   private rosterCache: { version: string; rows: Array<{ conversationKey: string; initiativeId: string | null; bindingHlc: unknown; goal: string; title: string }> } | null = null;
 
+  private readonly dashboardProjections = new WeakMap<
+    Promise<ChiefOfStaffDashboardUnion>,
+    Promise<Omit<LoopHealth, 'projects'> & { unknownLifecycleEvents: Record<string, number>; projects: ProjectSummaryRow[]; coverageComplete: boolean }>
+  >();
+
+  async dashboardSnapshot() {
+    if (!this.d.journal.readDashboard) throw new Error('Chief of Staff dashboard reader is unavailable');
+    const read = this.d.journal.readDashboard();
+    const existing = this.dashboardProjections.get(read);
+    if (existing) return existing;
+    const projection = read.then(({ complete, recent, momentumProjects }) => {
+      const enrolled = new Set(momentumProjects);
+      const pacing = this.d.dashboardMomentumPacing?.() ?? null;
+      return {
+        ...this.statusFrom(() => recent),
+        projects: this.summarizeProjects(complete ?? recent, (key) => enrolled.has(key) ? pacing : null),
+        coverageComplete: complete !== null,
+      };
+    });
+    this.dashboardProjections.set(read, projection);
+    return projection;
+  }
+
   /** §5: one row per bound project (no evidence text; titles are the owner's). */
   projectsSummary(): ProjectSummaryRow[] {
     try { return this.summarizeProjects(this.d.journal.loadUnion()); }
@@ -1057,10 +1087,10 @@ export class ChiefOfStaffLoop {
     } catch { /* @silent-fallback-ok: the coverage view reports unavailable. */ return null; }
   }
 
-  private summarizeProjects(union: UnionEntry[]): ProjectSummaryRow[] {
+  private summarizeProjects(union: UnionEntry[], pacing = (key: string) => this.momentumEnrollment(key)): ProjectSummaryRow[] {
     const cfg = this.d.config(); const now = new Date(this.d.now());
     return boundProjects(union).map((p) => {
-      const st = foldProjectCheckState(union, p.conversationKey, this.stateCfg(cfg, p, p.conversationKey), now, p.binding);
+      const st = foldProjectCheckState(union, p.conversationKey, this.stateCfg(cfg, p, p.conversationKey, pacing(p.conversationKey)), now, p.binding);
       return { conversationKey: p.conversationKey, goal: p.goal, title: this.label(p), lastVerdict: st.lastVerdict, lastCheckAt: st.lastCheckAt, nextCheckAt: st.nextCheckAt, restartsWithoutProgress: st.restartsWithoutProgress, parked: st.parked, breakerTripped: st.breakerTripped, nextActionAllowedAt: st.nextActionAllowedAt, pausedBy: p.binding.pausedBy ?? null, ...this.verifiedProgress(p, union, now.getTime()),
         // The current wait's kind, from this record (needs-you-owner-source-adapters §6): what Needs-you may hide is read here, never from a card that may lag.
         ...(st.lastVerdict === 'waiting-on-user' ? { waitKind: waitKindOf(p.doneDefinition ?? [], st.lastDoneItems) } : {}),

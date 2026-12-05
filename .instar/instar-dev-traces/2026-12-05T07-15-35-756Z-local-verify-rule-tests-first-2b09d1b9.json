@@ -1,0 +1,37 @@
+{
+  "version": 2,
+  "slug": "local-verify-rule-tests-first",
+  "sessionId": "unknown",
+  "timestamp": "2026-12-05T07:15:35.756Z",
+  "artifactPath": "upgrades/side-effects/local-verify-rule-tests-first.md",
+  "artifactSha256": "5fbb861b1dc3aff2d60e6083f2ef9b5da7d6421ebf1101f89dda12b6f90db2e6",
+  "coveredFiles": [
+    "docs/specs/local-verify-rule-tests-first.eli16.md",
+    "docs/specs/local-verify-rule-tests-first.md",
+    "src/data/awareness/local-verify-rule-tests-first.md",
+    "src/localVerify/LocalVerifyService.ts",
+    "src/localVerify/localVerifyWiring.ts",
+    "src/localVerify/orchestrator.ts",
+    "src/localVerify/record.ts",
+    "src/localVerify/ruleTestsFirst.ts",
+    "src/localVerify/runRuleTestsFirst.ts",
+    "tests/unit/localVerify/orchestrator.test.ts",
+    "tests/unit/localVerify/record.test.ts",
+    "tests/unit/localVerify/ruleTestsFirst.test.ts",
+    "tests/unit/localVerify/runRuleTestsFirst.test.ts",
+    "upgrades/next/local-verify-rule-tests-first.md",
+    "upgrades/side-effects/local-verify-rule-tests-first.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Dark, off-by-default verifier setting that only records in this slice; a revert or the setting undoes it; no new authority or migration.",
+  "eli16Path": "docs/specs/local-verify-rule-tests-first.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/local-verify-rule-tests-first.md",
+  "secondPass": "not-required",
+  "reviewerConcurred": null,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "One bounded retry of the failed listed files inside a single verify attempt, never re-triggered; not a self-triggered loop."
+  }
+}

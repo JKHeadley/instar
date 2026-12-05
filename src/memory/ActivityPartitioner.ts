@@ -45,6 +45,22 @@ export interface PartitionInput {
   sessionOutput: string;
   telegramMessages?: TelegramLogEntry[];
   lastDigestedAt?: string;
+  /**
+   * Message cursor: only messages stamped after this are new. Defaults to
+   * lastDigestedAt. Kept separate because lastDigestedAt is the end of the
+   * last window (the capture time), and a message stamped before a capture
+   * can be logged after it.
+   */
+  messagesAfter?: string;
+  /**
+   * Where the window opens when nothing has been digested yet (normally the
+   * session's own start). Telegram messages older than this belong to an
+   * earlier session on the same topic, which already digested them; and the
+   * pane snapshot needs a real start so its window is never zero-length.
+   */
+  windowStart?: string;
+  /** Capture time of the pane snapshot (defaults to the current time). */
+  now?: string;
 }
 
 export interface ActivityPartitionerConfig {
@@ -93,50 +109,60 @@ export class ActivityPartitioner {
    * Identifies natural boundaries where activity shifts.
    */
   partition(input: PartitionInput): ActivityUnit[] {
-    const { sessionOutput, telegramMessages, lastDigestedAt } = input;
+    const { sessionOutput, telegramMessages, lastDigestedAt, windowStart } = input;
+    const now = input.now ?? new Date().toISOString();
 
-    // Build a merged timeline of events
-    const events = this.buildTimeline(sessionOutput, telegramMessages, lastDigestedAt);
-    if (events.length === 0) return [];
+    // The timeline holds only TIMESTAMPED events (Telegram messages). The
+    // pane snapshot has no timestamps: it is what the screen shows at capture
+    // time, so it is attached to the newest window below instead of being a
+    // timeline event. (As a timeline event stamped at lastDigestedAt/now it
+    // used to land alone in a start == end window after a time-threshold
+    // flush: 189 zero-length digests in one day on the Studio, CMT-2677.)
+    const events = this.buildTimeline(telegramMessages, input.messagesAfter ?? lastDigestedAt, windowStart);
+    const units = events.length > 0 ? this.splitAtBoundaries(events) : [];
 
-    // Detect boundaries and split into units
-    const units = this.splitAtBoundaries(events);
+    if (sessionOutput.split('\n').some(l => l.trim())) {
+      this.attachSnapshot(units, sessionOutput, lastDigestedAt ?? windowStart ?? now, now);
+    }
 
     // Filter out units that are too small
     return units.filter(unit => this.meetsMinimumThreshold(unit, telegramMessages));
   }
 
+  /**
+   * Put the pane snapshot into the newest window and stretch that window to
+   * the capture time: a quiet chat does not mean a quiet session, and the
+   * last messages are the context for what the pane shows. With no window
+   * yet, the snapshot gets its own, opening at openFrom.
+   */
+  private attachSnapshot(units: ActivityUnit[], sessionOutput: string, openFrom: string, now: string): void {
+    const signal: BoundarySignal = this.isGitCommit(sessionOutput) ? 'task_complete' : 'session_end';
+    const last = units[units.length - 1];
+    if (last) {
+      last.sessionContent = last.sessionContent ? `${last.sessionContent}\n${sessionOutput}` : sessionOutput;
+      if (now > last.endedAt) last.endedAt = now;
+      if (signal === 'task_complete') last.boundarySignal = signal;
+      return;
+    }
+    units.push({ startedAt: openFrom < now ? openFrom : now, endedAt: now, sessionContent: sessionOutput, boundarySignal: signal });
+  }
+
   // ─── Timeline Building ──────────────────────────────────────────
 
   private buildTimeline(
-    sessionOutput: string,
-    telegramMessages?: TelegramLogEntry[],
-    lastDigestedAt?: string,
+    telegramMessages: TelegramLogEntry[] | undefined,
+    lastDigestedAt: string | undefined,
+    windowStart: string | undefined,
   ): TimelineEvent[] {
     const events: TimelineEvent[] = [];
-
-    // Parse session output into timestamped chunks
-    // Session output is usually a continuous text blob from tmux capture-pane.
-    // We split by lines and try to extract timestamps from common patterns.
-    const sessionLines = sessionOutput.split('\n').filter(l => l.trim());
-
-    if (sessionLines.length > 0) {
-      // For session output without timestamps, we create a single block
-      // with the current time. Timestamps in session output are rare.
-      const now = new Date().toISOString();
-      events.push({
-        timestamp: lastDigestedAt || now,
-        type: 'session',
-        content: sessionOutput,
-      });
-    }
-
-    // Add Telegram messages as events
     if (telegramMessages) {
+      // After a digest: strictly newer messages. Before the first digest:
+      // messages from the session's own start onward (inclusive).
       const filtered = lastDigestedAt
         ? telegramMessages.filter(m => m.timestamp > lastDigestedAt)
-        : telegramMessages;
-
+        : windowStart
+          ? telegramMessages.filter(m => m.timestamp >= windowStart)
+          : telegramMessages;
       for (const msg of filtered) {
         events.push({
           timestamp: msg.timestamp,
@@ -146,8 +172,6 @@ export class ActivityPartitioner {
         });
       }
     }
-
-    // Sort chronologically
     events.sort((a, b) => a.timestamp.localeCompare(b.timestamp));
     return events;
   }

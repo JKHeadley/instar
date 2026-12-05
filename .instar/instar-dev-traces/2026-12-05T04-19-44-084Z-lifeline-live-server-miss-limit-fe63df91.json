@@ -1,0 +1,26 @@
+{
+  "version": 2,
+  "slug": "lifeline-live-server-miss-limit",
+  "sessionId": "unknown",
+  "timestamp": "2026-12-05T04:19:44.084Z",
+  "artifactPath": "upgrades/side-effects/lifeline-live-server-miss-limit.md",
+  "artifactSha256": "bbce2bc62b6865cebb690097388822f461c5afddc659ca7e7b1e2ccb79b0ccab",
+  "coveredFiles": [
+    "src/core/types.ts",
+    "src/lifeline/ServerSupervisor.ts",
+    "src/lifeline/TelegramLifeline.ts",
+    "tests/unit/ServerSupervisor-sleep-wake.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Bounded opt-in adjustment to the existing live-server supervisor, with unchanged fleet default and no new recovery action.",
+  "eli16Path": "docs/specs/lifeline-live-server-miss-limit.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/lifeline-live-server-miss-limit.md",
+  "secondPass": "not-required",
+  "reviewerConcurred": null,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "Reuses existing restart attempt, deferral cap and circuit-breaker bounds; introduces no recurring action."
+  }
+}

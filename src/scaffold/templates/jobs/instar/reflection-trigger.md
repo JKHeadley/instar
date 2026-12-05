@@ -24,9 +24,19 @@ fi
 
 # Extract recent session activity and key events (filter out noise, keep significant events)
 echo "=== RECENT ACTIVITY (Last 4 Hours) ==="
-tail -500 "$RECENT_LOGS" 2>/dev/null | jq -r 'select(.type | IN("job_triggered","job_gate_skip","job_skipped") | not) | "\(.timestamp) [\(.type)] \(.summary // .metadata.slug // "")"' | tail -100
-echo "--- volume summary (noise types excluded above) ---"
-tail -500 "$RECENT_LOGS" 2>/dev/null | jq -r '.type' 2>/dev/null | sort | uniq -c | sort -rn
+tail -500 "$RECENT_LOGS" 2>/dev/null | python3 -c '
+import sys, json, collections
+noise, events = ("job_triggered", "job_gate_skip", "job_skipped"), []
+for line in sys.stdin.buffer:
+    try: events.append(dict(json.loads(line.decode("utf-8", "replace"))))
+    except (ValueError, TypeError): pass
+for e in [e for e in events if e.get("type") not in noise][-100:]:
+    meta = e.get("metadata") if isinstance(e.get("metadata"), dict) else {}
+    print(e.get("timestamp"), "[%s]" % e.get("type"), e.get("summary") or meta.get("slug") or "")
+print("--- volume summary (noise types excluded above) ---")
+for t, n in collections.Counter(str(e.get("type")) for e in events).most_common(): print(n, t)
+if not events: sys.exit("no activity events parsed")
+' || echo "WARNING: activity log could not be read; do not treat this as a quiet period"
 
 echo ""
 echo "=== YOUR TASK ==="

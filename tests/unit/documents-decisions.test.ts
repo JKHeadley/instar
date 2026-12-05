@@ -279,3 +279,12 @@ describe('a chat record counts as delivered only when it says so', () => {
     expect(chatRecordDelivered(200, { ok: false, outcome: 'delivered' })).toBe(false);
   });
 });
+
+describe('isOwnerOnly (the default home for an owner-reach session\'s documents)', () => {
+  it('answers the team view\'s owner-only rule, and no for a malformed reference', () => {
+    const { svc } = setup();
+    expect(svc.isOwnerOnly(OWN)).toBe(true);
+    expect(svc.isOwnerOnly(SHARED)).toBe(false);
+    expect(svc.isOwnerOnly('not-a-conversation' as never)).toBe(false);
+  });
+});

@@ -53,6 +53,7 @@ import {
   type TunnelLifecycleState,
 } from './TunnelLifecycle.js';
 import type {
+  TunnelHandleExit,
   TunnelProvider,
   TunnelProviderHandle,
   ProviderName,
@@ -176,6 +177,8 @@ const REACHABILITY_RETRY_DELAYS_MS = [2_000, 4_000, 6_000];
  * the regression we explicitly need to avoid in the PR chain.
  */
 const POST_EXHAUSTED_RETRY_INTERVAL_MS = 15 * 60_000;
+/** A connector that lived at least this long before exiting is restarted without backoff. */
+const CONNECTOR_STABLE_AFTER_MS = 60_000;
 /** Per-episode consent prompt timeout — matches spec Part 4 default (15 min). */
 const CONSENT_TIMEOUT_MS = 15 * 60_000;
 /**
@@ -209,6 +212,8 @@ export class TunnelManager extends EventEmitter {
   private _stopped = false;
   private _startPromise: Promise<string> | null = null;
   private _backoffAttempt = 0;
+  /** Set when the owned connector died young, so the next successful start keeps the backoff. */
+  private _recentYoungExit = false;
   private _backoffTimer: ReturnType<typeof setTimeout> | null = null;
   private _postExhaustedTimer: ReturnType<typeof setTimeout> | null = null;
   /** Self-heal probe (Part 5): runs while relay-active to detect Tier-1 recovery. */
@@ -277,6 +282,7 @@ export class TunnelManager extends EventEmitter {
 
   get url(): string | null { return this._legacyState.url; }
 
+  /** True while the manager owns a live connector. A connector that exited clears this at once. */
   get isRunning(): boolean { return this.currentHandle !== null && !this._stopped; }
 
   /** Changes whenever the owned connector changes, including same-URL replacement. */
@@ -565,6 +571,7 @@ export class TunnelManager extends EventEmitter {
         this.currentHandle = handle;
         this._connectionGeneration++;
         this.currentProviderName = provider.name;
+        this.watchConnectorExit(handle, provider.name);
         this._legacyState.url = handle.url;
         this._legacyState.startedAt = new Date().toISOString();
 
@@ -580,7 +587,10 @@ export class TunnelManager extends EventEmitter {
         this.persist();
 
         this.emit('url', handle.url);
-        this._backoffAttempt = 0;
+        // A start right after a young connector died keeps its backoff until
+        // this one has lived CONNECTOR_STABLE_AFTER_MS (see onConnectorExit).
+        if (!this._recentYoungExit) this._backoffAttempt = 0;
+        this._recentYoungExit = false;
         return handle.url;
       } catch (err) {
         const reason = classifyFailure(err);
@@ -762,6 +772,7 @@ export class TunnelManager extends EventEmitter {
       this.currentHandle = newHandle;
       this._connectionGeneration++;
       this.currentProviderName = provider.name;
+      this.watchConnectorExit(newHandle, provider.name);
       this._legacyState.url = newHandle.url;
       this._legacyState.startedAt = new Date().toISOString();
       this.emit('url', newHandle.url);
@@ -777,6 +788,11 @@ export class TunnelManager extends EventEmitter {
         activeProvider: provider.name,
         lastFailureReason: null,
       });
+      // The new connector may have died while the relay was being torn down;
+      // an exit report during self-healing is skipped, so ask once more now.
+      // The relay calls a late listener at once, and a live handle's second
+      // listener is harmless (the first report bumps the generation).
+      this.watchConnectorExit(newHandle, provider.name);
       this.persist();
       this.stopSelfHealProbe();
       this.emit('self-healed', { provider: provider.name, url: newHandle.url });
@@ -799,6 +815,8 @@ export class TunnelManager extends EventEmitter {
           });
         } catch { /* best effort */ }
       }
+      // The restored relay handle's earlier listener is stale now (new generation).
+      if (oldHandle && oldProviderName) this.watchConnectorExit(oldHandle, oldProviderName);
       this._selfHealSuccesses = 0;
       try { await newHandle.stop(); } catch { /* best effort */ }
       return false;
@@ -908,6 +926,7 @@ export class TunnelManager extends EventEmitter {
       this.currentHandle = handle;
       this._connectionGeneration++;
       this.currentProviderName = provider.name;
+      this.watchConnectorExit(handle, provider.name);
       this._legacyState.url = handle.url;
       this._legacyState.startedAt = new Date().toISOString();
       // Set rotation-pending — entering relay-active is the persisted
@@ -1047,10 +1066,12 @@ export class TunnelManager extends EventEmitter {
     this._postExhaustedTimer = setTimeout(async () => {
       this._postExhaustedTimer = null;
       if (this._stopped || !this._autoReconnect) return;
-      // Re-enter from exhausted → starting.
+      // Re-enter from exhausted → starting, or from retrying → starting: a
+      // connector that kept dying young reaches this path from `retrying`
+      // once the bounded backoff ladder is used up (onConnectorExit).
       const from = this.lifecycle.state;
-      if (from === 'exhausted') {
-        try { this.lifecycle.transition('exhausted', 'starting'); }
+      if (from === 'exhausted' || from === 'retrying') {
+        try { this.lifecycle.transition(from, 'starting'); }
         catch { /* invalid transition — bail */ return; }
       } else if (from !== 'starting' && from !== 'idle') {
         // State moved beyond our reach; let the active path handle it.
@@ -1071,6 +1092,68 @@ export class TunnelManager extends EventEmitter {
    * follow connector registration don't get a healthy tunnel killed.
    * A shutdown mid-window bails immediately instead of sleeping it out.
    */
+  /**
+   * Hear the owned connector end. Each adoption site calls this right after
+   * it takes a handle; the generation captured here is what tells a stale
+   * report (a handle this manager already stopped or replaced) from the
+   * live one. A handle without `onExit` is watched by nothing, as before.
+   */
+  private watchConnectorExit(handle: TunnelProviderHandle, provider: ProviderName): void {
+    if (typeof handle.onExit !== 'function') return;
+    const generation = this._connectionGeneration;
+    try {
+      handle.onExit((exit) => { void this.onConnectorExit(handle, generation, provider, exit); });
+    } catch { /* a provider that cannot register is treated as having no hook */ }
+  }
+
+  /**
+   * The owned connector ended on its own. Before this, nothing listened:
+   * the manager kept the dead handle, `isRunning` stayed true and
+   * GET /tunnel said running while the public URL answered 530 (the Mini,
+   * 2026-12-04). Now the handle and URL are dropped, the lifecycle leaves
+   * active (→ retrying) or relay-active (→ exhausted, with the credential
+   * rotation every relay exit owes), and the existing background retry
+   * brings the tunnel back. Single-flight: the retry scheduler already
+   * refuses a second timer, and a stale generation is ignored here.
+   */
+  private async onConnectorExit(
+    handle: TunnelProviderHandle,
+    generation: number,
+    provider: ProviderName,
+    exit: TunnelHandleExit,
+  ): Promise<void> {
+    if (this._stopped) return;
+    if (this.currentHandle !== handle || generation !== this._connectionGeneration) return; // stopped or replaced by us
+    const from = this.lifecycle.state;
+    if (from !== 'active' && from !== 'relay-active') return; // a switch-back owns the handle right now
+    const startedAt = this._legacyState.startedAt ? Date.parse(this._legacyState.startedAt) : NaN;
+    const livedMs = Number.isFinite(startedAt) ? Date.now() - startedAt : Number.POSITIVE_INFINITY;
+
+    this.currentHandle = null;
+    this._connectionGeneration++;
+    this.currentProviderName = null;
+    this._legacyState.url = null;
+    this._legacyState.startedAt = null;
+    this.lifecycle.recordAttempt(provider, 'process-exit');
+    if (from === 'active') {
+      this.lifecycle.transition('active', 'retrying', { activeProvider: null, lastFailureReason: 'process-exit' });
+    } else {
+      this.stopSelfHealProbe();
+      this.lifecycle.transition('relay-active', 'exhausted', { activeProvider: null, lastFailureReason: 'process-exit' });
+    }
+    this.persist();
+    this.emit('connector-exited', { provider, from, code: exit.code, signal: exit.signal, detail: exit.detail ?? null });
+
+    if (from === 'relay-active') await this.runCredentialRotation('connector-exit');
+    if (this._stopped) return;
+    // A connector that lived a while is retried at once; one that keeps dying
+    // young keeps its backoff, so a flapping cloudflared is not respawned
+    // (and the owner not told "back online") every few seconds for ever.
+    if (livedMs >= CONNECTOR_STABLE_AFTER_MS) this._backoffAttempt = 0;
+    this._recentYoungExit = livedMs < CONNECTOR_STABLE_AFTER_MS;
+    this.scheduleBackgroundRetry();
+  }
+
   private async probeReachability(url: string): Promise<boolean> {
     const delays = this.reachabilityRetryDelaysMs;
     for (let attempt = 0; ; attempt++) {

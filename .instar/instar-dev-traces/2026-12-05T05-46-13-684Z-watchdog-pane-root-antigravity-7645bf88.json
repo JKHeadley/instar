@@ -1,0 +1,23 @@
+{
+  "version": 2,
+  "slug": "watchdog-pane-root-antigravity",
+  "sessionId": "unknown",
+  "timestamp": "2026-12-05T05:46:13.684Z",
+  "artifactPath": "upgrades/side-effects/watchdog-pane-root-antigravity.md",
+  "artifactSha256": "91594617a8e6dac75ad0c00af86ba6185a9ad161c61934766506121d340a015d",
+  "coveredFiles": [
+    "tests/unit/SessionWatchdog-pane-root.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Follow-on to the watchdog pane-root change: the test that the registered Antigravity signal opts in and matches its binary becomes unconditional (it asserts the registration first), so a lost registration fails instead of skipping. Test-only; no runtime change.",
+  "eli16Path": "docs/eli16/watchdog-pane-root-antigravity.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/watchdog-pane-root-antigravity.md",
+  "secondPass": "not-required",
+  "reviewerConcurred": null,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No self-triggered action: a test assertion becomes unconditional; nothing restarts, retries, spawns or notifies on its own."
+  }
+}

@@ -57,6 +57,30 @@ describe('MemoryPrivacy', () => {
     expect(p.isMultiPerson()).toBe(true);
   });
 
+  it('keeps an explicitly private Telegram group scoped after a conflicting count and an outage', () => {
+    const group = 'telegram:-100124';
+    config = { privateGroups: [group] };
+    lists = { telegramOwnerId: 8, telegramAuthorizedIds: [8] };
+    const audience = (privacy: MemoryPrivacy) => privacy.audienceFor(privacy.placeFor({ memoryPlaceKey: group }, null));
+    const first = make();
+    expect(audience(first).kind).toBe('open');
+    expect(first.recordPrivateGroupReaderCount(group, 2)).toBe(true);
+    expect(audience(first).kind).toBe('place');
+    const restarted = make();
+    expect(restarted.recordPrivateGroupReaderCount(group, null)).toBe(false);
+    expect(audience(restarted).kind).toBe('place');
+    expect(restarted.recordPrivateGroupReaderCount(group, 1)).toBe(true);
+    expect(audience(restarted).kind).toBe('open');
+  });
+
+  it('binds a membership observation to the memory owner, not another Telegram user', () => {
+    config = { ownerUserId: 'owner' };
+    users = [user('owner', { telegramUserId: 8 }), user('other', { telegramUserId: 13 })];
+    lists = { telegramOwnerId: 13 };
+    expect(make().telegramOwnerPersonId(13)).toBeNull();
+    expect(make().telegramOwnerPersonId(8)).toBe('owner');
+  });
+
   it('does nothing when switched off', () => {
     config = { enabled: false };
     lists = { slackAuthorizedIds: ['U1', 'U2'], slackBotUserId: 'B' };

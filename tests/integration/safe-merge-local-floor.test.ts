@@ -5,6 +5,8 @@
  * (docs/specs/local-verify-merge-authority.md §3).
  */
 
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -25,6 +27,7 @@ interface StubState {
   posted: unknown[];
   seenPaths: string[];
   sawAuth: string[];
+  sawConnection: string[];
 }
 
 function record(over: Record<string, unknown> = {}) {
@@ -48,10 +51,12 @@ beforeEach(async () => {
     posted: [],
     seenPaths: [],
     sawAuth: [],
+    sawConnection: [],
   };
   server = http.createServer((req, res) => {
     st.seenPaths.push(req.url ?? '');
     st.sawAuth.push(String(req.headers.authorization ?? ''));
+    st.sawConnection.push(String(req.headers.connection ?? ''));
     const send = (r: { code: number; body: unknown }) => { res.writeHead(r.code, { 'content-type': 'application/json' }); res.end(JSON.stringify(r.body)); };
     if (req.headers.authorization !== `Bearer ${TOKEN}`) return send({ code: 401, body: { error: 'unauthorized' } });
     const u = new URL(req.url ?? '/', 'http://x');
@@ -105,6 +110,64 @@ async function run(ghOver: Parameters<typeof fakeGh>[0] = {}) {
 }
 
 describe('safe-merge local floor against a stub agent server', () => {
+  it('closes each authenticated GET connection and retains all merge checks', async () => {
+    const { verdict } = await run();
+    expect(verdict).toEqual({ ok: true });
+    expect(st.seenPaths).toHaveLength(2);
+    expect(st.sawConnection).toEqual(['close', 'close']);
+    expect(st.posted).toEqual([]);
+  });
+
+  it('reads on fresh sockets after a synchronous pause longer than the server idle timeout', async () => {
+    const child = spawn(process.execPath, ['-e', String.raw`
+      const { createServer } = require('node:http');
+      const listener = createServer({ keepAliveTimeout: 100, keepAliveTimeoutBuffer: 0 }, (req, res) => {
+        res.setHeader('Content-Type', 'application/json');
+        // Make the idle close early in the fixture while retaining the real client's reuse hint.
+        if (req.headers.connection !== 'close') res.setHeader('Keep-Alive', 'timeout=5');
+        res.end(JSON.stringify({ peerPort: req.socket.remotePort }));
+      });
+      listener.listen(0, '127.0.0.1', () => console.log(listener.address().port));
+    `], { stdio: ['ignore', 'pipe', 'inherit'] });
+    try {
+      const started = await Promise.race([
+        once(child.stdout, 'data').then(([data]) => Number(data.toString().trim())),
+        once(child, 'exit').then(() => { throw new Error('fixture listener exited before readiness'); }),
+      ]);
+      expect(started).toBeGreaterThan(0);
+      const get = makeServerGet({ port: started, token: TOKEN, timeoutMs: 2000 });
+      const status = await get('/local-verify/status');
+      const firstRecord = await get('/local-verify/record');
+      // The server runs in a separate process, so only the client is blocked, as in spawnSync(gh).
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 300);
+      const nextRecord = await get('/local-verify/record');
+      expect([status.status, firstRecord.status, nextRecord.status]).toEqual([200, 200, 200]);
+      expect(new Set([status.body.peerPort, firstRecord.body.peerPort, nextRecord.body.peerPort]).size).toBe(3);
+    } finally {
+      if (child.exitCode === null && child.signalCode === null) {
+        const exited = once(child, 'exit');
+        child.kill();
+        await exited;
+      }
+    }
+  });
+
+  it('distinguishes a loopback reset from a timeout without exposing the transport message', async () => {
+    const reset = makeServerGet({ port, token: TOKEN, fetchImpl: async () => {
+      throw new TypeError('fetch failed', { cause: { code: 'ECONNRESET', message: 'private fixture diagnostic' } });
+    } });
+    const refusal = await reset('/local-verify/record').catch((error: unknown) => error);
+    expect(refusal).toMatchObject({ message: 'loopback GET transport error (ECONNRESET)' });
+    expect(refusal).not.toHaveProperty('cause');
+    const timed = makeServerGet({ port, token: TOKEN, timeoutMs: 5, fetchImpl: async (_url, options) =>
+      new Promise((_resolve, reject) => {
+        const signal = options!.signal!;
+        signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+      }),
+    });
+    await expect(timed('/local-verify/record')).rejects.toThrow('loopback GET timed out');
+  });
+
   it('admits a green record and sends the Bearer token from config', async () => {
     const { verdict } = await run();
     expect(verdict).toEqual({ ok: true });

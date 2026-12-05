@@ -21,6 +21,9 @@ import {
   RULE_DISPOSITIONS,
   ADVISORY_MIGRATION_EXEMPT_RULES,
   resolveRuleDisposition,
+  serializeAskCardRow,
+  b26CardCounts,
+  buildToneDecisionContext,
 } from '../../src/core/MessagingToneGate.js';
 import { clampServedPromptId } from '../../src/core/JudgmentProvenanceLog.js';
 import type { IntelligenceProvider } from '../../src/core/types.js';
@@ -52,11 +55,12 @@ describe('B26 rule text', () => {
     // scope comes first: only waiting on the PERSON is in scope
     expect(s).toContain('FIRST decide who or what the agent is waiting on');
     expect(s).toContain('ANOTHER AGENT or teammate who is not the person this message is written to');
-    expect(s).toMatch(/PASS \(do not fire\) when: the candidate makes a NEW ask/);
+    expect(s).toMatch(/PASS \(do not fire\) when: the candidate makes a NEW ask IN FULL in this message/);
     expect(s).toContain('it reports that the person already answered');
     expect(s).toContain('a link whose target is reported UNCONFIRMED below still counts as the link');
     expect(s).toContain('says plainly that no link can be built and restates the ask in full');
-    expect(s).toContain('when unsure whether the candidate refers to an earlier ask the person still owes, do NOT fire');
+    expect(s).toContain('for (1a), when unsure whether the candidate refers to an earlier ask the person still owes, do NOT fire');
+    expect(s).toContain('for (1b), when unsure whether the message says an item waits for the person elsewhere, do NOT fire');
     // the way through never invites a hand-written link
     expect(s).toContain('never write a link by hand');
     expect(s).toContain('--tone-complied B26_WAITING_ASK_UNLINKED');
@@ -108,7 +112,7 @@ describe('B26 section rendering', () => {
     });
     expect(out).toContain('UNCONFIRMED, not a sign the link is wrong');
     expect(out).toContain("not this agent's console: UNCONFIRMED");
-    expect(out).toContain('"onBoard":false');
+    expect(out).toContain('"availableAtThisLink":false');
     expect(out).toContain('do NOT cite B26 on that ground');
   });
 
@@ -192,5 +196,112 @@ describe('B26 in the tone gate', () => {
     expect(RULE_CLASSES.B26_WAITING_ASK_UNLINKED).toBe('behavioral-judgment');
     expect(RULE_DISPOSITIONS.B26_WAITING_ASK_UNLINKED).toBe('advisory');
     expect(ADVISORY_MIGRATION_EXEMPT_RULES.has('B26_WAITING_ASK_UNLINKED')).toBe(false);
+  });
+});
+
+describe('B26 pointers to items waiting elsewhere (waiting-in-app-checked-links §1)', () => {
+  it('splits fire condition (1) into an earlier ask (1a) and a pointer to an item waiting elsewhere (1b)', () => {
+    const s = B26_WAITING_ASK_RULE;
+    expect(s).toContain('EITHER (1a) the candidate refers to something the agent is WAITING ON the person');
+    expect(s).toContain('OR (1b) the candidate tells the person that an item is waiting for them, or needs them, in ANOTHER place');
+    expect(s).toContain('whether or not this is the first mention');
+    expect(s).toContain('opens the place where the person can act on that EXACT item');
+    expect(s).toContain('A link to a place in general (the app home, the board, Needs you) is not the item');
+  });
+
+  it('judges the new-ask pass per ask, not per message', () => {
+    const s = B26_WAITING_ASK_RULE;
+    expect(s).toContain('that mention of the same decision is not a pointer needing its own link');
+    expect(s).toContain('Judge this per ask, not per message');
+    expect(s).toContain('an app mention of a DIFFERENT, separate decision in the same message is its own pointer (1b)');
+  });
+
+  it('carries the four suggestion lines', () => {
+    const s = B26_WAITING_ASK_RULE;
+    expect(s).toContain('name the action that settles the ask as the receiving system accepts it');
+    expect(s).toContain('link the gate\'s own approval item, never a separate hand-made card');
+    expect(s).toContain('record the question on the card so it waits there');
+    expect(s).toContain('never link or restate another person\'s card to someone who cannot open it');
+  });
+
+  it('fires a self-contradicting settling reply, and only that, as a broken restatement', () => {
+    expect(B26_WAITING_ASK_RULE).toContain('A restatement whose settling reply the message itself contradicts');
+  });
+
+  it('names legitimate pointer overrides as examples graded by judgment', () => {
+    expect(B26_WAITING_ASK_RULE).toContain('Expected legitimate overrides of a pointer (1b), as examples graded by judgment');
+  });
+
+  it('counts an other link only when it opens the item itself', () => {
+    const out = renderWaitingAskSection({ links: { ...LINKS0, other: 1 } });
+    expect(out).toContain('A link of kind "other" is not a link to the ask unless it opens the item itself');
+    expect(out).not.toContain('An "other" link (a pull request, a document, a dashboard page) is not a link to the ask.');
+  });
+});
+
+describe('B26 card facts (waiting-in-app-checked-links §2)', () => {
+  const card = (k: Record<string, unknown>) => ({ cardId: 'wc_0123456789abcdef', ownConsole: true, ...k }) as any;
+
+  it('renders who a card waits on, and tells the judge only nobody fires', () => {
+    const out = renderWaitingAskSection({ cards: [card({ found: true, title: 'Ship it', waitingOn: 'nobody' }), card({ cardId: 'wc_1111111111111111', found: true, title: 'Pick one', waitingOn: 'owner' })] });
+    expect(out).toContain('"waitingOn":"nobody"');
+    expect(out).toContain('"waitingOn":"owner"');
+    expect(out).toContain('A card row with waitingOn "nobody"');
+    expect(out).toContain('waitingOn "owner" or "someone-else" never fires on its own');
+  });
+
+  it('never shows a removed card\'s title', () => {
+    const row = serializeAskCardRow(card({ found: true, removed: true, waitingOn: 'nobody', title: 'SECRET TITLE' }));
+    expect(row).toBe(JSON.stringify({ cardId: 'wc_0123456789abcdef', removed: true, waitingOn: 'nobody' }));
+    expect(renderWaitingAskSection({ cards: [card({ found: true, removed: true, waitingOn: 'nobody', title: 'SECRET TITLE' })] })).not.toContain('SECRET TITLE');
+  });
+
+  it('a card not served here is not the ask, with wording that depends on other machines', () => {
+    expect(serializeAskCardRow(card({ found: false, otherMachine: true }))).toContain('it may be on another of the agent');
+    expect(serializeAskCardRow(card({ found: false, otherMachine: false }))).toContain('(no such card)');
+    const out = renderWaitingAskSection({ cards: [card({ found: false })] });
+    expect(out).toContain('not available at this link: not the ask');
+    expect(out).toContain('fires under either branch even beside another valid link');
+  });
+
+  it('a found card whose wait state was not checked reads UNCONFIRMED, never as a confirmed card', () => {
+    const row = serializeAskCardRow(card({ found: true, title: 'T', notChecked: true }));
+    expect(row).toContain('who it waits on is not known here: UNCONFIRMED');
+    expect(row).not.toContain('waitingOn');
+  });
+
+  it('counts not-looked-up cards in the existing further-links line without spending budget', () => {
+    const out = renderWaitingAskSection({ cards: [card({ found: true, title: 'A', waitingOn: 'owner' }), card({ cardId: 'wc_2222222222222222', notLookedUp: true })], linked: [] });
+    expect(out).toMatch(/1 further link\(s\) not listed \(evidence budget\): UNCONFIRMED/);
+    expect(out).not.toContain('wc_2222222222222222');
+  });
+
+  it('renders card rows before log rows, so a budget cut drops log rows first', () => {
+    const big = 'y'.repeat(4096);
+    const linked = Array.from({ length: 5 }, (_, i) => ({ topicId: 5, messageId: 200 + i, found: true, sentBy: 'agent-verified', text: big }));
+    const out = renderWaitingAskSection({ cards: [card({ found: true, title: 'Claimed item', waitingOn: 'nobody' })], linked });
+    expect(out.indexOf('LINKED CARDS')).toBeLessThan(out.indexOf('LINKED MESSAGES'));
+    expect(out).toContain('"title":"Claimed item"');
+    expect(out).toContain('text not shown (evidence budget)');
+  });
+
+  it('b26CardCounts counts not looked up, not available and not checked separately', () => {
+    expect(b26CardCounts([
+      card({ notLookedUp: true }), card({ found: false }), card({ found: true, notChecked: true }),
+      card({ found: true, waitingOn: 'owner' }), { cardId: 'wc_x', ownConsole: false },
+    ])).toEqual({ notLookedUp: 1, notAvailable: 1, notChecked: 1 });
+  });
+
+  it('records the counts on the decision row only when B26 rendered card facts', () => {
+    const withCards = buildToneDecisionContext('hi', { channel: 'telegram', waitingAsk: { cards: [card({ found: false })] } } as any);
+    expect(withCards.waitingAskCardCounts).toEqual({ notLookedUp: 0, notAvailable: 1, notChecked: 0 });
+    const plain = buildToneDecisionContext('hi', { channel: 'telegram' } as any);
+    const b26NoCards = buildToneDecisionContext('hi', { channel: 'telegram', waitingAsk: {} } as any);
+    expect('waitingAskCardCounts' in plain).toBe(false);
+    expect(JSON.stringify(b26NoCards)).toBe(JSON.stringify(plain));
+  });
+
+  it('the prompt id suffix is -b26v2, so grades never mix with the old rule', () => {
+    expect(TONE_GATE_PROMPT_ID_B26_SUFFIX).toBe('-b26v2');
   });
 });

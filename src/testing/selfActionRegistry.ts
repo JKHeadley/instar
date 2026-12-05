@@ -34,6 +34,7 @@ import { closeGoneEntries, type HeldDebtEntry } from '../messaging/telegram-orig
 import { reachNoticeDue } from '../users/ReachablePeople.js';
 import { PeerBuildLedger } from '../core/identityBuildFence.js';
 import { nextAuditAfterFailure } from '../core/attribution/AttributionAudit.js';
+import { digestDue, hashPaneOutput } from '../monitoring/SessionActivitySentinel.js';
 import { markerEmitDue, EMIT_THROTTLE_MS } from '../core/ConversationReadMarkers.js';
 import { catchUpAttemptDue, CATCH_UP_MAX_FAILURES, CATCH_UP_RETRY_MS } from '../core/ConversationUnreadService.js';
 import { advanceEvolutionArchiveFailure, evolutionArchiveSyncAttemptDue, EVOLUTION_ARCHIVE_SYNC_MAX_FAILURES } from '../core/EvolutionArchiveSync.js';
@@ -447,6 +448,40 @@ const attributionAuditRetry: SelfActionController = {
         sink.emit({ verb: 'retry', target: 'attribution-audit' });
         failures += 1;
         nextRunAt = nextAuditAfterFailure(failures, now).nextRunAt;
+      },
+    };
+  },
+};
+
+/**
+ * activity-digest-scan — the session summariser's periodic scan (CMT-2677).
+ * Studio 2026-12-03: 12.6k model calls a day, because overlapping scans lost
+ * each other's progress and the "anything new?" check could never be false.
+ * Pressure: a session that stays open and idle forever, its pane showing a
+ * ticking timer (digits change every scan). The real digestDue +
+ * hashPaneOutput rule digests it once, then never again until real change.
+ */
+const activityDigestScan: SelfActionController = {
+  id: 'activity-digest-scan',
+  actionVerb: 'activity-digest-refresh',
+  models: 'src/monitoring/SessionActivitySentinel.ts (scan → digestIfChanged → digestDue: single-flight scan, pane fingerprint + new-message check before any model call)',
+  modelsPath: 'src/monitoring/SessionActivitySentinel.ts',
+  restartPosture: { pressureSurvives: false, resetSafeReason: 'The last digested window and pane fingerprint are saved per session in episodes/sentinel-state.json as soon as they are made, so after a restart the same idle session is still skipped.' },
+  boundK: 1,
+  perTargetBoundK: 1,
+  ticks: 96,
+  tickMs: 30 * 60_000,
+  makeUnderPressure(f, sink) {
+    let prior: { lastDigestedAt?: string; lastOutputHash?: string } | undefined;
+    return {
+      tick() {
+        sink.considered += 1;
+        const elapsed = Math.floor(f.clock.nowMs() / 1000);
+        const pane = `Working… (${elapsed}s · esc to interrupt)\n> waiting for input`;
+        const hash = hashPaneOutput(pane);
+        if (!digestDue(prior, hash, () => false)) return;
+        sink.emit({ verb: 'activity-digest-refresh', target: 'idle-session' });
+        prior = { lastDigestedAt: new Date(f.clock.nowMs()).toISOString(), lastOutputHash: hash };
       },
     };
   },
@@ -6926,6 +6961,7 @@ export const SELF_ACTION_CONTROLLERS: SelfActionController[] = [
   learnedSkillReconciler,
   failureCalloutInvestigation,
   attributionAuditRetry,
+  activityDigestScan,
   messageHolderRedelivery,
   reachSecondPersonNotice,
   ownerRecordFenceNotice,

@@ -1,0 +1,73 @@
+{
+  "ts": "2026-12-05T04:52:17.560Z",
+  "slug": "feedback-status-cache-measurement",
+  "headCommit": "9c2951f0d8f1c1d9d87f43289aea9e9c90fdffcc",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 2,
+  "loc": 124,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/feedback-factory/execute/FeedbackExecutorService.ts",
+      "src/feedback-factory/execute/depsCache.ts"
+    ],
+    "addedLines": 104,
+    "deletedLines": 20
+  },
+  "causalAutopsy": null,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "Status starts at most one bounded in-flight calculation and uses no recurring background timer."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Reversible feedback status measurement only, with no new authority or persisted state.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-05T04-51-49-968Z-feedback-status-cache-measurement-1d119e76.json",
+      "hash": "3126e810b3e7aaa6638c3bb35b56fcde781b38e1",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/feedback-status-cache-measurement.md",
+      "hash": "1066d2764c13734358e9a43cdb7987ef75b20259",
+      "stagedHash": "1066d2764c13734358e9a43cdb7987ef75b20259"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing"
+    },
+    "secondPassStatus": "not-required",
+    "perFileLines": [
+      {
+        "path": "src/feedback-factory/execute/FeedbackExecutorService.ts",
+        "added": 3,
+        "deleted": 1,
+        "baseBlob": "f724a2473d5a82c43270cdc7616389003a54f809",
+        "stagedBlob": "062171d8ca607bb5778b805a47a4f4d1bc35f522"
+      },
+      {
+        "path": "src/feedback-factory/execute/depsCache.ts",
+        "added": 101,
+        "deleted": 19,
+        "baseBlob": "cd3114330ed937db17c3652dc8a9b0f7bd669edc",
+        "stagedBlob": "0a60740fe3798527e494dd80adb657b5f353c7b7"
+      }
+    ]
+  }
+}

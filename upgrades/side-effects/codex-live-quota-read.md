@@ -122,7 +122,7 @@ Phase 5 triggers (messaging/dispatch block-allow, session lifecycle, compaction,
 
 ## Evidence pointers
 
-- Live, through the BUILT dist module against all five real config homes (2026-09-20 12:1x PDT): justin@sagemindai.io 100% (walled, resets 4:21 PM), dawn@sagemindai.io 100% (walled — previously NO reading possible), headley.justin@gmail.com 100% (walled), amrch 86%, adriana 96%; 450–850ms each; all `source=codex-app-server`.
+- Live, through the BUILT dist module against all five real config homes (2026-09-20 12:1x PDT): justin@sagemindai.io 100% (walled, resets 4:21 PM), dawn@sagemindai.io 100% (walled — previously NO reading possible), owner-personal@example.com 100% (walled), amrch 86%, adriana 96%; 450–850ms each; all `source=codex-app-server`.
 - Protocol ground truth: `codex app-server generate-json-schema` (codex-cli 0.153.4) — `account/rateLimits/read` / `GetAccountRateLimitsResponse` with `rateLimitsByLimitId` keyed by `limit_id` (e.g. `codex`).
 - Unit: `tests/unit/codexLiveRateLimitReader.test.ts` (13) — mapping, walled marker, foreign-family refusal, windowless, malformed windows, handshake order, and every failure shape → null (init refused, read error, silent child + deadline, early exit, spawn throw), plus the factory's both sides.
 - Unit: `tests/unit/quota-poller.test.ts` (29) — live wins with provenance recorded and zero rollout calls; fallback on null AND on throw; `null` disables (rollback lever).

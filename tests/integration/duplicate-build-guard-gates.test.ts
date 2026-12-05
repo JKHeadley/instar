@@ -50,6 +50,19 @@ afterEach(() => {
   }
 });
 
+/**
+ * A private, empty HOME for every child hook. The hooks read per-machine
+ * operator settings from the home folder (for example the paperwork switch,
+ * ~/.instar/paperwork-mode). Passing the real HOME let a verifier machine's
+ * own setting change what these tests saw, so main went red only on machines
+ * with warn mode on. Each child gets a fresh empty home instead.
+ */
+function privateHome(): string {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'dup-home-'));
+  cleanups.push(home);
+  return home;
+}
+
 // ── Part A: precommit presence backstop ──────────────────────────────────────
 
 describe('precommit presence backstop (§3.4)', () => {
@@ -123,7 +136,7 @@ describe('precommit presence backstop (§3.4)', () => {
     const res = spawnSync(process.execPath, [path.join(sandbox, 'scripts', 'instar-dev-precommit.js')], {
       cwd: sandbox,
       encoding: 'utf-8',
-      env: { PATH: process.env.PATH ?? '', HOME: process.env.HOME ?? '', ...env },
+      env: { PATH: process.env.PATH ?? '', HOME: privateHome(), ...env },
     });
     return { status: res.status, stdout: res.stdout, stderr: res.stderr };
   }
@@ -363,7 +376,7 @@ describe('pre-push advisory (FD1 — warnings[] only, never errors[])', () => {
       encoding: 'utf-8',
       env: {
         PATH: process.env.PATH ?? '',
-        HOME: process.env.HOME ?? '',
+        HOME: privateHome(),
         CI: '1', // skips the gh open-PR scan (§5) AND the CI-skipped artifact check
         ...env,
       },

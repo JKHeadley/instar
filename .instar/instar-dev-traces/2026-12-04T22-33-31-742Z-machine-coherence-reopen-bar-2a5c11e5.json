@@ -1,0 +1,42 @@
+{
+  "version": 3,
+  "slug": "machine-coherence-reopen-bar",
+  "sessionId": "echo-maturation-machinecoherence-fix",
+  "timestamp": "2026-12-04T22:33:31.742Z",
+  "artifactPath": "upgrades/side-effects/machine-coherence-reopen-bar.md",
+  "artifactSha256": "df0a6872270d2a1eeab424f0c3f523b8d16fdbf90f504029945fe3aec1531f9e",
+  "coveredFiles": [
+    "docs/specs/machine-coherence-reopen-bar.eli16.md",
+    "src/data/feature-ladders.json",
+    "src/monitoring/MachineCoherenceSentinel.ts",
+    "src/monitoring/machineCoherenceEpisodeManager.ts",
+    "tests/unit/machine-coherence-calm-narration.test.ts",
+    "tests/unit/machine-coherence-episode-manager.test.ts",
+    "upgrades/next/machine-coherence-reopen-bar.md",
+    "upgrades/side-effects/machine-coherence-reopen-bar.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Correction to a dev-gated dark, signal-only guard's episode close and reopen rules plus its ladder bar; no flag or default changes, and a plain revert restores the old behaviour with no migration.",
+  "eli16Path": "docs/specs/machine-coherence-reopen-bar.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/machine-coherence-reopen-bar.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "toolchain": {
+    "buildSkill": {
+      "name": "instar-dev",
+      "version": "370389ce13f1",
+      "verified": true
+    }
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "guard",
+    "guardEvidence": {
+      "enforcementType": "ratchet",
+      "citation": "tests/unit/machine-coherence-episode-manager.test.ts",
+      "howCaught": "The controller's close-then-open edge now needs the disagreement (dimension and key) absent from confirmed and raw rows for resolveTicks and resolveHoldMs; a value change mid-disagreement is a silent row-shift, so a persisting split holds one open episode. Bound: one start per real heal and return; a return within 60 minutes is a reopen, latched after 3; the per-day item cap and reopen latch remain the settling brake. The row-shift test fails on the old code (close plus new open)."
+    },
+    "component": "MachineCoherenceEpisodeManager"
+  }
+}
