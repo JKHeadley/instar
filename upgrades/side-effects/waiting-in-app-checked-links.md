@@ -77,6 +77,7 @@ Whether a message points at an item waiting elsewhere, and which links count, is
 - **Revocation timing on standbys (raised by the second pass).** `index()` applies revocations: it deletes the disk data of revoked keys, erased watermarks and deleted apps. A standby used to apply them on its first read after the commit; it now applies them right after the commit. These are the same deletions, already required, done sooner, so an erasure is honoured on every machine without waiting for a read. A failed deletion is still reported through the existing `applyRevocations` failure path.
 - **The review budget:** the card work is in-memory and runs before the Telegram read, so the 750 ms race still bounds the log read only.
 - **The decision row:** byte-identical unless B26 rendered card facts (pinned).
+- **`tests/unit/project-app-custom-wiring.test.ts` (found after the first push).** Two of its assertions pinned the old wiring, and the M5 run had not included that file. (1) The regex required both commit observers to end at `scheduleSettle(); }`. Adding `scheduleWarm()` to both made it find 0 instead of 2. It now pins both with `scheduleWarm()` and still requires exactly 2 matches, so a dropped observer, or a dropped settle or warm-up in either one, still fails it. (2) The literal `setStoppedAppCardCheck(... === true);` no longer matched once the call took `{ ready, warm }`. It now pins the call together with both the `ready` and the `warm` lines.
 
 ## 6. External surfaces
 
