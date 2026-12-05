@@ -23,6 +23,7 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
+import { ANTIGRAVITY_CLI_FRAMEWORK } from './frameworkFacts.js';
 
 // ---------------------------------------------------------------------------
 // Framework conventions
@@ -50,6 +51,7 @@ export const FRAMEWORK_DISPLAY_NAMES: Record<string, string> = {
   'gemini-cli': 'Gemini CLI',
   'grok-build': 'Grok Build',
   'pi-cli': 'pi',
+  [ANTIGRAVITY_CLI_FRAMEWORK]: 'Antigravity',
 };
 
 export const FRAMEWORK_SHADOW_FILES: Record<string, string> = {
@@ -67,6 +69,11 @@ export const FRAMEWORK_SHADOW_FILES: Record<string, string> = {
   // pi-cli has the same hole — inherited, not introduced by this spec — and is
   // fixed here rather than left as a known-and-unfixed neighbour.
   'pi-cli': 'AGENTS.md',
+  // Antigravity (agy) reads AGENTS.md and GEMINI.md as instructions. Without an
+  // entry, an Antigravity-primary agent's spawn never ensured its instruction file
+  // or its Telegram-relay appendix. It shares the `.agents` AGENTS.md with Codex,
+  // Grok and Pi.
+  [ANTIGRAVITY_CLI_FRAMEWORK]: 'AGENTS.md',
 };
 
 // ---------------------------------------------------------------------------
